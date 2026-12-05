@@ -224,7 +224,7 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 			g, err := s.SetGroupEnvironment(ctx, in.ID, in.EnvironmentID)
 			return nil, g, err
 		})
-	addTool(s, server, &mcp.Tool{Name: "update_sandbox_group", Description: "Set a sandbox group's concurrencyLimit, the most active sandboxes it allows (at least 1; a higher value is capped to the platform's maximum and the response returns the effective limit). Lowering it stops no running sandbox; the group just admits no new one until its active count is below the limit. Suspended sandboxes do not count."},
+	addTool(s, server, &mcp.Tool{Name: "update_sandbox_group", Description: "Set a sandbox group's concurrencyLimit, the most active sandboxes it allows (at least 1; a higher value is capped to the workspace's per-group number, 100 on Hobby and 1,000 on Pro and higher, and the response returns the effective limit). Lowering it stops no running sandbox; the group just admits no new one until its active count is below the limit. Suspended sandboxes do not count."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in updateGroupArgs) (*mcp.CallToolResult, Group, error) {
 			g, err := s.UpdateGroup(ctx, in.ID, GroupUpdate{ConcurrencyLimit: &in.ConcurrencyLimit})
 			return nil, g, err

@@ -61,7 +61,7 @@ export function SandboxGroupSettingsPage() {
   const limitValid = Number.isInteger(parsed) && parsed >= 1;
 
   const onSaveLimit = async () => {
-    const { error } = await saveLimit({
+    const { data, error } = await saveLimit({
       variables: {
         id: group.id,
         ownerId: group.ownerId,
@@ -72,6 +72,10 @@ export function SandboxGroupSettingsPage() {
       toast.error(refusalReason(error));
       return;
     }
+    // The API answers the limit the group is held to, which the workspace's
+    // per-group number caps (100 on Hobby, w22/039); show that, not the typed one.
+    const effective = data?.updateSandboxGroup?.concurrencyLimit;
+    if (effective != null) setLimit(String(effective));
     toast.success(t("sandboxGroupPages.limitSaved"));
     refetch();
   };

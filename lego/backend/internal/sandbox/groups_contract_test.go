@@ -17,6 +17,7 @@ limitations under the License.
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -24,6 +25,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w22/m311: the group routes emit the shape the pinned Render CLI is proven to
@@ -58,6 +62,9 @@ func TestGroupRoutesEmitTheCLIContractGolden(t *testing.T) {
 
 	f := newGroupFixture(t)
 	f.svc.MaxGroups = 1
+	// The golden is a Pro workspace's group, whose limit is Render's 1,000; a
+	// Hobby group reads 100 (w22/039).
+	f.svc.Base.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return store.PlanPro, nil })
 
 	code, body := f.do(t, http.MethodPost, "/v1/sandbox-groups", fmt.Sprintf(`{"ownerId":%q,"name":"agents"}`, f.ws))
 	if code != golden.Create.Status {

@@ -30,8 +30,9 @@ import (
 var everyPlan = []string{PlanHobby, "", PlanPro, PlanScale, PlanEnterprise}
 
 // A workspace's sandbox namespace holds its plan's concurrent sandboxes (100
-// on Hobby, 1,000 on Pro and higher) of the largest sandbox pod on every key
-// the quota charges, on top of the plan's own budget, which stays for the
+// on Hobby, 1,000 on Pro and higher) in each of Render's 10 groups, since
+// Render counts them per group (w22/039), of the largest sandbox pod on every
+// key the quota charges, on top of the plan's own budget, which stays for the
 // agent-session sandboxes the count leaves out. Before w7/076 it carried the
 // plan's budget alone: 264Gi of memory limits held 66 `1c-2g` pods at the
 // 4Gi their init container charges, so a create the plan admitted failed
@@ -39,7 +40,7 @@ var everyPlan = []string{PlanHobby, "", PlanPro, PlanScale, PlanEnterprise}
 func TestSandboxQuotaHoldsThePlansConcurrentSandboxes(t *testing.T) {
 	for _, plan := range everyPlan {
 		sandbox, budget := quotaForRegime(plan, RegimeSandbox), quotaForPlan(plan)
-		n := int64(core.ConcurrentSandboxes(plan))
+		n := int64(core.SandboxGroupsPerWorkspace * core.ConcurrentSandboxes(plan))
 		for key, each := range SandboxPodQuotaMax() {
 			total := sandbox[key]
 			room := total.DeepCopy()
@@ -127,14 +128,14 @@ func TestReconcileGivesTheSandboxNamespaceItsRoom(t *testing.T) {
 			t.Errorf("%s: tenant quota = %v, want %v", c.namespace, rest.Spec.Hard, wantRest)
 		}
 	}
-	// The figures a Pro workspace's sandbox namespace reaches: 1,000 `8c-16g`
-	// pods on top of the plan's 116 CPU of limits and 500 pods.
+	// The figures a Pro workspace's sandbox namespace reaches: 10 groups of
+	// 1,000 `8c-16g` pods on top of the plan's 116 CPU of limits and 500 pods.
 	sandboxCPU, _ := SandboxComputeLimits(PlanPro)
-	if got, want := sandboxCPU.Value(), int64(116+1000*8); got != want {
+	if got, want := sandboxCPU.Value(), int64(116+10*1000*8); got != want {
 		t.Errorf("Pro sandbox CPU limits = %d, want %d", got, want)
 	}
 	pods := quotaForRegime(PlanPro, RegimeSandbox)[corev1.ResourcePods]
-	if got, want := pods.Value(), int64(500+1000); got != want {
+	if got, want := pods.Value(), int64(500+10*1000); got != want {
 		t.Errorf("Pro sandbox pods = %d, want %d", got, want)
 	}
 }

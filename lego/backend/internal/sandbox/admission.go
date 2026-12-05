@@ -31,7 +31,9 @@ import (
 // § Sandbox groups). A group at its concurrencyLimit answers 429 to a sandbox
 // create and to every resume: the explicit one, and the implicit one an exec,
 // upload or download starts on a suspended sandbox. Suspended sandboxes do not
-// count, and lowering the limit stops nothing that is running.
+// count, and lowering the limit stops nothing that is running. The plan's
+// number caps each group, not the workspace's total, as Render's does
+// (w22/039): render.com/docs/sandboxes-limits § Concurrency per group.
 
 const (
 	// createLease is how long the slot reserved before a create stays counted
@@ -126,30 +128,14 @@ func (s *Service) workspaceConcurrencyError(limit, active int) error {
 // Codes of the two 429s. Render documents none for a concurrency refusal.
 const (
 	// CodeSandboxGroupConcurrencyLimit is a create or resume refused because the
-	// sandbox's group is at its concurrencyLimit.
+	// sandbox's group is at its concurrencyLimit, which its workspace's plan
+	// caps (groupCap).
 	CodeSandboxGroupConcurrencyLimit = "SANDBOX_GROUP_CONCURRENCY_LIMIT"
 	// CodeSandboxWorkspaceConcurrencyLimit is a create or resume refused because
-	// the workspace is at its cap on active sandboxes across all its groups
-	// (workspaceLimit).
+	// the workspace is at the platform ceiling MaxActive on active sandboxes
+	// across all its groups. Render has no such cap, and production sets none.
 	CodeSandboxWorkspaceConcurrencyLimit = "SANDBOX_WORKSPACE_CONCURRENCY_LIMIT"
 )
-
-// workspaceLimit is how many sandboxes the workspace may have active at once
-// across its groups: its plan's number, Render's "Default concurrent
-// sandboxes" (core.ConcurrentSandboxes: 100 on Hobby, 1,000 on Pro and higher;
-// w7/069), lowered to the platform ceiling MaxActive when one is set. It is
-// read before the admission lock, so the lock never waits on a plan read.
-func (s *Service) workspaceLimit(ctx context.Context, workspace string) (int, error) {
-	plan, _, err := s.WorkspacePlanOf(ctx, workspace)
-	if err != nil {
-		return 0, err
-	}
-	limit := core.ConcurrentSandboxes(plan)
-	if s.MaxActive > 0 {
-		limit = min(limit, s.MaxActive)
-	}
-	return limit, nil
-}
 
 // admit takes a slot for sandboxID in group, or refuses with a 429, as one
 // critical section under the workspace's admission lock: the live OpenSandbox
@@ -161,7 +147,8 @@ func (s *Service) workspaceLimit(ctx context.Context, workspace string) (int, er
 // when this call took a new slot, which the caller must give back if the work
 // that slot was for then fails.
 func (s *Service) admit(ctx context.Context, key, workspace string, group, defaultGroup store.SandboxGroup, sandboxID, op string, lease time.Duration) (acquired bool, err error) {
-	workspaceLimit, err := s.workspaceLimit(ctx, workspace)
+	// Read before the lock, so the lock never waits on a plan read.
+	groupCap, err := s.groupCap(ctx, workspace)
 	if err != nil {
 		return false, err
 	}
@@ -181,13 +168,13 @@ func (s *Service) admit(ctx context.Context, key, workspace string, group, defau
 		now := s.Now()
 		ledger := countSlots(live, workspace, members, defaultGroup.ID, now)
 		if !ledger.holders[sandboxID] {
-			if limit, active := s.effectiveLimit(group), ledger.byGroup[group.ID]; active >= limit {
+			if limit, active := s.effectiveLimit(group, groupCap), ledger.byGroup[group.ID]; active >= limit {
 				s.Metrics.observeRefusal("group", op)
 				return s.groupConcurrencyError(group, limit, active)
 			}
-			if ledger.workspace >= workspaceLimit {
+			if s.MaxActive > 0 && ledger.workspace >= s.MaxActive {
 				s.Metrics.observeRefusal("workspace", op)
-				return s.workspaceConcurrencyError(workspaceLimit, ledger.workspace)
+				return s.workspaceConcurrencyError(s.MaxActive, ledger.workspace)
 			}
 			acquired = true
 		}

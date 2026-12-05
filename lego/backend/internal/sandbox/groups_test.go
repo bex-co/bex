@@ -25,6 +25,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -155,6 +156,14 @@ func (f *groupFixture) addBox(id, state string) {
 	f.os.add(id, state, f.now.Add(-time.Minute), "0", map[string]string{metadataWorkspace: f.ws})
 }
 
+// fillDefault puts n running sandboxes with no binding into OpenSandbox, where
+// they count in the workspace's default group.
+func (f *groupFixture) fillDefault(n int) {
+	for i := range n {
+		f.addBox(fmt.Sprintf("os-fill-%04d", i), "Running")
+	}
+}
+
 func (f *groupFixture) createGroup(t *testing.T, name string) Group {
 	t.Helper()
 	code, body := f.do(t, http.MethodPost, "/v1/sandbox-groups", fmt.Sprintf(`{"ownerId":%q,"name":%q}`, f.ws, name))
@@ -231,8 +240,9 @@ func TestSandboxGroupRoutes(t *testing.T) {
 			t.Errorf("create response lacks %q: %s", key, body)
 		}
 	}
-	if raw["environmentId"] != nil || raw["ownerId"] != f.ws || raw["region"] != "oregon" || raw["isDefault"] != true || raw["concurrencyLimit"] != float64(1000) {
-		t.Fatalf("first group = %s, want oregon, the workspace's default, limit 1000, no environment", body)
+	// The fixture's workspace is on Hobby, whose groups Render holds to 100 each.
+	if raw["environmentId"] != nil || raw["ownerId"] != f.ws || raw["region"] != "oregon" || raw["isDefault"] != true || raw["concurrencyLimit"] != float64(100) {
+		t.Fatalf("first group = %s, want oregon, the workspace's default, Hobby's limit 100, no environment", body)
 	}
 	first := raw["id"].(string)
 
@@ -299,13 +309,14 @@ func TestSandboxGroupRoutes(t *testing.T) {
 		t.Errorf("malformed id = %d %s, want 400 %s", code, body, CodeInvalidSandboxGroupID)
 	}
 
-	// PATCH answers the effective limit: a value above the ceiling is capped, a
-	// value below 1 or an absent one is refused.
+	// PATCH answers the effective limit: a value above the workspace's
+	// per-group number (Hobby's 100) is capped, a value below 1 or an absent
+	// one is refused.
 	if g := f.setLimit(t, second, 7); g.ConcurrencyLimit != 7 || !g.UpdatedAt.After(second.UpdatedAt) {
 		t.Errorf("limit 7 = %+v", g)
 	}
-	if g := f.setLimit(t, second, 5000); g.ConcurrencyLimit != 1000 {
-		t.Errorf("limit 5000 = %d, want it capped to 1000, not refused", g.ConcurrencyLimit)
+	if g := f.setLimit(t, second, 5000); g.ConcurrencyLimit != 100 {
+		t.Errorf("limit 5000 = %d, want it capped to Hobby's 100, not refused", g.ConcurrencyLimit)
 	}
 	for name, tc := range map[string]string{"zero": `{"concurrencyLimit":0}`, "negative": `{"concurrencyLimit":-3}`, "absent": `{}`} {
 		if code, body := f.do(t, http.MethodPatch, "/v1/sandbox-groups/"+second.ID, tc); code != http.StatusBadRequest || errCode(body) != CodeSandboxGroupLimitInvalid {
@@ -738,26 +749,43 @@ func TestWorkspaceCapSpansGroups(t *testing.T) {
 	}
 }
 
-// w7/069: the workspace cap is the plan's, Render's "Default concurrent
-// sandboxes" (100 on Hobby, 1,000 on Pro and Scale), read from the workspace's
-// stored plan at each admission; a platform ceiling only lowers it, and a plan
-// that cannot be read admits nothing.
-func TestWorkspaceCapFollowsThePlan(t *testing.T) {
+// w22/039: the plan's number caps each group, not the workspace's total, as
+// Render's does: render.com/docs/sandboxes-limits (read 2026-12-05) gives
+// "Concurrent sandboxes per sandbox group. Default: 1,000 for Pro workspaces
+// and above, 100 for Hobby workspaces" and answers 429 "while a group is at or
+// above its concurrency limit". So a Hobby workspace whose default group holds
+// 100 still starts sandboxes in its second group, where the workspace total
+// bex counted before (w7/069) refused the 101st. The number is read from the
+// workspace's stored plan at each admission and each read, caps a group's own
+// limit without rewriting it, and a plan that cannot be read admits nothing.
+func TestGroupCapFollowsThePlan(t *testing.T) {
 	f := newGroupFixture(t)
-	f.svc.Base.Plans = f.st     // the fixture's workspace is on Hobby
-	f.createGroup(t, "default") // the first group is the default, where unbound sandboxes count
+	f.svc.Base.Plans = f.st            // the fixture's workspace is on Hobby
+	def := f.createGroup(t, "default") // the first group is the default, where unbound sandboxes count
 	g := f.createGroup(t, "g")
-	refusedAt := func(t *testing.T, want int) {
+	refusedAt := func(t *testing.T, group Group, want int) {
 		t.Helper()
-		code, body := f.create(t, g.ID)
+		code, body := f.create(t, group.ID)
 		var out struct {
-			Code   string         `json:"code"`
-			Params map[string]int `json:"params"`
+			Code    string         `json:"code"`
+			Message string         `json:"message"`
+			Params  map[string]any `json:"params"`
 		}
 		_ = json.Unmarshal([]byte(body), &out)
-		if code != http.StatusTooManyRequests || out.Code != CodeSandboxWorkspaceConcurrencyLimit || out.Params["limit"] != want {
-			t.Fatalf("create past the workspace cap = %d %s, want 429 %s with limit %d", code, body, CodeSandboxWorkspaceConcurrencyLimit, want)
+		if code != http.StatusTooManyRequests || out.Code != CodeSandboxGroupConcurrencyLimit ||
+			out.Params["sandboxGroupId"] != group.ID || out.Params["concurrencyLimit"] != float64(want) ||
+			!strings.Contains(out.Message, strconv.Quote(group.Name)) {
+			t.Fatalf("create in %s past its limit = %d %s, want 429 %s naming the group and limit %d", group.Name, code, body, CodeSandboxGroupConcurrencyLimit, want)
 		}
+	}
+	limitOf := func(t *testing.T, group Group) int {
+		t.Helper()
+		code, body := f.do(t, http.MethodGet, "/v1/sandbox-groups/"+group.ID, "")
+		var got Group
+		if err := json.Unmarshal([]byte(body), &got); code != http.StatusOK || err != nil {
+			t.Fatalf("retrieve %s = %d %s", group.Name, code, body)
+		}
+		return got.ConcurrencyLimit
 	}
 	running := func() int { return f.os.count("Running") }
 	filled := 0
@@ -769,27 +797,45 @@ func TestWorkspaceCapFollowsThePlan(t *testing.T) {
 	}
 
 	hobby := core.ConcurrentSandboxes(store.PlanHobby)
-	fill(hobby - 1)
+	if def.ConcurrencyLimit != hobby || limitOf(t, g) != hobby {
+		t.Fatalf("Hobby groups read %d and %d, want Render's %d each", def.ConcurrencyLimit, limitOf(t, g), hobby)
+	}
+	fill(hobby)
+	refusedAt(t, def, hobby)
+	// The second group has its own 100, so the workspace runs past 100.
 	f.mustCreate(t, g.ID)
-	refusedAt(t, hobby)
+	f.mustCreate(t, g.ID)
+	if running() != hobby+2 {
+		t.Fatalf("running = %d, want %d", running(), hobby+2)
+	}
+	// A limit set above the plan's number answers and holds the plan's number.
+	if got := f.setLimit(t, g, 500); got.ConcurrencyLimit != hobby {
+		t.Fatalf("a Hobby group's limit set to 500 = %d, want %d", got.ConcurrencyLimit, hobby)
+	}
 
-	// The same workspace on Pro has room up to 1,000, the default group's own
-	// limit not reached by the 997 it holds.
+	// The same workspace on Pro: the default group has room up to 1,000, and
+	// the 500 set on Hobby takes effect without being set again.
 	plan := store.PlanPro
 	f.svc.Base.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return plan, nil })
 	pro := core.ConcurrentSandboxes(store.PlanPro)
-	f.mustCreate(t, g.ID)
-	fill(pro - running() - 1)
-	f.mustCreate(t, g.ID)
-	refusedAt(t, pro)
+	if limitOf(t, def) != pro || limitOf(t, g) != 500 {
+		t.Fatalf("on Pro the groups read %d and %d, want %d and 500", limitOf(t, def), limitOf(t, g), pro)
+	}
+	fill(pro - hobby - 1)
+	f.mustCreate(t, def.ID)
+	refusedAt(t, def, pro)
+	f.mustCreate(t, g.ID) // the workspace holds more than 1,000
 
-	// A ceiling below the plan's number lowers it; one above changes nothing.
+	// Render has no total across groups; a platform ceiling adds one, and
+	// only then does the workspace refuse.
 	f.svc.MaxActive = 500
-	refusedAt(t, 500)
-	f.svc.MaxActive = 5000
-	refusedAt(t, pro)
+	if code, body := f.create(t, g.ID); code != http.StatusTooManyRequests || errCode(body) != CodeSandboxWorkspaceConcurrencyLimit {
+		t.Fatalf("create under a platform ceiling of 500 = %d %s, want 429 %s", code, body, CodeSandboxWorkspaceConcurrencyLimit)
+	}
+	f.svc.MaxActive = 0
 
-	// A workspace whose plan cannot be read is not admitted on a guess.
+	// A workspace whose plan cannot be read is not admitted on a guess, and
+	// its groups' limits are not reported on one.
 	f.svc.Base.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) {
 		return "", errors.New("plan store down")
 	})
@@ -799,6 +845,9 @@ func TestWorkspaceCapFollowsThePlan(t *testing.T) {
 	}
 	if running() != before {
 		t.Fatal("a create with an unreadable plan started a sandbox")
+	}
+	if code, body := f.do(t, http.MethodGet, "/v1/sandbox-groups/"+g.ID, ""); code < http.StatusInternalServerError {
+		t.Fatalf("retrieve with an unreadable plan = %d %s, want a 5xx", code, body)
 	}
 }
 
@@ -886,8 +935,13 @@ func TestGroupValidators(t *testing.T) {
 		t.Error("clamp or default limit is wrong with a ceiling of 1000")
 	}
 	low := &Service{MaxGroupConcurrency: 50}
-	if low.newGroupLimit() != 50 || low.clampLimit(1000) != 50 || low.effectiveLimit(store.SandboxGroup{ConcurrencyLimit: 400}) != 50 {
+	if low.newGroupLimit() != 50 || low.clampLimit(1000) != 50 || low.effectiveLimit(store.SandboxGroup{ConcurrencyLimit: 400}, 1000) != 50 {
 		t.Error("a ceiling below Render's 1,000 must cap the default, a requested value and a stored one")
+	}
+	// w22/039: the plan's per-group number caps a stored limit above it, and a
+	// stored limit below it stands.
+	if svc.effectiveLimit(store.SandboxGroup{ConcurrencyLimit: 1000}, 100) != 100 || svc.effectiveLimit(store.SandboxGroup{ConcurrencyLimit: 7}, 100) != 7 {
+		t.Error("the plan's per-group number must cap a group's limit, and a lower limit must stand")
 	}
 	if (&Service{}).clampLimit(1<<40) != 1<<31-1 {
 		t.Error("with no ceiling a limit must still fit the column")

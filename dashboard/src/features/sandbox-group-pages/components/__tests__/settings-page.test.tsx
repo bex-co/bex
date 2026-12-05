@@ -124,12 +124,18 @@ function setup(mocks: MockLink.MockedResponse[], listAfter = [GROUP, OTHER]) {
       result: { data: { sandboxGroup: GROUP } },
     },
     {
-      request: { query: SandboxGroupsDocument, variables: { ownerId: "tea-a" } },
+      request: {
+        query: SandboxGroupsDocument,
+        variables: { ownerId: "tea-a" },
+      },
       result: { data: { sandboxGroups: [GROUP, OTHER] } },
     },
     // The rename's refetch of the list.
     {
-      request: { query: SandboxGroupsDocument, variables: { ownerId: "tea-a" } },
+      request: {
+        query: SandboxGroupsDocument,
+        variables: { ownerId: "tea-a" },
+      },
       result: { data: { sandboxGroups: listAfter } },
       maxUsageCount: Number.POSITIVE_INFINITY,
     },
@@ -288,6 +294,41 @@ describe("SandboxGroupSettingsPage: the name row (w1/m760)", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Make default" })).toBeDisabled();
     expect(screen.getByRole("spinbutton")).toBeDisabled();
+  });
+
+  it("shows the limit the API answered when it caps the one typed", async () => {
+    // w22/039: a Hobby group is held to Render's 100 per group, so a 500
+    // saves as 100 and the field says so.
+    const user = userEvent.setup();
+    setup([
+      {
+        request: {
+          query: UpdateSandboxGroupLimitDocument,
+          variables: { id: GROUP.id, ownerId: "tea-a", concurrencyLimit: 500 },
+        },
+        result: {
+          data: {
+            updateSandboxGroup: {
+              __typename: "SandboxGroup",
+              id: GROUP.id,
+              concurrencyLimit: 100,
+            },
+          },
+        },
+      },
+    ]);
+    const limit = await screen.findByRole("spinbutton");
+    await user.clear(limit);
+    await user.type(limit, "500");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith(
+        "Saved the concurrency limit",
+      ),
+    );
+    expect(limit).toHaveValue(100);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("shows a refused limit as a toast", async () => {

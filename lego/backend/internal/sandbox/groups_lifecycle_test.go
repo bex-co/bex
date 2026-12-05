@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -381,6 +382,8 @@ func TestHungSandboxListCannotHoldTheAdmissionLock(t *testing.T) {
 // what every group reports and is held to, with no rewrite.
 func TestLoweredCeilingBindsStoredLimits(t *testing.T) {
 	f := newGroupFixture(t)
+	// On Pro, so the plan's per-group number (Hobby's 100) is not the cap here.
+	f.svc.Base.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return store.PlanPro, nil })
 	g := f.createGroup(t, "big")
 	f.mustCreate(t, g.ID)
 	f.mustCreate(t, g.ID)

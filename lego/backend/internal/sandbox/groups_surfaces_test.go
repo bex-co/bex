@@ -31,6 +31,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w22/m311 t005: REST, GraphQL and MCP answer every group behavior the same
@@ -569,6 +570,21 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 			e.f.setLimit(t, g, 1)
 			e.f.mustCreate(t, g.ID)
 			return e.d.createSandbox(g.ID)
+		}},
+		// w22/039: Render's plan number is per group, so a Hobby workspace's
+		// full default group refuses and its second group still admits.
+		{"a create at the plan's per-group number", CodeSandboxGroupConcurrencyLimit, func(e env) outcome {
+			e.f.svc.Base.Plans = e.f.st // Hobby
+			def := e.f.createGroup(t, "default")
+			e.f.fillDefault(core.ConcurrentSandboxes(store.PlanHobby))
+			return e.d.createSandbox(def.ID)
+		}},
+		{"a create in a second group past the first's per-group number", "", func(e env) outcome {
+			e.f.svc.Base.Plans = e.f.st // Hobby
+			e.f.createGroup(t, "default")
+			second := e.f.createGroup(t, "second")
+			e.f.fillDefault(core.ConcurrentSandboxes(store.PlanHobby))
+			return e.d.createSandbox(second.ID)
 		}},
 		{"a create at the workspace cap", CodeSandboxWorkspaceConcurrencyLimit, func(e env) outcome {
 			e.f.svc.MaxActive = 1

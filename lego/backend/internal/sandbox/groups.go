@@ -43,7 +43,7 @@ const (
 	// RenderMaxSandboxGroups is how many groups Render lets a workspace have
 	// (render.com/docs/sandboxes-limits, read 2026-11-10). bex's cap is
 	// configurable (BEX_SANDBOX_MAX_GROUPS_PER_WORKSPACE); this is its default.
-	RenderMaxSandboxGroups = 10
+	RenderMaxSandboxGroups = core.SandboxGroupsPerWorkspace
 	// RenderMaxGroupConcurrency is Render's ceiling and default for a group's
 	// concurrencyLimit: a higher value is capped, never refused. bex's ceiling is
 	// configurable (BEX_SANDBOX_MAX_GROUP_CONCURRENCY); this is its default.
@@ -135,7 +135,7 @@ type Group struct {
 	IsDefault     bool    `json:"isDefault"`
 	EnvironmentID *string `json:"environmentId"`
 	// ConcurrencyLimit is the effective limit on active sandboxes: the configured
-	// value capped by the platform's ceiling.
+	// value capped by the workspace's per-group number (groupCap).
 	ConcurrencyLimit int       `json:"concurrencyLimit"`
 	CreatedAt        time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
@@ -189,14 +189,41 @@ func (s *Service) clampLimit(limit int) int {
 }
 
 // newGroupLimit is the limit a group starts with: Render's 1,000, or the
-// ceiling when that is lower.
+// ceiling when that is lower. The workspace's plan caps it on every read
+// (effectiveLimit), so a Hobby group reads and is held to 100.
 func (s *Service) newGroupLimit() int { return s.clampLimit(RenderMaxGroupConcurrency) }
 
-// effectiveLimit is the limit a group is held to: its configured value capped by
-// the ceiling, so lowering the ceiling lowers every group without a rewrite.
-func (s *Service) effectiveLimit(g store.SandboxGroup) int { return s.clampLimit(g.ConcurrencyLimit) }
+// groupCap is the most active sandboxes one group of workspace may hold: its
+// plan's per-group number, Render's "Concurrent sandboxes per sandbox group"
+// (core.ConcurrentSandboxes: 100 on Hobby, 1,000 on Pro and higher; w22/039),
+// under the platform's ceiling. A group's own concurrencyLimit can only lower
+// it. A plan that cannot be read is an error, never a guess.
+func (s *Service) groupCap(ctx context.Context, workspace string) (int, error) {
+	plan, _, err := s.WorkspacePlanOf(ctx, workspace)
+	if err != nil {
+		return 0, err
+	}
+	return s.clampLimit(core.ConcurrentSandboxes(plan)), nil
+}
 
-func (s *Service) groupView(g store.SandboxGroup) Group {
+// effectiveLimit is the limit a group is held to and reads: its configured
+// value capped by its workspace's groupCap. Both are applied on read, so a
+// plan change or a lower ceiling moves every group without a rewrite, and a
+// limit set above the plan's number takes effect after an upgrade.
+func (s *Service) effectiveLimit(g store.SandboxGroup, groupCap int) int {
+	return min(s.clampLimit(g.ConcurrencyLimit), groupCap)
+}
+
+// viewGroup is groupView with its workspace's groupCap read for it.
+func (s *Service) viewGroup(ctx context.Context, g store.SandboxGroup) (Group, error) {
+	groupCap, err := s.groupCap(ctx, g.WorkspaceID)
+	if err != nil {
+		return Group{}, err
+	}
+	return s.groupView(g, groupCap), nil
+}
+
+func (s *Service) groupView(g store.SandboxGroup, groupCap int) Group {
 	var environment *string
 	if g.EnvironmentID != "" {
 		public := ids.EnvironmentPublicID(g.EnvironmentID)
@@ -204,7 +231,7 @@ func (s *Service) groupView(g store.SandboxGroup) Group {
 	}
 	return Group{
 		ID: g.ID, OwnerID: g.WorkspaceID, Name: g.Name, Region: s.region(), IsDefault: g.IsDefault, EnvironmentID: environment,
-		ConcurrencyLimit: s.effectiveLimit(g), CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
+		ConcurrencyLimit: s.effectiveLimit(g, groupCap), CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
 	}
 }
 
@@ -310,7 +337,7 @@ func (s *Service) CreateGroup(ctx context.Context, req CreateGroupRequest) (Grou
 	case err != nil:
 		return Group{}, store.MapError(err)
 	}
-	return s.groupView(g), nil
+	return s.viewGroup(ctx, g)
 }
 
 // groupNameTaken is the 409 of a create or a rename to a name another live
@@ -363,9 +390,13 @@ func (s *Service) ListGroups(ctx context.Context, after string, limit int) ([]Gr
 		return nil, store.MapError(err)
 	}
 	page := core.Page(rows, after, core.PageLimitOrDefault(limit), func(g store.SandboxGroup) string { return g.ID })
+	groupCap, err := s.groupCap(ctx, s.WorkspaceOrDefault(ctx))
+	if err != nil {
+		return nil, err
+	}
 	groups := make([]Group, 0, len(page))
 	for _, g := range page {
-		groups = append(groups, s.groupView(g))
+		groups = append(groups, s.groupView(g, groupCap))
 	}
 	return groups, nil
 }
@@ -385,7 +416,7 @@ func (s *Service) GetGroup(ctx context.Context, id string) (Group, error) {
 	if err != nil {
 		return Group{}, err
 	}
-	return s.groupView(g), nil
+	return s.viewGroup(ctx, g)
 }
 
 // GroupUpdate is a change to a group: each field that is set changes, and
@@ -439,7 +470,7 @@ func (s *Service) UpdateGroup(ctx context.Context, id string, update GroupUpdate
 	if err != nil {
 		return Group{}, store.MapError(err)
 	}
-	return s.groupView(g), nil
+	return s.viewGroup(ctx, g)
 }
 
 // SetGroupEnvironment puts a group in a project environment or moves it to
@@ -468,7 +499,7 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, id, environmentID str
 	case g.EnvironmentID != "":
 		err = s.PlaceGroup(ctx, g.EnvironmentID, id, false)
 	default:
-		return s.groupView(g), nil
+		return s.viewGroup(ctx, g)
 	}
 	if err != nil {
 		return Group{}, err
@@ -476,7 +507,7 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, id, environmentID str
 	if g, err = s.storedGroup(ctx, id); err != nil {
 		return Group{}, err
 	}
-	return s.groupView(g), nil
+	return s.viewGroup(ctx, g)
 }
 
 // writableGroup is the preamble of a verb that changes a group: scope it,
@@ -510,7 +541,7 @@ func (s *Service) SetDefaultGroup(ctx context.Context, id string) (Group, error)
 	if err != nil {
 		return Group{}, store.MapError(err)
 	}
-	return s.groupView(g), nil
+	return s.viewGroup(ctx, g)
 }
 
 // DeleteGroup deletes a group as Render's `sandbox-groups delete` does: it is

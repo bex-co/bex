@@ -244,15 +244,19 @@ func IncludedCustomDomains(plan string) (n int, unlimited bool) {
 	return n, !ok
 }
 
-// concurrentSandboxes is how many sandboxes a workspace on each plan may have
-// active at once across all of its sandbox groups (w7/069; render.com/pricing's
-// "Default concurrent sandboxes" row, read 2026-11-16: 100 on Hobby, 1,000 on
-// Pro and Scale, custom on Enterprise). It is the workspace's total, not a
-// group's default: Render's "Render Sandboxes vs Vercel Sandboxes" (2026-11-06)
-// reads "Render Pro defaults to 1,000 per workspace", and
-// render.com/docs/sandboxes-limits documents a group's own 1,000 separately.
-// Enterprise gets Scale's number, as it does for kept builds; Render's raise
-// "on request" is a support action, not a product surface.
+// concurrentSandboxes is how many sandboxes each sandbox group of a workspace
+// on each plan may have active at once (w7/069, w22/039): render.com/pricing's
+// "Default concurrent sandboxes" row (read 2026-11-16 and 2026-12-05: 100 on
+// Hobby, 1,000 on Pro and Scale, custom on Enterprise), which
+// render.com/docs/sandboxes-limits (read 2026-12-05) gives per group:
+// "Concurrent sandboxes per sandbox group. Default: 1,000 for Pro workspaces
+// and above, 100 for Hobby workspaces", and § Concurrency per group answers
+// 429 only "while a group is at or above its concurrency limit". A group's own
+// concurrencyLimit can lower it, never raise it ("capped at your workspace's
+// per-group concurrency limit", render.com/docs/sandboxes-creating). Render
+// documents no total across groups. Enterprise gets Scale's number, as it does
+// for kept builds; Render's raise "on request" is a support action, not a
+// product surface.
 var concurrentSandboxes = map[string]int{
 	planHobby:      100,
 	planPro:        1000,
@@ -260,8 +264,15 @@ var concurrentSandboxes = map[string]int{
 	planEnterprise: 1000,
 }
 
-// ConcurrentSandboxes is how many sandboxes a workspace on plan may have active
-// at once across its groups. An unknown plan, or none (no plan reader, the
+// SandboxGroupsPerWorkspace is how many sandbox groups Render lets a workspace
+// have (render.com/docs/sandboxes-limits, read 2026-11-10 and 2026-12-05:
+// "Sandbox groups per workspace: 10"). With ConcurrentSandboxes per group it
+// bounds a workspace's active sandboxes, which its sandbox namespace's quota
+// is sized to hold.
+const SandboxGroupsPerWorkspace = 10
+
+// ConcurrentSandboxes is how many sandboxes one sandbox group of a workspace on
+// plan may have active at once. An unknown plan, or none (no plan reader, the
 // default tenant), gets the smallest, Hobby's.
 func ConcurrentSandboxes(plan string) int {
 	if n, ok := concurrentSandboxes[plan]; ok {
