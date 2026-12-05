@@ -42,6 +42,7 @@ import type { en } from "@/i18n";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { ENVIRONMENT_SETTINGS_ROUTE_ID } from "@/features/environments/lib/settings";
 import { useProjects } from "@/features/projects/hooks/use-projects";
+import { useProject } from "@/features/projects/hooks/use-project";
 import { useServer } from "@/features/services/hooks/use-server";
 import { useCachedServiceName } from "@/features/services/hooks/use-cached-service-type";
 import { useServices } from "@/features/services/hooks/use-services";
@@ -61,12 +62,13 @@ import {
   type CreateTypeItem,
 } from "@/common/components/dashboard-layout/create-type-items";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
-import { Skeleton } from "@/common/components/ui/skeleton";
+import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import {
   splitEnvironmentPath,
   type EnvironmentScope,
 } from "@/features/environments/lib/environment-path";
 import { isEnvironmentCreatePath } from "@/features/environments/lib/environment-create-paths";
+import { inEnvironment } from "@/features/environments/lib/link-id";
 import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
 
@@ -805,7 +807,10 @@ function ProjectBreadcrumbs({
 }
 
 /** A project's crumb with its switcher, then its environment's when one is
- *  named. */
+ *  named. The project's name comes from the workspace's `Projects` list, or
+ *  before that arrives from the project's own read: on a direct load the
+ *  project route's loader has made it, and the list only follows in the
+ *  browser (w1/188). The crumb makes no read of its own. */
 function ProjectTrail({
   projectId,
   environmentId,
@@ -814,12 +819,17 @@ function ProjectTrail({
   environmentId?: string;
 }) {
   const { projects } = useProjects({ poll: false });
+  const { project } = useProject(projectId, { cacheOnly: true });
   const { environments } = useEnvironments(environmentId ? projectId : null, {
     poll: false,
   });
   return (
     <>
-      <ProjectMenu currentId={projectId} projects={projects} />
+      <ProjectMenu
+        currentId={projectId}
+        projects={projects}
+        name={project?.name}
+      />
       {environmentId ? (
         // The environment crumb shows from md, as on a service's trail.
         <div className="hidden md:contents">
@@ -838,12 +848,16 @@ function ProjectTrail({
 function ProjectMenu({
   currentId,
   projects,
+  name,
 }: {
   currentId: string;
   projects: ReturnType<typeof useProjects>["projects"];
+  /** The project's name while `projects` does not list it yet. */
+  name?: string;
 }) {
   const { t } = useTranslations();
-  const current = projects.find((project) => project.id === currentId);
+  const label =
+    projects.find((project) => project.id === currentId)?.name || name;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -851,9 +865,10 @@ function ProjectMenu({
           variant="ghost"
           size="sm"
           className="min-w-0 max-w-48 shrink gap-1 px-2 font-medium"
+          aria-label={label ? undefined : t("common.topbarSwitchProject")}
         >
           <FolderKanban className="shrink-0" />
-          <span className="truncate">{current?.name ?? currentId}</span>
+          <CrumbName name={label} />
           <ChevronDown className="shrink-0" />
         </Button>
       </DropdownMenuTrigger>
@@ -899,9 +914,10 @@ function EnvironmentMenu({
   environments: ReturnType<typeof useEnvironments>["environments"];
 }) {
   const { t } = useTranslations();
-  const current = environments.find(
-    (environment) => environment.id === currentId,
-  );
+  // A saved link may still spell the environment's id `env-…`.
+  const label = environments.find((environment) =>
+    inEnvironment(currentId, environment.id),
+  )?.name;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -909,9 +925,10 @@ function EnvironmentMenu({
           variant="ghost"
           size="sm"
           className="hidden min-w-0 max-w-40 shrink gap-1 px-2 font-medium md:inline-flex"
+          aria-label={label ? undefined : t("common.topbarSwitchEnvironment")}
         >
           <Boxes className="shrink-0" />
-          <span className="truncate">{current?.name ?? currentId}</span>
+          <CrumbName name={label} />
           <ChevronDown className="shrink-0" />
         </Button>
       </DropdownMenuTrigger>
@@ -933,6 +950,20 @@ function EnvironmentMenu({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * A switcher crumb's name, or while no read has named it a bar of a fixed
+ * size: never the raw `prj-…` or `evm-…` id its URL carries (w1/188).
+ */
+function CrumbName({ name }: { name: string | undefined }) {
+  return name ? (
+    <span className="truncate">{name}</span>
+  ) : (
+    <span className="relative h-4 w-24 shrink-0">
+      <SkeletonSpan />
+    </span>
   );
 }
 
