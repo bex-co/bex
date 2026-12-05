@@ -56,16 +56,21 @@ type KeyCreatorResolver interface {
 const maxKeyChain = 3
 
 // unattributedKeyRelations is everything a key with no recorded creator may
-// still do: the relations a Developer holds, its binding before w9/m481. Such a
-// key never gains more (invariant I3), whatever tuple it holds.
+// still do: the relations a Developer holds in deploy/gitops/authz/model.fga,
+// its binding before w9/m481. Such a key never gains more (invariant I3),
+// whatever tuple it holds. TestUnattributedKeyCeilingIsTheModelsDeveloper
+// holds the list to the model: a relation given to Developers there belongs
+// here too (w22/043).
 var unattributedKeyRelations = map[string]bool{
 	RelCanView:          true,
+	RelCanViewActivity:  true,
 	RelCanViewLogs:      true,
 	RelCanOperate:       true,
 	RelCanCreate:        true,
 	RelCanViewSensitive: true,
 	RelCanManageKeys:    true,
 	RelCanManageSSHKeys: true,
+	RelCanViewBilling:   true,
 }
 
 // checkFunc is one OpenFGA decision for an explicit subject: the cached

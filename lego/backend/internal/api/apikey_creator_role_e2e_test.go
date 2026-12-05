@@ -109,6 +109,18 @@ func (k *creatorKeys) APIKeyCreator(_ context.Context, clientID string) (string,
 	return key.CreatedBy, ok, nil
 }
 
+// bindUnattributed adds a key with no recorded creator, a Hydra client with
+// no bex.co/created-by stamp as minted before w9/m481, and binds it into
+// workspace the way such a key is bound: a Developer it never leaves (I3).
+func (k *creatorKeys) bindUnattributed(ctx context.Context, t *testing.T, binder apikeys.KeyBinder, workspace string) core.Identity {
+	t.Helper()
+	key, _ := k.Create(ctx, "unattributed", "", core.SignInUnrecorded)
+	if err := binder.BindKey(ctx, key.ID, workspace, ""); err != nil {
+		t.Fatalf("bind a key with no recorded creator: %v", err)
+	}
+	return core.Identity{Subject: key.ID, ClientID: key.ID, Method: core.MethodOAuth2}
+}
+
 // flakyRevoker is OpenFGA's revoke with one subject's revokes failing, the
 // partial failure invariant I1 has to survive.
 type flakyRevoker struct {

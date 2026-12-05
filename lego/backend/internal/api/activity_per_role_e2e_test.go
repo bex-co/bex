@@ -165,6 +165,9 @@ func TestActivityPerRoleE2E(t *testing.T) {
 		}
 		callers[role+"'s key"] = core.Identity{Subject: key.ID, ClientID: key.ID, Method: core.MethodOAuth2}
 	}
+	// A key with no recorded creator holds a Developer's relations, the
+	// service's activity included (w22/043).
+	callers["developer's unattributed key"] = keys.bindUnattributed(ctx, t, resolver, ws.ID)
 
 	for who, id := range callers {
 		role, _, _ := strings.Cut(who, "'")

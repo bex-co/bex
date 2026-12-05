@@ -143,6 +143,9 @@ func TestBillingDetailsPerRoleE2E(t *testing.T) {
 		}
 		callers[role+"'s key"] = core.Identity{Subject: key.ID, ClientID: key.ID, Method: core.MethodOAuth2}
 	}
+	// A key with no recorded creator holds a Developer's relations, billing
+	// details included (w22/043).
+	callers["developer's unattributed key"] = keys.bindUnattributed(ctx, t, resolver, ws.ID)
 
 	billingPath := "/v1/workspaces/" + ws.ID + "/billing"
 	for who, id := range callers {

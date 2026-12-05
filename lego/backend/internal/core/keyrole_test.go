@@ -19,24 +19,72 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 )
 
-// The workspace relations each role holds, restated from
-// deploy/gitops/authz/model.fga.
-var modelRoleRelations = map[string][]string{
-	"admin":       {RelCanView, RelCanViewLogs, RelCanOperate, RelCanCreate, RelCanViewSensitive, RelCanManageKeys, RelCanManageSSHKeys, RelCanManage, RelCanManageBilling},
-	"developer":   {RelCanView, RelCanViewLogs, RelCanOperate, RelCanCreate, RelCanViewSensitive, RelCanManageKeys, RelCanManageSSHKeys},
-	"contributor": {RelCanView, RelCanViewLogs, RelCanOperate, RelCanManageSSHKeys},
-	"viewer":      {RelCanView, RelCanManageSSHKeys},
-	"billing":     {RelCanView, RelCanManageSSHKeys, RelCanManageBilling},
-}
+// modelPath is the deployed authorization model, from this package's
+// directory.
+const modelPath = "../../../../deploy/gitops/authz/model.fga"
 
-var modelRelations = []string{RelCanView, RelCanViewLogs, RelCanOperate, RelCanCreate, RelCanViewSensitive, RelCanManageKeys, RelCanManageSSHKeys, RelCanManage, RelCanManageBilling}
+// modelRoleRelations is the workspace relations each role holds, and
+// modelRelations every relation some role holds, both read from model.fga
+// rather than restated: a relation the model gives a role later reaches every
+// test here without an edit. A restated table missed can_view_billing and
+// can_view_activity, and so did the ceiling it pinned (w22/043).
+var modelRoleRelations, modelRelations = readModelRoleRelations()
+
+// readModelRoleRelations reads the workspace type's definitions: a role is a
+// relation defined as [user], and it holds each relation whose definition
+// names it as an operand (`define can_view: viewer or … or billing`).
+func readModelRoleRelations() (map[string][]string, []string) {
+	src, err := os.ReadFile(modelPath)
+	if err != nil {
+		panic(fmt.Sprintf("read the authorization model: %v", err))
+	}
+	type definition struct{ name, expr string }
+	var defs []definition
+	inWorkspace := false
+	for line := range strings.Lines(string(src)) {
+		line = strings.TrimSpace(line)
+		if kind, isType := strings.CutPrefix(line, "type "); isType {
+			inWorkspace = kind == "workspace"
+			continue
+		}
+		rest, isDefine := strings.CutPrefix(line, "define ")
+		name, expr, ok := strings.Cut(rest, ":")
+		if inWorkspace && isDefine && ok {
+			defs = append(defs, definition{strings.TrimSpace(name), strings.TrimSpace(expr)})
+		}
+	}
+	roles := map[string][]string{}
+	for _, d := range defs {
+		if d.expr == "[user]" {
+			roles[d.name] = nil
+		}
+	}
+	var relations []string
+	for _, d := range defs {
+		for _, operand := range strings.Split(d.expr, " or ") {
+			if _, isRole := roles[operand]; isRole {
+				roles[operand] = append(roles[operand], d.name)
+				if !slices.Contains(relations, d.name) {
+					relations = append(relations, d.name)
+				}
+			}
+		}
+	}
+	if len(roles["developer"]) == 0 || len(roles["admin"]) == 0 {
+		panic(fmt.Sprintf("%s: no relation names the developer or admin role; the model's shape changed", modelPath))
+	}
+	return roles, relations
+}
 
 // roleModel is OpenFGA's workspace type as role tuples: a subject holds a
 // relation on a workspace when any role tuple it has there grants it. cached
@@ -213,15 +261,27 @@ func TestUnattributedKeyNeverPassesAnAdminRelation(t *testing.T) {
 	b := &Base{Authz: m, Workspace: fakeWorkspace{"key-old": "tea-a"}, KeyCreators: keyCreators{creators: map[string]string{"key-old": ""}}}
 	ctx := keyContext("key-old")
 
-	for _, rel := range []string{RelCanManage, RelCanManageBilling, RelCanJoin, RelCanJoinAsAdmin} {
-		if err := b.AuthorizeOn(ctx, rel, WorkspaceObject("tea-a")); !errors.Is(err, ErrForbidden) {
-			t.Errorf("AuthorizeOn(%s) = %v, want ErrForbidden", rel, err)
+	developer := modelRoleRelations["developer"]
+	for _, rel := range RelCanRelations() {
+		err := b.AuthorizeOn(ctx, rel, WorkspaceObject("tea-a"))
+		switch {
+		case slices.Contains(developer, rel) && err != nil:
+			t.Errorf("AuthorizeOn(%s) = %v, want the Developer binding it always had", rel, err)
+		case !slices.Contains(developer, rel) && !errors.Is(err, ErrForbidden):
+			t.Errorf("AuthorizeOn(%s) = %v, want ErrForbidden: a Developer does not hold it", rel, err)
 		}
 	}
-	for _, rel := range modelRoleRelations["developer"] {
-		if err := b.Authorize(ctx, rel); err != nil {
-			t.Errorf("Authorize(%s) = %v, want the Developer binding it always had", rel, err)
-		}
+}
+
+// I3's ceiling is exactly what model.fga gives a Developer, so a relation the
+// model adds to the Developer reaches a key with no recorded creator too, and
+// one it gives only above the Developer never does. can_view_billing (w9/m620)
+// and can_view_activity (w9/m621) came after the list and were missing from
+// it: such a key was refused its usage, events, deploys and metrics (w22/043).
+func TestUnattributedKeyCeilingIsTheModelsDeveloper(t *testing.T) {
+	want := slices.Sorted(slices.Values(modelRoleRelations["developer"]))
+	if got := slices.Sorted(maps.Keys(unattributedKeyRelations)); !slices.Equal(got, want) {
+		t.Fatalf("unattributedKeyRelations = %v, want the Developer's relations in %s: %v", got, modelPath, want)
 	}
 }
 
