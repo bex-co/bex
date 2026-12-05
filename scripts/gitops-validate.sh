@@ -4232,6 +4232,20 @@ then
   fail=1
 fi
 
+# Argo refuses a whole sync when one object targets a namespace its project
+# does not list, so one such object stalls every operator and bex-api roll
+# (w10/m779: the node fence's kube-node-lease Role).
+echo "==> every namespace config/prod renders into is a bex-platform AppProject destination"
+missing_destinations="$(yq -N 'select(.metadata.namespace != null) | .metadata.namespace' "$tmp/bex-operator-prod.yaml" | sort -u \
+  | while read -r ns; do
+      NS="$ns" yq -e '.spec.destinations[] | select(.server == "https://kubernetes.default.svc" and .namespace == strenv(NS))' \
+        deploy/gitops/base/appproject.yaml >/dev/null 2>&1 || printf '%s ' "$ns"
+    done)"
+if [ -n "$missing_destinations" ]; then
+  echo "FAIL: config/prod renders into namespaces the bex-platform AppProject does not permit: $missing_destinations" >&2
+  fail=1
+fi
+
 kubectl kustomize deploy/gitops/overlays/local >"$tmp/local-gitops.yaml"
 
 echo "==> egress-routed image-pull proxy hardening, service ports, and Cilium policies (w4/m717)"

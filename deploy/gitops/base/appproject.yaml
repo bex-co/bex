@@ -30,6 +30,9 @@ spec:
     - { server: https://kubernetes.default.svc, namespace: default }
     - { server: https://kubernetes.default.svc, namespace: kpack }
     - { server: https://kubernetes.default.svc, namespace: kube-system }
+    # The node fence reads node Leases here, through a get-only Role and its
+    # RoleBinding (lego/operator/config/node-fence/rbac.yaml, w10/m779).
+    - { server: https://kubernetes.default.svc, namespace: kube-node-lease }
     # Local-name bridge used by the production kpack builder to reach Zot.
     - { server: https://kubernetes.default.svc, namespace: local }
     - { server: https://kubernetes.default.svc, namespace: monitoring }
