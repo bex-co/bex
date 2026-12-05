@@ -268,13 +268,14 @@ func TestIdleTimeout(t *testing.T) {
 	}
 	for _, idle := range []int{59, 86401, -1, 1} {
 		_, err := refusingUpstream(t).Create(callerCtx(), CreateRequest{Template: "node", IdleTimeoutSeconds: &idle})
-		wantCode(t, err, "SANDBOX_IDLE_TIMEOUT_INVALID")
+		wantCode(t, err, CodeInvalidIdleTimeoutSeconds)
 	}
 }
 
 // TestIdleTimeoutAgreesAcrossGraphQLAndMCP: GraphQL and MCP create through
-// the same resolve, so an omitted value is 900 and an explicit one is honored
-// and reported on both.
+// the same resolve, so an omitted value is 900, an explicit one is honored
+// and reported on both, and 59 is Render's invalid_idle_timeout_seconds on
+// both (w8/424).
 func TestIdleTimeoutAgreesAcrossGraphQLAndMCP(t *testing.T) {
 	svc, got := recordingUpstream(t)
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -308,7 +309,7 @@ func TestIdleTimeoutAgreesAcrossGraphQLAndMCP(t *testing.T) {
 		RequestString: `mutation { createSandbox(template: "node", idleTimeoutSeconds: 59) { id } }`,
 		Context:       callerCtx(),
 	})
-	if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != "SANDBOX_IDLE_TIMEOUT_INVALID" || res.Errors[0].Extensions["minimumNonZero"] != 60 {
+	if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != CodeInvalidIdleTimeoutSeconds || res.Errors[0].Extensions["minimumNonZero"] != 60 {
 		t.Fatalf("GraphQL refusal = %#v", res.Errors)
 	}
 
@@ -337,7 +338,7 @@ func TestIdleTimeoutAgreesAcrossGraphQLAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !toolRes.IsError || !strings.Contains(toolRes.Content[0].(*mcp.TextContent).Text, "SANDBOX_IDLE_TIMEOUT_INVALID") {
+	if !toolRes.IsError || !strings.Contains(toolRes.Content[0].(*mcp.TextContent).Text, CodeInvalidIdleTimeoutSeconds) {
 		t.Fatalf("MCP refusal = %#v", toolRes.Content)
 	}
 }

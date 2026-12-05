@@ -98,7 +98,7 @@ func resolveIdleTimeout(requested *int) (int, error) {
 	}
 	idle := *requested
 	if idle != 0 && (idle < minIdleTimeout || idle > maxIdleTimeout) {
-		return 0, core.NewBadRequestError("SANDBOX_IDLE_TIMEOUT_INVALID",
+		return 0, core.NewBadRequestError(CodeInvalidIdleTimeoutSeconds,
 			fmt.Sprintf("sandbox idleTimeoutSeconds must be 0 (disabled) or between %d and %d", minIdleTimeout, maxIdleTimeout),
 			map[string]any{"field": "idleTimeoutSeconds", "minimumNonZero": minIdleTimeout, "max": maxIdleTimeout})
 	}

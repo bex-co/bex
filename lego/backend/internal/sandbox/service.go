@@ -459,6 +459,10 @@ const (
 	CodeInvalidSandboxName    = "invalid_sandbox_name"
 	CodeInvalidSandboxPlan    = "invalid_sandbox_plan"
 	CodeInvalidTimeoutSeconds = "invalid_timeout_seconds"
+	// CodeInvalidIdleTimeoutSeconds is named by Render's SDK schema
+	// (render-oss/sdk 691ba3d) but not yet by the pinned OpenAPI, so REST drops
+	// it until a re-pin carries it; GraphQL and MCP answer it now (w8/424).
+	CodeInvalidIdleTimeoutSeconds = "invalid_idle_timeout_seconds"
 )
 
 // maxSandboxName is Render's name bound, in characters.

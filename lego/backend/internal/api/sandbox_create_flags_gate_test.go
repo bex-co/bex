@@ -68,7 +68,7 @@ func TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer(t *testing
 		status                   int
 		code                     string
 	}{
-		{"--idle-timeout 59", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","idleTimeoutSeconds":59}`, 400, "SANDBOX_IDLE_TIMEOUT_INVALID"},
+		{"--idle-timeout 59", http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a","idleTimeoutSeconds":59}`, 400, "invalid_idle_timeout_seconds"},
 		// Groups are served since w22/m311; this server has no control-plane
 		// store, so a request that names one is a named 503, never a create
 		// outside any group and never an unfiltered list.
