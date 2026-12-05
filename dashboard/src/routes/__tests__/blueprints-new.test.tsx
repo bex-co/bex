@@ -577,6 +577,25 @@ describe("NewBlueprintPage", () => {
     expect(router.state.location.pathname).toBe("/blueprints/blp-new1");
   });
 
+  // w1/184: the file is reviewed again on every branch or path edit, and at
+  // 390 px the reviewing reason wraps onto a line of its own, so the bar
+  // keeps that line once a review passes and Deploy does not move.
+  it("keeps the reviewing reason's line in the bar once the review passes", async () => {
+    reposState.repos = [repo()];
+    previewState.preview = validPreview();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByText("acme/hello-go"));
+    expect(await screen.findByText(/parsed successfully/i)).toBeInTheDocument();
+
+    const deploy = screen.getByRole("button", { name: /deploy blueprint/i });
+    expect(deploy).toBeEnabled();
+    expect(deploy).not.toHaveAccessibleDescription();
+    const reserved = screen.getByText("Reviewing the Blueprint file…");
+    expect(reserved).toHaveAttribute("aria-hidden", "true");
+    expect(reserved).toHaveClass("invisible");
+  });
+
   // w21/036: a typed Blueprint name is held to the server's label rule.
   // w10/m375: auto-sync runs only on pushes bex receives, so a repo whose
   // pushes can't reach bex is reviewed with the manual-sync note.

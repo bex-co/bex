@@ -1389,6 +1389,38 @@ describe("NewServicePage", () => {
       );
     });
 
+    // w1/184: the image is checked again on every edit, and at 390 px the
+    // checking reason wraps onto a line of its own, so the bar keeps that
+    // line once a check passes and Deploy does not move.
+    it("keeps the checking reason's line in the bar once the image passes", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(
+        await screen.findByRole("tab", { name: /Existing Image/i }),
+      );
+      const field = screen.getByPlaceholderText(
+        "docker.io/library/nginx:latest",
+      );
+      await user.type(field, "ghcr.io/acme/slow-web:latest");
+      await user.type(screen.getByLabelText("Name"), "image-web");
+      const deploy = screen.getByRole("button", { name: /^Deploy / });
+      expect(deploy).toHaveAccessibleDescription("Checking the image…");
+      const checking = screen.getByText("Checking the image…");
+      expect(checking).not.toHaveAttribute("aria-hidden");
+      const row = checking.parentElement;
+
+      await user.clear(field);
+      await user.type(field, "docker.io/library/nginx:latest");
+      expect(deploy).toBeEnabled();
+      expect(deploy).not.toHaveAccessibleDescription();
+      const reserved = screen.getByText("Checking the image…");
+      expect(reserved).toHaveAttribute("aria-hidden", "true");
+      expect(reserved).toHaveClass("invisible");
+      // In the reason's own place, after the price.
+      expect(reserved.parentElement).toBe(row);
+      expect(row!.lastElementChild).toBe(reserved);
+    });
+
     it("submits an explicit no-credential choice for a public image", async () => {
       const user = userEvent.setup();
       renderPage();

@@ -533,6 +533,10 @@ export function NewBlueprintPage() {
             cancelLabel={t("blueprints.createCancel")}
             onCancel={() => void navigate({ to: "/blueprints" })}
             blocked={blockedReason ? { reason: blockedReason } : null}
+            // The file is reviewed again on every branch or path edit.
+            reserve={
+              sourceValid ? t("blueprints.createBlockedReviewing") : null
+            }
           />
         }
       >

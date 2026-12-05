@@ -329,6 +329,7 @@ export function CreateActionBar({
   onCancel,
   summary,
   blocked,
+  reserve,
 }: {
   submitLabel: string;
   onSubmit: () => void;
@@ -338,11 +339,17 @@ export function CreateActionBar({
   onCancel: () => void;
   summary?: ReactNode;
   blocked?: { reason: string; fieldId?: string | null } | null;
+  /** The reason a check that reruns on edits gives while it runs (the image
+   *  check, the Blueprint review): its line stays, inkless, once the check
+   *  frees Submit, so at phone width, where the reason wraps onto a line of
+   *  its own, Submit does not move each time the check answers. */
+  reserve?: string | null;
 }) {
   const reasonId = useId();
   const held = canSubmit || busy ? null : blocked;
   const blockedReason = held?.reason;
   const blockedFieldId = held?.fieldId;
+  const reserved = blockedReason ? null : reserve;
   return (
     <HydrationFieldset>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -367,7 +374,7 @@ export function CreateActionBar({
         </Button>
         {/* What the choice costs, then — beside it, where the eye already is
             — why Submit is held. */}
-        {summary || blockedReason ? (
+        {summary || blockedReason || reserved ? (
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
             {summary}
             {blockedReason && blockedFieldId ? (
@@ -388,6 +395,10 @@ export function CreateActionBar({
               <p id={reasonId} className="text-muted-foreground">
                 {blockedReason}
               </p>
+            ) : reserved ? (
+              <span aria-hidden className="invisible">
+                {reserved}
+              </span>
             ) : null}
           </div>
         ) : null}

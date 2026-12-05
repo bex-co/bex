@@ -322,6 +322,12 @@ export function NewServicePage({
                 ) : null
               }
               blocked={blocked}
+              // The image is checked again on every edit (w1/184).
+              reserve={
+                shape.isImageSource
+                  ? t("services.createBlockedImageChecking")
+                  : null
+              }
             />
           ) : undefined
         }
