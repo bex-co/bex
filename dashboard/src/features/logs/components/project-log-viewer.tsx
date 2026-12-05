@@ -84,6 +84,9 @@ export interface ProjectLogViewerProps {
   contextHref?: (line: LogLine) => string | undefined;
   /** Injectable SSE factory — threaded through for tests. */
   createEventSource?: EventSourceFactory;
+  /** The view's Region picker (w8/427), at the toolbar's end as on Render;
+   *  null for a project in one region. */
+  regionPicker?: ReactNode;
 }
 
 /**
@@ -109,6 +112,7 @@ export function ProjectLogViewer({
   contextLine,
   contextHref,
   createEventSource,
+  regionPicker,
 }: ProjectLogViewerProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
@@ -152,7 +156,7 @@ export function ProjectLogViewer({
   const customEndMs = logRangeEndMs(range);
   const historyWindow = useLiveRange(
     historyRange(range),
-    JSON.stringify([scope.project, scope.filterDocument, queryFilters]),
+    JSON.stringify([scope, queryFilters]),
     { paused: !live },
   );
   const history = useLogHistory(
@@ -205,12 +209,7 @@ export function ProjectLogViewer({
   // Render's explorer controls (w3/m509): Options, Maximize and the
   // shortcuts, `Shift+L` clearing the lines while the tail is live.
   // The view's identity: what a clear and the paused view's watch reset on.
-  const viewKey = JSON.stringify([
-    scope.project,
-    scope.filterDocument,
-    queryFilters,
-    range,
-  ]);
+  const viewKey = JSON.stringify([scope, queryFilters, range]);
   const cleared = useClearedLines(lines, tailing, viewKey);
   const { explorer, attachList, attachSearch } = useLogExplorer({
     clear: cleared.clear,
@@ -390,6 +389,7 @@ export function ProjectLogViewer({
           canCopy={listShown}
           className={LOG_ACTIONS_CLASS}
         />
+        {regionPicker}
         {picks.length > 0 ? (
           <div className="flex w-full flex-wrap items-center gap-1.5">
             {picks.map((key) => {

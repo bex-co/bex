@@ -17,6 +17,7 @@ limitations under the License.
 package savedsearch
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -135,11 +136,7 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 	if err != nil {
 		return ResolvedScope{}, err
 	}
-	if req.Region != "" {
-		all = slices.DeleteFunc(slices.Clone(all), func(r Resource) bool {
-			return resourcemeta.EffectiveRegion(r.Region) != req.Region
-		})
-	}
+	all = inRegion(all, req.Region)
 
 	var selected []Resource
 	if len(req.Resources) > 0 {
@@ -170,8 +167,8 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 	}
 
 	if req.Region == "" {
-		if regions := scopeRegions(selected); len(regions) > 1 {
-			return ResolvedScope{}, multipleRegionsError(regions)
+		if err := checkOneRegion(selected); err != nil {
+			return ResolvedScope{}, err
 		}
 	}
 	if policy.MaxResources > 0 && len(selected) > policy.MaxResources {
@@ -197,22 +194,90 @@ func tooManyResourcesError(count, limit int) error {
 	)
 }
 
-// scopeRegions is the sorted set of regions resources are in.
-func scopeRegions(resources []Resource) []string {
+// inRegion keeps the resources in region, the region each reads back
+// (resourcemeta.EffectiveRegion, so an unstamped one is in oregon), in their
+// order; "" keeps every one (w8/426).
+func inRegion(resources []Resource, region string) []Resource {
+	if region == "" {
+		return resources
+	}
+	return slices.DeleteFunc(slices.Clone(resources), func(r Resource) bool {
+		return resourcemeta.EffectiveRegion(r.Region) != region
+	})
+}
+
+// OneRegion is what a project view reads of resources (w8/427): those in
+// region when it names one (inRegion), else all of them while they are in one
+// region, and Render's `multiple_regions` when they are not.
+func OneRegion(resources []Resource, region string) ([]Resource, error) {
+	if region != "" {
+		return inRegion(resources, region), nil
+	}
+	return resources, checkOneRegion(resources)
+}
+
+// checkOneRegion is Render's 400 `multiple_regions` for a read whose
+// resources are in more than one region and that names no region to read
+// (w8/426), naming the regions in its params.
+func checkOneRegion(resources []Resource) error {
 	regions := make([]string, 0, len(resources))
 	for _, r := range resources {
 		regions = append(regions, resourcemeta.EffectiveRegion(r.Region))
 	}
 	slices.Sort(regions)
-	return slices.Compact(regions)
-}
-
-func multipleRegionsError(regions []string) error {
+	regions = slices.Compact(regions)
+	if len(regions) < 2 {
+		return nil
+	}
 	return core.NewBadRequestError(
 		MultipleRegionsCode,
 		fmt.Sprintf("the queried resources are in more than one region (%s) — provide region to query one", strings.Join(regions, ", ")),
 		map[string]any{"regions": regions},
 	)
+}
+
+// Regions lists the regions a project's resources are in, as Render's
+// project observability views list and default their Region picker (w8/427,
+// read from its dashboard bundle on 2026-12-02): the region holding the most
+// resources first, ties in the resources' order, and the first is the one a
+// view opens on. Render reads a static site back in its Global region and
+// lists that after every other; bex reads a static site back in its own
+// region, so a region holding nothing but static sites, which a log view
+// never reads, is listed after every region that holds anything else.
+func Regions(resources []Resource) []string {
+	// A region's place: by how many resources a log view reads it holds, then
+	// (for those holding none) by how many static sites.
+	type tally struct {
+		region        string
+		others, sites int
+	}
+	var tallies []*tally
+	byRegion := map[string]*tally{}
+	for _, r := range resources {
+		region := resourcemeta.EffectiveRegion(r.Region)
+		t := byRegion[region]
+		if t == nil {
+			t = &tally{region: region}
+			byRegion[region] = t
+			tallies = append(tallies, t)
+		}
+		if r.ResourceType() == "" {
+			t.sites++
+		} else {
+			t.others++
+		}
+	}
+	slices.SortStableFunc(tallies, func(a, b *tally) int {
+		if c := cmp.Compare(b.others, a.others); c != 0 || a.others > 0 {
+			return c
+		}
+		return cmp.Compare(b.sites, a.sites)
+	})
+	out := make([]string, len(tallies))
+	for i, t := range tallies {
+		out[i] = t.region
+	}
+	return out
 }
 
 func dedupeStrings(in []string) []string {

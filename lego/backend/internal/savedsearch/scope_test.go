@@ -218,3 +218,90 @@ func TestResolveScopeRegion(t *testing.T) {
 		t.Errorf("oregon of the capped project = %v, %v; want [srv-4]", got.IDs, err)
 	}
 }
+
+// TestRegionsOrdersRendersRegionPicker (w8/427): a project view's Region
+// picker lists the regions its resources are in as Render's bundle does
+// (project-metrics-config, 2026-12-02): the region holding the most resources
+// first, ties in the resources' order, with an unstamped resource in oregon.
+// Render reads static sites back in Global, listed last; a bex region holding
+// only static sites is listed after every other the same way, while a static
+// site beside other resources is just another resource of its region.
+func TestRegionsOrdersRendersRegionPicker(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		resources []Resource
+		want      []string
+	}{
+		{"no resources, no regions", nil, []string{}},
+		{"one region", []Resource{{ID: "srv-1", Type: "web_service"}, {ID: "dpg-1", Type: KindPostgres, Region: "oregon"}}, []string{"oregon"}},
+		{"most resources first", []Resource{
+			{ID: "srv-1", Type: "web_service"},
+			{ID: "srv-2", Type: "background_worker", Region: "frankfurt"},
+			{ID: "dpg-1", Type: KindPostgres, Region: "frankfurt"},
+		}, []string{"frankfurt", "oregon"}},
+		{"ties keep the resources' order", []Resource{
+			{ID: "srv-1", Type: "web_service", Region: "virginia"},
+			{ID: "red-1", Type: KindKeyValue, Region: "ohio"},
+			{ID: "srv-2", Type: "cron_job", Region: "ohio"},
+			{ID: "srv-3", Type: "web_service", Region: "virginia"},
+			{ID: "dpg-1", Type: KindPostgres, Region: "singapore"},
+		}, []string{"virginia", "ohio", "singapore"}},
+		{"static sites alone go last, however many", []Resource{
+			{ID: "srv-s1", Type: "static_site", Region: "frankfurt"},
+			{ID: "srv-s2", Type: "static_site", Region: "frankfurt"},
+			{ID: "srv-s3", Type: "static_site", Region: "ohio"},
+			{ID: "srv-1", Type: "web_service"},
+		}, []string{"oregon", "frankfurt", "ohio"}},
+		{"a static site beside others counts with them", []Resource{
+			{ID: "srv-1", Type: "web_service", Region: "frankfurt"},
+			{ID: "srv-s1", Type: "static_site", Region: "oregon"},
+			{ID: "srv-2", Type: "web_service", Region: "oregon"},
+		}, []string{"frankfurt", "oregon"}},
+	} {
+		if got := Regions(tc.resources); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: Regions = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestOneRegion (w8/427): a project view reads a named region's resources in
+// order, all of them while they are in one region, and refuses a read over
+// two regions with Render's multiple_regions naming both.
+func TestOneRegion(t *testing.T) {
+	resources := []Resource{
+		{ID: "srv-unstamped", Type: "web_service"},
+		{ID: "srv-fra", Type: "web_service", Region: "frankfurt"},
+		{ID: "dpg-ore", Type: KindPostgres, Region: "oregon"},
+	}
+	ids := func(rs []Resource) []string {
+		out := []string{}
+		for _, r := range rs {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		resources []Resource
+		region    string
+		want      []string
+	}{
+		{resources, "oregon", []string{"srv-unstamped", "dpg-ore"}},
+		{resources, "frankfurt", []string{"srv-fra"}},
+		{resources, "virginia", []string{}},
+		{resources[:1], "", []string{"srv-unstamped"}},
+		{resources[1:2], "", []string{"srv-fra"}},
+		{nil, "", []string{}},
+	} {
+		got, err := OneRegion(tc.resources, tc.region)
+		if err != nil || !slices.Equal(ids(got), tc.want) {
+			t.Errorf("OneRegion(%v, %q) = %v, %v; want %v", ids(tc.resources), tc.region, ids(got), err, tc.want)
+		}
+	}
+	if len(resources) != 3 || resources[1].ID != "srv-fra" {
+		t.Fatalf("OneRegion changed its input: %v", resources)
+	}
+	var coded *core.CodedError
+	if _, err := OneRegion(resources, ""); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !slices.Equal(coded.Params["regions"].([]string), []string{"frankfurt", "oregon"}) {
+		t.Errorf("OneRegion over two regions = %v, want %s naming frankfurt and oregon", err, MultipleRegionsCode)
+	}
+}

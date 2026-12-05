@@ -117,6 +117,40 @@ describe("useLogHistory with a project scope", () => {
     ]);
   });
 
+  it("reads the region the view's picker names (w8/427), and pages back in it", async () => {
+    mockClientQuery.mockResolvedValueOnce({
+      data: { logs: { ...page.logs, hasMore: false, logs: [] } },
+    });
+    const { result, rerender } = renderHook(
+      (scope: ProjectLogScope) =>
+        useLogHistory(
+          "",
+          EMPTY_LOG_FILTERS,
+          WINDOW,
+          undefined,
+          undefined,
+          scope,
+        ),
+      { initialProps: { ...SCOPE, region: "frankfurt" } },
+    );
+    expect(mockUseQuery.mock.calls.at(-1)?.[1].variables).toMatchObject({
+      project: "prj-observed",
+      region: "frankfurt",
+    });
+    await act(async () => result.current.loadOlder());
+    expect(mockClientQuery.mock.calls[0][0].variables).toMatchObject({
+      project: "prj-observed",
+      region: "frankfurt",
+      endTime: "2026-11-19T00:30:00Z",
+    });
+
+    // Another region is another read.
+    rerender({ ...SCOPE, region: "oregon" });
+    expect(mockUseQuery.mock.calls.at(-1)?.[1].variables).toMatchObject({
+      region: "oregon",
+    });
+  });
+
   it("pages back over the same project scope", async () => {
     mockClientQuery.mockResolvedValueOnce({
       data: { logs: { ...page.logs, hasMore: false, logs: [] } },
@@ -212,6 +246,37 @@ describe("useLiveLogs with a project scope", () => {
     rerender({ ...SCOPE, filterDocument: { filters: [], version: 1 } });
     expect(last).not.toBe(first);
     expect(first?.closed).toBe(true);
+  });
+
+  it("tails the region the view's picker names (w8/427), and reopens on another", () => {
+    const frankfurt: ProjectLogScope = { ...SCOPE, region: "frankfurt" };
+    const { rerender } = renderHook(
+      (scope: ProjectLogScope) =>
+        useLiveLogs({
+          resource: "",
+          project: scope,
+          enabled: true,
+          type: "app",
+          text: "",
+          instance: "",
+          createEventSource: factory,
+        }),
+      { initialProps: frankfurt },
+    );
+    const first = last!;
+    expect(
+      new URL(first.url, "http://dashboard.test").searchParams.get("region"),
+    ).toBe("frankfurt");
+    rerender({ ...SCOPE, region: "oregon" });
+    expect(first.closed).toBe(true);
+    expect(
+      new URL(last!.url, "http://dashboard.test").searchParams.get("region"),
+    ).toBe("oregon");
+    // A project in one region (no picker) names none.
+    rerender(SCOPE);
+    expect(
+      new URL(last!.url, "http://dashboard.test").searchParams.has("region"),
+    ).toBe(false);
   });
 
   it("keeps a resource tail's URL unchanged", () => {

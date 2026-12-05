@@ -84,6 +84,13 @@ fragment SavedSearchFields on SavedSearch {
   filters
 }
 
+# The Region picker of a project's observability views (w8/427): the regions
+# the project's resources are in, the one holding the most first, which is the
+# region a view opens on. A view reads one region at a time, as Render's.
+query ProjectRegions($projectId: String!) {
+  projectRegions(projectId: $projectId)
+}
+
 query SavedSearches($projectId: String!, $type: SavedSearchType) {
   savedSearches(projectId: $projectId, type: $type) {
     ...SavedSearchFields

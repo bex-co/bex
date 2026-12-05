@@ -80,6 +80,19 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			},
 		},
 		"savedSearch": gqlutil.IDVerb(savedSearchGQLType, s.SavedSearch),
+		// The Region picker of a project's observability views (w8/427), a
+		// Bex extension: the regions the project's resources are in, the one
+		// holding the most first, the region a view opens on. Render's
+		// dashboard counts them from its project query's resources.
+		"projectRegions": &graphql.Field{
+			Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))),
+			Args: graphql.FieldConfigArgument{
+				"projectId": gqlutil.ReqArg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.ProjectRegions(p.Context, p.Args["projectId"].(string))
+			},
+		},
 		"projects": &graphql.Field{
 			Type: graphql.NewList(projectGQLType),
 			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{

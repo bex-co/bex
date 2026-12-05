@@ -5,6 +5,11 @@ const koLogs: Record<string, TranslationEntry> = {
     message: "로그 기록 범위",
     description: "Accessible label for the relative log-history range controls",
   },
+  "logs.regionPickerLabel": {
+    message: "리전: {region}",
+    description:
+      "Project observability views (w8/427): accessible name of the Region picker, Render's `Region: <region>`, shown while the project's resources are in more than one region; region is the picked region's display name",
+  },
   "logs.rangeLiveTail": {
     message: "실시간 보기",
     description:

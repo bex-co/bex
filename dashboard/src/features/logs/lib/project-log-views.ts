@@ -1,7 +1,12 @@
 import type { RouterContext } from "@/common/types/router-context";
 import { titleLoaderFetchPolicy } from "@/common/lib/document-head";
+import { prefetchInParallel } from "@/common/lib/prefetch";
 import type { en } from "@/i18n";
-import { SavedSearchesDocument, SavedSearchType } from "@/graphql/definitions";
+import {
+  ProjectRegionsDocument,
+  SavedSearchesDocument,
+  SavedSearchType,
+} from "@/graphql/definitions";
 
 /** The two log view types a project's Observability group shows (w3/m505). */
 export type ProjectLogViewType =
@@ -45,4 +50,28 @@ export async function defaultSavedSearchId(
     })
     .catch(() => undefined);
   return result?.data?.savedSearches.find((view) => view.type === type)?.id;
+}
+
+/**
+ * A view route's loader: warms the project's views, which the page and the
+ * sidebar read, and its regions (w8/427), so the page mounts with its view and
+ * the region it opens on instead of holding its skeleton for another read. A
+ * failed read is the page's to show.
+ */
+export async function warmProjectView(
+  client: RouterContext["client"],
+  projectId: string,
+  type: SavedSearchType,
+  cause: "preload" | "enter" | "stay",
+): Promise<void> {
+  await prefetchInParallel([
+    () => defaultSavedSearchId(client, projectId, type, cause),
+    () =>
+      client.query({
+        query: ProjectRegionsDocument,
+        variables: { projectId },
+        fetchPolicy: titleLoaderFetchPolicy(cause),
+        errorPolicy: "all",
+      }),
+  ]);
 }

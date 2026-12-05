@@ -4,6 +4,7 @@ import { Button } from "@/common/components/ui/button";
 import { PageFrame } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { SavedSearchType } from "@/graphql/definitions";
+import { useProjectViewRegion } from "@/features/projects/hooks/use-project-view-region";
 import { useSavedSearches } from "@/features/projects/hooks/use-saved-searches";
 import type { RangePreset } from "@/features/metrics/lib/range";
 import type { LogRange } from "../lib/log-range";
@@ -13,17 +14,22 @@ import {
   type ProjectLogSearch,
 } from "../lib/project-log-search";
 import { PROJECT_VIEW_TITLE_KEYS } from "../lib/project-log-views";
+import type { ProjectLogScope } from "../types";
 import { ObservabilityViewActions } from "./observability-view-actions";
 import { ObservabilityViewHeader } from "./observability-view-header";
 import { ProjectViewLink } from "./project-view-link";
+import { RegionPicker } from "./region-picker";
 
-/** What a view page's body reads: the view's scope, the time range the
- *  view saves (the range when the URL names none), and the range's writer. */
+/** What a view page's body reads: the view's scope (its region included), the
+ *  time range the view saves (the range when the URL names none), the range's
+ *  writer, and the Region picker for its toolbar (null for a project in one
+ *  region). */
 export interface ProjectViewBody {
   viewId: string;
-  scope: { project: string; filterDocument: Record<string, unknown> };
+  scope: ProjectLogScope;
   viewRange: RangePreset | null;
   onRangeChange: (range: LogRange) => void;
+  regionPicker: ReactNode;
 }
 
 /**
@@ -34,6 +40,10 @@ export interface ProjectViewBody {
  * `timeRange` is the range when the URL names none. A missing view and
  * a failed read are told apart, and the page holds `skeleton` while the views
  * load and while the view it deletes leaves.
+ *
+ * The view reads one region at a time, as Render's (w8/427): the project's
+ * first region (the one holding the most resources) until the Region picker
+ * names another, and the page holds `skeleton` until the regions are known.
  */
 export function ProjectViewPage({
   projectId,
@@ -55,6 +65,7 @@ export function ProjectViewPage({
 }) {
   const { t } = useTranslations();
   const { views, loading, error } = useSavedSearches(projectId);
+  const viewRegion = useProjectViewRegion(projectId);
   // The view this page is deleting: once it leaves the list the page holds
   // its pending state until the next view opens, not "View not found".
   const [leaving, setLeaving] = useState<string | null>(null);
@@ -63,13 +74,18 @@ export function ProjectViewPage({
   );
   const fallbackView = views.find((v) => v.type === viewType);
   // The body's identity: it changes only with the view's own filter document
-  // (the cache keeps that object), not with another view's.
+  // (the cache keeps that object) and its region, not with another view's.
+  const region = viewRegion.region;
   const scope = useMemo(
-    () => view && { project: projectId, filterDocument: view.filters },
-    [view, projectId],
+    () => view && { project: projectId, filterDocument: view.filters, region },
+    [view, projectId, region],
   );
 
-  if (loading || leaving === search.savedSearchId) {
+  if (
+    loading ||
+    leaving === search.savedSearchId ||
+    (view && viewRegion.loading)
+  ) {
     return skeleton;
   }
   if (!view || !scope) {
@@ -112,6 +128,7 @@ export function ProjectViewPage({
           actions={
             <ObservabilityViewActions
               projectId={projectId}
+              region={region}
               view={view}
               onLeaving={setLeaving}
             />
@@ -125,6 +142,15 @@ export function ProjectViewPage({
         viewRange: viewTimeRange(view.filters),
         onRangeChange: (next) =>
           onSearchChange({ ...search, ...projectLogRangeSearch(next) }),
+        // Render draws its picker only while there is a region to switch to.
+        regionPicker:
+          region && viewRegion.regions.length > 1 ? (
+            <RegionPicker
+              regions={viewRegion.regions}
+              region={region}
+              onRegionChange={viewRegion.setRegion}
+            />
+          ) : null,
       })}
     </PageFrame>
   );

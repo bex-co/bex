@@ -26,6 +26,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -64,9 +65,11 @@ const projectLogPageSize = 50
 const DefaultProjectRescopeInterval = 30 * time.Second
 
 // projectView is a project-scoped read: the view type its log type names, the
-// filter document, and the project.
+// filter document, the project, and the region its Region picker names ("":
+// none, which reads only a scope in one region, w8/427).
 type projectView struct {
 	project  string
+	region   string
 	viewType string
 	doc      savedsearch.Document
 }
@@ -77,8 +80,13 @@ type projectView struct {
 // line filters join q, an IS_NOT one as a negated filter (w3/m523). A filter
 // the caller sets beside the same field in the document is refused by name
 // rather than silently widened or narrowed, whichever operator the view uses.
-func newProjectView(project string, rawDoc any, q *LogQuery) (projectView, error) {
-	v := projectView{project: project, viewType: savedsearch.TypeApplicationLogs}
+// region, Render's `region` beside `project` and `filterDocument` (w8/427),
+// is one of Render's regions or "".
+func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectView, error) {
+	if err := resourcemeta.CheckRequestedRegion(region); err != nil {
+		return projectView{}, err
+	}
+	v := projectView{project: project, region: region, viewType: savedsearch.TypeApplicationLogs}
 	switch {
 	case len(q.Types) == 0 || slices.Equal(q.Types, []string{LogTypeApp}):
 		q.Types = []string{LogTypeApp}
@@ -129,12 +137,14 @@ func newProjectView(project string, rawDoc any, q *LogQuery) (projectView, error
 }
 
 // resolveProjectView is the view's scope as the caller may read it: the project's
-// resources the document keeps, each one whose logs the caller may read. A
-// caller without log access to the workspace reads an empty scope, decided by
-// one quiet probe so the denial is not audited once per resource; a resource
-// that then refuses or is gone is dropped. Neither is ever named. A scope
-// above maxProjectLogResources is refused, and Request Logs answers the
-// workspace plan's request-log rule first.
+// resources in the view's region that the document keeps, each one whose logs
+// the caller may read. A caller without log access to the workspace reads an
+// empty scope, decided by one quiet probe so the denial is not audited once
+// per resource; a resource that then refuses or is gone is dropped. Neither is
+// ever named. A view that names no region and keeps resources in more than one
+// is Render's `multiple_regions` (w8/427), a scope above
+// maxProjectLogResources is refused, and Request Logs answers the workspace
+// plan's request-log rule first.
 //
 // A resource in followed is one a live tail already follows: its follower
 // re-checks its access on its own watchdog, so a re-resolution keeps it
@@ -156,7 +166,10 @@ func (s *Service) resolveProjectView(ctx context.Context, v projectView, followe
 			return "", nil, core.NewPlanFeatureError("type", wp.plan, core.FeatureRequestLogs)
 		}
 	}
-	scoped := v.doc.Scope(v.viewType, all)
+	scoped, err := savedsearch.OneRegion(v.doc.Scope(v.viewType, all), v.region)
+	if err != nil {
+		return "", nil, err
+	}
 	if len(scoped) > maxProjectLogResources {
 		return "", nil, core.NewBadRequestError(
 			savedsearch.TooManyResourcesCode,
@@ -331,13 +344,13 @@ func (q LogQuery) forResource(id string) LogQuery {
 	return q
 }
 
-// queryProjectLogPage reads one page of a project view, and the resources it
-// read: what LogList.resources names.
-func (s *Service) queryProjectLogPage(ctx context.Context, project string, rawDoc any, q LogQuery) (logPage, []savedsearch.Resource, error) {
+// queryProjectLogPage reads one page of a project view in one region, and the
+// resources it read: what LogList.resources names.
+func (s *Service) queryProjectLogPage(ctx context.Context, project, region string, rawDoc any, q LogQuery) (logPage, []savedsearch.Resource, error) {
 	// Reached from the GraphQL resolver's closure: the reads record as the
 	// resource read they are.
 	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
-	v, err := newProjectView(project, rawDoc, &q)
+	v, err := newProjectView(project, region, rawDoc, &q)
 	if err != nil {
 		return logPage{}, nil, err
 	}
@@ -367,7 +380,8 @@ const AuditVerbLogLabelValues = "logs.LogLabelValues"
 
 // queryProjectLabelValues lists the values one label takes across a project
 // view's resources (w3/079): Render's logValues(input: {label, logQuery:
-// {project, …}}), which feeds its Edit view's value pickers. The scope is the
+// {project, region, …}}), which feeds its Edit view's value pickers with the
+// region the view's picker names (w8/427). The scope is the
 // view's, resolved and authorized as a page read resolves it, so it reads at
 // most maxProjectLogResources resources and names none the caller may not
 // read. Each resource then answers its own LogLabelValues, eight at a time,
@@ -376,12 +390,12 @@ const AuditVerbLogLabelValues = "logs.LogLabelValues"
 // A datastore, whose lines carry only an instance and a level, adds nothing to
 // another label, and a resource that refuses or is gone by its read adds
 // nothing either.
-func (s *Service) queryProjectLabelValues(ctx context.Context, project string, rawDoc any, label string, q LogQuery) ([]string, error) {
+func (s *Service) queryProjectLabelValues(ctx context.Context, project, region string, rawDoc any, label string, q LogQuery) ([]string, error) {
 	ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
 	if err := checkLabel(label, projectDiscoverableLabels); err != nil {
 		return nil, err
 	}
-	v, err := newProjectView(project, rawDoc, &q)
+	v, err := newProjectView(project, region, rawDoc, &q)
 	if err != nil {
 		return nil, err
 	}

@@ -86,6 +86,7 @@ export function subscribeUrl(opts: {
         }
       : { resource },
   );
+  if (project?.region) params.set("region", project.region);
   if (build) params.set("build", build);
   if (sandbox) params.set("sandbox", sandbox);
   if (type !== LOG_TYPE_ALL) params.set("type", type);
@@ -238,9 +239,7 @@ export function useLiveLogs({
   // The request filters join the identity in the hook (not only via the
   // caller's readerKey): they parameterize the stream itself, so a change
   // must reopen it even for a caller that passes no readerKey (w4/m237).
-  const scopeKey = project
-    ? JSON.stringify([project.project, project.filterDocument])
-    : resource;
+  const scopeKey = project ? JSON.stringify(project) : resource;
   const subKey = `${scopeKey}|${build ?? ""}|${sandbox ?? ""}|${type}|${text}|${textMode}|${instance}|${readerKey}|${requestFilters.level}|${requestFilters.method}|${requestFilters.statusCode}|${requestFilters.path}|${requestFilters.host}`;
   const [buffer, setBuffer] = useState<{ key: string; lines: LogLine[] }>({
     key: subKey,

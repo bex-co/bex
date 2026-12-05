@@ -37,10 +37,13 @@ export interface LogLine {
  * A project observability view's read scope (w3/m505): bex-api resolves the
  * project's resources the view's filter document keeps, server-side, for the
  * history query and the live tail alike — the client never names them.
+ * `region` is the view's Region picker (w8/427): the view reads that region's
+ * resources alone; absent, bex-api reads a project in one region.
  */
 export interface ProjectLogScope {
   project: string;
   filterDocument: Record<string, unknown>;
+  region?: string;
 }
 
 /** One resource a project view read, as `logs(...).resources` lists it. */

@@ -5,6 +5,11 @@ const esLogs: Record<string, TranslationEntry> = {
     message: "Intervalo del historial de logs",
     description: "Accessible label for the relative log-history range controls",
   },
+  "logs.regionPickerLabel": {
+    message: "Región: {region}",
+    description:
+      "Project observability views (w8/427): accessible name of the Region picker, Render's `Region: <region>`, shown while the project's resources are in more than one region; region is the picked region's display name",
+  },
   "logs.rangeLiveTail": {
     message: "En vivo",
     description:

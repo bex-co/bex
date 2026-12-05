@@ -50,10 +50,11 @@ export function ProjectMetricsViewPage({
         skeleton={<ProjectMetricsViewPageSkeleton />}
         iconName="ChartNoAxesCombined"
       >
-        {({ viewId, scope, viewRange, onRangeChange }) => (
+        {({ viewId, scope, viewRange, onRangeChange, regionPicker }) => (
           <ProjectMetricsView
             key={viewId}
             scope={scope}
+            regionPicker={regionPicker}
             range={projectMetricsRange(
               search,
               viewRange ?? DEFAULT_RANGE_PRESET,

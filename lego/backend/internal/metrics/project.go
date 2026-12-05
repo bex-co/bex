@@ -28,6 +28,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -201,9 +202,12 @@ type ProjectMetricQuery struct {
 	// FilterDocument is the view's filter document as decoded JSON; nil is
 	// Render's empty default (every resource of the project).
 	FilterDocument any
-	Metric         string
-	Start, End     time.Time
-	Resolution     time.Duration
+	// Region is the region the view's Region picker names (w8/427), Render's
+	// REGION filter beside PROJECT; "" reads only a view in one region.
+	Region     string
+	Metric     string
+	Start, End time.Time
+	Resolution time.Duration
 	// Quantiles are the http_latency percentiles (empty: the default).
 	Quantiles []float64
 	// GroupBy is a ProjectGroupBy* value; "" is RESOURCE.
@@ -271,6 +275,9 @@ func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (Pro
 	if err := s.checkWindow(q.Start, q.End); err != nil {
 		return ProjectMetrics{}, err
 	}
+	if err := resourcemeta.CheckRequestedRegion(q.Region); err != nil {
+		return ProjectMetrics{}, err
+	}
 	doc := savedsearch.Default()
 	if q.FilterDocument != nil {
 		if doc, err = savedsearch.ParseValue(q.FilterDocument, savedsearch.TypeMetrics); err != nil {
@@ -284,7 +291,13 @@ func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (Pro
 	if err := s.authorizeScopeActivity(ctx, workspace); err != nil {
 		return ProjectMetrics{}, err
 	}
-	scoped := doc.Scope(savedsearch.TypeMetrics, all)
+	// One region at a time, as Render's project metrics read REGION beside
+	// PROJECT and its docs say a project's services "must be in the same
+	// region to appear" (w8/427).
+	scoped, err := savedsearch.OneRegion(doc.Scope(savedsearch.TypeMetrics, all), q.Region)
+	if err != nil {
+		return ProjectMetrics{}, err
+	}
 	if len(scoped) > maxProjectMetricResources {
 		return ProjectMetrics{}, core.NewBadRequestError(ProjectViewTooLargeCode,
 			fmt.Sprintf("%s: this view charts %d resources, and one project metrics query reads at most %d; narrow it with an Environment, Resource or Resource Type filter", core.ErrBadRequest, len(scoped), maxProjectMetricResources),

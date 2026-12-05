@@ -5,6 +5,11 @@ const deLogs: Record<string, TranslationEntry> = {
     message: "Zeitraum des Log-Verlaufs",
     description: "Accessible label for the relative log-history range controls",
   },
+  "logs.regionPickerLabel": {
+    message: "Region: {region}",
+    description:
+      "Project observability views (w8/427): accessible name of the Region picker, Render's `Region: <region>`, shown while the project's resources are in more than one region; region is the picked region's display name",
+  },
   "logs.rangeLiveTail": {
     message: "Live-Tail",
     description:

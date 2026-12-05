@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   useId,
   useMemo,
   useState,
@@ -94,6 +96,10 @@ export type EditViewTarget =
 
 export interface EditViewDialogProps {
   projectId: string;
+  /** The region the open view's picker names (w8/427), which its value
+   *  pickers read, as Render's `logValues` does; absent (New View from the
+   *  sidebar), the project's first region. */
+  region?: string;
   /** Null keeps the dialog closed. */
   target: EditViewTarget | null;
   onOpenChange: (open: boolean) => void;
@@ -110,34 +116,42 @@ export interface EditViewDialogProps {
  */
 export function EditViewDialog({
   projectId,
+  region,
   target,
   onOpenChange,
   onSaved,
 }: EditViewDialogProps) {
   return (
-    <Dialog open={target !== null} onOpenChange={onOpenChange}>
-      {target ? (
-        <DialogContent
-          // One column no wider than the modal: a long typed value (an
-          // instance id) truncates in its chip instead of widening the rows
-          // past the modal's edge on a phone.
-          className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
-          // Render's footer Close is the modal's close; Escape still works.
-          showCloseButton={false}
-        >
-          <EditViewForm
-            // A new target starts from its own state, never the last one's.
-            key={target.kind === "edit" ? target.view.id : `new-${target.type}`}
-            projectId={projectId}
-            target={target}
-            onClose={() => onOpenChange(false)}
-            onSaved={onSaved}
-          />
-        </DialogContent>
-      ) : null}
-    </Dialog>
+    <ViewRegion.Provider value={region}>
+      <Dialog open={target !== null} onOpenChange={onOpenChange}>
+        {target ? (
+          <DialogContent
+            // One column no wider than the modal: a long typed value (an
+            // instance id) truncates in its chip instead of widening the rows
+            // past the modal's edge on a phone.
+            className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
+            // Render's footer Close is the modal's close; Escape still works.
+            showCloseButton={false}
+          >
+            <EditViewForm
+              // A new target starts from its own state, never the last one's.
+              key={
+                target.kind === "edit" ? target.view.id : `new-${target.type}`
+              }
+              projectId={projectId}
+              target={target}
+              onClose={() => onOpenChange(false)}
+              onSaved={onSaved}
+            />
+          </DialogContent>
+        ) : null}
+      </Dialog>
+    </ViewRegion.Provider>
   );
 }
+
+/** The region the dialog's value pickers read (EditViewDialogProps.region). */
+const ViewRegion = createContext<string | undefined>(undefined);
 
 function EditViewForm({
   projectId,
@@ -694,7 +708,12 @@ function DiscoveredValues({
   const { t } = useTranslations();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const discovery = useProjectLogLabelDiscovery(projectId, logLabel, logType);
+  const discovery = useProjectLogLabelDiscovery(
+    projectId,
+    logLabel,
+    logType,
+    useContext(ViewRegion),
+  );
   // A chosen value the logs no longer hold stays listed, so it can be
   // unchecked.
   const options = [

@@ -255,7 +255,7 @@ func TestProjectRequestLogsFollowThePlan(t *testing.T) {
 	}
 
 	svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return "pro", nil })
-	v, err := newProjectView("prj-observed", nil, &LogQuery{Types: []string{LogTypeRequest}})
+	v, err := newProjectView("prj-observed", "", nil, &LogQuery{Types: []string{LogTypeRequest}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestProjectTailRefusesBeforeStreaming(t *testing.T) {
 func TestProjectTailOutlivesAResourceThatIsGone(t *testing.T) {
 	svc, project := projectFixture()
 	svc.ProjectRescopeInterval = time.Hour
-	v, err := newProjectView("prj-observed", nil, &LogQuery{})
+	v, err := newProjectView("prj-observed", "", nil, &LogQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}

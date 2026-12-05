@@ -64,10 +64,11 @@ export function ProjectLogViewPage({
         skeleton={<ProjectLogViewPageSkeleton />}
         iconName="ScrollText"
       >
-        {({ viewId, scope, viewRange, onRangeChange }) => (
+        {({ viewId, scope, viewRange, onRangeChange, regionPicker }) => (
           <ProjectLogViewer
             key={viewId}
             scope={scope}
+            regionPicker={regionPicker}
             logType={viewLogType(viewType)}
             range={projectLogRange(search, viewRange ?? DEFAULT_LOG_RANGE)}
             onRangeChange={onRangeChange}

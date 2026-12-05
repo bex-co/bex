@@ -332,6 +332,10 @@ var projectMetricsQueryInputType = graphql.NewInputObject(graphql.InputObjectCon
 	Fields: graphql.InputObjectConfigFieldMap{
 		"project":        &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 		"filterDocument": &graphql.InputObjectFieldConfig{Type: gqlutil.JSONObject},
+		"region": &graphql.InputObjectFieldConfig{
+			Type:        graphql.String,
+			Description: "The region the view's Region picker names (projectRegions). Omitted reads only a view whose resources are in one region; another is 400 multiple_regions.",
+		},
 		"name": &graphql.InputObjectFieldConfig{
 			Type:        graphql.NewNonNull(graphql.String),
 			Description: "CPU, MEMORY, INSTANCES, HTTP_REQUESTS, HTTP_LATENCY or BANDWIDTH.",
@@ -657,6 +661,7 @@ func projectMetricsQueryFromArgs(raw any) (ProjectMetricQuery, error) {
 	}
 	q := ProjectMetricQuery{FilterDocument: input["filterDocument"], Metric: metric}
 	q.Project, _ = input["project"].(string)
+	q.Region, _ = input["region"].(string)
 	q.GroupBy, _ = input["groupBy"].(string)
 	var err error
 	if q.Start, q.End, q.Resolution, err = windowFromInput(input); err != nil {

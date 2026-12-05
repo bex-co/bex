@@ -9,6 +9,7 @@ import {
   LogLabelValuesDocument,
   ProjectLogLabelValuesDocument,
 } from "@/graphql/definitions";
+import { useProjectRegions } from "@/features/projects/hooks/use-project-regions";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -115,21 +116,35 @@ export interface ProjectLogLabelDiscovery {
 
 /**
  * The values one log label takes across a project's view (w3/079): bex-api's
- * `logLabelValues(project, type)`, as Render's `logValues(input: {label,
- * logQuery: {project}})` feeds its Edit view's value pickers. `logType` picks
- * the view's resources (`app` for Application Logs, `request` for Request
- * Logs); the server reads at most 20 of them, only those the caller may read.
- * One read while a picker is shown, over the same seven days a resource's
- * discovery covers; a reopened picker shows the cached answer and refreshes.
+ * `logLabelValues(project, region, type)`, as Render's `logValues(input:
+ * {label, logQuery: {project, region}})` feeds its Edit view's value pickers.
+ * `logType` picks the view's resources (`app` for Application Logs, `request`
+ * for Request Logs); the server reads at most 20 of them, only those the
+ * caller may read, in `region`: the region the open view's picker names, else
+ * the project's first (w8/427), the one a view opens on. One read while a
+ * picker is shown, over the same seven days a resource's discovery covers; a
+ * reopened picker shows the cached answer and refreshes.
  */
 export function useProjectLogLabelDiscovery(
   project: string,
   label: string,
   logType: string,
+  region?: string,
 ): ProjectLogLabelDiscovery {
   const startTime = discoveryStartTime(useNow(HOUR_MS));
+  const projectRegions = useProjectRegions(project, {
+    skip: region !== undefined,
+  });
   const { data, loading, error } = useQuery(ProjectLogLabelValuesDocument, {
-    variables: { project, label, type: logType, startTime },
+    variables: {
+      project,
+      label,
+      type: logType,
+      startTime,
+      region: region ?? projectRegions.regions[0],
+    },
+    // The project's first region is known before the read names it.
+    skip: region === undefined && projectRegions.loading,
     fetchPolicy: "cache-and-network",
   });
   if (data?.logLabelValues) {

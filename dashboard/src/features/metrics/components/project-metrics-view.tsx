@@ -64,6 +64,9 @@ export interface ProjectMetricsViewProps {
   scope: ProjectMetricsScope;
   range: RangeSelection;
   onRangeChange: (range: RangeSelection) => void;
+  /** The view's Region picker (w8/427), at the toolbar's end as on Render;
+   *  null for a project in one region. */
+  regionPicker?: ReactNode;
 }
 
 /**
@@ -81,6 +84,7 @@ export function ProjectMetricsView({
   scope,
   range,
   onRangeChange,
+  regionPicker,
 }: ProjectMetricsViewProps) {
   const { t } = useTranslations();
   // One live window for every chart, so their x-axes agree; its tick moves
@@ -271,12 +275,13 @@ export function ProjectMetricsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <RangeSelect
           range={range}
           onRangeChange={onRangeChange}
           bound={rangeBound}
         />
+        {regionPicker}
       </div>
       {body}
     </div>

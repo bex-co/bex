@@ -7,7 +7,10 @@ import {
   translatedText,
 } from "@/common/lib/document-head";
 import { ProjectLogViewPage } from "@/features/logs/components/project-log-view-page";
-import { defaultSavedSearchId } from "@/features/logs/lib/project-log-views";
+import {
+  defaultSavedSearchId,
+  warmProjectView,
+} from "@/features/logs/lib/project-log-views";
 import {
   parseProjectLogSearch,
   type ProjectLogSearch,
@@ -43,10 +46,8 @@ export const Route = createFileRoute(
       });
     }
   },
-  // The page and the sidebar read the project's views from the cache this
-  // warms, so the page mounts with its view (its pending state until then).
   loader: async ({ context, params, cause, parentMatchPromise }) => {
-    await defaultSavedSearchId(
+    await warmProjectView(
       context.client,
       params.projectId,
       SavedSearchType.ApplicationLogs,

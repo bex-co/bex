@@ -23,10 +23,14 @@ import { ViewActionButtons } from "./observability-view-header";
  */
 export function ObservabilityViewActions({
   projectId,
+  region,
   view,
   onLeaving,
 }: {
   projectId: string;
+  /** The region the view's picker names (w8/427): Edit view's value pickers
+   *  read it. */
+  region?: string;
   view: SavedSearch;
   /** The view is deleted and about to leave the list: the page holds its
    *  pending state until the next view opens, not "View not found". */
@@ -77,6 +81,7 @@ export function ObservabilityViewActions({
       />
       <EditViewDialog
         projectId={projectId}
+        region={region}
         target={editing ? { kind: "edit", view } : null}
         onOpenChange={setEditing}
       />

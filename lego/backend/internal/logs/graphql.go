@@ -166,7 +166,8 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	logsArgs["limit"] = gqlutil.Arg(graphql.Int)
 	// project + environment + region + filterDocument (w3/m505, w4/m596): read
 	// a project's view or Render's project/environment/region scope; resource
-	// narrows a project when filterDocument is absent.
+	// narrows a project when filterDocument is absent, and region picks the
+	// view's region (w8/427).
 	logsArgs["resource"] = gqlutil.Arg(graphql.String)
 	logsArgs["project"] = gqlutil.Arg(graphql.String)
 	logsArgs["environment"] = gqlutil.Arg(graphql.String)
@@ -208,7 +209,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				if useView {
-					page, resources, err := s.queryProjectLogPage(p.Context, scopeReq.Project, p.Args["filterDocument"], q)
+					page, resources, err := s.queryProjectLogPage(p.Context, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], q)
 					if err != nil {
 						return nil, err
 					}
@@ -278,7 +279,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				label := gqlutil.Str(p.Args, "label")
 				if useView {
-					return s.queryProjectLabelValues(p.Context, scopeReq.Project, p.Args["filterDocument"], label, q)
+					return s.queryProjectLabelValues(p.Context, scopeReq.Project, scopeReq.Region, p.Args["filterDocument"], label, q)
 				}
 				if scopeReq.Project != "" {
 					ctx := core.WithRequestMemo(core.WithAuditVerb(p.Context, AuditVerbLogLabelValues))
@@ -323,8 +324,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 // logScopeFromGQL parses resource/project/environment/region/filterDocument on
 // GraphQL logs() and logLabelValues(). A w3/m505 saved-view read (project with
 // filterDocument, or bare project with no environment/region/resource) keeps
-// the view path; adding environment, region or resource alongside project uses
-// Render's scope rules (w4/m596).
+// the view path, and a view reads the region beside them as Render's
+// `logs(query: {project, region, filterDocument})` does (w8/427); adding
+// environment, region or resource alongside a bare project uses Render's
+// scope rules (w4/m596).
 func logScopeFromGQL(p graphql.ResolveParams, resource string) (savedsearch.ScopeRequest, bool, error) {
 	project, _ := p.Args["project"].(string)
 	env, _ := p.Args["environment"].(string)
@@ -333,8 +336,8 @@ func logScopeFromGQL(p graphql.ResolveParams, resource string) (savedsearch.Scop
 	if hasDoc && project == "" {
 		return savedsearch.ScopeRequest{}, false, fmt.Errorf("%w: filterDocument applies to a project read", core.ErrBadRequest)
 	}
-	if hasDoc && (resource != "" || env != "" || region != "") {
-		return savedsearch.ScopeRequest{}, false, fmt.Errorf("%w: filterDocument cannot be combined with resource, environment, or region", core.ErrBadRequest)
+	if hasDoc && (resource != "" || env != "") {
+		return savedsearch.ScopeRequest{}, false, fmt.Errorf("%w: filterDocument cannot be combined with resource or environment", core.ErrBadRequest)
 	}
 	if project == "" && (env != "" || region != "") {
 		if env != "" {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { ProjectMetricsViewPage } from "../project-metrics-view-page";
 import type { ProjectMetricsViewProps } from "../project-metrics-view";
@@ -27,6 +28,11 @@ vi.mock("@/features/projects/hooks/use-saved-searches", () => ({
     return { ...savedSearches, error: undefined };
   },
 }));
+// The project's regions (w8/427), the one holding the most first.
+const projectRegions = { regions: ["oregon"], loading: false };
+vi.mock("@/features/projects/hooks/use-project-regions", () => ({
+  useProjectRegions: () => projectRegions,
+}));
 vi.mock("@/features/logs/components/observability-view-actions", () => ({
   ObservabilityViewActions: ({ view }: { view: SavedSearch }) => (
     <span>actions for {view.name}</span>
@@ -36,7 +42,12 @@ const viewProps: ProjectMetricsViewProps[] = [];
 vi.mock("../project-metrics-view", () => ({
   ProjectMetricsView: (props: ProjectMetricsViewProps) => {
     viewProps.push(props);
-    return <span>charts</span>;
+    return (
+      <>
+        <span>charts</span>
+        {props.regionPicker}
+      </>
+    );
   },
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -75,6 +86,8 @@ const STAGING = {
 beforeEach(() => {
   viewProps.length = 0;
   useSavedSearches.mockClear();
+  projectRegions.regions = ["oregon"];
+  projectRegions.loading = false;
   savedSearches.loading = false;
   savedSearches.views = [
     view("svs-app", "Application Logs", SavedSearchType.ApplicationLogs),
@@ -99,8 +112,34 @@ describe("ProjectMetricsViewPage", () => {
     expect(props.scope).toEqual({
       project: "prj-observed",
       filterDocument: STAGING,
+      region: "oregon",
     });
     expect(props.range.id).toBe("12h");
+    expect(props.regionPicker).toBeNull();
+  });
+
+  it("charts one region at a time, picked as Render's Region picker picks it (w8/427)", async () => {
+    projectRegions.regions = ["virginia", "frankfurt"];
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <ProjectMetricsViewPage
+        projectId="prj-observed"
+        search={{ savedSearchId: "svs-met" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(viewProps.at(-1)!.scope.region).toBe("virginia");
+    await user.click(
+      screen.getByRole("combobox", { name: "Region: Virginia, USA" }),
+    );
+    await user.click(
+      screen.getByRole("option", { name: "Frankfurt, Germany" }),
+    );
+    expect(viewProps.at(-1)!.scope).toEqual({
+      project: "prj-observed",
+      filterDocument: STAGING,
+      region: "frankfurt",
+    });
   });
 
   it("says a log view's id is not a metrics view, and links the project's own", () => {

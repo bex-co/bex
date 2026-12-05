@@ -11,10 +11,12 @@ import type { LineSeriesInput } from "@/features/metrics/components/svg-line-cha
  * its answer becomes lines, a legend and the notes under a chart.
  */
 
-/** The view a chart reads: the project and the view's filter document. */
+/** The view a chart reads: the project, the view's filter document and the
+ *  region its Region picker names (w8/427). */
 export interface ProjectMetricsScope {
   project: string;
   filterDocument: Record<string, unknown>;
+  region?: string;
 }
 
 /** Render's metrics-view group-by (its dashboard bundle's enum). */

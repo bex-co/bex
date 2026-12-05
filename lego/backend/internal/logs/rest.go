@@ -421,10 +421,11 @@ func resumeTail(r *http.Request, q *LogQuery) {
 
 // projectSubscribe is /v1/logs/subscribe for a project view (w3/m505, a Bex
 // extension: Render's public API has no project tail): `project`, the view's
-// `filterDocument` (JSON, Render's empty default when absent) and `type`
-// (app or request). The scope is resolved and every resource's filters
-// checked before any streaming header, and the whole tail holds one
-// subscription slot; followProject re-resolves the scope while it runs.
+// `filterDocument` (JSON, Render's empty default when absent), `type` (app or
+// request) and the `region` its Region picker names (w8/427). The scope is
+// resolved and every resource's filters checked before any streaming header,
+// and the whole tail holds one subscription slot; followProject re-resolves
+// the scope while it runs.
 func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	if v.Has("resource") {
@@ -448,7 +449,7 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := core.WithRequestMemo(r.Context())
-	view, err := newProjectView(v.Get("project"), rawDoc, &q)
+	view, err := newProjectView(v.Get("project"), v.Get("region"), rawDoc, &q)
 	if err != nil {
 		core.WriteErr(w, err)
 		return

@@ -32,11 +32,14 @@
 # does. The server resolves the view's resources; `type` picks the view (`app`
 # for Application Logs, `request` for Request Logs). `resources` lists what the
 # page read (null for a `resource` read), and each line's `resource` names its
-# own, so a project view labels every line.
+# own, so a project view labels every line. `region` is the view's Region
+# picker (w8/427): the view reads that region's resources alone, as Render's
+# `logs(query: {project, region, filterDocument})` does.
 query Logs(
   $resource: String
   $project: String
   $filterDocument: JSONObject
+  $region: String
   $type: String
   $text: String
   $textMode: String
@@ -57,6 +60,7 @@ query Logs(
     resource: $resource
     project: $project
     filterDocument: $filterDocument
+    region: $region
     type: $type
     text: $text
     textMode: $textMode
@@ -111,20 +115,23 @@ query LogLabelValues($label: String!, $resource: String!, $startTime: String) {
 }
 
 # The same discovery across a project's view (w3/079), as Render's
-# `logValues(input: {label, logQuery: {project, …}})` feeds its Edit view's value
-# pickers: the server resolves the project's resources for the view type (`app`
-# for Application Logs, `request` for Request Logs), at most 20 of them and only
-# those the caller may read, and lists the values their logs hold. An instance
-# keeps its resource's id as its prefix, so the picker names its resource.
+# `logValues(input: {label, logQuery: {project, region, …}})` feeds its Edit
+# view's value pickers: the server resolves the project's resources in the
+# view's region (w8/427) for the view type (`app` for Application Logs,
+# `request` for Request Logs), at most 20 of them and only those the caller may
+# read, and lists the values their logs hold. An instance keeps its resource's
+# id as its prefix, so the picker names its resource.
 query ProjectLogLabelValues(
   $label: String!
   $project: String!
+  $region: String
   $type: String
   $startTime: String
 ) {
   logLabelValues(
     label: $label
     project: $project
+    region: $region
     type: $type
     startTime: $startTime
   )

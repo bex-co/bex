@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { ProjectLogViewPage } from "../project-log-view-page";
 import type { ProjectLogViewType } from "../../lib/project-log-views";
@@ -32,19 +33,31 @@ vi.mock("@/features/projects/hooks/use-saved-searches", () => ({
     return savedSearches;
   },
 }));
+// The project's regions (w8/427), the one holding the most first.
+const projectRegions = { regions: ["oregon"], loading: false };
+vi.mock("@/features/projects/hooks/use-project-regions", () => ({
+  useProjectRegions: () => projectRegions,
+}));
 // The header's view actions (w3/m507) have their own test; here they only
-// show which view they act on, and can report one leaving.
+// show which view they act on and in which region, and can report one
+// leaving.
 const leaving: { report?: (id: string) => void } = {};
 vi.mock("../observability-view-actions", () => ({
   ObservabilityViewActions: ({
     view,
+    region,
     onLeaving,
   }: {
     view: SavedSearch;
+    region?: string;
     onLeaving: (id: string) => void;
   }) => {
     leaving.report = onLeaving;
-    return <span>actions for {view.name}</span>;
+    return (
+      <span>
+        actions for {view.name} in {region}
+      </span>
+    );
   },
 }));
 const viewerProps: ProjectLogViewerProps[] = [];
@@ -52,12 +65,15 @@ vi.mock("../project-log-viewer", () => ({
   ProjectLogViewer: (props: ProjectLogViewerProps) => {
     viewerProps.push(props);
     return (
-      <button
-        type="button"
-        onClick={() => props.onRangeChange(parseRangePreset("24h")!)}
-      >
-        viewer
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() => props.onRangeChange(parseRangePreset("24h")!)}
+        >
+          viewer
+        </button>
+        {props.regionPicker}
+      </>
     );
   },
 }));
@@ -101,6 +117,8 @@ beforeEach(() => {
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
   useSavedSearches.mockClear();
   viewerProps.length = 0;
+  projectRegions.regions = ["oregon"];
+  projectRegions.loading = false;
   savedSearches.loading = false;
   savedSearches.error = undefined;
   savedSearches.views = [
@@ -133,7 +151,13 @@ describe("ProjectLogViewPage", () => {
     expect(props.scope).toEqual({
       project: "prj-observed",
       filterDocument: APP_FILTERS,
+      region: "oregon",
     });
+    // One region: nothing to pick, so no picker, as on Render.
+    expect(props.regionPicker).toBeNull();
+    expect(
+      screen.queryByRole("combobox", { name: /^Region/ }),
+    ).not.toBeInTheDocument();
     expect(props.logType).toBe("app");
     expect(props.range.id).toBe("4h");
 
@@ -144,6 +168,99 @@ describe("ProjectLogViewPage", () => {
       rangeStart: undefined,
       rangeEnd: undefined,
     });
+  });
+
+  it("reads one region at a time, the one holding the most first, as Render's Region picker does (w8/427)", async () => {
+    projectRegions.regions = ["frankfurt", "oregon"];
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-app" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(viewerProps.at(-1)!.scope.region).toBe("frankfurt");
+    expect(
+      screen.getByText("actions for Application Logs in frankfurt"),
+    ).toBeInTheDocument();
+    const picker = screen.getByRole("combobox", {
+      name: "Region: Frankfurt, Germany",
+    });
+
+    await user.click(picker);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Frankfurt, Germany", "Oregon, USA"]);
+    await user.click(screen.getByRole("option", { name: "Oregon, USA" }));
+
+    expect(viewerProps.at(-1)!.scope).toEqual({
+      project: "prj-observed",
+      filterDocument: APP_FILTERS,
+      region: "oregon",
+    });
+    expect(
+      screen.getByRole("combobox", { name: "Region: Oregon, USA" }),
+    ).toBeInTheDocument();
+    // The Edit view's value pickers read the region the view reads.
+    expect(
+      screen.getByText("actions for Application Logs in oregon"),
+    ).toBeInTheDocument();
+  });
+
+  it("reads the project's first region again once the picked one leaves it", async () => {
+    projectRegions.regions = ["frankfurt", "oregon"];
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const page = () => (
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-app" }}
+        onSearchChange={() => undefined}
+      />
+    );
+    const { rerender } = render(page());
+    await user.click(screen.getByRole("combobox", { name: /^Region/ }));
+    await user.click(screen.getByRole("option", { name: "Oregon, USA" }));
+    expect(viewerProps.at(-1)!.scope.region).toBe("oregon");
+
+    // The project's last oregon resource left it.
+    projectRegions.regions = ["frankfurt"];
+    rerender(page());
+    expect(viewerProps.at(-1)!.scope.region).toBe("frankfurt");
+    expect(viewerProps.at(-1)!.regionPicker).toBeNull();
+  });
+
+  it("holds its skeleton until the project's regions are known", () => {
+    projectRegions.loading = true;
+    projectRegions.regions = [];
+    const { container } = render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-app" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(
+      container.querySelector('[data-route-skeleton="project-log-view"]'),
+    ).not.toBeNull();
+    expect(viewerProps).toHaveLength(0);
+  });
+
+  it("reads a project with no resources with no region", () => {
+    projectRegions.regions = [];
+    render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-app" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(viewerProps.at(-1)!.scope.region).toBeUndefined();
+    expect(viewerProps.at(-1)!.regionPicker).toBeNull();
   });
 
   it("lets the URL's range win over the view's", () => {
@@ -239,7 +356,7 @@ describe("ProjectLogViewPage", () => {
       />,
     );
     expect(
-      screen.getByText("actions for Application Logs"),
+      screen.getByText("actions for Application Logs in oregon"),
     ).toBeInTheDocument();
 
     // The trash button deleted the view: it leaves the list before the page

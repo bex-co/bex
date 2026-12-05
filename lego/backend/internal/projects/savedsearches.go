@@ -342,19 +342,26 @@ type projectEnvironmentGetter interface {
 
 // ProjectLogResources is what a project log view can read (w3/m505, ADR010 §
 // Project views): the project's workspace and every service, cron job,
-// Postgres and Key Value in it, with names, types and environments, to a
-// caller who may view the project. Which of them the caller may read the
-// logs of, and which a view's filters keep, is the logs feature's to decide.
+// Postgres and Key Value in it, with names, types, environments and regions,
+// to a caller who may view the project. Which of them the caller may read the
+// logs of, and which a view's filters and Region picker keep (w8/427), is the
+// logs feature's to decide.
 func (s *Service) ProjectLogResources(ctx context.Context, projectID string) (string, []savedsearch.Resource, error) {
-	p, err := s.authorizedProject(ctx, core.RelCanView, projectID)
+	return s.ProjectScopeResources(ctx, projectID, "")
+}
+
+// ProjectRegions is what a project observability view's Region picker offers
+// (w8/427): the regions the project's resources are in, the one holding the
+// most first, which is the region a view opens on (savedsearch.Regions). A
+// project with no resources has none. Render's dashboard counts them from its
+// project query's resources, each with its `region`; bex answers them from
+// the same resources a view reads, to a caller who may view the project.
+func (s *Service) ProjectRegions(ctx context.Context, projectID string) ([]string, error) {
+	_, resources, err := s.ProjectLogResources(ctx, projectID)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	out, err := s.projectResources(ctx, p.TenantID, p.ID)
-	if err != nil {
-		return "", nil, err
-	}
-	return p.TenantID, out, nil
+	return savedsearch.Regions(resources), nil
 }
 
 // ProjectScopeResources resolves the resources of a project, an environment,

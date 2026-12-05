@@ -200,3 +200,170 @@ func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
 	}
 	onlyFrankfurtMetrics("MCP get_metrics")
 }
+
+// TestProjectViewReadsOneRegionAtATime (w8/427): a project's observability
+// views read one region at a time, as Render's Region picker does. A project
+// holding an unstamped (oregon) web service and two frankfurt ones lists
+// frankfurt then oregon to the picker (projectRegions, the region holding the
+// most first), and its Application Logs view (GraphQL logs with a
+// filterDocument), the Edit view's value discovery (logLabelValues), the live
+// tail and the Service Metrics view (projectMetrics) each read only the
+// region they name. With no region the views answer Render's
+// multiple_regions, unless their own filters keep one region.
+func TestProjectViewReadsOneRegionAtATime(t *testing.T) {
+	const ws = "tea-region427"
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-time.Hour).Format(time.RFC3339)
+	end := now.Format(time.RFC3339)
+	prjID := ids.New(ids.Project)
+	oregonID := ids.New(ids.Service)
+	frankfurtID := ids.New(ids.Service)
+	frankfurt2ID := ids.New(ids.Service)
+
+	app := func(name, id, region string) *appv1alpha1.App {
+		a := conformApp(name, id)
+		a.Namespace = ws
+		a.Labels[core.LabelTenant] = ws
+		a.Spec.Type = appv1alpha1.TypeWebService
+		a.Spec.Tier = "starter"
+		if region != "" {
+			a.Annotations = map[string]string{appv1alpha1.AnnotationRegion: region}
+		}
+		return a
+	}
+	oregonApp := app("view-unstamped", oregonID, "")
+	frankfurtApp := app("view-frankfurt", frankfurtID, "frankfurt")
+	frankfurt2App := app("view-frankfurt-2", frankfurt2ID, "frankfurt")
+	appIDs := map[string]string{oregonApp.Name: oregonID, frankfurtApp.Name: frankfurtID, frankfurt2App.Name: frankfurt2ID}
+
+	var mu sync.Mutex
+	var metricApps []string
+	readMetrics := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := slices.Sorted(slices.Values(metricApps))
+		metricApps = nil
+		return slices.Compact(got)
+	}
+	h, _ := serverWith(t,
+		&core.Base{
+			Client:    fakeClient(oregonApp, frankfurtApp, frankfurt2App),
+			Namespace: "default",
+			Workspace: fakeWorkspace{"client-1": ws},
+			Clock:     func() time.Time { return now },
+			Plans:     proPlan(),
+		},
+		Deps{
+			ProjectsStore: regionScopeProjects{
+				project: store.Project{ID: prjID, TenantID: ws, Name: "views"},
+				services: []store.ProjectService{
+					{ID: oregonID, Name: oregonApp.Name, Type: appv1alpha1.TypeWebService},
+					{ID: frankfurtID, Name: frankfurtApp.Name, Type: appv1alpha1.TypeWebService},
+					{ID: frankfurt2ID, Name: frankfurt2App.Name, Type: appv1alpha1.TypeWebService},
+				},
+			},
+			LogHistory: func(_ context.Context, _ string, q logs.LogQuery) ([]logs.LogEntry, error) {
+				return []logs.LogEntry{{
+					Timestamp: now.Add(-10 * time.Minute).Format(time.RFC3339),
+					Message:   "hello from " + q.App,
+					Labels:    map[string]string{"service": q.App, "type": "app", "level": "info", "instance": q.App + "-1"},
+				}}, nil
+			},
+			LogLabelValues: func(_ context.Context, _, _ string, q logs.LogQuery) ([]string, error) {
+				return []string{q.App + "-1"}, nil
+			},
+			ResourceMetricsRange: func(_ context.Context, req metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
+				mu.Lock()
+				metricApps = append(metricApps, appIDs[req.App])
+				mu.Unlock()
+				return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.App + "-1"}, Unit: "cpu", Points: []metrics.MetricPoint{{Timestamp: end, Value: 0.2}}}}, nil
+			},
+			Region:       "fsn1",
+			DashboardURL: "https://dashboard.bex.co",
+		},
+	)
+	gql := func(query string) string {
+		t.Helper()
+		rec := do(t, h, http.MethodPost, "/graphql", testToken, query)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GraphQL %s = %d %s", query, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	reads := func(surface, body string, want ...string) {
+		t.Helper()
+		if strings.Contains(body, `"errors"`) {
+			t.Fatalf("%s = %s", surface, body)
+		}
+		for _, id := range []string{oregonID, frankfurtID, frankfurt2ID} {
+			if strings.Contains(body, id) != slices.Contains(want, id) {
+				t.Fatalf("%s read %s, want exactly %v", surface, body, want)
+			}
+		}
+	}
+	refusesMultipleRegions := func(surface, body string) {
+		t.Helper()
+		if !strings.Contains(body, `"errors"`) || !strings.Contains(body, "multiple_regions") {
+			t.Fatalf("%s with no region = %s, want multiple_regions", surface, body)
+		}
+	}
+
+	// The picker: frankfurt holds two of the three, so it is listed, and a
+	// view opens, first.
+	if body := gql(`{"query":"{ projectRegions(projectId:\"` + prjID + `\") }"}`); !strings.Contains(body, `"projectRegions":["frankfurt","oregon"]`) {
+		t.Fatalf("projectRegions = %s, want [frankfurt oregon]", body)
+	}
+
+	// Application Logs, the view's filter document beside the region.
+	const doc = `filterDocument:{version:1, filters:[]}`
+	window := `, startTime:\"` + start + `\", endTime:\"` + end + `\"`
+	viewLogs := func(args string) string {
+		return gql(`{"query":"{ logs(project:\"` + prjID + `\", type:\"app\", ` + args + window + `){ logs { resource } resources { id } } }"}`)
+	}
+	reads("view logs region=frankfurt", viewLogs(doc+`, region:\"frankfurt\"`), frankfurtID, frankfurt2ID)
+	reads("view logs region=oregon", viewLogs(doc+`, region:\"oregon\"`), oregonID)
+	refusesMultipleRegions("view logs", viewLogs(doc))
+	refusesMultipleRegions("a bare project view", gql(`{"query":"{ logs(project:\"`+prjID+`\"`+window+`){ logs { resource } } }"}`))
+	if body := viewLogs(doc + `, region:\"fsn1\"`); !strings.Contains(body, `"errors"`) || !strings.Contains(body, "region must be one of") {
+		t.Fatalf("view logs region=fsn1 = %s, want Render's region refusal", body)
+	}
+	// A view whose own filters keep one region reads it with no region.
+	frankfurtOnly := `filterDocument:{version:1, filters:[{field:\"RESOURCE\", operator:\"IS\", values:[\"` + frankfurtID + `\"]}]}`
+	reads("a one-region view with no region", viewLogs(frankfurtOnly), frankfurtID)
+	// ... and in another region it reads nothing.
+	reads("a frankfurt view with region=oregon", viewLogs(frankfurtOnly+`, region:\"oregon\"`))
+
+	// The Edit view's value discovery: Render's logValues reads the
+	// project in the picked region.
+	values := func(args string) string {
+		return gql(`{"query":"{ logLabelValues(label:\"instance\", project:\"` + prjID + `\", type:\"app\"` + args + window + `) }"}`)
+	}
+	reads("logLabelValues region=oregon", values(`, region:\"oregon\"`), oregonID)
+	reads("view logLabelValues region=frankfurt", values(`, `+doc+`, region:\"frankfurt\"`), frankfurtID, frankfurt2ID)
+	refusesMultipleRegions("logLabelValues", values(""))
+
+	// The live tail refuses a view over two regions, or a region outside
+	// Render's, before it streams.
+	tail := "/v1/logs/subscribe?project=" + prjID + "&type=app&filterDocument=%7B%22version%22%3A1%2C%22filters%22%3A%5B%5D%7D"
+	if w := conformDo(t, h, http.MethodGet, tail, "", http.StatusBadRequest); !strings.Contains(w.Body.String(), `"code":"multiple_regions"`) {
+		t.Fatalf("project tail with no region = %s, want multiple_regions", w.Body.String())
+	}
+	conformDo(t, h, http.MethodGet, tail+"&region=fsn1", "", http.StatusBadRequest)
+
+	// Service Metrics.
+	metricsBody := func(region string) string {
+		return gql(`{"query":"{ projectMetrics(query:{project:\"` + prjID + `\", name:\"CPU\", start:\"` + start + `\", end:\"` + end + `\"` + region + `}){ resources { id status } } }"}`)
+	}
+	reads("projectMetrics region=frankfurt", metricsBody(`, region:\"frankfurt\"`), frankfurtID, frankfurt2ID)
+	if got := readMetrics(); !slices.Equal(got, []string{frankfurtID, frankfurt2ID}) && !slices.Equal(got, []string{frankfurt2ID, frankfurtID}) {
+		t.Fatalf("projectMetrics region=frankfurt read %v", got)
+	}
+	reads("projectMetrics region=oregon", metricsBody(`, region:\"oregon\"`), oregonID)
+	if got := readMetrics(); !slices.Equal(got, []string{oregonID}) {
+		t.Fatalf("projectMetrics region=oregon read %v", got)
+	}
+	refusesMultipleRegions("projectMetrics", metricsBody(""))
+	if got := readMetrics(); len(got) != 0 {
+		t.Fatalf("a refused projectMetrics read %v", got)
+	}
+}

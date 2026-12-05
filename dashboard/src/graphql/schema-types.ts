@@ -5046,6 +5046,8 @@ export type ProjectMetricsQueryInput = {
   name: Scalars['String']['input'];
   parameters?: InputMaybe<Array<InputMaybe<MetricsParameterInput>>>;
   project: Scalars['String']['input'];
+  /** The region the view's Region picker names (projectRegions). Omitted reads only a view whose resources are in one region; another is 400 multiple_regions. */
+  region?: InputMaybe<Scalars['String']['input']>;
   resolution?: InputMaybe<Scalars['Int']['input']>;
   start?: InputMaybe<Scalars['String']['input']>;
 };
@@ -5310,6 +5312,7 @@ export type Query = {
   postgresAdminApps: Maybe<Array<Maybe<PostgresAdminApp>>>;
   project: Maybe<Project>;
   projectMetrics: Maybe<ProjectMetrics>;
+  projectRegions: Array<Scalars['String']['output']>;
   projects: Maybe<Array<Maybe<Project>>>;
   pushEventUrgencies: Array<PushEventUrgency>;
   pushNotificationSettings: Maybe<PushNotificationSettings>;
@@ -6136,6 +6139,11 @@ export type QueryProjectArgs = {
 
 export type QueryProjectMetricsArgs = {
   query: ProjectMetricsQueryInput;
+};
+
+
+export type QueryProjectRegionsArgs = {
+  projectId: Scalars['String']['input'];
 };
 
 

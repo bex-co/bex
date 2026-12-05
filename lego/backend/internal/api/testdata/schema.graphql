@@ -2672,6 +2672,7 @@ input ProjectMetricsQueryInput {
   name: String!
   parameters: [MetricsParameterInput]
   project: String!
+  region: String
   resolution: Int
   start: String
 }
@@ -2908,6 +2909,7 @@ type Query {
   postgresAdminApps(databaseId: String!): [PostgresAdminApp]
   project(id: String!): Project
   projectMetrics(query: ProjectMetricsQueryInput!): ProjectMetrics
+  projectRegions(projectId: String!): [String!]!
   projects(cursor: String, limit: Int, ownerId: String!): [Project]
   pushEventUrgencies: [PushEventUrgency!]!
   pushNotificationSettings: PushNotificationSettings

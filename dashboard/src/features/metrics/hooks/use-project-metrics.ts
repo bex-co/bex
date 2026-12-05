@@ -64,6 +64,7 @@ export function useProjectMetrics(
       query: {
         project: scope.project,
         filterDocument: scope.filterDocument,
+        region: scope.region,
         name: RENDER_METRIC_NAMES[metric],
         start: startTime,
         end: endTime,
