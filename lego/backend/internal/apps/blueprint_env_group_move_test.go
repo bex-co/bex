@@ -20,6 +20,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // A Blueprint plan refuses a group move its apply would refuse: moving an
@@ -100,7 +102,12 @@ func strandTestStack(t *testing.T) (*Service, context.Context) {
 	return svc, ctx
 }
 
-func strandRefusal(t *testing.T, svc *Service, ctx context.Context, manifest string) string {
+// strandRefusal validates manifest and returns its one refusal's message,
+// failing unless the refusal carries code: the apply's
+// ENV_GROUP_MOVE_LINKED_SERVICES while a linked service stays in the group's
+// environment (w1/191), its ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES while one
+// lands anywhere else but the group's target.
+func strandRefusal(t *testing.T, svc *Service, ctx context.Context, manifest, code string) string {
 	t.Helper()
 	v, err := svc.ValidateBlueprint(ctx, "tea-a", manifest, "")
 	if err != nil {
@@ -112,8 +119,8 @@ func strandRefusal(t *testing.T, svc *Service, ctx context.Context, manifest str
 	// The plan carries the apply's code, so callers match one refusal on
 	// both sides (the apply side is pinned by
 	// TestGroupMoveFollowsTheStoredServiceEnvironment).
-	if v.Errors[0].Code != "ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES" {
-		t.Fatalf("refusal code = %q, want the apply's ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES", v.Errors[0].Code)
+	if v.Errors[0].Code != code {
+		t.Fatalf("refusal code = %q, want the apply's %s", v.Errors[0].Code, code)
 	}
 	return v.Errors[0].Error
 }
@@ -124,11 +131,11 @@ func TestValidateBlueprintRefusesStrandedEnvGroupMove(t *testing.T) {
 	// The repro: only the group moves, its linked service stays behind.
 	// First with the service re-declared where it is, then with the service
 	// out of the file entirely: both strand the same link.
-	msg := strandRefusal(t, svc, ctx, splitPlacement("staging", "production"))
-	if !strings.Contains(msg, "web") {
-		t.Fatalf("stranded move refused with %q, want it to name the stranded service", msg)
+	msg := strandRefusal(t, svc, ctx, splitPlacement("staging", "production"), core.CodeEnvGroupMoveLinkedServices)
+	if !strings.Contains(msg, "web") || !strings.Contains(msg, "shop / staging") {
+		t.Fatalf("stranded move refused with %q, want it to name the service and where it stays", msg)
 	}
-	msg = strandRefusal(t, svc, ctx, splitPlacement("", "production"))
+	msg = strandRefusal(t, svc, ctx, splitPlacement("", "production"), core.CodeEnvGroupMoveLinkedServices)
 	if !strings.Contains(msg, "web") {
 		t.Fatalf("stranded move refused with %q, want it to name the stranded service", msg)
 	}
@@ -173,7 +180,7 @@ func TestValidateBlueprintRefusesEnvGroupMovePastItsService(t *testing.T) {
             plan: starter
             envVars:
               - {fromGroup: cfg}
-`)
+`, "ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES")
 	if !strings.Contains(msg, "web") {
 		t.Fatalf("divergent move refused with %q, want it to name the stranded service", msg)
 	}
@@ -185,7 +192,7 @@ func TestValidateBlueprintRefusesGroupMoveIntoNewEnvironment(t *testing.T) {
 	// The target environment does not exist yet: the apply creates it and
 	// then refuses the group onto it while the service stays. The plan must
 	// refuse, not list a create plus a move the sync cannot finish.
-	msg := strandRefusal(t, svc, ctx, splitPlacement("staging", "qa"))
+	msg := strandRefusal(t, svc, ctx, splitPlacement("staging", "qa"), core.CodeEnvGroupMoveLinkedServices)
 	if !strings.Contains(msg, "web") {
 		t.Fatalf("move into a new environment refused with %q, want it to name the stranded service", msg)
 	}
@@ -222,7 +229,7 @@ func TestValidateBlueprintGroupMoveWithoutLinksStillPlans(t *testing.T) {
     image: {url: nginx:1}
     plan: starter
 `, "shop", "staging"))
-	msg := strandRefusal(t, svc, ctx, splitPlacement("staging", "production"))
+	msg := strandRefusal(t, svc, ctx, splitPlacement("staging", "production"), core.CodeEnvGroupMoveLinkedServices)
 	if !strings.Contains(msg, "web") {
 		t.Fatalf("newly linked move refused with %q, want it to name the stranded service", msg)
 	}

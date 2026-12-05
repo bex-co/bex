@@ -786,6 +786,34 @@ describe("useEnvGroupMutations", () => {
     expect(refetch).toHaveBeenCalled();
   });
 
+  // w1/191: Render's server refuses moving a group out of its environment
+  // while a service there links it, and its dashboard words the refusal.
+  it("says in Render's words why a linked service keeps a group where it is", async () => {
+    const mutate = vi.fn().mockRejectedValueOnce(
+      codedGraphQLError("ENV_GROUP_MOVE_LINKED_SERVICES", {
+        serviceIds: ["srv-1"],
+      }),
+    );
+    mockUseMutation.mockImplementation(() => [mutate]);
+    const refetch = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useEnvGroupMutations(refetch));
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.moveGroup("eg1", null);
+    });
+
+    expect(ok).toBe(false);
+    expect(mutate).toHaveBeenCalledWith({
+      variables: { id: "eg1", environmentId: "" },
+    });
+    expect(toastError).toHaveBeenLastCalledWith("Couldn't move the group", {
+      description:
+        "Cannot move environment group since it has linked services in this environment. Consider cloning the environment group into the environment instead.",
+    });
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
   it("invalidates the destination list after a server-side clone", async () => {
     const mutate = vi.fn().mockResolvedValue({
       data: { cloneEnvGroup: { id: "eg-clone" } },

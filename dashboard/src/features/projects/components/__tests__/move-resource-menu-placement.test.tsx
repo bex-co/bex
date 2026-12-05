@@ -48,8 +48,9 @@ vi.mock("@/features/workspaces/context/hooks", async () => {
   return mockWorkspaceContext();
 });
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } =
-    await import("@/test/mocks/resource-actions");
+  const { mockAllowedResourceActions } = await import(
+    "@/test/mocks/resource-actions"
+  );
   return mockAllowedResourceActions();
 });
 vi.mock("@/features/environments/components/environment-menu", () => ({
@@ -57,12 +58,15 @@ vi.mock("@/features/environments/components/environment-menu", () => ({
 }));
 // Each row is its name and the kind's real row menu.
 vi.mock("@/features/projects/components/resource-table", async () => {
-  const { ServiceRowActions } =
-    await import("@/features/services/components/service-row-actions");
-  const { DatabaseRowActions } =
-    await import("@/features/databases/components/database-row-actions");
-  const { KeyValueRowActions } =
-    await import("@/features/keyvalue/components/key-value-row-actions");
+  const { ServiceRowActions } = await import(
+    "@/features/services/components/service-row-actions"
+  );
+  const { DatabaseRowActions } = await import(
+    "@/features/databases/components/database-row-actions"
+  );
+  const { KeyValueRowActions } = await import(
+    "@/features/keyvalue/components/key-value-row-actions"
+  );
   const actions = (row: ResourceRow) => {
     if (row.service) {
       return (
@@ -388,42 +392,28 @@ describe("a row's Move that does not go through", () => {
     expect(rows("staging")).toContain("api");
   });
 
-  it("asks before it leaves a linked env group behind, and moves on Move anyway (w4/m238)", async () => {
-    server.envGroups.secrets = {
-      name: "secrets",
-      environmentId: "staging",
-      serviceLinks: ["api"],
-    };
-    server.environments.staging.envGroupIds.push("secrets");
+  it("asks nothing first, and says in Render's words why an env group's link keeps it (w1/191)", async () => {
+    server.intercept = (op) =>
+      op === "SetEnvironmentServices"
+        ? {
+            error: codedGraphQLError("SERVICE_MOVE_LINKED_ENV_GROUPS", {
+              serviceIds: ["api"],
+              envGroupIds: ["secrets"],
+            }),
+          }
+        : undefined;
     const user = setupUser();
     await renderPages();
     await moveRow(user, "staging", "api", ["Move", "tools", "ops"]);
 
-    const dialog = await screen.findByRole("alertdialog", {
-      name: "This move leaves linked groups behind",
-    });
-    expect(server.writes()).toEqual([]);
-    await user.click(
-      within(dialog).getByRole("button", { name: "Move anyway" }),
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+        "Cannot move service with linked environment groups. Consider creating a new service instead.",
+      ),
     );
-    await waitFor(() => expect(rows("ops")).toContain("api"));
-    expect(server.writes()).toEqual([
-      ["SetEnvironmentServices", ["cron", "api"]],
-    ]);
-  });
-
-  it("does not ask when the service moves to its linked group's environment", async () => {
-    server.envGroups.secrets = {
-      name: "secrets",
-      environmentId: "ops",
-      serviceLinks: ["api"],
-    };
-    server.environments.ops.envGroupIds.push("secrets");
-    const user = setupUser();
-    await renderPages();
-    await moveRow(user, "staging", "api", ["Move", "tools", "ops"]);
-
-    await waitFor(() => expect(rows("ops")).toContain("api"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(rows("staging")).toContain("api");
+    expect(server.environments.staging.serviceIds).toContain("api");
   });
 });

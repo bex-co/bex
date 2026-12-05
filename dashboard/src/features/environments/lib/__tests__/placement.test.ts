@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import type { Translate } from "@/common/hooks/use-translations";
+import { codedGraphQLError } from "@/test/mocks/apollo";
 import {
+  ENV_GROUP_MOVE_LINKED_SERVICES_CODE,
   PROTECTED_PLACEMENT_CODE,
+  SERVICE_MOVE_LINKED_ENV_GROUPS_CODE,
   aclBearing,
   placementErrorMessage,
+  servicesHeldByEnvGroups,
 } from "../placement";
 
 const env = (over: Partial<EnvironmentView>) =>
@@ -59,6 +63,24 @@ describe("placementErrorMessage", () => {
     ).toBe("t:environments.protectedPlacementAdminOnly");
   });
 
+  // w1/191: Render's dashboard words each env group link refusal itself.
+  it("words the env group link refusals as Render's dashboard does", () => {
+    expect(
+      placementErrorMessage(
+        codedGraphQLError(SERVICE_MOVE_LINKED_ENV_GROUPS_CODE),
+        "generic",
+        t,
+      ),
+    ).toBe("t:environments.moveLinkedEnvGroups");
+    expect(
+      placementErrorMessage(
+        codedGraphQLError(ENV_GROUP_MOVE_LINKED_SERVICES_CODE),
+        "generic",
+        t,
+      ),
+    ).toBe("t:environments.envGroupMoveLinkedServices");
+  });
+
   it("keeps any other refusal's own words, and the generic copy otherwise", () => {
     expect(
       placementErrorMessage(refusal("CONFLICT", "name taken"), "generic", t),
@@ -66,5 +88,29 @@ describe("placementErrorMessage", () => {
     expect(
       placementErrorMessage(new Error("Failed to fetch"), "generic", t),
     ).toBe("generic");
+  });
+});
+
+// w1/191: only the services the refusal names are held; the rest of its write
+// may go again without them.
+describe("servicesHeldByEnvGroups", () => {
+  it("reads the services a linked env group refusal names", () => {
+    expect([
+      ...servicesHeldByEnvGroups(
+        codedGraphQLError(SERVICE_MOVE_LINKED_ENV_GROUPS_CODE, {
+          serviceIds: ["srv-a", 7, "srv-b"],
+          envGroupIds: ["evg-1"],
+        }),
+      ),
+    ]).toEqual(["srv-a", "srv-b"]);
+  });
+
+  it("holds nothing for any other refusal", () => {
+    expect(
+      servicesHeldByEnvGroups(
+        codedGraphQLError(PROTECTED_PLACEMENT_CODE, { serviceIds: ["srv-a"] }),
+      ).size,
+    ).toBe(0);
+    expect(servicesHeldByEnvGroups(new Error("Failed to fetch")).size).toBe(0);
   });
 });

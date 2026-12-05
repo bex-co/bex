@@ -211,32 +211,6 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast after several resources left their project; {project} links to its page",
   },
-  "environments.strandedMoveTitle": {
-    message: "この移動により、リンクされたグループが取り残されます",
-    description:
-      "Confirmation title shown before a move that strands an environment-scoped group link (w4/m238)",
-  },
-  "environments.strandedMoveBody": {
-    message:
-      "これらの環境グループは、移動するサービスにリンクされたままとなり、グループのリンクを解除するか移動するまで、変数とファイルが引き続き適用されます:",
-    description:
-      "Confirmation body: the stranded groups keep feeding the service after the move",
-  },
-  "environments.strandedMoveConfirm": {
-    message: "このまま移動",
-    description: "Confirm button on the stranded-groups move confirmation",
-  },
-  "environments.strandedScopeWorkspace": {
-    message: "ワークスペース",
-    description:
-      "Scope label for a stranded group that is scoped to the whole workspace",
-  },
-  "environments.strandedScopeUnknown": {
-    message:
-      "リンクされた環境グループをまだ確認できませんでした。一覧の読み込みを待ってから、もう一度お試しください。",
-    description:
-      "Toast shown when a move is attempted before the group/scope reads resolve",
-  },
   "environments.assignError": {
     message: "「{name}」のサービスを更新できませんでした。",
     description: "Toast shown when updating an environment's services fails",
@@ -405,6 +379,18 @@ const jaEnvironments: Record<string, TranslationEntry> = {
       "保護された環境にリソースを作成したり、その環境へ、またはその環境から移動したりできるのは、管理者のみです。",
     description:
       "Why a create or move control that targets (or leaves) a protected environment is disabled for a non-admin, and the message for the same server refusal (w3/m281)",
+  },
+  "environments.moveLinkedEnvGroups": {
+    message:
+      "環境グループがリンクされているサービスは移動できません。代わりに新しいサービスを作成してください。",
+    description:
+      "Render's words for bex-api's refusal to move a service out of an environment while an env group there links it (SERVICE_MOVE_LINKED_ENV_GROUPS, w1/191)",
+  },
+  "environments.envGroupMoveLinkedServices": {
+    message:
+      "この環境にリンクされたサービスがあるため、環境グループを移動できません。代わりに環境グループを移動先の環境に複製してください。",
+    description:
+      "Render's words for bex-api's refusal to move an env group out of its environment while a service there links it (ENV_GROUP_MOVE_LINKED_SERVICES, w1/191)",
   },
   "environments.protectedOptionAdminOnly": {
     message: "{environment}（管理者のみ）",

@@ -93,16 +93,24 @@ func (g *orderedEnvGroups) WithInitialEnvGroups(ctx context.Context, names []str
 
 func (g *orderedEnvGroups) SetGroupEnvironment(ctx context.Context, name, environmentID string) error {
 	g.calls = append(g.calls, "move "+name+"->"+environmentID)
-	if environmentID != "" {
-		for _, link := range g.links {
-			lname, ref, _ := strings.Cut(link, "->")
-			if lname != name {
-				continue
-			}
-			if got := g.serviceEnv(ref); got != environmentID {
-				return scopingRefusal("ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES")
-			}
+	// A service linked in the group's environment holds it there first
+	// (w1/191); otherwise every link must be in the target.
+	from, incompatible := g.groupEnv(name), false
+	for _, link := range g.links {
+		lname, ref, _ := strings.Cut(link, "->")
+		if lname != name {
+			continue
 		}
+		got := g.serviceEnv(ref)
+		if from != "" && from != environmentID && got == from {
+			return scopingRefusal(core.CodeEnvGroupMoveLinkedServices)
+		}
+		if environmentID != "" && got != environmentID {
+			incompatible = true
+		}
+	}
+	if incompatible {
+		return scopingRefusal("ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES")
 	}
 	return g.fakeEnvGroups.SetGroupEnvironment(ctx, name, environmentID)
 }

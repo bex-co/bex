@@ -171,7 +171,8 @@ func placementChanges(before, after []servicePlacement) []core.ServicePlacementC
 // the diff is then exactly what commits, with no concurrent move able to stale
 // a source or slip in a row the diff misses. exit, when set, vets the
 // environments the diff leaves before commit; a refusal rolls it all back
-// (w4/m232).
+// (w4/m232). So does a service the diff takes out of an environment whose env
+// group links it (w1/191).
 func placementDiffAround(ctx context.Context, tx pgx.Tx, pivotColumn, pivotID, tenantID string, serviceIDs []string, mutate func(locked []string) error, exit core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error) {
 	before, err := queryServicePlacements(ctx, tx,
 		// A build source carrier is never a project or environment member
@@ -206,7 +207,42 @@ func placementDiffAround(ctx context.Context, tx pgx.Tx, pivotColumn, pivotID, t
 			return nil, err
 		}
 	}
+	if err := refuseLinkedEnvGroupExits(ctx, tx, changes); err != nil {
+		return nil, err
+	}
 	return changes, nil
+}
+
+// refuseLinkedEnvGroupExits refuses a placement diff that takes a service out
+// of an environment while an env group scoped to that environment links it, as
+// Render's server refuses it (w1/191): the group stays behind, so the moved
+// service would run another environment's configuration. A workspace group
+// links any service, so it never holds one. A link names the service's srv- id,
+// or its name for a link older than stable ids.
+func refuseLinkedEnvGroupExits(ctx context.Context, tx pgx.Tx, changes []core.ServicePlacementChange) error {
+	var ids, names, environments []string
+	for _, c := range changes {
+		if c.EnvironmentFrom == nil || *c.EnvironmentFrom == "" || equalStringPtrs(c.EnvironmentFrom, c.EnvironmentTo) {
+			continue
+		}
+		ids = append(ids, c.ServiceID)
+		names = append(names, c.ServiceName)
+		environments = append(environments, *c.EnvironmentFrom)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var services, groups []string
+	err := tx.QueryRow(ctx,
+		`SELECT COALESCE(array_agg(DISTINCT c.id ORDER BY c.id), '{}'), COALESCE(array_agg(DISTINCT g.id ORDER BY g.id), '{}')
+		 FROM unnest($1::text[], $2::text[], $3::text[]) AS c(id, name, environment_id)
+		 JOIN env_groups g ON g.environment_id = c.environment_id
+		  AND (c.id = ANY(g.service_links) OR c.name = ANY(g.service_links))`,
+		ids, names, environments).Scan(&services, &groups)
+	if err != nil || len(services) == 0 {
+		return err
+	}
+	return core.NewServiceMoveLinkedEnvGroupsError(services, groups)
 }
 
 // SetProjectServices replaces the full list of services in a project

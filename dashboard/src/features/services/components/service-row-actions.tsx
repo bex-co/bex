@@ -9,7 +9,6 @@ import {
 } from "@/common/components/ui/dropdown-menu.tsx";
 import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
 import { toServiceRow } from "@/features/projects/hooks/use-grouped-resources";
-import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
@@ -27,13 +26,6 @@ import {
   type ActionConfirmBinding,
 } from "@/features/capabilities/hooks/use-bound-action-confirm";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
-import { toast } from "sonner";
-import { useStrandedLinkGuard } from "@/features/env-groups/hooks/use-stranded-link-guard";
-import { strandedPromptItems } from "@/features/env-groups/lib/stranded";
-import {
-  StrandedGroupsConfirmDialog,
-  type StrandedGroupPromptItem,
-} from "@/features/environments/components/stranded-groups-confirm-dialog";
 import {
   projectionReason,
   type ResourceActionId,
@@ -52,7 +44,8 @@ function rowActionFor(action: ResourceActionId): RowLifecycleAction | null {
 
 function suspendConfirmBodyKey(service: ServiceView): keyof typeof en {
   if (isCron(service)) return "services.suspendCronDescription";
-  if (service.type === "static_site") return "services.confirmSuspendBodyStatic";
+  if (service.type === "static_site")
+    return "services.confirmSuspendBodyStatic";
   return !publiclyRoutable(service.type)
     ? "services.confirmSuspendBodyNoUrl"
     : "services.confirmSuspendBody";
@@ -101,40 +94,12 @@ export function ServiceRowActions({
   const [checking, setChecking] = useState(false);
   const busy = pending !== null || checking;
 
-  // w4/m238: a Move takes the service out of its environment, which can
-  // strand a linked group scoped to it. The menu reports the intent here (it
-  // unmounts on selection); this host owns the confirmation.
-  const strandedGuard = useStrandedLinkGuard();
-  const [strandedPrompt, setStrandedPrompt] = useState<{
-    items: StrandedGroupPromptItem[];
-    proceed: () => void;
-  } | null>(null);
-  function handleMoveRequested(
-    destination: EnvironmentView | null,
-    proceed: () => void,
-  ) {
-    if (!strandedGuard.ready) {
-      toast.error(t("environments.strandedScopeUnknown"));
-      return;
-    }
-    const stranded = strandedGuard.strandedFor(
-      [service.id],
-      destination?.id ?? null,
-    );
-    if (stranded.length === 0) {
-      proceed();
-      return;
-    }
-    setStrandedPrompt({
-      items: strandedPromptItems(stranded, strandedGuard.scopeNameFor),
-      proceed,
-    });
-  }
-
   const lifecycleAction: RowLifecycleAction = service.suspended
     ? "resume"
     : "suspend";
-  const boundAction = confirmBinding ? rowActionFor(confirmBinding.action) : null;
+  const boundAction = confirmBinding
+    ? rowActionFor(confirmBinding.action)
+    : null;
   const suspendConfirmOpen = !protectedConfirm && boundAction === "suspend";
 
   function reasonFor(action: RowLifecycleAction): string | undefined {
@@ -219,11 +184,7 @@ export function ServiceRowActions({
             }}
             disabled={busy}
           />
-          <MoveResourceMenu
-            row={toServiceRow(service)}
-            disabled={busy}
-            onMoveRequested={handleMoveRequested}
-          />
+          <MoveResourceMenu row={toServiceRow(service)} disabled={busy} />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{
@@ -245,19 +206,6 @@ export function ServiceRowActions({
           </PermissionMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-
-      <StrandedGroupsConfirmDialog
-        open={strandedPrompt != null}
-        onOpenChange={(next) => {
-          if (!next) setStrandedPrompt(null);
-        }}
-        items={strandedPrompt?.items ?? []}
-        onConfirm={() => {
-          const proceed = strandedPrompt?.proceed;
-          setStrandedPrompt(null);
-          proceed?.();
-        }}
-      />
 
       <ConfirmDialog
         open={suspendConfirmOpen}

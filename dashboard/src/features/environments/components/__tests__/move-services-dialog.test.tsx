@@ -636,43 +636,43 @@ describe("a move that does not all go through", () => {
   });
 });
 
-describe("a linked env group left behind (w4/m238)", () => {
+describe("a service an env group in its environment links (w1/191)", () => {
+  // bex-api refuses the write that takes cron out of ops, naming cron alone,
+  // as Render's server refuses moving it.
   beforeEach(() => {
-    server.envGroups["evg-ops"] = {
-      name: "ops-secrets",
-      environmentId: "ops",
-      serviceLinks: ["cron"],
-    };
-    server.environments.ops.envGroupIds.push("evg-ops");
+    server.intercept = (_op, vars) =>
+      (vars.serviceIds as string[] | undefined)?.includes("cron")
+        ? {
+            error: codedGraphQLError("SERVICE_MOVE_LINKED_ENV_GROUPS", {
+              serviceIds: ["cron"],
+              envGroupIds: ["evg-ops"],
+            }),
+          }
+        : undefined;
   });
 
-  it("asks before it writes, and Cancel keeps the selection", async () => {
+  it("asks nothing first, keeps it chosen with Render's words, and moves the rest of its write", async () => {
     const user = setupUser();
     await renderProject();
     await open(user);
-    await choose(user, "cron");
+    await choose(user, "cron", "worker");
     await user.click(submit());
-    const ask = await screen.findByRole("alertdialog");
-    expect(ask).toHaveTextContent("ops-secretstools / ops");
-    await user.click(within(ask).getByRole("button", { name: "Cancel" }));
-    expect(server.writes()).toEqual([]);
-    await waitFor(() => expect(chips()).toEqual(["cron"]));
 
-    await user.click(submit());
-    await user.click(
-      await screen.findByRole("button", { name: "Move anyway" }),
-    );
-    await waitFor(() => expect(rows("staging")).toEqual(["api", "cron"]));
-  });
-
-  it("does not ask about a datastore", async () => {
-    const user = setupUser();
-    await renderProject();
-    await open(user);
-    await choose(user, "ops-db");
-    await user.click(submit());
-    await waitFor(() => expect(rows("staging")).toEqual(["api", "ops-db"]));
+    const alert = await within(modal()).findByRole("alert");
+    expect(
+      [...alert.querySelectorAll("p")].map((line) => line.textContent),
+    ).toEqual([
+      "cron: Cannot move service with linked environment groups. Consider creating a new service instead.",
+    ]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(chips()).toEqual(["cron"]);
+    // worker shared cron's write and went through without it.
+    expect(rows("staging")).toEqual(["api", "worker"]);
+    await waitFor(() =>
+      expect(screen.getByLabelText("ops")).toHaveTextContent(
+        /^cron ops-db log-db$/,
+      ),
+    );
   });
 });
 

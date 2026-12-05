@@ -783,7 +783,7 @@ func (r *blueprintActionResolver) planEnvGroupMove(ctx context.Context, action *
 	// reads in its target environment by the time the group moves, and only
 	// a service still sitting elsewhere strands it. Without this the plan
 	// names an "environment" update the sync then fails.
-	if err := r.refuseStrandedEnvGroupMove(ctx, name, group, placements); err != nil {
+	if err := r.refuseStrandedEnvGroupMove(ctx, name, group, placements, current); err != nil {
 		return err
 	}
 	setChangedField(action, BlueprintFieldChange{
@@ -827,7 +827,10 @@ type storedServiceEnvironment interface {
 
 // refuseStrandedEnvGroupMove refuses the plan of a group whose move into its
 // declared grouping would strand a linked service or build-source carrier
-// outside it, as the apply's validateLinkedServiceEnvironments refuses it.
+// outside it, as the apply's validateLinkedServiceEnvironments refuses it. A
+// linked service the file leaves in current, the group's environment now (""
+// for workspace scope or unknown), holds the group there: the apply refuses
+// that first, with Render's own refusal (w1/191), and so does the plan.
 // Service links are additive at apply (an existing source keeps its current
 // links and appends newly declared ones), so the stranded set is the current
 // links plus the file's new fromGroup links, each judged on the environment
@@ -837,7 +840,7 @@ type storedServiceEnvironment interface {
 // re-stamp, so the plan refuses exactly what the apply refuses. When a link
 // read is unavailable the move is still named: a move the plan cannot prove
 // stranded must not pass as no change, and the apply still guards it.
-func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context, name string, group parsedEnvGroup, placements blueprintPlacements) error {
+func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context, name string, group parsedEnvGroup, placements blueprintPlacements, current string) error {
 	target := envMoveToken(group.grouping, false, placements.targets, "")
 	if target == "none" {
 		return nil // workspace scope never strands a link
@@ -846,10 +849,14 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 	for _, svc := range r.parsed.services {
 		byService[svc.req.Name] = svc
 	}
-	var stranded []string
+	var stranded, holding []string
+	from := envMoveToken("", false, placements.targets, current)
 	addStranded := func(manifestName, token string) {
 		if token != target && !slices.Contains(stranded, manifestName) {
 			stranded = append(stranded, manifestName)
+		}
+		if current != "" && token == from && !slices.Contains(holding, manifestName) {
+			holding = append(holding, manifestName)
 		}
 	}
 	currentEnvOf := func(app *appv1alpha1.App) (string, error) {
@@ -931,22 +938,37 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 	if len(stranded) == 0 {
 		return nil
 	}
-	slices.Sort(stranded)
-	quoted := make([]string, len(stranded))
-	for i, s := range stranded {
-		quoted[i] = strconv.Quote(s)
+	named := func(names []string) (string, string) {
+		slices.Sort(names)
+		quoted := make([]string, len(names))
+		for i, s := range names {
+			quoted[i] = strconv.Quote(s)
+		}
+		if len(names) == 1 {
+			return "service", quoted[0]
+		}
+		return "services", strings.Join(quoted, ", ")
 	}
-	noun := "services"
-	if len(stranded) == 1 {
-		noun = "service"
-	}
-	project, environment, _ := strings.Cut(group.grouping, "\x00")
 	// BadRequest, as every plan-side refusal: validate locates
 	// blueprintResourceErrors through the BadRequest chain, while the code
 	// stays the apply's so callers match one refusal on both sides.
+	if len(holding) > 0 {
+		noun, list := named(holding)
+		verb, pronoun := "stays", "it"
+		if len(holding) > 1 {
+			verb, pronoun = "stay", "them"
+		}
+		return blueprintResourceErrors{{kind: BlueprintResourceEnvVarGroup, name: name, err: core.NewBadRequestError(
+			core.CodeEnvGroupMoveLinkedServices,
+			fmt.Sprintf("cannot move env group out of environment with linked services: the linked %s %s %s in %s; unlink %s from the group first", noun, list, verb, placements.envLabels[current], pronoun),
+			nil,
+		)}}
+	}
+	noun, list := named(stranded)
+	project, environment, _ := strings.Cut(group.grouping, "\x00")
 	return blueprintResourceErrors{{kind: BlueprintResourceEnvVarGroup, name: name, err: core.NewBadRequestError(
 		"ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES",
-		fmt.Sprintf("cannot move into environment %q with linked %s %s outside it: move them into the same environment first", project+"/"+environment, noun, strings.Join(quoted, ", ")),
+		fmt.Sprintf("cannot move into environment %q with linked %s %s outside it: move them into the same environment first", project+"/"+environment, noun, list),
 		nil,
 	)}}
 }

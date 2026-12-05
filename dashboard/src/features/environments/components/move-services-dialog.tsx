@@ -29,14 +29,8 @@ import { ReadUnavailable } from "@/common/components/read-unavailable";
 import { useCatalogRetry } from "@/common/hooks/use-catalog-retry";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { withNodes } from "@/common/lib/i18n-placeholder";
-import { useStrandedLinkGuard } from "@/features/env-groups/hooks/use-stranded-link-guard";
-import { strandedPromptItems } from "@/features/env-groups/lib/stranded";
 import { MovedToast } from "@/features/environments/components/moved-toast";
 import { MoveServicesSelect } from "@/features/environments/components/move-services-select";
-import {
-  StrandedGroupsConfirmDialog,
-  type StrandedGroupPromptItem,
-} from "@/features/environments/components/stranded-groups-confirm-dialog";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import { useMoveServices } from "@/features/environments/hooks/use-move-services";
 import { useWorkspacePlacement } from "@/features/environments/hooks/use-workspace-placement";
@@ -77,8 +71,8 @@ export interface MoveServicesDialogProps {
  * any project or none, to pick from and move in. As on Render, a click outside
  * does not close it, and one toast says what moved. A resource whose move was
  * refused stays chosen, with its reason, while the others go; Render refuses
- * the whole selection with one message. bex also asks first when a move would
- * leave a linked env group behind (w4/m238), which Render refuses instead.
+ * the whole selection with one message. A service an env group in its
+ * environment links is refused with Render's words for it (w1/191).
  */
 export function MoveServicesDialog({
   open,
@@ -140,7 +134,6 @@ function MoveServicesForm({
   const labelId = useId();
   const errorId = useId();
   const move = useMoveServices();
-  const guard = useStrandedLinkGuard();
   const { placement, error: placementError, refetch } = useWorkspacePlacement();
   const { retry, retrying } = useCatalogRetry(refetch);
   const candidates = useMemo(
@@ -165,7 +158,6 @@ function MoveServicesForm({
     new Map(),
   );
   const [failure, setFailure] = useState<string | null>(null);
-  const [stranded, setStranded] = useState<StrandedGroupPromptItem[]>([]);
 
   // A chosen resource counts only while it can still move here. During a move
   // the list updates under the modal, so that shows what it is moving.
@@ -183,27 +175,9 @@ function MoveServicesForm({
   const placementFailed = placement === null && placementError !== undefined;
   const listsFailed = unread.failed.some(isMovable);
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     if (moving || chosen.length === 0) return;
-    const serviceIds = chosen
-      .filter(({ row }) => row.kind === "service")
-      .map(({ row }) => row.id);
-    if (serviceIds.length > 0) {
-      if (!guard.ready) {
-        setFailure(t("environments.strandedScopeUnknown"));
-        return;
-      }
-      const groups = guard.strandedFor(serviceIds, environment.id);
-      if (groups.length > 0) {
-        setStranded(strandedPromptItems(groups, guard.scopeNameFor));
-        return;
-      }
-    }
-    void run();
-  }
-
-  async function run() {
     setMoving(chosen);
     setFailure(null);
     setRefused(new Map());
@@ -235,124 +209,107 @@ function MoveServicesForm({
 
   const count = selected.length;
   return (
-    <>
-      <form onSubmit={submit} className="grid min-w-0 gap-4">
-        <DialogHeader>
-          <DialogTitle>{t("environments.moveServicesTitle")}</DialogTitle>
-          <DialogDescription>
-            {withNodes(
-              {
-                environment: (
-                  <Badge
-                    asChild
-                    variant="outline"
-                    className="max-w-[20em] align-middle"
+    <form onSubmit={submit} className="grid min-w-0 gap-4">
+      <DialogHeader>
+        <DialogTitle>{t("environments.moveServicesTitle")}</DialogTitle>
+        <DialogDescription>
+          {withNodes(
+            {
+              environment: (
+                <Badge
+                  asChild
+                  variant="outline"
+                  className="max-w-[20em] align-middle"
+                >
+                  <Link
+                    to="/project/$projectId/environment/$environmentId"
+                    params={{
+                      projectId: environment.projectId,
+                      environmentId: environment.id,
+                    }}
+                    target="_blank"
                   >
-                    <Link
-                      to="/project/$projectId/environment/$environmentId"
-                      params={{
-                        projectId: environment.projectId,
-                        environmentId: environment.id,
-                      }}
-                      target="_blank"
-                    >
-                      <FolderOpen aria-hidden />
-                      <span className="truncate">{environment.name}</span>
-                    </Link>
-                  </Badge>
-                ),
-              },
-              (values) => t("environments.moveServicesDescription", values),
+                    <FolderOpen aria-hidden />
+                    <span className="truncate">{environment.name}</span>
+                  </Link>
+                </Badge>
+              ),
+            },
+            (values) => t("environments.moveServicesDescription", values),
+          )}
+        </DialogDescription>
+      </DialogHeader>
+
+      <fieldset
+        disabled={moving !== null || placementFailed}
+        className="grid min-w-0 gap-2 disabled:opacity-70"
+      >
+        <span id={labelId} className="text-sm leading-none font-medium">
+          {t("environments.moveServicesLabel")}
+        </span>
+        <MoveServicesSelect
+          labelId={labelId}
+          searchRef={searchRef}
+          candidates={candidates}
+          selected={selected}
+          refused={refusedKeys}
+          loading={placement === null || unread.pending.some(isMovable)}
+          describedBy={failed ? errorId : undefined}
+          onChange={(next) => {
+            setFailure(null);
+            setChosenKeys(next.map(({ key }) => key));
+          }}
+        />
+      </fieldset>
+
+      {placementFailed || listsFailed ? (
+        <ReadUnavailable
+          message={t("environments.moveServicesUnavailable")}
+          onRetry={() => {
+            if (placementFailed) void retry();
+            if (listsFailed) unread.onRetry();
+          }}
+          retrying={retrying || unread.retrying}
+        />
+      ) : null}
+
+      {failed ? (
+        <Alert variant="destructive" id={errorId}>
+          <AlertTitle>{t("environments.moveErrorTitle")}</AlertTitle>
+          <AlertDescription>
+            {failure !== null ? (
+              <p>{t("environments.moveError", { message: failure })}</p>
+            ) : (
+              refusals.map(({ key, row }) => (
+                <p key={key} className="break-words">
+                  {t("environments.moveRefused", {
+                    name: row.name,
+                    reason: refused.get(key) ?? "",
+                  })}
+                </p>
+              ))
             )}
-          </DialogDescription>
-        </DialogHeader>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
-        <fieldset
-          disabled={moving !== null || placementFailed}
-          className="grid min-w-0 gap-2 disabled:opacity-70"
+      <DialogFooter>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onClose}
+          disabled={moving !== null}
         >
-          <span id={labelId} className="text-sm leading-none font-medium">
-            {t("environments.moveServicesLabel")}
-          </span>
-          <MoveServicesSelect
-            labelId={labelId}
-            searchRef={searchRef}
-            candidates={candidates}
-            selected={selected}
-            refused={refusedKeys}
-            loading={placement === null || unread.pending.some(isMovable)}
-            describedBy={failed ? errorId : undefined}
-            onChange={(next) => {
-              setFailure(null);
-              setChosenKeys(next.map(({ key }) => key));
-            }}
-          />
-        </fieldset>
-
-        {placementFailed || listsFailed ? (
-          <ReadUnavailable
-            message={t("environments.moveServicesUnavailable")}
-            onRetry={() => {
-              if (placementFailed) {
-                void retry();
-                // The env group check reads the placement itself.
-                guard.retry();
-              }
-              if (listsFailed) unread.onRetry();
-            }}
-            retrying={retrying || unread.retrying}
-          />
-        ) : null}
-
-        {failed ? (
-          <Alert variant="destructive" id={errorId}>
-            <AlertTitle>{t("environments.moveErrorTitle")}</AlertTitle>
-            <AlertDescription>
-              {failure !== null ? (
-                <p>{t("environments.moveError", { message: failure })}</p>
-              ) : (
-                refusals.map(({ key, row }) => (
-                  <p key={key} className="break-words">
-                    {t("environments.moveRefused", {
-                      name: row.name,
-                      reason: refused.get(key) ?? "",
-                    })}
-                  </p>
-                ))
-              )}
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={moving !== null}
-          >
-            {t("environments.cancel")}
-          </Button>
-          <Button type="submit" disabled={count === 0 || moving !== null}>
-            {moving ? <Loader2 className="animate-spin" /> : null}
-            {count > 1
-              ? t("environments.moveServicesSubmitCount", { count })
-              : t("environments.moveServicesSubmit")}
-          </Button>
-        </DialogFooter>
-      </form>
-      <StrandedGroupsConfirmDialog
-        open={stranded.length > 0}
-        onOpenChange={(next) => {
-          if (!next) setStranded([]);
-        }}
-        items={stranded}
-        onConfirm={() => {
-          setStranded([]);
-          void run();
-        }}
-      />
-    </>
+          {t("environments.cancel")}
+        </Button>
+        <Button type="submit" disabled={count === 0 || moving !== null}>
+          {moving ? <Loader2 className="animate-spin" /> : null}
+          {count > 1
+            ? t("environments.moveServicesSubmitCount", { count })
+            : t("environments.moveServicesSubmit")}
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }
 

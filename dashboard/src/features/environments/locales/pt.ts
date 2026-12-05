@@ -266,32 +266,6 @@ const ptEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast after several resources left their project; {project} links to its page",
   },
-  "environments.strandedMoveTitle": {
-    message: "Esta mudança deixa grupos vinculados para trás",
-    description:
-      "Confirmation title shown before a move that strands an environment-scoped group link (w4/m238)",
-  },
-  "environments.strandedMoveBody": {
-    message:
-      "Estes grupos de ambiente continuam vinculados ao serviço que está sendo movido, e suas variáveis e arquivos continuam sendo aplicados a ele até o grupo ser desvinculado ou movido:",
-    description:
-      "Confirmation body: the stranded groups keep feeding the service after the move",
-  },
-  "environments.strandedMoveConfirm": {
-    message: "Mover mesmo assim",
-    description: "Confirm button on the stranded-groups move confirmation",
-  },
-  "environments.strandedScopeWorkspace": {
-    message: "Workspace",
-    description:
-      "Scope label for a stranded group that is scoped to the whole workspace",
-  },
-  "environments.strandedScopeUnknown": {
-    message:
-      "Ainda não foi possível verificar os grupos de ambiente vinculados — aguarde a lista carregar e tente novamente.",
-    description:
-      "Toast shown when a move is attempted before the group/scope reads resolve",
-  },
   "environments.assignError": {
     message: "Falha ao atualizar os serviços de “{name}”.",
     description: "Toast shown when updating an environment's services fails",
@@ -459,6 +433,18 @@ const ptEnvironments: Record<string, TranslationEntry> = {
       "Somente um administrador pode criar recursos em um ambiente protegido ou movê-los para dentro ou para fora dele.",
     description:
       "Why a create or move control that targets (or leaves) a protected environment is disabled for a non-admin, and the message for the same server refusal (w3/m281)",
+  },
+  "environments.moveLinkedEnvGroups": {
+    message:
+      "Não é possível mover um serviço com grupos de ambiente vinculados. Considere criar um novo serviço em vez disso.",
+    description:
+      "Render's words for bex-api's refusal to move a service out of an environment while an env group there links it (SERVICE_MOVE_LINKED_ENV_GROUPS, w1/191)",
+  },
+  "environments.envGroupMoveLinkedServices": {
+    message:
+      "Não é possível mover o grupo de ambiente porque ele tem serviços vinculados neste ambiente. Considere clonar o grupo de ambiente para o ambiente em vez disso.",
+    description:
+      "Render's words for bex-api's refusal to move an env group out of its environment while a service there links it (ENV_GROUP_MOVE_LINKED_SERVICES, w1/191)",
   },
   "environments.protectedOptionAdminOnly": {
     message: "{environment} (somente administradores)",

@@ -209,32 +209,6 @@ const koEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast after several resources left their project; {project} links to its page",
   },
-  "environments.strandedMoveTitle": {
-    message: "이 이동으로 연결된 그룹이 남게 됩니다",
-    description:
-      "Confirmation title shown before a move that strands an environment-scoped group link (w4/m238)",
-  },
-  "environments.strandedMoveBody": {
-    message:
-      "다음 환경 그룹은 이동하는 서비스에 계속 연결되어 있으며, 그룹의 연결을 해제하거나 이동하기 전까지 변수와 파일이 계속 적용됩니다:",
-    description:
-      "Confirmation body: the stranded groups keep feeding the service after the move",
-  },
-  "environments.strandedMoveConfirm": {
-    message: "그래도 이동",
-    description: "Confirm button on the stranded-groups move confirmation",
-  },
-  "environments.strandedScopeWorkspace": {
-    message: "워크스페이스",
-    description:
-      "Scope label for a stranded group that is scoped to the whole workspace",
-  },
-  "environments.strandedScopeUnknown": {
-    message:
-      "연결된 환경 그룹을 아직 확인하지 못했습니다. 목록이 로드될 때까지 기다린 후 다시 시도하세요.",
-    description:
-      "Toast shown when a move is attempted before the group/scope reads resolve",
-  },
   "environments.assignError": {
     message: "“{name}”의 서비스를 업데이트하지 못했습니다.",
     description: "Toast shown when updating an environment's services fails",
@@ -402,6 +376,18 @@ const koEnvironments: Record<string, TranslationEntry> = {
       "보호된 환경에 리소스를 생성하거나 그 환경으로 또는 그 환경에서 리소스를 이동하는 작업은 관리자만 할 수 있습니다.",
     description:
       "Why a create or move control that targets (or leaves) a protected environment is disabled for a non-admin, and the message for the same server refusal (w3/m281)",
+  },
+  "environments.moveLinkedEnvGroups": {
+    message:
+      "환경 그룹이 연결된 서비스는 이동할 수 없습니다. 대신 새 서비스를 만들어 보세요.",
+    description:
+      "Render's words for bex-api's refusal to move a service out of an environment while an env group there links it (SERVICE_MOVE_LINKED_ENV_GROUPS, w1/191)",
+  },
+  "environments.envGroupMoveLinkedServices": {
+    message:
+      "이 환경에 연결된 서비스가 있어 환경 그룹을 이동할 수 없습니다. 대신 환경 그룹을 해당 환경으로 복제해 보세요.",
+    description:
+      "Render's words for bex-api's refusal to move an env group out of its environment while a service there links it (ENV_GROUP_MOVE_LINKED_SERVICES, w1/191)",
   },
   "environments.protectedOptionAdminOnly": {
     message: "{environment} (관리자 전용)",

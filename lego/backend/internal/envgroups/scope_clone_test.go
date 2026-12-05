@@ -56,8 +56,9 @@ func TestEnvGroupScopeConstrainsLinksAndMoveIsAtomic(t *testing.T) {
 	if _, err := svc.LinkService(ctx, group.ID, "standalone", ""); !errors.Is(err, core.ErrConflict) {
 		t.Fatalf("cross-scope link = %v", err)
 	}
-	if _, err := svc.MoveEnvGroup(ctx, group.ID, "env-b"); !errors.Is(err, core.ErrConflict) {
-		t.Fatalf("incompatible move = %v", err)
+	// web holds the group in env-a, as on Render (w1/191).
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, "env-b"); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) || !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("move out of a linked service's environment = %v, want %s", err, core.CodeEnvGroupMoveLinkedServices)
 	}
 	unchanged, _ := svc.GetEnvGroup(ctx, group.ID)
 	if unchanged.EnvironmentID != "env-a" || len(unchanged.ServiceLinks) != 1 {
@@ -73,11 +74,27 @@ func TestEnvGroupScopeConstrainsLinksAndMoveIsAtomic(t *testing.T) {
 	if err != nil || moved.EnvironmentID != "env-b" || len(moved.ServiceLinks) != 1 {
 		t.Fatalf("compatible move = %+v err=%v", moved, err)
 	}
-	// A workspace group links to any service (w8/179), so leaving the
-	// environment strands nothing.
-	if g, err := svc.MoveEnvGroup(ctx, group.ID, ""); err != nil || g.EnvironmentID != "" || len(g.ServiceLinks) != 1 {
-		t.Fatalf("workspace move = %+v, %v", g, err)
+	// Leaving for workspace scope is leaving the environment too: Render's
+	// refusal names no destination (w1/191). Once web is unlinked, the group
+	// leaves.
+	if _, err := svc.MoveEnvGroup(ctx, group.ID, ""); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) {
+		t.Fatalf("workspace move with web linked in env-b = %v, want %s", err, core.CodeEnvGroupMoveLinkedServices)
 	}
+	if g, _ := svc.GetEnvGroup(ctx, group.ID); g.EnvironmentID != "env-b" {
+		t.Fatalf("refused workspace move left the group in %q", g.EnvironmentID)
+	}
+	if _, err := svc.UnlinkService(ctx, group.ID, "web", ""); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := svc.MoveEnvGroup(ctx, group.ID, ""); err != nil || g.EnvironmentID != "" {
+		t.Fatalf("workspace move of an unlinked group = %+v, %v", g, err)
+	}
+}
+
+// hasCode reports whether err carries the coded refusal code.
+func hasCode(err error, code string) bool {
+	var coded *core.CodedError
+	return errors.As(err, &coded) && coded.Code == code
 }
 
 // w8/179: Render links a group with no environment to any service in the
@@ -208,12 +225,12 @@ func TestEnvironmentAliasesPreserveGroupMetadataLinksAndWorkspace(t *testing.T) 
 			if moved, err := svc.MoveEnvGroup(tctx(t), group.ID, public); err != nil || moved.EnvironmentID != public {
 				t.Fatalf("move to same environment via alias: %+v, %v", moved, err)
 			}
-			if _, err := svc.MoveEnvGroup(tctx(t), group.ID, otherPublic); !errors.Is(err, core.ErrConflict) {
+			if _, err := svc.MoveEnvGroup(tctx(t), group.ID, otherPublic); !hasCode(err, core.CodeEnvGroupMoveLinkedServices) {
 				t.Fatalf("alias bypassed linked-service placement: %v", err)
 			} else {
 				var coded *core.CodedError
-				if !errors.As(err, &coded) || coded.Params["targetEnvironmentId"] != otherPublic {
-					t.Fatalf("move conflict did not expose canonical target: %v", err)
+				if !errors.As(err, &coded) || coded.Params["environmentId"] != public {
+					t.Fatalf("move refusal did not expose the canonical environment: %v", err)
 				}
 			}
 			if _, err := svc.MoveEnvGroup(tctx(t), group.ID, foreignPublic); !errors.Is(err, core.ErrForbidden) {

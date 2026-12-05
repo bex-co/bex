@@ -241,32 +241,6 @@ const deEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast after several resources left their project; {project} links to its page",
   },
-  "environments.strandedMoveTitle": {
-    message: "Dieses Verschieben lässt verknüpfte Gruppen zurück",
-    description:
-      "Confirmation title shown before a move that strands an environment-scoped group link (w4/m238)",
-  },
-  "environments.strandedMoveBody": {
-    message:
-      "Diese Umgebungsgruppen bleiben mit dem verschobenen Service verknüpft, und ihre Variablen und Dateien gelten weiter für ihn, bis die Gruppe getrennt oder verschoben wird:",
-    description:
-      "Confirmation body: the stranded groups keep feeding the service after the move",
-  },
-  "environments.strandedMoveConfirm": {
-    message: "Trotzdem verschieben",
-    description: "Confirm button on the stranded-groups move confirmation",
-  },
-  "environments.strandedScopeWorkspace": {
-    message: "Workspace",
-    description:
-      "Scope label for a stranded group that is scoped to the whole workspace",
-  },
-  "environments.strandedScopeUnknown": {
-    message:
-      "Verknüpfte Umgebungsgruppen konnten noch nicht geprüft werden – warte, bis die Liste geladen ist, und versuche es erneut.",
-    description:
-      "Toast shown when a move is attempted before the group/scope reads resolve",
-  },
   "environments.assignError": {
     message: "Services für „{name}“ konnten nicht aktualisiert werden.",
     description: "Toast shown when updating an environment's services fails",
@@ -435,6 +409,18 @@ const deEnvironments: Record<string, TranslationEntry> = {
       "Nur ein Admin kann Ressourcen in einer geschützten Umgebung erstellen oder sie in oder aus ihr verschieben.",
     description:
       "Why a create or move control that targets (or leaves) a protected environment is disabled for a non-admin, and the message for the same server refusal (w3/m281)",
+  },
+  "environments.moveLinkedEnvGroups": {
+    message:
+      "Ein Service mit verknüpften Umgebungsgruppen kann nicht verschoben werden. Erstelle stattdessen einen neuen Service.",
+    description:
+      "Render's words for bex-api's refusal to move a service out of an environment while an env group there links it (SERVICE_MOVE_LINKED_ENV_GROUPS, w1/191)",
+  },
+  "environments.envGroupMoveLinkedServices": {
+    message:
+      "Die Umgebungsgruppe kann nicht verschoben werden, da sie verknüpfte Services in dieser Umgebung hat. Klone die Umgebungsgruppe stattdessen in die Umgebung.",
+    description:
+      "Render's words for bex-api's refusal to move an env group out of its environment while a service there links it (ENV_GROUP_MOVE_LINKED_SERVICES, w1/191)",
   },
   "environments.protectedOptionAdminOnly": {
     message: "{environment} (nur Admins)",

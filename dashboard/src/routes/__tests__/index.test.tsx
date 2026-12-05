@@ -36,19 +36,6 @@ const servicesState: {
   error: undefined,
   refetch: vi.fn(async () => []),
 };
-// Service row actions guard moves against stranding a linked env group
-// (w4/m238); the home page renders them, so the guard needs a resolved stub.
-vi.mock("@/features/env-groups/hooks/use-stranded-link-guard", () => ({
-  useStrandedLinkGuard: () => ({
-    groups: [],
-    ready: true,
-    loading: false,
-    error: undefined,
-    retry: () => undefined,
-    strandedFor: () => [],
-    scopeNameFor: () => undefined,
-  }),
-}));
 // "+ New > Sandbox Group" reads the workspace's environments while it is open
 // (w22/m412). This file's Apollo stub answers no projects or environments, and
 // hands the hook a new client on every render, so a resolved empty index stands
@@ -81,8 +68,9 @@ vi.mock("@/features/services/hooks/use-service-lifecycle", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } =
-    await import("@/test/mocks/resource-actions");
+  const { mockAllowedResourceActions } = await import(
+    "@/test/mocks/resource-actions"
+  );
   return mockAllowedResourceActions();
 });
 

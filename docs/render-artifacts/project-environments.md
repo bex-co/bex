@@ -119,6 +119,15 @@ Read 2026-12-04 for w1/m764 from Render's public dashboard bundle, without signi
 - **The toast.** `Moved <name> into the <environment> environment of <project>.`, or out of a project `Moved <name> out of <project>.` (`Moved <name> to be ungrouped.` when the project is unknown). After New project or New environment: `into a new project, <project>` or `into a new environment, <environment>`. An error toast shows the server's message, `Couldn't move service. Please try again in a bit. Sorry!`, or, for linked env groups, `Cannot move service with linked environment groups. Consider creating a new service instead.`
 - **New project and New environment** close the panel and open Render's New Project or New Environment modal with the resource, which moves it there once made.
 
+## For w1/191: an env group and the services it links leave an environment together or not at all
+
+Read 2026-12-05 for w1/191 from Render's public dashboard bundle (entry `index-N7T1WV1W.js`, `submit-*.js` and `EditableEnvGroup-*.js`, read without signing in and never executed), and found by the strings below.
+
+- **The server's words.** The entry's list of server errors shown as they are holds `cannot move service out of environment with linked env groups` and `cannot move env group out of environment with linked services`, with workflow variants of each. So Render's backend refuses both moves.
+- **A service.** `submit-*.js` sends `changeEnvironmentForResources(resourceIDs, environmentID)` and maps the first to `Cannot move service with linked environment groups. Consider creating a new service instead.` (Move Services, the action bar's Move and each row's Move, as read above).
+- **An env group.** `EditableEnvGroup-*.js`'s Move group sends `updateEnvGroup(id, patch: {environmentId})`, `environmentId` empty for the workspace, and maps the second to `Cannot move environment group since it has linked services in this environment. Consider cloning the environment group into the environment instead.` as an inline error on its form. Any other failure reads `We’re sorry. We weren’t able to move this environment group. Try again?`.
+- **Not read.** Render's public API was not probed: its REST status and body for these refusals, whether a workspace group holds a service, whether one request that moves a service and its group together is refused, and what a Blueprint sync does ([w1/248](../../.pm/w1/248.md)). The pinned spec (`render-public-api-1.json`) lists 400 as the only refusal of `POST` and `DELETE /v1/environments/{id}/resources`, which move both kinds.
+
 ## What bex does (w1/m682)
 
 The dashboard's project page draws this page, with these differences:
@@ -155,7 +164,7 @@ The Move Services modal is Render's, as read above, from both entries, and the M
 
 - **A refusal is per resource.** What can move moves, and each refused resource stays chosen with its own reason (`<name>: <reason>`), because the refusal depends on the environment it leaves. Render's one mutation moves all or none. Only a failure that moved nothing reads `Error: <message>`.
 - **Full replacement.** The modal uses bex's `setEnvironment*` writes, which replace a whole member list. It first reads where everything is, and writes nothing when it cannot. A member another session added after the page was read is therefore kept. It writes each kind once per source environment, and after a write that failed it reads the members again before the next. A last read settles any write whose answer was lost.
-- **Env groups left behind.** A service with a linked env group that would stay in another environment moves after bex's confirmation (w4/m238), where Render refuses it ([w1/191](../../.pm/w1/191.md)).
+- **Env groups left behind.** A service that an env group in its environment links is refused, as on Render, since w1/191 ([below](#what-bex-does-w1191)). Before that bex moved it after a confirmation (w4/m238).
 - **Where the keys are.** The option the arrow keys are on also has bex's focus ring (the tint alone is too faint), and the pointer's has only the tint.
 - **Search** has fuzzysort's two main rules: a name that contains the text, and one that has its letters in order, each next to the last or at the start of a word. It keeps no score, so a match deep in a long name is listed here and not on Render.
 - **No Workflow** (a non-goal), and the modal cannot be closed while it moves.
@@ -183,5 +192,16 @@ Each service, Postgres and Key Value row's Move is Render's, as read above, on t
 - **No New project or New environment entries**, nor their plan-limit upsells. A project with no environment lists `No environments`.
 - **Who may move.** Move is disabled with the role's reason for a role without `can_create`, which bex-api checks. A non-Admin can neither move a resource out of a protected environment nor into one (w3/m281): Move, or that environment, is disabled with the reason. Render reads each environment's `moveEnvironmentResources` permission.
 - **No Build Source confirmation** before a service that uses one moves into a protected environment.
-- **Env groups left behind.** A service with a linked env group that would stay in another environment moves after bex's confirmation (w4/m238), where Render refuses it, as in Move Services.
+- **Env groups left behind.** A service that an env group in its environment links is refused with Render's words, as in Move Services (w1/191).
 - **The workspace item** reads `Remove from project` when the workspace's name is unknown, where Render's reads `No project`.
+
+## What bex does (w1/191)
+
+bex-api refuses both moves with Render's server words, and the dashboard shows Render's sentences for them. w4/m238's confirmation before a move that left a linked group behind is gone.
+
+- **A service** does not leave an environment while an env group scoped to that environment links it: `SERVICE_MOVE_LINKED_ENV_GROUPS`, `cannot move service out of environment with linked env groups`, with `serviceIds` and `envGroupIds`. Every placement write checks it inside its transaction (`store.placementDiffAround`): an environment's add, removal and full list, and a project's list. That covers REST `POST` and `DELETE /v1/environments/{id}/resources` and the `…-links` lists, GraphQL `setEnvironmentServices` and `setProjectServices`, and MCP `update_environment` and `update_project`. A workspace group holds no service.
+- **An env group** does not leave its environment, for another one or for the workspace, while a service in it links the group: `ENV_GROUP_MOVE_LINKED_SERVICES`, `cannot move env group out of environment with linked services`, with `serviceIds` and `environmentId`. It is checked before `ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES`, which still refuses a move into an environment while a linked service is elsewhere. That covers REST `POST` and `DELETE /v1/environments/{id}/resources` and `PATCH /v1/env-groups/{id}/environment`, GraphQL `moveEnvGroup` and `setEnvironmentEnvGroups`, and MCP `move_env_group` and `update_environment`.
+- **REST answers 400**, the only refusal Render's spec lists for these writes, with Render's error body. GraphQL and MCP carry the code.
+- **Both in one request** are refused: the service is judged with its group still where it is, so `POST /v1/environments/{id}/resources` naming both moves neither.
+- **The dashboard.** Move Services, the toolbar's Move and each row's Move ask nothing first and show `Cannot move service with linked environment groups. Consider creating a new service instead.` when bex-api refuses. In Move Services a refused service stays chosen with that reason, and the others its write named are sent again without it, so they move. An env group's Move group shows `Cannot move environment group since it has linked services in this environment. Consider cloning the environment group into the environment instead.` under `Couldn't move the group`, in a toast where Render shows it on its form.
+- **Blueprints** keep moving a service and its env group as before: a sync moves the services first, so a group the file moves along follows. A sync that moves only a group out of its environment while a linked service stays is refused with `ENV_GROUP_MOVE_LINKED_SERVICES` at plan and apply. One that moves only the service still leaves its group behind ([w1/248](../../.pm/w1/248.md)).

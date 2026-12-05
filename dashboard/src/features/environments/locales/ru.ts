@@ -288,32 +288,6 @@ const ruEnvironments: Record<string, TranslationEntry> = {
     description:
       "Toast after several resources left their project; {project} links to its page",
   },
-  "environments.strandedMoveTitle": {
-    message: "После этого перемещения останутся связанные группы",
-    description:
-      "Confirmation title shown before a move that strands an environment-scoped group link (w4/m238)",
-  },
-  "environments.strandedMoveBody": {
-    message:
-      "Эти группы окружения остаются связанными с перемещаемым сервисом, и их переменные и файлы продолжают применяться к нему, пока группа не будет отвязана или перемещена:",
-    description:
-      "Confirmation body: the stranded groups keep feeding the service after the move",
-  },
-  "environments.strandedMoveConfirm": {
-    message: "Всё равно переместить",
-    description: "Confirm button on the stranded-groups move confirmation",
-  },
-  "environments.strandedScopeWorkspace": {
-    message: "Рабочее пространство",
-    description:
-      "Scope label for a stranded group that is scoped to the whole workspace",
-  },
-  "environments.strandedScopeUnknown": {
-    message:
-      "Пока не удалось проверить связанные группы окружения — дождитесь загрузки списка и повторите попытку.",
-    description:
-      "Toast shown when a move is attempted before the group/scope reads resolve",
-  },
   "environments.assignError": {
     message: "Не удалось обновить сервисы для «{name}».",
     description: "Toast shown when updating an environment's services fails",
@@ -481,6 +455,18 @@ const ruEnvironments: Record<string, TranslationEntry> = {
       "Только администратор может создавать ресурсы в защищённом окружении и перемещать их в него или из него.",
     description:
       "Why a create or move control that targets (or leaves) a protected environment is disabled for a non-admin, and the message for the same server refusal (w3/m281)",
+  },
+  "environments.moveLinkedEnvGroups": {
+    message:
+      "Нельзя переместить сервис со связанными группами окружения. Вместо этого создайте новый сервис.",
+    description:
+      "Render's words for bex-api's refusal to move a service out of an environment while an env group there links it (SERVICE_MOVE_LINKED_ENV_GROUPS, w1/191)",
+  },
+  "environments.envGroupMoveLinkedServices": {
+    message:
+      "Нельзя переместить группу окружения, так как в этом окружении есть связанные с ней сервисы. Вместо этого клонируйте группу окружения в нужное окружение.",
+    description:
+      "Render's words for bex-api's refusal to move an env group out of its environment while a service there links it (ENV_GROUP_MOVE_LINKED_SERVICES, w1/191)",
   },
   "environments.protectedOptionAdminOnly": {
     message: "{environment} (только для администраторов)",

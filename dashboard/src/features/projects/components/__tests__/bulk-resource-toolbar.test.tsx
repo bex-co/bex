@@ -60,9 +60,6 @@ vi.mock("@/features/projects/hooks/use-bulk-move", () => ({
   useBulkMove: () => ({
     move: vi.fn(),
     movingTo: () => false,
-    strandedPrompt: null,
-    confirmStranded: vi.fn(),
-    dismissStranded: vi.fn(),
   }),
 }));
 

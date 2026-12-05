@@ -1,5 +1,6 @@
 import type { Translate } from "@/common/hooks/use-translations";
 import {
+  graphQLErrorExtensions,
   hasGraphQLErrorCode,
   mutationErrorMessage,
 } from "@/common/lib/graphql-error";
@@ -70,16 +71,48 @@ export function protectedEnvironment(
 }
 
 /**
+ * bex-api's refusals of a move that would part an env group from a service it
+ * links in its environment, as Render's server refuses it (w1/191).
+ */
+export const SERVICE_MOVE_LINKED_ENV_GROUPS_CODE =
+  "SERVICE_MOVE_LINKED_ENV_GROUPS";
+export const ENV_GROUP_MOVE_LINKED_SERVICES_CODE =
+  "ENV_GROUP_MOVE_LINKED_SERVICES";
+
+/** The services a SERVICE_MOVE_LINKED_ENV_GROUPS refusal names: only these
+ *  are held, so the others its write named may move without them. */
+export function servicesHeldByEnvGroups(err: unknown): ReadonlySet<string> {
+  const ids = graphQLErrorExtensions(
+    err,
+    SERVICE_MOVE_LINKED_ENV_GROUPS_CODE,
+  )?.["serviceIds"];
+  return new Set(
+    Array.isArray(ids)
+      ? ids.filter((id): id is string => typeof id === "string")
+      : [],
+  );
+}
+
+/**
  * mutationErrorMessage for a create or move: a raced protected-placement 403
- * reads as the same localized reason the disabled control shows (w3/m281);
- * anything else keeps the server's words or the caller's generic copy.
+ * reads as the same localized reason the disabled control shows (w3/m281),
+ * and a move an env group's link refuses reads as Render's dashboard words it
+ * (w1/191); anything else keeps the server's words or the caller's generic
+ * copy.
  */
 export function placementErrorMessage(
   err: unknown,
   generic: string,
   t: Translate,
 ): string {
-  return hasGraphQLErrorCode(err, PROTECTED_PLACEMENT_CODE)
-    ? t("environments.protectedPlacementAdminOnly")
-    : mutationErrorMessage(err, generic);
+  if (hasGraphQLErrorCode(err, PROTECTED_PLACEMENT_CODE)) {
+    return t("environments.protectedPlacementAdminOnly");
+  }
+  if (hasGraphQLErrorCode(err, SERVICE_MOVE_LINKED_ENV_GROUPS_CODE)) {
+    return t("environments.moveLinkedEnvGroups");
+  }
+  if (hasGraphQLErrorCode(err, ENV_GROUP_MOVE_LINKED_SERVICES_CODE)) {
+    return t("environments.envGroupMoveLinkedServices");
+  }
+  return mutationErrorMessage(err, generic);
 }

@@ -13,7 +13,6 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useProtectedPlacement } from "@/features/environments/hooks/use-protected-placement";
-import { StrandedGroupsConfirmDialog } from "@/features/environments/components/stranded-groups-confirm-dialog";
 import { BulkLifecycleDialog } from "@/features/projects/components/bulk-lifecycle-dialog";
 import { useOpenGenerateBlueprint } from "@/features/blueprints/hooks/use-open-generate-blueprint";
 import { exportableResources } from "@/features/blueprints/lib/blueprint-export";
@@ -221,15 +220,6 @@ export function BulkResourceToolbar({
         {lifecycleButton("resume")}
         {lifecycleButton("suspend")}
       </div>
-
-      <StrandedGroupsConfirmDialog
-        open={bulkMove.strandedPrompt != null}
-        onOpenChange={(next) => {
-          if (!next) bulkMove.dismissStranded();
-        }}
-        items={bulkMove.strandedPrompt?.items ?? []}
-        onConfirm={bulkMove.confirmStranded}
-      />
 
       {lifecycle ? (
         <BulkLifecycleDialog

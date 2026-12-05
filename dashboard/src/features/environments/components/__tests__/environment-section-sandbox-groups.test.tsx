@@ -51,17 +51,6 @@ vi.mock(
     }),
   }),
 );
-vi.mock("@/features/env-groups/hooks/use-stranded-link-guard", () => ({
-  useStrandedLinkGuard: () => ({
-    groups: [],
-    ready: true,
-    loading: false,
-    error: undefined,
-    retry: () => undefined,
-    strandedFor: () => [],
-    scopeNameFor: () => undefined,
-  }),
-}));
 // Move to the workspace takes the rows out through their own writer, which
 // clears a group's environment (w1/m685, use-ungroup-resources' own tests).
 const ungroup = vi.fn();

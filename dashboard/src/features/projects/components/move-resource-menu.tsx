@@ -46,18 +46,6 @@ export interface MoveResourceMenuProps {
   /** The service, Postgres or Key Value the row shows. */
   row: ResourceRow;
   disabled?: boolean;
-  /**
-   * Intercepts a move before it writes (w4/m238): the host decides whether
-   * the move may proceed at once or must be confirmed first, and calls
-   * `proceed` to run it. `destination` is the environment chosen, or null for
-   * the workspace. Hosted by the row-actions component because choosing an
-   * item unmounts this menu, and a dialog owned here would go with it.
-   * Datastore hosts omit it: datastores never link groups.
-   */
-  onMoveRequested?: (
-    destination: EnvironmentView | null,
-    proceed: () => void,
-  ) => void;
 }
 
 /**
@@ -77,11 +65,7 @@ export function MoveResourceMenu(props: MoveResourceMenuProps) {
   return <MoveSubmenu {...props} />;
 }
 
-function MoveSubmenu({
-  row,
-  disabled,
-  onMoveRequested,
-}: MoveResourceMenuProps) {
+function MoveSubmenu({ row, disabled }: MoveResourceMenuProps) {
   const { t } = useTranslations();
   const { placement, error, refetch } = useWorkspacePlacement("cache-first");
   const capabilities = useCapabilities();
@@ -123,7 +107,6 @@ function MoveSubmenu({
               placement={placement}
               current={current}
               protectedPlacement={protectedPlacement}
-              onMoveRequested={onMoveRequested}
             />
           ) : error ? (
             <>
@@ -170,8 +153,7 @@ function MoveTargets({
   placement,
   current,
   protectedPlacement,
-  onMoveRequested,
-}: Pick<MoveResourceMenuProps, "row" | "onMoveRequested"> & {
+}: Pick<MoveResourceMenuProps, "row"> & {
   placement: WorkspacePlacement;
   /** The environment the resource is in now. */
   current: EnvironmentView | undefined;
@@ -185,22 +167,13 @@ function MoveTargets({
     ? placement.projects.find((project) => project.id === current.projectId)
     : undefined;
 
-  const request = (
-    destination: EnvironmentView | null,
-    run: () => Promise<unknown>,
-  ) => {
-    const proceed = () => void run();
-    if (onMoveRequested) onMoveRequested(destination, proceed);
-    else proceed();
-  };
-
   return (
     <>
       {currentProject ? (
         <>
           {/* Render's workspace item, which ungroups the resource. */}
           <DropdownMenuItem
-            onSelect={() => request(null, () => ungroup(currentProject, [row]))}
+            onSelect={() => void ungroup(currentProject, [row])}
           >
             <Users />
             <span className="truncate">
@@ -267,11 +240,7 @@ function MoveTargets({
                   return (
                     <DropdownMenuItem
                       key={environment.id}
-                      onSelect={() =>
-                        request(environment, () =>
-                          moveInto(row, environment, project),
-                        )
-                      }
+                      onSelect={() => void moveInto(row, environment, project)}
                     >
                       {label}
                     </DropdownMenuItem>

@@ -62,8 +62,9 @@ func TestGroupMoveFollowsTheStoredServiceEnvironment(t *testing.T) {
 			err = svc.SetEnvironmentID(ctx, g.ID, "env-alpha", "env-beta")
 			if tc.wantError {
 				var coded *core.CodedError
-				if !errors.As(err, &coded) || coded.Code != "ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES" {
-					t.Fatalf("move = %v, want ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES", err)
+				// The service holds the group in env-alpha (w1/191).
+				if !errors.As(err, &coded) || coded.Code != core.CodeEnvGroupMoveLinkedServices {
+					t.Fatalf("move = %v, want %s", err, core.CodeEnvGroupMoveLinkedServices)
 				}
 				return
 			}

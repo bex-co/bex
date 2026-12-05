@@ -34,7 +34,7 @@ Total: **8 tasks, about 5h30m**.
 
 ## What was built (2026-11-29)
 
-Render's entry chunk is still the one the Source names (`index-D5V4ZgbE.js`, checked 2026-11-29). Two facts from it correct t001's context: the `From <project> / <env>` tooltip is on each **chosen chip**, not on the options, and the server can refuse the move because of linked env groups ([w1/191](../../191.md)).
+Render's entry chunk is still the one the Source names (`index-D5V4ZgbE.js`, checked 2026-11-29). Two facts from it correct t001's context: the `From <project> / <env>` tooltip is on each **chosen chip**, not on the options, and the server can refuse the move because of linked env groups ([w1/191](../191.md)).
 
 - **The modal** (`move-services-dialog.tsx`, `move-services-select.tsx`) opens from the empty state and the New menu. [project-environments.md](../../../../docs/render-artifacts/project-environments.md) records Render's modal and bex's differences.
 - **The move** (`use-move-services.ts`) uses bex's existing `setEnvironment*` writes.

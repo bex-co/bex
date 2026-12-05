@@ -102,17 +102,12 @@ function placeWebInStaging() {
   };
 }
 
-function renderMenu(
-  onMoveRequested?: (
-    destination: EnvironmentView | null,
-    proceed: () => void,
-  ) => void,
-) {
+function renderMenu() {
   return render(
     <DropdownMenu>
       <DropdownMenuTrigger>open</DropdownMenuTrigger>
       <DropdownMenuContent>
-        <MoveResourceMenu row={web} onMoveRequested={onMoveRequested} />
+        <MoveResourceMenu row={web} />
       </DropdownMenuContent>
     </DropdownMenu>,
   );
@@ -281,27 +276,6 @@ describe("the row menu's Move (w1/m764)", () => {
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();
-  });
-
-  it("hands the host each move with its destination before it writes (w4/m238)", async () => {
-    const asked: Array<string | null> = [];
-    let proceed: (() => void) | undefined;
-    const user = userEvent.setup();
-    renderMenu((destination, go) => {
-      asked.push(destination?.id ?? null);
-      proceed = go;
-    });
-    await choose(user, "Move", "tools", "ops");
-    expect(asked).toEqual(["ops"]);
-    expect(writes.move).not.toHaveBeenCalled();
-    proceed?.();
-    expect(writes.move).toHaveBeenCalledOnce();
-
-    await choose(user, "Move", "Test");
-    expect(asked).toEqual(["ops", null]);
-    expect(writes.ungroup).not.toHaveBeenCalled();
-    proceed?.();
-    expect(writes.ungroup).toHaveBeenCalledOnce();
   });
 });
 

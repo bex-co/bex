@@ -1,15 +1,9 @@
-import { useState } from "react";
-import { toast } from "sonner";
-import { useTranslations } from "@/common/hooks/use-translations";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import { useSetEnvironmentServices } from "@/features/environments/hooks/use-set-environment-services";
 import { useSetEnvironmentDatabases } from "@/features/environments/hooks/use-set-environment-databases";
 import { useSetEnvironmentKeyValues } from "@/features/environments/hooks/use-set-environment-keyvalues";
 import { useSetSandboxGroupEnvironment } from "@/features/sandbox-groups/hooks/use-set-sandbox-group-environment";
-import { useStrandedLinkGuard } from "@/features/env-groups/hooks/use-stranded-link-guard";
 import { WORKSPACE_SCOPE } from "@/features/env-groups/lib/scope";
-import { strandedPromptItems } from "@/features/env-groups/lib/stranded";
-import type { StrandedGroupPromptItem } from "@/features/environments/components/stranded-groups-confirm-dialog";
 import {
   resourceSelectionKey,
   type ResourceRow,
@@ -30,10 +24,6 @@ export interface BulkMove {
   move: (targetId: string) => Promise<void>;
   /** True while a move to this target is in flight. */
   movingTo: (targetId: string) => boolean;
-  /** The stranded-group confirmation a move is waiting on, or null. */
-  strandedPrompt: { targetId: string; items: StrandedGroupPromptItem[] } | null;
-  confirmStranded: () => void;
-  dismissStranded: () => void;
 }
 
 /**
@@ -41,14 +31,14 @@ export interface BulkMove {
  * Overview's ungrouped list (w4/m550). `targets` are the environments the
  * selection may move into, and `project` the one it may leave for the
  * workspace. Rows that moved leave the selection; rows whose write failed stay
- * selected, so a retry is one click.
+ * selected, so a retry is one click. A service an env group in its environment
+ * links does not move, and the toast says so in Render's words (w1/191).
  */
 export function useBulkMove(
   selection: ResourceSelection,
   targets: EnvironmentView[],
   project?: Pick<ProjectView, "id" | "name">,
 ): BulkMove {
-  const { t } = useTranslations();
   const { setServices, busyId: servicesBusyId } = useSetEnvironmentServices();
   const { setDatabases, busyId: databasesBusyId } =
     useSetEnvironmentDatabases();
@@ -57,9 +47,6 @@ export function useBulkMove(
   const { setGroupsEnvironment, busyId: sandboxGroupsBusyId } =
     useSetSandboxGroupEnvironment();
   const { ungroup, ungrouping } = useUngroupResources();
-  const guard = useStrandedLinkGuard();
-  const [strandedPrompt, setStrandedPrompt] =
-    useState<BulkMove["strandedPrompt"]>(null);
   const busyIds = [
     servicesBusyId,
     databasesBusyId,
@@ -68,35 +55,8 @@ export function useBulkMove(
   ];
 
   async function move(targetId: string) {
-    const target = targets.find((candidate) => candidate.id === targetId);
     const selectedRows = selection.selectedRows;
-    if (!target && targetId !== WORKSPACE_SCOPE) return;
     if (selectedRows.length === 0) return;
-
-    // w4/m238: a move that would leave a service linked to a group scoped
-    // elsewhere asks first; with no stranded link the move is exactly the
-    // single write it is today.
-    const movingServiceIds = selectedRows
-      .filter((row) => row.kind === "service")
-      .map((row) => row.id);
-    if (movingServiceIds.length > 0) {
-      if (!guard.ready) {
-        toast.error(t("environments.strandedScopeUnknown"));
-        return;
-      }
-      const stranded = guard.strandedFor(movingServiceIds, target?.id ?? null);
-      if (stranded.length > 0) {
-        setStrandedPrompt({
-          targetId,
-          items: strandedPromptItems(stranded, guard.scopeNameFor),
-        });
-        return;
-      }
-    }
-    await perform(targetId, selectedRows);
-  }
-
-  async function perform(targetId: string, selectedRows: ResourceRow[]) {
     if (targetId === WORKSPACE_SCOPE) {
       if (!project) return;
       const left = await ungroup(project, selectedRows);
@@ -161,13 +121,5 @@ export function useBulkMove(
       targetId === WORKSPACE_SCOPE
         ? ungrouping
         : busyIds.some((id) => id === targetId),
-    strandedPrompt,
-    confirmStranded: () => {
-      setStrandedPrompt(null);
-      if (strandedPrompt) {
-        void perform(strandedPrompt.targetId, selection.selectedRows);
-      }
-    },
-    dismissStranded: () => setStrandedPrompt(null),
   };
 }

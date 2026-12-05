@@ -80,10 +80,12 @@ vi.mock("@/features/blueprints/hooks/use-blueprint", () => ({
 }));
 
 // --- Manual sync's plan (w3/m678) ---
-const plan = vi.fn(async (): Promise<PlanBlueprintSyncResult> => ({
-  status: "planned",
-  syncId: "exe-planned",
-}));
+const plan = vi.fn(
+  async (): Promise<PlanBlueprintSyncResult> => ({
+    status: "planned",
+    syncId: "exe-planned",
+  }),
+);
 vi.mock("@/features/blueprints/hooks/use-plan-blueprint-sync", () => ({
   usePlanBlueprintSync: () => ({ plan, busy: false }),
 }));
@@ -270,9 +272,6 @@ vi.mock("@/features/projects/hooks/use-bulk-move", () => ({
   useBulkMove: () => ({
     move: vi.fn(),
     movingTo: () => false,
-    strandedPrompt: null,
-    confirmStranded: vi.fn(),
-    dismissStranded: vi.fn(),
   }),
 }));
 const refetchQueries = vi.fn();

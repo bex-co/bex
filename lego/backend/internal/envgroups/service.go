@@ -796,7 +796,7 @@ func (s *Service) moveGroup(ctx context.Context, gid, environmentID string, expe
 		if err := exit(cur.EnvironmentID); err != nil {
 			return err
 		}
-		if err := s.validateLinkedServiceEnvironments(ctx, cur.ServiceLinks, environmentID); err != nil {
+		if err := s.validateLinkedServiceEnvironments(ctx, cur.ServiceLinks, cur.EnvironmentID, environmentID); err != nil {
 			return err
 		}
 		cur.EnvironmentID = environmentID
@@ -1641,15 +1641,19 @@ func (s *Service) StoredServiceEnvironment(ctx context.Context, a *appv1alpha1.A
 	return s.serviceEnvironment(ctx, a)
 }
 
-// validateLinkedServiceEnvironments refuses a group scope change to
-// environmentID while any linked service sits elsewhere. A group without an
+// validateLinkedServiceEnvironments refuses a group's move from environment
+// from to environmentID ("" for workspace scope on either side). A group
+// linked to a service in its environment does not leave it, wherever it is
+// going, as Render's server refuses it (w1/191): the service would keep
+// another environment's configuration. Otherwise a move into an environment is
+// refused while any linked service sits elsewhere. A group without an
 // environment links to any service (w8/179), so a move to workspace scope
-// never strands a link.
-func (s *Service) validateLinkedServiceEnvironments(ctx context.Context, links []string, environmentID string) error {
-	if environmentID == "" {
+// strands no other link.
+func (s *Service) validateLinkedServiceEnvironments(ctx context.Context, links []string, from, environmentID string) error {
+	if from == "" && environmentID == "" {
 		return nil
 	}
-	var incompatible []string
+	var holding, incompatible []string
 	for _, serviceID := range links {
 		// Linked build sources (w2/m254) count too: one has no environment,
 		// so a group it links cannot move into one and strand its link.
@@ -1664,9 +1668,15 @@ func (s *Service) validateLinkedServiceEnvironments(ctx context.Context, links [
 		if err != nil {
 			return err
 		}
-		if env != environmentID {
+		if from != "" && env == from {
+			holding = append(holding, serviceID)
+		}
+		if environmentID != "" && env != environmentID {
 			incompatible = append(incompatible, serviceID)
 		}
+	}
+	if len(holding) > 0 {
+		return core.NewEnvGroupMoveLinkedServicesError(from, holding)
 	}
 	if len(incompatible) == 0 {
 		return nil

@@ -125,23 +125,6 @@ vi.mock("@/features/projects/hooks/use-ungroup-resources", () => ({
   useUngroupResources: () => ({ ungroup, ungrouping: false }),
 }));
 
-// w4/m238: the card consults the stranded-link guard before a bulk move.
-// Default: reads resolved, nothing stranded — individual tests override
-// strandedFor to exercise the confirmation.
-const strandedFor = vi.fn(() => [] as unknown[]);
-const guardReady = { current: true };
-vi.mock("@/features/env-groups/hooks/use-stranded-link-guard", () => ({
-  useStrandedLinkGuard: () => ({
-    groups: [],
-    ready: guardReady.current,
-    loading: false,
-    error: undefined,
-    retry: () => undefined,
-    strandedFor,
-    scopeNameFor: () => "Project / Production",
-  }),
-}));
-
 // Render's Move Services modal has its own tests; here it only says whether
 // the section opened it.
 const moveServices = vi.fn();
@@ -529,8 +512,6 @@ describe("EnvironmentSection", () => {
   it("moves the selection to the workspace, out of its project", async () => {
     const user = userEvent.setup();
     ungroup.mockClear();
-    strandedFor.mockReset();
-    strandedFor.mockReturnValue([]);
     renderSection({
       services: [apiService],
       environment: { ...env, serviceIds: ["srv-api"] },
@@ -550,116 +531,8 @@ describe("EnvironmentSection", () => {
     expect(ungroup).toHaveBeenCalledWith({ id: "prj-1", name: "shop" }, [
       expect.objectContaining({ kind: "service", id: "srv-api" }),
     ]);
-    expect(strandedFor).toHaveBeenCalledWith(["srv-api"], null);
     expect(setServices).not.toHaveBeenCalled();
     expect(screen.getByText("Selected: 0")).toBeInTheDocument();
-  });
-
-  it("asks before a move to the workspace that strands a linked group, then runs it", async () => {
-    const user = userEvent.setup();
-    ungroup.mockClear();
-    ungroup.mockResolvedValueOnce([]);
-    strandedFor.mockReset();
-    strandedFor.mockReturnValue([
-      { id: "evg-1", name: "prod-group", environmentId: "env-1" },
-    ]);
-    renderSection({
-      services: [apiService],
-      environment: { ...env, serviceIds: ["srv-api"] },
-    });
-    await user.click(screen.getByRole("button", { name: "select first row" }));
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(screen.getByRole("option", { name: "acme" }));
-    await user.click(screen.getByRole("button", { name: "Move" }));
-    expect(await screen.findByText("prod-group")).toBeInTheDocument();
-    expect(ungroup).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Move anyway" }));
-    expect(ungroup).toHaveBeenCalledOnce();
-    // It did not leave, so it stays selected for a retry.
-    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
-  });
-
-  it("confirms before a bulk move that strands a linked group (w4/m238)", async () => {
-    strandedFor.mockReset();
-    strandedFor.mockReturnValue([
-      { id: "evg-1", name: "prod-group", environmentId: "env-1" },
-    ]);
-    const user = userEvent.setup();
-    const production: EnvironmentView = {
-      ...env,
-      id: "env-2",
-      name: "production",
-      serviceIds: ["srv-existing"],
-    };
-    renderSection({
-      services: [apiService],
-      environment: { ...env, serviceIds: ["srv-api"] },
-      allEnvironments: [{ ...env, serviceIds: ["srv-api"] }, production],
-    });
-
-    await user.click(screen.getByRole("button", { name: "select first row" }));
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(screen.getByRole("option", { name: "production" }));
-    await user.click(screen.getByRole("button", { name: "Move" }));
-
-    // The confirmation names the stranded group and writes nothing yet.
-    expect(
-      await screen.findByText("This move leaves linked groups behind"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("prod-group")).toBeInTheDocument();
-    expect(setServices).not.toHaveBeenCalled();
-
-    // Cancel: still no write.
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(setServices).not.toHaveBeenCalled();
-
-    // Again, and confirm: exactly one write, to the chosen target.
-    await user.click(screen.getByRole("button", { name: "Move" }));
-    await user.click(
-      await screen.findByRole("button", { name: "Move anyway" }),
-    );
-    expect(setServices).toHaveBeenCalledTimes(1);
-    expect(setServices).toHaveBeenCalledWith("env-2", "production", [
-      "srv-existing",
-      "srv-api",
-    ]);
-  });
-
-  it("moves immediately when no linked group is stranded (w4/m238)", async () => {
-    strandedFor.mockReset();
-    strandedFor.mockReturnValue([]);
-    const user = userEvent.setup();
-    const production: EnvironmentView = {
-      ...env,
-      id: "env-2",
-      name: "production",
-      serviceIds: ["srv-existing"],
-    };
-    renderSection({
-      services: [apiService],
-      environment: { ...env, serviceIds: ["srv-api"] },
-      allEnvironments: [{ ...env, serviceIds: ["srv-api"] }, production],
-    });
-    await user.click(screen.getByRole("button", { name: "select first row" }));
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(screen.getByRole("option", { name: "production" }));
-    await user.click(screen.getByRole("button", { name: "Move" }));
-    expect(setServices).toHaveBeenCalledTimes(1);
-    expect(
-      screen.queryByText("This move leaves linked groups behind"),
-    ).toBeNull();
   });
 
   it("retains only failed kinds after a truthful partial bulk Move", async () => {
@@ -714,8 +587,6 @@ describe("EnvironmentSection", () => {
   // from its own page (Manage, then Move group), never with the section's
   // Move, so the selection and its toolbar belong to the resource table.
   it("keeps env groups out of the selection, as Render's table does", async () => {
-    strandedFor.mockReset();
-    strandedFor.mockReturnValue([]);
     const user = userEvent.setup();
     const source: EnvironmentView = {
       ...env,
@@ -755,7 +626,6 @@ describe("EnvironmentSection", () => {
     expect(setServices).toHaveBeenCalledWith("env-2", "production", [
       "srv-api",
     ]);
-    expect(strandedFor).toHaveBeenCalledWith(["srv-api"], "env-2");
   });
 
   it("draws no selection toolbar over the env groups alone", async () => {
@@ -785,8 +655,6 @@ describe("EnvironmentSection", () => {
   // removed that one from this environment, but its selection key survived:
   // one row on screen, "Selected: 2", Move enabled.
   it("counts only selections still in this environment once a failed move has partly applied", async () => {
-    strandedFor.mockReset();
-    strandedFor.mockReturnValue([]);
     setServices.mockResolvedValue(false);
     const user = userEvent.setup();
     const worker: ServiceView = {

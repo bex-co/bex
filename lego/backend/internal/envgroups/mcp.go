@@ -171,7 +171,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "move_env_group",
-		Description: "Move an environment group to a compatible Environment or back to workspace scope without changing sibling memberships.",
+		Description: "Move an environment group to a compatible Environment or back to workspace scope without changing sibling memberships. As on Render, a group linked to a service in its environment cannot leave it (ENV_GROUP_MOVE_LINKED_SERVICES): unlink the service first, or clone the group into the other environment.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in moveEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
 		group, err := s.committed(ctx)(s.MoveEnvGroup(ctx, in.ID, in.EnvironmentID))

@@ -131,8 +131,10 @@ func TestValidateBlueprintJudgesLinkedServicesByTheStoredEnvironment(t *testing.
 			if v.Valid || len(v.Errors) != 1 {
 				t.Fatalf("stored=%s label=%s valid=%v errors=%+v, want one refusal", tc.stored, tc.label, v.Valid, v.Errors)
 			}
-			if v.Errors[0].Code != "ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES" {
-				t.Fatalf("stored=%s label=%s refusal code = %q, want the apply's ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES", tc.stored, tc.label, v.Errors[0].Code)
+			// The stored service stays in staging, the group's environment, so
+			// it holds the group there (w1/191).
+			if v.Errors[0].Code != core.CodeEnvGroupMoveLinkedServices {
+				t.Fatalf("stored=%s label=%s refusal code = %q, want the apply's %s", tc.stored, tc.label, v.Errors[0].Code, core.CodeEnvGroupMoveLinkedServices)
 			}
 			if !strings.Contains(v.Errors[0].Error, "web") {
 				t.Fatalf("stored=%s label=%s refused with %q, want it to name the stranded service", tc.stored, tc.label, v.Errors[0].Error)

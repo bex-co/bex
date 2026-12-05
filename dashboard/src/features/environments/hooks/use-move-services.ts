@@ -16,6 +16,7 @@ import { inEnvironment } from "@/features/environments/lib/link-id";
 import {
   aclBearing,
   placementErrorMessage,
+  servicesHeldByEnvGroups,
 } from "@/features/environments/lib/placement";
 import { environmentMemberIds } from "@/features/environments/lib/unread-resources";
 import {
@@ -48,9 +49,11 @@ export interface MoveOutcome {
  *
  * A refusal depends on the environment a resource leaves (a protected one, for
  * example, needs an Admin), so each kind is written once per environment it
- * comes from, and a refusal holds back only the resources that share it.
- * Sandbox groups are written one at a time. What is here in the read
- * afterwards has moved, whatever its write answered.
+ * comes from, and a refusal holds back only the resources that share it. A
+ * service an env group in its environment links is the one refusal that names
+ * its services (w1/191): those stay, and the rest of their write is sent
+ * again without them. Sandbox groups are written one at a time. What is here
+ * in the read afterwards has moved, whatever its write answered.
  */
 export function useMoveServices() {
   const { t } = useTranslations();
@@ -81,21 +84,32 @@ export function useMoveServices() {
             environmentMemberIds(environment)[FILTER_KIND_BY_RESOURCE[kind]];
           // What the next write adds to; null once that is unknown.
           let members: string[] | null = membersOf(target);
-          for (const batch of batches.values()) {
-            try {
-              members ??= membersOf(
-                environmentIn(await readPlacement(client, ownerId), targetId),
-              );
-              const wanted: string[] = [
-                ...new Set([...members, ...batch.map(({ row }) => row.id)]),
-              ];
-              await WRITE_MEMBERS[kind](client, targetId, wanted);
-              members = wanted;
-            } catch (error) {
-              // Part of it may have landed, and adding the next batch to the
-              // old list would take that out again.
-              members = null;
-              for (const candidate of batch) failures.set(candidate, error);
+          for (let batch of batches.values()) {
+            while (batch.length > 0) {
+              try {
+                members ??= membersOf(
+                  environmentIn(await readPlacement(client, ownerId), targetId),
+                );
+                const wanted: string[] = [
+                  ...new Set([...members, ...batch.map(({ row }) => row.id)]),
+                ];
+                await WRITE_MEMBERS[kind](client, targetId, wanted);
+                members = wanted;
+                batch = [];
+              } catch (error) {
+                // Part of it may have landed, and adding the next batch to the
+                // old list would take that out again.
+                members = null;
+                const held = servicesHeldByEnvGroups(error);
+                const rest = batch.filter(({ row }) => !held.has(row.id));
+                const retry = rest.length > 0 && rest.length < batch.length;
+                for (const candidate of batch) {
+                  if (!retry || !rest.includes(candidate)) {
+                    failures.set(candidate, error);
+                  }
+                }
+                batch = retry ? rest : [];
+              }
             }
           }
         }),
