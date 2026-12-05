@@ -464,11 +464,12 @@ func TestApplicationDatabaseExtensionsOnCNPG(t *testing.T) {
 			// A CREATE EXTENSION IF NOT EXISTS that finds PostGIS installed in
 			// another schema than the one it would create in is PostgreSQL's
 			// NOTICE, and the owner still registers a spatial reference system
-			// (w8/421).
+			// (w8/421). psql prints an INSERT or UPDATE's command tag after the
+			// rows its RETURNING returns.
 			steps = append(steps, struct{ sql, want string }{
 				"CREATE SCHEMA elsewhere; SET search_path = elsewhere, public; CREATE EXTENSION IF NOT EXISTS postgis; RESET search_path;" +
 					" INSERT INTO spatial_ref_sys (srid, auth_name, auth_srid, proj4text)" +
-					" VALUES (990001, 'bex', 990001, '+proj=longlat +datum=WGS84 +no_defs') RETURNING srid", "990001"})
+					" VALUES (990001, 'bex', 990001, '+proj=longlat +datum=WGS84 +no_defs') RETURNING srid", "990001\nINSERT 0 1"})
 			timescale := ownerTimescaleOnCNPG(t, major, asOwner)
 			if slices.Contains(pgExtensionAllowlist[major], "pg_partman") {
 				steps = append(steps, struct{ sql, want string }{
@@ -479,7 +480,7 @@ func TestApplicationDatabaseExtensionsOnCNPG(t *testing.T) {
 					// pg_partman's guide installs it in its own schema, and a
 					// migration's plain IF NOT EXISTS meets it there (w8/421).
 					struct{ sql, want string }{"CREATE EXTENSION IF NOT EXISTS pg_partman;" +
-						" UPDATE partman.part_config SET retention = '30 days' WHERE parent_table = 'public.events' RETURNING retention", "30 days"})
+						" UPDATE partman.part_config SET retention = '30 days' WHERE parent_table = 'public.events' RETURNING retention", "30 days\nUPDATE 1"})
 			}
 			for _, step := range steps {
 				if out, err := asOwner(step.sql); err != nil || !strings.HasSuffix(out, step.want) {
