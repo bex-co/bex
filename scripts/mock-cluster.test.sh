@@ -1204,6 +1204,76 @@ check "the bring-up runs the join check when a Machine has not joined, before it
   "$(awk '/\|\| inotify_join_check$/{j=NR} /reached Running within 8m/{e=NR} END{print (j && e && j<e) ? "ordered" : "unordered"}' scripts/mock-cluster.sh)" "ordered"
 
 echo
+echo "user-namespaced pods need an uncovered sysfs (w22/046):"
+# 1. The DaemonSet runs on every node, whatever its taints, and acts in the
+#    node's own mount namespace, where runc sets up each pod's mounts.
+userns_ds="$tmp/userns-sysfs.yaml"
+kubectl() { case "$*" in "apply -f -") cat >"$userns_ds" ;; *) return 0 ;; esac; }
+install_userns_sysfs >/dev/null
+unset -f kubectl
+check "the DaemonSet tolerates every taint and selects no nodes" \
+  "$(yq '.spec.template.spec.tolerations[0].operator + "|" + (.spec.template.spec.nodeSelector // "none")' "$userns_ds")" "Exists|none"
+check "it enters PID 1's mount namespace on the host's PID namespace" \
+  "$(yq '(.spec.template.spec.hostPID | tostring) + " " + (.spec.template.spec.containers[0].command[0:4] | join(" "))' "$userns_ds")" "true nsenter -t 1 -m"
+# 2. Its loop mounts the sysfs read-only where it is missing, and only there.
+#    Run the script it ships with shims; `sleep` ends the loop after one pass
+#    (USR1, which the test traps to a clean exit).
+userns_bin="$tmp/userns-bin"
+mkdir -p "$userns_bin"
+for c in mkdir mount; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >>"$USERNS_CALLS"\n' "$c" >"$userns_bin/$c"
+done
+printf '#!/usr/bin/env bash\nexit "$USERNS_MOUNTED"\n' >"$userns_bin/mountpoint"
+printf '#!/usr/bin/env bash\nkill -USR1 "$PPID"\n' >"$userns_bin/sleep"
+chmod +x "$userns_bin"/*
+userns_script="$(yq '.spec.template.spec.containers[0].args[0]' "$userns_ds")"
+export USERNS_CALLS="$tmp/userns-calls"
+: >"$USERNS_CALLS"
+USERNS_MOUNTED=1 PATH="$userns_bin:$PATH" bash -c "trap 'exit 0' USR1; $userns_script" 2>/dev/null
+check "a node without the mount gets a read-only, nosuid, nodev, noexec sysfs at $USERNS_SYSFS_DIR" \
+  "$(cat "$USERNS_CALLS")" "mkdir -p $USERNS_SYSFS_DIR
+mount -t sysfs -o ro,nosuid,nodev,noexec sysfs $USERNS_SYSFS_DIR"
+: >"$USERNS_CALLS"
+USERNS_MOUNTED=0 PATH="$userns_bin:$PATH" bash -c "trap 'exit 0' USR1; $userns_script" 2>/dev/null
+check "a node that has it is left alone" "$(cat "$USERNS_CALLS")" ""
+# 3. The probe pod runs in a user namespace on exactly the node it names.
+check "the probe pod is pinned, user-namespaced and tolerates every taint" \
+  "$(userns_probe_pod bex-tenant-0-b | yq '.spec.nodeName + " " + (.spec.hostUsers | tostring) + " " + .spec.tolerations[0].operator + " " + .spec.restartPolicy')" \
+  "bex-tenant-0-b false Exists Never"
+# 4. The probe names each node whose pod did not start, with kubelet's reason
+#    and the fix, and passes only when every worker's pod ran.
+userns_calls="$tmp/userns-kubectl"
+probe_phase_b=Pending
+kubectl() {
+  echo "kubectl $*" >>"$userns_calls"
+  case "$*" in
+  "get nodes -l !node-role.kubernetes.io/control-plane "*) printf 'bex-worker-0-a\nbex-tenant-0-b\n' ;;
+  "apply -f -") cat >/dev/null ;;
+  *" wait pod "*) [ "$probe_phase_b" = Succeeded ] ;;
+  *" get pod userns-probe-bex-worker-0-a "*) echo Succeeded ;;
+  *" get pod userns-probe-bex-tenant-0-b "*) echo "$probe_phase_b" ;;
+  *" get events "*) echo 'FailedCreatePodSandBox: Failed to create pod sandbox: rpc error: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "sysfs" to rootfs at "/sys": operation not permitted' ;;
+  *) return 0 ;;
+  esac
+}
+: >"$userns_calls"
+set +e; out=$(BEX_USERNS_PROBE_SECONDS=1 userns_pods_start 2>&1); rc=$?; set -e
+check "a node whose user-namespaced pod does not start fails the probe" "$rc" "1"
+check "the failure names that node only, with kubelet's sysfs error" \
+  "$(grep -c 'did not start on bex-tenant-0-b (Pending): FailedCreatePodSandBox: error mounting "sysfs"' <<<"$out"):$(grep -c 'bex-worker-0-a' <<<"$out")" "1:0"
+check "the failure names the fix" "$(grep -c 'userns-sysfs DaemonSet' <<<"$out")" "1"
+check "the probe pods are deleted after reading them" "$(grep -c 'delete pod -l app=userns-probe' "$userns_calls")" "2"
+probe_phase_b=Succeeded
+set +e; out=$(BEX_USERNS_PROBE_SECONDS=1 userns_pods_start 2>&1); rc=$?; set -e
+check "every worker's pod running passes, silently" "$rc:$out" "0:"
+kubectl() { case "$*" in "get nodes "*) return 0 ;; *) return 0 ;; esac; }
+set +e; userns_pods_start >/dev/null 2>&1; rc=$?; set -e
+check "no worker node to probe is a failure, not a pass" "$rc" "1"
+unset -f kubectl
+check "the bring-up installs it after the CNI wait, and the end-state check probes it" \
+  "$(awk '/^require "node readiness \(post-CNI\)"/{c=NR} /^require ".*" install_userns_sysfs$/{i=NR} /userns_why=\$\(userns_pods_start/{p=1} END{print (c && i && c<i && p) ? "wired" : "unwired"}' scripts/mock-cluster.sh)" "wired"
+
+echo
 if [ "$fails" -ne 0 ]; then
   echo "FAILED: $fails check(s)" >&2
   exit 1

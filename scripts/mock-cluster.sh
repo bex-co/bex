@@ -293,7 +293,8 @@ inotify_join_check() {
 # The banner below used to print unconditionally, so a cluster missing its CNI,
 # storage class or metrics still read as "up" — and the next script to fail got
 # the blame. Each check covers a component THIS script installs. Nothing here
-# waits: the waits already happened above, so this is a read of the end state.
+# waits but the user-namespace probe: the waits already happened above, so
+# this is a read of the end state.
 verify_substrate() {
   local failures=0
   # Run a command against the workload cluster without exporting KUBECONFIG,
@@ -330,6 +331,16 @@ verify_substrate() {
   check "Zot registry on every node (401 anonymous, 200 bex-builder)" zot_serving
   check "static store bucket $STATIC_BUCKET answers its publish/read identities" static_store_serving
   check "cluster-autoscaler Available (mgmt)" mgmt_kubectl -n kube-system wait deploy --all --for=condition=Available --timeout=15s
+  # The one check that starts pods to read its answer, and the one whose
+  # reason is printed: a build stuck on it shows nothing but a pending Job.
+  local userns_why
+  if userns_why=$(userns_pods_start 2>&1); then
+    printf '  ok    %s\n' "user-namespaced pods start on every worker node (hostUsers: false)"
+  else
+    printf '  FAIL  %s\n' "user-namespaced pods start on every worker node (hostUsers: false)"
+    printf '%s\n' "$userns_why" | sed 's/^/        /'
+    failures=$((failures + 1))
+  fi
 
   if [ "$failures" -ne 0 ]; then
     echo >&2
@@ -413,6 +424,106 @@ apply_build_boundary() {
   yq 'select(.kind != "CiliumNetworkPolicy" and .kind != "CiliumClusterwideNetworkPolicy")' \
     deploy/gitops/base/build-boundary.yaml \
     | KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f -
+}
+
+# --- User-namespaced pods need an uncovered sysfs (w22/046) ------------------
+# Every build Job and every render-v1 runtime pod runs in a pod user namespace
+# (hostUsers: false), and runc mounts a fresh sysfs at its /sys. From a user
+# namespace the kernel allows that only if the mount namespace doing it already
+# shows a sysfs with nothing mounted over its files (mount_too_revealing in
+# fs/namespace.c). kind's entrypoint breaks that whenever the Docker host has
+# DMI: on every node start it bind-mounts fake product_name and product_uuid
+# files over /sys/class/dmi/id (kind #426, #1027). colima's vz VM has DMI, so
+# each such pod failed FailedCreatePodSandBox `error mounting "sysfs" to rootfs
+# at "/sys": … operation not permitted`, and no dev-N build ran. This
+# DaemonSet mounts a second, uncovered read-only sysfs at $USERNS_SYSFS_DIR in
+# each node's own mount namespace, which satisfies the check; /sys keeps kind's
+# fake ids. A DaemonSet, so autoscaled nodes and restarted ones (their /run
+# starts empty) get it back. Production nodes run no kind entrypoint.
+USERNS_SYSFS_DIR=/run/bex-userns-sysfs
+install_userns_sysfs() {
+  wl_kubectl apply -f - <<EOF || return 1
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: userns-sysfs, namespace: kube-system, labels: {app: userns-sysfs}}
+spec:
+  selector: {matchLabels: {app: userns-sysfs}}
+  template:
+    metadata: {labels: {app: userns-sysfs}}
+    spec:
+      hostNetwork: true
+      hostPID: true
+      priorityClassName: system-node-critical
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: mount
+          image: busybox:1.36
+          securityContext: {privileged: true}
+          resources: {requests: {cpu: 1m, memory: 8Mi}}
+          command: [nsenter, -t, "1", -m, -n, --, sh, -c]
+          args:
+            - |
+              dir=$USERNS_SYSFS_DIR
+              while true; do
+                mountpoint -q "\$dir" || { mkdir -p "\$dir" && mount -t sysfs -o ro,nosuid,nodev,noexec sysfs "\$dir"; } ||
+                  echo "error: could not mount sysfs at \$dir" >&2
+                sleep 60
+              done
+EOF
+  wl_kubectl -n kube-system rollout status ds/userns-sysfs --timeout=180s
+}
+
+# userns_probe_pod NODE prints a pod pinned to NODE that runs in a user
+# namespace and exits at once. Restricted-compliant, and it tolerates every
+# taint, so only the user namespace decides whether it starts.
+userns_probe_pod() {
+  cat <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: userns-probe-$1, namespace: kube-system, labels: {app: userns-probe}}
+spec:
+  nodeName: $1
+  hostUsers: false
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  tolerations: [{operator: Exists}]
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: busybox:1.36
+      command: ["true"]
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      resources: {requests: {cpu: 1m, memory: 8Mi}}
+EOF
+}
+
+# userns_pods_start: a hostUsers: false pod runs to completion on every node
+# but the control plane, where no build or tenant pod lands. On failure it
+# names each node, the sandbox error kubelet reported and the fix.
+userns_pods_start() {
+  local nodes node phase why failed=0
+  nodes=$(wl_kubectl get nodes -l '!node-role.kubernetes.io/control-plane' \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}') || return 1
+  [ -n "$nodes" ] || { echo "no worker node to probe" >&2; return 1; }
+  wl_kubectl -n kube-system delete pod -l app=userns-probe --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  for node in $nodes; do
+    userns_probe_pod "$node" | wl_kubectl apply -f - >/dev/null || return 1
+  done
+  wl_kubectl -n kube-system wait pod -l app=userns-probe --for=jsonpath='{.status.phase}'=Succeeded \
+    --timeout="${BEX_USERNS_PROBE_SECONDS:-90}s" >/dev/null 2>&1 || true
+  for node in $nodes; do
+    phase=$(wl_kubectl -n kube-system get pod "userns-probe-$node" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+    [ "$phase" != Succeeded ] || continue
+    failed=$((failed + 1))
+    why=$(wl_kubectl -n kube-system get events --field-selector "involvedObject.name=userns-probe-$node" \
+      --sort-by=.lastTimestamp -o jsonpath='{range .items[*]}{.reason}: {.message}{"\n"}{end}' 2>/dev/null | grep -v '^Scheduled:' | tail -1 | sed 's/: .*error during container init: /: /' || true)
+    echo "user-namespaced pod did not start on $node (${phase:-no pod}): ${why:-no event}" >&2
+  done
+  wl_kubectl -n kube-system delete pod -l app=userns-probe --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  [ "$failed" -eq 0 ] && return 0
+  echo "fix: the userns-sysfs DaemonSet (kube-system) mounts the uncovered sysfs these pods need;" >&2
+  echo "     re-run bash scripts/mock-cluster.sh. Why: infra/local/README.md#user-namespaced-pods-need-an-uncovered-sysfs" >&2
+  return 1
 }
 
 # refresh_mgmt_kubeconfig writes the kind mgmt cluster's kubeconfig to the
@@ -1694,6 +1805,9 @@ spec:
               done
 EOF
 fi
+# Builds and render-v1 pods run in a pod user namespace; on kind nodes that
+# needs a sysfs nothing covers (w22/046, install_userns_sysfs).
+require "user-namespace sysfs (userns-sysfs DaemonSet)" install_userns_sysfs
 
 # CNPG instance managers talk to the apiserver. Production allows exactly that
 # through the Cilium allow-cnpg-apiserver-egress policy, which the local overlay
