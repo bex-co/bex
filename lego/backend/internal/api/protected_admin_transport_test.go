@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -216,12 +218,18 @@ func TestProtectedLifecycleVerbsRefuseADeveloperWithTheCode(t *testing.T) {
 	t.Run("MCP", func(t *testing.T) {
 		_, srv, service, db, kv := serve()
 		id := core.Identity{Subject: "dana", Method: "session"}
+		refused := func(tool string, args map[string]any) {
+			t.Helper()
+			res := mcpCall(t, srv, id, tool, args)
+			if text := mcpText(res); !res.IsError || !strings.HasPrefix(text, core.ProtectedPlacementCode+":") {
+				t.Errorf("%s = %q (error %t), want the %s refusal", tool, text, res.IsError, core.ProtectedPlacementCode)
+			}
+		}
 		for _, call := range []struct {
 			tool string
 			args map[string]any
 		}{
 			{"suspend_service", map[string]any{"serviceId": service}},
-			{"resume_service", map[string]any{"serviceId": service}},
 			{"delete_service", map[string]any{"serviceId": service}},
 			{"update_service", map[string]any{"serviceId": service, "maintenanceMode": map[string]any{"enabled": true}}},
 			{"suspend_postgres", map[string]any{"postgresId": db}},
@@ -229,10 +237,19 @@ func TestProtectedLifecycleVerbsRefuseADeveloperWithTheCode(t *testing.T) {
 			{"suspend_keyvalue", map[string]any{"keyValueId": kv}},
 			{"resume_keyvalue", map[string]any{"keyValueId": kv}},
 		} {
-			res := mcpCall(t, srv, id, call.tool, call.args)
-			if text := mcpText(res); !res.IsError || !strings.HasPrefix(text, core.ProtectedPlacementCode+":") {
-				t.Errorf("%s = %q (error %t), want the %s refusal", call.tool, text, res.IsError, core.ProtectedPlacementCode)
-			}
+			refused(call.tool, call.args)
 		}
+		// resume_service answers a running service not_suspended without a
+		// write, as Render's does (w5/m774), so it is refused once a user has
+		// suspended the service.
+		var web appv1alpha1.App
+		if err := srv.Apps.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, &web); err != nil {
+			t.Fatal(err)
+		}
+		web.Spec.Suspended = true
+		if err := srv.Apps.Client.Update(context.Background(), &web); err != nil {
+			t.Fatal(err)
+		}
+		refused("resume_service", map[string]any{"serviceId": service})
 	})
 }

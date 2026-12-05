@@ -54,6 +54,27 @@ func TestRenderMCPPinLoads(t *testing.T) {
 	}
 }
 
+// TestRenderMCPPinRecordsGatedTools (w5/m774): the capture starts upstream
+// once per feature it lists, so a tool registered only behind
+// FEATURES_ENABLED is pinned with that feature, and every other tool with
+// none. Before, the capture set no feature and the pin could not see them.
+func TestRenderMCPPinRecordsGatedTools(t *testing.T) {
+	c, err := loadRenderMCPContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gated := map[string]string{}
+	for _, tool := range c.Tools {
+		if tool.Feature != "" {
+			gated[tool.Name] = tool.Feature
+		}
+	}
+	want := map[string]string{"suspend_service": "service-suspend", "resume_service": "service-suspend"}
+	if !maps.Equal(gated, want) {
+		t.Errorf("gated tools = %v, want %v", gated, want)
+	}
+}
+
 func TestRenderMCPPinRejectsCorruption(t *testing.T) {
 	tests := []struct {
 		name string

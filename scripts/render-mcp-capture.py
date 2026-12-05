@@ -11,6 +11,14 @@ Output is deterministic for a given upstream commit: tools and argument names
 are sorted, and every recorded field is derived from the repository. Re-running
 against the same commit produces byte-identical `tools` output.
 
+Upstream registers some tools only when FEATURES_ENABLED names their feature
+(cmd/features.go). The capture starts the server once with no feature, then
+once per feature that cmd/features.go knows, and records each tool only a
+feature registers with that feature's name (w5/m774), so the drift job checks
+gated tools too. DECLINED_FEATURES are not captured: what they change is a
+recorded non-goal. A feature that changes or drops a tool the server registers
+without it stops the capture, because the pin has no way to record that yet.
+
 Usage:
     scripts/render-mcp-capture.py --ref main [--out FILE] [--tools-only]
     scripts/render-mcp-capture.py --ref <pinned commit> --results \\
@@ -58,6 +66,48 @@ HANDSHAKE = [
 ]
 
 
+# DECLINED_FEATURES are upstream features the capture leaves off, with why.
+DECLINED_FEATURES = {
+    # Detached and sleep steps and paused flow runs on the Workflows tools,
+    # which bex declines (mcpKnownUpstreamOnly, .pm/DO_NOT_DO.md).
+    "durability-2.1": "Render Workflows, a recorded non-goal",
+}
+
+FEATURE_CONST = re.compile(r'^\s*(\w+)\s*=\s*"([^"]+)"', re.M)
+KNOWN_FEATURES = re.compile(r"knownFeatures\s*=\s*\[\]string\{([^}]*)\}")
+
+
+def upstream_features(workdir):
+    """The feature names cmd/features.go lists in knownFeatures, sorted.
+
+    A checkout with no cmd/features.go has no features. One whose file no
+    longer lists knownFeatures stops the capture: parsing it is how the pin
+    learns of a new gate, so guessing would hide one.
+    """
+    path = os.path.join(workdir, "cmd", "features.go")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        source = fh.read()
+    listed = KNOWN_FEATURES.search(source)
+    if listed is None:
+        raise SystemExit(
+            "render-mcp-capture: cmd/features.go no longer declares knownFeatures; "
+            "update upstream_features() to read upstream's feature list"
+        )
+    consts = dict(FEATURE_CONST.findall(source))
+    names = []
+    for item in listed.group(1).split(","):
+        item = item.strip()
+        if not item:
+            continue
+        name = item.strip('"') if item.startswith('"') else consts.get(item)
+        if not name:
+            raise SystemExit(f"render-mcp-capture: knownFeatures names {item}, which cmd/features.go does not define")
+        names.append(name)
+    return sorted(set(names))
+
+
 def run(cmd, **kw):
     try:
         return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
@@ -66,6 +116,57 @@ def run(cmd, **kw):
         if exc.stderr:
             sys.stderr.write(exc.stderr)
         raise
+
+
+def list_tools(binary, features=""):
+    """Start the built server with FEATURES_ENABLED=features and return its
+    normalized tools/list."""
+    payload = "".join(json.dumps(m) + "\n" for m in HANDSHAKE)
+    env = dict(os.environ, RENDER_API_KEY="rnd_placeholder_capture_only", FEATURES_ENABLED=features)
+    proc = subprocess.run(
+        [binary],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if msg.get("id") == 2 and "result" in msg:
+            return normalize(msg["result"]["tools"])
+    raise SystemExit(
+        f"render-mcp-capture: no tools/list response from upstream server (FEATURES_ENABLED={features!r})\n"
+        f"stderr: {proc.stderr[:2000]}"
+    )
+
+
+def with_gated_tools(base, gated_by):
+    """Merge each feature's tools/list into base: a tool only a feature
+    registers is recorded with "feature" naming it. gated_by maps a feature to
+    its tools/list."""
+    by_name = {t["name"]: t for t in base}
+    for feature in sorted(gated_by):
+        listed = {t["name"]: t for t in gated_by[feature]}
+        dropped = sorted(set(t["name"] for t in base) - set(listed))
+        if dropped:
+            raise SystemExit(f"render-mcp-capture: feature {feature} drops {dropped}; record how the pin should show that")
+        for name, tool in sorted(listed.items()):
+            known = by_name.get(name)
+            if known is None:
+                by_name[name] = dict(tool, feature=feature)
+            elif {k: v for k, v in known.items() if k != "feature"} != tool:
+                raise SystemExit(
+                    f"render-mcp-capture: feature {feature} changes {name}; record how the pin should show that, "
+                    "or decline the feature in DECLINED_FEATURES"
+                )
+    return sorted(by_name.values(), key=lambda t: t["name"])
 
 
 def capture(ref):
@@ -82,39 +183,17 @@ def capture(ref):
         binary = os.path.join(workdir, "render-mcp-server.bin")
         run(["go", "build", "-o", binary, "."], cwd=workdir)
 
-        payload = "".join(json.dumps(m) + "\n" for m in HANDSHAKE)
-        env = dict(os.environ, RENDER_API_KEY="rnd_placeholder_capture_only")
-        proc = subprocess.run(
-            [binary],
-            input=payload,
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=120,
-        )
+        features = upstream_features(workdir)
+        enabled = [f for f in features if f not in DECLINED_FEATURES]
+        tools = with_gated_tools(list_tools(binary), {f: list_tools(binary, f) for f in enabled})
 
-        tools = None
-        for line in proc.stdout.splitlines():
-            line = line.strip()
-            if not line.startswith("{"):
-                continue
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if msg.get("id") == 2 and "result" in msg:
-                tools = msg["result"]["tools"]
-                break
-        if tools is None:
-            raise SystemExit(
-                "render-mcp-capture: no tools/list response from upstream server\n"
-                f"stderr: {proc.stderr[:2000]}"
-            )
-
-        return (
-            {"repo": REPO, "ref": ref, "commit": commit, "commitDate": commit_date},
-            normalize(tools),
-        )
+        source = {"repo": REPO, "ref": ref, "commit": commit, "commitDate": commit_date}
+        if features:
+            source["features"] = {
+                "captured": enabled,
+                "declined": [f for f in features if f in DECLINED_FEATURES],
+            }
+        return source, tools
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -185,6 +264,8 @@ RESULT_FORMS = {
     "get_service": {"form": "object", "type": "Service"},
     "list_deploys": {"form": "arrayCursor", "type": "Deploy"},
     "list_events": {"form": "arrayCursor", "type": "ServiceEvent"},
+    # pkg/blueprint/tools.go listBlueprints (#245): the array, then "\n\n cursor: ".
+    "list_blueprints": {"form": "arrayCursor", "type": "Blueprint"},
     "list_key_value": {"form": "array", "type": "KeyValue", "emptyText": "No Key Value instances found"},
     "list_log_label_values": {"form": "array", "type": "string"},
     "list_logs": {"form": "object", "type": "Logs200Response"},
@@ -201,7 +282,10 @@ RESULT_FORMS = {
     "list_workspaces": {"form": "array", "type": "Owner"},
     "plan_blueprint": {"form": "object", "type": "CreateBlueprintSyncResponse"},
     "query_render_postgres": {"form": "array", "type": None},
+    # pkg/service/tools.go suspensionHandler (#291), behind service-suspend.
+    "resume_service": {"form": "object", "type": "SuspensionResult"},
     "run_cron_job": {"form": "object", "type": "CronJobRunResult"},
+    "suspend_service": {"form": "object", "type": "SuspensionResult"},
     # A 202 Queued trigger has no deploy to marshal: the handler answers a sentence.
     "trigger_deploy": {
         "form": "object",
@@ -249,6 +333,7 @@ RESULT_TYPES = {
     "Service": ("pkg/client/types_gen.go", {}),
     "ServiceAndDeploy": ("pkg/client/types_gen.go", {"service": "Service"}),
     "ServiceEvent": ("pkg/client/events/events_gen.go", {}),
+    "SuspensionResult": ("pkg/service/repo.go", {}),
     "SyncWithPlan": (
         "pkg/client/blueprints/blueprints_gen.go",
         {"commit": "CommitRef", "requiredManualEnvVars": "RequiredManualEnvVar"},

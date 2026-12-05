@@ -9,13 +9,16 @@
 # Only the `tools` array is compared: names and argument names are the
 # contractual surface, while descriptions and annotations drift editorially and
 # would otherwise fire this job on non-contractual churn. Refreshing the pin's
-# own `pin`/`source` metadata therefore never registers as drift.
+# own `pin`/`source` metadata therefore never registers as drift. The capture
+# starts upstream once per FEATURES_ENABLED feature it knows (w5/m774), so a
+# tool upstream registers only behind a feature is compared with its
+# `feature`, and a new feature's tools show up as added.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pinned="$repo_root/lego/backend/internal/api/openapi/render-mcp-tools.json"
 capture="$repo_root/scripts/render-mcp-capture.py"
-expected_sha256="40c7a1173b0bbb88e7a2f481ac39a23f404998a9011a93982bc3b214246bfd1c"
+expected_sha256="5f512f94ad3ed7dfa60c519314d4e2e648337b9c6921d790818bf125656ae522"
 ref="${RENDER_MCP_REF:-main}"
 
 if [[ ! -f "$pinned" ]]; then
@@ -61,9 +64,10 @@ removed="$(comm -23 <(echo "$pinned_names") <(echo "$upstream_names") | paste -s
 # separately because it is the easiest drift to read past: before w1/m165 the
 # headline listed only added/removed tools, so upstream's Dockerfile arguments
 # on create_web_service/create_cron_job (bc94f8d) rode along unnamed behind
-# `added=[list_events]`.
+# `added=[list_events]`. A tool upstream gates behind a different feature, or
+# stops gating, is named too (w5/m774).
 changed="$(jq -rn --slurpfile p "$pinned" --slurpfile u "$upstream" '
-  def surface: {args: (.args | sort), required: (.required | sort)};
+  def surface: {args: (.args | sort), required: (.required | sort), feature: (.feature // "")};
   ($p[0].tools | map({key: .name, value: surface}) | from_entries) as $pin
   | ($u[0] | map({key: .name, value: surface}) | from_entries) as $up
   | [$pin | keys[] | select($up[.] != null and $pin[.] != $up[.])] | join(" ")')"
@@ -80,7 +84,8 @@ Upstream's MCP tool surface moved away from the reviewed pin
                  (lego/backend/internal/api/mcp_parity.go).
   removed=[...]  upstream dropped a tool. Delete any mcpKnownUpstreamOnly entry
                  for it; a bex tool of that name becomes an Extension.
-  changed=[...]  an argument or required set moved on a shared tool. The bex
+  changed=[...]  an argument or required set moved on a shared tool, or the
+                 FEATURES_ENABLED feature it is registered behind did. The bex
                  tool may now be Divergent: fix its arguments, or record the
                  reason in mcpAcceptedDivergences (same file).
 

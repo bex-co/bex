@@ -1,0 +1,242 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package apps
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// suspensionCall calls an MCP suspension tool and decodes Render's result.
+func suspensionCall(t *testing.T, svc *Service, tool, serviceID string) suspensionResult {
+	t.Helper()
+	res := callMCPTool(t, svc, tool, map[string]any{"serviceId": serviceID})
+	if res.IsError {
+		t.Fatalf("%s(%q): %s", tool, serviceID, mcpResultText(res))
+	}
+	var out suspensionResult
+	if err := json.Unmarshal([]byte(mcpResultText(res)), &out); err != nil {
+		t.Fatalf("%s(%q) = %s: %v", tool, serviceID, mcpResultText(res), err)
+	}
+	return out
+}
+
+// suspensionRefusal calls an MCP suspension tool that must refuse, and returns
+// the refusal's text.
+func suspensionRefusal(t *testing.T, svc *Service, tool, serviceID string) string {
+	t.Helper()
+	res := callMCPTool(t, svc, tool, map[string]any{"serviceId": serviceID})
+	if !res.IsError {
+		t.Fatalf("%s(%q) = %s, want a refusal", tool, serviceID, mcpResultText(res))
+	}
+	return mcpResultText(res)
+}
+
+// TestMCPSuspensionAnswersRendersFourStatuses (w5/m774): suspend_service and
+// resume_service return Render's {serviceId, name, type, status,
+// suspenders?, message} (render-mcp-server #291), with suspenders only on
+// already_suspended, and the two no-op answers write nothing, log no
+// suspension event and kick nothing.
+func TestMCPSuspensionAnswersRendersFourStatuses(t *testing.T) {
+	st := &loggingStore{recordingStore: &recordingStore{}}
+	svc, cl := newService(st, managedApp("web", "srv-1"))
+	kicks := 0
+	svc.Kick = func() { kicks++ }
+	writes := func() int { return len(st.calls) + len(st.changes) + kicks }
+
+	got := suspensionCall(t, svc, "suspend_service", " srv-1 ") // trimmed, as Render's tool does
+	if want := (suspensionResult{ServiceID: "srv-1", Name: "web", Type: "web_service", Status: "suspended"}); got.ServiceID != want.ServiceID ||
+		got.Name != want.Name || got.Type != want.Type || got.Status != want.Status || got.Suspenders != nil ||
+		!strings.Contains(got.Message, "Call resume_service to bring it back") {
+		t.Fatalf("suspend_service = %+v, want %+v with Render's message", got, want)
+	}
+	if !getApp(t, cl, "web").Spec.Suspended {
+		t.Fatal("suspend_service left the service running")
+	}
+
+	before := writes()
+	got = suspensionCall(t, svc, "suspend_service", "srv-1")
+	if got.Status != "already_suspended" || !slices.Equal(got.Suspenders, []string{"user"}) ||
+		!strings.Contains(got.Message, "already suspended, so nothing was changed") ||
+		!strings.Contains(got.Message, "user: a user suspended it.") ||
+		!strings.HasSuffix(got.Message, "Call resume_service to bring it back.") {
+		t.Fatalf("suspend_service again = %+v, want already_suspended with suspenders [user]", got)
+	}
+	if writes() != before {
+		t.Fatalf("already_suspended wrote: store %v, log %v, kicks %d", st.calls, st.changes, kicks)
+	}
+
+	got = suspensionCall(t, svc, "resume_service", "srv-1")
+	if got.Status != "resume_started" || got.Suspenders != nil || !strings.Contains(got.Message, "list_deploys") {
+		t.Fatalf("resume_service = %+v, want resume_started naming list_deploys", got)
+	}
+	if getApp(t, cl, "web").Spec.Suspended {
+		t.Fatal("resume_service left the service suspended")
+	}
+
+	before = writes()
+	got = suspensionCall(t, svc, "resume_service", "srv-1")
+	if got.Status != "not_suspended" || got.Suspenders != nil || !strings.Contains(got.Message, "nothing was changed") {
+		t.Fatalf("resume_service again = %+v, want not_suspended", got)
+	}
+	if writes() != before {
+		t.Fatalf("not_suspended wrote: store %v, log %v, kicks %d", st.calls, st.changes, kicks)
+	}
+}
+
+// TestMCPSuspensionRefusesWhatRendersRefuses (w5/m774): a blank serviceId and
+// a Postgres or Key Value id are refused before the lookup, and a resume no
+// user suspended is refused with what lifts each hold, all without a write.
+func TestMCPSuspensionRefusesWhatRendersRefuses(t *testing.T) {
+	for _, tc := range []struct{ name, id, want string }{
+		{"blank", "  ", "serviceId is empty. Pass the ID of the service; list_services returns it"},
+		{"postgres", ids.New(ids.Postgres), "is a Postgres database, not a service"},
+		{"key value", ids.New(ids.KeyValue), "is a Key Value instance, not a service"},
+	} {
+		for _, tool := range []string{"suspend_service", "resume_service"} {
+			t.Run(tc.name+"/"+tool, func(t *testing.T) {
+				if got := suspensionRefusal(t, oneWebService(t), tool, tc.id); !strings.Contains(got, tc.want) {
+					t.Errorf("%s(%q) = %q, want %q", tool, tc.id, got, tc.want)
+				}
+			})
+		}
+	}
+
+	held := func(annotation, value string) *appv1alpha1.App {
+		a := managedApp("web", "srv-1")
+		a.Spec.Suspended = true
+		a.Annotations = map[string]string{annotation: value}
+		return a
+	}
+	for _, tc := range []struct {
+		name       string
+		app        *appv1alpha1.App
+		suspender  string
+		explaining string
+	}{
+		{"free hours", held(core.AnnotFreeHoursSuspended, "2026-12"), "billing", "monthly Free instance hours"},
+		{"bandwidth", held(core.AnnotBandwidthSuspended, "2026-12"), "billing", "outbound bandwidth its plan includes"},
+		{"unpaid invoice", held(core.AnnotBillingEnforcement, "enf-1"), "billing", "unpaid invoice"},
+		{"crash loop", held(core.AnnotCrashLoopSuspended, "2026-12-01T00:00:00Z"), "stuck_crashlooping", "Find the crash with list_logs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &loggingStore{recordingStore: &recordingStore{}}
+			svc, cl := newService(st, tc.app)
+
+			refusal := suspensionRefusal(t, svc, "resume_service", "srv-1")
+			for _, want := range []string{"suspended, but not by a user", "nothing was changed", tc.suspender + ": ", tc.explaining} {
+				if !strings.Contains(refusal, want) {
+					t.Errorf("resume_service = %q, want %q", refusal, want)
+				}
+			}
+			// suspend_service reports who holds it, and does not offer resume_service.
+			got := suspensionCall(t, svc, "suspend_service", "srv-1")
+			if got.Status != "already_suspended" || !slices.Equal(got.Suspenders, []string{tc.suspender}) ||
+				!strings.HasSuffix(got.Message, "resume_service cannot bring it back as things stand.") {
+				t.Errorf("suspend_service = %+v, want already_suspended by %s without offering resume_service", got, tc.suspender)
+			}
+			if len(st.calls)+len(st.changes) != 0 || !getApp(t, cl, "web").Spec.Suspended {
+				t.Errorf("a refused resume wrote: store %v, log %v", st.calls, st.changes)
+			}
+		})
+	}
+}
+
+// oneWebService is a store-less Service holding one running web service.
+func oneWebService(t *testing.T) *Service {
+	t.Helper()
+	svc, _ := newService(nil, managedApp("web", "srv-1"))
+	return svc
+}
+
+// TestResumeBlockedNamesTheHoldBesideTheUser (w5/m774): a user's suspension
+// beside a hold a resume does not lift (billing, or a suspender bex does not
+// know) is refused with that hold's explanation, as Render's resumeBlocked
+// refuses one; a crash loop beside the user's is lifted with it.
+func TestResumeBlockedNamesTheHoldBesideTheUser(t *testing.T) {
+	v := AppView{ID: "srv-1", Name: "web", Suspended: true}
+	for _, tc := range []struct {
+		suspenders []string
+		want       string
+	}{
+		{[]string{"user"}, ""},
+		{[]string{"user", "stuck_crashlooping"}, ""},
+		{[]string{"user", "billing"}, "billing: bex suspended it for a billing reason"},
+		{[]string{"user", "admin"}, "admin: this server does not know this kind of suspension"},
+		{[]string{"admin"}, "suspended, but not by a user"},
+		{nil, "bex does not report who suspended it"},
+	} {
+		err := resumeBlocked(v, tc.suspenders)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("resumeBlocked(%v) = %v, want nil", tc.suspenders, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("resumeBlocked(%v) = %v, want %q", tc.suspenders, err, tc.want)
+		case tc.want != "" && len(tc.suspenders) > 1 && strings.Contains(err.Error(), "user: "):
+			t.Errorf("resumeBlocked(%v) = %v, want only the hold beside the user explained", tc.suspenders, err)
+		}
+	}
+}
+
+// TestMCPSuspendEndsAResumeInFlight (w5/m774): a service whose Resume deploy
+// is rolling reads suspended, but it is coming back, so suspend_service
+// suspends it (ending that resume, as Suspend does on every surface) rather
+// than answer already_suspended.
+func TestMCPSuspendEndsAResumeInFlight(t *testing.T) {
+	a := managedApp("web", "srv-1")
+	a.Spec.Suspended = true
+	a.Annotations = map[string]string{
+		appv1alpha1.AnnotationReleaseGeneration:       "3",
+		appv1alpha1.AnnotationResumeReleaseGeneration: "3",
+	}
+	if !a.ResumeRolling() {
+		t.Fatal("fixture is not ResumeRolling")
+	}
+	svc, cl := newService(&recordingStore{}, a)
+
+	if got := suspensionCall(t, svc, "suspend_service", "srv-1"); got.Status != "suspended" {
+		t.Fatalf("suspend_service during a resume = %+v, want suspended", got)
+	}
+	if after := getApp(t, cl, "web"); after.ResumeRolling() || !after.Spec.Suspended {
+		t.Errorf("suspend_service left the resume rolling: %v", after.Annotations)
+	}
+}
+
+// TestMCPRunCronJobOnASuspendedCronJobNamesResumeService (w5/m774): Render's
+// run_cron_job refusal of a suspended cron job names resume_service since #291;
+// REST keeps the shared code and text, which name no MCP tool.
+func TestMCPRunCronJobOnASuspendedCronJobNamesResumeService(t *testing.T) {
+	app := cronWithRuns("nightly")
+	app.Spec.Suspended = true
+	svc, _ := newService(nil, app)
+
+	got := callAppsMCPError(t, svc, "run_cron_job", map[string]any{"serviceId": "nightly"})
+	want := CronErrorSuspended + ": cron job nightly is suspended and cannot run. Resume it first: with resume_service if " +
+		"this server offers that tool, otherwise in the bex Dashboard"
+	if got != want {
+		t.Errorf("run_cron_job = %q, want %q", got, want)
+	}
+	if _, _, err := svc.TriggerCronRun(t.Context(), "nightly", false); err == nil || strings.Contains(err.Error(), "resume_service") {
+		t.Errorf("TriggerCronRun = %v, want the shared refusal without resume_service", err)
+	}
+}

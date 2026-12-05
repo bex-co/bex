@@ -46,7 +46,7 @@ var renderMCPToolsSource []byte
 // renderMCPToolsSHA256 pins the embedded capture the way renderOpenAPISHA256
 // pins the REST spec: a hand-edit or a truncated file fails loudly at load
 // rather than silently weakening every parity assertion built on it.
-const renderMCPToolsSHA256 = "40c7a1173b0bbb88e7a2f481ac39a23f404998a9011a93982bc3b214246bfd1c"
+const renderMCPToolsSHA256 = "5f512f94ad3ed7dfa60c519314d4e2e648337b9c6921d790818bf125656ae522"
 
 // renderMCPTool is one upstream tool reduced to its contractual surface.
 type renderMCPTool struct {
@@ -62,6 +62,12 @@ type renderMCPTool struct {
 	// tool not marked read-only.
 	ArgTypes    map[string]renderMCPArgType `json:"argTypes"`
 	Annotations map[string]bool             `json:"annotations"`
+	// Feature names the FEATURES_ENABLED feature upstream registers the tool
+	// behind (cmd/features.go), empty for a tool it always registers (w5/m774).
+	// bex serves a gated tool as it serves any other: the gate is upstream's
+	// rollout step, and its contract is the one an agent meets once Render
+	// turns the feature on.
+	Feature string `json:"feature,omitempty"`
 }
 
 // renderMCPArgType is one upstream argument's JSON type, plus its enum.

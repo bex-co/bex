@@ -81,6 +81,17 @@ check "changed argument surface names the tool" 1 "changed=[list_services]" \
 check "a required-set change alone names the tool" 1 "changed=[list_services]" \
   run_with "$(jq -c 'map(if .name == "list_services" then .required += ["includePreviews"] else . end)' <<<"$pinned_tools")"
 
+# A gated tool (w5/m774) is compared with its feature: a tool upstream starts or
+# stops gating is named as changed, and a tool a new feature registers is added.
+check "a tool that moves behind a feature is named as changed" 1 "changed=[list_services]" \
+  run_with "$(jq -c 'map(if .name == "list_services" then .feature = "brand-new-feature" else . end)' <<<"$pinned_tools")"
+
+check "a gated tool upstream stops gating is named as changed" 1 "changed=[suspend_service]" \
+  run_with "$(jq -c 'map(if .name == "suspend_service" then del(.feature) else . end)' <<<"$pinned_tools")"
+
+check "a new feature's tool is named as added" 1 "added=[gated_tool]" \
+  run_with "$(jq -c '. + [{"name":"gated_tool","args":[],"required":[],"feature":"brand-new-feature"}]' <<<"$pinned_tools")"
+
 check "an added tool is not also reported as changed" 1 "added=[brand_new_tool] removed=[none] changed=[none]" \
   run_with "$(jq -c '. + [{"name":"brand_new_tool","args":[],"required":[]}]' <<<"$pinned_tools")"
 

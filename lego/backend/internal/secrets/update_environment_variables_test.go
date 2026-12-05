@@ -189,3 +189,27 @@ func TestUpdateEnvironmentVariablesRefusesOffContractInput(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateEnvironmentVariablesDeployFalseSavesOnly pins render-mcp-server
+// #293 (w5/m774): deploy:false saves the variables, starts no deploy and
+// answers Render's sentence; deploy:true is the default's one deploy.
+func TestUpdateEnvironmentVariablesDeployFalseSavesOnly(t *testing.T) {
+	r := newRenderEnvService(t, map[string]string{"KEEP": "k"}, nil)
+	res, err := r.call(t, map[string]any{"serviceId": "web", "envVars": vars("A", "1"), "deploy": false})
+	if err != nil || res.IsError {
+		t.Fatalf("call: err=%v result=%q", err, toolText(res))
+	}
+	const want = "Environment variables updated. No deploy was triggered; the new values take effect on the service's next deploy."
+	if toolText(res) != want {
+		t.Fatalf("text = %q, want %q", toolText(res), want)
+	}
+	rendertest.AssertRenderMCPResult(t, "update_environment_variables", res)
+	if got := r.store.m[envPath("web")]; !maps.Equal(got, map[string]string{"KEEP": "k", "A": "1"}) || r.rebuilds != 0 {
+		t.Fatalf("stored env = %v with %d deploys, want the merge and none", got, r.rebuilds)
+	}
+
+	res, err = r.call(t, map[string]any{"serviceId": "web", "envVars": vars("B", "2"), "deploy": true})
+	if err != nil || res.IsError || r.rebuilds != 1 || !strings.HasPrefix(toolText(res), "Environment variables updated. A new deploy has been triggered") {
+		t.Fatalf("deploy:true = %q (err %v), %d deploys; want one deploy", toolText(res), err, r.rebuilds)
+	}
+}

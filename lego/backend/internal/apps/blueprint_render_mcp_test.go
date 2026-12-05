@@ -18,8 +18,10 @@ package apps
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -236,5 +238,75 @@ func TestPlannedBlueprintCreateReadsTheDefaultBranch(t *testing.T) {
 				t.Fatalf("branch = %+v, want %q", res.Blueprint, c.want)
 			}
 		})
+	}
+}
+
+// TestMCPListBlueprintsPagesApprovedBlueprints (w5/m774): list_blueprints is
+// render-mcp-server #245's page: Render's array of approved Blueprints, at
+// most limit (1-100, default 20), then the last one's cursor, and an empty
+// page with cursor "". A Blueprint awaiting its first approval is left out.
+func TestMCPListBlueprintsPagesApprovedBlueprints(t *testing.T) {
+	svc, st, ctx := newOnboardingService(t, onboardingManifest)
+	synced := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var approved []string
+	for i, name := range []string{"one", "two", "three", "pending"} {
+		durable := ids.New(ids.Blueprint)
+		bp := store.Blueprint{ID: durable, TenantID: "tea-a", Name: name, Repo: "https://github.com/a/app",
+			Branch: "main", Path: "render.yaml", Status: store.BlueprintStatusInSync}
+		if i < 3 {
+			bp.LastSyncAt = &synced
+			approved = append(approved, ids.BlueprintPublicID(durable))
+		}
+		st.blueprints[durable] = bp
+	}
+	slices.Sort(approved)
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "m774", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "m774", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	page := func(args map[string]any) ([]string, string) {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprints", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("list_blueprints(%v) = %+v, %v", args, res, err)
+		}
+		rendertest.AssertRenderMCPResult(t, "list_blueprints", res)
+		var rows []struct {
+			ID string `json:"id"`
+		}
+		cursor := rendertest.DecodeMCPListWithCursor(t, res, &rows)
+		got := make([]string, len(rows))
+		for i, r := range rows {
+			got[i] = r.ID
+		}
+		return got, cursor
+	}
+
+	if got, cursor := page(map[string]any{}); !slices.Equal(got, approved) || cursor != approved[2] {
+		t.Fatalf("list_blueprints = %v (cursor %q), want the approved %v", got, cursor, approved)
+	}
+	first, cursor := page(map[string]any{"limit": 2})
+	if !slices.Equal(first, approved[:2]) || cursor != approved[1] {
+		t.Fatalf("limit 2 = %v (cursor %q), want %v", first, cursor, approved[:2])
+	}
+	if rest, cursor := page(map[string]any{"limit": 2, "cursor": cursor}); !slices.Equal(rest, approved[2:]) || cursor != approved[2] {
+		t.Fatalf("next page = %v (cursor %q), want %v", rest, cursor, approved[2:])
+	}
+	if rest, cursor := page(map[string]any{"cursor": approved[2]}); len(rest) != 0 || cursor != "" {
+		t.Fatalf("past the last = %v (cursor %q), want an empty page and cursor \"\"", rest, cursor)
+	}
+	for _, limit := range []int{0, -1, 101} {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprints", Arguments: map[string]any{"limit": limit}})
+		if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "limit must be an integer from 1 to 100") {
+			t.Errorf("limit %d = %+v, %v; want Render's limit refusal", limit, res, err)
+		}
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -42,8 +43,10 @@ func TestBlueprintPublicIDOnEverySurface(t *testing.T) {
 	svc, st, ctx := newOnboardingService(t, onboardingManifest)
 	durable := ids.New(ids.Blueprint)
 	public := ids.BlueprintPublicID(durable)
+	synced := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) // approved, so MCP list_blueprints lists it (w5/m774)
 	st.blueprints[durable] = store.Blueprint{ID: durable, TenantID: "tea-a", Name: "stack",
-		Repo: "https://github.com/a/app", Branch: "main", Path: "render.yaml", Status: store.BlueprintStatusInSync}
+		Repo: "https://github.com/a/app", Branch: "main", Path: "render.yaml", Status: store.BlueprintStatusInSync,
+		LastSyncAt: &synced}
 
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -127,12 +130,22 @@ func TestBlueprintPublicIDOnEverySurface(t *testing.T) {
 		}
 		raw, _ := json.Marshal(out.Data)
 		answers(t, "GraphQL blueprints", string(raw))
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprints", Arguments: map[string]any{}})
-		if err != nil || res.IsError {
-			t.Fatalf("MCP list_blueprints = %+v, %v", res, err)
+		// MCP answers Render's text: the array, then the last row's cursor
+		// (w5/m774); a cursor saved before the alias pages past it too.
+		listText := func(args map[string]any) string {
+			t.Helper()
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprints", Arguments: args})
+			if err != nil || res.IsError || len(res.Content) != 1 {
+				t.Fatalf("MCP list_blueprints = %+v, %v", res, err)
+			}
+			return res.Content[0].(*mcp.TextContent).Text
 		}
-		raw, _ = json.Marshal(res.StructuredContent)
-		answers(t, "MCP list_blueprints", string(raw))
+		answers(t, "MCP list_blueprints", listText(map[string]any{}))
+		for _, cursor := range []string{public, durable} {
+			if got := listText(map[string]any{"cursor": cursor}); got != "[]\n\n cursor: \"\"" {
+				t.Errorf("MCP list_blueprints after %s = %q, want the empty page past the only row", cursor, got)
+			}
+		}
 	})
 
 	t.Run("an unknown exs- id is not found", func(t *testing.T) {

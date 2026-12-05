@@ -345,9 +345,7 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// bandwidth without a payment method, or overdue-invoice enforcement)
 		// or ["stuck_crashlooping"] (w2/m253) while suspended, and []
 		// otherwise.
-		"suspenders": gqlutil.StrsField(func(a AppView) any {
-			return core.SuspendersFor(a.Suspended, a.BillingSuspension != "" || a.BillingEnforced, a.CrashLoopSuspended)
-		}),
+		"suspenders": gqlutil.StrsField(func(a AppView) any { return a.Suspenders() }),
 		// billingSuspension says which allowance a "billing" suspender is for,
 		// in Render's dashboard words: "free_tier_usage_exceeded" (spent Free
 		// instance hours) or "monthly_quota_exceeded" (included bandwidth

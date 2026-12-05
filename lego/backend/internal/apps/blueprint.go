@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1802,6 +1803,32 @@ func (s *Service) ListBlueprints(ctx context.Context, ownerID string) ([]Bluepri
 		}
 	}
 	return views, nil
+}
+
+// listApprovedBlueprints is MCP list_blueprints' page (render-mcp-server
+// #245): the workspace's Blueprints whose first sync was approved, as Render's
+// blueprint objects, at most limit (1-100, default 20) after cursor. A
+// Blueprint still awaiting its first approval (created) is left out, as
+// Render's tool documents; get_blueprint reads it.
+func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsArgs) ([]renderBlueprint, error) {
+	limit := core.DefaultPageLimit
+	if in.Limit != nil {
+		if limit = *in.Limit; limit < 1 || limit > core.MaxPageLimit {
+			return nil, fmt.Errorf("%w: limit must be an integer from 1 to 100", core.ErrBadRequest)
+		}
+	}
+	views, err := s.ListBlueprints(ctx, core.NamedWorkspace(ctx))
+	if err != nil {
+		return nil, err
+	}
+	approved := slices.DeleteFunc(views, func(v BlueprintView) bool { return v.Status == store.BlueprintStatusCreated })
+	page := core.StablePage(approved, ids.BlueprintPublicID(in.Cursor), limit, true,
+		func(v BlueprintView) string { return v.ID })
+	out := make([]renderBlueprint, len(page))
+	for i, v := range page {
+		out[i] = toRenderBlueprint(v)
+	}
+	return out, nil
 }
 
 // canReadManifest is the one place the raw-manifest sensitivity rule lives:

@@ -62,6 +62,10 @@ type updateEnvironmentVariablesArgs struct {
 	ServiceID string                 `json:"serviceId" jsonschema:"The ID of the service to update"`
 	Replace   bool                   `json:"replace,omitempty" jsonschema:"Whether to replace all existing environment variables with the provided list, or merge with the existing ones. Defaults to false."`
 	EnvVars   []renderEnvVarInputArg `json:"envVars" jsonschema:"The list of environment variables to update or set for the service."`
+	// Deploy is Render's optional deploy (render-mcp-server #293, pinned at
+	// aad66ef by w5/m774): absent or true saves and deploys, false saves
+	// without deploying.
+	Deploy *bool `json:"deploy,omitempty" jsonschema:"Whether to trigger a deploy after saving the variables. Defaults to true. When false, the new values take effect on the service's next deploy."`
 }
 
 type renderEnvVarInputArg struct {
@@ -160,11 +164,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name: "update_environment_variables",
-		Description: "Update environment variables for a service. " +
+		Description: "Update environment variables for a service, then deploy it. " +
 			"By default, environment variables passed in will be merged with the service's " +
 			"existing environment variables. This makes it safe to update environment variables " +
 			"without pulling the existing ones into the MCP host's context. " +
-			"To replace all existing environment variables, set the 'replace' parameter to 'true'.",
+			"To replace all existing environment variables, set the 'replace' parameter to 'true'. " +
+			"By default this tool triggers a deploy of the service's latest commit on its configured branch, " +
+			"even when autoDeploy is off, and returns that deploy so you can follow it with get_deploy. " +
+			"Do not call trigger_deploy afterwards; that queues a second deploy. " +
+			"Set 'deploy' to false to save the variables without deploying, for example to batch several " +
+			"changes into one later deploy. Saved values apply only to deploys started after the save.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Update environment variables",
 			DestructiveHint: new(true),
@@ -179,11 +188,19 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if k, ok := ids.KindOf(in.ServiceID); ok && k == ids.BuildSource {
 			return nil, nil, fmt.Errorf("%w: update_environment_variables updates a service; save a build source's variables with patch_service_environment", core.ErrBadRequest)
 		}
+		saveMode := SaveModeRebuild
+		if in.Deploy != nil && !*in.Deploy {
+			saveMode = SaveModeOnly
+		}
 		result, err := s.PatchEnvironment(ctx, in.ServiceID, EnvironmentPatch{
-			EnvVars: lastWins(in.EnvVars), Replace: in.Replace, SaveMode: SaveModeRebuild,
+			EnvVars: lastWins(in.EnvVars), Replace: in.Replace, SaveMode: saveMode,
 		})
 		if err != nil {
 			return nil, nil, err
+		}
+		if saveMode == SaveModeOnly { // Render's sentence for deploy:false (#293)
+			return mcputil.RenderPlainText("Environment variables updated. No deploy was triggered; " +
+				"the new values take effect on the service's next deploy.")
 		}
 		text, isError := "Environment variables updated. A new deploy has been triggered to pick up the changes.\n\n"+
 			"Response from deploying service: "+string(result.Deploy), false

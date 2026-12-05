@@ -41,7 +41,7 @@ import (
 )
 
 // mcp_result_conformance_test.go — composed-server MCP result-shape and
-// structuredContent conformance suite covering all 29 shared Render tools
+// structuredContent conformance suite covering all 32 shared Render tools
 // through Server.MCPServer() (w5/m601 t003). Every answer runs through the
 // full MCP middleware, workspace binding, and JSON-RPC transport, and is
 // asserted against rendertest.AssertRenderMCPResult. A coverage guard fails
@@ -291,7 +291,7 @@ func (s *conformMCPBlueprintStore) RecordBlueprintEnvGroupClaims(context.Context
 	return nil
 }
 
-// TestMCPResultConformance exercises every one of the 29 shared Render MCP
+// TestMCPResultConformance exercises every one of the 32 shared Render MCP
 // tools through Server.MCPServer() over an in-memory JSON-RPC transport,
 // validating result forms, keys, nested types, and structuredContent rules
 // against rendertest.AssertRenderMCPResult, and guards that zero shared tools
@@ -579,6 +579,42 @@ func TestMCPResultConformance(t *testing.T) {
 	if updatedBP["blueprint"].(map[string]any)["name"] != "app-renamed" {
 		t.Fatalf("updated blueprint = %v, want name app-renamed", updatedBP)
 	}
+
+	// 9. list_blueprints (render-mcp-server #245): the approved Blueprints in
+	// Render's array, then the last one's cursor; a page past it is empty with
+	// cursor "".
+	var listedBPs []struct {
+		ID string `json:"id"`
+	}
+	cursor := rendertest.DecodeMCPListWithCursor(t, call(t, "list_blueprints", nil), &listedBPs)
+	listed := false
+	for _, b := range listedBPs {
+		listed = listed || b.ID == bpID
+	}
+	if !listed || cursor != listedBPs[len(listedBPs)-1].ID {
+		t.Fatalf("list_blueprints = %+v (cursor %q), want the approved %s and the last one's cursor", listedBPs, cursor, bpID)
+	}
+	if got := rendertest.MCPText(t, call(t, "list_blueprints", map[string]any{"cursor": cursor, "limit": 5})); got != "[]"+rendertest.MCPCursorMarker+`""` {
+		t.Fatalf("list_blueprints past the last Blueprint = %q, want Render's empty page", got)
+	}
+
+	// 10. suspend_service and resume_service (render-mcp-server #291): each of
+	// Render's four statuses.
+	suspension := func(tool, serviceID, want string) map[string]any {
+		t.Helper()
+		var out map[string]any
+		rendertest.DecodeMCPText(t, call(t, tool, map[string]any{"serviceId": serviceID}), &out)
+		if out["status"] != want || out["serviceId"] != serviceID {
+			t.Fatalf("%s(%s) = %v, want status %s", tool, serviceID, out, want)
+		}
+		return out
+	}
+	suspension("suspend_service", webID, "suspended")
+	if again := suspension("suspend_service", webID, "already_suspended"); !slices.Equal(again["suspenders"].([]any), []any{"user"}) {
+		t.Fatalf("already_suspended suspenders = %v, want [user]", again["suspenders"])
+	}
+	suspension("resume_service", webID, "resume_started")
+	suspension("resume_service", cronID, "not_suspended")
 
 	// Suite-wide coverage guard: every tool in render-mcp-results.json must be
 	// exercised above and every form:"object" tool must carry a non-empty type.

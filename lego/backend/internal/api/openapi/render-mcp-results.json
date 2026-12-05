@@ -1,9 +1,9 @@
 {
   "source": {
     "repo": "github.com/render-oss/render-mcp-server",
-    "ref": "e67b4a073655e91c6635d77e47c46dff7dfd0bec",
-    "commit": "e67b4a073655e91c6635d77e47c46dff7dfd0bec",
-    "commitDate": "2026-12-03T05:49:57Z"
+    "ref": "aad66ef1437d3ba66f07e93419004f6dbde3e4ce",
+    "commit": "aad66ef1437d3ba66f07e93419004f6dbde3e4ce",
+    "commitDate": "2026-12-05T00:14:34+00:00"
   },
   "tools": {
     "approve_blueprint": {
@@ -62,6 +62,10 @@
       "form": "object",
       "type": "Service"
     },
+    "list_blueprints": {
+      "form": "arrayCursor",
+      "type": "Blueprint"
+    },
     "list_deploys": {
       "form": "arrayCursor",
       "type": "Deploy"
@@ -110,9 +114,17 @@
     "query_render_postgres": {
       "form": "array"
     },
+    "resume_service": {
+      "form": "object",
+      "type": "SuspensionResult"
+    },
     "run_cron_job": {
       "form": "object",
       "type": "CronJobRunResult"
+    },
+    "suspend_service": {
+      "form": "object",
+      "type": "SuspensionResult"
     },
     "trigger_deploy": {
       "form": "object",
@@ -534,6 +546,18 @@
         "type"
       ],
       "optional": []
+    },
+    "SuspensionResult": {
+      "required": [
+        "message",
+        "name",
+        "serviceId",
+        "status",
+        "type"
+      ],
+      "optional": [
+        "suspenders"
+      ]
     },
     "SyncWithPlan": {
       "required": [

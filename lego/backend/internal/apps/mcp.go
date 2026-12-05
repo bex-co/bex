@@ -58,13 +58,13 @@ var (
 	}
 )
 
-// cronMCPError keeps Core's stable action code visible when the MCP SDK turns
-// an error into text. REST and GraphQL retain the same code structurally.
 // mcp.go is the MCP fragment for services. Tool names track Render's official
-// MCP server (render-oss/render-mcp-server): list_services / get_service are 1:1;
-// the lifecycle verbs (restart/suspend/resume_service) are bex extensions named
-// after Render's REST verbs. Every tool delegates to the same Service method
-// REST/GraphQL call, so the three surfaces cannot drift.
+// MCP server (render-oss/render-mcp-server): list_services / get_service are 1:1,
+// suspend_service and resume_service answer Render's contract
+// (mcp_suspension.go, w5/m774), and restart_service, scale_service and
+// delete_service are bex extensions named after Render's REST verbs. Every tool
+// delegates to the same Service method REST/GraphQL call, so the three surfaces
+// cannot drift.
 
 // serviceArgs is the shared single-service argument. Render's tools key on
 // `serviceId` (see get_service); for bex that id is the minted srv-… id
@@ -509,12 +509,12 @@ type validateBlueprintArgs struct {
 	BexYAML     string `json:"bexYaml" jsonschema:"the render.yaml content to validate; parsed and checked for per-entry errors with no apply (the wire field name is retained for compatibility)"`
 }
 
-type listBlueprintsArgs struct{}
-
-// listBlueprintsResult wraps the array in an object, bex's choice for this
-// bex-only tool (w4/659).
-type listBlueprintsResult struct {
-	Blueprints []BlueprintView `json:"blueprints"`
+// listBlueprintsArgs is Render's list_blueprints (render-mcp-server #245,
+// pinned at aad66ef by w5/m774): one page of at most limit Blueprints after
+// cursor.
+type listBlueprintsArgs struct {
+	Limit  *int   `json:"limit,omitempty" jsonschema:"the maximum number of Blueprints to return in one page, an integer from 1 to 100 (default 20)"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"the cursor returned by the previous list_blueprints call; omit it or pass an empty string for the first page"`
 }
 
 // syncBlueprintArgs is sync_blueprint's input (w2/m15 + w8/m41 reviewed pin).
@@ -763,7 +763,7 @@ type deletedResult struct {
 // ignored (harmless) when the service isn't a member of a protected
 // Environment.
 type serviceConfirmArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
+	ServiceID string `json:"serviceId" jsonschema:"the service id (srv-…), as returned by list_services"`
 	Confirm   string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
 }
 
@@ -857,7 +857,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in runCronJobArgs) (*mcp.CallToolResult, runCronJobResult, error) {
 		run, canceled, err := s.TriggerCronRun(ctx, in.ServiceID, in.CancelActiveRun)
 		if err != nil {
-			return nil, runCronJobResult{}, err
+			return nil, runCronJobResult{}, cronSuspendedMCP(err)
 		}
 		out := runCronJobResult{Run: toRenderCronJobRun(run)}
 		if canceled != nil {
@@ -940,17 +940,57 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Description: "Restart a service on the commit or image it is running now; commits pushed since are not deployed. Opens a deploy, like Render's restart. bex extension over Render's MCP.",
 	}, s.serviceTool(s.Restart))
 
+	// Render's descriptions (pkg/service/tools.go, #291) with bex's names. Its
+	// sentences on pull request previews are left out: bex builds none
+	// (.pm/DO_NOT_DO.md). bex does not yet cancel a cron job's run in progress
+	// on suspend (w5/m775), so the description says a deploy only.
+	suspendAnnotations := mcputil.DestructiveAnnotations(true)
+	suspendAnnotations.Title = "Suspend service"
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name:        "suspend_service",
-		Description: "Suspend a service: scale to zero, keeping host and certificates. In a protectedStatus=protected Environment only a workspace Admin may suspend (w8/187); no confirm phrase is needed. bex extension over Render's MCP.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceConfirmArgs) (*mcp.CallToolResult, renderService, error) {
-		return s.renderServiceResult(ctx)(s.Suspend(core.WithConfirm(ctx, in.Confirm), in.ServiceID))
+		Name: "suspend_service",
+		Description: "Suspend a service: take it offline without deleting it. Works on web services, private services, " +
+			"background workers, static sites, and cron jobs. A suspended service stops running and stops serving " +
+			"traffic, a static site stops being served, and a cron job stops running on its schedule. Suspending " +
+			"also cancels a deploy that is in progress.\n\n" +
+			"Suspending is reversible: the service, its settings, environment variables, and disk are kept, and " +
+			"resume_service brings it back. It does not delete anything, and it does not suspend a Postgres " +
+			"database or Key Value instance the service uses; those keep running.\n\n" +
+			"This causes downtime, so confirm with the user before suspending anything that could be in " +
+			"production use: for example a service with a custom domain, a name or environment that says " +
+			"production, or one you did not create in this conversation. Do not use it to restart a service or " +
+			"to stop one failing deploy. In a protectedStatus=protected environment only a workspace Admin may " +
+			"suspend; confirm is accepted for compatibility and ignored.\n\n" +
+			"Safe to repeat: if the service is already suspended, the result has status already_suspended and " +
+			"says who suspended it.",
+		Annotations: suspendAnnotations,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceConfirmArgs) (*mcp.CallToolResult, suspensionResult, error) {
+		out, err := s.suspendServiceMCP(ctx, in)
+		return nil, out, err
 	})
 
+	resumeAnnotations := mcputil.DestructiveAnnotations(true) // a resume deploys, which can ship a newer commit
+	resumeAnnotations.Title = "Resume service"
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name:        "resume_service",
-		Description: "Resume a suspended service. As on Render, most services come back through a new deploy (trigger service_resumed), which for a service built from a Git repo builds the latest commit on its branch, so the code that comes back can be newer than what was running when it was suspended. Such a service stays suspended and serves nothing until that deploy is live: follow it with list_deploys. A web service on the free plan resumes without a new deploy. bex extension over Render's MCP.",
-	}, s.serviceTool(s.Resume))
+		Name: "resume_service",
+		Description: "Resume a service that a user suspended, with suspend_service or in the bex Dashboard. Most " +
+			"services come back through a new deploy, which for a service built from a Git repo builds the latest " +
+			"commit on its branch, so the code that comes back can be newer than what was running when it was " +
+			"suspended. Such a service is not serving again until that deploy is live: follow it with " +
+			"list_deploys. A web service on the free plan resumes without a new deploy; get_service shows " +
+			"suspended as not_suspended once it is back.\n\n" +
+			"This only works on a suspension a user made. get_service lists who suspended a service in " +
+			"suspenders. If bex suspended it for billing (suspenders contains billing), resume_service will not " +
+			"work: the user has to fix the workspace's billing in the bex Dashboard first. The same goes for a " +
+			"crash loop (stuck_crashlooping without user) and any suspender this tool does not recognize. In " +
+			"those cases the tool changes nothing and returns an error that says what to do. In a " +
+			"protectedStatus=protected environment only a workspace Admin may resume.\n\n" +
+			"Safe to repeat: if the service is not suspended, the result has status not_suspended and nothing " +
+			"is changed.",
+		Annotations: resumeAnnotations,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, suspensionResult, error) {
+		out, err := s.resumeServiceMCP(ctx, in)
+		return nil, out, err
+	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "scale_service",
@@ -1210,11 +1250,24 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name:        "list_blueprints",
-		Description: "List Git-connected Blueprint instances for a workspace. Returns {blueprints: [{id, name, repo, branch, path, autoSync, status, lastSync, createdAt, updatedAt}]}. bex extension.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ listBlueprintsArgs) (*mcp.CallToolResult, listBlueprintsResult, error) {
-		views, err := s.ListBlueprints(ctx, core.NamedWorkspace(ctx))
-		return nil, listBlueprintsResult{Blueprints: views}, err
+		Name: "list_blueprints",
+		Description: "List one page of Blueprints in the workspace whose first sync has been approved. " +
+			"Blueprints awaiting their first approval are excluded, even after create_blueprint or plan_blueprint succeeds. " +
+			"Use get_blueprint with a known Blueprint ID to retrieve those Blueprints or inspect managed resource IDs. " +
+			"The response contains a JSON array followed by a cursor. Pass that cursor to list_blueprints with the same workspace to continue. " +
+			"A cursor does not guarantee another page has results; an empty page ends the list. " +
+			"Blueprint status describes syncing, not service health or approval of the latest plan. Tracks Render's MCP tool.",
+		Annotations: mcputil.ReadOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBlueprintsArgs) (*mcp.CallToolResult, any, error) {
+		page, err := s.listApprovedBlueprints(ctx, in)
+		if err != nil {
+			return nil, nil, err
+		}
+		cursor := ""
+		if len(page) > 0 {
+			cursor = page[len(page)-1].ID
+		}
+		return mcputil.RenderListWithCursor(page, cursor)
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1243,7 +1296,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 	})
 }
 
-// serviceTool adapts a single-service verb (Get/Restart/Suspend/Resume) into an
+// serviceTool adapts a single-service verb (Get/Restart) into an
 // MCP tool handler returning the Render service object — the same mapping REST's
 // verb handlers use, so the surfaces stay identical.
 func (s *Service) serviceTool(fn func(context.Context, string) (AppView, error)) mcp.ToolHandlerFor[serviceArgs, renderService] {

@@ -643,6 +643,11 @@ type AppView struct {
 	// CrashLoopSuspended: the platform suspended the service after it failed
 	// to start and become healthy for a whole window (w2/m253).
 	CrashLoopSuspended bool `json:"-"`
+	// ResumeRolling: a Resume's deploy is rolling while the service still
+	// reads suspended (App.ResumeRolling, w5/m773). A Suspend now ends that
+	// resume, so MCP's suspend_service suspends it rather than answer
+	// already_suspended (w5/m774).
+	ResumeRolling bool `json:"-"`
 	// Schedule is the cron expression for a cron_job (spec.schedule), empty otherwise.
 	Schedule string `json:"schedule,omitempty"`
 	// Command overrides a cron_job's default entrypoint (spec.command), empty
@@ -1358,6 +1363,7 @@ func view(a *appv1alpha1.App) AppView {
 		BillingSuspension:    billingSuspension(a),
 		BillingEnforced:      a.Annotations[core.AnnotBillingEnforcement] != "",
 		CrashLoopSuspended:   a.Annotations[core.AnnotCrashLoopSuspended] != "",
+		ResumeRolling:        a.ResumeRolling(),
 		Schedule:             a.Spec.Schedule,
 		Command:              cronCommand(a.Spec),
 		Runs:                 cronRunViews(cronRunsOf(a, time.Now())),
@@ -1468,6 +1474,12 @@ func publicRoutingNotice(a *appv1alpha1.App) string {
 		return ""
 	}
 	return c.Message
+}
+
+// Suspenders is Render's suspenders array for v: who holds its suspension
+// (core.SuspendersFor), the one REST, GraphQL and MCP report.
+func (v AppView) Suspenders() []string {
+	return core.SuspendersFor(v.Suspended, v.BillingSuspension != "" || v.BillingEnforced, v.CrashLoopSuspended)
 }
 
 func publicID(a *appv1alpha1.App) string {

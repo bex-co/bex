@@ -351,6 +351,13 @@ func SuspendedEnum(suspended bool) string {
 	return RenderNotSuspended
 }
 
+// Render's suspenderType values bex reports for a service.
+const (
+	SuspenderUser      = "user"
+	SuspenderBilling   = "billing"
+	SuspenderCrashLoop = "stuck_crashlooping"
+)
+
 // Suspenders is Render's required suspenders array: who suspended a resource.
 // It is ["user"] while suspended and [] (never null) otherwise (w4/014,
 // w8/129); a caller with a platform marker replaces it (billing, Postgres's
@@ -358,7 +365,7 @@ func SuspendedEnum(suspended bool) string {
 // source for (parent_service, …) are omitted, never faked.
 func Suspenders(suspended bool) []string {
 	if suspended {
-		return []string{"user"}
+		return []string{SuspenderUser}
 	}
 	return []string{}
 }
@@ -425,9 +432,9 @@ const AnnotationRestartFreeGeneration = "app.bex.co/restart-free-generation"
 func SuspendersFor(suspended, billing, crashLoop bool) []string {
 	switch {
 	case suspended && billing:
-		return []string{"billing"}
+		return []string{SuspenderBilling}
 	case suspended && crashLoop:
-		return []string{"stuck_crashlooping"}
+		return []string{SuspenderCrashLoop}
 	}
 	return Suspenders(suspended)
 }
