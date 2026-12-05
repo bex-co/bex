@@ -1155,6 +1155,7 @@ var classifiedOps = map[string]string{
 	"REST POST /v1/services/{id}/scale":                                                core.OpClassWrite,
 	"REST POST /v1/services/{id}/shell-ticket":                                         core.OpClassSensitive,
 	"REST POST /v1/services/{id}/suspend":                                              core.OpClassWrite,
+	"REST POST /v1/shared-filesystems":                                                 core.OpClassWrite,
 	"REST POST /v1/ssh-keys":                                                           core.OpClassMint,
 	"REST POST /v1/webhooks":                                                           core.OpClassMint,
 	"REST POST /v1/webhooks/{id}/events/{attemptId}/resend":                            core.OpClassWrite,

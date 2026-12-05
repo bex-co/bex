@@ -26,7 +26,8 @@ import (
 // access and bex does not offer (ADR104 § Out of scope): a sandbox port at a
 // public URL (`sandboxes ports expose|hide|list`, `sandboxes create
 // --expose-ports`) and shared filesystems (`shared-filesystems list`,
-// `sandboxes create --shared-filesystem`). Neither is in Render's public
+// `sandboxes create --shared-filesystem`, and since v2.41.0
+// `shared-filesystems create --name`, w8/m783). Neither is in Render's public
 // OpenAPI. Each request is refused with a sentence that names the feature,
 // never the router's bare 404 or strict decoding's `unknown field
 // "exposedPorts"`, which the CLI prints as they come.
@@ -52,6 +53,7 @@ var NotOfferedRoutes = map[string]core.NotOffered{
 	"PUT /v1/sandboxes/{id}/ports/{port}":    {Code: CodeSandboxPortsUnsupported, Message: portsNotOffered},
 	"DELETE /v1/sandboxes/{id}/ports/{port}": {Code: CodeSandboxPortsUnsupported, Message: portsNotOffered},
 	"GET /v1/shared-filesystems":             {Code: CodeSharedFilesystemsUnsupported, Message: sharedFilesystemsNotOffered},
+	"POST /v1/shared-filesystems":            {Code: CodeSharedFilesystemsUnsupported, Message: sharedFilesystemsNotOffered},
 }
 
 // refuseNotOfferedCreateFields refuses a create that asks for either feature:

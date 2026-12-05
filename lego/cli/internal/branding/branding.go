@@ -289,6 +289,9 @@ func RewriteText(s string) string {
 		// A piped example (`echo … | render sandbox-groups images import`,
 		// v2.34.0) starts mid-line, so rewriteBareCommand never sees it.
 		{"| render ", "| bex "},
+		// v2.41.0's `shared-filesystems` help names its create mid-sentence:
+		// "Create a shared filesystem with render shared-filesystems create".
+		{"with render ", "with bex "},
 		// The v2.35.0 `ea blueprints` help cites upstream's default state dir
 		// and config-dir input; bex's config.StateDir() is $HOME/.bex/state
 		// and its config-dir input is BEX_CLI_CONFIG_DIR (bridge, w8/018).

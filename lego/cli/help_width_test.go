@@ -46,7 +46,8 @@ var terminalStyle = regexp.MustCompile("\x1b\\[[0-9;?]*[a-zA-Z]")
 // and `sandboxes create --expose-ports".` on the next. The overlay rewrites the
 // text upstream wraps, not the wrapped page, so the page names bex at any
 // width; this fails if a pin bump moves the wrap ahead of it. The pages are the
-// root's and every command and flag v2.39.0 and v2.40.0 added (w3/m747).
+// root's and every command and flag v2.39.0 and v2.40.0 added (w3/m747), and
+// v2.41.0's shared-filesystem create (w8/m783).
 func TestHelpNamesBexAtNarrowWidths(t *testing.T) {
 	for _, tc := range []struct {
 		command string
@@ -63,7 +64,11 @@ func TestHelpNamesBexAtNarrowWidths(t *testing.T) {
 			"--expose-ports <PORTS>", `Change them later with "bex sandboxes ports"`,
 			"--shared-filesystem <NAME:MOUNT_PATH>", "bex sandboxes create --shared-filesystem data:/data",
 		}},
-		{"shared-filesystems", []string{"for your Bex workspace", "with bex sandboxes create --shared-filesystem NAME:MOUNT_PATH", "bex sfs list -o json"}},
+		{"shared-filesystems", []string{
+			"for your Bex workspace", "with bex shared-filesystems create --name NAME,",
+			"with bex sandboxes create --shared-filesystem NAME:MOUNT_PATH", "bex shared-filesystems create --name data", "bex sfs list -o json",
+		}},
+		{"shared-filesystems create", []string{"--name <NAME>", "bex shared-filesystems create --name data -o json"}},
 		{"shared-filesystems list", []string{"bex shared-filesystems list -o json"}},
 	} {
 		t.Run(tc.command, func(t *testing.T) {

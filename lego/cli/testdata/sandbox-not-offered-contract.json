@@ -1,5 +1,5 @@
 {
-  "_comment": "What bex-api answers the Render CLI v2.40.0 commands and flags of two features Render keeps in early access and bex does not offer: a sandbox port at a public URL and shared filesystems (w3/m747, ADR104 § Out of scope). lego/cli/sandbox_not_offered_contract_test.go runs each pinned command against these answers, compares the request it sends and checks the line it prints; lego/backend/internal/api/sandbox_not_offered_contract_test.go sends each request through bex-api's composed server, which must answer the status and the refusal. `body` is the part of the request body the refusal depends on: the client sends at least these fields, and bex-api is sent exactly these. `routes` are requests the client's generated code can build but no command sends. A refusal's `code` is written only where REST writes one: on a route of its own bex-api keeps its code, on Render's create-sandbox it writes only Render's errorCode values (w8/411). Ids are fixtures.",
+  "_comment": "What bex-api answers the Render CLI commands and flags of two features Render keeps in early access and bex does not offer: a sandbox port at a public URL and shared filesystems (v2.40.0, w3/m747; v2.41.0 added shared-filesystems create, w8/m783; ADR104 § Out of scope). lego/cli/sandbox_not_offered_contract_test.go runs each pinned command against these answers, compares the request it sends and checks the line it prints; lego/backend/internal/api/sandbox_not_offered_contract_test.go sends each request through bex-api's composed server, which must answer the status and the refusal. `body` is the part of the request body the refusal depends on: the client sends at least these fields, and bex-api is sent exactly these. `routes` are requests the client's generated code can build but no command sends. A refusal's `code` is written only where REST writes one: on a route of its own bex-api keeps its code, on Render's create-sandbox it writes only Render's errorCode values (w8/411). Ids are fixtures.",
   "workspace": "tea-bex",
   "sandbox": "sbx-daoco4pjg4r481aljit0",
   "commands": {
@@ -78,6 +78,20 @@
       "refusal": {
         "id": "bad_request",
         "message": "shared filesystems are not available on bex yet: create the sandbox without sharedFilesystems (--shared-filesystem)"
+      }
+    },
+    "shared-filesystems create": {
+      "args": ["shared-filesystems", "create", "--name", "data"],
+      "request": {
+        "method": "POST",
+        "path": "/v1/shared-filesystems",
+        "body": { "ownerId": "tea-bex", "name": "data" },
+        "status": 404
+      },
+      "refusal": {
+        "id": "not_found",
+        "code": "SHARED_FILESYSTEMS_UNSUPPORTED",
+        "message": "shared filesystems are not available on bex yet"
       }
     },
     "shared-filesystems list": {

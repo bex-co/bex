@@ -31,7 +31,7 @@ import (
 )
 
 // notOfferedRequest is one request of lego/cli/testdata/sandbox-not-offered-contract.json
-// with the refusal the pinned Render CLI v2.40.0 is given for it.
+// with the refusal the pinned Render CLI is given for it.
 type notOfferedRequest struct {
 	Request struct {
 		Method string         `json:"method"`
@@ -64,7 +64,9 @@ func (r notOfferedRequest) send(t *testing.T, handler http.Handler, path, token 
 // Render request validator, strict decoding) and each gets the refusal the
 // contract records, which lego/cli/sandbox_not_offered_contract_test.go proves
 // the pinned client prints. Before, the routes answered the router's bare
-// "not found" and the create answered `unknown field "exposedPorts"`.
+// "not found" and the create answered `unknown field "exposedPorts"`. w8/m783
+// added v2.41.0's `shared-filesystems create`, whose POST answered the
+// router's 405 "method not allowed".
 //
 // No refusal reads a sandbox: the runtime is never asked, a caller with no
 // credential gets the 401 every route gives, and a sandbox id that does not
@@ -140,5 +142,31 @@ func TestPinnedCLIPortsAndSharedFilesystemsAreRefusedByName(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// w8/m783: a refusal keeps the API-key gate of the operation it stands for. A
+// key that may view sandboxes but not manage them gets the named 404 on the
+// shared-filesystem list and the usual 403 on the create, which would write;
+// with manage it gets the named 404 on both.
+func TestNotOfferedSharedFilesystemCreateNeedsSandboxManage(t *testing.T) {
+	srv, grants := scopedKeyServer(t)
+	key := keyOf("key-sandboxes")
+	const create = `{"ownerId":"tea-bex","name":"data"}`
+	named := func(status int, body map[string]any) bool {
+		return status == http.StatusNotFound && body["code"] == sandbox.CodeSharedFilesystemsUnsupported
+	}
+
+	grants.set(key.Subject, grantOf("sandboxes:read"))
+	if status, body := restAs(t, srv, key, http.MethodGet, "/v1/shared-filesystems?ownerId=tea-bex", ""); !named(status, body) {
+		t.Errorf("Sandboxes Read key list = %d %v, want the named 404", status, body)
+	}
+	if status, body := restAs(t, srv, key, http.MethodPost, "/v1/shared-filesystems", create); !grantRefused(status, body) {
+		t.Errorf("Sandboxes Read key create = %d %v, want 403 %s", status, body, core.KeyPermissionDeniedCode)
+	}
+
+	grants.set(key.Subject, grantOf("sandboxes:read_write"))
+	if status, body := restAs(t, srv, key, http.MethodPost, "/v1/shared-filesystems", create); !named(status, body) {
+		t.Errorf("Sandboxes Read & Write key create = %d %v, want the named 404", status, body)
 	}
 }

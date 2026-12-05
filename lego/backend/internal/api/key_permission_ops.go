@@ -1214,6 +1214,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/services/{id}/scale":                                                {core.KeyServicesManage},
 	"REST POST /v1/services/{id}/shell-ticket":                                         {core.KeyServicesJobs},
 	"REST POST /v1/services/{id}/suspend":                                              {core.KeyServicesManage},
+	"REST POST /v1/shared-filesystems":                                                 {core.KeySandboxesManage},
 	"REST POST /v1/ssh-keys":                                                           {core.KeyNoGrant},
 	"REST POST /v1/webhooks":                                                           {core.KeyWorkspaceWebhooksManage},
 	"REST POST /v1/webhooks/{id}/events/{attemptId}/resend":                            {core.KeyWorkspaceWebhooksManage},

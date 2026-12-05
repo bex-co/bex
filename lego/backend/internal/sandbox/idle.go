@@ -36,10 +36,13 @@ import (
 // every exec and file transfer, so it is the activity signal; OpenSandbox's
 // pause/resume is the mechanism.
 const (
-	// Render's idleTimeoutSeconds contract (pinned OpenAPI create-sandbox):
-	// omitted means 900 s; 0 disables; a positive value is 300 through 86400.
+	// Render's idleTimeoutSeconds contract: omitted means 900 s; 0 disables;
+	// a positive value is 60 through 86400. The pinned OpenAPI's create-sandbox
+	// and Render CLI v2.41.0's --idle-timeout check say 60 (w8/m783); Render's
+	// docs page and SDK reference pages still said 300 on 2026-12-05 (ADR018
+	// § Render operation omissions, the idleTimeoutSeconds row).
 	defaultIdleTimeout = 900
-	minIdleTimeout     = 300
+	minIdleTimeout     = 60
 	maxIdleTimeout     = 86400
 	// metadataIdleTimeout stamps the resolved idle timeout at create. Missing
 	// (a sandbox created before w2/m278, or an agent-session sandbox) reads as
@@ -51,8 +54,9 @@ const (
 	IdleSweepInterval = 30 * time.Second
 	// activityHeartbeat re-touches a sandbox while one of its exec streams or
 	// file transfers is open, so an in-progress command is never idle. It is
-	// well under the 300 s minimum idle timeout.
-	activityHeartbeat = time.Minute
+	// a third of the 60 s minimum idle timeout, so a sweep never finds an
+	// open stream's last touch a whole window old.
+	activityHeartbeat = 20 * time.Second
 	// activityTouchTimeout bounds one heartbeat or closing touch.
 	activityTouchTimeout = 10 * time.Second
 	// suspendClaimGrace is how long an exec that finds a fresh sweeper claim

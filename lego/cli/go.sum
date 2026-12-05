@@ -383,8 +383,8 @@ github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c/go.mod h1:7rwL4CYBLnjL
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/render-oss/cli v1.1.3-0.20261201014134-ef8c8b9e5287 h1:AqzXu4UFt9pcrf1UzgTzd+uut2/lSL19aDYwFLWpjdA=
-github.com/render-oss/cli v1.1.3-0.20261201014134-ef8c8b9e5287/go.mod h1:pMqMCV96bsMEg0ufQUXYb5Y6XsLbA7jLeauvSqM8J/o=
+github.com/render-oss/cli v1.1.3-0.20261203231557-3b196c743abf h1:0ntHeYIRUbPFaDRP31kKVD5NbAoYwwZVpgFmrG5yIAE=
+github.com/render-oss/cli v1.1.3-0.20261203231557-3b196c743abf/go.mod h1:pMqMCV96bsMEg0ufQUXYb5Y6XsLbA7jLeauvSqM8J/o=
 github.com/rivo/uniseg v0.1.0/go.mod h1:J6wj4VEh+S6ZtnVlnTBMWIodfgj8LQOQFoIToxlJtxc=
 github.com/rivo/uniseg v0.2.0/go.mod h1:J6wj4VEh+S6ZtnVlnTBMWIodfgj8LQOQFoIToxlJtxc=
 github.com/rivo/uniseg v0.4.7 h1:WUdvkW8uEhrYfLC4ZzdpI2ztxP1I582+49Oc5Mq64VQ=

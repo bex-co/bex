@@ -88,6 +88,9 @@ func TestRewriteTextBrandingPhrases(t *testing.T) {
 		{"at ~/.render/state/manual-env-vars/<id>.json", "at ~/.bex/state/manual-env-vars/<id>.json"},
 		{"Set RENDER_CLI_CONFIG_DIR to use a different config directory.", "Set BEX_CLI_CONFIG_DIR to use a different config directory."},
 		{"--local stores in .render/objects/ (RENDER_REGION)", "--local stores in .render/objects/ (RENDER_REGION)"},
+		// v2.41.0 help: a command named mid-sentence, after "with".
+		{"Create a shared filesystem with render shared-filesystems create --name NAME,", "Create a shared filesystem with bex shared-filesystems create --name NAME,"},
+		{"with render.yaml", "with render.yaml"},
 	}
 	for _, tc := range cases {
 		if got := RewriteText(tc.in); got != tc.want {

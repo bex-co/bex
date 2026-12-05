@@ -1,19 +1,19 @@
 # w8 · m783 — Render CLI v2.41.1: adopt it, with a 60-second sandbox idle timeout accepted and `shared-filesystems create` refused by name
 
-**Worker:** worker8 **Goal:** the `bex` launcher runs Render CLI v2.41.1. A sandbox created with `--idle-timeout 60` runs on bex and suspends a minute after its last command, as on Render; the alpha `shared-filesystems create` says plainly that bex does not offer shared filesystems; and the scheduled schema-drift job is green again. **Status:** todo
+**Worker:** worker8 **Goal:** the `bex` launcher runs Render CLI v2.41.1. A sandbox created with `--idle-timeout 60` runs on bex and suspends a minute after its last command, as on Render; the alpha `shared-filesystems create` says plainly that bex does not offer shared filesystems; and the scheduled schema-drift job is green again. **Status:** todo (t001–t008 done 2026-12-05; t009, the production walk, waits for a deploy carrying the code)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Move the pin to Render CLI v2.41.1 (`3b196c74…`): `go.mod`, the values in `UPSTREAM_RENDER_CLI.md`, the validate script, the toolchain | 30m | — |
-| [t002](t002.md) | Re-diff the seams in "Updating the pin" steps 2–9 for v2.41.0 and v2.41.1: help tree, wire transport, telemetry, skills, branding | 50m | t001 |
-| [t003](t003.md) | `shared-filesystems create --name` (v2.41.0, alpha): `POST /v1/shared-filesystems` refused by name, with contract tests on both sides | 40m | t002 |
-| [t004](t004.md) | Lower the sandbox idle-timeout floor to 60 s on REST, GraphQL and MCP, after re-reading Render's four sources | 45m | t001 |
-| [t005](t005.md) | Docs: the checklist rows for both releases, ADR018's pin record and omissions, ADR014/ADR104, round 10's follow-up | 30m | t003, t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006, t007 |
+| [t001](done/t001.md) | Move the pin to Render CLI v2.41.1 (`3b196c74…`): `go.mod`, the values in `UPSTREAM_RENDER_CLI.md`, the validate script, the toolchain — **DONE** | 30m | — |
+| [t002](done/t002.md) | Re-diff the seams in "Updating the pin" steps 2–9 for v2.41.0 and v2.41.1: help tree, wire transport, telemetry, skills, branding — **DONE** | 50m | t001 |
+| [t003](done/t003.md) | `shared-filesystems create --name` (v2.41.0, alpha): `POST /v1/shared-filesystems` refused by name, with contract tests on both sides — **DONE** | 40m | t002 |
+| [t004](done/t004.md) | Lower the sandbox idle-timeout floor to 60 s on REST, GraphQL and MCP, after re-reading Render's four sources — **DONE** | 45m | t001 |
+| [t005](done/t005.md) | Docs: the checklist rows for both releases, ADR018's pin record and omissions, ADR014/ADR104, round 10's follow-up — **DONE** | 30m | t003, t004 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
 | [t009](t009.md) | Production walk: a 60 s sandbox suspends a minute after its last exec, 59 is refused, `sfs create` is refused by name | 30m | t008 |
 | [t010](t010.md) | Closeout | 10m | t009 |
 
@@ -26,6 +26,56 @@ Total: **10 tasks, about 5h10m**.
 3. `bex sandboxes create --idle-timeout 60` succeeds against bex, and the sandbox reads `idleTimeoutSeconds: 60` on REST, GraphQL and MCP. `idleTimeoutSeconds: 59` is refused with `400 SANDBOX_IDLE_TIMEOUT_INVALID` on REST, GraphQL `createSandbox` and MCP `spawn_sandbox` (the pinned CLI refuses 59 itself before it sends anything). On production, that sandbox goes `suspending` about a minute after its last exec, and the next exec resumes it.
 4. `bex shared-filesystems create --name <name>` and `bex sfs create --name <name>` print a refusal naming the feature with `SHARED_FILESYSTEMS_UNSUPPORTED` and exit non-zero, never a bare 404. A contract test drives the pinned command, and another replays the request against bex-api's composed server.
 5. `docs/cli-compatibility-checklist.md` has a row for every command and flag v2.41.0 and v2.41.1 added or changed. ADR018's `idleTimeoutSeconds` row says 60–86400 and names the sources read, ADR018 § Render operation omissions names the shared-filesystem create, and `docs/ADR018/surface-pins-and-corrections.md` records the bump.
+
+## Outcome so far (2026-12-05)
+
+**Triage:** work. On `71f771d8c1` the premise held: `render-oss/cli`'s newest release was still v2.41.1 (`3b196c743abf`), the pin was v2.40.0 (`lego/cli/go.mod:16`), `minIdleTimeout` was 300 (`lego/backend/internal/sandbox/idle.go:42`), and `NotOfferedRoutes` had no `POST /v1/shared-filesystems` (`notoffered.go:54`).
+
+**t001: the pin** is v2.41.1 (module `v1.1.3-0.20261203231557-3b196c743abf`) in `go.mod`, `UPSTREAM_RENDER_CLI.md`, `README.md`, `scripts/bex-cli-build.sh` (the embedded `cfg.Version`, which the task's file list missed) and `scripts/bex-cli-validate.sh`. Upstream kept Go 1.27.4 and its `go.mod` did not change, so `lego/go.work` stayed, and `go mod tidy` moved nothing else. The pin move alone turned `TestHelpNamesBexAtNarrowWidths/shared-filesystems` red (t002).
+
+**t002: the seams of "Updating the pin", steps 2 to 9** (`git diff v2.40.0 v2.41.1`, 14 commits, 39 files):
+
+- 2: `RootCmd` is exported. No new root command: `create` joins `shared-filesystems` (`cmd/root.go`). No Bex-native name collides.
+- 3, 6, 7: `isRootVersionRequest`, `pkg/client/version`, `internal/updatenotice`, `cmd/execution.go`, `pkg/analytics`, `internal/analyticsnotice`, `pkg/skills`, `cmd/skills*.go`, `pkg/command` and `pkg/config` are unchanged; no new caller of `cfg.RepoURL`.
+- 4: the help template is unchanged. The `shared-filesystems` page now names its create mid-sentence ("Create a shared filesystem with render shared-filesystems create --name NAME"), which no overlay rule reached, so the page named Render at both widths. The overlay gained `with render ` → `with bex ` (`branding.go`, `TestRewriteTextBrandingPhrases`), and the width test draws the `shared-filesystems create` page too. `workflows versions release` is not drawn: its DETAILS say "Render:", as every Workflows page does, a recorded residual. The create's help has no `render.com/docs` link, no `~/.render/` path and no `RENDER_CLI_CONFIG_DIR` advice.
+- 5: `pkg/sandbox/repo.go` and `sse.go` are unchanged. New operations: `POST /sandboxes/{id}/execs/{execId}/stop`, which bex-api serves (w3/m749) and no command sends, and `POST /shared-filesystems` (t003). The Workflows client reads `POST /workflowversions` as a 201 and a version's `commitId`.
+- 8, 9: `bash scripts/bex-cli-validate.sh` and `cd lego/cli && go test ./...` pass. The `ea` tree is unchanged. The three inventory greps of `docs/bex-cli.md` yield the same hits as at v2.40.0 (two moved line numbers, neither cited). `scripts/bex-cli-auth-e2e.sh` did not run: there is no dev environment (below).
+
+**t003: `shared-filesystems create`.** The pinned command takes no argument and requires `--name`; it sends `POST /v1/shared-filesystems` with `{"ownerId", "name"}`. bex-api answered it with the router's `405 method not allowed`, not the bare 404 the note expected. `NotOfferedRoutes` now answers it `404 SHARED_FILESYSTEMS_UNSUPPORTED`, and the scope table (`OpClassWrite`) and key table (`KeySandboxesManage`) have its rows. The contract file has a `shared-filesystems create` entry; `TestPinnedPortsAndSharedFilesystemCommandsPrintBexRefusals` drives the pinned command against it (`Error: received response code 404 (SHARED_FILESYSTEMS_UNSUPPORTED): shared filesystems are not available on bex yet`, exit 1) and `TestPinnedCLIPortsAndSharedFilesystemsAreRefusedByName` replays it through the composed server (401 with no credential). `TestNotOfferedSharedFilesystemCreateNeedsSandboxManage` holds the 403 for a key with sandbox view only. With the route removed, the composed-server test fails on the count and, with the count adjusted, on `405`.
+
+**t004: the floor.** Re-read 2026-12-05: the OpenAPI (re-fetched, still sha256 `8965bb50…`) says 60; Render CLI v2.41.0 says 60 (`afbc565`); `render-oss/sdk` `main`'s generated clients say 60; render.com/docs/sandboxes-creating and both SDK reference pages still say 300. `minIdleTimeout` is 60, so 60–86400 is honored on REST, GraphQL and MCP and 1–59 refused with `SANDBOX_IDLE_TIMEOUT_INVALID` and `minimumNonZero: 60`. No description on the three surfaces repeated the range. One deviation from the task: the open-stream heartbeat was one minute, "well under the 300 s minimum". With a 60 s window a sweep could find a long file transfer's last touch a window old and suspend under it (an exec is also held by the command registry, a transfer is not), so the heartbeat is 20 s (`TestHeartbeatKeepsAnOpenStreamInsideTheShortestIdleWindow`). The sweeper test has a 60 s sandbox untouched for 61 s (suspended) and one touched 59 s ago (not).
+
+**t005: docs.** The checklist has a v2.40.0 → v2.41.1 section with a row for every command and flag the two releases added or changed, and its `--idle-timeout`, `shared-filesystems` and `workflows versions` rows moved. ADR018's `idleTimeoutSeconds` row reads 60–86400 and names each source and its reading, the shared-filesystem omission names the create, and `surface-pins-and-corrections.md` records the bump. ADR014 (contract and heartbeat), ADR104 (row, D10, Out of scope, the diagram's pin), round 10 § 3, `docs/bex-cli.md` and the pin record's step text follow. No document gives 300 as bex's floor except as dated history.
+
+**t006: Render parity.**
+
+| Surface | `idleTimeoutSeconds: 60` | `idleTimeoutSeconds: 59` | `shared-filesystems create` |
+| --- | --- | --- | --- |
+| Pinned CLI v2.41.1 | sends it | refused by the client: `invalid idle timeout 59: use 0 to disable, or 60 to 86400 seconds`, no request | `404 (SHARED_FILESYSTEMS_UNSUPPORTED): shared filesystems are not available on bex yet`, exit 1 |
+| REST | 201, reads 60 | 400 `bad_request`, the range in the message, `params.minimumNonZero: 60`, no `code` (not in Render's errorCode vocabulary, w8/411) | `POST /v1/shared-filesystems` the same 404 and code |
+| GraphQL `createSandbox` | reads 60 | `SANDBOX_IDLE_TIMEOUT_INVALID`, `minimumNonZero: 60` | no verb |
+| MCP `spawn_sandbox` | reads 60 | `SANDBOX_IDLE_TIMEOUT_INVALID: …` | no tool |
+| Dashboard | the drawer formats 60 as `1m` (`formatSeconds`, `sandbox-view.ts:176`) | no create form | none |
+| Render | OpenAPI, CLI and SDK clients 60; docs and SDK reference pages 300 | Render's SDK schema names `invalid_idle_timeout_seconds` | alpha, 201/200 by name |
+
+The REST 400 for 59 is the DoD's `SANDBOX_IDLE_TIMEOUT_INVALID` in its message and params, without the code, as for every create-sandbox refusal outside Render's vocabulary. `grep -rn "300" dashboard/src | grep -i idle` finds only a service's auto-sleep presets. One drift is filed: **w8/424**, Render's `invalid_idle_timeout_seconds`.
+
+**t007: simplify.** The changes were already small; one REST row that repeated the resolve test's 300 was dropped. A heartbeat derived from each sandbox's own window would spare a store write every 20 s per open stream on long windows; it was not taken, since the write is one upsert and the fixed interval is simpler.
+
+**t008: test coverage.** Each mutation was applied alone and reverted:
+
+| Mutation | Failed by |
+| --- | --- |
+| The floor back at 300 | `TestIdleTimeout`, `TestIdleTimeoutAgreesAcrossGraphQLAndMCP`, `TestResolveIdleTimeout` |
+| The floor at 59 | the three above and `TestSandboxCLIv235FlagsReachNamedAnswersThroughTheComposedServer` |
+| The heartbeat back at one minute | `TestHeartbeatKeepsAnOpenStreamInsideTheShortestIdleWindow` |
+| The create route removed from `NotOfferedRoutes` | `TestPinnedCLIPortsAndSharedFilesystemsAreRefusedByName` (count; with the count adjusted, `405`) |
+| The create's key row at sandbox view | `TestNotOfferedSharedFilesystemCreateNeedsSandboxManage`, `TestKeyPermissionWritesNeedAWriteAction` |
+| The contract's create body says `title` | `TestPinnedPortsAndSharedFilesystemCommandsPrintBexRefusals` |
+| The `with render ` overlay rule removed | `TestRewriteTextBrandingPhrases`, `TestHelpNamesBexAtNarrowWidths/shared-filesystems` |
+| The create page dropped from the width test's list | nothing else: that entry is the only test drawing the page at both widths, and the parent page's entry still checks the create's examples |
+
+**No dev environment.** `bash scripts/dev-env.sh 8 status` finds nothing up, and it cannot come up on this host: `kind`, `kubectl` and `helm` are not installed and `fs.inotify.max_user_instances` is 128 (the AGENTS.md floor is 512, the same gate as w8/m160 and w8/m161). The two-sided contract stands in for t003's dev walk, and t009 walks production.
 
 ## Source + Goal linkage
 

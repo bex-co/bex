@@ -631,10 +631,12 @@ func (f *idleFixture) phases(id string) []string {
 func TestIdleSweeperSuspendsOnlySandboxesPastTheirIdleTimeout(t *testing.T) {
 	f := newIdleFixture(t)
 	created := f.now.Add(-20 * time.Minute)
-	f.os.add("os-default", "Running", created, "900", nil)                // Render's default, untouched 20 min
-	f.os.add("os-five", "Running", f.now.Add(-6*time.Minute), "300", nil) // --idle-timeout 300, 6 min
-	f.os.add("os-disabled", "Running", created, "0", nil)                 // --idle-timeout 0
-	f.os.add("os-legacy", "Running", created, "", nil)                    // pre-w2/m278: reports 0
+	f.os.add("os-default", "Running", created, "900", nil)                  // Render's default, untouched 20 min
+	f.os.add("os-five", "Running", f.now.Add(-6*time.Minute), "300", nil)   // --idle-timeout 300, 6 min
+	f.os.add("os-minute", "Running", f.now.Add(-61*time.Second), "60", nil) // --idle-timeout 60, untouched 61 s
+	f.os.add("os-minute-busy", "Running", created, "60", nil)               // --idle-timeout 60, exec 59 s ago
+	f.os.add("os-disabled", "Running", created, "0", nil)                   // --idle-timeout 0
+	f.os.add("os-legacy", "Running", created, "", nil)                      // pre-w2/m278: reports 0
 	f.os.add("os-young", "Running", f.now.Add(-10*time.Minute), "900", nil)
 	f.os.add("os-busy", "Running", created, "900", nil)
 	f.os.add("os-paused", "Paused", created, "900", nil)
@@ -643,23 +645,26 @@ func TestIdleSweeperSuspendsOnlySandboxesPastTheirIdleTimeout(t *testing.T) {
 	if _, err := f.activity.TouchSandboxActivity(context.Background(), "tea-a", "os-busy", f.now.Add(-2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.activity.TouchSandboxActivity(context.Background(), "tea-a", "os-minute-busy", f.now.Add(-59*time.Second)); err != nil {
+		t.Fatal(err)
+	}
 
-	if n := f.sweeper.Sweep(context.Background()); n != 2 {
-		t.Fatalf("suspended %d sandboxes, want 2", n)
+	if n := f.sweeper.Sweep(context.Background()); n != 3 {
+		t.Fatalf("suspended %d sandboxes, want 3", n)
 	}
 	calls := f.os.lifecycleCalls()
 	slices.Sort(calls)
-	if want := []string{"pause os-default", "pause os-five"}; !slices.Equal(calls, want) {
+	if want := []string{"pause os-default", "pause os-five", "pause os-minute"}; !slices.Equal(calls, want) {
 		t.Fatalf("lifecycle calls = %v, want %v", calls, want)
 	}
 	// Billing closes the running interval at the moment of suspension.
-	for _, id := range []string{"os-default", "os-five"} {
+	for _, id := range []string{"os-default", "os-five", "os-minute"} {
 		if got := f.phases(id); !slices.Equal(got, []string{"suspending"}) {
 			t.Errorf("%s meter phases = %v, want [suspending]", id, got)
 		}
 	}
-	if len(f.activity.pruned) != 9 {
-		t.Errorf("pruned against %d live sandboxes, want all 9 listed", len(f.activity.pruned))
+	if len(f.activity.pruned) != 11 {
+		t.Errorf("pruned against %d live sandboxes, want all 11 listed", len(f.activity.pruned))
 	}
 	// A second pass pauses nothing more: the paused ones are no longer running.
 	if n := f.sweeper.Sweep(context.Background()); n != 0 {
@@ -928,6 +933,19 @@ func TestOpenExecStreamHeartbeatsActivity(t *testing.T) {
 	}
 }
 
+// An open stream re-touches its sandbox every activityHeartbeat, and a touch
+// can take activityTouchTimeout to land, so a sweep can find its newest touch
+// that old. That must stay inside the shortest window a create accepts, or a
+// sandbox created with --idle-timeout 60 would be suspended under a long file
+// transfer, which no command record keeps awake (w8/m783 lowered the floor
+// from 300 to 60, where a one-minute heartbeat no longer fit).
+func TestHeartbeatKeepsAnOpenStreamInsideTheShortestIdleWindow(t *testing.T) {
+	stalest := activityHeartbeat + activityTouchTimeout
+	if shortest := time.Duration(minIdleTimeout) * time.Second; stalest >= shortest {
+		t.Fatalf("an open stream's touch can be %s old at a sweep, not under the %s minimum idle timeout", stalest, shortest)
+	}
+}
+
 func TestResolveIdleTimeout(t *testing.T) {
 	ptr := func(v int) *int { return &v }
 	for _, tc := range []struct {
@@ -936,15 +954,23 @@ func TestResolveIdleTimeout(t *testing.T) {
 		ok   bool
 	}{
 		{nil, 900, true}, {ptr(0), 0, true}, {ptr(300), 300, true}, {ptr(86400), 86400, true},
-		{ptr(299), 0, false}, {ptr(86401), 0, false}, {ptr(-1), 0, false},
-		// Render's OpenAPI description alone gives the floor as 60 since round 10
-		// (w3/m746); its docs page, SDK references and CLI say 300, and so does bex.
-		{ptr(1), 0, false}, {ptr(60), 0, false},
+		{ptr(86401), 0, false}, {ptr(-1), 0, false},
+		// The floor is 60, as Render's OpenAPI (round 10, w3/m746) and Render
+		// CLI v2.41.0 give it (w8/m783); 300 was the floor before.
+		{ptr(60), 60, true}, {ptr(61), 61, true}, {ptr(299), 299, true},
+		{ptr(59), 0, false}, {ptr(1), 0, false},
 	} {
 		got, err := resolveIdleTimeout(tc.in)
 		if (err == nil) != tc.ok || got != tc.want {
 			t.Errorf("resolveIdleTimeout(%v) = %d, %v", tc.in, got, err)
 		}
+	}
+	// The refusal names the range it enforces.
+	_, err := resolveIdleTimeout(ptr(59))
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Params["minimumNonZero"] != 60 || coded.Params["max"] != 86400 ||
+		!strings.Contains(coded.Error(), "between 60 and 86400") {
+		t.Errorf("refusal of 59 = %#v, want minimumNonZero 60, max 86400 and the range in the message", err)
 	}
 	for v, want := range map[string]int{"": 0, "900": 900, "0": 0, "junk": 0, "-5": 0} {
 		if got := idleTimeoutFromMetadata(v); got != want {

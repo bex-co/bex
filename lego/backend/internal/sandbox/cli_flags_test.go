@@ -235,8 +235,9 @@ func TestUnknownPlanIsRefusedWithTheAcceptedNames(t *testing.T) {
 }
 
 // TestIdleTimeout pins Render's idleTimeoutSeconds contract (w2/m278): an
-// omitted value is 900 s, 0 disables idle suspension, 300–86400 is honored,
-// and the value is stamped where the idle sweeper reads it and reported back.
+// omitted value is 900 s, 0 disables idle suspension, 60–86400 is honored
+// (60 since Render CLI v2.41.0, w8/m783), and the value is stamped where the
+// idle sweeper reads it and reported back.
 func TestIdleTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
@@ -244,7 +245,7 @@ func TestIdleTimeout(t *testing.T) {
 	}{
 		{"omitted defaults to 900", `{"template":"node"}`, "900"},
 		{"zero disables idle suspension", `{"template":"node","idleTimeoutSeconds":0}`, "0"},
-		{"minimum", `{"template":"node","idleTimeoutSeconds":300}`, "300"},
+		{"minimum", `{"template":"node","idleTimeoutSeconds":60}`, "60"},
 		{"maximum", `{"template":"node","idleTimeoutSeconds":86400}`, "86400"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -265,7 +266,7 @@ func TestIdleTimeout(t *testing.T) {
 			}
 		})
 	}
-	for _, idle := range []int{299, 86401, -1, 1} {
+	for _, idle := range []int{59, 86401, -1, 1} {
 		_, err := refusingUpstream(t).Create(callerCtx(), CreateRequest{Template: "node", IdleTimeoutSeconds: &idle})
 		wantCode(t, err, "SANDBOX_IDLE_TIMEOUT_INVALID")
 	}
@@ -286,6 +287,7 @@ func TestIdleTimeoutAgreesAcrossGraphQLAndMCP(t *testing.T) {
 	for _, tc := range []struct{ args, want string }{
 		{`template: "node"`, "900"},
 		{`template: "node", idleTimeoutSeconds: 600`, "600"},
+		{`template: "node", idleTimeoutSeconds: 60`, "60"},
 		{`template: "node", idleTimeoutSeconds: 0`, "0"},
 	} {
 		res := graphql.Do(graphql.Params{
@@ -303,10 +305,10 @@ func TestIdleTimeoutAgreesAcrossGraphQLAndMCP(t *testing.T) {
 	}
 	res := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `mutation { createSandbox(template: "node", idleTimeoutSeconds: 100) { id } }`,
+		RequestString: `mutation { createSandbox(template: "node", idleTimeoutSeconds: 59) { id } }`,
 		Context:       callerCtx(),
 	})
-	if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != "SANDBOX_IDLE_TIMEOUT_INVALID" {
+	if len(res.Errors) != 1 || res.Errors[0].Extensions["code"] != "SANDBOX_IDLE_TIMEOUT_INVALID" || res.Errors[0].Extensions["minimumNonZero"] != 60 {
 		t.Fatalf("GraphQL refusal = %#v", res.Errors)
 	}
 
@@ -317,6 +319,7 @@ func TestIdleTimeoutAgreesAcrossGraphQLAndMCP(t *testing.T) {
 	}{
 		{map[string]any{"template": "node"}, "900"},
 		{map[string]any{"template": "node", "idleTimeoutSeconds": 1800}, "1800"},
+		{map[string]any{"template": "node", "idleTimeoutSeconds": 60}, "60"},
 		{map[string]any{"template": "node", "idleTimeoutSeconds": 0}, "0"},
 	} {
 		toolRes, err := client.CallTool(callerCtx(), &mcp.CallToolParams{Name: "spawn_sandbox", Arguments: tc.args})
@@ -329,7 +332,7 @@ func TestIdleTimeoutAgreesAcrossGraphQLAndMCP(t *testing.T) {
 		}
 	}
 	toolRes, err := client.CallTool(callerCtx(), &mcp.CallToolParams{
-		Name: "spawn_sandbox", Arguments: map[string]any{"template": "node", "idleTimeoutSeconds": 100},
+		Name: "spawn_sandbox", Arguments: map[string]any{"template": "node", "idleTimeoutSeconds": 59},
 	})
 	if err != nil {
 		t.Fatal(err)

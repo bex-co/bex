@@ -29,9 +29,9 @@ import (
 )
 
 // notOfferedContract mirrors lego/cli/testdata/sandbox-not-offered-contract.json:
-// the v2.40.0 commands and flags of sandbox ports and shared filesystems,
-// which bex does not offer, each with the request the pinned client sends and
-// the refusal bex-api answers
+// the commands and flags of sandbox ports and shared filesystems (v2.40.0, and
+// v2.41.0's shared-filesystems create), which bex does not offer, each with
+// the request the pinned client sends and the refusal bex-api answers
 // (lego/backend/internal/api/sandbox_not_offered_contract_test.go).
 type notOfferedContract struct {
 	Commands map[string]struct {
@@ -54,8 +54,8 @@ func TestPinnedPortsAndSharedFilesystemCommandsPrintBexRefusals(t *testing.T) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Commands) != 6 {
-		t.Fatalf("the contract has %d commands, want the six v2.40.0 added", len(c.Commands))
+	if len(c.Commands) != 7 {
+		t.Fatalf("the contract has %d commands, want the six v2.40.0 added and v2.41.0's create", len(c.Commands))
 	}
 	for name, tc := range c.Commands {
 		t.Run(name, func(t *testing.T) {

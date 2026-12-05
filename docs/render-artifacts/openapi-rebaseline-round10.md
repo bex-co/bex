@@ -27,6 +27,7 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 - **Render:** the description now reads "Positive values must be between 60 and 86400" where the round 9 pin read 300; `minimum` is still 0 and `maximum` 86400.
 - **Render's other sources, read 2026-12-03:** render.com/docs/sandboxes-creating ("Supported range: `300` (5 minutes) to `86400` (24 hours), inclusive"), both SDK reference pages ("Other values must be between `300` (five minutes) and `86400` (24 hours)") and Render CLI v2.40.0 (`cmd/sandboxcreate.go`: "use 0 to disable, or 300 to 86400 seconds") still say 300.
 - **bex:** keeps the 300-second floor (`lego/backend/internal/sandbox/idle.go`) and still answers `400 SANDBOX_IDLE_TIMEOUT_INVALID` for 1 to 299. The next round re-reads all four sources; a second source or a live answer saying 60 lowers the floor. This is the round's recommendation, not a user decision, and no Render API key was at hand to ask the live API.
+- **Closed 2026-12-05 (w8/m783):** Render CLI v2.41.0 is the second source. It lowered its own check to 60 (`afbc565`, "Lower the minimum sandbox idle timeout to 60 seconds"), so bex's floor is 60 and 1 to 59 is refused. Re-read the same day, the docs page and both SDK reference pages still say 300 ([ADR018 § Render operation omissions](../ADR018/render-operation-omissions.md), the `idleTimeoutSeconds` row).
 
 ### 4. No-new-behavior dispositions (all Render Workflows, omissions)
 
