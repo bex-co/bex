@@ -83,4 +83,4 @@ The fix draws the toolbar's frame with its own translated words. With w1/m684 in
 
 ## Closed (2026-11-29)
 
-DoD 1–4 held on pin `a55c5c8850e2` (the paywall and the Developer were simulated), and DoD 5 on `2b53f15d5bfa`. Later commits changed some of the code behind DoD 1–4. Their diffs were read, and those checks were not walked again ([t009](done/t009.md#production-check-of-dod-5-2026-11-29-pin-2b53f15d5bfa)). Open follow-ups are w1/176, w1/177 and [w1/194](../../blocked/194.md) (counts of 10 or more at 390 px, seen only in a simulation).
+DoD 1–4 held on pin `a55c5c8850e2` (the paywall and the Developer were simulated), and DoD 5 on `2b53f15d5bfa`. Later commits changed some of the code behind DoD 1–4. Their diffs were read, and those checks were not walked again ([t009](done/t009.md#production-check-of-dod-5-2026-11-29-pin-2b53f15d5bfa)). Open follow-ups are w1/176, w1/177 and [w1/194](../194.md) (counts of 10 or more at 390 px, seen only in a simulation).
