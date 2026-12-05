@@ -18,6 +18,11 @@ resources:
   # docs/ADR125-stable-tenant-egress.md D12). Prod-only: local CAPD/Calico
   # clusters have no Cilium egress gateway and dial registries directly.
   - ../image-pull-proxy
+  # The node fence (w10/m779, docs/runbooks/node-fence.md). Prod-only: the
+  # local mock's servers are containers and its CAPI lives in kind-bex-mgmt,
+  # so drills run the fence from the host. Its egress is held to Hetzner's
+  # API, the API server and DNS by deploy/gitops/base/node-fence-egress.yaml.
+  - ../node-fence
 patches:
   # Tenant Postgres physical backups resolve through the namespaced Barman
   # Cloud ObjectStore, while logical exports and finalizer purge Jobs consume

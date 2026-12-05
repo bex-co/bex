@@ -1,0 +1,61 @@
+# The node fence's egress (w10/m779 t007, docs/ADR127-security-review-node-fence.md
+# F8). The fence's pods mount CAPH's project-wide Hetzner Cloud token, which can
+# delete every server and volume in the project, so they may reach only what
+# the fence uses:
+#
+#   - Hetzner Cloud's API, api.hetzner.cloud on TCP 443 (power off, read a
+#     server's status, the 10-minute token check);
+#   - the Kubernetes API server (Nodes, Machines, node Leases, its leader Lease);
+#   - cluster DNS, and only for api.hetzner.cloud. The client's in-cluster
+#     config dials the API server by IP, so that is the one name it resolves.
+#     The three cluster.local names are the pod's ndots search expansions,
+#     which it tries first; Cilium's DNS proxy refuses any other name, so DNS
+#     is no channel out either.
+#
+# Selecting the pods in a policy with egress rules default-denies every other
+# destination. Ingress is untouched: Prometheus scrapes :8080 and the kubelet
+# probes :8081 as before. The local CAPD overlay runs Calico and drops this
+# (deploy/gitops/overlays/local), where the fence runs from the host anyway.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: node-fence-egress
+  namespace: bex-capi
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/component: node-fence
+  enableDefaultDeny:
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.hetzner.cloud
+              - matchName: api.hetzner.cloud.bex-capi.svc.cluster.local
+              - matchName: api.hetzner.cloud.svc.cluster.local
+              - matchName: api.hetzner.cloud.cluster.local
+    - toFQDNs:
+        - matchName: api.hetzner.cloud
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            # As for opensandbox-server-egress (tenant-node-egress.yaml): the
+            # client dials the kubernetes Service on 443 and Cilium enforces
+            # the rule on the API server backend's 6443 after the DNAT.
+            - port: "6443"
+              protocol: TCP

@@ -27,7 +27,7 @@ kubectl -n bex-capi get machines -L nodepool,bex.co/node-joined
 ## When it does not act
 
 - **`BexNodeFenceAwaitingPowerOff`.** Hetzner has not confirmed the power-off for 2 minutes. The log names the node and the API error. Check the token (`bex-capi/hetzner`, key `hcloud`) and Hetzner's status page. Once `hcloud server describe` says `off`, the fence taints on its next pass. Never taint by hand while it says anything else.
-- **`BexNodeFenceProviderUnreachable`.** The fence checks its token every 10 minutes (`GET /servers`), and Hetzner has refused it, or been unreachable, for 20. Until it works, a failed node is never fenced. Check `bex-capi/hetzner` (key `hcloud`): CAPH uses the same token, so a revoked one breaks CAPH as well.
+- **`BexNodeFenceProviderUnreachable`.** The fence checks its token every 10 minutes (`GET /servers`), and Hetzner has refused it, or been unreachable, for 20. Until it works, a failed node is never fenced. Check `bex-capi/hetzner` (key `hcloud`): CAPH uses the same token, so a revoked one breaks CAPH as well. If the log shows a dial or DNS error instead of an HTTP status, check the egress policy below.
 - **`BexNodeFenceRefusing`, `too_many_unreachable`.** More than two covered nodes, or more than half of them, are Ready `Unknown` at once. That is likelier the control plane or the network losing the nodes than the nodes failing, and powering them all off would turn a network fault into an outage. Fix the control plane or network first. If the nodes really are gone, power each server off with `hcloud server poweroff`, confirm `off`, and the fence taints them (or taint by hand, after the same check).
 - **`provider_id_mismatch`.** The node's `spec.providerID` is not its Machine's. The fence powers off only servers CAPI created for a covered pool, so a node object alone can never point it at a server. Investigate the node before anything else.
 - **`unknown_provider`.** The node is not a Hetzner Cloud server.
@@ -61,6 +61,16 @@ kubectl -n bex-capi scale deploy/bex-node-fence --replicas=0
 - a Role in `kube-node-lease`: Leases get;
 - a ClusterRole: nodes get/list/watch/patch;
 - no Secrets. The kubelet mounts the `hcloud` key of `bex-capi/hetzner`, CAPH's own credential, at `/var/run/secrets/hcloud/token`.
+
+Its pods reach only `api.hetzner.cloud:443`, the API server, and cluster DNS for `api.hetzner.cloud` (CiliumNetworkPolicy `bex-capi/node-fence-egress`, `deploy/gitops/base/node-fence-egress.yaml`, [ADR127](../ADR127-security-review-node-fence.md) F8). Every other destination, and every other name, is dropped. To see what it drops, ask the Cilium agent on a fence pod's node:
+
+```bash
+node=$(kubectl -n bex-capi get pod -l app.bex.co/component=node-fence -o jsonpath='{.items[0].spec.nodeName}')
+agent=$(kubectl -n kube-system get pod -l k8s-app=cilium --field-selector spec.nodeName="$node" -o name)
+kubectl -n kube-system exec "$agent" -c cilium-agent -- hubble observe --from-label app.bex.co/component=node-fence --verdict DROPPED --last 50
+```
+
+If Hetzner's API ever moves host, change `BEX_NODE_FENCE_HCLOUD_ENDPOINT` and the policy's names together (`scripts/gitops-validate.sh` refuses them apart).
 
 The fail-closed policy `bex-node-fence-writes` (`deploy/gitops/base/node-fence-admission.yaml`) narrows every write to:
 

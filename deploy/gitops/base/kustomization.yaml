@@ -64,6 +64,7 @@ resources:
   - operator-alias-admission.yaml # API-server CEL guard: only exact App-owned static/maintenance ExternalName aliases may exist in tenant namespaces (w7/m54)
   - drain-guard-admission.yaml # API-server CEL guard: drain-guard may only set its CAPI pre-drain hook, cordon, and mark an App template for evacuation (w1/m186)
   - node-fence-admission.yaml # API-server CEL guard: the node fence may only mark an unreachable node out of service, lift that from a Ready one, and label a Machine joined (w10/m779)
+  - node-fence-egress.yaml # Cilium allow-only egress: the node fence's pods reach api.hetzner.cloud:443, the API server and DNS for that one name (ADR127 F8, w10/m779); local overlay drops it (Calico CNI)
   - activator-admission.yaml # API-server CEL guard: the activator may only set its two wake annotations on an App and raise a Deployment from zero to one replica (w21/m409)
   - sandbox-pod-admission.yaml # API-server guard: every sandbox Pod must retain gVisor/placement/token invariants (w3/m35)
 

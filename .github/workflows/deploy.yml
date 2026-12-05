@@ -1409,6 +1409,11 @@ jobs:
           # Argo moves it to the new digest itself, hence no restart and a
           # longer wait.
           kubectl -n bex-system rollout status deploy/bex-drain-guard --timeout=600s
+          # The node fence (w10/m779) moves a dead node's disks, datastores
+          # and Zot within minutes; while it is down they wait for CAPI to
+          # replace the Machine (docs/runbooks/node-fence.md). Argo moves it
+          # to the new digest itself, as drain-guard.
+          kubectl -n bex-capi rollout status deploy/bex-node-fence --timeout=600s
 
       # The infra workflow may be waiting to enable PROXY protocol on the two
       # raw datastore listeners. Do not report this deploy successful until
