@@ -109,6 +109,7 @@ const createServiceState: {
 vi.mock("@/features/services/hooks/use-create-service", () => ({
   useCreateService: (): UseCreateServiceResult => ({
     create,
+    dryRun: vi.fn(),
     busy: false,
     capLimit: createServiceState.capLimit,
     freeHoursExhausted: createServiceState.freeHoursExhausted,

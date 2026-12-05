@@ -13,6 +13,8 @@ import {
   mapProjects,
   type ProjectView,
 } from "@/features/projects/hooks/use-projects";
+import { usePaymentRequiredGate } from "@/features/usage/context/payment-required-context";
+import { isPaymentOnboardingCancelled } from "@/features/usage/context/payment-required-error";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
   CreateProjectDocument,
@@ -112,9 +114,14 @@ export interface FirstProject {
    * first resource's form that is "My project" / "Production", made first;
    * when it cannot be, its error is shown and `run` is not called. Otherwise
    * it is the form's own environment.
+   *
+   * `dryRun` is the same create as a dry run. A first resource's form sends it
+   * before it makes the project, so a create refused for payment opens the
+   * payment dialog first, as Render's paywall does (w1/192).
    */
   create: <T>(
     run: (environmentId: string | undefined) => Promise<T | null>,
+    dryRun: () => Promise<unknown>,
   ) => Promise<T | null>;
 }
 
@@ -125,6 +132,12 @@ export interface FirstProject {
  * submit first makes "My project" with "Production" and creates the resource
  * there. A form with a project or environment already chosen, as one opened
  * from an environment's create URL has, keeps its row and its choice.
+ *
+ * Payment comes first, as on Render (w1/192): the submit asks bex-api for the
+ * create as a dry run, through the payment dialog, before it makes anything.
+ * Closing the dialog makes nothing; paying lets the submit go on. Any other
+ * refusal of the dry run is left to the create, after the project is made,
+ * where Render's forms meet it too.
  *
  * A resource refused after its project was made hands `onPlaced` the
  * placement: the form then shows its row with that choice, and the next
@@ -144,6 +157,7 @@ export function useFirstProject({
   const { t } = useTranslations();
   const { currentWorkspaceId: ownerId } = useWorkspace();
   const client = useApolloClient();
+  const paymentGate = usePaymentRequiredGate();
   const first = useFirstResource();
   // "unplaced": the last submit could not place its resource. It may have made
   // the project, which ends `first`, and its retry still belongs there.
@@ -157,7 +171,7 @@ export function useFirstProject({
       projectId == null &&
       environmentId == null);
 
-  const create: FirstProject["create"] = async (run) => {
+  const create: FirstProject["create"] = async (run, dryRun) => {
     const recorded = async (result: ReturnType<typeof run>) => {
       const created = await result;
       if (created != null && ownerId != null) {
@@ -173,6 +187,17 @@ export function useFirstProject({
       return recorded(run(environmentId ?? undefined));
     }
     setSubmit("busy");
+    try {
+      await paymentGate.run(dryRun);
+    } catch (error) {
+      // Any other refusal is the create's to show, after the project is made,
+      // as on Render. A form whose last submit made the project stays as it
+      // was, so its retry still lands there.
+      if (isPaymentOnboardingCancelled(error)) {
+        setSubmit(submit);
+        return null;
+      }
+    }
     let placement: Placement | null;
     try {
       placement = await firstPlacement(client, ownerId);

@@ -5,6 +5,12 @@ import { ApolloProvider } from "@apollo/client/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { ProjectsDocument } from "@/graphql/definitions";
+import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
+import {
+  PaymentRequiredContext,
+  type PaymentRequiredContextValue,
+} from "@/features/usage/context/payment-required-context";
+import { PaymentOnboardingCancelledError } from "@/features/usage/context/payment-required-error";
 import { FirstProjectServer } from "@/test/first-project-server";
 import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
 import { useFirstProject } from "../use-first-project";
@@ -20,10 +26,39 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
 }));
 
 let server: FirstProjectServer;
+/** What the person does in the payment dialog, should it open. */
+let dialog: "pay" | "close";
 beforeEach(() => {
   vi.clearAllMocks();
   server = new FirstProjectServer(OWNER);
+  dialog = "close";
 });
+
+/** PaymentRequiredProvider's contract: a 402 opens the dialog, which either
+ *  retries the action once paid or rejects as cancelled once closed. */
+const gate: PaymentRequiredContextValue = {
+  run: async (action) => {
+    try {
+      return await action();
+    } catch (error) {
+      if (!hasGraphQLErrorCode(error, "PAYMENT_REQUIRED")) throw error;
+    }
+    server.log.push("PaymentDialog");
+    if (dialog === "close") throw new PaymentOnboardingCancelledError();
+    server.paymentRequired = false;
+    return action();
+  },
+};
+
+function wrapper(client: ApolloClient) {
+  return ({ children }: { children: ReactNode }) => (
+    <ApolloProvider client={client}>
+      <PaymentRequiredContext.Provider value={gate}>
+        {children}
+      </PaymentRequiredContext.Provider>
+    </ApolloProvider>
+  );
+}
 
 /** A create form's own use of the hook: the choice its row would show. */
 function useForm(chosen: { projectId?: string; environmentId?: string }) {
@@ -39,7 +74,12 @@ function useForm(chosen: { projectId?: string; environmentId?: string }) {
       setEnvironmentId(placement.environmentId);
     },
   });
-  return { ...firstProject, projectId, environmentId };
+  // The form's dry run is bex-api's, unless a test hands its own.
+  const create = <T,>(
+    run: (environmentId: string | undefined) => Promise<T | null>,
+    dryRun = () => server.dryRun(),
+  ) => firstProject.create(run, dryRun);
+  return { ...firstProject, create, projectId, environmentId };
 }
 
 /** A form opened in `client`'s tab, once its reads have settled. */
@@ -49,9 +89,7 @@ async function openForm(
 ) {
   const reads = server.count("FirstServiceCreationCompleted");
   const { result } = renderHook(() => useForm(chosen), {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <ApolloProvider client={client}>{children}</ApolloProvider>
-    ),
+    wrapper: wrapper(client),
   });
   await waitFor(() =>
     expect(server.count("FirstServiceCreationCompleted")).toBeGreaterThan(
@@ -110,9 +148,7 @@ describe("useFirstProject", () => {
     // The same tab and another one, and after the project is gone too.
     for (const tab of [client, server.client()]) {
       const { result } = renderHook(() => useForm({}), {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <ApolloProvider client={tab}>{children}</ApolloProvider>
-        ),
+        wrapper: wrapper(tab),
       });
       await waitFor(() => expect(result.current.hidden).toBe(false));
       const run = lands();
@@ -147,9 +183,7 @@ describe("useFirstProject", () => {
     const reads = server.count("FirstServiceCreationCompleted");
     server.completed = false;
     const { result } = renderHook(() => useForm({}), {
-      wrapper: ({ children }: { children: ReactNode }) => (
-        <ApolloProvider client={client}>{children}</ApolloProvider>
-      ),
+      wrapper: wrapper(client),
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -171,6 +205,8 @@ describe("useFirstProject", () => {
     expect(run).toHaveBeenCalledWith(undefined);
     expect(server.projects).toEqual(before);
     expect(server.count("CreateProject")).toBe(0);
+    // The create itself meets the payment check: no dry run first.
+    expect(server.count("DryRun")).toBe(0);
   });
 
   // An environment's create URL opens with both ids (w1/m684). The choice
@@ -185,6 +221,7 @@ describe("useFirstProject", () => {
     await act(() => form.current.create(run));
     expect(run).toHaveBeenCalledWith("evm-chosen");
     expect(server.count("CreateProject")).toBe(0);
+    expect(server.count("DryRun")).toBe(0);
   });
 
   it.each<[string, string]>([
@@ -196,9 +233,7 @@ describe("useFirstProject", () => {
       codedGraphQLError("INTERNAL", {}, "internal error"),
     );
     const { result } = renderHook(() => useForm({}), {
-      wrapper: ({ children }: { children: ReactNode }) => (
-        <ApolloProvider client={server.client()}>{children}</ApolloProvider>
-      ),
+      wrapper: wrapper(server.client()),
     });
     await waitFor(() => expect(server.log).toContain(operation));
     await waitFor(() => expect(result.current.hidden).toBe(false));
@@ -206,6 +241,93 @@ describe("useFirstProject", () => {
     await act(() => result.current.create(run));
     expect(run).toHaveBeenCalledWith(undefined);
     expect(server.projects).toEqual([]);
+  });
+
+  // w1/192: Render's form runs its paywall and payment checks before it makes
+  // the project. bex-api decides payment, so the create is asked as a dry run.
+  describe("when the workspace must pay first", () => {
+    beforeEach(() => {
+      server.paymentRequired = true;
+    });
+
+    it("makes nothing when the payment dialog is closed", async () => {
+      const form = await openForm();
+      const asked = server.log.length;
+      const run = lands();
+      let created: unknown;
+      await act(async () => {
+        created = await form.current.create(run);
+      });
+      expect(created).toBeNull();
+      expect(run).not.toHaveBeenCalled();
+      // Only the dry run was sent: no read of the projects, no project.
+      expect(server.log.slice(asked)).toEqual(["DryRun", "PaymentDialog"]);
+      expect(server.projects).toEqual([]);
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(form.current).toMatchObject({ busy: false, hidden: true });
+    });
+
+    it("makes My project / Production once paid, and creates the resource there", async () => {
+      dialog = "pay";
+      const form = await openForm();
+      const asked = server.log.length;
+      const run = lands();
+      await act(() => form.current.create(run));
+      expect(run).toHaveBeenCalledExactlyOnceWith("evm-1");
+      expect(server.log.slice(asked, asked + 3)).toEqual([
+        "DryRun",
+        "PaymentDialog",
+        "DryRun",
+      ]);
+      expect(server.projects).toEqual([{ id: "prj-1", name: "My project" }]);
+      expect(server.count("CreateProject")).toBe(1);
+    });
+
+    it("pays on a retry after a closed dialog, in one project", async () => {
+      const form = await openForm();
+      await act(() => form.current.create(lands()));
+      dialog = "pay";
+      const retry = lands();
+      await act(() => form.current.create(retry));
+      expect(retry).toHaveBeenCalledExactlyOnceWith("evm-1");
+      expect(server.count("CreateProject")).toBe(1);
+    });
+
+    // The last submit made the project but could not read its environment.
+    // Closing the dialog now must not give the row back: the next submit
+    // still belongs in that project.
+    it("keeps a form whose project is already made as it was", async () => {
+      server.paymentRequired = false;
+      const form = await openForm();
+      server.failOnce.set("Environments", uncodedGraphQLError("down"));
+      await act(() => form.current.create(lands()));
+      expect(server.projects).toHaveLength(1);
+
+      server.paymentRequired = true;
+      await act(() => form.current.create(lands()));
+      expect(form.current).toMatchObject({ busy: false, hidden: true });
+
+      dialog = "pay";
+      const retry = lands();
+      await act(() => form.current.create(retry));
+      expect(retry).toHaveBeenCalledExactlyOnceWith("evm-1");
+      expect(server.projects).toHaveLength(1);
+    });
+
+    // Render's forms meet any other refusal after the project is made, and
+    // the create's own hook says it in its own place (a name, a cap).
+    it("leaves any other refusal of the dry run to the create", async () => {
+      const form = await openForm();
+      const run = refused();
+      await act(() =>
+        form.current.create(run, () =>
+          Promise.reject(codedGraphQLError("CONFLICT", {}, "name taken")),
+        ),
+      );
+      expect(run).toHaveBeenCalledExactlyOnceWith("evm-1");
+      expect(server.projects).toEqual([{ id: "prj-1", name: "My project" }]);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
   });
 
   describe("when the resource is refused after its project was made", () => {

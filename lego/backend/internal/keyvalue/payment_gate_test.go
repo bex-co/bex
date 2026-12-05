@@ -36,13 +36,24 @@ func (g *rejectingPaymentGate) RequirePaymentMethod(_ context.Context, workspace
 
 func TestPaidIntentGuardCoversKeyValueCreateAndBothPlanUpdatePaths(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
-		svc, _ := newService()
+		svc, cl := newService()
 		svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
 		gate := &rejectingPaymentGate{}
 		svc.Payment = gate
 		_, err := svc.CreateKeyValue(ctxAs("user-a"), CreateKeyValueRequest{Name: "cache", Plan: "starter"})
 		if !errors.Is(err, core.ErrPaymentRequired) || len(gate.calls) != 1 || gate.calls[0] != "tea-a" {
 			t.Fatalf("paid create err=%v calls=%v", err, gate.calls)
+		}
+		// Its dry run meets the same gate and writes nothing (w8/045): a
+		// workspace's first create asks it before it makes the project (w1/192).
+		gate.calls = nil
+		_, err = svc.CreateKeyValue(ctxAs("user-a"), CreateKeyValueRequest{Name: "cache", Plan: "starter", DryRun: true})
+		if !errors.Is(err, core.ErrPaymentRequired) || len(gate.calls) != 1 {
+			t.Fatalf("paid dry-run err=%v calls=%v, want the 402", err, gate.calls)
+		}
+		var written appv1alpha1.KeyValueList
+		if err := cl.List(context.Background(), &written); err != nil || len(written.Items) != 0 {
+			t.Fatalf("refused creates wrote %d Key Values (err=%v)", len(written.Items), err)
 		}
 		gate.calls = nil
 		if _, err := svc.CreateKeyValue(ctxAs("user-a"), CreateKeyValueRequest{Name: "free-kv", Plan: "free"}); err != nil {

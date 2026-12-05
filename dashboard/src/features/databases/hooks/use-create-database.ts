@@ -37,11 +37,33 @@ export interface CreateDatabaseInput {
 export interface UseCreateDatabaseResult {
   /** Fires createDatabase; resolves the new id on success, null on failure. */
   create: (input: CreateDatabaseInput) => Promise<string | null>;
+  /**
+   * The same create as a dry run: bex-api runs its checks, payment included,
+   * and writes nothing. Rejects with its refusal, which nothing shows; a
+   * workspace's first create asks it before making its project (w1/192).
+   */
+  dryRun: (input: CreateDatabaseInput) => Promise<unknown>;
   busy: boolean;
   /** Workspace Postgres cap hit — show inline with upgrade CTA (w7/m9). */
   capLimit: string | null;
   /** False for the one-free-instance limit, which no upgrade lifts (w4/m241). */
   capLimitUpgrade: boolean;
+}
+
+function wireVariables(input: CreateDatabaseInput, ownerId: string) {
+  return {
+    name: input.name,
+    databaseName: input.databaseName || undefined,
+    databaseUser: input.databaseUser || undefined,
+    ownerId,
+    environmentId: input.environmentId,
+    plan: input.plan || undefined,
+    version: input.version || undefined,
+    diskSizeGB: input.diskSizeGB > 0 ? input.diskSizeGB : undefined,
+    public: input.public,
+    // Omitted unless asked for, like Render's create body.
+    enableHighAvailability: input.highAvailability || undefined,
+  };
 }
 
 /**
@@ -76,21 +98,7 @@ export function useCreateDatabase(): UseCreateDatabaseResult {
       setCapLimit(null);
       try {
         const res = await paymentGate.run(() =>
-          mutate({
-            variables: {
-              name: input.name,
-              databaseName: input.databaseName || undefined,
-              databaseUser: input.databaseUser || undefined,
-              ownerId: currentWorkspaceId,
-              environmentId: input.environmentId,
-              plan: input.plan || undefined,
-              version: input.version || undefined,
-              diskSizeGB: input.diskSizeGB > 0 ? input.diskSizeGB : undefined,
-              public: input.public,
-              // Omitted unless asked for, like Render's create body.
-              enableHighAvailability: input.highAvailability || undefined,
-            },
-          }),
+          mutate({ variables: wireVariables(input, currentWorkspaceId) }),
         );
         const id = res.data?.createDatabase?.id;
         if (!id) throw new Error("createDatabase returned no id");
@@ -132,5 +140,19 @@ export function useCreateDatabase(): UseCreateDatabaseResult {
     [mutate, paymentGate, t, currentWorkspaceId],
   );
 
-  return { create, busy, capLimit, capLimitUpgrade };
+  const dryRun = useCallback(
+    async (input: CreateDatabaseInput) => {
+      if (currentWorkspaceId == null) return;
+      await mutate({
+        variables: {
+          ...wireVariables(input, currentWorkspaceId),
+          dryRun: true,
+        },
+        fetchPolicy: "no-cache",
+      });
+    },
+    [mutate, currentWorkspaceId],
+  );
+
+  return { create, dryRun, busy, capLimit, capLimitUpgrade };
 }

@@ -113,6 +113,7 @@ export function NewServicePage({
   const navigate = useNavigate();
   const {
     create,
+    dryRun,
     busy: creating,
     capLimit,
     freeHoursExhausted,
@@ -208,13 +209,13 @@ export function NewServicePage({
   // Deploy is held is never folded away.
   const advancedInvalid = Boolean(
     fieldErrors.diskMountPath ||
-      fieldErrors.diskSize ||
-      fieldErrors.healthCheckPath ||
-      fieldErrors.dockerfilePath ||
-      fieldErrors.dockerContext ||
-      fieldErrors.buildFilter ||
-      fieldErrors.secretFilesLimit ||
-      secretFilesInvalid(form),
+    fieldErrors.diskSize ||
+    fieldErrors.healthCheckPath ||
+    fieldErrors.dockerfilePath ||
+    fieldErrors.dockerContext ||
+    fieldErrors.buildFilter ||
+    fieldErrors.secretFilesLimit ||
+    secretFilesInvalid(form),
   );
   // The first thing holding Deploy, in page order: its words for the bar and
   // the field the bar's reason takes the user to, so the bar never points at
@@ -277,13 +278,14 @@ export function NewServicePage({
 
   async function handleSubmit() {
     if (!canSubmit || !envKeys.admits()) return;
-    const result = await firstProject.create((environmentId) =>
-      create(
-        buildCreateServiceInput({
-          ...form,
-          environmentId: environmentId ?? null,
-        }),
-      ),
+    const input = (environmentId?: string) =>
+      buildCreateServiceInput({
+        ...form,
+        environmentId: environmentId ?? null,
+      });
+    const result = await firstProject.create(
+      (environmentId) => create(input(environmentId)),
+      () => dryRun(input()),
     );
     if (!result) return;
     void (result.deployId

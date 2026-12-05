@@ -58,6 +58,7 @@ const createState: Pick<
 vi.mock("@/features/databases/hooks/use-create-database", () => ({
   useCreateDatabase: (): UseCreateDatabaseResult => ({
     create,
+    dryRun: vi.fn(),
     busy: false,
     ...createState,
   }),

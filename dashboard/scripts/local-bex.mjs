@@ -621,6 +621,21 @@ let failDeployOnce = process.env.LOCAL_BEX_FAIL_DEPLOY_ONCE === "1";
 // the `all` payment gate, so the sign-up payment wall (/setup/payment) and its
 // root-level redirect can be reviewed locally (ADR075 D7 rev. 2026-08-29).
 const paymentWall = process.env.LOCAL_BEX_PAYMENT_WALL === "1";
+// LOCAL_BEX_CREATE_PAYMENT_REQUIRED=1: a paid plan's service, Postgres or Key
+// Value create is refused for payment (PAYMENT_REQUIRED), its dry run too, as
+// bex-api's billing gate refuses it, until the payment dialog's checkout adds
+// a payment method (w1/192). The sign-up wall stays away, as for a member who
+// cannot manage billing.
+let createPaymentRequired =
+  process.env.LOCAL_BEX_CREATE_PAYMENT_REQUIRED === "1";
+function requirePlanBilling(plan) {
+  if (createPaymentRequired && plan && plan !== "free") {
+    throw codedError(
+      "Payment information is required for paid plans. Call create_billing_checkout_session to add a payment method, then retry.",
+      { code: "PAYMENT_REQUIRED" },
+    );
+  }
+}
 // LOCAL_BEX_PIPELINE_MINUTES_EXCEEDED=1: report the workspace's pipeline
 // minutes as spent, so Manual Build, Manual Deploy and a build source's Trigger
 // Build show Render's disabled notice (w3/108).
@@ -2302,7 +2317,9 @@ function resolveGraphQL({ operationName, variables = {} }) {
       // return the install URL (in practice the user visits it and comes back).
       GIT_CONNECTION.connected = true;
       return { connectGit: GIT_CONNECTION };
+    // A dry run (`dryRun`) is checked as the create is and writes nothing.
     case "CreateService": {
+      requirePlanBilling(variables.plan);
       const createdAt = new Date().toISOString();
       const svc = {
         __typename: "Service",
@@ -2347,6 +2364,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         headers: [],
         image: variables.image ?? null,
       };
+      if (variables.dryRun) return { createService: svc };
       SERVICES.push(svc);
       placeCreated(svc, variables, "serviceIds");
       DEPLOY_HOOKS.set(
@@ -2717,10 +2735,10 @@ function resolveGraphQL({ operationName, variables = {} }) {
           mode: "test",
           customerReady: !paymentWall,
           subscriptionReady: !paymentWall,
-          paymentMethodReady: !paymentWall,
+          paymentMethodReady: !paymentWall && !createPaymentRequired,
           paymentMethodBrand: paymentWall ? "" : "visa",
           paymentMethodLast4: paymentWall ? "" : "4242",
-          paymentMethodRequired: paymentWall,
+          paymentMethodRequired: paymentWall || createPaymentRequired,
           paymentMethodOnboardingRequired: paymentWall,
           lifecycle: {
             __typename: "BillingLifecycle",
@@ -2746,6 +2764,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
     // Hosted Checkout stand-in: bounce straight back to the wall's success
     // return so the post-Checkout "confirming…" state is reviewable.
     case "CreateBillingCheckoutSession":
+      createPaymentRequired = false; // the stub's checkout completes at once
       return {
         createBillingCheckoutSession: {
           __typename: "BillingHostedSession",
@@ -3300,6 +3319,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
       };
     }
     case "CreateDatabase": {
+      requirePlanBilling(variables.plan);
       const created = makeDatabase({
         id: `dpg-local${Date.now().toString(36)}`,
         name: variables.name,
@@ -3310,6 +3330,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         status: "creating", // converges to available on the next list poll
         externalHost: variables.public ? `${variables.name}.db.bex.co` : "",
       });
+      if (variables.dryRun) return { createDatabase: created };
       DATABASES.push(created);
       placeCreated(created, variables, "databaseIds");
       // Simulate async provisioning: flip to available shortly after.
@@ -3446,6 +3467,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
       };
     }
     case "CreateKeyValue": {
+      requirePlanBilling(variables.plan);
       const created = makeKeyValue({
         id: `red-local${Date.now().toString(36)}`,
         name: variables.name,
@@ -3455,6 +3477,7 @@ function resolveGraphQL({ operationName, variables = {} }) {
         status: "creating", // converges to available on the next list/detail poll
         externalHost: variables.public ? `${variables.name}.kv.bex.co` : "",
       });
+      if (variables.dryRun) return { createKeyValue: created };
       KEY_VALUES.push(created);
       placeCreated(created, variables, "keyValueIds");
       // Simulate async provisioning: flip to available shortly after.

@@ -387,6 +387,7 @@ mutation CreateDatabase(
   $diskSizeGB: Int
   $public: Boolean
   $enableHighAvailability: Boolean
+  $dryRun: Boolean
 ) {
   createDatabase(
     name: $name
@@ -399,6 +400,7 @@ mutation CreateDatabase(
     diskSizeGB: $diskSizeGB
     public: $public
     enableHighAvailability: $enableHighAvailability
+    dryRun: $dryRun
   ) {
     id
     name

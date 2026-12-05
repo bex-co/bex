@@ -148,6 +148,7 @@ mutation CreateKeyValue(
   $public: Boolean
   $maxmemoryPolicy: String
   $persistenceMode: String
+  $dryRun: Boolean
 ) {
   createKeyValue(
     name: $name
@@ -158,6 +159,7 @@ mutation CreateKeyValue(
     public: $public
     maxmemoryPolicy: $maxmemoryPolicy
     persistenceMode: $persistenceMode
+    dryRun: $dryRun
   ) {
     id
     name

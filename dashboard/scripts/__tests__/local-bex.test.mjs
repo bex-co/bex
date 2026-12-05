@@ -17,8 +17,8 @@ const BASE = `http://localhost:${PORT}`;
 
 let child;
 
-async function graphql(operationName, query, variables = {}) {
-  const res = await fetch(`${BASE}/graphql`, {
+async function graphql(operationName, query, variables = {}, base = BASE) {
+  const res = await fetch(`${base}/graphql`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ operationName, query, variables }),
@@ -26,11 +26,11 @@ async function graphql(operationName, query, variables = {}) {
   return res.json();
 }
 
-async function waitForServer() {
+async function waitForServer(base = BASE) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`${BASE}/graphql`, { method: "OPTIONS" });
+      const res = await fetch(`${base}/graphql`, { method: "OPTIONS" });
       if (res.status === 204) return;
     } catch {
       // not up yet
@@ -775,6 +775,34 @@ describe("a workspace's first resource", () => {
       environments: [{ name: "Production" }],
     });
 
+  // w1/192: the forms ask the create as a dry run before making the project.
+  it("is not made by a dry run of any create", async () => {
+    const lists = async () => {
+      const ids = [];
+      for (const list of ["Services", "Databases", "KeyValues"]) {
+        const { data } = await graphql(list, "query", { ownerId });
+        ids.push(Object.values(data)[0].map((resource) => resource.id));
+      }
+      return ids;
+    };
+    const before = await lists();
+    for (const [operation, plan] of [
+      ["CreateService", "starter"],
+      ["CreateDatabase", "basic-256mb"],
+      ["CreateKeyValue", "starter"],
+    ]) {
+      const answer = await graphql(operation, "mutation", {
+        name: "first",
+        ownerId,
+        plan,
+        dryRun: true,
+      });
+      expect(answer.errors).toBeUndefined();
+    }
+    expect(await completed(ownerId)).toBe(false);
+    expect(await lists()).toEqual(before);
+  });
+
   it("is made in a project's environment, once, and stays made after a delete", async () => {
     expect(await completed("tea-localdefault00000001")).toBe(true);
     expect(await completed(ownerId)).toBe(false);
@@ -909,5 +937,65 @@ describe("moves between projects", () => {
       const { data } = await graphql("SandboxGroups", "query");
       expect(data.sandboxGroups[0]).toMatchObject({ environmentId });
     }
+  });
+});
+
+// w1/192: LOCAL_BEX_CREATE_PAYMENT_REQUIRED=1 refuses a paid create for
+// payment, its dry run too, until the payment dialog's checkout adds a card.
+describe("LOCAL_BEX_CREATE_PAYMENT_REQUIRED", () => {
+  const base = "http://localhost:8138";
+  let walled;
+  beforeAll(async () => {
+    walled = spawn(process.execPath, [scriptPath], {
+      cwd: path.dirname(scriptPath),
+      env: {
+        ...process.env,
+        PORT: "8138",
+        LOCAL_BEX_CREATE_PAYMENT_REQUIRED: "1",
+      },
+      stdio: "ignore",
+    });
+    await waitForServer(base);
+  });
+  afterAll(() => {
+    walled?.kill();
+  });
+  const ownerId = "tea-localsecond000000002";
+  const create = (operation, plan, dryRun) =>
+    graphql(
+      operation,
+      "mutation",
+      { name: "paid", ownerId, plan, dryRun },
+      base,
+    );
+  const ready = async () =>
+    (await graphql("BillingReadiness", "query", { workspaceId: ownerId }, base))
+      .data.workspaceBillingReadiness;
+
+  it("refuses a paid create and its dry run until checkout, and never a free one", async () => {
+    for (const dryRun of [true, false]) {
+      for (const operation of ["CreateService", "CreateKeyValue"]) {
+        const answer = await create(operation, "starter", dryRun);
+        expect(answer.errors[0].extensions.code).toBe("PAYMENT_REQUIRED");
+      }
+    }
+    expect(
+      (await create("CreateKeyValue", "free", true)).errors,
+    ).toBeUndefined();
+    expect(await ready()).toMatchObject({
+      paymentMethodReady: false,
+      paymentMethodOnboardingRequired: false,
+    });
+
+    await graphql(
+      "CreateBillingCheckoutSession",
+      "mutation",
+      { workspaceId: ownerId },
+      base,
+    );
+    expect((await ready()).paymentMethodReady).toBe(true);
+    expect(
+      (await create("CreateService", "starter", true)).errors,
+    ).toBeUndefined();
   });
 });

@@ -141,6 +141,43 @@ describe("createTelemetryLink", () => {
     ]);
   });
 
+  // w1/192: a workspace's first create asks bex-api as a dry run before it
+  // makes its project. That created nothing, so it is no service_created, and
+  // its refusal is not the create's.
+  it("counts a dry run as an action of its own, never as the create", async () => {
+    const preview = { data: { createService: { id: "" } } };
+    const { result } = await run(
+      CREATE_SERVICE,
+      { name: "x", type: "web_service", dryRun: true },
+      { result: preview },
+    );
+    await run(
+      CREATE_SERVICE,
+      { name: "x", type: "web_service", dryRun: true },
+      {
+        result: {
+          errors: [
+            { message: "pay", extensions: { code: "PAYMENT_REQUIRED" } },
+          ],
+        },
+      },
+    );
+    await run(
+      CREATE_SERVICE,
+      { name: "x", type: "web_service", dryRun: false },
+      { result: preview },
+    );
+    expect(result).toEqual(preview);
+    expect(gtag.mock.calls).toEqual([
+      [
+        "event",
+        "action_failed",
+        { action: "CreateServiceDryRun", error_code: "PAYMENT_REQUIRED" },
+      ],
+      ["event", "service_created", { service_type: "web_service" }],
+    ]);
+  });
+
   it("reports a transport failure and still surfaces it; a cancel is not one", async () => {
     const down = new ServerError("status 502", {
       response: new Response("nope", { status: 502 }),

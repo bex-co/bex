@@ -73,6 +73,7 @@ export function NewDatabasePage({
   } = useDatabaseInstanceTypes();
   const {
     create,
+    dryRun,
     busy: creating,
     capLimit,
     capLimitUpgrade,
@@ -164,18 +165,20 @@ export function NewDatabasePage({
 
   async function handleSubmit() {
     if (!canSubmit) return;
-    const id = await firstProject.create((environmentId) =>
-      create({
-        name: name.trim(),
-        databaseName,
-        databaseUser,
-        plan,
-        version,
-        diskSizeGB: diskFixed ? 0 : Number(diskSizeGB) || 0,
-        public: isPublic,
-        highAvailability: enableHighAvailability,
-        environmentId,
-      }),
+    const input = (environmentId?: string) => ({
+      name: name.trim(),
+      databaseName,
+      databaseUser,
+      plan,
+      version,
+      diskSizeGB: diskFixed ? 0 : Number(diskSizeGB) || 0,
+      public: isPublic,
+      highAvailability: enableHighAvailability,
+      environmentId,
+    });
+    const id = await firstProject.create(
+      (environmentId) => create(input(environmentId)),
+      () => dryRun(input()),
     );
     if (id) {
       void navigate({

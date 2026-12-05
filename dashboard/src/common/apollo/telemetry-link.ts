@@ -114,11 +114,17 @@ function errorCode(error: ErrorLike): string {
  * `MUTATION_EVENTS` entry, and any mutation that was refused or failed reports
  * `action_failed` with the operation name and the stable error code. First in
  * the chain, so it sees the final outcome after the retry link.
+ *
+ * A dry run (`dryRun: true`) did nothing, so it is counted as its own action,
+ * `<operation>DryRun`: a workspace's first create asks one before it makes its
+ * project (w1/192), and it is never a `service_created`.
  */
 export function createTelemetryLink(): ApolloLink {
   return new ApolloLink((operation, forward) => {
     if (operation.operationType !== "mutation") return forward(operation);
-    const action = operation.operationName ?? "";
+    const action =
+      (operation.operationName ?? "") +
+      (operation.variables?.["dryRun"] === true ? "DryRun" : "");
     const failed = (code: unknown) =>
       trackEvent("action_failed", {
         action: telemetryLabel(action),

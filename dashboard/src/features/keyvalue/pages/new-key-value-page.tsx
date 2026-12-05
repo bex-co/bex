@@ -74,6 +74,7 @@ export function NewKeyValuePage({
   } = useKeyValueInstanceTypes();
   const {
     create,
+    dryRun,
     busy: creating,
     capLimit,
     capLimitUpgrade,
@@ -118,15 +119,17 @@ export function NewKeyValuePage({
 
   async function handleSubmit() {
     if (!canSubmit) return;
-    const id = await firstProject.create((environmentId) =>
-      create({
-        name: name.trim(),
-        plan,
-        public: isPublic,
-        maxmemoryPolicy,
-        persistenceMode: effectivePersistence,
-        environmentId,
-      }),
+    const input = (environmentId?: string) => ({
+      name: name.trim(),
+      plan,
+      public: isPublic,
+      maxmemoryPolicy,
+      persistenceMode: effectivePersistence,
+      environmentId,
+    });
+    const id = await firstProject.create(
+      (environmentId) => create(input(environmentId)),
+      () => dryRun(input()),
     );
     if (id) {
       void navigate({

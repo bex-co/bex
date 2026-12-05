@@ -85,6 +85,12 @@ export interface CreateServiceResult {
 
 export interface UseCreateServiceResult {
   create: (input: CreateServiceInput) => Promise<CreateServiceResult | null>;
+  /**
+   * The same create as a dry run: bex-api runs its checks, payment included,
+   * and writes nothing. Rejects with its refusal, which nothing shows; a
+   * workspace's first create asks it before making its project (w1/192).
+   */
+  dryRun: (input: CreateServiceInput) => Promise<unknown>;
   busy: boolean;
   /**
    * The workspace's service cap was hit. Carries the backend's exact message
@@ -119,6 +125,17 @@ export interface UseCreateServiceResult {
   clearImageRefusal: () => void;
 }
 
+function wireVariables(input: CreateServiceInput, ownerId: string) {
+  return {
+    ...input,
+    ownerId,
+    // An empty list is "no rows staged", not "clear them" — the create
+    // editors' blank placeholder row must not reach the wire.
+    envVars: input.envVars?.length ? input.envVars : undefined,
+    secretFiles: input.secretFiles?.length ? input.secretFiles : undefined,
+  };
+}
+
 /**
  * Wires the create wizard to bex-api's `createService`, scoped to the switcher's
  * selected workspace (w6/m14): `ownerId` names the workspace the service is
@@ -149,18 +166,7 @@ export function useCreateService(): UseCreateServiceResult {
       setImageRefusal(null);
       try {
         const res = await paymentGate.run(() =>
-          mutate({
-            variables: {
-              ...input,
-              ownerId: currentWorkspaceId,
-              // An empty list is "no rows staged", not "clear them" — the
-              // create editors' blank placeholder row must not reach the wire.
-              envVars: input.envVars?.length ? input.envVars : undefined,
-              secretFiles: input.secretFiles?.length
-                ? input.secretFiles
-                : undefined,
-            },
-          }),
+          mutate({ variables: wireVariables(input, currentWorkspaceId) }),
         );
         const svc = res.data?.createService;
         const id = svc?.id;
@@ -213,11 +219,26 @@ export function useCreateService(): UseCreateServiceResult {
     [mutate, paymentGate, t, currentWorkspaceId],
   );
 
+  const dryRun = useCallback(
+    async (input: CreateServiceInput) => {
+      if (currentWorkspaceId == null) return;
+      await mutate({
+        variables: {
+          ...wireVariables(input, currentWorkspaceId),
+          dryRun: true,
+        },
+        fetchPolicy: "no-cache",
+      });
+    },
+    [mutate, currentWorkspaceId],
+  );
+
   const clearNameConflict = useCallback(() => setNameConflict(false), []);
   const clearImageRefusal = useCallback(() => setImageRefusal(null), []);
 
   return {
     create,
+    dryRun,
     busy,
     capLimit,
     freeHoursExhausted,

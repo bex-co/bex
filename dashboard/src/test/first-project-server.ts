@@ -17,6 +17,8 @@ import { codedGraphQLError } from "@/test/mocks/apollo";
  */
 export class FirstProjectServer {
   completed = false;
+  /** The workspace must add a payment method before this create (w1/192). */
+  paymentRequired = false;
   projects: { id: string; name: string }[] = [];
   environments: { id: string; projectId: string; name: string }[] = [];
   /** The operations served, in order. */
@@ -48,6 +50,22 @@ export class FirstProjectServer {
 
   count(operation: string) {
     return this.log.filter((name) => name === operation).length;
+  }
+
+  /**
+   * The resource's create as a dry run, logged as `DryRun`: it writes nothing,
+   * and bex-api refuses it for payment exactly as it would the create (w8/045).
+   */
+  async dryRun(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    this.log.push("DryRun");
+    if (this.paymentRequired) {
+      throw codedGraphQLError(
+        "PAYMENT_REQUIRED",
+        {},
+        "payment required: add a payment method to continue",
+      );
+    }
   }
 
   private serve(name: string, variables: Record<string, unknown>) {

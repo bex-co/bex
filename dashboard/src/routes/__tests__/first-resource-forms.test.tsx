@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloProvider } from "@apollo/client/react";
 import {
@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { FirstProjectServer } from "@/test/first-project-server";
+import { PaymentRequiredProvider } from "@/features/usage/context/payment-required";
 import { NewServicePage } from "@/features/services/pages/new-service-page";
 import { NewDatabasePage } from "@/features/databases/pages/new-database-page";
 import { NewKeyValuePage } from "@/features/keyvalue/pages/new-key-value-page";
@@ -17,8 +18,9 @@ import type { ServiceType } from "@/features/services/lib/create-context";
 
 // w1/m686: each of the seven create forms leaves its Project row out for a
 // workspace's first resource and creates it in My project / Production. The
-// pages and the placement are real, over a fake bex-api; the catalogs, the
-// source pickers and the final create are stand-ins.
+// pages, the placement and the payment dialog are real, over a fake bex-api;
+// the catalogs, the source pickers, the billing reads and the final create
+// are stand-ins.
 vi.unmock("@/features/projects/hooks/use-first-resource");
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 const OWNER = "tea-new";
@@ -151,10 +153,67 @@ vi.mock(
   }),
 );
 
+// The payment dialog's billing reads: a payment method is added once the
+// person goes through checkout.
+const billing = vi.hoisted(() => ({
+  setReady: null as null | ((ready: boolean) => void),
+  checkout: () => {},
+}));
+vi.mock("@/features/usage/hooks/use-billing-onboarding", async () => {
+  const React = await import("react");
+  return {
+    useBillingOnboarding: () => {
+      const [ready, setReady] = React.useState(false);
+      billing.setReady = setReady;
+      return {
+        readiness: {
+          workspaceId: "tea-new",
+          mode: "test",
+          customerReady: true,
+          subscriptionReady: true,
+          paymentMethodReady: ready,
+          paymentMethodBrand: "",
+          paymentMethodLast4: "",
+          paymentMethodRequired: true,
+          paymentMethodOnboardingRequired: true,
+          lifecycle: {
+            status: "healthy",
+            reason: "",
+            graceDeadline: "",
+            enforcementOwned: false,
+            recoveryPending: false,
+            allowedActions: ["update_payment_method", "open_portal"],
+            updatedAt: "",
+            overdueInvoice: null,
+          },
+          tax: {
+            configured: true,
+            enabled: true,
+            reason: "",
+            productTaxCode: "txcd_test",
+            taxBehavior: "exclusive",
+            registrationCount: 1,
+          },
+        },
+        loading: false,
+        error: undefined,
+        checkoutBusy: false,
+        portalBusy: false,
+        openCheckout: async () => billing.checkout(),
+        openPortal: vi.fn(),
+        refetch: vi.fn().mockResolvedValue(undefined),
+      };
+    },
+  };
+});
+
 const create = vi.hoisted(() => vi.fn());
+// The create as a dry run: bex-api's answer, payment included (w1/192).
+const dryRun = vi.hoisted(() => vi.fn());
 vi.mock("@/features/services/hooks/use-create-service", () => ({
   useCreateService: () => ({
     create,
+    dryRun,
     busy: false,
     capLimit: null,
     freeHoursExhausted: false,
@@ -165,16 +224,21 @@ vi.mock("@/features/services/hooks/use-create-service", () => ({
   }),
 }));
 vi.mock("@/features/databases/hooks/use-create-database", () => ({
-  useCreateDatabase: () => ({ create, busy: false, capLimit: null }),
+  useCreateDatabase: () => ({ create, dryRun, busy: false, capLimit: null }),
 }));
 vi.mock("@/features/keyvalue/hooks/use-create-key-value", () => ({
-  useCreateKeyValue: () => ({ create, busy: false, capLimit: null }),
+  useCreateKeyValue: () => ({ create, dryRun, busy: false, capLimit: null }),
 }));
 
 let server: FirstProjectServer;
 beforeEach(() => {
   server = new FirstProjectServer(OWNER);
   create.mockReset();
+  dryRun.mockReset().mockImplementation(() => server.dryRun());
+  billing.checkout = () => {
+    server.paymentRequired = false;
+    billing.setReady?.(true);
+  };
 });
 
 interface Form {
@@ -275,7 +339,9 @@ async function open(form: Form, chosen?: Parameters<Form["page"]>[0]) {
   const user = userEvent.setup();
   render(
     <ApolloProvider client={server.client()}>
-      <RouterProvider router={router} />
+      <PaymentRequiredProvider>
+        <RouterProvider router={router} />
+      </PaymentRequiredProvider>
     </ApolloProvider>,
   );
   await waitFor(() =>
@@ -312,6 +378,14 @@ describe.each(FORMS)("%s form", (_name, form) => {
     expect(server.environments).toEqual([
       { id: "evm-1", projectId: "prj-1", name: "Production" },
     ]);
+    // The same create was asked as a dry run, outside any environment, before
+    // anything was made.
+    expect(dryRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: "first", environmentId: undefined }),
+    );
+    expect(server.log.indexOf("DryRun")).toBeLessThan(
+      server.log.indexOf("CreateProject"),
+    );
   });
 
   it("has its Project row, and makes no project, once the workspace has created a resource", async () => {
@@ -363,5 +437,51 @@ describe.each(FORMS)("%s form", (_name, form) => {
     );
     expect(server.projects).toHaveLength(1);
     expect(server.count("CreateProject")).toBe(1);
+  });
+
+  // w1/192: Render checks payment before it makes the project.
+  it("makes no project when the create is refused for payment, and the paid retry lands in My project / Production", async () => {
+    server.paymentRequired = true;
+    create.mockImplementation(async () => {
+      server.completed = true;
+      return form.created;
+    });
+    const { user, submit } = await open(form);
+    await waitFor(() => expect(row()).toBeNull());
+
+    const asked = server.log.length;
+    await user.click(submit);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Add a payment method to continue",
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(submit).toBeEnabled());
+    // Only the dry run was sent: no read of the projects, no project.
+    expect(server.log.slice(asked)).toEqual(["DryRun"]);
+    expect(server.projects).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
+    expect(row()).toBeNull();
+
+    await user.click(submit);
+    await user.click(
+      await screen.findByRole("button", { name: "Add test payment method" }),
+    );
+    expect(await screen.findByText("its page")).toBeInTheDocument();
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ environmentId: "evm-1" }),
+    );
+    expect(server.projects).toEqual([{ id: "prj-1", name: "My project" }]);
+    expect(server.count("CreateProject")).toBe(1);
+  });
+
+  it("sends no dry run once the workspace has created a resource", async () => {
+    server.completed = true;
+    create.mockResolvedValue(form.created);
+    const { user, submit } = await open(form);
+    await waitFor(() => expect(row()).toHaveTextContent("No project"));
+    await user.click(submit);
+    expect(await screen.findByText("its page")).toBeInTheDocument();
+    expect(dryRun).not.toHaveBeenCalled();
   });
 });

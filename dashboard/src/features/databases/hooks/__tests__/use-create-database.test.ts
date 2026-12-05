@@ -296,3 +296,46 @@ describe("useCreateDatabase at the workspace cap", () => {
     expect(toastError).toHaveBeenCalledTimes(1);
   });
 });
+
+// w1/192: a workspace's first create asks bex-api for the create as a dry run
+// before it makes its project.
+describe("useCreateDatabase dryRun", () => {
+  it("sends the create's own variables as a dry run, kept out of the cache", async () => {
+    const mutate = vi
+      .fn()
+      .mockResolvedValue({ data: { createDatabase: { id: "dpg-1" } } });
+    mockUseMutation.mockReturnValue([mutate]);
+    const { result } = renderHook(() => useCreateDatabase());
+    await act(async () => {
+      await result.current.dryRun(input);
+      await result.current.create(input);
+    });
+    const [[asked], [created]] = mutate.mock.calls;
+    expect(asked).toEqual({
+      variables: { ...created.variables, dryRun: true },
+      fetchPolicy: "no-cache",
+    });
+    expect(created.variables).not.toHaveProperty("dryRun");
+    expect(toastSuccess).toHaveBeenCalledOnce(); // the create's, not the dry run's
+  });
+
+  it("hands its refusal back, and shows nothing", async () => {
+    const refusal = codedGraphQLError("PAYMENT_REQUIRED");
+    mockUseMutation.mockReturnValue([vi.fn().mockRejectedValue(refusal)]);
+    const { result } = renderHook(() => useCreateDatabase());
+    await act(async () => {
+      await expect(result.current.dryRun(input)).rejects.toBe(refusal);
+    });
+    expect(toastError).not.toHaveBeenCalled();
+    expect(result.current.capLimit).toBeNull();
+  });
+
+  it("sends nothing before the workspace is known", async () => {
+    currentWorkspaceId = null;
+    const mutate = vi.fn();
+    mockUseMutation.mockReturnValue([mutate]);
+    const { result } = renderHook(() => useCreateDatabase());
+    await act(() => result.current.dryRun(input));
+    expect(mutate).not.toHaveBeenCalled();
+  });
+});

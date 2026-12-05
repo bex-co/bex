@@ -28,11 +28,29 @@ export interface CreateKeyValueInput {
 export interface UseCreateKeyValueResult {
   /** Fires createKeyValue; resolves the new id on success, null on failure. */
   create: (input: CreateKeyValueInput) => Promise<string | null>;
+  /**
+   * The same create as a dry run: bex-api runs its checks, payment included,
+   * and writes nothing. Rejects with its refusal, which nothing shows; a
+   * workspace's first create asks it before making its project (w1/192).
+   */
+  dryRun: (input: CreateKeyValueInput) => Promise<unknown>;
   busy: boolean;
   /** Workspace key-value cap hit — show inline with upgrade CTA (w7/m9). */
   capLimit: string | null;
   /** False for the one-free-instance limit, which no upgrade lifts (w4/m241). */
   capLimitUpgrade: boolean;
+}
+
+function wireVariables(input: CreateKeyValueInput, ownerId: string) {
+  return {
+    name: input.name,
+    ownerId,
+    environmentId: input.environmentId,
+    plan: input.plan || undefined,
+    public: input.public,
+    maxmemoryPolicy: input.maxmemoryPolicy || undefined,
+    persistenceMode: input.persistenceMode || undefined,
+  };
 }
 
 /**
@@ -66,17 +84,7 @@ export function useCreateKeyValue(): UseCreateKeyValueResult {
       setCapLimit(null);
       try {
         const res = await paymentGate.run(() =>
-          mutate({
-            variables: {
-              name: input.name,
-              ownerId: currentWorkspaceId,
-              environmentId: input.environmentId,
-              plan: input.plan || undefined,
-              public: input.public,
-              maxmemoryPolicy: input.maxmemoryPolicy || undefined,
-              persistenceMode: input.persistenceMode || undefined,
-            },
-          }),
+          mutate({ variables: wireVariables(input, currentWorkspaceId) }),
         );
         const id = res.data?.createKeyValue?.id;
         if (!id) throw new Error("createKeyValue returned no id");
@@ -106,5 +114,19 @@ export function useCreateKeyValue(): UseCreateKeyValueResult {
     [mutate, paymentGate, t, currentWorkspaceId],
   );
 
-  return { create, busy, capLimit, capLimitUpgrade };
+  const dryRun = useCallback(
+    async (input: CreateKeyValueInput) => {
+      if (currentWorkspaceId == null) return;
+      await mutate({
+        variables: {
+          ...wireVariables(input, currentWorkspaceId),
+          dryRun: true,
+        },
+        fetchPolicy: "no-cache",
+      });
+    },
+    [mutate, currentWorkspaceId],
+  );
+
+  return { create, dryRun, busy, capLimit, capLimitUpgrade };
 }

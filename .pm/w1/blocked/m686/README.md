@@ -45,7 +45,7 @@ Total: **8 tasks, about 5h30m**.
   - **The query:** GraphQL `firstServiceCreationCompleted(ownerId: String!): Boolean!` can be read by any member. Anyone else gets `NOT_FOUND`. If the record is false but the workspace holds a resource, the read corrects it. If a read it needs fails, it answers an error, never `false`.
   - **The number:** main took 0357 while this was being built, so this migration moved from 0357 to 0358.
 - **The forms (t002).** `useFirstResource` is the rule, and the seven forms, the Postgres and Key Value loading frames and the shell all read it. `useFirstProject` is the submit.
-- **The docs (t003, t005).** The ledger row says matched. ADR018, ADR032 and the Render artifact say what bex now does. Follow-up: [w1/192](../../192.md).
+- **The docs (t003, t005).** The ledger row says matched. ADR018, ADR032 and the Render artifact say what bex now does. Follow-up: [w1/192](../../done/192.md).
 
 ## Walks (t004)
 
