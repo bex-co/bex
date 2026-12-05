@@ -139,6 +139,29 @@ describe("a sandbox group's page reads (w1/m658)", () => {
     expect(imageFailureKey("DeadlineExceeded: job ran too long")?.key).toBe(
       "sandboxGroupPages.imageFailureTimeout",
     );
+    // bex-api's own reasons for Render's unsupported_platform,
+    // missing_boot_tools and invalid_image (w22/m785).
+    expect(
+      imageFailureKey(
+        "source image is linux/arm64,linux/arm/v7; only linux/amd64 is supported",
+      ),
+    ).toEqual({
+      key: "sandboxGroupPages.imageFailurePlatform",
+      params: { platform: "linux/arm64,linux/arm/v7" },
+    });
+    expect(
+      imageFailureKey(
+        "image lacks /bin/sh and pivot_root, which sandbox boot requires; sandbox images must include /bin/sh, and cat, mkdir, mount, pivot_root and umount on their PATH (this image's: /usr/bin:/bin)",
+      ),
+    ).toEqual({
+      key: "sandboxGroupPages.imageFailureMissing",
+      params: { what: "/bin/sh and pivot_root" },
+    });
+    expect(
+      imageFailureKey(
+        "read image tar: reading tar: archive/tar: invalid tar header",
+      )?.key,
+    ).toBe("sandboxGroupPages.imageFailureLayers");
     expect(imageFailureKey("something new")).toBeNull();
     expect(shortDigest(`sha256:${"ab".repeat(32)}`)).toBe("abababa");
   });
