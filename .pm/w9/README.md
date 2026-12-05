@@ -177,6 +177,9 @@ Develop against `.pm/w9/dev-9/`, this worker's own isolated stack on the shared 
 - [x] **143** — [A static site's Redirects/Rewrites and Headers editors stay enabled for a member who cannot save them](done/143.md) ← from w9/m619 t008 (Render parity) 2026-11-24 — **DONE** 2026-11-24: both editors hold every write control with the role's reason for a member without `can_create`
 - [x] **144** — [A Contributor and a Viewer still see the workspace's agent model spend in USD](done/144.md) ← from w9/m620 t005 (Render parity) 2026-11-24 — **DONE** 2026-11-24: the agent environment's spend figures are billing details (`can_view_billing`), as Render's billing row and Devin's org-admin consumption both have it
 - [x] **145** — [A Viewer's and a Billing member's service nav still offers Logs, which the server refuses them](done/145.md) ← from w9/m621 t005 (Render parity) 2026-11-24
+- [ ] **m788** — [A suspended service's public host answers Render's "Service Suspended" page](m788/README.md) (8 tasks) ← from `/pm-brainstorm` (one aspect of Render parity: non-serving edge responses, 2026-12-04), filed by `/pmx` 2026-12-05
+- [ ] **m789** — [A service with no instance able to serve answers Render's 502 tagged `no-deploy`](m789/README.md) (9 tasks) ← split from [w8/282](../w8/blocked/282.md) via `/pm-brainstorm` (2026-12-04), filed by `/pmx` 2026-12-05; first-deploy-in-progress adopts `502` + `no-deploy` under Render parity first (user sign-off of keeping the `w4/m235` `503` page still open)
+- [ ] **146** — [The default maintenance page is Render's](146.md) ← from `/pm-brainstorm` (one aspect of Render parity: non-serving edge responses, 2026-12-04), filed by `/pmx` 2026-12-05
 
 ## Approved queue (priority order, 2026-09-08)
 
