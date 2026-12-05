@@ -51,7 +51,7 @@ t005 walked DoD 1–3 on production pin `6ba91ca5b72f` as the QA user in `bex-ca
   - The instances are not read in the loader. The fact's value shows a bar in its own 20 px line until they land, which changes no geometry, and the loader adds no third round trip to a navigation.
 - **Not chosen.** Reading the instances in the loader too, which draws the count at mount at the cost of a third sequential read on every scaled-out service's deploy page. Reserving the fact in the ready header whenever the service supports scaling, which would show a Scaling fact Render does not show on single-instance services.
 - **dev-1.** With the dashboard from this tree, an autoscaled service (disposable) with an instance count of 1 mounted with the fact and never moved, hovered and held, in all eight locales at 390 px and at 1440 px. With the read switched off it moved 48 px again.
-- **Filed:** [w1/179](../../179.md), a digest-pinned image reference wrapping the Image fact past its frame at 390 px. It predates this milestone.
+- **Filed:** [w1/179](../179.md), a digest-pinned image reference wrapping the Image fact past its frame at 390 px. It predates this milestone.
 
 ## Parked (2026-11-27)
 
