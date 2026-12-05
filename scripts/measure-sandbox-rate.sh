@@ -53,8 +53,12 @@ execs="${BEX_MEASURE_RATE_EXECS:-600}"
 # every exec answered both times: an exec of `true` costs a gVisor sandbox about
 # 0.12 s of its own CPU, and the sandbox sat at its 1 CPU limit for the whole
 # burst, so one sandbox runs about 520 a minute however many are in flight.
+# Most of that CPU is bex's exec wrapper, which starts about 14 processes in
+# the sandbox for one command, not `runsc exec`, which runs in containerd's
+# cgroup (w22/040); the leg prints it as `MEASURE execCpu`.
 exec_parallel="${BEX_MEASURE_RATE_EXEC_PARALLEL:-40}"
 exec_sandboxes="${BEX_MEASURE_RATE_EXEC_SANDBOXES:-3}"
+[[ "$exec_sandboxes" =~ ^[1-9][0-9]?$ ]] || fail "BEX_MEASURE_RATE_EXEC_SANDBOXES must be a whole number from 1 to 99"
 creates="${BEX_MEASURE_RATE_CREATES:-200}"
 create_parallel="${BEX_MEASURE_RATE_CREATE_PARALLEL:-30}"
 
@@ -76,6 +80,13 @@ measure_ids+=("${sandbox_ids[@]}")
 for sandbox_id in "${sandbox_ids[@]}"; do
   wait_status "$sandbox_id" running 300
   sandbox_exec "$sandbox_id" true "$fixture_dir/warm-$sandbox_id.txt" || fail "the first exec in sandbox $sandbox_id did not complete: $(head -c 300 "$fixture_dir/warm-$sandbox_id.txt.sse" 2>/dev/null)"
+done
+# What the burst costs the sandboxes themselves (w22/040): each pod cgroup's CPU
+# counter, the one billed as sandbox_pod_cpu_usage_seconds_total, before and after.
+exec_pods=() exec_nodes=() cpu_before=()
+for sandbox_id in "${sandbox_ids[@]}"; do
+  read -r pod node _ <<<"$(find_pod "$sandbox_id")"
+  exec_pods+=("$pod") exec_nodes+=("$node") cpu_before+=("$(pod_cpu_new "$pod" "$node")")
 done
 
 echo "==> $execs execs inside a minute, $exec_parallel in flight over $exec_sandboxes sandboxes"
@@ -113,9 +124,28 @@ measure execs "$(jq -cn --argjson sent "$execs" --argjson ok "$exec_ok" --argjso
   --argjson sandboxes "$exec_sandboxes" --argjson inFlight "$exec_parallel" \
   --arg statuses "$(cat "$fixture_dir"/exec/*.result | awk '{print $1 "/" $2}' | sort | uniq -c | awk '{printf "%s x%s ", $2, $1}')" \
   '{sent: $sent, sandboxes: $sandboxes, inFlight: $inFlight, completed: $ok, rateLimited: $limited, seconds: $s, mintAndRedeemStatuses: $statuses}')"
-check "the $execs execs were sent inside a minute" "$([ "$exec_seconds" -le 60 ] && echo true || echo false)" "they took $exec_seconds s; raise BEX_MEASURE_RATE_EXEC_PARALLEL"
+# One sandbox measures what its own CPU carries, which then decides the time
+# (w22/040): the rate limits are shown by spreading the execs over several.
+if [ "$exec_sandboxes" -ge 2 ]; then
+  check "the $execs execs were sent inside a minute" "$([ "$exec_seconds" -le 60 ] && echo true || echo false)" "they took $exec_seconds s; raise BEX_MEASURE_RATE_EXEC_PARALLEL"
+fi
 check "none of the $execs execs was rate limited" "$([ "$exec_limited" = 0 ] && echo true || echo false)" "$exec_limited were"
 check "at least 95% of the execs completed with exit code 0" "$([ "$exec_ok" -ge $((execs * 95 / 100)) ] && echo true || echo false)" "$exec_ok of $execs"
+
+# The node's cAdvisor refreshes a pod's row about every 15 s: two refreshes
+# later the reading holds the whole burst. An idle sandbox adds about 0.004 s a
+# second (ADR104 D8), which the per-exec figure carries.
+sleep "${BEX_MEASURE_RATE_CPU_SETTLE:-30}"
+cpu_used=()
+for i in "${!exec_pods[@]}"; do
+  cpu_used+=("$(awk -v a="${cpu_before[$i]}" -v b="$(pod_cpu_new "${exec_pods[$i]}" "${exec_nodes[$i]}")" \
+    'BEGIN { if (a == "" || b == "") print "null"; else printf "%.3f", b - a }')")
+done
+measure execCpu "$(jq -cn --argjson used "[$(IFS=,; echo "${cpu_used[*]}")]" --argjson completed "$exec_ok" --argjson s "$exec_seconds" '
+  {podCpuSeconds: $used, completed: $completed, seconds: $s}
+  + if any($used[]; . == null) or $completed == 0 then {perExecCpuSeconds: null}
+    else ($used | add) as $total | {perExecCpuSeconds: ($total / $completed * 10000 | round / 10000),
+      coresDuringBurst: ($total / ([$s, 1] | max) * 100 | round / 100)} end')"
 
 read -r -a api_pods <<<"$(kubectl -n "${BEX_API_NAMESPACE:-bex-system}" get pods -l app.kubernetes.io/name=bex-api \
   --field-selector=status.phase=Running -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"

@@ -33,6 +33,10 @@ on:
         description: "usage leg only: how long the idle sandbox runs before it is paused (seconds)"
         type: string
         default: "3600"
+      rate_exec_sandboxes:
+        description: "rate leg only: how many sandboxes the 600 execs are spread over; 1 measures what one 1c-2g sandbox's CPU carries (w22/040)"
+        type: string
+        default: "3"
 
 permissions:
   contents: read
@@ -52,6 +56,7 @@ jobs:
       BEX_API_URL: ${{ vars.BEX_API_URL || 'https://api.bex.co' }}
       BEX_MEASURE_LEG: ${{ inputs.leg }}
       BEX_MEASURE_USAGE_IDLE_SECONDS: ${{ inputs.usage_idle_seconds }}
+      BEX_MEASURE_RATE_EXEC_SANDBOXES: ${{ inputs.rate_exec_sandboxes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
