@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 
@@ -101,7 +102,7 @@ func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared, envVarTools := 0, 0
+	shared, envVarTools, manualEnvVarTools := 0, 0, 0
 	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
 		raw, err := json.Marshal(tool.InputSchema)
 		if err != nil {
@@ -115,6 +116,11 @@ func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
 						AdditionalProperties json.RawMessage `json:"additionalProperties"`
 					} `json:"items"`
 				} `json:"envVars"`
+				ManualEnvVars struct {
+					Items struct {
+						AdditionalProperties json.RawMessage `json:"additionalProperties"`
+					} `json:"items"`
+				} `json:"manualEnvVars"`
 			} `json:"properties"`
 		}
 		if err := json.Unmarshal(raw, &schema); err != nil {
@@ -137,12 +143,20 @@ func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
 				t.Errorf("%s envVars items: additionalProperties = %q, want false, as upstream advertises", tool.Name, got)
 			}
 		}
+		// The manualEnvVars twin: approve_blueprint's entries stay closed
+		// while the call drops an undeclared key the same way.
+		if _, ok := up.ArgTypes["manualEnvVars"]; ok {
+			manualEnvVarTools++
+			if got := string(schema.Properties.ManualEnvVars.Items.AdditionalProperties); got != "false" {
+				t.Errorf("%s manualEnvVars items: additionalProperties = %q, want false, as upstream advertises", tool.Name, got)
+			}
+		}
 		if want := string(bytes.TrimSpace(up.AdditionalProperties)); got != want {
 			t.Errorf("%s: top-level additionalProperties = %q, want upstream's %q", tool.Name, got, want)
 		}
 	}
-	if shared != 33 || envVarTools != 4 {
-		t.Errorf("checked %d tools sharing Render's name, %d with envVars, want 33 and 4 (check the upstream pin)", shared, envVarTools)
+	if shared != 33 || envVarTools != 4 || manualEnvVarTools != 1 {
+		t.Errorf("checked %d tools sharing Render's name, %d with envVars, %d with manualEnvVars, want 33, 4 and 1 (check the upstream pin)", shared, envVarTools, manualEnvVarTools)
 	}
 }
 
@@ -248,4 +262,43 @@ func TestMCPRenderEnvVarEntriesIgnoreAnUndeclaredKey(t *testing.T) {
 			t.Errorf("update_env_vars {key, value, secret} => isError=%v %q, want %q", isError, text, want)
 		}
 	})
+}
+
+// TestMCPRenderManualEnvVarsIgnoreAnUndeclaredKey is the manualEnvVars twin
+// of TestMCPRenderEnvVarEntriesIgnoreAnUndeclaredKey: approve_blueprint
+// shares Render's name, and Render's server checks no input schema, so a
+// manualEnvVars entry carrying a key the entry schema does not declare still
+// reaches its reader, which takes the entry's serviceType/serviceName/key/
+// value and ignores the rest. The whole call must answer exactly what the
+// clean entry answers — never the SDK's schema refusal.
+func TestMCPRenderManualEnvVarsIgnoreAnUndeclaredKey(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
+	cs := mcpSessionAs(t, srv, "user-1")
+	answer := func(t *testing.T, args map[string]any) (bool, string) {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "approve_blueprint", Arguments: args})
+		if err != nil {
+			t.Fatalf("approve_blueprint: protocol error: %v", err)
+		}
+		var sb strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				sb.WriteString(tc.Text)
+			}
+		}
+		return res.IsError, sb.String()
+	}
+	entry := func(extra map[string]any) map[string]any {
+		e := map[string]any{"serviceType": "web", "serviceName": "web", "key": "A", "value": "1"}
+		maps.Copy(e, extra)
+		return e
+	}
+	cleanErr, cleanText := answer(t, map[string]any{"blueprintId": "exs-bogus", "manualEnvVars": []any{entry(nil)}})
+	if !cleanErr {
+		t.Fatalf("approve_blueprint clean entry => success %q, want the verb's refusal for a bogus blueprint", cleanText)
+	}
+	dirtyErr, dirtyText := answer(t, map[string]any{"blueprintId": "exs-bogus", "manualEnvVars": []any{entry(map[string]any{"sync": false})}})
+	if !dirtyErr || dirtyText != cleanText {
+		t.Fatalf("approve_blueprint entry with sync => isError=%v %q, want exactly the clean entry's answer isError=%v %q", dirtyErr, dirtyText, cleanErr, cleanText)
+	}
 }
