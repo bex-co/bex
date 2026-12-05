@@ -210,15 +210,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
   },
-  "services.shellConnectionTitle": {
-    message: "Подключение по SSH",
-    description: "SSH connection card title",
-  },
-  "services.shellConnectionDescription": {
-    message:
-      "bex подключается к существующему готовому инстансу. Отдельный инстанс для оболочки не создаётся.",
-    description: "SSH running-instance behavior explanation",
-  },
   "services.shellCommand": {
     message: "Команда SSH",
     description: "Label for a copy-ready service SSH command",
@@ -226,11 +217,6 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.shellManageKeys": {
     message: "Управление публичными SSH-ключами",
     description: "Link from a service shell page to account SSH key settings",
-  },
-  "services.shellSessionLifecycle": {
-    message:
-      "Перезапуск, повторный деплой или приостановка сервиса закрывают сессию.",
-    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "Доступ к оболочке недоступен",
@@ -245,9 +231,26 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Веб-оболочка",
     description: "In-browser terminal card title",
   },
-  "services.shellWebDescription": {
-    message: "Выполняйте команды внутри работающего инстанса прямо в браузере.",
-    description: "In-browser terminal card description",
+  "services.shellHeaderCommand": {
+    message: "Команда SSH:",
+    description:
+      "Label before the copy-ready ssh command in the Shell page's header line (Render's \"SSH command:\", w1/198)",
+  },
+  "services.shellHeaderWithoutSsh": {
+    message: "Выполняйте команды внутри сервиса без настройки SSH.",
+    description:
+      "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
+  },
+  "services.shellHeaderNeedsKey": {
+    message:
+      "Выполняйте команды внутри сервиса без настройки SSH. Чтобы SSH стал доступен, {link}",
+    description:
+      "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
+  },
+  "services.shellHeaderAddKeyLink": {
+    message: "добавьте публичный SSH-ключ.",
+    description:
+      "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
     message: "Подключение к работающему инстансу…",
@@ -342,10 +345,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Теперь вы подключены к {instance}.",
     description:
       "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
-  },
-  "services.shellSshFallback": {
-    message: "Предпочитаете свой терминал? Используйте команду SSH ниже.",
-    description: "Hint pointing web shell users to the copy-ready SSH command",
   },
   "services.actions": {
     message: "Действия",

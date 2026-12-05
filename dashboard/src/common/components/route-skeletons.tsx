@@ -37,6 +37,10 @@ import {
 import { WebhooksPageHeader } from "@/features/webhooks/components/webhooks-panel";
 import { ServiceCreateHeader } from "@/features/services/components/service-create-header";
 import {
+  ShellHeader,
+  ShellLinePending,
+} from "@/features/services/components/shell-header";
+import {
   Table,
   TableBody,
   TableCell,
@@ -4078,9 +4082,10 @@ export function ServiceDiskSkeleton({
 
 /**
  * A service's Shell page: its description, then what the page will draw for
- * this service (w3/124), the Web Shell and SSH command cards, or the one
- * "Shell access isn't available" card a Free, suspended or shell-less service
- * lands on. Unknown access draws the terminal, maximized when the URL says
+ * this service (w3/124): the Web Shell card, its header's line still a bar
+ * (w1/198), Render's sample terminal on Free (w1/m693), or the one "Shell
+ * access isn't available" card a suspended or shell-less service lands on.
+ * Unknown access draws the terminal, maximized when the URL says
  * `?mode=maximize` (w1/m763).
  */
 export function ServiceShellSkeleton({
@@ -4108,9 +4113,12 @@ export function ServiceShellSkeleton({
 /**
  * ServiceShellPage's cards on their ready geometry (w3/124): the copy is laid
  * out invisibly, so each description wraps where the ready one does, and the
- * SSH card keeps the ready card's reading measure (`max-w-3xl`). The
- * terminal's box is measured by the page's rule, beside a disabled Maximize,
- * or over the whole window under a disabled Minimize (w1/m763).
+ * unavailable card keeps the ready card's reading measure (`max-w-3xl`). The
+ * Web Shell card opens with the page's own header and Render's placeholder
+ * bar for its line (w1/198), as the page does until the shell decision and
+ * the caller's SSH keys answer. The terminal's box is measured by the page's
+ * rule, beside a disabled Maximize, or over the whole window under a disabled
+ * Minimize (w1/m763).
  */
 export function ServiceShellCardsSkeleton({
   access = null,
@@ -4164,91 +4172,47 @@ export function ServiceShellCardsSkeleton({
     );
   }
   return (
-    <>
-      <Region name="web-terminal">
-        <Card data-shell-card="">
-          <CardHeader>
-            <Skeleton className="h-4 w-28" />
-            <CardDescription className="relative">
-              <ReservedText>{t("services.shellWebDescription")}</ReservedText>
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="relative shrink-0 text-sm">
-                  <ReservedText>
-                    {t("services.shellInstanceLabel")}
-                  </ReservedText>
-                </span>
-                <Skeleton
-                  className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)}
+    <Region name="web-terminal">
+      <Card data-shell-card="">
+        {/* Render's frame draws its header with the placeholder bar. */}
+        <ShellHeader>
+          <ShellLinePending />
+        </ShellHeader>
+        <CardContent>
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="relative shrink-0 text-sm">
+                <ReservedText>{t("services.shellInstanceLabel")}</ReservedText>
+              </span>
+              <Skeleton
+                className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)}
+              />
+              {maximized ? null : (
+                <MaximizeButton
+                  surface="shell"
+                  maximized={false}
+                  disabled
+                  className="ml-auto"
                 />
-                {maximized ? null : (
-                  <MaximizeButton
-                    surface="shell"
-                    maximized={false}
-                    disabled
-                    className="ml-auto"
-                  />
-                )}
-              </div>
-              {/* The terminal over its status bar, in the box the page draws
-                  (w1/m692). */}
-              <ShellOverlay
-                maximized={maximized}
-                minimize={<MaximizeButton surface="shell" maximized disabled />}
+              )}
+            </div>
+            {/* The terminal over its status bar, in the box the page draws
+                (w1/m692). */}
+            <ShellOverlay
+              maximized={maximized}
+              minimize={<MaximizeButton surface="shell" maximized disabled />}
+            >
+              <ShellFrame
+                size={maximized ? "maximized" : "page"}
+                bar={<Skeleton className="h-4 w-48 bg-zinc-800" />}
               >
-                <ShellFrame
-                  size={maximized ? "maximized" : "page"}
-                  bar={<Skeleton className="h-4 w-48 bg-zinc-800" />}
-                >
-                  <Skeleton className="absolute inset-2 bg-zinc-800" />
-                </ShellFrame>
-              </ShellOverlay>
-            </div>
-            <p className="relative text-sm">
-              <ReservedText>{t("services.shellSshFallback")}</ReservedText>
-            </p>
-          </CardContent>
-        </Card>
-      </Region>
-      <Region name="ssh-connection">
-        <Card className="max-w-3xl">
-          <CardHeader>
-            <Skeleton className="h-4 w-36" />
-            <CardDescription className="relative">
-              <ReservedText>
-                {t("services.shellConnectionDescription")}
-              </ReservedText>
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {/* ConnectionField: its label and copy button, then the command
-                in a bordered box one 24 px line tall. */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="relative text-sm font-medium">
-                  <ReservedText>{t("services.shellCommand")}</ReservedText>
-                </span>
-                <Skeleton className={cn("size-8", TOUCH_TARGET_SIZE)} />
-              </div>
-              <div className="relative rounded-md border border-transparent px-3 py-2">
-                <code className="invisible font-mono text-xs">ssh</code>
-                <SkeletonSpan />
-              </div>
-            </div>
-            <p className="relative text-sm">
-              <ReservedText>{t("services.shellSessionLifecycle")}</ReservedText>
-            </p>
-            <ReservedButton variant="outline" size="sm" data-touch-spacer>
-              <KeyRound />
-              {t("services.shellManageKeys")}
-            </ReservedButton>
-          </CardContent>
-        </Card>
-      </Region>
-    </>
+                <Skeleton className="absolute inset-2 bg-zinc-800" />
+              </ShellFrame>
+            </ShellOverlay>
+          </div>
+        </CardContent>
+      </Card>
+    </Region>
   );
 }
 

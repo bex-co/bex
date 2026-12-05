@@ -10,6 +10,12 @@ export interface RequiresSshKeyProps {
   fallback: ReactNode;
   /** Bounded label for the activation funnel (e.g. "agent-session-zed"). */
   surface?: string;
+  /**
+   * Shown while the key query has no answer yet, in place of the affordance:
+   * the Shell's header line draws Render's placeholder bar there (w1/198).
+   * Omitted, a load fails open like an error.
+   */
+  pending?: ReactNode;
 }
 
 /**
@@ -18,9 +24,10 @@ export interface RequiresSshKeyProps {
  * is confirmed to have no key — the dominant first-run failure the author hit
  * live (`Permission denied (publickey)`, gateway metric `rejected_key`).
  *
- * Fail-open: while the shared key query is loading OR errored — OR when there is
- * no Apollo client at all to ask (an isolated render / SSR without a client) —
- * the real affordance renders. A guard must never hide a working feature on its
+ * Fail-open: while the shared key query is loading (unless the caller draws a
+ * `pending` placeholder) OR errored — OR when there is no Apollo client at all
+ * to ask (an isolated render / SSR without a client) — the real affordance
+ * renders. A guard must never hide a working feature on its
  * own trouble; an over-eager gate is worse than no gate. The gate is an
  * activation *nudge*, not a correctness guarantee: having ≥1 key doesn't prove
  * the specific key the local `ssh` will offer is registered, so it reduces but
@@ -36,7 +43,12 @@ export function RequiresSshKey(props: RequiresSshKeyProps) {
   return <GateWithClient {...props} />;
 }
 
-function GateWithClient({ children, fallback, surface }: RequiresSshKeyProps) {
+function GateWithClient({
+  children,
+  fallback,
+  surface,
+  pending,
+}: RequiresSshKeyProps) {
   const { hasKey, loading, error } = useHasSSHKey();
   const showFallback = !hasKey && !loading && !error;
 
@@ -46,6 +58,7 @@ function GateWithClient({ children, fallback, surface }: RequiresSshKeyProps) {
     }
   }, [showFallback, surface]);
 
+  if (!hasKey && loading && pending !== undefined) return <>{pending}</>;
   if (hasKey || loading || error) return <>{children}</>;
   return <>{fallback}</>;
 }

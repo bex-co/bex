@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { KeyRound } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Button } from "@/common/components/ui/button";
 import { trackEvent } from "@/common/lib/telemetry";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -46,23 +46,37 @@ export function AddSshKeyCta({
         {description ?? t("sshKeys.gateBody")}
       </p>
       <Button asChild size="sm" className="w-full">
-        {/* `addKey` opens the form (SSR-safe query param); the hash scrolls the
-            panel into view natively; `returnTo` round-trips back here. */}
-        <Link
-          to="/settings"
-          hash="ssh-public-keys"
-          search={returnTo ? { addKey: true, returnTo } : { addKey: true }}
-          onClick={() =>
-            trackEvent(
-              "ssh_gate_cta_clicked",
-              surface ? { surface } : undefined,
-            )
-          }
-        >
+        <AddSshKeyLink returnTo={returnTo} surface={surface}>
           {t("sshKeys.gateAddKey")}
-        </Link>
+        </AddSshKeyLink>
       </Button>
       {secondaryAction}
     </div>
+  );
+}
+
+/**
+ * The link to the add-key form, as the CTA's button or inside a sentence (the
+ * Shell's "add an SSH public key.", w1/198). `addKey` opens the form
+ * (SSR-safe query param), the hash scrolls the panel into view natively, and
+ * `returnTo` round-trips back here. Other props reach the anchor, so a
+ * `Button asChild` styles it.
+ */
+export function AddSshKeyLink({
+  returnTo,
+  surface,
+  ...props
+}: Pick<AddSshKeyCtaProps, "returnTo" | "surface"> &
+  Omit<ComponentProps<"a">, "href" | "onClick">) {
+  return (
+    <Link
+      {...props}
+      to="/settings"
+      hash="ssh-public-keys"
+      search={returnTo ? { addKey: true, returnTo } : { addKey: true }}
+      onClick={() =>
+        trackEvent("ssh_gate_cta_clicked", surface ? { surface } : undefined)
+      }
+    />
   );
 }

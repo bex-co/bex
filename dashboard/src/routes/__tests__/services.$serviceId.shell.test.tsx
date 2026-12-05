@@ -7,9 +7,13 @@ import {
   createRootRoute,
   createRouter,
 } from "@tanstack/react-router";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import { ApolloProvider } from "@apollo/client/react";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
+import type { HasSSHKeyState } from "@/features/ssh-keys/hooks/use-has-ssh-key";
 import type { ServiceView } from "@/features/services/types";
 import { ServiceShellPage } from "@/features/services/components/service-shell-page";
+import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
 import { useShellGate } from "@/features/services/hooks/use-shell-gate";
 
 const serverState: UseServerResult = {
@@ -21,6 +25,12 @@ const serverState: UseServerResult = {
 
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => serverState,
+}));
+
+// The caller's SSH keys, as the header's line reads them (w1/198).
+const keys: HasSSHKeyState = { hasKey: true, loading: false, error: false };
+vi.mock("@/features/ssh-keys/hooks/use-has-ssh-key", () => ({
+  useHasSSHKey: () => keys,
 }));
 
 // What useServiceInstances reads, and what it was asked for.
@@ -77,6 +87,9 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
       data-maximized={String(maximized)}
     >
       {serviceId}
+      <button onClick={() => instance.select("srv-example-one")}>
+        pick one
+      </button>
       <button onClick={() => instance.select("srv-example-two")}>
         pick two
       </button>
@@ -86,6 +99,24 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
     </div>
   ),
 }));
+
+// The header's line (w1/198): the description under "Web Shell".
+const commandLine = () =>
+  screen
+    .getByRole("heading", { name: "Web Shell" })
+    .closest('[data-slot="card-header"]')!
+    .querySelector<HTMLElement>('[data-slot="card-description"]')!;
+
+const addKeyReturnTo = () => {
+  const href = screen
+    .getByRole("link", { name: "add an SSH public key." })
+    .getAttribute("href")!;
+  const target = new URL(href, "http://dashboard.test");
+  expect(target.pathname).toBe("/settings");
+  expect(target.hash).toBe("#ssh-public-keys");
+  expect(target.searchParams.get("addKey")).toBe("true");
+  return target.searchParams.get("returnTo");
+};
 
 const onInstanceChange = vi.fn();
 const onMaximizedChange = vi.fn();
@@ -107,8 +138,17 @@ function renderPage(instance?: string, { maximized = false } = {}) {
     history: createMemoryHistory({ initialEntries: ["/"] }),
     context: { client: {} as never, session: null },
   });
-  return render(<RouterProvider router={router} />);
+  return render(
+    <ApolloProvider client={apollo}>
+      <RouterProvider router={router} />
+    </ApolloProvider>,
+  );
 }
+
+const apollo = new ApolloClient({
+  cache: new InMemoryCache(),
+  link: ApolloLink.empty(),
+});
 
 beforeEach(() => {
   serverState.service = {
@@ -120,6 +160,7 @@ beforeEach(() => {
   serverState.loading = false;
   instances.ids = ["srv-example-one"];
   instances.asked.mockClear();
+  Object.assign(keys, { hasKey: true, loading: false, error: false });
   onInstanceChange.mockClear();
   onMaximizedChange.mockClear();
   vi.mocked(useShellGate).mockReturnValue({
@@ -156,7 +197,7 @@ describe("service Shell page", () => {
     ).not.toBeNull();
   });
 
-  it("hosts the browser terminal alongside the copy-ready SSH command", async () => {
+  it("opens with Render's Web Shell header, its one line holding the command, above the terminal", async () => {
     renderPage();
 
     // The tab's name is the detail layout's heading; the page opens with
@@ -167,15 +208,34 @@ describe("service Shell page", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Shell" })).toBeNull();
-    // The in-browser Web Shell terminal (w2/m55).
-    expect(screen.getByTestId("web-shell-terminal")).toHaveTextContent(
-      "srv-example",
+    // Render's header: "Web Shell" over the line, then the terminal (w2/m55),
+    // in the one card the box measures (w1/m763).
+    const heading = screen.getByRole("heading", { name: "Web Shell" });
+    const line = commandLine();
+    expect(line).toHaveTextContent(
+      /^SSH command:ssh srv-example@ssh\.bex\.co$/,
     );
-    // Render shows both: the terminal and the copy-ready ssh command.
-    expect(screen.getByText("ssh srv-example@ssh.bex.co")).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Manage SSH public keys" }),
-    ).toHaveAttribute("href", "/settings#ssh-public-keys");
+      within(line).getByRole("button", { name: "Copy SSH command" }),
+    ).toBeInTheDocument();
+    const terminal = screen.getByTestId("web-shell-terminal");
+    expect(terminal).toHaveTextContent("srv-example");
+    expect(heading.compareDocumentPosition(line)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(line.compareDocumentPosition(terminal)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(heading.closest("[data-shell-card]")).toBe(
+      terminal.closest("[data-shell-card]"),
+    );
+    // No second card under the terminal, and nothing pointing to one.
+    expect(screen.queryByText("Connect with SSH")).toBeNull();
+    expect(screen.queryByText(/Use the SSH command below/)).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Manage SSH public keys" }),
+    ).toBeNull();
+    expect(screen.getAllByText(/^ssh /)).toHaveLength(1);
   });
 
   it("explains why Shell is unavailable without inventing an address or terminal", async () => {
@@ -194,6 +254,116 @@ describe("service Shell page", () => {
     expect(
       screen.getByRole("link", { name: "Manage SSH public keys" }),
     ).toBeInTheDocument();
+  });
+});
+
+// w1/198: Render's header line (`useSSHAddress`): its placeholder bar while
+// the keys load, "SSH command:" and the command, or its sentence, with the
+// add-key link when the caller has no key.
+describe("the Shell's header line (w1/198)", () => {
+  it("draws Render's placeholder bar while the caller's keys load", async () => {
+    Object.assign(keys, { hasKey: false, loading: true });
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    const bar = commandLine().querySelector(
+      '[data-shell-line="pending"] [data-slot="skeleton"]',
+    );
+    expect(bar).toHaveClass("h-4", "w-full", "max-w-96");
+    expect(commandLine()).toHaveTextContent(/^$/);
+    expect(screen.queryByText(/^ssh /)).toBeNull();
+  });
+
+  it("draws its loading frames' header while the line waits", async () => {
+    Object.assign(keys, { hasKey: false, loading: true });
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    const page = commandLine().closest('[data-slot="card-header"]')!;
+    const { container } = render(
+      <ServiceShellSkeleton access={{ eligible: true }} />,
+    );
+    const frame = container.querySelector(
+      '[data-skeleton-region="web-terminal"] [data-slot="card-header"]',
+    )!;
+    expect(frame.outerHTML).toBe(page.outerHTML);
+  });
+
+  it("asks a caller with no key to add one, coming back to the instance on screen", async () => {
+    keys.hasKey = false;
+    instances.ids = ["srv-example-one", "srv-example-two"];
+    renderPage("one");
+    await screen.findByRole("link", { name: "add an SSH public key." });
+    expect(commandLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\. To make SSH available, add an SSH public key\.$/,
+    );
+    expect(screen.queryByText(/^ssh /)).toBeNull();
+    expect(addKeyReturnTo()).toBe("/services/srv-example/shell/one");
+    await userEvent.click(screen.getByRole("button", { name: "pick two" }));
+    expect(addKeyReturnTo()).toBe("/services/srv-example/shell/two");
+  });
+
+  it("shows the command when the keys cannot be read", async () => {
+    keys.hasKey = false;
+    keys.error = true;
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(commandLine()).toHaveTextContent(
+      /^SSH command:ssh srv-example@ssh\.bex\.co$/,
+    );
+  });
+
+  it("waits for the shell decision's first answer, and keeps its line through a re-check", async () => {
+    instances.ids = ["srv-example-one", "srv-example-two"];
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: { kind: "checking" },
+      reason: undefined,
+    });
+    renderPage("one");
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(
+      commandLine().querySelector('[data-shell-line="pending"]'),
+    ).not.toBeNull();
+    expect(screen.queryByText(/^ssh /)).toBeNull();
+
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: { kind: "ready" },
+      reason: undefined,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "pick two" }));
+    expect(commandLine()).toHaveTextContent("ssh srv-example-two@ssh.bex.co");
+
+    // A routine re-check (focus, poll) keeps the command.
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: { kind: "checking" },
+      reason: undefined,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "pick one" }));
+    expect(commandLine()).toHaveTextContent("ssh srv-example-one@ssh.bex.co");
+    expect(
+      commandLine().querySelector('[data-shell-line="pending"]'),
+    ).toBeNull();
+
+    // A re-check that refuses drops it.
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
+      reason: "This action is limited to admins.",
+    });
+    await userEvent.click(screen.getByRole("button", { name: "pick two" }));
+    expect(commandLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\.$/,
+    );
+  });
+
+  it("keeps the command while the decision cannot be read, as it is only text", async () => {
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: {
+        kind: "unavailable",
+        reasonKey: "capabilities.actionUnavailable",
+      },
+      reason: "Unavailable.",
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(commandLine()).toHaveTextContent("ssh srv-example@ssh.bex.co");
   });
 });
 
@@ -313,6 +483,8 @@ describe("a Free service's Shell (w1/m693)", () => {
     expect(screen.queryByTestId("web-shell-terminal")).toBeNull();
     expect(screen.queryByText(/^ssh /)).toBeNull();
     expect(screen.queryByText("Shell access isn't available")).toBeNull();
+    // Render's plan branch draws no header (w1/198).
+    expect(screen.queryByRole("heading", { name: "Web Shell" })).toBeNull();
   });
 
   it("opens the dialog on a suspended Free service too, as the plan comes first", async () => {
@@ -344,6 +516,16 @@ describe("a Free service's Shell (w1/m693)", () => {
     );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByTestId("shell-sample-terminal")).toBeNull();
+    // Render names the permission under its header, with no command
+    // (w1/198).
+    expect(commandLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\.$/,
+    );
+    expect(
+      commandLine().compareDocumentPosition(
+        screen.getByTestId("web-shell-refused"),
+      ),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("waits for the decision before it opens the dialog", async () => {
@@ -404,15 +586,20 @@ describe("service Shell page remedies (w4/143)", () => {
 // w4/726: Render keeps a protected environment's shell to Admins, in the
 // browser and over SSH, so a Developer there reads why in place of both.
 describe("service Shell page in a protected environment", () => {
-  it("hands the shell decision to the terminal and swaps the SSH command for the reason", async () => {
+  it("hands the shell decision to the terminal and keeps the command from the header's line", async () => {
     vi.mocked(useShellGate).mockReturnValue({
       gate: { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
       reason: "This action is limited to admins.",
     });
     renderPage();
 
+    // Render's header for a caller who may not open a shell: its sentence
+    // alone, with no command and no key prompt. The reason is the panel's,
+    // in the terminal's place.
     expect(
-      await screen.findByText("This action is limited to admins."),
+      await screen.findByText(
+        "Run commands inside your service without setting up SSH.",
+      ),
     ).toBeInTheDocument();
     expect(vi.mocked(useShellGate)).toHaveBeenCalledWith("srv-example");
     expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
@@ -420,11 +607,32 @@ describe("service Shell page in a protected environment", () => {
       "denied",
     );
     expect(screen.queryByText(/^ssh /)).not.toBeInTheDocument();
+    expect(screen.queryByText(/SSH command/)).not.toBeInTheDocument();
     expect(
-      screen.queryByText(
-        "Prefer your own terminal? Use the SSH command below.",
+      screen.queryByRole("link", { name: "add an SSH public key." }),
+    ).toBeNull();
+  });
+
+  it("names no command to a refused caller with no key either", async () => {
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: {
+        kind: "blocked",
+        precondition: "suspended",
+        reasonKey: "capabilities.blockedSuspended",
+      },
+      reason: "Resume the service first.",
+    });
+    keys.hasKey = false;
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "Run commands inside your service without setting up SSH.",
       ),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "add an SSH public key." }),
+    ).toBeNull();
   });
 
   it("asks nothing for a service with no shell", async () => {

@@ -211,15 +211,6 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
   },
-  "services.shellConnectionTitle": {
-    message: "Mit SSH verbinden",
-    description: "SSH connection card title",
-  },
-  "services.shellConnectionDescription": {
-    message:
-      "bex verbindet sich mit einer vorhandenen, bereiten Instanz. Es wird keine separate Shell-Instanz erstellt.",
-    description: "SSH running-instance behavior explanation",
-  },
   "services.shellCommand": {
     message: "SSH-Befehl",
     description: "Label for a copy-ready service SSH command",
@@ -227,11 +218,6 @@ const deServices: Record<string, TranslationEntry> = {
   "services.shellManageKeys": {
     message: "Öffentliche SSH-Schlüssel verwalten",
     description: "Link from a service shell page to account SSH key settings",
-  },
-  "services.shellSessionLifecycle": {
-    message:
-      "Ein Neustart, erneutes Deployen oder Pausieren des Service beendet die Sitzung.",
-    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "Shell-Zugriff ist nicht verfügbar",
@@ -246,10 +232,26 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Web Shell",
     description: "In-browser terminal card title",
   },
-  "services.shellWebDescription": {
+  "services.shellHeaderCommand": {
+    message: "SSH-Befehl:",
+    description:
+      "Label before the copy-ready ssh command in the Shell page's header line (Render's \"SSH command:\", w1/198)",
+  },
+  "services.shellHeaderWithoutSsh": {
+    message: "Führe Befehle in deinem Service aus, ohne SSH einzurichten.",
+    description:
+      "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
+  },
+  "services.shellHeaderNeedsKey": {
     message:
-      "Führe Befehle in einer laufenden Instanz direkt in deinem Browser aus.",
-    description: "In-browser terminal card description",
+      "Führe Befehle in deinem Service aus, ohne SSH einzurichten. Um SSH verfügbar zu machen, {link}",
+    description:
+      "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
+  },
+  "services.shellHeaderAddKeyLink": {
+    message: "füge einen öffentlichen SSH-Schlüssel hinzu.",
+    description:
+      "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
     message: "Verbindung zu einer laufenden Instanz wird hergestellt…",
@@ -345,10 +347,6 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Du bist jetzt mit {instance} verbunden.",
     description:
       "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
-  },
-  "services.shellSshFallback": {
-    message: "Lieber dein eigenes Terminal? Nutze den SSH-Befehl unten.",
-    description: "Hint pointing web shell users to the copy-ready SSH command",
   },
   "services.actions": {
     message: "Aktionen",

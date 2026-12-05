@@ -61,7 +61,53 @@ The Shell follows every rule above (`use-shell-instance.ts`, `lib/shell-instance
 
 Every form of the URL opens its instance: `/services/{id}/shell/{suffix}`, the same with the whole id, Render's `/web/{id}/shell/{suffix}` (and `pserv`, `worker`), and the older `?instance={instance id}`, which is moved into the path. Whatever the URL names is read as an instance of the service in it, so another service's id is only an instance that is not available. Since w4/m736 an instance id ends in Render's 5-character slug, which the picker shows as logs and metrics do. An older or longer form, such as the 20-character id an old link or a stored event carries, opens the listed instance whose id it begins, as the gateway reads it (ADR035 step 5); a shorter form two instances share names neither. The server checks this again: a ticket for another service's instance is refused, and the gateway matches only the service's own pods.
 
-**Filed, not matched here:** the header with its one-line `ssh` command ([w1/198](../../.pm/w1/198.md)); the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)); and the terminal's size and Maximize, which [w1/m763](../../.pm/w1/done/m763/README.md) matched (§ Size and Maximize). A Free service's dialog is § Free plan.
+**Filed, not matched here:** the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)). The terminal's size and Maximize were matched by [w1/m763](../../.pm/w1/done/m763/README.md) (§ Size and Maximize), and the header with its one-line `ssh` command by [w1/198](../../.pm/w1/done/198.md) (§ The header). A Free service's dialog is § Free plan.
+
+## The header (w1/198)
+
+**Read** 2026-12-05 from Render's public dashboard bundle, without signing in: entry chunk `index-N7T1WV1W.js`, with `ServiceShellStarter-D5-ZgJ2R.js` and `useSSHAddress-BxyhggW7.js`. Render now serves its chunks through an import map, so a chunk's name in the code is mapped to the file served. The copy was grepped, never run. No flag gates any of it: `ServiceShellStarter`'s only flag is still `shell_local_echo`.
+
+### Render
+
+`useSSHAddress` draws it (its export `a`): a `header` (`mb-4`) with the heading "Web Shell" (`h2`, `type-heading-03`) over one line (`p`, `type-body-01 text-secondary`). The line is one of:
+
+- **While the account's SSH keys load:** a placeholder bar (`h-4 w-96 max-w-full`).
+- **SSH available:** "SSH command:", a space, then the command with a copy button (`CopyableText`: the text, then a small icon button whose tooltip says "Copy", and "Copied!" after a click).
+- **Otherwise:** "Run commands inside your service without setting up SSH.", then, when there is one, the reason after a space. With no key on the account (`SSH_KEY_NEEDED`): "To make SSH available, add an SSH public key.", its last words a link to the key form in Account Settings (`?add-ssh-key=1`). The other reasons are `DEPLOY_NEEDED` ("Redeploy your service to enable SSH access."), `OFFLINE` ("You can only SSH into a running service. Your service is not currently running.") and `NOT_SUPPORTED_SHARED` (a service shared with you by another owner).
+
+What `ServiceShellStarter` passes it:
+
+- **A caller whose `accessShell` is not `ALLOWED`:** nothing, so the sentence alone, over the refusal.
+- **A Free plan:** no header (§ Free plan).
+- **A running service:** the bar while the keys load; the command (§ The `ssh` command) when SSH is available; else the sentence and the reason. A plan or type with no SSH (`NOT_SUPPORTED`, `PAID_PLAN_NEEDED`) reads the sentence alone.
+- **The loading frame** (export `o`): the header with the bar, over the frame in § Size and Maximize.
+
+The page has no other SSH copy: no card for the command, no line about what ends a session and no link to manage keys.
+
+### bex
+
+`ShellHeader` (`dashboard/src/features/services/components/shell-header.tsx`) draws "Web Shell" over the line, at the top of the card that holds the terminal (`service-shell-page.tsx`). The route's frame and the service layout's frame draw it with the bar.
+
+| What bex knows | The line |
+| --- | --- |
+| The shell decision (`serverActions`' `shell`, w4/726) has not answered yet, or the caller's SSH keys (`SSHKeys`) are loading | Render's bar |
+| The decision refuses the caller (denied or blocked) | "Run commands inside your service without setting up SSH." |
+| The caller has no SSH key | That sentence, then "To make SSH available, add an SSH public key.". The link opens the add-key form in Settings and comes back to this Shell, on its instance (`returnTo`, w2/m66). |
+| Anything else, a failed read of the keys included | "SSH command:", the command on the instance the picker shows (w1/m691), and its copy button |
+
+- **A re-check of the decision** (on focus, or the capabilities poll) keeps the line it has. A refusal it returns drops the command.
+- **A refused caller on a Free service** reads the sentence under the header, over the refusal, as Render's permission branch draws it. Anyone else on Free gets the sample terminal and the dialog, with no header.
+- **What is gone:** the "Connect with SSH" card under the terminal, with its description, the line about what ends a session and the "Manage SSH public keys" link, and the Web Shell card's own description and its pointer to that card. A service with no shell keeps its "Shell access isn't available" card (w4/143).
+- **Height:** the line is one 20 px line in every state at 1440 px, in all eight languages. With no key it wraps on a phone: at 390 px three lines in six languages and two in Korean and Chinese, so the picker's row and the box move down 40 or 20 px when the keys' answer arrives, and the box shrinks by as much to keep the card at the fold.
+- **Render's other reasons** have no bex counterpart. bex's Shell draws the terminal only for a running service with an SSH address, and bex has no services shared from another owner.
+
+Differences, which [w1/250](../../.pm/w1/250.md) asks the user to keep or match:
+
+- **The command keeps one line** at every width, in the terminal's monospace, and scrolls sideways inside itself on a phone, so the line is the bar's height and nothing under it moves when it lands. Render's wraps.
+- **The copy button** is bex's own: a check for two seconds and the toast "SSH command copied", with "Copy SSH command" as its accessible name. Render's tooltip says "Copy", then "Copied!".
+- **The header sits in a card**, under the tab's heading and description, with a terminal icon before "Web Shell", as every service tab's sections do. Render's is a bare heading over its framed terminal.
+
+Unchanged: the command's text and its instance (w1/m691), REST, GraphQL, MCP, the gateway and native SSH.
 
 ## Reconnecting (w1/m692)
 
@@ -209,7 +255,7 @@ The block under the upgrade dialog (`index`, `min-h-[300px] page-primary p-4`) i
 
 The Shell follows every rule above (the rule in `dashboard/src/common/hooks/use-shell-box-height.ts`, the box in `common/components/shell-frame.tsx`, the button in `common/components/maximize-button.tsx`, the panel in `features/services/components/web-shell-panel.tsx`), except as listed here. Each difference keeps Render's behaviour where bex's page has a counterpart, and is a decision reported with the milestone. [w1/235](../../.pm/w1/235.md) asks the user to keep or match the gap, the phone's icon, the divider and the frames' overlay:
 
-- **The gap under the box.** bex's terminal is not the last thing on its page: under it sit the line pointing to the SSH command and the Web Shell card's padding, and the SSH card after that. The box grows until the Web Shell card's bottom sits at the window's bottom less the page's bottom padding (24 px, or 16 px below 640 px), so the card is not sliced at the fold and the SSH card starts there, as a deploy's log panel leaves what follows it. What sits under the box is measured (`data-shell-card`), so a line that wraps in another language still lands the card there. Render subtracts a fixed 96 px. The box measures its top with the page unscrolled, as the logs' panel does, so a scrolled page computes the same; Render's `max` only matters for a scrolled terminal.
+- **The gap under the box.** bex's terminal sits in the Web Shell card, whose padding is under it. The box grows until the card's bottom sits at the window's bottom less the page's bottom padding (24 px, or 16 px below 640 px), so the card is not sliced at the fold: 45 px under the box at 1440 px, 37 px at 390, where Render leaves 96. What sits under the box is measured (`data-shell-card`). Until w1/198 that was also a line pointing to the SSH command, and an SSH card followed the Web Shell card; since then the header above the terminal holds the command (§ The header), and nothing follows the box in its card. The box measures its top with the page unscrolled, as the logs' panel does, so a scrolled page computes the same; Render's `max` only matters for a scrolled terminal.
 - **What is watched.** The window's `resize`, and a `ResizeObserver` on the page's content rather than on the terminal's container, so a description that wraps anew above the box moves it too. Both are debounced 100 ms. A toggle measures at once, before the first paint, and the terminal refits on the next frame and takes focus.
 - **The status bar.** The box is w1/m692's: the terminal over its always-present status bar (§ Reconnecting, [w1/203](../../.pm/w1/203.md)). The rule sizes the whole box, and the terminal refits to what the bar leaves.
 - **On a phone** (narrower than 640 px), the button shows only its icon, with its label as its accessible name and tooltip, as "Start a new shell" does (§ Reconnecting), so "Instance", the picker and the button keep one row at 360 px. The picker gives way to the button there; "Instance" keeps its word. Render shows the label at every width.
@@ -219,7 +265,7 @@ The Shell follows every rule above (the rule in `dashboard/src/common/hooks/use-
 - **The toggle shows at once.** bex writes `mode` through a router navigation with a replace, which waits for the root's session read whenever its one-minute memo has lapsed (250 to 640 ms on production, w1/m763 t005). The page reads `mode` from the location the router has already moved to, not from the route's match, so the box goes over the window, or back, on the click or the Escape, as Render's state change does. On production it moves 12 to 30 ms after the click or the key, in the same frame as the URL, also on the first toggle after a load or a minute's idle (w1/m763 t005, pin `34931b9411e2`).
 - **The overlay** is `fixed inset-0 z-50` at the page's background with `p-4`, over the top bar and the sidebar. The w1/m691 "{suffix} is not available" toast still shows over it.
 - **The frames draw the maximized overlay** on `?mode=maximize` (both the route's frame and the service layout's), with a disabled Minimize, so a maximized load does not jump. Render's frame ignores `mode`. The frames draw the disabled Maximize at the end of the picker's row and the box at the computed height, in the same marked card, so the frame and the page match.
-- **The server render** cannot measure, so the box draws Render's rule in CSS (`max(300px, calc(100dvh − N))`) with the top and gap a page with one-line copy has at each width. Where a language's copy wraps onto other line counts, a direct load's box changes height once, when it is measured after hydration: on production at 390 px it grows 24 px in Korean and 64 px in Chinese, moving only what lies under it (w1/m763 t005).
+- **The server render** cannot measure, so the box draws Render's rule in CSS (`max(300px, calc(100dvh − N))`) with the top and gap a page with one-line copy has at each width. Where a language's copy wraps onto other line counts, a direct load's box changes height once, when it is measured after hydration: on production at 390 px it grew 24 px in Korean and 64 px in Chinese, moving only what lies under it (w1/m763 t005). Since w1/198 the header's line is the one-line bar in every language, so only the tab's description still wraps differently: measured locally, the estimate equals the box at 1440 and 390 px in every language but Korean and Chinese at 390 px, where the box grows 24 px.
 - **The Free plan.** The sample terminal is Render's 300 px, down from w1/m693's 430 px box. The refusal a refused caller reads on a Free page is 300 px too, so the two still match. A paid service's refusal keeps the measured box.
 
 Unchanged: REST `POST /v1/services/{id}/shell-ticket`, GraphQL `createShellSession`, the gateway, MCP and native SSH. An agent session's Terminal (`ShellTerminal fill`) still fills its sheet.
@@ -286,7 +332,7 @@ Each line of the list, checked against bex's Starter plan on 2026-12-03:
 
 ### bex (w1/m693)
 
-- **The Shell** of a Free web service, private service or background worker follows Render's order: a caller the shell decision refuses (`serverActions`' `shell`, w4/726) reads why in the terminal's box, with no dialog. Anyone else gets the sample terminal, Render's 300 px (w1/m763), under the dialog. The dialog opens once that decision has answered, so a refused caller never sees it come and go. The tab's description stays above, as on every service tab. A suspended Free service gets the dialog too. A paid service's Shell, suspended or not, is unchanged.
+- **The Shell** of a Free web service, private service or background worker follows Render's order: a caller the shell decision refuses (`serverActions`' `shell`, w4/726) reads why in the terminal's box, under Render's header and its sentence (§ The header, w1/198), with no dialog. Anyone else gets the sample terminal, Render's 300 px (w1/m763), under the dialog. The dialog opens once that decision has answered, so a refused caller never sees it come and go. The tab's description stays above, as on every service tab. A suspended Free service gets the dialog too. A paid service's Shell, suspended or not, is unchanged.
 - **The sample terminal** says "Welcome to bex Shell.", and its lines are translated with the rest of the page. The prompt is the service's id.
 - **The dialog** says "get more out of bex.", and leaves out One-off jobs (above). Cancel, the close button, Escape and a click outside go to the service's Events, and **Review upgrade options** to its Compute page. It changes nothing by itself: the plan picker asks before it changes a plan.
 - **The badge** goes beside Shell and Disk only, since bex has no Jobs item. Its link opens the service's Compute page, which is where bex's `/plan` lands. It is hidden while the sidebar is collapsed to icons.

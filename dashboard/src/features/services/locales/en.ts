@@ -209,15 +209,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
   },
-  "services.shellConnectionTitle": {
-    message: "Connect with SSH",
-    description: "SSH connection card title",
-  },
-  "services.shellConnectionDescription": {
-    message:
-      "bex connects to an existing ready instance. It does not create a separate shell instance.",
-    description: "SSH running-instance behavior explanation",
-  },
   "services.shellCommand": {
     message: "SSH command",
     description: "Label for a copy-ready service SSH command",
@@ -225,11 +216,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.shellManageKeys": {
     message: "Manage SSH public keys",
     description: "Link from a service shell page to account SSH key settings",
-  },
-  "services.shellSessionLifecycle": {
-    message:
-      "Restarting, redeploying, or suspending the service closes the session.",
-    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "Shell access isn't available",
@@ -244,9 +230,26 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Web Shell",
     description: "In-browser terminal card title",
   },
-  "services.shellWebDescription": {
-    message: "Run commands inside a running instance from your browser.",
-    description: "In-browser terminal card description",
+  "services.shellHeaderCommand": {
+    message: "SSH command:",
+    description:
+      "Label before the copy-ready ssh command in the Shell page's header line (Render's \"SSH command:\", w1/198)",
+  },
+  "services.shellHeaderWithoutSsh": {
+    message: "Run commands inside your service without setting up SSH.",
+    description:
+      "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
+  },
+  "services.shellHeaderNeedsKey": {
+    message:
+      "Run commands inside your service without setting up SSH. To make SSH available, {link}",
+    description:
+      "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
+  },
+  "services.shellHeaderAddKeyLink": {
+    message: "add an SSH public key.",
+    description:
+      "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
     message: "Connecting to a running instance…",
@@ -341,10 +344,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Now connected to {instance}.",
     description:
       "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
-  },
-  "services.shellSshFallback": {
-    message: "Prefer your own terminal? Use the SSH command below.",
-    description: "Hint pointing web shell users to the copy-ready SSH command",
   },
   "services.actions": {
     message: "Actions",

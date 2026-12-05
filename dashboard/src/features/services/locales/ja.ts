@@ -209,15 +209,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
   },
-  "services.shellConnectionTitle": {
-    message: "SSH で接続",
-    description: "SSH connection card title",
-  },
-  "services.shellConnectionDescription": {
-    message:
-      "bex は既存の準備完了インスタンスに接続します。シェル専用のインスタンスは作成しません。",
-    description: "SSH running-instance behavior explanation",
-  },
   "services.shellCommand": {
     message: "SSH コマンド",
     description: "Label for a copy-ready service SSH command",
@@ -225,11 +216,6 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.shellManageKeys": {
     message: "SSH 公開鍵を管理",
     description: "Link from a service shell page to account SSH key settings",
-  },
-  "services.shellSessionLifecycle": {
-    message:
-      "サービスを再起動、再デプロイ、または一時停止すると、セッションは終了します。",
-    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "シェルアクセスは利用できません",
@@ -244,9 +230,26 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "Web シェル",
     description: "In-browser terminal card title",
   },
-  "services.shellWebDescription": {
-    message: "稼働中のインスタンス内でコマンドをブラウザーから実行します。",
-    description: "In-browser terminal card description",
+  "services.shellHeaderCommand": {
+    message: "SSH コマンド:",
+    description:
+      "Label before the copy-ready ssh command in the Shell page's header line (Render's \"SSH command:\", w1/198)",
+  },
+  "services.shellHeaderWithoutSsh": {
+    message: "SSH を設定せずに、サービス内でコマンドを実行できます。",
+    description:
+      "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
+  },
+  "services.shellHeaderNeedsKey": {
+    message:
+      "SSH を設定せずに、サービス内でコマンドを実行できます。SSH を使うには、{link}",
+    description:
+      "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
+  },
+  "services.shellHeaderAddKeyLink": {
+    message: "SSH 公開鍵を追加してください。",
+    description:
+      "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
     message: "稼働中のインスタンスに接続しています…",
@@ -341,11 +344,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "現在は {instance} に接続しています。",
     description:
       "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
-  },
-  "services.shellSshFallback": {
-    message:
-      "お使いのターミナルを使いたい場合は、下の SSH コマンドを使用してください。",
-    description: "Hint pointing web shell users to the copy-ready SSH command",
   },
   "services.actions": {
     message: "操作",

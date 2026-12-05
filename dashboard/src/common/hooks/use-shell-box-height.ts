@@ -36,9 +36,9 @@ export function shellBoxHeight({
 }
 
 /**
- * What sits under the box in the page: the rest of its card (the SSH line
- * and the card's padding, `data-shell-card`), then the page's bottom
- * padding. The card is not sliced at the fold; what follows it starts there.
+ * What sits under the box in the page: the rest of its card (its padding,
+ * `data-shell-card`), then the page's bottom padding. The card is not sliced
+ * at the fold.
  */
 function pageGap(el: HTMLElement): number {
   const card = el.closest("[data-shell-card]");

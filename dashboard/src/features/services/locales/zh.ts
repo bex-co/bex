@@ -203,14 +203,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
   },
-  "services.shellConnectionTitle": {
-    message: "通过 SSH 连接",
-    description: "SSH connection card title",
-  },
-  "services.shellConnectionDescription": {
-    message: "bex 会连接到现有的就绪实例，不会创建单独的 Shell 实例。",
-    description: "SSH running-instance behavior explanation",
-  },
   "services.shellCommand": {
     message: "SSH 命令",
     description: "Label for a copy-ready service SSH command",
@@ -218,10 +210,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.shellManageKeys": {
     message: "管理 SSH 公钥",
     description: "Link from a service shell page to account SSH key settings",
-  },
-  "services.shellSessionLifecycle": {
-    message: "重启、重新部署或暂停服务会关闭会话。",
-    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "Shell 访问不可用",
@@ -236,9 +224,25 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "网页 Shell",
     description: "In-browser terminal card title",
   },
-  "services.shellWebDescription": {
-    message: "在浏览器中直接进入正在运行的实例执行命令。",
-    description: "In-browser terminal card description",
+  "services.shellHeaderCommand": {
+    message: "SSH 命令：",
+    description:
+      "Label before the copy-ready ssh command in the Shell page's header line (Render's \"SSH command:\", w1/198)",
+  },
+  "services.shellHeaderWithoutSsh": {
+    message: "无需设置 SSH，即可在服务内运行命令。",
+    description:
+      "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
+  },
+  "services.shellHeaderNeedsKey": {
+    message: "无需设置 SSH，即可在服务内运行命令。要使用 SSH，请{link}",
+    description:
+      "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
+  },
+  "services.shellHeaderAddKeyLink": {
+    message: "添加 SSH 公钥。",
+    description:
+      "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
     message: "正在连接到运行中的实例…",
@@ -330,10 +334,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "现已连接到 {instance}。",
     description:
       "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
-  },
-  "services.shellSshFallback": {
-    message: "想用自己的终端？请使用下方的 SSH 命令。",
-    description: "Hint pointing web shell users to the copy-ready SSH command",
   },
   "services.actions": {
     message: "操作",

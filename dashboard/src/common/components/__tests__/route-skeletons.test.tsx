@@ -1531,15 +1531,11 @@ describe("service shell frame (w3/124)", () => {
   const region = (container: HTMLElement, name: string) =>
     container.querySelector(`[data-skeleton-region="${name}"]`)!;
 
-  it("previews the Web Shell and the SSH command on the ready cards", () => {
+  it("previews the Web Shell card: Render's header with its placeholder bar, over the terminal", () => {
     const { container } = render(
       <ServiceShellSkeleton access={{ eligible: true }} />,
     );
-    expect(regions(container)).toEqual([
-      "page-header",
-      "web-terminal",
-      "ssh-connection",
-    ]);
+    expect(regions(container)).toEqual(["page-header", "web-terminal"]);
     // The description is the page's own line, wrapping where it does.
     const description = region(container, "page-header");
     expect(description).toHaveClass("relative", "max-w-prose", "-mt-3");
@@ -1547,9 +1543,18 @@ describe("service shell frame (w3/124)", () => {
       en["services.shellDescription"],
     );
     const terminal = region(container, "web-terminal");
+    // Render's frame draws "Web Shell" over its bar (w1/198).
     expect(
-      terminal.querySelector('[data-slot="card-description"] span.invisible'),
-    ).toHaveTextContent(en["services.shellWebDescription"]);
+      within(terminal as HTMLElement).getByRole("heading", {
+        name: en["services.shellWebTitle"],
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      terminal.querySelector(
+        '[data-slot="card-description"] > [data-shell-line="pending"] > [data-slot="skeleton"]',
+      ),
+    ).toHaveClass("h-4", "w-full", "max-w-96");
     const picker = terminal.querySelector(".w-\\[220px\\]")!;
     expect(picker).toHaveClass("h-8", "max-lg:h-11", "min-w-0");
     // Render's frame draws a disabled Maximize at the row's end (w1/m763).
@@ -1561,15 +1566,16 @@ describe("service shell frame (w3/124)", () => {
     expect(maximize.parentElement).toBe(picker.parentElement);
     expect(maximize).toHaveClass("ml-auto");
     // The terminal over its status bar, in the page's own box (w1/m692),
-    // measured as the page's is, in a card marked for it (w1/m763).
+    // measured as the page's is, in a card marked for it (w1/m763), with
+    // nothing under it in the card.
     const box = terminal.querySelector('[data-shell-box="page"]');
     expect(box?.querySelector('[role="status"]')).not.toBeNull();
-    expect(box?.closest("[data-shell-card]")).not.toBeNull();
+    const card = box?.closest("[data-shell-card]");
+    expect(card).not.toBeNull();
+    expect(
+      card?.querySelector('[data-slot="card-content"]')?.lastElementChild,
+    ).toContainElement(box as HTMLElement);
     expect(terminal.querySelector("[data-shell-overlay]")).toBeNull();
-    const ssh = region(container, "ssh-connection");
-    expect(ssh.querySelector('[data-slot="card"]')).toHaveClass("max-w-3xl");
-    expect(ssh.textContent).toContain(en["services.shellSessionLifecycle"]);
-    expect(ssh.textContent).toContain(en["services.shellManageKeys"]);
   });
 
   it("draws the terminal while the service's access is unknown", () => {
@@ -1764,11 +1770,7 @@ describe("service shell frame (w3/124)", () => {
         container.querySelector('[data-route-skeleton="service-shell"]'),
       ).not.toBeNull(),
     );
-    expect(regions(container)).toEqual([
-      "page-header",
-      "web-terminal",
-      "ssh-connection",
-    ]);
+    expect(regions(container)).toEqual(["page-header", "web-terminal"]);
   });
 });
 

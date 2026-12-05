@@ -209,15 +209,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
   },
-  "services.shellConnectionTitle": {
-    message: "SSH로 연결",
-    description: "SSH connection card title",
-  },
-  "services.shellConnectionDescription": {
-    message:
-      "bex는 이미 준비된 기존 인스턴스에 연결하며, 별도의 셸 인스턴스를 만들지 않습니다.",
-    description: "SSH running-instance behavior explanation",
-  },
   "services.shellCommand": {
     message: "SSH 명령",
     description: "Label for a copy-ready service SSH command",
@@ -225,11 +216,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.shellManageKeys": {
     message: "SSH 공개 키 관리",
     description: "Link from a service shell page to account SSH key settings",
-  },
-  "services.shellSessionLifecycle": {
-    message:
-      "서비스를 다시 시작하거나 재배포하거나 일시 중지하면 세션이 종료됩니다.",
-    description: "SSH session lifecycle guidance, under the ssh command",
   },
   "services.shellUnavailableTitle": {
     message: "셸 액세스를 사용할 수 없습니다",
@@ -244,9 +230,26 @@ const koServices: Record<string, TranslationEntry> = {
     message: "웹 셸",
     description: "In-browser terminal card title",
   },
-  "services.shellWebDescription": {
-    message: "브라우저에서 실행 중인 인스턴스 안의 명령을 실행합니다.",
-    description: "In-browser terminal card description",
+  "services.shellHeaderCommand": {
+    message: "SSH 명령:",
+    description:
+      "Label before the copy-ready ssh command in the Shell page's header line (Render's \"SSH command:\", w1/198)",
+  },
+  "services.shellHeaderWithoutSsh": {
+    message: "SSH를 설정하지 않고 서비스 안에서 명령을 실행할 수 있습니다.",
+    description:
+      "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
+  },
+  "services.shellHeaderNeedsKey": {
+    message:
+      "SSH를 설정하지 않고 서비스 안에서 명령을 실행할 수 있습니다. SSH를 사용하려면 {link}",
+    description:
+      "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
+  },
+  "services.shellHeaderAddKeyLink": {
+    message: "SSH 공개 키를 추가하세요.",
+    description:
+      "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellConnecting": {
     message: "실행 중인 인스턴스에 연결하는 중…",
@@ -341,10 +344,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "이제 {instance}에 연결되었습니다.",
     description:
       "Toast text under shellInstanceUnavailable: the instance the Shell went to instead (Render's words)",
-  },
-  "services.shellSshFallback": {
-    message: "사용 중인 터미널을 선호하시나요? 아래 SSH 명령을 사용하세요.",
-    description: "Hint pointing web shell users to the copy-ready SSH command",
   },
   "services.actions": {
     message: "작업",

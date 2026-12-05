@@ -178,7 +178,7 @@ describe("the Shell's box height (w1/m763)", () => {
     render(<ShellFrame testId="box" />);
     const box = screen.getByTestId("box");
     expect(box.style.height).toBe("");
-    expect(box.className).toContain("h-[max(300px,calc(100dvh-354px))]");
+    expect(box.className).toContain("h-[max(300px,calc(100dvh-322px))]");
   });
 
   it("is Render's fixed 300 px for the Free sample", () => {

@@ -72,4 +72,41 @@ describe("RequiresSshKey", () => {
     expect(screen.getByText("REAL AFFORDANCE")).toBeInTheDocument();
     expect(screen.queryByText("ADD KEY CTA")).not.toBeInTheDocument();
   });
+
+  // w1/198: the Shell's header line draws Render's placeholder bar while the
+  // keys load, so its line never shows a command that then gives way.
+  describe("with a pending placeholder", () => {
+    const withPending = (
+      <RequiresSshKey
+        fallback={<span>ADD KEY CTA</span>}
+        pending={<span>PLACEHOLDER</span>}
+      >
+        <span>REAL AFFORDANCE</span>
+      </RequiresSshKey>
+    );
+
+    it("draws it while the key query is loading", () => {
+      hookState.loading = true;
+      render(withClient(withPending));
+      expect(screen.getByText("PLACEHOLDER")).toBeInTheDocument();
+      expect(screen.queryByText("REAL AFFORDANCE")).not.toBeInTheDocument();
+      expect(screen.queryByText("ADD KEY CTA")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["a key", { hasKey: true }, "REAL AFFORDANCE"],
+      ["no key", {}, "ADD KEY CTA"],
+      ["an error", { error: true }, "REAL AFFORDANCE"],
+    ])("gives way once the query answers with %s", (_, state, shown) => {
+      Object.assign(hookState, state);
+      render(withClient(withPending));
+      expect(screen.getByText(shown)).toBeInTheDocument();
+      expect(screen.queryByText("PLACEHOLDER")).not.toBeInTheDocument();
+    });
+
+    it("still fails open with no Apollo client", () => {
+      render(withPending);
+      expect(screen.getByText("REAL AFFORDANCE")).toBeInTheDocument();
+    });
+  });
 });

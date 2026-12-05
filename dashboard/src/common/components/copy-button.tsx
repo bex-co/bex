@@ -1,12 +1,19 @@
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
+import { cn } from "@/common/lib/utils/utils";
 
 export interface CopyButtonProps {
   value: string;
   label: string;
   successText: string;
   errorText: string;
+  /**
+   * It sits in a line of text, as the Shell's `ssh` command does (w1/198):
+   * its 32 px box takes only the line's 20 px, and the touch rule leaves it
+   * at 32 px, since its hit area is already 44 px.
+   */
+  inline?: boolean;
 }
 
 /**
@@ -20,6 +27,7 @@ export function CopyButton({
   label,
   successText,
   errorText,
+  inline = false,
 }: CopyButtonProps) {
   const { copied, copy } = useCopyToClipboard({ successText, errorText });
 
@@ -28,7 +36,11 @@ export function CopyButton({
       variant="ghost"
       size="icon-sm"
       // The ::after widens the hit area to 44px without moving anything.
-      className="relative after:absolute after:-inset-1.5 after:content-['']"
+      className={cn(
+        "relative after:absolute after:-inset-1.5 after:content-['']",
+        inline && "-my-1.5",
+      )}
+      data-touch-exempt={inline ? "" : undefined}
       onClick={() => void copy(value)}
       aria-label={label}
     >
