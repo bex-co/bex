@@ -35,7 +35,10 @@ const prSetChildSubreaper = 36
 // long as the sandbox runs. The stop does not wait its grace out on them:
 // without that, every stop of a command with children took the grace plus the
 // kill window. This process stands in for that PID 1: it adopts the command's
-// orphans and never waits for them.
+// orphans and never waits for them. Each child is orphaned as it starts (its
+// subshell exits at once), so the command's shell never reaps one: with the
+// children its own, the shell could reap one between the stop's signals,
+// which failed about one run in six.
 func TestStopDoesNotWaitOnZombies(t *testing.T) {
 	needProc(t)
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0); errno != 0 {
@@ -45,7 +48,7 @@ func TestStopDoesNotWaitOnZombies(t *testing.T) {
 
 	dir := t.TempDir()
 	pids := filepath.Join(dir, "pids")
-	cmd := sessionCommand(t, filepath.Join(dir, "exe-9"), `sleep 300 & echo $! >> `+pids+`; sleep 300 & echo $! >> `+pids+`; wait`)
+	cmd := sessionCommand(t, filepath.Join(dir, "exe-9"), `(sleep 300 & echo $! >> `+pids+`); (sleep 300 & echo $! >> `+pids+`); sleep 300`)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
