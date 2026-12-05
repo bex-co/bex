@@ -40,6 +40,7 @@ import {
   ShellHeader,
   ShellLinePending,
 } from "@/features/services/components/shell-header";
+import { ShellRefusalPanel } from "@/features/services/components/shell-refusal";
 import {
   Table,
   TableBody,
@@ -4083,8 +4084,9 @@ export function ServiceDiskSkeleton({
 /**
  * A service's Shell page: its description, then what the page will draw for
  * this service (w3/124): the Web Shell card, its header's line still a bar
- * (w1/198), Render's sample terminal on Free (w1/m693), or the one "Shell
- * access isn't available" card a suspended or shell-less service lands on.
+ * (w1/198) or, before the first release goes live, refused (w1/201),
+ * Render's sample terminal on Free (w1/m693), or the one "Shell access isn't
+ * available" card a suspended or shell-less service lands on.
  * Unknown access draws the terminal, maximized when the URL says
  * `?mode=maximize` (w1/m763).
  */
@@ -4118,7 +4120,10 @@ export function ServiceShellSkeleton({
  * bar for its line (w1/198), as the page does until the shell decision and
  * the caller's SSH keys answer. The terminal's box is measured by the page's
  * rule, beside a disabled Maximize, or over the whole window under a disabled
- * Minimize (w1/m763).
+ * Minimize (w1/m763). Before the service's first release goes live, the
+ * shell decision can only refuse, so the card is the page's refused one, in
+ * the page whatever the URL's `mode`: the line's sentence, the empty picker
+ * row and the refusal's box (w1/201).
  */
 export function ServiceShellCardsSkeleton({
   access = null,
@@ -4166,6 +4171,22 @@ export function ServiceShellCardsSkeleton({
                 </>
               )}
             </ReservedButton>
+          </CardContent>
+        </Card>
+      </Region>
+    );
+  }
+  if (access?.eligible && access.unreleased) {
+    return (
+      <Region name="web-terminal">
+        <Card data-shell-card="">
+          <ShellHeader>
+            <div className="relative">
+              <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
+            </div>
+          </ShellHeader>
+          <CardContent>
+            <ShellRefusalPanel />
           </CardContent>
         </Card>
       </Region>

@@ -86,16 +86,18 @@ The page has no other SSH copy: no card for the command, no line about what ends
 
 ### bex
 
-`ShellHeader` (`dashboard/src/features/services/components/shell-header.tsx`) draws "Web Shell" over the line, at the top of the card that holds the terminal (`service-shell-page.tsx`). The route's frame and the service layout's frame draw it with the bar.
+`ShellHeader` (`dashboard/src/features/services/components/shell-header.tsx`) draws "Web Shell" over the line, at the top of the card that holds the terminal (`service-shell-page.tsx`). The route's frame and the service layout's frame draw it with the bar, except before the service's first release goes live (below).
 
 | What bex knows | The line |
 | --- | --- |
 | The shell decision (`serverActions`' `shell`, w4/726) has not answered yet, or the caller's SSH keys (`SSHKeys`) are loading | Render's bar |
 | The decision refuses the caller (denied or blocked) | "Run commands inside your service without setting up SSH." |
+| The service's read names an empty `revision`, so no release has gone live yet, and the decision has not answered | That sentence too, as the decision can only refuse (below) |
 | The caller has no SSH key | That sentence, then "To make SSH available, add an SSH public key.". The link opens the add-key form in Settings and comes back to this Shell, on its instance (`returnTo`, w2/m66). |
 | Anything else, a failed read of the keys included | "SSH command:", the command on the instance the picker shows (w1/m691), and its copy button |
 
 - **A re-check of the decision** (on focus, or the capabilities poll) keeps the line it has. A refusal it returns drops the command.
+- **Before the first release goes live** (w1/201), bex-api refuses the shell: `no_running_instance` for a caller who may use it, and the caller's own denial otherwise. The service's read says so first, by an empty `revision`, which the operator sets only once a release serves and never clears. The page then draws the refused card while the decision is awaited: the sentence, the picker's row empty at its height with no Maximize, and the refusal's box with no status bar, a bar where the reason will be, in the page whatever `?mode` says. The route's frame and the service layout's frame draw the same card, from the read or the services list in the cache (`shellAccess`), with the sentence laid out under a bar. Before, the page waited as the full Shell and lost its Maximize, its status bar and, at 390 px, 20 px of its box to the sentence's second line when the refusal arrived, and a frame that knew the revision drew the "Shell access isn't available" card instead, 570 to 590 px shorter at 1440 px. Render's page for such a service opens a terminal that names no instance, and its header's line adds a reason after the sentence (`DEPLOY_NEEDED` or `OFFLINE`), which [w1/251](../../.pm/w1/251.md) asks to match or sign off; bex's refusal was already in place (`d93321f1c3`).
 - **A refused caller on a Free service** reads the sentence under the header, over the refusal, as Render's permission branch draws it. Anyone else on Free gets the sample terminal and the dialog, with no header.
 - **What is gone:** the "Connect with SSH" card under the terminal, with its description, the line about what ends a session and the "Manage SSH public keys" link, and the Web Shell card's own description and its pointer to that card. A service with no shell keeps its "Shell access isn't available" card (w4/143).
 - **Height:** the line is one 20 px line in every state at 1440 px, in all eight languages. With no key it wraps on a phone: at 390 px three lines in six languages and two in Korean and Chinese, so the picker's row and the box move down 40 or 20 px when the keys' answer arrives, and the box shrinks by as much to keep the card at the fold.

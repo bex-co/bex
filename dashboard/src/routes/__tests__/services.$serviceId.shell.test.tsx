@@ -56,35 +56,27 @@ vi.mock("@/features/services/hooks/use-service-instances", () => ({
 // those paths have their own tests. Here we only assert the page composes the
 // Web Shell alongside the SSH command.
 vi.mock("@/features/services/components/web-shell-panel", () => ({
-  ShellRefusal: ({
-    reason,
-    sample,
-  }: {
-    reason: string | undefined;
-    sample?: boolean;
-  }) => (
-    <div data-testid="web-shell-refused" data-sample={String(!!sample)}>
-      {reason}
-    </div>
-  ),
   WebShellPanel: ({
     serviceId,
     instance,
     shell,
     maximized,
     onMaximizedChange,
+    unreleased,
   }: {
     serviceId: string;
     instance: { selected: string | null; select: (id: string) => void };
     shell: { gate: { kind: string } };
     maximized: boolean;
     onMaximizedChange: (maximized: boolean) => void;
+    unreleased: boolean;
   }) => (
     <div
       data-testid="web-shell-terminal"
       data-shell={shell.gate.kind}
       data-instance={instance.selected}
       data-maximized={String(maximized)}
+      data-unreleased={String(unreleased)}
     >
       {serviceId}
       <button onClick={() => instance.select("srv-example-one")}>
@@ -367,6 +359,92 @@ describe("the Shell's header line (w1/198)", () => {
   });
 });
 
+// w1/201: before a service's first release goes live, bex-api refuses its
+// shell (no_running_instance, or the caller's own denial). The header's line
+// waited as a bar and then wrapped to the sentence, two lines at 390 px, so
+// the terminal's box moved down 20 px when the decision arrived.
+describe("the Shell before the first release goes live (w1/201)", () => {
+  const unreleased = () => {
+    serverState.service = { ...serverState.service!, revision: "" };
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: { kind: "checking" },
+      reason: undefined,
+    });
+  };
+
+  it("names no command while the decision is awaited, and tells the panel", async () => {
+    unreleased();
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(commandLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\.$/,
+    );
+    expect(
+      commandLine().querySelector('[data-shell-line="pending"]'),
+    ).toBeNull();
+    expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
+      "data-unreleased",
+      "true",
+    );
+  });
+
+  it("keeps that line when the decision refuses", async () => {
+    unreleased();
+    instances.ids = ["srv-example-one", "srv-example-two"];
+    renderPage("one");
+    await screen.findByRole("heading", { name: "Web Shell" });
+    const line = commandLine().innerHTML;
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: {
+        kind: "blocked",
+        precondition: "no_running_instance",
+        reasonKey: "capabilities.blockedNoRunningInstance",
+      },
+      reason: "The service has no running instance yet.",
+    });
+    // Any render reads the new decision.
+    await userEvent.click(screen.getByRole("button", { name: "pick two" }));
+    expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
+      "data-shell",
+      "blocked",
+    );
+    expect(commandLine().innerHTML).toBe(line);
+  });
+
+  it("lays out the line its frames reserve", async () => {
+    unreleased();
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    const { container } = render(
+      <ServiceShellSkeleton access={{ eligible: true, unreleased: true }} />,
+    );
+    const frame = container.querySelector(
+      '[data-skeleton-region="web-terminal"] [data-slot="card-description"]',
+    )!;
+    expect(frame.querySelector('[data-shell-line="pending"]')).toBeNull();
+    expect(frame.querySelector("span.invisible")?.textContent).toBe(
+      commandLine().textContent,
+    );
+  });
+
+  it("waits for the decision as before once a release is live", async () => {
+    serverState.service = { ...serverState.service!, revision: "rev-1" };
+    vi.mocked(useShellGate).mockReturnValue({
+      gate: { kind: "checking" },
+      reason: undefined,
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(
+      commandLine().querySelector('[data-shell-line="pending"]'),
+    ).not.toBeNull();
+    expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
+      "data-unreleased",
+      "false",
+    );
+  });
+});
+
 // w1/m691: Render's command names the URL's instance, which its Shell writes
 // only while several run. bex's names only an instance the server listed.
 describe("the Shell page's ssh command", () => {
@@ -513,8 +591,8 @@ describe("a Free service's Shell (w1/m693)", () => {
     );
     // The sample's 300 px box, so the two still match (w1/m763).
     expect(screen.getByTestId("web-shell-refused")).toHaveAttribute(
-      "data-sample",
-      "true",
+      "data-shell-box",
+      "sample",
     );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByTestId("shell-sample-terminal")).toBeNull();

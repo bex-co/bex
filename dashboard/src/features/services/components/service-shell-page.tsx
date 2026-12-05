@@ -17,11 +17,12 @@ import { withNodes } from "@/common/lib/i18n-placeholder";
 import { AddSshKeyLink } from "@/features/ssh-keys/components/add-ssh-key-cta";
 import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key";
 import { useServer } from "@/features/services/hooks/use-server";
-import { sshRemedy } from "@/features/services/lib/ssh-remedy";
 import {
-  ShellRefusal,
-  WebShellPanel,
-} from "@/features/services/components/web-shell-panel";
+  awaitsFirstRelease,
+  sshRemedy,
+} from "@/features/services/lib/ssh-remedy";
+import { WebShellPanel } from "@/features/services/components/web-shell-panel";
+import { ShellRefusal } from "@/features/services/components/shell-refusal";
 import {
   ShellHeader,
   ShellLinePending,
@@ -48,7 +49,10 @@ import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
  * connection. A Free service follows Render's order instead (w1/m693): a
  * caller the decision refuses reads why under the header, and anyone else
  * gets Render's upgrade dialog over a sample terminal. bex-api refuses its
- * shell ticket either way.
+ * shell ticket either way. Before a service's first release goes live the
+ * decision can only refuse (no_running_instance, or the caller's own
+ * denial), so the page draws the refusal's shape from the service's read
+ * while it waits, as its frames do (w1/201).
  * The terminal's box fills the window, and Maximize gives it all of it,
  * kept in `?mode=maximize` (w1/m763).
  */
@@ -76,6 +80,8 @@ export function ServiceShellPage({
   // (w1/m693), suspended or not.
   const upgrade = opensUpgradeDialog(service);
   const unavailable = !eligible && (service !== null || !loading);
+  // No release has gone live, so the shell decision will refuse (w1/201).
+  const unreleased = eligible && awaitsFirstRelease(service);
   // A suspended service says exactly why, and links to that remedy.
   const remedyFor = unavailable && service ? sshRemedy(service) : null;
   const remedy = remedyFor?.action ? remedyFor : null;
@@ -146,7 +152,7 @@ export function ServiceShellPage({
           <ShellHeader>
             <ShellSshLine
               command={command}
-              refused={sshRefused}
+              refused={sshRefused ?? (unreleased || null)}
               returnTo={shellPath(serviceId, instance.named)}
             />
           </ShellHeader>
@@ -157,6 +163,7 @@ export function ServiceShellPage({
               shell={shell}
               maximized={maximized}
               onMaximizedChange={onMaximizedChange}
+              unreleased={unreleased}
             />
           </CardContent>
         </Card>

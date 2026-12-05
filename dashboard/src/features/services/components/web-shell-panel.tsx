@@ -1,5 +1,4 @@
 import { useEffect, useEffectEvent, useId, useState } from "react";
-import { Lock } from "lucide-react";
 import { MaximizeButton } from "@/common/components/maximize-button";
 import { ShellFrame, ShellOverlay } from "@/common/components/shell-frame";
 import {
@@ -16,6 +15,7 @@ import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { WebShellTerminal } from "@/features/services/components/web-shell-terminal";
+import { ShellRefusalPanel } from "@/features/services/components/shell-refusal";
 import type { ShellGate } from "@/features/services/hooks/use-shell-gate";
 import type { ShellInstance } from "@/features/services/hooks/use-shell-instance";
 
@@ -32,6 +32,9 @@ import type { ShellInstance } from "@/features/services/hooks/use-shell-instance
  * in a protected environment, reads the reason in the terminal's place and
  * no connection is attempted. Once open, a routine re-check (checking, or
  * briefly unavailable) leaves the session alone; only a refusal closes it.
+ * A service no release of which has gone live (`unreleased`) can only be
+ * refused, so the refusal's shape is drawn while its decision is awaited,
+ * with a bar for the reason (w1/201).
  *
  * Render's Maximize sits at the right end of the picker's row (w1/m763),
  * disabled until the terminal opens. It puts the box over the whole window,
@@ -46,10 +49,13 @@ export function WebShellPanel({
   shell,
   maximized = false,
   onMaximizedChange,
+  unreleased = false,
 }: {
   serviceId: string;
   instance: ShellInstance;
   shell: ShellGate;
+  /** The service's read says no release of it has gone live. */
+  unreleased?: boolean;
   /** `?mode=maximize` is in the URL. */
   maximized?: boolean;
   onMaximizedChange?: (maximized: boolean) => void;
@@ -66,12 +72,14 @@ export function WebShellPanel({
     shell.gate.kind === "denied" ||
     (!opened && shell.gate.kind !== "ready" && shell.gate.kind !== "checking");
   const awaitingDecision = !opened && shell.gate.kind === "checking";
+  // Drawn as refused: refused, or certain to be (w1/201).
+  const refusing = refused || (awaitingDecision && unreleased);
   const terminal = !refused && !awaitingDecision && instances !== null;
   // The instance whose terminal had its ticket mint refused: another
   // instance's terminal tries its own.
   const [mintRefusedOn, setMintRefusedOn] = useState<string | null>();
   const mintRefused = terminal && mintRefusedOn === selected;
-  const canMaximize = !refused && !mintRefused;
+  const canMaximize = !refusing && !mintRefused;
   const shown = maximized && canMaximize;
   const toggle = () => onMaximizedChange?.(!shown);
 
@@ -85,10 +93,13 @@ export function WebShellPanel({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [shown]);
 
+  if (refusing) {
+    return <ShellRefusalPanel reason={refused ? shell.reason : undefined} />;
+  }
   return (
     <div className="space-y-3">
       <div className={cn("flex h-8 items-center gap-2", TOUCH_TARGET_HEIGHT)}>
-        {refused ? null : <InstancePicker instance={instance} />}
+        <InstancePicker instance={instance} />
         {canMaximize && !shown ? (
           <MaximizeButton
             surface="shell"
@@ -107,9 +118,7 @@ export function WebShellPanel({
       >
         {/* Keyed by the instance, so another one closes this terminal and
             opens a fresh one against its pod. */}
-        {refused ? (
-          <ShellRefusal reason={shell.reason} />
-        ) : awaitingDecision || instances === null ? (
+        {awaitingDecision || instances === null ? (
           // Empty until the shell decision allows it and the instance list
           // says which pod to open on.
           <ShellFrame
@@ -134,33 +143,6 @@ export function WebShellPanel({
         )}
       </ShellOverlay>
     </div>
-  );
-}
-
-/**
- * Why the caller may not open a shell, in the terminal's box with no status
- * bar: the Web Shell's refusal, and a Free service's (w1/m693), where Render
- * also names the permission before the plan. On a Free page (`sample`) the
- * box is the sample terminal's 300 px, so the two match (w1/m763).
- */
-export function ShellRefusal({
-  reason,
-  sample = false,
-}: {
-  reason: string | undefined;
-  sample?: boolean;
-}) {
-  return (
-    <ShellFrame
-      testId="web-shell-refused"
-      bar={false}
-      size={sample ? "sample" : "page"}
-    >
-      <div className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-sm text-neutral-400">
-        <Lock className="size-4 shrink-0" aria-hidden />
-        <span>{reason}</span>
-      </div>
-    </ShellFrame>
   );
 }
 

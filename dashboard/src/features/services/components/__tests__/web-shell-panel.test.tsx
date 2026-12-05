@@ -10,6 +10,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n, { ensureLanguage } from "@/i18n/init";
 import { WebShellPanel } from "@/features/services/components/web-shell-panel";
+import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
 import type { ShellGate } from "@/features/services/hooks/use-shell-gate";
 import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
 
@@ -109,12 +110,15 @@ function Panel({
   param,
   shell = allowed,
   maximized: initiallyMaximized = false,
+  unreleased = false,
 }: {
   serviceId?: string;
   param?: string;
   shell?: ShellGate;
   /** `?mode=maximize` when the page loads; the panel's toggles change it. */
   maximized?: boolean;
+  /** No release of the service has gone live (w1/201). */
+  unreleased?: boolean;
 }) {
   const instance = useShellInstance({
     serviceId,
@@ -135,6 +139,7 @@ function Panel({
           onMaximizedChange(next);
           setMaximized(next);
         }}
+        unreleased={unreleased}
       />
       <output data-testid="named">{instance.named ?? "none"}</output>
     </>
@@ -585,6 +590,77 @@ describe("WebShellPanel's shell decision", () => {
     expect(screen.getByTestId("web-shell-refused")).toHaveTextContent(
       "This action is limited to admins.",
     );
+  });
+});
+
+// w1/201: before a service's first release goes live, the shell decision
+// can only refuse it (no_running_instance, or the caller's own denial). The
+// panel drew the full Shell while it waited, with Maximize and the status
+// bar, and the route's frame drew the unavailable card, so the page changed
+// shape when the refusal arrived.
+describe("WebShellPanel before the first release goes live (w1/201)", () => {
+  const refusedBox = () => screen.getByTestId("web-shell-refused");
+
+  it("draws the refusal's shape while the decision is awaited, then its reason in the same box", () => {
+    const { rerender } = render(<Panel shell={checking} unreleased />);
+    expect(screen.queryByTestId("web-shell-awaiting-decision")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Maximize" })).toBeNull();
+    const box = refusedBox();
+    expect(box).toHaveAttribute("data-shell-box", "page");
+    expect(box.querySelector('[role="status"]')).toBeNull();
+    // A bar where the reason will be, and no words yet: a denied caller's
+    // reason is not the blocked one.
+    expect(box.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+    expect(box).toHaveTextContent(/^$/);
+    const row = box.closest(".space-y-3")!.firstElementChild!;
+    expect(row).toHaveClass("h-8");
+    expect(row).toBeEmptyDOMElement();
+
+    rerender(<Panel shell={noReleaseYet} unreleased />);
+    // The same row and box, with the reason in place of the bar.
+    expect(refusedBox()).toBe(box);
+    expect(box.closest(".space-y-3")!.firstElementChild).toBe(row);
+    expect(box).toHaveTextContent(
+      "The service has no running instance yet. Wait for the current deploy to go live.",
+    );
+    expect(box.querySelector('[data-slot="skeleton"]')).toBeNull();
+    expect(screen.queryByTestId("terminal-target")).toBeNull();
+  });
+
+  it("names a denied caller's reason in that box too", () => {
+    const { rerender } = render(<Panel shell={checking} unreleased />);
+    const box = refusedBox();
+    rerender(<Panel shell={adminOnly} unreleased />);
+    expect(refusedBox()).toBe(box);
+    expect(box).toHaveTextContent("This action is limited to admins.");
+  });
+
+  it("opens the terminal if the release went live before the decision", () => {
+    const { rerender } = render(<Panel shell={checking} unreleased />);
+    rerender(<Panel shell={allowed} unreleased />);
+    expect(target()).toBe("srv-x-pod01");
+    expect(screen.queryByTestId("web-shell-refused")).toBeNull();
+  });
+
+  it("stays in the page on `?mode=maximize`, as the refusal does", () => {
+    render(<Panel shell={checking} unreleased maximized />);
+    expect(document.querySelector("[data-shell-overlay]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();
+    expect(refusedBox()).toHaveAttribute("data-shell-box", "page");
+  });
+
+  it("is what the route's frame draws for such a service", () => {
+    const page = render(<Panel shell={checking} unreleased />);
+    const panel = page.container.querySelector(".space-y-3")!;
+    const frame = render(
+      <ServiceShellSkeleton access={{ eligible: true, unreleased: true }} />,
+    );
+    const content = frame.container.querySelector(
+      '[data-skeleton-region="web-terminal"] [data-shell-card] [data-slot="card-content"]',
+    )!;
+    expect(content.children).toHaveLength(1);
+    expect(content.firstElementChild!.outerHTML).toBe(panel.outerHTML);
   });
 });
 

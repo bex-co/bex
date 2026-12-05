@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { en } from "@/i18n";
-import { shellAccess, sshRemedy } from "@/features/services/lib/ssh-remedy";
+import {
+  awaitsFirstRelease,
+  shellAccess,
+  sshRemedy,
+} from "@/features/services/lib/ssh-remedy";
 
 // A suspended service's header has no Connect since w3/107, so its Shell
 // page is where these remedies show; the copy is what they say there.
@@ -90,16 +94,42 @@ describe("shellAccess", () => {
     },
   );
 
-  it("reads a known-empty revision as no release live yet, even with an address", () => {
-    // The verbs refuse with instance_gone before the first release goes
-    // live, while the SSH address is already advertised: the frame must draw
-    // the unavailable card, not the terminal.
+  // w1/201: before the first release goes live, the page still draws the
+  // Web Shell card, refused, so its frame must too: it drew the unavailable
+  // card, 570 to 590 px shorter at 1440.
+  it("keeps the Web Shell, refused, for a known-empty revision", () => {
+    for (const sshAddress of ["srv-a@ssh.oregon.bex.co", undefined]) {
+      expect(
+        shellAccess({
+          type: "web_service",
+          plan: "starter",
+          suspended: "not_suspended",
+          sshAddress,
+          revision: "",
+        }),
+      ).toEqual({ eligible: true, unreleased: true });
+    }
+    // A service with no shell keeps its own card, released or not.
     expect(
       shellAccess({
         type: "web_service",
         plan: "starter",
-        suspended: "not_suspended",
-        sshAddress: "srv-a@ssh.oregon.bex.co",
+        suspended: "suspended",
+        revision: "",
+      }),
+    ).toEqual({
+      eligible: false,
+      upgrade: false,
+      remedy: {
+        reason: "services.sshUnavailableSuspended",
+        action: { label: "services.sshRemedyResume", path: "settings" },
+      },
+    });
+    expect(
+      shellAccess({
+        type: "web_service",
+        plan: "starter",
+        sshAddress: null,
         revision: "",
       }),
     ).toEqual({
@@ -107,14 +137,14 @@ describe("shellAccess", () => {
       upgrade: false,
       remedy: { reason: "services.sshUnavailableHint", action: null },
     });
-    expect(
-      shellAccess({
-        type: "web_service",
-        plan: "starter",
-        suspended: "not_suspended",
-        revision: "",
-      })?.eligible,
-    ).toBe(false);
+  });
+
+  it("reads only a known-empty revision as no release live yet", () => {
+    expect(awaitsFirstRelease({ revision: "" })).toBe(true);
+    for (const revision of ["rev-3", null, undefined]) {
+      expect(awaitsFirstRelease({ revision })).toBe(false);
+    }
+    expect(awaitsFirstRelease(null)).toBe(false);
   });
 
   it("keeps the address read when the release is known or unknown", () => {

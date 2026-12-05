@@ -1578,6 +1578,58 @@ describe("service shell frame (w3/124)", () => {
     expect(terminal.querySelector("[data-shell-overlay]")).toBeNull();
   });
 
+  // w1/201: before its first release goes live, a service's shell is
+  // refused, and its page draws the Web Shell card with the refusal. The
+  // frame drew the unavailable card instead, 570 to 590 px shorter at 1440.
+  it.each([false, true])(
+    "draws the refused Web Shell card before the first release goes live (maximized: %s)",
+    (maximized) => {
+      const { container } = render(
+        <ServiceShellSkeleton
+          access={{ eligible: true, unreleased: true }}
+          maximized={maximized}
+        />,
+      );
+      expect(regions(container)).toEqual(["page-header", "web-terminal"]);
+      const terminal = region(container, "web-terminal") as HTMLElement;
+      // The line is the refusal's sentence, laid out as it wraps.
+      const line = terminal.querySelector('[data-slot="card-description"]')!;
+      expect(line.querySelector('[data-shell-line="pending"]')).toBeNull();
+      expect(line.querySelector("span.invisible")).toHaveTextContent(
+        en["services.shellHeaderWithoutSsh"],
+      );
+      // The picker's row, empty at its height, with no Maximize, over the
+      // refusal's box with no status bar, in the page whatever the URL says.
+      expect(terminal.querySelector(".w-\\[220px\\]")).toBeNull();
+      expect(
+        within(terminal).queryByRole("button", { hidden: true }),
+      ).toBeNull();
+      const box = terminal.querySelector('[data-shell-box="page"]')!;
+      expect(box).toHaveAttribute("data-testid", "web-shell-refused");
+      expect(box.querySelector('[role="status"]')).toBeNull();
+      expect(box.closest(".space-y-3")!.firstElementChild).toHaveClass("h-8");
+      expect(terminal.querySelector("[data-shell-overlay]")).toBeNull();
+      expect(box.closest("[data-shell-card]")).not.toBeNull();
+    },
+  );
+
+  it("previews the refused Web Shell card from the parent's cached access", async () => {
+    const { container } = renderServiceTabParentSkeleton(
+      "web_service",
+      "shell",
+      { shellAccess: { eligible: true, unreleased: true } },
+    );
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-route-skeleton="service-shell"]'),
+      ).not.toBeNull(),
+    );
+    expect(regions(container)).toEqual(["page-header", "web-terminal"]);
+    expect(
+      container.querySelector('[data-testid="web-shell-refused"]'),
+    ).not.toBeNull();
+  });
+
   it("draws the terminal while the service's access is unknown", () => {
     const { container } = render(<ServiceShellSkeleton />);
     expect(regions(container)).toContain("web-terminal");

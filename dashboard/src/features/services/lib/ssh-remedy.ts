@@ -57,15 +57,28 @@ export function sshRemedy(
 }
 
 /**
+ * Whether no release of the service has gone live: the operator sets the
+ * active revision only when a release serves and never clears it, so a
+ * known-empty one means the first deploy failed or still runs. An unknown
+ * (unselected) revision says nothing. The shell verbs refuse such a service
+ * (no_running_instance) though its SSH address is already advertised.
+ */
+export function awaitsFirstRelease(
+  service: { revision?: string | null } | null | undefined,
+): boolean {
+  return service?.revision === "";
+}
+
+/**
  * What a service's Shell page draws (w3/124): the Web Shell and the SSH
- * command when the service has an SSH address; on Free, Render's sample
- * terminal under the upgrade dialog (`upgrade`, w1/m693); else the "Shell
- * access isn't available" card with its remedy. Its loading frame draws the
- * same, from the service's fields as a cache or the layout's loader holds
- * them.
+ * command when the service has an SSH address, refused while no release of
+ * it has gone live (`unreleased`, w1/201); on Free, Render's sample terminal
+ * under the upgrade dialog (`upgrade`, w1/m693); else the "Shell access
+ * isn't available" card with its remedy. Its loading frame draws the same,
+ * from the service's fields as a cache or the layout's loader holds them.
  */
 export type ShellAccess =
-  | { eligible: true }
+  | { eligible: true; unreleased?: true }
   | { eligible: false; upgrade: true }
   | { eligible: false; upgrade: false; remedy: SshRemedy };
 
@@ -73,9 +86,8 @@ export type ShellAccess =
  * The Shell page's shape from a service's raw fields: its `sshAddress` when
  * read (`server`), else bex-api's rule for one (`sshEligible`: a running, paid
  * web, private or background service), as the services list does not select
- * the address. A known-empty `revision` reads ineligible either way: no
- * release has gone live for a shell to attach to. Null until the type is
- * known.
+ * the address. A known-empty `revision` keeps the Web Shell, refused, as the
+ * page draws it (w1/201). Null until the type is known.
  */
 export function shellAccess(
   service:
@@ -97,19 +109,18 @@ export function shellAccess(
   if (opensUpgradeDialog({ type: service.type, plan })) {
     return { eligible: false, upgrade: true };
   }
-  // A known-empty revision means no release has gone live yet, which the
-  // shell verbs refuse (instance_gone) even though the SSH address is already
-  // advertised. An unknown (unselected) revision keeps the address/type/plan
-  // read, which the server's capability then refines.
-  const unreleased = service.revision === "";
   const eligible =
-    (service.sshAddress !== undefined
+    service.sshAddress !== undefined
       ? Boolean(service.sshAddress)
       : SSH_TYPES.has(service.type) &&
         !suspended &&
         plan != null &&
-        plan !== "free") && !unreleased;
-  if (eligible) return { eligible: true };
+        plan !== "free";
+  if (eligible) {
+    return awaitsFirstRelease(service)
+      ? { eligible: true, unreleased: true }
+      : { eligible: true };
+  }
   return {
     eligible: false,
     upgrade: false,

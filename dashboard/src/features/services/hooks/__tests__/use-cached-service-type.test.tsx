@@ -458,10 +458,19 @@ describe("useCachedServiceShellAccess (w3/124)", () => {
             plan: "free",
             suspended: "not_suspended",
           },
+          {
+            id: "srv-new",
+            type: "web_service",
+            plan: "starter",
+            suspended: "not_suspended",
+            revision: "",
+          },
         ]),
       useCachedServiceShellAccess,
     );
     expect(read("srv-paid")).toEqual({ eligible: true });
+    // No release has gone live: the Web Shell, refused (w1/201).
+    expect(read("srv-new")).toEqual({ eligible: true, unreleased: true });
     // A Free service's Shell is Render's upgrade dialog (w1/m693).
     expect(read("srv-free")).toEqual({ eligible: false, upgrade: true });
     expect(read("srv-other")).toBeNull();
