@@ -43,11 +43,12 @@ import (
 // silently alias two Apps' credentials onto one Secret.
 func CloneSecretName(appName string) string { return appName + "-clone" }
 
-// The clone Secret's "access" key (w6/m771). bex-api writes CloneAccessLost
-// there, beside an empty token, when the workspace's GitHub installation no
-// longer grants the repository a service was connected through. The build's
-// clone step then writes Render's lost-access notice and clones anonymously,
-// as Render does, instead of with a token that can no longer read it.
+// The clone Secret's "access" key (w6/m771, w6/224). bex-api writes
+// CloneAccessLost there, beside an empty token, when no installation in the
+// workspace grants the repository and either the workspace holds a GitHub
+// connection for a github.com repository or the service previously held a
+// grant for it. Both a build's clone step and a static site's direct publish
+// then write Render's lost-access notice and clone anonymously, as Render does.
 const (
 	CloneSecretAccessKey = "access"
 	CloneAccessLost      = "lost"

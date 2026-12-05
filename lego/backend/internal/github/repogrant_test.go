@@ -76,9 +76,10 @@ func TestRepoGrantedNeverDivergesFromCloneToken(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
 			_, tokenOK, tokenErr := c.svc.cloneToken(ctx, "default", c.repo)
+			grant, grantErr := c.svc.DeployTokenSource().CloneToken(ctx, "default", c.repo)
 			readOK, readErr := c.svc.DeployTokenSource().RepoGranted(ctx, "default", c.repo)
-			if (tokenErr != nil) != (readErr != nil) {
-				t.Fatalf("cloneToken err=%v but RepoGranted err=%v — the two paths disagree", tokenErr, readErr)
+			if (tokenErr != nil) != (readErr != nil) || (grantErr != nil) != (readErr != nil) {
+				t.Fatalf("cloneToken err=%v, CloneToken err=%v, RepoGranted err=%v — paths disagree", tokenErr, grantErr, readErr)
 			}
 			if c.wantErr {
 				if readErr == nil {
@@ -89,8 +90,8 @@ func TestRepoGrantedNeverDivergesFromCloneToken(t *testing.T) {
 			if readErr != nil {
 				t.Fatalf("RepoGranted(%q): %v", c.repo, readErr)
 			}
-			if readOK != tokenOK {
-				t.Errorf("RepoGranted(%q) = %v but cloneToken ok = %v", c.repo, readOK, tokenOK)
+			if readOK != tokenOK || grant.Granted != readOK {
+				t.Errorf("RepoGranted(%q) = %v, cloneToken ok = %v, CloneToken.Granted = %v", c.repo, readOK, tokenOK, grant.Granted)
 			}
 			if readOK != c.want {
 				t.Errorf("RepoGranted(%q) = %v, want %v", c.repo, readOK, c.want)
@@ -378,5 +379,127 @@ func TestSecondaryRateLimit403MapsToGitHubRateLimited(t *testing.T) {
 	body := rec.Body.String()
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(body, CodeGitHubRateLimited) || strings.Contains(body, "secondary rate limit") {
 		t.Fatalf("WriteErr = %d %s, want 503 %s with no upstream body", rec.Code, body, CodeGitHubRateLimited)
+	}
+}
+
+// TestDeployTokenSourceCloneToken pins w6/224: Render's lost-access notice
+// fires when the workspace holds a GitHub connection whose installations do not
+// cover a github.com repository (including another owner's repository on Deploy
+// to Render), and not for a granted repository, a workspace with no GitHub
+// connection, a non-github.com host, or when GitHub is unconfigured.
+func TestDeployTokenSourceCloneToken(t *testing.T) {
+	connStore := func() *fakeStore {
+		st := newFakeStore()
+		st.conns = append(st.conns, store.GitConnection{WorkspaceID: "ws-connected", InstallationID: 7, AccountLogin: "octo"})
+		return st
+	}
+
+	for _, tc := range []struct {
+		name           string
+		workspace      string
+		repo           string
+		setup          func() (*Service, *fakeStore)
+		want           CloneGrant
+		wantErr        bool
+		wantCountCalls int
+	}{
+		{
+			name:      "granted repository",
+			workspace: "ws-connected",
+			repo:      "https://github.com/octo/app",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{token: "ghs_fresh", repoOK: true}, Store: st}, st
+			},
+			want: CloneGrant{Token: "ghs_fresh", Granted: true},
+		},
+		{
+			name:      "ungranted repository under connected owner needs no second store read",
+			workspace: "ws-connected",
+			repo:      "https://github.com/octo/unselected",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{token: "ghs_fresh", repoOK: false}, Store: st}, st
+			},
+			want: CloneGrant{NoAccess: true},
+		},
+		{
+			name:      "ungranted repository under another owner when workspace has a GitHub connection",
+			workspace: "ws-connected",
+			repo:      "https://github.com/CaviraOSS/OpenMemory",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{token: "ghs_fresh", repoOK: true}, Store: st}, st
+			},
+			want:           CloneGrant{NoAccess: true},
+			wantCountCalls: 1,
+		},
+		{
+			name:      "public github.com repository in workspace with no GitHub connection",
+			workspace: "ws-unconnected",
+			repo:      "https://github.com/documenso/documenso",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{token: "ghs_fresh", repoOK: true}, Store: st}, st
+			},
+			want:           CloneGrant{},
+			wantCountCalls: 1,
+		},
+		{
+			name:      "non-github.com repository in workspace with a GitHub connection",
+			workspace: "ws-connected",
+			repo:      "https://gitlab.com/octo/app",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{token: "ghs_fresh", repoOK: true}, Store: st}, st
+			},
+			want: CloneGrant{},
+		},
+		{
+			name:      "spoofed non-github.com host in workspace with a GitHub connection",
+			workspace: "ws-connected",
+			repo:      "https://evil.example/@github.com/octo/app",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{token: "ghs_fresh", repoOK: true}, Store: st}, st
+			},
+			want: CloneGrant{},
+		},
+		{
+			name:      "github integration off",
+			workspace: "ws-connected",
+			repo:      "https://github.com/CaviraOSS/OpenMemory",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				return &Service{Base: &core.Base{Namespace: "default"}, Store: st}, st
+			},
+			want: CloneGrant{},
+		},
+		{
+			name:      "connection count failure surfaces",
+			workspace: "ws-connected",
+			repo:      "https://github.com/CaviraOSS/OpenMemory",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				st.countErr = errors.New("db unavailable")
+				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{token: "ghs_fresh", repoOK: true}, Store: st}, st
+			},
+			wantErr:        true,
+			wantCountCalls: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st := tc.setup()
+			got, err := svc.DeployTokenSource().CloneToken(context.Background(), tc.workspace, tc.repo)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("CloneToken(%q) err = %v, wantErr %v", tc.repo, err, tc.wantErr)
+			}
+			if !tc.wantErr && got != tc.want {
+				t.Errorf("CloneToken(%q) = %+v, want %+v", tc.repo, got, tc.want)
+			}
+			if st.countCalls != tc.wantCountCalls {
+				t.Errorf("CountGitConnections calls = %d, want %d", st.countCalls, tc.wantCountCalls)
+			}
+		})
 	}
 }

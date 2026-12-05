@@ -44,6 +44,8 @@ type fakeStore struct {
 	// selections is the deferred claim-selection table (ADR078 §3a), keyed by
 	// selection id. Consumption deletes, same single-use shape as txns.
 	selections map[string]store.GitHubClaimSelection
+	countCalls int
+	countErr   error
 }
 
 func (f *fakeStore) BindGitConnection(_ context.Context, c store.GitConnection, maxConnections, maxWorkspaces int) (store.GitConnection, error) {
@@ -181,6 +183,10 @@ func (f *fakeStore) GetGitConnectionByOwner(_ context.Context, workspaceID, acco
 }
 
 func (f *fakeStore) CountGitConnections(_ context.Context, workspaceID string) (int, error) {
+	f.countCalls++
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
 	n := 0
 	for _, c := range f.conns {
 		if c.WorkspaceID == workspaceID {

@@ -40,6 +40,7 @@ import (
 type fakeCloneTokens struct {
 	token         string
 	ok            bool
+	noAccess      bool
 	err           error
 	calls         int
 	grantCalls    int
@@ -56,11 +57,11 @@ type fakeCloneTokens struct {
 	granted github.Repo
 }
 
-func (f *fakeCloneTokens) CloneToken(_ context.Context, workspaceID, repo string) (string, bool, error) {
+func (f *fakeCloneTokens) CloneToken(_ context.Context, workspaceID, repo string) (github.CloneGrant, error) {
 	f.calls++
 	f.lastWorkspace = workspaceID
 	f.lastRepo = repo
-	return f.token, f.ok, f.err
+	return github.CloneGrant{Token: f.token, Granted: f.ok, NoAccess: f.noAccess}, f.err
 }
 
 func (f *fakeCloneTokens) RepoGranted(_ context.Context, _, _ string) (bool, error) {
@@ -189,24 +190,29 @@ func TestRedeployRefreshesCloneSecret(t *testing.T) {
 	}
 }
 
-// w6/m771: a service connected through the workspace's installation (it
-// recorded the repository's GitHub id) whose repository the installation no
-// longer grants redeploys with a clone Secret that holds no token and the
-// lost-access verdict, never the token the grant last gave. Its clone says so
-// as Render's does and tries anonymously. A grant that comes back drops the
-// verdict; a service never connected through the installation keeps today's
-// path, its Secret untouched.
+// w6/m771, w6/224: a service whose github.com repository is uncovered by the
+// workspace's GitHub connection (noAccess=true, even with repoID=0) or whose
+// recorded installation grant was lost (repoID>0, even after disconnecting
+// GitHub) deploys with a clone Secret that holds no token and CloneAccessLost,
+// never a stale token. A grant that comes back drops the verdict; a workspace
+// with no GitHub connection (and repoID=0) leaves an unmanaged Secret untouched
+// and clears a stale CloneAccessLost verdict from a bex-api-managed Secret.
 func TestRedeployRecordsALostGrantInTheCloneSecret(t *testing.T) {
+	managedLabels := map[string]string{"app.kubernetes.io/managed-by": cloneSecretManagedBy}
 	for name, tc := range map[string]struct {
 		repoID         int64
 		ok             bool
+		noAccess       bool
+		labels         map[string]string
 		before         map[string][]byte
 		token, access  string
 		accessRecorded bool
 	}{
-		"lost grant":                   {repoID: 4242, before: map[string][]byte{"token": []byte("ghs_stale")}, access: appv1alpha1.CloneAccessLost, accessRecorded: true},
-		"grant back":                   {repoID: 4242, ok: true, before: map[string][]byte{"token": nil, appv1alpha1.CloneSecretAccessKey: []byte(appv1alpha1.CloneAccessLost)}, token: "ghs_fresh"},
-		"never connected, not granted": {before: map[string][]byte{"token": []byte("ghs_stale")}, token: "ghs_stale"},
+		"lost grant": {repoID: 4242, before: map[string][]byte{"token": []byte("ghs_stale")}, access: appv1alpha1.CloneAccessLost, accessRecorded: true},
+		"never connected, uncovered by workspace conn": {noAccess: true, before: map[string][]byte{"token": []byte("ghs_stale")}, access: appv1alpha1.CloneAccessLost, accessRecorded: true},
+		"grant back": {repoID: 4242, ok: true, before: map[string][]byte{"token": nil, appv1alpha1.CloneSecretAccessKey: []byte(appv1alpha1.CloneAccessLost)}, token: "ghs_fresh"},
+		"never connected, not granted, unmanaged":       {before: map[string][]byte{"token": []byte("ghs_stale")}, token: "ghs_stale"},
+		"never connected, workspace disconnected later": {labels: managedLabels, before: map[string][]byte{"token": nil, appv1alpha1.CloneSecretAccessKey: []byte(appv1alpha1.CloneAccessLost)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			existing := &appv1alpha1.App{
@@ -214,13 +220,13 @@ func TestRedeployRecordsALostGrantInTheCloneSecret(t *testing.T) {
 				Spec:       appv1alpha1.AppSpec{Repo: "https://github.com/octo/app", AutoDeploy: true, CloneSecret: "web-clone"},
 			}
 			core.SetGitHubRepoID(existing, tc.repoID)
-			gh := &fakeCloneTokens{token: "ghs_fresh", ok: tc.ok}
+			gh := &fakeCloneTokens{token: "ghs_fresh", ok: tc.ok, noAccess: tc.noAccess}
 			if !tc.ok {
 				gh.token = ""
 			}
 			svc, cl := ghService(gh, existing)
 			if err := cl.Create(context.Background(), &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "web-clone", Namespace: "default"}, Data: tc.before,
+				ObjectMeta: metav1.ObjectMeta{Name: "web-clone", Namespace: "default", Labels: tc.labels}, Data: tc.before,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -237,6 +243,88 @@ func TestRedeployRecordsALostGrantInTheCloneSecret(t *testing.T) {
 			}
 			if app := getApp(t, cl, "web"); app.Spec.CloneSecret != "web-clone" {
 				t.Errorf("spec.cloneSecret = %q, want web-clone", app.Spec.CloneSecret)
+			}
+		})
+	}
+}
+
+// TestCreateUncoveredGitHubRepoWritesLostAccessSecret is w6/224's create-path
+// guard across both a build's clone (web service) and a static site's direct
+// publish (no build command, w6/223): a workspace with a GitHub connection
+// deploying a github.com repository its installations never granted (e.g. Deploy
+// to Render on another owner's repository) gets an empty-token clone Secret
+// carrying CloneAccessLost, while a granted repository gets its token with no
+// notice and a workspace outside the condition gets no clone Secret.
+func TestCreateUncoveredGitHubRepoWritesLostAccessSecret(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		req            CreateRequest
+		gh             *fakeCloneTokens
+		wantSecret     string
+		wantToken      string
+		wantAccess     string
+		wantAccessKey  bool
+		wantSecretMade bool
+	}{
+		{
+			name:           "web service on uncovered github.com repo under workspace connection",
+			req:            CreateRequest{Name: "web", Type: appv1alpha1.TypeWebService, Repo: "https://github.com/CaviraOSS/OpenMemory"},
+			gh:             &fakeCloneTokens{noAccess: true},
+			wantSecret:     "web-clone",
+			wantAccess:     appv1alpha1.CloneAccessLost,
+			wantAccessKey:  true,
+			wantSecretMade: true,
+		},
+		{
+			name:           "static site direct publish on uncovered github.com repo under workspace connection",
+			req:            CreateRequest{Name: "docs", Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/CaviraOSS/OpenMemory", PublishPath: "public"},
+			gh:             &fakeCloneTokens{noAccess: true},
+			wantSecret:     "docs-clone",
+			wantAccess:     appv1alpha1.CloneAccessLost,
+			wantAccessKey:  true,
+			wantSecretMade: true,
+		},
+		{
+			name:           "granted repository gets token without lost-access verdict",
+			req:            CreateRequest{Name: "docs", Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/octo/docs", PublishPath: "public"},
+			gh:             &fakeCloneTokens{token: "ghs_fresh", ok: true, repoID: 77},
+			wantSecret:     "docs-clone",
+			wantToken:      "ghs_fresh",
+			wantSecretMade: true,
+		},
+		{
+			name: "public github.com repo in workspace with no GitHub connection",
+			req:  CreateRequest{Name: "web", Type: appv1alpha1.TypeWebService, Repo: "https://github.com/documenso/documenso"},
+			gh:   &fakeCloneTokens{},
+		},
+		{
+			name: "non-github.com repo gets no clone Secret",
+			req:  CreateRequest{Name: "docs", Type: appv1alpha1.TypeStaticSite, Repo: "https://gitlab.com/octo/docs", PublishPath: "public"},
+			gh:   &fakeCloneTokens{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, cl := ghService(tc.gh)
+			if _, err := svc.Create(context.Background(), tc.req); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			app := getApp(t, cl, tc.req.Name)
+			if app.Spec.CloneSecret != tc.wantSecret {
+				t.Fatalf("spec.cloneSecret = %q, want %q", app.Spec.CloneSecret, tc.wantSecret)
+			}
+			tok, exists := cloneSecretValue(t, cl, appv1alpha1.CloneSecretName(tc.req.Name))
+			if exists != tc.wantSecretMade {
+				t.Fatalf("clone secret exists = %v, want %v", exists, tc.wantSecretMade)
+			}
+			if !tc.wantSecretMade {
+				return
+			}
+			if tok != tc.wantToken {
+				t.Errorf("token = %q, want %q", tok, tc.wantToken)
+			}
+			access, present := cloneSecretKey(t, cl, tc.wantSecret, appv1alpha1.CloneSecretAccessKey)
+			if access != tc.wantAccess || present != tc.wantAccessKey {
+				t.Errorf("access = %q (present %v), want %q (present %v)", access, present, tc.wantAccess, tc.wantAccessKey)
 			}
 		})
 	}

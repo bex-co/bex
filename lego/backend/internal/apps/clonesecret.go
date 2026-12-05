@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -34,11 +35,17 @@ import (
 // (github.Service satisfies it). nil on the apps Service => GitHub integration is
 // off and every deploy uses today's public-clone path, unchanged.
 type CloneTokenSource interface {
-	// CloneToken returns a fresh installation token to clone repoURL if it
-	// belongs to workspaceID's GitHub connection. ok=false (nil err) => not a
-	// connected repo (leave cloneSecret alone). A non-nil err is a GitHub failure
-	// the caller must not swallow into a public-clone of a private repo.
-	CloneToken(ctx context.Context, workspaceID, repoURL string) (token string, ok bool, err error)
+	// CloneToken resolves clone access for repoURL in workspaceID:
+	//   - Granted=true: Token is a fresh installation token.
+	//   - Granted=false, NoAccess=true: repoURL is a github.com repository and
+	//     workspaceID holds a GitHub connection whose installations do not
+	//     cover it (w6/224); the deploy logs Render's lost-access notice before
+	//     cloning anonymously.
+	//   - Granted=false, NoAccess=false: GitHub is off, repoURL is not a
+	//     github.com repository, or workspaceID has no GitHub connection.
+	// A non-nil err is a GitHub or store failure the caller must not swallow
+	// into a public clone of a private repo.
+	CloneToken(ctx context.Context, workspaceID, repoURL string) (github.CloneGrant, error)
 	// RepoGranted answers CloneToken's `ok` alone — "does repoURL belong to
 	// workspaceID's GitHub connection" — for the READ path, which reports
 	// push-deliverability (pushdelivery.go, w6/m99) and has no use for a deploy
@@ -131,26 +138,33 @@ func (s *Service) deleteCloneSecret(ctx context.Context, namespace, app string) 
 // Secret in namespace, and returns the Secret name. Used both by ensureCloneSecret
 // (App-object path) and by the reconciler bridge (param path).
 //
-// repoID is the GitHub id the service recorded for repo when it was connected
-// through the workspace's installation (apps.github_repo_id, w10/m490), 0 for
-// none. When that installation no longer grants the repository, the Secret
-// carries an empty token and the lost-access verdict instead of the token the
-// grant last gave (w6/m771): the build's clone then writes Render's `==> It
-// looks like we don't have access to your repo, but we'll try to clone it
-// anyway.` and clones anonymously, so a public repository still deploys and a
-// private one fails on its fetch. A service never connected through the
-// installation had no grant to lose and keeps the public-clone path.
+// When no installation in workspaceID grants repo:
+//   - If workspaceID holds a GitHub connection and repo is on github.com
+//     (grant.NoAccess, w6/224), or the service previously held an installation
+//     grant for repo (apps.github_repo_id > 0, w6/m771, even if the workspace
+//     disconnected GitHub since), the Secret carries an empty token and
+//     CloneAccessLost: a build's clone and a static site's direct publish then
+//     write Render's `==> It looks like we don't have access to your repo, but
+//     we'll try to clone it anyway.` and clone anonymously, so a public
+//     repository still deploys and a private one fails on its fetch.
+//   - Otherwise (a workspace with no GitHub connection and no prior grant, or a
+//     non-github.com host), the deploy keeps the plain public-clone path with
+//     no notice, and any stale CloneAccessLost verdict on a bex-api-managed
+//     clone Secret is cleared.
 func (s *Service) mintCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error) {
 	if s.GitHub == nil || repo == "" {
 		return "", nil
 	}
-	token, ok, err := s.GitHub.CloneToken(ctx, workspaceID, repo)
+	grant, err := s.GitHub.CloneToken(ctx, workspaceID, repo)
 	if err != nil {
 		return "", fmt.Errorf("minting github clone token for %s: %w", repo, err)
 	}
-	access := ""
-	if !ok {
-		if repoID <= 0 {
+	token, access := grant.Token, ""
+	if !grant.Granted {
+		if !grant.NoAccess && repoID <= 0 {
+			if err := s.clearLostAccessVerdict(ctx, namespace, appName); err != nil {
+				return "", fmt.Errorf("clearing clone secret %s/%s: %w", namespace, appv1alpha1.CloneSecretName(appName), err)
+			}
 			return "", nil
 		}
 		token, access = "", appv1alpha1.CloneAccessLost
@@ -160,6 +174,32 @@ func (s *Service) mintCloneSecret(ctx context.Context, namespace, appName, works
 		return "", fmt.Errorf("writing clone secret %s/%s: %w", namespace, name, err)
 	}
 	return name, nil
+}
+
+// clearLostAccessVerdict drops a stale CloneAccessLost verdict from a
+// bex-api-managed clone Secret when a deploy no longer falls under Render's
+// lost-access condition (for example, a workspace disconnected its GitHub
+// connection after deploying an ungranted public repository). Missing,
+// unmanaged, or non-lost-access Secrets are left untouched.
+func (s *Service) clearLostAccessVerdict(ctx context.Context, namespace, appName string) error {
+	var sec corev1.Secret
+	err := s.Client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: appv1alpha1.CloneSecretName(appName)}, &sec)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if sec.Labels["app.kubernetes.io/managed-by"] != cloneSecretManagedBy {
+		return nil
+	}
+	if string(sec.Data[appv1alpha1.CloneSecretAccessKey]) != appv1alpha1.CloneAccessLost &&
+		sec.StringData[appv1alpha1.CloneSecretAccessKey] != appv1alpha1.CloneAccessLost {
+		return nil
+	}
+	delete(sec.Data, appv1alpha1.CloneSecretAccessKey)
+	delete(sec.StringData, appv1alpha1.CloneSecretAccessKey)
+	return s.Client.Update(ctx, &sec)
 }
 
 // reconcilerBridge is the unexported store.CloneSecreter adapter backed by a

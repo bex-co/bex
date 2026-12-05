@@ -159,8 +159,10 @@ func ownedBy(labels map[string]string, identity string) bool {
 // only (no authentication, unchanged behaviour).
 type CloneSecreter interface {
 	// repoID is the GitHub id the service recorded for repo (w10/m490), 0
-	// for none: with one, a repository the installation no longer grants
-	// gets a Secret that clones anonymously and says so (w6/m771).
+	// for none. When no installation in workspaceID grants repo and either the
+	// workspace holds a GitHub connection for a github.com repo (w6/224) or
+	// repoID > 0 (a lost grant, w6/m771), the Secret clones anonymously and
+	// carries CloneAccessLost so the deploy writes Render's notice.
 	EnsureCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error)
 }
 

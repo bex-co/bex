@@ -1176,6 +1176,19 @@ func splitOwnerRepo(path string) (owner, repo string, ok bool) {
 	return strings.ToLower(parts[0]), strings.ToLower(parts[1]), true
 }
 
+// CloneGrant is the deploy clone-access verdict for one repository (w6/224):
+//   - Granted: Token is a fresh installation token for the clone.
+//   - NoAccess: the repository is on github.com and the workspace holds a
+//     GitHub connection whose installations do not cover it — Render logs its
+//     lost-access notice before cloning anonymously.
+//   - Both false: GitHub is off, the repository is not on github.com, or the
+//     workspace has no GitHub connection (plain public clone).
+type CloneGrant struct {
+	Token    string
+	Granted  bool
+	NoAccess bool
+}
+
 // tokenSource adapts the Service to apps' CloneTokenSource seam. It exists as a
 // separate type (not a Service method) on purpose: cloneToken authenticates via
 // the deploy path's own authorization, not an Authorize call, so exposing it as
@@ -1185,8 +1198,8 @@ func splitOwnerRepo(path string) (owner, repo string, ok bool) {
 type tokenSource struct{ s *Service }
 
 // CloneToken satisfies apps.CloneTokenSource.
-func (t tokenSource) CloneToken(ctx context.Context, workspaceID, repoURL string) (string, bool, error) {
-	return t.s.cloneToken(ctx, workspaceID, repoURL)
+func (t tokenSource) CloneToken(ctx context.Context, workspaceID, repoURL string) (CloneGrant, error) {
+	return t.s.cloneGrant(ctx, workspaceID, repoURL)
 }
 
 // RepoGranted satisfies apps.CloneTokenSource's read-path half: whether the repo
@@ -1219,7 +1232,7 @@ func (t tokenSource) ValidateRepo(ctx context.Context, workspaceID, repoURL stri
 	if !ok || !t.s.configured() {
 		return "", 0, nil
 	}
-	_, meta, granted, err := t.s.grantedRepo(ctx, workspaceID, repoURL)
+	_, meta, granted, _, err := t.s.grantedRepo(ctx, workspaceID, repoURL)
 	if err != nil {
 		var coded *core.CodedError
 		if errors.As(err, &coded) {
@@ -1257,7 +1270,7 @@ func (t tokenSource) ValidateRepo(ctx context.Context, workspaceID, repoURL stri
 // from the URL's after a rename because GitHub follows the old name
 // (w10/m490). ok=false when no connection grants it.
 func (t tokenSource) GrantedRepo(ctx context.Context, workspaceID, repoURL string) (Repo, bool, error) {
-	_, meta, granted, err := t.s.grantedRepo(ctx, workspaceID, repoURL)
+	_, meta, granted, _, err := t.s.grantedRepo(ctx, workspaceID, repoURL)
 	return meta, granted, err
 }
 
@@ -1280,16 +1293,46 @@ func (s *Service) DeployTokenSource() tokenSource { return tokenSource{s} }
 // actually does, which is the gap that let the product claim GitHub-app
 // delivery for a repo the installation never granted.
 func (s *Service) cloneToken(ctx context.Context, workspaceID, repoURL string) (string, bool, error) {
-	token, _, granted, err := s.grantedRepo(ctx, workspaceID, repoURL)
+	token, _, granted, _, err := s.grantedRepo(ctx, workspaceID, repoURL)
 	return token, granted, err
+}
+
+// cloneGrant is cloneToken plus Render's uncovered-repository verdict (w6/224):
+// when repoURL is a github.com repository not covered by any installation of
+// workspaceID, NoAccess is true iff workspaceID holds at least one GitHub
+// connection. Reuses grantedRepo's owner-connection lookup so a connected owner
+// whose installation omits the repository makes no second store read.
+func (s *Service) cloneGrant(ctx context.Context, workspaceID, repoURL string) (CloneGrant, error) {
+	token, _, granted, ownerConnected, err := s.grantedRepo(ctx, workspaceID, repoURL)
+	if err != nil {
+		return CloneGrant{}, err
+	}
+	if granted {
+		return CloneGrant{Token: token, Granted: true}, nil
+	}
+	if ownerConnected {
+		return CloneGrant{NoAccess: true}, nil
+	}
+	if !s.configured() {
+		return CloneGrant{}, nil
+	}
+	if _, _, ok := githubOwnerRepo(repoURL); !ok {
+		return CloneGrant{}, nil
+	}
+	n, err := s.Store.CountGitConnections(ctx, workspaceID)
+	if err != nil {
+		return CloneGrant{}, err
+	}
+	return CloneGrant{NoAccess: n > 0}, nil
 }
 
 // grantedRepo is cloneToken plus the repository metadata the grant check
 // already fetched, so ValidateRepo learns the default branch without a second
-// GitHub read (w8/m76).
-func (s *Service) grantedRepo(ctx context.Context, workspaceID, repoURL string) (string, Repo, bool, error) {
+// GitHub read (w8/m76), and whether workspaceID already holds a connection for
+// repoURL's owner, so cloneGrant avoids a second store read on a grant miss.
+func (s *Service) grantedRepo(ctx context.Context, workspaceID, repoURL string) (string, Repo, bool, bool, error) {
 	if !s.configured() {
-		return "", Repo{}, false, nil
+		return "", Repo{}, false, false, nil
 	}
 	// SECURITY (w1/m65 F1, hardened): bind the token to a structurally verified
 	// github.com origin, not just an owner/repo path suffix. The minted
@@ -1304,17 +1347,17 @@ func (s *Service) grantedRepo(ctx context.Context, workspaceID, repoURL string) 
 	// as defense in depth.
 	owner, repo, ok := githubOwnerRepo(repoURL)
 	if !ok {
-		return "", Repo{}, false, nil // not a github.com owner/repo URL — nothing to match against
+		return "", Repo{}, false, false, nil // not a github.com owner/repo URL — nothing to match against
 	}
 	// Resolve the workspace's connection for THIS repo's account (ADR078 §4): a
 	// workspace may hold several installations, and the token must come from the
 	// one that owns the repo — never account A's token for account B's repo.
 	row, err := s.Store.GetGitConnectionByOwner(ctx, workspaceID, owner)
 	if errors.Is(err, store.ErrNotFound) {
-		return "", Repo{}, false, nil
+		return "", Repo{}, false, false, nil
 	}
 	if err != nil {
-		return "", Repo{}, false, err
+		return "", Repo{}, false, false, err
 	}
 	// Mint once, then ask whether the installation can see this one repo — a
 	// single GET, versus paginating the whole installation repo list. An
@@ -1322,16 +1365,16 @@ func (s *Service) grantedRepo(ctx context.Context, workspaceID, repoURL string) 
 	// the grant" (LookupRepo reports ok=false, no error).
 	tok, err := s.GitHub.MintInstallationToken(ctx, row.InstallationID)
 	if err != nil {
-		return "", Repo{}, false, classifyRepoCheckError(err, true)
+		return "", Repo{}, false, true, classifyRepoCheckError(err, true)
 	}
 	meta, inGrant, err := s.GitHub.LookupRepo(ctx, tok.Token, owner, repo)
 	if err != nil {
-		return "", Repo{}, false, classifyRepoCheckError(err, true)
+		return "", Repo{}, false, true, classifyRepoCheckError(err, true)
 	}
 	if !inGrant {
-		return "", Repo{}, false, nil
+		return "", Repo{}, false, true, nil
 	}
-	return tok.Token, meta, true, nil
+	return tok.Token, meta, true, true, nil
 }
 
 // checksSource adapts the Service to apps' ChecksSource seam (w1/m181), the
