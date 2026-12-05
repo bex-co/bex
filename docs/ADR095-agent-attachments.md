@@ -1,6 +1,6 @@
 # ADR095 — Cloud Agent attachments: files into and out of an agent session
 
-**Status:** Proposed, 2026-11-02. No implementation milestone yet; D12 is the proposed split.
+**Status:** Accepted, 2026-11-05 (implemented in `w9/m168`–`w9/m171` and `w9/075`; D8/D9 residuals re-evaluated 2026-12-05 in `w9/079`).
 
 **Source:** user request 2026-11-02. ADR094's Devin gap list includes "attachments: upload, `attachment_urls`, getting back the files the agent produced". The request was a design ADR with an architecture diagram, supported on the API and on `dashboard.bex.co/agents`.
 
@@ -220,7 +220,7 @@ DELETE /v1/agent-attachments/{id}        → 204 (unbound, or by an admin on a t
 
 These are proposals, sized against Devin's typical use (screenshots, logs, small datasets). They live in one `limits.go` so a later pricing decision can raise them per plan.
 
-**Metering.** v1 does not meter attachment storage. The per-session and per-file caps bound the cost: at most 250 MiB per session, deleted with it. A storage meter joins ADR023 if usage shows long-lived archived sessions accumulating.
+**Metering.** v1 does not meter attachment storage. The per-session and per-file caps bound the cost: at most 250 MiB per session, deleted with it. A storage meter joins ADR023 if usage shows long-lived archived sessions accumulating. Re-evaluated 2026-12-05 (`w9/079`): kept unmetered with no archived-session expiry (see [Residual re-evaluation](#residual-re-evaluation-2026-12-05-w9079)).
 
 ### D9 — Content handling
 
@@ -233,7 +233,7 @@ These are proposals, sized against Devin's typical use (screenshots, logs, small
   - Empty becomes `attachment`.
   - Shown and downloaded, never used as a key.
 - **Images** render inline. **SVG, HTML, PDF and everything else** are download-only in the dashboard. An SVG is an image to the eye and a script host to the browser.
-- **No malware scanning in v1.** Files are delivered only to the uploading workspace's own sandbox and members, never to third parties. This is recorded as a residual for the next security review.
+- **No malware scanning in v1.** Files are delivered only to the uploading workspace's own sandbox and members, never to third parties. Re-evaluated 2026-12-05 (`w9/079`): kept unscanned as an accepted residual for future security reviews (see [Residual re-evaluation](#residual-re-evaluation-2026-12-05-w9079)).
 
 ### D10 — Dashboard: `dashboard.bex.co/agents`
 
@@ -302,7 +302,7 @@ Each phase ships end to end on its surfaces. Phase 1 alone already lets REST cal
 
   bex adds inline image delivery to vision-capable agents, a size- and type-enforced upload, and storage-origin serving. Devin does not document a size cap.
 
-- **Residuals:** no malware scanning (D9), and no storage metering (D8). Both are named here so a later review finds them.
+- **Residuals:** no malware scanning (D9), and no storage metering (D8). Both were re-evaluated on 2026-12-05 (`w9/079`) and retained as documented below.
 
 ## Alternatives considered
 
@@ -376,3 +376,31 @@ Where phase 3 differs from D6, D10 and D11, and why:
   - Raising the body limit for all of `/mcp` was rejected: it would widen every tool's request size to serve one upload path.
   - REST (`POST /v1/agent-attachments`) still takes up to 25 MiB, and the tool description says so; the description is built from the constants.
   - `TestMCPUploadCapFitsTheMCPBodyLimit` pins that an at-cap request with the longest name fits under the default body limit.
+
+## Residual re-evaluation (2026-12-05, w9/079)
+
+Re-evaluated one month after production launch (the 2026-12-05 / 10 GB trigger).
+
+### Production measurement (2026-12-05)
+
+Measured directly against production Postgres (`agent_session_attachments`, `agent_sessions`, `agent_session_turns`, `audit_events`) and the Wasabi `bex-agent-attachments` bucket (`eu-central-2`):
+
+- **Live stored attachments:** `0` `ready` rows (`0` bytes) across all workspaces; `0` turns in `agent_session_turns` currently reference an attachment.
+- **Pending sweep / bucket parity:** `1` `deleted` unbound row (`20` bytes, `bex-canary`, created 15 minutes before the check) matching `1` `20`-byte object under `bex-canary`'s prefix in `bex-agent-attachments`. Zero orphaned objects; Postgres and Wasabi agree to the byte.
+- **Archived sessions:** `25` archived sessions out of `760` total sessions (`759` in `bex`, `1` in another workspace), carrying `0` bytes of attachments.
+- **First-month upload volume (`audit_events`, 2026-11-04–2026-12-05):** `19` `agentsessions.UploadAttachment` events in `bex` (last on 2026-11-19) and `54` in `bex-canary` (QA/probe lifecycle, paired with `55` deletes); `0` uploads from external workspaces.
+
+### D8 decision — keep attachment storage unmetered, no archived-session retention cap
+
+- **Decision:** Do not add an ADR023 `agent_attachment_gb_seconds` meter or an archived-session attachment expiry.
+- **Basis:** Stored volume is `0` ready bytes (`20` bytes pending sweep) — effectively zero against the 10 GB trigger — and archived sessions hold `0` bytes. The existing hard caps (25 MiB per file, 10 per turn, 50 files / 250 MiB per session, 24 h unbound expiry with hourly sweep, and transactional retire-and-purge on session and workspace deletion) already bound worst-case storage and have left zero orphaned objects. This also matches Devin (`docs.devin.ai`, checked 2026-12-05), which bills compute/plan quotas and does not meter attachment storage separately or expire archived sessions' attachments.
+- **Revisit trigger:** Re-open if `bex-agent-attachments` crosses 10 GB of stored objects or archived-session attachments become a measurable Wasabi storage cost.
+
+### D9 decision — keep uploads and `share_file` outputs unscanned (accepted residual)
+
+- **Decision:** Do not add malware or content scanning to `POST /v1/agent-attachments` or `share_file`. Retain as an accepted residual for future security reviews.
+- **Basis:**
+  - **Single-workspace trust boundary.** Attachments are readable only by authorized members of the uploading workspace (`can_operate` on the session; uploader-only while unbound) and copied only into that workspace's own ephemeral, gVisor-isolated, placeholder-only sandbox (ADR062) under `/attachments` (outside `/workspace`, mode `0444`). Any caller with `can_create` on agent sessions can already supply arbitrary code and repository contents to the same sandbox.
+  - **Storage-origin serving.** Downloads redirect (`302`) to a 15-minute presigned GET on the Wasabi storage origin, never proxied from `api.bex.co` or `dashboard.bex.co`, with server-sniffed `response-content-type`, `Content-Disposition: attachment` for everything except raster images (SVG, HTML, and PDF are download-only), and `X-Content-Type-Options: nosniff`.
+  - **Prior review and reference product.** Security review round 24 ([ADR107](ADR107-security-review-round24.md), 2026-11-13) audited ADR095 attachments in the Cloud Agents plane and found no exploitable vulnerability. Devin (`docs.devin.ai`, checked 2026-12-05) likewise has no antivirus/malware gate on session attachments. Adding ClamAV or a third-party scanner would introduce a stateful signature daemon (or external data sharing), upload latency, and false positives on legitimate developer/security test files without closing a cross-tenant attack path.
+- **Revisit trigger:** Any future feature that shares attachments publicly, across workspaces, or to external third-party recipients (e.g. public links or outbound email attachments), where uploader and downloader no longer share one workspace boundary.
