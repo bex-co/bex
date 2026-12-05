@@ -46,7 +46,7 @@ import (
 func main() {
 	created, _ := time.Parse(time.RFC3339, os.Getenv(build.NativeServiceCreatedEnv))
 	projectDir := cmp.Or(os.Getenv(build.NativeProjectDirEnv), build.NativeWorkdir)
-	code := run(created, os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
+	code := run(created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
 		"/native/render-env", "/native/Dockerfile", os.Stdout, os.Stderr)
 	if dest := os.Getenv(build.NativeInitEnv); code == 0 && dest != "" {
 		if err := build.StageNativeInit(build.NativeInitBinary, dest); err != nil {
@@ -61,7 +61,8 @@ func main() {
 // (w8/175); tests replace it so no unit test reaches the registry.
 var exactImages build.ExactImageResolver = build.NewDockerHubResolver()
 
-func run(created time.Time, runtime, sourceDir, projectDir, bundle, dockerfile string, stdout, stderr io.Writer) int {
+func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile string,
+	stdout, stderr io.Writer) int {
 	choices, err := build.ResolveNativeBuildExact(context.Background(), exactImages, created, runtime,
 		bundle, dockerfile, sourceDir)
 	var unsupported *build.UnsupportedVersionError
@@ -74,7 +75,7 @@ func run(created time.Time, runtime, sourceDir, projectDir, bundle, dockerfile s
 		return 1
 	}
 	for _, choice := range choices {
-		_, _ = fmt.Fprintln(stdout, choice.NarrationIn(projectDir))
+		_, _ = fmt.Fprintln(stdout, choice.NarrationIn(projectDir, now))
 	}
 	return 0
 }

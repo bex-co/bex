@@ -94,7 +94,8 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 
 	write("3.11.9")
 	var out, errOut bytes.Buffer
-	if code := run(time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut); code != 0 {
+	if code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile,
+		&out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const wantPython = "==> Using Python version 3.11.9 via environment variable PYTHON_VERSION\n" +
@@ -110,7 +111,8 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	write("2.7.18")
 	out.Reset()
 	errOut.Reset()
-	code := run(time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut)
+	code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile,
+		&out, &errOut)
 	if code != build.ExitTenantError {
 		t.Fatalf("unsupported exit = %d, want ExitTenantError", code)
 	}
@@ -139,7 +141,8 @@ func TestRunNarratesAnOptedInBun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	if code := run(time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut); code != 0 {
+	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut)
+	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const want = rendersOpen + "Using Node.js version 24.22.3 (default)" + rendersClose + "\n" +
@@ -166,7 +169,7 @@ func TestRunNamesAVersionFileUnderTheProjectDir(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	projectDir := build.NativeWorkdir + "/apps/web"
-	if code := run(time.Time{}, "node", dir, projectDir, bundle, dockerfile, &out, &errOut); code != 0 {
+	if code := run(time.Time{}, time.Time{}, "node", dir, projectDir, bundle, dockerfile, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const want = rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/apps/web/.nvmrc" +
@@ -193,7 +196,8 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 		}
 	}
 	var out, errOut bytes.Buffer
-	if code := run(time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut); code != 0 {
+	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut)
+	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const want = "==> Requesting Node.js version >=22.12.0 <23\n" +
@@ -201,5 +205,55 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 		rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
 	if got := strings.TrimSpace(out.String()); got != want {
 		t.Errorf("narration = %q, want %q", got, want)
+	}
+}
+
+// A Node release whose line has reached its end of life by the build's date
+// is followed by Render's three end-of-life lines, in yellow, before the docs
+// line, naming the version the build installs as the version line does; a
+// maintained release has none (w6/220). The 18.18.0 log is
+// grimtear/DashboardManager#1's, 2025-12-03.
+func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
+	const (
+		warnOpen = "\x1b[33;1m==>\x1b[0;22m \x1b[1m"
+		docs     = rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
+	)
+	using := func(version string) string {
+		return rendersOpen + "Using Node.js version " + version + " via /opt/render/project/src/.node-version" +
+			rendersClose + "\n"
+	}
+	ended := func(version string) string {
+		return using(version) +
+			warnOpen + "Node.js version " + version + " has reached end-of-life." + rendersClose + "\n" +
+			warnOpen + "Upgrade to a maintained version to receive important security updates." + rendersClose + "\n" +
+			warnOpen + "Information on maintained Node.js versions: https://nodejs.org/en/about/previous-releases" +
+			rendersClose + "\n" + docs
+	}
+	built := time.Date(2026, time.December, 4, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ request, want string }{
+		{"18.18.0", ended("18.18.0")},
+		{"25.8.1", ended("25.8.1")}, // a release no reviewed line carries (w8/398)
+		{"22", using("22.23.5") + docs},
+	} {
+		t.Run(tc.request, func(t *testing.T) {
+			dir := t.TempDir()
+			dockerfile, bundle := filepath.Join(dir, "Dockerfile"), filepath.Join(dir, "render-env")
+			base := "# syntax=docker/dockerfile:1.7\n" +
+				"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+				"RUN true\n"
+			repo := map[string]string{"Dockerfile": base, "render-env": "", ".node-version": tc.request + "\n"}
+			for name, content := range repo {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out, errOut bytes.Buffer
+			if code := run(time.Time{}, built, "node", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut); code != 0 {
+				t.Fatalf("exit %d: %s", code, errOut.String())
+			}
+			if got := strings.TrimSpace(out.String()); got != tc.want {
+				t.Errorf("narration = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

@@ -62,6 +62,27 @@ The logs show it after a default, an environment variable and a version file ali
 | uv | `==> Docs on specifying a uv version: https://render.com/docs/uv-version` | [community.render.com/t/39071](https://community.render.com/t/installing-uv-version-0-7-12-command-not-found-error/39071), 2025-09-04 |
 | Go | none: `==> Running build command …` follows the Go line | [linweiyuan/go-chatgpt-api#266](https://github.com/linweiyuan/go-chatgpt-api/issues/266), 2023-09-28 |
 
+### Node's end-of-life lines
+
+When the Node.js release a build installs is on a line past its end of life, Render writes three lines between the version line and the docs line. They name the version exactly as the version line does:
+
+```
+==> Using Node.js version 18.20.5 via /opt/render/project/src/.node-version
+==> Node.js version 18.20.5 has reached end-of-life.
+==> Upgrade to a maintained version to receive important security updates.
+==> Information on maintained Node.js versions: https://nodejs.org/en/about/previous-releases
+==> Docs on specifying a Node.js version: https://render.com/docs/node-version
+```
+
+| Release | Source |
+| --- | --- |
+| 18.18.0, via `.node-version` | [grimtear/DashboardManager#1](https://github.com/grimtear/DashboardManager/issues/1), 2025-12-03 |
+| 18.20.5, via `.node-version`, with timestamps (the three lines 25 ms after the version line) | [Kontyra/learnloop-backend#3](https://github.com/Kontyra/learnloop-backend/issues/3) and [RayBen445/learnloop-backend#3](https://github.com/RayBen445/learnloop-backend/issues/3), 2026-01-27 |
+| 16.20.2, after `==> Requesting Node.js version 16` from `NODE_VERSION` | kkraoi/oshi_no_Co_de `Render.log`, 2026-03-15 |
+| 18.20.8, after `==> Requesting Node.js version 18.x` from `package.json`, **with Render's codes** | caleb3296/WordGame2025 `logs/frontend_live.log` and `logs/backend_live.log`, 2025-05-26 |
+
+The 2025-05-26 capture shows the three lines in yellow: `\x1b[33m\x1b[1m==>\x1b(B\x1b[m \x1b[1m…\x1b(B\x1b[m`. That is the shell form, with `33` where the version and docs lines around them have `34`. Render's build has since moved the version and docs lines to the runtime form `\x1b[34;1m==>\x1b[0;22m \x1b[1m…\x1b[22m` (`ivanseibel/tretta` at `b0f216c985`, 2026-10-18). No capture of the three lines from after that move is public. A 22.23.1 build in the same tretta capture has none of the three lines. No log of another runtime in the census shows such lines: not Python's, Ruby's, Go's, Rust's, Elixir's or Bun's.
+
 ### The Node request
 
 When the Node version a service asks for is a range or an alias, Render echoes the request, as the service wrote it, on the line before the `Using` line:
@@ -102,6 +123,7 @@ Since w9/141 the resolve phase also prints Render's lines around the version lin
 - **The docs line.** Each Node, Python, Ruby, Elixir, Bun, Poetry and uv version line is followed by that runtime's line from the table above. It also follows bex's own line for a signal no Render log shows, because Render's logs show the docs line after every kind of signal. A Go or Rust line has none.
 - **The Node request.** A Node range or alias from any Node signal is echoed first, as the service wrote it. Surrounding whitespace is trimmed, and the request is cut at 120 characters. An exact version is not echoed.
 - **bex's own notes,** such as `==> No official image node:22.1.5-bookworm; using the reviewed Node 22 image`, come after the docs line. That is where Render's `Installing …` line appears.
+- **Node's end-of-life lines** (w6/220). When the Node release the build installs is on a line whose end-of-life day has come by the build's date (UTC), Render's three lines go between the version line and the docs line. The day counts as reached. This applies to a reviewed line's patch, an exact release and a released line alike, and to a Python service's Node.js companion too. The days come from nodejs.org's release schedule ([schedule.json](https://github.com/nodejs/Release/blob/main/schedule.json), read 2026-12-04): `nodeEndOfLife` in `nativeversion.go` covers 0.10 to 27. They are written in `renderlog.BuildRuntimeWarning`: the runtime form of the version line around them, with the yellow `33` the 2025 capture shows. That form is inferred, since no capture shows these lines in the runtime form.
 
 ```
 ==> Requesting Node.js version ^20

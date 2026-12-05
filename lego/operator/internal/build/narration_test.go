@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,91 @@ func TestOnlyNodesVersionLinesCarryRendersForm(t *testing.T) {
 	}
 }
 
+// w6/220: a Node release whose line has reached its end of life on the day
+// the build runs is followed by Render's three yellow end-of-life lines,
+// between its version and docs lines; one whose line has not, and every other
+// runtime's, is not. The schedule's day itself counts as reached.
+func TestNodeEndOfLifeLinesFollowTheVersionLineFromTheScheduledDay(t *testing.T) {
+	day := func(s string) time.Time {
+		d, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	eol := func(version string) []string {
+		return []string{
+			"\x1b[33;1m==>\x1b[0;22m \x1b[1mNode.js version " + version + " has reached end-of-life.\x1b[22m",
+			"\x1b[33;1m==>\x1b[0;22m \x1b[1mUpgrade to a maintained version to receive important security updates.\x1b[22m",
+			"\x1b[33;1m==>\x1b[0;22m \x1b[1mInformation on maintained Node.js versions: https://nodejs.org/en/about/previous-releases\x1b[22m",
+		}
+	}
+	for _, tc := range []struct {
+		runtime, request, at string
+		warns                bool
+	}{
+		{"node", "18", "2026-12-04T12:00:00Z", true},
+		{"node", "16", "2023-09-11T00:00:00Z", true},
+		{"node", "16", "2023-09-10T23:59:59Z", false},
+		{"node", "20", "2026-04-30T08:00:00+09:00", false}, // 2026-04-29 in UTC
+		{"node", "20", "2026-04-30T00:00:00Z", true},
+		{"node", "22", "2026-12-04T12:00:00Z", false},
+		{"node", "22", "2027-04-30T00:00:00Z", true},
+		{"node", "26", "2026-12-04T12:00:00Z", false},
+		{"python", "3.7", "2026-12-04T12:00:00Z", false}, // ended 2023-06-27; Render's log warns of no Python
+	} {
+		key := map[string]string{"node": "NODE_VERSION", "python": "PYTHON_VERSION"}[tc.runtime]
+		c, err := ResolveNativeVersion(tc.runtime, map[string]string{key: tc.request}, files(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(c.NarrationIn(NativeWorkdir, day(tc.at)), "\n")
+		version, isNode := strings.CutPrefix(shown(lines[0]), "==> Using Node.js version ")
+		version, _, _ = strings.Cut(version, " ")
+		want := []string{lines[0], lines[len(lines)-1]}
+		if tc.warns {
+			want = slices.Insert(want, 1, eol(version)...)
+		}
+		if !slices.Equal(lines, want) || isNode != (tc.runtime == "node") || !strings.Contains(lines[len(lines)-1], "Docs on specifying") {
+			t.Errorf("%s %s at %s: narration = %q, want %q", tc.runtime, tc.request, tc.at, lines, want)
+		}
+	}
+
+	c, err := ResolveNativeVersion("node", map[string]string{"NODE_VERSION": "18"}, files(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Narration(); strings.Contains(n, "end-of-life") {
+		t.Errorf("Narration, at no date, = %q, want no end-of-life lines", n)
+	}
+}
+
+// Every Node line a build installs, reviewed or released, has its end-of-life
+// day from nodejs.org's schedule, so none builds without Render's warning once
+// it ends. The released lines had all ended when the schedule was read, as
+// nodeReleasedLines says; the default line had not.
+func TestNodeEndOfLifeCoversEveryLine(t *testing.T) {
+	const read = "2026-12-04"
+	node := nativeToolchains[nativeNodeRuntime]
+	for _, l := range slices.Concat(node.lines, node.released) {
+		end, ok := nodeEndOfLife[l.line]
+		if _, err := time.Parse(time.DateOnly, end); !ok || err != nil {
+			t.Errorf("Node %s has no end-of-life day (%q)", l.line, end)
+		}
+		if nodeLine(l.version) != l.line {
+			t.Errorf("Node %s's release %s is on line %s", l.line, l.version, nodeLine(l.version))
+		}
+	}
+	for _, l := range node.released {
+		if nodeEndOfLife[l.line] >= read {
+			t.Errorf("released Node %s ends %s, after %s", l.line, nodeEndOfLife[l.line], read)
+		}
+	}
+	if end := nodeEndOfLife[node.defaultLine]; end <= read {
+		t.Errorf("the default Node line %s ended %s", node.defaultLine, end)
+	}
+}
+
 // w32/098: bex assembles every primary language runtime and Bun from prebuilt
 // OCI images copied onto nativeCommonBase (never running an in-build runtime
 // installer), while Poetry and uv install inside BuildKit after native-resolve
@@ -227,7 +313,7 @@ func TestNativeResolveOmitsInstallingLineAndUsesPrebuiltOCIImages(t *testing.T) 
 				t.Fatalf("ResolveNativeBuildExact: %v", err)
 			}
 			for _, c := range choices {
-				narration := c.NarrationIn(NativeWorkdir)
+				narration := c.NarrationIn(NativeWorkdir, time.Time{})
 				if strings.Contains(shown(narration), "Installing ") {
 					t.Errorf("%s narration unexpectedly emitted an Installing line:\n%s", c.Label, narration)
 				}

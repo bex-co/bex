@@ -100,14 +100,16 @@ type NativeChoice struct {
 }
 
 // Narration is NarrationIn for a service whose source sits at NativeWorkdir,
-// one with no root directory.
-func (c NativeChoice) Narration() string { return c.NarrationIn(NativeWorkdir) }
+// one with no root directory, at no date: it has no end-of-life lines.
+func (c NativeChoice) Narration() string { return c.NarrationIn(NativeWorkdir, time.Time{}) }
 
 // NarrationIn is the build-log lines that name the choice and its source, in
-// Render's order: the Node request, the version line, the runtime's docs line,
-// then bex's note. dir is the service's source directory in the image, which
-// Render's line names a version file under (NativeSourceDir).
-func (c NativeChoice) NarrationIn(dir string) string {
+// Render's order: the Node request, the version line, Node's end-of-life
+// lines, the runtime's docs line, then bex's note. dir is the service's source
+// directory in the image, which Render's line names a version file under
+// (NativeSourceDir). now is when the build runs, which decides whether the
+// Node release has reached its end of life.
+func (c NativeChoice) NarrationIn(dir string, now time.Time) string {
 	if c.declined != "" {
 		return fmt.Sprintf("==> Not adding %s: %s", c.Label, c.declined)
 	}
@@ -115,7 +117,7 @@ func (c NativeChoice) NarrationIn(dir string) string {
 	if c.requested != "" {
 		lines = append(lines, "==> Requesting Node.js version "+c.requested)
 	}
-	lines = append(lines, c.versionLines(dir)...)
+	lines = append(lines, c.versionLines(dir, now)...)
 	if c.note != "" {
 		lines = append(lines, c.note)
 	}
@@ -123,17 +125,17 @@ func (c NativeChoice) NarrationIn(dir string) string {
 }
 
 // StartLines is the version line and its docs line, without any Node request
-// prefix or build-time resolution note: what a native Node service's Bun
-// companion writes at each instance start, before `==> Running '<command>'`
-// (w32/093).
+// prefix, end-of-life lines or build-time resolution note: what a native Node
+// service's Bun companion writes at each instance start, before `==> Running
+// '<command>'` (w32/093).
 func (c NativeChoice) StartLines() []string {
 	if c.declined != "" {
 		return nil
 	}
-	return c.versionLines(NativeWorkdir)
+	return c.versionLines(NativeWorkdir, time.Time{})
 }
 
-func (c NativeChoice) versionLines(dir string) []string {
+func (c NativeChoice) versionLines(dir string, now time.Time) []string {
 	version := c.Line
 	if c.narratedVersion != "" {
 		version = c.narratedVersion
@@ -146,11 +148,47 @@ func (c NativeChoice) versionLines(dir string) []string {
 	if !ok {
 		line = c.bexNarration(version)
 	}
-	lines := []string{line}
+	lines := append([]string{line}, c.endOfLifeLines(version, now)...)
 	if docs := renderDocs[c.Label]; docs != "" {
 		lines = append(lines, renderFormOf(c.Label).Line("Docs on specifying "+docs))
 	}
 	return lines
+}
+
+// endOfLifeLines are the lines Render's build log writes between a Node.js
+// version line and its docs line when the release's line has reached its end
+// of life by now (w6/220), naming the version as the version line does:
+// `==> Node.js version 18.20.5 has reached end-of-life.`, then where to
+// upgrade (grimtear/DashboardManager#1, Kontyra/learnloop-backend#3,
+// kkraoi/oshi_no_Co_de's Render.log for 16.20.2). No other runtime's log
+// shows such lines.
+func (c NativeChoice) endOfLifeLines(version string, now time.Time) []string {
+	end, ok := nodeEndOfLife[nodeLine(version)]
+	if c.Label != nativeToolchains[nativeNodeRuntime].label || !ok || now.UTC().Format(time.DateOnly) < end {
+		return nil
+	}
+	f := renderlog.BuildRuntimeWarning
+	return []string{
+		f.Line("Node.js version " + version + " has reached end-of-life."),
+		f.Line("Upgrade to a maintained version to receive important security updates."),
+		f.Line("Information on maintained Node.js versions: https://nodejs.org/en/about/previous-releases"),
+	}
+}
+
+// nodeEndOfLife is the day each Node line reaches its end of life on
+// nodejs.org's release schedule (github.com/nodejs/Release schedule.json,
+// read 2026-12-04), from 0.10, the oldest line a build installs (w8/401), to
+// 27, the newest the schedule plans. Every line a build installs has a day
+// (TestNodeEndOfLifeCoversEveryLine): a new line takes its planned one from
+// the same schedule.
+var nodeEndOfLife = map[string]string{
+	"0.10": "2016-10-31", "0.12": "2016-12-31",
+	"4": "2018-04-30", "5": "2016-06-30", "6": "2019-04-30", "7": "2017-06-30",
+	"8": "2019-12-31", "9": "2018-06-30", "10": "2021-04-30", "11": "2019-06-01",
+	"12": "2022-04-30", "13": "2020-06-01", "14": "2023-04-30", "15": "2021-06-01",
+	"16": "2023-09-11", "17": "2022-06-01", "18": "2025-04-30", "19": "2023-06-01",
+	"20": "2026-04-30", "21": "2024-06-01", "22": "2027-04-30", "23": "2025-06-01",
+	"24": "2028-04-30", "25": "2026-06-01", "26": "2029-04-30", "27": "2030-04-30",
 }
 
 // renderDocs is the page Render's build log points to after each runtime's

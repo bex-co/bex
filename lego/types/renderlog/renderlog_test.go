@@ -82,6 +82,26 @@ func TestEachFormWritesRendersCapturedBytes(t *testing.T) {
 	}
 }
 
+// w6/220: Render's end-of-life lines differ from the Node.js version line
+// around them only in colour. caleb3296/WordGame2025's capture
+// (logs/frontend_live.log, 2025-05-26) shows them in the shell form Render's
+// build then wrote that line in, with `33` where it has `34`.
+// BuildRuntimeWarning is the runtime form the line has since moved to
+// (tretta), with the same change.
+func TestBuildRuntimeWarningIsTheRuntimeFormInTheCapturedYellow(t *testing.T) {
+	const (
+		eol      = "Node.js version 18.20.8 has reached end-of-life."
+		captured = "\x1b[33m\x1b[1m==>\x1b(B\x1b[m \x1b[1mNode.js version 18.20.8 has reached end-of-life.\x1b(B\x1b[m"
+	)
+	yellow := strings.NewReplacer("\x1b[34m", "\x1b[33m", "\x1b[34;1m", "\x1b[33;1m")
+	if got := yellow.Replace(BuildShell.Line(eol)); got != captured {
+		t.Fatalf("BuildShell in yellow = %q, want the capture's %q", got, captured)
+	}
+	if got, want := BuildRuntimeWarning.Line(eol), yellow.Replace(BuildRuntime.Line(eol)); got != want {
+		t.Errorf("BuildRuntimeWarning.Line = %q, want BuildRuntime in yellow, %q", got, want)
+	}
+}
+
 // A script's printf writes the same bytes from Shell's spelling, so the build
 // pod's lines are Render's too.
 func TestShellSpellingPrintsTheSameBytes(t *testing.T) {

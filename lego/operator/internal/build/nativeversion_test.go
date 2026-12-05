@@ -431,11 +431,11 @@ func TestNativeChoiceNarration(t *testing.T) {
 	// Render names a version file under the service's root directory
 	// ("…/backend/.python-version"); a variable has no path.
 	c, _ := ResolveNativeVersion("node", nil, files(map[string]string{".nvmrc": "18\n"}))
-	if got, want := shown(c.NarrationIn(src+"apps/web")), "==> Using Node.js version "+reviewed("node", "18")+" via "+src+"apps/web/.nvmrc"+nodeDocs; got != want {
+	if got, want := shown(c.NarrationIn(src+"apps/web", time.Time{})), "==> Using Node.js version "+reviewed("node", "18")+" via "+src+"apps/web/.nvmrc"+nodeDocs; got != want {
 		t.Errorf("root directory narration = %q, want %q", got, want)
 	}
 	c, _ = ResolveNativeVersion("node", map[string]string{"NODE_VERSION": "18"}, files(nil))
-	if got := shown(c.NarrationIn(src + "apps/web")); !strings.HasSuffix(got, " via environment variable NODE_VERSION"+nodeDocs) {
+	if got := shown(c.NarrationIn(src+"apps/web", time.Time{})); !strings.HasSuffix(got, " via environment variable NODE_VERSION"+nodeDocs) {
 		t.Errorf("root directory env narration = %q", got)
 	}
 }

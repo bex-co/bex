@@ -29,8 +29,9 @@ import (
 // second line, `==> Running build command '…'...`) in renderlog.BuildShell,
 // and its runtime lines (the Node.js version and docs lines, `==> Uploading
 // build...`, `==> Uploaded in …`) in renderlog.BuildRuntime, with `==> Build
-// successful 🎉` in renderlog.BuildRuntimeSuccess. Every other line it
-// writes stays plain until w32/085's capture shows Render's.
+// successful 🎉` in renderlog.BuildRuntimeSuccess and Node's end-of-life
+// lines in renderlog.BuildRuntimeWarning. Every other line it writes stays
+// plain until w32/085's capture shows Render's.
 
 // The clone step's inputs for its lines: renderlog.CloneURL of the build's
 // repository, so the script never parses a URL or prints a credential; the

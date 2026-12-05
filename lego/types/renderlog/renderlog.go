@@ -17,9 +17,10 @@ limitations under the License.
 // Package renderlog holds the bytes Render's log writes its `==>` lines in
 // (w32/m576). Render's log API, its CLI's `-o json` and its MCP server's
 // list_logs return each of these lines with ANSI colour codes. Three Render
-// writers use seven forms between them: the platform's deploy narration, the
+// writers use eight forms between them: the platform's deploy narration, the
 // build's shell and runtime installer, and the native instance. Each form
-// here is copied byte for byte from public captures of Render's log API
+// but BuildRuntimeWarning is copied byte for byte from public captures of
+// Render's log API
 // (ivanseibel/tretta docs/work/reports/assets/T014-public/04b-render-logs.json
 // at b0f216c985, kush252/Sentry-AI investigation_data.jsonl at 13d4e291cc,
 // Ishan2036924/upmyrank-poc reports/smoke_v0207_1_r2_063029.json). bex's
@@ -29,7 +30,9 @@ limitations under the License.
 // A line no capture shows with its codes stays Plain until w32/085's capture
 // shows it (docs/ADR018/logs.md, Build logs), except a line Render's writer
 // prints in place of a line a capture shows: it takes that line's form
-// (EmptyBuildCommand, w6/m782).
+// (EmptyBuildCommand, w6/m782). A line an older capture shows in a form
+// Render's writer has since replaced takes the new form in the colour that
+// capture shows (BuildRuntimeWarning, w6/220).
 package renderlog
 
 import "strings"
@@ -94,6 +97,17 @@ var (
 	// (tretta).
 	BuildRuntime        = Form{Open: "\x1b[34;1m==>\x1b[0;22m \x1b[1m", Close: "\x1b[22m"}
 	BuildRuntimeSuccess = Form{Open: "\x1b[32;1m==>\x1b[0;22m \x1b[1m", Close: "\x1b[22m"}
+
+	// BuildRuntimeWarning is the runtime form in yellow, for the three lines
+	// after a Node.js version line whose release has reached its end of life
+	// (w6/220). Its colour is captured, its bytes inferred: caleb3296/
+	// WordGame2025's logs/frontend_live.log (2025-05-26) show those lines in
+	// the shell form with `33` where the version line around them has `34`,
+	// from when Render's build wrote the version line in the shell form too.
+	// Render's writer has since moved that line and its docs line to the
+	// runtime form (tretta), and the end-of-life lines are printed between
+	// the two.
+	BuildRuntimeWarning = Form{Open: "\x1b[33;1m==>\x1b[0;22m \x1b[1m", Close: "\x1b[22m"}
 
 	// Instance is the native instance's `==> Running '<command>'`, green in
 	// the shell form, at each start of the command (tretta).
