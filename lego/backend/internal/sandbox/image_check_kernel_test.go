@@ -29,10 +29,23 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
 )
+
+// testTempRoot returns a TempDir with any symlink prefix (e.g. /var ->
+// /private/var on macOS or a symlinked TMPDIR) resolved so host temp-path
+// symlinks never eat into the kernel's symlink-hop budget.
+func testTempRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		return resolved
+	}
+	return root
+}
 
 // kernelRegular is the independent oracle: what the kernel says p (a
 // slash path under root) resolves to, without any of fileTree's code.
@@ -307,7 +320,7 @@ func TestFileTreeAgreesWithKernelStat(t *testing.T) {
 			}
 			tree[l.name] = fileEntry{link: link, hard: l.hard}
 		}
-		root := t.TempDir()
+		root := testTempRoot(t)
 		if err := materialize(root, files, links); err != nil {
 			t.Fatalf("seed %d: prefix-free tree did not extract: %v", seed, err)
 		}
@@ -386,18 +399,28 @@ func TestFileTreeBoundaryAgreesWithKernel(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		depth int
+		want  bool
 	}{
-		{"forty follows", 40},
-		{"forty-one follows", 41},
+		{"forty follows", 40, true},
+		{"forty-one follows", 41, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tree, files, links, head := chain(tc.depth)
-			root := t.TempDir()
+			got := tree.regular(head)
+			if got != tc.want {
+				t.Errorf("depth %d: regular = %v, want %v", tc.depth, got, tc.want)
+			}
+			if runtime.GOOS != "linux" {
+				// maxLinkHops (40) matches Linux MAXSYMLINKS; other kernels
+				// (e.g. Darwin MAXSYMLINKS=32) return ELOOP before depth 40.
+				return
+			}
+			root := testTempRoot(t)
 			if err := materialize(root, files, links); err != nil {
 				t.Fatalf("materialize: %v", err)
 			}
-			if got, want := tree.regular(head), kernelRegular(t, root, head); got != want {
-				t.Errorf("depth %d: regular = %v, kernel says %v", tc.depth, got, want)
+			if kernel := kernelRegular(t, root, head); got != kernel {
+				t.Errorf("depth %d: regular = %v, kernel says %v", tc.depth, got, kernel)
 			}
 		})
 	}
@@ -416,7 +439,7 @@ func TestFileTreeBoundaryAgreesWithKernel(t *testing.T) {
 			{name: "/b", link: "/a", hard: true},
 			{name: "/up", link: "/bin/../bin/tool"},
 		}
-		root := t.TempDir()
+		root := testTempRoot(t)
 		if err := materialize(root, files, links); err != nil {
 			t.Fatalf("materialize: %v", err)
 		}
@@ -435,7 +458,7 @@ func TestFileTreeBoundaryAgreesWithKernel(t *testing.T) {
 		}
 		files := []string{"/real/tool"}
 		links := []linkEntry{{name: "/u", link: "/real"}}
-		root := t.TempDir()
+		root := testTempRoot(t)
 		if err := materialize(root, files, links); err != nil {
 			t.Fatalf("materialize: %v", err)
 		}
