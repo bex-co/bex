@@ -197,6 +197,10 @@ describe("DeployHeaderFrame (w1/172)", () => {
 // boxes, invisibly.
 const HEX = "7f0e1a2b3c4d5e6f".repeat(4);
 const PINNED = `traefik/whoami@sha256:${HEX}`;
+// w1/187: a tagged reference too wide to share its line with the digest chip
+// at 390 px puts the chip and its 44 px touch target on a second line, which
+// the one-line bar did not reserve either.
+const TAGGED = "docker.io/traefik/whoami:latest";
 
 /** The ready header's Image fact value, under its "Image" label. */
 function readyImageValue() {
@@ -208,11 +212,14 @@ const imageOf = (frame: Element) =>
   frame.querySelector<HTMLElement>('[data-skeleton-item="deploy-image"]');
 
 describe("DeployHeaderFrame's Image fact (w1/179)", () => {
-  it("lays a digest-pinned reference out in the ready value's boxes", () => {
+  it.each([
+    ["a digest-pinned reference", PINNED],
+    ["a tagged reference whose digest chip wraps (w1/187)", TAGGED],
+  ])("lays %s out in the ready value's boxes", (_, image) => {
     const deploy = deployView({
       commitId: "",
       commitMessage: "",
-      image: PINNED,
+      image,
       imageSha: `sha256:${HEX}`,
     });
     const frame = renderFrame([deploy]);
@@ -222,7 +229,7 @@ describe("DeployHeaderFrame's Image fact (w1/179)", () => {
     const value = imageOf(frame)!;
     expect(value).not.toBeNull();
     // The whole reference and the short digest, as the ready value reads.
-    expect(value.textContent).toBe(`${PINNED}sha256:${HEX.slice(0, 12)}`);
+    expect(value.textContent).toBe(`${image}sha256:${HEX.slice(0, 12)}`);
     expect(value.textContent).toBe(ready.textContent);
     // At the ready value's type and wrapping, breaking where it breaks.
     for (const name of ready.classList) expect(value).toHaveClass(name);
