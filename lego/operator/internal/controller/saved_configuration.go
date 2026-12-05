@@ -233,6 +233,11 @@ func (r *AppReconciler) inFlightCarriesSavedConfiguration(ctx context.Context, a
 		pending <= successfulReleaseGeneration(app) || requestedReleaseFailed(app, pending) {
 		return false, nil
 	}
+	// A release stamped before a save held for the next deploy runs the spec
+	// it was requested with, not the save (w22/m787).
+	if sourceUpdatePending(app) && requestedReleaseView(app) != nil {
+		return false, nil
+	}
 	if ref := app.ActiveReleaseConfig(); ref != nil && (ref.SourceGeneration > 0 || ref.PreserveGroupValues) {
 		return false, nil
 	}

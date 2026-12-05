@@ -297,6 +297,8 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 			spec.StartCommand = "node next.js"
 		})
 		Expect(getApp().Status.ReleaseGeneration).To(Equal(int64(1)), "precondition: the operator has not adopted the deploy")
+		Expect(undeployed()).To(BeTrue(), "the save is not deployed")
+		Expect(getApp().Status.UndeployedChangesApplying).To(BeFalse(), "the deploy ahead does not carry the save")
 
 		By("the operator adopts the deploy on its own settings, and it reaches live")
 		pass(3)
@@ -423,6 +425,8 @@ var _ = Describe("Saved settings wait for the next deploy (w8/m135)", func() {
 			pass(2)
 			Expect(getApp().Status.ReleaseGeneration).To(Equal(building), "the build in progress keeps running")
 			Expect(getApp().Status.PendingReleaseGeneration).To(Equal(queued), "the queued deploy is owed behind it")
+			Expect(undeployed()).To(BeTrue(), "the save is not deployed")
+			Expect(getApp().Status.UndeployedChangesApplying).To(BeFalse(), "neither the build in progress nor the queued deploy carries the save")
 
 			By("the build in progress serves, then the queued deploy builds its own branch and runs its own delay")
 			Expect(serveBuild(building).RequeueAfter).To(Equal(pendingReleaseRequeue), "the pass that serves comes back for the queued deploy")

@@ -1,6 +1,6 @@
 # w22 · m787 — An Update Service behind a queued deploy answers at once, and the queued deploy still runs the settings it was requested with
 
-**Worker:** worker22 **Goal:** a REST `PATCH /v1/services/{id}`, an MCP `update_service` or a dashboard Update Source that holds settings for the next deploy answers within a second or two behind a queued deploy, as Render's Update Service does (200 in 0.98 s in its own Terraform recording). Today each held setting waits up to 15 s in the request for the operator to adopt the deploy ahead, so two settings answer 503 after 28 s and leave the service half changed. The queued deploy must still run the settings it was requested with, which is what the wait was added to protect (w6/163, #230). **Status:** todo (t001, t002 done)
+**Worker:** worker22 **Goal:** a REST `PATCH /v1/services/{id}`, an MCP `update_service` or a dashboard Update Source that holds settings for the next deploy answers within a second or two behind a queued deploy, as Render's Update Service does (200 in 0.98 s in its own Terraform recording). Today each held setting waits up to 15 s in the request for the operator to adopt the deploy ahead, so two settings answer 503 after 28 s and leave the service half changed. The queued deploy must still run the settings it was requested with, which is what the wait was added to protect (w6/163, #230). **Status:** done
 
 ## Tasks (in order)
 
@@ -8,11 +8,11 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | The operator runs a stamped release that a later save waits behind with the spec recorded for it, instead of holding it — **DONE** | 2h | — |
 | [t002](done/t002.md) | bex-api records the queued release's spec with every held save and stops waiting for its adoption — **DONE** | 1h30m | t001 |
-| [t003](t003.md) | On a dev stack: `TestWebServiceResource_RuntimeUpdate` passes all four steps, the hand reproduction answers at once, and the checklist, ADR018 and ADR004 say so | 1h15m | t002 |
-| [t004](t004.md) | Render parity | 25m | t003 |
-| [t005](t005.md) | Simplify | 20m | t004 |
-| [t006](t006.md) | Test coverage | 40m | t004, t005 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t003](done/t003.md) | On a dev stack: `TestWebServiceResource_RuntimeUpdate` passes all four steps, the hand reproduction answers at once, and the checklist, ADR018 and ADR004 say so — **DONE** | 1h15m | t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 25m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 40m | t004, t005 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, about 6h20m**.
 
@@ -41,6 +41,19 @@ The note's premise holds at `origin/main` `6ad70960fa`:
 - **What the operator does.** In `prepareAppReleaseDecision`'s `sourceUpdatePending` branch, once no release is in flight, a stamp `G` above `status.releaseGeneration` that has a record for `G` is adopted from the view `releaseView(app.Spec, record.spec)`. That view gives the fingerprints, `ReleaseSettingsFingerprint` and `ReleaseGeneration = G`, and the pass runs on `withViewedRelease`, so `recordAdoptedRelease` stores the record's spec as `G`'s adopted spec. From then on, the existing pinned path (w8/m121) and pending-view path (w8/m135) carry the release and keep the save waiting. While a release is still in flight, the same branch sets `status.pendingReleaseGeneration = G`. Otherwise the settle pass, which writes status only, would schedule no adoption (`owedReleaseRequeue`, `app_controller.go:4034`). A stamp with no record, such as an App written before this change, keeps today's hold.
 - **Alternative considered.** The operator could record the latest-pending slot's spec when it coalesces a release (in that release's record), and bex-api would then wait only until `status.pendingReleaseGeneration >= G`, one reconcile. That keeps a wait in the request, and it needs a backfill for releases coalesced before the change. Take it only if the annotation is a problem, for example the API server's 256 KiB cap on all of an object's annotations. An `AppSpec` is a few KiB, and secrets live in Secrets, not the spec.
 
+## Render parity (t004, 2026-12-05)
+
+Measured on dev-10 behind a deploy queued in the latest-pending slot (t003 has the setup):
+
+| Surface | Answer | Time | Afterwards |
+| --- | --- | --- | --- |
+| REST `PATCH /v1/services/{id}` (Render's Update Service) | 200, the service | repo 0.27 s, runtime 0.17 s, both 0.35 s; Terraform step 3 (repo and runtime) 0.53 s | saved, not deployed: `undeployedChanges: true`, reason `saved`; the queued deploy runs its own settings and goes live; the next deploy runs the save |
+| MCP `update_service` | 200, tool result | 0.09 s and 0.36 s (two settings each; it takes no `runtime`) | the same pending state |
+| GraphQL `setRepo` / `setImage` with `deploy: true` (the dashboard's Update Source) | 200, the view with `latestDeployId` | 0.23 s | it saves and deploys: its deploy replaces the queued one (closed `canceled`) and goes live after the deploy in flight, as Render's Wait has the most recently triggered deploy run; nothing stays pending |
+| Dashboard `server` query in the window | `undeployedChanges: true`, `saved` | — | `undeployedChangesApplying` read `true` until t004 fixed it (the queued deploy does not carry the save); rechecked `false` with the fix |
+
+Render answers the provider's step 3 `PATCH` 200 in 0.98 s and documents a queued trigger as `202 Queued` (its pinned OpenAPI), as bex answers. Render's recording (2024) started every deploy at once, so it shows no deploy queued behind a save and no evidence on which settings such a deploy runs; bex runs the ones it was requested with (w6/163), and nothing is filed. Drift filed: none open. Found on the dev stack and filed: [w22/045](../../045.md), [w22/046](../../046.md).
+
 ## Coordination
 
 - **w31/416** (open) is the environment write's rollback on an expired request context. Its "Defect 2" is `PatchLocked` running a rolling write's wait again on each retry (`AwaitAdoption`, w8/390). This milestone removes only the hold wait (`AwaitAdoptionBeforeHold`). The rolling-write wait and w31/416 stay as they are, so say in w31/416 which of its paths this milestone removed.
@@ -48,8 +61,8 @@ The note's premise holds at `origin/main` `6ad70960fa`:
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/037](../done/037.md) (found by w22/m605 t001, Run K, 2026-11-24, checklist class 13) on 2026-12-05 by `/loopx w22`.
-- **Goal linkage:** Render parity is the top product principle ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)). Render's Terraform provider is graded in [the checklist](../../../docs/terraform-compatibility-checklist.md#failure-classes), and class 13 is the only bex-side failure Run K found. ADR018's Terraform row stays ◐ until w22/037 and w22/038 close.
+- **Source:** promoted from inbox note [w22/037](../037.md) (found by w22/m605 t001, Run K, 2026-11-24, checklist class 13) on 2026-12-05 by `/loopx w22`.
+- **Goal linkage:** Render parity is the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). Render's Terraform provider is graded in [the checklist](../../../../docs/terraform-compatibility-checklist.md#failure-classes), and class 13 is the only bex-side failure Run K found. ADR018's Terraform row stays ◐ until w22/037 and w22/038 close.
 - **Expected outcome:** Terraform, the Render CLI, MCP agents and scripts that change a service and deploy it in quick succession get Render's immediate 200. They no longer get a 503 that leaves the service half changed, and the queued deploy still runs and goes live.
 - **Why now:** the provider's own `TestWebServiceResource_RuntimeUpdate` passed in Run H and has failed since w6/163 and #230 (2026-11-23). Any client that deploys and then saves settings inside one build's length meets it, on production as on a dev stack.
 - **Render parity task:** included (t004). The behavior is served on REST (`PATCH /v1/services/{id}`), MCP (`update_service`) and GraphQL (the dashboard's Update Source save), all through `apps.Service`.
