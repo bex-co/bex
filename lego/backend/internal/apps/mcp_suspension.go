@@ -117,11 +117,12 @@ func (s *Service) resumeServiceMCP(ctx context.Context, in serviceArgs) (suspens
 }
 
 // suspensionServiceID trims raw and refuses, before the lookup, a blank id and
-// a Postgres or Key Value id, as Render's tools do.
+// a Postgres or Key Value id, as Render's tools do: a 400 that reads as
+// Render's sentence alone, with no "bad request: " lead (w5/204).
 func suspensionServiceID(raw string) (string, error) {
 	id := strings.TrimSpace(raw)
 	if id == "" {
-		return "", fmt.Errorf("%w: serviceId is empty. Pass the ID of the service; list_services returns it", core.ErrBadRequest)
+		return "", core.BadRequestSentence("serviceId is empty. Pass the ID of the service; list_services returns it")
 	}
 	var datastore string
 	switch kind, _ := ids.KindOf(id); kind {
@@ -132,10 +133,10 @@ func suspensionServiceID(raw string) (string, error) {
 	default:
 		return id, nil
 	}
-	return "", fmt.Errorf("%w: %s is %s, not a service. suspend_service and resume_service work on web "+
-		"services, private services, background workers, static sites, and cron jobs. Suspend or resume "+
-		"a datastore with suspend_postgres, resume_postgres, suspend_keyvalue or resume_keyvalue",
-		core.ErrBadRequest, id, datastore)
+	return "", core.BadRequestSentence(fmt.Sprintf("%s is %s, not a service. suspend_service and resume_service "+
+		"work on web services, private services, background workers, static sites, and cron jobs. Suspend or "+
+		"resume a datastore with suspend_postgres, resume_postgres, suspend_keyvalue or resume_keyvalue",
+		id, datastore))
 }
 
 // alreadySuspendedResult reports a service suspended before this call, with
@@ -157,21 +158,22 @@ func alreadySuspendedResult(v AppView) suspensionResult {
 // resume does not lift. A resume lifts the user's suspension and a crash
 // loop's; it does not lift a billing hold, or a suspender this code does not
 // know, so a kind added later is refused until someone decides how a resume
-// handles it.
+// handles it. The refusal is a 409 that reads as Render's sentence alone, with
+// no "conflict: " lead (w5/204).
 func resumeBlocked(v AppView, suspenders []string) error {
 	if !slices.Contains(suspenders, core.SuspenderUser) {
-		return fmt.Errorf("%w: service %s is suspended, but not by a user. resume_service only resumes a "+
-			"service that a user suspended, so nothing was changed. %s",
-			core.ErrConflict, toRenderService(v).ID, explainSuspenders(v, suspenders))
+		return core.ConflictSentence(fmt.Sprintf("service %s is suspended, but not by a user. resume_service "+
+			"only resumes a service that a user suspended, so nothing was changed. %s",
+			toRenderService(v).ID, explainSuspenders(v, suspenders)))
 	}
 	held := slices.DeleteFunc(slices.Clone(suspenders), func(suspender string) bool {
 		return suspender == core.SuspenderUser || suspender == core.SuspenderCrashLoop
 	})
 	if len(held) > 0 {
-		return fmt.Errorf("%w: service %s was suspended by a user and also by bex. resume_service would not "+
-			"bring it back while bex's suspension is in place, so nothing was changed. %s Once that is "+
-			"resolved, call resume_service again.",
-			core.ErrConflict, toRenderService(v).ID, explainSuspenders(v, held))
+		return core.ConflictSentence(fmt.Sprintf("service %s was suspended by a user and also by bex. "+
+			"resume_service would not bring it back while bex's suspension is in place, so nothing was "+
+			"changed. %s Once that is resolved, call resume_service again.",
+			toRenderService(v).ID, explainSuspenders(v, held)))
 	}
 	return nil
 }

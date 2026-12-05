@@ -18,6 +18,7 @@ package apps
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -107,18 +108,30 @@ func TestMCPSuspensionAnswersRendersFourStatuses(t *testing.T) {
 // TestMCPSuspensionRefusesWhatRendersRefuses (w5/m774): a blank serviceId and
 // a Postgres or Key Value id are refused before the lookup, and a resume no
 // user suspended is refused with what lifts each hold, all without a write.
+// Each refusal is the sentence alone, as Render's tool error is, with no
+// "bad request: " or "conflict: " in front (w5/204).
 func TestMCPSuspensionRefusesWhatRendersRefuses(t *testing.T) {
+	notAService := func(id, kind string) string {
+		return id + " is " + kind + ", not a service. suspend_service and resume_service work on web services, " +
+			"private services, background workers, static sites, and cron jobs. Suspend or resume a datastore " +
+			"with suspend_postgres, resume_postgres, suspend_keyvalue or resume_keyvalue"
+	}
+	postgres, keyValue := ids.New(ids.Postgres), ids.New(ids.KeyValue)
 	for _, tc := range []struct{ name, id, want string }{
 		{"blank", "  ", "serviceId is empty. Pass the ID of the service; list_services returns it"},
-		{"postgres", ids.New(ids.Postgres), "is a Postgres database, not a service"},
-		{"key value", ids.New(ids.KeyValue), "is a Key Value instance, not a service"},
+		{"postgres", postgres, notAService(postgres, "a Postgres database")},
+		{"key value", keyValue, notAService(keyValue, "a Key Value instance")},
 	} {
 		for _, tool := range []string{"suspend_service", "resume_service"} {
 			t.Run(tc.name+"/"+tool, func(t *testing.T) {
-				if got := suspensionRefusal(t, oneWebService(t), tool, tc.id); !strings.Contains(got, tc.want) {
+				if got := suspensionRefusal(t, oneWebService(t), tool, tc.id); got != tc.want {
 					t.Errorf("%s(%q) = %q, want %q", tool, tc.id, got, tc.want)
 				}
 			})
+		}
+		// Still a 400 to the status mapping and IsPublicError.
+		if _, err := suspensionServiceID(tc.id); !errors.Is(err, core.ErrBadRequest) || !core.IsPublicError(err) {
+			t.Errorf("suspensionServiceID(%q) = %v, want a public ErrBadRequest", tc.id, err)
 		}
 	}
 
@@ -134,20 +147,26 @@ func TestMCPSuspensionRefusesWhatRendersRefuses(t *testing.T) {
 		suspender  string
 		explaining string
 	}{
-		{"free hours", held(core.AnnotFreeHoursSuspended, "2026-12"), "billing", "monthly Free instance hours"},
-		{"bandwidth", held(core.AnnotBandwidthSuspended, "2026-12"), "billing", "outbound bandwidth its plan includes"},
-		{"unpaid invoice", held(core.AnnotBillingEnforcement, "enf-1"), "billing", "unpaid invoice"},
-		{"crash loop", held(core.AnnotCrashLoopSuspended, "2026-12-01T00:00:00Z"), "stuck_crashlooping", "Find the crash with list_logs"},
+		{"free hours", held(core.AnnotFreeHoursSuspended, "2026-12"), "billing", "bex suspended it because the " +
+			"workspace has used its monthly Free instance hours. Free web services resume at the start of next " +
+			"month, or the user can move it to a paid plan in the bex Dashboard to run it now."},
+		{"bandwidth", held(core.AnnotBandwidthSuspended, "2026-12"), "billing", "bex suspended it because the " +
+			"workspace has used the outbound bandwidth its plan includes this month. Its services resume at the " +
+			"start of next month, or the user can add a payment method in the bex Dashboard to run them now."},
+		{"unpaid invoice", held(core.AnnotBillingEnforcement, "enf-1"), "billing", "bex suspended it for a " +
+			"billing reason, such as an unpaid invoice. The user has to fix the workspace's billing in the bex Dashboard."},
+		{"crash loop", held(core.AnnotCrashLoopSuspended, "2026-12-01T00:00:00Z"), "stuck_crashlooping", "bex " +
+			"suspended it because it kept crashing. Find the crash with list_logs, then the user can resume it " +
+			"from the bex Dashboard."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &loggingStore{recordingStore: &recordingStore{}}
 			svc, cl := newService(st, tc.app)
 
 			refusal := suspensionRefusal(t, svc, "resume_service", "srv-1")
-			for _, want := range []string{"suspended, but not by a user", "nothing was changed", tc.suspender + ": ", tc.explaining} {
-				if !strings.Contains(refusal, want) {
-					t.Errorf("resume_service = %q, want %q", refusal, want)
-				}
+			if want := "service srv-1 is suspended, but not by a user. resume_service only resumes a service " +
+				"that a user suspended, so nothing was changed. Suspended by " + tc.suspender + ": " + tc.explaining; refusal != want {
+				t.Errorf("resume_service = %q, want %q", refusal, want)
 			}
 			// suspend_service reports who holds it, and does not offer resume_service.
 			got := suspensionCall(t, svc, "suspend_service", "srv-1")
@@ -173,27 +192,39 @@ func oneWebService(t *testing.T) *Service {
 // beside a hold a resume does not lift (billing, or a suspender bex does not
 // know) is refused with that hold's explanation, as Render's resumeBlocked
 // refuses one; a crash loop beside the user's is lifted with it.
+// The refusal is the sentence alone, with no "conflict: " in front, and still a
+// 409 (w5/204).
 func TestResumeBlockedNamesTheHoldBesideTheUser(t *testing.T) {
 	v := AppView{ID: "srv-1", Name: "web", Suspended: true}
+	const (
+		notByAUser = "service srv-1 is suspended, but not by a user. resume_service only resumes a service that " +
+			"a user suspended, so nothing was changed. "
+		besideBex = "service srv-1 was suspended by a user and also by bex. resume_service would not bring it " +
+			"back while bex's suspension is in place, so nothing was changed. "
+		again = " Once that is resolved, call resume_service again."
+	)
 	for _, tc := range []struct {
 		suspenders []string
 		want       string
 	}{
 		{[]string{"user"}, ""},
 		{[]string{"user", "stuck_crashlooping"}, ""},
-		{[]string{"user", "billing"}, "billing: bex suspended it for a billing reason"},
-		{[]string{"user", "admin"}, "admin: this server does not know this kind of suspension"},
-		{[]string{"admin"}, "suspended, but not by a user"},
-		{nil, "bex does not report who suspended it"},
+		{[]string{"user", "billing"}, besideBex + "Suspended by billing: bex suspended it for a billing reason, such " +
+			"as an unpaid invoice. The user has to fix the workspace's billing in the bex Dashboard." + again},
+		{[]string{"user", "admin"}, besideBex + "Suspended by admin: this server does not know this kind of " +
+			"suspension. Check the service in the bex Dashboard." + again},
+		{[]string{"admin"}, notByAUser + "Suspended by admin: this server does not know this kind of suspension. " +
+			"Check the service in the bex Dashboard."},
+		{nil, notByAUser + "bex does not report who suspended it. Check the service in the bex Dashboard."},
 	} {
 		err := resumeBlocked(v, tc.suspenders)
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("resumeBlocked(%v) = %v, want nil", tc.suspenders, err)
-		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+		case tc.want != "" && (err == nil || err.Error() != tc.want):
 			t.Errorf("resumeBlocked(%v) = %v, want %q", tc.suspenders, err, tc.want)
-		case tc.want != "" && len(tc.suspenders) > 1 && strings.Contains(err.Error(), "user: "):
-			t.Errorf("resumeBlocked(%v) = %v, want only the hold beside the user explained", tc.suspenders, err)
+		case tc.want != "" && (!errors.Is(err, core.ErrConflict) || !core.IsPublicError(err)):
+			t.Errorf("resumeBlocked(%v) = %v, want a public ErrConflict", tc.suspenders, err)
 		}
 	}
 }

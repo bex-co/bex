@@ -231,18 +231,32 @@ var (
 	ErrShellUnavailable error = NewUnavailableError("SHELL_UNAVAILABLE", "web shell transport not configured", nil)
 )
 
-// unavailableErr carries its own message while reporting membership in the
-// ErrUnavailable class. It is a pointer type so two sentinels that happen to
-// share a message stay distinct under errors.Is, exactly like errors.New.
-type unavailableErr struct{ msg string }
+// sentenceErr is an error whose text is its message alone while it reports
+// membership in its sentinel's class: errors.Is, WriteErr's status and
+// IsPublicError treat it as that sentinel, but its text does not lead with the
+// sentinel's ("bad request: ", "conflict: "), and it carries no code for
+// MCPError to put in front. It is a pointer type so two sentinels that happen
+// to share a message stay distinct under errors.Is, exactly like errors.New.
+type sentenceErr struct {
+	sentinel error
+	msg      string
+}
 
-func (e *unavailableErr) Error() string { return e.msg }
-func (e *unavailableErr) Unwrap() error { return ErrUnavailable }
+func (e *sentenceErr) Error() string { return e.msg }
+func (e *sentenceErr) Unwrap() error { return e.sentinel }
 
 // Unavailable declares a "dependency not wired" sentinel that WriteErr answers
 // with 503. A feature package uses it for its own sentinel instead of a local
 // response shim, since core (a leaf) cannot import the feature to name it.
-func Unavailable(msg string) error { return &unavailableErr{msg: msg} }
+func Unavailable(msg string) error { return &sentenceErr{sentinel: ErrUnavailable, msg: msg} }
+
+// BadRequestSentence is a 400 whose text is msg alone, with no "bad request: ".
+// An MCP tool that answers Render's MCP server's own sentence uses it: an
+// agent reads that sentence word for word (w5/204).
+func BadRequestSentence(msg string) error { return &sentenceErr{sentinel: ErrBadRequest, msg: msg} }
+
+// ConflictSentence is BadRequestSentence's 409, with no "conflict: ".
+func ConflictSentence(msg string) error { return &sentenceErr{sentinel: ErrConflict, msg: msg} }
 
 // constErr is a comparable string error for fixed messages (config refusals,
 // upstream "not found" summaries) — like the standard library's errors.New but
