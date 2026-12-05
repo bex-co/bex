@@ -2656,9 +2656,9 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	return srv
 }
 
-// mcpRenderEnvVarEntries drops the keys an envVars entry's schema does not
-// declare from a call to a tool that shares Render's name, whose reader
-// ignores them, before the SDK validates the call (w5/212).
+// mcpRenderEnvVarEntries drops the keys an envVars or manualEnvVars entry's
+// schema does not declare from a call to a tool that shares Render's name,
+// whose reader ignores them, before the SDK validates the call (w5/212).
 func mcpRenderEnvVarEntries(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {

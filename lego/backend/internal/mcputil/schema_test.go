@@ -102,6 +102,13 @@ type renderToolArgs struct {
 	} `json:"envVars,omitempty"`
 }
 
+type renderManualEnvVarArgs struct {
+	BlueprintID   string `json:"blueprintId"`
+	ManualEnvVars []struct {
+		Key string `json:"key"`
+	} `json:"manualEnvVars,omitempty"`
+}
+
 // registered is the tool as AddTool hands it to the SDK.
 func registered(name string, schema any) *mcp.Tool {
 	tool := &mcp.Tool{Name: name, InputSchema: schema}
@@ -110,6 +117,16 @@ func registered(name string, schema any) *mcp.Tool {
 			return nil, nil, nil
 		})
 	return tool
+}
+
+// registeredManualEnvVars is registered for a tool taking a manualEnvVars
+// entry list, as approve_blueprint does.
+func registeredManualEnvVars(name string) {
+	tool := &mcp.Tool{Name: name}
+	mcputil.AddTool(mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil), tool,
+		func(context.Context, *mcp.CallToolRequest, renderManualEnvVarArgs) (*mcp.CallToolResult, any, error) {
+			return nil, nil, nil
+		})
 }
 
 // TestAddToolOpensTheTopLevelOfARenderTool is w5/211: a tool named as Render's
@@ -149,11 +166,15 @@ func TestAddToolOpensTheTopLevelOfARenderTool(t *testing.T) {
 
 // TestDropUndeclaredEnvVarKeys is w5/212: a call to a tool sharing Render's
 // name loses the keys its envVars entry schema does not declare, as Render's
-// reader ignores them; an entry that is no object stays for the schema to
-// refuse, and any other call is handed back as it came.
+// reader ignores them — and the same for a manualEnvVars entry on a tool
+// sharing Render's name, as its reader takes the entry's serviceType/
+// serviceName/key/value the same unchecked way; an entry that is no object
+// stays for the schema to refuse, and any other call is handed back as it
+// came.
 func TestDropUndeclaredEnvVarKeys(t *testing.T) {
 	registered("update_environment_variables", nil)
 	registered("update_env_vars", nil)
+	registeredManualEnvVars("approve_blueprint")
 	for _, tc := range []struct {
 		tool, args, want string
 	}{
@@ -162,6 +183,10 @@ func TestDropUndeclaredEnvVarKeys(t *testing.T) {
 		{"update_environment_variables", `{"serviceId":"s","envVars":"A=1"}`, ""},
 		{"update_environment_variables", `{"serviceId":"s"}`, ""},
 		{"update_env_vars", `{"serviceId":"s","envVars":[{"key":"A","secret":true}]}`, ""},
+		{"approve_blueprint", `{"blueprintId":"b","manualEnvVars":[{"key":"A","value":"1","sync":false},"A=1",null,{"key":"B"}]}`, `{"blueprintId":"b","manualEnvVars":[{"key":"A"},"A=1",null,{"key":"B"}]}`},
+		{"approve_blueprint", `{"blueprintId":"b","manualEnvVars":[{"key":"A"}]}`, ""},
+		{"approve_blueprint", `{"blueprintId":"b","manualEnvVars":"A=1"}`, ""},
+		{"approve_blueprint", `{"blueprintId":"b"}`, ""},
 	} {
 		want, wantDropped := tc.want, true
 		if want == "" { // handed back as it came
