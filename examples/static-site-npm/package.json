@@ -1,0 +1,6 @@
+{
+  "name": "static-site-npm",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A static site with no build command whose root directory holds a package.json: Render installs its dependencies before it publishes public/ (w6/m786)."
+}

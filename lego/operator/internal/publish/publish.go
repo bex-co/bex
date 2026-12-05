@@ -230,6 +230,15 @@ func (o Options) srcDir() string {
 	return path.Join(o.RootDir, o.PublishPath)
 }
 
+// PublishesRoot reports whether a static site's publish path is its service
+// root directory itself; an unset path says nothing. Installed dependencies
+// would be published with such a site, so neither the native static build
+// nor a direct publish's hand-over installs them (w8/m86, w6/m786).
+func PublishesRoot(publishPath string) bool {
+	publishPath = strings.TrimSpace(publishPath)
+	return publishPath != "" && path.Clean("/"+publishPath) == "/"
+}
+
 // imagePullSecrets returns the imagePullSecrets the publish pod carries so its
 // extract initContainer authenticates the pull of o.Image from an auth-enabled
 // registry (w7/m8). o.Image is always the in-cluster build output, so there is
@@ -265,6 +274,12 @@ const (
 	// PhaseFailed: the Job failed (or its deadline reaped it). Message carries
 	// the surfaced reason.
 	PhaseFailed Phase = "failed"
+	// PhaseHandedOver: a direct publish's clone found a dependency manifest
+	// in the site's root directory and uploaded nothing (w6/m786). Render
+	// installs such a site's dependencies before it publishes, so the
+	// reconciler builds the release natively instead, with no build command.
+	// StartedAt is when the clone step started, the start of that build.
+	PhaseHandedOver Phase = "handed-over"
 )
 
 // Observation is Ensure's non-blocking result: what the publish Job currently
@@ -280,7 +295,8 @@ type Observation struct {
 	UserError bool
 	// StartedAt/FinishedAt are a failed direct publish's clone window (see
 	// cloneWindow), the build bex-api reports when it never saw the clone
-	// running (w32/034). Zero when no pod recorded a finished clone step.
+	// running (w32/034). Zero when no pod recorded a finished clone step. A
+	// hand-over (PhaseHandedOver) carries its clone's start alone.
 	StartedAt  time.Time
 	FinishedAt time.Time
 }
@@ -301,9 +317,20 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 	}
 
 	owned := execution.ArtifactIdentity{Name: o.AppID, UID: o.AppUID, Workspace: o.Workspace, Namespace: o.AppNamespace}
-	cur, _, err := execution.EnsureOwnedJob(ctx, o.Client, PublishJob(o), owned, "publish")
+	want := PublishJob(o)
+	cur, _, err := execution.EnsureOwnedJob(ctx, o.Client, want, owned, "publish")
 	if err != nil {
 		return Observation{}, err
+	}
+	if stageStep(cur) != stageStep(want) {
+		// The revision's name holds a Job that stages another way: the clone
+		// of a release handed over to the native build (w6/m786), whose
+		// publish now extracts the built image. Remove it, and the next pass
+		// creates this publish's own Job.
+		if err := o.Client.Delete(ctx, cur, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
+			return Observation{}, fmt.Errorf("publish: delete job %s staged by %s: %w", cur.Name, stageStep(cur), err)
+		}
+		return Observation{Phase: PhasePublishing}, nil
 	}
 	switch {
 	case execution.JobHasCondition(cur, batchv1.JobComplete):
@@ -314,6 +341,11 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		pods, err := jobPods(ctx, o.Client, cur)
 		if err != nil {
 			pods = nil
+		}
+		// The hand-over is the only rule of a clone Job's pod failure
+		// policy, so the Job's reason says it even once its pod is gone.
+		if started, ok := handedOver(pods); o.Repo != "" && (ok || execution.JobFailedReason(cur) == batchv1.JobReasonPodFailurePolicy) {
+			return Observation{Phase: PhaseHandedOver, StartedAt: started}, nil
 		}
 		msg, userErr := failureMessage(cur, pods)
 		obs := Observation{Phase: PhaseFailed, Message: msg, UserError: userErr}
@@ -342,6 +374,9 @@ func cloneProgress(ctx context.Context, cl client.Client, job *batchv1.Job) Obse
 	if len(pods) == 0 {
 		return Observation{Phase: PhaseWaiting, Message: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedCapacityPod)}
 	}
+	if started, ok := handedOver(pods); ok {
+		return Observation{Phase: PhaseHandedOver, StartedAt: started}
+	}
 	placed := false
 	for i := range pods {
 		for _, cs := range pods[i].Status.InitContainerStatuses {
@@ -355,6 +390,28 @@ func cloneProgress(ctx context.Context, cl client.Client, job *batchv1.Job) Obse
 		return Observation{Phase: PhaseCloning}
 	}
 	return Observation{Phase: PhaseWaiting, Message: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedCapacityNoNode)}
+}
+
+// handedOver reports whether a pod's clone step exited with
+// installHandoverExit, and when that step started.
+func handedOver(pods []corev1.Pod) (time.Time, bool) {
+	for i := range pods {
+		for _, cs := range pods[i].Status.InitContainerStatuses {
+			if term := cs.State.Terminated; cs.Name == cloneStep && term != nil && term.ExitCode == installHandoverExit {
+				return term.StartedAt.Time, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+// stageStep names the step that stages a publish Job's site: clone, extract
+// or fetch.
+func stageStep(job *batchv1.Job) string {
+	if steps := job.Spec.Template.Spec.InitContainers; len(steps) > 0 {
+		return steps[0].Name
+	}
+	return ""
 }
 
 // jobNameLabel is the label the Job controller stamps on every pod it creates.
@@ -422,6 +479,13 @@ func cloneWindow(pods []corev1.Pod) (start, finish time.Time) {
 // it cannot be mistaken for a platform fault. A missing root or publish
 // directory has its own code, missingDirectoryExit.
 const userSourceExit = 66
+
+// installHandoverExit is the exit code of a direct publish's clone that found
+// a dependency manifest in the site's root directory (w6/m786): it stages and
+// uploads nothing, and the reconciler builds the release natively, which
+// installs the dependencies as Render does. Not a failure, and no tool the
+// steps run exits with it either.
+const installHandoverExit = 67
 
 // missingDirectoryExit is the exit code of a publish step that found no root
 // directory (w6/219) or no publish directory (w8/395): user source too, but
@@ -603,11 +667,20 @@ func PublishJob(o Options) *batchv1.Job {
 	// built image (extract) or straight from a git checkout (direct publish).
 	var stage corev1.Container
 	var pullSecrets []corev1.LocalObjectReference
+	var failurePolicy *batchv1.PodFailurePolicy
 	switch {
 	case o.SourcePrefix != "":
 		stage = fetchContainer(o, awsImage, uploadEnv)
 	case o.Image == "":
 		stage = cloneContainer(o)
+		// A hand-over is the clone's answer, not a fault: no second attempt
+		// clones again (w6/m786).
+		failurePolicy = &batchv1.PodFailurePolicy{Rules: []batchv1.PodFailurePolicyRule{{
+			Action: batchv1.PodFailurePolicyActionFailJob,
+			OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+				ContainerName: new(cloneStep), Operator: batchv1.PodFailurePolicyOnExitCodesOpIn, Values: []int32{installHandoverExit},
+			},
+		}}}
 	default:
 		stage = extractContainer(o)
 		// The extract initContainer pulls o.Image (the just-built Zot image) —
@@ -669,6 +742,7 @@ func PublishJob(o Options) *batchv1.Job {
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoff,
+			PodFailurePolicy:        failurePolicy,
 			ActiveDeadlineSeconds:   &deadline,
 			TTLSecondsAfterFinished: &ttl,
 			Template: corev1.PodTemplateSpec{
@@ -813,8 +887,14 @@ const cloneStep = "clone"
 // as configured: a root directory in Render's line for it, then the line its
 // native builder writes when its cd fails, as Render's logs show them
 // (w6/219); a publish directory in Render's sentence, not joined to the root
-// directory (w8/395).
+// directory (w8/395). Between the two, a root directory holding a
+// package.json or a Gemfile hands the release over (installHandoverExit,
+// w6/m786): Render installs a static site's dependencies before it reports
+// its publish directory (Anaxagorius/S.I.R.E.#24). The publish Job installs
+// nothing itself, since that would run the tenant's install scripts with its
+// environment and secret files on the publish plane.
 var cloneDirectoryChecks = `cd "/work/$ROOT_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + doubleQuoted(renderlog.MissingRootDirectory("$ROOT_DIR")) + `" "` + doubleQuoted(renderlog.RootDirectoryCdFailure("$ROOT_DIR")) + `"
+if [ -n "$INSTALL_HANDOVER" ] && { [ -f package.json ] || [ -f Gemfile ]; }; then fail ` + strconv.Itoa(installHandoverExit) + ` "the root directory holds a dependency manifest, so the site builds to install its dependencies"; fi
 cd "/work/$SRC_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + MissingDirectoryHead + `$PUBLISH_PATH` + MissingDirectoryEnd + `"`
 
 // doubleQuoted is text as the inside of a double-quoted shell word: its
@@ -870,6 +950,11 @@ cp -a . ` + outMount + `/ || fail $? "the publish directory \"$SRC_DIR\" exists 
 		{Name: "ROOT_DIR", Value: o.RootDir},
 		{Name: "SRC_DIR", Value: o.srcDir()},
 		{Name: "PUBLISH_PATH", Value: o.PublishPath},
+	}
+	// A site publishing its root directory keeps the direct publish whatever
+	// it holds: installed modules would be published with it.
+	if !PublishesRoot(o.PublishPath) {
+		env = append(env, corev1.EnvVar{Name: "INSTALL_HANDOVER", Value: "1"})
 	}
 	if o.CloneSecret != "" {
 		env = append(env, corev1.EnvVar{

@@ -1,0 +1,15 @@
+# render.yaml — static_site with no build command whose root directory holds a
+# package.json. As on Render, its dependencies are installed before the publish
+# directory is published as-is: the build log reads
+# `==> Installing dependencies with npm...` and npm's output, then
+# `==> Empty build command; skipping build` (w6/m786,
+# docs/ADR029-static-sites.md). Without the package.json it would publish
+# straight from its clone, as examples/static-site does.
+services:
+  - name: static-site-npm
+    type: web
+    runtime: static
+    repo: https://github.com/bex-co/bex # replace with your fork/checkout
+    rootDir: examples/static-site-npm
+    branch: main
+    staticPublishPath: public

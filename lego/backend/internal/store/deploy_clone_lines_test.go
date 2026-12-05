@@ -31,7 +31,8 @@ import (
 // release's own open row, on the same pass that records the row's start and
 // before it, so the deploy log never reads `==> Building from` beside the
 // clone's own lines. A record of another release never stamps a row, the
-// first record stands, and a closed row keeps what it had.
+// first record stands but for a build's over a narration (w6/m786), and a
+// closed row keeps what it had.
 func TestReconcilerCopiesTheReleasesCloneLinesOntoItsOwnRow(t *testing.T) {
 	ctx := context.Background()
 	m := newMemStore()
@@ -65,6 +66,20 @@ func TestReconcilerCopiesTheReleasesCloneLinesOntoItsOwnRow(t *testing.T) {
 	app.Status.CloneLines.Writer = appv1alpha1.CloneLinesNarration
 	if got := pass("dep-2").CloneLines; got != appv1alpha1.CloneLinesBuild {
 		t.Fatalf("a later record rewrote the row's to %q", got)
+	}
+
+	// w6/m786: a direct publish that handed its release to the native
+	// build (its root directory holds a dependency manifest) restamps its
+	// narrated row build, so the log reads the build's own clone lines alone.
+	app.Status.CloneLines = &appv1alpha1.CloneLinesStatus{Generation: 3, Writer: appv1alpha1.CloneLinesNarration}
+	app.Generation, app.Status.ReleaseGeneration = 3, 3
+	app.Status.Conditions[0].ObservedGeneration = 3
+	if got := pass("dep-3").CloneLines; got != appv1alpha1.CloneLinesNarration {
+		t.Fatalf("the direct publish's row = %q, want %q", got, appv1alpha1.CloneLinesNarration)
+	}
+	app.Status.CloneLines.Writer = appv1alpha1.CloneLinesBuild
+	if got := pass("dep-3").CloneLines; got != appv1alpha1.CloneLinesBuild {
+		t.Fatalf("the handed-over row = %q, want the build's %q", got, appv1alpha1.CloneLinesBuild)
 	}
 
 	closed := time.Now()

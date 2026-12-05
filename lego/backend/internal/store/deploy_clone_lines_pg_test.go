@@ -30,7 +30,8 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
-// w6/m771: an open row takes how its release was cloned once, the deploy read
+// w6/m771: an open row takes how its release was cloned once (a build's
+// record over a narration aside, w6/m786), the deploy read
 // carries it back, a row with no record reads "", a terminal row keeps what
 // it had, and none of it touches updated_at.
 func TestPGDeployCloneLinesStampsAnOpenRowOnce(t *testing.T) {
@@ -80,10 +81,16 @@ func TestPGDeployCloneLinesStampsAnOpenRowOnce(t *testing.T) {
 	}
 
 	set(appv1alpha1.CloneLinesNarration)
+	if got := read().CloneLines; got != appv1alpha1.CloneLinesNarration {
+		t.Fatalf("clone lines = %q, want the first record %q", got, appv1alpha1.CloneLinesNarration)
+	}
+	// w6/m786: a direct publish that handed its release to the native build
+	// gives way to the build's record, which then stands.
 	set(appv1alpha1.CloneLinesBuild)
+	set(appv1alpha1.CloneLinesNarration)
 	d := read()
-	if d.CloneLines != appv1alpha1.CloneLinesNarration {
-		t.Fatalf("clone lines = %q, want the first record %q", d.CloneLines, appv1alpha1.CloneLinesNarration)
+	if d.CloneLines != appv1alpha1.CloneLinesBuild {
+		t.Fatalf("clone lines = %q, want the build's %q over the narration", d.CloneLines, appv1alpha1.CloneLinesBuild)
 	}
 	if !d.UpdatedAt.Equal(before.UpdatedAt) {
 		t.Errorf("the record moved updated_at from %v to %v", before.UpdatedAt, d.UpdatedAt)

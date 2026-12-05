@@ -929,7 +929,8 @@ type Store interface {
 	// appv1alpha1.MaxReleaseRolloutAppStarts. Ignored once the row is terminal.
 	SetDeployRollout(ctx context.Context, id string, rollout DeployRollout) error
 	// SetDeployCloneLines copies how the operator cloned an OPEN deploy's
-	// release onto its row (w6/m771), once. Ignored once the row is terminal.
+	// release onto its row (w6/m771), once, or a build's over a narration
+	// (cloneLinesTakes, w6/m786). Ignored once the row is terminal.
 	SetDeployCloneLines(ctx context.Context, id, writer string) error
 	// SetDeployPreDeployRun copies the operator's record of an OPEN deploy's
 	// pre-deploy step onto its row (w32/m572): the start, command and launch
@@ -3758,17 +3759,37 @@ func (s *PGStore) SetDeployRollout(ctx context.Context, id string, rollout Deplo
 }
 
 // SetDeployCloneLines stamps an open row with how the operator cloned its
-// release (appv1alpha1.CloneLinesStatus.Writer, w6/m771), once: the first
-// record stands, like the rollout's start. Like SetDeployRollout it leaves
-// updated_at alone and skips a terminal row.
+// release (appv1alpha1.CloneLinesStatus.Writer, w6/m771): the first record
+// stands, like the rollout's start, except that a direct publish's narration
+// gives way to the build it handed its release to (cloneLinesTakes, w6/m786).
+// Like SetDeployRollout it leaves updated_at alone and skips a terminal row.
 func (s *PGStore) SetDeployCloneLines(ctx context.Context, id, writer string) error {
 	if writer == "" {
 		return nil
 	}
 	_, err := s.Pool.Exec(ctx,
-		`UPDATE deploys SET clone_lines = $2 WHERE id = $1 AND finished_at IS NULL AND clone_lines IS NULL`,
-		id, writer)
+		`UPDATE deploys SET clone_lines = $2 WHERE id = $1 AND finished_at IS NULL AND (clone_lines IS NULL OR clone_lines = $3)`,
+		id, writer, cloneLinesReplaced(writer))
 	return classify("deploy clone lines", err)
+}
+
+// cloneLinesTakes reports whether a deploy row whose clone lines record is
+// have takes writer's (w6/m771): its first record, or a build's over a direct
+// publish's narration. The direct publish of a static site whose root
+// directory holds a dependency manifest hands its release to the native
+// build, whose clone writes Render's clone lines itself (w6/m786), so the
+// row's log stops narrating them. Nothing else rewrites a record.
+func cloneLinesTakes(have, writer string) bool {
+	return writer != "" && (have == "" || have == cloneLinesReplaced(writer))
+}
+
+// cloneLinesReplaced is the record writer's record replaces on a row, ""
+// for none: a build replaces the narration.
+func cloneLinesReplaced(writer string) string {
+	if writer == appv1alpha1.CloneLinesBuild {
+		return appv1alpha1.CloneLinesNarration
+	}
+	return ""
 }
 
 // DeployPreDeployRun is the operator's record of a deploy's pre-deploy step

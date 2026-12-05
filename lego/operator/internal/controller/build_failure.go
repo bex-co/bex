@@ -133,6 +133,11 @@ func stampBuildRun(app *appv1alpha1.App, start, finish time.Time) {
 	if start.IsZero() || finish.IsZero() {
 		return
 	}
+	// A release the direct publish handed over began its build with that
+	// publish's clone (w6/m786).
+	if h := app.Status.InstallHandover; installHandedOver(app) && h.CloneStartedAt != nil && h.CloneStartedAt.Time.Before(start) {
+		start = h.CloneStartedAt.Time
+	}
 	app.Status.BuildRun = &appv1alpha1.BuildRunStatus{
 		Generation: releaseGeneration(app),
 		StartedAt:  start.UTC().Format(time.RFC3339),

@@ -46,6 +46,8 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	empty := "\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mEmpty build command; skipping build\x1b(B\x1b[m"
 	missingDir := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory dist does not exist!")
 	missingRoot := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, renderlog.MissingRootDirectory("web")+"\n"+renderlog.RootDirectoryCdFailure("web"))
+	// The native static build's own check, whose line its build log carries.
+	handedOverMissingDir := appv1alpha1.FormatBuildFailed("publish directory", "Publish directory dist does not exist!")
 	row := func(writer, status, reason, sha string) DeployProgress {
 		d := DeployProgress{ID: "dep-1", Status: status, Built: true, Repo: repo, Branch: "main", Commit: sha,
 			CreatedAt: base, StartedAt: base.Add(2 * time.Second), CloneLines: writer, FailureReason: reason}
@@ -84,6 +86,17 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			row(appv1alpha1.CloneLinesNarration, deployStatusCanceled, "", commit), []string{cloning}},
 		"a direct publish of an unresolved tip": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "live", "", ""), []string{cloning, empty}},
+		// w6/m786: a direct publish whose root directory holds a dependency
+		// manifest hands its release to the native build, and its row is
+		// restamped build: the build's log writes the clone lines, the
+		// install, the empty build command line and the publish directory's
+		// failure, so this log writes none of them.
+		"a release the direct publish handed to the build": {appv1alpha1.TypeStaticSite,
+			row(appv1alpha1.CloneLinesBuild, "live", "", commit), nil},
+		"a handed-over release missing its publish directory": {appv1alpha1.TypeStaticSite,
+			row(appv1alpha1.CloneLinesBuild, "build_failed", handedOverMissingDir, commit), nil},
+		"a handed-over release still building": {appv1alpha1.TypeStaticSite,
+			row(appv1alpha1.CloneLinesBuild, deployStatusBuildInProgress, "", commit), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			lines := progressLines(tc.d, progressContext{serviceType: tc.serviceType})
@@ -117,6 +130,9 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			}
 			if tc.d.FailureReason == missingRoot && at(lines, checkout) > at(lines, "==> "+renderlog.MissingRootDirectory("web")) {
 				t.Fatalf("the root directory line must come after the checkout: %q", lines)
+			}
+			if tc.d.FailureReason == handedOverMissingDir && slices.ContainsFunc(lines, func(e LogEntry) bool { return strings.Contains(e.Message, "Publish directory") }) {
+				t.Fatalf("the build's own publish directory line is written again: %q", lines)
 			}
 			if tc.d.Status == "live" && slices.Contains(tc.want, empty) && at(lines, empty) > at(lines, "==> Your site is live 🎉") {
 				t.Fatalf("the empty build command line must come before the live line: %q", lines)

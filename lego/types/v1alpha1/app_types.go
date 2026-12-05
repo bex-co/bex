@@ -2180,6 +2180,21 @@ type CloneLinesStatus struct {
 	Writer string `json:"writer"`
 }
 
+// InstallHandoverStatus records a release whose static site the direct
+// publish handed to the native static build (w6/m786): the site has no build
+// command, and its clone found a package.json or a Gemfile in its root
+// directory. Render installs such a site's dependencies before it publishes,
+// so the release builds natively with no build command, which installs them.
+type InstallHandoverStatus struct {
+	// Generation is the release generation that was handed over.
+	Generation int64 `json:"generation"`
+
+	// CloneStartedAt is when the direct publish's clone started, where the
+	// release's build began. A build that fails reports its window from it.
+	// +optional
+	CloneStartedAt *metav1.Time `json:"cloneStartedAt,omitempty"`
+}
+
 // MaxReleaseRolloutAppStarts bounds ReleaseRolloutStatus.AppStarts.
 const MaxReleaseRolloutAppStarts = 10
 
@@ -2722,6 +2737,13 @@ type AppStatus struct {
 	// release generation, like ReleaseRollout.
 	// +optional
 	CloneLines *CloneLinesStatus `json:"cloneLines,omitempty"`
+
+	// InstallHandover is the latest release whose direct static publish
+	// handed it to the native static build to install its dependencies
+	// (w6/m786). The release builds while it holds for that release's
+	// generation; any other release publishes directly again.
+	// +optional
+	InstallHandover *InstallHandoverStatus `json:"installHandover,omitempty"`
 
 	// ProtectedImageTag is the live-<generation> tag the operator last pushed
 	// for the serving release's image in the in-cluster registry, which

@@ -280,6 +280,7 @@ func TestStatusFingerprintNamesEveryStatusField(t *testing.T) {
 		"StoredImages":               "operator bookkeeping",
 		"ArtifactFingerprint":        "operator bookkeeping",
 		"ArtifactImage":              "operator bookkeeping",
+		"InstallHandover":            "operator bookkeeping; a hand-over reaches deploy rows through CloneLines and BuildRun (w6/m786)",
 		"BuildCacheGeneration":       "operator bookkeeping",
 		"StaticPrefix":               "operator bookkeeping",
 		"ReleaseFingerprint":         "operator bookkeeping",

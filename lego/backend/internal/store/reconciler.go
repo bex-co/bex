@@ -1209,8 +1209,9 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 	// w6/m771: how the operator cloned this row's own release. Stamped before
 	// the transition below can record the row's start, so the log of a row
 	// whose clone writes Render's clone lines never shows `==> Building from`
-	// beside them, not even for a pass.
-	if writer := cloneLinesFor(cur, open.Generation); writer != "" && open.CloneLines == "" {
+	// beside them, not even for a pass. A direct publish that handed its
+	// release to the build restamps the row build (w6/m786).
+	if writer := cloneLinesFor(cur, open.Generation); cloneLinesTakes(open.CloneLines, writer) {
 		if err := r.Store.SetDeployCloneLines(ctx, open.ID, writer); err != nil {
 			log.Printf("controlplane: set deploy clone lines %s: %v", open.ID, err)
 		}

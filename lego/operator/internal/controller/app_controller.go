@@ -1343,7 +1343,7 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	// the Deployment re-pulls it. An in-cluster BuildKit Job does the work — no
 	// docker daemon on the node.
 	buildNs := r.buildNamespace(app.Namespace)
-	builder := effectiveBuilder(app.Spec)
+	builder := sourceBuilder(app)
 
 	// Out of build minutes with no way to buy more (docs/ADR030 §13): start no
 	// new build this month, as Render stops pipeline tasks. A build already
@@ -1945,13 +1945,52 @@ const tenantImagePullPolicy = corev1.PullAlways
 // runtime, no explicit builder (a native one without a runtime only projects a
 // build command, so with none it builds nothing, w8/m59). Its publish Job clones the repo and uploads
 // rootDir/publishPath as-is (Render's no-build static site); any declared
-// build input keeps the build-then-extract path.
+// build input keeps the build-then-extract path. A release the publish handed
+// over because its root directory holds a dependency manifest builds instead
+// (installHandedOver, w6/m786).
 func directStaticPublish(app *appv1alpha1.App) bool {
 	return app.Spec.Type == appv1alpha1.TypeStaticSite &&
 		app.Spec.Image == "" && app.Spec.Repo != "" &&
 		app.Spec.DockerfilePath == "" && app.Spec.BuildCommand == "" &&
 		app.Spec.Runtime == "" &&
-		(app.Spec.Builder == "" || app.Spec.Builder == build.BuilderAuto || app.Spec.Builder == build.BuilderNative)
+		(app.Spec.Builder == "" || app.Spec.Builder == build.BuilderAuto || app.Spec.Builder == build.BuilderNative) &&
+		!installHandedOver(app)
+}
+
+// installHandedOver reports whether the direct publish of the release in
+// flight handed it to the native static build (status.installHandover,
+// w6/m786): its clone found a package.json or a Gemfile in the site's root
+// directory, and Render installs such a site's dependencies before it
+// publishes, build command or none. The release then builds natively with no
+// build command, whose install step installs them and whose log reads
+// Render's install lines and `==> Empty build command; skipping build`.
+func installHandedOver(app *appv1alpha1.App) bool {
+	h := app.Status.InstallHandover
+	return h != nil && h.Generation == releaseGeneration(app)
+}
+
+// sourceBuilder is the builder of the release's source build: the spec's
+// (effectiveBuilder), or the native static build, the one that installs a
+// static site's dependencies, for a release the direct publish handed over
+// (w6/m786).
+func sourceBuilder(app *appv1alpha1.App) string {
+	if installHandedOver(app) {
+		return build.BuilderNative
+	}
+	return effectiveBuilder(app.Spec)
+}
+
+// handOverInstall records that the direct publish handed the release in
+// flight over (installHandedOver), from a clone that started at cloneStarted.
+// The release's artifact is a build now, unresolved until it succeeds, so no
+// pass reads the release as a publish that is finishing.
+func handOverInstall(app *appv1alpha1.App, cloneStarted time.Time) {
+	rec := &appv1alpha1.InstallHandoverStatus{Generation: releaseGeneration(app)}
+	if !cloneStarted.IsZero() {
+		rec.CloneStartedAt = &metav1.Time{Time: cloneStarted}
+	}
+	app.Status.InstallHandover = rec
+	app.Status.ArtifactFingerprint, app.Status.ArtifactImage = "", ""
 }
 
 // effectiveBuilder keeps the App CR itself Render-compatible: direct CR users
@@ -5422,6 +5461,14 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 		r.setPhaseWith(ctx, app, appv1alpha1.PhaseBuilding, reasonBuilding, "Building the site from "+app.Spec.Repo, cloneStamped)
 	case publish.PhasePublishing:
 		r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reasonPublishing, publishingMessage, cloneStamped)
+	case publish.PhaseHandedOver:
+		// The site's root directory holds a dependency manifest, and nothing
+		// was uploaded (w6/m786). The next pass builds the release natively,
+		// still the same build to the deploy, whose clone lines its build
+		// then writes (recordBuildDispatch).
+		handOverInstall(app, obs.StartedAt)
+		r.setPhaseWith(ctx, app, appv1alpha1.PhaseBuilding, reasonBuilding, "Building the site from "+app.Spec.Repo, true)
+		return ctrl.Result{RequeueAfter: installHandoverRequeue}, nil
 	case publish.PhaseFailed:
 		if obs.UserError {
 			// The tenant's own source (a publish directory that does not exist,
@@ -5441,6 +5488,10 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 	// (Ensure is create/get, never a wait).
 	return ctrl.Result{RequeueAfter: publish.ObserveInterval}, nil
 }
+
+// installHandoverRequeue is how soon the pass after a hand-over
+// (publish.PhaseHandedOver) dispatches the release's build.
+const installHandoverRequeue = time.Second
 
 // failPublish records a terminal publication failure (w4/m155). Over a static
 // release that already served it is a deploy fact, not an outage: the failed

@@ -1754,6 +1754,27 @@ spec:
                   InitialDeployHookCompleted records that spec.initialDeployHook ran to
                   success, so no later release selects it again. Set only by the operator.
                 type: boolean
+              installHandover:
+                description: |-
+                  InstallHandover is the latest release whose direct static publish
+                  handed it to the native static build to install its dependencies
+                  (w6/m786). The release builds while it holds for that release's
+                  generation; any other release publishes directly again.
+                properties:
+                  cloneStartedAt:
+                    description: |-
+                      CloneStartedAt is when the direct publish's clone started, where the
+                      release's build began. A build that fails reports its window from it.
+                    format: date-time
+                    type: string
+                  generation:
+                    description: Generation is the release generation that was handed
+                      over.
+                    format: int64
+                    type: integer
+                required:
+                - generation
+                type: object
               instanceExits:
                 description: |-
                   InstanceExits are the most recent exits of the serving release's app

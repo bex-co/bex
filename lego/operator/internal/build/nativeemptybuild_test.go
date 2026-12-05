@@ -112,7 +112,7 @@ func TestNativeStaticSiteWithAnEmptyCommandSaysSoAfterItsInstall(t *testing.T) {
 	if err := validateNativeOptions(o); err != nil {
 		t.Fatalf("a static site with an empty build command: %v", err)
 	}
-	install := []string{"==> Installing dependencies with npm (package-lock.json)", "added 3 packages in 1s"}
+	install := []string{"==> Installing dependencies with npm...", "added 3 packages in 1s"}
 
 	missing := append(append([]string{}, install...), "==> Publish directory dist does not exist!")
 	log, message, exit := runBuildkit(t, o, nativeRunTranscript(o, missing, nativePublishCheckExit), 1)

@@ -17,7 +17,6 @@ limitations under the License.
 package build
 
 import (
-	"path"
 	"strings"
 
 	"github.com/bex-co/bex/lego/operator/internal/publish"
@@ -59,13 +58,18 @@ const (
 // custom flags) keeps working. Only this step's processes gain the image's
 // tool directories after the service's PATH; the authored command keeps its
 // PATH exactly.
+//
+// Each install opens with Render's line for its manager (w6/m786):
+// `==> Installing dependencies with npm...` (Anaxagorius/S.I.R.E.#24, 2026),
+// `==> Installing dependencies with Yarn...` and `==> Installing dependencies
+// with bundler...` (Render logs of 2019 and 2022, docs/ADR018/logs.md).
 var nativeStaticInstallScript = `#!/bin/bash
 case "${SKIP_INSTALL_DEPS:-}" in
   [Tt][Rr][Uu][Ee]) echo "==> Skipping dependency installation (SKIP_INSTALL_DEPS=true)"; exit 0 ;;
 esac
 tools="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin"
 run_install() {
-  echo "==> Installing dependencies with $1"
+  echo "==> Installing dependencies with $1..."
   shift
   PATH=$tools "$@"
   local status=$?
@@ -93,7 +97,7 @@ javascript() {
   }
   case "$managers" in
     "" | " npm")
-      run_install "npm${signals:+ (${signals# })}" npm install --include=dev --no-audit --no-fund ;;
+      run_install npm npm install --include=dev --no-audit --no-fund ;;
     " yarn")
       # A Yarn 2+ lockfile has a __metadata block after its short comment
       # header; Yarn Classic's has none.
@@ -108,7 +112,7 @@ javascript() {
           return
         fi
       fi
-      run_install "Yarn (${signals# })" yarn install --production=false --non-interactive ;;
+      run_install Yarn yarn install --production=false --non-interactive ;;
     " "*" "*) skip "more than one package manager is named" ;;
     *) skip "this is a${managers} project" ;;
   esac
@@ -116,9 +120,7 @@ javascript() {
 [ -f package.json ] && javascript
 if [ -f Gemfile ]; then
   if PATH=$tools command -v bundle >/dev/null; then
-    lockfile=
-    [ -f Gemfile.lock ] && lockfile=" (Gemfile.lock)"
-    run_install "Bundler$lockfile" bundle install
+    run_install bundler bundle install
   else
     echo "==> Not installing Gemfile dependencies automatically: Bundler is not available; install them in the build command"
   fi
@@ -140,7 +142,7 @@ func nativeStaticInstall(o Options) (copyLines, runPrefix string) {
 
 // nativeStaticInstalls reports whether o's build gets the install step.
 func nativeStaticInstalls(o Options) bool {
-	return o.StaticSite && nativeRuntime(o) == nativeNodeRuntime && !publishesRoot(o.StaticPublishPath)
+	return o.StaticSite && nativeRuntime(o) == nativeNodeRuntime && !publish.PublishesRoot(o.StaticPublishPath)
 }
 
 // A native static site's build step ends by checking the publish directory,
@@ -186,15 +188,8 @@ func cutPublishCheck(command string) (rest string, ok bool) {
 // nativePublishCheckStep is the check's prefix for o's build step: a static
 // site whose publish path is set and is not its root; "" otherwise.
 func nativePublishCheckStep(o Options) string {
-	if !o.StaticSite || strings.TrimSpace(o.StaticPublishPath) == "" || publishesRoot(o.StaticPublishPath) {
+	if !o.StaticSite || strings.TrimSpace(o.StaticPublishPath) == "" || publish.PublishesRoot(o.StaticPublishPath) {
 		return ""
 	}
 	return nativePublishCheckVar + "=" + shellSingleQuote(o.StaticPublishPath) + "\n" + nativePublishCheck(nativeSourceDir(o))
-}
-
-// publishesRoot reports whether a static site's publish path is its service
-// root directory itself; an unset path says nothing.
-func publishesRoot(publishPath string) bool {
-	publishPath = strings.TrimSpace(publishPath)
-	return publishPath != "" && path.Clean("/"+publishPath) == "/"
 }

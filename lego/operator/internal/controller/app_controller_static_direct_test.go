@@ -17,6 +17,7 @@ package controller
 
 import (
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -53,5 +54,29 @@ func TestDirectStaticPublishAfterClearedBuildCommand(t *testing.T) {
 		if got := directStaticPublish(tc.app); got != tc.want {
 			t.Errorf("%s: directStaticPublish = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// w6/m786: the release whose direct publish handed it over (its root
+// directory holds a dependency manifest) builds instead; every other release
+// of the site publishes directly, and probes its own checkout again.
+func TestDirectStaticPublishSkipsTheReleaseItHandedOver(t *testing.T) {
+	app := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{
+		Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/acme/site", PublishPath: "dist",
+	}}
+	app.Status.ReleaseGeneration = 4
+	if !directStaticPublish(app) || effectiveBuilder(app.Spec) == build.BuilderNative {
+		t.Fatal("a site with no build input publishes directly")
+	}
+	handOverInstall(app, time.Time{})
+	if directStaticPublish(app) {
+		t.Fatal("the release handed over still publishes directly")
+	}
+	if rec := app.Status.InstallHandover; rec.Generation != 4 || rec.CloneStartedAt != nil {
+		t.Fatalf("record = %+v, want generation 4 and no clone start", rec)
+	}
+	app.Status.ReleaseGeneration = 5
+	if !directStaticPublish(app) {
+		t.Fatal("the next release must probe its own checkout")
 	}
 }

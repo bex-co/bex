@@ -1082,12 +1082,13 @@ func (m *memStore) SetDeployRollout(_ context.Context, id string, rollout Deploy
 	return nil
 }
 
-// SetDeployCloneLines mirrors PGStore: open rows only, the first record.
+// SetDeployCloneLines mirrors PGStore: open rows only, the first record or
+// a build's over a narration.
 func (m *memStore) SetDeployCloneLines(_ context.Context, id, writer string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, ok := m.deploys[id]
-	if !ok || d.FinishedAt != nil || writer == "" || d.CloneLines != "" {
+	if !ok || d.FinishedAt != nil || !cloneLinesTakes(d.CloneLines, writer) {
 		return nil
 	}
 	d.CloneLines = writer
