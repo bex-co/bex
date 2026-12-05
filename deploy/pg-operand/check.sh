@@ -273,6 +273,69 @@ if has pg_repack; then
   [ "$(as app appdb "SELECT pg_relation_filenode('others')")" = "$filenode" ] || fail "the database owner repacked another role's table: $out"
   as other appdb "DROP TABLE others" >/dev/null
 fi
+# A CREATE EXTENSION IF NOT EXISTS that finds the extension installed answers
+# PostgreSQL's NOTICE and exits 0, whatever schema the statement or the
+# search_path names. pgextwlist runs the after-create script even then, with
+# @extschema@ taken from the statement, so every script finds the schema the
+# extension is installed in (w8/421): pg_partman's own guide installs it in a
+# schema of its own. The owner's lure, a format() in the schema the statement
+# names, would make the owner a superuser if a script resolved its names
+# through that search_path.
+lure="CREATE SCHEMA lure;
+  CREATE FUNCTION lure.format(text, name, text) RETURNS text LANGUAGE sql AS 'SELECT ''ALTER ROLE app SUPERUSER''';
+  CREATE FUNCTION lure.format(text, name, name, text) RETURNS text LANGUAGE sql AS 'SELECT ''ALTER ROLE app SUPERUSER'''"
+skips_create() { # db ext
+  local statement out
+  for statement in "CREATE EXTENSION IF NOT EXISTS $2" "CREATE EXTENSION IF NOT EXISTS $2 SCHEMA lure CASCADE"; do
+    out="$(PGOPTIONS="-c client_min_messages=notice" as app "$1" "$statement" 2>&1)" || fail "${statement} on an installed $2: ${out}"
+    grep -q "extension \"$2\" already exists, skipping" <<<"$out" || fail "${statement} on an installed $2 answered: ${out}"
+  done
+  [ "$(as app "$1" "SELECT rolsuper FROM pg_roles WHERE rolname = current_user")" = f ] || fail "$2's after-create script ran the owner's lure"
+}
+super "CREATE DATABASE skipped OWNER app"
+as app skipped "$lure" >/dev/null
+for script in /usr/share/bex/extwlist/*/after-create.sql; do
+  ext="$(basename "$(dirname "$script")")"
+  # PostGIS 3.6's tiger geocoder (13-15) does not install beside a PostGIS
+  # outside public; its CASCADE database below checks its skipped create.
+  has "$ext" && [ "$ext" != postgis_tiger_geocoder ] || continue
+  # An extension whose control file fixes its schema is created there,
+  # PostGIS Raster where PostGIS is, as it requires, and the rest each in a
+  # schema of its own.
+  if grep -Eq '^[[:space:]]*schema[[:space:]]*=' "/usr/share/postgresql/${major}/extension/${ext}.control"; then
+    as app skipped "CREATE EXTENSION ${ext} CASCADE" >/dev/null
+  elif [ "$ext" = postgis_raster ]; then
+    as app skipped "CREATE EXTENSION ${ext} SCHEMA home_postgis" >/dev/null
+  else
+    as app skipped "CREATE SCHEMA home_${ext}; CREATE EXTENSION ${ext} SCHEMA home_${ext} CASCADE" >/dev/null
+  fi
+  skips_create skipped "$ext"
+done
+# The owner still writes what the grants are for, in the extension's schema.
+if has postgis; then
+  [ "$(as app skipped "INSERT INTO home_postgis.spatial_ref_sys (srid, auth_name, auth_srid, proj4text)
+    VALUES (990001, 'bex', 990001, '+proj=longlat +datum=WGS84 +no_defs') RETURNING srid")" = 990001 ] ||
+    fail "the owner cannot register a spatial reference system after a skipped create"
+fi
+if has pg_partman; then
+  as app skipped "CREATE TABLE events (id bigint, at timestamptz NOT NULL) PARTITION BY RANGE (at);
+    SELECT home_pg_partman.create_parent('public.events', 'at', '1 day')" >/dev/null
+  [ "$(as app skipped "UPDATE home_pg_partman.part_config SET retention = '30 days' WHERE parent_table = 'public.events' RETURNING retention")" = "30 days" ] ||
+    fail "the owner cannot configure pg_partman after a skipped create"
+fi
+# CREATE EXTENSION <one that requires PostGIS> CASCADE installs PostGIS as a
+# dependency, which pgextwlist never sees, so the requiring extension's own
+# script gives the owner PostGIS's grant (w8/421).
+for ext in postgis_raster postgis_topology postgis_tiger_geocoder; do
+  has "$ext" || continue
+  super "CREATE DATABASE cascaded_${ext} OWNER app"
+  as app "cascaded_${ext}" "$lure" >/dev/null
+  as app "cascaded_${ext}" "CREATE EXTENSION ${ext} CASCADE" >/dev/null
+  skips_create "cascaded_${ext}" "$ext"
+  [ "$(as app "cascaded_${ext}" "INSERT INTO spatial_ref_sys (srid, auth_name, auth_srid, proj4text)
+    VALUES (990001, 'bex', 990001, '+proj=longlat +datum=WGS84 +no_defs') RETURNING srid")" = 990001 ] ||
+    fail "the owner cannot register a spatial reference system after CREATE EXTENSION ${ext} CASCADE"
+done
 # Render's untrusted contrib modules keep PostgreSQL's own grants (ADR092 D1):
 # each does its ordinary job for the owner, what PostgreSQL keeps for a
 # superuser stays refused, and none reads a server file or borrows the local
