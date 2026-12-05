@@ -1,9 +1,9 @@
 {
   "source": {
     "repo": "github.com/render-oss/render-mcp-server",
-    "ref": "aad66ef1437d3ba66f07e93419004f6dbde3e4ce",
-    "commit": "aad66ef1437d3ba66f07e93419004f6dbde3e4ce",
-    "commitDate": "2026-12-05T00:14:34+00:00"
+    "ref": "b9c331b45b8308b59f291b6f1188bc3708677dc9",
+    "commit": "b9c331b45b8308b59f291b6f1188bc3708677dc9",
+    "commitDate": "2026-12-05T00:25:16+00:00"
   },
   "tools": {
     "approve_blueprint": {
@@ -70,6 +70,10 @@
       "form": "arrayCursor",
       "type": "Deploy"
     },
+    "list_environment_variables": {
+      "form": "object",
+      "type": "EnvVarKeysResult"
+    },
     "list_events": {
       "form": "arrayCursor",
       "type": "ServiceEvent"
@@ -101,7 +105,13 @@
     },
     "list_services": {
       "form": "array",
-      "type": "Service"
+      "type": "Service",
+      "modes": {
+        "compact": {
+          "form": "array",
+          "type": "CompactService"
+        }
+      }
     },
     "list_workspaces": {
       "form": "array",
@@ -220,6 +230,14 @@
       ],
       "optional": []
     },
+    "CompactService": {
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "optional": []
+    },
     "CreateBlueprintResponse": {
       "required": [
         "blueprint",
@@ -286,6 +304,13 @@
         "trigger",
         "updatedAt"
       ]
+    },
+    "EnvVarKeysResult": {
+      "required": [
+        "keys",
+        "serviceId"
+      ],
+      "optional": []
     },
     "KeyValue": {
       "required": [

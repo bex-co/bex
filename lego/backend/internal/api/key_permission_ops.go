@@ -714,6 +714,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP list_disks":                                                        {core.KeyServicesView},
 	"MCP list_env_groups":                                                   {core.KeyEnvGroupsView},
 	"MCP list_env_vars":                                                     {core.KeyServicesEnv},
+	"MCP list_environment_variables":                                        {core.KeyServicesEnv},
 	"MCP list_environments":                                                 {core.KeyProjectsView},
 	"MCP list_events":                                                       {core.KeyMonitoringEvents},
 	"MCP list_git_connections":                                              {core.KeyGitView},

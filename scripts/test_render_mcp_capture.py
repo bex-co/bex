@@ -104,5 +104,46 @@ class WithGatedToolsTest(unittest.TestCase):
         self.assertEqual({t["name"]: t.get("feature") for t in merged}["suspend_service"], "a-feature")
 
 
+# pkg/service/tools.go's two result shapes #295 and #297 added (b9c331b): a
+# map literal in listEnvVars, and a struct declared inside a handler.
+TOOLS_GO = """package service
+
+func listEnvVars(serviceRepo *Repo) server.ServerTool {
+	return server.ServerTool{
+		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			respJSON, err := json.Marshal(map[string]any{"serviceId": serviceId, "keys": keys})
+			return mcp.NewToolResultText(string(respJSON)), err
+		},
+	}
+}
+
+func listServices(serviceRepo *Repo) server.ServerTool {
+	return server.ServerTool{
+		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if mode == "compact" {
+				type compactService struct {
+					Id   string             `json:"id"`
+					Name string             `json:"name"`
+					Type client.ServiceType `json:"type"`
+				}
+			}
+			return nil, nil
+		},
+	}
+}
+"""
+
+
+class ResultShapesTest(unittest.TestCase):
+    def test_a_map_literal_result_records_its_keys(self):
+        self.assertEqual(capture.map_literal_keys(TOOLS_GO, "listEnvVars"), (["keys", "serviceId"], []))
+
+    def test_a_struct_declared_inside_a_handler_is_found(self):
+        self.assertEqual(capture.struct_keys(TOOLS_GO, "compactService"), (["id", "name", "type"], []))
+
+    def test_list_services_records_its_compact_mode(self):
+        self.assertEqual(capture.RESULT_FORMS["list_services"]["modes"], {"compact": {"form": "array", "type": "CompactService"}})
+
+
 if __name__ == "__main__":
     unittest.main()

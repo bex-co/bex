@@ -90,6 +90,26 @@ func TestCheckRenderMCPResultCatchesTheOldShapes(t *testing.T) {
 	}
 }
 
+// TestCheckRenderMCPModeResult (w5/205): a call that names a mode the capture
+// records is held to that mode's form (list_services' compact {id, name,
+// type}), a call that names none to the tool's own, and a mode the capture
+// does not record fails rather than falling back.
+func TestCheckRenderMCPModeResult(t *testing.T) {
+	compact := textResult(`[{"id":"srv-1","name":"web","type":"web_service"}]`)
+	if err := CheckRenderMCPModeResult("list_services", "compact", compact); err != nil {
+		t.Errorf("compact answer for mode=compact: %v", err)
+	}
+	if err := CheckRenderMCPModeResult("list_services", "compact", textResult(`[{"id":"srv-1","name":"web","type":"web_service","slug":"web"}]`)); err == nil || !strings.Contains(err.Error(), "carries") {
+		t.Errorf("a compact item with a fourth key: %v, want a failure naming it", err)
+	}
+	if err := CheckRenderMCPResult("list_services", compact); err == nil || !strings.Contains(err.Error(), "lacks") {
+		t.Errorf("compact answer with no mode named: %v, want Render's Service keys missing", err)
+	}
+	if err := CheckRenderMCPModeResult("list_services", "summary", compact); err == nil || !strings.Contains(err.Error(), "no mode") {
+		t.Errorf("unrecorded mode: %v, want a failure naming it", err)
+	}
+}
+
 // TestCheckRenderMCPResultListProjects pins the arrayMore form (w3/m746):
 // Render's list_projects answers an array of project summaries, the same array
 // then a blank line and its "More projects exist" sentence, or one of two

@@ -103,6 +103,10 @@ var scopeClassOverrides = map[string]string{
 	"MCP get_env_group_var":         core.OpClassSensitive,
 	"MCP get_env_group_secret_file": core.OpClassSensitive,
 
+	// Render's names-only read (w5/205) still reads the service's environment
+	// under can_view_sensitive, as REST's env-vars list and GraphQL envVarKeys do.
+	"MCP list_environment_variables": core.OpClassSensitive,
+
 	// Linking materializes every environment-group value in App workload code.
 	"REST POST /v1/env-groups/{id}/services/{serviceId}": core.OpClassSensitive,
 	"GQL Mutation.linkEnvGroup":                          core.OpClassSensitive,

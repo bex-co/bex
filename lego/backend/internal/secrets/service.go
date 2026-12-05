@@ -1509,9 +1509,10 @@ var (
 )
 
 // ListEnvVarNames returns only the NAMES of a service's env vars, the store's
-// and the manifest's — the Blueprint generator's seam (w8/m22): generated
-// manifests emit sync:false name-only entries, so values must never leave this
-// package for that path, and no referenced Secret is read for it.
+// and the manifest's, sorted — the Blueprint generator's seam (w8/m22):
+// generated manifests emit sync:false name-only entries, so values must never
+// leave this package for that path, and no referenced Secret is read for it.
+// MCP list_environment_variables answers these names too (w5/205).
 func (s *Service) ListEnvVarNames(ctx context.Context, service string) ([]string, error) {
 	vars, _, err := s.listEnvVars(ctx, service, false)
 	if err != nil {

@@ -246,7 +246,8 @@ def normalize(tools):
 # the API queued (202) instead of creating; endText is the sentence for a
 # cursor with nothing after it. A type of "string" is a JSON
 # string, and a type of None leaves the items unchecked (query_render_postgres'
-# row objects are keyed by the caller's own columns).
+# row objects are keyed by the caller's own columns). modes maps a value of the
+# tool's mode argument to the form a call naming it answers instead.
 RESULT_FORMS = {
     "approve_blueprint": {"form": "object", "type": "ApprovedSync"},
     "cancel_cron_job_run": {"form": "object", "type": "CancelCronJobRunResult"},
@@ -278,7 +279,12 @@ RESULT_FORMS = {
         "endText": "No more projects after this cursor.",
         "moreText": "More projects exist: ",
     },
-    "list_services": {"form": "array", "type": "Service"},
+    # pkg/service/tools.go listServices (#297): mode "compact" answers each
+    # service's id, name and type only; "full", the default, the Service array.
+    "list_services": {"form": "array", "type": "Service", "modes": {"compact": {"form": "array", "type": "CompactService"}}},
+    # pkg/service/tools.go listEnvVars (#295): the service id and its sorted
+    # variable names, never a value.
+    "list_environment_variables": {"form": "object", "type": "EnvVarKeysResult"},
     "list_workspaces": {"form": "array", "type": "Owner"},
     "plan_blueprint": {"form": "object", "type": "CreateBlueprintSyncResponse"},
     "query_render_postgres": {"form": "array", "type": None},
@@ -305,6 +311,7 @@ RESULT_TYPES = {
     "BlueprintDetail": ("pkg/client/blueprints/blueprints_gen.go", {"resources": "ResourceRef"}),
     "BlueprintNotice": ("pkg/client/blueprints/blueprints_gen.go", {}),
     "CommitRef": ("pkg/client/blueprints/blueprints_gen.go", {}),
+    "CompactService": ("pkg/service/tools.go", {}),
     "CreateBlueprintResponse": (
         "pkg/client/blueprints/blueprints_gen.go",
         {"blueprint": "Blueprint", "notices": "BlueprintNotice", "sync": "SyncWithPlan"},
@@ -352,12 +359,15 @@ RESULT_TYPES = {
 # is an inline map[string]any{...} literal rather than a named Go struct.
 RESULT_MAP_LITERAL_TYPES = {
     "CancelCronJobRunResult": ("pkg/service/tools.go", "cancelCronJobRun", {}),
+    "EnvVarKeysResult": ("pkg/service/tools.go", "listEnvVars", {}),
 }
 
 # Go type names that differ from the recorded name (metrics' Label would
 # collide with nothing today, but reads better qualified; upstream's
-# projectSummary and updateBlueprintResponse/Error are unexported).
+# projectSummary, compactService (declared inside listServices' handler) and
+# updateBlueprintResponse/Error are unexported).
 GO_TYPE_NAME = {
+    "CompactService": "compactService",
     "ProjectSummary": "projectSummary",
     "TimeSeriesLabel": "Label",
     "UpdateBlueprintError": "updateBlueprintError",
@@ -374,12 +384,13 @@ def struct_keys(source, go_name):
 
     A field whose tag carries omitempty is optional; every other tagged field
     is always present in json.Marshal's output. Nested anonymous structs count
-    as one field (the tag on their closing brace).
+    as one field (the tag on their closing brace). A type declared inside a
+    function (list_services' compactService) is found by its indented line.
     """
     lines = source.splitlines()
     start = None
     for i, line in enumerate(lines):
-        if re.match(rf"^type {re.escape(go_name)} struct \{{", line):
+        if re.match(rf"^\s*type {re.escape(go_name)} struct \{{", line):
             start = i
             break
     if start is None:

@@ -41,12 +41,12 @@ import (
 )
 
 // mcp_result_conformance_test.go — composed-server MCP result-shape and
-// structuredContent conformance suite covering all 32 shared Render tools
+// structuredContent conformance suite covering all 33 shared Render tools
 // through Server.MCPServer() (w5/m601 t003). Every answer runs through the
 // full MCP middleware, workspace binding, and JSON-RPC transport, and is
 // asserted against rendertest.AssertRenderMCPResult. A coverage guard fails
-// if any shared tool in render-mcp-results.json is untested or if any
-// form:"object" tool lacks a recorded type.
+// if any shared tool in render-mcp-results.json, or any mode it records, is
+// untested or if any form:"object" tool lacks a recorded type.
 
 type conformMCPDeployStore struct {
 	*conformMutableDeployStore
@@ -291,7 +291,7 @@ func (s *conformMCPBlueprintStore) RecordBlueprintEnvGroupClaims(context.Context
 	return nil
 }
 
-// TestMCPResultConformance exercises every one of the 32 shared Render MCP
+// TestMCPResultConformance exercises every one of the 33 shared Render MCP
 // tools through Server.MCPServer() over an in-memory JSON-RPC transport,
 // validating result forms, keys, nested types, and structuredContent rules
 // against rendertest.AssertRenderMCPResult, and guards that zero shared tools
@@ -407,7 +407,7 @@ func TestMCPResultConformance(t *testing.T) {
 
 	cs := mcpSessionAs(t, srv, subject)
 
-	tested := map[string]bool{}
+	tested, testedModes := map[string]bool{}, map[string]bool{}
 	call := func(t *testing.T, tool string, args map[string]any, fixtureLacks ...string) *mcp.CallToolResult {
 		t.Helper()
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
@@ -417,8 +417,10 @@ func TestMCPResultConformance(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("%s: tool error: %s", tool, rendertest.MCPText(t, res))
 		}
-		rendertest.AssertRenderMCPResult(t, tool, res, fixtureLacks...)
+		mode, _ := args["mode"].(string)
+		rendertest.AssertRenderMCPModeResult(t, tool, mode, res, fixtureLacks...)
 		tested[tool] = true
+		testedModes[tool+" mode="+mode] = true
 		return res
 	}
 
@@ -507,6 +509,19 @@ func TestMCPResultConformance(t *testing.T) {
 		"name": "mcp-cron-new", "runtime": "image", "image": "busybox:1.36", "schedule": "0 * * * *",
 	})
 	call(t, "list_services", nil)
+	// list_services' type filter and compact mode (render-mcp-server #297).
+	var compactCrons []map[string]any
+	rendertest.DecodeMCPText(t, call(t, "list_services", map[string]any{"type": "cron_job", "mode": "compact"}), &compactCrons)
+	listedCron := false
+	for _, svc := range compactCrons {
+		if svc["type"] != "cron_job" {
+			t.Fatalf("list_services type=cron_job listed %v", svc)
+		}
+		listedCron = listedCron || svc["name"] == "mcp-cron-new"
+	}
+	if !listedCron {
+		t.Fatalf("list_services type=cron_job mode=compact = %v, want mcp-cron-new as {id, name, type}", compactCrons)
+	}
 	call(t, "get_service", map[string]any{"serviceId": webName})
 
 	// 5. Cron job runs: cancel_cron_job_run, then run_cron_job.
@@ -550,6 +565,10 @@ func TestMCPResultConformance(t *testing.T) {
 		"serviceId": webName,
 		"envVars":   []map[string]any{{"key": "LOG_LEVEL", "value": "info"}},
 	})
+	envKeys := call(t, "list_environment_variables", map[string]any{"serviceId": webName})
+	if got := rendertest.MCPText(t, envKeys); got != `{"keys":["LOG_LEVEL"],"serviceId":"web"}` {
+		t.Fatalf("list_environment_variables = %s, want Render's names-only object", got)
+	}
 
 	// 8. Blueprints: create, get, approve, plan, update (no-op + changed).
 	createdBP := call(t, "create_blueprint", map[string]any{
@@ -639,6 +658,13 @@ func TestMCPResultConformance(t *testing.T) {
 	}
 	if len(tested) != len(pin.Tools) {
 		t.Errorf("tested %d tools, pin records %d", len(tested), len(pin.Tools))
+	}
+	for _, name := range slices.Sorted(maps.Keys(pin.Tools)) {
+		for mode := range pin.Tools[name].Modes {
+			if !testedModes[name+" mode="+mode] {
+				t.Errorf("%s mode=%s, which render-mcp-results.json records, is untested", name, mode)
+			}
+		}
 	}
 }
 

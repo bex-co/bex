@@ -627,6 +627,46 @@ func TestMCP_EnvVars(t *testing.T) {
 	}
 }
 
+// list_environment_variables is Render's names-only read (render-mcp-server
+// #295, w5/205): the service id and its variable names, sorted, never a value,
+// and Render's refusals of a blank id and a datastore id, as its sentences
+// alone and before any lookup.
+func TestMCPListEnvironmentVariables(t *testing.T) {
+	store := newFakeSecretStore()
+	store.m[envPath("web")] = map[string]string{"ZED": "secret-z", "API_KEY": "secret-a"}
+	cs := mcpSession(t, newService(store, sampleApp("web"), sampleApp("empty")))
+	call := func(args map[string]any) (*mcp.CallToolResult, string) {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_environment_variables", Arguments: args})
+		if err != nil {
+			t.Fatalf("list_environment_variables(%v): %v", args, err)
+		}
+		return res, res.Content[0].(*mcp.TextContent).Text
+	}
+
+	res, text := call(map[string]any{"serviceId": " web "})
+	if res.IsError || text != `{"keys":["API_KEY","ZED"],"serviceId":"web"}` {
+		t.Fatalf("list_environment_variables = isError %v %s, want the sorted names and the trimmed id", res.IsError, text)
+	}
+	if strings.Contains(text, "secret-") {
+		t.Fatalf("list_environment_variables returned a value: %s", text)
+	}
+	if res, text := call(map[string]any{"serviceId": "empty"}); res.IsError || text != `{"keys":[],"serviceId":"empty"}` {
+		t.Fatalf("no variables = isError %v %s, want an empty keys array", res.IsError, text)
+	}
+
+	for id, want := range map[string]string{
+		"":                         "serviceId is empty. Pass the ID of the service; list_services returns it",
+		"   ":                      "serviceId is empty. Pass the ID of the service; list_services returns it",
+		"dpg-d0000000000000000000": "dpg-d0000000000000000000 is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services",
+		"red-d0000000000000000000": "red-d0000000000000000000 is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services",
+	} {
+		if res, text := call(map[string]any{"serviceId": id}); !res.IsError || text != want {
+			t.Errorf("list_environment_variables(%q) = isError %v %q, want %q", id, res.IsError, text, want)
+		}
+	}
+}
+
 func TestMCP_SecretFiles(t *testing.T) {
 	store := newFakeSecretStore()
 	svc := newService(store, sampleApp("web"))

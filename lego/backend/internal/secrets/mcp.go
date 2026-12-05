@@ -31,8 +31,9 @@ import (
 // Render's env-vars REST noun, and every tool delegates to the same Service
 // method REST/GraphQL call.
 //
-// The exception is update_environment_variables: Render's own tool, kept 1:1
-// with render-oss/render-mcp-server (pkg/service/tools.go).
+// The exceptions are update_environment_variables and
+// list_environment_variables: Render's own tools, kept 1:1 with
+// render-oss/render-mcp-server (pkg/service/tools.go).
 
 type serviceEnvArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
@@ -66,6 +67,20 @@ type updateEnvironmentVariablesArgs struct {
 	// aad66ef by w5/m774): absent or true saves and deploys, false saves
 	// without deploying.
 	Deploy *bool `json:"deploy,omitempty" jsonschema:"Whether to trigger a deploy after saving the variables. Defaults to true. When false, the new values take effect on the service's next deploy."`
+}
+
+// listEnvironmentVariablesArgs is Render's list_environment_variables input
+// (render-mcp-server #295, w5/205).
+type listEnvironmentVariablesArgs struct {
+	ServiceID string `json:"serviceId" jsonschema:"The ID of the service. Use list_services to find it. Postgres and Key Value IDs are not accepted."`
+}
+
+// envVarKeysResult is Render's list_environment_variables answer: the service
+// id as the call passed it and its variable names, sorted. It never carries a
+// value.
+type envVarKeysResult struct {
+	Keys      []string `json:"keys"`
+	ServiceID string   `json:"serviceId"`
 }
 
 type renderEnvVarInputArg struct {
@@ -117,6 +132,21 @@ type patchEnvironmentArgs struct {
 	ExpectedEnvRevision *string           `json:"expectedEnvRevision,omitempty" jsonschema:"optional opaque revision from list_env_vars, get_env_var, or patch_service_environment; when set, exactly one ordinary env value update is allowed"`
 }
 
+// envVarKeysServiceID trims raw and refuses, before the lookup, a blank id and
+// a Postgres or Key Value id with Render's sentences alone, as its
+// list_environment_variables does (pkg/service/repo.go ListEnvVarKeys).
+func envVarKeysServiceID(raw string) (string, error) {
+	id, err := mcputil.ServiceID(raw)
+	if err != nil {
+		return "", err
+	}
+	if kind, _ := ids.KindOf(id); kind == ids.Postgres || kind == ids.KeyValue {
+		return "", core.BadRequestSentence(id + " is a Postgres database or Key Value instance, not a service. " +
+			"Pass the ID of a service from list_services")
+	}
+	return id, nil
+}
+
 // environmentMCPError keeps the same stable domain code visible when the MCP
 // SDK serializes an error to text. REST exposes code and GraphQL exposes
 // extensions.code; without this wrapper MCP would retain only Error().
@@ -141,6 +171,31 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		return nil, result, err
 	}))
+
+	mcputil.AddTool(srv, &mcp.Tool{
+		Name: "list_environment_variables",
+		Description: "List the names of the environment variables set on a service. " +
+			"Returns key names only, never values, so it is safe for read-only audits and " +
+			"for checking whether a required key is set before a deploy. Variables that come " +
+			"from linked environment groups are not included. To check or copy a value, ask " +
+			"the user to look in the bex Dashboard. Before changing a variable, use this to " +
+			"confirm its exact name, then call update_environment_variables without replace " +
+			"so the other variables are kept.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvironmentVariablesArgs) (*mcp.CallToolResult, envVarKeysResult, error) {
+		id, err := envVarKeysServiceID(in.ServiceID)
+		if err != nil {
+			return nil, envVarKeysResult{}, err
+		}
+		if ctx, err = s.envScope(ctx, id); err != nil {
+			return nil, envVarKeysResult{}, err
+		}
+		// Names only: no value is read, so no value view is recorded.
+		keys, err := s.ListEnvVarNames(ctx, id)
+		if err != nil {
+			return nil, envVarKeysResult{}, err
+		}
+		return nil, envVarKeysResult{Keys: keys, ServiceID: id}, nil
+	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_env_var",

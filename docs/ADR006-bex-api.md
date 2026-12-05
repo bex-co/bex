@@ -518,8 +518,9 @@ Every workspace-scoped row below also accepts optional `workspaceId`; it is omit
 
 | tool | args | Core verb | returns |
 | --- | --- | --- | --- |
-| `list_services` | `{workspaceId?}` | `List` | `{services: [service, ...]}` |
+| `list_services` | `{workspaceId?, includePreviews?, type?, mode?}` | `List`, then REST's `?type=` comparison | Render's text: the service array, or for `mode: "compact"` each service's `{id, name, type}` (w5/205) |
 | `get_service` | `{serviceId}` | `Get` | `service` |
+| `list_environment_variables` (Render's tool since render-mcp-server #295, w5/205) | `{serviceId}` | `ListEnvVarNames` | Render's `{keys, serviceId}`: the variable names, sorted, never a value |
 | `create_web_service` | `{name, type?, repo?, image?, branch?, runtime?, buildCommand?, startCommand?, dockerfilePath?, dockerContext?, dockerCommand?, plan?, envVars?, port?, replicas?, maxShutdownDelaySeconds?}` | `Create` | created/updated `service` |
 | `create_cron_job` | `{name, schedule, command?, repo?, image?, branch?, runtime?, dockerfilePath?, dockerContext?, dockerCommand?, plan?, envVars?}` | `Create` | created/updated `service` |
 | `create_static_site` | `{name, repo?, image?, branch?, rootDir?, buildCommand?, publishPath?, autoDeploy?, envVars?, secretFiles?, domains?, routes?, headers?}` | `Create` | created/updated `service` |

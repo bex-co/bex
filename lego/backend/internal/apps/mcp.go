@@ -74,10 +74,27 @@ type serviceArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
 }
 
-// listServicesArgs takes Render's includePreviews (w4/660). bex has no preview
-// services (.pm/DO_NOT_DO.md), so either value returns the same list.
+// listServicesArgs takes Render's includePreviews (w4/660), type and mode
+// (render-mcp-server #297, w5/205). bex has no preview services
+// (.pm/DO_NOT_DO.md), so either includePreviews value returns the same list.
 type listServicesArgs struct {
-	IncludePreviews bool `json:"includePreviews,omitempty" jsonschema:"accepted for compatibility with Render's MCP server; bex has no preview services, so the list is the same either way"`
+	IncludePreviews bool   `json:"includePreviews,omitempty" jsonschema:"accepted for compatibility with Render's MCP server; bex has no preview services, so the list is the same either way"`
+	Type            string `json:"type,omitempty" jsonschema:"Return only services of this type."`
+	Mode            string `json:"mode,omitempty" jsonschema:"compact returns only id, name and type, and is recommended unless you need every service's full configuration. full returns each service's whole configuration. Defaults to full."`
+}
+
+// mcpListServicesTypes is list_services' type enum: Render's five service
+// types (#297), the values REST's ?type= filter compares.
+var mcpListServicesTypes = []string{
+	appv1alpha1.TypeWebService, appv1alpha1.TypeStaticSite, appv1alpha1.TypePrivateService,
+	appv1alpha1.TypeBackgroundWorker, appv1alpha1.TypeCronJob,
+}
+
+// compactService is list_services' mode=compact item, Render's compactService.
+type compactService struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 // scaleArgs is scale_service's input — the desired running instance count,
@@ -785,14 +802,34 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name:        "list_services",
-		Description: "List all services (bex Apps) in a workspace with their status.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ listServicesArgs) (*mcp.CallToolResult, any, error) {
+		Name: "list_services",
+		Description: "List all services in a workspace. " +
+			"Use mode=compact, which returns only each service's id, name and type, unless you need every service's full configuration: " +
+			"full output can be very large in workspaces with many services. " +
+			"To see one service's full configuration, find its id with mode=compact and call get_service. " +
+			"Pass type to list only the services of one type.",
+		InputSchema: mcputil.InputSchema[listServicesArgs](
+			mcputil.PropEnum("type", mcpListServicesTypes...),
+			mcputil.PropEnum("mode", "full", "compact"),
+		),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listServicesArgs) (*mcp.CallToolResult, any, error) {
 		apps, err := s.List(ctx, core.NamedWorkspace(ctx))
 		if err != nil {
 			return nil, nil, err
 		}
-		// Render's text: the bare service array (pkg/service/tools.go).
+		if in.Type != "" { // REST's ?type= comparison
+			apps = core.Filter(apps, func(a AppView) bool { return effectiveType(a.Type) == in.Type })
+		}
+		// Render's text: the bare service array (pkg/service/tools.go), or
+		// for mode=compact each service's id, name and type.
+		if in.Mode == "compact" {
+			compact := make([]compactService, 0, len(apps))
+			for _, app := range apps {
+				svc := toRenderService(app)
+				compact = append(compact, compactService{ID: svc.ID, Name: svc.Name, Type: svc.Type})
+			}
+			return mcputil.RenderText(compact)
+		}
 		return mcputil.RenderText(s.mcpServices(ctx, apps))
 	})
 

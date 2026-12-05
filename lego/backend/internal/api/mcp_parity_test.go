@@ -265,15 +265,18 @@ func TestMCPParityInventory(t *testing.T) {
 	// upstream's result (1:1), and suspend_service does too, keeping confirm as
 	// an optional extra (Superset); update_environment_variables took #293's
 	// deploy and stays 1:1 (1:1 16 → 18, Superset 12 → 13, Extension 266 → 263).
+	// w5/205 re-pinned at b9c331b: upstream added list_environment_variables
+	// (#295), which bex now serves 1:1 (1:1 18 → 19, total 295 → 296), and
+	// list_services' type and mode (#297), which it takes, staying 1:1.
 	// Update this table and ADR018's MCP inventory together — that pairing is
 	// the point.
 	want := map[mcpParityClass]int{
-		mcpParity1to1:      18,  // +list_blueprints +resume_service (w5/m774); +run_cron_job (w3/068 cancelActiveRun); +list_services (w4/660 includePreviews); -approve_blueprint (w5/m384 optional syncId, now Superset); +create_blueprint +plan_blueprint +approve_blueprint +get_blueprint +update_blueprint (w5/m283); +list_events (w1/m165); -list_logs -list_log_label_values (w4/m189); +update_environment_variables (w2/046)
+		mcpParity1to1:      19,  // +list_environment_variables (w5/205); +list_blueprints +resume_service (w5/m774); +run_cron_job (w3/068 cancelActiveRun); +list_services (w4/660 includePreviews); -approve_blueprint (w5/m384 optional syncId, now Superset); +create_blueprint +plan_blueprint +approve_blueprint +get_blueprint +update_blueprint (w5/m283); +list_events (w1/m165); -list_logs -list_log_label_values (w4/m189); +update_environment_variables (w2/046)
 		mcpParitySuperset:  13,  // +suspend_service (w5/m774, optional bex confirm); +list_projects (w3/m746, optional bex limit); +create_static_site (w5/201 optional publishPath defaulting to "public"); +cancel_cron_job_run (w3/068, optional bex runId); +approve_blueprint (w5/m384 syncId); -list_logs (w3/m367: upstream added Workflows task/taskRun filters, an accepted divergence); +get_metrics (w2/m91 Render arg names); +list_logs +list_log_label_values (w4/m189 textMode); +4 create tools (w8/152 region)
 		mcpParityDivergent: 1,   // -create_static_site (w5/201 optional publishPath); -list_services (w4/660 includePreviews); +list_logs (w3/m367 Workflows filters, mcpAcceptedDivergences); -get_metrics (w2/m91); -create_web_service -create_cron_job -create_postgres -create_key_value (w8/152 region)
 		mcpParityExtension: 263, // -list_blueprints -suspend_service -resume_service (w5/m774 upstream names); +stop_sandbox_execution (w3/m749); -list_projects (w3/m746 upstream name); +get_billing_info +update_billing_info (w6/m628); +get_billing_email +update_billing_email (w6/m627); +set_sandbox_group_environment (w22/m603); +update_agent_session (w10/m599); +suspend_sandbox (w4/m596); +list_sandbox_group_credentials +get_sandbox_group_credential +list_sandbox_group_credential_versions +create_sandbox_group_credential +update_sandbox_group_credential +delete_sandbox_group_credential +restore_sandbox_group_credential (ADR122, w2/m533); +update_api_key_permissions +list_api_key_permissions (w9/m496); +preview_organization_invite +accept_organization_invite (w7/083); +list_organizations +get_organization +create_organization_workspace +set_workspace_privacy +list_organization_members +list_organization_invites +invite_organization_member +revoke_organization_invite +change_organization_member_role +remove_organization_member +join_workspace +join_workspace_as_admin (ADR115, w7/m464); -run_cron_job -cancel_cron_job_run (w3/068 upstream names); +create_sandbox_snapshot +get_sandbox_snapshot +list_sandbox_snapshots +delete_sandbox_snapshot (w32/m285); +list_agent_repo_environment_builds +get_agent_repo_environment_build +build_agent_repo_environment (ADR111, w9/m407); +list_agent_session_queued_messages +edit_agent_session_queued_message +delete_agent_session_queued_message +move_agent_session_queued_message +interrupt_agent_session (ADR047 D12, w22/m403); +list_agent_repo_environments +set_agent_repo_environment +delete_agent_repo_environment (ADR109, w9/m387); +delete_sandbox_image (w3/m367); +set_default_sandbox_group +delete_sandbox_group (w2/m359); +import_sandbox_image +get_sandbox_image +list_sandbox_images (w2/m358); +list_sandbox_groups +get_sandbox_group +create_sandbox_group +update_sandbox_group (w22/m311); +set_agent_session_tags (w7/m296 t003); +list_sandbox_executions (w32/m298); +get_agent_session_tree (ADR102 D8, w21/m279 t005); +list_agent_skill_versions +get_agent_skill_version (ADR099 D3, w21/m280 t003); +list_agent_automations +get_agent_automation +create_agent_automation +update_agent_automation +delete_agent_automation +pause_agent_automation +resume_agent_automation +run_agent_automation +take_over_agent_automation +list_agent_automation_runs (ADR101 D8, w21/m278 t006); -create_blueprint -get_blueprint -update_blueprint -approve_blueprint -create_planned_blueprint -plan_blueprint_sync (w5/m283 Render names); +list_agent_skills +get_agent_skill +create_agent_skill +update_agent_skill +delete_agent_skill (ADR099, w9/m175); +list_agent_secrets +set_agent_secret +delete_agent_secret (ADR098, w9/m174); +get_agent_session_model_cost (ADR091 D6, w10/m14 t013); +enable_keyvalue_internal_auth (w5/m268); +get_owner_notification_settings +update_owner_notification_settings (w3/m271); +list_postgres_credentials +create_postgres_credential +delete_postgres_credential (w5/m265); +link_service_to_build_source (w2/m254 t008); +8 build source tools (w2/m254 t007); +upload_agent_attachment +get_agent_attachment +list_agent_session_attachments +delete_agent_attachment (ADR095 D11, w9/m171); +create_planned_blueprint +plan_blueprint_sync +approve_blueprint (w2/m256); +wait_agent_sessions (ADR094 D6, w21/m258); +create_agent_session +send_agent_session_message (ADR094 D2 canonical names; spawn_/steer_ stay as aliases, w21/m257); +get_agent_session_tool_output (w10/m18); +get_agent_environment +update_agent_environment (w10/m17); -pin_agent_session -unpin_agent_session (w10/m15); +leave_workspace (w5/m102); +5 disk tools (ADR082 w1/m84) +2 snapshot tools (w1/m85); +list_git_connections (ADR075 w5/m74); +get_service_outbound_ips (w2/023); +list_postgres_parameters (w6/m133); +resume_keyvalue (w4/083)
 	}
-	const wantTotal = 295
+	const wantTotal = 296
 
 	if len(tools) != wantTotal {
 		t.Errorf("bex registers %d MCP tools, expected %d — update this test AND ADR018's MCP inventory together",
@@ -543,8 +546,8 @@ func TestMCPArgumentEnumsMatchUpstream(t *testing.T) {
 				bt.Name, arg, bt.Enums[arg], up.ArgTypes[arg].Enum)
 		}
 	}
-	if checked != 21 {
-		t.Fatalf("checked %d shared enum-constrained arguments, want 21 (check the upstream pin)", checked)
+	if checked != 23 {
+		t.Fatalf("checked %d shared enum-constrained arguments, want 23 (check the upstream pin)", checked)
 	}
 	// Every accepted enum divergence must still be one, so the list cannot rot.
 	for key := range mcpAcceptedEnumDivergences {
@@ -623,8 +626,8 @@ func TestMCPAnnotationsMatchUpstream(t *testing.T) {
 				x.Name, hint, up.Annotations[hint])
 		}
 	}
-	if sharedChecked != 32 {
-		t.Fatalf("checked %d shared tools with upstream annotations, want 32 (check the upstream pin)", sharedChecked)
+	if sharedChecked != 33 {
+		t.Fatalf("checked %d shared tools with upstream annotations, want 33 (check the upstream pin)", sharedChecked)
 	}
 	// Every accepted annotation divergence must still diverge, so the list cannot rot.
 	for key := range mcpAcceptedAnnotationDivergences {

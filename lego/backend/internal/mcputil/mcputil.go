@@ -210,6 +210,17 @@ func NumberOrString(param string, v any) (string, error) {
 	}
 }
 
+// ServiceID is a Render service tool's serviceId, trimmed, refusing a blank
+// one before any lookup with Render's sentence alone, no "bad request: " lead
+// (render-mcp-server pkg/service/tools.go; w5/204).
+func ServiceID(raw string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if id == "" {
+		return "", core.BadRequestSentence("serviceId is empty. Pass the ID of the service; list_services returns it")
+	}
+	return id, nil
+}
+
 // annotate gives every tool the behavior hints an MCP client acts on
 // (w5/m145). Without them the spec's defaults apply: every tool may be
 // destructive and none is read-only, so a client prompts before each list or

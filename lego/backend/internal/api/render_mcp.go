@@ -46,7 +46,7 @@ var renderMCPToolsSource []byte
 // renderMCPToolsSHA256 pins the embedded capture the way renderOpenAPISHA256
 // pins the REST spec: a hand-edit or a truncated file fails loudly at load
 // rather than silently weakening every parity assertion built on it.
-const renderMCPToolsSHA256 = "5f512f94ad3ed7dfa60c519314d4e2e648337b9c6921d790818bf125656ae522"
+const renderMCPToolsSHA256 = "05deba64c00bab54c4b9c8e8476af2b2381b3533b104007bab581e357898116c"
 
 // renderMCPTool is one upstream tool reduced to its contractual surface.
 type renderMCPTool struct {

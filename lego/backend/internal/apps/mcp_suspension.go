@@ -25,6 +25,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
 // mcp_suspension.go is Render's suspend_service and resume_service
@@ -120,9 +121,9 @@ func (s *Service) resumeServiceMCP(ctx context.Context, in serviceArgs) (suspens
 // a Postgres or Key Value id, as Render's tools do: a 400 that reads as
 // Render's sentence alone, with no "bad request: " lead (w5/204).
 func suspensionServiceID(raw string) (string, error) {
-	id := strings.TrimSpace(raw)
-	if id == "" {
-		return "", core.BadRequestSentence("serviceId is empty. Pass the ID of the service; list_services returns it")
+	id, err := mcputil.ServiceID(raw)
+	if err != nil {
+		return "", err
 	}
 	var datastore string
 	switch kind, _ := ids.KindOf(id); kind {

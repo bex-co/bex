@@ -1,6 +1,6 @@
 {
   "pin": {
-    "capturedAt": "2026-12-04",
+    "capturedAt": "2026-12-05",
     "capturedBy": "scripts/render-mcp-capture.py --ref main (MCP stdio tools/list, once per upstream feature)",
     "latestRelease": {
       "tag": "v0.3.0",
@@ -37,14 +37,15 @@
       "w3/m367 (2026-11-13): re-captured at 23fb336 (2026-11-12). Upstream added 20 Workflows tools (create_workflow, the workflow version, run and task reads, list_flows, get_flow, start_flow_run, cancel_flow_run and the flow-run reads; render-mcp-server #189), a deliberate non-goal (.pm/DO_NOT_DO.md), recorded in mcpKnownUpstreamOnly; list_logs gained the Workflows task/taskRun filters. No other tool moved.",
       "w3/068 (2026-11-17): re-captured at a18ef3e (2026-11-16). Upstream added run_cron_job (serviceId, optional cancelActiveRun: refuses while a run is in progress unless true) and cancel_cron_job_run (serviceId only: cancels the run in progress) (0c4d3f4, #268). bex's same-named tools now take that contract; cancel_cron_job_run keeps runId as an optional bex extension. No other tool moved.",
       "w3/m746 (2026-12-03): re-captured at e67b4a0 (2026-12-03). Upstream added list_projects (cursor and the shared workspaceId; e67b4a0, #290), which bex's same-named tool now answers in upstream's arguments and result, keeping limit as an optional bex extension; and narrowed create_workflow's runtime enum to node and python (077dd23, #283), a Workflows tool bex declines. The commits in between changed behavior behind an unchanged tool list (empty lists answer [] not null, #233; query_render_postgres requires TLS, #280; a call with no workspace uses the credential's only one behind FEATURES_ENABLED=sole-workspace, #282) and added submit_feedback (#239, #289), which the server registers only when FEEDBACK_SLACK_WEBHOOK_URL is set, so this capture does not list it. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
-      "w5/m774 (2026-12-04): re-captured at aad66ef (2026-12-05T00:14Z), and from now on once per feature upstream's cmd/features.go lists in knownFeatures: a tool only a feature registers carries \"feature\", and source.features names the features captured and declined (durability-2.1, Render Workflows). Upstream added list_blueprints (limit and cursor; 42dcd75, #245), which bex's same-named tool now answers in upstream's arguments and text; suspend_service and resume_service behind FEATURES_ENABLED=service-suspend (e293e85, #291), which bex's same-named tools now answer in upstream's result, keeping confirm as an optional bex argument; and update_environment_variables' optional deploy (aad66ef, #293), which bex now takes. #291 also changed the run_cron_job refusal for a suspended cron job to name resume_service. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved."
+      "w5/m774 (2026-12-04): re-captured at aad66ef (2026-12-05T00:14Z), and from now on once per feature upstream's cmd/features.go lists in knownFeatures: a tool only a feature registers carries \"feature\", and source.features names the features captured and declined (durability-2.1, Render Workflows). Upstream added list_blueprints (limit and cursor; 42dcd75, #245), which bex's same-named tool now answers in upstream's arguments and text; suspend_service and resume_service behind FEATURES_ENABLED=service-suspend (e293e85, #291), which bex's same-named tools now answer in upstream's result, keeping confirm as an optional bex argument; and update_environment_variables' optional deploy (aad66ef, #293), which bex now takes. #291 also changed the run_cron_job refusal for a suspended cron job to name resume_service. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved.",
+      "w5/205 (2026-12-05): re-captured at b9c331b (2026-12-05T00:25Z). Upstream added list_environment_variables (serviceId; the service's own variable names, sorted, never a value; 2ce7ec5, #295), which bex now serves to upstream's arguments and result; and list_services' optional type (one of the five service types) and mode (compact answers each service's id, name and type; full, the default, the whole service; b9c331b, #297), which bex's same-named tool now takes. Each has a dated line in docs/ADR018/surface-pins-and-corrections.md. No other tool moved."
     ]
   },
   "source": {
     "repo": "github.com/render-oss/render-mcp-server",
-    "ref": "aad66ef1437d3ba66f07e93419004f6dbde3e4ce",
-    "commit": "aad66ef1437d3ba66f07e93419004f6dbde3e4ce",
-    "commitDate": "2026-12-05T00:14:34+00:00",
+    "ref": "b9c331b45b8308b59f291b6f1188bc3708677dc9",
+    "commit": "b9c331b45b8308b59f291b6f1188bc3708677dc9",
+    "commitDate": "2026-12-05T00:25:16+00:00",
     "features": {
       "captured": [
         "service-suspend",
@@ -1265,6 +1266,30 @@
       }
     },
     {
+      "name": "list_environment_variables",
+      "args": [
+        "serviceId",
+        "workspaceId"
+      ],
+      "required": [
+        "serviceId"
+      ],
+      "argTypes": {
+        "serviceId": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
       "name": "list_events",
       "args": [
         "cursor",
@@ -1658,12 +1683,31 @@
       "name": "list_services",
       "args": [
         "includePreviews",
+        "mode",
+        "type",
         "workspaceId"
       ],
       "required": [],
       "argTypes": {
         "includePreviews": {
           "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "full"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "background_worker",
+            "cron_job",
+            "private_service",
+            "static_site",
+            "web_service"
+          ]
         },
         "workspaceId": {
           "type": "string"

@@ -56,6 +56,9 @@ type MCPResultForm struct {
 	// how the sentence after an arrayMore array starts (list_projects).
 	EndText  string `json:"endText,omitempty"`
 	MoreText string `json:"moreText,omitempty"`
+	// Modes maps a value of the tool's mode argument to the form a call naming
+	// it answers instead (list_services' compact, render-mcp-server #297).
+	Modes map[string]MCPResultForm `json:"modes,omitempty"`
 }
 
 // MCPResultType is one Render Go type's JSON keys, and which fields hold
@@ -116,7 +119,14 @@ func LoadMCPResults() (MCPResults, error) {
 // fresh object has no createdAt); they may be absent, never renamed.
 func AssertRenderMCPResult(t testing.TB, tool string, res *mcp.CallToolResult, fixtureLacks ...string) {
 	t.Helper()
-	if err := CheckRenderMCPResult(tool, res, fixtureLacks...); err != nil {
+	AssertRenderMCPModeResult(t, tool, "", res, fixtureLacks...)
+}
+
+// AssertRenderMCPModeResult is AssertRenderMCPResult for a call that named
+// mode in the tool's mode argument; "" is a call that named none.
+func AssertRenderMCPModeResult(t testing.TB, tool, mode string, res *mcp.CallToolResult, fixtureLacks ...string) {
+	t.Helper()
+	if err := CheckRenderMCPModeResult(tool, mode, res, fixtureLacks...); err != nil {
 		t.Errorf("%s: %v", tool, err)
 	}
 }
@@ -138,6 +148,11 @@ var mcpEmptyTextWithStructuredContent = map[string]string{
 
 // CheckRenderMCPResult is AssertRenderMCPResult's verdict as an error.
 func CheckRenderMCPResult(tool string, res *mcp.CallToolResult, fixtureLacks ...string) error {
+	return CheckRenderMCPModeResult(tool, "", res, fixtureLacks...)
+}
+
+// CheckRenderMCPModeResult is AssertRenderMCPModeResult's verdict as an error.
+func CheckRenderMCPModeResult(tool, mode string, res *mcp.CallToolResult, fixtureLacks ...string) error {
 	pin, err := LoadMCPResults()
 	if err != nil {
 		return err
@@ -145,6 +160,11 @@ func CheckRenderMCPResult(tool string, res *mcp.CallToolResult, fixtureLacks ...
 	spec, ok := pin.Tools[tool]
 	if !ok {
 		return fmt.Errorf("not a tool Render's MCP server shares with bex (render-mcp-results.json)")
+	}
+	if mode != "" {
+		if spec, ok = spec.Modes[mode]; !ok {
+			return fmt.Errorf("render-mcp-results.json records no mode %q for %s", mode, tool)
+		}
 	}
 	if res == nil || res.IsError || len(res.Content) == 0 {
 		return fmt.Errorf("want a successful answer with content, got %+v", res)
