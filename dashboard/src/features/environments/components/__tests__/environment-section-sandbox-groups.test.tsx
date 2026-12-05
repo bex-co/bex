@@ -5,6 +5,10 @@ import { EnvironmentSection } from "@/features/environments/components/environme
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import type { SandboxGroupItem } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import type { ServiceView } from "@/features/services/types";
+import {
+  WorkspaceContext,
+  type WorkspaceContextValue,
+} from "@/features/workspaces/context/context";
 
 /**
  * w22/m603: Render's project page lists an environment's sandbox groups in
@@ -58,8 +62,11 @@ vi.mock("@/features/env-groups/hooks/use-stranded-link-guard", () => ({
     scopeNameFor: () => undefined,
   }),
 }));
+// Move to the workspace takes the rows out through their own writer, which
+// clears a group's environment (w1/m685, use-ungroup-resources' own tests).
+const ungroup = vi.fn();
 vi.mock("@/features/projects/hooks/use-ungroup-resources", () => ({
-  useUngroupResources: () => ({ ungroup: vi.fn(), ungrouping: false }),
+  useUngroupResources: () => ({ ungroup, ungrouping: false }),
 }));
 // The dialog has its own tests; here it only has to receive the groups.
 const dialogGroups = vi.hoisted(() => ({ current: null as unknown }));
@@ -134,7 +141,10 @@ const groups = [
   group("sbg-loose", "loose", null),
 ];
 
-function renderCard(sandboxGroups?: SandboxGroupItem[]) {
+function renderCard(
+  sandboxGroups?: SandboxGroupItem[],
+  workspace?: WorkspaceContextValue,
+) {
   return render(
     <EnvironmentSection
       projectName="shop"
@@ -147,6 +157,15 @@ function renderCard(sandboxGroups?: SandboxGroupItem[]) {
       servicePending={null}
       onRunServiceAction={vi.fn()}
     />,
+    workspace
+      ? {
+          wrapper: ({ children }) => (
+            <WorkspaceContext.Provider value={workspace}>
+              {children}
+            </WorkspaceContext.Provider>
+          ),
+        }
+      : undefined,
   );
 }
 
@@ -178,6 +197,10 @@ beforeEach(() => {
       new Set(moves.map((move) => move.id)),
   );
   dialogGroups.current = null;
+  ungroup.mockReset();
+  ungroup.mockImplementation(
+    async (_project: unknown, rows: unknown[]) => rows,
+  );
 });
 
 describe("EnvironmentSection sandbox groups", () => {
@@ -294,6 +317,35 @@ describe("EnvironmentSection sandbox groups", () => {
     expect(
       screen.getByRole("checkbox", { name: "Select batch" }),
     ).toBeChecked();
+  });
+
+  // w22/031: Render's Move offers the workspace on a project's page, which
+  // ungroups the selection, a sandbox group with the rest.
+  it("takes selected groups and services out to the workspace", async () => {
+    const user = userEvent.setup();
+    renderCard(groups, {
+      workspaces: [],
+      currentWorkspaceId: "tea-1",
+      currentWorkspace: { id: "tea-1", name: "acme" } as never,
+      setCurrentWorkspaceId: () => undefined,
+      loading: false,
+      error: undefined,
+      refetch: () => Promise.resolve(),
+    });
+
+    await user.click(screen.getByRole("checkbox", { name: "Select api" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select batch" }));
+    await moveSelectionTo(user, "acme");
+
+    expect(ungroup).toHaveBeenCalledTimes(1);
+    expect(ungroup).toHaveBeenCalledWith({ id: "prj-1", name: "shop" }, [
+      expect.objectContaining({ kind: "service", id: "srv-api" }),
+      expect.objectContaining({ kind: "sandboxgroup", id: "sbg-batch" }),
+    ]);
+    // Out of the environment is not another environment's move.
+    expect(setGroupsEnvironment).not.toHaveBeenCalled();
+    expect(setServices).not.toHaveBeenCalled();
+    expect(screen.getByText("Selected: 0")).toBeInTheDocument();
   });
 
   it("reads as it does without groups when the workspace has none to show", () => {

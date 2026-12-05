@@ -31,6 +31,7 @@ import { computeStats as computeDatabaseStats } from "@/features/databases/lib/s
 import { useKeyValues } from "@/features/keyvalue/hooks/use-key-values";
 import { computeStats as computeKeyValueStats } from "@/features/keyvalue/lib/status";
 import { useProjects } from "@/features/projects/hooks/use-projects";
+import { useSandboxGroups } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import { useGroupedResources } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceTable } from "@/features/projects/components/resource-table";
 import { BulkResourceToolbar } from "@/features/projects/components/bulk-resource-toolbar";
@@ -87,6 +88,11 @@ export function HomePage() {
     error: projectsError,
     refetch: refetchProjects,
   } = useProjects();
+  // Render's home page lists the groups in no environment among its ungrouped
+  // resources (w22/031). Not one of the page's errors: a bex-api without
+  // sandboxes refuses the query, and its groups are none, as on Render.
+  const { groups: sandboxGroups, loading: sandboxGroupsLoading } =
+    useSandboxGroups();
   const { pending, run } = useServiceLifecycle({ refetch: refetchServices });
   // The URL owns which create dialog is open (`?new=…`), so Render's New-menu
   // aliases land directly in the dialog; `replace` keeps open/close out of the
@@ -133,19 +139,32 @@ export function HomePage() {
     services,
     databases,
     keyValues,
+    sandboxGroups,
   });
 
   const loading =
-    servicesLoading || databasesLoading || keyValuesLoading || projectsLoading;
+    servicesLoading ||
+    databasesLoading ||
+    keyValuesLoading ||
+    projectsLoading ||
+    sandboxGroupsLoading;
   const error = servicesError || databasesError || keyValuesError;
   const totalResources = services.length + databases.length + keyValues.length;
 
   // Only treat loading/error as page-level states while there's nothing to show;
   // a transient poll error or background refetch must not blank an existing list.
-  const showSkeleton = loading && totalResources === 0;
+  // The sandbox groups' hook is loading only until its first answer, so they
+  // hold the preview until then, and never end it alone: a list of groups drawn
+  // before the services answer would grow under the reader (w22/031).
+  const showSkeleton =
+    sandboxGroupsLoading || (loading && totalResources === 0);
   const showError = !loading && error && totalResources === 0;
   const showEmpty =
-    !loading && !error && totalResources === 0 && projects.length === 0;
+    !loading &&
+    !error &&
+    totalResources === 0 &&
+    sandboxGroups.length === 0 &&
+    projects.length === 0;
   const { currentWorkspaceId } = useWorkspace();
   const shape = useOverviewShape(currentWorkspaceId);
   useEffect(() => {
@@ -282,7 +301,8 @@ export function HomePage() {
 /**
  * The workspace's ungrouped resources (Render's "Ungrouped Services"): row
  * checkboxes and the shared selection toolbar, so they move into any
- * environment, or suspend and resume, in bulk as on Render (w4/m550).
+ * environment, or suspend and resume, in bulk as on Render (w4/m550). Its
+ * sandbox groups in no environment move with the same Move (w22/031).
  */
 function UngroupedResources({
   rows,

@@ -18,6 +18,7 @@ import type { DatabaseView } from "@/features/databases/types";
 import type { KeyValueView } from "@/features/keyvalue/types";
 import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
+import type { SandboxGroupItem } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import { memoryStorage } from "@/test/mocks/storage";
 
 // The Overview page (Render parity: dashboard.render.com's workspace
@@ -228,12 +229,32 @@ vi.mock("@/features/environments/hooks/use-set-environment-databases", () => ({
 vi.mock("@/features/environments/hooks/use-set-environment-keyvalues", () => ({
   useSetEnvironmentKeyValues: () => ({ setKeyValues, busyId: null }),
 }));
+const setGroupsEnvironment = vi.fn();
 vi.mock(
   "@/features/sandbox-groups/hooks/use-set-sandbox-group-environment",
   () => ({
     useSetSandboxGroupEnvironment: () => ({
-      setGroupsEnvironment: vi.fn(async () => new Set<string>()),
+      setGroupsEnvironment,
       busyId: null,
+    }),
+  }),
+);
+// The workspace's sandbox groups: those in no environment are ungrouped rows,
+// as on Render's home page (w22/031).
+const sandboxGroupsState = vi.hoisted(() => ({
+  groups: [] as SandboxGroupItem[],
+  loading: false,
+}));
+vi.mock(
+  "@/features/sandbox-groups/hooks/use-sandbox-groups",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/features/sandbox-groups/hooks/use-sandbox-groups")
+    >()),
+    useSandboxGroups: () => ({
+      ...sandboxGroupsState,
+      error: undefined,
+      refetch: vi.fn(),
     }),
   }),
 );
@@ -323,6 +344,41 @@ function kv(overrides: Partial<KeyValueView> = {}): KeyValueView {
   };
 }
 
+function sandboxGroup(
+  id: string,
+  name: string,
+  environmentId: string | null,
+  isDefault = false,
+): SandboxGroupItem {
+  return {
+    __typename: "SandboxGroup",
+    id,
+    name,
+    ownerId: "tea-test",
+    region: "oregon",
+    isDefault,
+    environmentId,
+    concurrencyLimit: 1000,
+    createdAt: null,
+    updatedAt: null,
+  };
+}
+
+const production: EnvironmentView = {
+  id: "env-prod",
+  projectId: "prj-shop",
+  name: "Production",
+  ownerId: "tea-test",
+  createdAt: null,
+  serviceIds: ["already-there"],
+  databaseIds: [],
+  keyValueIds: [],
+  envGroupIds: [],
+  protectedStatus: "unprotected",
+  networkIsolationEnabled: false,
+  ipAllowListEntries: [],
+};
+
 function renderHomePage(initialPath = "/") {
   const rootRoute = createRootRoute();
   const indexRoute = createRoute({
@@ -363,6 +419,13 @@ beforeEach(() => {
   projectsState.projects = [];
   projectsState.loading = false;
   projectsState.error = undefined;
+  sandboxGroupsState.groups = [];
+  sandboxGroupsState.loading = false;
+  setGroupsEnvironment.mockReset();
+  setGroupsEnvironment.mockImplementation(
+    async (_environment: unknown, moves: Array<{ id: string }>) =>
+      new Set(moves.map((move) => move.id)),
+  );
   createProject.mockResolvedValue("prj-returned-id");
   run.mockReset();
   moveTargets.current = [];
@@ -439,20 +502,6 @@ describe("HomePage", () => {
       svc({ id: "docs", name: "docs" }),
     ];
     databasesState.databases = [db({ id: "shop-db", name: "shop-db" })];
-    const production: EnvironmentView = {
-      id: "env-prod",
-      projectId: "prj-shop",
-      name: "Production",
-      ownerId: "tea-test",
-      createdAt: null,
-      serviceIds: ["already-there"],
-      databaseIds: [],
-      keyValueIds: [],
-      envGroupIds: [],
-      protectedStatus: "unprotected",
-      networkIsolationEnabled: false,
-      ipAllowListEntries: [],
-    };
     moveTargets.current = [
       { environment: production, label: "Shop / Production" },
     ];
@@ -489,7 +538,145 @@ describe("HomePage", () => {
       "shop-db",
     ]);
     expect(setKeyValues).not.toHaveBeenCalled();
+    expect(setGroupsEnvironment).toHaveBeenCalledWith(production, []);
     expect(screen.getByText("Selected: 0")).toBeInTheDocument();
+  });
+
+  // w22/031: Render's home page appends the workspace's sandbox groups that
+  // are in no environment to its ungrouped table.
+  it("lists the sandbox groups in no environment among the ungrouped resources", async () => {
+    servicesState.services = [svc({ id: "api", name: "api" })];
+    sandboxGroupsState.groups = [
+      sandboxGroup("sbg-default", "default", null, true),
+      sandboxGroup("sbg-placed", "placed", "env-prod"),
+    ];
+
+    renderHomePage();
+
+    const table = await screen.findByRole("table");
+    const row = within(table).getByRole("row", { name: /default/ });
+    expect(within(row).getByText("default").closest("a")).toHaveAttribute(
+      "href",
+      "/sandbox-groups/sbg-default",
+    );
+    expect(
+      within(row).getByRole("img", { name: "Sandbox Group" }),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("Default")).toBeInTheDocument();
+    expect(within(row).getByText("Ready")).toBeInTheDocument();
+    expect(
+      within(row).getByRole("checkbox", { name: "Select default" }),
+    ).toBeInTheDocument();
+    // No row menu, but its slot stays, so the row is as tall as a service's
+    // and the preview's rows.
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(row.querySelector("[data-touch-spacer]")).not.toBeNull();
+    // A group in an environment is its project's, not ungrouped.
+    expect(within(table).queryByText("placed")).toBeNull();
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("moves a selected sandbox group into a workspace environment with the services", async () => {
+    servicesState.services = [svc({ id: "api", name: "api" })];
+    sandboxGroupsState.groups = [
+      sandboxGroup("sbg-default", "default", null, true),
+      sandboxGroup("sbg-batch", "batch", null),
+    ];
+    moveTargets.current = [
+      { environment: production, label: "Shop / Production" },
+    ];
+    // The second group's write is refused: it stays selected for a retry.
+    setGroupsEnvironment.mockResolvedValue(new Set(["sbg-default"]));
+    const user = userEvent.setup();
+    renderHomePage();
+
+    const table = await screen.findByRole("table");
+    await user.click(
+      within(table).getByRole("checkbox", {
+        name: "Select all visible resources",
+      }),
+    );
+    expect(screen.getByText("Selected: 3")).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "Move selected resources to environment",
+      }),
+    );
+    // No project page, so no workspace item: an ungrouped row is in none.
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Shop / Production"]);
+    await user.click(screen.getByRole("option", { name: "Shop / Production" }));
+    await user.click(screen.getByRole("button", { name: "Move" }));
+
+    expect(setServices).toHaveBeenCalledWith("env-prod", "Production", [
+      "already-there",
+      "api",
+    ]);
+    expect(setGroupsEnvironment).toHaveBeenCalledTimes(1);
+    expect(setGroupsEnvironment).toHaveBeenCalledWith(production, [
+      { id: "sbg-default", name: "default" },
+      { id: "sbg-batch", name: "batch" },
+    ]);
+    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
+    expect(
+      within(table).getByRole("checkbox", { name: "Select batch" }),
+    ).toBeChecked();
+  });
+
+  it("shows a workspace whose only resource is an ungrouped sandbox group, not the empty state", async () => {
+    vi.stubGlobal("localStorage", memoryStorage());
+    sandboxGroupsState.groups = [
+      sandboxGroup("sbg-default", "default", null, true),
+    ];
+
+    renderHomePage();
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("default")).toBeInTheDocument();
+    expect(screen.queryByText("No resources yet")).toBeNull();
+    expect(screen.queryByTestId("getting-started-card")).toBeNull();
+    // Its skeleton previews the row the page draws (w3/047).
+    await waitFor(() =>
+      expect(window.localStorage.getItem("bex.overviewShape.tea-test")).toBe(
+        "populated:0:1",
+      ),
+    );
+  });
+
+  it("waits for the sandbox groups before deciding the workspace is empty", async () => {
+    vi.stubGlobal("localStorage", memoryStorage());
+    window.localStorage.setItem("bex.overviewShape.tea-test", "populated:0:1");
+    sandboxGroupsState.loading = true;
+
+    const { container } = renderHomePage();
+
+    await screen.findByText("Overview");
+    expect(screen.queryByText("No resources yet")).toBeNull();
+    expect(
+      container.querySelectorAll('[data-skeleton-item="resource-row"]'),
+    ).toHaveLength(1);
+    // Nothing was recorded from a page still reading its groups.
+    expect(window.localStorage.getItem("bex.overviewShape.tea-test")).toBe(
+      "populated:0:1",
+    );
+  });
+
+  it("keeps the preview while the services are unread, though the groups answered", async () => {
+    servicesState.loading = true;
+    sandboxGroupsState.groups = [
+      sandboxGroup("sbg-default", "default", null, true),
+    ];
+
+    const { container } = renderHomePage();
+
+    await screen.findByText("Overview");
+    // A table of groups alone would grow once the services answer.
+    expect(
+      container.querySelector('[data-skeleton-region="resources"]'),
+    ).not.toBeNull();
+    expect(screen.queryByText("default")).toBeNull();
+    expect(screen.queryByText("No resources yet")).toBeNull();
   });
 
   it("renders a project card linking to the project's own page", async () => {

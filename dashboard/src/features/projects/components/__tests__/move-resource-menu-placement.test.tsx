@@ -126,6 +126,7 @@ function Overview() {
     services,
     databases,
     keyValues,
+    sandboxGroups: [],
   });
   return (
     <section aria-label="Overview">

@@ -12,6 +12,8 @@ export interface UseGroupedResourcesArgs {
   services: ServiceView[];
   databases: DatabaseView[];
   keyValues: KeyValueView[];
+  /** The workspace's sandbox groups: those in no environment are ungrouped. */
+  sandboxGroups: SandboxGroupItem[];
 }
 
 export interface UseGroupedResourcesResult {
@@ -127,12 +129,18 @@ function formatRuntime(runtime: string | null): string | null {
  * Generalizes the service-only grouping that used to live inline in
  * `routes/index.tsx` to all three resource kinds, joining on each project's
  * `serviceIds`/`databaseIds`/`keyValueIds`.
+ *
+ * The ungrouped list ends with the sandbox groups that are in no environment,
+ * as Render's home page appends them to its Ungrouped Services (w22/031). A
+ * group names its environment itself, so one in an environment is not
+ * ungrouped, and a project card's rows stay the kinds its members list.
  */
 export function useGroupedResources({
   projects,
   services,
   databases,
   keyValues,
+  sandboxGroups,
 }: UseGroupedResourcesArgs): UseGroupedResourcesResult {
   return useMemo(() => {
     const serviceById = new Map(services.map((s) => [s.id, s]));
@@ -178,8 +186,11 @@ export function useGroupedResources({
       ...keyValues
         .filter((k) => !assignedKeyValueIds.has(k.id))
         .map(toKeyValueRow),
+      ...sandboxGroups
+        .filter((group) => !group.environmentId)
+        .map(toSandboxGroupRow),
     ];
 
     return { groups, ungrouped };
-  }, [projects, services, databases, keyValues]);
+  }, [projects, services, databases, keyValues, sandboxGroups]);
 }

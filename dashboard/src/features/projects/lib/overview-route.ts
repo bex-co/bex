@@ -11,6 +11,7 @@ import {
   DatabasesDocument,
   KeyValuesDocument,
   ProjectsDocument,
+  SandboxGroupsDocument,
   ServicesDocument,
 } from "@/graphql/definitions";
 
@@ -77,9 +78,7 @@ export function overviewBeforeLoad(ctx: {
   if (ctx.search.new === LEGACY_SANDBOX_GROUP_CREATE) {
     throw redirect({
       to: "/sandbox-group/new",
-      search: ctx.search.projectId
-        ? { projectId: ctx.search.projectId }
-        : {},
+      search: ctx.search.projectId ? { projectId: ctx.search.projectId } : {},
       replace: true,
     });
   }
@@ -87,7 +86,7 @@ export function overviewBeforeLoad(ctx: {
 }
 
 /**
- * Prefetch the overview's four resource queries so `defaultPreload: "intent"`
+ * Prefetch the overview's five resource queries so `defaultPreload: "intent"`
  * warms them on hover and the page renders from cache on mount instead of a
  * skeleton (w9/m68). Keyed on the persisted workspace (the same `ownerId` the
  * hooks resolve to); a workspace just-switched-not-yet-persisted is a cache
@@ -129,6 +128,14 @@ export function overviewLoader({
     () =>
       context.client.query({
         query: KeyValuesDocument,
+        variables: { ownerId },
+        fetchPolicy,
+        errorPolicy: "all",
+      }),
+    // The sandbox groups in no environment are ungrouped rows (w22/031).
+    () =>
+      context.client.query({
+        query: SandboxGroupsDocument,
         variables: { ownerId },
         fetchPolicy,
         errorPolicy: "all",

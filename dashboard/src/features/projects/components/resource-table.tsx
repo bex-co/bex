@@ -481,7 +481,15 @@ function ResourceActions({
   }
   // An env group has no row menu, and Render offers none on a sandbox group
   // row: it moves with the selection toolbar and is managed on its own page.
-  return null;
+  // The menu's slot stays, so the row is as tall as its neighbours and the
+  // loading frame's rows, at every width (w22/031).
+  return (
+    <span
+      aria-hidden="true"
+      data-touch-spacer=""
+      className="inline-block size-8 align-middle"
+    />
+  );
 }
 
 /**
