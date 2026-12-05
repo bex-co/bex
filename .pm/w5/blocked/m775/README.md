@@ -1,6 +1,6 @@
 # w5 · m775 — Suspending a cron job cancels its run in progress
 
-**Worker:** worker5 **Goal:** suspending a cron job with a run in progress cancels that run on REST, GraphQL, MCP and the dashboard: its pod stops within seconds and the run reads canceled by the suspending user, as Render's suspend does. **Status:** todo (t001–t003 and t005–t007 done; t004's production check, then t008)
+**Worker:** worker5 **Goal:** suspending a cron job with a run in progress cancels that run on REST, GraphQL, MCP and the dashboard: its pod stops within seconds and the run reads canceled by the suspending user, as Render's suspend does. **Status:** blocked (pin must carry `0a7b643963`, then t004's production check and t008; t001–t003 and t005–t007 done)
 
 ## Tasks (in order)
 
@@ -27,14 +27,14 @@ Total: **8 tasks, about 3h40m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w5` (2026-12-04, item 3), verified the same day against `render-oss/render-mcp-server@e293e857` (#291, 2026-12-03): `suspend_service`'s description ("Suspending also cancels a deploy or cron job run that is in progress") and README ("Suspending cancels an in-progress deploy or cron job run"). bex: `convergeCronRuntime` (`lego/operator/internal/controller/app_controller.go:5947`, early return about :6031) pauses the schedule and leaves the active Job running for up to 12h.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a user who suspends a cron job to stop it gets it stopped, as on Render.
 - **Why now:** a suspend that leaves a run going for up to 12h surprises users who suspend a runaway job, and keeps its instance running after the user asked for it to stop; the deploy half already matches (w4/m171).
 - **Render parity:** included (t005): REST, GraphQL, MCP and the dashboard.
 
 ## Results
 
-**2026-12-04, shipped (t001–t003, t005–t007).**
+**2026-12-04, shipped in `0a7b643963` (t001–t003, t005–t007).**
 
 - **API (t001):** `apps.Service.setSuspended` (REST `POST /v1/services/{id}/suspend`, GraphQL `suspendService`, MCP `suspend_service`, the dashboard) writes `spec.cancelRun` for the cron job's pending run in the suspend's own App patch, at the suspend's time, after recording the caller as the run's canceler (`suspendCancelsCronRun`). A failed actor write is logged and costs only `canceledBy`. No run in progress, a non-cron service, or a cron job already suspended: no cancel and no actor row.
 - **Operator (t002):** on a suspended cron job `convergeCronRuntime` pauses the schedule, stops the named Job as `cancelRequestedCronRun` does, and preempts every other run still active, scheduled or manual (`preemptCronRuns` / `preemptedCronRun`), recording each `canceled` before deleting its Job; the named run's record carries the cancel's `requestedAt` as `finishedAt`. A manual trigger caught inside its 10 s start hold, before its Job exists, is recorded canceled and handled (`cancelHeldManualRun`), so a platform suspension's resume does not start it. The pass requeues each second until the Pods are gone.
