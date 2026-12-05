@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { TableHead } from "@/common/components/ui/table";
 import { cn } from "@/common/lib/utils/utils";
+import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import type { SortDirection } from "@/features/projects/lib/resource-sort";
 
 export interface SortableTableHeadProps {
@@ -15,6 +16,12 @@ export interface SortableTableHeadProps {
   onSort?: () => void;
   /** Right-align button content for numeric/timestamp columns. */
   alignRight?: boolean;
+  /**
+   * A static head (no `onSort`) in a touch region's loading frame: the label
+   * stands in a box at the height style.css grows the ready head's button to
+   * there (44px), so the frame's header row is the ready row's height.
+   */
+  touch?: boolean;
   className?: string;
 }
 
@@ -30,12 +37,20 @@ export function SortableTableHead({
   sortDirection = null,
   onSort,
   alignRight = false,
+  touch = false,
   className,
 }: SortableTableHeadProps) {
   if (!onSort) {
     return (
       <TableHead className={className}>
-        <span className={cn(srOnlyLabel && "sr-only")}>{label}</span>
+        <span
+          className={cn(
+            touch && ["inline-flex items-center", TOUCH_TARGET_HEIGHT],
+            srOnlyLabel && "sr-only",
+          )}
+        >
+          {label}
+        </span>
       </TableHead>
     );
   }

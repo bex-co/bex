@@ -1956,6 +1956,25 @@ describe("unified resource-table pending frames (w3/m721)", () => {
       } else {
         expect(actionSkeleton!.className).not.toContain("max-lg:size-11");
       }
+
+      // In a touch region each ready column head is a sort button style.css
+      // grows to 44px; the frame's static labels stand at that height, or its
+      // header row is 4 to 8.5px short at 390px (w1/m764 t006).
+      const labels = [
+        ...container.querySelectorAll("thead th:not(:first-child) > span"),
+      ].filter((span) => !span.classList.contains("sr-only"));
+      expect(labels.length).toBeGreaterThan(0);
+      for (const label of labels) {
+        if (expectsTouchAction) {
+          expect(label).toHaveClass(
+            "inline-flex",
+            "max-lg:h-11",
+            "pointer-coarse:h-11",
+          );
+        } else {
+          expect(label).not.toHaveClass("max-lg:h-11");
+        }
+      }
     },
   );
 });

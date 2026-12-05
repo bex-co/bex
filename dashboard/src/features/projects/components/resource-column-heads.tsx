@@ -10,6 +10,9 @@ export interface ResourceColumnHeadsProps {
   sort?: SortState<ResourceSortKey>;
   /** Sort click handler; omit in static pending skeletons. */
   onSort?: (key: ResourceSortKey) => void;
+  /** A static frame in a touch region, where each ready head's sort button
+   *  grows to 44px (see `SortableTableHead`). */
+  touch?: boolean;
 }
 
 /**
@@ -22,6 +25,7 @@ export interface ResourceColumnHeadsProps {
 export function ResourceColumnHeads({
   sort,
   onSort,
+  touch,
 }: ResourceColumnHeadsProps = {}) {
   const { t } = useTranslations();
   const directionFor = (key: ResourceSortKey) =>
@@ -35,34 +39,40 @@ export function ResourceColumnHeads({
         label={t("projects.colType")}
         srOnlyLabel
         sortDirection={directionFor("type")}
+        touch={touch}
         onSort={handlerFor("type")}
         className="w-8 pr-0"
       />
       <SortableTableHead
         label={t("projects.colServiceName")}
         sortDirection={directionFor("name")}
+        touch={touch}
         onSort={handlerFor("name")}
       />
       <SortableTableHead
         label={t("projects.colStatus")}
         sortDirection={directionFor("status")}
+        touch={touch}
         onSort={handlerFor("status")}
       />
       <SortableTableHead
         label={t("projects.colRuntime")}
         sortDirection={directionFor("runtime")}
+        touch={touch}
         onSort={handlerFor("runtime")}
         className="hidden md:table-cell"
       />
       <SortableTableHead
         label={t("projects.colRegion")}
         sortDirection={directionFor("region")}
+        touch={touch}
         onSort={handlerFor("region")}
         className="hidden lg:table-cell"
       />
       <SortableTableHead
         label={t("projects.colUpdated")}
         sortDirection={directionFor("updatedAt")}
+        touch={touch}
         onSort={handlerFor("updatedAt")}
         className="hidden sm:table-cell"
       />

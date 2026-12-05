@@ -663,7 +663,7 @@ function ResourceTablePreviewSkeleton({
           <TableHead className="w-10">
             <Skeleton className="size-4 rounded-[4px]" />
           </TableHead>
-          <ResourceColumnHeads />
+          <ResourceColumnHeads touch={touch} />
           <TableHead className="w-0 text-right">
             <span className="sr-only">{t("projects.colActions")}</span>
           </TableHead>
