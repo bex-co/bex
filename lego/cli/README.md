@@ -83,7 +83,7 @@ BEX_HOST=http://localhost:8090/v1/ bex workspaces -o json
 
 ## Update
 
-`bex -v` prints bex's release identity (`bex vX.Y.Z` plus `compatible with Render CLI v2.41.1`) and reports when a newer [`bex-cli/v*` release](https://github.com/bex-co/bex/releases) exists; a successful `bex login` ends with the same hint (in place of upstream's Render CLI banner), and after normal commands it appears passively (at most once per 24h, TTY only, never in CI, disable with `BEX_NO_UPDATE_NOTIFIER=1`).
+`bex -v` prints bex's release identity (`bex vX.Y.Z` plus `compatible with Render CLI v2.41.1`) and reports when a newer [`bex-cli/v*` release](https://github.com/bex-co/bex/releases) exists. After a command, `bex login` included, bex tells of a newer release by the rules of Render CLI's own notice: at most once a day on stderr, to a person at a terminal or, in one line, to an AI coding agent; never in CI or after `-o json`/`-o yaml`. `BEX_NO_UPDATE_NOTIFIER=1` or your own `RENDER_CLI_DISABLE_UPDATE_NOTIFIER=1` turns it off ([details](../../docs/bex-cli.md#configuration)).
 
 Every hint names the command for your install channel — `bex upgrade` for install-script binaries, `brew upgrade bex` for Homebrew. To update, replace the binary with the newer release:
 

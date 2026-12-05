@@ -244,24 +244,28 @@ func (g *Gate) Release() {
 // ShowIfNeeded prints the Bex notice to stderr after an execution and records
 // that it was shown, by upstream's rule: never in CI, never without a terminal
 // on stderr, once per machine, and only after a notice-eligible command. args
-// are the arguments cobra executed.
-func (g *Gate) ShowIfNeeded(root *cobra.Command, args []string, stderr io.Writer, terminal bool) {
+// are the arguments cobra executed. It reports whether the notice printed, so
+// the update notice can wait for a later run (one notice per command, as
+// upstream's cmd/execution.go has it).
+func (g *Gate) ShowIfNeeded(root *cobra.Command, args []string, stderr io.Writer, terminal bool) bool {
 	if cfg.IsCI() || !terminal || !noticeEligible(root, args) {
-		return
+		return false
 	}
-	g.show(stderr)
+	return g.show(stderr)
 }
 
 // show prints the notice once per machine and records it. Like upstream, it
 // prints nothing when it cannot tell whether the notice was shown, and records
-// it only once it printed.
-func (g *Gate) show(w io.Writer) {
+// it only once it printed. It reports whether it printed.
+func (g *Gate) show(w io.Writer) bool {
 	if shown, err := markerExists(bexMarker); err != nil || shown {
-		return
+		return false
 	}
-	if write(w, g.optOut) == nil {
-		_ = writeMarker(bexMarker)
+	if write(w, g.optOut) != nil {
+		return false
 	}
+	_ = writeMarker(bexMarker)
+	return true
 }
 
 // AdoptNoticeCommand makes upstream's hidden `analytics notice`, which exists

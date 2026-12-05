@@ -3,6 +3,7 @@ package bridge
 import (
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -40,6 +41,49 @@ func TestApplyAlwaysTurnsUpstreamsUpdateNoticeOff(t *testing.T) {
 		if got := env[renderDisableUpdateNotifier]; got != "1" {
 			t.Errorf("with %s preset to %q, apply left it %q, want 1", renderDisableUpdateNotifier, preset, got)
 		}
+	}
+}
+
+// TestApplyKeepsTheUsersUpdateNotifierSetting: Apply sets the variable for
+// upstream, but bex's own notice reads it as the user set it ("1" or "true" in
+// any case turns it off, as upstream reads it), and the processes a command
+// starts get that value back.
+func TestApplyKeepsTheUsersUpdateNotifierSetting(t *testing.T) {
+	const unset = "<unset>"
+	for preset, wantDisabled := range map[string]bool{
+		unset: false, "": false, "0": false, "false": false, "yes": false,
+		"1": true, "true": true, "TRUE": true,
+	} {
+		t.Run(preset, func(t *testing.T) {
+			// Apply writes the process environment: start every variable it
+			// reads or writes unset, and have the test put each one back.
+			t.Setenv("HOME", t.TempDir())
+			for _, name := range []string{
+				renderConfigDir, renderConfigPath, renderHost, renderWorkspace, renderOutput,
+				renderAPIKey, renderDisableAnalytics, renderDisableUpdateNotifier,
+				bexConfigDir, bexConfigPath, bexHost, bexWorkspace, bexOutput, bexAPIKey, bexAccess, bexDisableAnalytics,
+			} {
+				t.Setenv(name, "")
+				_ = os.Unsetenv(name)
+			}
+			if preset != unset {
+				t.Setenv(renderDisableUpdateNotifier, preset)
+			}
+			if err := Apply(); err != nil {
+				t.Fatal(err)
+			}
+			if got := os.Getenv(renderDisableUpdateNotifier); got != "1" {
+				t.Fatalf("after Apply upstream reads %q, want 1", got)
+			}
+			if got := UpdateNotifierDisabled(); got != wantDisabled {
+				t.Errorf("UpdateNotifierDisabled() = %v, want %v", got, wantDisabled)
+			}
+			RestoreUpdateNotifier()
+			got, set := os.LookupEnv(renderDisableUpdateNotifier)
+			if preset == unset && set || preset != unset && got != preset {
+				t.Errorf("after RestoreUpdateNotifier the variable is %q (set %v), want the user's %q", got, set, preset)
+			}
+		})
 	}
 }
 

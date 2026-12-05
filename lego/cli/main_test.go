@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/bex-co/bex/lego/cli/internal/bridge"
 	"github.com/bex-co/bex/lego/cli/internal/code"
+	"github.com/render-oss/cli/pkg/analytics"
 )
 
 var bexBinary string
@@ -486,11 +488,41 @@ func withoutRenderEnv(environment []string) []string {
 //     provider is covered: a developer's ZAI_API_KEY would otherwise turn
 //     `bex code`'s "no key" hint into "key from ZAI_API_KEY (environment)"
 //     (w4/727). A test that needs a key sets it after this.
-var droppedEnv = append([]string{
+//   - The AI agent markers (agentMarkers): run from an agent's shell, every
+//     child would otherwise read as that agent and get the release notice.
+var droppedEnv = append(append([]string{
 	"BEX_API_KEY", "BEX_ACCESS_TOKEN",
 	"BEX_S3_ACCESS_KEY_ID", "BEX_S3_SECRET_ACCESS_KEY",
 	"CI", "TERM", "COLORTERM", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE",
-}, providerKeyEnvs()...)
+}, providerKeyEnvs()...), slices.Collect(maps.Keys(agentMarkers))...)
+
+// agentMarkers are the variables the pinned CLI reads as an AI coding agent
+// running it (render-oss/cli pkg/analytics/agentsignals.go), each with a value
+// that marks one. TestAgentMarkersAreUpstreams keeps the list in step with
+// the pin.
+var agentMarkers = map[string]string{
+	"AMP_CURRENT_THREAD_ID": "1", "CLAUDECODE": "1", "CLINE": "1", "CLINE_ACTIVE": "1",
+	"CODEX_THREAD_ID": "1", "COPILOT_AGENT_SESSION_ID": "1", "CURSOR_AGENT": "1",
+	"CURSOR_TRACE_ID": "1", "GEMINI_CLI": "1", "GOOSE_TERMINAL": "1",
+	"OPENCODE_CLIENT": "desktop", "PI_CODING_AGENT": "1", "VSCODE_AGENT": "1",
+}
+
+// TestAgentMarkersAreUpstreams: each variable in agentMarkers, set alone,
+// makes the pinned CLI see exactly that agent, so a marker the pin renames or
+// drops fails here. A marker the pin adds shows up as a notice in a test run
+// from that agent's shell.
+func TestAgentMarkersAreUpstreams(t *testing.T) {
+	for name := range agentMarkers {
+		t.Setenv(name, "")
+	}
+	for name, value := range agentMarkers {
+		t.Setenv(name, value)
+		if got := analytics.DetectAgentSignals(); !slices.Equal(got, []string{name}) {
+			t.Errorf("with only %s=%s set the pinned CLI sees agents %v", name, value, got)
+		}
+		t.Setenv(name, "")
+	}
+}
 
 // providerKeyEnvs is every variable a coding provider reads its key from.
 func providerKeyEnvs() []string {
@@ -531,6 +563,7 @@ func TestChildEnvironmentsIgnoreTheRunnersOutputSettings(t *testing.T) {
 		"NO_COLOR": "1", "CLICOLOR": "0", "CLICOLOR_FORCE": "1",
 		"RENDER_OUTPUT": "json", "BEX_API_KEY": "ambient-key",
 	}
+	maps.Copy(ambient, agentMarkers)
 	for _, provider := range code.Catalog() {
 		for _, name := range provider.KeyEnvs {
 			ambient[name] = "ambient-" + provider.Name + "-key"
@@ -602,11 +635,10 @@ func TestBexVersionOwnsTheVersionPath(t *testing.T) {
 	if !strings.Contains(output, "compatible with Render CLI v"+testUpstreamVersion) {
 		t.Errorf("missing compatibility line:\n%s", output)
 	}
-	if !strings.Contains(output, "v"+testBexVersion+" → v9.9.9") || !strings.Contains(output, "https://example.test/releases/bex-cli-v9.9.9") {
-		t.Errorf("missing bex upgrade hint:\n%s", output)
-	}
-	if !strings.HasSuffix(output, "\nTo upgrade, run: bex upgrade\n") {
-		t.Errorf("version hint does not say how to upgrade:\n%s", output)
+	// stdout is a pipe here, so the status is Render's one line, after a
+	// blank line, as `render --version` prints it.
+	if !strings.HasSuffix(output, "\n\nUpdate available: v"+testBexVersion+" → v9.9.9. To upgrade, run: bex upgrade. Release notes: https://example.test/releases/bex-cli-v9.9.9\n") {
+		t.Errorf("missing bex upgrade hint, or it does not say how to upgrade:\n%s", output)
 	}
 	if strings.Contains(output, "render v") {
 		t.Errorf("upstream version handler ran:\n%s", output)
@@ -1250,10 +1282,11 @@ func TestNoHelpLinksRenderDocs(t *testing.T) {
 	}
 }
 
-// TestBexLoginReportsBexReleaseNotRenderCLI pins the banner upstream prints
-// after a successful login: it advertised render-oss/cli releases and
-// render.com install docs; bex reports its own bex-cli release instead, even
-// off a TTY, and only once login actually authenticated.
+// TestBexLoginReportsBexReleaseNotRenderCLI: upstream's login ended with a
+// banner advertising render-oss/cli releases and render.com install docs up to
+// v2.37.0; since v2.38.0 it has none, and a login gets the notice every
+// command gets. So does `bex login`, for bex's own release: an agent hears of
+// it in one line, terminal or not, and a script or CI hears nothing.
 func TestBexLoginReportsBexReleaseNotRenderCLI(t *testing.T) {
 	deviceAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1272,17 +1305,14 @@ func TestBexLoginReportsBexReleaseNotRenderCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run := func(gate string, args ...string) (string, int32) {
+	run := func(extra []string, args ...string) (string, int32) {
 		var requests atomic.Int32
 		releases := releasesServer(t, &requests)
 		command := exec.Command(buildBex(), args...)
-		command.Env = append(updateTestEnv(t.TempDir()),
+		command.Env = append(append(updateTestEnv(t.TempDir()),
 			"BEX_UPDATE_API_URL="+releases.URL,
 			"BEX_HOST="+deviceAPI.URL+"/v1/",
-			"PATH="+openerDir+":"+os.Getenv("PATH"))
-		if gate != "" {
-			command.Env = append(command.Env, gate)
-		}
+			"PATH="+openerDir+":"+os.Getenv("PATH")), extra...)
 		output, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatalf("bex %v: %v\n%s", args, err, output)
@@ -1290,7 +1320,7 @@ func TestBexLoginReportsBexReleaseNotRenderCLI(t *testing.T) {
 		return string(output), requests.Load()
 	}
 
-	output, _ := run("", "login")
+	output, _ := run([]string{"CLAUDECODE=1"}, "login")
 	if !strings.Contains(output, "Login successful!") {
 		t.Fatalf("login did not complete:\n%s", output)
 	}
@@ -1299,18 +1329,15 @@ func TestBexLoginReportsBexReleaseNotRenderCLI(t *testing.T) {
 		strings.Contains(output, "Render Dashboard") {
 		t.Errorf("login prompt did not preserve the Bex identity and exact device URL/code:\n%s", output)
 	}
-	if !strings.Contains(output, "v"+testBexVersion+" → v9.9.9") || !strings.Contains(output, "https://example.test/releases/bex-cli-v9.9.9") {
-		t.Errorf("login did not report the newest bex release:\n%s", output)
-	}
 	// The test binary lives in a temp dir, i.e. an install-script-style path.
-	if !strings.HasSuffix(output, "\nTo upgrade, run: bex upgrade\n") {
-		t.Errorf("login did not say how to upgrade:\n%s", output)
+	if !strings.HasSuffix(output, "\nUpdate available: v"+testBexVersion+" → v9.9.9. To upgrade, run: bex upgrade. Release notes: https://example.test/releases/bex-cli-v9.9.9\n") {
+		t.Errorf("an agent's login did not end with the newest bex release in one line:\n%s", output)
 	}
 	if strings.Contains(output, "render v") || strings.Contains(output, "render.com/docs/cli") {
 		t.Errorf("login advertised the Render CLI:\n%s", output)
 	}
 	for _, format := range []string{"text", "interactive"} {
-		output, _ := run("CI=1", "login", "-o", format)
+		output, _ := run([]string{"CI=1"}, "login", "-o", format)
 		if !strings.Contains(output, "Complete login in the Bex dashboard with code: BEX-123") ||
 			!strings.Contains(output, "https://dashboard.example.test/auth/device?user_code=BEX-123") ||
 			strings.Contains(output, "Render Dashboard") {
@@ -1318,13 +1345,14 @@ func TestBexLoginReportsBexReleaseNotRenderCLI(t *testing.T) {
 		}
 	}
 
-	if output, _ = run("", "login", "--help"); strings.Contains(output, "9.9.9") {
-		t.Errorf("login --help printed an update hint:\n%s", output)
-	}
-
-	output, requests := run("CI=1", "login")
-	if strings.Contains(output, "9.9.9") || requests != 0 {
-		t.Errorf("CI login checked for updates (requests=%d):\n%s", requests, output)
+	for name, extra := range map[string][]string{
+		"a script":       nil,
+		"an agent in CI": {"CLAUDECODE=1", "CI=true"},
+	} {
+		output, requests := run(extra, "login")
+		if strings.Contains(output, "9.9.9") || requests != 0 {
+			t.Errorf("%s's login checked for updates (requests=%d):\n%s", name, requests, output)
+		}
 	}
 }
 

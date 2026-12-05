@@ -62,29 +62,21 @@ func TestAllowedGates(t *testing.T) {
 	lookup := func(env map[string]string) func(string) (string, bool) {
 		return func(name string) (string, bool) { v, ok := env[name]; return v, ok }
 	}
-	tty := func() bool { return true }
-	noTTY := func() bool { return false }
 
-	if Allowed("dev", lookup(nil), nil) {
+	if Allowed("dev", lookup(nil)) {
 		t.Error("dev build must never check")
 	}
-	if Allowed("", lookup(nil), nil) {
+	if Allowed("", lookup(nil)) {
 		t.Error("empty version must never check")
 	}
-	if Allowed("1.0.0", lookup(map[string]string{"BEX_NO_UPDATE_NOTIFIER": "1"}), nil) {
+	if Allowed("1.0.0", lookup(map[string]string{"BEX_NO_UPDATE_NOTIFIER": "1"})) {
 		t.Error("opt-out must silence the check")
 	}
-	if Allowed("1.0.0", lookup(map[string]string{"CI": "true"}), nil) {
+	if Allowed("1.0.0", lookup(map[string]string{"CI": "true"})) {
 		t.Error("CI must silence the check")
 	}
-	if Allowed("1.0.0", lookup(nil), noTTY) {
-		t.Error("a TTY gate without a TTY must silence the check")
-	}
-	if !Allowed("1.0.0", lookup(nil), tty) {
+	if !Allowed("1.0.0", lookup(nil)) {
 		t.Error("all gates open: check must be allowed")
-	}
-	if !Allowed("1.0.0", lookup(nil), nil) {
-		t.Error("explicit path (nil gate) must not require a TTY")
 	}
 }
 
@@ -134,8 +126,17 @@ func TestLatestFiltersToNewestStableBexCliRelease(t *testing.T) {
 		t.Errorf("cache hit still made a request (requests = %d)", requests)
 	}
 
-	// Stale cache: refetch.
-	now = now.Add(25 * time.Hour)
+	// Within Render's four-hour reuse window: still no request.
+	now = now.Add(checkInterval - time.Minute)
+	if _, err := c.Latest(); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 1 {
+		t.Errorf("a lookup younger than %s was not reused (requests = %d)", checkInterval, requests)
+	}
+
+	// Past it: refetch.
+	now = now.Add(2 * time.Minute)
 	if _, err := c.Latest(); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,8 @@ func TestLatestCachesFailuresForTheFullWindow(t *testing.T) {
 		t.Fatal("HTTP failure must return an error for the caller to silence")
 	}
 	// The failure is negatively cached: within the window the empty result
-	// comes back without a retry, so a bad network costs one attempt per day.
+	// comes back without a retry, so a bad network costs one attempt per
+	// checkInterval.
 	release, err := c.Latest()
 	if err != nil || release.Version != "" {
 		t.Errorf("cached failure: release=%+v err=%v, want empty and nil", release, err)

@@ -8,6 +8,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+
+	"github.com/render-oss/cli/pkg/cfg"
 )
 
 const (
@@ -51,7 +53,8 @@ const (
 	// and tells the reader to install Render's CLI from render.com. Its only
 	// off switch is this variable, which it reads before its state file or the
 	// network, so the launcher always sets it: an explicit 0 would still name
-	// Render's release. bex's own release hint (internal/update) is separate.
+	// Render's release. bex's own notice (internal/update) honors the value
+	// the user set, which Apply records first (UpdateNotifierDisabled).
 	renderDisableUpdateNotifier = "RENDER_CLI_DISABLE_UPDATE_NOTIFIER"
 )
 
@@ -64,12 +67,45 @@ const (
 // sets RENDER_CLI_CONFIG_PATH for an exact-file override. An explicit
 // RENDER_CLI_CONFIG_{PATH,DIR} is left untouched (w8/017).
 func Apply() error {
+	userUpdateNotifier, userUpdateNotifierSet = os.LookupEnv(renderDisableUpdateNotifier)
+	userDisabledUpdateNotifier = cfg.UpdateNotifierDisabled()
 	var err error
 	filledFromBex, err = apply(os.LookupEnv, os.Setenv, os.UserHomeDir)
 	return err
 }
 
 var filledFromBex map[string]string
+
+// userUpdateNotifier is RENDER_CLI_DISABLE_UPDATE_NOTIFIER as the user set it,
+// before Apply set it for upstream, and userDisabledUpdateNotifier whether
+// upstream read that value as turning its notice off.
+var (
+	userUpdateNotifier         string
+	userUpdateNotifierSet      bool
+	userDisabledUpdateNotifier bool
+)
+
+// UpdateNotifierDisabled reports whether the user turned the update notice off
+// with RENDER_CLI_DISABLE_UPDATE_NOTIFIER, read by upstream's own rule
+// (cfg.UpdateNotifierDisabled). It is the value from before Apply, which
+// always sets the variable to keep upstream's own notice off.
+func UpdateNotifierDisabled() bool {
+	return userDisabledUpdateNotifier
+}
+
+// RestoreUpdateNotifier gives RENDER_CLI_DISABLE_UPDATE_NOTIFIER back the
+// value the user started with. Upstream reads it once, when cmd.Execute starts
+// its own check, so call this after that and before the command runs (a cobra
+// initializer): the processes a command starts, such as the agent `bex glm`
+// execs and every bex or render that agent runs, then read the user's setting
+// rather than the launcher's.
+func RestoreUpdateNotifier() {
+	if userUpdateNotifierSet {
+		_ = os.Setenv(renderDisableUpdateNotifier, userUpdateNotifier)
+	} else {
+		_ = os.Unsetenv(renderDisableUpdateNotifier)
+	}
+}
 
 // FilledFromBex names the upstream variables Apply filled from a Bex input in
 // this process, each with that input: RENDER_API_KEY → BEX_API_KEY when that

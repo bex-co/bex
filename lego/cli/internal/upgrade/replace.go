@@ -21,6 +21,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/bex-co/bex/lego/cli/internal/update"
 )
 
 // replaceBinary installs newBin at execPath atomically: it stages the bytes in
@@ -107,6 +109,13 @@ func InstructionCommand() string {
 		return selfUpgradeCommand
 	}
 	return instructionCommandFor(execPath)
+}
+
+// Install describes the running binary's channel for the update notice: the
+// command InstructionCommand prints, and whether Homebrew owns the binary.
+func Install() update.Install {
+	command := InstructionCommand()
+	return update.Install{Command: command, Homebrew: command == homebrewUpgradeCommand}
 }
 
 func instructionCommandFor(execPath string) string {

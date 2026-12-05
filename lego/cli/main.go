@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -28,7 +27,9 @@ import (
 	"github.com/bex-co/bex/lego/cli/internal/upgrade"
 	"github.com/bex-co/bex/lego/cli/internal/usage"
 	"github.com/render-oss/cli/cmd"
+	"github.com/render-oss/cli/pkg/analytics"
 	"github.com/render-oss/cli/pkg/cfg"
+	"github.com/render-oss/cli/pkg/command"
 	"github.com/render-oss/cli/pkg/validate"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -83,6 +84,7 @@ func main() {
 	// during Execute, prints Bex's notice.
 	cobra.OnInitialize(func() {
 		gate.Release()
+		bridge.RestoreUpdateNotifier()
 		gate.AdoptNoticeCommand(cmd.RootCmd)
 		branding.Refresh(cmd.RootCmd)
 		if err := bridge.ResolveWorkspaceName(workspaceUse(cmd.RootCmd, os.Args[1:])); err != nil {
@@ -113,24 +115,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	// `bex login` gets the explicit check, the way upstream's login ended with
-	// its own release banner up to v2.37.0, which advertised render-oss/cli
-	// releases. Every other command keeps the passive, TTY-only notice, in
-	// place of upstream's post-command notice, which the bridge turns off.
-	login := loginCommand(os.Args[1:])
-	ttyGate := stderrIsTTY
-	if login != nil {
-		ttyGate = nil
-	}
-	notice := startUpdateCheck(ttyGate)
+	// bex's release notice takes the place of upstream's post-command notice,
+	// which the bridge turns off because it names Render CLI releases.
+	notice := startUpdateCheck()
 	exitCode := cmd.Execute()
-	// Where upstream would draw its own notice: after the command's output,
+	// Where upstream draws its own notices: after the command's output,
 	// before anything else the launcher prints.
-	gate.ShowIfNeeded(cmd.RootCmd, os.Args[1:], os.Stderr, stderrIsTTY())
+	disclosed := gate.ShowIfNeeded(cmd.RootCmd, os.Args[1:], os.Stderr, stderrIsTTY())
 	releaseTrust()
-	if login == nil || loginCompleted(login, exitCode) {
-		printUpdateNotice(os.Stderr, notice)
-	}
+	finishUpdateCheck(notice, disclosed)
 	os.Exit(exitCode)
 }
 
@@ -157,25 +150,6 @@ func replaceCommand(root, replacement *cobra.Command) {
 		}
 	}
 	root.AddCommand(replacement)
-}
-
-// loginCommand returns the upstream `login` command when args invoke it.
-func loginCommand(args []string) *cobra.Command {
-	target, _, err := cmd.RootCmd.Find(args)
-	if err != nil || target == nil || target.Name() != "login" || target.Parent() != cmd.RootCmd {
-		return nil
-	}
-	return target
-}
-
-// loginCompleted reports whether the login run ended authenticated, as
-// opposed to failing or only printing its help.
-func loginCompleted(login *cobra.Command, exitCode int) bool {
-	if exitCode != 0 {
-		return false
-	}
-	help := login.Flags().Lookup("help")
-	return help == nil || !help.Changed
 }
 
 // provisionPostgresTrust points a `psql`/`pgcli` invocation at its database's
@@ -211,74 +185,76 @@ func provisionPostgresTrust(args []string) (func(), error) {
 }
 
 // printVersion prints bex's identity and, when permitted, the result of an
-// explicit (synchronous) update check against bex's own release channel.
-func printVersion(w io.Writer) {
+// explicit (synchronous) update check against bex's own release channel, as
+// `render --version` does: after a blank line, as one line when stdout is not
+// a terminal.
+func printVersion(w *os.File) {
 	_, _ = fmt.Fprintf(w, "bex v%s\n", bexVersion)
 	_, _ = fmt.Fprintf(w, "compatible with Render CLI v%s\n", cfg.Version)
-	// The user asked, so no TTY gate — but CI stays silent and a dev build
-	// has nothing to compare.
-	if !update.Allowed(bexVersion, os.LookupEnv, nil) {
+	// The user asked, so no terminal gate — but CI stays silent and a dev
+	// build has nothing to compare.
+	if !update.Allowed(bexVersion, os.LookupEnv) {
 		return
 	}
-	release, ok := latestRelease()
-	if !ok {
-		return
-	}
-	if update.Newer(bexVersion, release.Version) {
-		printUpgradeHint(w, release)
-	} else {
-		_, _ = fmt.Fprintln(w, "You are using the latest version")
-	}
-}
-
-// startUpdateCheck begins the gh-style check concurrently with the command so
-// most invocations never wait on the network; nil means fully gated off. A
-// nil isTTY drops the interactive gate (see update.Allowed).
-func startUpdateCheck(isTTY func() bool) <-chan *update.Release {
-	if !update.Allowed(bexVersion, os.LookupEnv, isTTY) {
-		return nil
-	}
-	ch := make(chan *update.Release, 1)
-	go func() {
-		if release, ok := latestRelease(); ok && update.Newer(bexVersion, release.Version) {
-			ch <- &release
-			return
-		}
-		ch <- nil
-	}()
-	return ch
-}
-
-// printUpdateNotice waits for the concurrent check only as long as one fetch
-// can take, and only a cache-miss run can wait at all: Latest caches every
-// outcome (success, empty, or failure) for 24h, so this budget is paid at
-// most once a day and buys a durably written cache plus the notice.
-func printUpdateNotice(w io.Writer, ch <-chan *update.Release) {
-	if ch == nil {
-		return
-	}
-	select {
-	case release := <-ch:
-		if release != nil {
-			printUpgradeHint(w, *release)
-		}
-	case <-time.After(4 * time.Second):
-	}
-}
-
-func printUpgradeHint(w io.Writer, release update.Release) {
-	_, _ = fmt.Fprintf(w, "\nA new release of bex is available: v%s → v%s\n%s\nTo upgrade, run: %s\n",
-		bexVersion, release.Version, release.URL, upgrade.InstructionCommand())
-}
-
-// latestRelease resolves the newest bex-cli release; ok is false when the
-// check failed or a cached failure means there is nothing to report.
-func latestRelease() (update.Release, bool) {
 	release, err := update.NewChecker(os.LookupEnv).Latest()
 	if err != nil || release.Version == "" {
-		return update.Release{}, false
+		return
 	}
-	return release, true
+	stream := command.NewStream(w)
+	line := !term.IsTerminal(int(w.Fd()))
+	_, _ = fmt.Fprintf(stream, "\n%s\n", update.RenderStatus(stream, bexVersion, release, upgrade.Install().Command, line))
+}
+
+// startUpdateCheck begins the release lookup behind the post-command notice
+// concurrently with the command, under Render's conditions (cmd/root.go
+// startUpdateCheck): a person at a terminal, or an AI agent outside CI, and
+// neither opt-out set. nil shows nothing. The detached analytics sender
+// re-executes this binary with stderr on the null device, so it never checks:
+// a notice it "showed" would hold the real one back a day. `bex upgrade`
+// reports the newest release itself, as `--version` does, for which Render's
+// CLI starts no check either.
+func startUpdateCheck() *update.Check {
+	if analytics.IsSendSubprocess() {
+		return nil
+	}
+	if target, _, err := cmd.RootCmd.Find(os.Args[1:]); err == nil && target.Parent() == cmd.RootCmd && target.Name() == "upgrade" {
+		return nil
+	}
+	signals, err := command.DetectRuntimeSignals()
+	if err != nil {
+		return nil
+	}
+	return update.Start(update.Conditions{
+		Interactive: signals.SupportsInteractive(),
+		Agent:       len(analytics.DetectAgentSignals()) > 0 && !signals.CI,
+		Disabled:    update.OptedOut(os.LookupEnv) || bridge.UpdateNotifierDisabled(),
+	}, update.NewChecker(os.LookupEnv), bexVersion, upgrade.Install)
+}
+
+// finishUpdateCheck shows the notice by Render's post-command rule
+// (cmd/execution.go onExecutionComplete): one notice per command, so a run
+// that printed the telemetry notice leaves it to a later run, and JSON or YAML
+// output stays clean for whatever parses it, even when stdout and stderr
+// share a terminal.
+func finishUpdateCheck(check *update.Check, disclosed bool) {
+	if disclosed || structuredOutput(cmd.RootCmd, os.Args[1:]) {
+		check.Cancel()
+		return
+	}
+	check.Show(os.Stderr)
+}
+
+// structuredOutput reports whether the command args ran printed JSON or YAML:
+// the format the root's pre-run resolved from -o, BEX_OUTPUT or RENDER_OUTPUT
+// into the command's context. A command that failed before resolving it has
+// none.
+func structuredOutput(root *cobra.Command, args []string) bool {
+	target, _, err := root.Find(args)
+	if err != nil || target == nil {
+		return false
+	}
+	format := command.GetFormatFromContext(target.Context())
+	return format != nil && (*format == command.JSON || *format == command.YAML)
 }
 
 func stderrIsTTY() bool {
