@@ -94,10 +94,11 @@ func (rl *RateLimiter) SetSharedStore(store core.RateLimitStore, namespace strin
 
 // OperationLimits gives some requests buckets of their own. RequestBuckets
 // returns the buckets a request spends in place of the general per-subject and
-// workspace ones, or nil for a request it does not classify; workspace is the
-// caller's workspace bucket key, "" when there is none.
+// workspace ones, or nil for a request it does not classify. Render keys its
+// limits per user and per service, never per workspace, so no implementation
+// is given the caller's workspace (w22/022, w22/042).
 type OperationLimits interface {
-	RequestBuckets(r *http.Request, workspace string) []core.RateLimitBucket
+	RequestBuckets(r *http.Request) []core.RateLimitBucket
 }
 
 // Middleware returns an http.Handler wrapper that enforces the rate limit.
@@ -113,7 +114,7 @@ func (rl *RateLimiter) middlewareWith(ops OperationLimits, next http.Handler) ht
 		workspace := rl.workspaceKey(r)
 		var buckets []core.RateLimitBucket
 		if ops != nil {
-			buckets = ops.RequestBuckets(r, workspace)
+			buckets = ops.RequestBuckets(r)
 		}
 		classified := buckets != nil
 		if !classified {
@@ -127,7 +128,7 @@ func (rl *RateLimiter) middlewareWith(ops OperationLimits, next http.Handler) ht
 			// A GraphQL field or an MCP tool with a budget of its own is only
 			// known once the body is read: it charges that budget and gives
 			// this token back.
-			r = r.WithContext(core.WithRateLimitScope(r.Context(), core.NewRateLimitScope(workspace, w.Header(), buckets, usedStore)))
+			r = r.WithContext(core.WithRateLimitScope(r.Context(), core.NewRateLimitScope(w.Header(), buckets, usedStore)))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -137,12 +138,12 @@ func (rl *RateLimiter) middlewareWith(ops OperationLimits, next http.Handler) ht
 // a request decides which buckets it spends.
 type operationChain []OperationLimits
 
-func (c operationChain) RequestBuckets(r *http.Request, workspace string) []core.RateLimitBucket {
+func (c operationChain) RequestBuckets(r *http.Request) []core.RateLimitBucket {
 	for _, ops := range c {
 		if ops == nil {
 			continue
 		}
-		if buckets := ops.RequestBuckets(r, workspace); buckets != nil {
+		if buckets := ops.RequestBuckets(r); buckets != nil {
 			return buckets
 		}
 	}

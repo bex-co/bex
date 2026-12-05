@@ -288,7 +288,7 @@ func (l *RateLimits) bucket(ctx context.Context, class RateClass) core.RateLimit
 // workspace's included, and the limiter answers its own 429 when it is empty.
 // nil for any other request, GraphQL and MCP included: their operations are
 // charged where they are known (charge).
-func (l *RateLimits) RequestBuckets(r *http.Request, _ string) []core.RateLimitBucket {
+func (l *RateLimits) RequestBuckets(r *http.Request) []core.RateLimitBucket {
 	if l == nil {
 		return nil
 	}

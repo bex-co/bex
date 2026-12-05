@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -152,6 +153,64 @@ func TestRenderDeploysAreTenAMinutePerService(t *testing.T) {
 	}
 }
 
+// Render's limits are per user, and per service for deploys, and nothing else
+// (w22/042): the members of one workspace each spend their own rows, and so
+// does each API key with no recorded creator, and no bucket keyed on the
+// workspace refuses them together. 20 of them spending every row in full send
+// 12,800 requests in one instant, past the 10,000 a minute bex once bounded a
+// workspace's Render rows at.
+func TestAWorkspacesMembersEachSpendTheirOwnRenderRowsAndNothingBoundsThemTogether(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	srv.RateLimiter = NewRateLimiter(500, 0)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	srv.RateLimiter.now = func() time.Time { return now }
+	workspace := fakeWorkspace{}
+	srv.RateLimiter.Workspace = workspace
+	srv.LimitRenderOperations()
+	creators := keyCreators{}
+	srv.RenderRateLimits.Keys = creators
+	h := restLimiter(t, srv)
+	admitted := 0
+	for member := range 20 {
+		key := fmt.Sprintf("key-%d", member)
+		if member%2 == 0 {
+			creators[key] = fmt.Sprintf("member-%d", member)
+		} // an odd member's key has no recorded creator: a caller of its own
+		workspace[key] = "tea-a"
+		id := core.Identity{Subject: key, ClientID: key, Method: core.MethodOAuth2}
+		for _, row := range []struct {
+			method, path string
+			limit        int
+		}{
+			{http.MethodGet, "/v1/services", 400},
+			{http.MethodPost, "/v1/env-groups", 30},
+			{http.MethodGet, "/v1/logs?ownerId=tea-a&resource=srv-web", 30},
+			{http.MethodPost, "/v1/services/srv-web/jobs", 100},
+			{http.MethodPost, "/v1/services/srv-web/custom-domains", 50},
+			{http.MethodPost, "/v1/services", 20},
+			{http.MethodPost, fmt.Sprintf("/v1/services/srv-%d/deploys", member), 10}, // the member's own service
+		} {
+			got := 0
+			for range row.limit + 1 {
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, reqWith(row.method, row.path, id))
+				if rec.Code != http.StatusTooManyRequests {
+					got++
+				}
+			}
+			if got != row.limit {
+				t.Fatalf("member %d: %s %s admitted %d of %d in one instant, want its own %d (%d admitted to the workspace before it)",
+					member, row.method, row.path, got, row.limit+1, row.limit, admitted)
+			}
+			admitted += got
+		}
+	}
+	if admitted != 12800 {
+		t.Fatalf("the workspace was admitted %d requests, want 12,800", admitted)
+	}
+}
+
 // A deploy hook spends its service's deploy row: ten REST deploys leave the
 // hook none, and its refusal is the hook's own 429.
 func TestADeployHookSharesItsServicesDeployRow(t *testing.T) {
@@ -250,15 +309,7 @@ func TestTheSandboxTableComesBeforeRendersRows(t *testing.T) {
 	srv.RateLimiter = NewRateLimiter(500, 0)
 	srv.RateLimiter.Operations = sandbox.NewRateLimits(nil)
 	srv.LimitRenderOperations()
-	muxes, err := srv.composedMuxes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	contract, err := renderContractOnce()
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := srv.restRateLimitMiddleware(muxes.rest, contract)(ok200)
+	h := restLimiter(t, srv)
 	id := core.Identity{Subject: "key-a", ClientID: "key-a", Method: core.MethodOAuth2}
 	for path, want := range map[string]string{"/v1/sandboxes": "100", "/v1/env-groups": "30"} {
 		rec := httptest.NewRecorder()
@@ -267,6 +318,21 @@ func TestTheSandboxTableComesBeforeRendersRows(t *testing.T) {
 			t.Errorf("POST %s RateLimit-Limit = %q, want %s", path, got, want)
 		}
 	}
+}
+
+// restLimiter is srv's REST-mount limiter in front of a handler that answers
+// 200, so a test spends buckets without serving the route.
+func restLimiter(t *testing.T, srv *Server) http.Handler {
+	t.Helper()
+	muxes, err := srv.composedMuxes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, err := renderContractOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv.restRateLimitMiddleware(muxes.rest, contract)(ok200)
 }
 
 // Every Render MCP tool bex serves has a row, the table names only Render's

@@ -511,7 +511,6 @@ func SetRateLimitRefusal(h http.Header, wait time.Duration, states ...RateLimitB
 // classify by its pattern. A nil scope is a request no limiter admitted
 // (a test, the stdio transport): every method is a no-op.
 type RateLimitScope struct {
-	workspace string
 	header    http.Header
 	general   []RateLimitBucket
 	usedStore bool
@@ -519,11 +518,11 @@ type RateLimitScope struct {
 	refunded  bool
 }
 
-// NewRateLimitScope records the caller's workspace bucket key ("" for none),
-// the response header a refusal may still write to, the general buckets the
-// request took one token from, and whether the shared store handled the take.
-func NewRateLimitScope(workspace string, header http.Header, general []RateLimitBucket, usedStore bool) *RateLimitScope {
-	return &RateLimitScope{workspace: workspace, header: header, general: general, usedStore: usedStore}
+// NewRateLimitScope records the response header a refusal may still write to,
+// the general buckets the request took one token from, and whether the shared
+// store handled the take.
+func NewRateLimitScope(header http.Header, general []RateLimitBucket, usedStore bool) *RateLimitScope {
+	return &RateLimitScope{header: header, general: general, usedStore: usedStore}
 }
 
 type rateLimitScopeKey struct{}
@@ -537,14 +536,6 @@ func WithRateLimitScope(ctx context.Context, scope *RateLimitScope) context.Cont
 func RateLimitScopeFrom(ctx context.Context) *RateLimitScope {
 	scope, _ := ctx.Value(rateLimitScopeKey{}).(*RateLimitScope)
 	return scope
-}
-
-// Workspace is the caller's workspace bucket key, "" when there is none.
-func (s *RateLimitScope) Workspace() string {
-	if s == nil {
-		return ""
-	}
-	return s.workspace
 }
 
 // Header is the response header of the request, nil when there is none.
@@ -562,7 +553,7 @@ func (s *RateLimitScope) Another(usedStore bool) *RateLimitScope {
 	if s == nil {
 		return nil
 	}
-	return NewRateLimitScope(s.workspace, s.header, s.general, usedStore)
+	return NewRateLimitScope(s.header, s.general, usedStore)
 }
 
 // Refund gives the scope's general tokens back at now, once, in the same store

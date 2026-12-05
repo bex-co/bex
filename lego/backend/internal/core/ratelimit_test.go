@@ -233,9 +233,9 @@ func TestRateLimitScopeRefundsOnceAndNeverPastTheBurst(t *testing.T) {
 		t.Fatalf("Reservation.CancelAt restored a spent token (%v): Refund no longer needs its own arithmetic", got)
 	}
 	h := http.Header{}
-	scope := NewRateLimitScope("workspace:tea-a", h, []RateLimitBucket{LocalRateLimitBucket(subject), LocalRateLimitBucket(workspace)}, false)
+	scope := NewRateLimitScope(h, []RateLimitBucket{LocalRateLimitBucket(subject), LocalRateLimitBucket(workspace)}, false)
 	ctx := WithRateLimitScope(t.Context(), scope)
-	if got := RateLimitScopeFrom(ctx); got != scope || got.Workspace() != "workspace:tea-a" || got.Header() == nil {
+	if got := RateLimitScopeFrom(ctx); got != scope || got.Header() == nil {
 		t.Fatalf("scope from context = %+v", got)
 	}
 	scope.Refund(ctx, later)
@@ -247,14 +247,14 @@ func TestRateLimitScopeRefundsOnceAndNeverPastTheBurst(t *testing.T) {
 	}
 	// A full bucket refunded stays at its burst.
 	full := rate.NewLimiter(rate.Limit(1.0/60), 3)
-	NewRateLimitScope("", nil, []RateLimitBucket{LocalRateLimitBucket(full)}, false).Refund(t.Context(), now)
+	NewRateLimitScope(nil, []RateLimitBucket{LocalRateLimitBucket(full)}, false).Refund(t.Context(), now)
 	if n := drain(full, now); n != 3 {
 		t.Fatalf("a refund filled a full bucket to %d, want its burst of 3", n)
 	}
 	// No scope: every method is a no-op.
 	var none *RateLimitScope
 	none.Refund(t.Context(), now)
-	if RateLimitScopeFrom(t.Context()) != nil || none.Workspace() != "" || none.Header() != nil {
+	if RateLimitScopeFrom(t.Context()) != nil || none.Header() != nil {
 		t.Fatal("a missing scope is not empty")
 	}
 }

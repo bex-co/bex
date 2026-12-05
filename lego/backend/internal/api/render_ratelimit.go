@@ -134,24 +134,18 @@ var renderMCPToolRows = map[string]renderRateRow{
 	"query_render_postgres":        renderRowRead,
 }
 
-// renderWorkspaceRatePerMinute bounds every Render row of one workspace
-// together, whoever sends it. It is bex's abuse bound, not a Render limit, for
-// API keys with no recorded creator, which are callers of their own: one user
-// spending every per-user row in full sends under 600 requests a minute.
-// Sandbox operations have no such bound since w22/022.
-const renderWorkspaceRatePerMinute = 10000
-
 // RenderRateLimits holds Render's public API buckets: one keyed limiter per
-// row, and the workspace bound over all of them. They are core's token
-// buckets: each row admits its figure as a burst and refills continuously, and
-// when SetSharedStore is wired (w8/m579) every replica shares one Postgres store.
+// row. They are core's token buckets: each row admits its figure as a burst and
+// refills continuously, and when SetSharedStore is wired (w8/m579) every
+// replica shares one Postgres store. Render's page names no limit per
+// workspace, and bex keeps none (w22/042): each member of a workspace, and
+// each API key with no recorded creator, spends only their own rows.
 type RenderRateLimits struct {
 	// Keys resolves an API key to its creator, so a user's keys share that
 	// user's rows (core.RateLimitUser).
 	Keys core.KeyCreatorResolver
 
-	rows      map[renderRateRow]*core.KeyedRateLimiter[string]
-	workspace *core.KeyedRateLimiter[string]
+	rows map[renderRateRow]*core.KeyedRateLimiter[string]
 }
 
 // NewRenderRateLimits returns the buckets at Render's rates. A bucket is kept
@@ -163,15 +157,10 @@ func NewRenderRateLimits(keys core.KeyCreatorResolver) *RenderRateLimits {
 		perMinute := float64(r.requests) * float64(time.Minute) / float64(r.per)
 		rows[row] = core.NewKeyedRateLimiter[string](perMinute, r.requests, max(limiterIdle, r.per), limiterSweepEvery)
 	}
-	return &RenderRateLimits{
-		Keys:      keys,
-		rows:      rows,
-		workspace: core.NewKeyedRateLimiter[string](renderWorkspaceRatePerMinute, 0, limiterIdle, limiterSweepEvery),
-	}
+	return &RenderRateLimits{Keys: keys, rows: rows}
 }
 
-// SetSharedStore backs every Render row and the Render workspace bound with a
-// cross-replica RateLimitStore.
+// SetSharedStore backs every Render row with a cross-replica RateLimitStore.
 func (l *RenderRateLimits) SetSharedStore(store core.RateLimitStore) {
 	if l == nil {
 		return
@@ -179,7 +168,6 @@ func (l *RenderRateLimits) SetSharedStore(store core.RateLimitStore) {
 	for row, limiter := range l.rows {
 		limiter.SetSharedStore(store, "render:"+string(row), nil)
 	}
-	l.workspace.SetSharedStore(store, "render:workspace", nil)
 }
 
 // ServiceDeploys is the deploy row's limiter, keyed by service id. A deploy
@@ -195,10 +183,10 @@ func renderLimited(ctx context.Context) bool {
 	return ok && id.Subject != "" && id.Method != core.MethodSession
 }
 
-// buckets are what one request of row spends. The deploy row is keyed by
-// service, every other row by the caller's user; an operation of the deploy
-// row with no service id falls back to the write row.
-func (l *RenderRateLimits) buckets(ctx context.Context, row renderRateRow, serviceID, workspace string) []core.RateLimitBucket {
+// buckets are what one request of row spends: that row's bucket alone. The
+// deploy row is keyed by service, every other row by the caller's user; an
+// operation of the deploy row with no service id falls back to the write row.
+func (l *RenderRateLimits) buckets(ctx context.Context, row renderRateRow, serviceID string) []core.RateLimitBucket {
 	key := serviceID
 	if row != renderRowDeploy || serviceID == "" {
 		if row == renderRowDeploy {
@@ -206,11 +194,7 @@ func (l *RenderRateLimits) buckets(ctx context.Context, row renderRateRow, servi
 		}
 		key = core.RateLimitUser(ctx, l.Keys)
 	}
-	out := []core.RateLimitBucket{l.rows[row].Handle(key)}
-	if workspace != "" {
-		out = append(out, l.workspace.Handle(workspace))
-	}
-	return out
+	return []core.RateLimitBucket{l.rows[row].Handle(key)}
 }
 
 // renderRESTOperations is the REST mount's hook into the general limiter
@@ -223,7 +207,7 @@ type renderRESTOperations struct {
 	contract *renderOpenAPIContract
 }
 
-func (o renderRESTOperations) RequestBuckets(r *http.Request, workspace string) []core.RateLimitBucket {
+func (o renderRESTOperations) RequestBuckets(r *http.Request) []core.RateLimitBucket {
 	if !renderLimited(r.Context()) {
 		return nil
 	}
@@ -243,7 +227,7 @@ func (o renderRESTOperations) RequestBuckets(r *http.Request, workspace string) 
 		return nil
 	}
 	row := renderOperationRow(compatOperationID(route.Operation.OperationID), probe.Method)
-	return o.limits.buckets(r.Context(), row, params["serviceId"], workspace)
+	return o.limits.buckets(r.Context(), row, params["serviceId"])
 }
 
 // restRateLimitMiddleware is the general limiter for the REST mount, which
@@ -301,7 +285,7 @@ func (s *Server) mcpRenderRateLimits(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		now := s.RateLimiter.clock()
 		scope.Refund(ctx, now)
-		buckets := s.RenderRateLimits.buckets(ctx, row, args.ServiceID, scope.Workspace())
+		buckets := s.RenderRateLimits.buckets(ctx, row, args.ServiceID)
 		states, err := core.ChargeRateLimit(ctx, scope.Header(), now, "rate_limited", buckets...)
 		if err != nil {
 			return mcpCallError(ctx, core.MCPError(err)), nil

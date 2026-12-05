@@ -180,7 +180,7 @@ func TestAKeyWithNoKnownCreatorIsItsOwnCaller(t *testing.T) {
 func TestAWorkspacesMembersEachSpendTheirOwnBucketsAndNothingBoundsThemTogether(t *testing.T) {
 	limits, _ := frozenLimits(nil)
 	for member := range 12 {
-		ctx := core.WithRateLimitScope(asUser(fmt.Sprintf("member-%d", member)), core.NewRateLimitScope("workspace:tea-a", http.Header{}, nil, false))
+		ctx := core.WithRateLimitScope(asUser(fmt.Sprintf("member-%d", member)), core.NewRateLimitScope(http.Header{}, nil, false))
 		for class, perMinute := range renderRateTable {
 			if got := spend(limits, ctx, class, perMinute+1); got != perMinute {
 				t.Fatalf("member %d: %s admitted %d of %d in one instant, want its own %d", member, class, got, perMinute+1, perMinute)
@@ -196,7 +196,7 @@ func TestNilRateLimitsLimitNothing(t *testing.T) {
 			t.Fatalf("disabled limits refused: %v", err)
 		}
 	}
-	if limits.RequestBuckets(httptest.NewRequest(http.MethodPost, "/v1/sandboxes", nil), "") != nil {
+	if limits.RequestBuckets(httptest.NewRequest(http.MethodPost, "/v1/sandboxes", nil)) != nil {
 		t.Fatal("disabled limits classified a request")
 	}
 }
@@ -232,7 +232,7 @@ func TestRequestBucketsClassifiesOnlySandboxRoutes(t *testing.T) {
 		{http.MethodPut, "/v1/sandboxes/sbx-1", ""},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, nil).WithContext(asUser("identity-1"))
-		buckets := limits.RequestBuckets(r, "workspace:tea-a")
+		buckets := limits.RequestBuckets(r)
 		if tc.class == "" {
 			if buckets != nil {
 				t.Errorf("%s %s was classified", tc.method, tc.path)
@@ -354,7 +354,7 @@ func TestGraphQLRefundsTheGeneralBudgetOnlyForSandboxOnlyDocuments(t *testing.T)
 		if _, wait := core.ReserveEach(*now, 1, general); wait > 0 {
 			t.Fatal("the general bucket is empty")
 		}
-		ctx := core.WithRateLimitScope(asUser("identity-1"), core.NewRateLimitScope("", http.Header{}, []core.RateLimitBucket{core.LocalRateLimitBucket(general)}, false))
+		ctx := core.WithRateLimitScope(asUser("identity-1"), core.NewRateLimitScope(http.Header{}, []core.RateLimitBucket{core.LocalRateLimitBucket(general)}, false))
 		return graphql.Do(graphql.Params{Schema: schema, RequestString: query, Context: ctx})
 	}
 	tokens := func() int { return int(general.TokensAt(*now)) }
@@ -410,7 +410,7 @@ func TestMCPToolSpendsItsClassAndRefusesByName(t *testing.T) {
 	general := core.NewKeyedRateLimiter[string](60, 5, time.Minute, time.Minute).Bucket("id:identity-1")
 	core.ReserveEach(*now, 1, general)
 	header := http.Header{}
-	ctx := core.WithRateLimitScope(asUser("identity-1"), core.NewRateLimitScope("", header, []core.RateLimitBucket{core.LocalRateLimitBucket(general)}, false))
+	ctx := core.WithRateLimitScope(asUser("identity-1"), core.NewRateLimitScope(header, []core.RateLimitBucket{core.LocalRateLimitBucket(general)}, false))
 	serverT, clientT := mcp.NewInMemoryTransports()
 	if _, err := server.Connect(ctx, serverT, nil); err != nil {
 		t.Fatal(err)
