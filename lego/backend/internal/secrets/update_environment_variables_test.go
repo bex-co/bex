@@ -190,6 +190,20 @@ func TestUpdateEnvironmentVariablesRefusesOffContractInput(t *testing.T) {
 	}
 }
 
+// TestUpdateEnvironmentVariablesNullAnswersRendersSentence (w5/207): envVars
+// null is refused with Render's updateEnvVars sentence alone, with no
+// "bad request: " in front (render-mcp-server pkg/service/tools.go).
+func TestUpdateEnvironmentVariablesNullAnswersRendersSentence(t *testing.T) {
+	r := newRenderEnvService(t, map[string]string{"KEEP": "k"}, nil)
+	res, err := r.call(t, map[string]any{"serviceId": "web", "envVars": nil})
+	if err != nil || !res.IsError {
+		t.Fatalf("envVars null: err=%v result=%+v, want a tool error", err, res)
+	}
+	if got, want := toolText(res), "Environment variables are required"; got != want {
+		t.Fatalf("envVars null = %q, want Render's %q", got, want)
+	}
+}
+
 // TestUpdateEnvironmentVariablesDeployFalseSavesOnly pins render-mcp-server
 // #293 (w5/m774): deploy:false saves the variables, starts no deploy and
 // answers Render's sentence; deploy:true is the default's one deploy.

@@ -1826,7 +1826,7 @@ func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsA
 	limit := core.DefaultPageLimit
 	if in.Limit != nil {
 		if limit = *in.Limit; limit < 1 || limit > core.MaxPageLimit {
-			return nil, fmt.Errorf("%w: limit must be an integer from 1 to 100", core.ErrBadRequest)
+			return nil, core.BadRequestSentence("limit must be an integer from 1 to 100") // upstream's sentence alone (w5/207)
 		}
 	}
 	approved, err := s.listApprovedBlueprintViews(ctx, core.NamedWorkspace(ctx))

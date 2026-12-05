@@ -236,7 +236,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		},
 	}, mcputil.Scoped(s.envScope, func(in updateEnvironmentVariablesArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in updateEnvironmentVariablesArgs) (*mcp.CallToolResult, any, error) {
 		if in.EnvVars == nil { // an explicit null passes the schema's nullable array type
-			return nil, nil, fmt.Errorf("%w: Environment variables are required", core.ErrBadRequest)
+			// Render's sentence alone (pkg/service/tools.go updateEnvVars, w5/207).
+			return nil, nil, core.BadRequestSentence("Environment variables are required")
 		}
 		// Render's tool updates a service and deploys it. A build source's
 		// variables, which build rather than deploy, are patch_service_environment's.

@@ -215,6 +215,10 @@ func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
 	return q
 }
 
+// errNoMetricTypes is Render's get_metrics refusal of an empty metricTypes,
+// its sentence alone (render-mcp-server pkg/metrics/tools.go, w5/207).
+var errNoMetricTypes = core.BadRequestSentence("at least one metric type must be specified")
+
 // RegisterMCP adds the get_metrics tool to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -226,7 +230,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
 		if len(in.MetricTypes) == 0 {
-			return nil, nil, fmt.Errorf("%w: at least one metric type must be specified", core.ErrBadRequest)
+			return nil, nil, errNoMetricTypes
 		}
 		var explicit []string
 		if in.ResourceID != "" {
@@ -411,7 +415,7 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 		Description: "Get disk usage, disk activity and operations, cpu/memory and their limits, active-connections, replication-lag, network activity, transaction volume and lock-delayed queries (Postgres), and connections (Key Value) metrics for one managed Postgres or Key Value instance — or, with kind=service, the used/capacity bytes of the persistent disk attached to a service (ADR082) — as Render-shaped time-series. bex extension (no Render equivalent).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDatastoreMetricsArgs) (*mcp.CallToolResult, datastoreMetricsResult, error) {
 		if len(in.MetricTypes) == 0 {
-			return nil, datastoreMetricsResult{}, fmt.Errorf("%w: at least one metric type must be specified", core.ErrBadRequest)
+			return nil, datastoreMetricsResult{}, errNoMetricTypes
 		}
 		resource, err := in.resource()
 		if err != nil {

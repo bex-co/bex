@@ -968,19 +968,20 @@ func toRenderBlueprint(v BlueprintView) renderBlueprint {
 
 // parseBlueprintRepoURL is upstream's repoUrl rule: https:// or ssh:// only,
 // no query or fragment, a repository name present; an ssh:// URL becomes its
-// https:// form. It returns the URL and the default Blueprint name.
+// https:// form. It returns the URL and the default Blueprint name. Each
+// refusal is upstream's sentence alone (pkg/blueprint/repourl.go, w5/207).
 func parseBlueprintRepoURL(raw string) (string, string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "ssh") {
-		return "", "", fmt.Errorf("%w: repoUrl must be an HTTPS or SSH repository URL starting with https:// or ssh://", core.ErrBadRequest)
+		return "", "", core.BadRequestSentence("repoUrl must be an HTTPS or SSH repository URL starting with https:// or ssh://")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return "", "", fmt.Errorf("%w: repoUrl must be a repository URL without a query or fragment; specify the branch with branch", core.ErrBadRequest)
+		return "", "", core.BadRequestSentence("repoUrl must be a repository URL without a query or fragment; specify the branch with branch")
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	name := repoName(u.Path)
 	if name == "" || name == "." || name == "/" {
-		return "", "", fmt.Errorf("%w: repoUrl must include a repository name", core.ErrBadRequest)
+		return "", "", core.BadRequestSentence("repoUrl must include a repository name")
 	}
 	if u.Scheme == "ssh" {
 		u.Scheme, u.Host, u.User = "https", u.Hostname(), nil
@@ -988,10 +989,11 @@ func parseBlueprintRepoURL(raw string) (string, string, error) {
 	return u.String(), name, nil
 }
 
-// blankSetting refuses a supplied but blank string setting, as upstream does.
-func blankSetting(field string, v *string, omit string) error {
+// blankSetting refuses a supplied but blank string setting with upstream's
+// sentence alone (w5/207).
+func blankSetting(v *string, refusal string) error {
 	if v != nil && strings.TrimSpace(*v) == "" {
-		return fmt.Errorf("%w: %s cannot be empty; omit it to %s", core.ErrBadRequest, field, omit)
+		return core.BadRequestSentence(refusal)
 	}
 	return nil
 }
@@ -1002,11 +1004,14 @@ func (s *Service) createBlueprintTool(ctx context.Context, in createBlueprintArg
 		return BlueprintPlanResult{}, err
 	}
 	for _, c := range []struct {
-		field string
-		v     *string
-		omit  string
-	}{{"name", in.Name, "use the repository name"}, {"branch", in.Branch, "use the default branch"}, {"path", in.Path, "use render.yaml"}} {
-		if err := blankSetting(c.field, c.v, c.omit); err != nil {
+		v       *string
+		refusal string
+	}{
+		{in.Name, "name cannot be empty; omit it to use the repository name"},
+		{in.Branch, "branch cannot be empty; omit it to use the repository's default branch"},
+		{in.Path, "path cannot be empty; omit it to use render.yaml"},
+	} {
+		if err := blankSetting(c.v, c.refusal); err != nil {
 			return BlueprintPlanResult{}, err
 		}
 	}
@@ -1031,12 +1036,12 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 		field string
 		v     *string
 	}{{"name", in.Name}, {"branch", in.Branch}, {"path", in.Path}} {
-		if err := blankSetting(c.field, c.v, "keep its current value"); err != nil {
+		if err := blankSetting(c.v, "The "+c.field+" setting cannot be empty or contain only whitespace. Omit it to keep its current value."); err != nil {
 			return nil, updateBlueprintResult{}, err
 		}
 	}
 	if in.Name == nil && in.Branch == nil && in.Path == nil && in.AutoSync == nil {
-		return nil, updateBlueprintResult{}, fmt.Errorf("%w: provide at least one of name, branch, path, or autoSync", core.ErrBadRequest)
+		return nil, updateBlueprintResult{}, core.BadRequestSentence("Provide at least one of name, branch, path, or autoSync.")
 	}
 	if in.Path != nil {
 		clean, err := approvedBlueprintPath(*in.Path)

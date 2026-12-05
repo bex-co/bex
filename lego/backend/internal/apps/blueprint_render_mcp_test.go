@@ -77,13 +77,30 @@ func TestRenderBlueprintMCPTools(t *testing.T) {
 		return len(list.Items)
 	}
 
-	for _, bad := range []string{"git@github.com:a/app.git", "https://github.com/a/app?ref=dev", "http://github.com/a/app", "https://github.com/"} {
-		if _, refused := call("create_blueprint", map[string]any{"repoUrl": bad}); !refused {
-			t.Errorf("create_blueprint repoUrl %q was accepted", bad)
+	// Each refusal is upstream's sentence alone, with no "bad request: "
+	// (render-mcp-server pkg/blueprint/repourl.go and tools.go, w5/207).
+	const (
+		notHTTPSOrSSH = "repoUrl must be an HTTPS or SSH repository URL starting with https:// or ssh://"
+		queryOrFrag   = "repoUrl must be a repository URL without a query or fragment; specify the branch with branch"
+		noRepoName    = "repoUrl must include a repository name"
+	)
+	const repo = "https://github.com/a/app"
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"repoUrl": "git@github.com:a/app.git"}, notHTTPSOrSSH},
+		{map[string]any{"repoUrl": "http://github.com/a/app"}, notHTTPSOrSSH},
+		{map[string]any{"repoUrl": "https://github.com/a/app?ref=dev"}, queryOrFrag},
+		{map[string]any{"repoUrl": "https://github.com/a/app#dev"}, queryOrFrag},
+		{map[string]any{"repoUrl": "https://github.com/"}, noRepoName},
+		{map[string]any{"repoUrl": repo, "name": "  "}, "name cannot be empty; omit it to use the repository name"},
+		{map[string]any{"repoUrl": repo, "branch": ""}, "branch cannot be empty; omit it to use the repository's default branch"},
+		{map[string]any{"repoUrl": repo, "path": " "}, "path cannot be empty; omit it to use render.yaml"},
+	} {
+		if got, refused := call("create_blueprint", tc.args); !refused || got["error"] != tc.want {
+			t.Errorf("create_blueprint %v = %v (refused %v), want %q", tc.args, got, refused, tc.want)
 		}
-	}
-	if _, refused := call("create_blueprint", map[string]any{"repoUrl": "https://github.com/a/app", "name": "  "}); !refused {
-		t.Error("create_blueprint accepted a blank name")
 	}
 
 	created, refused := call("create_blueprint", map[string]any{"repoUrl": "ssh://git@github.com/a/app.git"})
@@ -149,9 +166,18 @@ func TestRenderBlueprintMCPTools(t *testing.T) {
 		t.Fatalf("plan_blueprint = %v, want no_changes", plan)
 	}
 
-	for _, args := range []map[string]any{{"blueprintId": id}, {"blueprintId": id, "path": " "}} {
-		if _, refused := call("update_blueprint", args); !refused {
-			t.Errorf("update_blueprint %v was accepted", args)
+	// Upstream's update.go sentences, word for word (w5/207).
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"blueprintId": id}, "Provide at least one of name, branch, path, or autoSync."},
+		{map[string]any{"blueprintId": id, "name": "  "}, "The name setting cannot be empty or contain only whitespace. Omit it to keep its current value."},
+		{map[string]any{"blueprintId": id, "branch": ""}, "The branch setting cannot be empty or contain only whitespace. Omit it to keep its current value."},
+		{map[string]any{"blueprintId": id, "path": " "}, "The path setting cannot be empty or contain only whitespace. Omit it to keep its current value."},
+	} {
+		if got, refused := call("update_blueprint", tc.args); !refused || got["error"] != tc.want {
+			t.Errorf("update_blueprint %v = %v (refused %v), want %q", tc.args, got, refused, tc.want)
 		}
 	}
 	// The stored path is the normalized one: a padded spelling is no change,
@@ -305,7 +331,8 @@ func TestMCPListBlueprintsPagesApprovedBlueprints(t *testing.T) {
 	}
 	for _, limit := range []int{0, -1, 101} {
 		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprints", Arguments: map[string]any{"limit": limit}})
-		if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "limit must be an integer from 1 to 100") {
+		// Upstream's sentence alone, with no "bad request: " (w5/207).
+		if err != nil || !res.IsError || res.Content[0].(*mcp.TextContent).Text != "limit must be an integer from 1 to 100" {
 			t.Errorf("limit %d = %+v, %v; want Render's limit refusal", limit, res, err)
 		}
 	}

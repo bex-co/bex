@@ -339,9 +339,9 @@ func TestMCPGetMetricsRejectsEmptyMetricTypes(t *testing.T) {
 		{name: "datastore metrics empty list", tool: "get_datastore_metrics", args: map[string]any{"resourceId": "dpg-doesnotexist", "metricTypes": []string{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := callErrText(t, tc.tool, tc.args)
-			if !strings.Contains(got, "at least one metric type must be specified") {
-				t.Errorf("%s error = %q, want %q", tc.tool, got, "at least one metric type must be specified")
+			// Render's sentence alone, with no "bad request: " (w5/207).
+			if got, want := callErrText(t, tc.tool, tc.args), "at least one metric type must be specified"; got != want {
+				t.Errorf("%s error = %q, want %q", tc.tool, got, want)
 			}
 		})
 	}
