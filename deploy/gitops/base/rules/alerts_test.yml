@@ -712,6 +712,46 @@ tests:
         alertname: BexApiRestarting
         exp_alerts: [] # the restarts left the window
 
+  # BexControlPlanePruneRefused (w10/m778): silent at zero, fires while a
+  # replica keeps counting kept objects, one alert per kind and reason summed
+  # over the replicas, and clears once nothing is kept any more.
+  - name: BexControlPlanePruneRefused fires while objects are kept and clears after
+    interval: 1m
+    input_series:
+      # Zero for 20m, then two replicas each keep two Apps every 30s pass for
+      # 10m (an empty database), then nothing is kept.
+      - series: 'bex_controlplane_prune_refused_total{kind="app", reason="no_tombstone", job="bex-api", pod="bex-api-a"}'
+        values: "0x20 4+4x10 44x30"
+      - series: 'bex_controlplane_prune_refused_total{kind="app", reason="no_tombstone", job="bex-api", pod="bex-api-b"}'
+        values: "0x20 4+4x10 44x30"
+      # A breaker-held namespace delete on one replica from minute 25.
+      - series: 'bex_controlplane_prune_refused_total{kind="namespace", reason="breaker", job="bex-api", pod="bex-api-a"}'
+        values: "0x25 2+2x5 12x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BexControlPlanePruneRefused
+        exp_alerts: [] # zero in steady state
+      - eval_time: 27m
+        alertname: BexControlPlanePruneRefused
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              kind: app
+              reason: no_tombstone
+            exp_annotations:
+              summary: "bex-api kept app objects instead of deleting them (no_tombstone)"
+              description: "A prune pass kept owned app objects whose control-plane rows are gone. Nothing was deleted. no_tombstone: the database never recorded deleting them, so bex-api is probably reading an empty, restored or foreign database; check BEX_CP_DB_URI and the bex-db Cluster before anything else. breaker: one pass would have deleted in more than max(3, 10%) of the owned workspaces. paused: BEX_CP_PRUNE_PAUSED is set. The kept objects are named in the log: kubectl -n bex-system logs deploy/bex-api | grep 'controlplane: keeping'. Runbook: docs/runbooks/control-plane-restore.md"
+          - exp_labels:
+              severity: critical
+              kind: namespace
+              reason: breaker
+            exp_annotations:
+              summary: "bex-api kept namespace objects instead of deleting them (breaker)"
+              description: "A prune pass kept owned namespace objects whose control-plane rows are gone. Nothing was deleted. no_tombstone: the database never recorded deleting them, so bex-api is probably reading an empty, restored or foreign database; check BEX_CP_DB_URI and the bex-db Cluster before anything else. breaker: one pass would have deleted in more than max(3, 10%) of the owned workspaces. paused: BEX_CP_PRUNE_PAUSED is set. The kept objects are named in the log: kubectl -n bex-system logs deploy/bex-api | grep 'controlplane: keeping'. Runbook: docs/runbooks/control-plane-restore.md"
+      - eval_time: 55m
+        alertname: BexControlPlanePruneRefused
+        exp_alerts: [] # nothing kept for over 10m
+
   # PersistentVolumeFillingUp: the OPS alert stays on the PHYSICAL PVC
   # (kubelet_volume_stats_capacity_bytes), fires above 85%, respects the 15m
   # for-duration. w4/m91 repointed the USER-FACING disk_capacity metric at a

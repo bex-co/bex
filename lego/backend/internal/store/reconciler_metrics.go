@@ -37,6 +37,7 @@ type ReconcilerMetrics struct {
 	passSeconds           prometheus.Histogram
 	kicks                 *prometheus.CounterVec
 	watchFailures         prometheus.Counter
+	pruneRefusals         *prometheus.CounterVec
 }
 
 // The closed vocabulary of ReconcilerMetrics.Kick's source label: an API write
@@ -70,8 +71,24 @@ func NewReconcilerMetrics(registerer prometheus.Registerer) *ReconcilerMetrics {
 		Namespace: "bex", Subsystem: "controlplane", Name: "app_status_watch_failures_total",
 		Help: "Times the App status watch failed (an error or an expired resource version) and was restarted after a wait. The apiserver's routine watch timeouts are not counted.",
 	})
-	registerer.MustRegister(m.observationRejections, m.passSeconds, m.kicks, m.watchFailures)
+	// w10/m778: an object a prune pass kept, counted every pass it is kept, so
+	// BexControlPlanePruneRefused fires until someone decides it. Zero in steady
+	// state; any increase is an empty, restored or foreign database, a bulk
+	// delete the breaker held, or BEX_CP_PRUNE_PAUSED.
+	m.pruneRefusals = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: "bex", Subsystem: "controlplane", Name: "prune_refused_total",
+		Help: "Owned App CRs (kind=app) and tenant namespaces (kind=namespace) a prune pass kept instead of deleting, by reason (no_tombstone, breaker, paused). Counted every pass the object is kept.",
+	}, []string{"kind", "reason"})
+	registerer.MustRegister(m.observationRejections, m.passSeconds, m.kicks, m.watchFailures, m.pruneRefusals)
 	return m
+}
+
+// pruneRefused counts one object a prune pass kept. Both labels come from
+// closed vocabularies (pruneKind*, pruneRefused*).
+func (m *ReconcilerMetrics) pruneRefused(kind, reason string) {
+	if m != nil {
+		m.pruneRefusals.WithLabelValues(kind, reason).Inc()
+	}
 }
 
 // Pass records one reconcile pass's duration.

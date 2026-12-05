@@ -232,6 +232,7 @@ type Config struct {
 	CPToken                          string
 	CPAddr                           string // BEX_CP_ADDR, default ":8091"
 	CPIdentity                       string // validated as a Kubernetes label value (ADR043 D9)
+	CPPrunePaused                    bool   // BEX_CP_PRUNE_PAUSED: both prunes delete nothing (w10/m778)
 	BuildNamespace                   string
 	UsageRetention                   int // BEX_USAGE_RETENTION_MONTHS; valid only when UsageRetentionSet
 	UsageRetentionSet                bool
@@ -605,6 +606,10 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 		if cfg.CPIdentity != "" && len(validation.IsValidLabelValue(cfg.CPIdentity)) != 0 {
 			p.errorf("BEX_CP_IDENTITY %q is not a valid Kubernetes label value", cfg.CPIdentity)
 		}
+		// w10/m778: the first step of a control-plane restore cutover
+		// (docs/runbooks/control-plane-restore.md). A malformed value refuses
+		// startup: a typo must never leave the prunes running mid-restore.
+		cfg.CPPrunePaused = p.trueFalse("BEX_CP_PRUNE_PAUSED")
 		cfg.UsageRetention, cfg.UsageRetentionSet = p.positiveInt("BEX_USAGE_RETENTION_MONTHS", usage.DefaultRetentionMonths)
 		cfg.AuditRetention, cfg.AuditRetentionSet = p.positiveInt("BEX_AUDIT_RETENTION_DAYS", audit.DefaultRetentionDays)
 
@@ -1084,6 +1089,20 @@ func (p *parser) onOff(name string, def bool) bool {
 	default:
 		p.errorf("%s: %q is not on or off", name, v)
 		return def
+	}
+}
+
+// trueFalse — policy "fail": "true" or "false"; unset ⇒ false. Any other
+// value refuses startup.
+func (p *parser) trueFalse(name string) bool {
+	switch v := strings.TrimSpace(p.getenv(name)); v {
+	case "", "false":
+		return false
+	case "true":
+		return true
+	default:
+		p.errorf("%s: %q is not true or false", name, v)
+		return false
 	}
 }
 

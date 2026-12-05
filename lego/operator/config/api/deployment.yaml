@@ -192,8 +192,12 @@ spec:
             # cluster-internal tenant API on :8091 + tenant onboarding (w1/m9:
             # mint-on-first-login, key->tenant binding, workspace-scoped authz).
             # On since w1/m9 — flipped together with BEX_OPENFGA_URL above (the
-            # store resolves callers to their workspace). The projector no-ops on
-            # an empty DB, so it was safe to flip first.
+            # store resolves callers to their workspace). The projector and the
+            # namespace reconciler delete only what this database recorded as
+            # deleted (w10/m778): pointed at an empty, restored or foreign
+            # database they keep every App and namespace and alert
+            # (BexControlPlanePruneRefused). Before a restore cutover, set
+            # BEX_CP_PRUNE_PAUSED=true: docs/runbooks/control-plane-restore.md.
             - name: BEX_CP_DB_URI
               valueFrom:
                 secretKeyRef:

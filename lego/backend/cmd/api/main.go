@@ -2072,6 +2072,13 @@ func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler
 		// region label is in the one an unstamped resource reads back.
 		nsRec.Region = resourcemeta.Config{Region: cfg.Region}.EffectiveRegion("")
 		rec.Identity = cpIdentity
+		// w10/m778: both prunes delete only what the database recorded as
+		// deleted, count what they keep, and pause on BEX_CP_PRUNE_PAUSED.
+		rec.Prune.Paused, nsRec.Prune.Paused = cfg.CPPrunePaused, cfg.CPPrunePaused
+		rec.Prune.Metrics, nsRec.Prune.Metrics = rec.Metrics, rec.Metrics
+		if cfg.CPPrunePaused {
+			log.Printf("bex-api: BEX_CP_PRUNE_PAUSED is set: the App and namespace prunes delete nothing until it is removed")
+		}
 		// w2/026: the reconciler only learns about a freshly minted workspace on
 		// its next resync (nothing kicks it on mint), so a first create within
 		// that window used to 500 on a namespace NotFound. The create paths now

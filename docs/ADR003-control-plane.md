@@ -1,12 +1,12 @@
 # bex control plane (source of truth) vs. operator (mechanism)
 
-> **Status: built (opt-in), not yet the default path.** The Postgres source of truth exists in `lego/backend/internal/store/` — schema migrations (`tenants`/`apps`/`domains`), a reconciler that projects `apps` rows into `App` CRs, and an internal tenant API on `:8091` — running inside the bex-api binary when `BEX_CP_DB_URI` is set ([ADR006-bex-api.md](ADR006-bex-api.md)). Prod does not set it yet, so today's default path is still direct: you `kubectl apply` an `App` CR (or call bex-api's verbs), the **operator** reconciles it, and the store is the app cluster's **etcd**. Auth is real (Hydra API keys + Kratos sessions + OpenFGA — [ADR012-auth.md](ADR012-auth.md)); tenant onboarding on top of the store is the open piece.
+> **Status: built, and the production path since w1/m9.** The Postgres source of truth lives in `lego/backend/internal/store/` — schema migrations (`tenants`/`apps`/`domains`), a reconciler that projects `apps` rows into `App` CRs, and an internal tenant API on `:8091` — running inside the bex-api binary when `BEX_CP_DB_URI` is set ([ADR006-bex-api.md](ADR006-bex-api.md)). Production sets it from the CNPG `bex-db` Cluster (`lego/operator/config/api/deployment.yaml`). Without it (local dev, e2e) the path is direct: you `kubectl apply` an `App` CR (or call bex-api's verbs), the **operator** reconciles it, and the store is the app cluster's **etcd**. Auth is real (Hydra API keys + Kratos sessions + OpenFGA — [ADR012-auth.md](ADR012-auth.md)).
 
-> **"control plane" is overloaded — three distinct things.** (1) The **bex operator** — a pod that _executes_ deploys (reconciles `App` CRs → Deployment/Service/Ingress); a **client** of the apiserver, runs in-cluster, never on your laptop. (2) The **control-plane node** (apiserver/etcd/scheduler) — the _cluster's_ own master. (3) The **bex control plane** — the subject of this doc: a Postgres-backed service that _decides_ intent (tenants/apps/domains + business logic) and writes the `App` CRs the operator executes. (3) is built into [bex-api](ADR006-bex-api.md) as an opt-in (`BEX_CP_DB_URI`); with it off — today's prod default — you `kubectl apply` App CRs directly or call bex-api's lifecycle verbs.
+> **"control plane" is overloaded — three distinct things.** (1) The **bex operator** — a pod that _executes_ deploys (reconciles `App` CRs → Deployment/Service/Ingress); a **client** of the apiserver, runs in-cluster, never on your laptop. (2) The **control-plane node** (apiserver/etcd/scheduler) — the _cluster's_ own master. (3) The **bex control plane** — the subject of this doc: a Postgres-backed service that _decides_ intent (tenants/apps/domains + business logic) and writes the `App` CRs the operator executes. (3) is built into [bex-api](ADR006-bex-api.md) and switched on by `BEX_CP_DB_URI` (set in production); with it off — local dev and e2e — you `kubectl apply` App CRs directly or call bex-api's lifecycle verbs.
 
 bex's Go layer splits into **two collaborating components** — keep them distinct:
 
-|  | **bex control plane** (built, opt-in) | **bex operator** (exists) |
+|  | **bex control plane** (built, on in production) | **bex operator** (exists) |
 | --- | --- | --- |
 | role | **policy / intent** — business logic + the source of truth | **mechanism** — make reality match intent |
 | owns | tenants, apps, domains, plans/billing, quotas, auth | `App` CR → `Deployment` + `Service` + `Ingress` (+TLS) |
@@ -92,7 +92,37 @@ The control plane reconciles these rows into `App` CRs (e.g. an `apps` row + its
 ## What's built vs. planned
 
 - **Built:** the `App` CRD + operator (reconcile → Deployment/Service/Ingress/TLS), GitOps platform (Traefik, cert-manager, Zot, Argo), the local CAPD mock → Hetzner CAPH, the product API (bex-api: REST/GraphQL/MCP, auth, logs/metrics, env vars, managed Postgres), the dashboard, and the Postgres control plane itself (`lego/backend/internal/store/`: schema + tenant/domain rows + projection to CRs, opt-in via `BEX_CP_DB_URI`).
-- **Planned:** flipping the control plane on in prod (today `BEX_CP_DB_URI` is unset there — etcd is still the effective store; snapshot etcd off-node for interim durability, [ADR011-etcd-backup-restore.md](ADR011-etcd-backup-restore.md)), tenant onboarding, billing logic.
+- **On in production since w1/m9:** `BEX_CP_DB_URI` points bex-api at the CNPG `bex-db` Cluster, so Postgres is the effective store and etcd its projection. etcd snapshots stay as the cluster's own recovery path ([ADR011-etcd-backup-restore.md](ADR011-etcd-backup-restore.md)); `bex-db` is backed up and restored per [ADR031](ADR031-platform-data-backup.md#bex-db-restore), and a restore cutover follows [the control-plane restore runbook](runbooks/control-plane-restore.md).
+
+## Deleting only what the database deleted (w10/m778)
+
+Two passes delete cluster objects by reading the database: the App projector (`Reconciler.ReconcileOnce`) deletes an owned `App` CR whose `apps` row is gone, and the namespace reconciler (`pruneOrphans`) deletes an owned `<ws>` and `<ws>-sandbox` namespace whose `tenants` row is gone. Deleting a namespace takes every App, Secret, datastore and volume inside it. Until w10/m778 both read a **missing row** as a **delete**, and ownership ([ADR043 D9](ADR043-tenant-namespace-isolation.md#d9--the-orphan-prune-is-scoped-to-one-control-plane-identity)) is the `BEX_CP_IDENTITY` label alone. So bex-api pointed at an empty database deleted every service and workspace in the cluster, and so did one restored to an earlier time (everything created after the restore point), or a foreign one under the same identity. An empty database needs no operator mistake: `bex-db` bootstraps with `initdb`, so a deleted and re-synced Cluster comes back empty and migrated.
+
+**An absent row is not evidence of a delete.** A prune deletes an object only on positive evidence that the database deleted it:
+
+- **Tombstones.** Migration 0364 adds `projection_tombstones (kind, id, deleted_at)` and an `AFTER DELETE` row trigger on `apps` (kind `app`) and on `tenants` (kind `workspace`). A row trigger sees every delete, FK cascades included, so no Go path can forget to write one. The tombstone holds the id and the time only, no personal data. A trigger here records a fact every delete path must leave, as `apps_retire_usage` (migration 0151) does; the rule that reads it lives in Go. A delete committed before migration 0364 left no tombstone, so an object still standing from one is kept like any other orphan; the prunes ran every 30 to 60 seconds before it, so none is expected.
+- **The rule.** Both prunes keep their guards (ownership, the UID precondition, the fresh `GetApp`/`GetTenant` read that answers `ErrNotFound`) and add one: the id has a tombstone (`AppDeletionRecorded`, `TenantDeletionRecorded`). A namespace is checked against its workspace label, so a workspace's tombstone covers both its namespaces.
+- **A kept orphan** is an owned object whose row is absent and which has no tombstone. It is never deleted by bex-api. Every pass counts it in `bex_controlplane_prune_refused_total{kind,reason="no_tombstone"}` (`kind` = `app` or `namespace`), the first refusal per process logs its name, and `BexControlPlanePruneRefused` fires while the count rises. An operator decides each one with [the control-plane restore runbook](runbooks/control-plane-restore.md): re-insert its row, or delete it by hand.
+- **The breaker.** A bug that deletes rows in bulk would write tombstones in bulk. A pass whose deletions span more than **max(3, 10% of the owned workspaces)** workspaces deletes none of them and counts each as `reason="breaker"`. It counts workspaces, not objects, because one workspace delete removes all of its Apps and both of its namespaces at once, and is ordinary traffic. Owned workspaces are the distinct namespaces of the owned App CRs (projector) or the distinct workspace labels of the owned namespaces (pruner). Below four owned workspaces the breaker never trips; there the tombstone rule is the guard.
+- **The pause.** `BEX_CP_PRUNE_PAUSED=true` makes both prunes delete nothing while creates and updates continue. Each object they would have deleted counts as `reason="paused"`, so the alert keeps firing until the switch is turned off. It is the first step of a restore cutover.
+- **Retention.** The daily retention sweep (`audit.Service`) drops tombstones older than 30 days. That is far longer than any delete can wait for its prune (a pause during a restore, a projector outage). A tombstone dropped while its object still exists turns a delete into a kept orphan, which is the safe direction.
+
+What a restore brings back is out of the projector's reach: a service or workspace deleted after the restore point has its row again and is projected again. The runbook lists those for the operator.
+
+Every path that deletes an `apps` or `tenants` row, and the tombstone it leaves:
+
+| path | deletes | tombstones |
+| --- | --- | --- |
+| Service and build-source delete, REST/GraphQL/MCP (`apps.Service.Delete` → `PGStore.DeleteApp`) | the `apps` row | `app` |
+| Project delete (`projects.Service.deleteProject` → `Services.Delete` for each service) | each service's `apps` row | `app` for each |
+| Internal tenant API `DELETE /v1/apps/{id}` (`store.API.deleteApp` → `DeleteApp`) | the `apps` row | `app` |
+| A create that failed (`apps.Service` → `RollbackAppCreation`) | the provisional `apps` row | `app` (kept: the rollback removes the usage record, not the tombstone) |
+| Workspace delete (`workspaces.Service.Delete` → `PGStore.DeleteTenant`) | the `tenants` row, and its `apps` rows by the `apps.tenant_id` cascade | `workspace`, and `app` for each cascaded service |
+| Account deletion (`accounts.Service` → `Workspaces.Delete` for each workspace it deletes) | as workspace delete | as workspace delete |
+| A workspace create whose admin grant failed (`DeleteTenant` compensation) | the new `tenants` row | `workspace` |
+| Blueprint disconnect (`PGStore.DisconnectBlueprint`) | nothing: resources remain, as on Render | none |
+
+`TRUNCATE` fires no row trigger and leaves no tombstone. No code path truncates either table, and if one did, the prunes would keep the objects.
 
 ## Account deletion tombstone (ADR086)
 

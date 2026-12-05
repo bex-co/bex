@@ -43,6 +43,9 @@ type AuditStore interface {
 	PurgeSSHSessions(ctx context.Context, before time.Time) (int64, error)
 	PurgeCLITelemetryEvents(ctx context.Context, before time.Time) (int64, error)
 	PurgeProductAnalytics(ctx context.Context, before time.Time) (int64, error)
+	// PruneProjectionTombstones is not audit data: it rides this daily sweep
+	// on its own fixed window, store.ProjectionTombstoneRetention (w10/m778).
+	PruneProjectionTombstones(ctx context.Context, before time.Time) (int64, error)
 }
 
 // Service is the audit-log feature. Base carries the authz gate every verb
@@ -523,5 +526,9 @@ func (s *Service) purge(ctx context.Context) {
 	}
 	if events+sessions+telemetry+product > 0 {
 		log.Printf("audit: purged %d events, %d SSH sessions, %d CLI telemetry events, and %d product analytics rows older than %s", events, sessions, telemetry, product, before.Format(time.RFC3339))
+	}
+	tombstonesBefore := s.Now().UTC().Add(-store.ProjectionTombstoneRetention)
+	if _, err := s.Store.PruneProjectionTombstones(ctx, tombstonesBefore); err != nil {
+		log.Printf("audit: prune projection tombstones before %s: %v", tombstonesBefore.Format(time.RFC3339), err)
 	}
 }

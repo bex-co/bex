@@ -64,6 +64,8 @@ type fakeStore struct {
 	telemetryPurgeCalls int
 	productPurgeCalls   int
 	productPurgeBefore  time.Time
+
+	tombstonePruneBefore time.Time
 }
 
 func (f *fakeStore) ListAuditEvents(_ context.Context, workspaceID string, filter store.AuditFilter) ([]store.AuditRow, error) {
@@ -556,6 +558,25 @@ func (f *fakeStore) PurgeProductAnalytics(_ context.Context, before time.Time) (
 	f.productPurgeCalls++
 	f.productPurgeBefore = before
 	return 0, nil
+}
+
+func (f *fakeStore) PruneProjectionTombstones(_ context.Context, before time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tombstonePruneBefore = before
+	return 0, nil
+}
+
+// The daily sweep also drops projection tombstones, on their own fixed window
+// rather than the audit retention (w10/m778).
+func TestPurgePrunesProjectionTombstonesOnTheirOwnWindow(t *testing.T) {
+	st := &fakeStore{}
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	s := &Service{Base: &core.Base{Clock: func() time.Time { return now }}, Store: st, RetentionDays: 400}
+	s.purge(context.Background())
+	if want := now.Add(-store.ProjectionTombstoneRetention); !st.tombstonePruneBefore.Equal(want) {
+		t.Fatalf("tombstone prune before=%s, want %s", st.tombstonePruneBefore, want)
+	}
 }
 
 func TestPurgeIncludesProductAnalyticsRetention(t *testing.T) {

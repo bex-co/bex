@@ -569,9 +569,7 @@ func TestReconcilePrunesNamespacesForDeletedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Delete the workspace from the store, then reconcile.
-	store.mu.Lock()
-	delete(store.tenants, tn.ID)
-	store.mu.Unlock()
+	store.deleteTenant(tn.ID)
 	if err := r.ReconcileOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -805,9 +803,7 @@ func TestPruneReclaimsOwnOrphanButNotFriendlyIdentities(t *testing.T) {
 	// dev-6 loses its own workspace: its namespaces are a genuine orphan and
 	// must still be reclaimed — the identity filter narrows the prune, it must
 	// not disable it.
-	storeSix.mu.Lock()
-	delete(storeSix.tenants, mine.ID)
-	storeSix.mu.Unlock()
+	storeSix.deleteTenant(mine.ID)
 	if err := six.ReconcileOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -842,8 +838,9 @@ func TestUnlabeledNamespaceIsPrunableOnlyByTheDefaultIdentity(t *testing.T) {
 	}
 
 	t.Run("production reclaims it", func(t *testing.T) {
-		r, _, cl := newTestNamespaceReconciler(t)
+		r, store, cl := newTestNamespaceReconciler(t)
 		legacyNamespace(cl, "tea-legacyorphan00000")
+		store.deleteTenant("tea-legacyorphan00000")
 		if err := r.ReconcileOnce(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -855,7 +852,8 @@ func TestUnlabeledNamespaceIsPrunableOnlyByTheDefaultIdentity(t *testing.T) {
 	t.Run("a dev harness leaves it alone", func(t *testing.T) {
 		_, _, cl := newTestNamespaceReconciler(t)
 		legacyNamespace(cl, "tea-legacyorphan00000")
-		six, _ := reconcilerOn(cl, "dev-6")
+		six, storeSix := reconcilerOn(cl, "dev-6")
+		storeSix.deleteTenant("tea-legacyorphan00000")
 		if err := six.ReconcileOnce(ctx); err != nil {
 			t.Fatal(err)
 		}

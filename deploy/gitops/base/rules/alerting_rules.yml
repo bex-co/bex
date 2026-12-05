@@ -1454,6 +1454,21 @@ groups:
           summary: "bex-api restarted at least twice in 15m"
           description: "bex-api's api container keeps restarting, and while no replica is ready every request is a 502 or 503. Read the last termination reason first: OOMKilled means the memory limit or GOMEMLIMIT in lego/operator/config/api/deployment.yaml. Debug: kubectl -n bex-system describe pods -l app.kubernetes.io/name=bex-api; kubectl -n bex-system logs deploy/bex-api --previous"
 
+      # w10/m778 (docs/ADR003-control-plane.md § Deleting only what the
+      # database deleted). bex-api's projector and namespace reconciler delete
+      # an App CR or a tenant namespace only when the control-plane database
+      # recorded deleting it, and count every owned object they keep instead.
+      # Zero in steady state. Each pass counts each kept object again, so the
+      # alert fires while one is kept and clears once it is decided. Summed
+      # over the replicas, which all prune.
+      - alert: BexControlPlanePruneRefused
+        expr: sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[10m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "bex-api kept {{ $labels.kind }} objects instead of deleting them ({{ $labels.reason }})"
+          description: "A prune pass kept owned {{ $labels.kind }} objects whose control-plane rows are gone. Nothing was deleted. no_tombstone: the database never recorded deleting them, so bex-api is probably reading an empty, restored or foreign database; check BEX_CP_DB_URI and the bex-db Cluster before anything else. breaker: one pass would have deleted in more than max(3, 10%) of the owned workspaces. paused: BEX_CP_PRUNE_PAUSED is set. The kept objects are named in the log: kubectl -n bex-system logs deploy/bex-api | grep 'controlplane: keeping'. Runbook: docs/runbooks/control-plane-restore.md"
+
       # w3/m84. TraefikHigh5xxRate's origin-side sibling, and
       # deliberately the same shape (>5% over 5m, a 0.1 req/s floor,
       # 10m persistence) so the pair is READ TOGETHER: both firing is

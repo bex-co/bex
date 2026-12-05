@@ -1,19 +1,19 @@
 # w10 · m778 — A control-plane restore or a wrong database never deletes a running service
 
-**Worker:** worker10 **Goal:** bex-api's projector and namespace pruner delete an App CR or a tenant namespace only when the control-plane database records that the service or workspace was deleted. Pointing bex-api at an empty, re-created, restored-to-an-earlier-time or foreign database deletes nothing: every tenant pod keeps running, the refusal is counted and alerts, and an ordinary delete still removes its App within one pass. **Status:** todo
+**Worker:** worker10 **Goal:** bex-api's projector and namespace pruner delete an App CR or a tenant namespace only when the control-plane database records that the service or workspace was deleted. Pointing bex-api at an empty, re-created, restored-to-an-earlier-time or foreign database deletes nothing: every tenant pod keeps running, the refusal is counted and alerts, and an ordinary delete still removes its App within one pass. **Status:** todo (t001–t008 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Design: the projector and the namespace pruner delete only what the database records as deleted | 30m | — |
-| [t002](t002.md) | Store: a deleted service or workspace leaves a tombstone, whatever path deleted it | 1h15m | t001 |
-| [t003](t003.md) | The projector and the namespace pruner delete only tombstoned objects, and a breaker refuses a mass delete | 1h15m | t002 |
-| [t004](t004.md) | Restore safety: `BEX_CP_PRUNE_PAUSED`, a control-plane restore runbook, `bex-db` guarded against deletion, stale statements fixed | 45m | t001 |
-| [t005](t005.md) | Alert and panel for a refused prune | 30m | t003 |
-| [t006](t006.md) | Drill on dev-10: an empty database and an earlier restore delete nothing; a real delete still does | 1h15m | t003, t004, t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006, t007 |
+| [t001](done/t001.md) | Design: the projector and the namespace pruner delete only what the database records as deleted — **DONE** | 30m | — |
+| [t002](done/t002.md) | Store: a deleted service or workspace leaves a tombstone, whatever path deleted it — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | The projector and the namespace pruner delete only tombstoned objects, and a breaker refuses a mass delete — **DONE** | 1h15m | t002 |
+| [t004](done/t004.md) | Restore safety: `BEX_CP_PRUNE_PAUSED`, a control-plane restore runbook, `bex-db` guarded against deletion, stale statements fixed — **DONE** | 45m | t001 |
+| [t005](done/t005.md) | Alert and panel for a refused prune — **DONE** | 30m | t003 |
+| [t006](done/t006.md) | Drill on dev-10: an empty database and an earlier restore delete nothing; a real delete still does — **DONE** | 1h15m | t003, t004, t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, about 6h25m**.
@@ -34,3 +34,15 @@ Total: **9 tasks, about 6h25m**.
 - **Why now:** A namespace delete takes the workspace's datastores and their volumes, so this failure loses data, not only uptime; registration is open, so the workspaces at risk are customers'; the fix is about 6 h.
 - **Recommendations recorded (not user decisions):** Tombstone-based deletion replaces the proposal's install-id label (t001 confirms or reverses it), on the principle that an absent row is not evidence of a delete; the breaker bound is t001's choice.
 - **Render parity:** omitted: no REST, GraphQL, MCP or dashboard change; the work is projector internals, operations config and docs.
+
+## Drill record (t006, dev-10, 2026-12-04)
+
+bex-api built from this milestone's tree on `dev-10` (`BEX_CP_IDENTITY=dev-10`; projector resync 30 s, namespace resync 60 s; status-watch kicks add projector passes). Fixtures: one disposable Kratos user and three workspaces, A (disposable, 5 `traefik/whoami` services), B (disposable, 1 service) and C (disposable, 5 services), every pod Running before each step. Each step compared App CR, namespace and pod UIDs, phases and restart counts with the step's baseline, and read `bex_controlplane_prune_refused_total` from bex-api's `/metrics` every 15 s.
+
+1. **Empty database** (23:26:21Z). bex-api restarted on a new, empty database in dev-10's `bex-db` Cluster, migrated on startup. After 3 namespace passes and 10 projector passes (2 min): A's and B's 6 App CRs, 4 namespaces and 6 pods unchanged (same UIDs, 0 restarts). Counter: `app/no_tombstone` 60 (6 × 10 passes), `namespace/no_tombstone` 12 (4 × 3 passes). One `controlplane: keeping` log line per object.
+2. **Restore to before a workspace and 5 services existed** (23:30:02Z). Dump at 23:29:06Z with A and B in it, then C and its 5 services created, then the dump restored into a new database and bex-api cut over to it. After 3 namespace passes: all 11 App CRs, 6 namespaces and 11 pods unchanged. The counter counted C alone, `app/no_tombstone` 50 (5 × 10) and `namespace/no_tombstone` 6 (2 × 3), with one log line per C object. A and B, whose rows the copy held, refused nothing and kept projecting.
+3. **Ordinary deletes on the live database** (23:32:42Z). A REST `DELETE /v1/services/{id}`: its App CR gone in 1 s. A row-only delete through the internal API (`DELETE /v1/apps/{id}`), which leaves the CR to the projector's tombstone path: gone in 1 s. GraphQL `deleteWorkspace` of B: its App CR gone in 1 s, both namespaces deleting at once. Later, `deleteWorkspace` of C (5 services, one workspace, within the breaker bound): all its App CRs gone and its namespaces deleting within 2 s. The counter stayed absent throughout; `projection_tombstones` held exactly the deleted ids.
+4. **Alert.** `promtool test rules` with the real `alerting_rules.yml`, fed the 87 counter samples the drill read every 15 s: `BexControlPlanePruneRefused` silent before step 1, firing for `kind=app` and `kind=namespace` (`reason=no_tombstone`, critical) 90 s into step 1 and 90 s into step 2, and resolved 11 minutes after the last refusal on the live database.
+5. **Cleanup.** Workspaces A and C deleted through `deleteWorkspace`, the identity deleted through Kratos' admin API, the three drill databases dropped; dev-10's `bex` database holds no tenant or app.
+
+Definition of done: items 1 and 2 hold on dev-10 (steps 1 to 4); item 3 holds (`go test ./...` with real Postgres, `make test`, `make lint`); item 4 holds (`docs/runbooks/control-plane-restore.md`, ADR031's link, `Delete=false`); item 5 waits for production.

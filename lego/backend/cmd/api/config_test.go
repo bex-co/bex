@@ -224,6 +224,7 @@ func TestLoadConfigFatalKnobs(t *testing.T) {
 		{"payment method mode", map[string]string{"BEX_REQUIRE_PAYMENT_METHOD": "maybe"}, "BEX_REQUIRE_PAYMENT_METHOD must be 1"},
 		{"cp resync", cpEnv(map[string]string{"BEX_CP_RESYNC": "soon"}), "bad BEX_CP_RESYNC"},
 		{"cp identity", cpEnv(map[string]string{"BEX_CP_IDENTITY": "not a label!"}), "not a valid Kubernetes label value"},
+		{"cp prune paused", cpEnv(map[string]string{"BEX_CP_PRUNE_PAUSED": "yes"}), `BEX_CP_PRUNE_PAUSED: "yes" is not true or false`},
 		{"webhook backoff", cpEnv(map[string]string{"BEX_WEBHOOK_BACKOFF": "bogus"}), ""},
 		{"stripe epoch", cpEnv(map[string]string{"BEX_STRIPE_SECRET_KEY": "sk_test_x", "BEX_STRIPE_EPOCH": "yesterday"}), "bad BEX_STRIPE_EPOCH"},
 		{"stripe grace floor", cpEnv(map[string]string{
@@ -782,6 +783,24 @@ func TestLoadConfigACMEDelegationZone(t *testing.T) {
 	for _, bad := range []string{"bad_zone", "*.bexdns.example", "localhost"} {
 		if _, _, err := loadFor(t, map[string]string{"BEX_ACME_DELEGATION_ZONE": bad}); err == nil || !strings.Contains(err.Error(), "BEX_ACME_DELEGATION_ZONE") {
 			t.Errorf("BEX_ACME_DELEGATION_ZONE=%q = %v, want a startup error naming it", bad, err)
+		}
+	}
+}
+
+// BEX_CP_PRUNE_PAUSED (w10/m778) is off unless set to exactly "true"; a typo
+// refuses startup (the table above) rather than leaving the prunes running
+// mid-restore.
+func TestLoadConfigPrunePaused(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{"", false}, {"false", false}, {"true", true}, {" true ", true}} {
+		cfg, _, err := loadFor(t, cpEnv(map[string]string{"BEX_CP_PRUNE_PAUSED": tc.value}))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.value, err)
+		}
+		if cfg.CPPrunePaused != tc.want {
+			t.Errorf("BEX_CP_PRUNE_PAUSED=%q: paused=%v, want %v", tc.value, cfg.CPPrunePaused, tc.want)
 		}
 	}
 }

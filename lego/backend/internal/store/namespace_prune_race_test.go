@@ -62,9 +62,7 @@ func TestNamespacePruneKeepsNamespaceWhenWorkspaceReadFails(t *testing.T) {
 	if err := r.ReconcileOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	base.mu.Lock()
-	delete(base.tenants, gone.ID)
-	base.mu.Unlock()
+	base.deleteTenant(gone.ID)
 
 	r.Store = &snapshotRaceStore{memStore: base, getErr: errors.New("connection reset")}
 	err := r.ReconcileOnce(ctx)

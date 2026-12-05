@@ -5502,11 +5502,30 @@ dashboards:
               ]
             },
             {
+             "id": 45,
+             "type": "timeseries",
+             "title": "Control-plane prunes kept instead of deleted, by kind and reason (10m)",
+             "description": "Owned App CRs (kind=app) and tenant namespaces (kind=namespace) a prune pass kept instead of deleting (w10/m778, docs/ADR003-control-plane.md). Zero in steady state; BexControlPlanePruneRefused fires on any increase. no_tombstone: the row is gone but the database never recorded deleting it (an empty, restored or foreign database); breaker: one pass would have deleted in more than max(3, 10%) of the owned workspaces; paused: BEX_CP_PRUNE_PAUSED is set. Each pass counts each kept object again, so the height is kept objects x passes; the objects are named in bex-api's log ('controlplane: keeping'). Runbook: docs/runbooks/control-plane-restore.md.",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 134 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[10m]))",
+                 "legendFormat": "{{kind}}: {{reason}}"
+                }
+              ]
+            },
+            {
              "id": 34,
              "type": "timeseries",
              "title": "Sandbox egress per workspace (1h, top 10)",
              "description": "What each workspace's /v1/sandboxes sandboxes sent to public destinations in the last hour, summed over nodes (the egress meter's app_id=sandboxes series in its <ws>-sandbox namespace; downloads barely register, only their acknowledgements leave). The dashed red line is SandboxWorkspaceEgressHigh's threshold, drawn from the same rule; the alert fires after 15m above it. A workspace whose counter reset in the hour is left out of the recorded series, and an unhealthy meter under-counts (see Egress meter fleet), so a gap here is not proof of a quiet workspace. Top 10 keeps the dimension bounded (ADR088 section 6). Metered and alerted, not billed (ADR104 D11).",
-             "gridPos": { "h": 9, "w": 24, "x": 0, "y": 134 },
+             "gridPos": { "h": 9, "w": 24, "x": 0, "y": 142 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "bytes", "min": 0 },
@@ -5538,7 +5557,7 @@ dashboards:
              "type": "timeseries",
              "title": "Token introspection misses per replica",
              "description": "Bearer requests that found no cached Hydra introspection, per bex-api replica and by outcome. Every miss is a Hydra round trip and spends the credential's admission budget (BEX_AUTH_FAILURE_LIMIT, 60 a minute, 1 a second per replica), so the line is a tenth of that budget: the w21/091 rule narrows introspectionTTL from 5 s to 2 s only when the peak of the per-replica line stays under it over seven days. A replica's total is an upper bound on any one credential's rate. active is what live tokens pay (about 0.2 a second per live token at 5 s, 0.5 at 2 s); shed is a request an admission budget refused before Hydra. Includes the fresh introspections a durable-credential mint makes.",
-             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 143 },
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 151 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": {
@@ -5573,7 +5592,7 @@ dashboards:
              "type": "timeseries",
              "title": "Admission 429s by caller (1h)",
              "description": "429 AUTH_OVERLOADED answers in the last hour. authenticated: this replica resolved the very same credential to an identity within the last 15 minutes, so a real caller was refused; unverified: it had not (invalid, new or unknown credentials, floods). The sheds happen before Hydra or Kratos is asked, so validity is remembered, not read. The w21/091 rule counts credential=bearer only: a Kratos session has no introspection window, so its sheds are not caused by it. cause is the budget that refused the call: source (the client IP spent its invalid-credential budget), credential (the credential spent its own), credential_inflight, inflight (the process-wide pool).",
-             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 143 },
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 151 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "short", "min": 0 },
@@ -5597,7 +5616,7 @@ dashboards:
              "type": "timeseries",
              "title": "Hydra introspection latency p50/p99 (1h)",
              "description": "One bex-api to Hydra introspection round trip (coalesced misses are one call), over the last hour so a quiet period still has samples. The line is the w21/091 bound: narrow introspectionTTL only while the p99 stays under 50 ms. Hydra's own latency is not scraped; this is what bex-api waits for, network included.",
-             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 152 },
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 160 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": {
@@ -5632,7 +5651,7 @@ dashboards:
              "type": "timeseries",
              "title": "Hydra introspection calls by outcome",
              "description": "Introspection round trips bex-api makes to Hydra, all replicas, by outcome. error is a transport failure or a non-200 answer, which the gate turns into a 503. One call can serve several concurrent misses of one token.",
-             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 152 },
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 160 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "reqps", "min": 0 },
@@ -5651,7 +5670,7 @@ dashboards:
              "type": "timeseries",
              "title": "API keys refused as bearers, by reason",
              "description": "API keys sent as Authorization: Bearer and not accepted (ADR012 §8e, w7/m426), per second, summed over the replicas. refused and inactive reached Hydra's token endpoint; cached is a refused key repeated within a minute and malformed a string that only carries the key prefix, both answered by bex-api alone; limited is an attempt shed with 429 by a failure budget (the same answers the Admission 429s panel counts by cause). The red line is what ApiKeyBearerFailuresSustained evaluates (more than 1 a second in total for 15m). Neither the key nor its client id is a label: find the sources in the edge access log for 401 and 429.",
-             "gridPos": { "h": 9, "w": 24, "x": 0, "y": 161 },
+             "gridPos": { "h": 9, "w": 24, "x": 0, "y": 169 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "reqps", "min": 0 },
@@ -5688,7 +5707,7 @@ dashboards:
              "type": "timeseries",
              "title": "Agent sessions waiting for a sandbox machine",
              "description": "Agent sessions whose sandbox the pool cannot place wait for a machine for up to an hour instead of failing (ADR047 § w10/m497). The count is summed over the bex-api replicas; AgentSandboxPoolFull fires when it stays above zero for 15 minutes, the evidence for ADR105's pool-size decision. Beside it, the p95 of each wait by how it ended: started (placed), gave_up (the hour passed, SANDBOX_START_FAILED cause pool_full) or ended (canceled, archived, or another start failure).",
-             "gridPos": { "h": 9, "w": 24, "x": 0, "y": 170 },
+             "gridPos": { "h": 9, "w": 24, "x": 0, "y": 178 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "short", "min": 0 },
@@ -5717,7 +5736,7 @@ dashboards:
              "type": "timeseries",
              "title": "GET /v1/logs: reads over 5s + p95/p99",
              "description": "The share of GET /v1/logs reads that took over 5s, counted from the 5s bucket, against the red 5% line BexApiLogsReadSlow evaluates (warns after 15m above it with at least 20 reads in 30m), beside the route's p95 and p99 on the right axis. The 15, 20 and 25s buckets (w5/m503) put the tail where it really is: an 18s line is a text search spending its whole scan budget, a 28s one a read cut by the REST request budget. The panel beside it says which query shape the slow reads are.",
-             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 179 },
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 187 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "percentunit", "min": 0, "custom": { "axisSoftMax": 0.1 } },
@@ -5766,7 +5785,7 @@ dashboards:
              "type": "timeseries",
              "title": "Logs pages: p95 by query shape + partial pages",
              "description": "Every logs history page (REST GET /v1/logs, GraphQL logs, MCP list_logs, project views) by the shape of its query: window is the span read (1h, 1d, 7d, 30d, up to), type the log type asked for, filter the costliest filter (text is matched in bex-api over every raw line; line is path or host, applied by Loki; label is a stream label), and direction. The ten slowest shapes' p95 on the left; on the right, the share of pages a scan budget cut short (result=partial: hasMore with the cursor at the scan's edge). Time a slow shape against Loki with lego/backend/internal/logs/loki_timing_test.go (w5/m503).",
-             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 179 },
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 187 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "s", "min": 0 },
@@ -5799,7 +5818,7 @@ dashboards:
              "type": "timeseries",
              "title": "Sandbox credential broker requests & overlaps (15m)",
              "description": "Pod-bound outbound HTTPS credential broker traffic on bex-ssh-gateway (w2/m534, ADR122 D6) by closed outcome (injected, passthrough, denied, error) plus deterministic overlap tie-breaks. Zero host, URL, secret, or sandbox labels.",
-             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 188 },
+             "gridPos": { "h": 9, "w": 12, "x": 0, "y": 196 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "short", "min": 0 },
@@ -5823,7 +5842,7 @@ dashboards:
              "type": "timeseries",
              "title": "Sandbox credential broker lookup p95 & cache hit ratio",
              "description": "Internal gateway\u2192bex-api (:8091) broker lookup latency p95 on the left axis and in-memory <=5s lookup cache hit ratio on the right axis (w2/m534).",
-             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 188 },
+             "gridPos": { "h": 9, "w": 12, "x": 12, "y": 196 },
              "datasource": { "type": "prometheus", "uid": "prometheus" },
              "fieldConfig": {
                "defaults": { "unit": "s", "min": 0 },

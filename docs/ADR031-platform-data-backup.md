@@ -211,7 +211,7 @@ scripts/restore-postgres.sh \
   --confirm restore-pg-bex-db --teardown-on-success
 ```
 
-Add `--target-time <RFC3339>` for PITR; the script renders CNPG's `bootstrap.recovery.recoveryTarget.targetTime`. Never put personal data in the query or drill record. For a full cutover after verification, deliberately update the GitOps Cluster/connection Secret to the recovered authority; the restore script never performs cutover.
+Add `--target-time <RFC3339>` for PITR; the script renders CNPG's `bootstrap.recovery.recoveryTarget.targetTime`. Never put personal data in the query or drill record. For a full cutover after verification, deliberately update the GitOps Cluster/connection Secret to the recovered authority; the restore script never performs cutover. Do the cutover with [the control-plane restore runbook](runbooks/control-plane-restore.md) (w10/m778): it pauses bex-api's prunes first, deletes again in the recovered database what was deleted after the restore point, and walks every service and workspace created after it, which bex-api keeps running and alerts on instead of deleting.
 
 ### Auth database restore
 

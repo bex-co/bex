@@ -733,6 +733,12 @@ type Store interface {
 	GetApp(ctx context.Context, id string) (App, error)
 	ListApps(ctx context.Context) ([]App, error)
 	DeleteApp(ctx context.Context, id string) error
+	// AppDeletionRecorded and TenantDeletionRecorded report whether the
+	// database recorded deleting the apps or tenants row id (its tombstone,
+	// migration 0364). The projector and the namespace reconciler delete only
+	// what they confirm (w10/m778): an absent row alone proves nothing.
+	AppDeletionRecorded(ctx context.Context, id string) (bool, error)
+	TenantDeletionRecorded(ctx context.Context, id string) (bool, error)
 	CreateDomain(ctx context.Context, appID, host string, primary bool) (Domain, error)
 	ReplaceDomains(ctx context.Context, appID, primary string, hosts []string) error
 	// DeleteDomain removes a custom domain row. Not-found is ErrNotFound.

@@ -679,7 +679,9 @@ spec:
                     # status-watch failures (w5/m369), paneled to read what a
                     # pass costs now that operator status writes kick it; it
                     # also stores observed_state_rejections_total (w6/m41),
-                    # which was registered but, without this entry, never kept.
+                    # which was registered but, without this entry, never kept,
+                    # and prune_refused_total, BexControlPlanePruneRefused's
+                    # series (w10/m778).
                     regex: bex_(billing|agent_session|agent_platform_model|sandbox|webhooks|push|controlplane|api|usage)_.*
                     action: keep
               # Build-plane SLIs from the operator's own registry (docs/ADR060

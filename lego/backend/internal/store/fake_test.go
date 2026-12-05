@@ -68,6 +68,9 @@ type memStore struct {
 	datastoreExtras      map[string]datastoreCheckpointExtras
 	billingExcluded      map[string]bool       // tenantID -> excluded (ADR040 §7)
 	fanouts              map[string]*memFanout // deploy id -> BuildFanoutLedger state
+	// tombstones mirrors projection_tombstones (migration 0364): the kind/id
+	// of every apps and tenants row deleted, which the prunes require.
+	tombstones map[string]bool
 }
 
 // memberKey is the composite key of a tenant_members row.
@@ -94,6 +97,7 @@ func newMemStore() *memStore {
 		datastoreCheckpoints: map[string]ObservedDatastoreState{},
 		datastoreExtras:      map[string]datastoreCheckpointExtras{},
 		billingExcluded:      map[string]bool{},
+		tombstones:           map[string]bool{},
 	}
 }
 
@@ -128,6 +132,41 @@ func (m *memStore) GetTenant(_ context.Context, id string) (Tenant, error) {
 		return Tenant{}, fmt.Errorf("workspace: %w", ErrNotFound)
 	}
 	return t, nil
+}
+
+// deleteTenant mirrors DeleteTenant: the tenants row goes, its apps rows go by
+// the cascade, and the triggers tombstone every one of them.
+func (m *memStore) deleteTenant(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.tenants, id)
+	m.tombstones[tombstoneWorkspace+"/"+id] = true
+	for appID, a := range m.apps {
+		if a.TenantID == id {
+			delete(m.apps, appID)
+			m.tombstones[tombstoneApp+"/"+appID] = true
+		}
+	}
+}
+
+// recordDeletion writes a tombstone the way the triggers do, for an object
+// whose row the fake never held (a pre-m39 App, a legacy namespace).
+func (m *memStore) recordDeletion(kind, id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tombstones[kind+"/"+id] = true
+}
+
+func (m *memStore) AppDeletionRecorded(_ context.Context, id string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.tombstones[tombstoneApp+"/"+id], nil
+}
+
+func (m *memStore) TenantDeletionRecorded(_ context.Context, id string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.tombstones[tombstoneWorkspace+"/"+id], nil
 }
 
 func (m *memStore) SetTenantBillingExcluded(_ context.Context, tenantID string, excluded bool, _ string, _ time.Time) (bool, error) {
@@ -313,6 +352,7 @@ func (m *memStore) DeleteApp(_ context.Context, id string) error {
 		return fmt.Errorf("app: %w", ErrNotFound)
 	}
 	delete(m.apps, id)
+	m.tombstones[tombstoneApp+"/"+id] = true
 	for did, d := range m.domains {
 		if d.AppID == id {
 			delete(m.domains, did)

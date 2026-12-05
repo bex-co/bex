@@ -14,7 +14,13 @@ metadata:
   name: bex-db
   namespace: bex-system
   annotations:
-    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true # CRD may be mid-install
+    # SkipDryRunOnMissingResource: the CRD may be mid-install. Delete=false
+    # (w10/m778): Argo CD never deletes this Cluster, on a prune or with its
+    # Application. A deleted bex-db re-synced from this manifest comes back
+    # through initdb, empty; bex-api's prunes keep every service on an empty
+    # database (docs/ADR003-control-plane.md § Deleting only what the database
+    # deleted), but every workspace's control-plane state would still be gone.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Delete=false
 spec:
   instances: 2
   # Pod-template changes must promote the ready standby before replacing the

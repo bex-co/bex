@@ -2635,6 +2635,8 @@ func TestProjectorStillDeletesOwnAndLegacyApps(t *testing.T) {
 	if err := cl.Create(ctx, legacy); err != nil {
 		t.Fatal(err)
 	}
+	// Its row was deleted after migration 0364, so the database recorded it.
+	storeProd.recordDeletion(tombstoneApp, "srv-legacy0000000000000")
 
 	if err := storeProd.DeleteApp(ctx, row.ID); err != nil {
 		t.Fatal(err)

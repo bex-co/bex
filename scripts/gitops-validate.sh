@@ -2023,6 +2023,21 @@ if [ "$bex_db_schedule" != "bex-system|0 0 4 * * *|self|bex-db|plugin|barman-clo
   echo "FAIL: bex-db ScheduledBackup plugin contract is '$bex_db_schedule'" >&2
   fail=1
 fi
+# w10/m778: Argo CD must never delete the bex-db Cluster. Re-synced after a
+# delete it bootstraps through initdb, empty, and every workspace's
+# control-plane state is gone (docs/ADR003-control-plane.md § Deleting only
+# what the database deleted).
+bex_db_sync_options="$(yq -N '
+  select(.kind == "Cluster" and .metadata.name == "bex-db") |
+  .metadata.annotations["argocd.argoproj.io/sync-options"]' \
+  - <<<"$bex_db_render" | tr -d '\n')"
+case ",$bex_db_sync_options," in
+*,Delete=false,*) ;;
+*)
+  echo "FAIL: bex-db Cluster must carry argocd.argoproj.io/sync-options Delete=false (w10/m778); got '$bex_db_sync_options'" >&2
+  fail=1
+  ;;
+esac
 local_bex_db_render="$(kubectl kustomize deploy/gitops/charts/bex-postgres-local)"
 local_bex_db_shape="$(yq -N '
   select(.kind == "Cluster" and .metadata.name == "bex-db") |

@@ -250,6 +250,10 @@ type Reconciler struct {
 	// stamped on every App CR this projector owns and scopes its delete-by-
 	// absence pass. Empty is read as DefaultControlPlaneIdentity.
 	Identity string
+	// Prune guards that delete-by-absence pass: it deletes only Apps whose
+	// deletion the database recorded, holds a bulk delete, and pauses on
+	// BEX_CP_PRUNE_PAUSED (w10/m778).
+	Prune PruneGuard
 	// BuildNamespace is BEX_BUILD_NAMESPACE: where a release a suspend ended
 	// has its build artifacts deleted (CancelRelease). Empty means the App's
 	// own namespace.
@@ -969,8 +973,20 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	// `dev-N` harnesses delete and recreate each other's App CRs on every
 	// resync, flapping the tenant Deployments behind them (w6/m39, the App-side
 	// half of the namespace bug in .pm/w3/017.md).
+	//
+	// Ownership is not enough (w10/m778): an empty, restored or foreign
+	// database under this identity has no row for the cluster's Apps either.
+	// Only an App whose deletion the database recorded is deleted, and only
+	// when the pass's deletions pass the guard (ADR003 § Deleting only what the
+	// database deleted).
+	var orphans []pruneOrphan
+	ownedWorkspaces := map[string]bool{}
 	for id, cur := range byID {
-		if seen[id] || !ownedBy(cur.Labels, r.identity()) {
+		if !ownedBy(cur.Labels, r.identity()) {
+			continue
+		}
+		ownedWorkspaces[cur.Namespace] = true
+		if seen[id] {
 			continue
 		}
 		// `desired` was read BEFORE the CR list, so a service created between
@@ -985,15 +1001,27 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 			}
 			continue
 		}
+		recorded, err := r.Store.AppDeletionRecorded(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("confirm App %s was deleted: %w", cur.Name, err))
+			continue
+		}
+		if !recorded {
+			r.Prune.refuse(pruneKindApp, pruneRefusedNoTombstone, cur)
+			continue
+		}
+		orphans = append(orphans, pruneOrphan{obj: cur, workspace: cur.Namespace})
+	}
+	for _, o := range r.Prune.admit(pruneKindApp, orphans, len(ownedWorkspaces)) {
 		// Bound to the UID this pass observed: an App recreated under the same
 		// name since the list is not this orphan, and answers Conflict.
-		uid := cur.UID
-		err := r.Client.Delete(ctx, cur, client.Preconditions{UID: &uid})
+		uid := o.obj.GetUID()
+		err := r.Client.Delete(ctx, o.obj, client.Preconditions{UID: &uid})
 		switch {
 		case err == nil || apierrors.IsNotFound(err):
-			delete(r.unhealthyOnce, id)
+			delete(r.unhealthyOnce, o.obj.GetLabels()[LabelAppID])
 		case !apierrors.IsConflict(err):
-			errs = append(errs, fmt.Errorf("delete App %s: %w", cur.Name, err))
+			errs = append(errs, fmt.Errorf("delete App %s: %w", o.obj.GetName(), err))
 		}
 	}
 	// Datastores have no desired row here. Their sibling pass records observed

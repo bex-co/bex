@@ -100,6 +100,10 @@ type NamespaceReconciler struct {
 	// stamped on every namespace this reconciler provisions and is the scope
 	// pruneOrphans deletes within. Empty is read as DefaultControlPlaneIdentity.
 	Identity string
+	// Prune guards pruneOrphans: it deletes only namespaces whose workspace's
+	// deletion the database recorded, holds a bulk delete, and pauses on
+	// BEX_CP_PRUNE_PAUSED (w10/m778).
+	Prune PruneGuard
 	// Region is the Render region a resource created without one reads back
 	// (resourcemeta.Config.EffectiveRegion(""): BEX_REGION's public alias,
 	// frankfurt on production), the private network a pod without
@@ -470,10 +474,12 @@ func sameMetadataMap(have, want map[string]string) bool {
 	return true
 }
 
-// pruneOrphans deletes managed tenant namespaces whose workspace is gone.
+// pruneOrphans deletes managed tenant namespaces whose workspace was deleted.
 // Only namespaces carrying the managed-by label and a workspace label are
 // considered — platform namespaces (bex-system, bex-build, …) never match —
-// and only those this control plane owns (ownedBy, ADR043 D9).
+// and only those this control plane owns (ownedBy, ADR043 D9) whose
+// workspace's deletion the database recorded (w10/m778, ADR003 § Deleting
+// only what the database deleted).
 func (r *NamespaceReconciler) pruneOrphans(ctx context.Context, desired map[string]bool) error {
 	var list corev1.NamespaceList
 	if err := r.Client.List(ctx, &list,
@@ -481,15 +487,16 @@ func (r *NamespaceReconciler) pruneOrphans(ctx context.Context, desired map[stri
 		return fmt.Errorf("list managed namespaces: %w", err)
 	}
 	var errs []error
+	var orphans []pruneOrphan
+	ownedWorkspaces := map[string]bool{}
 	for i := range list.Items {
 		ns := &list.Items[i]
-		if ns.Labels[LabelWorkspace] == "" || desired[ns.Name] {
+		workspace := ns.Labels[LabelWorkspace]
+		if workspace == "" || !ownedBy(ns.Labels, r.identity()) {
 			continue
 		}
-		if !ownedBy(ns.Labels, r.identity()) {
-			continue
-		}
-		if ns.DeletionTimestamp != nil {
+		ownedWorkspaces[workspace] = true
+		if desired[ns.Name] || ns.DeletionTimestamp != nil {
 			continue
 		}
 		// `desired` came from a workspace list read before this namespace list,
@@ -497,17 +504,31 @@ func (r *NamespaceReconciler) pruneOrphans(ctx context.Context, desired map[stri
 		// workspace created in between looks orphaned here. Deleting it would
 		// take every App, Secret and datastore inside with it; only a fresh,
 		// definitive not-found proves the workspace is gone.
-		if _, err := r.Store.GetTenant(ctx, ns.Labels[LabelWorkspace]); !errors.Is(err, ErrNotFound) {
+		if _, err := r.Store.GetTenant(ctx, workspace); !errors.Is(err, ErrNotFound) {
 			if err != nil {
 				errs = append(errs, fmt.Errorf("confirm namespace %s is orphaned: %w", ns.Name, err))
 			}
 			continue
 		}
+		// Gone is not deleted: an empty, restored or foreign database has no
+		// row for this workspace either, and no tombstone.
+		recorded, err := r.Store.TenantDeletionRecorded(ctx, workspace)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("confirm namespace %s's workspace was deleted: %w", ns.Name, err))
+			continue
+		}
+		if !recorded {
+			r.Prune.refuse(pruneKindNamespace, pruneRefusedNoTombstone, ns)
+			continue
+		}
+		orphans = append(orphans, pruneOrphan{obj: ns, workspace: workspace})
+	}
+	for _, o := range r.Prune.admit(pruneKindNamespace, orphans, len(ownedWorkspaces)) {
 		// Conflict means the UID changed: the namespace was recreated since the
 		// list and is not this orphan.
-		uid := ns.UID
-		if err := r.Client.Delete(ctx, ns, client.Preconditions{UID: &uid}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-			errs = append(errs, fmt.Errorf("delete orphan namespace %s: %w", ns.Name, err))
+		uid := o.obj.GetUID()
+		if err := r.Client.Delete(ctx, o.obj, client.Preconditions{UID: &uid}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+			errs = append(errs, fmt.Errorf("delete orphan namespace %s: %w", o.obj.GetName(), err))
 		}
 	}
 	return errors.Join(errs...)
