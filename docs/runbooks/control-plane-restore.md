@@ -96,7 +96,7 @@ Then decide, one object at a time:
 
 A service its owner re-creates through the dashboard gets a new id. The old CR stays a kept orphan until you delete it by hand.
 
-**`reason="breaker"`**: one pass would have deleted in more than max(3, 10%) of the owned workspaces, so it deleted nothing. Either a legitimate bulk delete (an account deleted with many workspaces) or a bug that deleted rows in bulk. Compare the recorded deletes with what users did (`SELECT kind, id, deleted_at FROM projection_tombstones ORDER BY deleted_at DESC LIMIT 50`, the audit log). For a legitimate one, delete the objects by hand as above, or wait: the breaker counts per pass, so it clears by itself once the deletes are below the bound.
+**`reason="breaker"`**: one pass would have deleted in more than max(3, 10%) of the owned workspaces, so it deleted nothing. Either a legitimate bulk delete (an account deleted with many workspaces) or a bug that deleted rows in bulk. Compare the recorded deletes with what users did (`SELECT kind, id, deleted_at FROM projection_tombstones ORDER BY deleted_at DESC LIMIT 50`, the audit log). For a legitimate one, delete the objects by hand as above. The hold persists every pass until the pending deletes shrink back within the bound, so keep going until the counter shows the rest landing: waiting alone clears nothing.
 
 ## 5. Unpause
 
