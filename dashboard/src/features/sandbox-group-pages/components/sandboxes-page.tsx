@@ -486,9 +486,12 @@ function RunSummary({
                 {card.tip ? (
                   <Tooltip>
                     <TooltipTrigger asChild>
+                      {/* A button's text cannot end in its parent's ellipsis,
+                          so it ends its own: a block as wide as its label,
+                          at most the card's (w1/186). */}
                       <button
                         type="button"
-                        className="cursor-help underline decoration-dotted underline-offset-2"
+                        className="block max-w-full cursor-help truncate text-left underline decoration-dotted underline-offset-2"
                       >
                         {card.label}
                       </button>

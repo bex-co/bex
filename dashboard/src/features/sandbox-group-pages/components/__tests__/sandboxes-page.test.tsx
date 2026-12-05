@@ -229,6 +229,27 @@ describe("SandboxesPage (w1/m658)", () => {
     );
   });
 
+  // w1/186: at 390 px Russian's "Выполняются" needs 102 px and its card gives
+  // 88. The card's `truncate` cannot put an ellipsis on a button's text, so
+  // the label was cut mid-letter. Each tooltip label now ends its own.
+  it("ends a tooltip label in its own ellipsis, keeping its underline and tip", async () => {
+    renderPage();
+    for (const [label, tip] of [
+      ["Errored", /Share of sandboxes in the time range/],
+      ["Running", /These count against the concurrency limit/],
+    ] as const) {
+      const button = screen.getByRole("button", { name: label });
+      expect(button).toHaveClass("block", "max-w-full", "truncate");
+      expect(button).toHaveClass("underline", "decoration-dotted");
+      await userEvent.hover(button);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(tip);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
+      );
+    }
+  });
+
   it("terminates the selected sandboxes and names the ones that failed", async () => {
     state.terminate.mockResolvedValue(["sbx-0000000000000000000b"]);
     renderPage();
