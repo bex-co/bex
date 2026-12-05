@@ -322,17 +322,57 @@ func computeRetainUntil(expires time.Time, header http.Header, p responsePolicy)
 // closes as soon as the leader knows whether it will store or reuse a response;
 // stored then holds the entry (with status naming the CF-Cache-Status for
 // waiters, typically HIT or STALE), or nil when no cached entry answers them.
+// Settling also removes the flight from h.flights and releases its fill slot so
+// subsequent requests never coalesce onto an already-settled flight while the
+// leader is still streaming its response or unwinding runFlight.
 type flight struct {
-	done   chan struct{}
-	once   sync.Once
-	stored *entry
-	status string
+	done        chan struct{}
+	once        sync.Once
+	releaseOnce sync.Once
+	detached    atomic.Bool
+	stored      *entry
+	status      string
+	key         string
+	handler     *Handler
+}
+
+// startFlightLocked registers a new active flight for key while h.mu is held
+// and after the caller has acquired a slot in h.fills.
+func (h *Handler) startFlightLocked(key string) *flight {
+	f := &flight{
+		done:    make(chan struct{}),
+		key:     key,
+		handler: h,
+	}
+	h.flights[key] = f
+	return f
+}
+
+// detachLocked removes f from h.flights and releases its fill slot once while
+// h.mu is held. Receiving from h.fills cannot block because f owns one slot in
+// h.fills until releaseOnce runs.
+func (f *flight) detachLocked() {
+	if f.handler == nil {
+		return
+	}
+	f.releaseOnce.Do(func() {
+		if f.handler.flights[f.key] == f {
+			delete(f.handler.flights, f.key)
+		}
+		<-f.handler.fills
+		f.detached.Store(true)
+	})
 }
 
 func (f *flight) settle(e *entry, status string) {
 	f.once.Do(func() {
 		f.stored = e
 		f.status = status
+		if f.handler != nil && !f.detached.Load() {
+			f.handler.mu.Lock()
+			f.detachLocked()
+			f.handler.unlock()
+		}
 		close(f.done)
 	})
 }
@@ -857,8 +897,7 @@ func (h *Handler) lookupForServe(key string, acceptValues []string, prefs accept
 		}
 		select {
 		case h.fills <- struct{}{}:
-			f := &flight{done: make(chan struct{})}
-			h.flights[key] = f
+			f := h.startFlightLocked(key)
 			generation := h.generation.Load()
 			h.retainFileLocked(e.file)
 			h.bgWG.Add(1)
@@ -971,8 +1010,7 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key string, acce
 		h.proxy.ServeHTTP(w, r)
 		return
 	}
-	f := &flight{done: make(chan struct{})}
-	h.flights[key] = f
+	f := h.startFlightLocked(key)
 	generation := h.generation.Load()
 	if stale != nil {
 		h.retainFileLocked(stale.file)
@@ -1060,16 +1098,12 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 		if st.file != nil {
 			st.discard()
 		}
-		<-h.fills
-		h.mu.Lock()
-		if h.flights[key] == f {
-			delete(h.flights, key)
-		}
-		if stale != nil {
-			h.releaseFileLocked(stale.file)
-		}
-		h.unlock()
 		f.settle(nil, "")
+		if stale != nil {
+			h.mu.Lock()
+			h.releaseFileLocked(stale.file)
+			h.unlock()
+		}
 	}()
 
 	// The stored body must suit every client the key covers, so the upstream
@@ -1112,7 +1146,7 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 	if st.handledInDecide {
 		return nil, ""
 	}
-	if e := st.entry(h.cfg.Now()); e != nil && h.store(e, generation, false) {
+	if e := st.entry(h.cfg.Now()); e != nil && h.storeForFlight(e, generation, false, f) {
 		f.settle(e, statusHit)
 		return nil, ""
 	}
@@ -1243,7 +1277,7 @@ func (h *Handler) handleRangedFill(resp *http.Response, st *fill) error {
 		st.flight.settle(nil, "")
 		return openErr
 	}
-	if h.store(e, st.generation, false) {
+	if h.storeForFlight(e, st.generation, false, st.flight) {
 		st.flight.settle(e, statusHit)
 	} else {
 		st.flight.settle(nil, "")
@@ -1274,7 +1308,7 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 	// Only a match keeps the stored labeling byte-true.
 	if pol.ttl > 0 && codingFitsBucket(merged, st.bucket) && sameContentEncoding(st.stale.header, merged) {
 		refreshed := newEntry(st.key, st.stale.status, merged, st.stale.body, st.stale.file, st.stale.size, now, pol)
-		if h.store(refreshed, st.generation, refreshed.file != "") {
+		if h.storeForFlight(refreshed, st.generation, refreshed.file != "", st.flight) {
 			st.flight.settle(refreshed, statusHit)
 		} else {
 			st.flight.settle(nil, "")
@@ -1639,8 +1673,15 @@ func (t *teeWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 // purge came after the fetch began (nothing is kept then), and not when its
 // body file is gone.
 func (h *Handler) store(e *entry, generation uint64, reusedFile bool) bool {
+	return h.storeForFlight(e, generation, reusedFile, nil)
+}
+
+func (h *Handler) storeForFlight(e *entry, generation uint64, reusedFile bool, f *flight) bool {
 	h.mu.Lock()
 	defer h.unlock()
+	if f != nil {
+		defer f.detachLocked()
+	}
 	if generation != h.generation.Load() {
 		if !reusedFile {
 			h.unlinkLocked(e)

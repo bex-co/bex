@@ -994,3 +994,171 @@ func TestBackgroundSWRRefreshErrorPreservesStaleIfErrorEntry(t *testing.T) {
 		})
 	}
 }
+
+type blockingResponseWriter struct {
+	*httptest.ResponseRecorder
+	once    sync.Once
+	writing chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingResponseWriter) Write(p []byte) (int, error) {
+	b.once.Do(func() {
+		close(b.writing)
+		<-b.release
+	})
+	return b.ResponseRecorder.Write(p)
+}
+
+// TestSettledFlightDetachesBeforeBodyStreamCompletes pins the CI deadlock in
+// TestPeerTierRevalidationSWRAndSIE: once a 304 revalidation or stale-if-error
+// flight has settled, its map slot in h.flights and its fill slot in h.fills
+// must already be released even while the leader is still streaming its body or
+// unwinding runFlight. Otherwise a follow-up SWR request sees the settled flight
+// in h.flights, returns UPDATING without starting a background refresh, and
+// a follow-up SIE recovery request coalesces onto the already-finished STALE
+// flight instead of probing the recovered origin.
+func TestSettledFlightDetachesBeforeBodyStreamCompletes(t *testing.T) {
+	const policy = "max-age=60, stale-while-revalidate=30, stale-if-error=300"
+
+	t.Run("304-revalidation-into-SWR", func(t *testing.T) {
+		runMemoryAndDisk(t, func(t *testing.T, disk bool) {
+			clk := newSyncedClock(time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC))
+			var (
+				mode  atomic.Int32 // 0=seed, 1=304, 2=swr-v2
+				inSWR = make(chan struct{})
+			)
+			app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch mode.Load() {
+				case 1:
+					if r.Header.Get("If-None-Match") == `"v1"` {
+						w.Header().Set("Cache-Control", policy)
+						w.Header().Set("X-Rev", "reval")
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+				case 2:
+					close(inSWR)
+					w.Header().Set("Cache-Control", policy)
+					w.Header().Set("ETag", `"v2"`)
+					_, _ = w.Write([]byte("v2"))
+					return
+				}
+				w.Header().Set("Cache-Control", policy)
+				w.Header().Set("ETag", `"v1"`)
+				_, _ = w.Write([]byte("v1"))
+			})
+			// MaxFills: 1 also verifies the settled 304 flight released its fill slot.
+			h, dir := newModeCache(t, app, disk, Config{Now: clk.Now, MaxFills: 1})
+
+			if w := get(h, "GET", "http://app.test/a.css", nil); w.Header().Get(StatusHeader) != statusMiss || w.Body.String() != "v1" {
+				t.Fatalf("seed = %s %q", w.Header().Get(StatusHeader), w.Body.String())
+			}
+
+			// Expire past SWR and start a 304 revalidation whose client stalls mid-body.
+			clk.Advance(95 * time.Second)
+			mode.Store(1)
+			leader := &blockingResponseWriter{
+				ResponseRecorder: httptest.NewRecorder(),
+				writing:          make(chan struct{}),
+				release:          make(chan struct{}),
+			}
+			leaderDone := make(chan struct{})
+			go func() {
+				defer close(leaderDone)
+				h.ServeHTTP(leader, httptest.NewRequest("GET", "http://app.test/a.css", nil))
+			}()
+			<-leader.writing
+
+			// While the 304 leader is still blocked writing its body, advance into the
+			// refreshed entry's SWR window and send a follow-up request: it MUST start
+			// a real background refresh rather than coalescing onto the settled 304 flight.
+			clk.Advance(70 * time.Second)
+			mode.Store(2)
+			swrResp := get(h, "GET", "http://app.test/a.css", nil)
+			if swrResp.Code != http.StatusOK || swrResp.Header().Get(StatusHeader) != statusUpdating || swrResp.Body.String() != "v1" {
+				close(leader.release)
+				<-leaderDone
+				t.Fatalf("SWR follow-up = %d %s %q, want 200 UPDATING v1", swrResp.Code, swrResp.Header().Get(StatusHeader), swrResp.Body.String())
+			}
+			select {
+			case <-inSWR:
+			case <-time.After(2 * time.Second):
+				close(leader.release)
+				<-leaderDone
+				t.Fatal("background SWR refresh never started while settled 304 leader was still streaming")
+			}
+			h.waitBackground()
+
+			// Unblock the slow 304 leader and confirm both its response and the refreshed HIT.
+			close(leader.release)
+			<-leaderDone
+			if leader.Code != http.StatusOK || leader.Header().Get(StatusHeader) != statusRevalidated || leader.Body.String() != "v1" {
+				t.Fatalf("leader = %d %s %q, want 200 REVALIDATED v1", leader.Code, leader.Header().Get(StatusHeader), leader.Body.String())
+			}
+			if w := get(h, "GET", "http://app.test/a.css", nil); w.Header().Get(StatusHeader) != statusHit || w.Body.String() != "v2" {
+				t.Fatalf("after SWR = %s %q, want HIT v2", w.Header().Get(StatusHeader), w.Body.String())
+			}
+			h.Purge()
+			assertDiskClean(t, h, dir)
+		})
+	})
+
+	t.Run("stale-if-error-into-recovery", func(t *testing.T) {
+		runMemoryAndDisk(t, func(t *testing.T, disk bool) {
+			clk := newSyncedClock(time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC))
+			var mode atomic.Int32 // 0=seed, 1=503, 2=304-recovered
+			app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch mode.Load() {
+				case 1:
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				case 2:
+					if r.Header.Get("If-None-Match") == `"v1"` {
+						w.Header().Set("Cache-Control", policy)
+						w.Header().Set("X-Rev", "recovered")
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+				}
+				w.Header().Set("Cache-Control", policy)
+				w.Header().Set("ETag", `"v1"`)
+				_, _ = w.Write([]byte("v1"))
+			})
+			h, dir := newModeCache(t, app, disk, Config{Now: clk.Now, MaxFills: 1})
+
+			get(h, "GET", "http://app.test/b.css", nil)
+			clk.Advance(95 * time.Second)
+			mode.Store(1)
+
+			leader := &blockingResponseWriter{
+				ResponseRecorder: httptest.NewRecorder(),
+				writing:          make(chan struct{}),
+				release:          make(chan struct{}),
+			}
+			leaderDone := make(chan struct{})
+			go func() {
+				defer close(leaderDone)
+				h.ServeHTTP(leader, httptest.NewRequest("GET", "http://app.test/b.css", nil))
+			}()
+			<-leader.writing
+
+			// Origin recovers while the SIE leader is still streaming its stale body.
+			// A new request must probe origin and return REVALIDATED, not join the settled STALE flight.
+			mode.Store(2)
+			recResp := get(h, "GET", "http://app.test/b.css", nil)
+			close(leader.release)
+			<-leaderDone
+
+			if recResp.Code != http.StatusOK || recResp.Header().Get(StatusHeader) != statusRevalidated || recResp.Header().Get("X-Rev") != "recovered" {
+				t.Fatalf("recovery follow-up = %d %s X-Rev=%q, want 200 REVALIDATED X-Rev=recovered",
+					recResp.Code, recResp.Header().Get(StatusHeader), recResp.Header().Get("X-Rev"))
+			}
+			if leader.Code != http.StatusOK || leader.Header().Get(StatusHeader) != statusStale || leader.Body.String() != "v1" {
+				t.Fatalf("leader = %d %s %q, want 200 STALE v1", leader.Code, leader.Header().Get(StatusHeader), leader.Body.String())
+			}
+			h.Purge()
+			assertDiskClean(t, h, dir)
+		})
+	})
+}
