@@ -19,9 +19,13 @@ package sandbox
 import (
 	"archive/tar"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -75,8 +79,12 @@ func (im *Images) checkImported(ctx context.Context, b store.SandboxBuild, diges
 	if err != nil {
 		return fmt.Errorf("read the imported image's config: %w", err)
 	}
+	blobs, err := im.storedBlobs(ctx, b)
+	if err != nil {
+		return err
+	}
 	searchPath := imagePath(cfg.Config.Env)
-	missing, err := missingBootTools(ctx, storedImage{img}, searchPath)
+	missing, err := missingBootTools(ctx, storedImage{img, blobs}, searchPath)
 	var read registryReadError
 	switch {
 	case err == nil && len(missing) == 0:
@@ -247,7 +255,10 @@ func (e registryReadError) Unwrap() error { return e.err }
 
 // storedImage is the image the copy wrote, whose layers mark every error in
 // reading them from the sandbox registry as a registryReadError.
-type storedImage struct{ v1.Image }
+type storedImage struct {
+	v1.Image
+	blobs storedBlobs
+}
 
 func (i storedImage) Layers() ([]v1.Layer, error) {
 	layers, err := i.Image.Layers()
@@ -256,7 +267,7 @@ func (i storedImage) Layers() ([]v1.Layer, error) {
 	}
 	out := make([]v1.Layer, len(layers))
 	for n, l := range layers {
-		if out[n], err = partial.CompressedToLayer(storedLayer{l}); err != nil {
+		if out[n], err = partial.CompressedToLayer(storedLayer{l, i.blobs}); err != nil {
 			return nil, err
 		}
 	}
@@ -265,26 +276,137 @@ func (i storedImage) Layers() ([]v1.Layer, error) {
 
 // storedLayer is a stored layer seen only as its compressed bytes, so its
 // uncompressed bytes are decoded from the marked reader.
-type storedLayer struct{ layer v1.Layer }
+type storedLayer struct {
+	layer v1.Layer
+	blobs storedBlobs
+}
 
 func (l storedLayer) Digest() (v1.Hash, error)            { return l.layer.Digest() }
 func (l storedLayer) Size() (int64, error)                { return l.layer.Size() }
 func (l storedLayer) MediaType() (types.MediaType, error) { return l.layer.MediaType() }
 
 func (l storedLayer) Compressed() (io.ReadCloser, error) {
-	rc, err := l.layer.Compressed()
+	digest, err := l.layer.Digest()
 	if err != nil {
 		return nil, registryReadError{err}
 	}
-	return registryReader{rc}, nil
+	size, err := l.layer.Size()
+	if err != nil {
+		return nil, registryReadError{err}
+	}
+	return &blobReader{blobs: l.blobs, digest: digest, size: size, sum: sha256.New()}, nil
 }
 
-type registryReader struct{ io.ReadCloser }
+// storedBlobs GETs the blobs of one imported image's repository.
+type storedBlobs struct {
+	ctx            context.Context
+	client         *http.Client
+	url            string // the repository's blobs/ URL
+	user, password string
+}
 
-func (r registryReader) Read(p []byte) (int, error) {
-	n, err := r.ReadCloser.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
-		err = registryReadError{err}
+// storedBlobs reads the blobs of b's image with the importer's credential.
+func (im *Images) storedBlobs(ctx context.Context, b store.SandboxBuild) (storedBlobs, error) {
+	user, password, err := im.Registry.credentials(ctx)
+	if err != nil {
+		return storedBlobs{}, fmt.Errorf("the sandbox registry credential is unavailable: %w", err)
 	}
-	return n, err
+	// Not RegistryConfig.client: its timeout would cut every layer at 15 s.
+	client := http.DefaultClient
+	if im.Registry.HTTP != nil {
+		client = im.Registry.HTTP
+	}
+	repo := escapeRepository(im.Registry.importedRepository(b.WorkspaceID, b.ID))
+	return storedBlobs{ctx: ctx, client: client, url: strings.TrimRight(im.Registry.BaseURL, "/") + "/v2/" + repo + "/blobs/", user: user, password: password}, nil
+}
+
+// get answers digest's bytes from offset from to its end.
+func (s storedBlobs) get(digest v1.Hash, from, size int64) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, s.url+digest.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if s.user != "" {
+		req.SetBasicAuth(s.user, s.password)
+	}
+	want := http.StatusOK
+	if from > 0 {
+		// Both ends: go-containerregistry's own registry reads no open range.
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", from, size-1))
+		want = http.StatusPartialContent
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != want {
+		_ = resp.Body.Close()
+		return nil, &registryError{path: req.URL.Path, status: resp.StatusCode}
+	}
+	return resp.Body, nil
+}
+
+// blobReader reads one stored blob from start to end, and checks it against
+// its digest. When the registry cuts a response short, it asks for the rest:
+// Zot ends every response at its writeTimeout (60s on bex's registry,
+// lego/operator/internal/registry/zotconfig.go), and the check reads a layer
+// only as fast as bex-api decompresses it (w22/m785 t009). A response that
+// ends before it gave a byte ends the read. Every error is a
+// registryReadError.
+type blobReader struct {
+	blobs        storedBlobs
+	digest       v1.Hash
+	size         int64
+	body         io.ReadCloser
+	read, opened int64 // bytes read in all, and when body was asked for
+	sum          hash.Hash
+}
+
+func (r *blobReader) Read(p []byte) (int, error) {
+	if r.read == r.size {
+		return 0, r.verify()
+	}
+	if r.body == nil {
+		body, err := r.blobs.get(r.digest, r.read, r.size)
+		if err != nil {
+			return 0, registryReadError{err}
+		}
+		r.body, r.opened = body, r.read
+	}
+	n, err := r.body.Read(p)
+	r.read += int64(n)
+	r.sum.Write(p[:n])
+	switch {
+	case r.read > r.size:
+		return n, registryReadError{fmt.Errorf("blob %s is longer than its %d bytes", r.digest, r.size)}
+	case r.read == r.size:
+		return n, r.verify()
+	case err == nil:
+		return n, nil
+	}
+	// The response ended early or broke: ask for the rest on the next read.
+	_ = r.body.Close()
+	r.body = nil
+	if r.read == r.opened || r.blobs.ctx.Err() != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return n, registryReadError{err}
+	}
+	return n, nil
+}
+
+// verify is io.EOF when the blob read back as its digest.
+func (r *blobReader) verify() error {
+	if got := hex.EncodeToString(r.sum.Sum(nil)); r.digest.Algorithm != "sha256" || got != r.digest.Hex {
+		return registryReadError{fmt.Errorf("blob %s read back as sha256:%s", r.digest, got)}
+	}
+	return io.EOF
+}
+
+func (r *blobReader) Close() error {
+	if r.body == nil {
+		return nil
+	}
+	return r.body.Close()
 }

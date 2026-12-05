@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -386,8 +387,8 @@ func TestImportFailsAsRendersConversionDoes(t *testing.T) {
 
 // A failure to read the stored image back is the sandbox registry's, not the
 // image's: internal_error, never invalid_image, whether the registry has lost
-// a layer or cuts it short (which a gzip reader alone would read as a
-// truncated layer).
+// a layer or cuts every answer short until one gives nothing (which a gzip
+// reader alone would read as a truncated layer).
 func TestARegistryFaultDuringTheCheckIsInternal(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -396,31 +397,12 @@ func TestARegistryFaultDuringTheCheckIsInternal(t *testing.T) {
 		{"lost", func(w http.ResponseWriter, _ *httptest.ResponseRecorder) { w.WriteHeader(http.StatusNotFound) }},
 		{"cut short", func(w http.ResponseWriter, rec *httptest.ResponseRecorder) {
 			body := rec.Body.Bytes()
-			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(body[:len(body)/2])
+			cutAt(w, rec, len(body)/2)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newImageFixture(t)
-			img, _ := pushImage(t, hostOf(f.source)+"/acme/app:1", linuxAMD64, 4096)
-			config, _ := img.ConfigName()
-			var written atomic.Bool
-			sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/manifests/") {
-					defer written.Store(true)
-				}
-				if !written.Load() || r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/blobs/") || strings.HasSuffix(r.URL.Path, config.String()) {
-					f.sink.Config.Handler.ServeHTTP(w, r)
-					return
-				}
-				rec := httptest.NewRecorder()
-				f.sink.Config.Handler.ServeHTTP(rec, r)
-				tc.serve(w, rec)
-			}))
-			t.Cleanup(sink.Close)
-			f.svc.Images.Registry.BaseURL = sink.URL
-			f.svc.Images.Reaper = &RegistryReaper{RegistryConfig: RegistryConfig{BaseURL: sink.URL, Prefix: DefaultSnapshotRepoPrefix}}
+			f.serveLayersThrough(t, tc.serve)
 			b := f.waitBuild(t, f.mustImport(t, fmt.Sprintf(`{"name":"app","sourceImage":%q}`, hostOf(f.source)+"/acme/app:1")).ID)
 			if b.Status != store.SandboxBuildFailed || b.FailureCode == nil || *b.FailureCode != buildFailedInternal {
 				t.Fatalf("a registry fault while checking = %+v (code %v, reason %v), want failed internal_error", b, deref(b.FailureCode), deref(b.FailureReason))
@@ -431,6 +413,83 @@ func TestARegistryFaultDuringTheCheckIsInternal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A registry that ends each answer partway, as Zot ends every response at its
+// 60s writeTimeout while the check is still decompressing a large layer
+// (python:3.13's 243 MB one on production, w22/m785 t009), is asked for the
+// rest from where it stopped, and the import succeeds.
+func TestTheCheckResumesALayerTheRegistryCuts(t *testing.T) {
+	f := newImageFixture(t)
+	const perAnswer = 4096
+	var mu sync.Mutex
+	var ranges []string
+	f.serveLayersThrough(t, func(w http.ResponseWriter, rec *httptest.ResponseRecorder) {
+		mu.Lock()
+		ranges = append(ranges, rec.Header().Get("Content-Range"))
+		mu.Unlock()
+		cutAt(w, rec, perAnswer)
+	})
+	b := f.waitBuild(t, f.mustImport(t, fmt.Sprintf(`{"name":"app","sourceImage":%q}`, hostOf(f.source)+"/acme/app:1")).ID)
+	if b.Status != store.SandboxBuildSucceeded {
+		t.Fatalf("an import whose layers the registry cuts every %d bytes = %+v (code %v, reason %v), want succeeded", perAnswer, b, deref(b.FailureCode), deref(b.FailureReason))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// Each layer's first answer is whole-blob; every later one a range that
+	// starts where the answer before it stopped.
+	resumed := 0
+	for i, r := range ranges {
+		if r == "" {
+			continue
+		}
+		resumed++
+		var from, to, size int
+		if _, err := fmt.Sscanf(r, "bytes %d-%d/%d", &from, &to, &size); err != nil || from%perAnswer != 0 || to != size-1 {
+			t.Errorf("answer %d has Content-Range %q, want bytes <a multiple of %d>-<the end>/<size>", i, r, perAnswer)
+		}
+	}
+	if resumed < 3 {
+		t.Errorf("the check asked for the rest of a layer %d times (answers %q), want one per cut", resumed, ranges)
+	}
+}
+
+// serveLayersThrough puts a 64 KiB image at acme/app:1 on the source registry
+// and has the sandbox registry answer the check's reads of its layers through
+// serve, which sees what the registry would have answered. Every other call,
+// the copy's included, reaches the registry as it is.
+func (f *imageFixture) serveLayersThrough(t *testing.T, serve func(w http.ResponseWriter, rec *httptest.ResponseRecorder)) {
+	t.Helper()
+	img, _ := pushImage(t, hostOf(f.source)+"/acme/app:1", linuxAMD64, 64<<10)
+	config, _ := img.ConfigName()
+	var written atomic.Bool
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/manifests/") {
+			defer written.Store(true)
+		}
+		if !written.Load() || r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/blobs/") || strings.HasSuffix(r.URL.Path, config.String()) {
+			f.sink.Config.Handler.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		f.sink.Config.Handler.ServeHTTP(rec, r)
+		serve(w, rec)
+	}))
+	t.Cleanup(sink.Close)
+	f.svc.Images.Registry.BaseURL = sink.URL
+	f.svc.Images.Reaper = &RegistryReaper{RegistryConfig: RegistryConfig{BaseURL: sink.URL, Prefix: DefaultSnapshotRepoPrefix}}
+}
+
+// cutAt answers what rec holds, status and headers included, but ends the
+// body after n bytes, as a registry that drops the connection does.
+func cutAt(w http.ResponseWriter, rec *httptest.ResponseRecorder, n int) {
+	for k, v := range rec.Header() {
+		w.Header()[k] = v
+	}
+	body := rec.Body.Bytes()
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(rec.Code)
+	_, _ = w.Write(body[:min(n, len(body))])
 }
 
 func deref(s *string) string {
