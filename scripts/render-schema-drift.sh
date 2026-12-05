@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check, but never update, Render's pinned Blueprint schema, webhook-event
-# fixture, REST operations and their schemas, and the upstream CLI release.
+# fixture, REST operations and their schemas, the upstream CLI release, and the
+# operations Render's generated CLI and SDK clients send outside its OpenAPI.
 # The repository bytes remain the runtime contract; temporary downloads are
 # removed even when Render has changed upstream.
 set -euo pipefail
@@ -15,6 +16,9 @@ pinned_openapi="$repo_root/lego/backend/internal/api/openapi/render-public-api-1
 omissions_file="$repo_root/lego/backend/internal/api/render_operation_coverage_test.go"
 cli_pin_file="$repo_root/lego/cli/UPSTREAM_RENDER_CLI.md"
 cli_latest_url="${RENDER_CLI_LATEST_URL:-https://api.github.com/repos/render-oss/cli/releases/latest}"
+sdk_latest_url="${RENDER_SDK_LATEST_URL:-https://api.github.com/repos/render-oss/sdk/releases/latest}"
+client_ops_file="$repo_root/docs/render-artifacts/render-client-operations.md"
+render_openapi_go="$repo_root/lego/backend/internal/api/render_openapi.go"
 
 if [[ ! -f "$pinned" ]]; then
   echo "pinned Render Blueprint schema is missing: $pinned" >&2
@@ -232,6 +236,173 @@ else
   echo "::error title=Render CLI release drift::render-oss/cli $latest_cli is newer than bex's pin $pinned_cli ($cli_pin_file)" >&2
   echo "Action: bump the pin per \"Updating the pin\" in $cli_pin_file and walk docs/cli-compatibility-checklist.md with the new binary." >&2
   failed=1
+fi
+
+# Render's generated clients (w22/027). Render's CLI and SDK are generated from
+# a spec that runs ahead of the public one: SDK v1.10.0 sent Render Hosted Git
+# (/hosted-repos) while neither the public OpenAPI nor Render's docs had it, so
+# the operation drift above never saw it. Every operation the pinned CLI's
+# client or the latest SDK release's client sends that the pinned OpenAPI lacks
+# needs a row in $client_ops_file, and renderCLIOperationsOutsideSpec (the
+# CLI operations bex serves outside the spec) is checked against the pinned
+# CLI's client instead of by hand.
+client_operations() { # METHOD path, with Render's parameter names, from an oapi-codegen client_gen.go
+  awk '/^func / { split("", names); path = "" }
+    match($0, /pathParam[0-9]+, err = runtime\.StyleParamWithOptions\("simple", (true|false), "[^"]+"/) {
+      s = substr($0, RSTART, RLENGTH); n = s; sub(/^pathParam/, "", n); sub(/,.*/, "", n)
+      name = s; sub(/^.*, "/, "", name); sub(/"$/, "", name); names[n] = name
+    }
+    match($0, /operationPath := fmt\.Sprintf\("[^"]*"/) {
+      rest = substr($0, RSTART, RLENGTH); sub(/^operationPath := fmt\.Sprintf\("/, "", rest); sub(/"$/, "", rest)
+      path = ""; i = 0
+      while (match(rest, /%s/)) { path = path substr(rest, 1, RSTART - 1) "{" names[i] "}"; rest = substr(rest, RSTART + RLENGTH); i++ }
+      path = path rest
+    }
+    match($0, /http\.NewRequest\(http\.Method[A-Za-z]+/) && path != "" {
+      method = substr($0, RSTART, RLENGTH); sub(/^http\.NewRequest\(http\.Method/, "", method); print toupper(method) " " path
+    }' "$1" | sort -u
+}
+by_position() { # an operation's path parameters compared by position, not by name
+  sed -E 's/\{[^}]*\}/{}/g'
+}
+ledger_rows() { # by-position key<TAB>METHOD path<TAB>disposition<TAB>pointer, one per table row of the ledger
+  awk -F'|' '/^\| *`(GET|POST|PUT|PATCH|DELETE) [^`]+` *\|/ {
+      op = $2; disposition = $3; pointer = $4
+      gsub(/^[[:space:]]*`|`[[:space:]]*$/, "", op); gsub(/^[[:space:]]+|[[:space:]]+$/, "", disposition); gsub(/^[[:space:]]+|[[:space:]]+$/, "", pointer)
+      key = op; gsub(/\{[^}]*\}/, "{}", key)
+      print key "\t" op "\t" disposition "\t" pointer
+    }' "$client_ops_file"
+}
+outside_spec_routes() { # renderCLIOperationsOutsideSpec's keys, as Render's paths (no /v1)
+  awk '/^var renderCLIOperationsOutsideSpec = map\[string\]bool\{/ { inside = 1; next }
+    inside && /^\}/ { inside = 0 }
+    inside && match($0, /^[[:space:]]*"[^"]+"/) { name = substr($0, RSTART, RLENGTH); gsub(/^[[:space:]]*"|"$/, "", name); sub(/ \/v1\//, " /", name); print name }' \
+    "$render_openapi_go"
+}
+
+pinned_cli_commit="$(sed -nE 's/^- \*\*Upstream commit:\*\* `([0-9a-f]{40})`.*/\1/p' "$cli_pin_file" | head -1)"
+cli_client_url="${RENDER_CLI_CLIENT_URL:-https://raw.githubusercontent.com/render-oss/cli/$pinned_cli_commit/pkg/client/client_gen.go}"
+sdk_latest="$(curl --fail --location --retry 2 --silent --show-error ${cli_auth[@]+"${cli_auth[@]}"} "$sdk_latest_url" | jq -r '.tag_name // empty')" || sdk_latest=""
+sdk_client_url="${RENDER_SDK_CLIENT_URL:-https://raw.githubusercontent.com/render-oss/sdk/$sdk_latest/go/pkg/render/internal/client/client_gen.go}"
+temporary_clients="$(mktemp -d -t bex-render-clients.XXXXXX)"
+trap 'rm -f "$temporary_schema" "$temporary_openapi"; rm -rf "$temporary_clients"' EXIT
+
+clients_read=1
+spec_by_position="$(by_position <<<"$pinned_operations" | sort -u)"
+: >"$temporary_clients/operations"
+read_client() { # read_client <label> <url>: appends "METHOD path<TAB>label" for each operation the client sends
+  local label="$1" url="$2" operations shared
+  if ! curl --fail --location --retry 2 --silent --show-error "$url" --output "$temporary_clients/client_gen.go"; then
+    echo "::error title=Render client unreadable::could not download $label's generated client from $url" >&2
+    clients_read=0
+    return
+  fi
+  operations="$(client_operations "$temporary_clients/client_gen.go")"
+  # A client generated from Render's spec sends nearly every public operation;
+  # one sharing under half of them is a generator change this parser misreads.
+  shared="$(comm -12 <(by_position <<<"$operations" | sort -u) <(echo "$spec_by_position") | grep -c . || true)"
+  if ((shared * 2 < $(grep -c . <<<"$spec_by_position"))); then
+    echo "::error title=Render client unreadable::$label's client at $url yields $(grep -c . <<<"$operations") operations, $shared of them in the pinned OpenAPI" >&2
+    echo "Action: the oapi-codegen output changed shape; update client_operations in this script." >&2
+    clients_read=0
+    return
+  fi
+  awk -v label="$label" '{ print $0 "\t" label }' <<<"$operations" >>"$temporary_clients/operations"
+  if [[ "$label" == render-oss/cli* ]]; then
+    echo "$operations" >"$temporary_clients/cli-operations"
+  fi
+}
+if [[ -z "$pinned_cli_commit" || -z "$sdk_latest" ]]; then
+  echo "::error title=Render client unreadable::pinned CLI commit='$pinned_cli_commit' (from $cli_pin_file) latest SDK release='$sdk_latest' (from $sdk_latest_url)" >&2
+  clients_read=0
+else
+  read_client "render-oss/cli $pinned_cli" "$cli_client_url"
+  read_client "render-oss/sdk $sdk_latest" "$sdk_client_url"
+fi
+
+if ((clients_read == 0)); then
+  failed=1
+elif [[ ! -f "$client_ops_file" ]]; then
+  echo "::error title=Render client operations ledger missing::$client_ops_file" >&2
+  failed=1
+else
+  # Each operation a client sends outside the pinned OpenAPI, with the clients
+  # that send it: METHOD path<TAB>by-position key<TAB>clients.
+  client_only="$(awk -F'\t' 'NR == FNR { spec[$0] = 1; next }
+    { key = $1; gsub(/\{[^}]*\}/, "{}", key) }
+    key in spec { next }
+    !(key in clients) { operation[key] = $1; clients[key] = $2; next }
+    { clients[key] = clients[key] ", " $2 }
+    END { for (key in clients) print operation[key] "\t" key "\t" clients[key] }' \
+    <(echo "$spec_by_position") "$temporary_clients/operations" | sort)"
+  rows="$(ledger_rows)"
+  served_row_keys="$(awk -F'\t' '$3 == "served" { print $1 }' <<<"$rows")"
+  served_routes="$(outside_spec_routes | by_position | sort -u)"
+  client_failed=0
+  if [[ -z "$served_routes" ]]; then
+    echo "::error title=renderCLIOperationsOutsideSpec unreadable::found no entries in $render_openapi_go" >&2
+    echo "Action: the map moved or changed shape; update outside_spec_routes in this script." >&2
+    client_failed=1
+  fi
+  listing=""
+  while IFS=$'\t' read -r operation key clients; do
+    [[ -n "$operation" ]] || continue
+    row="$(awk -F'\t' -v key="$key" '$1 == key { print; exit }' <<<"$rows")"
+    if [[ -z "$row" ]]; then
+      echo "::error title=Render client-only operation::$operation is sent by $clients's client but is neither in the pinned OpenAPI nor in $client_ops_file" >&2
+      client_failed=1
+      continue
+    fi
+    disposition="$(cut -f3 <<<"$row")"
+    listing+="$(printf '  %-9s %s  (%s)' "$disposition" "$operation" "$clients")"$'\n'
+  done <<<"$client_only"
+  client_keys="$(cut -f2 <<<"$client_only" | sort -u)"
+  while IFS=$'\t' read -r key operation disposition pointer; do
+    [[ -n "$operation" ]] || continue
+    if [[ ! "$disposition" =~ ^(served|omitted|non-goal)$ || -z "$pointer" ]]; then
+      echo "::error title=Render client operation row malformed::$operation in $client_ops_file has disposition '$disposition' and pointer '$pointer'; want served, omitted or non-goal, and a pointer" >&2
+      client_failed=1
+    fi
+    if grep -qxF -- "$key" <<<"$spec_by_position"; then
+      echo "::error title=Render client operation published::$operation is in the pinned OpenAPI now; remove its row from $client_ops_file" >&2
+      client_failed=1
+    elif ! grep -qxF -- "$key" <<<"$client_keys"; then
+      echo "::error title=Render client operation gone::$operation is no longer sent by the pinned CLI's client or the latest SDK's; remove its row from $client_ops_file" >&2
+      client_failed=1
+    fi
+    if [[ "$disposition" == served ]] && ! grep -qxF -- "$key" <<<"$served_routes"; then
+      echo "::error title=Render client operation not served::$operation is served in $client_ops_file but not in renderCLIOperationsOutsideSpec ($render_openapi_go)" >&2
+      client_failed=1
+    fi
+  done <<<"$rows"
+  # w32/100 checked renderCLIOperationsOutsideSpec against the pinned CLI's
+  # client by hand; a pin bump that drops one of its operations fails here.
+  cli_keys="$(by_position <"$temporary_clients/cli-operations" | sort -u)"
+  while IFS= read -r route; do
+    [[ -n "$route" ]] || continue
+    key="$(by_position <<<"$route")"
+    if ! grep -qxF -- "$key" <<<"$cli_keys"; then
+      echo "::error title=Render CLI operation gone::$route in renderCLIOperationsOutsideSpec ($render_openapi_go) is no longer sent by render-oss/cli $pinned_cli's client" >&2
+      client_failed=1
+    elif ! grep -qxF -- "$key" <<<"$served_row_keys"; then
+      echo "::error title=Render client operation not served::$route is in renderCLIOperationsOutsideSpec but its row in $client_ops_file is not served" >&2
+      client_failed=1
+    fi
+  done < <(outside_spec_routes)
+  if ((client_failed == 0)); then
+    echo "Render client-only operations (sent by render-oss/cli $pinned_cli's or render-oss/sdk $sdk_latest's client, not in the pinned OpenAPI) match $client_ops_file:"
+    printf '%s' "$listing"
+  else
+    cat >&2 <<MSG
+
+Action: give each operation above a row in $client_ops_file. Served means
+bex-api serves it and it is in renderCLIOperationsOutsideSpec ($render_openapi_go);
+omitted points at the ADR018 row that says why; non-goal cites the DO_NOT_DO.md
+line. An operation Render has not announced is omitted with an ADR018 row of its
+own, and becomes a parity decision when Render publishes it.
+MSG
+    failed=1
+  fi
 fi
 
 exit "$failed"
