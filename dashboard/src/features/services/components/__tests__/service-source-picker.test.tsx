@@ -13,6 +13,7 @@ import {
   type SourceTab,
 } from "@/features/services/components/service-source-picker";
 import type { RepoView } from "@/features/services/hooks/use-repos";
+import { en } from "@/i18n";
 
 // w1/m153 t002: a background poll of the git connections query over cached
 // data must not swap the GitHub tab for its skeleton. Before the fix it did, so
@@ -278,7 +279,9 @@ describe("ServiceSourcePicker repos follow the connection set (w1/m526)", () => 
 
 // w4/434: while the connections read is first in flight, the GitHub tab
 // previews the connect prompt a workspace without GitHub then sees, rather
-// than a block ~95 px shorter that made the whole form jump.
+// than a block ~95 px shorter that made the whole form jump. Since w1/189 the
+// preview lays out the prompt's own words under bars, so it is the prompt's
+// height in every language, and the create pages' loading frames draw it too.
 describe("ServiceSourcePicker first connections read (w4/434)", () => {
   it("previews the connect prompt's anatomy until the read settles", async () => {
     const apollo = gatedClient([]);
@@ -296,9 +299,26 @@ describe("ServiceSourcePicker first connections read (w4/434)", () => {
     const [icon, text, button] = [...preview!.children];
     expect(preview!.children).toHaveLength(3);
     expect(icon).toHaveClass("size-8");
-    expect(text.children).toHaveLength(3);
-    expect(text.children[2]).toHaveClass("sm:hidden");
-    expect(button).toHaveClass("h-11", "sm:h-9");
+    // The heading and the sentence, each its own words laid out invisibly.
+    const [title, body] = [...text.children];
+    expect(text.children).toHaveLength(2);
+    expect(title).toHaveClass("font-medium");
+    expect(title.querySelector(".invisible")).toHaveTextContent(
+      en["services.createGitConnectPromptTitle"],
+    );
+    expect(body).toHaveClass("mt-1", "text-sm");
+    expect(body.querySelector(".invisible")).toHaveTextContent(
+      en["services.createGitConnectPromptBody"],
+    );
+    // The button's own box: its variant, its icon and label, and the create
+    // row's heights.
+    expect(button.firstElementChild).toHaveClass(
+      "h-11",
+      "sm:h-9",
+      "has-[>svg]:px-3",
+      "invisible",
+    );
+    expect(button).toHaveTextContent(en["git.connectButton"]);
 
     await act(async () => {
       apollo.releaseResponses();
@@ -309,6 +329,10 @@ describe("ServiceSourcePicker first connections read (w4/434)", () => {
     const prompt = connect.parentElement!;
     expect(prompt.className).toBe(preview!.className);
     expect(prompt.children).toHaveLength(3);
+    expect(prompt.children[1]!.children).toHaveLength(2);
+    expect(prompt.children[1]).toHaveTextContent(
+      `${en["services.createGitConnectPromptTitle"]}${en["services.createGitConnectPromptBody"]}`,
+    );
     expect(document.querySelector('[data-preview="git-connect"]')).toBeNull();
   });
 });

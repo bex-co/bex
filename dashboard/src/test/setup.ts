@@ -145,6 +145,21 @@ afterEach(() => {
   }
 });
 
+// The service and Blueprint create frames read their loader's Git connection
+// from the cache (w1/189) through Apollo's useQuery, so every test that renders
+// one would otherwise need an ApolloProvider. Default to "not read yet", the
+// frame's state while that read is in flight; tests of the frames override per
+// file with vi.mocked(useCachedGitConnected).mockReturnValue, which the reset
+// below undoes after each test, and the hook's own test unmocks it.
+vi.mock("@/features/git/hooks/use-cached-git-connected", () => ({
+  useCachedGitConnected: vi.fn(() => undefined),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useCachedGitConnected)) {
+    vi.mocked(useCachedGitConnected).mockReset();
+  }
+});
+
 // The signed-in shell binds the account's theme (w3/m531) through Apollo's
 // useQuery, so every test that renders the root shell would otherwise need an
 // ApolloProvider. Default to "no account bound"; the hook's own test unmocks
@@ -229,6 +244,7 @@ import {
   useCachedDatabasePlans,
   useCachedKeyValuePlans,
 } from "@/common/hooks/use-cached-datastore-plans";
+import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";

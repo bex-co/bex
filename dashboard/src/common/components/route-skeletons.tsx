@@ -200,7 +200,9 @@ import {
   ENV_CARD_HEADER_CLASS,
   EnvRowsSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
-import { RepoListSkeleton } from "@/features/services/components/repo-list-skeleton";
+import { SourcePickerFrame } from "@/features/services/components/source-picker-frame";
+import { serviceCreateSourceTabs } from "@/features/services/lib/source-tabs";
+import type { SourceTab } from "@/features/services/components/service-source-picker";
 import {
   SERVICE_TAB_DESCRIPTION_CLASS,
   SERVICE_TAB_DESCRIPTION_OFFSET,
@@ -469,40 +471,8 @@ function FormCardSkeleton({
   );
 }
 
-/**
- * ServiceSourcePicker inside a create row (`titleKey={null}`): its source
- * tabs (from `sm` underline tabs, 45 px triggers over the list's 1 px rule;
- * on a phone bordered 44 px cells, two to a row), then the GitHub tab's search
- * beside the accounts button, and the repository list at its fixed height.
- */
-function SourcePickerSkeleton({ tabs }: { tabs: 2 | 3 }) {
-  return (
-    <div className="space-y-5">
-      <div className="flex w-full border-b max-sm:grid max-sm:grid-cols-2 max-sm:gap-2 max-sm:border-b-0">
-        {Array.from({ length: tabs }, (_, index) => (
-          <div
-            key={index}
-            className="flex h-[2.8125rem] flex-1 items-center justify-center max-sm:h-11 max-sm:rounded-md max-sm:border max-sm:last:odd:col-span-2"
-          >
-            <Skeleton className="h-4 w-20 max-w-[70%]" />
-          </div>
-        ))}
-      </div>
-      <div className="space-y-2">
-        <div
-          className="flex flex-wrap gap-2"
-          data-skeleton-region="source-toolbar"
-        >
-          <Skeleton className="h-11 min-w-26 flex-[999_1_6.5rem] sm:h-9" />
-          <Skeleton className="h-11 w-36 sm:h-9 sm:w-42" />
-        </div>
-        <div data-skeleton-region="source-repositories">
-          <RepoListSkeleton />
-        </div>
-      </div>
-    </div>
-  );
-}
+/** A Blueprint is built from a repository: no image, no build source. */
+const BLUEPRINT_SOURCE_TABS: readonly SourceTab[] = ["github", "git"];
 
 function ToggleRowSkeleton() {
   return (
@@ -1549,7 +1519,7 @@ export function BlueprintCreatePageSkeleton() {
       <Region name="blueprint-form" className="space-y-8">
         <Region name="source-picker">
           <CreateFieldSkeleton descriptionLines={0}>
-            <SourcePickerSkeleton tabs={2} />
+            <SourcePickerFrame tabs={BLUEPRINT_SOURCE_TABS} />
           </CreateFieldSkeleton>
         </Region>
         <Region name="settings" className="space-y-8">
@@ -3296,9 +3266,7 @@ export function ServiceCreatePageSkeleton() {
       <Region name="service-form" className="space-y-8">
         <Region name="source-picker">
           <CreateField label={t("services.createSourceTitle")}>
-            <SourcePickerSkeleton
-              tabs={serviceType === "static_site" ? 2 : 3}
-            />
+            <SourcePickerFrame tabs={serviceCreateSourceTabs(serviceType)} />
           </CreateField>
         </Region>
       </Region>

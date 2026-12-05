@@ -37,8 +37,9 @@ function createTerminatingLink() {
     // A batch uses its first operation's signal for every member. Independent
     // cancellation leases must never share that request (or its retry). A read
     // whose answer is wanted before its batch's slowest member also goes alone
-    // (`unbatched`): a create page's plan catalog, which the page's loading
-    // frame reserves its rows from while the environments load (w1/182).
+    // (`unbatched`): a create page's plan catalog or Git connection, which
+    // the page's loading frame draws from while the environments load
+    // (w1/182, w1/189).
     (operation) => {
       const context = operation.getContext();
       return !!context.fetchOptions?.signal || context.unbatched === true;

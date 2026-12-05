@@ -10,14 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import {
-  GitBranch,
-  Box,
-  Check,
-  Layers,
-  Lock,
-  TriangleAlert,
-} from "lucide-react";
+import { GitBranch, Check, Lock, TriangleAlert } from "lucide-react";
 import { GithubIcon } from "@/common/components/github-icon";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsMobile } from "@/common/hooks/use-mobile";
@@ -25,7 +18,6 @@ import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Tabs,
   TabsContent,
@@ -59,33 +51,18 @@ import {
   RepoListSkeleton,
 } from "@/features/services/components/repo-list-skeleton";
 import { sameRepo } from "@/features/services/lib/repo";
+import {
+  CONNECT_PROMPT_CLASS,
+  GitConnectPromptPreview,
+} from "@/features/services/components/source-picker-frame";
+import {
+  SOURCE_TAB_LIST_CLASS,
+  SOURCE_TAB_TRIGGER_CLASS,
+  SOURCE_TABS,
+} from "@/features/services/lib/source-tabs";
 
 /** Where a service's code comes from. */
 export type SourceTab = "github" | "git" | "image" | "build-source";
-
-// From `sm`, underline tabs (Render's source tabs): the selected one marked by
-// its rule, each as wide as its label plus a share of what is left, so a label
-// wraps only in a language too long for the row.
-// On a phone the tabs are a grid of bordered cells, two to a row, each an icon
-// and a label at least 44 px tall: four underlined tabs across 300 px wrapped
-// three labels onto two lines.
-const TAB_LIST_CLASS =
-  "items-stretch justify-start max-sm:grid max-sm:grid-cols-2 max-sm:gap-2 max-sm:border-b-0" as const;
-const TAB_TRIGGER_CLASS = cn(
-  // leading-5, a whole number of pixels: a 17.5 px line put everything under
-  // the tabs on a half pixel, and the list's sticky heading showed a seam.
-  "min-w-0 text-sm leading-5 whitespace-normal max-sm:gap-1 max-sm:px-1.5",
-  // The ring's corners: an underline tab has none of its own.
-  "focus-visible:rounded-sm",
-  // An unselected cell is an enabled control: the fields' border and the
-  // text colour, on the dialog's own surface. A grey fill under a grey label
-  // is the disabled button's look, and read as three sources switched off.
-  "max-sm:mb-0 max-sm:min-h-11 max-sm:rounded-md max-sm:border max-sm:border-muted-foreground/70 max-sm:py-2 max-sm:text-foreground",
-  // The selected cell: a 2 px rule in the brand colour (the border and a ring
-  // inside it) over a tint, and a heavier label.
-  "max-sm:data-[state=active]:border-primary max-sm:data-[state=active]:bg-primary/5 max-sm:data-[state=active]:font-semibold max-sm:data-[state=active]:shadow-[inset_0_0_0_1px_var(--primary)] dark:max-sm:data-[state=active]:bg-primary/15 max-sm:last:odd:col-span-2",
-  "sm:flex-auto sm:px-3",
-);
 
 // Update Source: the list takes the height the dialog has left, never under
 // three rows, so the fields under it (Branch, Runtime) stay above the footer
@@ -259,9 +236,6 @@ const REPO_KEY_STEPS: Record<string, number | "first" | "last" | undefined> = {
   End: "last",
 };
 
-const CONNECT_PROMPT_CLASS =
-  "flex flex-col items-center gap-3 rounded-lg border p-6 text-center";
-
 /**
  * Source selection shared by create-service, create-Blueprint, and Update
  * Source: a connected GitHub repo, a public git URL, and — for services — a
@@ -356,6 +330,12 @@ export function ServiceSourcePicker({
     (connectionLoading && (currentRepo !== null || repos.length > 0));
   const repoListPending =
     reposLoading || (connectionLoading && repos.length === 0);
+  const tabs: SourceTab[] = [
+    "github",
+    "git",
+    ...(image ? (["image"] as const) : []),
+    ...(buildSource !== undefined ? (["build-source"] as const) : []),
+  ];
   const imageMessage = image ? imageFieldMessage(t, image) : null;
   // Render's Update Image dialog says what the field is under its label.
   const imageDescribed = image?.check?.messages === "update";
@@ -514,27 +494,20 @@ export function ServiceSourcePicker({
         onValueChange={(v) => onTabChange(v as SourceTab)}
         className="grow"
       >
-        <TabsList variant="underline" className={TAB_LIST_CLASS}>
-          <TabsTrigger value="github" className={TAB_TRIGGER_CLASS}>
-            <GithubIcon className="size-4" />
-            {t("services.createTabGitHub")}
-          </TabsTrigger>
-          <TabsTrigger value="git" className={TAB_TRIGGER_CLASS}>
-            <GitBranch className="size-4" />
-            {t("services.createTabPublicGit")}
-          </TabsTrigger>
-          {image && (
-            <TabsTrigger value="image" className={TAB_TRIGGER_CLASS}>
-              <Box className="size-4" />
-              {t("services.createTabImage")}
-            </TabsTrigger>
-          )}
-          {buildSource !== undefined && (
-            <TabsTrigger value="build-source" className={TAB_TRIGGER_CLASS}>
-              <Layers className="size-4" />
-              {t("services.sourceTabBuildSource")}
-            </TabsTrigger>
-          )}
+        <TabsList variant="underline" className={SOURCE_TAB_LIST_CLASS}>
+          {tabs.map((value) => {
+            const { icon: Icon, labelKey } = SOURCE_TABS[value];
+            return (
+              <TabsTrigger
+                key={value}
+                value={value}
+                className={SOURCE_TAB_TRIGGER_CLASS}
+              >
+                <Icon className="size-4" />
+                {t(labelKey)}
+              </TabsTrigger>
+            );
+          })}
         </TabsList>
 
         <TabsContent
@@ -664,26 +637,7 @@ export function ServiceSourcePicker({
             // The connect prompt's anatomy, the state a workspace sees until
             // it connects GitHub: a bare block was ~95 px shorter, so the
             // whole form jumped when the connections read settled (w4/434).
-            <div
-              inert
-              aria-busy="true"
-              data-preview="git-connect"
-              className={CONNECT_PROMPT_CLASS}
-            >
-              <Skeleton className="size-8 rounded-full" />
-              <div className="w-full">
-                <span className="flex h-6 items-center justify-center">
-                  <Skeleton className="h-4 w-32" />
-                </span>
-                <span className="mt-1 flex h-5 items-center justify-center">
-                  <Skeleton className="h-3.5 w-full max-w-md" />
-                </span>
-                <span className="flex h-5 items-center justify-center sm:hidden">
-                  <Skeleton className="h-3.5 w-2/3" />
-                </span>
-              </div>
-              <Skeleton className="h-11 w-40 rounded-md sm:h-9" />
-            </div>
+            <GitConnectPromptPreview />
           ) : (
             <div className={CONNECT_PROMPT_CLASS}>
               <GithubIcon className="size-8 text-muted-foreground" />

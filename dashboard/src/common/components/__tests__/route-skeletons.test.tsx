@@ -50,6 +50,7 @@ import {
   WorkspaceSettingsPageSkeleton,
 } from "@/common/components/route-skeletons";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
+import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { SwitchSkeleton } from "@/common/components/create-form";
 import { Switch } from "@/common/components/ui/switch";
 import {
@@ -304,6 +305,8 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
   });
 
   it("previews the create source picker's search, connection control, and repository list", async () => {
+    // A connected workspace: the loader's cached connections list one.
+    vi.mocked(useCachedGitConnected).mockReturnValue(true);
     const { container } = renderServiceCreateSkeleton("/web/new");
     await waitFor(() =>
       expect(
@@ -985,14 +988,24 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
 
   // The ready page opens on its heading and the Source Code row; the
   // settings and the action bar wait for a source, so the pending frame draws
-  // neither — and a static site's picker has no Existing Image tab.
+  // neither. Its tabs are the page's own (w1/189): a static site has neither
+  // an Existing Image nor a Build Source tab.
+  const ALL_SOURCE_TABS = [
+    en["services.createTabGitHub"],
+    en["services.createTabPublicGit"],
+    en["services.createTabImage"],
+    en["services.sourceTabBuildSource"],
+  ];
   it.each([
-    ["/web/new", "New Web Service", 3],
-    ["/static/new", "New Static Site", 2],
-    ["/cron/new", "New Cron Job", 3],
+    ["/web/new", "New Web Service", ALL_SOURCE_TABS],
+    ["/pserv/new", "New Private Service", ALL_SOURCE_TABS],
+    ["/worker/new", "New Background Worker", ALL_SOURCE_TABS],
+    ["/cron/new", "New Cron Job", ALL_SOURCE_TABS],
+    ["/static/new", "New Static Site", ALL_SOURCE_TABS.slice(0, 2)],
   ] as const)(
     "draws %s's heading and Source Code row alone",
     async (path, title, tabs) => {
+      vi.mocked(useCachedGitConnected).mockReturnValue(true);
       const { container } = renderServiceCreateSkeleton(path);
 
       await waitFor(() =>
@@ -1015,11 +1028,85 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
         '[data-skeleton-region="source-picker"]',
       )!;
       expect(source).toHaveTextContent("Source Code");
-      // The underline tabs' row: one slot per tab.
-      expect(source.querySelector(".border-b")!.children).toHaveLength(tabs);
+      // The page's underline tabs, each label laid out invisibly under a bar,
+      // and none selected.
+      const triggers = [...source.querySelectorAll('[role="tab"]')];
+      expect(triggers.map((tab) => tab.textContent)).toEqual(tabs);
+      for (const tab of triggers) {
+        expect(tab).toHaveAttribute("data-state", "inactive");
+        expect(tab.querySelector("span.invisible")).toHaveTextContent(
+          tab.textContent!,
+        );
+        expect(tab.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+      }
       expect(
         container.querySelector('[data-skeleton-region="page-footer"]'),
       ).toBeNull();
+    },
+  );
+
+  // w1/189: a workspace without a GitHub connection opens on the Connect
+  // GitHub prompt, not a repository list 126 px taller; the frame draws the
+  // prompt's own words under bars. Until the loader's read lands it draws the
+  // prompt too, as the picker itself does while its read is out.
+  it.each([
+    ["has no GitHub connection", false],
+    ["has not read its connections yet", undefined],
+  ] as const)(
+    "draws the Connect GitHub prompt when the workspace %s",
+    async (_state, connected) => {
+      vi.mocked(useCachedGitConnected).mockReturnValue(connected);
+      const { container } = renderServiceCreateSkeleton("/worker/new");
+
+      await waitFor(() =>
+        expect(
+          container.querySelector('[data-route-skeleton="service-create"]'),
+        ).not.toBeNull(),
+      );
+      expect(regions(container)).toEqual([
+        "page-header",
+        "service-form",
+        "source-picker",
+        "source-connect",
+      ]);
+      const prompt = container.querySelector<HTMLElement>(
+        '[data-preview="git-connect"]',
+      )!;
+      expect(prompt).toHaveClass("rounded-lg", "border", "p-6");
+      expect(prompt).toHaveTextContent(
+        en["services.createGitConnectPromptTitle"],
+      );
+      expect(prompt).toHaveTextContent(
+        en["services.createGitConnectPromptBody"],
+      );
+      expect(prompt).toHaveTextContent(en["git.connectButton"]);
+      expect(prompt.querySelector("[data-repo-list]")).toBeNull();
+      expect(
+        container.querySelectorAll(
+          '[data-skeleton-region="source-picker"] [role="tab"]',
+        ),
+      ).toHaveLength(4);
+    },
+  );
+
+  // The Blueprint page lists GitHub and Public Git, from the same cache.
+  it.each([
+    ["source-repositories", true],
+    ["source-connect", false],
+  ] as const)(
+    "draws the Blueprint frame's two tabs over its %s (connected: %s)",
+    (region, connected) => {
+      vi.mocked(useCachedGitConnected).mockReturnValue(connected);
+      const { container } = render(<BlueprintCreatePageSkeleton />);
+      const source = container.querySelector(
+        '[data-skeleton-region="source-picker"]',
+      )!;
+      expect(
+        [...source.querySelectorAll('[role="tab"]')].map(
+          (tab) => tab.textContent,
+        ),
+      ).toEqual(ALL_SOURCE_TABS.slice(0, 2));
+      expect(regions(source as HTMLElement)).toContain(region);
     },
   );
 });

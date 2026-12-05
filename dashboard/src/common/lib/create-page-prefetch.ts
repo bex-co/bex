@@ -17,6 +17,10 @@ import {
  * of drawing its plan and source skeletons (prefetch.ts). The repository list
  * is left to the page: bex-api refuses it to a viewer and records the denial,
  * and the loader cannot tell the role.
+ *
+ * The Git connection goes in a request of its own: the page's loading frame
+ * draws the repository list or the Connect GitHub prompt from it, read from
+ * the cache (w1/189), so it must not wait for the batch's slower reads.
  */
 export function prefetchCreatePage(
   {
@@ -66,7 +70,7 @@ export function prefetchCreatePage(
           ...(firstResource
             ? [query(FirstServiceCreationCompletedDocument, { ownerId })]
             : []),
-          ...(git ? [query(GitConnectionsDocument, { ownerId })] : []),
+          ...(git ? [query(GitConnectionsDocument, { ownerId }, true)] : []),
         ]),
   ]);
 }

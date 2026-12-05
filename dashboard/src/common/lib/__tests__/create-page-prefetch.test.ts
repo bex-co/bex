@@ -101,6 +101,23 @@ describe("prefetchCreatePage", () => {
     },
   );
 
+  // w1/189: the service and Blueprint frames draw the repository list or the
+  // Connect GitHub prompt from the cached connections, so they go alone too.
+  it("sends the Git connection in a request of its own", async () => {
+    const { context, query } = contextWith("tea-1");
+    await prefetchCreatePage(
+      { context, cause: "enter" },
+      { catalog: DatabaseInstanceTypesDocument, git: true },
+    );
+    expect(
+      query.mock.calls.map(([options]) => [options.query, options.context]),
+    ).toEqual([
+      [DatabaseInstanceTypesDocument, undefined],
+      [ProjectsDocument, undefined],
+      [GitConnectionsDocument, { unbatched: true }],
+    ]);
+  });
+
   it("never blocks the page on a failed read", async () => {
     const { context, query } = contextWith("tea-1");
     query.mockRejectedValue(new Error("offline"));
