@@ -78,7 +78,7 @@ func TestBuildCacheGateOffLeavesTheBuildJobUntouched(t *testing.T) {
 	o.BuildCache = false
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 
-	for _, name := range []string{cacheRestorePhase, cacheSavePhase} {
+	for _, name := range []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase} {
 		if cachePhaseIn(&spec, name) != nil {
 			t.Errorf("gate off still creates the %q phase", name)
 		}
@@ -114,7 +114,7 @@ func TestBuildCacheGateOffLeavesTheBuildJobUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	for _, token := range []string{cacheInMount, cacheOutMount, "-cache", "_cache", "cache-restore", "cache-save"} {
+	for _, token := range []string{cacheInMount, cacheOutMount, "-cache", "_cache", "cache-check", "cache-restore", "cache-save"} {
 		if strings.Contains(string(raw), token) {
 			t.Errorf("gate-off Job spec mentions %q", token)
 		}
@@ -197,7 +197,7 @@ func TestBuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 
 func withoutCachePhases(cs []corev1.Container) []corev1.Container {
 	return slices.DeleteFunc(cs, func(c corev1.Container) bool {
-		return c.Name == cacheRestorePhase || c.Name == cacheSavePhase || c.Name == cachePurgePhase
+		return c.Name == cacheCheckPhase || c.Name == cacheRestorePhase || c.Name == cacheSavePhase || c.Name == cachePurgePhase
 	})
 }
 

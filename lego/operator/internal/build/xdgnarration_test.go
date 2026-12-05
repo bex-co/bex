@@ -31,11 +31,12 @@ import (
 // --- w8/429: a cached native build names its cache before its versions ---
 
 // nativePodLog runs a native S3-cached build pod's phases in the pod's order
-// and returns the build log they write together: the clone against repo,
-// cache-restore against the rig's store, the resolve phase's narration as
-// cmd/native-resolve ends it, and the buildkit phase's own script, with its
-// wrapper and log display, against a fake BuildKit printing transcript. It
-// also returns the buildkit phase's exit status.
+// and returns the build log they write together: cache-check against the rig's
+// store, the clone against repo, cache-restore against the rig's store, the
+// resolve phase's narration as cmd/native-resolve ends it, and the buildkit
+// phase's own script, with its wrapper and log display, against a fake
+// BuildKit printing transcript. It also returns the buildkit phase's exit
+// status.
 func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, transcript string, env ...string) (string, int) {
 	t.Helper()
 	spec := s3Spec(o)
@@ -43,13 +44,17 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, tra
 	for _, c := range spec.InitContainers {
 		order = append(order, c.Name)
 	}
-	phases := []string{clonePhase, cacheRestorePhase, nativeResolveContainer, buildkitPhase}
+	phases := []string{cacheCheckPhase, clonePhase, cacheRestorePhase, nativeResolveContainer, buildkitPhase}
 	for i := 1; i < len(phases); i++ {
 		if slices.Index(order, phases[i-1]) < 0 || slices.Index(order, phases[i-1]) > slices.Index(order, phases[i]) {
 			t.Fatalf("the pod no longer runs %v in that order: %v", phases, order)
 		}
 	}
 
+	checked, err := cache.run(cachePhaseIn(&spec, cacheCheckPhase))
+	if err != nil {
+		t.Fatalf("cache-check: %v\n%s", err, checked)
+	}
 	cloned, code := runClone(t, o, t.TempDir())
 	if code != 0 {
 		t.Fatalf("clone exited %d:\n%s", code, cloned)
@@ -107,7 +112,7 @@ func nativePodLog(t *testing.T, o Options, cache *cacheScriptRig, narration, tra
 		}
 		exit = ee.ExitCode()
 	}
-	return cloned + restored + resolved.String() + string(built), exit
+	return checked + cloned + restored + resolved.String() + string(built), exit
 }
 
 // arrowLines is the log's `==>` lines with Render's codes removed.
@@ -140,13 +145,12 @@ func nodeNarration(t *testing.T) string {
 	return choice.NarrationIn(NativeWorkdir, time.Time{}) + "\n"
 }
 
-// Render's log has a cached build's `==> Downloaded … Extraction took …`
-// right after the checkout, then the runtime's version and docs lines, then
-// `==> Running build command '…'...` (ivanseibel/tretta's capture of Render's
-// log API; w8/429). bex's resolve phase narrates before the buildkit phase
-// that prints the cache's line, so on a restored cache it leaves its lines for
-// that phase to print after it. A first build has no cache line, and its
-// version lines open the runtime's section as before.
+// Render's log opens a cached build with `==> Downloading cache...` before
+// `==> Cloning from` (w6/222), then `==> Checking out commit`, then
+// `==> Downloaded … Extraction took …`, then the runtime's version and docs
+// lines, then `==> Running build command '…'...` (ivanseibel/tretta's capture
+// of Render's log API; w8/429). A first build has no cache line, and opens
+// with `==> Cloning from`.
 func TestACachedNativeBuildLogsTheCacheBeforeItsVersions(t *testing.T) {
 	repo, head := cloneFixture(t)
 	o := cachedNativeOptions(repo)
@@ -157,7 +161,7 @@ func TestACachedNativeBuildLogsTheCacheBeforeItsVersions(t *testing.T) {
 		cached bool
 		want   []string // the log's `==>` lines from its first, each by its start
 	}{
-		{"a restored cache", true, []string{"Cloning from ", "Checking out commit " + head, "Downloading cache...", "Downloaded ",
+		{"a restored cache", true, []string{"Downloading cache...", "Cloning from ", "Checking out commit " + head, "Downloaded ",
 			"Using Node.js version ", "Docs on specifying a Node.js version", command}},
 		{"a first build", false, []string{"Cloning from ", "Checking out commit " + head,
 			"Using Node.js version ", "Docs on specifying a Node.js version", command}},
@@ -192,6 +196,52 @@ func TestACachedNativeBuildLogsTheCacheBeforeItsVersions(t *testing.T) {
 				t.Errorf("the wrapper's marker reached the log:\n%s", log)
 			}
 		})
+	}
+}
+
+// w6/222: a bad ref on a cached native build still fails in the clone
+// (ExitTenantError) without ever downloading the layer cache or XDG archive,
+// and a cached build with a lost GitHub grant prints `Downloading cache...`,
+// then the lost-access notice, then `Cloning from`, matching Render's order.
+func TestABadRefOnACachedNativeBuildFailsWithoutDownloadingTheCache(t *testing.T) {
+	repo, _ := cloneFixture(t)
+	o := cachedNativeOptions(repo)
+	o.Ref, o.Branch = "no-such-branch-w6-222", "no-such-branch-w6-222"
+	spec := s3Spec(o)
+
+	cache := newCacheScriptRig(t)
+	cache.writeLayout(cache.out)
+	writeFile(t, filepath.Join(cache.xout, xdgCacheObject), "archive bytes")
+	if out, err := cache.run(cachePhaseIn(&spec, cacheSavePhase)); err != nil {
+		t.Fatalf("cache-save: %v\n%s", err, out)
+	}
+
+	checked, err := cache.run(cachePhaseIn(&spec, cacheCheckPhase))
+	if err != nil {
+		t.Fatalf("cache-check: %v\n%s", err, checked)
+	}
+	for _, call := range cache.calls() {
+		if !strings.HasPrefix(call, "ls ") {
+			t.Errorf("cache-check must only list the store, never download: %q", call)
+		}
+	}
+	cloned, code := runClone(t, o, t.TempDir(), "GIT_AUTH_TOKEN=", repoAccessEnv+"=lost")
+	if code != ExitTenantError {
+		t.Fatalf("bad-ref clone exited %d, want ExitTenantError (%d):\n%s", code, ExitTenantError, cloned)
+	}
+	lines := arrowLines(checked + cloned)
+	want := []string{
+		"==> Downloading cache...",
+		"==> It looks like we don't have access to your repo, but we'll try to clone it anyway.",
+		"==> Cloning from ",
+	}
+	if len(lines) < len(want) {
+		t.Fatalf("lines = %q, want at least %q", lines, want)
+	}
+	for i, prefix := range want {
+		if !strings.HasPrefix(lines[i], prefix) {
+			t.Errorf("line %d = %q, want prefix %q", i, lines[i], prefix)
+		}
 	}
 }
 

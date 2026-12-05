@@ -620,6 +620,7 @@ fi
 	// there would be two facts that must agree.
 	clonePhase        = "clone"
 	buildkitPhase     = "buildkit"
+	cacheCheckPhase   = "cache-check"
 	cacheRestorePhase = "cache-restore"
 	cacheSavePhase    = "cache-save"
 	cachePurgePhase   = "cache-purge"
@@ -1174,6 +1175,7 @@ func windowSeconds(start, finish time.Time) float64 {
 // silently break the failure message's step attribution.
 var buildStepNames = map[string]string{
 	"clone":                "source checkout",
+	cacheCheckPhase:        "build cache check",
 	cacheRestorePhase:      "build cache restore",
 	cachePurgePhase:        "build cache purge",
 	"prepare-native-build": "build preparation",
@@ -1837,37 +1839,17 @@ fi
 	}
 	mountRegistryCred(&pusher, "push-registry-cred", o.PushSecret)
 
+	cacheCheck, cacheIn, cacheSave := cachePhases(o, cache, pushImage)
 	podSpec := corev1.PodSpec{
 		// No legacy Docker-link env vars (w4/m123) — the build — runs tenant Dockerfile/buildpack code.
 		EnableServiceLinks: new(false),
 		RestartPolicy:      corev1.RestartPolicyNever,
 		// A stopped build stops now (w8/412): see stopGraceSeconds.
 		TerminationGracePeriodSeconds: new(int64(stopGraceSeconds)),
-		InitContainers: []corev1.Container{
-			clone,
-		},
-		Containers: []corev1.Container{pusher},
-		DNSConfig:  appNamespaceDNS(o),
+		InitContainers:                buildInitContainers(o, clone, buildkit, cacheCheck, cacheIn, gitImage),
+		Containers:                    []corev1.Container{pusher},
+		DNSConfig:                     appNamespaceDNS(o),
 	}
-	// After the clone, so a build that fails on tenant input (a bad ref) does
-	// not first spend time pulling a cache it will never use. The resolve
-	// phase after it narrates the versions; on a restored native cache, the
-	// buildkit phase prints that narration after the cache's own line, which
-	// it can print only once the seed has run (w8/429, NativeNarrationFile).
-	cacheIn, cacheSave := cachePhases(o, cache, pushImage)
-	if cacheIn != nil {
-		podSpec.InitContainers = append(podSpec.InitContainers, *cacheIn)
-	}
-	if o.Builder == BuilderNative {
-		podSpec.InitContainers = append(podSpec.InitContainers, nativeBuildPreparer(o))
-		if o.NativeResolverImage != "" {
-			podSpec.InitContainers = append(podSpec.InitContainers, nativeVersionResolver(o))
-		}
-	}
-	if copiesContextFiles(o) {
-		podSpec.InitContainers = append(podSpec.InitContainers, dockerContextFilesStep(o, gitImage))
-	}
-	podSpec.InitContainers = append(podSpec.InitContainers, buildkit)
 	execution.HardenPod(&podSpec)
 	execution.TolerateBuildPool(&podSpec)
 	podSpec.SecurityContext.FSGroup = new(int64(0))
@@ -1961,22 +1943,48 @@ fi
 	}
 }
 
-// cachePhases are the backend's two cache phases: the one ahead of BuildKit
-// and the save beside the push, or neither with the cache off. A clear rebuild
-// swaps the restore for a best-effort purge of the prior cache, so later
-// normal deploys cannot warm from layers it was asked to discard (w7/m88).
-func cachePhases(o Options, cache cacheBackend, pushImage string) (in, save *corev1.Container) {
+// buildInitContainers assembles a build pod's sequential init phases in order:
+// optional pre-clone cache-check (w6/222), clone, optional post-clone
+// cache-restore/purge (so a bad ref never downloads the cache), native
+// preparer/resolver, Dockerfile context-file copy, and buildkit.
+func buildInitContainers(o Options, clone, buildkit corev1.Container, cacheCheck, cacheIn *corev1.Container, gitImage string) []corev1.Container {
+	init := make([]corev1.Container, 0, 6)
+	if cacheCheck != nil {
+		init = append(init, *cacheCheck)
+	}
+	init = append(init, clone)
+	if cacheIn != nil {
+		init = append(init, *cacheIn)
+	}
+	if o.Builder == BuilderNative {
+		init = append(init, nativeBuildPreparer(o))
+		if o.NativeResolverImage != "" {
+			init = append(init, nativeVersionResolver(o))
+		}
+	}
+	if copiesContextFiles(o) {
+		init = append(init, dockerContextFilesStep(o, gitImage))
+	}
+	return append(init, buildkit)
+}
+
+// cachePhases are the backend's cache phases: an optional pre-clone check (S3
+// restore only, w6/222), the restore/purge ahead of BuildKit and the save
+// beside the push, or none with the cache off. A clear rebuild swaps the
+// restore for a best-effort purge of the prior cache, so later normal deploys
+// cannot warm from layers it was asked to discard (w7/m88).
+func cachePhases(o Options, cache cacheBackend, pushImage string) (check, in, save *corev1.Container) {
 	switch {
 	case cache == cacheS3 && o.SkipCacheImport:
-		return new(s3CachePurgeContainer(o)), new(s3CacheSaveContainer(o))
+		return nil, new(s3CachePurgeContainer(o)), new(s3CacheSaveContainer(o))
 	case cache == cacheS3:
-		return new(s3CacheRestoreContainer(o)), new(s3CacheSaveContainer(o))
+		return new(s3CacheCheckContainer(o)), new(s3CacheRestoreContainer(o)), new(s3CacheSaveContainer(o))
 	case cache == cacheRegistry && o.SkipCacheImport:
-		return new(cachePurgeContainer(o, pushImage)), new(cacheSaveContainer(o, pushImage))
+		return nil, new(cachePurgeContainer(o, pushImage)), new(cacheSaveContainer(o, pushImage))
 	case cache == cacheRegistry:
-		return new(cacheRestoreContainer(o, pushImage)), new(cacheSaveContainer(o, pushImage))
+		return nil, new(cacheRestoreContainer(o, pushImage)), new(cacheSaveContainer(o, pushImage))
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // cacheBestEffort wraps a cache phase so it can never fail the build. ADR060

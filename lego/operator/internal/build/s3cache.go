@@ -167,11 +167,18 @@ bex_s3_ls() {
 bex_outcome() { printf '%s\n' "$*" >> ` + terminationLog + `; }
 `
 
+// cacheProbeFile carries cache-check's S3 listing verdict across the clone to
+// cache-restore (w6/222), so a cached build opens with Render's
+// `==> Downloading cache...` before `==> Cloning from` while still failing a
+// bad ref before any cache download. cache-restore deletes the file right
+// after reading it, so BuildKit never sees it and a miss leaves /cache-in empty.
+const cacheProbeFile = cacheInMount + "/.bex-cache-probe"
+
 // s3CacheListLayer asks the store whether it holds this App lifetime's
-// layout before cache-restore says or fetches anything. index.json is the
-// key to ask for: cache-save stores it after the blobs it names.
-const s3CacheListLayer = `bex_t0=$(date +%s)
-bex_s3_ls "${BEX_CACHE_URI}index.json" >/dev/null
+// layout before cache-check or cache-restore says or fetches anything.
+// index.json is the key to ask for: cache-save stores it after the blobs it
+// names.
+const s3CacheListLayer = `bex_s3_ls "${BEX_CACHE_URI}index.json" >/dev/null
 bex_layer_rc=$?
 `
 
@@ -251,18 +258,57 @@ elif [ "$bex_layer_rc" != 1 ]; then
 fi
 `
 
-// s3CacheRestoreScript is cache-restore's script. It lists what the store
-// holds for this App lifetime, says Render's "==> Downloading cache..." when
-// that is anything, and fetches the layout and, on a native build, the
-// $XDG_CACHE_HOME archive side by side under the phase's one deadline. A
-// Dockerfile build's restore then prints Render's second line itself; a
-// native build's buildkit phase prints it once the seed solve has unpacked
-// the archive, from the totals this phase leaves it (xdgCacheRestored).
+// s3CacheCheckScript is cache-check's script, run ahead of the clone (w6/222).
+// It lists what the store holds for this App lifetime, leaves the verdict in
+// cacheProbeFile for cache-restore, and prints Render's
+// "==> Downloading cache..." when there is a cache to fetch — never fetching
+// it here, so a bad ref fails in the clone without waiting for the download.
+func s3CacheCheckScript(o Options) string {
+	if !o.xdgCache() {
+		return s3CachePrelude + s3CacheListLayer +
+			"printf '%s\\n' \"$bex_layer_rc\" > " + cacheProbeFile + "\n" +
+			s3CacheDownloading
+	}
+	return s3CachePrelude + s3CacheListLayer + xdgCacheProbe +
+		"printf '%s %s %s\\n' \"$bex_layer_rc\" \"$bex_xdg_rc\" \"${bex_xdg_bytes:--}\" > " + cacheProbeFile + "\n" +
+		s3CacheDownloading
+}
+
+// s3CacheRestoreScript is cache-restore's script, run after the clone. It
+// consumes cacheProbeFile left by cache-check (falling back to listing and
+// printing "==> Downloading cache..." itself if the probe file is absent),
+// then fetches the layout and, on a native build, the $XDG_CACHE_HOME archive
+// side by side under the phase's one deadline. A Dockerfile build's restore
+// then prints Render's second line itself; a native build's buildkit phase
+// prints it once the seed solve has unpacked the archive, from the totals this
+// phase leaves it (xdgCacheRestored).
 func s3CacheRestoreScript(o Options) string {
 	if !o.xdgCache() {
-		return s3CachePrelude + s3CacheListLayer + s3CacheDownloading + "(\n" + s3CacheRestoreLayer + ")\n" + s3CacheRestored
+		return s3CachePrelude + "bex_t0=$(date +%s)\n" +
+			"if [ -f " + cacheProbeFile + " ]; then\n" +
+			"  read -r bex_layer_rc < " + cacheProbeFile + "\n" +
+			"  rm -f " + cacheProbeFile + "\n" +
+			"  case $bex_layer_rc in ''|*[!0-9]*) bex_layer_rc=255 ;; esac\n" +
+			"else\n" +
+			s3CacheListLayer + s3CacheDownloading +
+			"fi\n" +
+			"(\n" + s3CacheRestoreLayer + ")\n" + s3CacheRestored
 	}
-	return s3CachePrelude + s3CacheListLayer + xdgCacheList + s3CacheDownloading + xdgCacheFetch +
+	return s3CachePrelude + "bex_t0=$(date +%s)\n" + xdgCacheOutcome +
+		"if [ -f " + cacheProbeFile + " ]; then\n" +
+		"  read -r bex_layer_rc bex_xdg_rc bex_xdg_bytes < " + cacheProbeFile + "\n" +
+		"  rm -f " + cacheProbeFile + "\n" +
+		"  case $bex_layer_rc in ''|*[!0-9]*) bex_layer_rc=255 ;; esac\n" +
+		"  case $bex_xdg_rc in ''|*[!0-9]*) bex_xdg_rc=255 ;; esac\n" +
+		"  case $bex_xdg_bytes in ''|*[!0-9]*) bex_xdg_bytes= ;; esac\n" +
+		"  bex_probed=1\n" +
+		"else\n" +
+		s3CacheListLayer + xdgCacheProbe +
+		"  bex_probed=\n" +
+		"fi\n" +
+		xdgCacheClassify +
+		"if [ -z \"$bex_probed\" ]; then\n" + s3CacheDownloading + "fi\n" +
+		xdgCacheFetch +
 		"(\n" + s3CacheRestoreLayer + ")\nwait\n" + xdgCacheRestored
 }
 
@@ -313,6 +359,15 @@ fi
 bex_blobs --delete || true
 bex_outcome ` + CacheSaved + ` "$bex_bytes"
 `
+
+// s3CacheCheckContainer probes the S3 cache store before the clone so a cached
+// build prints Render's `==> Downloading cache...` ahead of `==> Cloning from`
+// (w6/222), without downloading the cache before the clone succeeds.
+func s3CacheCheckContainer(o Options) corev1.Container {
+	c := s3CachePhase(o, cacheCheckPhase, s3CacheCheckScript(o),
+		corev1.VolumeMount{Name: cacheInVolume, MountPath: cacheInMount})
+	return withXDGCache(c, o)
+}
 
 // s3CacheRestoreContainer is the S3 twin of cacheRestoreContainer. A native
 // build's also fetches its $XDG_CACHE_HOME archive, beside the layout.

@@ -124,26 +124,36 @@ const xdgCacheOutcome = `bex_xdg_t0=$(date +%s)
 bex_xdg() { bex_outcome ` + xdgCacheKind + ` "$1" "${2:-0}" "$(( $(date +%s) - bex_xdg_t0 ))"; }
 `
 
-// xdgCacheList asks the store for the archive before cache-restore says or
-// fetches anything, beside the layout's listing (s3CacheListLayer). The
-// listing tells a first build (miss) from an unreachable store (error), and
-// an archive over the bound is never fetched. One within it is named by its
-// size in bex_xdg_get, which xdgCacheFetch fetches.
-const xdgCacheList = xdgCacheOutcome + `bex_listing=$(bex_s3_ls "$BEX_XDG_URI")
-bex_rc=$?
-bex_bytes=$(printf '%s\n' "$bex_listing" | while read -r bex_d bex_t bex_n bex_name; do
+// xdgCacheProbe asks the store for the archive before cache-check or
+// cache-restore says or fetches anything, beside the layout's listing
+// (s3CacheListLayer). It sets bex_xdg_rc, bex_xdg_bytes (numeric size when
+// present), and bex_xdg_get (non-empty only when the archive exists within
+// BEX_XDG_MAX_BYTES).
+const xdgCacheProbe = `bex_listing=$(bex_s3_ls "$BEX_XDG_URI")
+bex_xdg_rc=$?
+bex_xdg_bytes=$(printf '%s\n' "$bex_listing" | while read -r bex_d bex_t bex_n bex_name; do
   [ "$bex_name" = ` + xdgCacheObject + ` ] && echo "$bex_n"
 done | head -n 1)
-case $bex_bytes in ''|*[!0-9]*) bex_bytes= ;; esac
+case $bex_xdg_bytes in ''|*[!0-9]*) bex_xdg_bytes= ;; esac
 bex_xdg_get=
-if [ "$bex_rc" -gt 1 ]; then
+if [ "$bex_xdg_rc" -le 1 ] && [ -n "$bex_xdg_bytes" ] && [ "$bex_xdg_bytes" -le "$BEX_XDG_MAX_BYTES" ]; then
+  bex_xdg_get=$bex_xdg_bytes
+fi
+`
+
+// xdgCacheClassify turns the probed bex_xdg_rc and bex_xdg_bytes into the
+// archive's non-fetch termination-log outcome (error, miss, or skipped when
+// over the bound) and sets bex_xdg_get for xdgCacheFetch when it should be
+// downloaded.
+const xdgCacheClassify = `bex_xdg_get=
+if [ "$bex_xdg_rc" -gt 1 ]; then
   bex_xdg ` + CacheError + `
-elif [ -z "$bex_bytes" ]; then
+elif [ -z "$bex_xdg_bytes" ]; then
   bex_xdg ` + CacheMiss + `
-elif [ "$bex_bytes" -gt "$BEX_XDG_MAX_BYTES" ]; then
-  bex_xdg ` + CacheSkipped + ` "$bex_bytes"
+elif [ "$bex_xdg_bytes" -gt "$BEX_XDG_MAX_BYTES" ]; then
+  bex_xdg ` + CacheSkipped + ` "$bex_xdg_bytes"
 else
-  bex_xdg_get=$bex_bytes
+  bex_xdg_get=$bex_xdg_bytes
 fi
 `
 

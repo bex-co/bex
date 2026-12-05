@@ -136,14 +136,14 @@ func TestXDGCacheRidesOnlyANativeBuildsS3Cache(t *testing.T) {
 			t.Errorf("volume %s = %+v, want an emptyDir bounded above the archive's bound", v, vol)
 		}
 	}
-	restore, save := cachePhaseIn(&spec, cacheRestorePhase), cachePhaseIn(&spec, cacheSavePhase)
+	check, restore, save := cachePhaseIn(&spec, cacheCheckPhase), cachePhaseIn(&spec, cacheRestorePhase), cachePhaseIn(&spec, cacheSavePhase)
 	if m := mountByName(restore.VolumeMounts, xdgInVolume); m == nil || m.ReadOnly {
 		t.Errorf("cache-restore cannot write the archive it fetches: %+v", m)
 	}
 	if m := mountByName(save.VolumeMounts, xdgOutVolume); m == nil || !m.ReadOnly {
 		t.Errorf("cache-save must read the archive read-only: %+v", m)
 	}
-	for _, c := range []*corev1.Container{restore, save} {
+	for _, c := range []*corev1.Container{check, restore, save} {
 		if envValue(c.Env, "BEX_XDG_MAX_BYTES") != strconv.FormatInt(xdgCacheMaxBytes, 10) {
 			t.Errorf("%s is not bounded by the 7 GB archive bound", c.Name)
 		}
@@ -170,7 +170,7 @@ func TestXDGCacheArchiveIsThisAppLifetimesOwn(t *testing.T) {
 	o := xdgOpts()
 	const want = "s3://bex-build-cache/tea-w1/uid-hello/xdg-cache.tar.gz"
 	spec := s3Spec(o)
-	for _, name := range []string{cacheRestorePhase, cacheSavePhase} {
+	for _, name := range []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase} {
 		if got := envValue(cachePhaseIn(&spec, name).Env, "BEX_XDG_URI"); got != want {
 			t.Errorf("%s BEX_XDG_URI = %q, want %q", name, got, want)
 		}

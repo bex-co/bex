@@ -186,14 +186,17 @@ var _ = Describe("build cache dispatch", func() {
 	It("dispatches S3 cache phases under BEX_BUILD_CACHE=s3, and the API server keeps their optional credential", func() {
 		job := dispatchWith("cache-s3-app", dispatchOpts{cache: true, store: s3Store})
 		spec := job.Spec.Template.Spec
-		restore, save := phase(spec, "cache-restore"), phase(spec, "cache-save")
+		check, restore, save := phase(spec, "cache-check"), phase(spec, "cache-restore"), phase(spec, "cache-save")
+		Expect(check).NotTo(BeNil())
 		Expect(restore).NotTo(BeNil())
 		Expect(save).NotTo(BeNil())
+		initNames := names(spec.InitContainers)
+		Expect(initNames).To(ContainElements("cache-check", "clone", "cache-restore"))
 		var app appv1alpha1.App
 		Expect(k8sClient.Get(context.Background(), types.NamespacedName{Name: "cache-s3-app", Namespace: ns}, &app)).To(Succeed())
 		// The App lifetime's own prefix, in its workspace's column.
-		Expect(envOf(restore, "BEX_CACHE_URI")).To(Equal("s3://bex-build-cache/tea-w1/" + string(app.UID) + "/layer-cache/"))
-		for _, c := range []*corev1.Container{restore, save} {
+		for _, c := range []*corev1.Container{check, restore, save} {
+			Expect(envOf(c, "BEX_CACHE_URI")).To(Equal("s3://bex-build-cache/tea-w1/" + string(app.UID) + "/layer-cache/"))
 			Expect(c.EnvFrom).To(HaveLen(1))
 			Expect(c.EnvFrom[0].SecretRef.Name).To(Equal("bex-build-cache-s3"))
 			Expect(c.EnvFrom[0].SecretRef.Optional).NotTo(BeNil())
@@ -204,11 +207,13 @@ var _ = Describe("build cache dispatch", func() {
 
 	It("gives a Build Source carrier the same S3 phases and purges them on a clear-cache release", func() {
 		warm := dispatchWith("cache-s3-src", dispatchOpts{cache: true, store: s3Store, buildSource: true})
+		Expect(phase(warm.Spec.Template.Spec, "cache-check")).NotTo(BeNil())
 		Expect(phase(warm.Spec.Template.Spec, "cache-restore")).NotTo(BeNil())
 		Expect(phase(warm.Spec.Template.Spec, "cache-save")).NotTo(BeNil())
 
 		clear := dispatchWith("cache-s3-src-clear", dispatchOpts{cache: true, clearCache: true, store: s3Store, buildSource: true})
 		spec := clear.Spec.Template.Spec
+		Expect(phase(spec, "cache-check")).To(BeNil())
 		Expect(phase(spec, "cache-restore")).To(BeNil())
 		purge := phase(spec, "cache-purge")
 		Expect(purge).NotTo(BeNil())

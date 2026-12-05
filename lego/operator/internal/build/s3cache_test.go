@@ -82,7 +82,7 @@ func TestS3BuildCacheKeepsEveryCredentialOutOfBuildKit(t *testing.T) {
 			t.Errorf("skipImport=%v: buildkit has envFrom %v", skip, bk.EnvFrom)
 		}
 
-		phases := []string{cacheRestorePhase, cacheSavePhase}
+		phases := []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase}
 		if skip {
 			phases = []string{cachePurgePhase, cacheSavePhase}
 		}
@@ -120,7 +120,7 @@ func TestS3BuildCacheTargetsOnlyThisAppLifetime(t *testing.T) {
 	o := s3CacheOpts()
 	const want = "s3://bex-build-cache/tea-w1/uid-hello/layer-cache/"
 	spec := s3Spec(o)
-	for _, name := range []string{cacheRestorePhase, cacheSavePhase} {
+	for _, name := range []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase} {
 		if got := envValue(cachePhaseIn(&spec, name).Env, "BEX_CACHE_URI"); got != want {
 			t.Errorf("%s BEX_CACHE_URI = %q, want %q", name, got, want)
 		}
@@ -135,7 +135,7 @@ func TestS3BuildCacheTargetsOnlyThisAppLifetime(t *testing.T) {
 		}
 	}
 	// The values reach the script as env, never as script text.
-	for _, name := range []string{cacheRestorePhase, cacheSavePhase} {
+	for _, name := range []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase} {
 		if c := cachePhaseIn(&spec, name); strings.Contains(scriptOf(t, c), "bex-build-cache") {
 			t.Errorf("%s splices the bucket into its script", name)
 		}
@@ -216,9 +216,14 @@ func TestS3BuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 func TestS3BuildCacheShareTheRegistryBackendsBuildKitSide(t *testing.T) {
 	// Only the carriers differ: BuildKit's flags, mounts and import guard are
 	// the ones measured against a real BuildKit for the registry backend.
+	// BEX_MESSAGE_BYTES follows the pod's container count (w8/295), which
+	// includes S3's cache-check phase (w6/222).
 	s3, reg := s3CacheOpts(), cacheOpts()
 	bkS3 := cachePhaseIn(new(s3Spec(s3)), "buildkit")
 	bkReg := cachePhaseIn(new(s3Spec(reg)), "buildkit")
+	for _, c := range []*corev1.Container{bkS3, bkReg} {
+		c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == "BEX_MESSAGE_BYTES" })
+	}
 	if !reflect.DeepEqual(bkS3, bkReg) {
 		t.Errorf("the buildkit phase differs between backends:\ns3:       %+v\nregistry: %+v", bkS3, bkReg)
 	}
@@ -259,6 +264,9 @@ func TestS3BuildCacheClearPurgesInsteadOfRestoring(t *testing.T) {
 	o := s3CacheOpts()
 	o.SkipCacheImport = true
 	spec := s3Spec(o)
+	if cachePhaseIn(&spec, cacheCheckPhase) != nil {
+		t.Fatal("a clear-cache rebuild checks for a prior cache")
+	}
 	if cachePhaseIn(&spec, cacheRestorePhase) != nil {
 		t.Fatal("a clear-cache rebuild restores prior layers")
 	}
@@ -285,7 +293,7 @@ func TestS3BuildCachePhasesAreBoundedBelowTheBuild(t *testing.T) {
 	// A hung store connection never exits, so the best-effort wrapper cannot
 	// catch it; the phase-wide deadline is what does.
 	spec := s3Spec(s3CacheOpts())
-	for _, name := range []string{cacheRestorePhase, cacheSavePhase} {
+	for _, name := range []string{cacheCheckPhase, cacheRestorePhase, cacheSavePhase} {
 		c := cachePhaseIn(&spec, name)
 		secs := envValue(c.Env, "BEX_CACHE_BUDGET_SECONDS")
 		d, err := time.ParseDuration(secs + "s")
@@ -675,112 +683,205 @@ func dirBytes(t *testing.T, dir string) int64 {
 	return n
 }
 
-func TestS3CacheRestoreSaysRendersRestoreLinesOnADockerfileBuild(t *testing.T) {
-	// Render's Docker build log says when it restores a build cache, after the
-	// clone and before BuildKit's first step: "==> Downloading cache..." and
-	// "==> Downloaded 149MB in 9s. Extraction took 0s.". cache-restore is the
-	// phase between the two.
-	spec := s3Spec(s3CacheOpts())
-	names := make([]string, 0, len(spec.InitContainers))
-	for _, c := range spec.InitContainers {
-		names = append(names, c.Name)
+func dockerfileCacheFixture(t *testing.T) (o Options, head string, spec corev1.PodSpec) {
+	t.Helper()
+	repo, _ := cloneFixture(t)
+	writeFile(t, filepath.Join(repo, "Dockerfile"), "FROM scratch\n")
+	git(t, repo, "add", "Dockerfile")
+	git(t, repo, "commit", "-q", "-m", "dockerfile")
+	head = git(t, repo, "rev-parse", "HEAD")
+	o = s3CacheOpts()
+	o.Repo, o.Ref, o.Branch = "file://"+repo, "main", "main"
+	return o, head, s3Spec(o)
+}
+
+func TestS3CacheFirstBuildOpensWithCloningFromOnADockerfileBuild(t *testing.T) {
+	o, head, spec := dockerfileCacheFixture(t)
+	r := newCacheScriptRig(t)
+	check, restore := cachePhaseIn(&spec, cacheCheckPhase), cachePhaseIn(&spec, cacheRestorePhase)
+
+	checkOut, err := r.run(check)
+	if err != nil || checkOut != "" {
+		t.Errorf("cache-check: err=%v\n%s", err, checkOut)
 	}
-	if i := slices.Index(names, cacheRestorePhase); i < 1 || i > slices.Index(names, "buildkit") {
-		t.Fatalf("cache-restore does not run between the clone and BuildKit: %v", names)
+	if calls := r.calls(); len(calls) != 1 || !strings.HasPrefix(calls[0], "ls ") {
+		t.Errorf("cache-check did more than ask the store: %q", calls)
+	}
+	cloneOut, code := runClone(t, o, t.TempDir())
+	if code != 0 {
+		t.Fatalf("clone exited %d:\n%s", code, cloneOut)
+	}
+	restoreOut, err := r.run(restore)
+	if err != nil || restoreOut != "" {
+		t.Errorf("cache-restore: err=%v\n%s", err, restoreOut)
+	}
+	if b, _ := os.ReadFile(r.logf); len(b) != 0 {
+		t.Errorf("cache-restore called S3 after cache-check already saw a miss: %s", b)
+	}
+	if entries, _ := os.ReadDir(r.in); len(entries) != 0 {
+		t.Errorf("first build left %d entries in cache-in", len(entries))
+	}
+	lines := arrowLines(checkOut + cloneOut + restoreOut)
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "==> Cloning from ") || !strings.HasPrefix(lines[1], "==> Checking out commit "+head) {
+		t.Errorf("first build lines = %q, want Cloning from then Checking out commit", lines)
+	}
+}
+
+func TestS3CacheRestoreSaysRendersRestoreLinesOnADockerfileBuild(t *testing.T) {
+	// Render's cached Docker build log opens with "==> Downloading cache..."
+	// before "==> Cloning from", and prints "==> Downloaded 149MB in 9s. Extraction took 0s."
+	// after "==> Checking out commit" and before BuildKit's first step (w6/222).
+	// cache-check precedes the clone; cache-restore follows it.
+	o, head, spec := dockerfileCacheFixture(t)
+	names := contNames(spec.InitContainers)
+	checkAt, cloneAt, restoreAt, bkAt := slices.Index(names, cacheCheckPhase), slices.Index(names, clonePhase), slices.Index(names, cacheRestorePhase), slices.Index(names, "buildkit")
+	if checkAt < 0 || checkAt > cloneAt || restoreAt < cloneAt || restoreAt > bkAt {
+		t.Fatalf("phases out of order (want cache-check < clone < cache-restore < buildkit): %v", names)
 	}
 
 	r := newCacheScriptRig(t)
-	restore, save := s3Phases(t, false)
+	check := cachePhaseIn(&spec, cacheCheckPhase)
+	restore := cachePhaseIn(&spec, cacheRestorePhase)
+	save := cachePhaseIn(&spec, cacheSavePhase)
 
-	// A first build says neither line, as on Render, and fetches nothing.
-	if out, err := r.run(restore); err != nil || out != "" {
-		t.Errorf("first build: err=%v\n%s", err, out)
+	r.writeLayout(r.out)
+	if _, err := r.run(save); err != nil {
+		t.Fatal(err)
+	}
+
+	// Warm build: Downloading cache... before Cloning from, Downloaded ...
+	// after Checking out commit.
+	checkOut, err := r.run(check)
+	if err != nil || checkOut != rendersShellLine("Downloading cache...")+"\n" {
+		t.Fatalf("cache-check: err=%v\n%s", err, checkOut)
 	}
 	if calls := r.calls(); len(calls) != 1 || !strings.HasPrefix(calls[0], "ls ") {
-		t.Errorf("a first build did more than ask the store: %q", calls)
+		t.Errorf("cache-check downloaded instead of only listing: %q", calls)
 	}
+	cloneOut, code := runClone(t, o, t.TempDir())
+	if code != 0 {
+		t.Fatalf("clone exited %d:\n%s", code, cloneOut)
+	}
+	restoreOut, err := r.run(restore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(r.in, ".bex-cache-probe")); !os.IsNotExist(err) {
+		t.Errorf("cache-restore left the probe file in cache-in: %v", err)
+	}
+	size := strconv.FormatInt(dirBytes(t, r.in), 10) + "B in "
+	restoreLines := strings.Split(strings.TrimSuffix(restoreOut, "\n"), "\n")
+	if len(restoreLines) != 1 || !renderDownloaded.MatchString(restoreLines[0]) ||
+		!strings.HasPrefix(shown(restoreLines[0]), "==> Downloaded "+size) || !strings.HasSuffix(shown(restoreLines[0]), " Extraction took 0s.") {
+		t.Errorf("warm cache-restore log, want Downloaded line alone:\n%s", restoreOut)
+	}
+	lines := arrowLines(checkOut + cloneOut + restoreOut)
+	if len(lines) != 4 || lines[0] != "==> Downloading cache..." ||
+		!strings.HasPrefix(lines[1], "==> Cloning from ") ||
+		!strings.HasPrefix(lines[2], "==> Checking out commit "+head) ||
+		!strings.HasPrefix(lines[3], "==> Downloaded "+size) {
+		t.Errorf("warm Dockerfile log lines out of order:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestS3CacheBadRefAndFallbackOnADockerfileBuild(t *testing.T) {
+	o, _, spec := dockerfileCacheFixture(t)
+	r := newCacheScriptRig(t)
+	check := cachePhaseIn(&spec, cacheCheckPhase)
+	restore := cachePhaseIn(&spec, cacheRestorePhase)
+	save := cachePhaseIn(&spec, cacheSavePhase)
 
 	layer := r.writeLayout(r.out)
 	if _, err := r.run(save); err != nil {
 		t.Fatal(err)
 	}
-	out, err := r.run(restore)
-	if err != nil {
-		t.Fatal(err)
+
+	// A bad ref on a cached build: cache-check lists only (never syncs), clone
+	// fails with ExitTenantError, and cache-restore never runs.
+	badRef := o
+	badRef.Ref, badRef.Branch = "no-such-branch-w6-222", "no-such-branch-w6-222"
+	checkOut, err := r.run(check)
+	if err != nil || checkOut != rendersShellLine("Downloading cache...")+"\n" {
+		t.Fatalf("cache-check: err=%v\n%s", err, checkOut)
 	}
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	size := strconv.FormatInt(dirBytes(t, r.in), 10) + "B in "
-	if len(lines) != 2 || lines[0] != rendersShellLine("Downloading cache...") || !renderDownloaded.MatchString(lines[1]) ||
-		!strings.HasPrefix(shown(lines[1]), "==> Downloaded "+size) || !strings.HasSuffix(shown(lines[1]), " Extraction took 0s.") {
-		t.Errorf("a warm restore's log, want Render's two lines with the layout's size:\n%s", out)
+	if calls := r.calls(); len(calls) != 1 || !strings.HasPrefix(calls[0], "ls ") {
+		t.Errorf("cache-check did more than list: %q", calls)
+	}
+	cloneOut, code := runClone(t, badRef, t.TempDir())
+	if code != ExitTenantError {
+		t.Fatalf("clone exited %d, want ExitTenantError (%d):\n%s", code, ExitTenantError, cloneOut)
+	}
+	lines := arrowLines(checkOut + cloneOut)
+	if len(lines) != 2 || lines[0] != "==> Downloading cache..." || !strings.HasPrefix(lines[1], "==> Cloning from ") {
+		t.Errorf("bad-ref lines = %q, want Downloading cache... then Cloning from", lines)
 	}
 
-	// A layout that does not arrive whole is no cache: the log says so. Each
-	// build pod's /cache-in starts empty.
+	// An incomplete layout or unreachable store falls back to building clean.
 	blob := filepath.Join(r.store, "bex-build-cache", "tea-w1", "uid-hello", "layer-cache", "blobs", "sha256", layer)
 	if err := os.Remove(blob); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(r.in); err != nil {
-		t.Fatal(err)
+	checkOut, _ = r.run(check)
+	restoreOut, _ := r.run(restore)
+	if checkOut+restoreOut != rendersShellLine("Downloading cache...")+"\nbex: no usable build cache; building clean\n" {
+		t.Errorf("an incomplete layout's log:\n%s", checkOut+restoreOut)
 	}
-	if err := os.MkdirAll(r.in, 0o755); err != nil {
-		t.Fatal(err)
+	checkOut, _ = r.run(check, "FAKE_S3_FAIL=ls", "FAKE_S3_FAIL_RC=255")
+	restoreOut, _ = r.run(restore, "FAKE_S3_FAIL=ls", "FAKE_S3_FAIL_RC=255")
+	if checkOut+restoreOut != "bex: no usable build cache; building clean\n" {
+		t.Errorf("an unreachable store's log:\n%s", checkOut+restoreOut)
 	}
-	if out, _ := r.run(restore); out != rendersShellLine("Downloading cache...")+"\nbex: no usable build cache; building clean\n" {
-		t.Errorf("an incomplete layout's log:\n%s", out)
-	}
-	// Nor does a store that cannot be asked offer one.
-	if out, _ := r.run(restore, "FAKE_S3_FAIL=ls", "FAKE_S3_FAIL_RC=255"); out != "bex: no usable build cache; building clean\n" {
-		t.Errorf("an unreachable store's log:\n%s", out)
+	if b, _ := os.ReadFile(r.logf); len(b) != 0 {
+		t.Errorf("unreachable store caused cache-restore to call S3 again: %s", b)
 	}
 }
 
-// w8/412: a build canceled a few seconds in logged `==> Downloading cache...`
-// after `==> Deploy canceled`. The cancel deleted the Job, and the kubelet
-// sent cache-restore, then asking the store for a cache, SIGTERM, which its
-// shell, the container's PID 1, never received: the phase said the line once
-// the listing returned, and fetched the cache. It now exits there, saying and
-// fetching nothing. Off PID 1, as here, a shell without the trap dies of the
-// signal at once instead, so the exit status is what shows the trap ran.
+// w8/412 + w6/222: a build canceled while cache-check or cache-restore is
+// asking the store for a cache exits 143 on SIGTERM without printing
+// `==> Downloading cache...` or downloading anything.
 func TestS3CacheRestoreStoppedWhileListingSaysAndFetchesNothing(t *testing.T) {
-	r := newCacheScriptRig(t)
-	restore, save := s3Phases(t, false)
-	r.writeLayout(r.out)
-	if _, err := r.run(save); err != nil {
-		t.Fatal(err)
-	}
-	hold := filepath.Join(r.dir, "hold")
-	cmd := r.command(restore, "FAKE_S3_HOLD=ls", "FAKE_S3_HOLD_AT="+hold)
-	var out strings.Builder
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	release := func() { _ = os.WriteFile(hold+".go", nil, 0o644) }
-	t.Cleanup(release)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(hold + ".held"); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
+	spec := s3Spec(s3CacheOpts())
+	for _, phaseName := range []string{cacheCheckPhase, cacheRestorePhase} {
+		t.Run(phaseName, func(t *testing.T) {
+			r := newCacheScriptRig(t)
+			save := cachePhaseIn(&spec, cacheSavePhase)
+			r.writeLayout(r.out)
+			if _, err := r.run(save); err != nil {
+				t.Fatal(err)
+			}
+			hold := filepath.Join(r.dir, "hold")
+			cmd := r.command(cachePhaseIn(&spec, phaseName), "FAKE_S3_HOLD=ls", "FAKE_S3_HOLD_AT="+hold)
+			var out strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			release := func() { _ = os.WriteFile(hold+".go", nil, 0o644) }
+			t.Cleanup(release)
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(hold + ".held"); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					release()
+					t.Fatalf("the phase never asked the store; it said:\n%s", out.String())
+				}
+			}
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
 			release()
-			t.Fatalf("the restore never asked the store; it said:\n%s", out.String())
-		}
-	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	release()
-	err := cmd.Wait()
-	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 143 {
-		t.Errorf("a stopped restore ended with %v, want its trap's exit status 143", err)
-	}
-	if out.Len() != 0 {
-		t.Errorf("a stopped restore said:\n%s", out.String())
-	}
-	if calls := r.calls(); len(calls) != 1 || !strings.HasPrefix(calls[0], "ls ") {
-		t.Errorf("a stopped restore went on past the listing: %q", calls)
+			err := cmd.Wait()
+			if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 143 {
+				t.Errorf("a stopped %s ended with %v, want its trap's exit status 143", phaseName, err)
+			}
+			if out.Len() != 0 {
+				t.Errorf("a stopped %s said:\n%s", phaseName, out.String())
+			}
+			if calls := r.calls(); len(calls) != 1 || !strings.HasPrefix(calls[0], "ls ") {
+				t.Errorf("a stopped %s went on past the listing: %q", phaseName, calls)
+			}
+		})
 	}
 }
 
