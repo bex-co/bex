@@ -361,6 +361,91 @@ describe("ServiceRowActions", () => {
     expect(onRun).not.toHaveBeenCalled();
   });
 
+  // w5/206: Render's row menu (`yxe`) reads the holders, not the state. It
+  // offers Resume only when a user holds the suspension and Suspend otherwise,
+  // and disables either while a billing hold has no crash loop beside it.
+  describe("by the suspension's holders", () => {
+    const held = (holders: Partial<ServiceView>): ServiceView => ({
+      ...service,
+      suspended: true,
+      ...holders,
+    });
+
+    async function openMenu(svc: ServiceView, onRun = vi.fn()) {
+      const user = userEvent.setup();
+      render(<ServiceRowActions service={svc} pending={null} onRun={onRun} />);
+      await user.click(screen.getByRole("button", { name: /^Actions for / }));
+      return { user, onRun };
+    }
+
+    it("offers Suspend on a service only a crash loop holds, and suspends it", async () => {
+      const looping = held({ crashLoopSuspended: true });
+      const { user, onRun } = await openMenu(
+        looping,
+        vi.fn().mockResolvedValue({ status: "success" }),
+      );
+
+      expect(screen.queryByRole("menuitem", { name: "Resume" })).toBeNull();
+      await user.click(screen.getByRole("menuitem", { name: "Suspend" }));
+      const confirm = await screen.findByRole("alertdialog");
+      await user.click(
+        within(confirm).getByRole("button", { name: "Suspend" }),
+      );
+      expect(onRun).toHaveBeenCalledExactlyOnceWith("suspend", looping);
+    });
+
+    it.each([
+      ["billing alone", { billingSuspended: true }, "Suspend"],
+      [
+        "a user beside billing",
+        { manuallySuspended: true, billingSuspended: true },
+        "Resume",
+      ],
+    ])(
+      "disables the item while %s holds it, though the projection allows it, with no copy of its own",
+      async (_, holders, name) => {
+        const { user, onRun } = await openMenu(held(holders));
+
+        const item = screen.getByRole("menuitem", { name });
+        expect(item).toHaveAttribute("data-disabled");
+        await user.hover(item);
+        expect(screen.queryByRole("tooltip")).toBeNull();
+        await user.click(item);
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+        expect(onRun).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ["a user", { manuallySuspended: true }],
+      [
+        "a user beside a crash loop",
+        { manuallySuspended: true, crashLoopSuspended: true },
+      ],
+      [
+        "a user beside billing and a crash loop",
+        {
+          manuallySuspended: true,
+          billingSuspended: true,
+          crashLoopSuspended: true,
+        },
+      ],
+      ["no named holder (a legacy owner's suspension)", {}],
+    ])("resumes a service %s holds", async (_, holders) => {
+      const svc = held(holders);
+      const { user, onRun } = await openMenu(
+        svc,
+        vi.fn().mockResolvedValue({ status: "success" }),
+      );
+
+      expect(screen.queryByRole("menuitem", { name: "Suspend" })).toBeNull();
+      await user.click(screen.getByRole("menuitem", { name: "Resume" }));
+      await waitFor(() =>
+        expect(onRun).toHaveBeenCalledExactlyOnceWith("resume", svc),
+      );
+    });
+  });
+
   // w4/m578: in a protected environment only an Admin may suspend or resume.
   // A Developer reads Render's reason before the click, never a 403 after it,
   // while Restart (a deploy, which Render leaves open there) stays enabled.

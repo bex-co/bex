@@ -533,9 +533,9 @@ func TestActionCapabilities_SuspendResumeReadTheResourceState(t *testing.T) {
 	})
 
 	// State is checked before protection, the order the cron branch documents
-	// and the verbs themselves take: a suspended resource cannot be suspended
-	// again whatever protection answers, so reporting a confirmation phrase for
-	// it would demand a phrase for a call that would no-op anyway.
+	// and the verbs themselves take: a service its user suspended cannot be
+	// suspended again whatever protection answers, so reporting a confirmation
+	// phrase for it would demand a phrase for a call that would no-op anyway.
 	t.Run("suspended and protected reports state, not the phrase", func(t *testing.T) {
 		asleep := managedApp("web", "srv-1")
 		asleep.Spec.Suspended = true

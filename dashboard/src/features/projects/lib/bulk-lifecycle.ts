@@ -13,7 +13,7 @@ import {
   resourceSelectionKey,
   type ResourceRow,
 } from "@/features/projects/types";
-import type { ServiceView } from "@/features/services/types";
+import { userSuspended } from "@/features/services/lib/status";
 
 export type BulkLifecycleAction = "suspend" | "resume";
 
@@ -49,7 +49,7 @@ export function lifecycleTargets(rows: ResourceRow[]): LifecycleTarget[] {
           ...base,
           kind: "service",
           suspended: row.service.suspended,
-          userSuspended: row.service.suspended && userHolds(row.service),
+          userSuspended: userSuspended(row.service),
         },
       ];
     if (row.kind === "database" && row.database) {
@@ -66,20 +66,6 @@ export function lifecycleTargets(rows: ResourceRow[]): LifecycleTarget[] {
     }
     return [];
   });
-}
-
-/** A user holds the service's suspension: `user` is among its suspenders,
- *  or none is named, which is the legacy owner's suspension (w5/m776). */
-function userHolds(
-  service: Pick<
-    ServiceView,
-    "manuallySuspended" | "billingSuspended" | "crashLoopSuspended"
-  >,
-): boolean {
-  return (
-    !!service.manuallySuspended ||
-    !(service.billingSuspended || service.crashLoopSuspended)
-  );
 }
 
 /**

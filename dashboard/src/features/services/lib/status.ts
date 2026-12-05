@@ -123,6 +123,35 @@ export function suspendedNoticeKindFor(
   return suspendedNoticeKind(suspendedBy(suspenders, billingSuspension), plan);
 }
 
+type SuspensionHolders = Pick<
+  ServiceView,
+  "suspended" | "manuallySuspended" | "billingSuspended" | "crashLoopSuspended"
+>;
+
+/**
+ * A user holds the service's suspension, so Resume may act on it: Render's
+ * `suspenders` include `User` (or the legacy `Suspended`). bex lists `user`,
+ * or names no holder for a legacy owner's suspension (w5/m776). A service
+ * only the platform holds, for billing or a crash loop, is not one.
+ */
+export function userSuspended(s: SuspensionHolders): boolean {
+  return (
+    s.suspended &&
+    (!!s.manuallySuspended || !(s.billingSuspended || s.crashLoopSuspended))
+  );
+}
+
+/**
+ * A platform hold Render's service row menu will not act past: its row
+ * menu disables Suspend and Resume while a billing hold (Billing, Monthly
+ * Quota Exceeded, Free Tier Usage Exceeded, Free Tier High Egress) holds the
+ * service with no crash loop beside it, and offers them again once one is
+ * (w5/206).
+ */
+export function platformLocked(s: SuspensionHolders): boolean {
+  return !!s.billingSuspended && !s.crashLoopSuspended;
+}
+
 /**
  * Map a wire `Service` onto the normalized ServiceView the UI renders. Accepts
  * either the list node or the detail (`server`) node — only the latter selects

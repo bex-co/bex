@@ -118,7 +118,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		}
 		return compute()
 	}
-	suspendPre, resumePre := core.LifecyclePreconditions(a.Spec.Suspended, isProtected, resume, billing)
+	suspendPre, resumePre := core.LifecyclePreconditions(a.Spec.Suspended, a.UserSuspended(), isProtected, resume, billing)
 	if resume.Allowed() && resumePre == "" {
 		// The billing holds Resume enforces after dunning, in the same
 		// order: a service the monthly Free instance hours, the included

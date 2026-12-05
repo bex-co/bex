@@ -166,26 +166,29 @@ func TestRequireResourceInActingWorkspace(t *testing.T) {
 
 // TestLifecyclePreconditions pins the order the suspend and resume verbs check
 // (w4/132, w4/m578): state first, then the protection hint for suspend and the
-// dunning gate for resume, which a caller refused resume never pays for.
+// dunning gate for resume, which a caller refused resume never pays for. A
+// suspension only the platform holds still takes a user's Suspend (w5/206).
 func TestLifecyclePreconditions(t *testing.T) {
 	allowed := Decision{Outcome: DecisionAllowed}
 	denied := Decision{Outcome: DecisionDenied, Reason: ReasonProtectedEnvironmentAdmin}
 	cases := []struct {
-		name                    string
-		suspended, protected    bool
-		resume                  Decision
-		wantSuspend, wantResume string
-		wantBilling             bool
+		name                           string
+		suspended, userHeld, protected bool
+		resume                         Decision
+		wantSuspend, wantResume        string
+		wantBilling                    bool
 	}{
-		{"running", false, false, allowed, "", PrecondNotSuspended, false},
-		{"running, protected", false, true, allowed, PrecondProtectedConfirmation, PrecondNotSuspended, false},
-		{"suspended: state wins over the protection hint", true, true, allowed, PrecondSuspended, PrecondBillingBlocked, true},
-		{"suspended, resume refused: no billing read", true, true, denied, PrecondSuspended, "", false},
+		{"running", false, false, false, allowed, "", PrecondNotSuspended, false},
+		{"running, protected", false, false, true, allowed, PrecondProtectedConfirmation, PrecondNotSuspended, false},
+		{"suspended: state wins over the protection hint", true, true, true, allowed, PrecondSuspended, PrecondBillingBlocked, true},
+		{"suspended, resume refused: no billing read", true, true, true, denied, PrecondSuspended, "", false},
+		{"only the platform holds it: suspend is ready", true, false, false, allowed, "", PrecondBillingBlocked, true},
+		{"only the platform holds it, protected: the hint", true, false, true, allowed, PrecondProtectedConfirmation, PrecondBillingBlocked, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			billed := false
-			suspendPre, resumePre := LifecyclePreconditions(tc.suspended, tc.protected, tc.resume, func() string {
+			suspendPre, resumePre := LifecyclePreconditions(tc.suspended, tc.userHeld, tc.protected, tc.resume, func() string {
 				billed = true
 				return PrecondBillingBlocked
 			})

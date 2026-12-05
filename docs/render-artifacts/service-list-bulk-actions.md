@@ -119,9 +119,29 @@ Every service (all five types: `web_service`, `private_service`, `background_wor
 | 2 | **Settings** | `<base>/settings` for services (`/services/<id>/settings`, `/static/<id>/settings`); `<base>` (`/databases/<id>`, `/keyvalue/<id>`) for Postgres and Key Value | Yes | Postgres and Key Value Settings live on their base Info/Settings route. |
 | 3 | **Move** | Opens project/environment move menu | No | Omitted on Blueprint Resources (`disableMove`); disabled with permission tooltip without move permission. |
 | 4 | **Generate Blueprint** | Navigates to `/blueprint/generate` with `{ resources: [row], source: "table row menu" }` | Yes (before Suspend/Resume) | Disabled with permission tooltip without `createBlueprint` / `can_create`. |
-| 5 | **Suspend** / **Resume** | Suspends (destructive, confirm modal) or resumes the resource | No | Gated on per-resource suspend/resume permission (admin-only in protected environments; non-user suspensions disable Resume). |
+| 5 | **Suspend** / **Resume** | Suspends (destructive, confirm modal) or resumes the resource | No | Resume only when a user holds the suspension, Suspend otherwise; gated on per-resource suspend/resume permission (admin-only in protected environments) and disabled while a billing hold has no crash loop beside it ([below](#the-row-menus-suspend-and-resume-w5206)). |
 
 Render's table row menu (`yxe`) has **no Restart** (lives in the detail header's Manual Deploy / actions menu) and **no Delete** (lives in Settings / Danger Zone).
+
+### The row menu's Suspend and Resume (w5/206)
+
+Read 2026-12-05 without sign-in from Render's public dashboard bundle: `assets/index-N7T1WV1W.js` (the row menu, found by `source:\`table row menu\``and`Service Resumed from Overview`), `assets/suspension-DoHIroC8.js`(served for the imported`suspension-BF16r15e.js`through the page's import map; the`Stuck Crashlooping`and`Free Tier High Egress`strings) and`assets/bulkResume-CwmgsFHH.js`(the per-kind resume permission,`resumeServer`). The item's rule, with the suspension chunk's helpers spelled out:
+
+- **Label:** **Resume** when the resource's `suspenders` include `User` or the legacy `Suspended`, otherwise **Suspend**. The label reads the holders, not the state: a service only the platform suspended (a crash loop, a billing hold) offers **Suspend**, whose confirm modal and `suspendService` call add the user's hold beside the platform's.
+- **Disabled** when any of these holds: the resource is a workflow; the role lacks the kind's suspend permission (`suspendServer`, …) or its resume permission (`resumeServer`, …), both are needed for either label; a platform hold Render's helper lists (`Billing`, `Monthly Quota Exceeded`, `Free Tier Usage Exceeded`, `Free Tier High Egress`, `Admin`) is among the suspenders with no `Stuck Crashlooping` beside it; a suspend or resume from this row is in flight; or the label is Resume and `Payment Method Removed` is among the suspenders.
+- **No tooltip:** the menu's items carry a title, an icon and `disabled` only. A missing permission swaps the icon for the lock (`Protected`); a platform hold leaves the icon and gives no reason.
+- **The service header** (`bulkResume`'s Suspend / Resume button) uses the same billing rule but hides the button instead of disabling it, and labels it by state: a crash-loop-only service's header offers **Resume Web Service**.
+
+| `suspenders`                            | Row menu item         |
+| --------------------------------------- | --------------------- |
+| none (running)                          | **Suspend**           |
+| `User`                                  | **Resume**            |
+| `Stuck Crashlooping`                    | **Suspend**           |
+| `Billing` (or another billing hold)     | **Suspend**, disabled |
+| `User`, `Billing`                       | **Resume**, disabled  |
+| `User`, `Stuck Crashlooping`            | **Resume**            |
+| `Billing`, `Stuck Crashlooping`         | **Suspend**           |
+| `User`, `Billing`, `Stuck Crashlooping` | **Resume**            |
 
 ### `EnvGroupsTable` (`JI`)
 
@@ -137,6 +157,7 @@ Used on `/env-groups`, Blueprint Resources, and project environments (`hiddenCol
 - GraphQL `Services`, `Databases`, `PostgresAdminApps`, and `KeyValues` list queries select `blueprintId`, matching REST and MCP without backend schema changes (`EnvGroup` has no `blueprintId` field in bex's schema yet).
 - Every `ResourceTable` and `EnvGroupsTable` column is sortable via native `<button type="button">` headers with `aria-sort` (`"ascending" | "descending" | "none"`), default `updatedAt` `descending`, null/missing values always sorted last, and remembered `localStorage` state (`bex-services-table-sort-options` and `bex-env-group-table-sort-options`) shared across Overview, project environments, Blueprint Resources, and Environment Groups.
 - Every service, Postgres, and Key Value row menu follows Render's `yxe` order: **Metrics**, **Settings**, divider, **Move** (omitted on Blueprint Resources), **Generate Blueprint**, divider, **Suspend** / **Resume** — with no Restart and no Delete in table row menus.
+- Since w5/206 a service row's last item follows Render's holders rule above: **Resume** only when a user holds the suspension (`userSuspended`, the predicate the bulk Resume uses), **Suspend** otherwise, a service only a crash loop or a billing hold suspended included, and disabled with no reason while a billing hold has no crash loop beside it (`platformLocked`). bex-api projects that Suspend ready, since the verb adds the user's hold beside the platform's. bex's billing holds are `billing` (spent Free instance hours, the included bandwidth, high egress, an unpaid invoice); bex has no `Admin` or `Payment Method Removed` suspender. Where bex-api's projection also refuses the action (a billing hold's Resume), the row keeps that reason's tooltip, as bex's row menu shows every projection reason.
 - `EnvGroupsTable` (and `ResourceTable` in `envGroupColumns` mode inside project environments) omits **Env Vars** when every listed group has 0 env vars and omits **Secret Files** when every listed group has 0 secret files.
 - Overview, project environment, and Blueprint Resources pending frames share one `ResourceTablePreviewSkeleton` matching the live table's single-line columns and heights at 1440 and 390 px.
 - Still apart: the selection toolbar sits inline above the table where Render's floats at the bottom of the viewport, and Key Value's Runtime pill reads `Valkey <major>` (bex's engine name) where Render's reads `Key Value <major>`.

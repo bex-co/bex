@@ -18,6 +18,7 @@ import type { ServiceView, LifecycleAction } from "@/features/services/types";
 import type { ProtectedActionResult } from "@/features/services/lib/protected-confirmation";
 import { ProtectedConfirmationDialog } from "@/common/components/protected-confirmation-dialog";
 import { isCron, publiclyRoutable } from "@/features/services/lib/service-type";
+import { platformLocked, userSuspended } from "@/features/services/lib/status";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import { ConfirmGateStatus } from "@/features/capabilities/components/confirm-gate-status";
 import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
@@ -66,6 +67,12 @@ export interface ServiceRowActionsProps {
  * Render's service table row menu (`yxe`, w3/m721): Metrics and Settings,
  * divider, Move (omitted on Blueprint Resources) and Generate Blueprint,
  * divider, then Suspend or Resume.
+ *
+ * The last item is Resume only when a user holds the suspension, and Suspend
+ * otherwise, a service only the platform suspended included: a Suspend there
+ * adds the user's hold beside the platform's. A billing hold with no crash
+ * loop beside it disables either, with no reason given, as Render's does
+ * (w5/206). The header notice's Resume still resumes a crash loop.
  */
 export function ServiceRowActions({
   service,
@@ -94,9 +101,10 @@ export function ServiceRowActions({
   const [checking, setChecking] = useState(false);
   const busy = pending !== null || checking;
 
-  const lifecycleAction: RowLifecycleAction = service.suspended
+  const lifecycleAction: RowLifecycleAction = userSuspended(service)
     ? "resume"
     : "suspend";
+  const locked = platformLocked(service);
   const boundAction = confirmBinding
     ? rowActionFor(confirmBinding.action)
     : null;
@@ -121,7 +129,7 @@ export function ServiceRowActions({
     (suspendConfirmOpen && !busy ? reasonFor("suspend") : undefined);
 
   function handleSelect(action: RowLifecycleAction) {
-    if (busy || reasonFor(action)) return;
+    if (busy || locked || reasonFor(action)) return;
     if (action === "suspend") {
       openConfirm("suspend");
     } else {
@@ -196,7 +204,7 @@ export function ServiceRowActions({
           />
           <DropdownMenuSeparator />
           <PermissionMenuItem
-            disabled={busy}
+            disabled={busy || locked}
             permissionReason={lifecycleReason}
             variant={lifecycleAction === "suspend" ? "destructive" : "default"}
             onSelect={() => handleSelect(lifecycleAction)}

@@ -206,6 +206,45 @@ func TestGraphQLResumeLiftsACrashLoopAndRefusesABillingHold(t *testing.T) {
 	}
 }
 
+// A suspension only the platform holds projects Suspend ready, because the
+// verb adds the user's hold beside the platform's: Render's service row menu
+// offers Suspend there, not Resume (w5/206). Once a user holds it, Suspend
+// reads suspended again, and the projection and the verb agree in each state.
+func TestSuspendIsReadyWhileOnlyThePlatformHoldsTheService(t *testing.T) {
+	ctx := context.Background()
+	month := FreeHoursMonth(time.Now())
+	crash := time.Now().UTC().Format(time.RFC3339)
+	svc, _ := newService(&recordingStore{},
+		heldApp("looping", map[string]string{core.AnnotCrashLoopSuspended: crash}),
+		heldApp("capped", map[string]string{core.AnnotFreeHoursSuspended: month}),
+	)
+	suspendRow := func(name string) core.ActionDecision {
+		t.Helper()
+		acts, err := svc.ActionCapabilities(ctx, name)
+		if err != nil {
+			t.Fatalf("ActionCapabilities(%s): %v", name, err)
+		}
+		return actionByID(t, acts, core.ActionSuspend)
+	}
+	for name, want := range map[string][]string{
+		"looping": {"user", "stuck_crashlooping"},
+		"capped":  {"billing", "user"},
+	} {
+		if got := suspendRow(name); got.Outcome != core.DecisionAllowed || got.Precondition != "" {
+			t.Fatalf("%s: suspend = %+v, want allowed and ready", name, got)
+		}
+		if _, err := svc.Suspend(ctx, name); err != nil {
+			t.Fatalf("%s: Suspend: %v", name, err)
+		}
+		if got := suspendersOf(t, svc, name); !slices.Equal(got, want) {
+			t.Fatalf("%s: suspenders = %v, want %v", name, got, want)
+		}
+		if got := suspendRow(name); got.Precondition != core.PrecondSuspended {
+			t.Fatalf("%s: suspend once a user holds it = %+v, want the suspended precondition", name, got)
+		}
+	}
+}
+
 // A user's suspension survives the platform lifting its own hold, whichever
 // came first and whatever lifts it: the month's turn, an upgrade, a card.
 func TestAUserHoldSurvivesThePlatformsLift(t *testing.T) {

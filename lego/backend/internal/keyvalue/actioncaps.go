@@ -58,7 +58,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	admin := sync.OnceValue(func() error { return s.AuthorizeKeyValueFresh(ctx, core.RelCanManage, kv) })
 	suspend, isProtected := core.RestrictedDecision("suspend", operate, protected, admin)
 	resume, _ := core.RestrictedDecision("resume", operate, protected, admin)
-	suspendPre, resumePre := core.LifecyclePreconditions(kv.Spec.Suspended, isProtected, resume, func() string {
+	suspendPre, resumePre := core.LifecyclePreconditions(kv.Spec.Suspended, kv.Spec.Suspended, isProtected, resume, func() string {
 		return s.BillingPreconditionFor(ctx, kv.Labels[core.LabelTenant])
 	})
 	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), protected, admin)

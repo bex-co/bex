@@ -236,21 +236,29 @@ func BillingPrecondition(err error) string {
 }
 
 // LifecyclePreconditions is what still blocks an allowed Suspend and Resume,
-// in the order the verbs check: the resource's own state first (a suspended
-// resource has nothing to suspend and a running one nothing to resume,
-// w4/132), then for suspend on a protected member the confirmation hint, and
-// for resume the dunning gate, read only when resume is allowed.
-func LifecyclePreconditions(suspended, protected bool, resume Decision, billing func() string) (suspendPre, resumePre string) {
+// in the order the verbs check: the resource's own state first (a running
+// resource has nothing to resume, and one a user already holds suspended
+// nothing to suspend, w4/132), then for suspend on a protected member the
+// confirmation hint, and for resume the dunning gate, read only when resume
+// is allowed. userHeld is whether a user is among the suspension's holders:
+// a service only the platform holds (billing, a crash loop) still takes a
+// user's Suspend, which adds their hold beside the platform's (w5/m776), as
+// Render's service row menu offers it (w5/206). A resource with no platform
+// hold passes userHeld = suspended.
+func LifecyclePreconditions(suspended, userHeld, protected bool, resume Decision, billing func() string) (suspendPre, resumePre string) {
+	switch {
+	case userHeld:
+		suspendPre = PrecondSuspended
+	case protected:
+		suspendPre = PrecondProtectedConfirmation
+	}
 	if !suspended {
-		if protected {
-			suspendPre = PrecondProtectedConfirmation
-		}
 		return suspendPre, PrecondNotSuspended
 	}
 	if resume.Allowed() {
 		resumePre = billing()
 	}
-	return PrecondSuspended, resumePre
+	return suspendPre, resumePre
 }
 
 // BillingPreconditionFor is the composed form every projection uses: the

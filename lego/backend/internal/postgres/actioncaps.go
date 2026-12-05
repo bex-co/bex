@@ -71,7 +71,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			restartPre = billing()
 		}
 	}
-	suspendPre, resumePre := core.LifecyclePreconditions(d.Spec.Suspended, isProtected, resume, billing)
+	suspendPre, resumePre := core.LifecyclePreconditions(d.Spec.Suspended, d.Spec.Suspended, isProtected, resume, billing)
 	if resume.Allowed() && resumePre == "" && freeExpired(d) {
 		// The verb refuses a resume the other guards pass (400
 		// POSTGRES_FREE_EXPIRED): an expired free database stays suspended
