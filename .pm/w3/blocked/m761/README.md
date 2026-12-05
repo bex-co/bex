@@ -110,7 +110,7 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 
 - **Removing the image's `WORKDIR` directory ends exec and file transfer for that sandbox**, on runc as measured above and on gVisor by its source. It is true today for any imported image with a `WORKDIR`. Closing it needs candidate C. t004 confirms it on production and files it.
 - **A `WORKDIR` that is a file**, and **`WORKDIR /`** under candidate A, as above.
-- **`USER`, the TLS variables and the required utilities of a custom image** are [w3/181](../../done/181.md), promoted to [w3/m765](../../m765/README.md). It shares `baseEntrypoint` with this milestone: an image with `USER app` runs the entrypoint as `app` today, so its `mkdir` and its record may fail there until w3/181 lands.
+- **`USER`, the TLS variables and the required utilities of a custom image** are [w3/181](../../done/181.md), promoted to [w3/m765](../m765/README.md). It shares `baseEntrypoint` with this milestone: an image with `USER app` runs the entrypoint as `app` today, so its `mkdir` and its record may fail there until w3/181 lands.
 
 ## Source + Goal linkage
 
