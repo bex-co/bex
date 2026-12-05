@@ -23,7 +23,9 @@ import type { ShellInstance } from "@/features/services/hooks/use-shell-instance
  * The Web Shell panel: Render's instance picker above the in-browser terminal
  * (w2/m55), which is always on the instance the picker shows (w1/m691). A new
  * instance opens a new terminal. With one instance the picker is read-only
- * and says why; with none there is no picker, and its row keeps its height.
+ * and says why. With none, or for a caller who may not open a shell, there
+ * is no picker, and its row keeps its height, so nothing moves when the
+ * decision or the list arrives.
  *
  * `shell` is the caller's shell decision (w4/726). The terminal mints its
  * ticket only once that allows it: a caller it refuses, such as a Developer
@@ -86,7 +88,7 @@ export function WebShellPanel({
   return (
     <div className="space-y-3">
       <div className={cn("flex h-8 items-center gap-2", TOUCH_TARGET_HEIGHT)}>
-        <InstancePicker instance={instance} disabled={refused} />
+        {refused ? null : <InstancePicker instance={instance} />}
         {canMaximize && !shown ? (
           <MaximizeButton
             surface="shell"
@@ -162,18 +164,22 @@ export function ShellRefusal({
   );
 }
 
+/**
+ * Render's picker (w1/199): the button reads "Instance {suffix}", and its
+ * label, "Select an instance", is read only by assistive technology, which
+ * names the button by both. It is not drawn for a caller who may not open a
+ * shell, as Render's is not, nor while no instance runs.
+ */
 function InstancePicker({
   instance: { instances, selected, select, refresh },
-  disabled,
 }: {
   instance: ShellInstance;
-  /** The caller may not open a shell. */
-  disabled: boolean;
 }) {
   const { t } = useTranslations();
   const labelId = useId();
+  const triggerId = useId();
   if (instances !== null && selected === null) return null;
-  const only = !disabled && instances?.length === 1;
+  const only = instances?.length === 1;
   const picker =
     selected === null ? (
       <Skeleton className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)} />
@@ -184,18 +190,27 @@ function InstancePicker({
         onOpenChange={(open) => {
           if (open) refresh();
         }}
-        disabled={disabled || only}
+        disabled={only}
       >
         <SelectTrigger
+          id={triggerId}
           size="sm"
           className={cn(
             // It gives way to Maximize on a phone (w1/m763).
             "w-[220px] min-w-0",
             only && "disabled:cursor-default disabled:opacity-100",
           )}
-          aria-labelledby={labelId}
+          aria-labelledby={`${labelId} ${triggerId}`}
         >
-          <SelectValue />
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="text-muted-foreground shrink-0">
+              {t("services.shellInstanceLabel")}
+            </span>{" "}
+            {/* Radix's value takes no class of its own. */}
+            <span className="min-w-0 truncate">
+              <SelectValue />
+            </span>
+          </span>
         </SelectTrigger>
         <SelectContent>
           {instances?.map((id) => (
@@ -208,8 +223,8 @@ function InstancePicker({
     );
   return (
     <>
-      <span id={labelId} className="text-muted-foreground shrink-0 text-sm">
-        {t("services.shellInstanceLabel")}
+      <span id={labelId} className="sr-only">
+        {t("services.shellInstancePickerLabel")}
       </span>
       <PermissionTooltip
         className="min-w-0"

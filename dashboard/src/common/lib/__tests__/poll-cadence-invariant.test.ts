@@ -22,6 +22,8 @@ const ALLOWED: Record<string, string> = {
     "a snapshot freshness bound that outlives one baseline poll, not a request",
   "features/router/page.tsx: 30_000": "a local clock tick, no network",
   "common/lib/polling.ts: 29_000": "the timeout itself",
+  "features/services/hooks/use-shell-instance.ts: 30_000":
+    "Render's floor between the Shell's re-reads of its instance list when the tab is shown again (w1/199); each needs the tab hidden and shown, so it is not a recurring request",
   "common/lib/shell-reconnect.ts: 30_000":
     "Render's cap on the wait between Shell reconnect tries, which its five tries (1 to 16 s) never reach; not a recurring request",
   "test/theme-tokens.ts: 0031308":

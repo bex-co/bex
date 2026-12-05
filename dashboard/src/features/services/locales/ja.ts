@@ -327,7 +327,13 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.shellInstanceLabel": {
     message: "インスタンス",
-    description: "Label for the web shell instance picker",
+    description:
+      "Words inside the Web Shell's instance picker, before the instance's suffix, as Render's button reads (w1/199)",
+  },
+  "services.shellInstancePickerLabel": {
+    message: "インスタンスを選択",
+    description:
+      "The Web Shell's instance picker's label, read only by assistive technology (Render's visually hidden words, w1/199)",
   },
   "services.shellInstanceOnlyOne": {
     message:

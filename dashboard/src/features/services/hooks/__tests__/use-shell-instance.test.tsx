@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { ApolloClient, InMemoryCache } from "@apollo/client";
@@ -6,7 +6,10 @@ import { ApolloProvider } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
 import { ServiceInstancesDocument } from "@/graphql/definitions";
-import { useShellInstance } from "../use-shell-instance";
+import {
+  SHOWN_RELIST_COOLDOWN_MS,
+  useShellInstance,
+} from "../use-shell-instance";
 
 vi.mock("sonner", () => ({ toast: { info: vi.fn() } }));
 
@@ -107,5 +110,72 @@ describe("useShellInstance over a real client (w1/m691)", () => {
     await waitFor(() => expect(result.current.selected).toBe("srv-a-old"));
     act(() => result.current.drop("srv-a-old"));
     await waitFor(() => expect(result.current.instances).toEqual([]));
+  });
+});
+
+// w1/199, docs/render-artifacts/shell-page.md § The list: Render's Shell reads
+// its list on load, when the picker opens, after an instance is found gone and
+// when the tab is shown again, at most once every 30 seconds. It is not polled.
+describe("when useShellInstance reads its list (w1/199)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const shown = () =>
+    act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  it("reads it again only when the tab is shown, at most once every 30 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    visibility.mockReturnValue("visible");
+    // Each read takes the next list: one the page has no reason to make
+    // would show the next one early.
+    const { result } = setup([
+      read("srv-a-one"),
+      read("srv-a-one", "srv-a-two"),
+      read("srv-a-three"),
+    ]);
+    await waitFor(() =>
+      expect(result.current.instances).toEqual(["srv-a-one"]),
+    );
+
+    // Shown again before 30 seconds have passed since the page opened.
+    await wait(10_000);
+    await shown();
+    expect(result.current.instances).toEqual(["srv-a-one"]);
+
+    // A minute on, with no poll in between.
+    await wait(60_000);
+    expect(result.current.instances).toEqual(["srv-a-one"]);
+
+    // A hidden tab reads nothing.
+    visibility.mockReturnValue("hidden");
+    await shown();
+    expect(result.current.instances).toEqual(["srv-a-one"]);
+
+    visibility.mockReturnValue("visible");
+    await shown();
+    await waitFor(() =>
+      expect(result.current.instances).toEqual(["srv-a-one", "srv-a-two"]),
+    );
+
+    // Not again within 30 seconds of that read.
+    await wait(SHOWN_RELIST_COOLDOWN_MS - 1_000);
+    await shown();
+    expect(result.current.instances).toEqual(["srv-a-one", "srv-a-two"]);
+
+    await wait(1_000);
+    await shown();
+    await waitFor(() =>
+      expect(result.current.instances).toEqual(["srv-a-three"]),
+    );
   });
 });

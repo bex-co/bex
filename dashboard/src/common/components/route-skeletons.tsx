@@ -4180,10 +4180,9 @@ export function ServiceShellCardsSkeleton({
         </ShellHeader>
         <CardContent>
           <div className="space-y-3">
+            {/* Render's frame draws the picker alone: its words are inside
+                the button (w1/199). */}
             <div className="flex items-center gap-2">
-              <span className="relative shrink-0 text-sm">
-                <ReservedText>{t("services.shellInstanceLabel")}</ReservedText>
-              </span>
               <Skeleton
                 className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)}
               />

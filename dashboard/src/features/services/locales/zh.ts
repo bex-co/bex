@@ -318,7 +318,13 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.shellInstanceLabel": {
     message: "实例",
-    description: "Label for the web shell instance picker",
+    description:
+      "Words inside the Web Shell's instance picker, before the instance's suffix, as Render's button reads (w1/199)",
+  },
+  "services.shellInstancePickerLabel": {
+    message: "选择实例",
+    description:
+      "The Web Shell's instance picker's label, read only by assistive technology (Render's visually hidden words, w1/199)",
   },
   "services.shellInstanceOnlyOne": {
     message: "此服务只有一个实例。扩容后，你可以通过 SSH 连接到不同的实例。",

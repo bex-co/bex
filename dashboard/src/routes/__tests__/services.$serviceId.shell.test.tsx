@@ -418,6 +418,7 @@ describe("the Shell page's ssh command", () => {
     ).toBeInTheDocument();
     expect(instances.asked).toHaveBeenLastCalledWith("srv-example", {
       skip: true,
+      poll: false,
     });
     expect(onInstanceChange).not.toHaveBeenCalled();
   });
@@ -479,6 +480,7 @@ describe("a Free service's Shell (w1/m693)", () => {
     expect(vi.mocked(useShellGate)).toHaveBeenLastCalledWith("srv-example");
     expect(instances.asked).toHaveBeenLastCalledWith("srv-example", {
       skip: true,
+      poll: false,
     });
     expect(screen.queryByTestId("web-shell-terminal")).toBeNull();
     expect(screen.queryByText(/^ssh /)).toBeNull();

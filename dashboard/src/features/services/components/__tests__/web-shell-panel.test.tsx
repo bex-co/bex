@@ -7,7 +7,8 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n, { ensureLanguage } from "@/i18n/init";
 import { WebShellPanel } from "@/features/services/components/web-shell-panel";
 import type { ShellGate } from "@/features/services/hooks/use-shell-gate";
 import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
@@ -141,7 +142,8 @@ function Panel({
 }
 
 const target = () => screen.getByTestId("terminal-target").textContent;
-const picker = () => screen.getByRole("combobox", { name: "Instance" });
+const picker = () =>
+  screen.getByRole("combobox", { name: /^Select an instance/ });
 
 beforeEach(() => {
   lists("pod01", "pod02");
@@ -322,6 +324,46 @@ describe("the Shell's instance", () => {
   });
 });
 
+// w1/199, docs/render-artifacts/shell-page.md § The picker: Render's button
+// reads "Instance {suffix}", and its label "Select an instance" is visually
+// hidden; the button is named by both.
+describe("the picker's words", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it.each([
+    ["en", "Select an instance", "Instance"],
+    ["de", "Instanz auswählen", "Instanz"],
+    ["es", "Selecciona una instancia", "Instancia"],
+    ["ja", "インスタンスを選択", "インスタンス"],
+    ["ko", "인스턴스 선택", "인스턴스"],
+    ["pt", "Selecione uma instância", "Instância"],
+    ["ru", "Выберите инстанс", "Инстанс"],
+    ["zh", "选择实例", "实例"],
+  ])(
+    "reads %s's words inside the button, as Render's does",
+    async (lang, label, words) => {
+      await ensureLanguage(lang);
+      await i18n.changeLanguage(lang);
+      render(<Panel />);
+      const button = screen.getByRole("combobox");
+      expect(button).toHaveTextContent(`${words} pod01`);
+      // The words are the button's own, not a label beside it.
+      expect(button).toContainElement(screen.getByText(words));
+      expect(screen.getByText(words)).toHaveClass("text-muted-foreground");
+      // Its label is read only by assistive technology, which names the
+      // button by the label and then by what it reads, as Render's does.
+      const hidden = screen.getByText(label);
+      expect(hidden).toHaveClass("sr-only");
+      expect(button).toHaveAttribute(
+        "aria-labelledby",
+        `${hidden.id} ${button.id}`,
+      );
+    },
+  );
+});
+
 const NOTICE = (unavailable: string, connected: string) =>
   [
     `${unavailable} is not available.`,
@@ -476,7 +518,14 @@ describe("WebShellPanel's shell decision", () => {
       "data-shell-box",
       "page",
     );
-    expect(picker()).toBeDisabled();
+    // Render draws no picker for them (w1/199). Its row keeps its height,
+    // so the box does not move when the decision arrives.
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText("Select an instance")).toBeNull();
+    expect(
+      screen.getByTestId("web-shell-refused").closest(".space-y-3")
+        ?.firstElementChild,
+    ).toHaveClass("h-8");
     // Nothing is connected, so nothing says it is.
     expect(toasts.info).not.toHaveBeenCalled();
   });
@@ -673,10 +722,15 @@ describe("WebShellPanel's Maximize", () => {
   it("keeps one instance's picker beside it on a phone", () => {
     lists("pod01");
     render(<Panel />);
-    // The read-only picker's tooltip wrapper gives way, the label does not.
+    // The read-only picker's tooltip wrapper gives way, and inside it the
+    // suffix does before the words in front of it.
     expect(picker().closest("span[tabindex]")).toHaveClass("min-w-0");
     expect(picker()).toHaveClass("min-w-0");
     expect(screen.getByText("Instance")).toHaveClass("shrink-0");
+    expect(screen.getByText("pod01").parentElement).toHaveClass(
+      "min-w-0",
+      "truncate",
+    );
     expect(maximize()).toBeEnabled();
   });
 });

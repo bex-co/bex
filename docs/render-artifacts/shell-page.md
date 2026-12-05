@@ -46,22 +46,22 @@ It is not shown when there is no instance to move to. An instance found gone tha
 
 ## bex (w1/m691)
 
-The Shell follows every rule above (`use-shell-instance.ts`, `lib/shell-instance.ts`, `web-shell-panel.tsx`), except as listed here. [w1/199](../../.pm/w1/199.md) asks the user about the rows marked †.
+The Shell follows every rule above (`use-shell-instance.ts`, `lib/shell-instance.ts`, `web-shell-panel.tsx`), except as listed here. [w1/199](../../.pm/w1/blocked/199.md) asks the user about the rows marked †.
 
 | Point | bex | Why |
 | --- | --- | --- |
 | What counts as running † | `serviceInstances`' `acceptsShell`: a Ready pod of the release that serves, the rule the SSH gateway applies. | During a deploy the new release's pods are Ready before they serve, and bex lists newest first. The gateway refuses them ([ADR035 § Sessions across a deploy](../ADR035-ssh.md#sessions-across-a-deploy-w4m352)), so Render's filter alone would open each Shell on one refused instance after another. |
 | Keeping the selected instance † | It is kept while its pod is listed, even if it stops accepting a shell. The gateway decides when a live session ends. | bex's "running" also needs a passing health check. One failed check must not end a session that its pod still serves. |
-| When the list is read † | On load, when the picker opens, after an instance is found gone, and every 25 seconds while the tab is visible. Nothing extra is read when the tab is shown again. | bex's pages poll (`RESOURCE_POLL_INTERVAL_MS`). A change therefore shows sooner than on Render. So does Render's move from a shell that names no instance, such as one opened after a failed first read, to the first instance in the list, which starts a new session. |
 | What the gateway says | When the instance a ticket names is gone, the gateway gives the reason `instance_gone`, both at connect and when a live session's pod stops. Both count as Render's `instance not found`. | The ticket does not check that the pod exists; the gateway does, once. Render's reconnect reaches the same rule. bex's is [w1/m692](../../.pm/w1/blocked/m692/README.md). |
 | Text from the URL † | Text that cannot be part of an instance id names none. The `ssh` command names only an instance the server listed. | A link could otherwise put its own words in the toast, or into a command a user copies. |
 | The URL † | Also follows a service scaled past one instance, and one that names another instance while the page is open. | The URL always names the instance on screen. Render changes it only when the selection changes. |
-| A caller who may not open a shell † | The picker is disabled, and no toast is shown. | Render draws no picker there but still shows the toast, though nothing is connected. |
-| The label † | "Instance" beside the picker, which shows the suffix. | As [w4/501](../../.pm/w4/done/501.md) named it. |
+| A caller who may not open a shell † | No toast is shown. As on Render, no picker is drawn; its row stays empty above the refusal. | Render shows the toast though nothing is connected. The row is drawn before the shell decision answers, so keeping it means nothing moves when a refusal arrives. |
 
 Every form of the URL opens its instance: `/services/{id}/shell/{suffix}`, the same with the whole id, Render's `/web/{id}/shell/{suffix}` (and `pserv`, `worker`), and the older `?instance={instance id}`, which is moved into the path. Whatever the URL names is read as an instance of the service in it, so another service's id is only an instance that is not available. Since w4/m736 an instance id ends in Render's 5-character slug, which the picker shows as logs and metrics do. An older or longer form, such as the 20-character id an old link or a stored event carries, opens the listed instance whose id it begins, as the gateway reads it (ADR035 step 5); a shorter form two instances share names neither. The server checks this again: a ticket for another service's instance is refused, and the gateway matches only the service's own pods.
 
-**Filed, not matched here:** the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/199.md)). The terminal's size and Maximize were matched by [w1/m763](../../.pm/w1/done/m763/README.md) (§ Size and Maximize), and the header with its one-line `ssh` command by [w1/198](../../.pm/w1/done/198.md) (§ The header). A Free service's dialog is § Free plan.
+**Matched since (w1/199, 2026-12-05):** the picker's words, as Render's: the button reads "Instance {suffix}", and "Select an instance" is its visually hidden label, in all eight languages, and the route's frame draws the picker alone. The list is read as Render reads it (§ The list): no longer polled, and read again when the tab is shown, at most once every 30 seconds, counted from when the page opened. A caller who may not open a shell gets no picker.
+
+**Filed, not matched here:** the differences marked †, which are the user's to keep or match ([w1/199](../../.pm/w1/blocked/199.md)). The terminal's size and Maximize were matched by [w1/m763](../../.pm/w1/done/m763/README.md) (§ Size and Maximize), and the header with its one-line `ssh` command by [w1/198](../../.pm/w1/done/198.md) (§ The header). A Free service's dialog is § Free plan.
 
 ## The header (w1/198)
 

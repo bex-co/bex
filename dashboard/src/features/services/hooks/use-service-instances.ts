@@ -23,10 +23,13 @@ export interface ServiceInstance {
  * A read that fails keeps the last list, as Render's does: the Shell's open
  * session is on one of these, and a failed read says nothing about it.
  * `answered` turns true with the first read, even one that failed.
+ *
+ * `poll: false` reads it only when the caller asks, as Render's Shell does
+ * (w1/199).
  */
 export function useServiceInstances(
   id: string,
-  { skip = false }: { skip?: boolean } = {},
+  { skip = false, poll = true }: { skip?: boolean; poll?: boolean } = {},
 ) {
   const { data, loading, refetch } = useQuery(ServiceInstancesDocument, {
     variables: { id },
@@ -34,7 +37,7 @@ export function useServiceInstances(
     skip,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
+    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : undefined,
     skipPollAttempt: skipPollWhenHidden,
   });
 

@@ -39,6 +39,9 @@ export interface ShellInstance {
  * - The instance the Shell is on stays while it is listed, even when it stops
  *   accepting a shell, such as for one failed health check. The gateway
  *   decides when a live session ends, and `drop` then moves the Shell.
+ * - The list is read when the page opens, when the picker opens, after an
+ *   instance is found gone, and when the tab is shown again, at most once
+ *   every 30 seconds. It is not polled, as Render's is not (w1/199).
  */
 export function useShellInstance({
   serviceId,
@@ -61,7 +64,9 @@ export function useShellInstance({
   const { t } = useTranslations();
   const { listed, answered, refetch } = useServiceInstances(serviceId, {
     skip,
+    poll: false,
   });
+  useRelistWhenShown(refetch, !skip);
   const [state, setState] = useState(NO_SHELL_INSTANCE);
   const [gone, setGone] = useState<readonly string[]>([]);
   const [relisting, setRelisting] = useState(false);
@@ -133,4 +138,35 @@ export function useShellInstance({
     },
     refresh: () => void refetch().catch(() => undefined),
   };
+}
+
+/** Render's floor between two of the Shell's reads of its list when the tab
+ *  is shown again, counted from when the page opened (w1/199). */
+export const SHOWN_RELIST_COOLDOWN_MS = 30_000;
+
+/**
+ * Reads the list again when the tab is shown, as Render's Shell does: at most
+ * once every `SHOWN_RELIST_COOLDOWN_MS`, counted from the last such read or
+ * from when the page opened, and never while one of these reads is out.
+ */
+function useRelistWhenShown(refetch: () => Promise<unknown>, enabled: boolean) {
+  const relist = useEffectEvent(refetch);
+  useEffect(() => {
+    if (!enabled) return;
+    let last = Date.now();
+    let reading = false;
+    const onShown = () => {
+      if (document.visibilityState !== "visible" || reading) return;
+      if (Date.now() - last < SHOWN_RELIST_COOLDOWN_MS) return;
+      last = Date.now();
+      reading = true;
+      void relist()
+        .catch(() => undefined)
+        .finally(() => {
+          reading = false;
+        });
+    };
+    document.addEventListener("visibilitychange", onShown);
+    return () => document.removeEventListener("visibilitychange", onShown);
+  }, [enabled]);
 }
