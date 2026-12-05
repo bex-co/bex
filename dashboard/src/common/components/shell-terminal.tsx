@@ -16,7 +16,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
-import { ShellFrame } from "@/common/components/shell-frame";
+import { ShellFrame, STATUS_LINE_CLASS } from "@/common/components/shell-frame";
 import { Button } from "@/common/components/ui/button";
 import {
   type Translate,
@@ -740,7 +740,12 @@ function StatusBarContent({
     return (
       <>
         {TONE_ICONS[bar.tone]}
-        <p className="min-w-0 flex-1">{bar.line}</p>
+        {/* A line longer than the bar's two lines, such as a named end in
+            German on a phone, is clamped there (w1/200): its tooltip and
+            assistive technology still read all of it. */}
+        <p className={STATUS_LINE_CLASS} title={bar.line}>
+          {bar.line}
+        </p>
         {/* On a phone the label would leave the line a narrow column (a
             Russian end line took 15 rows), so the button keeps only its
             icon there, and the label stays its accessible name. */}
@@ -774,7 +779,7 @@ function StatusBarContent({
           />
         )}
       </span>
-      <p className="min-w-0 flex-1">{t(copy[bar.kind])}</p>
+      <p className={STATUS_LINE_CLASS}>{t(copy[bar.kind])}</p>
     </>
   );
 }

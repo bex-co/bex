@@ -1,5 +1,6 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ServiceShellCardsSkeleton } from "@/common/components/route-skeletons";
 import { WebShellTerminal } from "@/features/services/components/web-shell-terminal";
 import i18n, { switchLanguage } from "@/i18n/init";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -185,6 +186,73 @@ describe("WebShellTerminal", () => {
     expect(screen.getByRole("status").parentElement).toHaveAttribute(
       "data-shell-box",
       "page",
+    );
+  });
+
+  // w1/200: the route's frame and the terminal reserve the same space for the
+  // box and its bar at every step, so a status that comes, goes or wraps
+  // moves neither the page nor the terminal's bottom.
+  it("keeps its frame's box and bar at every step, with a long line clamped", async () => {
+    const space = (box: Element) => ({
+      box: box.className,
+      height: (box as HTMLElement).style.height,
+      terminal: box.firstElementChild!.className,
+      bar: box.querySelector(':scope > [role="status"]')!.className,
+    });
+    const frame = render(
+      <ServiceShellCardsSkeleton access={{ eligible: true }} />,
+    );
+    const reserved = space(
+      frame.container.querySelector('[data-shell-box="page"]')!,
+    );
+    frame.unmount();
+    // A height of its own, not a least one its line can outgrow.
+    expect(reserved.bar.split(" ")).toEqual(
+      expect.arrayContaining([
+        "h-[49px]",
+        "max-lg:h-[61px]",
+        "pointer-coarse:h-[61px]",
+      ]),
+    );
+    expect(reserved.bar).not.toMatch(/min-h-/);
+
+    render(<WebShellTerminal serviceId="srv-x" />);
+    const status = () => screen.getByRole("status");
+    const step = (line: string) => {
+      expect(status()).toHaveTextContent(line);
+      expect(space(status().parentElement!)).toEqual(reserved);
+      // At most the bar's two lines, whatever the language or the width.
+      expect(within(status()).getByText(line)).toHaveClass("line-clamp-2");
+    };
+    await advance();
+    step("Connecting to a running instance…");
+    await live();
+    step("Connected");
+    await act(async () => lastSocket().drop(1006));
+    step("Reconnecting…");
+    await advance(1000);
+    await live();
+    const ineligible =
+      "This service no longer has shell access (its plan or type changed), which ended this session.";
+    await act(async () =>
+      lastSocket().frame({ type: "error", reason: "ineligible" }),
+    );
+    step(ineligible);
+    // A clamped line's tooltip holds all of it.
+    expect(within(status()).getByText(ineligible)).toHaveAttribute(
+      "title",
+      ineligible,
+    );
+
+    createShellSession.mockRejectedValueOnce(
+      new ShellUnavailableError("web shell transport not configured"),
+    );
+    await act(async () => {
+      screen.getByRole("button", { name: "Start a new shell" }).click();
+    });
+    await advance();
+    step(
+      "The in-browser shell isn't enabled on this platform. Use the SSH command below instead.",
     );
   });
 

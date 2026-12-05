@@ -17,10 +17,14 @@ const ESTIMATE_CLASS: Record<ShellBoxSize, string> = {
   sample: "h-[300px]",
 };
 
+/** A status bar's line: at most the two lines its bar holds (w1/200). */
+export const STATUS_LINE_CLASS = "line-clamp-2 min-w-0 flex-1 break-words";
+
 /**
  * The service Shell's terminal box (w1/m692): the terminal over Render's
  * status bar, in one box, so a status that comes, goes or wraps never moves
- * the page. The terminal, the waits before it opens, the refusal in its place
+ * the page, nor, as the bar's height is fixed (w1/200), the terminal's
+ * bottom. The terminal, the waits before it opens, the refusal in its place
  * and the route's loading frames all draw this box, so each has the same
  * outer size. It imports no xterm.js, so the loading frame can draw it.
  *
@@ -58,12 +62,13 @@ export function ShellFrame({
     >
       <div className="relative min-h-0 flex-1">{children}</div>
       {bar !== false && (
-        // Tall enough, border included, for the "Start a new shell" button
-        // (44 px on touch layouts) beside two lines, in every state, so the
-        // terminal keeps its rows when the button comes.
+        // One height in every state and in the frames (w1/200), border
+        // included: two lines beside the "Start a new shell" button (44 px on
+        // touch layouts), so the terminal keeps its rows whatever the bar
+        // says. Its line is clamped to those two lines (`STATUS_LINE_CLASS`).
         <div
           role="status"
-          className="flex min-h-[49px] shrink-0 items-center gap-3 border-t border-neutral-800 px-3 py-2 text-sm text-neutral-200 max-lg:min-h-[61px] pointer-coarse:min-h-[61px]"
+          className="flex h-[49px] shrink-0 items-center gap-3 border-t border-neutral-800 px-3 py-1 text-sm text-neutral-200 max-lg:h-[61px] pointer-coarse:h-[61px]"
         >
           {bar}
         </div>
