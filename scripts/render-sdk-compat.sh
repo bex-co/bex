@@ -8,10 +8,14 @@ set -euo pipefail
 #
 # Required:
 #   BEX_API_URL           bex-api origin, e.g. https://api.bex.co (no /v1)
-#   RENDER_API_KEY        a bex bearer token for the workspace
+#   RENDER_API_KEY        a bex bearer token (an API key or an OAuth token) for
+#                         the workspace
 #   RENDER_WORKSPACE_ID   the workspace (tea-…) to create the fixture sandbox in
 # Optional:
 #   SDK_COMPAT_ONLY=python|typescript   run one SDK
+#   SDK_COMPAT_PYTHON                   the interpreter for the Python SDK, 3.11
+#                                       or newer as render-sdk requires
+#                                       (default python3)
 #   SDK_COMPAT_IMAGE                    public linux/amd64 Alpine image to
 #                                       import, with a WORKDIR it holds
 #                                       (default docker.io/library/caddy:2-alpine)
@@ -20,9 +24,10 @@ set -euo pipefail
 #                                       and resume through the Python SDK
 #   SDK_COMPAT_TRACE=1                  print each failure's traceback
 #
-# Walks every sandbox method of both SDKs (see the scenario files): creates
-# short-lived deny-all sandboxes, a sandbox group and an imported image, and
-# removes them all at the end.
+# Walks every sandbox method of both SDKs and every typed error bex can raise
+# (see the scenario files): creates short-lived deny-all sandboxes, two sandbox
+# groups, two imported images, snapshots, credentials and a project with two
+# environments, and removes them all at the end.
 
 cd "$(dirname "$0")/.."
 : "${BEX_API_URL:?set BEX_API_URL to the bex-api origin}"
@@ -30,8 +35,8 @@ cd "$(dirname "$0")/.."
 : "${RENDER_WORKSPACE_ID:?set RENDER_WORKSPACE_ID to the fixture workspace}"
 export BEX_API_URL="${BEX_API_URL%/}"
 
-python_sdk_version=1.8.0
-typescript_sdk_version=1.8.0
+python_sdk_version=1.13.0
+typescript_sdk_version=1.13.0
 only="${SDK_COMPAT_ONLY:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -39,7 +44,12 @@ status=0
 
 if [ -z "$only" ] || [ "$only" = python ]; then
   echo "==> Render Python SDK render-sdk==$python_sdk_version"
-  python3 -m venv "$work/venv"
+  python="${SDK_COMPAT_PYTHON:-python3}"
+  if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "render-sdk $python_sdk_version needs Python 3.11 or newer, and $python is $("$python" -V 2>&1); set SDK_COMPAT_PYTHON to one" >&2
+    exit 2
+  fi
+  "$python" -m venv "$work/venv"
   "$work/venv/bin/pip" install --quiet --disable-pip-version-check "render-sdk==$python_sdk_version"
   "$work/venv/bin/python" -I scripts/render-sdk-compat/scenario.py || status=$((status + $?))
 fi

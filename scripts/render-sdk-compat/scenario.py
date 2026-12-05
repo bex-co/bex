@@ -1,9 +1,12 @@
 """Drive bex sandboxes with the unmodified Render Python SDK (w32/m284).
 
 Walks every sandbox method of the sync client, the async client's core path,
-the generated execution and image-list calls, and the typed errors. Each step
-prints `PASS <step>` or `FAIL <step>: <error>`; the exit status is the number
-of failed steps. Every sandbox and group it creates is removed at the end.
+the generated execution, image-list and credential calls, and every typed
+error a situation on bex can raise (the `codes` of
+lego/backend/internal/sandbox/testdata/sdk-v1.10.0-contract.json; w22/033).
+Each step prints `PASS <step>` or `FAIL <step>: <error>`; the exit status is
+the number of failed steps. Every sandbox, group, image and project it creates
+is removed at the end.
 Reads RENDER_API_KEY (a bex bearer token), RENDER_WORKSPACE_ID, BEX_API_URL
 (the bare origin; the SDK appends /v1 itself) and, optionally,
 SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose WORKDIR
@@ -22,11 +25,15 @@ import warnings
 
 from render import Render, RenderAsync
 from render.client.errors import ClientError
-# render.sandbox, which SDK v1.10.0 made the supported path
-# (render.experimental.sandbox is deprecated there), exports every name below
-# at the top level since v1.8.0 as well (w22/m445).
+# render.sandbox is the supported path since SDK v1.10.0
+# (render.experimental.sandbox is deprecated there; w22/m445).
 from render.sandbox import (
+    CredentialInjection,
+    CredentialNotFoundError,
+    ImageInUseError,
     ImageNotFoundError,
+    ImageNotReadyError,
+    SandboxEndedError,
     SandboxExecExit,
     SandboxExecOutput,
     SandboxFileNotFoundError,
@@ -35,6 +42,7 @@ from render.sandbox import (
     SnapshotNotFoundError,
     SnapshotNotReadyError,
 )
+from render.public_api.api.projects_environments import create_project, delete_project
 from render.public_api.api.sandboxes import (
     create_sandbox_group_credential,
     delete_sandbox_group_credential,
@@ -48,6 +56,8 @@ from render.public_api.api.sandboxes import (
     update_sandbox_group_credential,
 )
 from render.public_api.models import (
+    ProjectPOSTEnvironmentInput,
+    ProjectPOSTInput,
     SandboxCredentialCreate,
     SandboxCredentialInjection,
     SandboxCredentialInjectionType,
@@ -58,6 +68,7 @@ from render.public_api.models import (
 failures = 0
 created = []
 groups = []
+projects = []
 run = secrets.token_hex(3)
 # The imported image has a WORKDIR it holds, so its sandbox shows where a
 # custom image's commands start (w3/m761): caddy's is /srv, on Alpine.
@@ -65,6 +76,8 @@ image_source = os.environ.get("SDK_COMPAT_IMAGE", "docker.io/library/caddy:2-alp
 image_workdir = os.environ.get("SDK_COMPAT_IMAGE_WORKDIR", "/srv")
 image_name = f"sdk-compat-{run}"
 missing_snapshot = "snp-d0000000000000000000"
+missing_sandbox = "sbx-d0000000000000000000"
+missing_image = "sbb-d0000000000000000000"
 
 
 def step(name, fn):
@@ -79,11 +92,13 @@ def step(name, fn):
             traceback.print_exc()
 
 
-def raises(error_class, fn):
-    """The call must raise error_class; returns what it said."""
+def raises(error_class, fn, code=None):
+    """The call must raise error_class, with code when one is given; returns
+    what it said."""
     try:
         fn()
     except error_class as exc:
+        assert code is None or exc.code == code, (exc.code, str(exc))
         return f"{type(exc).__name__}: {exc}"
     raise AssertionError(f"expected {error_class.__name__}")
 
@@ -131,7 +146,7 @@ def create():
     box = sandboxes.create(
         name=state["name"],
         plan="1c-2g",
-        timeout_seconds=900,
+        timeout_seconds=1800,
         idle_timeout_seconds=300,
         network_policy="deny-all",
         env={"SDK_COMPAT_ENV": "env-ok"},
@@ -139,7 +154,7 @@ def create():
     created.append(box.id)
     state["id"] = box.id
     assert box.name == state["name"], box.name
-    assert (box.plan, box.timeout_seconds, box.idle_timeout_seconds) == ("1c-2g", 900, 300), box
+    assert (box.plan, box.timeout_seconds, box.idle_timeout_seconds) == ("1c-2g", 1800, 300), box
     assert box.network_policy.type == "deny-all", box.network_policy
     return box.id
 
@@ -249,7 +264,28 @@ def executions():
 
 
 def unknown_sandbox():
-    return raises(SandboxNotFoundError, lambda: sandboxes.from_id("sbx-d0000000000000000000"))
+    said = raises(SandboxNotFoundError, lambda: sandboxes.from_id(missing_sandbox))
+    # v1.11.0 added suspend; both document the class for an id never valid.
+    raises(SandboxNotFoundError, lambda: sandboxes.terminate(missing_sandbox))
+    raises(SandboxNotFoundError, lambda: sandboxes.suspend(missing_sandbox))
+    return f"from_id, terminate and suspend: {said}"
+
+
+def suspend():
+    # v1.11.0: suspend returns once the suspension starts, and again while
+    # the sandbox is suspending or suspended; the next connection resumes it.
+    sandboxes.suspend(state["id"])
+    sandboxes.suspend(state["id"])
+    deadline = time.monotonic() + 300
+    while (status := sandboxes.from_id(state["id"]).status) != "suspended":
+        assert status in ("running", "suspending"), status
+        assert time.monotonic() < deadline, f"still {status} after 5 minutes"
+        time.sleep(3)
+    sandboxes.suspend(state["id"])
+    started = time.monotonic()
+    out, code = run_command(state["id"], "printf resumed")
+    assert (out, code) == ("resumed", 0), (out, code)
+    return f"suspended, suspend again returns, exec resumed it in {time.monotonic() - started:.0f}s"
 
 
 def terminate():
@@ -261,15 +297,16 @@ def terminate():
 
 
 def ended(fn):
-    # Render's pinned contract: a connect-token mint for a terminated or errored
-    # sandbox answers 409 sandbox_not_running (SDK v1.8.0 has no class for it).
+    # A connect-token mint for an ended sandbox answers 409 sandbox_not_running;
+    # since v1.9.0 the SDK reads the sandbox and raises SandboxEndedError,
+    # "<action> failed: sandbox <id> was terminated at <time>".
     try:
         fn()
-    except ClientError as exc:
-        # The SDK's sandbox helpers name the status in the message only.
+    except SandboxEndedError as exc:
         said = str(exc)
-        assert "status 409" in said and "sandbox_not_running" in said and "terminated at" in said, said
-        return f"{type(exc).__name__} 409 sandbox_not_running"
+        assert (exc.status_code, exc.code, exc.sandbox_status) == (409, "sandbox_not_running", "terminated"), (exc.status_code, exc.code, exc.sandbox_status)
+        assert f"sandbox {state['id']} was terminated at " in said, said
+        return f"SandboxEndedError 409 sandbox_not_running: {said}"
     raise AssertionError("an ended sandbox did not refuse")
 
 
@@ -279,7 +316,19 @@ def exec_after_terminate():
 
 def copy_after_terminate():
     with tempfile.TemporaryDirectory() as tmp:
+        write(os.path.join(tmp, "in"), "late\n")
+        ended(lambda: sandboxes.copy_to(state["id"], os.path.join(tmp, "in"), "/tmp/sdk-compat.txt"))
         return ended(lambda: sandboxes.copy_from(state["id"], "/tmp/sdk-compat.txt", os.path.join(tmp, "x")))
+
+
+def suspend_after_terminate():
+    # Not running: a ClientError with code sandbox_not_running (v1.11.0).
+    try:
+        sandboxes.suspend(state["id"])
+    except ClientError as exc:
+        assert (exc.status_code, exc.code) == (409, "sandbox_not_running"), (exc.status_code, exc.code, str(exc))
+        return f"{type(exc).__name__} 409 sandbox_not_running"
+    raise AssertionError("a terminated sandbox was suspended")
 
 
 def suspend_resume():
@@ -333,6 +382,38 @@ def update_group():
     return "concurrencyLimit=3"
 
 
+def group_environment():
+    # v1.10.0: create_group(environment_id=…) and set_group_environment(),
+    # on a second group in a disposable project with two environments.
+    resp = create_project.sync_detailed(
+        client=sandboxes.client,
+        body=ProjectPOSTInput(
+            name=f"sdk-compat-{run}",
+            owner_id=owner,
+            environments=[ProjectPOSTEnvironmentInput(name="a"), ProjectPOSTEnvironmentInput(name="b")],
+        ),
+    )
+    assert resp.status_code == 201, (resp.status_code, resp.content[:200])
+    projects.append(resp.parsed.id)
+    env_a, env_b = resp.parsed.environment_ids
+    group = sandboxes.create_group(f"{state['name']}-env", environment_id=env_a)
+    groups.append(group.id)
+    assert group.environment_id == env_a, group
+    assert sandboxes.get_group(group.id).environment_id == env_a
+    moved = sandboxes.set_group_environment(group.id, env_b)
+    assert moved.environment_id == env_b, moved
+    cleared = sandboxes.set_group_environment(group.id, None)
+    assert cleared.environment_id is None, cleared
+    # Clearing a group in no environment returns it unchanged.
+    assert sandboxes.set_group_environment(group.id, None).environment_id is None
+    sandboxes.delete_group(group.id)
+    groups.remove(group.id)
+    gone = delete_project.sync_detailed(resp.parsed.id, client=sandboxes.client)
+    assert gone.status_code == 204, (gone.status_code, gone.content[:200])
+    projects.remove(resp.parsed.id)
+    return "created in A, moved to B, cleared, cleared again"
+
+
 def set_default_unchanged():
     # Setting the current default returns it unchanged: no workspace change.
     group = sandboxes.set_default_group(state["default_group"])
@@ -345,7 +426,7 @@ def delete_default_refused():
 
 
 def create_in_group():
-    box = sandboxes.create(sandbox_group_id=state["group"], plan="1c-2g", timeout_seconds=600, network_policy="deny-all", wait=True)
+    box = sandboxes.create(sandbox_group_id=state["group"], plan="1c-2g", timeout_seconds=1200, network_policy="deny-all", wait=True)
     created.append(box.id)
     state["grouped"] = box.id
     assert box.sandbox_group_id == state["group"] and box.status == "running", box
@@ -380,9 +461,57 @@ def image_list():
     return f"{len(ids)} listed"
 
 
+def image_not_ready():
+    # A second name, imported now: a create naming it while the import runs
+    # is refused, and it succeeds afterwards.
+    name = f"{image_name}-2"
+    image = sandboxes.images.import_(sandbox_group_id=state["group"], name=name, source=image_source)
+    state["image2"] = image.id
+    said = raises(
+        ImageNotReadyError,
+        lambda: sandboxes.create(sandbox_group_id=state["group"], image=name, network_policy="deny-all"),
+        code="build_not_succeeded",
+    )
+    sandboxes.images.wait_until_ready(sandbox_group_id=state["group"], image_id=image.id, timeout_seconds=600)
+    return said
+
+
+def images_list():
+    group = state["group"]
+    newest_first = [i.id for i in sandboxes.images.list(sandbox_group_id=group).images]
+    assert newest_first.index(state["image2"]) < newest_first.index(state["image"]), newest_first
+    named = [i.id for i in sandboxes.images.list(sandbox_group_id=group, name=image_name).images]
+    assert named == [state["image"]], named
+    done = sandboxes.images.list(sandbox_group_id=group, status=["succeeded", "failed"]).images
+    assert {state["image"], state["image2"]} <= {i.id for i in done} and {i.status for i in done} <= {"succeeded", "failed"}, done
+    pending = [i.id for i in sandboxes.images.list(sandbox_group_id=group, status="pending").images]
+    assert state["image"] not in pending, pending
+    first = sandboxes.images.list(sandbox_group_id=group, limit=1)
+    assert [i.id for i in first.images] == [newest_first[0]] and first.next_cursor, first
+    second = sandboxes.images.list(sandbox_group_id=group, limit=1, cursor=first.next_cursor)
+    assert [i.id for i in second.images] == [newest_first[1]], second
+    return f"{len(newest_first)} newest first; name, status and limit with cursor"
+
+
+def image_delete():
+    group, image = state["group"], state["image2"]
+    sandboxes.images.delete(sandbox_group_id=group, image_id=image)
+    sandboxes.images.delete(sandbox_group_id=group, image_id=image)  # already deleted: succeeds
+    raises(ImageNotFoundError, lambda: sandboxes.images.from_id(sandbox_group_id=group, image_id=image))
+    listed = [i.id for i in sandboxes.images.list(sandbox_group_id=group).images]
+    assert image not in listed, listed
+    said = raises(
+        ImageNotFoundError,
+        lambda: sandboxes.images.delete(sandbox_group_id=group, image_id=missing_image),
+        code="build_not_found",
+    )
+    return f"204, 204 again, reads and lists as gone; never had: {said}"
+
+
 def create_from_image():
     box = sandboxes.create(sandbox_group_id=state["group"], image=image_name, plan="1c-2g", timeout_seconds=600, network_policy="deny-all", wait=True)
     created.append(box.id)
+    state["image_box"] = box.id
     out, code = run_command(box.id, "cat /etc/alpine-release")
     assert code == 0 and out.strip(), (out, code)
     # A custom image's commands start, and its relative paths resolve, in
@@ -394,6 +523,17 @@ def create_from_image():
     got, code = run_command(box.id, f"cat {cwd}/sdk-compat-image-rel.txt")
     assert (got, code) == ("relative\n", 0), (got, code)
     return f"alpine {out.strip()}, starts in {cwd}"
+
+
+def image_in_use():
+    said = raises(
+        ImageInUseError,
+        lambda: sandboxes.images.delete(sandbox_group_id=state["group"], image_id=state["image"]),
+        code="image_in_use",
+    )
+    assert state["image_box"] in said, said
+    sandboxes.images.from_id(sandbox_group_id=state["group"], image_id=state["image"])
+    return said
 
 
 def builds_deprecated():
@@ -408,10 +548,12 @@ def builds_deprecated():
 
 
 def unknown_image():
-    return raises(
+    said = raises(
         ImageNotFoundError,
         lambda: sandboxes.create(sandbox_group_id=state["group"], image=f"sdk-compat-none-{run}", network_policy="deny-all"),
     )
+    raises(ImageNotFoundError, lambda: sandboxes.images.from_id(sandbox_group_id=state["group"], image_id=missing_image))
+    return f"create and images.from_id: {said}"
 
 
 def runtime_refused():
@@ -470,14 +612,24 @@ def snapshot_restore():
 
 
 def snapshot_delete_creating():
-    snap = sandboxes.snapshots.create(state["grouped"], kind="filesystem")
+    # v1.10.0's ttl_seconds is echoed; a capture still running can be neither
+    # deleted (snapshot_creating) nor restored (snapshot_not_available).
+    group = state["group"]
+    snap = sandboxes.snapshots.create(state["grouped"], kind="filesystem", ttl_seconds=600)
+    assert snap.ttl_seconds == 600, snap
     said = raises(
         SnapshotNotReadyError,
-        lambda: sandboxes.snapshots.delete(sandbox_group_id=state["group"], snapshot_id=snap.id),
+        lambda: sandboxes.snapshots.delete(sandbox_group_id=group, snapshot_id=snap.id),
+        code="snapshot_creating",
     )
-    sandboxes.snapshots.wait_until_available(sandbox_group_id=state["group"], snapshot_id=snap.id)
-    sandboxes.snapshots.delete(sandbox_group_id=state["group"], snapshot_id=snap.id)
-    return said
+    restore = raises(
+        SnapshotNotReadyError,
+        lambda: sandboxes.create(sandbox_group_id=group, snapshot_id=snap.id),
+        code="snapshot_not_available",
+    )
+    sandboxes.snapshots.wait_until_available(sandbox_group_id=group, snapshot_id=snap.id)
+    sandboxes.snapshots.delete(sandbox_group_id=group, snapshot_id=snap.id)
+    return f"ttl_seconds=600 echoed; delete: {said}; restore: {restore}"
 
 
 def snapshot_delete():
@@ -589,6 +741,33 @@ def credentials_round_trip():
     return "create/list/get/update/versions/restore/delete (202), zero secret leakage"
 
 
+def credentials_client():
+    # The high-level credential client, and CredentialNotFoundError.
+    group_id, cred_id = state["group"], f"sdk-cred-hl-{run}"
+    creds = sandboxes.credentials
+    made = creds.create(
+        sandbox_group_id=group_id,
+        credential_id=cred_id,
+        domain="api.example.com",
+        value=f"sk-sdk-compat-hl-{run}",
+        injection=CredentialInjection(type="header", name="Authorization", template="Bearer ${SECRET}"),
+        methods=["GET"],
+    )
+    assert made.id == cred_id and made.version.id == 1 and made.methods == ["GET"], made
+    assert creds.from_id(sandbox_group_id=group_id, credential_id=cred_id).id == cred_id
+    assert [c.id for c in creds.list(sandbox_group_id=group_id)] == [cred_id]
+    changed = creds.update(sandbox_group_id=group_id, credential_id=cred_id, value=f"sk-sdk-compat-hl2-{run}", enabled=False)
+    assert changed.version.id == 2 and changed.enabled is False, changed
+    assert [v.id for v in creds.list_versions(sandbox_group_id=group_id, credential_id=cred_id)] == [2, 1]
+    back = creds.restore(sandbox_group_id=group_id, credential_id=cred_id, version_id=1)
+    assert back.version.restored_from_version_id == 1 and back.enabled is True, back
+    creds.delete(sandbox_group_id=group_id, credential_id=cred_id)
+    creds.delete(sandbox_group_id=group_id, credential_id=cred_id)  # one that does not exist: succeeds
+    said = raises(CredentialNotFoundError, lambda: creds.from_id(sandbox_group_id=group_id, credential_id=cred_id))
+    raises(CredentialNotFoundError, lambda: creds.list_versions(sandbox_group_id=group_id, credential_id=cred_id))
+    return f"create/from_id/list/update/list_versions/restore/delete; {said}"
+
+
 def delete_group():
     sandboxes.delete_group(state["group"])
     groups.remove(state["group"])
@@ -639,7 +818,7 @@ if "id" in state:
     step("copy_to / copy_from directory", files_directory)
     step("copy_from missing file", missing_file)
     step("generated list/retrieve executions", executions)
-    step("from_id unknown sandbox", unknown_sandbox)
+    step("from_id / terminate / suspend unknown sandbox", unknown_sandbox)
     if "default_group" in state:
         step("list_groups", list_groups)
         step("set_default_group (current default)", set_default_unchanged)
@@ -648,28 +827,38 @@ if "id" in state:
     if "group" in state:
         step("get_group", get_group)
         step("update_group", update_group)
+        step("create_group(environment_id) / set_group_environment", group_environment)
         step("create in group / list group filter", create_in_group)
         step("list limit and cursor", list_paging)
         step("images.import_ / wait_until_ready / from_id", image_import)
         if "image" in state:
             step("generated list_sandbox_builds", image_list)
+            step("create from an image still importing", image_not_ready)
+            if "image2" in state:
+                step("images.list filters and paging", images_list)
+                step("images.delete / gone afterwards", image_delete)
             step("create from image", create_from_image)
+            if "image_box" in state:
+                step("images.delete of an image in use", image_in_use)
             step("builds.create / builds.from_id (deprecated)", builds_deprecated)
-        step("create with unknown image", unknown_image)
+        step("create / images.from_id with unknown image", unknown_image)
         if "grouped" in state:
             step("snapshots.create runtime kind refused", runtime_refused)
             step("snapshots.create(filesystem, wait=True)", snapshot_create)
             if "snapshot" in state:
                 step("snapshots.from_id / list", snapshot_read)
                 step("create(snapshot_id) / create(snapshot_name)", snapshot_restore)
-                step("snapshots.delete while creating", snapshot_delete_creating)
+                step("snapshots.create(ttl_seconds) / delete and restore while creating", snapshot_delete_creating)
                 step("snapshots.delete / gone afterwards", snapshot_delete)
             step("snapshots.from_id unknown", snapshot_unknown)
         step("generated sandbox group credentials round-trip", credentials_round_trip)
+        step("credentials.* / CredentialNotFoundError", credentials_client)
         step("delete_group", delete_group)
+    step("suspend / exec resumes", suspend)
     step("terminate", terminate)
     step("exec after terminate", exec_after_terminate)
-    step("copy_from after terminate", copy_after_terminate)
+    step("copy_to / copy_from after terminate", copy_after_terminate)
+    step("suspend after terminate", suspend_after_terminate)
 step("async client core", lambda: asyncio.run(async_core()))
 if os.environ.get("SDK_COMPAT_SUSPEND"):
     step("copy_from and exec resume a suspended sandbox", suspend_resume)
@@ -683,4 +872,8 @@ for leftover in groups:
         sandboxes.delete_group(leftover)
     except Exception as exc:  # noqa: BLE001
         print(f"cleanup: could not delete group {leftover}: {exc}", file=sys.stderr)
+for leftover in projects:
+    resp = delete_project.sync_detailed(leftover, client=sandboxes.client)
+    if resp.status_code != 204:
+        print(f"cleanup: could not delete project {leftover}: {resp.status_code}", file=sys.stderr)
 sys.exit(failures)
