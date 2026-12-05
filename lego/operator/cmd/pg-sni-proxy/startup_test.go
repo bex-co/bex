@@ -49,6 +49,15 @@ func TestANewPodOpensNothingWhileItCannotListDatabases(t *testing.T) {
 	sniproxytest.RequireNothingOpensWhileTheListFails(t, "databases", startupProcess(newRouter("db.bex.co")))
 }
 
+// An empty table is already loaded: with no database to route, the pod opens
+// at once instead of waiting out the cache sync timeout (w1/196).
+func TestANewPodWithNoDatabaseOpensAtOnce(t *testing.T) {
+	t.Parallel()
+	api := sniproxytest.API{Mode: sniproxytest.Answers, Resource: "databases"}
+	s := sniproxytest.Start(t, api.Start(t), time.Minute, startupProcess(newRouter("db.bex.co")))
+	s.AwaitOpen(t, 30*time.Second)
+}
+
 // The list answers late, so a proxy that opens before it has every route
 // opens before it has any. A malformed allowlist leaves its database unrouted
 // and must not hold the rest back.
