@@ -169,7 +169,7 @@ export function CreateBuildSourceRouteSkeleton() {
           <CreateActionBarSkeleton
             submitLabel={t("buildSources.createSubmit")}
             cancelLabel={t("common.cancel")}
-            summary={false}
+            blocked={t("buildSources.createBlockedSource")}
           />
         }
       >

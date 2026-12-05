@@ -10,7 +10,6 @@ import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { Skeleton } from "@/common/components/ui/skeleton";
-import { Switch } from "@/common/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -21,7 +20,7 @@ import {
 import {
   CREATE_INPUT_CLASS,
   CREATE_SELECT_CLASS,
-  CREATE_SWITCH_CLASS,
+  CreateSwitch,
   CreateActionBar,
   CreateAdvanced,
   CreateCapLimitAlert,
@@ -924,8 +923,7 @@ export function NewServicePage({
                         : "services.createFieldAutoDeployHint",
                     )}
                   >
-                    <Switch
-                      className={CREATE_SWITCH_CLASS}
+                    <CreateSwitch
                       id="svc-autodeploy"
                       checked={form.autoDeploy}
                       onCheckedChange={(autoDeploy) => set({ autoDeploy })}

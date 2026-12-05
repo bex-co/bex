@@ -1091,7 +1091,10 @@ describe("EnvironmentSection's New menu", () => {
     renderSection({ environment: withApi, services: [apiService] });
 
     // Full width and 48px: the trigger's own props must not drop the classes.
-    expect(newRow()).toHaveClass("h-12", "w-full", "justify-start");
+    // Its icon-led label starts 12 px in, where the page's frame draws its bar
+    // (w1/190).
+    expect(newRow()).toHaveClass("h-12", "w-full", "justify-start", "px-3");
+    expect(newRow()).not.toHaveClass("px-2");
     await user.click(newRow());
     expect(await screen.findByText("Create new")).toBeVisible();
     expect(

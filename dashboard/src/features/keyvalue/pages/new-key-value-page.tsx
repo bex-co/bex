@@ -4,9 +4,8 @@ import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SelectItem } from "@/common/components/ui/select";
-import { Switch } from "@/common/components/ui/switch";
 import {
-  CREATE_SWITCH_CLASS,
+  CreateSwitch,
   CreateActionBar,
   CreateCapLimitAlert,
   CreateField,
@@ -262,8 +261,7 @@ export function NewKeyValuePage({
             htmlFor="kv-public"
             description={t("keyvalue.fieldPublicHint")}
           >
-            <Switch
-              className={CREATE_SWITCH_CLASS}
+            <CreateSwitch
               id="kv-public"
               checked={isPublic}
               onCheckedChange={setIsPublic}

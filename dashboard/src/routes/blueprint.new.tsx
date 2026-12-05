@@ -4,6 +4,7 @@ import { translatedTitleHead } from "@/common/lib/document-head";
 import { BlueprintCreatePageSkeleton } from "@/common/components/route-skeletons";
 import { NewBlueprintPage } from "@/features/blueprints/pages/new-blueprint-page";
 import { prefetchCreatePage } from "@/common/lib/create-page-prefetch";
+import { parseDeployRepo } from "@/features/blueprints/lib/deploy-link";
 
 /** Render's Blueprint create URL (`/blueprint/new`, singular —
  *  docs/render-artifacts/dashboard-routes.md); bex's old `/blueprints/new`
@@ -11,7 +12,7 @@ import { prefetchCreatePage } from "@/common/lib/create-page-prefetch";
 export const Route = createFileRoute("/blueprint/new")({
   staticData: { chrome: true },
   component: NewBlueprintPage,
-  pendingComponent: BlueprintCreatePageSkeleton,
+  pendingComponent: BlueprintCreatePending,
   // The Deploy-to-bex button (/deploy?repo=…) prefills the public-URL source
   // (w8/163).
   validateSearch: (
@@ -25,3 +26,10 @@ export const Route = createFileRoute("/blueprint/new")({
   loader: (args) => prefetchCreatePage(args, { git: true }),
   head: ({ match }) => translatedTitleHead("blueprints.createTitle", match),
 });
+
+/** The frame of the form a deploy link opens, with the link's repository
+ *  under review, as the form reads it (w1/190). */
+function BlueprintCreatePending() {
+  const { repo } = Route.useSearch();
+  return <BlueprintCreatePageSkeleton linked={parseDeployRepo(repo) != null} />;
+}

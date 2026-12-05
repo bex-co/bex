@@ -88,4 +88,4 @@ Total: **9 tasks, about 7h**.
 
 ## Closed (2026-11-29)
 
-DoD 1–4 hold on production pin `9444905dee6d` at 1440 and 390 px (Walks, above). Frames are not in this milestone's definition of done. What the walk found about them is in w1/182, whose three rows are still off at 390 px, and in the new notes [w1/189](../189.md) and [w1/190](../../190.md). This walk did not measure the two m684-era defects that `d0c247c8c8` fixes, which this pin does not carry: on the project page's frame it measured only the New row. w1/m682's own walk checks the rest of that frame.
+DoD 1–4 hold on production pin `9444905dee6d` at 1440 and 390 px (Walks, above). Frames are not in this milestone's definition of done. What the walk found about them is in w1/182, whose three rows are still off at 390 px, and in the new notes [w1/189](../189.md) and [w1/190](../190.md). This walk did not measure the two m684-era defects that `d0c247c8c8` fixes, which this pin does not carry: on the project page's frame it measured only the New row. w1/m682's own walk checks the rest of that frame.

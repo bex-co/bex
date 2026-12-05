@@ -51,7 +51,7 @@ import {
 } from "@/common/components/route-skeletons";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
-import { SwitchSkeleton } from "@/common/components/create-form";
+import { CreateSwitch, SwitchSkeleton } from "@/common/components/create-form";
 import { Switch } from "@/common/components/ui/switch";
 import {
   useCachedDatabasePlans,
@@ -809,6 +809,103 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ]);
   });
 
+  // w1/190: both forms open with Submit held by the name, and at 390 px that
+  // reason wraps under the plan's price, so the frame's pinned bar reserves
+  // both, with the preselected plan's words once the loader's catalog lands.
+  it.each([
+    [
+      "Postgres",
+      () => <DatabaseCreatePageSkeleton />,
+      () => vi.mocked(useCachedDatabasePlans).mockReturnValue([POSTGRES_PLAN]),
+      "$0.00/month0.1 CPU256 MB RAM",
+    ],
+    [
+      "Key Value",
+      () => <KeyValueCreatePageSkeleton />,
+      () =>
+        vi.mocked(useCachedKeyValuePlans).mockReturnValue([
+          {
+            id: "free",
+            name: "Free",
+            cpu: "100m",
+            memory: "25Mi",
+            storageGB: 0,
+            monthlyUsd: "0.00",
+            connectionLimit: 50,
+            available: true,
+            unavailableReason: "",
+          },
+        ]),
+      "$0.00/month0.1 CPU25 MB RAM",
+    ],
+  ])(
+    "reserves the %s bar's plan summary and opening reason",
+    (_name, frame, readCatalog, summary) => {
+      const barRow = () => {
+        const { container, unmount } = render(frame());
+        const row = container.querySelector(
+          '[data-skeleton-region="actions"] .gap-y-0\\.5',
+        )!;
+        const boxes = [...row.children].map((box) => ({
+          text: box.textContent,
+          loading: box.querySelector(".w-60") !== null,
+        }));
+        unmount();
+        return boxes;
+      };
+      // Before the read: the ready bar's own loading place for the price.
+      expect(barRow()).toEqual([
+        { text: "", loading: true },
+        { text: "Enter a name to continue.", loading: false },
+      ]);
+      readCatalog();
+      expect(barRow()).toEqual([
+        { text: summary, loading: false },
+        { text: "Enter a name to continue.", loading: false },
+      ]);
+    },
+  );
+
+  it.each([
+    [false, "Choose a repository to continue."],
+    [true, "Reviewing the Blueprint file…"],
+  ])(
+    "reserves the reason the Blueprint form opens with (deploy link: %s)",
+    (linked, reason) => {
+      const { container } = render(
+        <BlueprintCreatePageSkeleton linked={linked} />,
+      );
+      const actions = container.querySelector(
+        '[data-skeleton-region="actions"]',
+      )!;
+      expect(actions.querySelector(".invisible")).toHaveTextContent(reason);
+    },
+  );
+
+  // w1/190: before hydration Radix's Switch adds a hidden checkbox beside the
+  // switch. As the control column's last child it handed the switch the
+  // column's gap, and the Public access row shrank 4 px at 390 px once it
+  // went. In a form (as on the server) Radix keeps it, so it shows here.
+  it("keeps a create row's switch and Radix's checkbox in one inline box", () => {
+    const { container } = render(
+      <form>
+        <div className="space-y-2" data-testid="column">
+          <CreateSwitch id="db-public" checked onCheckedChange={vi.fn()} />
+        </div>
+      </form>,
+    );
+    const column = container.querySelector('[data-testid="column"]')!;
+    expect(column.children).toHaveLength(1);
+    const box = column.firstElementChild!;
+    // The inline box the frame's switch is (SwitchSkeleton), on the same line.
+    expect(box).toHaveClass("inline-flex");
+    expect(box.querySelector('[data-slot="switch"]')).toHaveAttribute(
+      "id",
+      "db-public",
+    );
+    expect(box.querySelector('input[type="checkbox"]')).not.toBeNull();
+  });
+
   // w1/m686: a frame has the Project row exactly where its form does, which
   // reads the same rule: not for a workspace's first resource, unless the URL
   // names the environment. Every other row stays, in the same order.
@@ -876,9 +973,10 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     // One section: its 28px name line over the switcher row and search.
     expect(environments.querySelector(".h-7 > .h-5")).not.toBeNull();
     expect(environments).toHaveTextContent("Env Groups (0)");
-    // Render's New row under the table, at its 48px box (w1/m684).
+    // Render's New row under the table, at its 48px box (w1/m684), its bar
+    // 12 px in, where the ready row's icon-led label starts (w1/190).
     expect(
-      environments.querySelector("[data-skeleton-item] .h-12.border-t"),
+      environments.querySelector("[data-skeleton-item] .h-12.border-t.px-3"),
     ).not.toBeNull();
   });
 

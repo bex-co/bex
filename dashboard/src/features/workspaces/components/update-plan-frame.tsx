@@ -91,7 +91,7 @@ export function UpdatePlanLoadingFrame({
           <CreateActionBarSkeleton
             submitLabel={submitLabel}
             cancelLabel={cancelLabel}
-            summary={false}
+            blocked={null}
           />
         ) : undefined
       }

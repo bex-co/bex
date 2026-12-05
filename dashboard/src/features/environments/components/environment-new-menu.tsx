@@ -170,7 +170,9 @@ export function EnvironmentNewMenu({
 
 /** Render's trailing New row: full width, left-aligned, under the table. The
  *  menu or popover trigger it is drawn as may pass a class of its own, which
- *  joins the row's rather than replacing it. */
+ *  joins the row's rather than replacing it. Its label starts 12 px in, the
+ *  ghost button's own inset for a label led by an icon, as the page's frame
+ *  draws it (w1/190). */
 function NewRowButton({
   className,
   children,
@@ -181,7 +183,7 @@ function NewRowButton({
       variant="ghost"
       {...props}
       className={cn(
-        "h-12 w-full justify-start rounded-none border-t px-2 font-normal",
+        "h-12 w-full justify-start rounded-none border-t px-3 font-normal",
         className,
       )}
     >

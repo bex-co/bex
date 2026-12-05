@@ -361,6 +361,11 @@ describe("CreateBuildSourcePage", () => {
     expect(
       Boolean(pending.container.querySelector("[data-page-footer]")),
     ).toBe(true);
+    // The form opens with Submit held until a source is chosen: the frame's
+    // pinned bar holds that reason's line, inkless (w1/190).
+    expect(
+      pending.container.querySelector("[data-page-footer] .invisible"),
+    ).toHaveTextContent("Choose a Git repository or Docker image to continue.");
     pending.unmount();
 
     const ready = renderWizard(<CreateBuildSourcePage />);
@@ -377,5 +382,8 @@ describe("CreateBuildSourcePage", () => {
     expect(Boolean(ready.container.querySelector("[data-page-footer]"))).toBe(
       true,
     );
+    expect(
+      ready.container.querySelector("[data-page-footer]"),
+    ).toHaveTextContent("Choose a Git repository or Docker image to continue.");
   });
 });

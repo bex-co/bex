@@ -265,7 +265,7 @@ function PendingFrame({
         <CreateActionBarSkeleton
           submitLabel={submitLabel}
           cancelLabel={cancelLabel}
-          summary={false}
+          blocked={null}
         />
       }
     >

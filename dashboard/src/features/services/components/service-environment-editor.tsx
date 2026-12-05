@@ -1995,7 +1995,9 @@ function EnvDraftItem({
               generateValue: false,
             })
           }
-          className="min-w-0 font-mono text-sm"
+          // Its 20 px line keeps AutoTextarea's desktop padding at every
+          // width, where the phone's 5 px pads a 24 px line.
+          className="min-w-0 py-1.5 font-mono text-sm"
           aria-label={
             key
               ? t("services.envValueFor", { name: key })

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react";
 import {
@@ -18,6 +18,7 @@ import {
 } from "@/common/components/ui/select";
 import { ReservedText } from "@/common/components/reserved-skeleton";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
+import { Switch } from "@/common/components/ui/switch";
 import type { ComputePlanTier } from "@/common/components/compute-plan-list";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { planPriceLabel } from "@/common/lib/plan-list";
@@ -183,8 +184,26 @@ export const CREATE_INPUT_CLASS = "h-11 sm:h-9";
 
 /** A create row's Switch: the 32×18 control keeps its look, its tap target
  *  grows to 44 px through an invisible ring (the button's own ::after). */
-export const CREATE_SWITCH_CLASS =
-  "relative after:absolute after:-inset-3 after:content-['']";
+export function CreateSwitch({
+  className,
+  ...props
+}: ComponentProps<typeof Switch>) {
+  return (
+    // Before hydration Radix adds a hidden checkbox after the switch, which
+    // then took the column's gap onto the switch's line: the row shrank 4 px
+    // on a phone once the checkbox went (w1/190). An inline box of their own
+    // keeps that line as the switch alone lays it out.
+    <span className="inline-flex">
+      <Switch
+        {...props}
+        className={cn(
+          "relative after:absolute after:-inset-3 after:content-['']",
+          className,
+        )}
+      />
+    </span>
+  );
+}
 
 /** A create page's select trigger, at the same heights: the trigger sizes
  *  itself through `data-[size=default]:h-9`, which a plain height loses to. */
@@ -451,6 +470,7 @@ export function PlanSummary({
   plan,
   runTimePricing = false,
   loading = false,
+  reserved = false,
 }: {
   plan:
     | Pick<ComputePlanTier, "cpu" | "memory" | "monthlyUsd" | "usdPerMinute">
@@ -459,6 +479,9 @@ export function PlanSummary({
   /** The catalog is still loading: hold the summary's place, so the bar's
    *  hint and height don't move when the price arrives. */
   loading?: boolean;
+  /** A loading frame's summary: the plan's words, inkless under a bar, so the
+   *  reason beside them wraps as it will on the ready bar (w1/190). */
+  reserved?: boolean;
 }) {
   const { t } = useTranslations();
   if (!plan) {
@@ -471,15 +494,23 @@ export function PlanSummary({
     ) : null;
   }
   const price = planPriceLabel(plan, runTimePricing, t);
+  const ink = reserved ? "invisible" : undefined;
   return (
-    <span className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1">
+    <span
+      aria-hidden={reserved || undefined}
+      className={cn(
+        "text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1",
+        reserved && "relative",
+      )}
+    >
       {price ? (
-        <span className="text-foreground font-semibold tabular-nums">
+        <span className={cn("text-foreground font-semibold tabular-nums", ink)}>
           {price}
         </span>
       ) : null}
-      <span>{formatInstanceCPU(plan.cpu)}</span>
-      <span>{formatInstanceMemory(plan.memory)} RAM</span>
+      <span className={ink}>{formatInstanceCPU(plan.cpu)}</span>
+      <span className={ink}>{formatInstanceMemory(plan.memory)} RAM</span>
+      {reserved ? <SkeletonSpan /> : null}
     </span>
   );
 }
@@ -579,16 +610,24 @@ export function SwitchSkeleton() {
 
 /**
  * The action bar, pending: the ready bar's own buttons, disabled (the frame
- * is inert), and a slot for the plan summary.
+ * is inert), its summary pending, and the reason the ready form opens with,
+ * its words laid out inkless under a bar. The bar is pinned to the bottom of
+ * the screen, and at phone width that reason wraps onto a line of its own, so
+ * the frame's bar is as tall as the ready one only with the same words
+ * (w1/190).
  */
 export function CreateActionBarSkeleton({
   submitLabel,
   cancelLabel,
-  summary = true,
+  summary,
+  blocked,
 }: {
   submitLabel: string;
   cancelLabel: string;
-  summary?: boolean;
+  /** The ready bar's summary, pending (`PlanSummary`'s `reserved`). */
+  summary?: ReactNode;
+  /** Why the ready form holds Submit when it opens, or null when it doesn't. */
+  blocked: string | null;
 }) {
   return (
     <CreateActionBar
@@ -599,10 +638,15 @@ export function CreateActionBarSkeleton({
       cancelLabel={cancelLabel}
       onCancel={() => {}}
       summary={
-        summary ? (
-          <span className="flex h-5 items-center">
-            <Skeleton className="h-3.5 w-44" />
-          </span>
+        summary || blocked ? (
+          <>
+            {summary}
+            {blocked ? (
+              <span className="relative">
+                <ReservedText>{blocked}</ReservedText>
+              </span>
+            ) : null}
+          </>
         ) : undefined
       }
     />

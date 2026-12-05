@@ -5,12 +5,11 @@ import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SelectItem } from "@/common/components/ui/select";
 import { Input } from "@/common/components/ui/input";
-import { Switch } from "@/common/components/ui/switch";
 import { cn } from "@/common/lib/utils/utils";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   CREATE_INPUT_CLASS,
-  CREATE_SWITCH_CLASS,
+  CreateSwitch,
   CreateActionBar,
   CreateCapLimitAlert,
   CreateField,
@@ -393,8 +392,7 @@ export function NewDatabasePage({
             description={t("databases.fieldHighAvailabilityHint")}
             descriptionId={haDescriptionId}
           >
-            <Switch
-              className={CREATE_SWITCH_CLASS}
+            <CreateSwitch
               id="db-ha"
               checked={enableHighAvailability}
               disabled={!haSupported}
@@ -430,8 +428,7 @@ export function NewDatabasePage({
             )}
             descriptionId={publicDescriptionId}
           >
-            <Switch
-              className={CREATE_SWITCH_CLASS}
+            <CreateSwitch
               id="db-public"
               checked={isPublic}
               aria-describedby={publicDescriptionId}

@@ -85,6 +85,7 @@ import {
   CREATE_INPUT_CLASS,
   CreateField,
   CreateFieldSkeleton,
+  PlanSummary,
   ProjectSelectsSkeleton,
   SwitchSkeleton,
 } from "@/common/components/create-form";
@@ -1494,7 +1495,13 @@ export function BlueprintSettingsSkeleton() {
   );
 }
 
-export function BlueprintCreatePageSkeleton() {
+export function BlueprintCreatePageSkeleton({
+  linked = false,
+}: {
+  /** The URL is a deploy link, which opens the form on its repository, its
+   *  file under review. */
+  linked?: boolean;
+}) {
   const { t } = useTranslations();
   return (
     <PageFrame
@@ -1511,7 +1518,11 @@ export function BlueprintCreatePageSkeleton() {
           <CreateActionBarSkeleton
             submitLabel={t("blueprints.createAction")}
             cancelLabel={t("blueprints.createCancel")}
-            summary={false}
+            blocked={t(
+              linked
+                ? "blueprints.createBlockedReviewing"
+                : "blueprints.createBlockedSource",
+            )}
           />
         </Region>
       }
@@ -1970,8 +1981,9 @@ export function ProjectEnvironmentSectionSkeleton() {
       <div className="space-y-3">
         <SelectionToolbarSkeleton touch />
         <ResourceTablePreviewSkeleton rows={3} touch />
-        {/* Render's New row under the table (w1/m684), at its ready box. */}
-        <div className="flex h-12 items-center border-t px-2">
+        {/* Render's New row under the table (w1/m684), at its ready box, its
+            bar where the ready label starts (w1/190). */}
+        <div className="flex h-12 items-center border-t px-3">
           <Skeleton className="h-4 w-14" />
         </div>
       </div>
@@ -2312,6 +2324,8 @@ export function KeyValueCreatePageSkeleton({
           <CreateActionBarSkeleton
             submitLabel={t("keyvalue.createSubmit")}
             cancelLabel={t("keyvalue.createCancel")}
+            summary={<PlanSummary plan={plans.at(0)} loading reserved />}
+            blocked={t("common.createBlockedName")}
           />
         </Region>
       }
@@ -2394,6 +2408,8 @@ export function DatabaseCreatePageSkeleton({
           <CreateActionBarSkeleton
             submitLabel={t("databases.createSubmit")}
             cancelLabel={t("databases.createCancel")}
+            summary={<PlanSummary plan={plan} loading reserved />}
+            blocked={t("common.createBlockedName")}
           />
         </Region>
       }

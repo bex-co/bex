@@ -39,24 +39,24 @@ export function AutoTextarea({
     if (!element) return;
     // Collapse first so shrinking is measured, not just growing.
     element.style.height = "auto";
-    const content = element.scrollHeight;
-    if (!content) {
+    if (!element.scrollHeight) {
       // jsdom (and any layout-less environment) reports 0 — leave the element
       // alone rather than pinning it to a zero height.
       element.style.height = "";
       return;
     }
     const styles = window.getComputedStyle(element);
+    const px = (value: string) => Number.parseFloat(value) || 0;
     const lineHeight = Number.parseFloat(styles.lineHeight);
-    const chrome =
-      Number.parseFloat(styles.paddingTop) +
-      Number.parseFloat(styles.paddingBottom) +
-      Number.parseFloat(styles.borderTopWidth) +
-      Number.parseFloat(styles.borderBottomWidth);
-    const ceiling =
-      Number.isFinite(lineHeight) && Number.isFinite(chrome)
-        ? lineHeight * maxRows + chrome
-        : Number.POSITIVE_INFINITY;
+    const padding = px(styles.paddingTop) + px(styles.paddingBottom);
+    const border = px(styles.borderTopWidth) + px(styles.borderBottomWidth);
+    // scrollHeight leaves out the border, which the border-box height holds:
+    // without it the text lost 2 px and the field shrank 2 px after the
+    // server's first paint (w1/190).
+    const content = element.scrollHeight + border;
+    const ceiling = Number.isFinite(lineHeight)
+      ? lineHeight * maxRows + padding + border
+      : Number.POSITIVE_INFINITY;
     element.style.height = `${Math.min(content, ceiling)}px`;
     element.style.overflowY = content > ceiling ? "auto" : "hidden";
   }, [maxRows]);
@@ -76,8 +76,10 @@ export function AutoTextarea({
         fit();
       }}
       data-slot="auto-textarea"
+      // One line is Input's 36 px: the phone's 24 px line with 5 px of padding
+      // and the border, and from `md` a 20 px line held at the 36 px minimum.
       className={cn(
-        "placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-muted-foreground/70 flex min-h-9 w-full min-w-0 resize-none rounded-md border bg-transparent px-3 py-1.5 text-base shadow-xs transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
+        "placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/30 border-muted-foreground/70 flex min-h-9 w-full min-w-0 resize-none rounded-md border bg-transparent px-3 py-[5px] text-base shadow-xs transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:py-1.5 md:text-sm",
         "focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-2",
         "aria-invalid:ring-destructive aria-invalid:border-destructive",
         masked && "[-webkit-text-security:disc]",

@@ -21,8 +21,9 @@ export interface EnvironmentCreateLoaderArgs {
 /**
  * The environment a create page opens in (Render's
  * `/project/<id>/environment/<envId>/…/new`, w1/m684). One the project does
- * not have lands on the project's page, which sends a dead project home, so a
- * stale link never opens a form that cannot create where it says.
+ * not have lands on the project's page, which draws Render's Page not found
+ * in place for a dead project (w3/m706), so a stale link never opens a form
+ * that cannot create where it says.
  */
 export async function loadCreateEnvironment({
   context,
