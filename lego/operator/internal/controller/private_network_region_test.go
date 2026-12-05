@@ -41,7 +41,8 @@ import (
 // w4/m712: every pod a service, Key Value or Postgres runs carries the region
 // the resource was created with, so bex-api's per-region private-network
 // policies keep it in its own region's network, and a resource created
-// without one carries none (bex-api counts it in the platform's region).
+// without one carries none (bex-api counts it in the default region, oregon,
+// w8/m784).
 
 func regionAnnotated(obj metav1.Object, region string) {
 	annotations := obj.GetAnnotations()
@@ -73,22 +74,6 @@ func TestRegionComesFromTheAnnotationAlone(t *testing.T) {
 	regionAnnotated(app, "not a region!")
 	if got := regionOf(app); got != "" {
 		t.Fatalf("an invalid annotation became region %q", got)
-	}
-}
-
-// BEX_REGION arrives in its placement spelling; the private network selects
-// by Render regions. The mapping is resourcemeta.RenderRegion's twin: Render
-// regions pass through, "fsn1" reads back "frankfurt", and anything else
-// reads back nothing (bex-api with BEX_REGION unset).
-func TestPlatformRenderRegionNormalization(t *testing.T) {
-	for raw, want := range map[string]string{
-		"frankfurt": "frankfurt", "ohio": "ohio", "oregon": "oregon", "singapore": "singapore", "virginia": "virginia",
-		"fsn1": "frankfurt", "  fsn1  ": "frankfurt",
-		"": "", "fra1": "", "mars": "",
-	} {
-		if got := PlatformRenderRegion(raw); got != want {
-			t.Errorf("PlatformRenderRegion(%q) = %q, want %q", raw, got, want)
-		}
 	}
 }
 
