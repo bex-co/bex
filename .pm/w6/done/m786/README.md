@@ -1,6 +1,6 @@
 # w6 · m786 — A static site with no build command installs its dependencies before publishing, as Render's does
 
-**Worker:** worker6 **Goal:** a static site with no build command whose root directory holds a `package.json` installs its dependencies and logs `==> Installing dependencies with npm...` and the install's output before `==> Empty build command; skipping build`, on every log surface, as Render's does. A site with no dependency manifest keeps today's direct publish and its lines. **Status:** blocked (t001–t007 done; t008 waits for production to run `9a12687f9e`)
+**Worker:** worker6 **Goal:** a static site with no build command whose root directory holds a `package.json` installs its dependencies and logs `==> Installing dependencies with npm...` and the install's output before `==> Empty build command; skipping build`, on every log surface, as Render's does. A site with no dependency manifest keeps today's direct publish and its lines. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,8 +13,8 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005, t006 |
-| [t008](t008.md) | Production walk: two static sites with no build command in `bex-canary`, with and without a `package.json` | 40m | t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t008](done/t008.md) | Production walk: two static sites with no build command in `bex-canary`, with and without a `package.json` — **DONE** | 40m | t007 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 5h25m**.
 
@@ -28,7 +28,7 @@ Total: **9 tasks, about 5h25m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w6/221](../../done/221.md), filed by w6/m782 t005 2026-12-04, promoted by `/loopx w6` 2026-12-05 at `59eeabba62`.
+- **Source:** inbox note [w6/221](../221.md), filed by w6/m782 t005 2026-12-04, promoted by `/loopx w6` 2026-12-05 at `59eeabba62`.
 - **Triage evidence (2026-12-05, `59eeabba62`):**
   - **Render installs with no build command.** [Anaxagorius/S.I.R.E.#24](https://github.com/Anaxagorius/S.I.R.E./issues/24) (a Render static site, publish directory `build`, a Vite `package.json`) logs `==> Cloning from`, `==> Checking out commit … in branch main`, `==> Installing dependencies with npm...`, npm's output (`added 168 packages…`, then a second run's `up to date, audited 169 packages`), `==> Empty build command; skipping build`, `==> Publish directory build does not exist!`, `==> Build failed 😞`. It shows no Node version line. [kimpoy813/extensiondata#1](https://github.com/kimpoy813/extensiondata/issues/1) (no `package.json`) logs only the empty-command line before the publish failure. [Render's static-site docs](https://render.com/docs/static-sites#dependency-installation): "By default, Render automatically attempts to detect and install your static site's dependencies", unless `SKIP_INSTALL_DEPS=true`.
   - **bex's direct publish cannot install.** `directStaticPublish` (`lego/operator/internal/controller/app_controller.go:1949`) sends every no-command, no-runtime static site to the publish Job (dispatch at `:1208`). Its `clone` step (`lego/operator/internal/publish/publish.go:835`, `alpine/git`) clones, enters the root and publish directories (`cloneDirectoryChecks`, `:817`) and copies. It has no Node, no tenant environment (so no `SKIP_INSTALL_DEPS`, no `.npmrc` secret files), and the log shipper does not ship its output (w6/m771). The deploy log narrates its clone lines and the empty-command line instead (`sourceLines`, `lego/backend/internal/logs/progress.go:562`, stamped `CloneLinesNarration` at `app_controller.go:5413`).
@@ -55,4 +55,29 @@ Total: **9 tasks, about 5h25m**.
 ## Parked 2026-12-05
 
 t001–t007 shipped in `9a12687f9e`. t008's production walk needs production to run it: the gate is ``pin must carry `9a12687f9e` ``. Next: confirm the pin's `deploy.yml` run deployed, run t008 as written with the fixture `examples/static-site-npm` (publish directory `public`) for the manifest site and `examples/static-site` with a publish directory it lacks for the other, record the walk here (including whether the handed-over build's log carries a Node.js version line), delete both and confirm 404, then t009.
+
+## Unblocked 2026-12-05
+
+- **Finding (verified evidence):** production pin `4216b9728a2c` (`d4544d820c`) carries `9a12687f9e` (`git merge-base --is-ancestor 9a12687f9e 4216b9728a2c` exited 0). Its `deploy.yml` run `47546069360` succeeded (including `deploy` job `145764168012`), and the app cluster's `bex-api`, controller, activator and static-server run `bex-operator@sha256:704867a171ce…`, the dashboard `bex-dashboard@sha256:77e87fdccac0…`, the pin's digests. No gate remains.
+- **Next:** t008's production walk as written, then t009.
+
+## Production check (2026-12-05, t008, pin `4216b9728a2c`)
+
+Pin `4216b9728a2c` (`d4544d820c`, carries `9a12687f9e`; its `deploy.yml` run `47546069360` succeeded): `bex-api`, the controller, the activator and `bex-static-server` ran `bex-operator@sha256:704867a171ce…` and the dashboard ran `bex-dashboard@sha256:77e87fdccac0…`. Walked 19:25–19:30 UTC as the QA user (`scripts/qa-login.sh`) with a run-minted key (`scripts/qa-mcp.py`) in `bex-canary`, on two Free disposable static sites created over REST from `bex-co/bex` `main` with `autoDeploy: no` and no build command (`buildCommand: ""`):
+
+- `qa-20261205-m786-npm` (`srv-dca6a4ceiars73emlatg`, root `examples/static-site-npm`, publish `public`, holds `package.json`): first deploy `dep-dca6a4ceiars73emlau0` reached `live` at 19:28:23.140938Z; `https://qa-20261205-m786-npm.onbex.co` answered HTTP 200 with `<p>static-site-npm: installed, then published as-is.</p>`.
+- `qa-20261205-m786-plain` (`srv-dca6a4tn5iss739olur0`, root `examples/static-site`, publish `public-missing`, no manifest): first deploy `dep-dca6a4tn5iss739olurg` reached `build_failed` at 19:25:47.469066Z.
+
+| Site | Build log (REST `GET /v1/logs?type=build&direction=forward`) | Verdict |
+| --- | --- | --- |
+| `qa-20261205-m786-npm` (`package.json`) | `==> Build queued` 19:25:05.87, `==> Cloning from https://github.com/bex-co/bex` 19:25:27.89 (once), `==> Checking out commit 6bed130d… in branch main` 19:25:46.66 (once), `==> Using Node.js version 24.22.1 (default)` and `==> Docs on specifying a Node.js version: https://render.com/docs/node-version` 19:25:53.79, `==> Installing dependencies with npm...` 19:26:53.60, blank line + `up to date in 528ms` 19:26:54.43, `==> Empty build command; skipping build` 19:26:54.65, `==> Uploading build...` 19:26:54.65, `==> Uploaded in 44.1s. Compression took 16.8s` and `==> Build successful 🎉` 19:27:55.55, `==> Your site is live 🎉` 19:28:23.14 (13 lines) | holds; Node.js version lines appeared (filed [w6/231](../../231.md)) |
+| `qa-20261205-m786-plain` (no manifest) | `==> Build queued` 19:25:07.52, narrated `==> Cloning from https://github.com/bex-co/bex`, `==> Checking out commit 6bed130d… in branch main` and `==> Empty build command; skipping build` at 19:25:09.54 (no install lines), `==> Publish directory public-missing does not exist!`, `==> Build failed 😞` and `==> Common ways to troubleshoot your deploy: https://render.com/docs/troubleshooting-deploys` at 19:25:47.47 (7 lines) | holds |
+
+- **Surfaces:** REST `GET /v1/logs` (forward), GraphQL `logs` (`type: "build"`, `direction: "forward"`), MCP `list_logs` (`type: ["build"]`, `direction: "forward"`), and `bex logs -r <id> --type build --direction forward` (built from `lego/cli`, `-o json` and `-o text`) returned the exact same 13 and 7 messages byte-for-byte; the dashboard's deploy page at 1440 px in headless Chrome rendered all 13 and 7 lines in the same order with zero console errors.
+- **Node.js version line observation:** `qa-20261205-m786-npm` logged `==> Using Node.js version 24.22.1 (default)` and `==> Docs on specifying a Node.js version: https://render.com/docs/node-version` between `Checking out commit` and `Installing dependencies with npm...`, which Anaxagorius/S.I.R.E.#24 does not show; filed as [w6/231](../../231.md).
+- **Cleanup:** both sites were deleted by id (`DELETE` 204 at 19:30:33–34Z, by-id `GET` 404, cluster purge Jobs running immediately). The run's API key was revoked, the QA session was logged out (`ok logged-out`), and its jar, storage state, kubeconfig and temporary `/tmp` artifacts were deleted.
+
+## Closeout (2026-12-05, t009)
+
+DoD 1–3: t001–t003 and t007's guards pass at `9a12687f9e`, and production shows both orders above with no duplicate clone line and Render's `==> Installing dependencies with npm...`. DoD 4: the production check above across REST, GraphQL, MCP, `bex logs` and the dashboard at 1440 px, with both disposable sites deleted and 404 confirmed. DoD 5: `docs/ADR029-static-sites.md` and `docs/ADR018/` (`logs.md`, `services-lifecycle.md`) record the behavior, the install line wording and the production check. Follow-ups filed: [w6/229](../../229.md), [w6/230](../../230.md) (t005) and [w6/231](../../231.md) (t008).
 
