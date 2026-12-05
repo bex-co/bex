@@ -131,7 +131,7 @@ expect "a dd that printed no count reports no work, so the leg fails by name ins
   "$(run 1 "echo \"[\$(load_work syscall <'$tmp/dd-silent.out')]\"" | tr '\n' ' ')" "[] status=0 reads=0 "
 
 # The rate leg's creates meet one bucket whichever bex-api replica serves them
-# (w8/m579, w22/021), which the leg shows only when every replica served some:
+# (w8/m579, w22/021), which the leg shows only when every replica admitted some:
 # it reads each pod's own count of POST /v1/sandboxes before and after.
 cat >"$tmp/metrics.txt" <<'METRICS'
 # TYPE bex_api_http_requests_total counter
