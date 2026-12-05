@@ -28,7 +28,10 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/types"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestEnvironmentRevisionRoundTrip(t *testing.T) {
@@ -60,6 +63,72 @@ func TestEnvironmentRevisionRejectsNonCanonicalTokensWithoutEcho(t *testing.T) {
 		} else if token != "" && strings.Contains(err.Error(), token) {
 			t.Errorf("decode error echoed token %q: %v", token, err)
 		}
+	}
+}
+
+// The API's token keeps the evr1_ spelling for a service with no spec.Env
+// variable, and spells one with a spec.Env digest evr2_; each decodes back to
+// what it encodes, and no other spelling decodes.
+func TestEnvironmentTokenRoundTrip(t *testing.T) {
+	for _, token := range []envToken{{}, {store: 7}, {store: 7, spec: 1}, {store: math.MaxUint64, spec: math.MaxUint64}} {
+		encoded := token.String()
+		if wantPrefix := map[bool]string{true: "evr1_", false: "evr2_"}[token.spec == 0]; !strings.HasPrefix(encoded, wantPrefix) {
+			t.Errorf("%+v encodes as %q, want the %s spelling", token, encoded, wantPrefix)
+		}
+		if got, err := decodeEnvToken(encoded); err != nil || got != token {
+			t.Errorf("decode(%q) = %+v, %v; want %+v", encoded, got, err, token)
+		}
+	}
+	if got := (envToken{store: 1}).String(); got != encodeEnvRevision(1) {
+		t.Errorf("a spec-less token = %q, want the pre-w8/425 %q", got, encodeEnvRevision(1))
+	}
+	for _, token := range []string{
+		"evr2_" + strings.Repeat("A", 22), // a zero digest is spelled evr1_
+		"evr2_AAAAAAAAAAE",
+		"evr2_AAAAAAAAAAEAAAAAAAAAAQ=",
+		"evr3_AAAAAAAAAAEAAAAAAAAAAQ",
+	} {
+		if _, err := decodeEnvToken(token); !errors.Is(err, errInvalidEnvRevision) {
+			t.Errorf("decode(%q) error = %v, want it refused", token, err)
+		}
+	}
+}
+
+// The spec.Env digest is 0 with no variable a read lists, moves with any
+// listed name, value or reference, and is keyed per App.
+func TestSpecEnvDigest(t *testing.T) {
+	app := func(uid string, env ...appv1alpha1.EnvVar) *appv1alpha1.App {
+		a := sampleApp("web")
+		a.UID, a.Spec.Env = types.UID(uid), env
+		return a
+	}
+	ref := func(secret, key string) *appv1alpha1.EnvVarSource {
+		return &appv1alpha1.EnvVarSource{SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: secret, Key: key}}
+	}
+	if got := specEnvDigest(app("u")); got != 0 {
+		t.Errorf("no spec.Env: digest %d, want 0", got)
+	}
+	if got := specEnvDigest(app("u", appv1alpha1.EnvVar{Value: "nameless"})); got != 0 {
+		t.Errorf("only a nameless entry, which no read lists: digest %d, want 0", got)
+	}
+	base := specEnvDigest(app("u", appv1alpha1.EnvVar{Name: "A", Value: "1"}))
+	if base == 0 || base != specEnvDigest(app("u", appv1alpha1.EnvVar{Name: "A", Value: "1"})) {
+		t.Fatalf("digest %d is not a stable nonzero value", base)
+	}
+	for name, other := range map[string]*appv1alpha1.App{
+		"a changed value":     app("u", appv1alpha1.EnvVar{Name: "A", Value: "2"}),
+		"an added variable":   app("u", appv1alpha1.EnvVar{Name: "A", Value: "1"}, appv1alpha1.EnvVar{Name: "B", Value: "1"}),
+		"a renamed variable":  app("u", appv1alpha1.EnvVar{Name: "B", Value: "1"}),
+		"a reference":         app("u", appv1alpha1.EnvVar{Name: "A", ValueFrom: ref("1", "")}),
+		"another App's key":   app("v", appv1alpha1.EnvVar{Name: "A", Value: "1"}),
+		"fields run together": app("u", appv1alpha1.EnvVar{Name: "A1", Value: ""}),
+	} {
+		if specEnvDigest(other) == base {
+			t.Errorf("%s left the digest at %d", name, base)
+		}
+	}
+	if specEnvDigest(app("u", appv1alpha1.EnvVar{Name: "A", ValueFrom: ref("s", "k")})) == specEnvDigest(app("u", appv1alpha1.EnvVar{Name: "A", ValueFrom: ref("s", "other")})) {
+		t.Error("a reference to another key left the digest unchanged")
 	}
 }
 

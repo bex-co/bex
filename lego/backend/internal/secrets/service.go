@@ -498,7 +498,8 @@ func (s *Service) recordValuesViewed(ctx context.Context, a *appv1alpha1.App) {
 
 // readAuthorizedEnv is the one sensitive-read boundary for the masked list,
 // explicit single-key reveal, and the legacy REST list/get verbs. A versioned
-// store returns one opaque whole-map revision alongside the snapshot; legacy
+// store returns one opaque revision of the whole environment, the store's map
+// and spec.Env's variables (envToken), alongside the snapshot; legacy
 // SecretKV implementations keep returning an empty revision so old callers and
 // test doubles remain compatible.
 //
@@ -542,21 +543,13 @@ func (s *Service) readScopedEnv(ctx context.Context, a *appv1alpha1.App, storeNa
 		}
 		return env, a, "", nil
 	}
-	env, revision, err := s.readVersionedEnvMap(ctx, envPath(storeName), versioned)
+	// One atomic snapshot from the already tenant-scoped context: it never
+	// probes the ambiguous legacy default tenant.
+	snapshot, err := versioned.GetVersioned(ctx, envPath(storeName))
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", envSourceUnavailable(err)
 	}
-	return env, a, revision, nil
-}
-
-// readVersionedEnvMap reads one atomic snapshot from the already tenant-scoped
-// context. It never probes the ambiguous legacy default tenant.
-func (s *Service) readVersionedEnvMap(ctx context.Context, path string, versioned core.VersionedSecretKV) (map[string]string, string, error) {
-	snapshot, err := versioned.GetVersioned(ctx, path)
-	if err != nil {
-		return nil, "", envSourceUnavailable(err)
-	}
-	return snapshot.Data, encodeEnvRevision(snapshot.Version), nil
+	return snapshot.Data, a, envToken{store: snapshot.Version, spec: specEnvDigest(a)}.String(), nil
 }
 
 // envSourceUnavailable answers a failed read or write against a configured

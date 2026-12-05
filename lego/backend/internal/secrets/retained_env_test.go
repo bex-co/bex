@@ -241,8 +241,9 @@ func TestASaveAgainstTheListedRevisionNamingARetainedLiteral(t *testing.T) {
 	if counting.patches != 1 {
 		t.Errorf("the save wrote the App %d times, want once", counting.patches)
 	}
-	if result.Revision == nil || *result.Revision != encodeEnvRevision(1) {
-		t.Errorf("result revision = %v, want the one revision the save committed", result.Revision)
+	// The store's one new revision, with the spec.Env the patch left (KEEPME).
+	if want := (envToken{store: 1, spec: specEnvDigest(app)}).String(); result.Revision == nil || *result.Revision != want {
+		t.Errorf("result revision = %v, want the one revision the save committed, %s", result.Revision, want)
 	}
 	if got := kv.m[envPath("bp")]; !maps.Equal(got, map[string]string{"MESSAGE": "edited"}) {
 		t.Errorf("the store holds %v, want exactly the edited MESSAGE", got)
@@ -342,8 +343,8 @@ func TestASaveThatChangesNothingStillMovesTheLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Revision == nil || *result.Revision != encodeEnvRevision(4) {
-		t.Errorf("result revision = %v, want the advanced one", result.Revision)
+	if want := (envToken{store: 4, spec: specEnvDigest(getApp(t, svc.Client, "bp"))}).String(); result.Revision == nil || *result.Revision != want {
+		t.Errorf("result revision = %v, want the advanced one, %s", result.Revision, want)
 	}
 	if got := specEnvNames(getApp(t, svc.Client, "bp")); len(got) != 1 || got["KEEPME"] != "1" {
 		t.Errorf("spec.Env = %v, want the literal gone", got)

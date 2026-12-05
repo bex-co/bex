@@ -154,40 +154,7 @@ func TestEnvironmentPatchStaleRevisionAcrossSurfaces(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			const code = "ENVIRONMENT_REVISION_CONFLICT"
-			switch surface {
-			case "REST":
-				response := serveREST(svc, http.MethodPatch, "/v1/services/web/environment", `{"saveMode":"save_only","expectedEnvRevision":"`+stale+`","envVars":[{"key":"TOKEN","value":"loser"}]}`)
-				var body map[string]any
-				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-					t.Fatal(err)
-				}
-				if response.Code != http.StatusConflict || body["code"] != code {
-					t.Fatalf("REST conflict: %d %s", response.Code, response.Body.String())
-				}
-			case "GraphQL":
-				_, err := svc.GraphQLMutation()["patchServiceEnvironment"].Resolve(graphql.ResolveParams{Context: context.Background(), Args: map[string]any{
-					"serviceId": "web", "saveMode": "save_only", "expectedEnvRevision": stale, "envVars": []any{map[string]any{"key": "TOKEN", "value": "loser"}},
-				}})
-				var coded *core.CodedError
-				if !errors.As(err, &coded) || coded.Code != code {
-					t.Fatalf("GraphQL conflict: %v", err)
-				}
-			case "MCP":
-				result, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "patch_service_environment", Arguments: map[string]any{
-					"serviceId": "web", "saveMode": "save_only", "expectedEnvRevision": stale, "envVars": []map[string]any{{"key": "TOKEN", "value": "loser"}},
-				}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				body, err := json.Marshal(result)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !result.IsError || !strings.Contains(string(body), code) {
-					t.Fatalf("MCP conflict: %s", body)
-				}
-			}
+			requireRevisionConflict(t, svc, surface, stale, "TOKEN")
 			after, err := store.GetVersioned(context.Background(), envPath("web"))
 			if err != nil {
 				t.Fatal(err)
@@ -196,6 +163,47 @@ func TestEnvironmentPatchStaleRevisionAcrossSurfaces(t *testing.T) {
 				t.Fatalf("conflicted writer changed source: before=%#v after=%#v", before, after)
 			}
 		})
+	}
+}
+
+// requireRevisionConflict saves key on service web through surface, checked
+// against revision, and requires the refusal ENVIRONMENT_REVISION_CONFLICT in
+// that surface's own shape.
+func requireRevisionConflict(t *testing.T, svc *Service, surface, revision, key string) {
+	t.Helper()
+	const code = "ENVIRONMENT_REVISION_CONFLICT"
+	switch surface {
+	case "REST":
+		response := serveREST(svc, http.MethodPatch, "/v1/services/web/environment", `{"saveMode":"save_only","expectedEnvRevision":"`+revision+`","envVars":[{"key":"`+key+`","value":"loser"}]}`)
+		var body map[string]any
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != http.StatusConflict || body["code"] != code {
+			t.Fatalf("REST conflict: %d %s", response.Code, response.Body.String())
+		}
+	case "GraphQL":
+		_, err := svc.GraphQLMutation()["patchServiceEnvironment"].Resolve(graphql.ResolveParams{Context: context.Background(), Args: map[string]any{
+			"serviceId": "web", "saveMode": "save_only", "expectedEnvRevision": revision, "envVars": []any{map[string]any{"key": key, "value": "loser"}},
+		}})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != code {
+			t.Fatalf("GraphQL conflict: %v", err)
+		}
+	case "MCP":
+		result, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "patch_service_environment", Arguments: map[string]any{
+			"serviceId": "web", "saveMode": "save_only", "expectedEnvRevision": revision, "envVars": []map[string]any{{"key": key, "value": "loser"}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.IsError || !strings.Contains(string(body), code) {
+			t.Fatalf("MCP conflict: %s", body)
+		}
 	}
 }
 

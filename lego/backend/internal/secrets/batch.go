@@ -253,7 +253,7 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 	if err != nil {
 		return EnvironmentPatchResult{}, err
 	}
-	expectedVersion, err := decodeEnvRevision(*patch.ExpectedEnvRevision)
+	expected, err := decodeEnvToken(*patch.ExpectedEnvRevision)
 	if err != nil {
 		return EnvironmentPatchResult{}, core.NewBadRequestError(
 			"ENVIRONMENT_REVISION_INVALID",
@@ -270,7 +270,9 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 		return EnvironmentPatchResult{}, envSourceUnavailable(err)
 	}
 	oldEnv := snapshot.Data
-	if snapshot.Version != expectedVersion {
+	// The revision covers spec.Env as well as the store: a Blueprint sync that
+	// changed a variable since the caller listed it refuses the save (w8/425).
+	if snapshot.Version != expected.store || specEnvDigest(a) != expected.spec {
 		return EnvironmentPatchResult{}, envRevisionConflict()
 	}
 	// A spec.Env variable (one a Blueprint declares, or one it dropped) lists
@@ -303,15 +305,13 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 	envChanged := !maps.Equal(oldEnv, env) || len(moved) > 0
 	result := environmentPatchResult(env, nil, false)
 
-	newVersion, putErr := versionedStore.PutCAS(ctx, envPath(service), env, expectedVersion)
+	newVersion, putErr := versionedStore.PutCAS(ctx, envPath(service), env, expected.store)
 	if putErr != nil {
 		if errors.Is(putErr, core.ErrConflict) {
 			return EnvironmentPatchResult{}, envRevisionConflict()
 		}
 		return EnvironmentPatchResult{}, envSourceUnavailable(putErr)
 	}
-	revision := encodeEnvRevision(newVersion)
-	result.Revision = &revision
 	txn := envPatchTxn{
 		service:     service,
 		originalApp: a.DeepCopy(),
@@ -332,6 +332,7 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 		}
 		// The effective environment did not change: no App write, no roll, and
 		// so no event (w4/m122).
+		result.Revision = new(envToken{store: newVersion, spec: expected.spec}.String())
 		return result, nil
 	}
 	return s.finalizeEnvironmentPatch(ctx, a, txn, patch.SaveMode, env, nil, result)
@@ -470,6 +471,12 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 		appCtx = rollout.WithSaveOnly(ctx)
 	}
 	err := s.rollApp(appCtx, a, func(a *appv1alpha1.App) error {
+		// A revision-checked save lands only on the spec.Env its caller
+		// listed: a Blueprint sync that wrote it since this save read the App
+		// takes the save back (w8/425).
+		if txn.cas && specEnvDigest(a) != specEnvDigest(txn.originalApp) {
+			return envRevisionConflict()
+		}
 		read := a.DeepCopy()
 		dropSpecEnvNames(a, txn.moved)
 		if txn.env.changed {
@@ -503,6 +510,10 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 		return EnvironmentPatchResult{}, s.compensateEnvironment(ctx, txn, err)
 	}
 	s.RecordEnvVarWrite(ctx, a, core.AuditVerbPatchEnvironment, envChanges(txn.env, txn.moved, env), txn.files.changed)
+	if txn.cas {
+		// The App as patched: a moved variable has left spec.Env.
+		result.Revision = new(envToken{store: txn.env.version, spec: specEnvDigest(a)}.String())
+	}
 	// save_only stages the projection references without touching release
 	// identity, so only the deploying mode rolls out (and rollApp opens its
 	// deploy row) — exactly the rollout the user just asked for, and nothing for
