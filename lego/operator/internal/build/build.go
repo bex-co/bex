@@ -228,6 +228,14 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // reason and the platform-fetch classification read (failureDetail). The
 // command reaches the filter through BEX_BUILD_COMMAND, never the script text.
 //
+// An empty build command runs nothing, and the log reads Render's `==> Empty
+// build command; skipping build` where `==> Running build command '…'...`
+// would be (w6/m782). Render prints it after any dependency install, which
+// runs inside the step, so the filter prints it as the step ends (done or
+// cached, which replays nothing) or ahead of a static site's publish check
+// line, never as the step starts. With no command, a failure of the step is
+// bex's preparation around it, and says so.
+//
 // Once the command's step is done or cached, the rest of the phase is the
 // upload, as Render's log has it (w33/m570): `==> Uploading build...` follows
 // the command's last line, and the image's remaining steps, its export and
@@ -254,6 +262,12 @@ bex_display() {
         return "0"
       }
       return (s ~ /^[0-9]+(\.[0-9]+)?$/) ? s : ""
+    }
+    function skipped_build() {
+      if (ENVIRON["BEX_BUILD_COMMAND"] == "" && !skipped) {
+        skipped = 1
+        print "` + awkString(renderlog.BuildShell, renderlog.EmptyBuildCommand) + `"
+      }
     }
     /^#[0-9]+ / {
       started = 1
@@ -287,6 +301,7 @@ bex_display() {
         if ($2 == "CACHED" && ENVIRON["BEX_BUILD_COMMAND"] != "") {
           print "==> Reusing the cached result: nothing the build command reads has changed since an earlier build"
         }
+        skipped_build()
         if (!uploading && system("{ { ` + strings.ReplaceAll(monotonicNowCommand, `"`, `\"`) + `; } > " stamp "; } 2>/dev/null") == 0) {
           uploading = 1
           print "` + awkString(renderlog.BuildRuntime, "Uploading build...") + `"
@@ -303,6 +318,7 @@ bex_display() {
           sub(/^#[0-9]+ [0-9]+\.[0-9]+ ?/, "", line)
           if (index(line, "==> ` + nativePublishMissing + `") == 1) {
             nopublish = 1
+            skipped_build()
           }
           print line
           fflush()
@@ -317,7 +333,7 @@ bex_display() {
       }
       if (n == step && nopublish && code == "` + nativePublishCheckExit + `") {
         # The publish check already said why (w8/291).
-      } else if (n != step) {
+      } else if (n != step || ENVIRON["BEX_BUILD_COMMAND"] == "") {
         print "==> Preparing the build failed: " line
       } else if (code != "") {
         printf "error: build command %c%s%c exited with code %s\n", 39, ENVIRON["BEX_BUILD_COMMAND"], 39, code
@@ -357,6 +373,15 @@ bex_display() {
   '
 }
 `
+
+// buildCommandEnv carries the build command to nativeLogDisplay. A blank one
+// runs nothing, so it reads as an empty one (w6/m782).
+func buildCommandEnv(command string) corev1.EnvVar {
+	if strings.TrimSpace(command) == "" {
+		command = ""
+	}
+	return corev1.EnvVar{Name: "BEX_BUILD_COMMAND", Value: execution.KubernetesLiteral(command)}
+}
 
 // nativeExportReport leaves a native build's export seconds as the
 // termination message of its buildkit phase once the phase has succeeded
@@ -1224,9 +1249,16 @@ func printedQuote(s string) string {
 // header names it as BuildKit printed it. Any other process (a Dockerfile
 // build's own RUN) is untouched. step names the failing step: the build
 // command, or the publish directory a static site's command did not leave
-// (w8/291), whose message is then Render's sentence alone; "" for another.
+// (w8/291), whose message is then Render's sentence alone; "" for another. A
+// build with no command (w6/m782) names none: its verdict reads "the build
+// step exited with code N", the header stays BuildKit's, and step is "".
 func nativeCommandFailure(msg string) (rewritten, step string) {
-	msg = buildkitNativeRunStep.ReplaceAllString(msg, nativeCommandStep+"$1'$2")
+	msg = buildkitNativeRunStep.ReplaceAllStringFunc(msg, func(header string) string {
+		if m := buildkitNativeRunStep.FindStringSubmatch(header); strings.TrimSpace(m[1]) != "" {
+			return nativeCommandStep + m[1] + "'" + m[2]
+		}
+		return header // no build command to name (w6/m782)
+	})
 	rewritten = buildkitProcessFailure.ReplaceAllStringFunc(msg, func(match string) string {
 		parts := buildkitProcessFailure.FindStringSubmatch(match)
 		process, err := strconv.Unquote(parts[1])
@@ -1251,6 +1283,11 @@ func nativeCommandFailure(msg string) (rewritten, step string) {
 		if checked && parts[2] == nativePublishCheckExit && nativePublishMissingLine.MatchString(msg) {
 			step = nativePublishStep
 			return match
+		}
+		if strings.TrimSpace(command) == "" {
+			// No build command ran (w6/m782): the step is bex's own
+			// preparation, which failureDetail names the build environment.
+			return "the build step exited with code " + parts[2]
 		}
 		step = nativeBuildCommandStep
 		return fmt.Sprintf("build command '%s' exited with code %s", command, parts[2])
@@ -1657,7 +1694,7 @@ fi
 	if o.Builder != BuilderNative {
 		env = append(env, dockerBuildInputsEnv(o, dockerLiterals)...)
 	} else {
-		env = append(env, corev1.EnvVar{Name: "BEX_BUILD_COMMAND", Value: execution.KubernetesLiteral(o.BuildCommand)})
+		env = append(env, buildCommandEnv(o.BuildCommand))
 		env = append(env, nativeStepLogEnv...)
 	}
 

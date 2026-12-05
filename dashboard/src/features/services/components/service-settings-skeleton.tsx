@@ -782,7 +782,7 @@ function BuildSectionSkeleton({
               label={t("services.buildCommandLabel")}
               hint={t("services.buildCommandHint")}
               valuePrefix={commandPromptPrefix(service.rootDir)}
-              optional
+              optional={staticSite}
             />
           ) : null}
           {showDockerfile ? (

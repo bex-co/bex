@@ -503,18 +503,23 @@ func TestBuildSourceLinkEdges(t *testing.T) {
 	}
 }
 
-// w2/m254 t016: a native git source needs a build command (the operator's
-// native build requires one); create refuses it by name instead of accepting
-// a source whose every build fails.
-func TestNativeBuildSourceRequiresABuildCommand(t *testing.T) {
+// w6/m782: a native git source may have no build command, as a native
+// service may on Render: its build then runs none (w2/m254 t016 refused it
+// while the operator's native build required one).
+func TestNativeBuildSourceMayHaveNoBuildCommand(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
 	req := monorepoSource
 	git := *req.Git
 	git.BuildCommand = ""
 	req.Git = &git
-	if _, err := svc.CreateBuildSource(ctx, req); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "buildCommand") {
-		t.Fatalf("native source without buildCommand = %v, want a 400 naming buildCommand", err)
+	created, err := svc.CreateBuildSource(ctx, req)
+	if err != nil {
+		t.Fatalf("native source without buildCommand = %v, want created", err)
 	}
+	if created.Git == nil || created.Git.Runtime != "node" || created.Git.BuildCommand != "" {
+		t.Fatalf("created = %+v, want a node source with no build command", created.Git)
+	}
+	req.Name = "Docker"
 	git.Runtime, git.DockerfilePath = "docker", "Dockerfile"
 	if _, err := svc.CreateBuildSource(ctx, req); err != nil {
 		t.Fatalf("a Docker source needs no buildCommand: %v", err)

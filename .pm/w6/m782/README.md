@@ -1,18 +1,18 @@
 # w6 · m782 — A deploy with no build command logs Render's `==> Empty build command; skipping build`, and a native service may have one
 
-**Worker:** worker6 **Goal:** a static site that publishes its files as they are, and a native service or static site whose build command is empty, log `==> Empty build command; skipping build` where Render's log has it. bex accepts an empty build command on a native service, as Render does, instead of refusing it. **Status:** todo
+**Worker:** worker6 **Goal:** a static site that publishes its files as they are, and a native service or static site whose build command is empty, log `==> Empty build command; skipping build` where Render's log has it. bex accepts an empty build command on a native service, as Render does, instead of refusing it. **Status:** in progress (t001–t007 done; t008 waits for production to run them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Narration: a direct-published static site logs the line after its clone lines | 35m | — |
-| [t002](t002.md) | Operator: a native build with an empty build command runs none and logs the line in its place | 1h | — |
-| [t003](t003.md) | bex-api: a native service may have an empty build command (reverse w32/052's build-command half) | 1h15m | t002 |
-| [t004](t004.md) | Dashboard: create and the source card accept an empty build command for a native service | 40m | t003 |
-| [t005](t005.md) | Render parity | 20m | t001, t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 40m | t005, t006 |
+| [t001](done/t001.md) | Narration: a direct-published static site logs the line after its clone lines — **DONE** | 35m | — |
+| [t002](done/t002.md) | Operator: a native build with an empty build command runs none and logs the line in its place — **DONE** | 1h | — |
+| [t003](done/t003.md) | bex-api: a native service may have an empty build command (reverse w32/052's build-command half) — **DONE** | 1h15m | t002 |
+| [t004](done/t004.md) | Dashboard: create and the source card accept an empty build command for a native service — **DONE** | 40m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t001, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005, t006 |
 | [t008](t008.md) | Production walk: a native service and a static site with no build command in `bex-canary` | 40m | t007 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
@@ -52,3 +52,13 @@ Total: **9 tasks, about 5h35m**.
 - **Out of scope, file as their own items if t005 confirms them:**
   - Render installs a static site's dependencies even with no build command (S.I.R.E.#24). A direct publish installs nothing.
   - Render's live no-build site writes `==> Uploading build...` before `==> Your site is live 🎉` (YodelingCowboys/First-Yak-Project#1, 2021). A direct publish does not, and ADR018 records the gap.
+
+## Implementation record (2026-12-04)
+
+- **t001** — `sourceLines` (`lego/backend/internal/logs/progress.go`) writes `==> Empty build command; skipping build` after a direct publish's clone lines once `cloneCheckedOut` holds, at the deploy's start. Guards: `TestProgressLinesFollowHowTheReleaseWasCloned` (live, deactivated, a missing publish directory and an unresolved tip read it; still cloning, a fetch failure, a cancel, a build and an older row do not), `TestDeployProgressReadsEachDeploysCloneRecord`.
+- **t002** — `validateNativeOptions` takes an empty build command. Deviation from the task's step 2: the log filter (`nativeLogDisplay`) prints the line, not the RUN, because a step BuildKit serves from its cache replays no output and would have lost it. The filter prints it as the build step ends (done or cached) or ahead of the publish check's line, so it still follows the install's output. With no command, a failure of the step reads `==> Preparing the build failed: …` and its reason `the build step exited with code N` under the build environment step. A blank command reads as an empty one (`BEX_BUILD_COMMAND`). Guards: `nativeemptybuild_test.go`, `TestNativeBuildLogSaysUploadingOnceTheCommandsStepEnds`, `TestNativePublishCheckRunsAfterTheCommand`, `TestBuildOnlyNativeBuildNeedsNoStartCommand`.
+- **t003** — the build-command half of the native rule is gone (`nativeStartMissing`, `errNativeStart`, `checkNativeCommandsKept` in `build_strategy.go`); the refusal now reads `native runtime <rt> requires startCommand`. Render's Blueprint schema requires no `buildCommand` and its API schema requires the key with no `minLength`; its answer to an omitted key was not observed, and bex reads an omitted key and `""` alike. A native build source may have none too. Guards: `TestNativeCreateTakesAnEmptyBuildCommand` (REST with `""`, REST with the key omitted, MCP, Blueprint; no start command still 400), `TestClearingANativeStartCommandIsRefused` (REST, GraphQL and MCP clears of the build command save on web, private, worker and cron), `TestKeptCommandsFollowTheImageService`, `TestNativeBuildSourceMayHaveNoBuildCommand`. ADR004 and ADR018 `services-lifecycle.md` amended.
+- **t004** — Render's dashboard bundle (`dashboard.render.com` `assets/index-N7T1WV1W.js`, read 2026-12-04) requires a native Build Command on its create form (`Required`), in Settings on every type but a static site (`Cannot be blank`) and in Update Source for a native Git source (`Required`; optional for a static site). So bex's create page and source card keep their checks, and the Settings field, which the server no longer stops, says `Cannot be blank` itself for a non-static service (`build-deploy-section.tsx`, `services.buildCommandBlank` in eight locales, the skeleton's badge to match).
+- **t005 Render parity** — log surfaces: the operator's line reaches Loki and the narration's comes from `QueryLogs`, which REST `/v1/logs`, the subscribe stream, GraphQL `logs`, MCP `list_logs` and `bex logs` all read, in `renderlog.BuildShell` (ADR018 `logs.md` records the form choice). Config surfaces: REST create and `PATCH`, GraphQL `setBuildCommand` and `setRepo`, MCP `create_*` and `update_service` and a Blueprint take an empty native build command and refuse a missing start command; the dashboard keeps Render's dashboard's checks. Re-search (2026-12-04): no 2026 log of a live no-build static site shows `==> Uploading build...` before `==> Your site is live 🎉` (only 2021: YodelingCowboys/First-Yak-Project#1 and caian.org's 2021-11-25 post), so nothing filed for it. Filed [w6/221](../221.md): a static site with no build command installs its dependencies first, as Anaxagorius/S.I.R.E.#24 shows.
+- **t006 Simplify** — reviewed the diff; nothing to change.
+- **t007 Test coverage** — each fix's tests fail with it reverted (progress narration, operator validation and filter, bex-api rule, dashboard Settings); `TestProgressFollowerEmitsTheEmptyBuildLineOnceTheCloneCheckedOut` covers a live tail. No new test reads a file outside its tree.

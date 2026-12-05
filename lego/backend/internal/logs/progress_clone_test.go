@@ -17,6 +17,7 @@ limitations under the License.
 package logs
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -29,7 +30,10 @@ import (
 // w6/m771: a deploy whose build clone writes Render's clone lines gets no
 // `==> Building from` of bex's own, a direct static publish gets Render's two
 // lines from its row (its clone's output reaches no build log), and a row an
-// older operator built keeps the line it always had.
+// older operator built keeps the line it always had. w6/m782: once a direct
+// publish's clone checked out, Render's `==> Empty build command; skipping
+// build` follows, before the publish step's failure or the live line; a
+// clone still running, a fetch failure, a cancel and a build write none.
 func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	const (
 		repo   = "https://github.com/bex-co/hello-go.git"
@@ -38,6 +42,7 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	cloning := renderlog.BuildShell.Line("Cloning from https://github.com/bex-co/hello-go")
 	checkout := renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main")
+	empty := "\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mEmpty build command; skipping build\x1b(B\x1b[m"
 	missingDir := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory dist does not exist!")
 	row := func(writer, status, reason, sha string) DeployProgress {
 		d := DeployProgress{ID: "dep-1", Status: status, Built: true, Repo: repo, Branch: "main", Commit: sha,
@@ -62,15 +67,19 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 		"a row an older operator built": {appv1alpha1.TypeWebService,
 			row("", "live", "", commit), []string{"==> Building from " + repo + "@90aff00"}},
 		"a direct publish that went live": {appv1alpha1.TypeStaticSite,
-			row(appv1alpha1.CloneLinesNarration, "live", "", commit), []string{cloning, checkout}},
+			row(appv1alpha1.CloneLinesNarration, "live", "", commit), []string{cloning, checkout, empty}},
 		"a direct publish missing its publish directory": {appv1alpha1.TypeStaticSite,
-			row(appv1alpha1.CloneLinesNarration, "build_failed", missingDir, commit), []string{cloning, checkout}},
+			row(appv1alpha1.CloneLinesNarration, "build_failed", missingDir, commit), []string{cloning, checkout, empty}},
+		"a direct publish since replaced": {appv1alpha1.TypeStaticSite,
+			row(appv1alpha1.CloneLinesNarration, "deactivated", "", commit), []string{cloning, checkout, empty}},
 		"a direct publish that could not fetch": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "build_failed", `could not fetch "nope" from this service's repository`, commit), []string{cloning}},
 		"a direct publish still cloning": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, deployStatusBuildInProgress, "", commit), []string{cloning}},
+		"a direct publish canceled": {appv1alpha1.TypeStaticSite,
+			row(appv1alpha1.CloneLinesNarration, deployStatusCanceled, "", commit), []string{cloning}},
 		"a direct publish of an unresolved tip": {appv1alpha1.TypeStaticSite,
-			row(appv1alpha1.CloneLinesNarration, "live", "", ""), []string{cloning}},
+			row(appv1alpha1.CloneLinesNarration, "live", "", ""), []string{cloning, empty}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			lines := progressLines(tc.d, progressContext{serviceType: tc.serviceType})
@@ -88,11 +97,57 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 					t.Fatalf("a row with a clone record reads %q", e.Message)
 				}
 			}
-			if tc.d.Status == "build_failed" && tc.d.FailureReason == missingDir {
-				if at(lines, checkout) > at(lines, "==> Publish directory dist does not exist!") {
-					t.Fatalf("the checkout must come before the publish step's failure: %q", lines)
+			written := 0
+			for _, e := range lines {
+				if strings.Contains(e.Message, "Empty build command") {
+					written++
 				}
 			}
+			if want := len(slices.DeleteFunc(slices.Clone(tc.want), func(m string) bool { return m != empty })); written != want {
+				t.Fatalf("the empty build command line is written %d times, want %d: %q", written, want, lines)
+			}
+			if tc.d.Status == "build_failed" && tc.d.FailureReason == missingDir {
+				if at(lines, checkout) > at(lines, empty) || at(lines, empty) > at(lines, "==> Publish directory dist does not exist!") {
+					t.Fatalf("the checkout, then the empty build command line, must come before the publish step's failure: %q", lines)
+				}
+			}
+			if tc.d.Status == "live" && slices.Contains(tc.want, empty) && at(lines, empty) > at(lines, "==> Your site is live 🎉") {
+				t.Fatalf("the empty build command line must come before the live line: %q", lines)
+			}
 		})
+	}
+}
+
+// w6/m782: a live tail of a direct publish emits the empty build command line
+// once, after the checkout line, and nothing of it while the clone runs.
+func TestProgressFollowerEmitsTheEmptyBuildLineOnceTheCloneCheckedOut(t *testing.T) {
+	const commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	row := DeployProgress{ID: "dep-site", Status: deployStatusBuildInProgress, Built: true, Repo: "https://github.com/bex-co/site",
+		Branch: "main", Commit: commit, CreatedAt: base, StartedAt: base.Add(2 * time.Second), CloneLines: appv1alpha1.CloneLinesNarration}
+	svc := newService(nil, sampleApp("web"))
+	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{row}, nil }
+	follower := svc.newProgressFollower(LogQuery{App: "web", Types: []string{LogTypeBuild}}, "web", progressContext{serviceType: appv1alpha1.TypeStaticSite})
+	var got []string
+	emit := func(e LogEntry) error { got = append(got, e.Message); return nil }
+	tick := func() {
+		t.Helper()
+		if err := follower.emitReached(t.Context(), emit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)
+	tick()
+	tick()
+	if slices.Contains(got, empty) {
+		t.Fatalf("a clone still running emitted %q: %q", empty, got)
+	}
+	row.Status, row.FinishedAt = "live", base.Add(9*time.Second)
+	tick()
+	tick()
+	checkout := renderlog.BuildShell.Line(renderlog.CheckingOutCommit(commit, "main"))
+	at := slices.Index(got, empty)
+	if at < 0 || slices.Index(got[at+1:], empty) >= 0 || slices.Index(got, checkout) != at-1 {
+		t.Fatalf("want the line once, right after %q: %q", checkout, got)
 	}
 }

@@ -1402,9 +1402,11 @@ func TestBuildOnlyNativeBuildNeedsNoStartCommand(t *testing.T) {
 	if dockerfile := nativeDockerfile(o); !strings.Contains(dockerfile, "\nCMD ") {
 		t.Fatalf("a service's Dockerfile lost its CMD:\n%s", dockerfile)
 	}
+	// An empty build command runs none, on a build source as on a service
+	// (w6/m782).
 	o.BuildOnly, o.BuildCommand = true, ""
-	if err := validateNativeOptions(o); err == nil {
-		t.Fatal("a build source's native build without a build command was accepted")
+	if err := validateNativeOptions(o); err != nil {
+		t.Fatalf("a build source's native build without a build command: %v", err)
 	}
 }
 

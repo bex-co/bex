@@ -3181,6 +3181,11 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: empty build-command phrase in confirmation title",
   },
+  "services.buildCommandBlank": {
+    message: "Cannot be blank",
+    description:
+      "Build & Deploy: inline error when a non-static service's build command is saved blank (Render's \"Cannot be blank\")",
+  },
   "services.buildCommandPlaceholder": {
     message: "npm run build",
     description: "Build & Deploy: build-command input placeholder",

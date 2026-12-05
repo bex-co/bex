@@ -89,25 +89,27 @@ func TestM114_NativeRuntimeStillFailsClosed(t *testing.T) {
 	}{
 		{"no commands at all", CreateRequest{Name: "qa-git", Runtime: "node", Repo: "https://github.com/a/b"}},
 		{"build only", CreateRequest{Name: "qa-git", Runtime: "node", Repo: "https://github.com/a/b", BuildCommand: "npm ci"}},
-		{"start only", CreateRequest{Name: "qa-git", Runtime: "node", Repo: "https://github.com/a/b", StartCommand: "npm start"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := specFromCreate(tc.req)
 			if !errors.Is(err, core.ErrBadRequest) {
 				t.Fatalf("native runtime %s = %v, want ErrBadRequest", tc.name, err)
 			}
-			if !strings.Contains(err.Error(), "requires buildCommand and startCommand") {
+			if !strings.Contains(err.Error(), "requires startCommand") {
 				t.Fatalf("the refusal must say what is missing, got %v", err)
 			}
 		})
 	}
 
 	// And a complete git create still succeeds — the guard is not "refuse git".
-	if _, err := specFromCreate(CreateRequest{
-		Name: "qa-git", Runtime: "node", Repo: "https://github.com/a/b",
-		BuildCommand: "npm ci", StartCommand: "npm start",
-	}); err != nil {
-		t.Fatalf("a complete native create: %v", err)
+	// Its build command may be empty, as on Render (w6/m782).
+	for _, build := range []string{"npm ci", ""} {
+		if _, err := specFromCreate(CreateRequest{
+			Name: "qa-git", Runtime: "node", Repo: "https://github.com/a/b",
+			BuildCommand: build, StartCommand: "npm start",
+		}); err != nil {
+			t.Fatalf("a native create with build command %q: %v", build, err)
+		}
 	}
 }
 

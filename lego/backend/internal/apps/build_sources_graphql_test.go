@@ -132,9 +132,10 @@ func TestBuildSourceMCPTools(t *testing.T) {
 	if got, failed := call("list_build_sources", map[string]any{"ownerId": "tea-a"}); failed || len(got["buildSources"].([]any)) != 1 {
 		t.Fatalf("list_build_sources = %+v (error %v)", got, failed)
 	}
-	if _, failed := call("create_build_source", map[string]any{"name": "NoBuild",
-		"git": map[string]any{"repoUrl": "https://github.com/acme/mono", "runtime": "node"}}); !failed {
-		t.Error("a native build source without a buildCommand was created; every build would fail")
+	// It builds with no command, as a native service may (w6/m782).
+	if got, failed := call("create_build_source", map[string]any{"name": "NoBuild",
+		"git": map[string]any{"repoUrl": "https://github.com/acme/mono", "runtime": "node"}}); failed {
+		t.Errorf("a native build source without a buildCommand was refused: %+v", got)
 	}
 	if _, failed := call("create_build_source", map[string]any{"name": "Bad",
 		"git": map[string]any{"repoUrl": "https://github.com/acme/mono", "runtime": "cobol"}}); !failed {

@@ -75,59 +75,46 @@ func buildStrategy(spec appv1alpha1.AppSpec) string {
 	return buildPublish
 }
 
-// nativeBuildNeedsStart reports whether a native build runs its own start
-// command: a static site serves its build's files (w5/090), and a build
-// source's linked services supply their own (Render, w2/m254).
-func nativeBuildNeedsStart(svcType string, buildOnly bool) bool {
-	return svcType != appv1alpha1.TypeStaticSite && !buildOnly
+// nativeStartMissing reports whether a native build runs a start command it
+// is not given: a static site serves its build's files (w5/090), and a build
+// source's linked services supply their own (Render, w2/m254). Its build
+// command may be empty: the build then runs none, as Render's does (w6/m782).
+func nativeStartMissing(svcType string, buildOnly bool, startCommand string) bool {
+	return svcType != appv1alpha1.TypeStaticSite && !buildOnly && strings.TrimSpace(startCommand) == ""
 }
 
-// nativeCommandGaps reports which commands a native build needs and is not
-// given: the build command always, the start command when it runs one.
-func nativeCommandGaps(svcType string, buildOnly bool, buildCommand, startCommand string) (build, start bool) {
-	build = strings.TrimSpace(buildCommand) == ""
-	start = nativeBuildNeedsStart(svcType, buildOnly) && strings.TrimSpace(startCommand) == ""
-	return build, start
+// errNativeStart refuses a native runtime the start command it runs, in
+// create's words.
+func errNativeStart(runtime string) error {
+	return fmt.Errorf("%w: native runtime %s requires startCommand", core.ErrBadRequest, runtime)
 }
 
-// errNativeCommands refuses a native runtime a command it needs, in create's
-// words: the requirement whole, whichever part is missing.
-func errNativeCommands(svcType, runtime string, buildOnly bool) error {
-	required := "buildCommand"
-	if nativeBuildNeedsStart(svcType, buildOnly) {
-		required = "buildCommand and startCommand"
-	}
-	return fmt.Errorf("%w: native runtime %s requires %s", core.ErrBadRequest, runtime, required)
-}
-
-// specNativeCommandGaps is nativeCommandGaps for the native build spec
-// dispatches, with its runtime: none when spec builds no repo with a native
+// specNativeStartMissing is nativeStartMissing for the native build spec
+// dispatches, with its runtime: false when spec builds no repo with a native
 // runtime (a prebuilt image, a build source link, a Dockerfile or buildpack
 // build, a static site publishing its files as they are).
-func specNativeCommandGaps(spec appv1alpha1.AppSpec) (runtime string, build, start bool) {
+func specNativeStartMissing(spec appv1alpha1.AppSpec) (runtime string, missing bool) {
 	runtime, native := strings.CutPrefix(buildStrategy(spec), buildNative+":")
 	if spec.Repo == "" || !native || !blueprintNativeRuntime(runtime) {
-		return "", false, false
+		return "", false
 	}
-	build, start = nativeCommandGaps(spec.Type, spec.Type == appv1alpha1.TypeBuildSource, spec.BuildCommand, spec.StartCommand)
-	return runtime, build, start
+	return runtime, nativeStartMissing(spec.Type, spec.Type == appv1alpha1.TypeBuildSource, spec.StartCommand)
 }
 
 // checkNativeCommandsKept refuses a change that leaves a native build without
-// a command it needs and had. Create refuses that state up front
-// (resolveBuildStrategy) and the operator fails every build of it at dispatch,
-// so saving it only turned every later deploy into a failed build (w32/052):
-// clearing a command, or switching an image back to a repo its runtime builds
-// natively without sending the commands the image switch dropped, when that
-// switch kept none (keepSwitchBackCommands, w32/056). A gap the
-// change finds and leaves, saved before this check, refuses nothing, so such a
-// service still takes its other settings, and each command one save at a time
-// as the dashboard sends them.
+// the start command it runs and had. Create refuses that state up front
+// (resolveBuildStrategy), and the operator fails every build of it at
+// dispatch, so saving it only turned every later deploy into a failed build
+// (w32/052): clearing the command, or switching an image back to a repo its
+// runtime builds natively without sending the command the image switch
+// dropped, when that switch kept none (keepSwitchBackCommands, w32/056). A gap
+// the change finds and leaves, saved before this check, refuses nothing, so
+// such a service still takes its other settings. An empty build command is no
+// gap: Render keeps it and builds with no command (w6/m782).
 func checkNativeCommandsKept(before, after appv1alpha1.AppSpec) error {
-	_, buildBefore, startBefore := specNativeCommandGaps(before)
-	runtime, build, start := specNativeCommandGaps(after)
-	if (build && !buildBefore) || (start && !startBefore) {
-		return errNativeCommands(after.Type, runtime, after.Type == appv1alpha1.TypeBuildSource)
+	_, missingBefore := specNativeStartMissing(before)
+	if runtime, missing := specNativeStartMissing(after); missing && !missingBefore {
+		return errNativeStart(runtime)
 	}
 	return nil
 }

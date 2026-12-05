@@ -4267,10 +4267,10 @@ func resolveBuildStrategy(svcType string, req CreateRequest) (string, string, er
 		if !req.repoBacked() {
 			return "", "", fmt.Errorf("%w: native runtime %s requires repo", core.ErrBadRequest, runtime)
 		}
-		// Refused here rather than failed at every build (w2/m254 t016).
-		buildOnly := req.buildSource != nil
-		if build, start := nativeCommandGaps(svcType, buildOnly, req.BuildCommand, req.StartCommand); build || start {
-			return "", "", errNativeCommands(svcType, runtime, buildOnly)
+		// Refused here rather than failed at every build (w2/m254 t016). An
+		// empty build command builds with none, as on Render (w6/m782).
+		if nativeStartMissing(svcType, req.buildSource != nil, req.StartCommand) {
+			return "", "", errNativeStart(runtime)
 		}
 		builder = "native"
 	}

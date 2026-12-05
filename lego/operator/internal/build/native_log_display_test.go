@@ -289,11 +289,11 @@ func uploadCompression(t *testing.T, output string) (string, bool) {
 // is uploading, once, right after the command's last line; the image's export
 // and the cache's run under it, as Render's upload does. The phase leaves that
 // moment and its layer compression seconds for the push phase. A build with no
-// command says it too.
+// command says it too, after Render's line for an empty command (w6/m782).
 func TestNativeBuildLogSaysUploadingOnceTheCommandsStepEnds(t *testing.T) {
 	for name, tc := range map[string]struct{ command, want string }{
 		"command":    {"npm install", rendersShellLine("Running build command 'npm install'...") + "\n" + nativeCommandOutput + rendersRuntimeLine("Uploading build...") + "\n"},
-		"no command": {"", nativeCommandOutput + rendersRuntimeLine("Uploading build...") + "\n"},
+		"no command": {"", nativeCommandOutput + rendersShellLine("Empty build command; skipping build") + "\n" + rendersRuntimeLine("Uploading build...") + "\n"},
 	} {
 		volume := t.TempDir()
 		before := monotonicNow(t)

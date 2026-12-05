@@ -33,14 +33,14 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w32/052. `bex services update <native service> --build-command ''` (or
-// `--start-command ''`, or `--repo` switching an image service back to Git)
-// answered success, and every later deploy then failed at dispatch with
-// "native runtime node requires buildCommand". Create refuses that state up
+// w32/052. `bex services update <native service> --start-command ''` (or
+// `--repo` switching an image service back to Git) answered success, and
+// every later deploy then failed at dispatch. Create refuses that state up
 // front; an update now refuses it with create's own answer and leaves the
-// service as it was.
+// service as it was. w6/m782: an empty build command is no such state. Render
+// keeps it and builds with no command, and so does bex.
 
-const w32052Refusal = "native runtime node requires buildCommand and startCommand"
+const w32052Refusal = "native runtime node requires startCommand"
 
 // w32052Surface makes one update through a caller of the shared verbs and
 // answers its error text ("" on success).
@@ -126,11 +126,12 @@ func assertRefused(t *testing.T, got string, before, after appv1alpha1.AppSpec) 
 	}
 }
 
-// The repro's steps 2 and 4: clearing either command of a native service, on
+// The repro's step 4: clearing the start command of a native service, on
 // every type that runs one and through every caller, is refused. A cron's
 // blank start command drops only its command override (w8/m69), so it keeps
-// the start command its build needs and saves.
-func TestClearingANativeCommandIsRefused(t *testing.T) {
+// the start command its build needs and saves. Clearing the build command
+// saves everywhere and keeps the start command, as on Render (w6/m782).
+func TestClearingANativeStartCommandIsRefused(t *testing.T) {
 	clears := map[string]map[string]w32052Surface{
 		"buildCommand": {
 			"REST":    w32052REST(`{"serviceDetails":{"envSpecificDetails":{"buildCommand":""}}}`),
@@ -152,7 +153,14 @@ func TestClearingANativeCommandIsRefused(t *testing.T) {
 					before := getApp(t, cl, "web").Spec
 					got := clear(t, svc, "web")
 					after := getApp(t, cl, "web").Spec
-					if svcType == appv1alpha1.TypeCronJob && field == "startCommand" {
+					if field == "buildCommand" {
+						if got != "" || after.BuildCommand != "" || after.StartCommand != before.StartCommand || after.Runtime != before.Runtime {
+							t.Errorf("blank build command = %q, build %q start %q runtime %q; want saved with no build command, start %q kept",
+								got, after.BuildCommand, after.StartCommand, after.Runtime, before.StartCommand)
+						}
+						return
+					}
+					if svcType == appv1alpha1.TypeCronJob {
 						if got != "" || after.StartCommand != before.StartCommand {
 							t.Errorf("native cron blank start command = %q, start %q; want saved, start %q kept", got, after.StartCommand, before.StartCommand)
 						}
@@ -249,7 +257,8 @@ func TestSwitchingBackToANativeRepoRestoresItsCommands(t *testing.T) {
 // What the switch keeps follows the image service: a change of image keeps
 // it, and the native start command replaces a Docker Command saved on the image,
 // which the image ran and the native build does not. A switch back that
-// clears a kept command in the same update is refused as a clear is.
+// clears the kept start command in the same update is refused as a clear is;
+// one that clears the kept build command saves with none (w6/m782).
 func TestKeptCommandsFollowTheImageService(t *testing.T) {
 	t.Run("a change of image keeps them", func(t *testing.T) {
 		svc, cl := newService(nil, m461NativeApp("web", appv1alpha1.TypeWebService))
@@ -276,11 +285,19 @@ func TestKeptCommandsFollowTheImageService(t *testing.T) {
 		}
 		assertSwitchedBack(t, cl, "web", m461Commands{build: "yarn", start: "node app.js"})
 	})
-	t.Run("clearing one in the switch back is refused", func(t *testing.T) {
+	t.Run("clearing the build command in the switch back saves with none", func(t *testing.T) {
+		svc, cl := newService(nil, m461NativeApp("web", appv1alpha1.TypeWebService))
+		m461Switch(t, svc, "web", "")
+		if got := w32052REST(`{"repo":"`+m461Repo+`","branch":"main","serviceDetails":{"envSpecificDetails":{"buildCommand":""}}}`)(t, svc, "web"); got != "" {
+			t.Fatalf("switch back clearing the build command = %q, want saved", got)
+		}
+		assertSwitchedBack(t, cl, "web", m461Commands{start: "node app.js"})
+	})
+	t.Run("clearing the start command in the switch back is refused", func(t *testing.T) {
 		svc, cl := newService(nil, m461NativeApp("web", appv1alpha1.TypeWebService))
 		m461Switch(t, svc, "web", "")
 		before := getApp(t, cl, "web")
-		got := w32052REST(`{"repo":"`+m461Repo+`","branch":"main","serviceDetails":{"envSpecificDetails":{"buildCommand":""}}}`)(t, svc, "web")
+		got := w32052REST(`{"repo":"`+m461Repo+`","branch":"main","serviceDetails":{"envSpecificDetails":{"startCommand":""}}}`)(t, svc, "web")
 		after := getApp(t, cl, "web")
 		assertRefused(t, got, before.Spec, after.Spec)
 		if switchBackCommands(after) != switchBackCommands(before) {
@@ -434,4 +451,63 @@ func TestBlueprintSyncOffTheImageForgetsKeptCommands(t *testing.T) {
 			}
 		})
 	}
+}
+
+// w6/m782: Render keeps a native service with an empty build command and
+// builds it with none. REST create with `buildCommand: ""`, the same create
+// with the key omitted, MCP create_web_service without one and a Blueprint
+// each save a native web service whose build runs no command; one with no
+// start command is still refused.
+func TestNativeCreateTakesAnEmptyBuildCommand(t *testing.T) {
+	const repo = "https://github.com/bex-co/hello-node"
+	rest := func(details string) func(t *testing.T, svc *Service) string {
+		return func(t *testing.T, svc *Service) string {
+			t.Helper()
+			rec := serveRESTStrict(t, svc, http.MethodPost, "/v1/services",
+				`{"type":"web_service","name":"web","ownerId":"tea-test","repo":"`+repo+`","serviceDetails":{"runtime":"node","envSpecificDetails":{`+details+`}}}`)
+			if rec.Code == http.StatusCreated {
+				return ""
+			}
+			return fmt.Sprintf("%d %s", rec.Code, rec.Body)
+		}
+	}
+	for name, create := range map[string]func(t *testing.T, svc *Service) string{
+		"REST with an empty key":    rest(`"buildCommand":"","startCommand":"node server.js"`),
+		"REST with the key omitted": rest(`"startCommand":"node server.js"`),
+		"MCP": func(t *testing.T, svc *Service) string {
+			res := callMCPTool(t, svc, "create_web_service", map[string]any{"name": "web", "repo": repo, "runtime": "node", "startCommand": "node server.js"})
+			if res.IsError {
+				return mcpResultText(res)
+			}
+			return ""
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, cl := newService(nil)
+			if got := create(t, svc); got != "" {
+				t.Fatalf("create = %s, want a native service with no build command", got)
+			}
+			spec := getApp(t, cl, "web").Spec
+			if spec.Runtime != "node" || spec.BuildCommand != "" || spec.StartCommand != "node server.js" || buildStrategy(spec) != buildNative+":node" {
+				t.Errorf("saved runtime %q build %q start %q strategy %q, want a node native build with no build command",
+					spec.Runtime, spec.BuildCommand, spec.StartCommand, buildStrategy(spec))
+			}
+		})
+	}
+	t.Run("Blueprint", func(t *testing.T) {
+		st, _, err := compileStack(DeployRequest{Manifest: "services:\n- {name: web, type: web, runtime: node, repo: " + repo + ", startCommand: 'node server.js'}\n"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, err := specFromCreate(st.services[0].req)
+		if err != nil || spec.BuildCommand != "" || buildStrategy(spec) != buildNative+":node" {
+			t.Fatalf("Blueprint service = %+v, %v; want a node native build with no build command", spec, err)
+		}
+	})
+	t.Run("no start command", func(t *testing.T) {
+		svc, _ := newService(nil)
+		if got := rest(`"buildCommand":""`)(t, svc); !strings.Contains(got, "400") || !strings.Contains(got, w32052Refusal) {
+			t.Fatalf("create with no start command = %s, want create's 400", got)
+		}
+	})
 }

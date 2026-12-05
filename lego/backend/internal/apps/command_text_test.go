@@ -128,11 +128,12 @@ func TestRESTCommandWritesKeepAuthoredText(t *testing.T) {
 		t.Run("whitespace-only update/"+f.name, func(t *testing.T) {
 			before := "echo before"
 			svc, mux, name := f.restFixture(t, &before)
-			// A native build needs its build and start commands, so clearing
-			// either is refused as create refuses it (w32/052).
-			nativeCommand := !f.cron && f.wireKey != "preDeployCommand"
+			// A native build needs its start command, so clearing it is
+			// refused as create refuses it (w32/052). Its build command may
+			// be cleared: the build then runs none, as Render's does (w6/m782).
+			nativeStart := !f.cron && f.wireKey == "startCommand"
 			want, wantCode := "", http.StatusOK
-			if nativeCommand {
+			if nativeStart {
 				want, wantCode = before, http.StatusBadRequest
 			}
 			if f.cron { // a native cron keeps the start command its build needs (w8/m69)

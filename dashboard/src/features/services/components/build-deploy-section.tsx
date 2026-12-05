@@ -277,7 +277,19 @@ export function BuildDeploySection({
               value={buildCommand ?? ""}
               placeholder={t("services.buildCommandPlaceholder")}
               editLabel={t("services.buildCommandEdit")}
-              optional
+              // Render's Settings refuse a blank Build Command on every type
+              // but a static site ("Cannot be blank", its dashboard bundle
+              // read 2026-12-04, w6/m782). Its API takes one, as bex-api does,
+              // and the build then runs no command.
+              optional={staticSite}
+              validate={
+                staticSite
+                  ? undefined
+                  : (draft) =>
+                      draft.trim() === ""
+                        ? t("services.buildCommandBlank")
+                        : null
+              }
               mono
               normalize={commandText}
               busy={buildCommandBusy}

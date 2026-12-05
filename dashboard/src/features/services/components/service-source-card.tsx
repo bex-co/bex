@@ -415,6 +415,9 @@ function SourceEditDialog({
     (publishPath.trim() !== "" &&
       publishDirectoryError(publishPath, { rootDir, repoBacked: true }) ===
         null);
+  // Render's Update Source requires both for a native Git source (its
+  // dashboard bundle read 2026-12-04, w6/m782), though its API and bex-api
+  // take an empty build command.
   const nativeCommandsValid =
     !nativeGit || (buildCommand.trim() !== "" && startCommand.trim() !== "");
 

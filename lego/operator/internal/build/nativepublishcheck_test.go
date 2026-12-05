@@ -77,6 +77,7 @@ func TestNativePublishCheckRunsAfterTheCommand(t *testing.T) {
 		{"did not", "out", "echo built elsewhere", missing, true},
 		{"failed", "out", "exit 3", 3, false},
 		{"exited cleanly without it", "out", "exit 0", missing, true},
+		{"no command", "out", "", missing, true},
 		{"a path with a space and a quote", `my site's "out"`, `mkdir -p "my site's \"out\""`, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -360,12 +360,11 @@ func validateNativeOptions(o Options) error {
 	if _, ok := nativeToolchains[runtime]; !ok {
 		return fmt.Errorf("build: unsupported native runtime %q", runtime)
 	}
-	if strings.TrimSpace(o.BuildCommand) == "" {
-		return fmt.Errorf("build: native runtime %s requires buildCommand", runtime)
-	}
-	// A static site's image is only the publish Job's extract source — it is
-	// never run, so no start command exists or is required. A build source's
-	// image runs only under each linked service's own start command.
+	// An empty build command runs none, as Render's build does, and the log
+	// says so in its place (w6/m782, nativeLogDisplay). A static site's image
+	// is only the publish Job's extract source — it is never run, so no start
+	// command exists or is required. A build source's image runs only under
+	// each linked service's own start command.
 	if !o.StaticSite && !o.BuildOnly && strings.TrimSpace(o.StartCommand) == "" {
 		return fmt.Errorf("build: native runtime %s requires startCommand", runtime)
 	}

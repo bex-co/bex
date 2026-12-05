@@ -372,7 +372,10 @@ export function sourceChosen(form: NewServiceForm): boolean {
   );
 }
 
-/** A native build (git or native Build Source) is missing a required command. */
+/** A native build (git or native Build Source) is missing a required command.
+ *  Render's create form requires a native build's Build Command, though its
+ *  API and bex-api take an empty one (its dashboard bundle read 2026-12-04,
+ *  w6/m782). */
 export function nativeCommandsMissing(
   form: NewServiceForm,
   shape: BuildShape = buildShape(form),

@@ -49,7 +49,7 @@ describe("useRuntime", () => {
           errors: [
             {
               message:
-                "bad request: native runtime python requires buildCommand and startCommand",
+                "bad request: native runtime python requires startCommand",
             },
           ],
         } as never),
@@ -63,7 +63,7 @@ describe("useRuntime", () => {
 
     expect(toastSuccess).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledWith(
-      "Native runtime python requires buildCommand and startCommand",
+      "Native runtime python requires startCommand",
     );
   });
 });

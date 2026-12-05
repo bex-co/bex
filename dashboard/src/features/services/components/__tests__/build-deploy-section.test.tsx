@@ -1048,6 +1048,51 @@ describe("BuildDeploySection", () => {
     expect(setBuildCommand).toHaveBeenCalledWith("app", "yarn build");
   });
 
+  // w6/m782: Render's Settings refuse a blank Build Command on every type but
+  // a static site ("Cannot be blank"), though its API and bex-api take one.
+  it.each([
+    ["a native service", false],
+    ["a static site", true],
+  ])(
+    "refuses a blank Build Command unless the service is a static site: %s",
+    async (_, staticSite) => {
+      const user = userEvent.setup();
+      render(
+        <BuildDeploySection
+          serviceId="app"
+          rootDir={null}
+          buildCommand="npm run build"
+          autoDeploy={false}
+          preDeployCommand={null}
+          showPreDeployCommand={false}
+          showBuildCommand
+          staticSite={staticSite}
+        />,
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "Edit build command" }),
+      );
+      await user.clear(screen.getByDisplayValue("npm run build"));
+      await user.type(
+        screen.getByRole("textbox", { name: "Build Command" }),
+        "  ",
+      );
+
+      if (!staticSite) {
+        expect(screen.getByRole("alert")).toHaveTextContent("Cannot be blank");
+        expect(
+          screen.getByRole("button", { name: "Save changes" }),
+        ).toBeDisabled();
+        expect(setBuildCommand).not.toHaveBeenCalled();
+        return;
+      }
+      expect(screen.queryByText("Cannot be blank")).not.toBeInTheDocument();
+      await confirmSave(user);
+      expect(setBuildCommand).toHaveBeenCalledWith("app", "");
+    },
+  );
+
   it("tells a static site its published version keeps serving; Cancel saves nothing (w4/246)", async () => {
     const user = userEvent.setup();
     render(

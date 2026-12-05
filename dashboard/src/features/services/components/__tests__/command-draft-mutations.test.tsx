@@ -98,6 +98,8 @@ async function save(user: User, expectedTitle?: string) {
   );
 }
 
+// A static site's row: only there may the Build Command be cleared, as in
+// Render's Settings (w6/m782; build-deploy-section.test.tsx has the others).
 function renderBuildCommand(buildCommand: string | null) {
   render(
     <BuildDeploySection
@@ -109,6 +111,7 @@ function renderBuildCommand(buildCommand: string | null) {
       showPreDeployCommand={false}
       showBuildCommand
       showDeployCard={false}
+      staticSite
     />,
   );
 }

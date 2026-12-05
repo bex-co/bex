@@ -3218,6 +3218,11 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: empty build-command phrase in confirmation title",
   },
+  "services.buildCommandBlank": {
+    message: "Não pode ficar em branco",
+    description:
+      "Build & Deploy: inline error when a non-static service's build command is saved blank (Render's \"Cannot be blank\")",
+  },
   "services.buildCommandPlaceholder": {
     message: "npm run build",
     description: "Build & Deploy: build-command input placeholder",

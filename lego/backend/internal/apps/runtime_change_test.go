@@ -66,7 +66,7 @@ func TestRESTRuntimeChangeRefusesWhatCreateRefuses(t *testing.T) {
 		body string
 		want string
 	}{
-		{"docker to node without commands", docker, `{"serviceDetails":{"runtime":"node"}}`, "requires buildCommand and startCommand"},
+		{"docker to node without commands", docker, `{"serviceDetails":{"runtime":"node"}}`, "requires startCommand"},
 		{"an image service to docker", image, `{"serviceDetails":{"runtime":"docker"}}`, "requires repo"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

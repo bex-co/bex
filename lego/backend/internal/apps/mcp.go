@@ -126,7 +126,7 @@ type updateServiceArgs struct {
 	Branch                  *string                  `json:"branch,omitempty" jsonschema:"the Git branch to build and deploy (requires a repo-backed service; non-empty values are refused on prebuilt-image services); empty restores the default (the new repository's default branch on a repo switch, or main on the same repo)"`
 	RegistryCredentialID    *string                  `json:"registryCredentialId,omitempty" jsonschema:"stored private-registry credential id to bind to an image-backed service or Dockerfile build; empty clears the binding"`
 	RootDir                 *string                  `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from (monorepo support); empty builds from the repo root. Triggers a fresh build scoped to that subdirectory"`
-	BuildCommand            *string                  `json:"buildCommand,omitempty" jsonschema:"the build command (e.g. npm run build) for static sites and native-runtime services; empty clears it (builder default)"`
+	BuildCommand            *string                  `json:"buildCommand,omitempty" jsonschema:"the build command (e.g. npm run build) for static sites and native-runtime services; empty clears it, and the build then runs none"`
 	StartCommand            *string                  `json:"startCommand,omitempty" jsonschema:"the command used to start the service — Render's Docker Command for a Docker service, Start Command for a native runtime; empty restores the image default where supported"`
 	DockerfilePath          *string                  `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile relative to rootDir; empty restores Dockerfile. Triggers a fresh build"`
 	DockerContext           *string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory relative to rootDir; empty restores the default (rootDir itself). Docker builds only. Triggers a fresh build"`
@@ -225,10 +225,11 @@ type createWebServiceArgs struct {
 	//
 	// Nothing is weakened by relaxing the SCHEMA, because the rule lives in the
 	// core and is stated more precisely there: resolveBuildStrategy refuses a
-	// native runtime without both commands, on every surface, with a named
+	// native runtime without its start command, on every surface, with a named
 	// error. Re-encoding that as an if/then in the schema would duplicate a
-	// rule the core owns and let the two drift.
-	BuildCommand            string                  `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime service; required for a native runtime, refused for runtime image"`
+	// rule the core owns and let the two drift. A native build command may be
+	// empty, as on Render: the build then runs none (w6/m782).
+	BuildCommand            string                  `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime service; omitted or empty runs no build command, refused for runtime image"`
 	StartCommand            string                  `json:"startCommand,omitempty" jsonschema:"command used to start the service; required for a native runtime; for runtime image it overrides the image's command (or pass dockerCommand)"`
 	DockerfilePath          string                  `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile (default Dockerfile)"`
 	DockerContext           string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile (default: rootDir itself)"`
@@ -396,7 +397,7 @@ type createCronJobArgs struct {
 	// Optional for the same reason as create_web_service's pair (w4/114): this
 	// tool inherited the identical required set from Render's git-only tool,
 	// and reproduced the identical deadlock on the image path.
-	BuildCommand   string            `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime cron job; required for a native runtime, refused for runtime image"`
+	BuildCommand   string            `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime cron job; omitted or empty runs no build command, refused for runtime image"`
 	StartCommand   string            `json:"startCommand,omitempty" jsonschema:"command run by the cron job; required for a native runtime; for runtime image it overrides the image's command (or pass dockerCommand)"`
 	DockerfilePath string            `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile (default Dockerfile)"`
 	DockerContext  string            `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile (default: rootDir itself)"`

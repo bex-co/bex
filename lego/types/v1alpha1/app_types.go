@@ -881,9 +881,10 @@ type AppSpec struct {
 	// +kubebuilder:validation:Enum=docker;elixir;go;image;node;python;ruby;rust
 	Runtime string `json:"runtime,omitempty"`
 
-	// BuildCommand is Render's native-runtime build command. It is required by
-	// the API when Runtime is a language and ignored for Dockerfile/buildpack
-	// builds. The command runs from RootDir in the generated native build image.
+	// BuildCommand is Render's native-runtime build command, ignored for
+	// Dockerfile/buildpack builds. The command runs from RootDir in the
+	// generated native build image. Empty runs none, as on Render, whose log
+	// reads `==> Empty build command; skipping build` instead (w6/m782).
 	//
 	// Like StartCommand, PreDeployCommand and InitialDeployHook (and the status
 	// records that copy them), it has no length cap: Render's API schema sets

@@ -104,7 +104,7 @@ func TestSetCommandsRefusesClearingANativeStartCommand(t *testing.T) {
 	empty := "  "
 
 	if _, err := svc.SetCommands(context.Background(), "native", nil, &empty); !errors.Is(err, core.ErrBadRequest) ||
-		!strings.Contains(err.Error(), "native runtime node requires buildCommand and startCommand") {
+		!strings.Contains(err.Error(), "native runtime node requires startCommand") {
 		t.Fatalf("clear native start command = %v, want create's refusal", err)
 	}
 	if got := getApp(t, cl, "native").Spec.StartCommand; got != "npm start" {
@@ -389,16 +389,15 @@ func TestClearedStaticBuildCommandPublishesDirectly(t *testing.T) {
 		t.Errorf("re-added = strategy %q command %q, want native %q", buildStrategy(spec), spec.BuildCommand, command)
 	}
 
-	// An explicit runtime is the strategy itself, not a projection: its native
-	// build needs the command, so the clear is refused as create refuses it,
-	// not saved for every build to fail at dispatch (w32/052).
-	if _, err := svc.SetCommands(ctx, "pinned", &empty, nil); !errors.Is(err, core.ErrBadRequest) ||
-		!strings.Contains(err.Error(), "native runtime node requires buildCommand") {
-		t.Fatalf("clear pinned = %v, want create's refusal", err)
+	// An explicit runtime is the strategy itself, not a projection: the clear
+	// keeps its native build, which then runs no command, as Render's does
+	// (w6/m782).
+	if _, err := svc.SetCommands(ctx, "pinned", &empty, nil); err != nil {
+		t.Fatalf("clear pinned = %v, want saved", err)
 	}
-	if spec := getApp(t, cl, "pinned").Spec; spec.Runtime != "node" || spec.Builder != buildNative || spec.BuildCommand != command {
-		t.Errorf("explicit runtime after the refused clear = runtime %q builder %q command %q, want node/native and the command kept",
-			spec.Runtime, spec.Builder, spec.BuildCommand)
+	if spec := getApp(t, cl, "pinned").Spec; spec.Runtime != "node" || spec.Builder != buildNative || spec.BuildCommand != "" || buildStrategy(spec) != buildNative+":node" {
+		t.Errorf("explicit runtime after the clear = runtime %q builder %q command %q strategy %q, want a node native build with no command",
+			spec.Runtime, spec.Builder, spec.BuildCommand, buildStrategy(spec))
 	}
 }
 

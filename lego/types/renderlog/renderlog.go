@@ -27,7 +27,9 @@ limitations under the License.
 // they cannot drift apart.
 //
 // A line no capture shows with its codes stays Plain until w32/085's capture
-// shows it (docs/ADR018/logs.md, Build logs).
+// shows it (docs/ADR018/logs.md, Build logs), except a line Render's writer
+// prints in place of a line a capture shows: it takes that line's form
+// (EmptyBuildCommand, w6/m782).
 package renderlog
 
 import "strings"
@@ -97,3 +99,13 @@ var (
 	// the shell form, at each start of the command (tretta).
 	Instance = Form{Open: "\x1b[32m\x1b[1m==>\x1b(B\x1b[m \x1b[1m", Close: "\x1b(B\x1b[m"}
 )
+
+// EmptyBuildCommand is the line Render's build writes where `==> Running
+// build command '…'...` would be when the build command is empty (w6/m782):
+// after the runtime's version lines and any dependency install, before
+// `==> Uploading build...` or a static site's publish directory check
+// (nickmora38-blip/My-CRM#24, a native web service, 2026-04-12;
+// kimpoy813/extensiondata#1 and Anaxagorius/S.I.R.E.#24, static sites). No
+// capture shows its codes. It is written in BuildShell, the form of the line
+// it stands in for.
+const EmptyBuildCommand = "Empty build command; skipping build"

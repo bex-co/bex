@@ -260,7 +260,8 @@ func TestDeployLogNamesNoBuildAGitBackedDeployReruns(t *testing.T) {
 // w6/m771: the composition root hands the narration how each deploy row's
 // release was cloned, so a row whose build clone writes Render's clone lines
 // reads no `==> Building from`, a direct static publish reads Render's two
-// lines from its row, and a row an older operator built keeps bex's line.
+// lines from its row and then its empty build command line (w6/m782), and a
+// row an older operator built keeps bex's line.
 func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 	const (
 		repo   = "https://github.com/bex-co/hello-go"
@@ -300,7 +301,8 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 	want := map[string][]string{
 		older.ID: {"==> Building from " + repo + "@90aff00"},
 		published.ID: {renderlog.BuildShell.Line("Cloning from " + repo),
-			renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main")},
+			renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main"),
+			renderlog.BuildShell.Line("Empty build command; skipping build")}, // w6/m782
 	}
 	for _, id := range []string{older.ID, built.ID, published.ID} {
 		if !slices.Equal(started[id], want[id]) {

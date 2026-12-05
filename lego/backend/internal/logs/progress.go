@@ -554,14 +554,20 @@ func deploySource(d DeployProgress, pc progressContext) (repo, branch string) {
 // A build whose clone step writes Render's `==> Cloning from` and
 // `==> Checking out commit` gets none here. A static site's direct publish
 // gets the same two lines from its row, since its clone's output reaches no
-// build log (narratedCloneLines). A row an older operator built keeps bex's
-// own `==> Building from`.
+// build log (narratedCloneLines), then Render's `==> Empty build command;
+// skipping build` once the clone checked out: a direct publish is a site with
+// no build command, and runs none (w6/m782). A row an older operator built
+// keeps bex's own `==> Building from`.
 func sourceLines(d DeployProgress, repo, branch string) []string {
 	switch d.CloneLines {
 	case appv1alpha1.CloneLinesBuild:
 		return nil
 	case appv1alpha1.CloneLinesNarration:
-		return narratedCloneLines(d, repo, branch)
+		lines := narratedCloneLines(d, repo, branch)
+		if cloneCheckedOut(d) {
+			lines = append(lines, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand))
+		}
+		return lines
 	}
 	return []string{buildingFromLine(repo, branch, d.Commit)}
 }
