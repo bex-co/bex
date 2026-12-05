@@ -493,7 +493,7 @@ var emittedRenderErrorCodes = map[string]emittedErrorCodeRef{
 	"invalid_snapshot_name":               {file: "sandbox/snapshots.go", symbol: "sandbox.CodeInvalidSnapshotName"},
 	"invalid_sandbox_name":                {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidSandboxName"},
 	"sandbox_group_limit_reached":         {file: "sandbox/groups.go", symbol: "sandbox.CodeSandboxGroupLimitReached"},
-	"default_sandbox_group_not_deletable": {file: "sandbox/groups.go", symbol: "sandbox.CodeDefaultSandboxGroupNotDeletable"},
+	"default_sandbox_group_not_deletable": {file: "core/errors.go", symbol: "core.DefaultSandboxGroupNotDeletableCode"},
 	"invalid_sandbox_plan":                {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidSandboxPlan"},
 	"invalid_timeout_seconds":             {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidTimeoutSeconds"},
 	"build_source_region_mismatch":        {file: "apps/build_sources.go", symbol: "apps.BuildSourceRegionMismatchCode"},

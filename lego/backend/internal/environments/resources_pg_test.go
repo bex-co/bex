@@ -440,6 +440,11 @@ func TestChangeResourcesConcurrentMovesOfOneSandboxGroupPG(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The workspace's first group is its default, which keeps the environment
+	// it is in from a delete (w22/030); the group that moves is a second one.
+	if _, err := pg.CreateSandboxGroup(ctx, workspaceID, "default", store.SandboxGroupRegion, "", 10, 0); err != nil {
+		t.Fatal(err)
+	}
 	group, err := pg.CreateSandboxGroup(ctx, workspaceID, "mover", store.SandboxGroupRegion, "", 10, 0)
 	if err != nil {
 		t.Fatal(err)

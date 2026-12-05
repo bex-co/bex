@@ -18,6 +18,13 @@ import {
  */
 const LAST_ENVIRONMENT_CODE = "LAST_ENVIRONMENT";
 
+/**
+ * bex-api's refusal, with Render's code, to delete an environment or a project
+ * that contains the workspace's default sandbox group, as Render's server
+ * refuses it (w22/030).
+ */
+export const DEFAULT_SANDBOX_GROUP_CODE = "default_sandbox_group_not_deletable";
+
 export type DeleteEnvironmentResult =
   | { ok: true }
   /** `message` is the server's reason, or "" when it named none. */
@@ -62,10 +69,13 @@ export function useDeleteEnvironment(
         try {
           await mutate({ variables: { id } });
         } catch (err) {
-          // Render's dashboard reads its server's refusal as this sentence.
-          const message = hasGraphQLErrorCode(err, LAST_ENVIRONMENT_CODE)
-            ? t("environments.deleteLastEnvironmentRefused")
-            : relayableReason(err);
+          // Render's dashboard reads its server's refusals as these sentences.
+          let message = relayableReason(err);
+          if (hasGraphQLErrorCode(err, LAST_ENVIRONMENT_CODE)) {
+            message = t("environments.deleteLastEnvironmentRefused");
+          } else if (hasGraphQLErrorCode(err, DEFAULT_SANDBOX_GROUP_CODE)) {
+            message = t("environments.deleteDefaultSandboxGroupRefused");
+          }
           return { ok: false, message };
         }
         client

@@ -808,3 +808,19 @@ const SandboxGroupNotFoundCode = "SANDBOX_GROUP_NOT_FOUND"
 func SandboxGroupNotFound(id string) error {
 	return NewNotFoundError(SandboxGroupNotFoundCode, "sandbox group not found", map[string]any{"id": id})
 }
+
+// DefaultSandboxGroupNotDeletableCode is Render's 409 for deleting the
+// workspace's default sandbox group (CLI v2.36 pkg/sandboxgroup), and for
+// deleting an environment or a project that contains it: Render's dashboard
+// reads this errorCode from its server's deleteEnvironment and deleteProject
+// refusals (bundle read 2026-12-04, w22/030).
+const DefaultSandboxGroupNotDeletableCode = "default_sandbox_group_not_deletable"
+
+// ContainsDefaultSandboxGroup is the refusal to delete an environment or a
+// project (kind) that contains the workspace's default sandbox group, in the
+// words Render's dashboard shows for it (w22/030).
+func ContainsDefaultSandboxGroup(kind, id string) error {
+	return NewConflictError(DefaultSandboxGroupNotDeletableCode,
+		fmt.Sprintf("This %s contains the default sandbox group. Make another group the default first.", kind),
+		map[string]any{"id": id})
+}

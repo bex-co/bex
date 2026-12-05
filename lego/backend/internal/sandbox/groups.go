@@ -86,7 +86,7 @@ const (
 	CodeSandboxGroupRegionInvalid = "SANDBOX_REGION_INVALID"
 	// CodeDefaultSandboxGroupNotDeletable is Render's 409
 	// `default_sandbox_group_not_deletable` (CLI v2.36 pkg/sandboxgroup).
-	CodeDefaultSandboxGroupNotDeletable = "default_sandbox_group_not_deletable"
+	CodeDefaultSandboxGroupNotDeletable = core.DefaultSandboxGroupNotDeletableCode
 )
 
 const (

@@ -72,13 +72,34 @@ func (s *PGStore) RenameProject(ctx context.Context, id, name string) error {
 	return nil
 }
 
+// DeleteProject deletes the project and, by the cascade, its environments. A
+// project one of whose environments holds the workspace's default sandbox
+// group is ErrContainsDefaultSandboxGroup (w22/030): its environments are
+// locked first, so the group cannot be moved into one of them meanwhile. The
+// project row is locked before them, the order DeleteEnvironment takes.
 func (s *PGStore) DeleteProject(ctx context.Context, id string) error {
-	tag, err := s.Pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, id)
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM environments WHERE project_id = $1 FOR UPDATE`, id); err != nil {
+			return err
+		}
+		if err := refuseDefaultSandboxGroup(ctx, tx, `SELECT EXISTS (SELECT 1 FROM sandbox_groups g
+			JOIN environments e ON e.id = g.environment_id WHERE g.is_default AND e.project_id = $1)`, id); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("project: %w", ErrNotFound)
+		}
+		return nil
+	})
 	if err != nil {
 		return classify("project", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("project: %w", ErrNotFound)
 	}
 	return nil
 }

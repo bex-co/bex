@@ -136,11 +136,13 @@ const koProjects: Record<string, TranslationEntry> = {
   },
   "projects.rowActionMetrics": {
     message: "지표",
-    description: "Resource row menu item linking to the resource's Metrics page (w3/m721)",
+    description:
+      "Resource row menu item linking to the resource's Metrics page (w3/m721)",
   },
   "projects.rowActionSettings": {
     message: "설정",
-    description: "Resource row menu item linking to the resource's Settings page (w3/m721)",
+    description:
+      "Resource row menu item linking to the resource's Settings page (w3/m721)",
   },
   "projects.rowActionSuspend": {
     message: "일시 중지",
@@ -420,6 +422,12 @@ const koProjects: Record<string, TranslationEntry> = {
   "projects.deleteError": {
     message: '프로젝트 "{name}" 삭제에 실패했습니다.',
     description: "Toast shown when deleting a project fails",
+  },
+  "projects.deleteDefaultSandboxGroupRefused": {
+    message:
+      "이 프로젝트에는 기본 샌드박스 그룹이 포함되어 있습니다. 먼저 다른 그룹을 기본값으로 설정하세요.",
+    description:
+      "Toast shown when bex-api refuses deleting a project one of whose environments contains the workspace's default sandbox group (default_sandbox_group_not_deletable; Render's words, w22/030)",
   },
   "projects.moveToProject": {
     message: "이동",

@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w22/m412: a sandbox group can be placed in a project environment, as in
@@ -220,7 +222,8 @@ func TestProtectedEnvironmentNeedsAnAdminToPlaceAGroup(t *testing.T) {
 }
 
 // Deleting the environment keeps the group, clears the field on every read and
-// changes nothing else about it, including the sandboxes in it.
+// changes nothing else about it, including the sandboxes in it. While the group
+// is the workspace's default, the environment cannot be deleted (w22/030).
 func TestDeletingTheEnvironmentKeepsTheGroupAndItsSandboxes(t *testing.T) {
 	f := newGroupFixture(t)
 	env := f.environment(t, "doomed", false)
@@ -228,6 +231,13 @@ func TestDeletingTheEnvironmentKeepsTheGroupAndItsSandboxes(t *testing.T) {
 	box := f.mustCreate(t, g.ID)
 
 	f.addSibling(t, env)
+	if err := f.st.DeleteEnvironment(context.Background(), ids.EnvironmentStorageID(env)); !errors.Is(err, store.ErrContainsDefaultSandboxGroup) {
+		t.Fatalf("deleting the environment of the default group = %v, want it refused", err)
+	}
+	other := f.createGroup(t, "other")
+	if code, body := f.do(t, http.MethodPost, "/v1/sandbox-groups/"+other.ID+"/set-default", ""); code != http.StatusOK {
+		t.Fatalf("set-default = %d %s", code, body)
+	}
 	if err := f.st.DeleteEnvironment(context.Background(), ids.EnvironmentStorageID(env)); err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +246,8 @@ func TestDeletingTheEnvironmentKeepsTheGroupAndItsSandboxes(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); code != http.StatusOK || err != nil {
 		t.Fatalf("get after the environment's delete = %d %s, want the group", code, body)
 	}
-	if got.EnvironmentID != nil || got.Name != "survivor" || got.ID != g.ID || !got.IsDefault {
-		t.Fatalf("group after the delete = %+v, want the same default group in no environment", got)
+	if got.EnvironmentID != nil || got.Name != "survivor" || got.ID != g.ID || got.IsDefault {
+		t.Fatalf("group after the delete = %+v, want the same group in no environment", got)
 	}
 	if listed := f.listIDs(t, "&sandboxGroupId="+g.ID); len(listed) != 1 || listed[0] != box.ID {
 		t.Fatalf("the group's sandboxes after the delete = %v, want %s", listed, box.ID)

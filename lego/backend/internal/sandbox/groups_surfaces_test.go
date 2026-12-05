@@ -705,6 +705,8 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 		}},
 		{"retrieving a group after its environment was deleted", "", func(e env) outcome {
 			env := e.f.environment(t, "doomed", false)
+			// The default group would keep its environment (w22/030).
+			e.f.createGroup(t, "default")
 			g := e.f.mustCreateGroupIn(t, "survivor", env)
 			e.f.addSibling(t, env)
 			if err := e.f.st.DeleteEnvironment(context.Background(), ids.EnvironmentStorageID(env)); err != nil {

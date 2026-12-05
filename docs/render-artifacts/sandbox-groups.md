@@ -96,7 +96,8 @@ Placement is membership only: who can see or use the group does not change (w22/
 | A create in another workspace's environment, or one that does not exist | `404 NOT_FOUND`, one answer for both |
 | A protected environment on either side of a create or a move, for a non-Admin | `403 PROTECTED_ENVIRONMENT_ADMIN_REQUIRED` ("Moving a group into or out of a protected environment requires an admin", CLI v2.38.0) |
 | The environment object | lists no groups, as Render's does not |
-| The environment is deleted | the group stays and reads `environmentId: null` (unknown on Render, not enforced; see below) |
+| The environment, or its project, is deleted while it holds the workspace's default group | `409 default_sandbox_group_not_deletable`, "This environment contains the default sandbox group. Make another group the default first." ("This project …" for a project), with the `id` it names; nothing is deleted. Render's server refuses it with the same code (w22/030, below) |
+| The environment, or its project, is deleted while it holds other groups | the groups stay and read `environmentId: null`. Whether Render deletes them with it is not established (w22/044) |
 
 Placement and moves are the only group verbs gated by environment protection. Deleting, editing or reading a group in a protected environment is not restricted: Render documents none of it (unknown, not enforced).
 
@@ -107,13 +108,15 @@ GraphQL `setSandboxGroupEnvironment` and MCP `set_sandbox_group_environment` tak
 - **The group's own page** shows no environment and offers no move.
 - **The project page** lists an environment's groups among its resources. Selected groups move with the bulk **Move** control, into another environment or out to the workspace, through the generic `changeEnvironmentForResources` mutation.
 - **Other lists:** the environment's "Move Services" dialog lists the workspace's groups as candidates, and the home page's ungrouped table lists groups that are in no environment.
-- **Deleting an environment or project that holds the default group** is refused there: "This … contains the default sandbox group. Make another group the default first." Whether Render's API refuses it too is not known (w22/030).
+- **Deleting an environment or project that holds the default group** is refused there: "This … contains the default sandbox group. Make another group the default first." The refusal is Render's server's, not a check in the page: the environment and project delete flows show that sentence for the `errorCode` `default_sandbox_group_not_deletable` in the error their `deleteEnvironment` and `deleteProject` mutations answer (bundle read 2026-12-04: entry `assets/index-N7T1WV1W.js`, the code list in `assets/errors-DbNTBSsQ.js`, read from `graphQLErrors[].extensions.errorCode`). bex refuses it on every surface (w22/030).
+- **The same flows** show "This … contains a sandbox group that can't be deleted." for `sandbox_group_suspended`, a group that cannot be deleted, which suggests Render deletes an environment's groups with it (w22/044).
 
 ### bex's dashboard (w22/m603)
 
 - **The project page.** Each environment's card lists its sandbox groups among its resources: type "Sandbox Group", status "Ready", the Default badge, and the group's region. They are counted under "All" but have no type filter of their own, so the card's pills stay the ones its skeleton previews, and a group row has no row menu.
 - **Moving and removing.** Selected groups move with the section's bulk **Move**, into another environment or to the workspace, which takes them out of theirs. **Move Services** lists the groups outside an environment and moves them in (both since w1/m685, which removed the Manage resources dialog). All of them write `setSandboxGroupEnvironment`.
 - **The group's own page** is unchanged, as Render's.
+- **Deleting an environment or project that holds the default group** shows Render's sentence, keyed on the code: in the environment's delete dialog, and in the project delete's error toast (w22/030).
 - **Not yet as on Render (w22/031):** the Overview's ungrouped list does not list groups that are in no environment. Its other half, bulk Move's workspace item, shipped in w1/m685.
 
 ## What bex answers where Render is silent

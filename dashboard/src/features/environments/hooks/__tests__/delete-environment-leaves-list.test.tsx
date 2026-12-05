@@ -328,4 +328,26 @@ describe("deleting an environment removes it from the list once the delete settl
     });
     expect(names(result.current.list.environments)).toEqual(["dev"]);
   });
+
+  it("an environment holding the default sandbox group answers with Render's sentence, keyed on its code (w22/030)", async () => {
+    server.environments = ["stage", "dev"];
+    server.deleteRefusal = "the default group lives here";
+    server.deleteRefusalCode = "default_sandbox_group_not_deletable";
+    const { result } = renderDelete();
+    await waitFor(() =>
+      expect(names(result.current.list.environments)).toEqual(["stage", "dev"]),
+    );
+
+    let outcome: DeleteEnvironmentResult | undefined;
+    await act(async () => {
+      outcome = await result.current.deleter.remove("evm-dev", "dev");
+    });
+    expect(outcome).toEqual({
+      ok: false,
+      message:
+        "This environment contains the default sandbox group. Make another group the default first.",
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(names(result.current.list.environments)).toEqual(["stage", "dev"]);
+  });
 });

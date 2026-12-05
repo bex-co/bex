@@ -176,6 +176,11 @@ func setEnvironmentACL(ctx context.Context, q aclExecer, id, protectedStatus str
 // projects require at least one environment (w1/181).
 var ErrLastEnvironment = fmt.Errorf("%w: the project contains only this environment", ErrConflict)
 
+// ErrContainsDefaultSandboxGroup refuses deleting an environment, or a project,
+// that contains the workspace's default sandbox group, as Render's server does
+// (`default_sandbox_group_not_deletable`, w22/030).
+var ErrContainsDefaultSandboxGroup = fmt.Errorf("%w: it contains the default sandbox group", ErrConflict)
+
 // DeleteEnvironment deletes the environment, and takes a service still in it
 // out of its project in the same transaction: on Render a resource belongs to
 // a project only through one of its environments (w1/m764), and
@@ -183,8 +188,9 @@ var ErrLastEnvironment = fmt.Errorf("%w: the project contains only this environm
 // refuses the project's only environment with ErrLastEnvironment: the project
 // row is locked first, so two deletes of its last two environments take turns
 // and the second finds only its own. The environment row is locked next, so a
-// service a concurrent write places in it waits for the delete and is then
-// refused by its foreign key.
+// service or sandbox group a concurrent write places in it waits for the
+// delete and is then refused by its foreign key. An environment holding the
+// workspace's default sandbox group is ErrContainsDefaultSandboxGroup.
 func (s *PGStore) DeleteEnvironment(ctx context.Context, id string) error {
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var projectID string
@@ -210,6 +216,10 @@ func (s *PGStore) DeleteEnvironment(ctx context.Context, id string) error {
 		if others == 0 {
 			return ErrLastEnvironment
 		}
+		if err := refuseDefaultSandboxGroup(ctx, tx,
+			`SELECT EXISTS (SELECT 1 FROM sandbox_groups WHERE is_default AND environment_id = $1)`, id); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE apps SET environment_id = NULL, project_id = NULL, updated_at = now() WHERE environment_id = $1`, id); err != nil {
 			return err
@@ -227,6 +237,21 @@ func (s *PGStore) DeleteEnvironment(ctx context.Context, id string) error {
 		return classify("environment", err)
 	}
 	return err
+}
+
+// refuseDefaultSandboxGroup is ErrContainsDefaultSandboxGroup when exists, a
+// query answering whether the default sandbox group is in the environments
+// being deleted, is true. Those environments are locked already, so the group
+// cannot be moved into one of them meanwhile.
+func refuseDefaultSandboxGroup(ctx context.Context, tx pgx.Tx, exists string, args ...any) error {
+	var contains bool
+	if err := tx.QueryRow(ctx, exists, args...).Scan(&contains); err != nil {
+		return err
+	}
+	if contains {
+		return ErrContainsDefaultSandboxGroup
+	}
+	return nil
 }
 
 // SetEnvironmentServices replaces the full list of services in an environment

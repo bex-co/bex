@@ -1120,12 +1120,17 @@ func (s *Service) clearMembersForProject(ctx context.Context, projectID string) 
 		return err
 	}
 	// Refuse the whole cascade before its first write when any child already
-	// requires permission the caller lacks. Cleanup still rechecks permission
-	// because authorization can change after this preflight.
+	// requires permission the caller lacks, or holds the workspace's default
+	// sandbox group (w22/030). Cleanup still rechecks permission because
+	// authorization can change after this preflight, and the store refuses the
+	// default group again under the environments' locks.
 	for _, e := range envs {
 		if err := s.authorizeACLBearingMutation(ctx, e); err != nil {
 			return err
 		}
+	}
+	if err := s.refuseDefaultSandboxGroup(ctx, "project", projectID, envs...); err != nil {
+		return err
 	}
 	// Datastores keep the project here: the project's delete deletes them,
 	// or takes them out of it, next.
@@ -1141,6 +1146,8 @@ func (s *Service) clearMembersForProject(ctx context.Context, projectID string) 
 // an environment deletes all of its associated services", w4/m264, w6/m290),
 // then clears the remaining members' environment membership and inherited
 // rules before removing the environment. Env groups are detached, not deleted.
+// An environment holding the workspace's default sandbox group is refused
+// before anything is deleted, as Render refuses it (w22/030).
 func (s *Service) Delete(ctx context.Context, id string) error {
 	ctx, e, err := s.authorizedForDelete(ctx, id)
 	if err != nil {
@@ -1183,6 +1190,9 @@ func (s *Service) authorizedForDelete(ctx context.Context, id string) (context.C
 }
 
 func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, deleteServices bool) error {
+	if err := s.refuseDefaultSandboxGroup(ctx, "environment", ids.EnvironmentPublicID(e.ID), e); err != nil {
+		return err
+	}
 	var doomed []string
 	if deleteServices {
 		if s.Services != nil {
@@ -1219,12 +1229,36 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 		if errors.Is(err, store.ErrLastEnvironment) {
 			return lastEnvironmentError(ids.EnvironmentPublicID(e.ID))
 		}
+		if errors.Is(err, store.ErrContainsDefaultSandboxGroup) {
+			return core.ContainsDefaultSandboxGroup("environment", ids.EnvironmentPublicID(e.ID))
+		}
 		return store.MapError(err)
 	}
 	// An isolated environment's boundary goes with it, now rather than at the
 	// next namespace resync (w4/m342).
 	if e.NetworkIsolationEnabled {
 		return s.EnforceEnvironmentIsolation(ctx, e.TenantID)
+	}
+	return nil
+}
+
+// refuseDefaultSandboxGroup refuses deleting the environment or project (kind,
+// id) whose environments envs hold the workspace's default sandbox group, as
+// Render's server does: its dashboard reads `default_sandbox_group_not_deletable`
+// from the refused deleteEnvironment and deleteProject (w22/030). It runs
+// before the delete's first write, so nothing else in it is deleted either.
+func (s *Service) refuseDefaultSandboxGroup(ctx context.Context, kind, id string, envs ...store.Environment) error {
+	if s.SandboxGroups == nil || len(envs) == 0 {
+		return nil
+	}
+	groups, err := s.SandboxGroups.SandboxGroups(ctx, envs[0].TenantID)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if g.IsDefault && slices.ContainsFunc(envs, func(e store.Environment) bool { return e.ID == g.EnvironmentID }) {
+			return core.ContainsDefaultSandboxGroup(kind, id)
+		}
 	}
 	return nil
 }

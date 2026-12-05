@@ -144,8 +144,11 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 		t.Fatalf("an Admin's create = %v, want environmentId %s", admin, prod)
 	}
 
-	// Deleting the environment keeps the group and clears the field. A sibling
-	// lets it go: a project's only environment cannot be deleted (w1/181).
+	// A sibling lets staging go: a project's only environment cannot be
+	// deleted (w1/181). But staging holds the workspace's default group (rest,
+	// its first), so deleting it, or its project, is refused on every surface
+	// with Render's code, as Render's server refuses it (w22/030), and nothing
+	// changes.
 	stagingRow, err := st.GetEnvironment(ctx, ids.EnvironmentStorageID(staging))
 	if err != nil {
 		t.Fatal(err)
@@ -153,8 +156,28 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	if _, err := st.CreateEnvironment(ctx, stagingRow.ProjectID, mine.ID, "sibling"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DeleteEnvironment(ctx, stagingRow.ID); err != nil {
+	containsDefault := func(kind, id string) codedRefusal {
+		return codedRefusal{status: http.StatusConflict, code: core.DefaultSandboxGroupNotDeletableCode,
+			msg: fmt.Sprintf("This %s contains the default sandbox group. Make another group the default first.", kind), params: map[string]any{"id": id}}
+	}
+	envRefusal, projectRefusal := containsDefault("environment", staging), containsDefault("project", stagingRow.ProjectID)
+	envRefusal.onREST(t, handler, http.MethodDelete, "/v1/environments/"+staging, "")
+	envRefusal.onGraphQL(t, handler, fmt.Sprintf(`mutation { deleteEnvironment(id: %q) }`, staging))
+	envRefusal.onMCP(t, session, "delete_environment", map[string]any{"id": staging})
+	projectRefusal.onREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
+	projectRefusal.onGraphQL(t, handler, fmt.Sprintf(`mutation { deleteProject(id: %q) }`, stagingRow.ProjectID))
+	projectRefusal.onMCP(t, session, "delete_project", map[string]any{"id": stagingRow.ProjectID})
+	if got := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+restID, testToken, "").Body.Bytes()); got["environmentId"] != staging || got["isDefault"] != true {
+		t.Fatalf("the default group after the refusals = %v, want it still the default in %s", got, staging)
+	}
+
+	// With another group the default, deleting staging keeps its groups and
+	// clears their field.
+	if _, err := st.SetDefaultSandboxGroup(ctx, mine.ID, plain["id"].(string)); err != nil {
 		t.Fatal(err)
+	}
+	if res := do(t, handler, http.MethodDelete, "/v1/environments/"+staging, testToken, ""); res.Code != http.StatusNoContent {
+		t.Fatalf("deleting staging with the default elsewhere = %d %s, want 204", res.Code, res.Body)
 	}
 	after := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+restID, testToken, "").Body.Bytes())
 	if v, present := after["environmentId"]; after["id"] != restID || !present || v != nil {

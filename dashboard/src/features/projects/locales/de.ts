@@ -146,11 +146,13 @@ const deProjects: Record<string, TranslationEntry> = {
   },
   "projects.rowActionMetrics": {
     message: "Metriken",
-    description: "Resource row menu item linking to the resource's Metrics page (w3/m721)",
+    description:
+      "Resource row menu item linking to the resource's Metrics page (w3/m721)",
   },
   "projects.rowActionSettings": {
     message: "Einstellungen",
-    description: "Resource row menu item linking to the resource's Settings page (w3/m721)",
+    description:
+      "Resource row menu item linking to the resource's Settings page (w3/m721)",
   },
   "projects.rowActionSuspend": {
     message: "Pausieren",
@@ -430,6 +432,12 @@ const deProjects: Record<string, TranslationEntry> = {
   "projects.deleteError": {
     message: "Projekt „{name}“ konnte nicht gelöscht werden.",
     description: "Toast shown when deleting a project fails",
+  },
+  "projects.deleteDefaultSandboxGroupRefused": {
+    message:
+      "Dieses Projekt enthält die Standard-Sandbox-Gruppe. Lege zuerst eine andere Gruppe als Standard fest.",
+    description:
+      "Toast shown when bex-api refuses deleting a project one of whose environments contains the workspace's default sandbox group (default_sandbox_group_not_deletable; Render's words, w22/030)",
   },
   "projects.moveToProject": {
     message: "Verschieben",

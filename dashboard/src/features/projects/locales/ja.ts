@@ -136,11 +136,13 @@ const jaProjects: Record<string, TranslationEntry> = {
   },
   "projects.rowActionMetrics": {
     message: "メトリクス",
-    description: "Resource row menu item linking to the resource's Metrics page (w3/m721)",
+    description:
+      "Resource row menu item linking to the resource's Metrics page (w3/m721)",
   },
   "projects.rowActionSettings": {
     message: "設定",
-    description: "Resource row menu item linking to the resource's Settings page (w3/m721)",
+    description:
+      "Resource row menu item linking to the resource's Settings page (w3/m721)",
   },
   "projects.rowActionSuspend": {
     message: "一時停止",
@@ -420,6 +422,12 @@ const jaProjects: Record<string, TranslationEntry> = {
   "projects.deleteError": {
     message: "プロジェクト「{name}」を削除できませんでした。",
     description: "Toast shown when deleting a project fails",
+  },
+  "projects.deleteDefaultSandboxGroupRefused": {
+    message:
+      "このプロジェクトにはデフォルトのサンドボックスグループが含まれています。先に別のグループをデフォルトにしてください。",
+    description:
+      "Toast shown when bex-api refuses deleting a project one of whose environments contains the workspace's default sandbox group (default_sandbox_group_not_deletable; Render's words, w22/030)",
   },
   "projects.moveToProject": {
     message: "移動",

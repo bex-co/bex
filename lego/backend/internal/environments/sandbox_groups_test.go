@@ -320,3 +320,104 @@ func (r *racingGroupIndex) SetSandboxGroupEnvironment(ctx context.Context, works
 	}
 	return r.fakeSandboxGroupIndex.SetSandboxGroupEnvironment(ctx, workspaceID, id, from, to)
 }
+
+// w22/030: Render's server refuses deleting an environment, or a project, that
+// contains the workspace's default sandbox group, with
+// `default_sandbox_group_not_deletable`: its dashboard reads that errorCode from
+// deleteEnvironment and deleteProject and says "This environment contains the
+// default sandbox group. Make another group the default first." Every delete
+// path refuses it before anything in it is deleted, after the refusals that
+// come first (the last environment, REST's occupied environment). A group that
+// is not the default refuses nothing.
+func TestDeletingWhatHoldsTheDefaultSandboxGroupIsRefused(t *testing.T) {
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"})
+	svc, _ := newServiceWithClient(st, sampleApp("web"))
+	deleted := &recordingServiceDeleter{}
+	svc.Services = deleted
+	groups := &fakeSandboxGroupIndex{}
+	svc.SandboxGroups = groups
+	ctx := ctxAs("user-a")
+	var envs []string
+	for _, name := range []string{"staging", "production", "qa"} {
+		e, err := svc.Create(ctx, "prj-1", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		envs = append(envs, e.ID)
+	}
+	staging, production, qa := envs[0], envs[1], envs[2]
+	if _, err := svc.SetServices(ctx, staging, []string{"web"}); err != nil {
+		t.Fatal(err)
+	}
+	def, other := groups.add("tea-a"), groups.add("tea-a")
+	groups.setDefault(def)
+	if _, err := svc.ChangeResources(ctx, staging, []string{def}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ChangeResources(ctx, production, []string{other}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	refused := func(err error, kind, id string) {
+		t.Helper()
+		want := fmt.Sprintf("This %s contains the default sandbox group. Make another group the default first.", kind)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.DefaultSandboxGroupNotDeletableCode || !errors.Is(err, core.ErrConflict) ||
+			coded.Error() != want || coded.Params["id"] != id {
+			t.Fatalf("delete = %v, want 409 %s %q naming %s", err, core.DefaultSandboxGroupNotDeletableCode, want, id)
+		}
+	}
+	refused(svc.Delete(ctx, staging), "environment", staging)
+	if len(deleted.deleted) != 0 {
+		t.Fatalf("the refused delete deleted services %v", deleted.deleted)
+	}
+	if got, err := svc.Get(ctx, staging); err != nil || !slices.Equal(got.ServiceIDs, []string{"web"}) || groups.in(def) != staging {
+		t.Fatalf("after the refusal staging = %+v, %v and the group is in %q; want both unchanged", got, err, groups.in(def))
+	}
+	refused((&ProjectMemberClearer{Service: svc}).ClearMembersForProject(ctx, "prj-1"), "project", "prj-1")
+	// REST's delete refuses an occupied environment first, then the group.
+	var coded *core.CodedError
+	if err := svc.DeleteIfEmpty(ctx, staging); !errors.As(err, &coded) || coded.Code != codeEnvironmentNotEmpty {
+		t.Fatalf("REST delete of an occupied environment = %v, want %s first", err, codeEnvironmentNotEmpty)
+	}
+	if _, err := svc.SetServices(ctx, staging, nil); err != nil {
+		t.Fatal(err)
+	}
+	refused(svc.DeleteIfEmpty(ctx, staging), "environment", staging)
+
+	// The store refuses it again under the environment's lock, for a group
+	// made the default or moved in after the check: the same answer.
+	svc.Store = defaultGroupArrivesStore{st}
+	refused(svc.Delete(ctx, qa), "environment", qa)
+	svc.Store = st
+
+	// With another group the default, staging goes and production, which now
+	// holds the default, is refused; a default in no environment refuses none.
+	groups.setDefault(other)
+	if err := svc.Delete(ctx, staging); err != nil {
+		t.Fatalf("deleting an environment holding a group that is not the default = %v", err)
+	}
+	refused(svc.DeleteIfEmpty(ctx, production), "environment", production)
+	if _, err := svc.ChangeResources(ctx, production, []string{other}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteIfEmpty(ctx, production); err != nil {
+		t.Fatalf("deleting production with the default in no environment = %v", err)
+	}
+}
+
+// setDefault makes id the workspace's one default group.
+func (f *fakeSandboxGroupIndex) setDefault(id string) {
+	for i := range f.groups {
+		f.groups[i].IsDefault = f.groups[i].ID == id
+	}
+}
+
+// defaultGroupArrivesStore refuses every environment delete as the PG store
+// does when the default sandbox group is in the environment by then.
+type defaultGroupArrivesStore struct{ *fakeStore }
+
+func (defaultGroupArrivesStore) DeleteEnvironment(context.Context, string) error {
+	return store.ErrContainsDefaultSandboxGroup
+}

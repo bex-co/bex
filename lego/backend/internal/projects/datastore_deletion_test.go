@@ -222,3 +222,32 @@ func TestDeleteIfEmptyProjectNeverDeletesDatastores(t *testing.T) {
 		t.Errorf("DeleteIfEmpty deleted %v", del.deleted)
 	}
 }
+
+// w22/030: a project one of whose environments holds the workspace's default
+// sandbox group is refused with Render's `default_sandbox_group_not_deletable`
+// on every delete path. Environments' preflight refuses it before anything is
+// deleted; this is the store's own refusal under the environments' locks, for
+// a group made the default or moved in after that check. The project stays.
+func TestDeleteRefusesAProjectHoldingTheDefaultSandboxGroup(t *testing.T) {
+	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a"})
+	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: defaultGroupProjectStore{st}}
+	for name, del := range map[string]func(context.Context, string) error{"Delete": svc.Delete, "DeleteIfEmpty": svc.DeleteIfEmpty} {
+		err := del(ctxAs("user-a"), "prj-1")
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.DefaultSandboxGroupNotDeletableCode || !errors.Is(err, core.ErrConflict) ||
+			coded.Error() != "This project contains the default sandbox group. Make another group the default first." || coded.Params["id"] != "prj-1" {
+			t.Fatalf("%s = %v, want 409 %s naming prj-1", name, err, core.DefaultSandboxGroupNotDeletableCode)
+		}
+	}
+	if _, err := st.GetProject(t.Context(), "prj-1"); err != nil {
+		t.Fatalf("the refused project is gone: %v", err)
+	}
+}
+
+// defaultGroupProjectStore refuses every project delete as the PG store does
+// when one of the project's environments holds the default sandbox group.
+type defaultGroupProjectStore struct{ *fakeProjectStore }
+
+func (defaultGroupProjectStore) DeleteProject(context.Context, string) error {
+	return store.ErrContainsDefaultSandboxGroup
+}

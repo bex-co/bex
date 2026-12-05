@@ -784,6 +784,8 @@ func mustSandboxGroups(t *testing.T, st *PGStore, ws string) []SandboxGroup {
 // w22/m412: deleting the environment (or the project it sits in) keeps its
 // groups and clears their field, as env_groups.environment_id does. Nothing but
 // membership ties a group to an environment, so nothing else may go with it.
+// w22/030: an environment, or a project, holding the workspace's default group
+// is not deleted at all, as Render refuses it.
 func TestDeletingAnEnvironmentKeepsItsSandboxGroupsPG(t *testing.T) {
 	ctx := context.Background()
 	st := openLifecyclePG(t)
@@ -803,6 +805,35 @@ func TestDeletingAnEnvironmentKeepsItsSandboxGroupsPG(t *testing.T) {
 			inDoomed = append(inDoomed, g)
 		}
 	}
+	// The workspace's first group, a, is its default: the environment that
+	// holds it stays, and so does the project, until another is the default.
+	defaultID := inDoomed[0].ID
+	if !inDoomed[0].IsDefault {
+		t.Fatalf("group a = %+v, want the workspace's default", inDoomed[0])
+	}
+	if err := st.DeleteEnvironment(ctx, env.ID); !errors.Is(err, ErrContainsDefaultSandboxGroup) {
+		t.Fatalf("deleting the environment that holds the default group = %v, want ErrContainsDefaultSandboxGroup", err)
+	}
+	if err := st.DeleteProject(ctx, env.ProjectID); !errors.Is(err, ErrContainsDefaultSandboxGroup) {
+		t.Fatalf("deleting the project whose environment holds the default group = %v, want ErrContainsDefaultSandboxGroup", err)
+	}
+	if got, err := st.SandboxGroup(ctx, ws, defaultID); err != nil || got.EnvironmentID != env.ID {
+		t.Fatalf("after the refusals the default group = %+v, %v, want it still in %s", got, err, env.ID)
+	}
+	if _, err := st.GetEnvironment(ctx, env.ID); err != nil {
+		t.Fatalf("the refused environment is gone: %v", err)
+	}
+	var d string
+	for _, g := range mustSandboxGroups(t, st, ws) {
+		if g.Name == "d" {
+			d = g.ID
+		}
+	}
+	if _, err := st.SetDefaultSandboxGroup(ctx, ws, d); err != nil {
+		t.Fatal(err)
+	}
+	inDoomed[0].IsDefault = false
+
 	if err := st.DeleteEnvironment(ctx, env.ID); err != nil {
 		t.Fatalf("deleting an environment that holds groups: %v", err)
 	}
@@ -823,7 +854,23 @@ func TestDeletingAnEnvironmentKeepsItsSandboxGroupsPG(t *testing.T) {
 		t.Fatalf("groups after the delete = %v, want a, b and d in none and c still in %s", byName, other.ID)
 	}
 
-	// A project delete cascades to its environments and reaches the same result.
+	// A project delete cascades to its environments and reaches the same
+	// result, once the default group is not in one of them.
+	c := ""
+	for _, g := range mustSandboxGroups(t, st, ws) {
+		if g.Name == "c" {
+			c = g.ID
+		}
+	}
+	if _, err := st.SetDefaultSandboxGroup(ctx, ws, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteProject(ctx, other.ProjectID); !errors.Is(err, ErrContainsDefaultSandboxGroup) {
+		t.Fatalf("deleting the project that holds the default group = %v, want ErrContainsDefaultSandboxGroup", err)
+	}
+	if _, err := st.SetDefaultSandboxGroup(ctx, ws, d); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.DeleteProject(ctx, other.ProjectID); err != nil {
 		t.Fatalf("deleting a project whose environment holds a group: %v", err)
 	}

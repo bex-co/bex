@@ -816,6 +816,12 @@ const enEnvironments: Record<string, TranslationEntry> = {
     description:
       "Error in the delete dialog when bex-api refuses deleting a project's only environment (LAST_ENVIRONMENT), as after another tab deleted its other one (Render's words, w1/181)",
   },
+  "environments.deleteDefaultSandboxGroupRefused": {
+    message:
+      "This environment contains the default sandbox group. Make another group the default first.",
+    description:
+      "Error in the delete dialog when bex-api refuses deleting an environment that contains the workspace's default sandbox group (default_sandbox_group_not_deletable; Render's words, w22/030)",
+  },
   "environments.deleteCardDenied": {
     message: "Environment Deletion",
     description:

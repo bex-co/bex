@@ -161,9 +161,9 @@ type GroupingPair struct {
 
 // ReclaimEmptyBlueprintGroupings deletes, in ONE transaction, the named
 // grouping rows a disconnected Blueprint minted that nothing still references
-// (w8/m20 t004): an environment goes when no apps row or env group is assigned
-// to it and its id is not in referencedEnvironments (CR-side datastore
-// members); a
+// (w8/m20 t004): an environment goes when no apps row, env group or sandbox
+// group is assigned to it and its id is not in referencedEnvironments (CR-side
+// datastore members); a
 // candidate project goes when it has no environments left, no apps members,
 // and is not in referencedProjects. Deployed resources are never touched —
 // a populated grouping survives (Render disconnect semantics). Returns the
@@ -199,11 +199,14 @@ func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID s
 			}
 			// Env groups are members too: their environment_id is ON DELETE
 			// SET NULL, so deleting the environment would move them out of it
-			// with no exit check (w4/m232).
+			// with no exit check (w4/m232). So are sandbox groups (w22/m603),
+			// and the workspace's default group keeps its environment from
+			// any delete (w22/030).
 			var members int
 			if err := tx.QueryRow(ctx,
 				`SELECT (SELECT count(*) FROM apps WHERE environment_id = $1)
-				      + (SELECT count(*) FROM env_groups WHERE environment_id = $1)`, envID,
+				      + (SELECT count(*) FROM env_groups WHERE environment_id = $1)
+				      + (SELECT count(*) FROM sandbox_groups WHERE environment_id = $1)`, envID,
 			).Scan(&members); err != nil {
 				return err
 			}

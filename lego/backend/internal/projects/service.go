@@ -608,7 +608,9 @@ func (s *Service) Rename(ctx context.Context, id, name string) (ProjectView, err
 // Delete deletes the project's services and datastores (Render: "Deleting a
 // project deletes all of its associated environments and services", w4/m264,
 // w6/m290), clears inherited environment rules, then removes the project. The
-// store cascade removes child environments; env groups are detached.
+// store cascade removes child environments; env groups are detached. A project
+// whose environments hold the workspace's default sandbox group is refused
+// before anything is deleted, as Render refuses it (w22/030).
 func (s *Service) Delete(ctx context.Context, id string) error {
 	p, err := s.authorizedProject(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, id)
 	if err != nil {
@@ -684,6 +686,9 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		}
 	}
 	if err := s.Store.DeleteProject(ctx, id); err != nil {
+		if errors.Is(err, store.ErrContainsDefaultSandboxGroup) {
+			return core.ContainsDefaultSandboxGroup("project", id)
+		}
 		return store.MapError(err)
 	}
 	// The cascade deletes the project's environments, and an isolated one's

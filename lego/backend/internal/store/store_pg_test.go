@@ -4032,7 +4032,8 @@ func TestPGGroupingTxRollsBackPartialSets(t *testing.T) {
 
 // TestPGReclaimEmptyBlueprintGroupings proves the disconnect sweep deletes
 // only empty, unreferenced groupings (w8/m20 t004): a populated environment
-// (an apps member, or an env group, w4/m232) and a CR-referenced one survive;
+// (an apps member, an env group, w4/m232, or a sandbox group, w22/030) and a
+// CR-referenced one survive;
 // the reclaimed project goes only once it is empty of environments and
 // members.
 func TestPGReclaimEmptyBlueprintGroupings(t *testing.T) {
@@ -4099,12 +4100,25 @@ func TestPGReclaimEmptyBlueprintGroupings(t *testing.T) {
 	if _, err := s.InsertEnvGroup(ctx, group); err != nil {
 		t.Fatal(err)
 	}
+	sandboxed, err := s.CreateProject(ctx, tenant, "rc-sandboxed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxEnv, err := s.CreateEnvironment(ctx, sandboxed.ID, tenant, "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxGroup, err := s.CreateSandboxGroup(ctx, tenant, "rc-agents", SandboxGroupRegion, sandboxEnv.ID, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	pairs := []GroupingPair{
 		{Project: "rc-empty", Environment: "staging"},
 		{Project: "rc-populated", Environment: "production"},
 		{Project: "rc-referenced", Environment: "production"},
 		{Project: "rc-grouped", Environment: "production"},
+		{Project: "rc-sandboxed", Environment: "production"},
 		{Project: "rc-missing", Environment: "gone"},
 	}
 	removedEnvs, removedProjects, err := s.ReclaimEmptyBlueprintGroupings(ctx, tenant, pairs,
@@ -4130,6 +4144,9 @@ func TestPGReclaimEmptyBlueprintGroupings(t *testing.T) {
 	}
 	if g, err := s.GetEnvGroup(ctx, group.ID); err != nil || g.EnvironmentID != groupEnv.ID {
 		t.Fatalf("an env group's environment must survive with the group in it: %+v, %v", g, err)
+	}
+	if g, err := s.SandboxGroup(ctx, tenant, sandboxGroup.ID); err != nil || g.EnvironmentID != sandboxEnv.ID {
+		t.Fatalf("a sandbox group's environment must survive with the group in it: %+v, %v", g, err)
 	}
 }
 
