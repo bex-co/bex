@@ -195,11 +195,11 @@ func TestAStaticSiteGetsTheStaticSiteRedirect(t *testing.T) {
 	}
 }
 
-// w4/755: a suspended static site (owner or platform) and a platform-suspended
-// web service drop Rndr-Id on HTTPS via dropRndrID on <app>-https, while an
-// owner-suspended web service and any maintenance-mode service keep Rndr-Id
-// and originServer. Platform-suspended web services also omit originServer so
-// they carry no X-Render-Origin-Server, and resume restores both.
+// w4/755, w9/147: every suspended static site and every suspended web service
+// (owner or platform) drops Rndr-Id on HTTPS via dropRndrID on <app>-https and
+// omits originServer so it carries no X-Render-Origin-Server, while any
+// maintenance-mode service keeps Rndr-Id and originServer, and resume restores
+// both.
 func TestSuspendedRoutesSelectRndrIDAndOriginServer(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -221,6 +221,14 @@ func TestSuspendedRoutesSelectRndrIDAndOriginServer(t *testing.T) {
 			name:             "owner-suspended web service",
 			typ:              appv1alpha1.TypeWebService,
 			suspended:        true,
+			wantRedirectSpec: suspendedWebRedirectSpec,
+			wantOriginServer: false,
+		},
+		{
+			name:             "owner-suspended web service with maintenance mode",
+			typ:              appv1alpha1.TypeWebService,
+			suspended:        true,
+			maintenance:      true,
 			wantRedirectSpec: httpsRedirectSpec,
 			wantOriginServer: true,
 		},
@@ -345,9 +353,10 @@ func TestSuspendedRoutesSelectRndrIDAndOriginServer(t *testing.T) {
 	}
 }
 
-// w4/755: transitioning a web service between running and platform-suspended
-// removes origin-server cleanly on suspend and restores it on resume.
-func TestPlatformSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
+// w4/755, w9/147: transitioning a web service between running and suspended
+// (owner or platform) removes origin-server cleanly on suspend and restores it
+// on resume.
+func TestSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T) {
 	ctx := context.Background()
 	scheme := newIPAllowListScheme()
 	app := appWithAllowList("web", nil, appv1alpha1.TypeWebService)
@@ -382,6 +391,10 @@ func TestPlatformSuspendedWebServiceTransitionRestoresOriginServer(t *testing.T)
 		}
 	}
 
+	assertState(httpsRedirectSpec, true)
+	app.Spec.Suspended = true
+	assertState(suspendedWebRedirectSpec, false)
+	app.Spec.Suspended = false
 	assertState(httpsRedirectSpec, true)
 	app.Spec.Suspended = true
 	app.Annotations = map[string]string{appv1alpha1.AnnotationFreeHoursSuspended: "2026-11"}

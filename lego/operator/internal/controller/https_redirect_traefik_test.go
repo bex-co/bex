@@ -191,15 +191,15 @@ func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 	}{
 		{
 			name:              "owner-suspended web service",
-			redirectSpec:      httpsRedirectSpec,
-			originServer:      true,
+			redirectSpec:      suspendedWebRedirectSpec,
+			originServer:      false,
 			platformSuspended: false,
 			staticSite:        false,
 			wantRouting:       notserving.RoutingSuspendByUser,
 			wantGetCache:      "DYNAMIC",
 			wantPostCache:     "DYNAMIC",
-			wantRndrID:        true,
-			wantOriginHeader:  "Render",
+			wantRndrID:        false,
+			wantOriginHeader:  "",
 			wantPage:          notserving.SuspendedPage,
 		},
 		{

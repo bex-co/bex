@@ -219,7 +219,7 @@ Underscore spellings (`True_Client_IP`, `CF_Connecting_IP`) are stripped too, be
 | The unknown host's `404` over HTTPS | `DYNAMIC` | no | `httpsRedirect` with `platformFallback` |
 | A static site's file | `MISS` from the object store, `HIT` from the pod's cache, `BYPASS` when its headers opt out of a CDN's cache | yes | the static server ([ADR029](ADR029-static-sites.md)) |
 | A static site's missing file, route redirect or error | `BYPASS` (`DYNAMIC` to methods other than `GET` and `HEAD`) | yes | the static server |
-| An owner-suspended web service's `503` (`x-render-routing: suspend-by-user`, `x-render-origin-server: Render`) | `DYNAMIC` | yes | `notserving.WriteSuspended` (activator, amended `w9/m788` per [suspended-response.md](render-artifacts/suspended-response.md)) + `originServer` (w4/755) |
+| An owner-suspended web service's `503` (`x-render-routing: suspend-by-user`) | `DYNAMIC` | no | `notserving.WriteSuspended` (activator, amended `w9/m788` per [suspended-response.md](render-artifacts/suspended-response.md)) + `httpsRedirect` with `dropRndrID` (no `originServer`, `w9/147`) |
 | An owner-suspended static site's `503` (`x-render-routing: suspend-by-user`) | `BYPASS` + `vary: accept-encoding` (`DYNAMIC` to methods other than `GET` and `HEAD`) | no | `notserving.WriteSuspended` (activator / static server) + `httpsRedirect` with `staticSite` and `dropRndrID` (w4/755, `w9/m788`) |
 | A platform-suspended web service's or static site's `503` (`x-render-routing: suspend`: free-hours, bandwidth, crash-loop or billing-enforcement annotation) | `DYNAMIC` | no | `notserving.WriteSuspended` + `httpsRedirect` with `dropRndrID` (no `originServer`, w4/755) |
 

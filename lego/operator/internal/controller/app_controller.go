@@ -188,17 +188,13 @@ func (p generationOrDeletionPredicate) Update(e event.UpdateEvent) bool {
 	// the 30 s steady-state requeue.
 	cachePurged := e.ObjectNew != nil && e.ObjectOld != nil &&
 		e.ObjectNew.GetAnnotations()[appv1alpha1.CachePurgedAtAnnotation] != e.ObjectOld.GetAnnotations()[appv1alpha1.CachePurgedAtAnnotation]
-	// Switching between owner and platform suspension changes only annotations,
-	// which changes whether the route keeps Rndr-Id and originServer (w4/755).
 	oldApp, _ := e.ObjectOld.(*appv1alpha1.App)
 	newApp, _ := e.ObjectNew.(*appv1alpha1.App)
-	platformSuspensionChanged := oldApp != nil && newApp != nil &&
-		oldApp.PlatformSuspended() != newApp.PlatformSuspended()
 	// A resume deploy that failed or was canceled drops its marker, which bumps
 	// no generation: the release it rolled parks again at once (w5/m773).
 	resumeRollingChanged := oldApp != nil && newApp != nil && oldApp.ResumeRolling() != newApp.ResumeRolling()
 	return p.generationDeletionOrFinalizerPredicate.Update(e) ||
-		rotationRequested || scaledSelection || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged || platformSuspensionChanged ||
+		rotationRequested || scaledSelection || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged ||
 		resumeRollingChanged
 }
 
@@ -3923,7 +3919,7 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 	if err != nil {
 		return reasonMiddlewareFailed, err
 	}
-	wantOriginServer := len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite && !platformSuspendedRoute(app)
+	wantOriginServer := len(hosts) > 0 && app.Spec.Type != appv1alpha1.TypeStaticSite && !dropsRndrID(app)
 	originServer := ""
 	if wantOriginServer {
 		originServer, err = r.reconcileOwnedMiddleware(ctx, app, app.Name+"-origin-server", originServerSpec, true)
@@ -5183,10 +5179,10 @@ var httpsRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
 	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true},
 }}
 
-// suspendedWebRedirectSpec is a platform-suspended web service's redirect
-// (w4/755): Render omits rndr-id on a platform-suspended service's 503. A
-// plugin from before dropRndrID reads it as httpsRedirectSpec, so the plugin
-// and the operator roll out in either order.
+// suspendedWebRedirectSpec is a suspended web service's redirect (owner or
+// platform, w4/755, w9/147): Render omits rndr-id on every suspended web
+// service's 503. A plugin from before dropRndrID reads it as httpsRedirectSpec,
+// so the plugin and the operator roll out in either order.
 var suspendedWebRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
 	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true, "dropRndrID": true},
 }}
@@ -5207,21 +5203,11 @@ var suspendedStaticSiteRedirectSpec = map[string]any{traefikPluginKey: map[strin
 	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true, "staticSite": true, "dropRndrID": true},
 }}
 
-// platformSuspendedRoute reports whether app's public route serves a
-// platform-suspended answer (not maintenance mode, which takes precedence).
-func platformSuspendedRoute(app *appv1alpha1.App) bool {
-	return app.PlatformSuspended() && !maintenanceEnabled(app)
-}
-
-// dropsRndrID reports whether app's public HTTPS answers omit Rndr-Id, as
-// Render omits it for every suspended static site and every platform-suspended
-// web service (w4/755). An owner-suspended web service keeps its Rndr-Id, and
-// maintenance mode takes precedence over suspension.
+// dropsRndrID reports whether app's public HTTPS answers serve a suspended
+// response (owner or platform, not overridden by maintenance mode), which
+// omits Rndr-Id and (for web services) <app>-origin-server (w4/755, w9/147).
 func dropsRndrID(app *appv1alpha1.App) bool {
-	if !app.Spec.Suspended || maintenanceEnabled(app) {
-		return false
-	}
-	return app.Spec.Type == appv1alpha1.TypeStaticSite || app.PlatformSuspended()
+	return app.Spec.Suspended && !maintenanceEnabled(app)
 }
 
 func httpsRedirectSpecFor(app *appv1alpha1.App) map[string]any {
