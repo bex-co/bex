@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -303,5 +304,68 @@ func TestOneRegion(t *testing.T) {
 	var coded *core.CodedError
 	if _, err := OneRegion(resources, ""); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !slices.Equal(coded.Params["regions"].([]string), []string{"frankfurt", "oregon"}) {
 		t.Errorf("OneRegion over two regions = %v, want %s naming frankfurt and oregon", err, MultipleRegionsCode)
+	}
+}
+
+// TestCheckRegions (w8/428): resources named with no project are read in one
+// region. Each is authorized before its region counts: the first refusal in
+// the list's order is the answer, never a 400 naming a region.
+func TestCheckRegions(t *testing.T) {
+	regions := map[string]string{"srv-unstamped": "", "srv-ore": "oregon", "srv-fra": "frankfurt", "dpg-fra": "frankfurt"}
+	refused := map[string]error{"srv-hidden": core.NotFound("service"), "srv-forbidden": core.ErrForbidden}
+	var mu sync.Mutex
+	var read []string
+	regionOf := func(_ context.Context, id string) (string, error) {
+		mu.Lock()
+		read = append(read, id)
+		mu.Unlock()
+		if err := refused[id]; err != nil {
+			return "", err
+		}
+		return regions[id], nil
+	}
+	check := func(ids ...string) error {
+		read = nil
+		return CheckRegions(context.Background(), ids, regionOf)
+	}
+
+	for _, ids := range [][]string{
+		{"srv-unstamped", "srv-ore"},
+		{"srv-fra", "dpg-fra", "srv-fra"},
+	} {
+		if err := check(ids...); err != nil {
+			t.Errorf("%v in one region = %v", ids, err)
+		}
+	}
+	// One resource reads nothing: its read authorizes it.
+	if err := check("srv-hidden"); err != nil || len(read) != 0 {
+		t.Errorf("one resource = %v after reading %v, want no read", err, read)
+	}
+
+	err := check("srv-unstamped", "dpg-fra")
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !errors.Is(err, core.ErrBadRequest) ||
+		!slices.Equal(coded.Params["regions"].([]string), []string{"frankfurt", "oregon"}) {
+		t.Errorf("an unstamped and a frankfurt resource = %v, want 400 %s naming frankfurt and oregon", err, MultipleRegionsCode)
+	}
+
+	for _, tc := range []struct {
+		ids  []string
+		want error
+	}{
+		{[]string{"srv-fra", "srv-hidden", "srv-ore"}, core.ErrNotFound},
+		{[]string{"srv-ore", "srv-forbidden", "srv-hidden"}, core.ErrForbidden},
+		{[]string{"srv-hidden", "srv-forbidden"}, core.ErrNotFound},
+	} {
+		if err := check(tc.ids...); !errors.Is(err, tc.want) {
+			t.Errorf("%v = %v, want the first refusal %v", tc.ids, err, tc.want)
+		}
+	}
+
+	if err := SameRegion([]string{"oregon", ""}); err != nil {
+		t.Errorf("SameRegion(oregon, unstamped) = %v", err)
+	}
+	if err := SameRegion([]string{"ohio", "frankfurt"}); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode {
+		t.Errorf("SameRegion(ohio, frankfurt) = %v, want %s", err, MultipleRegionsCode)
 	}
 }

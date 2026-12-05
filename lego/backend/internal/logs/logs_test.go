@@ -406,7 +406,7 @@ func decodeLogList(t *testing.T, rec *httptest.ResponseRecorder) renderLogList {
 }
 
 func TestLogResourceFanoutIsBoundedAndDeduplicated(t *testing.T) {
-	svc := newService(nil)
+	svc := newService(nil, sampleApp("web"), sampleApp("worker"))
 	request := httptest.NewRequest(http.MethodGet, "/v1/logs?resource=web&resource=web&resource=worker", nil)
 	scopeReq, q, err := parseLogParams(request)
 	if err != nil {

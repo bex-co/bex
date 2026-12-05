@@ -74,7 +74,8 @@ func TestLogsSubscribeRecordsFollowLogsOnEveryPath(t *testing.T) {
 		want      []string
 	}{
 		{"the admission is refused", "web", 0, []string{"denied " + AuditVerbFollowLogs}},
-		{"a follower's own check is refused", "web&resource=api", 2, []string{"denied " + AuditVerbFollowLogs, "denied " + AuditVerbFollowLogs}},
+		// The region check (w8/428) and the admission each pass both resources.
+		{"a follower's own check is refused", "web&resource=api", 4, []string{"denied " + AuditVerbFollowLogs, "denied " + AuditVerbFollowLogs}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := newService(map[string][]string{}, sampleApp("web"), sampleApp("api"), podFor("web", "web-1"), podFor("api", "api-1"))

@@ -310,7 +310,7 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 	}
 	if !resolved.Scoped {
 		q.mixedResources = hasMixedLogResources(resolved.IDs)
-		return resolved, nil
+		return resolved, s.checkNamedRegions(ctx, resolved.IDs, *q)
 	}
 	q.projectScope = len(req.Resources) == 0
 	q.mixedResources = hasMixedLogResources(resolved.IDs)
@@ -330,6 +330,27 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 	resolved.Resources = readable
 	resolved.IDs = resourceIDs(readable)
 	return resolved, nil
+}
+
+// checkNamedRegions is Render's `multiple_regions` for resources named with
+// no project, which Render's logs read only "in the same region" (w8/428):
+// each is authorized as its read authorizes it before its region is read
+// (savedsearch.CheckRegions). A sandbox group's read is not checked, nor a
+// `sandbox` filter, which checkSandboxResources refuses on any other.
+func (s *Service) checkNamedRegions(ctx context.Context, resources []string, q LogQuery) error {
+	if len(q.Sandbox) > 0 || slices.ContainsFunc(resources, isSandboxGroupResource) {
+		return nil
+	}
+	if core.CurrentVerb(ctx) == "" {
+		ctx = core.WithAuditVerb(ctx, AuditVerbQueryLogs)
+	}
+	return savedsearch.CheckRegions(ctx, resources, func(ctx context.Context, id string) (string, error) {
+		owner, err := s.authorizeLogOwner(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return resourcemeta.ResourceRegion(owner), nil
+	})
 }
 
 // forResource is q pointed at one resource. In a project-scoped or mixed

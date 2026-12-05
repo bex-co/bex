@@ -40,6 +40,8 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/podmetrics"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -1552,6 +1554,7 @@ type filterTarget struct {
 	name       string // CR metadata.name (Prometheus/Loki/K8s selector identity)
 	resourceID string // canonical public ID (srv-/dpg-/red-, or fallback)
 	tenant     string
+	region     string // the Render region it reads back
 	notBefore  time.Time
 	app        *appv1alpha1.App
 	db         *appv1alpha1.Database
@@ -1699,6 +1702,9 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	return out, nil
 }
 
+// authorizeFilterTargets authorizes the caller on each resource a filter
+// discovery reads, and answers Render's `multiple_regions` when the resources
+// are in more than one region (w8/428).
 func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string) ([]filterTarget, error) {
 	targets := make([]filterTarget, 0, len(resources))
 	seen := make(map[string]struct{}, len(resources))
@@ -1717,7 +1723,8 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 				}
 				t = filterTarget{
 					kind: DatastoreDatabase, namespace: db.Namespace, name: db.Name,
-					resourceID: db.Name, tenant: db.Labels[core.LabelTenant], db: db,
+					resourceID: db.Name, tenant: db.Labels[core.LabelTenant],
+					region: resourcemeta.ResourceRegion(db), db: db,
 				}
 			default:
 				kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, raw)
@@ -1730,6 +1737,7 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 				t = filterTarget{
 					kind: DatastoreKeyValue, namespace: kv.Namespace, name: kv.Name,
 					resourceID: kv.Name, tenant: kv.Labels[core.LabelTenant],
+					region: resourcemeta.ResourceRegion(kv),
 				}
 			}
 		} else {
@@ -1741,6 +1749,7 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 				namespace: app.Namespace, name: app.Name,
 				resourceID: appResourceID(app, raw),
 				tenant:     app.Labels[core.LabelTenant],
+				region:     resourcemeta.ResourceRegion(app),
 				notBefore:  core.AppNotBefore(app),
 				app:        app,
 			}
@@ -1751,6 +1760,13 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 		}
 		seen[key] = struct{}{}
 		targets = append(targets, t)
+	}
+	regions := make([]string, len(targets))
+	for i, t := range targets {
+		regions[i] = t.region
+	}
+	if err := savedsearch.SameRegion(regions); err != nil {
+		return nil, err
 	}
 	return targets, nil
 }
@@ -2009,6 +2025,13 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 		}
 		seenApp[key] = struct{}{}
 		resolved = append(resolved, app)
+	}
+	regions := make([]string, len(resolved))
+	for i, app := range resolved {
+		regions[i] = resourcemeta.ResourceRegion(app)
+	}
+	if err := savedsearch.SameRegion(regions); err != nil {
+		return nil, err
 	}
 	statusCodes, err := normalizeStatusCodeFilters(q.StatusCodes)
 	if err != nil {

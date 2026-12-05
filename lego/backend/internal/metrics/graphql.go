@@ -415,6 +415,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					}
 					return []QuantileSeries{}, nil
 				}
+				if err := s.checkNamedRegions(p.Context, resolved, q.Start, q.End); err != nil {
+					return nil, err
+				}
 				skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 				var out []QuantileSeries
 				for _, res := range resolved.IDs {

@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
@@ -365,5 +367,170 @@ func TestProjectViewReadsOneRegionAtATime(t *testing.T) {
 	refusesMultipleRegions("projectMetrics", metricsBody(""))
 	if got := readMetrics(); len(got) != 0 {
 		t.Fatalf("a refused projectMetrics read %v", got)
+	}
+}
+
+// TestNamedResourcesInTwoRegionsAnswerMultipleRegions (w8/428): resources
+// named with `resource` and no project are read only in one region, as
+// Render's logs ("all resources must be in the same region") and metrics
+// ("the queried resources span more than one region") are. An unstamped
+// service, which is in oregon, and a frankfurt one answer 400
+// `multiple_regions` on REST logs, log values, the tail and the metrics
+// endpoints, on GraphQL metrics and metricsFilters, and on MCP; two oregon
+// services still read. A frankfurt service of another workspace answers its
+// own refusal, never a 400 that would name its region.
+func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
+	const ws = "tea-region428"
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-time.Hour).Format(time.RFC3339)
+	end := now.Format(time.RFC3339)
+	oregonID := ids.New(ids.Service)
+	oregon2ID := ids.New(ids.Service)
+	frankfurtID := ids.New(ids.Service)
+	foreignID := ids.New(ids.Service)
+
+	app := func(name, id, tenant, region string) *appv1alpha1.App {
+		a := conformApp(name, id)
+		a.Namespace = tenant
+		a.Labels[core.LabelTenant] = tenant
+		a.Spec.Type = appv1alpha1.TypeWebService
+		a.Spec.Tier = "starter"
+		if region != "" {
+			a.Annotations = map[string]string{appv1alpha1.AnnotationRegion: region}
+		}
+		return a
+	}
+	h, srv := serverWith(t,
+		&core.Base{
+			Client: fakeClient(
+				app("named-unstamped", oregonID, ws, ""),
+				app("named-oregon", oregon2ID, ws, "oregon"),
+				app("named-frankfurt", frankfurtID, ws, "frankfurt"),
+				app("named-foreign", foreignID, "tea-region428-other", "frankfurt"),
+			),
+			Namespace: "default",
+			Workspace: fakeWorkspace{"client-1": ws},
+			Clock:     func() time.Time { return now },
+			Plans:     proPlan(),
+		},
+		Deps{
+			LogHistory: func(_ context.Context, _ string, q logs.LogQuery) ([]logs.LogEntry, error) {
+				return []logs.LogEntry{{
+					Timestamp: now.Add(-10 * time.Minute).Format(time.RFC3339),
+					Message:   "hello from " + q.App,
+					Labels:    map[string]string{"service": q.App, "type": "app", "level": "info", "instance": q.App + "-1"},
+				}}, nil
+			},
+			LogLabelValues: func(_ context.Context, _, _ string, q logs.LogQuery) ([]string, error) {
+				return []string{q.App + "-1"}, nil
+			},
+			ResourceMetricsRange: func(_ context.Context, req metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
+				return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.App + "-1"}, Unit: "cpu", Points: []metrics.MetricPoint{{Timestamp: end, Value: 0.2}}}}, nil
+			},
+			InstanceFilterValues: func(context.Context, metrics.InstanceFilterValuesRequest) ([]string, error) {
+				return []string{"web-1"}, nil
+			},
+			Region:       "fsn1",
+			DashboardURL: "https://dashboard.bex.co",
+		},
+	)
+	window := "&startTime=" + start + "&endTime=" + end
+	named := func(resources ...string) string {
+		return "resource=" + strings.Join(resources, "&resource=") + window
+	}
+	twoRegions := named(oregonID, frankfurtID)
+	oneRegion := named(oregonID, oregon2ID)
+	refuses := func(surface, body string) {
+		t.Helper()
+		if !strings.Contains(body, "multiple_regions") || !strings.Contains(body, "frankfurt, oregon") {
+			t.Fatalf("%s over two regions = %s, want multiple_regions naming frankfurt and oregon", surface, body)
+		}
+	}
+
+	// REST: logs, log values, the tail (before it streams) and the metrics
+	// endpoints, a filter discovery among them.
+	for _, path := range []string{
+		"/v1/logs?" + twoRegions,
+		"/v1/logs/values?label=instance&" + twoRegions,
+		"/v1/logs/subscribe?" + twoRegions,
+		"/v1/metrics/cpu?" + twoRegions,
+		"/v1/metrics/disk-usage?" + twoRegions,
+		"/v1/metrics/bandwidth-sources?" + twoRegions,
+		"/v1/metrics/filters/application?" + twoRegions,
+		"/v1/metrics/filters/path?" + twoRegions,
+	} {
+		refuses("GET "+path, conformDo(t, h, http.MethodGet, path, "", http.StatusBadRequest).Body.String())
+	}
+	for _, path := range []string{
+		"/v1/logs?" + oneRegion,
+		"/v1/logs/values?label=instance&" + oneRegion,
+		"/v1/metrics/cpu?" + oneRegion,
+		"/v1/metrics/filters/application?" + oneRegion,
+	} {
+		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
+	}
+	// The other workspace's frankfurt service is refused as it is alone:
+	// the 400 never tells a caller where a resource it cannot read is.
+	for _, path := range []string{"/v1/logs?" + named(oregonID, foreignID), "/v1/metrics/cpu?" + named(oregonID, foreignID)} {
+		alone := strings.Replace(path, "resource="+oregonID+"&", "", 1)
+		want := do(t, h, http.MethodGet, alone, testToken, "").Code
+		if want != http.StatusNotFound && want != http.StatusForbidden {
+			t.Fatalf("GET %s = %d, want the authorization refusal", alone, want)
+		}
+		if w := conformDo(t, h, http.MethodGet, path, "", want); strings.Contains(w.Body.String(), "region") {
+			t.Fatalf("GET %s = %s, names a region", path, w.Body.String())
+		}
+	}
+
+	// GraphQL: metrics and metricsFilters name their resources in a filter.
+	gql := func(query string) string {
+		t.Helper()
+		rec := do(t, h, http.MethodPost, "/graphql", testToken, query)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GraphQL %s = %d %s", query, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	gqlResources := func(a, b string) string {
+		return `{field:\"RESOURCE\", values:[\"` + a + `\", \"` + b + `\"]}`
+	}
+	metricsQuery := func(a, b string) string {
+		return `{"query":"{ metrics(query:{name:\"CPU\", start:\"` + start + `\", end:\"` + end + `\", filters:[` + gqlResources(a, b) + `]}){ unit } }"}`
+	}
+	filtersQuery := func(a, b string) string {
+		return `{"query":"{ metricsFilters(query:{start:\"` + start + `\", end:\"` + end + `\", filters:[` + gqlResources(a, b) + `], outputFilters:[\"INSTANCE\"]}){ values { field } } }"}`
+	}
+	refuses("GraphQL metrics", gql(metricsQuery(oregonID, frankfurtID)))
+	refuses("GraphQL metricsFilters", gql(filtersQuery(oregonID, frankfurtID)))
+	for _, query := range []string{metricsQuery(oregonID, oregon2ID), filtersQuery(oregonID, oregon2ID)} {
+		if body := gql(query); strings.Contains(body, `"errors"`) {
+			t.Fatalf("GraphQL %s over one region = %s", query, body)
+		}
+	}
+
+	// MCP.
+	caller := core.Identity{Subject: "client-1", Method: "api_key"}
+	mcpRead := func(tool string, args map[string]any, resources ...string) *mcp.CallToolResult {
+		t.Helper()
+		args["resource"] = resources
+		return mcpCall(t, srv, caller, tool, args)
+	}
+	tools := []struct {
+		name string
+		args func() map[string]any
+	}{
+		{"list_logs", func() map[string]any { return map[string]any{"startTime": start, "endTime": end} }},
+		{"list_log_label_values", func() map[string]any { return map[string]any{"label": "instance", "startTime": start, "endTime": end} }},
+		{"get_metrics", func() map[string]any {
+			return map[string]any{"metricTypes": []string{"cpu_usage"}, "startTime": start, "endTime": end}
+		}},
+	}
+	for _, tool := range tools {
+		if res := mcpRead(tool.name, tool.args(), oregonID, frankfurtID); !res.IsError || !strings.Contains(mcpText(res), "more than one region (frankfurt, oregon)") {
+			t.Fatalf("MCP %s over two regions = %s, want the multiple_regions refusal", tool.name, mcpText(res))
+		}
+		if res := mcpRead(tool.name, tool.args(), oregonID, oregon2ID); res.IsError {
+			t.Fatalf("MCP %s over one region: %s", tool.name, mcpText(res))
+		}
 	}
 }

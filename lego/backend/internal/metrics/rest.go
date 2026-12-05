@@ -401,6 +401,10 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
 		return
 	}
+	if err := s.checkNamedRegions(r.Context(), resolved, q.Start, q.End); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	var all []MetricSeries
@@ -462,6 +466,10 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 			return
 		}
 		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
+		return
+	}
+	if err := s.checkNamedRegions(r.Context(), resolved, base.Start, base.End); err != nil {
+		core.WriteErr(w, err)
 		return
 	}
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0

@@ -28,6 +28,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -142,7 +143,7 @@ func (s *Service) readableMetricResourceIDs(ctx context.Context, resources []sav
 	g.SetLimit(maxConcurrentProjectReads)
 	for i, r := range resources {
 		g.Go(func() error {
-			verdicts[i] = s.authorizeProjectResource(ctx, r)
+			_, verdicts[i] = s.authorizeProjectResource(ctx, r)
 			return nil
 		})
 	}
@@ -405,7 +406,7 @@ type projectRead struct {
 func (s *Service) readProjectResource(ctx context.Context, q MetricQuery, r savedsearch.Resource) projectRead {
 	out := projectRead{id: r.ID, charted: chartsResource(q.Metric, r)}
 	if !out.charted {
-		out.err = s.authorizeProjectResource(ctx, r)
+		_, out.err = s.authorizeProjectResource(ctx, r)
 		return out
 	}
 	q.App = r.ID
@@ -421,25 +422,54 @@ func (s *Service) readProjectResource(ctx context.Context, q MetricQuery, r save
 	return out
 }
 
-// authorizeProjectResource is the view check a read of r would make.
-func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) error {
+// authorizeProjectResource is the view check a read of r would make, and
+// answers the region r reads back.
+func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) (string, error) {
 	switch r.Type {
 	case savedsearch.KindPostgres:
 		db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return err
+			return "", err
 		}
-		return core.NotFoundIfDeleting(db)
+		return resourcemeta.ResourceRegion(db), core.NotFoundIfDeleting(db)
 	case savedsearch.KindKeyValue:
 		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return err
+			return "", err
 		}
-		return core.NotFoundIfDeleting(kv)
+		return resourcemeta.ResourceRegion(kv), core.NotFoundIfDeleting(kv)
 	default:
-		_, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, r.ID)
+		app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, r.ID)
+		if err != nil {
+			return "", err
+		}
+		return resourcemeta.ResourceRegion(app), nil
+	}
+}
+
+// checkNamedRegions is Render's `multiple_regions` for resources named with
+// no project or environment (a scope is checked as it resolves) that are in
+// more than one region (w8/428). The window comes first, as each resource's
+// read checks it before naming the resource; then each is authorized as its
+// read authorizes it before its region is read (savedsearch.CheckRegions).
+func (s *Service) checkNamedRegions(ctx context.Context, resolved savedsearch.ResolvedScope, start, end time.Time) error {
+	if resolved.Scoped || len(resolved.IDs) < 2 {
+		return nil
+	}
+	if err := s.checkWindow(start, end); err != nil {
 		return err
 	}
+	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
+	return savedsearch.CheckRegions(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
+		r := savedsearch.Resource{ID: id}
+		switch kind, _ := ids.KindOf(id); kind {
+		case ids.Postgres:
+			r.Type = savedsearch.KindPostgres
+		case ids.KeyValue:
+			r.Type = savedsearch.KindKeyValue
+		}
+		return s.authorizeProjectResource(ctx, r)
+	})
 }
 
 // groupProjectSeries groups the resources' series as groupBy asks. RESOURCE

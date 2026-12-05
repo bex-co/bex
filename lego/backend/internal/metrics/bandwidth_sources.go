@@ -114,6 +114,10 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
+	if err := s.checkNamedRegions(r.Context(), resolved, q.Start, q.End); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
 	now := s.Now()
 	q = q.normalized(now)
 	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {

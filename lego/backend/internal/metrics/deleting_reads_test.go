@@ -78,7 +78,7 @@ func TestDeletingResourcesHaveNoMetrics(t *testing.T) {
 		}
 	}
 	for _, r := range []savedsearch.Resource{{Type: savedsearch.KindPostgres, ID: pgID}, {Type: savedsearch.KindKeyValue, ID: kvID}, {ID: "gone"}} {
-		if err := svc.authorizeProjectResource(ctx, r); !errors.Is(err, core.ErrNotFound) {
+		if _, err := svc.authorizeProjectResource(ctx, r); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("a project's view check of deleting %s = %v, want ErrNotFound", r.ID, err)
 		}
 	}

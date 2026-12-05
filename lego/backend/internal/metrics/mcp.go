@@ -309,6 +309,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err := checkFanOut(len(resources), len(in.MetricTypes), quantileFan); err != nil {
 			return nil, nil, err
 		}
+		if err := s.checkNamedRegions(ctx, savedsearch.ResolvedScope{IDs: resources, Scoped: scoped}, q.Start, q.End); err != nil {
+			return nil, nil, err
+		}
 		skipUnreadable := scoped && len(explicit) == 0
 		responses := make([]renderMetricsResponse, 0, len(resources))
 		for _, id := range resources {

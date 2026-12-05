@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
@@ -35,7 +37,7 @@ const TooManyResourcesCode = "too_many_resources"
 // MultipleRegionsCode is Render's structured 400 error code when a project or
 // environment query names no `region` and its resources are in more than one
 // (pinned OpenAPI, list-logs and 400MetricsBadRequest: "provide `region` to
-// query one").
+// query one"), or the resources a query names are (CheckRegions).
 const MultipleRegionsCode = "multiple_regions"
 
 // ScopeLister resolves the resources of a project or an environment to a caller
@@ -91,6 +93,8 @@ type ResolvedScope struct {
 //     400 `multiple_regions`, as on Render.
 //   - When neither `project` nor `environment` is set, at least one `resource`
 //     is required; raw length is checked against MaxResources before deduping.
+//     The named resources are returned unread: their regions are checked by
+//     the read, once it has authorized the caller on each (CheckRegions).
 //   - When `project` or `environment` is set, explicit `resource` IDs narrow
 //     the scope and every named resource must belong to that scope (else 400).
 //     When `resource` is omitted, policy.Keep filters out resource kinds the
@@ -216,23 +220,77 @@ func OneRegion(resources []Resource, region string) ([]Resource, error) {
 	return resources, checkOneRegion(resources)
 }
 
-// checkOneRegion is Render's 400 `multiple_regions` for a read whose
-// resources are in more than one region and that names no region to read
-// (w8/426), naming the regions in its params.
-func checkOneRegion(resources []Resource) error {
-	regions := make([]string, 0, len(resources))
-	for _, r := range resources {
-		regions = append(regions, resourcemeta.EffectiveRegion(r.Region))
+// maxConcurrentRegionReads bounds how many resources CheckRegions authorizes
+// at once, as a logs page reads them.
+const maxConcurrentRegionReads = 8
+
+// CheckRegions is Render's 400 `multiple_regions` for a read of resources
+// named with `resource` and no `project` or `environment` that are in more
+// than one region (w8/428): Render's logs read "all resources must be in the
+// same region", and its metrics answer `multiple_regions` when "the queried
+// resources span more than one region". regionOf authorizes the caller on one
+// resource as its read would and answers the region it reads back. A refusal
+// is the answer, the first in ids' order as a read's is, so the 400 never
+// names the region of a resource the caller may not read. Fewer than two ids
+// read nothing.
+func CheckRegions(ctx context.Context, ids []string, regionOf func(context.Context, string) (string, error)) error {
+	if len(ids) < 2 {
+		return nil
 	}
-	slices.Sort(regions)
-	regions = slices.Compact(regions)
-	if len(regions) < 2 {
+	regions := make([]string, len(ids))
+	errs := make([]error, len(ids))
+	var g errgroup.Group
+	g.SetLimit(maxConcurrentRegionReads)
+	for i, id := range ids {
+		g.Go(func() error {
+			regions[i], errs[i] = regionOf(ctx, id)
+			return nil
+		})
+	}
+	_ = g.Wait() // each resource keeps its own error
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return SameRegion(regions)
+}
+
+// SameRegion is CheckRegions over the regions of named resources a read has
+// already authorized.
+func SameRegion(regions []string) error {
+	return oneRegion(regions, "name resources in one region")
+}
+
+// checkOneRegion is Render's 400 `multiple_regions` for a scope whose
+// resources are in more than one region and that names no region to read
+// (w8/426).
+func checkOneRegion(resources []Resource) error {
+	regions := make([]string, len(resources))
+	for i, r := range resources {
+		regions[i] = r.Region
+	}
+	return oneRegion(regions, "provide region to query one")
+}
+
+// oneRegion is Render's 400 `multiple_regions` when regions, each read back
+// as resourcemeta.EffectiveRegion does (an unstamped one is in oregon), hold
+// more than one, naming them in its params and, after them, hint: how to
+// read one.
+func oneRegion(regions []string, hint string) error {
+	effective := make([]string, len(regions))
+	for i, r := range regions {
+		effective[i] = resourcemeta.EffectiveRegion(r)
+	}
+	slices.Sort(effective)
+	effective = slices.Compact(effective)
+	if len(effective) < 2 {
 		return nil
 	}
 	return core.NewBadRequestError(
 		MultipleRegionsCode,
-		fmt.Sprintf("the queried resources are in more than one region (%s) — provide region to query one", strings.Join(regions, ", ")),
-		map[string]any{"regions": regions},
+		fmt.Sprintf("the queried resources are in more than one region (%s) — %s", strings.Join(effective, ", "), hint),
+		map[string]any{"regions": effective},
 	)
 }
 
