@@ -1207,7 +1207,9 @@ const GIT_SOURCE: CachedServiceSource = {
  * two "Runs …" items in the URL's place. A suspended service of any type has
  * no action and its notice under the facts, the one for who suspended it,
  * its words and actions laid out invisibly so it wraps where the ready notice
- * does (w3/107, w3/125).
+ * does (w3/107, w3/125). A sleeping one has Render's sleeping line there, in
+ * its words, so the tab under the header does not move when the read lands
+ * (w1/205).
  */
 export function ServiceDetailHeaderSkeleton({
   source,
@@ -1228,6 +1230,7 @@ export function ServiceDetailHeaderSkeleton({
     registryCredential,
     cron,
     suspendedNotice,
+    sleeping,
     type,
     id,
     repo,
@@ -1447,6 +1450,16 @@ export function ServiceDetailHeaderSkeleton({
         </div>
         {suspendedNotice ? (
           <ServiceSuspendedNoticeSkeleton kind={suspendedNotice} type={type} />
+        ) : null}
+        {sleeping ? (
+          <p
+            data-skeleton-item="sleeping-hint"
+            className="text-muted-foreground text-sm"
+          >
+            <span className="relative inline-block max-w-full">
+              <ReservedText>{t("services.statusSleepingHint")}</ReservedText>
+            </span>
+          </p>
         ) : null}
       </div>
     </div>

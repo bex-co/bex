@@ -457,7 +457,9 @@ const CONVERGING_PHASES = new Set([
  * True when an eligible free public web App is auto-sleeping rather than
  * manually suspended — the state that gets the "wakes on the next request" hint.
  */
-export function isSleeping(s: ServiceView): boolean {
+export function isSleeping(
+  s: Pick<ServiceView, "suspended" | "phase" | "type" | "plan">,
+): boolean {
   return deriveStatus(s).key === "sleeping";
 }
 

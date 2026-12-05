@@ -171,6 +171,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: false,
       cron: false,
       suspendedNotice: null,
+      sleeping: false,
       type: "web_service",
       id: "srv-img",
       repo: null,
@@ -182,6 +183,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: false,
       cron: false,
       suspendedNotice: null,
+      sleeping: false,
       type: "web_service",
       id: "srv-git",
       repo: "https://github.com/acme/app",
@@ -308,6 +310,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: true,
       cron: false,
       suspendedNotice: null,
+      sleeping: false,
       type: "web_service",
       id: "srv-img",
       repo: null,
@@ -336,6 +339,7 @@ describe("useCachedServiceSource (w3/094)", () => {
       registryCredential: true,
       cron: false,
       suspendedNotice: null,
+      sleeping: false,
       type: null,
       id: "srv-a",
       repo: "https://github.com/acme/app",
@@ -368,6 +372,56 @@ describe("useCachedServiceSource (w3/094)", () => {
       branch: "main",
       url: "https://app.onbex.co",
     });
+  });
+
+  // w1/205: a sleeping Free web service's header has Render's sleeping line
+  // under its facts, and its frame reserves it from the list's phase, type,
+  // plan and suspension. A paid service parked at zero or a suspended one
+  // has no line.
+  it("says which services are asleep", () => {
+    const read = setup(
+      (cache) =>
+        writeServices(cache, [
+          {
+            id: "srv-asleep",
+            type: "web_service",
+            plan: "free",
+            phase: "Hibernated",
+            suspended: "not_suspended",
+            repo: "",
+          },
+          {
+            id: "srv-awake",
+            type: "web_service",
+            plan: "free",
+            phase: "Running",
+            suspended: "not_suspended",
+            repo: "",
+          },
+          {
+            id: "srv-paid",
+            type: "web_service",
+            plan: "starter",
+            phase: "Hibernated",
+            suspended: "not_suspended",
+            repo: "",
+          },
+          {
+            id: "srv-suspended",
+            type: "web_service",
+            plan: "free",
+            phase: "Hibernated",
+            suspended: "suspended",
+            suspenders: ["user"],
+            repo: "",
+          },
+        ]),
+      useCachedServiceSource,
+    );
+    expect(read("srv-asleep")).toMatchObject({ sleeping: true });
+    expect(read("srv-awake")).toMatchObject({ sleeping: false });
+    expect(read("srv-paid")).toMatchObject({ sleeping: false });
+    expect(read("srv-suspended")).toMatchObject({ sleeping: false });
   });
 
   it("stays undecided until a cached read has answered repo", () => {

@@ -2389,6 +2389,49 @@ describe("ServiceDetailHeaderSkeleton for a suspended service", () => {
   );
 });
 
+// w1/205: a sleeping Free web service's header ends on Render's "Sleeping to
+// save resources" line, and a frame without it moved every tab under the
+// header down 28 px at 1440 and 40 px at 390 once the read landed.
+describe("ServiceDetailHeaderSkeleton for a sleeping service", () => {
+  const SOURCE = {
+    repository: false,
+    registryCredential: false,
+    cron: false,
+    suspendedNotice: null,
+    type: "web_service",
+  };
+  const sleepingLine = (container: Element) =>
+    container.querySelector('[data-skeleton-item="sleeping-hint"]');
+
+  it("reserves the ready header's sleeping line in its words, last", async () => {
+    renderHeader(svc({ plan: "free", phase: "Hibernated" }));
+    const ready = await screen.findByText(
+      "Sleeping to save resources — wakes on the next request to its public URL.",
+    );
+    // The ready line closes the header's column.
+    expect(ready.parentElement!.lastElementChild).toBe(ready);
+
+    const { container } = render(
+      <ServiceDetailHeaderSkeleton source={{ ...SOURCE, sleeping: true }} />,
+    );
+    const line = sleepingLine(container)!;
+    expect(line.tagName).toBe(ready.tagName);
+    expect(line).toHaveTextContent(ready.textContent!);
+    expect(line).toHaveClass(...ready.classList);
+    expect(line.parentElement!.lastElementChild).toBe(line);
+  });
+
+  it("leaves the line out while the cache says the service is awake", () => {
+    for (const source of [{ ...SOURCE, sleeping: false }, SOURCE, null]) {
+      const { container, unmount } = render(
+        <ServiceDetailHeaderSkeleton source={source} />,
+      );
+      expect(sleepingLine(container)).toBeNull();
+      unmount();
+    }
+  });
+});
+
 // w3/m555 production walk: at 390 a service's ready name row ("Service", its
 // status, "Latest deploy <status>", its plan) wraps onto a second line, and a
 // frame that drew no latest deploy fit on one, 30px short of the ready band.

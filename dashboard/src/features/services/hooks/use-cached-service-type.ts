@@ -17,6 +17,7 @@ import {
   scalingBarShows,
 } from "@/features/deploys/lib/deploy-scaling";
 import {
+  isSleeping,
   isSuspended,
   rawRunsInstances,
   suspendedNoticeKindFor,
@@ -154,6 +155,9 @@ export interface CachedServiceSource {
   /** While it is suspended, which notice its header then has in place of
    *  any action (w3/107, w3/125); null while it runs. */
   suspendedNotice: SuspendedNoticeKind | null;
+  /** Asleep: the header draws Render's "Sleeping to save resources" line
+   *  under its facts (w1/205). */
+  sleeping?: boolean;
   /** Its wire type, which a crash-looped service's Resume names (w3/125). */
   type?: string | null;
   /** The words of the row's items, where the cache has them: the service's
@@ -178,17 +182,24 @@ export function useCachedServiceSource(
   const service = useCachedService(serviceId);
   const { currentWorkspace } = useWorkspace();
   if (service?.repo === undefined) return null;
+  const suspended = isSuspended(service.suspended ?? null);
   return {
     repository: Boolean(service.repo),
     registryCredential: Boolean(service.registryCredentialId),
     cron: service.type != null && isCronType(service.type),
-    suspendedNotice: isSuspended(service.suspended ?? null)
+    suspendedNotice: suspended
       ? suspendedNoticeKindFor(
           service.suspenders,
           service.billingSuspension,
           currentWorkspace?.plan,
         )
       : null,
+    sleeping: isSleeping({
+      suspended,
+      phase: service.phase ?? "",
+      type: service.type ?? "",
+      plan: service.plan ?? null,
+    }),
     type: service.type ?? null,
     id: service.id ?? null,
     repo: service.repo || null,
