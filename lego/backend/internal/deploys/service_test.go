@@ -762,6 +762,28 @@ func TestTriggerAppliesASavedPaidPlanOverTheFreeHoursSuspension(t *testing.T) {
 	if !getApp(t, cl, "held").Spec.Suspended || len(ds.resumed) != 1 {
 		t.Fatal("the deploy lifted a suspension its user holds")
 	}
+	// w5/m777: a Free web service's high egress is a Free plan's hold too,
+	// alone or beside the spent hours, and the same deploy lifts it.
+	for _, holds := range []map[string]string{
+		{core.AnnotHighEgressSuspended: "2026-12-05T10:00:00Z"},
+		{core.AnnotHighEgressSuspended: "2026-12-05T10:00:00Z", core.AnnotFreeHoursSuspended: "2026-12"},
+	} {
+		chatty := capped("chatty", "srv-chatty", "starter")
+		chatty.Annotations = holds
+		if err := cl.Create(ctx, chatty); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Trigger(ctx, "chatty", TriggerParams{}); err != nil {
+			t.Fatalf("deploy of the saved paid plan over %v: %v", holds, err)
+		}
+		got := getApp(t, cl, "chatty")
+		if got.Spec.Suspended || got.Annotations[core.AnnotHighEgressSuspended] != "" || got.Annotations[core.AnnotFreeHoursSuspended] != "" {
+			t.Fatalf("the deploy over %v left %v / %v", holds, got.Spec.Suspended, got.Annotations)
+		}
+		if err := cl.Delete(ctx, got); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestTriggerRequiresStoreManagedApp(t *testing.T) {

@@ -121,6 +121,11 @@ const jaCapabilities: Record<string, TranslationEntry> = {
       "今月のプランに含まれる帯域を使い果たしたため、このサービスは一時停止のままです。サービスは翌月に再開します。今すぐ実行するにはお支払い方法を追加してください。",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedHighEgress": {
+    message:
+      "この無料 Web サービスはパブリックインターネットへ異常に多くの通信を送信したため、一時停止のままです。実行するにはコンピュートプランをアップグレードしてください。",
+    description: "Blocked reason for high_egress precondition",
+  },
   "capabilities.blockedPaidPlanRequired": {
     message:
       "シェルを利用するには有料のコンピュートプランが必要です。無料のサービスではSSHもシェルも使えません。",

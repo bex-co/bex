@@ -120,6 +120,11 @@ const koCapabilities: Record<string, TranslationEntry> = {
       "이번 달 플랜에 포함된 대역폭을 모두 사용했으므로 이 서비스는 일시 중단된 상태로 유지됩니다. 서비스는 다음 달에 재개되며, 지금 실행하려면 결제 수단을 추가하세요.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedHighEgress": {
+    message:
+      "이 무료 웹 서비스가 공용 인터넷으로 비정상적으로 많은 트래픽을 보냈으므로 일시 중단된 상태로 유지됩니다. 실행하려면 컴퓨팅 플랜을 업그레이드하세요.",
+    description: "Blocked reason for high_egress precondition",
+  },
   "capabilities.blockedPaidPlanRequired": {
     message:
       "셸에 접근하려면 유료 컴퓨트 플랜이 필요합니다. 무료 서비스에서는 SSH와 셸을 사용할 수 없습니다.",

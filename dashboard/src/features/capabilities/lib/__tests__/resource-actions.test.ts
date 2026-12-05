@@ -212,6 +212,7 @@ describe("not_suspended (w4/132)", () => {
     for (const precondition of [
       "free_hours_exhausted",
       "bandwidth_exhausted",
+      "high_egress",
     ] as const) {
       const state = toResourceSnapshot("tea-1", "srv-1", [
         { action: "resume", outcome: "allowed", reason: null, precondition },
@@ -226,6 +227,9 @@ describe("not_suspended (w4/132)", () => {
     );
     expect(blockedReasonKey("bandwidth_exhausted")).toBe(
       "capabilities.blockedBandwidthExhausted",
+    );
+    expect(blockedReasonKey("high_egress")).toBe(
+      "capabilities.blockedHighEgress",
     );
   });
 

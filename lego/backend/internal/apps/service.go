@@ -626,13 +626,14 @@ type AppView struct {
 	Builder   string `json:"builder,omitempty"`
 	Replicas  int32  `json:"replicas"`
 	Suspended bool   `json:"suspended"`
-	// BillingSuspension names the spent monthly allowance that suspended the
-	// service, which REST and MCP report as the "billing" suspender:
-	// BillingSuspensionFreeHours for the workspace's Free instance hours
-	// (w8/m139), BillingSuspensionBandwidth for its included outbound
-	// bandwidth without a payment method (w6/m319); "" for neither. GraphQL
-	// exposes it as billingSuspension, so the dashboard can show Render's own
-	// banner for each (w3/125).
+	// BillingSuspension names the cause of the service's "billing" suspender,
+	// as REST and MCP report it: BillingSuspensionFreeHours for the
+	// workspace's Free instance hours (w8/m139), BillingSuspensionBandwidth
+	// for its included outbound bandwidth without a payment method (w6/m319),
+	// BillingSuspensionHighEgress for a Free web service's high
+	// service-initiated traffic (w5/m777); "" for none. GraphQL exposes it as
+	// billingSuspension, so the dashboard can show Render's own banner for
+	// each (w3/125).
 	BillingSuspension string `json:"-"`
 	// BillingEnforced: the overdue-invoice enforcer suspended the service
 	// (core.AnnotBillingEnforcement). It reports the "billing" suspender with
@@ -5284,13 +5285,14 @@ func (s *Service) SetPlan(ctx context.Context, name, plan string) (AppView, erro
 	fromTier := a.Spec.Tier
 	clearsPreDeploy := planClearsPreDeploy(a, tier)
 	saved := rollout.SaveOnly(ctx)
-	// Upgrading a service the monthly Free instance hours suspended lets it run
-	// at once (w8/m139). A saved upgrade leaves it on the Free plan the hours
-	// ran out on, as Render's plan "does not change until the first successful
-	// deploy after you update it", so the deploy that applies the paid plan
-	// lifts the suspension (core.DeployLiftsFreeHoursSuspension).
+	// Upgrading a service its Free plan suspended (the monthly Free instance
+	// hours, w8/m139, or its high egress, w5/m777) lets it run at once. A
+	// saved upgrade leaves it on the Free plan, as Render's plan "does not
+	// change until the first successful deploy after you update it", so the
+	// deploy that applies the paid plan lifts the suspension
+	// (core.DeployLiftsFreePlanSuspension).
 	if core.PaidPlan(tier) && !saved {
-		if err := s.resumeFromBilling(ctx, a, core.AnnotFreeHoursSuspended); err != nil {
+		if err := s.resumeFromBilling(ctx, a, core.FreePlanHolds()...); err != nil {
 			return AppView{}, err
 		}
 	}
@@ -6784,8 +6786,9 @@ func apiResumeRefusal(a *appv1alpha1.App) error {
 // resumeLifts is the marks a resume of a lifts. The dunning gate refuses a
 // resume while the workspace's invoices are overdue, so past it an
 // overdue-invoice hold no longer applies and goes with the rest. A spent
-// allowance's hold goes once it no longer applies; while it does, it refuses
-// the resume with what lifts it, or under api stays in place.
+// allowance's hold, and a Free web service's high egress (w5/m777), goes once
+// it no longer applies; while it does, it refuses the resume with what lifts
+// it, or under api stays in place.
 func (s *Service) resumeLifts(ctx context.Context, a *appv1alpha1.App, api bool) ([]string, error) {
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
 		return nil, err
@@ -6797,18 +6800,23 @@ func (s *Service) resumeLifts(ctx context.Context, a *appv1alpha1.App, api bool)
 	}{
 		{core.AnnotFreeHoursSuspended, func() error { return s.requireFreeHoursAvailable(a) }},
 		{core.AnnotBandwidthSuspended, func() error { return s.requireBandwidthAvailable(ctx, a) }},
+		{core.AnnotHighEgressSuspended, func() error { return s.requireHighEgressLifted(a) }},
 	} {
 		err := allowance.check()
 		var coded *core.CodedError
 		switch {
 		case err == nil:
 			lifted = append(lifted, allowance.annotation)
-		case !api || !errors.As(err, &coded) || (coded.Code != FreeHoursErrorCode && coded.Code != BandwidthErrorCode):
+		case !api || !errors.As(err, &coded) || !slices.Contains(billingHoldCodes, coded.Code):
 			return nil, err
 		}
 	}
 	return lifted, nil
 }
+
+// billingHoldCodes are the refusals of a billing hold that a REST resume
+// leaves in place rather than refuses with (w5/m776).
+var billingHoldCodes = []string{FreeHoursErrorCode, BandwidthErrorCode, HighEgressErrorCode}
 
 // logSuspensionChange logs a's suspension moving to suspended for the event
 // feed, which replays every action in order, so two actions closer together

@@ -42,25 +42,39 @@ const INLINE_TITLE = {
 } as const satisfies Partial<Record<SuspendedNoticeKind, Key>>;
 
 /** Render's stacked banners, a title over its own message and actions in
- *  place of the not-billed line (`Lr`, w3/125). */
+ *  place of the not-billed line (`Lr`, w3/125). `upgradesPlan` marks the Free
+ *  plan's banners, whose one action is Upgrade compute plan: a paid plan is
+ *  what lifts them. */
 const STACKED = {
   crashLoop: {
     critical: true,
+    upgradesPlan: false,
     title: "services.suspendedNoticeCrashLoop",
     body: "services.suspendedNoticeCrashLoopBody",
   },
   freeUsage: {
     critical: true,
+    upgradesPlan: true,
     title: "services.suspendedNoticeFreeUsage",
     body: "services.suspendedNoticeFreeUsageBody",
   },
+  highEgress: {
+    critical: true,
+    upgradesPlan: true,
+    title: "services.suspendedNoticeHighEgress",
+    body: "services.suspendedNoticeHighEgressBody",
+  },
   bandwidth: {
     critical: false,
+    upgradesPlan: false,
     title: "services.suspendedNoticeBandwidth",
     body: "services.suspendedNoticeBandwidthBody",
   },
 } as const satisfies Partial<
-  Record<SuspendedNoticeKind, { critical: boolean; title: Key; body: Key }>
+  Record<
+    SuspendedNoticeKind,
+    { critical: boolean; upgradesPlan: boolean; title: Key; body: Key }
+  >
 >;
 
 type StackedKind = keyof typeof STACKED;
@@ -69,8 +83,8 @@ function isStacked(kind: SuspendedNoticeKind): kind is StackedKind {
   return kind in STACKED;
 }
 
-/** A stacked banner's box: Render's critical status for a crash loop and the
- *  free usage limit, its informative one for the bandwidth. */
+/** A stacked banner's box: Render's critical status for a crash loop, the
+ *  free usage limit and high egress, its informative one for the bandwidth. */
 function stackedClass(kind: StackedKind) {
   return cn(
     "flex gap-2 rounded-md border px-3 py-2.5 text-sm",
@@ -117,6 +131,8 @@ function useResumeTypeLabel(type: string | null | undefined) {
  *   `<type>`;
  * - spent Free instance hours: "Free usage limit reached" and Upgrade compute
  *   plan;
+ * - a Free web service's high service-initiated traffic: "Service suspended"
+ *   and Upgrade compute plan (w5/m777);
  * - included bandwidth: Render's bandwidth banner, with no action.
  *
  * Every Resume is gated by the server's `resume` decision.
@@ -209,7 +225,7 @@ export function ServiceSuspendedNotice({
         ) : null}
       </>
     );
-  } else if (kind === "freeUsage") {
+  } else if (STACKED[kind].upgradesPlan) {
     actions = (
       <Button asChild size="sm" variant="outline">
         <Link
@@ -296,7 +312,7 @@ export function ServiceSuspendedNoticeSkeleton({
   const actions =
     kind === "crashLoop"
       ? [t("services.suspendedNoticeViewLogs"), resumeType]
-      : kind === "freeUsage"
+      : STACKED[kind].upgradesPlan
         ? [t("services.suspendedNoticeUpgradePlan")]
         : [];
   return (

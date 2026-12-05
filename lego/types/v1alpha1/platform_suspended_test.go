@@ -41,6 +41,7 @@ func TestAppPlatformSuspended(t *testing.T) {
 		{"owner suspended with unrelated annotation", true, map[string]string{AnnotationLastActive: "2026-11-29T00:00:00Z"}, false},
 		{"free hours suspended", true, map[string]string{AnnotationFreeHoursSuspended: "2026-11"}, true},
 		{"bandwidth suspended", true, map[string]string{AnnotationBandwidthSuspended: "2026-11"}, true},
+		{"high egress suspended", true, map[string]string{AnnotationHighEgressSuspended: "2026-12-05T00:00:00Z"}, true},
 		{"crash loop suspended", true, map[string]string{AnnotationCrashLoopSuspended: "2026-11-29T00:00:00Z"}, true},
 		{"billing enforcement suspended", true, map[string]string{AnnotationBillingEnforcement: "tea-1:3"}, true},
 	} {

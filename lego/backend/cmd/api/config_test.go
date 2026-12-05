@@ -393,6 +393,20 @@ func TestLoadConfigWarnKnobs(t *testing.T) {
 	if !hasWarning(warnings, "BEX_USAGE_RETENTION_MONTHS") {
 		t.Errorf("warnings = %v", warnings)
 	}
+
+	// A malformed threshold that suspends services is said aloud, and leaves
+	// the 10 GiB default (w5/m777).
+	cfg, warnings, err = loadFor(t, map[string]string{"BEX_FREE_HIGH_EGRESS_BYTES": "10GiB"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.FreeHighEgressBytes != 0 || !hasWarning(warnings, "BEX_FREE_HIGH_EGRESS_BYTES") {
+		t.Errorf("FreeHighEgressBytes = %d, warnings = %v; want 0 (the default) and a warning", cfg.FreeHighEgressBytes, warnings)
+	}
+	cfg, _, err = loadFor(t, map[string]string{"BEX_FREE_HIGH_EGRESS_BYTES": "1048576"})
+	if err != nil || cfg.FreeHighEgressBytes != 1<<20 {
+		t.Errorf("FreeHighEgressBytes = %d, %v; want 1048576", cfg.FreeHighEgressBytes, err)
+	}
 }
 
 // TestLoadConfigQuietKnobs pins the "quiet" policy: malformed becomes the

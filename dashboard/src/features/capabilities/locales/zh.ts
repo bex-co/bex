@@ -95,16 +95,24 @@ const zhCapabilities: Record<string, TranslationEntry> = {
     description: "Blocked reason for billing_blocked",
   },
   "capabilities.blockedExpired": {
-    message: "免费套餐已过期，因此该资源保持暂停状态。请升级到付费套餐以恢复它。",
+    message:
+      "免费套餐已过期，因此该资源保持暂停状态。请升级到付费套餐以恢复它。",
     description: "Blocked reason for expired precondition",
   },
   "capabilities.blockedFreeHoursExhausted": {
-    message: "此工作区已用完本月免费实例时长，因此该服务保持暂停状态。免费服务将于下月恢复，或升级到付费套餐以立即运行。",
+    message:
+      "此工作区已用完本月免费实例时长，因此该服务保持暂停状态。免费服务将于下月恢复，或升级到付费套餐以立即运行。",
     description: "Blocked reason for free_hours_exhausted precondition",
   },
   "capabilities.blockedBandwidthExhausted": {
-    message: "此工作区已用完本月套餐包含的带宽，因此该服务保持暂停状态。服务将于下月恢复，或添加付款方式以立即运行。",
+    message:
+      "此工作区已用完本月套餐包含的带宽，因此该服务保持暂停状态。服务将于下月恢复，或添加付款方式以立即运行。",
     description: "Blocked reason for bandwidth_exhausted precondition",
+  },
+  "capabilities.blockedHighEgress": {
+    message:
+      "此免费 Web 服务向公共互联网发送了异常大量的流量，因此保持暂停状态。升级其计算套餐即可运行。",
+    description: "Blocked reason for high_egress precondition",
   },
   "capabilities.blockedPaidPlanRequired": {
     message: "Shell 访问需要付费计算套餐。免费服务没有 SSH 或 Shell。",

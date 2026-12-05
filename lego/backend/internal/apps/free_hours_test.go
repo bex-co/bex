@@ -120,7 +120,7 @@ func TestASavedUpgradeLeavesTheFreeHoursSuspension(t *testing.T) {
 		t.Fatalf("tier %q suspended %v annotations %v; want starter saved and the Free hours suspension kept",
 			stored.Spec.Tier, stored.Spec.Suspended, stored.Annotations)
 	}
-	if !core.DeployLiftsFreeHoursSuspension(stored) {
+	if !core.DeployLiftsFreePlanSuspension(stored) {
 		t.Fatal("the deploy that applies the saved plan must lift the suspension")
 	}
 	_, err := svc.Resume(ctx, "capped")

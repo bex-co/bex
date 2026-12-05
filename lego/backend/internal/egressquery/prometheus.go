@@ -42,6 +42,47 @@ func Instant(ctx context.Context, hc *http.Client, base, query string, at time.T
 	return sumSamples(samples)
 }
 
+// DirectEgressByApp reads DirectByApp over window, ending at `at`, from the
+// Prometheus at base: each app's bytes by its app id, rounded down.
+func DirectEgressByApp(ctx context.Context, hc *http.Client, base string, window time.Duration, at time.Time) (map[string]int64, error) {
+	values, err := instantBy(ctx, hc, base, DirectByApp(int64(window/time.Second)), "app_id", at)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int64, len(values))
+	for appID, bytes := range values {
+		out[appID] = int64(math.Floor(bytes))
+	}
+	return out, nil
+}
+
+// instantBy evaluates one Prometheus instant query and returns each vector
+// sample's value by its label's value, refusing a sample that is malformed,
+// not finite or negative, or that lacks the label or repeats its value. An
+// empty vector is an empty map.
+func instantBy(ctx context.Context, hc *http.Client, base, query, label string, at time.Time) (map[string]float64, error) {
+	samples, err := fetchInstantVector(ctx, hc, base, query, at)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]float64, len(samples))
+	for _, item := range samples {
+		key := item.Metric[label]
+		if key == "" {
+			return nil, fmt.Errorf("prometheus sample has no %s label", label)
+		}
+		if _, seen := out[key]; seen {
+			return nil, fmt.Errorf("prometheus vector repeats %s %q", label, key)
+		}
+		sample, err := parseSample(item.Value)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = sample.Value
+	}
+	return out, nil
+}
+
 // fetchInstantVector performs the query and unwraps Prometheus' envelope down
 // to the raw vector samples, rejecting every shape that is not a populated
 // vector result.
@@ -191,7 +232,8 @@ type instantResponse struct {
 }
 
 type instantSample struct {
-	Value []any `json:"value"`
+	Metric map[string]string `json:"metric"`
+	Value  []any             `json:"value"`
 }
 
 // RegexEscape escapes a literal value embedded in a PromQL regex matcher.

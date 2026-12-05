@@ -38,16 +38,18 @@ export interface ServiceView {
    */
   manuallySuspended?: boolean;
   /**
-   * The platform suspended it for spent Free instance hours or for included
-   * bandwidth used with no payment method (the `billing` suspender, w8/m139,
-   * w6/m319).
+   * The platform suspended it for spent Free instance hours, for included
+   * bandwidth used with no payment method, or for a Free web service's high
+   * service-initiated traffic (the `billing` suspender, w8/m139, w6/m319,
+   * w5/m777).
    */
   billingSuspended?: boolean;
   /**
-   * Which of the two a billing suspension is for, in Render's dashboard
-   * words: "free_tier_usage_exceeded" (Free instance hours) or
-   * "monthly_quota_exceeded" (bandwidth), whose notices are Render's "Free
-   * usage limit reached" and its bandwidth banner (w3/125); null otherwise.
+   * What a billing suspension is for, in Render's dashboard words:
+   * "free_tier_usage_exceeded" (Free instance hours), "monthly_quota_exceeded"
+   * (bandwidth) or "free_tier_high_egress" (high egress), whose notices are
+   * Render's "Free usage limit reached", its bandwidth banner (w3/125) and
+   * "Service suspended" (w5/m777); null otherwise.
    */
   billingSuspension?: string | null;
   /** Operator phase, verbatim (Pending/Building/Deploying/Running/Hibernated/Failed). */

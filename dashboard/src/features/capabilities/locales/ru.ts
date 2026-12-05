@@ -121,6 +121,11 @@ const ruCapabilities: Record<string, TranslationEntry> = {
       "Рабочая область израсходовала включённую в план пропускную способность за месяц, поэтому сервис остаётся приостановленным. Сервисы возобновятся в следующем месяце, или добавьте способ оплаты, чтобы запустить их сейчас.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedHighEgress": {
+    message:
+      "Этот бесплатный веб-сервис отправил в интернет необычно большой объём трафика, поэтому остаётся приостановленным. Повысьте его тариф вычислений, чтобы запустить его.",
+    description: "Blocked reason for high_egress precondition",
+  },
   "capabilities.blockedPaidPlanRequired": {
     message:
       "Для доступа к консоли нужен платный вычислительный план. На бесплатных сервисах нет SSH и консоли.",

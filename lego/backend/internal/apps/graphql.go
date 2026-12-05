@@ -343,15 +343,17 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// suspenders lists WHO suspended the service (Render's array; w4/014):
 		// every holder while suspended (w5/m776), in Render's enum order —
 		// "billing" (spent Free instance hours, included bandwidth without a
-		// payment method, or overdue-invoice enforcement), "user" and
-		// "stuck_crashlooping" (w2/m253) — and [] otherwise.
+		// payment method, a Free web service's high egress, or
+		// overdue-invoice enforcement), "user" and "stuck_crashlooping"
+		// (w2/m253) — and [] otherwise.
 		"suspenders": gqlutil.StrsField(func(a AppView) any { return a.Suspenders() }),
-		// billingSuspension says which allowance a "billing" suspender is for,
-		// in Render's dashboard words: "free_tier_usage_exceeded" (spent Free
-		// instance hours) or "monthly_quota_exceeded" (included bandwidth
-		// without a payment method), null otherwise. The dashboard shows
-		// Render's banner for each (w3/125); REST and MCP keep Render's
-		// suspenders enum, which has only "billing".
+		// billingSuspension says what a "billing" suspender is for, in
+		// Render's dashboard words: "free_tier_usage_exceeded" (spent Free
+		// instance hours), "monthly_quota_exceeded" (included bandwidth
+		// without a payment method) or "free_tier_high_egress" (a Free web
+		// service's high service-initiated traffic, w5/m777), null otherwise.
+		// The dashboard shows Render's banner for each (w3/125); REST and MCP
+		// keep Render's suspenders enum, which has only "billing".
 		"billingSuspension": gqlutil.OptionalStrField(func(a AppView) any { return a.BillingSuspension }),
 		"dashboardUrl":      gqlutil.StrField(func(a AppView) any { return a.DashboardURL }),
 		"url":               gqlutil.StrField(func(a AppView) any { return a.URL }),

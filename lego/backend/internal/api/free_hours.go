@@ -25,7 +25,9 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/buildminutes"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/freehours"
+	"github.com/bex-co/bex/lego/backend/internal/highegress"
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 )
 
 // newFreeHours wires the monthly Free instance-hours sweeper. It does nothing
@@ -72,6 +74,24 @@ func newBuildMinutes(appsSvc *apps.Service, d Deps, notificationsSvc *notificati
 		Store:    accounting,
 		Notifier: notifications.BuildMinutesNotifier{Service: notificationsSvc},
 		Plans:    appsSvc.Base,
+	}
+}
+
+// newHighEgress wires the Free high-egress sweeper (w5/m777): a Free web
+// service that sent more than the threshold to the public internet over a
+// rolling day is suspended until it runs a paid plan, in every workspace. It
+// needs the direct meter's reader (BEX_PROM_URL) and the deploy history, so
+// it leaves a service alone while the deploy of its saved paid plan is live.
+func newHighEgress(appsSvc *apps.Service, d Deps) *highegress.Sweeper {
+	deploys, ok := d.Store.(rollout.DeployLister)
+	if !ok || d.DirectEgress == nil {
+		return nil
+	}
+	return &highegress.Sweeper{
+		Apps:           apps.BillingSuspensionWorker{Svc: appsSvc, Annotation: core.AnnotHighEgressSuspended},
+		Meter:          d.DirectEgress,
+		Deploys:        deploys,
+		ThresholdBytes: d.FreeHighEgressBytes,
 	}
 }
 

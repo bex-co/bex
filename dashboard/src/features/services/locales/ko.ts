@@ -719,6 +719,17 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "The free-usage notice's action that opens the service's compute plan (Render's \"Upgrade compute plan\", w3/125)",
   },
+  "services.suspendedNoticeHighEgress": {
+    message: "서비스가 일시 중지됨",
+    description:
+      "Title of the notice under a Free web service's header when its traffic to the public internet suspended it (Render's \"Service suspended\", Free Tier High Egress, w5/m777)",
+  },
+  "services.suspendedNoticeHighEgressBody": {
+    message:
+      "서비스가 시작한 트래픽이 많아 서비스가 일시 중지되었습니다. 서비스를 바로 재개하려면 컴퓨팅 플랜을 업그레이드하세요.",
+    description:
+      'Message of the high-egress notice (Render\'s text, whose "service-initiated traffic" links to its Free docs; bex has no such page, so it is plain text, w5/m777)',
+  },
   "services.suspendedNoticeBandwidth": {
     message: "bex에서 서비스를 일시 중지함",
     description:

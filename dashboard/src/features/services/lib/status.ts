@@ -68,6 +68,9 @@ function suspendedBy(
  *   bandwidth, no action);
  * - `freeUsage`: spent Free instance hours, its Free Tier Usage Exceeded
  *   ("Free usage limit reached" and Upgrade compute plan);
+ * - `highEgress`: a Free web service's high service-initiated traffic, its
+ *   Free Tier High Egress ("Service suspended" and Upgrade compute plan,
+ *   w5/m777);
  * - `byPlatform`: a billing suspension whose allowance the answer does not
  *   name, its platform fallback "Suspended by Render";
  * - `crashLoop`: its Stuck Crashlooping (the logs message, View Service Logs
@@ -82,6 +85,7 @@ function suspendedBy(
 export type SuspendedNoticeKind =
   | "bandwidth"
   | "freeUsage"
+  | "highEgress"
   | "byPlatform"
   | "crashLoop"
   | "byYou"
@@ -101,6 +105,7 @@ export function suspendedNoticeKind(
   if (s.billingSuspended) {
     if (s.billingSuspension === "monthly_quota_exceeded") return "bandwidth";
     if (s.billingSuspension === "free_tier_usage_exceeded") return "freeUsage";
+    if (s.billingSuspension === "free_tier_high_egress") return "highEgress";
     return "byPlatform";
   }
   if (s.crashLoopSuspended) return "crashLoop";

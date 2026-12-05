@@ -177,35 +177,10 @@ func (w *Sweeper) reconcileApp(ctx context.Context, a *appv1alpha1.App, month st
 	// lifting deploy is live. A saved plan with no live deploy still
 	// suspends, as does a service whose lifting deploy already settled
 	// without moving it off Free.
-	if lifting, err := w.liftingDeployLive(ctx, a); err != nil {
+	if lifting, err := apps.PaidPlanDeployLive(ctx, w.Store, a); err != nil {
 		return err
 	} else if lifting {
 		return nil
 	}
 	return w.Apps.Suspend(ctx, a, month)
-}
-
-// liftingDeployLive reports whether app has a paid plan saved that its
-// instances do not run yet while one of its deploys is still live: the
-// trigger's lift is in flight and the sweep must not re-suspend the service
-// before the paid template rolls. A hand-applied app keeps no deploy rows
-// and never reads as lifting.
-func (w *Sweeper) liftingDeployLive(ctx context.Context, a *appv1alpha1.App) (bool, error) {
-	if !core.PaidPlan(a.Spec.Tier) || core.PaidPlan(a.RunningTier()) {
-		return false, nil
-	}
-	id := a.Labels[store.LabelAppID]
-	if id == "" {
-		return false, nil
-	}
-	rows, err := w.Store.ListDeploys(ctx, id, store.DeployFilter{Limit: 1})
-	if err != nil {
-		return false, err
-	}
-	for _, d := range rows {
-		if d.FinishedAt == nil {
-			return true, nil
-		}
-	}
-	return false, nil
 }

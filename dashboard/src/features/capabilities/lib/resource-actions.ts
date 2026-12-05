@@ -50,6 +50,9 @@ export const RESOURCE_PRECONDITIONS = [
   // outbound bandwidth without a payment method.
   "free_hours_exhausted",
   "bandwidth_exhausted",
+  // A Free web service's traffic to the public internet suspended it until
+  // it runs a paid plan (w5/m777).
+  "high_egress",
   // Runtime gates (serverActions shell, and restart): the service's plan is
   // not paid, or no release has gone live to attach to / restart.
   "paid_plan_required",
@@ -248,6 +251,8 @@ export function blockedReasonKey(
       return "capabilities.blockedFreeHoursExhausted";
     case "bandwidth_exhausted":
       return "capabilities.blockedBandwidthExhausted";
+    case "high_egress":
+      return "capabilities.blockedHighEgress";
     case "paid_plan_required":
       return "capabilities.blockedPaidPlanRequired";
     case "no_running_instance":

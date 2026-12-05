@@ -441,7 +441,8 @@ func TestWriteRelationsRefuseMalformedObjectsAsForbidden(t *testing.T) {
 
 // w5/m776: suspenders list every holder of an App's suspension in Render's
 // suspenderType enum order, and a deploy that applies a saved paid plan lifts
-// the Free instance hours only when they are the suspension's sole hold.
+// the Free plan's holds (spent Free instance hours, high egress, w5/m777) only
+// when they are the suspension's sole holds.
 func TestAppSuspendersAndTheDeploysLift(t *testing.T) {
 	app := func(annotations map[string]string) *appv1alpha1.App {
 		a := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Suspended: true, Tier: "starter"}}
@@ -457,6 +458,10 @@ func TestAppSuspendersAndTheDeploysLift(t *testing.T) {
 	}{
 		{"legacy", nil, "user", false},
 		{"free hours", map[string]string{AnnotFreeHoursSuspended: "2026-12"}, "billing", true},
+		{"high egress", map[string]string{AnnotHighEgressSuspended: "2026-12-05T00:00:00Z"}, "billing", true},
+		{"free hours and high egress", map[string]string{AnnotFreeHoursSuspended: "2026-12", AnnotHighEgressSuspended: "t"}, "billing", true},
+		{"high egress and the user", map[string]string{AnnotHighEgressSuspended: "t", AnnotUserSuspended: "x"}, "billing,user", false},
+		{"high egress and included bandwidth", map[string]string{AnnotHighEgressSuspended: "t", AnnotBandwidthSuspended: "2026-12"}, "billing", false},
 		{"free hours and the user", map[string]string{AnnotFreeHoursSuspended: "2026-12", AnnotUserSuspended: "x"}, "billing,user", false},
 		{"free hours and an unpaid invoice", map[string]string{AnnotFreeHoursSuspended: "2026-12", AnnotBillingEnforcement: "enf"}, "billing", false},
 		{"every holder", map[string]string{AnnotUserSuspended: "x", AnnotCrashLoopSuspended: "t", AnnotBandwidthSuspended: "2026-12"}, "billing,user,stuck_crashlooping", false},
@@ -465,7 +470,7 @@ func TestAppSuspendersAndTheDeploysLift(t *testing.T) {
 		if got := strings.Join(AppSuspenders(a), ","); got != tc.suspenders {
 			t.Errorf("%s: suspenders = %q, want %q", tc.name, got, tc.suspenders)
 		}
-		if got := DeployLiftsFreeHoursSuspension(a); got != tc.lifts {
+		if got := DeployLiftsFreePlanSuspension(a); got != tc.lifts {
 			t.Errorf("%s: the deploy lifts = %v, want %v", tc.name, got, tc.lifts)
 		}
 	}

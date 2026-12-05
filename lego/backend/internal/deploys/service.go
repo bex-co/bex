@@ -74,8 +74,8 @@ type DeployStore interface {
 	// SetAppImage clears a legacy row image when deploying from a repository.
 	// Image overrides and rollbacks select a release without changing this row.
 	SetAppImage(ctx context.Context, id string, image string) error
-	// SetAppSuspended lifts a Free instance hours suspension with the deploy
-	// that applies a saved paid plan (core.DeployLiftsFreeHoursSuspension).
+	// SetAppSuspended lifts a Free plan's suspension with the deploy that
+	// applies a saved paid plan (core.DeployLiftsFreePlanSuspension).
 	SetAppSuspended(ctx context.Context, id string, suspended bool) error
 	// InsertServiceEventFact appends a closed lifecycle fact exactly once
 	// (store.PGStore's idempotent-by-source-key insert) — Cancel's route to the
@@ -909,7 +909,7 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 	if s.Store == nil {
 		return core.ErrDeploysUnavailable
 	}
-	if a.Spec.Suspended && !core.DeployLiftsFreeHoursSuspension(a) && p.resume == nil {
+	if a.Spec.Suspended && !core.DeployLiftsFreePlanSuspension(a) && p.resume == nil {
 		return fmt.Errorf("%w: service %q is suspended", core.ErrConflict, service)
 	}
 	if appStoreID(a) == "" {
@@ -1156,11 +1156,12 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		}
 		return nil
 	}
-	// A service the Free instance hours suspended, with a paid plan saved for
-	// this deploy, runs again on that plan with it (w6/m609). Decided once: the
+	// A service its Free plan suspended (spent Free instance hours, or a Free
+	// web service's high egress, w5/m777), with a paid plan saved for this
+	// deploy, runs again on that plan with it (w6/m609). Decided once: the
 	// store write below may reach the App before the release write re-reads it.
 	// A resume's deploy lifts its suspension once live instead.
-	lift := p.resume == nil && core.DeployLiftsFreeHoursSuspension(a)
+	lift := p.resume == nil && core.DeployLiftsFreePlanSuspension(a)
 	if lift {
 		writeRow := rowWrite
 		rowWrite = func() error {
@@ -1175,7 +1176,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	disabledTrigger := ""
 	d, err := s.openRelease(ctx, a, appID, rowWrite, func(a *appv1alpha1.App, release int64) error {
 		if lift {
-			a.LiftSuspension(core.AnnotFreeHoursSuspended)
+			a.LiftSuspension(core.FreePlanHolds()...)
 		}
 		core.StampReleaseGeneration(a, release)
 		stampClearCacheRelease(a, release, p.ClearCache)

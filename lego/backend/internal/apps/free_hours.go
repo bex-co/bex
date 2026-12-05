@@ -24,6 +24,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -94,19 +95,23 @@ func (s *Service) requireFreeHoursLeft(ctx context.Context, workspaceID string, 
 	return core.NewBadRequestError(FreeHoursErrorCode, freeHoursExhaustedMessage, map[string]any{"month": FreeHoursMonth(now)})
 }
 
-// The allowances a "billing" suspension can be for, in the words Render's
-// dashboard names its banners' suspensions with (`suspension_type`, w3/125):
-// spent Free instance hours are its Free Tier Usage Exceeded ("Free usage
-// limit reached"), included bandwidth used without a payment method its
-// Monthly Quota Exceeded ("Service suspended by Render").
+// The causes a "billing" suspension can have, in the words Render's dashboard
+// names its banners' suspensions with (`suspension_type`, w3/125): spent Free
+// instance hours are its Free Tier Usage Exceeded ("Free usage limit
+// reached"), included bandwidth used without a payment method its Monthly
+// Quota Exceeded ("Service suspended by Render"), and a Free web service's
+// uncommonly high service-initiated traffic its Free Tier High Egress
+// ("Service suspended", w5/m777).
 const (
-	BillingSuspensionFreeHours = "free_tier_usage_exceeded"
-	BillingSuspensionBandwidth = "monthly_quota_exceeded"
+	BillingSuspensionFreeHours  = "free_tier_usage_exceeded"
+	BillingSuspensionBandwidth  = "monthly_quota_exceeded"
+	BillingSuspensionHighEgress = "free_tier_high_egress"
 )
 
-// billingSuspension is the allowance that suspended a, or "" when a is running
-// or was suspended for another reason. The bandwidth comes first, as Render's
-// banner checks Monthly Quota Exceeded before Free Tier Usage Exceeded.
+// billingSuspension is the cause that suspended a, or "" when a is running or
+// was suspended for another reason. They are checked in the order Render's
+// banner checks Monthly Quota Exceeded, Free Tier Usage Exceeded and Free
+// Tier High Egress.
 func billingSuspension(a *appv1alpha1.App) string {
 	if !a.Spec.Suspended {
 		return ""
@@ -116,19 +121,22 @@ func billingSuspension(a *appv1alpha1.App) string {
 		return BillingSuspensionBandwidth
 	case a.Annotations[core.AnnotFreeHoursSuspended] != "":
 		return BillingSuspensionFreeHours
+	case a.Annotations[core.AnnotHighEgressSuspended] != "":
+		return BillingSuspensionHighEgress
 	}
 	return ""
 }
 
-// suspendForBilling adds a spent monthly allowance's hold to a's suspension,
-// recording month under annotation (core.AnnotFreeHoursSuspended or
-// core.AnnotBandwidthSuspended). It is an internal worker verb: no caller
-// identity, no audit row; the "billing" suspender it adds is its
-// suspender_added event (w5/m776). A service its owner suspended takes the
-// hold beside the owner's, as Render's suspenders hold together, so a resume
-// of it lifts only the owner's until the allowance's hold lifts, and the
-// owner's survives the month rollover.
-func (s *Service) suspendForBilling(ctx context.Context, a *appv1alpha1.App, annotation, month string) error {
+// suspendForBilling adds a billing cause's hold to a's suspension, recording
+// value under annotation (core.AnnotFreeHoursSuspended or
+// core.AnnotBandwidthSuspended with the month, core.AnnotHighEgressSuspended
+// with the time). It is an internal worker verb: no caller identity, no audit
+// row; the "billing" suspender it adds is its suspender_added event
+// (w5/m776). A service its owner suspended takes the hold beside the owner's,
+// as Render's suspenders hold together, so a resume of it lifts only the
+// owner's until the billing hold lifts, and the owner's survives the month
+// rollover.
+func (s *Service) suspendForBilling(ctx context.Context, a *appv1alpha1.App, annotation, value string) error {
 	if a.Annotations[annotation] != "" {
 		return nil
 	}
@@ -136,7 +144,7 @@ func (s *Service) suspendForBilling(ctx context.Context, a *appv1alpha1.App, ann
 	now := s.Now()
 	_, err := s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, true) },
-		func(a *appv1alpha1.App) { a.HoldSuspension(annotation, month, now) })
+		func(a *appv1alpha1.App) { a.HoldSuspension(annotation, value, now) })
 	if err != nil {
 		return err
 	}
@@ -144,19 +152,19 @@ func (s *Service) suspendForBilling(ctx context.Context, a *appv1alpha1.App, ann
 	return nil
 }
 
-// resumeFromBilling lifts the hold suspendForBilling recorded under
-// annotation. A service another hold keeps (its owner's, another
-// allowance's) stays suspended by it (w5/m776); one that allowance does not
-// hold is untouched.
-func (s *Service) resumeFromBilling(ctx context.Context, a *appv1alpha1.App, annotation string) error {
-	if a.Annotations[annotation] == "" {
+// resumeFromBilling lifts the holds suspendForBilling recorded under
+// annotations. A service another hold keeps (its owner's, another
+// allowance's) stays suspended by it (w5/m776); one none of them holds is
+// untouched.
+func (s *Service) resumeFromBilling(ctx context.Context, a *appv1alpha1.App, annotations ...string) error {
+	if !a.HeldByAny(annotations...) {
 		return nil
 	}
 	before := core.AppSuspenders(a)
-	held := a.SuspensionHeldWithout(annotation)
+	held := a.SuspensionHeldWithout(annotations...)
 	_, err := s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, held) },
-		func(a *appv1alpha1.App) { a.LiftSuspension(annotation) })
+		func(a *appv1alpha1.App) { a.LiftSuspension(annotations...) })
 	if err != nil {
 		return err
 	}
@@ -185,20 +193,53 @@ func (s *Service) requireFreeHoursAvailable(a *appv1alpha1.App) error {
 	if month == "" || month != FreeHoursMonth(s.Now()) || core.PaidPlan(a.RunningTier()) {
 		return nil
 	}
-	next := fmt.Sprintf("upgrade %q to a paid plan to run it now", core.DisplayedAppName(a))
-	if core.DeployLiftsFreeHoursSuspension(a) {
-		next = fmt.Sprintf("deploy %q to apply its saved %s plan and run it now", core.DisplayedAppName(a), renderPlanName(a.Spec.Tier))
-	}
 	return core.NewBadRequestError(FreeHoursErrorCode,
-		"this workspace has used its monthly Free instance hours; Free web services resume at the start of next month, or "+next,
+		"this workspace has used its monthly Free instance hours; Free web services resume at the start of next month, or "+paidPlanNext(a, "run it now"),
 		map[string]any{"month": month})
 }
 
-// BillingSuspensionWorker exposes one spent-allowance suspension to its
-// sweeper: Annotation is core.AnnotFreeHoursSuspended (Free instance hours) or
-// core.AnnotBandwidthSuspended (included bandwidth, w6/m319). They are worker
-// operations with no caller identity, so they live on their own type rather
-// than as verbs of Service.
+// paidPlanNext is a Free plan hold's refusal's way out, ending in outcome:
+// upgrade a to a paid plan, or, when a paid plan is saved for its next deploy,
+// deploy it (core.DeployLiftsFreePlanSuspension).
+func paidPlanNext(a *appv1alpha1.App, outcome string) string {
+	if core.DeployLiftsFreePlanSuspension(a) {
+		return fmt.Sprintf("deploy %q to apply its saved %s plan and %s", core.DisplayedAppName(a), renderPlanName(a.Spec.Tier), outcome)
+	}
+	return fmt.Sprintf("upgrade %q to a paid plan to %s", core.DisplayedAppName(a), outcome)
+}
+
+// PaidPlanDeployLive reports whether a has a paid plan saved that its
+// instances do not run yet while one of its deploys is still live: the
+// deploy's lift of a Free plan's suspension (core.DeployLiftsFreePlanSuspension)
+// is in flight, and a sweeper must not suspend the service again before the
+// paid template rolls. A hand-applied app keeps no deploy rows and never reads
+// as lifting.
+func PaidPlanDeployLive(ctx context.Context, deploys rollout.DeployLister, a *appv1alpha1.App) (bool, error) {
+	if !core.PaidPlan(a.Spec.Tier) || core.PaidPlan(a.RunningTier()) {
+		return false, nil
+	}
+	id := a.Labels[core.LabelAppID]
+	if id == "" || deploys == nil {
+		return false, nil
+	}
+	rows, err := deploys.ListDeploys(ctx, id, store.DeployFilter{Limit: 1})
+	if err != nil {
+		return false, err
+	}
+	for _, d := range rows {
+		if d.FinishedAt == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// BillingSuspensionWorker exposes one billing suspension to its sweeper:
+// Annotation is core.AnnotFreeHoursSuspended (Free instance hours),
+// core.AnnotBandwidthSuspended (included bandwidth, w6/m319) or
+// core.AnnotHighEgressSuspended (a Free web service's high egress, w5/m777).
+// They are worker operations with no caller identity, so they live on their
+// own type rather than as verbs of Service.
 type BillingSuspensionWorker struct {
 	Svc        *Service
 	Annotation string
@@ -207,12 +248,13 @@ type BillingSuspensionWorker struct {
 // Now is the service clock.
 func (w BillingSuspensionWorker) Now() time.Time { return w.Svc.Now() }
 
-// Suspend suspends a for the month's spent allowance.
-func (w BillingSuspensionWorker) Suspend(ctx context.Context, a *appv1alpha1.App, month string) error {
-	return w.Svc.suspendForBilling(ctx, a, w.Annotation, month)
+// Suspend adds the hold to a's suspension, recording value: the month of a
+// spent allowance, the time of a high-egress suspension.
+func (w BillingSuspensionWorker) Suspend(ctx context.Context, a *appv1alpha1.App, value string) error {
+	return w.Svc.suspendForBilling(ctx, a, w.Annotation, value)
 }
 
-// Resume lifts the allowance's suspension.
+// Resume lifts the hold.
 func (w BillingSuspensionWorker) Resume(ctx context.Context, a *appv1alpha1.App) error {
 	return w.Svc.resumeFromBilling(ctx, a, w.Annotation)
 }

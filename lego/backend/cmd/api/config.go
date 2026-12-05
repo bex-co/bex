@@ -36,6 +36,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/billing"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/highegress"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
@@ -321,6 +322,10 @@ type Config struct {
 	// healthy before it is suspended (BEX_CRASHLOOP_SUSPEND_AFTER, w2/m253);
 	// 0 means Render's 24h.
 	CrashLoopSuspendAfter time.Duration
+	// FreeHighEgressBytes is the traffic a Free web service may send to the
+	// public internet in a rolling day before it is suspended
+	// (BEX_FREE_HIGH_EGRESS_BYTES, w5/m777); 0 means 10 GiB.
+	FreeHighEgressBytes int64
 
 	AgentMaxLiveSandboxesPerWorkspace int
 	// Sandbox groups (w22/m311): the group cap per workspace, the ceiling and
@@ -741,15 +746,18 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 		p.warnf("BEX_AGENT_INTERRUPT_RETENTION=%s is over the %s cap (Devin keeps a sleeping session 14 days); using the cap", cfg.AgentInterruptRetention, clamped)
 		cfg.AgentInterruptRetention = clamped
 	}
-	// w5/m80 t002: one turn's wall-clock bound. A 0/invalid value falls back to
-	// the Service's 30m default (the bound is never disabled — that is the
-	// 4h-hang bug this fixes).
 	if hours, err := strconv.ParseFloat(strings.TrimSpace(getenv("BEX_FREE_INSTANCE_HOURS")), 64); err == nil && hours > 0 {
 		cfg.FreeInstanceHours = hours
 	}
 	if after, err := time.ParseDuration(strings.TrimSpace(getenv("BEX_CRASHLOOP_SUSPEND_AFTER"))); err == nil && after > 0 {
 		cfg.CrashLoopSuspendAfter = after
 	}
+	if bytes, ok := p.positiveInt("BEX_FREE_HIGH_EGRESS_BYTES", highegress.DefaultThresholdBytes); ok {
+		cfg.FreeHighEgressBytes = int64(bytes)
+	}
+	// w5/m80 t002: one turn's wall-clock bound. A 0/invalid value falls back to
+	// the Service's 30m default (the bound is never disabled — that is the
+	// 4h-hang bug this fixes).
 	cfg.AgentTurnTimeout = p.defaultedDuration("BEX_AGENT_TURN_TIMEOUT", 30*time.Minute)
 	// A turn fails once it has made no progress this long (the ceiling above
 	// stays), and one tool call may pause that clock only so long.

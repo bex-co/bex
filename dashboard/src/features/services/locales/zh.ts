@@ -701,6 +701,17 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "The free-usage notice's action that opens the service's compute plan (Render's \"Upgrade compute plan\", w3/125)",
   },
+  "services.suspendedNoticeHighEgress": {
+    message: "服务已暂停",
+    description:
+      "Title of the notice under a Free web service's header when its traffic to the public internet suspended it (Render's \"Service suspended\", Free Tier High Egress, w5/m777)",
+  },
+  "services.suspendedNoticeHighEgressBody": {
+    message:
+      "由于服务发起的流量过高，你的服务已被暂停。要立即恢复服务，请升级其计算套餐。",
+    description:
+      'Message of the high-egress notice (Render\'s text, whose "service-initiated traffic" links to its Free docs; bex has no such page, so it is plain text, w5/m777)',
+  },
   "services.suspendedNoticeBandwidth": {
     message: "服务已被 bex 暂停",
     description:

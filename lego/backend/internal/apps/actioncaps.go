@@ -57,8 +57,8 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // on, pinned by api/roleladder_test.go) plus the bounded precondition its
 // execute path would enforce, computed by the same predicate the verb calls
 // (appProtected, RequireBillingMutation, requireFreeHoursAvailable,
-// requireBandwidthAvailable, pendingCronRun). Suspend and resume
-// are restricted verbs, so on a protected member they read as
+// requireBandwidthAvailable, requireHighEgressLifted, pendingCronRun). Suspend
+// and resume are restricted verbs, so on a protected member they read as
 // requireUnprotected's own fresh workspace-manage check (core.RestrictedDecision,
 // w4/m578). So does shell, the permission CreateShellSession and native SSH
 // open with (can_view_sensitive), so a client can say only an Admin may before
@@ -120,10 +120,10 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	}
 	suspendPre, resumePre := core.LifecyclePreconditions(a.Spec.Suspended, isProtected, resume, billing)
 	if resume.Allowed() && resumePre == "" {
-		// The allowance gates Resume enforces after dunning, in the same
-		// order: a service the monthly Free instance hours or the included
-		// bandwidth suspended reports why, so the button is disabled with
-		// the reason instead of failing after the click.
+		// The billing holds Resume enforces after dunning, in the same
+		// order: a service the monthly Free instance hours, the included
+		// bandwidth or its high egress suspended reports why, so the button
+		// is disabled with the reason instead of failing after the click.
 		if ferr := s.requireFreeHoursAvailable(a); ferr != nil {
 			resumePre = core.PrecondFreeHoursExhausted
 		} else if berr := s.requireBandwidthAvailable(ctx, a); berr != nil {
@@ -132,6 +132,8 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			} else {
 				resumePre = core.PrecondBandwidthExhausted
 			}
+		} else if s.requireHighEgressLifted(a) != nil {
+			resumePre = core.PrecondHighEgress
 		}
 	}
 	create := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
@@ -151,7 +153,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		// restart behind it. The store-off verb runs no guards, so its row
 		// stays unconditioned.
 		switch {
-		case a.Spec.Suspended && !core.DeployLiftsFreeHoursSuspension(a):
+		case a.Spec.Suspended && !core.DeployLiftsFreePlanSuspension(a):
 			restartPre = core.PrecondSuspended
 		case a.Labels[core.LabelAppID] == "":
 			restartPre = core.PrecondUnavailable

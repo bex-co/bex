@@ -328,6 +328,9 @@ func TestSuspendersPresentOnAllThreeSurfaces(t *testing.T) {
 			annotations: map[string]string{core.AnnotUserSuspended: "x", core.AnnotFreeHoursSuspended: "2020-01"}, want: []string{}},
 		{name: "user-and-billing", suspended: true,
 			annotations: map[string]string{core.AnnotUserSuspended: "x", core.AnnotFreeHoursSuspended: "2026-12"}, want: []string{"billing", "user"}},
+		// w5/m777: a Free web service's high egress is a billing holder.
+		{name: "user-and-high-egress", suspended: true,
+			annotations: map[string]string{core.AnnotUserSuspended: "x", core.AnnotHighEgressSuspended: "2026-12-05T00:00:00Z"}, want: []string{"billing", "user"}},
 		{name: "user-and-crash-loop", suspended: true,
 			annotations: map[string]string{core.AnnotUserSuspended: "x", core.AnnotCrashLoopSuspended: "2026-12-04T00:00:00Z"}, want: []string{"user", "stuck_crashlooping"}},
 		{name: "every-holder", suspended: true,
@@ -416,6 +419,13 @@ func TestBillingSuspensionNamesTheAllowance(t *testing.T) {
 		// Render's banner checks Monthly Quota Exceeded first.
 		{name: "both", suspended: true, annotations: map[string]string{core.AnnotFreeHoursSuspended: "2026-11", core.AnnotBandwidthSuspended: "2026-11"},
 			suspenders: "billing", want: BillingSuspensionBandwidth},
+		// w5/m777: Free Tier High Egress, checked after Free Tier Usage
+		// Exceeded.
+		{name: "high-egress", suspended: true, annotations: map[string]string{core.AnnotHighEgressSuspended: "2026-12-05T00:00:00Z"},
+			suspenders: "billing", want: BillingSuspensionHighEgress},
+		{name: "free-hours-and-high-egress", suspended: true,
+			annotations: map[string]string{core.AnnotFreeHoursSuspended: "2026-12", core.AnnotHighEgressSuspended: "2026-12-05T00:00:00Z"},
+			suspenders:  "billing", want: BillingSuspensionFreeHours},
 		{name: "crash-loop", suspended: true, annotations: map[string]string{core.AnnotCrashLoopSuspended: "2026-11-03T12:00:00Z"},
 			suspenders: "stuck_crashlooping", want: nil},
 		// Overdue-invoice enforcement is a platform suspension (edge serves

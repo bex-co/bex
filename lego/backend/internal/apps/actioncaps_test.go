@@ -682,6 +682,31 @@ func TestActionCapabilities_ResumeNamesAllowanceSuspension(t *testing.T) {
 		}
 	})
 
+	// w5/m777: a Free web service's high egress holds until it runs a paid
+	// plan, whatever the month.
+	t.Run("high egress on Free", func(t *testing.T) {
+		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotHighEgressSuspended: "2020-01-01T00:00:00Z"}, ""))
+		asNonAdmin(svc)
+		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != core.PrecondHighEgress {
+			t.Fatalf("resume = %+v, want allowed/high_egress", got)
+		}
+		var coded *core.CodedError
+		if _, err := svc.Resume(ctx, "web"); !errors.As(err, &coded) || coded.Code != HighEgressErrorCode {
+			t.Fatalf("Resume = %v, want %s as the projection says", err, HighEgressErrorCode)
+		}
+	})
+
+	t.Run("high egress on a paid running tier", func(t *testing.T) {
+		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotHighEgressSuspended: "2026-12-05T00:00:00Z"}, "starter"))
+		asNonAdmin(svc)
+		if got := resumeDecision(t, svc); got.Outcome != core.DecisionAllowed || got.Precondition != "" {
+			t.Fatalf("resume = %+v, want ready", got)
+		}
+		if _, err := svc.Resume(ctx, "web"); err != nil {
+			t.Fatalf("Resume on a paid tier = %v, want success as the projection says", err)
+		}
+	})
+
 	t.Run("failed billing read", func(t *testing.T) {
 		svc, _ := newService(&recordingStore{}, suspended(map[string]string{core.AnnotBandwidthSuspended: month}, ""))
 		asNonAdmin(svc)

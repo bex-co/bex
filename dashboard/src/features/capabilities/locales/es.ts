@@ -123,6 +123,11 @@ const esCapabilities: Record<string, TranslationEntry> = {
       "Este espacio de trabajo agotó el ancho de banda incluido del mes, por lo que este servicio sigue suspendido. Los servicios se reanudan el próximo mes, o agrega un método de pago para ejecutarlos ahora.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedHighEgress": {
+    message:
+      "Este servicio web gratuito envió un volumen inusualmente alto de tráfico a internet, por lo que sigue suspendido. Mejora su plan de cómputo para ejecutarlo.",
+    description: "Blocked reason for high_egress precondition",
+  },
   "capabilities.blockedPaidPlanRequired": {
     message:
       "El acceso Shell requiere un plan de cómputo de pago. Los servicios gratuitos no tienen SSH ni shell.",

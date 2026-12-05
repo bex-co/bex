@@ -62,6 +62,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	"github.com/bex-co/bex/lego/backend/internal/github"
+	"github.com/bex-co/bex/lego/backend/internal/highegress"
 	"github.com/bex-co/bex/lego/backend/internal/identityclaims"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
@@ -693,6 +694,9 @@ func main() {
 	// Monthly Free instance hours (w8/m139): warn at 80%, suspend Free web
 	// services when spent, resume at the month boundary.
 	go srv.FreeHours.Run(ctx)
+	// Service-initiated traffic (w5/m777): a Free web service over the
+	// threshold in a rolling day is suspended until it runs a paid plan.
+	go srv.HighEgress.Run(ctx)
 	// Included build minutes (w6/m308): warn at 80%; out of them with no way
 	// to pay, builds stop until the month turns.
 	go srv.BuildMinutes.Run(ctx)
@@ -871,6 +875,8 @@ func wireObservability(deps *api.Deps, cfg *Config) {
 		// cluster-wide) and CNPG's postgres_exporter (connections, replication
 		// lag — deploy/gitops/base/prometheus.yaml's cnpg-tenant-db job).
 		deps.DiskUsage = metrics.NewPrometheusDiskUsageSource(promURL, nil)
+		// A Free web service's traffic to the public internet (w5/m777).
+		deps.DirectEgress = highegress.PrometheusMeter{Base: promURL}
 		deps.DBConnections = metrics.NewPrometheusDBConnectionsSource(promURL, nil)
 		deps.ReplicationLag = metrics.NewPrometheusReplicationLagSource(promURL, nil)
 		deps.KeyValueStats = metrics.NewPrometheusKeyValueStatsSource(promURL, nil)
@@ -1983,6 +1989,7 @@ func wireAgentSessions(deps *api.Deps, cfg *Config) {
 	deps.AgentStatusRetryWindow = cfg.AgentStatusRetryWindow
 	deps.FreeInstanceHours = cfg.FreeInstanceHours
 	deps.CrashLoopSuspendAfter = cfg.CrashLoopSuspendAfter
+	deps.FreeHighEgressBytes = cfg.FreeHighEgressBytes
 	deps.AgentMaxLiveSandboxesPerWorkspace = cfg.AgentMaxLiveSandboxesPerWorkspace
 	deps.MaxBlueprintGroupings = cfg.MaxBlueprintGroupings
 	deps.ImageCompatibilityWorkspaces = cfg.ImageCompatibilityWorkspaces

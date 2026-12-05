@@ -1351,6 +1351,31 @@ describe("ServiceDetailHeader", () => {
     expect(within(notice).queryByRole("button")).toBeNull();
   });
 
+  // w5/m777: Render's Free Tier High Egress banner.
+  it("gives a Free web service its traffic suspended Render's high-egress banner", async () => {
+    renderHeader(
+      svc({
+        plan: "free",
+        suspended: true,
+        billingSuspended: true,
+        billingSuspension: "free_tier_high_egress",
+      }),
+      { onRun: vi.fn() },
+    );
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveAttribute("data-suspended-notice", "highEgress");
+    expect(notice).toHaveTextContent(
+      "Service suspended" +
+        "Your service has been suspended due to a high volume of service-initiated traffic. To resume the service immediately, upgrade its compute plan." +
+        "Upgrade compute plan",
+    );
+    expect(
+      within(notice).getByRole("link", { name: "Upgrade compute plan" }),
+    ).toHaveAttribute("href", "/services/app/compute");
+    // Only a paid plan lifts it: no Resume.
+    expect(within(notice).queryByRole("button")).toBeNull();
+  });
+
   it("gives a service the bandwidth suspended Render's bandwidth banner", async () => {
     renderHeader(
       svc({
@@ -2297,6 +2322,16 @@ describe("ServiceDetailHeaderSkeleton for a suspended service", () => {
         plan: "free",
         billingSuspended: true,
         billingSuspension: "free_tier_usage_exceeded",
+      },
+      ["Upgrade compute plan"],
+    ],
+    [
+      "highEgress",
+      "web_service",
+      {
+        plan: "free",
+        billingSuspended: true,
+        billingSuspension: "free_tier_high_egress",
       },
       ["Upgrade compute plan"],
     ],

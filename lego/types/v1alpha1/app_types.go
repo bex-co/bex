@@ -468,6 +468,10 @@ const (
 	// spent its monthly included bandwidth with no payment method (w6/m319);
 	// value is "2006-01".
 	AnnotationBandwidthSuspended = "app.bex.co/bandwidth-suspended"
+	// AnnotationHighEgressSuspended marks a Free web service suspended because
+	// it sent an uncommonly high volume of traffic to the public internet
+	// (w5/m777, Render's "Free Tier High Egress"); value is RFC 3339.
+	AnnotationHighEgressSuspended = "app.bex.co/high-egress-suspended"
 	// AnnotationCrashLoopSuspended marks an App suspended because it stayed
 	// crash-looping for a whole window (w2/m253); value is RFC 3339.
 	AnnotationCrashLoopSuspended = "app.bex.co/crashloop-suspended"
@@ -488,22 +492,22 @@ const AnnotationUserSuspended = "app.bex.co/user-suspended"
 var platformSuspensionAnnotations = [...]string{
 	AnnotationFreeHoursSuspended,
 	AnnotationBandwidthSuspended,
+	AnnotationHighEgressSuspended,
 	AnnotationCrashLoopSuspended,
 	AnnotationBillingEnforcement,
 }
 
-func (a *App) platformHeld() bool {
-	for _, key := range platformSuspensionAnnotations {
-		if a.Annotations[key] != "" {
-			return true
-		}
-	}
-	return false
+// HeldByAny reports whether any of the annotations keys is set on a.
+func (a *App) HeldByAny(keys ...string) bool {
+	return slices.ContainsFunc(keys, func(key string) bool { return a.Annotations[key] != "" })
 }
 
+func (a *App) platformHeld() bool { return a.HeldByAny(platformSuspensionAnnotations[:]...) }
+
 // PlatformSuspended reports whether a is suspended by the platform (a spent
-// monthly allowance, overdue billing enforcement, or a crash loop), whether or
-// not its owner holds a suspension too.
+// monthly allowance, a Free web service's high egress, overdue billing
+// enforcement, or a crash loop), whether or not its owner holds a suspension
+// too.
 func (a *App) PlatformSuspended() bool {
 	return a != nil && a.Spec.Suspended && a.platformHeld()
 }

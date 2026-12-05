@@ -726,6 +726,17 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "The free-usage notice's action that opens the service's compute plan (Render's \"Upgrade compute plan\", w3/125)",
   },
+  "services.suspendedNoticeHighEgress": {
+    message: "Service pausiert",
+    description:
+      "Title of the notice under a Free web service's header when its traffic to the public internet suspended it (Render's \"Service suspended\", Free Tier High Egress, w5/m777)",
+  },
+  "services.suspendedNoticeHighEgressBody": {
+    message:
+      "Dein Service wurde wegen eines hohen Volumens an vom Service ausgehendem Traffic pausiert. Um ihn sofort fortzusetzen, upgrade seinen Compute-Plan.",
+    description:
+      'Message of the high-egress notice (Render\'s text, whose "service-initiated traffic" links to its Free docs; bex has no such page, so it is plain text, w5/m777)',
+  },
   "services.suspendedNoticeBandwidth": {
     message: "Service von bex pausiert",
     description:

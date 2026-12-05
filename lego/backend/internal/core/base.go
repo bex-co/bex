@@ -377,8 +377,24 @@ func Suspenders(suspended bool) []string {
 // App leaves the free plan.
 const AnnotFreeHoursSuspended = appv1alpha1.AnnotationFreeHoursSuspended
 
-// DeployLiftsFreeHoursSuspension reports whether a deploy of a lifts the
-// suspension the monthly Free instance hours alone put on it: it still runs
+// AnnotHighEgressSuspended marks a Free web service the platform suspended
+// because it sent an uncommonly high volume of traffic to the public internet
+// over a rolling day (w5/m777, render.com/docs/free § Service-initiated
+// traffic threshold); its value is the RFC 3339 suspension time. Such an App
+// reports the "billing" suspender, cannot be resumed by hand while it runs
+// the free plan, and resumes only once it runs a paid one: nothing lifts it
+// with time.
+const AnnotHighEgressSuspended = appv1alpha1.AnnotationHighEgressSuspended
+
+// FreePlanHolds are the holds a move to a paid plan lifts: spent Free instance
+// hours and a Free web service's high egress, each of which Render restores
+// "by moving it to any paid compute plan" (render.com/docs/free).
+func FreePlanHolds() []string {
+	return []string{AnnotFreeHoursSuspended, AnnotHighEgressSuspended}
+}
+
+// DeployLiftsFreePlanSuspension reports whether a deploy of a lifts the
+// suspension its Free plan alone put on it (FreePlanHolds): it still runs
 // Free, and a paid plan saved through Render's Update Service waits for that
 // deploy (w6/m609). Render lifts the suspension when the service moves "to any
 // paid compute plan" (render.com/docs/free), and an API plan change "does not
@@ -386,11 +402,11 @@ const AnnotFreeHoursSuspended = appv1alpha1.AnnotationFreeHoursSuspended
 // (render.com/docs/compute-plans). A plan that applies at once (the dashboard's
 // Compute page) lifts it at once instead (apps.SetPlan).
 //
-// The Free instance hours must be the suspension's only hold: a deploy lifts
+// The Free plan's holds must be the suspension's only ones: a deploy lifts
 // none of the others, its owner's included (w5/m776).
-func DeployLiftsFreeHoursSuspension(a *appv1alpha1.App) bool {
-	return a.Spec.Suspended && a.Annotations[AnnotFreeHoursSuspended] != "" &&
-		!a.SuspensionHeldWithout(AnnotFreeHoursSuspended) &&
+func DeployLiftsFreePlanSuspension(a *appv1alpha1.App) bool {
+	return a.Spec.Suspended && a.HeldByAny(FreePlanHolds()...) &&
+		!a.SuspensionHeldWithout(FreePlanHolds()...) &&
 		PaidPlan(a.Spec.Tier) && !PaidPlan(a.RunningTier())
 }
 
@@ -438,10 +454,10 @@ const AnnotationRestartFreeGeneration = "app.bex.co/restart-free-generation"
 const AnnotUserSuspended = appv1alpha1.AnnotationUserSuspended
 
 // SuspendersFor is Suspenders for an App, whose suspension is a set of holds
-// (w5/m776): its owner's (user), a billing cause (a spent monthly allowance or
-// overdue-invoice enforcement) and a crash loop, each listed once while it
-// holds, in the order Render's suspenderType enum lists them. A running App
-// has none.
+// (w5/m776): its owner's (user), a billing cause (a spent monthly allowance, a
+// Free web service's high egress or overdue-invoice enforcement) and a crash
+// loop, each listed once while it holds, in the order Render's suspenderType
+// enum lists them. A running App has none.
 func SuspendersFor(suspended, user, billing, crashLoop bool) []string {
 	out := []string{}
 	if !suspended {
@@ -462,8 +478,7 @@ func SuspendersFor(suspended, user, billing, crashLoop bool) []string {
 // AppSuspenders is SuspendersFor read from a's marks: the platform event
 // producers diff it around a hold they add or lift (w5/m776).
 func AppSuspenders(a *appv1alpha1.App) []string {
-	billing := a.Annotations[AnnotFreeHoursSuspended] != "" || a.Annotations[AnnotBandwidthSuspended] != "" ||
-		a.Annotations[AnnotBillingEnforcement] != ""
+	billing := a.HeldByAny(AnnotFreeHoursSuspended, AnnotBandwidthSuspended, AnnotHighEgressSuspended, AnnotBillingEnforcement)
 	return SuspendersFor(a.Spec.Suspended, a.UserSuspended(), billing, a.Annotations[AnnotCrashLoopSuspended] != "")
 }
 

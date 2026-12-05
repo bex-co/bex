@@ -26,11 +26,12 @@ query Server($id: String!) {
     type
     suspended
     # Who suspended it (Render's suspenders): "user", "billing" (spent Free
-    # instance hours, or included bandwidth without a payment method) or
-    # "stuck_crashlooping" (w2/m253).
+    # instance hours, included bandwidth without a payment method, or a Free
+    # web service's high egress) or "stuck_crashlooping" (w2/m253).
     suspenders
-    # Which allowance a "billing" suspension is for, in Render's dashboard
-    # words: "free_tier_usage_exceeded" or "monthly_quota_exceeded" (w3/125).
+    # What a "billing" suspension is for, in Render's dashboard words:
+    # "free_tier_usage_exceeded", "monthly_quota_exceeded" (w3/125) or
+    # "free_tier_high_egress" (w5/m777).
     billingSuspension
     dashboardUrl
     # region is the platform placement projected from BEX_REGION (w1/m53); shown

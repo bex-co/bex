@@ -189,14 +189,18 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
 
 // w3/107, w3/125: Render's suspension banner (`Lr`) is chosen by who made
 // the suspension, checking the platform's suspensions before the owner's,
-// and for a billing one by which allowance ran out: the bandwidth (Monthly
-// Quota Exceeded) before the Free instance hours (Free Tier Usage Exceeded).
+// and for a billing one by its cause: the bandwidth (Monthly Quota Exceeded)
+// before the Free instance hours (Free Tier Usage Exceeded) before a Free web
+// service's high egress (Free Tier High Egress, w5/m777).
 describe("suspendedNoticeKind", () => {
   it.each([
     [["user"], null, "manual"],
     [["stuck_crashlooping"], null, "crashLoop"],
     [["billing"], "free_tier_usage_exceeded", "freeUsage"],
     [["billing"], "monthly_quota_exceeded", "bandwidth"],
+    [["billing"], "free_tier_high_egress", "highEgress"],
+    [["billing", "user"], "free_tier_high_egress", "highEgress"],
+    [["user"], "free_tier_high_egress", "manual"],
     [["billing"], null, "byPlatform"],
     [["billing"], "something_new", "byPlatform"],
     [["billing", "user"], "free_tier_usage_exceeded", "freeUsage"],

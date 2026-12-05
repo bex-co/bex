@@ -117,6 +117,11 @@ const enCapabilities: Record<string, TranslationEntry> = {
       "This workspace used its monthly included bandwidth, so this service stays suspended. Services resume next month, or add a payment method to run them now.",
     description: "Blocked reason for bandwidth_exhausted precondition",
   },
+  "capabilities.blockedHighEgress": {
+    message:
+      "This Free web service sent an unusually high volume of traffic to the public internet, so it stays suspended. Upgrade its compute plan to run it.",
+    description: "Blocked reason for high_egress precondition",
+  },
   "capabilities.blockedPaidPlanRequired": {
     message:
       "Shell access needs a paid compute plan. Free services have no SSH or shell.",

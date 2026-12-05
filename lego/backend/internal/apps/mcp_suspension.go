@@ -203,6 +203,10 @@ func explainSuspender(v AppView, suspender string) string {
 			return "bex suspended it because the workspace has used the outbound bandwidth its plan " +
 				"includes this month. Its services resume at the start of next month, or the user can add " +
 				"a payment method in the bex Dashboard to run them now."
+		case BillingSuspensionHighEgress:
+			return "bex suspended this Free web service due to a high volume of service-initiated traffic " +
+				"to the public internet. It stays suspended until the user moves it to a paid compute plan " +
+				"in the bex Dashboard."
 		}
 		return "bex suspended it for a billing reason, such as an unpaid invoice. The user has to fix the " +
 			"workspace's billing in the bex Dashboard."

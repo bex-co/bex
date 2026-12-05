@@ -80,9 +80,27 @@ func App(appID string, routers []string, direct bool) []Spec {
 		}
 	}
 	if direct {
-		out = append(out, Spec{Source: Direct, Counter: "bex_app_direct_egress_bytes_total", Matchers: fmt.Sprintf(`app_id=%q`, appID), Job: "bex-egress-meter", HealthMetric: "bex_egress_meter_healthy"})
+		out = append(out, Spec{Source: Direct, Counter: directCounter, Matchers: fmt.Sprintf(`app_id=%q`, appID), Job: "bex-egress-meter", HealthMetric: "bex_egress_meter_healthy"})
 	}
 	return out
+}
+
+// directCounter is the direct meter's per-app byte counter
+// (lego/operator/internal/egressmeter): what an App's pods sent to
+// destinations outside the cluster, counted before source NAT.
+const directCounter = "bex_app_direct_egress_bytes_total"
+
+// DirectByApp is every app's direct egress over the `seconds` ending at the
+// instant it is evaluated at, by app_id: the traffic its pods initiated to
+// the public internet, Render's "service-initiated" traffic (w5/m777). An app
+// whose counter went down in the window is left out, never counted: each node
+// meter's counter is persistent, so a decrease is a lost counter that
+// increase() would read as its whole restored total sent again, which is why
+// directHealth fails such an hour for billing too. A suspension must not rest
+// on bytes the meter cannot vouch for.
+func DirectByApp(seconds int64) string {
+	return fmt.Sprintf(`sum by (app_id) (increase(%[1]s[%[2]ds])) unless on(app_id) (sum by (app_id) (resets(%[1]s[%[2]ds])) > 0)`,
+		directCounter, seconds)
 }
 
 func Datastore(resourceID, kind string, public bool) []Spec {

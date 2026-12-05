@@ -70,6 +70,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/freehours"
 	"github.com/bex-co/bex/lego/backend/internal/github"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	"github.com/bex-co/bex/lego/backend/internal/highegress"
 	"github.com/bex-co/bex/lego/backend/internal/jobs"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
@@ -169,6 +170,10 @@ type Server struct {
 	// Bandwidth spins down the services of a workspace out of included
 	// outbound bandwidth with no payment method (w6/m319); nil without billing.
 	Bandwidth *bandwidth.Sweeper
+	// HighEgress suspends Free web services that send an uncommonly high
+	// volume of traffic to the public internet (w5/m777); nil without a
+	// meter. main.go starts it with the serve context.
+	HighEgress *highegress.Sweeper
 	// CrashLoop suspends services that keep failing to start (w2/m253).
 	// main.go starts it with the serve context.
 	CrashLoop *crashloop.Sweeper
@@ -630,6 +635,14 @@ type Deps struct {
 	// CrashLoopSuspendAfter overrides the crash-loop suspension window
 	// (BEX_CRASHLOOP_SUSPEND_AFTER, w2/m253); 0 means 24h.
 	CrashLoopSuspendAfter time.Duration
+	// DirectEgress reads each service's traffic to the public internet for
+	// the Free high-egress sweeper (w5/m777); nil (no BEX_PROM_URL) leaves the
+	// sweeper off.
+	DirectEgress highegress.Meter
+	// FreeHighEgressBytes overrides the traffic in a rolling day that
+	// suspends a Free web service (BEX_FREE_HIGH_EGRESS_BYTES, w5/m777); 0
+	// means highegress.DefaultThresholdBytes.
+	FreeHighEgressBytes int64
 	// MaxBlueprintGroupings caps a workspace's durable Blueprint project and
 	// environment counts (BEX_MAX_BLUEPRINT_GROUPINGS, default 1000; 0
 	// disables) — the w1/049 #5 abuse bound, refused with
@@ -1511,6 +1524,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		FreeHours:             newFreeHours(appsSvc, d, notificationsSvc),
 		BuildMinutes:          newBuildMinutes(appsSvc, d, notificationsSvc),
 		Bandwidth:             newBandwidth(appsSvc, d, notificationsSvc),
+		HighEgress:            newHighEgress(appsSvc, d),
 		CrashLoop:             newCrashLoop(appsSvc, d),
 		DiskUsageAlerts:       newDiskUsage(appsSvc, d),
 		BlueprintAutoSync:     &apps.BlueprintAutoSyncWorker{Svc: appsSvc},

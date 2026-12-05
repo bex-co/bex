@@ -62,7 +62,7 @@ func post(t *testing.T, svc *Service, path string) *httptest.ResponseRecorder {
 func holdMarks(a *appv1alpha1.App) []string {
 	var out []string
 	for _, key := range []string{core.AnnotUserSuspended, core.AnnotFreeHoursSuspended, core.AnnotBandwidthSuspended,
-		core.AnnotCrashLoopSuspended, core.AnnotBillingEnforcement} {
+		core.AnnotHighEgressSuspended, core.AnnotCrashLoopSuspended, core.AnnotBillingEnforcement} {
 		if a.Annotations[key] != "" {
 			out = append(out, key)
 		}

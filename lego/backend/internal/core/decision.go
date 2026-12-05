@@ -190,6 +190,11 @@ const (
 	// billing-blocked resume names dunning instead — the verb checks billing
 	// before the allowance.
 	PrecondBandwidthExhausted = "bandwidth_exhausted"
+	// A Free web service sent an uncommonly high volume of traffic to the
+	// public internet: it stays suspended until it runs a paid plan, at once
+	// or through the deploy that applies a saved one (apps high egress,
+	// w5/m777). A billing-blocked resume names dunning instead.
+	PrecondHighEgress = "high_egress"
 	// The precondition itself could not be computed — blocked, not waived.
 	PrecondUnavailable = "unavailable"
 )
