@@ -1,6 +1,6 @@
 # w8 · m781 — An HA logical-replication publisher on PostgreSQL 13–16 keeps its slots through a failover
 
-**Worker:** worker8 **Goal:** on PostgreSQL 13–16, an enabled publisher with a standby keeps every logical replication slot through a failover or switchover through `pg_failover_slots`, which bex's operands already carry from CloudNativePG's base, so a subscriber continues without being re-created, as it does on 17 and later. **Status:** blocked (t001–t007 done in `2599c4498a`; t008 needs a user OK for one paid HA PostgreSQL 16 database in `bex-canary` (disposable), and production's pin must carry `2599c4498a`)
+**Worker:** worker8 **Goal:** on PostgreSQL 13–16, an enabled publisher with a standby keeps every logical replication slot through a failover or switchover through `pg_failover_slots`, which bex's operands already carry from CloudNativePG's base, so a subscriber continues without being re-created, as it does on 17 and later. **Status:** blocked (t001–t007 done in `2599c4498a`, which production already carries; t008 needs a user OK for one paid HA PostgreSQL 16 database in `bex-canary` (disposable))
 
 ## Tasks (in order)
 
@@ -87,3 +87,12 @@ Total: **9 tasks, about 5h05m**.
 - **Revert checks, each watched failing:** the 13–16 rule returning false fails `TestLogicalSlotSyncOnlyForHAPublishers`, `TestLogicalSlotSyncWithdraws` and `TestReadReplicaLeavesFailoverSlotsWithThePrimary`. Dropping the `pg_hba` rule, or the data-major condition, fails `TestLogicalSlotSyncOnlyForHAPublishers`. Letting tenant `pg_failover_slots.*` values through fails `TestDeclaredFailoverSlotsSettingsAreDropped`, and copying them to a read replica fails `TestReadReplicaLeavesFailoverSlotsWithThePrimary`. The old 13–16 warning fails `TestFailoverWarnings`.
 - **No qualify test.** `scripts/cnpg-operator-qualify.sh` makes a one-node kind cluster, and bex's HA projection asks for `podAntiAffinityType: required`, so a second instance never schedules there. A multi-node qualify cluster is a harness change of its own, so t002 (real PostgreSQL, both majors) and t008 (production) cover the behavior.
 - `make test` (operator, envtest included), `make lint` and `go test ./internal/skills/...` (cli) pass. The backend suite runs in the ship gates.
+
+## Unblock record (2026-12-04, `/loopx w8`)
+
+- **Affected:** t008, then t009.
+- **Source:** verified evidence. The pin half of the gate cleared; the user's OK has not been given.
+- **The pin holds.** Production's newest pin is `34931b9411e2` (`d5946b6034`), and `git merge-base --is-ancestor 2599c4498a 34931b9411e2` holds. `bex-controller-manager` and `bex-api` run the digest that pin set (`sha256:3e23c632…`).
+- **Production, read-only.** No tenant `Database` has `spec.highAvailability` or `spec.logicalReplication`, every tenant Cluster has one instance, and no Cluster carries a `pg_failover_slots.*` parameter. The only two-instance Clusters are platform ones on 18, which bex's projection does not manage. So the rollout restarted no database, as t001 expected.
+- **Remaining gate:** the user's OK, through `/unblock w8`, to create one paid HA PostgreSQL 16 database of at least 10 GB in `bex-canary` (disposable) for t008. No worker creates it before then.
+- **Next, once the OK is recorded:** run t008 as written, then t009.
