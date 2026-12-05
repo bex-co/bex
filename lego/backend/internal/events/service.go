@@ -38,7 +38,8 @@ limitations under the License.
 //	deploy_started              deploys row opened (details.triggeredByUser = opener when known)
 //	deploy_ended                deploys row closed (details.deployStatus succeeded|failed; triggeredByUser as above)
 //	suspender_added             apps.Suspend      (details.actor = "user", suspendedByUser = the caller),
-//	                            or a platform hold added (fact; details.actor = billing | stuck_crashlooping, w5/m776)
+//	                            or a platform hold added (fact; details.actor = billing | stuck_crashlooping, w5/m776),
+//	                            or the user's hold a resume deploy that did not go live keeps (fact; details.actor = "user", w5/203)
 //	suspender_removed           apps.Resume       (details.actor = "user", resumedByUser = the caller),
 //	                            or a platform hold lifted (fact; details.actor as above)
 //	server_restarted            apps.Restart      (details.triggeredByUser = the caller)

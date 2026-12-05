@@ -650,17 +650,22 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 // feed, which reports service_resumed now, then the App, which hands its host
 // from the suspended answer to the release that went live. Any other close (a
 // failed build, pre-deploy step or rollout, a cancel, a timeout) drops the mark
-// and the service stays suspended, as its user left it, so Resume retries. A
-// mark that no longer names the App's rolling release is dropped too. The row
-// is read again rather than taken from this pass's open list, so a close
+// and the service stays suspended, as its user left it, so Resume retries; the
+// feed logs the user's suspender back once the mark is gone (w5/203). A mark
+// that no longer names the App's rolling release is dropped too. The row is
+// read again rather than taken from this pass's open list, so a close
 // recordDeploy made on this pass, or deploys.Cancel made, settles now, and a
 // release whose row is not written yet waits for it; a write that fails is
 // retried on the next pass while the mark stands.
 func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1alpha1.App) {
-	if _, marked := app.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration]; !marked {
+	mark, marked := app.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration]
+	if !marked {
 		return
 	}
 	lift := false
+	// Dated after the deploy's close, so the feed reads the deploy's end
+	// before the hold it leaves.
+	settled := time.Now()
 	if pending, ok := app.ResumeRollingRelease(); ok {
 		id, err := r.Store.DeployIDByGeneration(ctx, appID, pending)
 		if err != nil {
@@ -680,6 +685,9 @@ func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1a
 			return
 		}
 		lift = d.Status == DeployLive
+		if d.FinishedAt != nil && d.FinishedAt.After(settled) {
+			settled = *d.FinishedAt
+		}
 	}
 	// Live, the resume lifts its owner's hold, and the service comes back
 	// unless a platform hold added while the deploy rolled still keeps it
@@ -704,6 +712,16 @@ func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1a
 	if err := r.Client.Patch(ctx, app, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		log.Printf("controlplane: settle the resume of %s: %v", appID, err)
 		*app = *before
+		return
+	}
+	// The Resume logged suspender_removed when its deploy opened, and the
+	// user's hold it meant to lift stays: log it back (w5/203). After the
+	// patch, so a Suspend that ended this resume first, and logged its own
+	// suspender_added, is not logged twice.
+	if !lift && app.UserSuspended() {
+		if _, err := r.Store.InsertServiceEventFact(ctx, resumeKeptHoldFact(appID, mark, settled)); err != nil {
+			log.Printf("controlplane: log the suspender a failed resume of %s keeps: %v", appID, err)
+		}
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -171,6 +172,9 @@ func TestAResumeDeployGoingLiveLiftsTheSuspension(t *testing.T) {
 			if desired.Suspended || resumed != 1 {
 				t.Fatalf("row suspended %v, %d service_resumed facts; want lifted and reported once", desired.Suspended, resumed)
 			}
+			if added := suspenderFacts(st, row.ID); len(added) != 0 {
+				t.Fatalf("suspender facts = %+v, want none: the Resume's audit row already logged the user's removal", added)
+			}
 			var stored appv1alpha1.App
 			if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &stored); err != nil {
 				t.Fatal(err)
@@ -286,7 +290,56 @@ func TestAFailedResumeDeployLeavesTheServiceSuspended(t *testing.T) {
 			if _, marked := stored.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration]; !stored.Spec.Suspended || marked {
 				t.Fatalf("App = suspended %v, marked %v; want suspended with the mark gone", stored.Spec.Suspended, marked)
 			}
+			// w5/203: the Resume logged suspender_removed when its deploy
+			// opened; the hold it leaves is logged back, once, after the
+			// deploy's end.
+			rec.recordObservations(ctx, DesiredApp{App: row}, &stored, nil)
+			added := suspenderFacts(st, row.ID)
+			if len(added) != 1 || added[0].Type != EventFactSuspenderAdded || added[0].ReasonCode != core.SuspenderUser {
+				t.Fatalf("suspender facts = %+v, want one suspender_added with the user as its actor", added)
+			}
+			if err := validateServiceEventFact(added[0]); err != nil {
+				t.Fatalf("the user's suspender fact is refused: %v", err)
+			}
+			if got.FinishedAt == nil || added[0].At.Before(*got.FinishedAt) {
+				t.Fatalf("suspender_added at %v, deploy ended at %v; want the hold after the deploy's end", added[0].At, got.FinishedAt)
+			}
 		})
+	}
+}
+
+// suspenderFacts are the suspender_added / suspender_removed facts recorded
+// for appID.
+func suspenderFacts(st *memStore, appID string) []ServiceEventFact {
+	var out []ServiceEventFact
+	for _, fact := range st.eventFacts {
+		if fact.AppID == appID && (fact.Type == EventFactSuspenderAdded || fact.Type == EventFactSuspenderRemoved) {
+			out = append(out, fact)
+		}
+	}
+	return out
+}
+
+// w5/203: a Suspend that ended the resume first (its write dropped the mark
+// and logged its own suspender_added) wins the settle's optimistic patch, so
+// the settle, reading the App from before it, logs nothing.
+func TestASettleThatLosesToASuspendLogsNoSuspender(t *testing.T) {
+	ctx := context.Background()
+	app := &appv1alpha1.App{Status: appv1alpha1.AppStatus{
+		Phase: appv1alpha1.PhaseFailed, ReleaseGeneration: 7, ActiveRevision: "rev-6",
+		Conditions: resumeReady(metav1.ConditionFalse, appv1alpha1.ReasonBuildFailed),
+	}}
+	rec, st, cl, row, open := resumeFixture(t, app)
+	stale := app.DeepCopy()
+	suspended := app.DeepCopy()
+	delete(suspended.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+	suspended.Annotations[appv1alpha1.AnnotationUserSuspended] = "2026-12-05T00:00:00Z"
+	if err := cl.Update(ctx, suspended); err != nil {
+		t.Fatal(err)
+	}
+	rec.recordObservations(ctx, DesiredApp{App: row}, stale, []Deploy{open})
+	if added := suspenderFacts(st, row.ID); len(added) != 0 {
+		t.Fatalf("suspender facts = %+v, want none beside the Suspend's own", added)
 	}
 }
 

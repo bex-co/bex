@@ -119,13 +119,16 @@ func TestObservedDatastoreTypesStayOutOfTheServiceFeed(t *testing.T) {
 
 // w5/m776: a platform hold's suspender fact reads as Render's suspender_added
 // / suspender_removed with the suspender kind as its actor, and no reason
-// code of its own.
+// code of its own. So does the user's hold a resume deploy that did not go
+// live logs back (w5/203): actor user, with no suspendedByUser, as nobody
+// suspended it again.
 func TestPlatformSuspenderFactsReadTheirActor(t *testing.T) {
 	for _, tc := range []struct {
 		fact, actor string
 	}{
 		{TypeSuspenderAdded, "billing"},
 		{TypeSuspenderRemoved, "stuck_crashlooping"},
+		{TypeSuspenderAdded, "user"},
 	} {
 		ev := view(store.ServiceEventRow{Key: "k", Source: store.EventSourceFact, FactType: tc.fact, ReasonCode: tc.actor}, "srv-1")
 		if ev.Type != tc.fact || ev.Details.Actor != tc.actor || ev.Details.ReasonCode != "" || ev.Details.SuspendedByUser != nil {

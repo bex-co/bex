@@ -85,7 +85,9 @@ const (
 	// (w5/m776): Render's suspender_added / suspender_removed with the
 	// suspender kind (billing, stuck_crashlooping) as its ReasonCode, read
 	// out as the event's actor. The owner's hold is the audit arm's
-	// apps.Suspend / apps.Resume, which names the caller.
+	// apps.Suspend / apps.Resume, which names the caller, except the hold a
+	// resume deploy that did not go live leaves in place (resumeKeptHoldFact,
+	// reason user, w5/203).
 	EventFactSuspenderAdded   ServiceEventFactType = "suspender_added"
 	EventFactSuspenderRemoved ServiceEventFactType = "suspender_removed"
 )
@@ -180,6 +182,7 @@ var serviceEventReasonCodes = map[string]bool{
 	EventReasonNodeConsolidation: true,
 	core.SuspenderBilling:        true,
 	core.SuspenderCrashLoop:      true,
+	core.SuspenderUser:           true,
 }
 
 // PlatformSuspenderFacts are the suspender_added / suspender_removed facts for
@@ -207,6 +210,22 @@ func PlatformSuspenderFacts(appID string, before, after []string, at time.Time) 
 	diff(before, after, EventFactSuspenderAdded)
 	diff(after, before, EventFactSuspenderRemoved)
 	return facts
+}
+
+// resumeKeptHoldFact is the suspender_added fact for a Resume whose deploy
+// closed without going live, which leaves its user's hold in place (w5/m773).
+// The Resume's audit row logged suspender_removed when that deploy opened, so
+// the feed logs the hold back, with `user` as its actor, and its last
+// suspender event agrees with the service's suspenders (w5/203). generation is
+// the resume's release, so a settle retried logs it once.
+func resumeKeptHoldFact(appID, generation string, at time.Time) ServiceEventFact {
+	return ServiceEventFact{
+		SourceKey:  fmt.Sprintf("suspender:%s:%s:%s:resume-%s", appID, EventFactSuspenderAdded, core.SuspenderUser, generation),
+		AppID:      appID,
+		Type:       EventFactSuspenderAdded,
+		At:         at.UTC(),
+		ReasonCode: core.SuspenderUser,
+	}
 }
 
 // RecordPlatformSuspenders writes PlatformSuspenderFacts through w. A failure

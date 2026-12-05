@@ -90,6 +90,8 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		// w5/m776: a platform hold's suspender, its kind as the actor.
 		{row: store.ServiceEventRow{Key: "suspender:billing", Source: store.EventSourceFact, FactType: TypeSuspenderAdded, ReasonCode: core.SuspenderBilling}},
 		{row: store.ServiceEventRow{Key: "suspender:crash", Source: store.EventSourceFact, FactType: TypeSuspenderRemoved, ReasonCode: core.SuspenderCrashLoop}},
+		// w5/203: the user's hold a resume deploy that did not go live keeps.
+		{row: store.ServiceEventRow{Key: "suspender:user", Source: store.EventSourceFact, FactType: TypeSuspenderAdded, ReasonCode: core.SuspenderUser}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Restart", Caller: "usr-1"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.SetPlan", PlanFrom: new("starter"), PlanTo: new("standard")}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Scale", InstanceCountFrom: &two, InstanceCountTo: &three}},

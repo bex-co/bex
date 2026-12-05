@@ -6754,7 +6754,8 @@ func (s *Service) resumeService(ctx context.Context, name string, api bool) (App
 	// Logged after the audit row, so the feed reads "Resumed by" before
 	// "Service resumed" (w21/065, from w5/m369 and w4/604). A resume that
 	// opened a deploy has not lifted the suspension yet: the control plane
-	// logs the change when it lifts it, once that deploy is live (w5/m773).
+	// logs the change when it lifts it, once that deploy is live (w5/m773),
+	// and logs the user's suspender back if it never goes live (w5/203).
 	if outcome == resumedNow {
 		s.logSuspensionChange(ctx, name, a, false)
 	}

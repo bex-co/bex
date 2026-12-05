@@ -663,3 +663,29 @@ func TestPGQuickSuspendPairListsResumeOnTop(t *testing.T) {
 		t.Fatalf("resumed at %v, suspended at %v; want %v and %v", rows[0].At, rows[1].At, base.Add(16*time.Second), base.Add(time.Second))
 	}
 }
+
+// TestPGAFailedResumeLogsTheUsersSuspenderBack is w5/203 through the
+// service_event_facts CHECK: the suspender_added a resume deploy that did not
+// go live logs, with `user` as its reason, is admitted, listed as the newest
+// suspender event, and logged once however often the settle retries.
+func TestPGAFailedResumeLogsTheUsersSuspenderBack(t *testing.T) {
+	st, _, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	app, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: fmt.Sprintf("web-%d", time.Now().UnixNano()), Image: "traefik/whoami", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
+	if err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	for range 2 {
+		if _, err := st.InsertServiceEventFact(ctx, resumeKeptHoldFact(app.ID, "7", at)); err != nil {
+			t.Fatalf("insert the user's suspender: %v", err)
+		}
+	}
+	rows, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{FactTypes: []string{string(EventFactSuspenderAdded)}})
+	if err != nil {
+		t.Fatalf("list service events: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ReasonCode != "user" || !rows[0].At.Equal(at) {
+		t.Fatalf("feed = %+v, want one suspender_added with reason user at %v", rows, at)
+	}
+}
