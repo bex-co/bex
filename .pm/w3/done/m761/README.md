@@ -1,6 +1,6 @@
 # w3 · m761 — A sandbox command starts in `/root` on the default image and in the image's `WORKDIR` on a custom one, as Render documents, and relative file paths resolve from the same directory
 
-**Worker:** worker3 **Goal:** a command run in a sandbox, and a file copied to or from a relative path, start where Render's sandbox pages say: `/root` on the default image, the image's `WORKDIR` on an imported one when the image holds that directory, and `/root` otherwise. A sandbox created before the change keeps the directory it has. **Status:** blocked (pin must carry `25ac5d6c67`; t001–t003, t006 and t007 done 2026-12-04, the production check t004, the parity walk t005 and the closeout t008 open)
+**Worker:** worker3 **Goal:** a command run in a sandbox, and a file copied to or from a relative path, start where Render's sandbox pages say: `/root` on the default image, the image's `WORKDIR` on an imported one when the image holds that directory, and `/root` otherwise. A sandbox created before the change keeps the directory it has. **Status:** done (t001–t003, t006 and t007 on 2026-12-04; the production check t004, the parity walk t005 and the closeout t008 on 2026-12-05 UTC, at pin `ff009a4e12d5`)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) | The `base` entrypoint decides a sandbox's starting directory at its first boot and records it, and the template stops setting `HOME` — **DONE** | 1h | — |
 | [t002](done/t002.md) | Exec and the file gateway start from the recorded directory, and a sandbox without a record keeps `$HOME` — **DONE** | 45m | t001 |
 | [t003](done/t003.md) | The isolation matrix, the SDK replay, ADR104, ADR018 and the docs-pages rows state the directory that ships — **DONE** | 40m | t002 |
-| [t004](t004.md) | Live check: the default image, an image with `WORKDIR /app`, one whose `WORKDIR` is missing, and a sandbox created before the change | 45m | t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
+| [t004](done/t004.md) | Live check: the default image, an image with `WORKDIR /app`, one whose `WORKDIR` is missing, and a sandbox created before the change — **DONE** | 45m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, about 4h25m**.
 
@@ -100,6 +100,29 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 - **The choices** are in [t001 § Result](done/t001.md#result-2026-12-04-loopx-w3) and ADR104 D2 "Starting directory".
 - **For t004:** the fixture image with a held `WORKDIR` can be `docker.io/library/caddy:2-alpine` (`/srv`, which the SDK replay now imports). `scripts/verify-sandbox-isolation.sh` and both SDK scenarios accept `/home/render` beside `/root` until t004 removes it (`before_m761` / `beforeM761` in the scenarios). The push also republished the default image under a new tag that nothing pins, because the Dockerfile's comment and `check.sh` changed.
 
+## Gate cleared, and the production check (2026-12-05 UTC)
+
+- **2026-12-05, `/loopx w3` (verified evidence, no user decision):** the gate, pin must carry `25ac5d6c67`, holds. The newest pin on `origin/main` is `4278f65466` `chore(deploy): pin platform images to ff009a4e12d5`, and `git merge-base --is-ancestor 25ac5d6c67 ff009a4e12d5` exits 0. The `deploy.yml` run that set it, `47428430591`, ran its `deploy` job (21:53 to 22:01 UTC on 2026-12-04) and finished green. No gate remains and none needed a person, so t004, t005 and t008 followed in the same run. Affects t004, t005 and t008.
+
+**What production showed**, in sandboxes created through bex-api in `bex-canary`, each on gVisor ([t004 § Result](done/t004.md#result-2026-12-05-utc-loopx-w3) has the images, digests, times and how to repeat it):
+
+| line of the definition of done | seen |
+| --- | --- |
+| 1, the default image | `/root` and `HOME=/root` on REST `exec`, `bex sandboxes exec` and MCP `sandbox_exec`; a file copied to `main.py` is `/root/main.py` |
+| 2, a `WORKDIR` the image holds | `caddy:2-alpine`: `/srv` on all three, and a relative copy lands in `/srv` |
+| 3, no `WORKDIR`, or one the image lacks | an image whose `WORKDIR` its filesystem lacks: `/root` on all three, in two sandboxes; an image with no `WORKDIR` and no `/root`: `/root`, which the entrypoint made |
+| 4, decided once | the default, the held and the missing-`WORKDIR` sandbox each print the same directory after a suspend and a resume, with their earlier relative uploads |
+| 5, older sandboxes | on a stand-in, not on a sandbox created before the pin: `/home/render` before and after a resume (below) |
+| 7, the unmodified SDKs | Python 41 of 41 steps and TypeScript 35 of 35, with `/home/render` no longer accepted; isolation-matrix run `47457014164` green, printing `/root` |
+
+- **The 10-second margin holds under gVisor.** The runtime made the missing `WORKDIR` 129 ms and 283 ms before the entrypoint wrote the record (21 ms on runc). gVisor makes the directory and its missing parents as runc does: empty, owned by root, mode 0755.
+- **Line 5 ran on a stand-in.** `bex-canary` held no sandbox created before the pin, and the two on the cluster that predate it belong to other workspaces. A sandbox created with `HOME=/home/render` whose record was replaced by a dangling link has what an older sandbox has for exec and the file gateway: no record, and that `HOME`. The earlier entrypoint itself ran only on the local cluster's runc (above). No sandbox created before 2026-12-04 22:01 UTC was run on production.
+- **A removed `WORKDIR` directory ends exec and file transfer under gVisor as on runc**, with 503 "exec failed to start in this sandbox" (`SANDBOX_UNREACHABLE` on MCP), until the sandbox's next resume, when the runtime makes the directory again, empty. Recorded in [w3/196](../../196.md).
+- **`/home/render` is gone from the checks:** `scripts/verify-sandbox-isolation.sh` asserts `/root`, and both SDK scenarios assert `/root` and the image's `WORKDIR`.
+- **One stale assertion fixed on the way.** The Python replay's "snapshots.create runtime kind refused" looked for a bex code that REST no longer carries on a Render operation (w8/411). It reads the refusal's sentence now, in the wording the parked [w3/m765](../../blocked/m765/README.md) holds for the same line, so that change still applies over this one.
+- **A lost suspend ([w3/194](../../194.md)) was met once**, on a sandbox an exec had resumed 56 s earlier; the same request again went through.
+- **Still different from Render, each with its note:** `WORKDIR /` ([w3/195](../../195.md)) and a `WORKDIR` that names a file ([w3/196](../../196.md)). `USER` and the TLS variables are w3/m765.
+
 ## Ship order
 
 1. **t001 to t003 ship together, with t006 and t007.** The change takes effect for sandboxes created after bex-api rolls. The SSH gateway's file scripts roll with the same pin, and they read the record only when it exists, so either order of the two rolls is safe.
@@ -110,7 +133,7 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 
 - **Removing the image's `WORKDIR` directory ends exec and file transfer for that sandbox**, on runc as measured above and on gVisor by its source. It is true today for any imported image with a `WORKDIR`. Closing it needs candidate C. t004 confirms it on production and files it.
 - **A `WORKDIR` that is a file**, and **`WORKDIR /`** under candidate A, as above.
-- **`USER`, the TLS variables and the required utilities of a custom image** are [w3/181](../../done/181.md), promoted to [w3/m765](../m765/README.md). It shares `baseEntrypoint` with this milestone: an image with `USER app` runs the entrypoint as `app` today, so its `mkdir` and its record may fail there until w3/181 lands.
+- **`USER`, the TLS variables and the required utilities of a custom image** are [w3/181](../../done/181.md), promoted to [w3/m765](../../blocked/m765/README.md). It shares `baseEntrypoint` with this milestone: an image with `USER app` runs the entrypoint as `app` today, so its `mkdir` and its record may fail there until w3/181 lands.
 
 ## Source + Goal linkage
 

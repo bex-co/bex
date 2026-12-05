@@ -732,13 +732,12 @@ pass "a relative remote path resolves from the sandbox's starting directory"
 # it fails to parse.
 #
 # On the default image the directory is /root, Render's, and it is the home
-# directory. Production starts commands in /home/render (w32/019) until its
-# pin carries w3/m761, so both pass here; w3/m761 t004 drops /home/render
-# from this line once the production check has run.
+# directory (seen on production under gVisor, w3/m761 t004). A sandbox created
+# before w3/m761 keeps /home/render; this one is created by the run.
 sandbox_exec "$fixture_dir/owner-a.curl" "$BEX_WORKSPACE_A" "$sandbox_a_id" 'pwd; echo "$HOME"; cat m299-rel.txt
 arr=(a b); echo ${arr[1]}; echo {1..3}; [ -x /bin/bash ] && echo shebang-ok' "$fixture_dir/exec-shell.txt"
 { read -r exec_cwd; read -r exec_home; read -r exec_rel; read -r exec_bash; } <"$fixture_dir/exec-shell.txt" || true
-{ [ "$exec_cwd" = /root ] || [ "$exec_cwd" = /home/render ]; } && [ "$exec_cwd" = "$exec_home" ] && [ "$exec_rel" = m298 ] \
+[ "$exec_cwd" = /root ] && [ "$exec_cwd" = "$exec_home" ] && [ "$exec_rel" = m298 ] \
   || fail "a command does not start in the default image's starting directory: $(tr '\n' ' ' <"$fixture_dir/exec-shell.txt")"
 pass "a command starts in $exec_cwd, the default image's starting directory and home, where a relative upload is readable by its relative path"
 [ "$exec_bash" = b ] && [ "$(sed -n '5,6p' "$fixture_dir/exec-shell.txt" | tr '\n' ' ')" = "1 2 3 shebang-ok " ] \

@@ -108,7 +108,7 @@ t001 to t004, the simplify pass and the tests are one change; the three open tas
 ## Ship order
 
 1. t001 to t004 ship together or at task boundaries, each with its tests green.
-2. The milestone then parks on `pin must carry <that commit>` for t005, as [m761](../m761/README.md) did. bex-api rolls with the pin; the entrypoint and the import both live in it.
+2. The milestone then parks on `pin must carry <that commit>` for t005, as [m761](../../done/m761/README.md) did. bex-api rolls with the pin; the entrypoint and the import both live in it.
 3. t005, t006 and t009 follow the pin. t007 and t008 can be done before it.
 
 ## Out of scope
@@ -124,5 +124,5 @@ t001 to t004, the simplify pass and the tests are one change; the three open tas
 - **Source:** inbox note [w3/181](../../done/181.md), filed by w3/m746 t006 on 2026-12-03 from Render's rewritten `sandboxes-creating` page, and promoted on 2026-12-04 by `/loopx w3`.
 - **Goal linkage:** Render parity is the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)), and [ADR104](../../../../docs/ADR104-sandbox-render-parity.md) grades bex's sandboxes against Render's documented contract row by row. An image built for Render's sandboxes should start and behave the same on bex.
 - **Expected outcome:** an image with a non-root `USER` gets a working sandbox whose commands are root, as its author expects from Render's page. Tools that read `AWS_CA_BUNDLE`, `PIP_CERT`, `DENO_CERT` or `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` trust the credential broker even when the image set its own bundle. A minimal image built to Render's list starts.
-- **Why now:** Render's rewritten sandbox page states these three things (found by w3/m746's re-read of 2026-12-03), and `docs-pages.md` marks the page `partial` on them. Today an image with a non-root `USER` starts a sandbox whose entrypoint cannot write, so with brokered egress its HTTPS clients are pointed at CA files that were never created. [m761](../m761/README.md) just rewrote the same entrypoint, so its tests and its Pod-shaped check are fresh.
+- **Why now:** Render's rewritten sandbox page states these three things (found by w3/m746's re-read of 2026-12-03), and `docs-pages.md` marks the page `partial` on them. Today an image with a non-root `USER` starts a sandbox whose entrypoint cannot write, so with brokered egress its HTTPS clients are pointed at CA files that were never created. [m761](../../done/m761/README.md) just rewrote the same entrypoint, so its tests and its Pod-shaped check are fresh.
 - **Render parity task:** included (t006). The change has no new field on REST, GraphQL, MCP or the dashboard, but it changes what every one of those surfaces' sandboxes do.

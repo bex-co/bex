@@ -63,10 +63,6 @@ run = secrets.token_hex(3)
 # custom image's commands start (w3/m761): caddy's is /srv, on Alpine.
 image_source = os.environ.get("SDK_COMPAT_IMAGE", "docker.io/library/caddy:2-alpine")
 image_workdir = os.environ.get("SDK_COMPAT_IMAGE_WORKDIR", "/srv")
-# Production starts every command in /home/render until its pin carries
-# w3/m761, so the steps below accept it beside Render's directory; that
-# milestone's t004 removes it once the production check has run.
-before_m761 = "/home/render"
 image_name = f"sdk-compat-{run}"
 missing_snapshot = "snp-d0000000000000000000"
 
@@ -193,7 +189,7 @@ def exec_env():
     assert code == 0 and out.startswith("env-ok "), (out, code)
     # The default image starts a command in /root, its home directory.
     _, home, cwd = out.split(" ")
-    assert cwd in ("/root", before_m761) and home == cwd, (out, code)
+    assert cwd == "/root" and home == cwd, (out, code)
     return out
 
 
@@ -393,7 +389,7 @@ def create_from_image():
     # the image's WORKDIR.
     cwd, code = run_command(box.id, "pwd")
     cwd = cwd.strip()
-    assert code == 0 and cwd in (image_workdir, before_m761), (cwd, code)
+    assert code == 0 and cwd == image_workdir, (cwd, code)
     round_trip(box.id, "sdk-compat-image-rel.txt", "relative\n")
     got, code = run_command(box.id, f"cat {cwd}/sdk-compat-image-rel.txt")
     assert (got, code) == ("relative\n", 0), (got, code)
@@ -426,8 +422,11 @@ def runtime_refused():
         try:
             sandboxes.snapshots.create(state["grouped"], kind=kind)
         except ClientError as exc:
-            assert "SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED" in f"{getattr(exc, 'code', '')} {exc}", exc
-            said.append(f"{label}: 400 SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED")
+            # REST carries Render's codes only on Render's operations (w8/411),
+            # so the refusal is known by its sentence, which names the kind
+            # bex does capture.
+            assert "runtime snapshot" in str(exc) and "kind filesystem" in str(exc), exc
+            said.append(f"{label}: refused, naming kind filesystem")
             continue
         raise AssertionError(f"a {label} snapshot was not refused")
     return "; ".join(said)

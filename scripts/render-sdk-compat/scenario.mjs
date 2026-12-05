@@ -23,10 +23,6 @@ const run = randomBytes(3).toString("hex");
 // custom image's commands start (w3/m761): caddy's is /srv, on Alpine.
 const imageSource = process.env.SDK_COMPAT_IMAGE || "docker.io/library/caddy:2-alpine";
 const imageWorkdir = process.env.SDK_COMPAT_IMAGE_WORKDIR || "/srv";
-// Production starts every command in /home/render until its pin carries
-// w3/m761, so the steps below accept it beside Render's directory; that
-// milestone's t004 removes it once the production check has run.
-const beforeM761 = "/home/render";
 const imageName = `sdk-compat-${run}`;
 const denyAll = { type: "deny-all" };
 let failures = 0;
@@ -125,7 +121,7 @@ if (state.id) {
     assert(code === 0 && out.startsWith("env-ok "), { out, code });
     // The default image starts a command in /root, its home directory.
     const [, home, cwd] = out.split(" ");
-    assert(["/root", beforeM761].includes(cwd) && home === cwd, { out, code });
+    assert(cwd === "/root" && home === cwd, { out, code });
     return out;
   });
   await step("upload / download", async () => {
@@ -218,7 +214,7 @@ if (state.id) {
         // A custom image's commands start, and its relative paths resolve, in
         // the image's WORKDIR.
         const cwd = (await runCommand(box.id, "pwd")).out.trim();
-        assert([imageWorkdir, beforeM761].includes(cwd), cwd);
+        assert(cwd === imageWorkdir, cwd);
         await sandboxes.upload(box.id, "sdk-compat-image-rel.txt", "relative\n");
         const got = await runCommand(box.id, `cat ${cwd}/sdk-compat-image-rel.txt`);
         assert(got.out === "relative\n" && got.code === 0, got);
