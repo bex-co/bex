@@ -41,7 +41,7 @@ Every line of the definition of done holds:
 
 - **Run K at one commit.** All 16 packages ran on dev-10 built from `ff5de0a130e6`, the commit production's pin `d9dd27d687` names, production-shaped (`BEX_REGION=fsn1`, OpenFGA enforced, a Scale workspace, its Admin's key as minted). The eight tests a rate limit stopped were re-run at the same commit. Recordings sha256 `dfad4b2a…`, `c87762a5…` and `58201a61…` (t001). 24 of the 47 recorded tests pass, plus the supplementary registry-credential apply.
 - **Every failure classified** by its first request against Render's cassette (t002): 20 recorded omissions and non-goals, 2 test assumptions (Render's regional Key Value host), and 1 new bex-side class, class 13. No class 1–12 regressed.
-- **New classes owned** (t003): class 13 is [w22/037](../../037.md); the regional host question is [w22/038](../../038.md).
+- **New classes owned** (t003): class 13 is [w22/037](../037.md); the regional host question is [w22/038](../../038.md).
 - **Production.** As the QA user in `bex-canary` on the same pin, a project environment holding a web service, a private service, a background worker, Postgres, Key Value and a linked env group applied, planned clean twice and destroyed, and every resource answered 404 afterwards (t004).
 - **The documents.** The checklist grades every package from Run K with Runs A–J kept as history, and ADR018's Terraform row says what Run K and the production apply show; it stays ◐ until w22/037 and w22/038 close (t005).
 - **Simplify and Test coverage.** No code changed: the harness ran as it is, so there was nothing for `/simplify` and no offline test to add (t006, t007); `scripts/terraform-provider-verify.test.sh` passes.
