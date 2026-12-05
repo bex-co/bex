@@ -23,6 +23,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,7 +55,32 @@ const (
 	nativeResolveContainer = "resolve-native-runtime"
 	// NativeResolveBinary is the entrypoint in bex's image (lego/Dockerfile).
 	NativeResolveBinary = "/native-resolve"
+	// NativeCacheTransferEnv names, on a build that may restore
+	// $XDG_CACHE_HOME, the file cache-restore leaves when it restored a cache
+	// (xdgTransfer). When it exists, the buildkit phase prints the cache's
+	// `==> Downloaded …` line once its seed has run, and the resolve phase
+	// leaves its narration in NativeNarrationFile to follow that line, as
+	// Render's log has the cache before the version lines (w8/429).
+	NativeCacheTransferEnv = "BEX_NATIVE_CACHE_TRANSFER"
+	// NativeNarrationFile is where the resolve phase leaves its narration
+	// for nativeLogDisplay to print after the cache's line.
+	NativeNarrationFile = "/native/narration"
 )
+
+// SayNativeNarration ends the resolve phase's narration: it prints it to
+// stdout, or, when the phase succeeded and transfer names a file that exists,
+// leaves it in file for the buildkit phase to print after the cache's line
+// (NativeCacheTransferEnv). A failed phase prints it at once, before its
+// error, and so does a phase that cannot write the file, so the log always
+// names the versions.
+func SayNativeNarration(narration string, ok bool, transfer, file string, stdout io.Writer) {
+	if ok && transfer != "" {
+		if _, err := os.Stat(transfer); err == nil && os.WriteFile(file, []byte(narration), 0o600) == nil {
+			return
+		}
+	}
+	_, _ = io.WriteString(stdout, narration)
+}
 
 // ResolveNativeBuildExact is the resolve phase: env bundle and Dockerfile
 // paths, the service's root directory in the checkout, the runtime, and the
@@ -437,7 +463,9 @@ func rewriteNativeBase(dockerfile, defaultImage, image string) (string, error) {
 
 // nativeVersionResolver is the resolve phase's container: bex's own image,
 // the preparer's non-root identity (it rewrites the 0600 Dockerfile the
-// preparer wrote), the checkout read-only, no service account token.
+// preparer wrote), the checkout read-only, no service account token. On a
+// build that may restore $XDG_CACHE_HOME it also reads, read-only, whether
+// cache-restore restored one (NativeCacheTransferEnv).
 func nativeVersionResolver(o Options) corev1.Container {
 	env := []corev1.EnvVar{
 		{Name: "BEX_NATIVE_RUNTIME", Value: nativeRuntime(o)},
@@ -450,15 +478,20 @@ func nativeVersionResolver(o Options) corev1.Container {
 	if nativeServingInit(o) {
 		env = append(env, corev1.EnvVar{Name: NativeInitEnv, Value: nativeInitDir + "/" + nativeInitFile})
 	}
+	mounts := []corev1.VolumeMount{
+		{Name: "native-build", MountPath: "/native"},
+		{Name: sourceVolume, MountPath: sourceMount, ReadOnly: true},
+	}
+	if o.xdgCache() && !o.SkipCacheImport {
+		env = append(env, corev1.EnvVar{Name: NativeCacheTransferEnv, Value: xdgTransfer})
+		mounts = append(mounts, corev1.VolumeMount{Name: xdgInVolume, MountPath: xdgInMount, ReadOnly: true})
+	}
 	return corev1.Container{
-		Name:    nativeResolveContainer,
-		Image:   o.NativeResolverImage,
-		Command: []string{NativeResolveBinary},
-		Env:     env,
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: "native-build", MountPath: "/native"},
-			{Name: sourceVolume, MountPath: sourceMount, ReadOnly: true},
-		},
+		Name:         nativeResolveContainer,
+		Image:        o.NativeResolverImage,
+		Command:      []string{NativeResolveBinary},
+		Env:          env,
+		VolumeMounts: mounts,
 		SecurityContext: &corev1.SecurityContext{
 			RunAsUser:                new(int64(65532)),
 			RunAsGroup:               new(int64(65532)),

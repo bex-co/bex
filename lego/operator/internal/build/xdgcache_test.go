@@ -331,9 +331,9 @@ func TestXDGCacheRestoreLinesCoverTheLayoutAndTheArchiveTogether(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		archive bool
-		seeded  string // the wrapper's extraction, the seed's own seconds
+		seeded  string // the wrapper's extraction: the seed's whole solve, or 0 with no seed
 	}{
-		{name: "layout and archive", archive: true, seeded: "4"},
+		{name: "layout and archive", archive: true, seeded: "[01]"},
 		// A build that left $XDG_CACHE_HOME empty stores no archive; its
 		// layout is still a cache restored, and nothing is extracted.
 		{name: "layout alone", seeded: "0"},
@@ -371,7 +371,7 @@ func TestXDGCacheRestoreLinesCoverTheLayoutAndTheArchiveTogether(t *testing.T) {
 				total += int64(len("archive bytes"))
 			}
 			if !renderDownloaded.MatchString(line) || !strings.HasPrefix(shown(line), "==> Downloaded "+strconv.FormatInt(total, 10)+"B in ") ||
-				!strings.HasSuffix(shown(line), " Extraction took "+tc.seeded+"s.") {
+				!regexp.MustCompile(" Extraction took "+tc.seeded+`s\.$`).MatchString(shown(line)) {
 				t.Errorf("the build log opens with %q, want Render's line for %d bytes:\n%s", line, total, out)
 			}
 			if seeded := slices.ContainsFunc(w.calls(), func(c string) bool { return callTarget(c) == "bex-xdg-seed" }); seeded != tc.archive {
@@ -527,13 +527,16 @@ func TestXDGCachePurgeDeletesTheArchiveBesideTheLayout(t *testing.T) {
 
 // fakeBuildctl logs each call and answers the wrapper's three solves:
 // FAKE_SEED=unusable makes the seed report an archive it could not unpack,
-// FAKE_BUILD_RC fails the image's own solve, FAKE_EXPORT_FAIL leaves a
-// partial export behind a failure, and FAKE_EXPORT_SLEEP holds the export
-// for that many seconds.
+// FAKE_SEED_SLEEP holds the seed for that many seconds (its own RUN still
+// reports 4), FAKE_BUILD_RC fails the image's own solve, FAKE_TRANSCRIPT is
+// the file whose BuildKit transcript that solve prints, FAKE_EXPORT_FAIL
+// leaves a partial export behind a failure, and FAKE_EXPORT_SLEEP holds the
+// export for that many seconds.
 const fakeBuildctl = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_BUILDCTL_LOG"
 case " $* " in
 *" target=bex-xdg-seed "*)
+  [ -z "$FAKE_SEED_SLEEP" ] || sleep "$FAKE_SEED_SLEEP"
   echo "#5 [bex-xdg-seed 2/2] RUN --mount=type=bind,target=/run/bex-xdg-in"
   if [ "$FAKE_SEED" = unusable ]; then echo "#5 0.120 bex-xdg-seed: unusable"; else echo "#5 0.120 bex-xdg-seed: restored in 4s"; fi
   ;;
@@ -544,7 +547,7 @@ case " $* " in
   ;;
 *" prune "*) ;;
 *" build "*)
-  echo "#9 the image's solve"
+  if [ -n "$FAKE_TRANSCRIPT" ]; then cat "$FAKE_TRANSCRIPT"; else echo "#9 the image's solve"; fi
   exit "${FAKE_BUILD_RC:-0}"
   ;;
 esac
@@ -616,7 +619,7 @@ func TestXDGBuildctlSeedsAroundTheImagesOwnSolve(t *testing.T) {
 	r := newWrapperRig(t, "# syntax=docker/dockerfile:1.7\nFROM "+wrapperBase+"\nRUN true\n")
 	writeFile(t, filepath.Join(r.xin, xdgCacheObject), "archive")
 	writeFile(t, filepath.Join(r.xin, "transfer"), "1000000 34000000 8\n")
-	out, err := r.run(wrapperBuildArgs)
+	out, err := r.run(wrapperBuildArgs, "FAKE_SEED_SLEEP=1")
 	if err != nil {
 		t.Fatalf("wrapper: %v\n%s", err, out)
 	}
@@ -644,9 +647,20 @@ func TestXDGBuildctlSeedsAroundTheImagesOwnSolve(t *testing.T) {
 		t.Errorf("the seed's copy of the archive is not pruned: %s", calls[1])
 	}
 	// Render's restore line, the layout and the archive together, and nothing
-	// of the seed's own transcript.
-	if !strings.Contains(out, rendersShellLine("Downloaded 35MB in 8s. Extraction took 4s.")+"\n") || strings.Contains(out, "bex-xdg-seed") {
-		t.Errorf("build log:\n%s", out)
+	// of the seed's own transcript. The extraction is the seed's whole solve
+	// (the 1 s it was held), not the 4 s its RUN reports, so the line covers
+	// the wait before it (w8/429).
+	took := regexp.MustCompile(`Downloaded 35MB in 8s\. Extraction took ([0-9]+)s\.\n`).FindStringSubmatch(shown(out))
+	if took == nil || strings.Contains(out, "bex-xdg-seed") {
+		t.Fatalf("build log:\n%s", out)
+	}
+	if n, _ := strconv.Atoi(took[1]); n < 1 || n > 3 {
+		t.Errorf("extraction took %ss, want the seed's whole 1 s:\n%s", took[1], out)
+	}
+	// The resolve phase's narration is printed right after the line, before
+	// the image's solve (w8/429).
+	if want := rendersShellLine("Downloaded 35MB in 8s. Extraction took "+took[1]+"s.") + "\n" + nativeNarrationLine + "\n#9 the image's solve\n"; !strings.Contains(out, want) {
+		t.Errorf("the narration's place is not right after the cache's line:\n%q", out)
 	}
 	if _, err := os.Stat(filepath.Join(r.xin, xdgCacheObject)); err == nil {
 		t.Error("the fetched archive outlived its seed")
@@ -664,7 +678,7 @@ func TestXDGBuildctlNamesRendersSizes(t *testing.T) {
 		writeFile(t, filepath.Join(r.xin, xdgCacheObject), "archive")
 		writeFile(t, filepath.Join(r.xin, "transfer"), "0 "+size+" 7\n")
 		out, err := r.run(wrapperBuildArgs)
-		if err != nil || !strings.Contains(out, rendersShellLine("Downloaded "+want+" in 7s. Extraction took 4s.")) {
+		if err != nil || !strings.Contains(shown(out), "==> Downloaded "+want+" in 7s. Extraction took ") {
 			t.Errorf("%s bytes: %v\n%s", size, err, out)
 		}
 	}
@@ -710,18 +724,20 @@ func TestXDGBuildctlNeverLetsTheCacheDecideTheBuild(t *testing.T) {
 		r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
 		writeFile(t, filepath.Join(r.xin, "transfer"), "0 0 2\n")
 		out, err := r.run(wrapperBuildArgs)
-		if err != nil || !strings.Contains(out, "bex: no usable build cache; building clean") || strings.Contains(out, "==> Downloaded") {
+		// The version lines still follow the cache's line (w8/429).
+		if err != nil || !strings.Contains(out, "bex: no usable build cache; building clean\n"+nativeNarrationLine+"\n") || strings.Contains(out, "==> Downloaded") {
 			t.Errorf("err=%v\n%s", err, out)
 		}
 	})
 	t.Run("a first build", func(t *testing.T) {
+		// No cache line, so the resolve phase printed its own narration.
 		r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
 		out, err := r.run(wrapperBuildArgs)
 		order := make([]string, 0, len(r.calls()))
 		for _, c := range r.calls() {
 			order = append(order, callTarget(c))
 		}
-		if err != nil || !slices.Equal(order, []string{"image", "bex-xdg-export"}) || strings.Contains(out, "==>") {
+		if err != nil || !slices.Equal(order, []string{"image", "bex-xdg-export"}) || strings.Contains(out, "==>") || strings.Contains(out, nativeNarrationLine) {
 			t.Errorf("err=%v order=%v\n%s", err, order, out)
 		}
 	})

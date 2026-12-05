@@ -28,7 +28,10 @@ limitations under the License.
 // image, which the log names a version file under; NativeWorkdir when unset).
 // It reads /native/render-env and rewrites /native/Dockerfile, both written by
 // the preparer. With BEX_NATIVE_INIT set it also stages the image's
-// /native-init there for the build (w8/m88).
+// /native-init there for the build (w8/m88). With BEX_NATIVE_CACHE_TRANSFER
+// naming a file cache-restore left, it leaves its narration in
+// /native/narration for the buildkit phase to print after the cache's line
+// (w8/429, build.SayNativeNarration).
 package main
 
 import (
@@ -38,6 +41,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
@@ -46,13 +50,19 @@ import (
 func main() {
 	created, _ := time.Parse(time.RFC3339, os.Getenv(build.NativeServiceCreatedEnv))
 	projectDir := cmp.Or(os.Getenv(build.NativeProjectDirEnv), build.NativeWorkdir)
+	var narration strings.Builder
 	code := run(created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
-		"/native/render-env", "/native/Dockerfile", os.Stdout, os.Stderr)
+		"/native/render-env", "/native/Dockerfile", &narration, os.Stderr)
+	var staged error
 	if dest := os.Getenv(build.NativeInitEnv); code == 0 && dest != "" {
-		if err := build.StageNativeInit(build.NativeInitBinary, dest); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "native-resolve: %v\n", err)
+		if staged = build.StageNativeInit(build.NativeInitBinary, dest); staged != nil {
 			code = 1
 		}
+	}
+	build.SayNativeNarration(narration.String(), code == 0, os.Getenv(build.NativeCacheTransferEnv),
+		build.NativeNarrationFile, os.Stdout)
+	if staged != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "native-resolve: %v\n", staged)
 	}
 	os.Exit(code)
 }

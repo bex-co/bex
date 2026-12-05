@@ -148,7 +148,8 @@ func TestS3BuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 	// the gate-off Job exactly. The BuildKit half is shared with the registry
 	// backend, so the same strip must work for both. A native build also
 	// carries $XDG_CACHE_HOME (w9/m493): its two volumes, their buildkit
-	// mounts and the env pointing buildctl-daemonless.sh at the wrapper.
+	// mounts and the env pointing buildctl-daemonless.sh at the wrapper, and
+	// tells its resolve phase where to see whether one was restored (w8/429).
 	for _, tc := range []struct {
 		name string
 		o    Options
@@ -157,7 +158,7 @@ func TestS3BuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 		{"native+signing", func() Options {
 			o := s3CacheOpts()
 			o.Builder, o.Runtime, o.BuildCommand, o.StartCommand = BuilderNative, "node", "npm ci", "npm start"
-			o.RuntimeEnvSecret, o.SignKeySecret = "env", "signing"
+			o.RuntimeEnvSecret, o.SignKeySecret, o.NativeResolverImage = "env", "signing", "bex:resolver"
 			return o
 		}()},
 		{"clear-cache", func() Options { o := s3CacheOpts(); o.SkipCacheImport = true; return o }()},
@@ -176,6 +177,10 @@ func TestS3BuildCacheAddsOnlyWhatItClaimsToAdd(t *testing.T) {
 			})
 			for i := range spec.InitContainers {
 				c := &spec.InitContainers[i]
+				if c.Name == nativeResolveContainer {
+					c.VolumeMounts = slices.DeleteFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == xdgInVolume })
+					c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == NativeCacheTransferEnv })
+				}
 				if c.Name != "buildkit" {
 					continue
 				}

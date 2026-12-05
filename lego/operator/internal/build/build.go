@@ -246,6 +246,11 @@ const monotonicNowCommand = `if [ -r /proc/uptime ] && read -r bex_up _ < /proc/
 // ends with `==> Uploading build failed`; the reason still quotes the error
 // from the termination message.
 //
+// On a build whose cache restore left the wrapper its totals, the resolve
+// phase keeps its version lines back (NativeNarrationFile), and the filter
+// prints them where the wrapper says, right after the cache's own line, as
+// Render's log has them (w8/429).
+//
 // The filter also keeps what the export cost, for the operator and never for
 // the log (w33/m571): the seconds of the image's export and of its layers'
 // compression within it, of the layer cache's export, and of the
@@ -346,6 +351,14 @@ bex_display() {
     }
     /^` + xdgExportLine + ` [0-9]+$/ {
       secs["` + ExportXDG + `"] = $NF
+      next
+    }
+    /^` + nativeNarrationLine + `$/ {
+      while ((getline said < "` + NativeNarrationFile + `") > 0) {
+        print said
+      }
+      close("` + NativeNarrationFile + `")
+      fflush()
       next
     }
     /^(error|ERROR): / {
@@ -1837,7 +1850,10 @@ fi
 		DNSConfig:  appNamespaceDNS(o),
 	}
 	// After the clone, so a build that fails on tenant input (a bad ref) does
-	// not first spend time pulling a cache it will never use.
+	// not first spend time pulling a cache it will never use. The resolve
+	// phase after it narrates the versions; on a restored native cache, the
+	// buildkit phase prints that narration after the cache's own line, which
+	// it can print only once the seed has run (w8/429, NativeNarrationFile).
 	cacheIn, cacheSave := cachePhases(o, cache, pushImage)
 	if cacheIn != nil {
 		podSpec.InitContainers = append(podSpec.InitContainers, *cacheIn)

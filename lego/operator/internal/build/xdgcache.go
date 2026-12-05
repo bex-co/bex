@@ -174,9 +174,14 @@ const xdgCacheRestored = `bex_layout=0 bex_archive=0
 [ ! -s ` + cacheInMount + `/index.json ] || bex_layout=$(du -sb ` + cacheInMount + ` | cut -f1)
 [ ! -f ` + xdgInMount + `/` + xdgCacheObject + ` ] || bex_archive=$bex_xdg_get
 if [ "$bex_layer_rc" != 1 ] || [ -n "$bex_xdg_get" ]; then
-  printf '%s %s %s\n' "$bex_layout" "$bex_archive" "$(( $(date +%s) - bex_t0 ))" > ` + xdgInMount + `/transfer
+  printf '%s %s %s\n' "$bex_layout" "$bex_archive" "$(( $(date +%s) - bex_t0 ))" > ` + xdgTransfer + `
 fi
 `
+
+// xdgTransfer is the file in which cache-restore leaves the buildkit phase
+// its totals (xdgCacheRestored). The resolve phase reads only whether it
+// exists (NativeCacheTransferEnv).
+const xdgTransfer = xdgInMount + "/transfer"
 
 // xdgCachePurge deletes the archive before a clear-cache rebuild, which
 // neither fetches nor seeds it, in the background. A missing object deletes
@@ -318,10 +323,14 @@ COPY --from=bex-xdg-save /bex-xdg-out/ /
 //
 // Before the image's solve it prints Render's second restore line from the
 // totals cache-restore left (xdgCacheRestored): the layout and the archive
-// together, the restore's seconds, and the seed's own as the extraction. An
-// archive the seed could not unpack counts for nothing; when nothing that
-// arrived is usable, the line is "bex: no usable build cache; building
-// clean" instead.
+// together, the restore's seconds, and the seed's whole solve as the
+// extraction, BuildKit loading the base and the archive included, so the
+// line's seconds cover the wait it follows. An archive the seed could not
+// unpack counts for nothing; when nothing that arrived is usable, the line
+// is "bex: no usable build cache; building clean" instead. Either line is
+// followed by nativeNarrationLine, where nativeLogDisplay prints the version
+// lines the resolve phase kept back for it (NativeNarrationFile): Render's
+// log has the cache's line before them (w8/429).
 //
 // The final stage's base is the last FROM naming an image alone: the
 // resolver may put a stage ahead of it, and every such stage is named. Once
@@ -352,14 +361,18 @@ bex_xdg() {
     --opt build-arg:BEX_DEPS_KEY="$bex_deps_key" "$@" 2>&1
 }
 bex_number() { case $1 in ''|*[!0-9]*) return 1 ;; esac; }
-` + cacheSizeFunc + `if [ -f ` + xdgInMount + `/transfer ]; then
+` + cacheSizeFunc + `if [ -f ` + xdgTransfer + ` ]; then
   bex_took=0
-  read -r bex_layout bex_archive bex_secs < ` + xdgInMount + `/transfer
+  read -r bex_layout bex_archive bex_secs < ` + xdgTransfer + `
   if [ -f ` + xdgInMount + `/` + xdgCacheObject + ` ]; then
     bex_took=
     if [ -n "$bex_base" ]; then
-      bex_took=$(bex_xdg bex-xdg-seed --local context=` + xdgInMount + ` | sed -n 's/.* bex-xdg-seed: restored in \([0-9][0-9]*\)s$/\1/p' | tail -n 1)
+      bex_seed_t0=$(date +%s)
+      bex_seeded=$(bex_xdg bex-xdg-seed --local context=` + xdgInMount + ` | sed -n 's/.* bex-xdg-seed: restored in \([0-9][0-9]*\)s$/\1/p' | tail -n 1)
       buildctl "$bex_addr" prune --filter type==source.local >/dev/null 2>&1 || :
+      if bex_number "$bex_seeded"; then
+        bex_took=$(( $(date +%s) - bex_seed_t0 ))
+      fi
     fi
     rm -f ` + xdgInMount + `/` + xdgCacheObject + `
   fi
@@ -370,6 +383,7 @@ bex_number() { case $1 in ''|*[!0-9]*) return 1 ;; esac; }
   else
     echo "bex: no usable build cache; building clean"
   fi
+  echo ` + nativeNarrationLine + `
 fi
 buildctl "$bex_addr" "$@" || exit
 if [ -n "$bex_base" ]; then
@@ -384,6 +398,13 @@ fi
 // archive's solve took, for nativeLogDisplay to keep out of the log and
 // count among the export's parts (w33/m571).
 const xdgExportLine = "bex-export-xdg"
+
+// nativeNarrationLine is the line on which xdgBuildctl hands the log to the
+// resolve phase's narration, right after the cache's own line: nativeLogDisplay
+// prints NativeNarrationFile in its place (w8/429). The display prints it
+// rather than the wrapper, so the narration, which can quote a registry's
+// error, never reaches the transcript whose tail classifies a failure.
+const nativeNarrationLine = "bex-native-narration"
 
 // xdgBuildkitSetup writes the wrapper and its Dockerfile where $BUILDCTL
 // finds them, before the phase runs BuildKit. Both are fixed platform text.
