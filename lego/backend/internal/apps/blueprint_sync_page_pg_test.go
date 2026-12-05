@@ -317,13 +317,14 @@ func TestBlueprintSyncLinksOpenTheSyncOnEverySurfacePG(t *testing.T) {
 			t.Errorf("%s: sync %s links %q, want %q", surface, got.ID, got.DashboardURL, page(bp, got.ID))
 		}
 	}
-	replan := func() {
-		t.Helper()
-		svc.GitFetcher = fakeBlueprintFetcher{contents: manifestNaming(fmt.Sprintf("svc%d", time.Now().UnixNano()%100000))}
+	// Each replan must name a service no earlier plan named: a plan with no
+	// changes has no sync to return or approve.
+	replan := func(name string) {
+		svc.GitFetcher = fakeBlueprintFetcher{contents: manifestNaming(name)}
 	}
 
 	// REST: plan, then approve.
-	replan()
+	replan("rest")
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/blueprints/"+bp+"/syncs?ownerId="+wsID, nil).WithContext(ctx))
 	var restPlan struct{ Sync sync }
@@ -342,7 +343,7 @@ func TestBlueprintSyncLinksOpenTheSyncOnEverySurfacePG(t *testing.T) {
 	check("REST approve", restApproved)
 
 	// GraphQL: plan, then approve.
-	replan()
+	replan("graphql")
 	gql := func(query string, field string, path ...string) sync {
 		t.Helper()
 		out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
@@ -362,7 +363,7 @@ func TestBlueprintSyncLinksOpenTheSyncOnEverySurfacePG(t *testing.T) {
 	check("GraphQL approveBlueprint", gql(fmt.Sprintf(`mutation { approveBlueprint(id:%q) { id dashboardUrl } }`, bp), "approveBlueprint"))
 
 	// MCP: plan_blueprint, then approve_blueprint.
-	replan()
+	replan("mcp")
 	call := func(name string) map[string]any {
 		t.Helper()
 		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{"blueprintId": bp}})
