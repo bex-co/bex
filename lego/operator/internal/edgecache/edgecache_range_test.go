@@ -88,6 +88,9 @@ func TestCached200ServesSingleMulti416FallbackAndIfRange(t *testing.T) {
 				hits.Add(1)
 				w.Header().Set("Cache-Control", "max-age=600")
 				w.Header().Set("Content-Type", "video/mp4")
+				// A ranged static origin answers 200 with Accept-Ranges, so the
+				// stored entry carries it: 206/416 answers must still drop it.
+				w.Header().Set("Accept-Ranges", "bytes")
 				w.Header().Set("ETag", etag)
 				w.Header().Set("Last-Modified", lm)
 				_, _ = w.Write(payload)
@@ -129,10 +132,13 @@ func assertSingleRanges(t *testing.T, h *Handler, payload []byte) {
 			w := get(h, "GET", "http://app.test/clip.mp4", map[string]string{"Range": tc.rangeHdr})
 			wantLen := tc.wantLast - tc.wantFirst + 1
 			wantCR := fmt.Sprintf("bytes %d-%d/%d", tc.wantFirst, tc.wantLast, len(payload))
+			// Render's edge sends no Accept-Ranges on a 206 (w8/363), and the
+			// static server sibling drops it too: the stored 200's survives
+			// only on the 200 fallback.
 			if w.Code != http.StatusPartialContent ||
 				w.Header().Get("Content-Range") != wantCR ||
 				w.Header().Get("Content-Length") != strconv.Itoa(wantLen) ||
-				w.Header().Get("Accept-Ranges") != "bytes" ||
+				w.Header().Get("Accept-Ranges") != "" ||
 				w.Header().Get(StatusHeader) != statusHit ||
 				w.Header().Get("Age") != "15" ||
 				!bytes.Equal(w.Body.Bytes(), payload[tc.wantFirst:tc.wantLast+1]) {
@@ -152,7 +158,7 @@ func assertMultiAndSpecCap(t *testing.T, h *Handler, payload []byte) {
 		if w.Code != http.StatusPartialContent ||
 			w.Header().Get(StatusHeader) != statusHit ||
 			w.Header().Get("Age") != "15" ||
-			w.Header().Get("Accept-Ranges") != "bytes" ||
+			w.Header().Get("Accept-Ranges") != "" ||
 			w.Header().Get("Content-Range") != "" {
 			t.Fatalf("multi-range => %d status=%q Age=%q AR=%q CR=%q",
 				w.Code, w.Header().Get(StatusHeader), w.Header().Get("Age"),
@@ -209,27 +215,34 @@ func assert416AndFallbacks(t *testing.T, h *Handler, payload []byte) {
 	for _, bad := range []string{"bytes=1024-1024", "bytes=99999-", "bytes=", "bytes=-0", "bytes=9-2"} {
 		t.Run("416/"+bad, func(t *testing.T) {
 			w := get(h, "GET", "http://app.test/clip.mp4", map[string]string{"Range": bad})
+			// The stored 200's Accept-Ranges must not leak onto the 416:
+			// Render's 416 carries none, and neither does the static server's.
 			if w.Code != http.StatusRequestedRangeNotSatisfiable ||
 				w.Header().Get("Content-Range") != "bytes */1024" ||
 				w.Header().Get("Content-Length") != "0" ||
+				w.Header().Get("Accept-Ranges") != "" ||
 				w.Header().Get(StatusHeader) != statusHit ||
 				w.Header().Get("Age") != "15" ||
 				w.Body.Len() != 0 {
-				t.Fatalf("Range %q => %d CR=%q CL=%q status=%q Age=%q len=%d, want 416 bytes */1024",
+				t.Fatalf("Range %q => %d CR=%q CL=%q AR=%q status=%q Age=%q len=%d, want 416 bytes */1024",
 					bad, w.Code, w.Header().Get("Content-Range"), w.Header().Get("Content-Length"),
-					w.Header().Get(StatusHeader), w.Header().Get("Age"), w.Body.Len())
+					w.Header().Get("Accept-Ranges"), w.Header().Get(StatusHeader), w.Header().Get("Age"), w.Body.Len())
 			}
 		})
 	}
 	for _, ig := range []string{"items=0-9", "bytes=0 - 9", "bytes=0-9,5-14", "bytes=20-29,0-9", "bytes=abc"} {
 		t.Run("fallback200/"+ig, func(t *testing.T) {
 			w := get(h, "GET", "http://app.test/clip.mp4", map[string]string{"Range": ig})
+			// The ignored Range falls back to the stored 200 untouched, so the
+			// origin's Accept-Ranges survives here, unlike on 206/416.
 			if w.Code != http.StatusOK ||
 				w.Header().Get("Content-Range") != "" ||
+				w.Header().Get("Accept-Ranges") != "bytes" ||
 				w.Header().Get(StatusHeader) != statusHit ||
 				w.Header().Get("Age") != "15" ||
 				!bytes.Equal(w.Body.Bytes(), payload) {
-				t.Fatalf("Range %q => %d status=%q len=%d, want 200 full HIT", ig, w.Code, w.Header().Get(StatusHeader), w.Body.Len())
+				t.Fatalf("Range %q => %d CR=%q AR=%q status=%q len=%d, want 200 full HIT", ig, w.Code,
+					w.Header().Get("Content-Range"), w.Header().Get("Accept-Ranges"), w.Header().Get(StatusHeader), w.Body.Len())
 			}
 		})
 	}
@@ -393,7 +406,7 @@ func TestColdRangeMissFillsFull200OnceAndCoalescesConcurrentRanges(t *testing.T)
 			if w1.Code != http.StatusPartialContent ||
 				w1.Header().Get("Content-Range") != "bytes 0-9/2048" ||
 				w1.Header().Get("Content-Length") != "10" ||
-				w1.Header().Get("Accept-Ranges") != "bytes" ||
+				w1.Header().Get("Accept-Ranges") != "" ||
 				w1.Header().Get(StatusHeader) != statusMiss ||
 				w1.Header().Get("Age") != "" ||
 				!bytes.Equal(w1.Body.Bytes(), payload[:10]) {
@@ -853,7 +866,7 @@ func TestPeerTierCachesAndServesRangeAcrossReplicas(t *testing.T) {
 	if resp1.StatusCode != http.StatusPartialContent ||
 		resp1.Header.Get(StatusHeader) != statusMiss ||
 		resp1.Header.Get("Content-Range") != "bytes 0-9/4096" ||
-		resp1.Header.Get("Accept-Ranges") != "bytes" ||
+		resp1.Header.Get("Accept-Ranges") != "" ||
 		body1 != string(payload[:10]) {
 		t.Fatalf("replica A cold Range => %d %s CR=%q len=%d, want 206 MISS",
 			resp1.StatusCode, resp1.Header.Get(StatusHeader), resp1.Header.Get("Content-Range"), len(body1))

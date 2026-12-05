@@ -69,6 +69,9 @@ func writeRangeResponse(w http.ResponseWriter, reqHeader http.Header, e *entry, 
 		header.Set("Content-Length", "0")
 		header.Del("Content-Type")
 		header.Del("Content-Encoding")
+		// A 416 carries no Accept-Ranges (w8/363): the stored 200's must
+		// not leak onto it.
+		header.Del("Accept-Ranges")
 		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 		return true
 	}
@@ -77,7 +80,10 @@ func writeRangeResponse(w http.ResponseWriter, reqHeader http.Header, e *entry, 
 		r := ranges[0]
 		header.Set("Content-Range", formatContentRange(r, e.size))
 		header.Set("Content-Length", strconv.FormatInt(r.Length(), 10))
-		header.Set("Accept-Ranges", "bytes")
+		// Render's edge sends no Accept-Ranges on a 206 (w8/363), and the
+		// static server sibling drops it too: the stored 200's survives
+		// only on the 200 fallback.
+		header.Del("Accept-Ranges")
 		w.WriteHeader(http.StatusPartialContent)
 		var buf []byte
 		if body != nil {
@@ -98,7 +104,8 @@ func writeRangeResponse(w http.ResponseWriter, reqHeader http.Header, e *entry, 
 	header.Del("Content-Range")
 	header.Set("Content-Type", "multipart/byteranges; boundary="+boundary)
 	header.Set("Content-Length", strconv.FormatInt(totalLen, 10))
-	header.Set("Accept-Ranges", "bytes")
+	// No Accept-Ranges on a 206 (w8/363), as on the single-range path above.
+	header.Del("Accept-Ranges")
 	w.WriteHeader(http.StatusPartialContent)
 
 	var buf []byte
