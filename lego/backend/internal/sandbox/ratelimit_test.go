@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -172,32 +173,19 @@ func TestAKeyWithNoKnownCreatorIsItsOwnCaller(t *testing.T) {
 	}
 }
 
-func TestTheWorkspaceBoundSitsAboveOneUsersWholeTable(t *testing.T) {
-	sum := 0
-	for _, perMinute := range renderRateTable {
-		sum += perMinute
-	}
-	if sandboxWorkspaceRatePerMinute <= sum {
-		t.Fatalf("workspace bound %d must exceed one user's table, %d a minute", sandboxWorkspaceRatePerMinute, sum)
-	}
+// Render's limits are per user and nothing else (w22/022): members of one
+// workspace each spend their own buckets, and no bucket keyed on the workspace
+// refuses them together. 12 members spending Render's whole table (3,610) send
+// 43,320 operations, past the 10,000 a minute bex once bounded a workspace at.
+func TestAWorkspacesMembersEachSpendTheirOwnBucketsAndNothingBoundsThemTogether(t *testing.T) {
 	limits, _ := frozenLimits(nil)
-	scoped := func(subject string) context.Context {
-		return core.WithRateLimitScope(asUser(subject), core.NewRateLimitScope("workspace:tea-a", http.Header{}, nil, false))
-	}
-	// One user spends every class in full and the workspace bound never
-	// answers first.
-	for class, perMinute := range renderRateTable {
-		if got := spend(limits, scoped("identity-1"), class, perMinute); got != perMinute {
-			t.Fatalf("%s admitted %d of %d under the workspace bound", class, got, perMinute)
+	for member := range 12 {
+		ctx := core.WithRateLimitScope(asUser(fmt.Sprintf("member-%d", member)), core.NewRateLimitScope("workspace:tea-a", http.Header{}, nil, false))
+		for class, perMinute := range renderRateTable {
+			if got := spend(limits, ctx, class, perMinute+1); got != perMinute {
+				t.Fatalf("member %d: %s admitted %d of %d in one instant, want its own %d", member, class, got, perMinute+1, perMinute)
+			}
 		}
-	}
-	// The bound is real: members of one workspace cannot pass it together.
-	admitted := sum
-	for member := range 10 {
-		admitted += spend(limits, scoped("member-"+string(rune('a'+member))), RateClassExec, 1000)
-	}
-	if admitted != sandboxWorkspaceRatePerMinute {
-		t.Fatalf("a workspace's members were admitted %d sandbox operations in one instant, want the bound %d", admitted, sandboxWorkspaceRatePerMinute)
 	}
 }
 
@@ -251,21 +239,13 @@ func TestRequestBucketsClassifiesOnlySandboxRoutes(t *testing.T) {
 			}
 			continue
 		}
-		if len(buckets) != 2 {
-			t.Errorf("%s %s: buckets = %d, want the class and the workspace", tc.method, tc.path, len(buckets))
+		if len(buckets) != 1 {
+			t.Errorf("%s %s: buckets = %d, want the class's alone", tc.method, tc.path, len(buckets))
 			continue
 		}
 		if got, want := buckets[0].Burst(), renderRateTable[tc.class]; got != want {
 			t.Errorf("%s %s spends a bucket of %d, want %s's %d", tc.method, tc.path, got, tc.class, want)
 		}
-		if got := buckets[1].Burst(); got != sandboxWorkspaceRatePerMinute {
-			t.Errorf("%s %s: workspace bucket = %d", tc.method, tc.path, got)
-		}
-	}
-	// No workspace key, no workspace bucket.
-	r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", nil).WithContext(asUser("identity-1"))
-	if got := limits.RequestBuckets(r, ""); len(got) != 1 {
-		t.Fatalf("buckets without a workspace = %d, want 1", len(got))
 	}
 }
 

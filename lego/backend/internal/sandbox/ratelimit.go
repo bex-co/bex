@@ -37,7 +37,9 @@ import (
 // with HTTP 429." (render.com/docs/sandboxes-limits § API rate limits, read
 // 2026-11-17.) A sandbox operation spends one token of exactly one class and
 // none of bex-api's general per-subject budget (BEX_RATE_LIMIT), whichever of
-// REST, GraphQL and MCP carries it.
+// REST, GraphQL and MCP carries it. Render documents no bound per workspace,
+// and bex keeps none (w22/022): each member of a workspace spends only their
+// own buckets.
 
 // RateClass is one row of Render's table.
 type RateClass string
@@ -81,13 +83,6 @@ var rateClassPerMinute = map[RateClass]int{
 	RateClassGroupWrite: 100,
 	RateClassCapture:    DefaultSnapshotCapturesPerMinute,
 }
-
-// sandboxWorkspaceRatePerMinute bounds every sandbox operation of one
-// workspace together, whoever sends it. It is bex's abuse bound (ADR104 D11),
-// not a Render limit: one user spending every class in full sends 3,610
-// requests a minute, so the bound never refuses a caller Render's table
-// admits unless three members run every class at its limit at once.
-const sandboxWorkspaceRatePerMinute = 10000
 
 const (
 	rateLimiterIdle       = 10 * time.Minute
@@ -238,10 +233,10 @@ var restRateClasses = func() *http.ServeMux {
 	return mux
 }()
 
-// RateLimits holds Render's per-user sandbox buckets, one per class, and the
-// workspace bound over all of them. Each is a core.KeyedRateLimiter: a class
-// admits its rate as a burst and then refills continuously, and when
-// SetSharedStore is wired (w8/m579) every replica shares one Postgres store.
+// RateLimits holds Render's per-user sandbox buckets, one per class. Each is a
+// core.KeyedRateLimiter: a class admits its rate as a burst and then refills
+// continuously, and when SetSharedStore is wired (w8/m579) every replica
+// shares one Postgres store.
 // A nil *RateLimits limits nothing, which is what BEX_RATE_LIMIT=0 leaves.
 type RateLimits struct {
 	// Keys resolves an API key to its creator, so a user's keys share that
@@ -253,8 +248,7 @@ type RateLimits struct {
 	// can cross a minute without sleeping.
 	Now func() time.Time
 
-	classes   map[RateClass]*core.KeyedRateLimiter[string]
-	workspace *core.KeyedRateLimiter[string]
+	classes map[RateClass]*core.KeyedRateLimiter[string]
 }
 
 // NewRateLimits returns the buckets at Render's rates.
@@ -263,15 +257,11 @@ func NewRateLimits(keys core.KeyCreatorResolver) *RateLimits {
 	for class, perMinute := range rateClassPerMinute {
 		classes[class] = core.NewKeyedRateLimiter[string](float64(perMinute), 0, rateLimiterIdle, rateLimiterSweepEvery)
 	}
-	return &RateLimits{
-		Keys:      keys,
-		classes:   classes,
-		workspace: core.NewKeyedRateLimiter[string](sandboxWorkspaceRatePerMinute, 0, rateLimiterIdle, rateLimiterSweepEvery),
-	}
+	return &RateLimits{Keys: keys, classes: classes}
 }
 
-// SetSharedStore backs every sandbox rate class and the sandbox workspace bound
-// with a cross-replica RateLimitStore.
+// SetSharedStore backs every sandbox rate class with a cross-replica
+// RateLimitStore.
 func (l *RateLimits) SetSharedStore(store core.RateLimitStore) {
 	if l == nil {
 		return
@@ -279,7 +269,6 @@ func (l *RateLimits) SetSharedStore(store core.RateLimitStore) {
 	for class, limiter := range l.classes {
 		limiter.SetSharedStore(store, "sandbox:"+string(class), nil)
 	}
-	l.workspace.SetSharedStore(store, "sandbox:workspace", nil)
 }
 
 func (l *RateLimits) now() time.Time {
@@ -289,22 +278,17 @@ func (l *RateLimits) now() time.Time {
 	return time.Now()
 }
 
-// buckets are what one operation of class spends: the caller's class bucket
-// and, when the caller has a workspace bucket key, the workspace bound.
-func (l *RateLimits) buckets(ctx context.Context, class RateClass, workspace string) []core.RateLimitBucket {
-	out := []core.RateLimitBucket{l.classes[class].Handle(core.RateLimitUser(ctx, l.Keys))}
-	if workspace != "" {
-		out = append(out, l.workspace.Handle(workspace))
-	}
-	return out
+// bucket is what one operation of class spends: the caller's class bucket.
+func (l *RateLimits) bucket(ctx context.Context, class RateClass) core.RateLimitBucket {
+	return l.classes[class].Handle(core.RateLimitUser(ctx, l.Keys))
 }
 
 // RequestBuckets is the general limiter's hook (api.OperationLimits): a REST
-// sandbox route spends its class's buckets in place of the general ones, and
-// the limiter answers its own 429 when one is empty. nil for any other
-// request, GraphQL and MCP included: their operations are charged where they
-// are known (charge).
-func (l *RateLimits) RequestBuckets(r *http.Request, workspace string) []core.RateLimitBucket {
+// sandbox route spends its class's bucket in place of the general ones, the
+// workspace's included, and the limiter answers its own 429 when it is empty.
+// nil for any other request, GraphQL and MCP included: their operations are
+// charged where they are known (charge).
+func (l *RateLimits) RequestBuckets(r *http.Request, _ string) []core.RateLimitBucket {
 	if l == nil {
 		return nil
 	}
@@ -313,11 +297,11 @@ func (l *RateLimits) RequestBuckets(r *http.Request, workspace string) []core.Ra
 	if !ok {
 		return nil
 	}
-	return l.buckets(r.Context(), class, workspace)
+	return []core.RateLimitBucket{l.bucket(r.Context(), class)}
 }
 
 // charge spends one operation of class for a GraphQL field or an MCP tool,
-// from the same buckets a REST route spends. With refund the request's
+// from the same bucket a REST route spends. With refund the request's
 // general tokens are given back, so the operation is counted once; a refusal
 // carries the surface's rate-limit code and, where the request still has a
 // response header, the general limiter's Retry-After and RateLimit headers.
@@ -330,7 +314,7 @@ func (l *RateLimits) charge(ctx context.Context, class RateClass, code string, r
 	if refund {
 		scope.Refund(ctx, now)
 	}
-	_, err := core.ChargeRateLimit(ctx, scope.Header(), now, code, l.buckets(ctx, class, scope.Workspace())...)
+	_, err := core.ChargeRateLimit(ctx, scope.Header(), now, code, l.bucket(ctx, class))
 	return err
 }
 

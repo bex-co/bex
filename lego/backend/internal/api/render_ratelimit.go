@@ -134,10 +134,10 @@ var renderMCPToolRows = map[string]renderRateRow{
 }
 
 // renderWorkspaceRatePerMinute bounds every Render row of one workspace
-// together, whoever sends it. It is bex's abuse bound, as the sandbox one is
-// (ADR104 D11), for API keys with no recorded creator, which are callers of
-// their own: one user spending every per-user row in full sends under 600
-// requests a minute.
+// together, whoever sends it. It is bex's abuse bound, not a Render limit, for
+// API keys with no recorded creator, which are callers of their own: one user
+// spending every per-user row in full sends under 600 requests a minute.
+// Sandbox operations have no such bound since w22/022.
 const renderWorkspaceRatePerMinute = 10000
 
 // RenderRateLimits holds Render's public API buckets: one keyed limiter per
