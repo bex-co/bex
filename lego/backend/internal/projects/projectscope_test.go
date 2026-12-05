@@ -24,6 +24,8 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -206,5 +208,84 @@ func TestProjectScopeResourcesDecisionMatrix(t *testing.T) {
 	}
 	if _, _, err := w.neither.ProjectScopeResources(member, "", w.pubA); !errors.Is(err, core.ErrUnavailable) {
 		t.Fatalf("neither environment-only = %v, want unavailable", err)
+	}
+}
+
+// regionIndex is a fakeResourceIndex whose views read back a region per id,
+// as the Postgres and Key Value views do.
+type regionIndex struct {
+	*fakeResourceIndex
+	regions map[string]string
+}
+
+func (r regionIndex) ListPostgres(ctx context.Context, ownerID string) ([]postgres.PostgresView, error) {
+	views, err := r.fakeResourceIndex.ListPostgres(ctx, ownerID)
+	for i := range views {
+		views[i].Region = r.regions[views[i].ID]
+	}
+	return views, err
+}
+
+func (r regionIndex) ListKeyValues(ctx context.Context, ownerID string) ([]keyvalue.KeyValueView, error) {
+	views, err := r.fakeResourceIndex.ListKeyValues(ctx, ownerID)
+	for i := range views {
+		views[i].Region = r.regions[views[i].ID]
+	}
+	return views, err
+}
+
+type fakeServiceRegions struct {
+	regions map[string]string
+	err     error
+	tenants []string
+}
+
+func (f *fakeServiceRegions) ServiceRegions(_ context.Context, tenantID string) (map[string]string, error) {
+	f.tenants = append(f.tenants, tenantID)
+	return f.regions, f.err
+}
+
+// TestProjectScopeResourcesCarryEachResourcesRegion (w8/426): a project or
+// environment scope carries the region each resource reads back, a service's
+// from its App and a datastore's from its view, so the logs and metrics scope
+// can narrow by region.
+func TestProjectScopeResourcesCarryEachResourcesRegion(t *testing.T) {
+	w := newScopeWorld()
+	svc := w.getter
+	regions := map[string]string{"dpg-db": "frankfurt", "red-kv": "oregon"}
+	svc.Databases = regionIndex{newFakeResourceIndex("tea-own",
+		projectResource{id: "dpg-db", projectID: ownProject.ID, environmentID: w.storA}), regions}
+	svc.KeyValues = regionIndex{newFakeResourceIndex("tea-own",
+		projectResource{id: "red-kv", projectID: ownProject.ID}), regions}
+	// srv-cron has no App yet: it reads as the region an unstamped one is in.
+	services := &fakeServiceRegions{regions: map[string]string{"srv-web": "frankfurt", "srv-other": "ohio"}}
+	svc.ServiceRegions = services
+	member := ctxAs("member")
+
+	regionsOf := func(project, env string) string {
+		t.Helper()
+		_, resources, err := svc.ProjectScopeResources(member, project, env)
+		if err != nil {
+			t.Fatalf("ProjectScopeResources(%q, %q): %v", project, env, err)
+		}
+		var got []string
+		for _, r := range resources {
+			got = append(got, r.ID+"="+r.Region)
+		}
+		return fmt.Sprint(got)
+	}
+	if got, want := regionsOf(ownProject.ID, ""), "[srv-web=frankfurt srv-cron= dpg-db=frankfurt red-kv=oregon]"; got != want {
+		t.Fatalf("project scope regions = %s, want %s", got, want)
+	}
+	if got, want := regionsOf("", w.pubA), "[srv-web=frankfurt dpg-db=frankfurt]"; got != want {
+		t.Fatalf("environment scope regions = %s, want %s", got, want)
+	}
+	if fmt.Sprint(services.tenants) != "[tea-own tea-own]" {
+		t.Fatalf("ServiceRegions read workspaces %v, want the project's tea-own once per scope", services.tenants)
+	}
+
+	services.err = errors.New("apps unavailable")
+	if _, _, err := svc.ProjectScopeResources(member, ownProject.ID, ""); !errors.Is(err, services.err) {
+		t.Fatalf("ServiceRegions failure = %v, want it surfaced", err)
 	}
 }

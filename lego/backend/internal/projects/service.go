@@ -78,6 +78,15 @@ type KeyValueIndex interface {
 	ClearProjectID(ctx context.Context, name, expectedProjectID string) error
 }
 
+// ServiceRegionIndex reads the Render region each of a workspace's services
+// reads back (resourcemeta.ResourceRegion), keyed by service id, for a project
+// or environment logs and metrics scope (w8/426). Services have no region in
+// their control-plane row; it lives on the App. *apps.Service satisfies this
+// structurally.
+type ServiceRegionIndex interface {
+	ServiceRegions(ctx context.Context, tenantID string) (map[string]string, error)
+}
+
 // EnvironmentIndex is the narrow contract projects needs from the
 // environments feature so a service's project departure (SetServices) or a
 // project's deletion (Delete) never leaves a member App/Database/KeyValue CR
@@ -113,6 +122,9 @@ type Service struct {
 	Databases    DatabaseIndex
 	KeyValues    KeyValueIndex
 	Environments EnvironmentIndex
+	// ServiceRegions stamps each service's region on a logs or metrics scope
+	// (w8/426); nil reads every service as the default region.
+	ServiceRegions ServiceRegionIndex
 	// Services deletes the project's services when the project is deleted, as
 	// Render does (w4/m264). nil keeps the former detach-only behavior.
 	Services core.ServiceDeleter

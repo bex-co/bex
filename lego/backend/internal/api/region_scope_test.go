@@ -1,0 +1,202 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/logs"
+	"github.com/bex-co/bex/lego/backend/internal/metrics"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// regionScopeProjects is one project holding the services it lists, served
+// to the real projects feature, which reads each service's region from its
+// App (w8/426).
+type regionScopeProjects struct {
+	sweepProjectStore
+	project  store.Project
+	services []store.ProjectService
+}
+
+func (p regionScopeProjects) GetProject(_ context.Context, id string) (store.Project, error) {
+	if id != p.project.ID {
+		return store.Project{}, store.ErrNotFound
+	}
+	return p.project, nil
+}
+
+func (p regionScopeProjects) ListProjectServices(context.Context, string) ([]store.ProjectService, error) {
+	return p.services, nil
+}
+
+// TestProjectRegionScopeKeepsOnlyThatRegionsResources (w8/426): a project
+// holding an unstamped service, which is in oregon, and a frankfurt one
+// answers `region=frankfurt` on logs and on CPU metrics with only the
+// frankfurt service, through REST, GraphQL and MCP, and the same scope with
+// no region is Render's 400 `multiple_regions`.
+func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
+	const ws = "tea-region426"
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-time.Hour).Format(time.RFC3339)
+	end := now.Format(time.RFC3339)
+	prjID := ids.New(ids.Project)
+	oregonID := ids.New(ids.Service)
+	frankfurtID := ids.New(ids.Service)
+
+	app := func(name, id, region string) *appv1alpha1.App {
+		a := conformApp(name, id)
+		a.Namespace = ws
+		a.Labels[core.LabelTenant] = ws
+		a.Spec.Type = appv1alpha1.TypeWebService
+		a.Spec.Tier = "starter"
+		if region != "" {
+			a.Annotations = map[string]string{appv1alpha1.AnnotationRegion: region}
+		}
+		return a
+	}
+	oregonApp := app("unstamped-web", oregonID, "")
+	frankfurtApp := app("frankfurt-web", frankfurtID, "frankfurt")
+
+	var mu sync.Mutex
+	var metricApps []string
+	readMetrics := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := slices.Sorted(slices.Values(metricApps))
+		metricApps = nil
+		return slices.Compact(got)
+	}
+	h, srv := serverWith(t,
+		&core.Base{
+			Client:    fakeClient(oregonApp, frankfurtApp),
+			Namespace: "default",
+			Workspace: fakeWorkspace{"client-1": ws},
+			Clock:     func() time.Time { return now },
+			Plans:     proPlan(),
+		},
+		Deps{
+			ProjectsStore: regionScopeProjects{
+				project: store.Project{ID: prjID, TenantID: ws, Name: "regions"},
+				services: []store.ProjectService{
+					{ID: oregonID, Name: "unstamped-web", Type: appv1alpha1.TypeWebService},
+					{ID: frankfurtID, Name: "frankfurt-web", Type: appv1alpha1.TypeWebService},
+				},
+			},
+			LogHistory: func(_ context.Context, _ string, q logs.LogQuery) ([]logs.LogEntry, error) {
+				return []logs.LogEntry{{
+					Timestamp: now.Add(-10 * time.Minute).Format(time.RFC3339),
+					Message:   "hello from " + q.App,
+					Labels:    map[string]string{"service": q.App, "type": "app", "level": "info", "instance": q.App + "-1"},
+				}}, nil
+			},
+			ResourceMetricsRange: func(_ context.Context, req metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
+				mu.Lock()
+				metricApps = append(metricApps, req.App)
+				mu.Unlock()
+				return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.App + "-1"}, Unit: "cpu", Points: []metrics.MetricPoint{{Timestamp: end, Value: 0.2}}}}, nil
+			},
+			Region:       "fsn1",
+			DashboardURL: "https://dashboard.bex.co",
+		},
+	)
+	window := "&startTime=" + start + "&endTime=" + end
+	onlyFrankfurt := func(surface, body string) {
+		t.Helper()
+		if !strings.Contains(body, frankfurtID) || strings.Contains(body, oregonID) {
+			t.Fatalf("%s region=frankfurt read %s, want only %s", surface, body, frankfurtID)
+		}
+	}
+	onlyFrankfurtMetrics := func(surface string) {
+		t.Helper()
+		if got := readMetrics(); !slices.Equal(got, []string{frankfurtApp.Name}) {
+			t.Fatalf("%s region=frankfurt read the metrics of %v, want only %s", surface, got, frankfurtApp.Name)
+		}
+	}
+
+	// REST: the region keeps its own resources; the unstamped service is in
+	// oregon; a resource named outside the region is outside the scope.
+	onlyFrankfurt("REST logs", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&region=frankfurt"+window, "", http.StatusOK).Body.String())
+	w := conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&region=oregon"+window, "", http.StatusOK)
+	if !strings.Contains(w.Body.String(), oregonID) || strings.Contains(w.Body.String(), frankfurtID) {
+		t.Fatalf("REST logs region=oregon = %s, want only the unstamped %s", w.Body.String(), oregonID)
+	}
+	conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&region=frankfurt&resource="+oregonID+window, "", http.StatusBadRequest)
+	conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?project="+prjID+"&region=frankfurt", "", http.StatusOK)
+	onlyFrankfurtMetrics("REST metrics")
+
+	// REST: no region over two regions is Render's multiple_regions; one
+	// resource named in the project is in one region and reads.
+	for _, path := range []string{"/v1/logs?project=" + prjID + window, "/v1/metrics/cpu?project=" + prjID} {
+		if w := conformDo(t, h, http.MethodGet, path, "", http.StatusBadRequest); !strings.Contains(w.Body.String(), `"code":"multiple_regions"`) {
+			t.Fatalf("GET %s = %s, want code multiple_regions", path, w.Body.String())
+		}
+	}
+	onlyFrankfurt("REST logs resource", conformDo(t, h, http.MethodGet, "/v1/logs?project="+prjID+"&resource="+frankfurtID+window, "", http.StatusOK).Body.String())
+
+	// GraphQL.
+	gql := func(query string) string {
+		t.Helper()
+		rec := do(t, h, http.MethodPost, "/graphql", testToken, query)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GraphQL %s = %d %s", query, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	body := gql(`{"query":"{ logs(project:\"` + prjID + `\", region:\"frankfurt\", startTime:\"` + start + `\", endTime:\"` + end + `\"){ logs { resource } } }"}`)
+	if strings.Contains(body, `"errors"`) {
+		t.Fatalf("GraphQL logs region=frankfurt = %s", body)
+	}
+	onlyFrankfurt("GraphQL logs", body)
+	if body := gql(`{"query":"{ logs(project:\"` + prjID + `\", resource:\"` + oregonID + `\", region:\"frankfurt\"){ logs { resource } } }"}`); !strings.Contains(body, `"errors"`) {
+		t.Fatalf("GraphQL logs of an oregon resource with region=frankfurt = %s, want a refusal", body)
+	}
+	metricsQuery := func(filters string) string {
+		return `{"query":"{ metrics(query:{name:\"CPU\", filters:[{field:\"PROJECT\", values:[\"` + prjID + `\"]}` + filters + `]}){ unit } }"}`
+	}
+	if body := gql(metricsQuery(`, {field:\"REGION\", values:[\"frankfurt\"]}`)); strings.Contains(body, `"errors"`) {
+		t.Fatalf("GraphQL metrics REGION frankfurt = %s", body)
+	}
+	onlyFrankfurtMetrics("GraphQL metrics")
+	if body := gql(metricsQuery("")); !strings.Contains(body, "multiple_regions") {
+		t.Fatalf("GraphQL metrics with no REGION = %s, want multiple_regions", body)
+	}
+
+	// MCP.
+	caller := core.Identity{Subject: "client-1", Method: "api_key"}
+	res := mcpCall(t, srv, caller, "list_logs", map[string]any{"project": prjID, "region": "frankfurt", "startTime": start, "endTime": end})
+	if res.IsError {
+		t.Fatalf("MCP list_logs region=frankfurt: %s", mcpText(res))
+	}
+	onlyFrankfurt("MCP list_logs", mcpText(res))
+	if res := mcpCall(t, srv, caller, "list_logs", map[string]any{"project": prjID, "startTime": start, "endTime": end}); !res.IsError || !strings.Contains(mcpText(res), "more than one region") {
+		t.Fatalf("MCP list_logs with no region = %s, want the multiple_regions refusal", mcpText(res))
+	}
+	if res := mcpCall(t, srv, caller, "get_metrics", map[string]any{"project": prjID, "region": "frankfurt", "metricTypes": []string{"cpu_usage"}}); res.IsError {
+		t.Fatalf("MCP get_metrics region=frankfurt: %s", mcpText(res))
+	}
+	onlyFrankfurtMetrics("MCP get_metrics")
+}

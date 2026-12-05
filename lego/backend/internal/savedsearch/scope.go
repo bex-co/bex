@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -29,6 +30,12 @@ import (
 // metrics query covers more resources than the endpoint's cap — whether named
 // directly via `resource` or expanded from `project` / `environment`.
 const TooManyResourcesCode = "too_many_resources"
+
+// MultipleRegionsCode is Render's structured 400 error code when a project or
+// environment query names no `region` and its resources are in more than one
+// (pinned OpenAPI, list-logs and 400MetricsBadRequest: "provide `region` to
+// query one").
+const MultipleRegionsCode = "multiple_regions"
 
 // ScopeLister resolves the resources of a project or an environment to a caller
 // who may view it; projects.Service satisfies it.
@@ -76,9 +83,11 @@ type ResolvedScope struct {
 // Rules:
 //   - `environment` requires `project` when policy.RequireProjectForEnvironment.
 //   - `region` requires `project` (or `project`/`environment` when environment
-//     is allowed alone) and must be one of Render's five regions (w8/415).
-//     Because bex runs one physical region (BEX_REGION), any valid Render region
-//     is accepted without dropping resources.
+//     is allowed alone) and must be one of Render's five regions (w8/415). It
+//     narrows the scope to the resources in that region, the region each reads
+//     back (w8/426), so a named `resource` in another region is outside it.
+//     Without `region`, a scope whose resources are in more than one region is
+//     400 `multiple_regions`, as on Render.
 //   - When neither `project` nor `environment` is set, at least one `resource`
 //     is required; raw length is checked against MaxResources before deduping.
 //   - When `project` or `environment` is set, explicit `resource` IDs narrow
@@ -126,6 +135,11 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 	if err != nil {
 		return ResolvedScope{}, err
 	}
+	if req.Region != "" {
+		all = slices.DeleteFunc(slices.Clone(all), func(r Resource) bool {
+			return resourcemeta.EffectiveRegion(r.Region) != req.Region
+		})
+	}
 
 	var selected []Resource
 	if len(req.Resources) > 0 {
@@ -155,6 +169,11 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		}
 	}
 
+	if req.Region == "" {
+		if regions := scopeRegions(selected); len(regions) > 1 {
+			return ResolvedScope{}, multipleRegionsError(regions)
+		}
+	}
 	if policy.MaxResources > 0 && len(selected) > policy.MaxResources {
 		return ResolvedScope{}, tooManyResourcesError(len(selected), policy.MaxResources)
 	}
@@ -175,6 +194,24 @@ func tooManyResourcesError(count, limit int) error {
 		TooManyResourcesCode,
 		fmt.Sprintf("query covers %d resources; at most %d resources are allowed (limit %d) — provide resource to narrow the query", count, limit, limit),
 		map[string]any{"resources": count, "maxResources": limit},
+	)
+}
+
+// scopeRegions is the sorted set of regions resources are in.
+func scopeRegions(resources []Resource) []string {
+	regions := make([]string, 0, len(resources))
+	for _, r := range resources {
+		regions = append(regions, resourcemeta.EffectiveRegion(r.Region))
+	}
+	slices.Sort(regions)
+	return slices.Compact(regions)
+}
+
+func multipleRegionsError(regions []string) error {
+	return core.NewBadRequestError(
+		MultipleRegionsCode,
+		fmt.Sprintf("the queried resources are in more than one region (%s) — provide region to query one", strings.Join(regions, ", ")),
+		map[string]any{"regions": regions},
 	)
 }
 

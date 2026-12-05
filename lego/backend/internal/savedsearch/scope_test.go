@@ -113,7 +113,7 @@ func TestResolveScopeRules(t *testing.T) {
 	}
 
 	// Metrics: environment alone is allowed, region with environment is allowed.
-	got, err = ResolveScope(context.Background(), lister, ScopeRequest{Environment: "evm-staging", Region: "frankfurt"}, metricsPolicy)
+	got, err = ResolveScope(context.Background(), lister, ScopeRequest{Environment: "evm-staging", Region: "oregon"}, metricsPolicy)
 	if err != nil || !slices.Equal(got.IDs, []string{"dpg-db"}) {
 		t.Fatalf("metrics env alone = %+v, %v", got, err)
 	}
@@ -142,5 +142,79 @@ func TestResolveScopeRules(t *testing.T) {
 	var coded *core.CodedError
 	if !errors.As(err, &coded) || coded.Code != TooManyResourcesCode {
 		t.Fatalf("over cap = %v, want coded %s", err, TooManyResourcesCode)
+	}
+}
+
+// TestResolveScopeRegion (w8/426): `region` keeps the resources in that region,
+// the region each reads back, with an unstamped one in oregon; with no region
+// a scope over more than one region is Render's 400 `multiple_regions`.
+func TestResolveScopeRegion(t *testing.T) {
+	lister := stubScopeLister{
+		workspace: "tea-1",
+		resources: []Resource{
+			{ID: "srv-unstamped", Type: "web_service", EnvironmentID: "evm-prod"},
+			{ID: "srv-fra", Type: "web_service", EnvironmentID: "evm-prod", Region: "frankfurt"},
+			{ID: "dpg-fra", Type: KindPostgres, EnvironmentID: "evm-prod", Region: "frankfurt"},
+			{ID: "red-ore", Type: KindKeyValue, EnvironmentID: "evm-staging", Region: "oregon"},
+		},
+	}
+	policy := ScopePolicy{MaxResources: 2}
+	resolve := func(req ScopeRequest) (ResolvedScope, error) {
+		return ResolveScope(context.Background(), lister, req, policy)
+	}
+	for _, tc := range []struct {
+		name string
+		req  ScopeRequest
+		want []string
+	}{
+		{"frankfurt keeps its own", ScopeRequest{Project: "prj-1", Region: "frankfurt"}, []string{"srv-fra", "dpg-fra"}},
+		{"an unstamped resource is in oregon", ScopeRequest{Project: "prj-1", Region: "oregon"}, []string{"srv-unstamped", "red-ore"}},
+		{"a region with none of them is empty", ScopeRequest{Project: "prj-1", Region: "ohio"}, []string{}},
+		{"environment and region narrow together", ScopeRequest{Environment: "evm-prod", Region: "oregon"}, []string{"srv-unstamped"}},
+		{"one region needs no region", ScopeRequest{Environment: "evm-staging"}, []string{"red-ore"}},
+		{"named resources in one region need no region", ScopeRequest{Project: "prj-1", Resources: []string{"srv-fra", "dpg-fra"}}, []string{"srv-fra", "dpg-fra"}},
+		{"region narrows to a named resource in it", ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"dpg-fra"}}, []string{"dpg-fra"}},
+	} {
+		got, err := resolve(tc.req)
+		if err != nil || !slices.Equal(got.IDs, tc.want) {
+			t.Errorf("%s: %+v = %v, %v; want %v", tc.name, tc.req, got.IDs, err, tc.want)
+		}
+	}
+
+	// A resource named outside the region is outside the scope.
+	if _, err := resolve(ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"srv-unstamped"}}); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("oregon resource with region=frankfurt = %v, want 400", err)
+	}
+	// No region over two regions is multiple_regions, ahead of the cap the
+	// region would have brought the scope under, and names both regions.
+	for _, req := range []ScopeRequest{
+		{Project: "prj-1"},
+		{Environment: "evm-prod"},
+		{Project: "prj-1", Resources: []string{"srv-unstamped", "srv-fra"}},
+	} {
+		_, err := resolve(req)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("%+v = %v, want 400 %s", req, err, MultipleRegionsCode)
+			continue
+		}
+		if regions, _ := coded.Params["regions"].([]string); !slices.Equal(regions, []string{"frankfurt", "oregon"}) {
+			t.Errorf("%+v regions = %v, want [frankfurt oregon]", req, coded.Params["regions"])
+		}
+	}
+	// A region still counts against the cap once it narrows.
+	many := stubScopeLister{workspace: "tea-1", resources: []Resource{
+		{ID: "srv-1", Type: "web_service", Region: "frankfurt"},
+		{ID: "srv-2", Type: "web_service", Region: "frankfurt"},
+		{ID: "srv-3", Type: "web_service", Region: "frankfurt"},
+		{ID: "srv-4", Type: "web_service"},
+	}}
+	_, err := ResolveScope(context.Background(), many, ScopeRequest{Project: "prj-1", Region: "frankfurt"}, policy)
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != TooManyResourcesCode {
+		t.Errorf("3 frankfurt resources over a cap of 2 = %v, want %s", err, TooManyResourcesCode)
+	}
+	if got, err := ResolveScope(context.Background(), many, ScopeRequest{Project: "prj-1", Region: "oregon"}, policy); err != nil || !slices.Equal(got.IDs, []string{"srv-4"}) {
+		t.Errorf("oregon of the capped project = %v, %v; want [srv-4]", got.IDs, err)
 	}
 }

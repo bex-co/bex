@@ -1536,6 +1536,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 			Databases:       pg,
 			KeyValues:       kv,
 			Environments:    &environments.ProjectMemberClearer{Service: environmentsSvc},
+			ServiceRegions:  appsSvc,
 			Services:        appsSvc,
 			PostgresDeleter: pg,
 			KeyValueDeleter: kv,

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -386,7 +387,11 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 		if err != nil {
 			return "", nil, err
 		}
-		return env.TenantID, filterResourcesByEnvironment(all, ids.EnvironmentPublicID(env.ID)), nil
+		scoped := filterResourcesByEnvironment(all, ids.EnvironmentPublicID(env.ID))
+		if err := s.stampServiceRegions(ctx, env.TenantID, scoped); err != nil {
+			return "", nil, err
+		}
+		return env.TenantID, scoped, nil
 	}
 
 	p, err := s.authorizedProject(ctx, core.RelCanView, projectID)
@@ -431,7 +436,34 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 	if pubEnv != "" {
 		all = filterResourcesByEnvironment(all, pubEnv)
 	}
+	if err := s.stampServiceRegions(ctx, p.TenantID, all); err != nil {
+		return "", nil, err
+	}
 	return p.TenantID, all, nil
+}
+
+// stampServiceRegions sets each service's Region to the region it reads back,
+// so a project or environment scope narrows by `region` and refuses one that
+// spans regions, as Render's does (w8/426). Datastores carry theirs from
+// their views. Without ServiceRegions every service reads as the region an
+// unstamped resource is in.
+func (s *Service) stampServiceRegions(ctx context.Context, tenantID string, resources []savedsearch.Resource) error {
+	isService := func(r savedsearch.Resource) bool {
+		return r.Type != savedsearch.KindPostgres && r.Type != savedsearch.KindKeyValue
+	}
+	if s.ServiceRegions == nil || !slices.ContainsFunc(resources, isService) {
+		return nil
+	}
+	regions, err := s.ServiceRegions.ServiceRegions(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	for i := range resources {
+		if isService(resources[i]) {
+			resources[i].Region = regions[resources[i].ID]
+		}
+	}
+	return nil
 }
 
 func filterResourcesByEnvironment(resources []savedsearch.Resource, envID string) []savedsearch.Resource {
@@ -464,7 +496,7 @@ func (s *Service) projectResources(ctx context.Context, tenantID, projectID stri
 		}
 		for _, db := range dbs {
 			if db.ProjectID == projectID {
-				out = append(out, savedsearch.Resource{ID: db.ID, Name: db.Name, Type: savedsearch.KindPostgres, EnvironmentID: ids.EnvironmentPublicID(db.EnvironmentID)})
+				out = append(out, savedsearch.Resource{ID: db.ID, Name: db.Name, Type: savedsearch.KindPostgres, EnvironmentID: ids.EnvironmentPublicID(db.EnvironmentID), Region: db.Region})
 			}
 		}
 	}
@@ -475,7 +507,7 @@ func (s *Service) projectResources(ctx context.Context, tenantID, projectID stri
 		}
 		for _, kv := range kvs {
 			if kv.ProjectID == projectID {
-				out = append(out, savedsearch.Resource{ID: kv.ID, Name: kv.Name, Type: savedsearch.KindKeyValue, EnvironmentID: ids.EnvironmentPublicID(kv.EnvironmentID)})
+				out = append(out, savedsearch.Resource{ID: kv.ID, Name: kv.Name, Type: savedsearch.KindKeyValue, EnvironmentID: ids.EnvironmentPublicID(kv.EnvironmentID), Region: kv.Region})
 			}
 		}
 	}

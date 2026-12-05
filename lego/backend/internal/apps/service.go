@@ -1746,6 +1746,29 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]AppView, error) {
 	return s.readViews(ctx, core.ServiceApps(list.Items))
 }
 
+// ServiceRegions maps each of tenantID's services to the Render region it
+// reads back (resourcemeta.ResourceRegion), for a project or environment
+// logs and metrics scope (w8/426, projects.ServiceRegionIndex). It is
+// authorized as List is, on the workspace it names, as the scope's
+// ListPostgres and ListKeyValues are.
+func (s *Service) ServiceRegions(ctx context.Context, tenantID string) (map[string]string, error) {
+	ctx = core.WithWorkspace(ctx, tenantID)
+	if err := s.Authorize(ctx, core.RelCanView); err != nil {
+		return nil, err
+	}
+	var list appv1alpha1.AppList
+	if err := s.Client.List(ctx, &list, client.InNamespace(s.AppNamespace(tenantID)),
+		client.MatchingLabels{core.LabelTenant: tenantID}); err != nil {
+		return nil, err
+	}
+	services := core.ServiceApps(list.Items)
+	regions := make(map[string]string, len(services))
+	for i := range services {
+		regions[core.AppPublicID(&services[i])] = resourcemeta.ResourceRegion(&services[i])
+	}
+	return regions, nil
+}
+
 // InstanceType is the display-shaped projection of one lego/types/tiers
 // compute tier — the bex extension backing the dashboard's plan picker.
 // Render's own dashboard hardcodes its instance-type list (no public REST/MCP

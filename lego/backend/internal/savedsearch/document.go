@@ -355,14 +355,17 @@ func (d Document) Values(field string) (values []string, negated bool) {
 	return nil, false
 }
 
-// Resource is one resource a project view can read: its id, shown name, type
-// and environment. Type is the service type (web_service, private_service,
-// background_worker, cron_job, static_site) or KindPostgres / KindKeyValue.
+// Resource is one resource a project view can read: its id, shown name, type,
+// environment and region. Type is the service type (web_service,
+// private_service, background_worker, cron_job, static_site) or KindPostgres /
+// KindKeyValue. Region is the Render region the resource reads back; "" is
+// the region an unstamped resource is in (resourcemeta.EffectiveRegion).
 type Resource struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	Type          string `json:"type"`
 	EnvironmentID string `json:"environmentId,omitempty"`
+	Region        string `json:"-"`
 }
 
 // The Resource.Type of a datastore.
