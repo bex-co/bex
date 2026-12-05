@@ -140,6 +140,35 @@ func TestPGDeployEndReasonReachesEventReads(t *testing.T) {
 	if got.End.TimedOutSeconds != 900 || got.End.ExitCode != nil || len(listed) != 1 || listed[0].End.TimedOutSeconds != 900 {
 		t.Fatalf("timed-out deploy reads %+v by id and %+v listed, want 900", got.End, listed)
 	}
+	// w10/m780: a rollout whose instance the kubelet evicted stores Render's
+	// evictionReason, read back on the feed and the deploy reads.
+	evicted, err := st.CreateApp(ctx, App{
+		TenantID: ten.ID, Name: "evicted", Image: "busybox:1.36", Type: "web_service",
+		Branch: "main", Port: 10000, Replicas: 1, Tier: "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.TransitionDeploy(ctx, evicted.FirstDeployID, DeployUpdateInProgress, RanImage{}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("start evicted rollout = (%v, %v)", ok, err)
+	}
+	const reason = "Size of ephemeral filesystem exceeded the limit of 1GB."
+	if ok, err := st.TransitionDeploy(ctx, evicted.FirstDeployID, DeployUpdateFailed, RanImage{}, "health check never succeeded", "", "", nil,
+		DeployEnd{TimedOutSeconds: 900, EvictionReason: reason}); err != nil || !ok {
+		t.Fatalf("fail evicted rollout = (%v, %v)", ok, err)
+	}
+	evictedEnded, err := st.ListServiceEvents(ctx, evicted.ID, ten.ID, ServiceEventFilter{Phases: []string{EventPhaseEnded}, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evictedDeploy, err := st.GetDeploy(ctx, evicted.ID, evicted.FirstDeployID)
+	if err != nil || len(evictedEnded) != 1 || evictedEnded[0].End.EvictionReason != reason || evictedDeploy.End.EvictionReason != reason ||
+		evictedDeploy.End.ExitCode != nil || evictedDeploy.End.TimedOutSeconds != 900 {
+		t.Fatalf("evicted deploy reads %+v on the feed and %+v (%v) by id, want %q", evictedEnded, evictedDeploy.End, err, reason)
+	}
+	if lookup, err := st.GetServiceEvent(ctx, ten.ID, ids.Derive(ids.Event, evictedEnded[0].Key)); err != nil || lookup.Event.End.EvictionReason != reason {
+		t.Fatalf("evicted deploy_ended by id = %+v (%v), want %q", lookup.Event.End, err, reason)
+	}
 	// w8/393: the deploy reads carry the exit a crash's close recorded, so
 	// the deploy log closes it with Render's `==> Exited with status N`.
 	for _, c := range []struct {

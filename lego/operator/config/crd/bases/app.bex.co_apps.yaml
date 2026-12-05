@@ -1765,8 +1765,8 @@ spec:
                   instead.
                 items:
                   description: |-
-                    InstanceExit is one exit of a serving instance's app container. Instance
-                    and RestartCount together identify it.
+                    InstanceExit is one exit of a serving instance's app container, or the
+                    instance's eviction. Instance and RestartCount together identify it.
                   properties:
                     afterUnready:
                       description: |-
@@ -1776,6 +1776,20 @@ spec:
                         check, and a crash loop's later exits follow its first. bex-api records
                         no Instance Failed event for such an exit; the outage has its own.
                       type: boolean
+                    evicted:
+                      description: |-
+                        Evicted is true when the kubelet evicted the instance (pod phase
+                        Failed, reason Evicted, w10/m780), most often for writing past its
+                        ephemeral-storage limit, rather than its process exiting. ExitCode is
+                        then 0 and says nothing: the kubelet killed the process.
+                      type: boolean
+                    evictionMessage:
+                      description: |-
+                        EvictionMessage is the kubelet's message for an eviction ("Pod
+                        ephemeral local storage usage exceeds the total limit of containers
+                        1Gi."), which bex-api words as Render's evictionReason.
+                      maxLength: 256
+                      type: string
                     exitCode:
                       description: |-
                         ExitCode is the status the process exited with; 0 is a process that
@@ -1783,7 +1797,9 @@ spec:
                       format: int32
                       type: integer
                     finishedAt:
-                      description: FinishedAt is when the container exited.
+                      description: |-
+                        FinishedAt is when the container exited, or when the instance was
+                        evicted.
                       format: date-time
                       type: string
                     instance:
@@ -1797,7 +1813,8 @@ spec:
                     restartCount:
                       description: |-
                         RestartCount is the container's restart count once it had restarted
-                        after this exit.
+                        after this exit. An evicted instance is not restarted: its eviction
+                        carries the count its next run would have had.
                       format: int32
                       type: integer
                   required:
@@ -2316,6 +2333,18 @@ spec:
                   out of. bex-api reports it as Render's deploy_ended reason.failure.
                   Attributed to the release generation, like ImageDigest.
                 properties:
+                  evicted:
+                    description: |-
+                      Evicted is true when the kubelet evicted a pod of the release while it
+                      rolled out (w10/m780); ExitCode is then not recorded, as the kubelet
+                      killed the process.
+                    type: boolean
+                  evictionMessage:
+                    description: |-
+                      EvictionMessage is the kubelet's message for that eviction, which
+                      bex-api words as Render's evictionReason.
+                    maxLength: 256
+                    type: string
                   exitCode:
                     description: |-
                       ExitCode is the app container's last exit code, if it exited. Zero is a

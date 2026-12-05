@@ -139,6 +139,9 @@ query ServiceEvents(
       # failing health check last got back, in Render's words, or the generic
       # sentence when none was recorded (REST's failureReason.unhealthy).
       unhealthy
+      # server_failed with reasonCode evicted (w10/m780): why the instance was
+      # evicted, in Render's words (REST's failureReason.evictionReason).
+      evictionReason
       # service_disk_usage_high / _recovered (w2/m255): Render's disk details.
       diskName
       mountPath

@@ -220,7 +220,9 @@ const unhealthyMessage = "The instance failed its health check"
 // failureReason object, the one Render's cron run, job and server_failed
 // events share; nil when the cause was not observed. timed_out is a cron
 // run's deadline, the only failure that records it. early_exit is a running
-// service's process that ended on its own with status 0 (w8/m158).
+// service's process that ended on its own with status 0 (w8/m158). evicted
+// is a cron run's evicted pod, or a running instance the kubelet evicted,
+// which carries why (w10/m780).
 func toFailureReason(d Details) *FailureReason {
 	switch d.ReasonCode {
 	case store.EventReasonNonZeroExit:
@@ -231,7 +233,7 @@ func toFailureReason(d Details) *FailureReason {
 		early := true
 		return &FailureReason{EarlyExit: &early}
 	case store.EventReasonEvicted:
-		return &FailureReason{Evicted: true}
+		return &FailureReason{Evicted: true, EvictionReason: d.EvictionReason}
 	case store.EventReasonTimedOut:
 		timeout := appv1alpha1.CronRunActiveDeadlineSeconds
 		return &FailureReason{TimedOutSeconds: &timeout}

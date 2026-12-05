@@ -692,3 +692,43 @@ func TestStartupOutOfMemorySettlesAsOutOfMemory(t *testing.T) {
 		t.Fatalf("rolloutFailure = %+v, want an OOM kill with exit 137", f)
 	}
 }
+
+// w10/m780: a release whose pod the kubelet evicted while it rolled out
+// records the eviction and the kubelet's message, never the SIGKILL its
+// process got (exit 137, which read as Render's nonZeroExit). A non-zero exit
+// of another pod of the release still wins, as it wins over a clean exit.
+func TestRecordRolloutExitRecordsAnEviction(t *testing.T) {
+	at := time.Now().Add(-time.Minute)
+	evicted := func(name string) *corev1.Pod {
+		p := evictedPod(name, "rev-1", at)
+		p.Namespace, p.Labels["app"] = "default", "web"
+		return &p
+	}
+	crashed := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-c", Namespace: "default",
+		Labels: map[string]string{"app": "web", labelRevision: "rev-1"}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: appContainerName, RestartCount: 2,
+			LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 3, Reason: "Error"}}}}}}
+	for _, tc := range []struct {
+		name string
+		pods []client.Object
+		want appv1alpha1.RolloutFailureStatus
+	}{
+		{"evicted", []client.Object{evicted("web-a")}, appv1alpha1.RolloutFailureStatus{Generation: 2, Evicted: true,
+			EvictionMessage: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi."}},
+		{"evicted beside a crash", []client.Object{evicted("web-a"), crashed}, appv1alpha1.RolloutFailureStatus{Generation: 2, ExitCode: new(int32(3))}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Generation: 2},
+				Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseDeploying, ReleaseGeneration: 2}}
+			cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(tc.pods...).Build()
+			r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
+			r.recordRolloutExit(context.Background(), app, progressDeadlineDep("web"))
+			got := app.Status.RolloutFailure
+			if got == nil || got.Generation != tc.want.Generation || got.Evicted != tc.want.Evicted ||
+				got.EvictionMessage != tc.want.EvictionMessage || (got.ExitCode == nil) != (tc.want.ExitCode == nil) ||
+				got.ExitCode != nil && *got.ExitCode != *tc.want.ExitCode || got.OOMKilled {
+				t.Fatalf("rolloutFailure = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

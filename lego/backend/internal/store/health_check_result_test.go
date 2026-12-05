@@ -136,14 +136,14 @@ func TestPGServerFailedKeepsItsHealthCheckResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[0].HealthCheckResult != "" || rows[1].HealthCheckResult != result {
+	if len(rows) != 2 || rows[0].ServerFailedMessage != "" || rows[1].ServerFailedMessage != result {
 		t.Fatalf("server_failed rows, newest first = %+v, want none then %q", rows, result)
 	}
 	byID, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, rows[1].Key))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if byID.Event.HealthCheckResult != result {
+	if byID.Event.ServerFailedMessage != result {
 		t.Errorf("by id = %+v, want %q", byID.Event, result)
 	}
 	feed := func(key string) WebhookEventRow {

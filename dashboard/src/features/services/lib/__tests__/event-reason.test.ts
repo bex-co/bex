@@ -4,6 +4,7 @@ import {
   AUTO_DEPLOY_DISABLED_REASONS,
   autoDeployDisabledReasonKey,
   eventReasonKey,
+  evictionReason,
   healthCheckResult,
   memoryLimitLabel,
   UNHEALTHY_WITHOUT_RESULT,
@@ -103,6 +104,49 @@ describe("healthCheckResult", () => {
     );
     expect(en).toHaveProperty([key]);
     expect(zh).toHaveProperty([key]);
+  });
+});
+
+// w10/m780: an evicted instance says so, and why, in Render's words; a cron
+// run's eviction keeps the run's sentence.
+describe("evictionReason", () => {
+  const reason = "Size of ephemeral filesystem exceeded the limit of 1GB.";
+
+  it("reads a server_failed eviction's reason and words it as the instance's", () => {
+    expect(evictionReason("server_failed", "evicted", reason)).toBe(reason);
+    expect(eventReasonKey("server_failed", "evicted", null, reason)).toBe(
+      "services.eventsReason.instance.evicted_reason",
+    );
+    expect(eventReasonKey("server_failed", "evicted")).toBe(
+      "services.eventsReason.instance.evicted",
+    );
+    expect(eventReasonKey("cron_job_run_ended", "evicted")).toBe(
+      "services.eventsReason.evicted",
+    );
+  });
+
+  it("reads nothing from another event or without a reason", () => {
+    for (const r of [null, undefined, ""]) {
+      expect(evictionReason("server_failed", "evicted", r)).toBeNull();
+    }
+    expect(evictionReason("server_failed", "readiness_failed", reason)).toBe(
+      null,
+    );
+    expect(evictionReason("cron_job_run_ended", "evicted", reason)).toBe(null);
+  });
+
+  it("has its sentences in every locale", async () => {
+    const keys = [
+      eventReasonKey("server_failed", "evicted"),
+      eventReasonKey("server_failed", "evicted", null, reason),
+    ];
+    for (const locale of ["de", "en", "es", "ja", "ko", "pt", "ru", "zh"]) {
+      const catalog = (await import(`@/features/services/locales/${locale}.ts`))
+        .default;
+      for (const key of keys) {
+        expect(catalog, `${locale} ${key}`).toHaveProperty([key]);
+      }
+    }
   });
 });
 

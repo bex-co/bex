@@ -49,7 +49,7 @@ func TestServerFailedUnhealthyAgreesOnEverySurface(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			row := store.ServiceEventRow{
 				Key: "fact:observed:app-1:failed:" + tc.name, At: now, Source: store.EventSourceFact, FactType: TypeServerFailed,
-				ReasonCode: store.EventReasonReadinessFailed, InstanceID: "web-7d9f5c-abcde", HealthCheckResult: tc.result,
+				ReasonCode: store.EventReasonReadinessFailed, InstanceID: "web-7d9f5c-abcde", ServerFailedMessage: tc.result,
 			}
 			eventID := ids.Derive(ids.Event, row.Key)
 			newSvc := func() *Service {

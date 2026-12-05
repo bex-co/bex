@@ -114,8 +114,9 @@ vi.mock("@apollo/client/react", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } =
-    await import("@/test/mocks/resource-actions");
+  const { mockAllowedResourceActions } = await import(
+    "@/test/mocks/resource-actions"
+  );
   return mockAllowedResourceActions("app");
 });
 
@@ -550,6 +551,46 @@ describe("ServiceEventsPage — deploy rows link to the deploy page (w9/m1/t004)
     expect(
       screen.queryByText(/The instance failed its health check/),
     ).not.toBeInTheDocument();
+  });
+
+  // w10/m780: an instance the kubelet evicted says so and why, in Render's
+  // words, never as a failed health check or a cron run's eviction.
+  it("names why an instance was evicted", async () => {
+    const evicted = (id: string, evictionReason: string | null) => ({
+      ...deployEvent({ details: {} }),
+      id,
+      type: "server_failed",
+      details: {
+        instanceId: "web-7d9f5c-abcde",
+        reasonCode: "evicted",
+        evictionReason,
+      },
+    });
+    mockUseQuery.mockReturnValue({
+      data: {
+        serviceEvents: [
+          evicted(
+            "evt-evict",
+            "Size of ephemeral filesystem exceeded the limit of 1GB.",
+          ),
+          evicted("evt-none", null),
+        ],
+      },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    renderEvents("app");
+
+    expect(
+      await screen.findByText(
+        /^The instance was evicted and replaced\. Size of ephemeral filesystem exceeded the limit of 1GB\. · /,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^The instance was evicted and replaced\. · /),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/health check/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The run was evicted/)).not.toBeInTheDocument();
   });
 
   // w8/m156: the registry keeps a bounded history of builds. A previous
@@ -1771,8 +1812,9 @@ describe("ServiceEventsPage — Render's ?et= syncs with the filter (w3/m707, w3
 
   function renderAt(
     initialEntry = "/services/app/events",
-    path: "/services/$serviceId/events" | "/static/$serviceId/events" =
-      "/services/$serviceId/events",
+    path:
+      | "/services/$serviceId/events"
+      | "/static/$serviceId/events" = "/services/$serviceId/events",
   ) {
     const rootRoute = createRootRoute();
     const eventsRoute = createRoute({
@@ -2102,7 +2144,9 @@ describe("Instance failed Debug menu (w3/162)", () => {
     const instanceCalls = mockUseQuery.mock.calls.filter(
       ([doc]) => doc === ServiceInstancesDocument,
     );
-    expect(instanceCalls.every(([, opts]) => (opts as { skip?: boolean })?.skip)).toBe(true);
+    expect(
+      instanceCalls.every(([, opts]) => (opts as { skip?: boolean })?.skip),
+    ).toBe(true);
   });
 });
 

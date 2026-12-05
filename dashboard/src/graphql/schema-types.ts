@@ -2180,6 +2180,7 @@ export type FailureReason = {
   __typename: 'FailureReason';
   earlyExit: Maybe<Scalars['Boolean']['output']>;
   evicted: Maybe<Scalars['Boolean']['output']>;
+  evictionReason: Maybe<Scalars['String']['output']>;
   nonZeroExit: Maybe<Scalars['Int']['output']>;
   oomKilled: Maybe<OomKilled>;
   timedOutSeconds: Maybe<Scalars['Int']['output']>;
@@ -7209,6 +7210,7 @@ export type ServiceEventDetails = {
   envGroupName: Maybe<Scalars['String']['output']>;
   environmentFrom: Maybe<Scalars['String']['output']>;
   environmentTo: Maybe<Scalars['String']['output']>;
+  evictionReason: Maybe<Scalars['String']['output']>;
   exitCode: Maybe<Scalars['Int']['output']>;
   failureReason: Maybe<Scalars['String']['output']>;
   failureReasonTemplate: Maybe<DeployReason>;

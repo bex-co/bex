@@ -1823,6 +1823,7 @@ input ExternalImageReferenceInput {
 type FailureReason {
   earlyExit: Boolean
   evicted: Boolean
+  evictionReason: String
   nonZeroExit: Int
   oomKilled: OomKilled
   timedOutSeconds: Int
@@ -3592,6 +3593,7 @@ type ServiceEventDetails {
   envGroupName: String
   environmentFrom: String
   environmentTo: String
+  evictionReason: String
   exitCode: Int
   failureReason: String
   failureReasonTemplate: DeployReason

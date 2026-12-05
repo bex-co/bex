@@ -2610,7 +2610,8 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingEnableConfirmTitle": {
     message: "エッジキャッシュを有効にしますか？",
-    description: "Confirm-dialog title when enabling edge caching from no-cache",
+    description:
+      "Confirm-dialog title when enabling edge caching from no-cache",
   },
   "services.edgeCachingWidenConfirmTitle": {
     message: "対象の全ファイルをキャッシュしますか？",
@@ -2633,7 +2634,8 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Primary button label in the edge-caching confirmation dialog",
   },
   "services.edgeCachingPendingActivate": {
-    message: "次回のデプロイで有料コンピュートプランが適用された後に有効になります。",
+    message:
+      "次回のデプロイで有料コンピュートプランが適用された後に有効になります。",
     description:
       "Notice when an edge-caching profile is saved while the service still runs Free awaiting a paid-plan deploy",
   },
@@ -5835,6 +5837,16 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "インスタンスのメモリが不足したため、再起動しました。",
     description:
       "Instance failed reason for a running service: killed for memory, limit unknown (w8/m158)",
+  },
+  "services.eventsReason.instance.evicted": {
+    message: "インスタンスが退避され、置き換えられました。",
+    description:
+      "Instance failed reason for a running service: the kubelet evicted the instance and a replacement started, no reason recorded (w10/m780)",
+  },
+  "services.eventsReason.instance.evicted_reason": {
+    message: "インスタンスが退避され、置き換えられました。{result}",
+    description:
+      'Instance failed reason for a running service the kubelet evicted, naming why (w10/m780); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
   },
   "services.eventsReason.early_exit": {
     message:

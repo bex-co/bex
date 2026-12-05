@@ -20,11 +20,13 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -238,38 +240,25 @@ func withInstanceExits(runs *unreadyRuns, recorded []appv1alpha1.InstanceExit, p
 	var found []appv1alpha1.InstanceExit
 	for i := range pods {
 		pod := &pods[i]
-		// A pod being deleted (a scale-in, a drain, a rollout) or one that has
-		// finished (an eviction) is stopped by the platform, and its process's
-		// answer to SIGTERM, often 0, is not the application exiting. The
-		// kubelet does not restart it, so its container stays Terminated.
-		if pod.Labels[labelRevision] != revision || !pod.DeletionTimestamp.IsZero() ||
-			pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+		// A pod being deleted (a scale-in, a drain, a rollout) is stopped by
+		// the platform, and its process's answer to SIGTERM, often 0, is not
+		// the application exiting.
+		if pod.Labels[labelRevision] != revision || !pod.DeletionTimestamp.IsZero() {
 			continue
 		}
 		for _, cs := range pod.Status.ContainerStatuses {
 			if cs.Name != appContainerName {
 				continue
 			}
-			t, restarts := lastExit(cs)
-			if t == nil || restarts <= 0 || t.FinishedAt.Time.Before(since) || now.Sub(t.FinishedAt.Time) > instanceExitMaxAge {
-				continue
-			}
-			oom := t.Reason == containerReasonOOMKilled
-			if !oom && (t.ExitCode == exitStatusSIGKILL || t.ExitCode == exitStatusSIGTERM) {
-				continue
-			}
-			exit := appv1alpha1.InstanceExit{
-				Instance: pod.Name, RestartCount: restarts, ExitCode: t.ExitCode, OOMKilled: oom, FinishedAt: t.FinishedAt,
-				AfterUnready: unreadyBefore(runs, pod, restarts, t.FinishedAt.Time),
-			}
+			exit, ok := instanceExit(runs, pod, cs, since, now)
 			// The same exit is never recorded under two counts: it is known by
 			// its instance and either its count or its finish time.
-			known := slices.ContainsFunc(recorded, func(e appv1alpha1.InstanceExit) bool {
+			if !ok || slices.ContainsFunc(recorded, func(e appv1alpha1.InstanceExit) bool {
 				return e.Instance == exit.Instance && (e.RestartCount == exit.RestartCount || e.FinishedAt.Equal(&exit.FinishedAt))
-			})
-			if !known {
-				found = append(found, exit)
+			}) {
+				continue
 			}
+			found = append(found, exit)
 		}
 	}
 	if len(found) == 0 {
@@ -289,4 +278,82 @@ func withInstanceExits(runs *unreadyRuns, recorded []appv1alpha1.InstanceExit, p
 		all = all[:appv1alpha1.MaxInstanceExits]
 	}
 	return all
+}
+
+// instanceExit is how the app container cs of pod last ended, when that is
+// the serving release's to report: an exit since the release settled, or the
+// pod's eviction (w10/m780). A pod that finished any other way is stopped by
+// the platform, and the kubelet does not restart it, so its container stays
+// Terminated with its answer to SIGTERM.
+func instanceExit(runs *unreadyRuns, pod *corev1.Pod, cs corev1.ContainerStatus, since, now time.Time) (appv1alpha1.InstanceExit, bool) {
+	if podEvicted(pod) {
+		return instanceEviction(runs, pod, cs, since, now)
+	}
+	if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+		return appv1alpha1.InstanceExit{}, false
+	}
+	t, restarts := lastExit(cs)
+	if t == nil || restarts <= 0 || t.FinishedAt.Time.Before(since) || now.Sub(t.FinishedAt.Time) > instanceExitMaxAge {
+		return appv1alpha1.InstanceExit{}, false
+	}
+	oom := t.Reason == containerReasonOOMKilled
+	if !oom && (t.ExitCode == exitStatusSIGKILL || t.ExitCode == exitStatusSIGTERM) {
+		return appv1alpha1.InstanceExit{}, false
+	}
+	return appv1alpha1.InstanceExit{
+		Instance: pod.Name, RestartCount: restarts, ExitCode: t.ExitCode, OOMKilled: oom, FinishedAt: t.FinishedAt,
+		AfterUnready: unreadyBefore(runs, pod, restarts, t.FinishedAt.Time),
+	}, true
+}
+
+// podReasonEvicted is the reason the kubelet gives a pod it evicted: for
+// writing past its ephemeral-storage limit, or to relieve its node's memory
+// or disk pressure. The pod is Failed and is replaced, never restarted.
+const podReasonEvicted = "Evicted"
+
+// podEvicted reports whether the kubelet evicted pod.
+func podEvicted(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == podReasonEvicted
+}
+
+// instanceEviction is pod's eviction as an instance's end (w10/m780).
+// Render's Instance Failed event says an instance was evicted and why; the
+// kubelet's message on the pod says why. It counts as the run that ended,
+// so it is known by the restart count the next run would have had, and its
+// process's exit status, the kubelet's SIGKILL, is not recorded.
+func instanceEviction(runs *unreadyRuns, pod *corev1.Pod, cs corev1.ContainerStatus, since, now time.Time) (appv1alpha1.InstanceExit, bool) {
+	at := evictedAt(pod, cs)
+	if at.IsZero() || at.Before(since) || now.Sub(at) > instanceExitMaxAge {
+		return appv1alpha1.InstanceExit{}, false
+	}
+	restarts := cs.RestartCount + 1
+	return appv1alpha1.InstanceExit{
+		Instance: pod.Name, RestartCount: restarts, Evicted: true, EvictionMessage: evictionMessage(pod),
+		FinishedAt: metav1.NewTime(at), AfterUnready: unreadyBefore(runs, pod, restarts, at),
+	}, true
+}
+
+// evictionMessage is the kubelet's message on an evicted pod, bounded for
+// status.
+func evictionMessage(pod *corev1.Pod) string {
+	return appv1alpha1.BoundEvictionMessage(strings.TrimSpace(pod.Status.Message))
+}
+
+// evictedAt is when pod was evicted: the DisruptionTarget condition the
+// kubelet sets before a node-pressure eviction, else the kill of the app
+// container cs (an ephemeral-storage eviction sets no condition), else when
+// the pod stopped being ready. Zero when nothing dates it.
+func evictedAt(pod *corev1.Pod, cs corev1.ContainerStatus) time.Time {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue && !c.LastTransitionTime.IsZero() {
+			return c.LastTransitionTime.Time
+		}
+	}
+	if t := cs.State.Terminated; t != nil && !t.FinishedAt.IsZero() {
+		return t.FinishedAt.Time
+	}
+	if c := podReadyCondition(pod); c != nil && c.Status != corev1.ConditionTrue {
+		return c.LastTransitionTime.Time
+	}
+	return time.Time{}
 }

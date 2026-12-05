@@ -339,9 +339,10 @@ func TestInstanceExitsReadAnExitBeforeTheRestart(t *testing.T) {
 	}
 }
 
-// A pod the platform stops (a scale-in, a drain, a rollout) or evicts is not
-// restarted, so its container stays Terminated with its answer to SIGTERM.
-// That is not the application exiting (review of w8/m158 t009).
+// A pod the platform stops (a scale-in, a drain, a rollout) or that finished
+// some other way is not restarted, so its container stays Terminated with its
+// answer to SIGTERM. That is not the application exiting (review of w8/m158
+// t009). An eviction is recorded as one (TestInstanceExitsRecordAnEviction).
 func TestInstanceExitsLeaveOutAPodThePlatformStopped(t *testing.T) {
 	at := time.Date(2026, 11, 12, 8, 0, 0, 0, time.UTC)
 	settled := at.Add(-time.Hour)
@@ -356,10 +357,104 @@ func TestInstanceExitsLeaveOutAPodThePlatformStopped(t *testing.T) {
 	}
 	deleting := stopped("web-scaled-in")
 	deleting.DeletionTimestamp = &metav1.Time{Time: at.Add(-30 * time.Second)}
-	evicted := stopped("web-evicted")
-	evicted.Status.Phase = corev1.PodFailed
-	evicted.Status.Reason = "Evicted"
-	if got := withInstanceExits(nil, nil, []corev1.Pod{deleting, evicted}, "rev-9", settled, at.Add(time.Second)); len(got) != 0 {
+	// A graceful node shutdown fails the pod with reason Terminated.
+	shutdown := stopped("web-node-shutdown")
+	shutdown.Status.Phase, shutdown.Status.Reason = corev1.PodFailed, "Terminated"
+	succeeded := stopped("web-succeeded")
+	succeeded.Status.Phase = corev1.PodSucceeded
+	// An evicted pod the platform is already deleting is a drain's.
+	evictedDeleting := evictedPod("web-evicted-deleting", "rev-9", at)
+	evictedDeleting.DeletionTimestamp = &metav1.Time{Time: at}
+	if got := withInstanceExits(nil, nil, []corev1.Pod{deleting, shutdown, succeeded, evictedDeleting}, "rev-9", settled, at.Add(time.Second)); len(got) != 0 {
 		t.Errorf("exits = %+v, want none from pods the platform stopped", got)
+	}
+}
+
+// evictedPod is a pod the kubelet evicted for writing past its
+// ephemeral-storage limit at at, as a v1.36 kubelet left it on the mock
+// cluster (w10/m780): Failed with reason Evicted and the message, no
+// DisruptionTarget condition, the app container killed at at, and Ready
+// False two seconds later.
+func evictedPod(name, revision string, at time.Time) corev1.Pod {
+	return corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{labelRevision: revision}},
+		Status: corev1.PodStatus{
+			Phase:   corev1.PodFailed,
+			Reason:  "Evicted",
+			Message: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi. ",
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse, Reason: "PodFailed",
+				LastTransitionTime: metav1.NewTime(at.Add(2 * time.Second))}},
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: appContainerName, ContainerID: "containerd://9572",
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ExitCode: 137, Reason: "Error", ContainerID: "containerd://9572", FinishedAt: metav1.NewTime(at)}},
+			}},
+		},
+	}
+}
+
+// w10/m780: an evicted instance of the serving release is recorded once, as
+// its eviction with the kubelet's message, never as its process's SIGKILL.
+func TestInstanceExitsRecordAnEviction(t *testing.T) {
+	at := time.Date(2026, 12, 5, 6, 11, 54, 0, time.UTC)
+	settled := at.Add(-time.Hour)
+	pods := []corev1.Pod{evictedPod("web-a", "rev-9", at)}
+	got := withInstanceExits(nil, nil, pods, "rev-9", settled, at.Add(10*time.Second))
+	want := appv1alpha1.InstanceExit{
+		Instance: "web-a", RestartCount: 1, Evicted: true,
+		EvictionMessage: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.",
+		FinishedAt:      metav1.NewTime(at),
+	}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("exits = %+v, want only %+v", got, want)
+	}
+	// Seen again on every later pass while the evicted pod waits for garbage
+	// collection, it adds nothing and leaves the slice alone.
+	if again := withInstanceExits(nil, got, pods, "rev-9", settled, at.Add(time.Minute)); len(again) != 1 || &again[0] != &got[0] {
+		t.Errorf("a later pass changed the record: %+v", again)
+	}
+	// A pod that crashed before it was evicted keeps both: the crash under
+	// the count it restarted with, the eviction under the next.
+	crashed := evictedPod("web-b", "rev-9", at)
+	crashed.Status.ContainerStatuses[0].RestartCount = 1
+	crashed.Status.ContainerStatuses[0].LastTerminationState.Terminated = terminated(3, "Error", at.Add(-2*time.Minute))
+	both := withInstanceExits(nil, nil, []corev1.Pod{crashed}, "rev-9", settled, at.Add(10*time.Second))
+	if len(both) != 1 || both[0].RestartCount != 2 || !both[0].Evicted {
+		t.Errorf("crashed then evicted = %+v, want the eviction under restart count 2", both)
+	}
+
+	for name, pod := range map[string]corev1.Pod{
+		// A pod of another release: a rollout reports through rolloutFailure.
+		"another release": evictedPod("web-a", "rev-10", at),
+		// An eviction while the release was still rolling out.
+		"during the rollout": evictedPod("web-a", "rev-9", settled.Add(-time.Minute)),
+		// An evicted pod from long ago, first read by a new operator.
+		"an old eviction": evictedPod("web-a", "rev-9", at.Add(-time.Hour+time.Minute)),
+	} {
+		if got := withInstanceExits(nil, nil, []corev1.Pod{pod}, "rev-9", settled, at.Add(10*time.Second)); len(got) != 0 {
+			t.Errorf("%s: recorded %+v", name, got)
+		}
+	}
+}
+
+// A node-pressure eviction is dated by the DisruptionTarget condition the
+// kubelet sets when it decides, and one whose container left no finish time
+// by when the pod stopped being ready.
+func TestInstanceExitsDateAnEviction(t *testing.T) {
+	at := time.Date(2026, 12, 5, 6, 11, 54, 0, time.UTC)
+	pressure := evictedPod("web-a", "rev-9", at)
+	pressure.Status.Message = "The node was low on resource: memory. Threshold quantity: 100Mi, available: 80Mi. "
+	pressure.Status.Conditions = append(pressure.Status.Conditions, corev1.PodCondition{Type: corev1.DisruptionTarget,
+		Status: corev1.ConditionTrue, Reason: "TerminationByKubelet", LastTransitionTime: metav1.NewTime(at.Add(-5 * time.Second))})
+	unknown := evictedPod("web-b", "rev-9", at)
+	unknown.Status.ContainerStatuses[0].State.Terminated = &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}
+	undated := evictedPod("web-c", "rev-9", at)
+	undated.Status.Conditions = nil
+	undated.Status.ContainerStatuses[0].State.Terminated = &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}
+
+	got := withInstanceExits(nil, nil, []corev1.Pod{pressure, unknown, undated}, "rev-9", at.Add(-time.Hour), at.Add(10*time.Second))
+	if len(got) != 2 || got[0].Instance != "web-b" || !got[0].FinishedAt.Time.Equal(at.Add(2*time.Second)) ||
+		got[1].Instance != "web-a" || !got[1].FinishedAt.Time.Equal(at.Add(-5*time.Second)) {
+		t.Fatalf("exits = %+v, want web-b at its Ready transition and web-a at its DisruptionTarget, and no undated one", got)
 	}
 }

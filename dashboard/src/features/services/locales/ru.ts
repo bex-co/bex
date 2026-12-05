@@ -2622,7 +2622,8 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingEnableConfirmTitle": {
     message: "Включить edge-кеширование?",
-    description: "Confirm-dialog title when enabling edge caching from no-cache",
+    description:
+      "Confirm-dialog title when enabling edge caching from no-cache",
   },
   "services.edgeCachingWidenConfirmTitle": {
     message: "Кешировать все подходящие файлы?",
@@ -5897,6 +5898,16 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Инстансу не хватило памяти, и он был перезапущен.",
     description:
       "Instance failed reason for a running service: killed for memory, limit unknown (w8/m158)",
+  },
+  "services.eventsReason.instance.evicted": {
+    message: "Инстанс был вытеснен и заменён.",
+    description:
+      "Instance failed reason for a running service: the kubelet evicted the instance and a replacement started, no reason recorded (w10/m780)",
+  },
+  "services.eventsReason.instance.evicted_reason": {
+    message: "Инстанс был вытеснен и заменён. {result}",
+    description:
+      'Instance failed reason for a running service the kubelet evicted, naming why (w10/m780); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
   },
   "services.eventsReason.early_exit": {
     message:

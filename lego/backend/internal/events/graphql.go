@@ -88,6 +88,7 @@ var failureReasonGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Fields: graphql.Fields{
 		"earlyExit":       gqlutil.BoolField(func(f FailureReason) any { return f.EarlyExit }),
 		"evicted":         gqlutil.BoolField(func(f FailureReason) any { return f.Evicted }),
+		"evictionReason":  gqlutil.StrField(func(f FailureReason) any { return f.EvictionReason }),
 		"nonZeroExit":     gqlutil.IntField(func(f FailureReason) any { return f.NonZeroExit }),
 		"timedOutSeconds": gqlutil.IntField(func(f FailureReason) any { return f.TimedOutSeconds }),
 		"oomKilled": &graphql.Field{Type: oomKilledGQLType, Resolve: gqlutil.Field(func(f FailureReason) any {
@@ -193,6 +194,10 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// back in Render's words, or the generic sentence when none was
 		// recorded.
 		"unhealthy": gqlutil.StrField(func(d Details) any { return d.unhealthy }),
+		// server_failed with reasonCode evicted (w10/m780): REST's and MCP's
+		// failureReason.evictionReason, why the kubelet evicted the instance,
+		// in Render's words.
+		"evictionReason": gqlutil.StrField(func(d Details) any { return d.EvictionReason }),
 		// deploy_ended / build_ended (w8/m146): Render's buildDeployEndReason.
 		"reason": &graphql.Field{Type: endReasonGQLType, Resolve: gqlutil.Field(func(d Details) any {
 			if d.EndReason == nil {

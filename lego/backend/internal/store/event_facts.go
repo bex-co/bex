@@ -876,13 +876,15 @@ const (
 )
 
 // isInstanceExit reports whether f is an exit-caused server_failed of a
-// running service (instanceExitFacts), not the sampled outage.
+// running service (instanceExitFacts), not the sampled outage. An eviction
+// is one too (w10/m780): the instance ended, and the start of its
+// replacement is the outage.
 func (f ServiceEventFact) isInstanceExit() bool {
 	if f.Type != EventFactServerFailed || f.InstanceID == "" {
 		return false
 	}
 	switch f.ReasonCode {
-	case EventReasonNonZeroExit, EventReasonOOMKilled, EventReasonEarlyExit:
+	case EventReasonNonZeroExit, EventReasonOOMKilled, EventReasonEarlyExit, EventReasonEvicted:
 		return true
 	}
 	return false
@@ -894,7 +896,7 @@ func (f ServiceEventFact) isInstanceExit() bool {
 const instanceExitExplainsOutageSQL = `SELECT EXISTS (
 	SELECT 1 FROM service_event_facts e
 	WHERE e.app_id = $1 AND e.fact_type = 'server_failed'
-	  AND e.reason_code IN ('non_zero_exit', 'oom_killed', 'early_exit')
+	  AND e.reason_code IN ('non_zero_exit', 'oom_killed', 'early_exit', 'evicted')
 	  AND e.at >= $2 AND e.at <= $3
 	  AND NOT EXISTS (
 	      SELECT 1 FROM service_event_facts a

@@ -75,6 +75,16 @@ func TestInstanceExitFactsCarryTheCauseAndTheInstance(t *testing.T) {
 	if !facts[2].At.Equal(at) {
 		t.Errorf("the fact is dated %s, want the exit's own time %s", facts[2].At, at)
 	}
+	// w10/m780: an eviction is Render's evicted with its evictionReason, under
+	// a key of its own, and records no exit status.
+	evicted := &appv1alpha1.App{}
+	evicted.Status.InstanceExits = []appv1alpha1.InstanceExit{{Instance: "web-d", RestartCount: 1, Evicted: true,
+		EvictionMessage: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.", FinishedAt: metav1.NewTime(at)}}
+	if got := instanceExitFacts("srv-1", evicted); len(got) != 1 || got[0].SourceKey != "evict:srv-1:web-d:1" ||
+		got[0].ReasonCode != EventReasonEvicted || got[0].Message != "Size of ephemeral filesystem exceeded the limit of 1GB." ||
+		got[0].ExitCode != nil || !got[0].isInstanceExit() || !IsEvictionFact("fact:"+got[0].SourceKey) || validateServiceEventFact(got[0]) != nil {
+		t.Errorf("an eviction produced %+v", got)
+	}
 	// An exit that followed the outage is not an event.
 	followed := &appv1alpha1.App{}
 	followed.Status.InstanceExits = []appv1alpha1.InstanceExit{{Instance: "web-a", RestartCount: 2, ExitCode: 3, AfterUnready: true, FinishedAt: metav1.NewTime(at)}}
@@ -132,6 +142,12 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 		// writes it: an outage's start, or a recovery's; without one the
 		// pass's own time dates an edge.
 		transition bool
+	}
+	// evicted is the kubelet evicting the instance, as the operator records
+	// it (w10/m780).
+	evicted := func(after time.Duration) appv1alpha1.InstanceExit {
+		return appv1alpha1.InstanceExit{Instance: "web-a", RestartCount: 1, Evicted: true,
+			EvictionMessage: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.", FinishedAt: metav1.NewTime(time.Now().Add(after))}
 	}
 	tableBuilt := time.Now()
 	first := exit(1, 3, 0, false)
@@ -208,6 +224,22 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 				{false, []appv1alpha1.InstanceExit{exit(1, 3, -10*time.Second, false)}, false},
 			},
 			[]string{EventReasonNonZeroExit}, 1},
+		// w10/m780: the kubelet evicted the only instance, and its replacement
+		// starting is the outage. The eviction is its one server_failed, not
+		// a failed health check.
+		{"the kubelet evicted the instance",
+			[]step{{true, []appv1alpha1.InstanceExit{evicted(0)}, false}, {false, []appv1alpha1.InstanceExit{evicted(0)}, false}},
+			[]string{EventReasonEvicted}, 0},
+		{"an eviction just before its outage's Ready transition",
+			[]step{
+				{true, []appv1alpha1.InstanceExit{evicted(-3 * time.Second)}, true},
+				{false, []appv1alpha1.InstanceExit{evicted(-3 * time.Second)}, false},
+			},
+			[]string{EventReasonEvicted}, 1},
+		// A replacement that came up before the sampler saw an outage.
+		{"an eviction the sampler never saw",
+			[]step{{false, []appv1alpha1.InstanceExit{evicted(-30 * time.Second)}, false}, {false, []appv1alpha1.InstanceExit{evicted(-30 * time.Second)}, false}},
+			[]string{EventReasonEvicted}, 1},
 		// The exit dated a few seconds before the Ready transition it caused.
 		{"an exit just before its outage's Ready transition",
 			[]step{
@@ -372,5 +404,89 @@ func TestPGAnExitBeforeTheFirstHealthySightingIsPaired(t *testing.T) {
 				t.Errorf("server_failed = %d, server_available = %d; want one of each", failed, available)
 			}
 		})
+	}
+}
+
+// TestEvictionReasonIsRendersWords is w10/m780: Render words an instance that
+// outgrew its temporary storage "Size of temporary storage volume /tmp
+// exceeded the limit of 2GB."; bex's limit is the whole ephemeral filesystem.
+// Node pressure names the resource without the machine's figures.
+func TestEvictionReasonIsRendersWords(t *testing.T) {
+	for msg, want := range map[string]string{
+		"Pod ephemeral local storage usage exceeds the total limit of containers 1Gi. ":                                                                                         "Size of ephemeral filesystem exceeded the limit of 1GB.",
+		"Pod ephemeral local storage usage exceeds the total limit of containers 512Mi.":                                                                                        "Size of ephemeral filesystem exceeded the limit of 512MB.",
+		`Container app exceeded its local ephemeral storage limit "16Gi". `:                                                                                                     "Size of ephemeral filesystem exceeded the limit of 16GB.",
+		"Pod ephemeral local storage usage exceeds the total limit of containers 2G.":                                                                                           "Size of ephemeral filesystem exceeded the limit of 2G.",
+		"The node was low on resource: memory. Threshold quantity: 100Mi, available: 80Mi. Container app was using 300Mi, request is 256Mi, has larger consumption of memory. ": "The machine running the instance ran low on memory.",
+		"The node was low on resource: ephemeral-storage. Threshold quantity: 10Gi, available: 9Gi. ":                                                                           "The machine running the instance ran low on disk space.",
+		"The node was low on resource: pids. ":                                                                                                                                  "The machine running the instance ran low on process IDs.",
+		`Usage of EmptyDir volume "x" exceeds the limit "1Gi". `:                                                                                                                "The instance was evicted from the machine it ran on.",
+		"": "The instance was evicted from the machine it ran on.",
+	} {
+		if got := EvictionReason(msg); got != want {
+			t.Errorf("EvictionReason(%q) = %q, want %q", msg, got, want)
+		}
+	}
+}
+
+// TestPGAnEvictionKeepsItsReason is w10/m780 t002: an eviction's reason is
+// stored with its server_failed fact and read back on the feed, by id and
+// for the alert email and the push.
+func TestPGAnEvictionKeepsItsReason(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	if err := Migrate(uri); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	st := NewPGStore(pool)
+	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+	tenant, err := st.CreateWorkspace(ctx, "evict-"+stamp, PlanHobby, "evict-owner-"+stamp)
+	if err != nil {
+		t.Fatalf("create workspace: %v", err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
+	app, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "web-" + stamp, Image: "traefik/whoami", Branch: "main", Port: 80, Replicas: 1, Tier: "free"})
+	if err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	evictedAt := time.Now().Truncate(time.Second)
+	cr := &appv1alpha1.App{}
+	cr.Status.InstanceExits = []appv1alpha1.InstanceExit{{Instance: "web-a", RestartCount: 1, Evicted: true,
+		EvictionMessage: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.", FinishedAt: metav1.NewTime(evictedAt)}}
+	for range 2 {
+		if err := st.InsertServiceEventFacts(ctx, instanceExitFacts(app.ID, cr)); err != nil {
+			t.Fatalf("record the eviction: %v", err)
+		}
+	}
+	// An outage sampled after the eviction is that eviction's: it adds no
+	// readiness_failed of its own.
+	outage := evictedAt.Add(2 * time.Second)
+	var explained bool
+	if err := pool.QueryRow(ctx, instanceExitExplainsOutageSQL, app.ID, outage.Add(-instanceExitOutageLead), outage.Add(instanceExitOutageLag), outage).Scan(&explained); err != nil || !explained {
+		t.Fatalf("the eviction explains the outage after it = %v (%v), want true", explained, err)
+	}
+	const reason = "Size of ephemeral filesystem exceeded the limit of 1GB."
+	rows, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{FactTypes: []string{string(EventFactServerFailed)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ReasonCode != EventReasonEvicted || rows[0].ServerFailedMessage != reason || !IsEvictionFact(rows[0].Key) {
+		t.Fatalf("server_failed rows = %+v, want one eviction with %q", rows, reason)
+	}
+	byID, err := st.GetServiceEvent(ctx, tenant.ID, id.Derive(id.Event, rows[0].Key))
+	if err != nil || byID.Event.ServerFailedMessage != reason {
+		t.Fatalf("by id = %+v (%v), want %q", byID.Event, err, reason)
+	}
+	messages, err := st.AlertFactMessages(ctx, []WebhookEventRow{{Key: rows[0].Key, Source: EventSourceFact, FactType: string(EventFactServerFailed)}})
+	if err != nil || messages[rows[0].Key] != reason {
+		t.Fatalf("alert messages = %v (%v), want %q", messages, err, reason)
 	}
 }

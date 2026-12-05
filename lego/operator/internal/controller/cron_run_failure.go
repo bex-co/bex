@@ -57,7 +57,7 @@ func (r *AppReconciler) observeCronRunFailure(ctx context.Context, job *batchv1.
 // cronPodFailure maps one run Pod onto the failure vocabulary, or "" when the
 // Pod says nothing about a failure (still running, or exited 0).
 func cronPodFailure(pod *corev1.Pod) (string, *int32) {
-	if pod.Status.Reason == "Evicted" {
+	if pod.Status.Reason == podReasonEvicted {
 		return appv1alpha1.CronRunReasonEvicted, nil
 	}
 	for _, cs := range pod.Status.ContainerStatuses {

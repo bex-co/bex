@@ -2036,14 +2036,26 @@ type BuildHoldStatus struct {
 // MaxInstanceExits bounds AppStatus.InstanceExits.
 const MaxInstanceExits = 10
 
-// InstanceExit is one exit of a serving instance's app container. Instance
-// and RestartCount together identify it.
+// EvictionMessageMaxLength bounds InstanceExit.EvictionMessage and
+// RolloutFailureStatus.EvictionMessage. The kubelet's eviction messages are
+// under 200 characters, a node-pressure one with its figures included.
+const EvictionMessageMaxLength = 256
+
+// BoundEvictionMessage is message cut to EvictionMessageMaxLength bytes on a
+// character boundary.
+func BoundEvictionMessage(message string) string {
+	return boundUTF8(message, EvictionMessageMaxLength)
+}
+
+// InstanceExit is one exit of a serving instance's app container, or the
+// instance's eviction. Instance and RestartCount together identify it.
 type InstanceExit struct {
 	// Instance is the pod whose app container exited.
 	Instance string `json:"instance"`
 
 	// RestartCount is the container's restart count once it had restarted
-	// after this exit.
+	// after this exit. An evicted instance is not restarted: its eviction
+	// carries the count its next run would have had.
 	RestartCount int32 `json:"restartCount"`
 
 	// ExitCode is the status the process exited with; 0 is a process that
@@ -2063,7 +2075,22 @@ type InstanceExit struct {
 	// +optional
 	AfterUnready bool `json:"afterUnready,omitempty"`
 
-	// FinishedAt is when the container exited.
+	// Evicted is true when the kubelet evicted the instance (pod phase
+	// Failed, reason Evicted, w10/m780), most often for writing past its
+	// ephemeral-storage limit, rather than its process exiting. ExitCode is
+	// then 0 and says nothing: the kubelet killed the process.
+	// +optional
+	Evicted bool `json:"evicted,omitempty"`
+
+	// EvictionMessage is the kubelet's message for an eviction ("Pod
+	// ephemeral local storage usage exceeds the total limit of containers
+	// 1Gi."), which bex-api words as Render's evictionReason.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	EvictionMessage string `json:"evictionMessage,omitempty"`
+
+	// FinishedAt is when the container exited, or when the instance was
+	// evicted.
 	FinishedAt metav1.Time `json:"finishedAt"`
 }
 
@@ -2261,10 +2288,15 @@ const HealthCheckFailureMaxLength = 256
 // BoundHealthCheckFailure is message cut to HealthCheckFailureMaxLength bytes
 // on a character boundary.
 func BoundHealthCheckFailure(message string) string {
-	if len(message) <= HealthCheckFailureMaxLength {
-		return message
+	return boundUTF8(message, HealthCheckFailureMaxLength)
+}
+
+// boundUTF8 is s cut to max bytes on a character boundary.
+func boundUTF8(s string, max int) string {
+	if len(s) <= max {
+		return s
 	}
-	return strings.ToValidUTF8(message[:HealthCheckFailureMaxLength], "")
+	return strings.ToValidUTF8(s[:max], "")
 }
 
 // HealthCheckFailureStatus is what the failing health check of one of the
@@ -2305,6 +2337,18 @@ type RolloutFailureStatus struct {
 	// the rollout failed before its deadline (a startup crash).
 	// +optional
 	TimedOutSeconds int32 `json:"timedOutSeconds,omitempty"`
+
+	// Evicted is true when the kubelet evicted a pod of the release while it
+	// rolled out (w10/m780); ExitCode is then not recorded, as the kubelet
+	// killed the process.
+	// +optional
+	Evicted bool `json:"evicted,omitempty"`
+
+	// EvictionMessage is the kubelet's message for that eviction, which
+	// bex-api words as Render's evictionReason.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	EvictionMessage string `json:"evictionMessage,omitempty"`
 }
 
 const (

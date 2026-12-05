@@ -46,6 +46,17 @@ func TestDeployCloseEndIsReleaseAttributed(t *testing.T) {
 	if got := deployCloseEnd(app, Deploy{Generation: 7}, DeployUpdateFailed); got.ExitCode == nil || *got.ExitCode != 2 || got.TimedOutSeconds != 900 {
 		t.Fatalf("own release = %+v", got)
 	}
+	// w10/m780: an eviction closes with Render's evictionReason, in its words.
+	evicted := appWithRolloutFailure(7, nil, 900)
+	evicted.Status.RolloutFailure.Evicted = true
+	evicted.Status.RolloutFailure.EvictionMessage = "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi."
+	if got := deployCloseEnd(evicted, Deploy{Generation: 7}, DeployUpdateFailed); got.EvictionReason != "Size of ephemeral filesystem exceeded the limit of 1GB." ||
+		got.ExitCode != nil || got.TimedOutSeconds != 900 {
+		t.Fatalf("evicted release = %+v", got)
+	}
+	if got := deployCloseEnd(app, Deploy{Generation: 7}, DeployUpdateFailed); got.EvictionReason != "" {
+		t.Fatalf("a crash closes with an eviction reason: %+v", got)
+	}
 	for name, got := range map[string]DeployEnd{
 		"other release": deployCloseEnd(app, Deploy{Generation: 6}, DeployUpdateFailed),
 		"not a rollout": deployCloseEnd(app, Deploy{Generation: 7}, DeployBuildFailed),

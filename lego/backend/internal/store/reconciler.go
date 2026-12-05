@@ -24,6 +24,7 @@ import (
 	"log"
 	"maps"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1501,7 +1502,11 @@ func deployCloseEnd(app *appv1alpha1.App, open Deploy, status string) DeployEnd 
 	if status != DeployUpdateFailed || f == nil || open.Generation == 0 || f.Generation != open.Generation {
 		return DeployEnd{}
 	}
-	return DeployEnd{ExitCode: f.ExitCode, OOMKilled: f.OOMKilled, TimedOutSeconds: f.TimedOutSeconds}
+	end := DeployEnd{ExitCode: f.ExitCode, OOMKilled: f.OOMKilled, TimedOutSeconds: f.TimedOutSeconds}
+	if f.Evicted {
+		end.EvictionReason = EvictionReason(f.EvictionMessage)
+	}
+	return end
 }
 
 // recordedRolloutFailure reads the operator's durable verdict on a failed
@@ -1938,6 +1943,11 @@ func instanceExitFacts(appID string, app *appv1alpha1.App) []ServiceEventFact {
 			InstanceID: ids.ServiceInstanceID(appID, e.Instance),
 		}
 		switch {
+		case e.Evicted:
+			// Render's evicted with its evictionReason (w10/m780), under a key
+			// of its own that the alert email and the push read it by.
+			fact.SourceKey = fmt.Sprintf("%s%s:%s:%d", evictionKeyPrefix, appID, e.Instance, e.RestartCount)
+			fact.ReasonCode, fact.Message = EventReasonEvicted, EvictionReason(e.EvictionMessage)
 		case e.OOMKilled:
 			fact.ReasonCode = EventReasonOOMKilled
 		case e.ExitCode != 0:
@@ -1949,6 +1959,65 @@ func instanceExitFacts(appID string, app *appv1alpha1.App) []ServiceEventFact {
 		facts = append(facts, fact)
 	}
 	return facts
+}
+
+// evictionKeyPrefix starts the source key of an evicted instance's
+// server_failed (w10/m780), so a reader of the feed alone can tell it apart.
+const evictionKeyPrefix = "evict:"
+
+// IsEvictionFact reports whether the feed row keyed feedKey is an evicted
+// instance's server_failed.
+func IsEvictionFact(feedKey string) bool {
+	return strings.HasPrefix(factSourceKey(feedKey), evictionKeyPrefix)
+}
+
+// EvictionReason is Render's evictionReason for an eviction the kubelet
+// explained as msg (w10/m780). Render words an instance that outgrew its
+// temporary storage "Size of temporary storage volume /tmp exceeded the limit
+// of 2GB."; bex's plan limit covers the instance's whole ephemeral
+// filesystem, so the sentence names that, with the limit the kubelet read.
+// An eviction for its machine's memory or disk pressure names the resource
+// and leaves out the machine's own figures, which are about other tenants'
+// use too. Anything else is the plain fact.
+func EvictionReason(msg string) string {
+	if m := ephemeralLimitExceeded.FindStringSubmatch(msg); m != nil {
+		return "Size of ephemeral filesystem exceeded the limit of " + storageQuantityLabel(m[1]) + "."
+	}
+	if m := machineLowOn.FindStringSubmatch(msg); m != nil {
+		return "The machine running the instance ran low on " + lowResourceWords(m[1]) + "."
+	}
+	return "The instance was evicted from the machine it ran on."
+}
+
+// The kubelet's messages for a pod over its ephemeral-storage limit ("Pod
+// ephemeral local storage usage exceeds the total limit of containers 1Gi.")
+// or a container over its own ("Container app exceeded its local ephemeral
+// storage limit "1Gi"."), and for node pressure ("The node was low on
+// resource: memory. Threshold quantity: …").
+var (
+	ephemeralLimitExceeded = regexp.MustCompile(`(?:ephemeral local storage usage exceeds the total limit of containers |exceeded its local ephemeral storage limit ")(\d+(?:\.\d+)?[KMGT]?i?)`)
+	machineLowOn           = regexp.MustCompile(`The node was low on resource: ([a-z-]+)`)
+)
+
+// storageQuantityLabel is a Kubernetes quantity as Render writes a limit:
+// "1Gi" reads "1GB", "512Mi" "512MB".
+func storageQuantityLabel(q string) string {
+	if n, ok := strings.CutSuffix(q, "i"); ok {
+		return n + "B"
+	}
+	return q
+}
+
+// lowResourceWords names a resource the kubelet reclaims under node
+// pressure.
+func lowResourceWords(resource string) string {
+	switch resource {
+	case "ephemeral-storage":
+		return "disk space"
+	case "pids":
+		return "process IDs"
+	}
+	return resource
 }
 
 // servedReleasePullFailure is the image_pull_failed fact for a release that

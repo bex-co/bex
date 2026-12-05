@@ -264,9 +264,14 @@ func (w *AlertEmailWorker) factMessages(ctx context.Context, rows []store.Webhoo
 // alertDetail is row's fact message as an email paragraph. An image pull
 // failure's cause is a deploy reason sentence, written lower-case and
 // unpunctuated to follow "failed: " on every API, so it gains a capital and a
-// period (w4/m669); a health check's result is a sentence already.
+// period (w4/m669); a health check's result is a sentence already, and an
+// evicted instance's reason follows the sentence that says it was evicted
+// (w10/m780).
 func alertDetail(row store.WebhookEventRow, msg string) string {
 	msg = strings.TrimSpace(msg)
+	if msg != "" && store.IsEvictionFact(row.Key) {
+		return "An instance was evicted and replaced. " + msg
+	}
 	if msg == "" || row.FactType != string(store.EventFactImagePullFailed) {
 		return msg
 	}

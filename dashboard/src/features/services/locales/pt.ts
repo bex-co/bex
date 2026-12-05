@@ -2631,7 +2631,8 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.edgeCachingEnableConfirmTitle": {
     message: "Ativar o cache de borda?",
-    description: "Confirm-dialog title when enabling edge caching from no-cache",
+    description:
+      "Confirm-dialog title when enabling edge caching from no-cache",
   },
   "services.edgeCachingWidenConfirmTitle": {
     message: "Armazenar todos os arquivos elegíveis em cache?",
@@ -5904,6 +5905,16 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "A instância ficou sem memória e foi reiniciada.",
     description:
       "Instance failed reason for a running service: killed for memory, limit unknown (w8/m158)",
+  },
+  "services.eventsReason.instance.evicted": {
+    message: "A instância foi removida e substituída.",
+    description:
+      "Instance failed reason for a running service: the kubelet evicted the instance and a replacement started, no reason recorded (w10/m780)",
+  },
+  "services.eventsReason.instance.evicted_reason": {
+    message: "A instância foi removida e substituída. {result}",
+    description:
+      'Instance failed reason for a running service the kubelet evicted, naming why (w10/m780); {result} is Render\'s English evictionReason ("Size of ephemeral filesystem exceeded the limit of 1GB."), shown verbatim in every language as Render shows it',
   },
   "services.eventsReason.early_exit": {
     message:

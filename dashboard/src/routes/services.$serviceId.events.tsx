@@ -80,6 +80,7 @@ import { useGoneBuilds } from "@/features/deploys/hooks/use-gone-builds";
 import {
   autoDeployDisabledReasonKey,
   eventReasonKey,
+  evictionReason,
   healthCheckResult,
   memoryLimitLabel,
   redeployTriggerKey,
@@ -614,8 +615,11 @@ function EventRow({
   const finishedAt = details?.finishedAt || null;
   const reasonCode = details?.reasonCode || null;
   const memoryLimit = details?.memoryLimit || null;
-  // w6/m634: what a failed health check got back, in Render's words.
-  const checkResult = healthCheckResult(type, reasonCode, details?.unhealthy);
+  // w6/m634: what a failed health check got back, in Render's words; and
+  // w10/m780: why an instance was evicted, in Render's words.
+  const checkResult =
+    healthCheckResult(type, reasonCode, details?.unhealthy) ??
+    evictionReason(type, reasonCode, details?.evictionReason);
   const exitCode = details?.exitCode ?? null;
   const instanceId = details?.instanceId || null;
   // An autoscaling start/end's replica pair, or an instance-count change's

@@ -206,10 +206,12 @@ type ServiceEventRow struct {
 	// attached after a page or by-id lookup is read.
 	ArtifactBuildID string
 	ArtifactMessage string
-	// HealthCheckResult is what a server_failed instance's failing health
-	// check last got back, in Render's words (w6/m634); empty when none was
-	// recorded. Attached like ArtifactMessage, from the same column.
-	HealthCheckResult string
+	// ServerFailedMessage is what a server_failed fact keeps as its message:
+	// what the instance's failing health check last got back, in Render's
+	// words (w6/m634), or an evicted instance's evictionReason (w10/m780);
+	// empty when none was recorded. Attached like ArtifactMessage, from the
+	// same column.
+	ServerFailedMessage string
 	// ImagePullMessage is an image_pull_failed fact's cause, one of Render's
 	// four (w4/m669); empty on a fact recorded before it was kept. Attached
 	// like ArtifactMessage, from the same column.
@@ -775,7 +777,7 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 		ids = append(ids, id)
 	}
 	found, err := s.Pool.Query(ctx,
-		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, COALESCE(build_id, ''), canceled_by, canceled_with_api_key FROM deploys WHERE id = ANY($1)`, ids)
+		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, COALESCE(build_id, ''), canceled_by, canceled_with_api_key FROM deploys WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return fmt.Errorf("read deploy end reasons: %w", err)
 	}
@@ -784,7 +786,7 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 		var id, buildID string
 		var end DeployEnd
 		var by DeployCanceler
-		if err := found.Scan(&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &buildID, &by.Subject, &by.APIKey); err != nil {
+		if err := found.Scan(&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason, &buildID, &by.Subject, &by.APIKey); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
 		}
 		for _, i := range at[id] {
@@ -979,10 +981,11 @@ func (s *PGStore) GetServiceEvent(ctx context.Context, workspaceID, eventID stri
 }
 
 // AlertFactMessages returns, by feed key, the message each fact row of the
-// feed keeps beyond it, for the alert email the row alone cannot word: what a
-// server_failed instance's failing health check last got back (w6/m634) and
-// an image_pull_failed fact's cause (w4/m669). Rows of any other kind, and
-// facts that recorded no message, are left out.
+// feed keeps beyond it, for the alert email and the push the row alone cannot
+// word: what a server_failed instance's failing health check last got back
+// (w6/m634) or why it was evicted (w10/m780), and an image_pull_failed fact's
+// cause (w4/m669). Rows of any other kind, and facts that recorded no
+// message, are left out.
 func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow) (map[string]string, error) {
 	rows := make([]ServiceEventRow, len(feed))
 	for i, r := range feed {
@@ -993,7 +996,7 @@ func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow)
 	}
 	out := map[string]string{}
 	for _, r := range rows {
-		if msg := cmp.Or(r.HealthCheckResult, r.ImagePullMessage); msg != "" {
+		if msg := cmp.Or(r.ServerFailedMessage, r.ImagePullMessage); msg != "" {
 			out[r.Key] = msg
 		}
 	}
@@ -1002,8 +1005,8 @@ func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow)
 
 // attachFactMessages fills the details fact rows keep beyond the feed's
 // UNION, in one read: an artifact_fetch_failed fact's ArtifactBuildID and
-// ArtifactMessage (w4/m510), a server_failed fact's HealthCheckResult
-// (w6/m634) and an image_pull_failed fact's ImagePullMessage (w4/m669),
+// ArtifactMessage (w4/m510), a server_failed fact's ServerFailedMessage
+// (w6/m634, w10/m780) and an image_pull_failed fact's ImagePullMessage (w4/m669),
 // matching attachDiskUsage so the UNION stays unchanged.
 func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
@@ -1031,7 +1034,7 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 		for _, i := range at[key] {
 			switch ServiceEventFactType(rows[i].FactType) {
 			case EventFactServerFailed:
-				rows[i].HealthCheckResult = message
+				rows[i].ServerFailedMessage = message
 			case EventFactImagePullFailed:
 				rows[i].ImagePullMessage = message
 			default:

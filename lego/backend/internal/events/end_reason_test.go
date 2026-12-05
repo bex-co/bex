@@ -48,6 +48,12 @@ func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 			`{"failure":{"evicted":false,"timedOutSeconds":900}}`},
 		{"oom", ended(store.DeployUpdateFailed, "", store.DeployEnd{ExitCode: &[]int32{137}[0], OOMKilled: true}),
 			`{"failure":{"earlyExit":true,"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":""}}}`},
+		// w10/m780: an instance evicted while the release rolled out did not
+		// exit, so the reason says it was evicted and why, and no earlyExit.
+		{"evicted", ended(store.DeployUpdateFailed, "", store.DeployEnd{EvictionReason: "Size of ephemeral filesystem exceeded the limit of 1GB."}),
+			`{"failure":{"evicted":true,"evictionReason":"Size of ephemeral filesystem exceeded the limit of 1GB."}}`},
+		{"deadline after an eviction", ended(store.DeployUpdateFailed, "", store.DeployEnd{EvictionReason: "Size of ephemeral filesystem exceeded the limit of 1GB.", TimedOutSeconds: 900}),
+			`{"failure":{"evicted":true,"evictionReason":"Size of ephemeral filesystem exceeded the limit of 1GB.","timedOutSeconds":900}}`},
 		{"failed with no structured cause", ended(store.DeployUpdateFailed, "", store.DeployEnd{}), `{}`},
 		{"build failed", ended(store.DeployBuildFailed, "", store.DeployEnd{}), `{"buildFailed":{"id":"dep-old"}}`},
 		{"superseded", ended(store.DeployCanceled, "Superseded by dep-new", store.DeployEnd{}), `{"newDeploy":{"id":"dep-new"}}`},

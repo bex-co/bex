@@ -67,6 +67,9 @@ type fakePushWorkerStore struct {
 	// keys fall back to the destination rows' role, matching the live join.
 	members map[string]string
 
+	// factMessages is AlertFactMessages' answer by feed key (w10/m780).
+	factMessages map[string]string
+
 	// listEventsErr makes the feed read fail.
 	listEventsErr error
 }
@@ -108,6 +111,18 @@ func (f *fakePushWorkerStore) EnsurePushWatermark(_ context.Context, at time.Tim
 		f.watermarkAt = at
 	}
 	return f.watermarkAt, f.watermarkKey, nil
+}
+
+func (f *fakePushWorkerStore) AlertFactMessages(_ context.Context, rows []store.WebhookEventRow) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for _, row := range rows {
+		if msg, ok := f.factMessages[row.Key]; ok {
+			out[row.Key] = msg
+		}
+	}
+	return out, nil
 }
 
 func (f *fakePushWorkerStore) ListWebhookEvents(
@@ -1379,5 +1394,41 @@ func TestPushWorkerFailedProjectionStillSendsQueuedDeliveries(t *testing.T) {
 	queue.mu.Unlock()
 	if !cursorAfter.Equal(cursorBefore) {
 		t.Fatalf("feed cursor moved from %s to %s across a failed projection", cursorBefore, cursorAfter)
+	}
+}
+
+// w10/m780: an evicted instance's push says it was evicted and why, read
+// from the fact's message; any other server_failed keeps its sentence and
+// costs no read.
+func TestPushWorkerSaysAnInstanceWasEvictedAndWhy(t *testing.T) {
+	now := time.Date(2026, time.December, 5, 6, 12, 10, 0, time.UTC)
+	eventAt := now.Add(-5 * time.Second)
+	queue := newFakePushWorkerStore()
+	queue.watermarkAt = eventAt.Add(-time.Second)
+	queue.destinations = []store.ActivePushSubscription{
+		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios", Provider: "expo", Platform: "ios", Token: "token-alice-ios", CreatedAt: eventAt.Add(-time.Hour)},
+	}
+	const evicted = "fact:evict:srv-c185th5c2rvvnhbfiltg:web-a:1"
+	queue.factMessages = map[string]string{evicted: "Size of ephemeral filesystem exceeded the limit of 1GB."}
+	queue.events = []store.WebhookEventRow{
+		{CursorAt: eventAt, Key: evicted, At: eventAt, TenantID: "tea-one", ServiceName: "api", AppID: "srv-c185th5c2rvvnhbfiltg",
+			Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed)},
+		{CursorAt: eventAt.Add(time.Second), Key: "fact:exit:srv-c185th5c2rvvnhbfiltg:web-b:1", At: eventAt.Add(time.Second), TenantID: "tea-one",
+			ServiceName: "api", AppID: "srv-c185th5c2rvvnhbfiltg", Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed)},
+	}
+	worker := &PushWorker{Store: queue, Sender: &fakePushSender{}, Clock: func() time.Time { return now }}
+	if err := worker.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	var bodies []string
+	for _, n := range queue.notifications {
+		bodies = append(bodies, n.Body)
+	}
+	slices.Sort(bodies)
+	want := []string{"api is unavailable.", "api lost an instance to an eviction. Size of ephemeral filesystem exceeded the limit of 1GB."}
+	if !slices.Equal(bodies, want) {
+		t.Fatalf("push bodies = %q, want %q", bodies, want)
 	}
 }

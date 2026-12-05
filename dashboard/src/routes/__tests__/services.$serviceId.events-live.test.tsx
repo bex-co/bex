@@ -40,8 +40,9 @@ vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
   useWorkspaceSubjectLabel: (subject: string) => subject,
 }));
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } =
-    await import("@/test/mocks/resource-actions");
+  const { mockAllowedResourceActions } = await import(
+    "@/test/mocks/resource-actions"
+  );
   return mockAllowedResourceActions("app");
 });
 vi.mock("@/features/workspaces/context/hooks", async () => {
@@ -83,6 +84,7 @@ function event(id: string, type: string, offset: number, status = "") {
       instanceId: "",
       memoryLimit: "",
       unhealthy: null,
+      evictionReason: null,
       diskName: null,
       mountPath: null,
       usagePercent: null,

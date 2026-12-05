@@ -61,6 +61,8 @@ type PushWorkerStore interface {
 	ListActivePushSubscriptions(context.Context) ([]store.ActivePushSubscription, error)
 	EnsurePushWatermark(context.Context, time.Time) (time.Time, string, error)
 	ListWebhookEvents(context.Context, time.Time, string, time.Time, []string, []string, int) ([]store.WebhookEventRow, error)
+	// AlertFactMessages reads why an evicted instance was evicted (w10/m780).
+	AlertFactMessages(context.Context, []store.WebhookEventRow) (map[string]string, error)
 	ListTerminalAgentSessionsForPush(context.Context, time.Time) ([]store.AgentSession, error)
 	ListPausedAutomationsForPush(context.Context, time.Time) ([]store.AgentAutomation, error)
 	EnqueuePushNotifications(context.Context, []store.PushNotificationBatchItem, time.Time, string) error
@@ -671,7 +673,10 @@ func (w *PushWorker) fanOutPage(ctx context.Context, rows []store.WebhookEventRo
 	decisionTime := w.now()
 	evaluator := DeliveryPolicyEvaluator{Now: func() time.Time { return decisionTime }}
 	levels := pushLevels{worker: w, owners: ownerPolicyCache{lookup: w.Owners}, services: map[string]string{}}
-	var err error
+	reasons, err := w.evictionReasons(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
 	for _, row := range rows {
 		// The feed query already carries the app id and the fact status, so
 		// neither costs a per-row round trip. It also means an app deleted
@@ -684,6 +689,9 @@ func (w *PushWorker) fanOutPage(ctx context.Context, rows []store.WebhookEventRo
 		projected, ok := projectPushEvent(row, serviceID, factStatus)
 		if !ok {
 			continue
+		}
+		if reason := reasons[row.Key]; reason != "" {
+			projected.body += " " + reason
 		}
 		target := pushTarget{
 			workspaceID: row.TenantID, sourceKey: row.Key, serviceID: serviceID,
@@ -713,6 +721,22 @@ func (w *PushWorker) fanOutPage(ctx context.Context, rows []store.WebhookEventRo
 		}
 	}
 	return batch, nil
+}
+
+// evictionReasons reads, by feed key, why each evicted instance on the page
+// was evicted (w10/m780), which its push names after saying so. A page with
+// no eviction reads nothing.
+func (w *PushWorker) evictionReasons(ctx context.Context, rows []store.WebhookEventRow) (map[string]string, error) {
+	var evicted []store.WebhookEventRow
+	for _, row := range rows {
+		if row.Source == store.EventSourceFact && store.IsEvictionFact(row.Key) {
+			evicted = append(evicted, row)
+		}
+	}
+	if len(evicted) == 0 {
+		return nil, nil
+	}
+	return w.Store.AlertFactMessages(ctx, evicted)
 }
 
 // pushLevels applies each service's notification level to one feed page,
@@ -820,6 +844,10 @@ func projectPushEvent(row store.WebhookEventRow, serviceID, factStatus string) (
 	case store.EventSourceFact:
 		switch row.FactType {
 		case string(store.EventFactServerFailed):
+			// An evicted instance says so (w10/m780); fanOutPage adds why.
+			if store.IsEvictionFact(row.Key) {
+				return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" lost an instance to an eviction."), true
+			}
 			return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" is unavailable."), true
 		// A node failure is the same outage to the owner, so it shares the
 		// server_failed push category (and its saved preference); the copy

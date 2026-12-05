@@ -1,14 +1,15 @@
 /**
  * How a service event's `reasonCode` is worded (w8/m158).
  *
- * `non_zero_exit` and `oom_killed` were written for a cron run ("The run
- * exited with status 1."). A running service reports the same two codes on
- * `server_failed`: its process crashed or was killed for memory, and the
- * instance was restarted. Those get their own sentences. `early_exit` (the
- * process ended on its own) happens only to a running service, so its one
- * sentence sits at the plain key every reason code must have.
+ * `non_zero_exit`, `oom_killed` and `evicted` were written for a cron run
+ * ("The run exited with status 1."). A running service reports the same codes
+ * on `server_failed`: its process crashed or was killed for memory and the
+ * instance was restarted, or the instance was evicted and replaced (w10/m780).
+ * Those get their own sentences. `early_exit` (the process ended on its own)
+ * happens only to a running service, so its one sentence sits at the plain key
+ * every reason code must have.
  */
-const INSTANCE_EXIT_REASONS = ["non_zero_exit", "oom_killed"];
+const INSTANCE_EXIT_REASONS = ["non_zero_exit", "oom_killed", "evicted"];
 
 /**
  * bex-api's `unhealthy` for a failed health check that recorded no result
@@ -40,9 +41,25 @@ export function healthCheckResult(
 }
 
 /**
+ * Why a `server_failed` instance was evicted, in Render's words ("Size of
+ * ephemeral filesystem exceeded the limit of 1GB."), or null when the event
+ * is no eviction or records no reason (w10/m780). Like a health check's
+ * result, it is shown verbatim in every language.
+ */
+export function evictionReason(
+  type: string,
+  reasonCode: string | null,
+  reason: string | null | undefined,
+): string | null {
+  return type === "server_failed" && reasonCode === "evicted" && reason
+    ? reason
+    : null;
+}
+
+/**
  * The translation key for `reasonCode` on an event of `type`; a failed health
- * check with a recorded `result` (healthCheckResult) gets the sentence that
- * names it.
+ * check with a recorded `result` (healthCheckResult) or an eviction with its
+ * reason (evictionReason) gets the sentence that names it.
  */
 export function eventReasonKey(
   type: string,
@@ -51,7 +68,9 @@ export function eventReasonKey(
   result?: string | null,
 ): string {
   if (result) {
-    return "services.eventsReason.instance.readiness_failed_result";
+    return reasonCode === "evicted"
+      ? "services.eventsReason.instance.evicted_reason"
+      : "services.eventsReason.instance.readiness_failed_result";
   }
   if (type !== "server_failed" || !INSTANCE_EXIT_REASONS.includes(reasonCode)) {
     return `services.eventsReason.${reasonCode}`;

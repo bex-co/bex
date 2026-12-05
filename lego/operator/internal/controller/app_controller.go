@@ -4678,8 +4678,11 @@ func (r *AppReconciler) settleFailedRolloutMessage(ctx context.Context, app *app
 // failing release (w8/m146): its exit code, and whether the kernel killed it
 // for memory. A clean exit (status 0) is recorded too, as Render's earlyExit
 // with no nonZeroExit (w8/383), but a non-zero exit or an OOM kill in any pod
-// wins over it. Nothing is recorded when no current-revision container
-// exited; an earlier record for the same release (a deadline) is kept.
+// wins over it. A pod the kubelet evicted is recorded as its eviction, with
+// the kubelet's message (w10/m780), never as its process's SIGKILL; it wins
+// over a clean exit too. Nothing is recorded when no current-revision
+// container exited; an earlier record for the same release (a deadline) is
+// kept.
 func (r *AppReconciler) recordRolloutExit(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment) {
 	revision := dep.Spec.Template.Labels[labelRevision]
 	if dep.Spec.Selector == nil || len(dep.Spec.Selector.MatchLabels) == 0 || revision == "" {
@@ -4695,9 +4698,16 @@ func (r *AppReconciler) recordRolloutExit(ctx context.Context, app *appv1alpha1.
 		failure.ExitCode, failure.OOMKilled = &exit, t.Reason == containerReasonOOMKilled
 	}
 	var clean *corev1.ContainerStateTerminated
+	var evicted *corev1.Pod
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		if pod.DeletionTimestamp != nil || pod.Labels[labelRevision] != revision {
+			continue
+		}
+		if podEvicted(pod) {
+			if evicted == nil {
+				evicted = pod
+			}
 			continue
 		}
 		for _, cs := range pod.Status.ContainerStatuses {
@@ -4718,7 +4728,11 @@ func (r *AppReconciler) recordRolloutExit(ctx context.Context, app *appv1alpha1.
 			}
 		}
 	}
-	if clean != nil {
+	switch {
+	case evicted != nil:
+		failure := rolloutFailureFor(app)
+		failure.Evicted, failure.EvictionMessage = true, evictionMessage(evicted)
+	case clean != nil:
 		record(clean)
 	}
 }

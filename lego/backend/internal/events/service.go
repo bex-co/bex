@@ -713,8 +713,12 @@ type EndReasonID struct {
 // operator facts (status.rolloutFailure), never from failureReason text.
 // Evicted is required in Render's schema.
 type FailureReason struct {
-	EarlyExit       *bool          `json:"earlyExit,omitempty"`
-	Evicted         bool           `json:"evicted"`
+	EarlyExit *bool `json:"earlyExit,omitempty"`
+	Evicted   bool  `json:"evicted"`
+	// EvictionReason is why the kubelet evicted the instance, in Render's
+	// words ("Size of ephemeral filesystem exceeded the limit of 1GB.",
+	// w10/m780); omitted when the event recorded none (a cron run's).
+	EvictionReason  string         `json:"evictionReason,omitempty"`
 	NonZeroExit     *int32         `json:"nonZeroExit,omitempty"`
 	OOMKilled       *OOMKilledInfo `json:"oomKilled,omitempty"`
 	TimedOutSeconds *int64         `json:"timedOutSeconds,omitempty"`
@@ -815,20 +819,22 @@ func buildEndReason(r store.ServiceEventRow, service string) *EndReason {
 // earlyExit alone (w8/383), which Render's schema says a service besides a
 // cron job should never do.
 func failureFromEnd(end store.DeployEnd) *FailureReason {
-	if end.ExitCode == nil && !end.OOMKilled && end.TimedOutSeconds == 0 {
+	if end.ExitCode == nil && !end.OOMKilled && end.TimedOutSeconds == 0 && end.EvictionReason == "" {
 		return nil
 	}
-	f := &FailureReason{}
+	f := &FailureReason{Evicted: end.EvictionReason != "", EvictionReason: end.EvictionReason}
 	if end.ExitCode != nil && *end.ExitCode != 0 {
 		f.NonZeroExit = end.ExitCode
 	}
 	if end.OOMKilled {
 		f.OOMKilled = &OOMKilledInfo{}
 	}
-	if end.TimedOutSeconds > 0 {
+	switch {
+	case end.TimedOutSeconds > 0:
 		seconds := int64(end.TimedOutSeconds)
 		f.TimedOutSeconds = &seconds
-	} else {
+	// An evicted instance did not exit: the kubelet stopped it (w10/m780).
+	case !f.Evicted:
 		early := true
 		f.EarlyExit = &early
 	}
@@ -970,6 +976,9 @@ type Details struct {
 	// whose ReasonCode is readiness_failed last got back, in Render's words
 	// (w6/m634); empty when none was recorded.
 	HealthCheckResult string
+	// EvictionReason is why the kubelet evicted a server_failed instance whose
+	// ReasonCode is evicted, in Render's words (w10/m780).
+	EvictionReason string
 	// postgres_cluster_leader_changed (w2/m171): the instance that became
 	// primary — Render's leaderId.
 	LeaderID string
@@ -1582,7 +1591,11 @@ func view(r store.ServiceEventRow, service string) Event {
 			ev.Details.BuildID = r.ArtifactBuildID
 			ev.Details.Message = r.ArtifactMessage
 		case TypeServerFailed:
-			ev.Details.HealthCheckResult = r.HealthCheckResult
+			if r.ReasonCode == store.EventReasonEvicted {
+				ev.Details.EvictionReason = r.ServerFailedMessage
+			} else {
+				ev.Details.HealthCheckResult = r.ServerFailedMessage
+			}
 		case TypeImagePullFailed:
 			ev.Details.Message = r.ImagePullMessage
 		}

@@ -1,18 +1,18 @@
 # w10 · m780 — An evicted instance is reported as an eviction with its cause, as Render's `evicted` and `evictionReason`
 
-**Worker:** worker10 **Goal:** When the platform evicts a service's instance (most often for writing past its ephemeral filesystem limit), the owner sees one Instance Failed event that says it was evicted and why, on REST, GraphQL, MCP, the alert email and the dashboard, as Render's `server_failed` carries `evicted` and `evictionReason`, instead of nothing or a misleading failed health check. **Status:** todo
+**Worker:** worker10 **Goal:** When the platform evicts a service's instance (most often for writing past its ephemeral filesystem limit), the owner sees one Instance Failed event that says it was evicted and why, on REST, GraphQL, MCP, the alert email and the dashboard, as Render's `server_failed` carries `evicted` and `evictionReason`, instead of nothing or a misleading failed health check. **Status:** todo (t001–t003, t006, t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Operator: a served release's evicted instance is recorded with the kubelet's reason | 1h | — |
-| [t002](t002.md) | `server_failed` says `evicted: true` with an `evictionReason` in Render's words, not a failed health check | 1h15m | t001 |
-| [t003](t003.md) | GraphQL, MCP, the alert email, push and the dashboard Events row carry the eviction; `deploy_ended` too | 1h30m | t002 |
+| [t001](done/t001.md) | Operator: a served release's evicted instance is recorded with the kubelet's reason — **DONE** | 1h | — |
+| [t002](done/t002.md) | `server_failed` says `evicted: true` with an `evictionReason` in Render's words, not a failed health check — **DONE** | 1h15m | t001 |
+| [t003](done/t003.md) | GraphQL, MCP, the alert email, push and the dashboard Events row carry the eviction; `deploy_ended` too — **DONE** | 1h30m | t002 |
 | [t004](t004.md) | Live check: a disposable Free service writes past its ephemeral limit on dev-10, then on production | 1h | t003 |
 | [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005, t006 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005, t006 |
 | [t008](t008.md) | Closeout | 10m | t007 |
 
 Total: **8 tasks, about 6h**.

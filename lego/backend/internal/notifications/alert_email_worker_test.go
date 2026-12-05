@@ -484,3 +484,20 @@ func TestAnUnavailableImageEmailsARunningServiceLead(t *testing.T) {
 		t.Errorf("mail = %q / %q, want the running-service lead, then the cause", subject, text)
 	}
 }
+
+// w10/m780: an Instance Failed email for an evicted instance says so under
+// the lead, then why, in Render's words.
+func TestAnEvictionEmailSaysTheInstanceWasEvictedAndWhy(t *testing.T) {
+	const key = "fact:evict:srv-web:web-a:1"
+	byTenant := map[string][]store.AlertEmailRecipient{"tea-a": {{TenantID: "tea-a", Subject: "alice", DeployFailed: true}}}
+	w := &AlertEmailWorker{Store: &fakeAlertStore{results: map[string]string{key: "Size of ephemeral filesystem exceeded the limit of 1GB."}}}
+	items, err := w.projectFeed(t.Context(), []store.WebhookEventRow{{TenantID: "tea-a", ServiceID: "tea-a-web", AppID: "srv-web", ServiceName: "web",
+		Key: key, Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed)}}, byTenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "An instance was evicted and replaced. Size of ephemeral filesystem exceeded the limit of 1GB."
+	if len(items) != 1 || items[0].Event != store.AlertEmailServerFailed || items[0].Detail != want {
+		t.Fatalf("items = %+v, want one Instance Failed alert with %q", items, want)
+	}
+}
