@@ -177,6 +177,8 @@ type SnapshotStore interface {
 	SandboxSnapshot(ctx context.Context, workspaceID, groupID, id string, now time.Time) (store.SandboxSnapshot, error)
 	SandboxSnapshots(ctx context.Context, workspaceID, groupID, name string, statuses []string, now time.Time) ([]store.SandboxSnapshot, error)
 	NewestAvailableSandboxSnapshot(ctx context.Context, workspaceID, groupID, name string, now time.Time) (store.SandboxSnapshot, error)
+	SandboxSnapshotSourceBuild(ctx context.Context, workspaceID, id string) (string, error)
+	SandboxBuildSnapshots(ctx context.Context, workspaceID, buildID string, now time.Time) ([]store.SandboxBuildSnapshot, error)
 	SetSandboxSnapshotRuntimeID(ctx context.Context, id, runtimeID string) (bool, error)
 	TakeSandboxSnapshotCaptureAttempt(ctx context.Context, id string, maxAttempts int) (int, error)
 	ClaimCreatingSandboxSnapshots(ctx context.Context, now time.Time, hold time.Duration, limit int) ([]store.SandboxSnapshot, error)
@@ -440,11 +442,15 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 	if err != nil {
 		return Snapshot{}, err
 	}
+	sourceBuild, err := s.sourceBuild(ctx, ws, raw.Image.URI)
+	if err != nil {
+		return Snapshot{}, store.MapError(err)
+	}
 	snap, err := s.Snapshots.Store.CreateSandboxSnapshot(ctx, store.NewSandboxSnapshot{
 		WorkspaceID: ws, SandboxGroupID: box.SandboxGroupID, SourceSandboxID: box.ID, SourceRef: raw.ID,
 		Name: req.Name, Kind: store.SandboxSnapshotFilesystem, Plan: string(box.Plan), NetworkPolicy: policy,
 		TimeoutSeconds: box.TimeoutSeconds, IdleTimeoutSeconds: box.IdleTimeoutSeconds, TTLSeconds: ttl,
-		RequestedBy: ownerID(ctx),
+		RequestedBy: ownerID(ctx), SourceBuildID: sourceBuild,
 	}, s.Snapshots.Limits, now)
 	if err != nil {
 		return Snapshot{}, s.snapshotRefusal(err, box)
@@ -459,6 +465,20 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 		log.Printf("sandbox snapshots: record the capture %s of %s: %v", capture.ID, snap.ID, err)
 	}
 	return snapshotView(snap), nil
+}
+
+// sourceBuild is the imported image (its build's sbb- id) a sandbox started
+// from image descends from: that build, or the one the snapshot it was
+// restored from descends from; "" for a template image. A snapshot of the
+// sandbox keeps that image from being deleted, as on Render.
+func (s *Service) sourceBuild(ctx context.Context, ws, image string) (string, error) {
+	if m := importedImage.FindStringSubmatch(image); m != nil {
+		return m[1], nil
+	}
+	if m := restoredImage.FindStringSubmatch(image); m != nil {
+		return s.Snapshots.Store.SandboxSnapshotSourceBuild(ctx, ws, m[1])
+	}
+	return "", nil
 }
 
 func snapshotSourceNotRunning(id string, status Status) error {

@@ -54,8 +54,8 @@ import (
 const (
 	// CodeBuildNotFound is Render's `build_not_found`: no such build in the group.
 	CodeBuildNotFound = "build_not_found"
-	// CodeImageInUse is Render's `image_in_use`: sandboxes still depend on the
-	// build a delete names.
+	// CodeImageInUse is Render's `image_in_use`: sandboxes or snapshots still
+	// depend on the build a delete names.
 	CodeImageInUse = "image_in_use"
 	// CodeInvalidBuildStatus is Render's `invalid_status` on the build list.
 	CodeInvalidBuildStatus = "invalid_status"
@@ -641,8 +641,9 @@ func (s *Service) GetImage(ctx context.Context, groupID, buildID string) (Build,
 // DeleteImage deletes one build of a group, as Render's delete-sandbox-build
 // (w3/m367): it leaves lists and reads, a create can no longer start from it
 // by id or name, its registry image goes, and a repeated delete succeeds.
-// Sandboxes still running or suspended from it keep it: 409 image_in_use,
-// naming up to ten of them. bex has no snapshots, Render's other dependents.
+// What descends from it keeps it: 409 image_in_use, naming up to ten
+// sandboxes still running or suspended and snapshots that have neither expired
+// nor failed, as Render's (w22/025).
 func (s *Service) DeleteImage(ctx context.Context, groupID, buildID string) error {
 	ctx, group, err := s.imageGroup(ctx, groupID, core.RelCanCreate)
 	if err != nil {
@@ -663,9 +664,9 @@ func (s *Service) DeleteImage(ctx context.Context, groupID, buildID string) erro
 	if !deleted {
 		return nil // already deleted: Render answers 204 again
 	}
-	dependents, hidden, err := s.buildDependents(ctx, group.WorkspaceID, buildID)
-	if err == nil && len(dependents)+hidden > 0 {
-		err = imageInUse(buildID, dependents, hidden)
+	dependents, err := s.buildDependents(ctx, group.WorkspaceID, buildID)
+	if err == nil && dependents.count() > 0 {
+		err = imageInUse(buildID, dependents)
 	}
 	if err != nil {
 		if rerr := s.Images.Store.RestoreSandboxBuild(ctx, group.WorkspaceID, group.ID, buildID); rerr != nil {
@@ -681,58 +682,98 @@ func (s *Service) DeleteImage(ctx context.Context, groupID, buildID string) erro
 	return nil
 }
 
-// imageInUse is Render's 409 image_in_use, naming the dependents the caller
-// may see and counting the rest, as a list would hide them.
-func imageInUse(buildID string, dependents []string, hidden int) error {
-	named := strings.Join(dependents, ", ")
-	switch {
-	case named == "":
-		named = fmt.Sprintf("%d of other members", hidden)
-	case hidden > 0:
-		named += fmt.Sprintf(" and %d of other members", hidden)
-	}
-	return core.NewConflictError(CodeImageInUse,
-		fmt.Sprintf("sandboxes that have not terminated still depend on this build: %s; terminate them before deleting it", named),
-		map[string]any{"id": buildID, "dependents": dependents})
+// imageDependents are what keeps a build from being deleted, as many as an
+// image_in_use names: the sandboxes the caller may see, a count of other
+// members' sandboxes, and snapshots, which every member of the group sees.
+type imageDependents struct {
+	sandboxes []string
+	hidden    int
+	snapshots []string
 }
 
-// buildDependents are up to maxImageDependents of the workspace's sandboxes,
-// every member's, that started from the build and have not terminated or
-// errored: suspended ones included, as on Render. dependents are the ones the
-// caller may see; hidden counts the others. OpenSandbox's own list is the
-// authority, not the best-effort records, so a missed record write cannot let
-// a delete pull the image from under a live sandbox.
-func (s *Service) buildDependents(ctx context.Context, ws, buildID string) (dependents []string, hidden int, err error) {
-	if !s.enabled() {
-		return nil, 0, nil
+func (d imageDependents) count() int { return len(d.sandboxes) + d.hidden + len(d.snapshots) }
+
+// imageInUse is Render's 409 image_in_use, naming the dependents the caller
+// may see and counting the rest, as a list would hide them.
+func imageInUse(buildID string, d imageDependents) error {
+	sandboxes := strings.Join(d.sandboxes, ", ")
+	switch {
+	case d.hidden == 0:
+	case sandboxes == "":
+		sandboxes = fmt.Sprintf("%d of other members", d.hidden)
+	default:
+		sandboxes += fmt.Sprintf(" and %d of other members", d.hidden)
 	}
-	key, err := s.workspaceKey(ctx)
-	if err != nil {
-		return nil, 0, err
+	snapshots := strings.Join(d.snapshots, ", ")
+	var message string
+	switch {
+	case snapshots == "":
+		message = fmt.Sprintf("sandboxes that have not terminated still depend on this build: %s; terminate them before deleting it", sandboxes)
+	case sandboxes == "":
+		message = fmt.Sprintf("snapshots that have not expired still depend on this build: %s; delete them, or wait for them to expire, before deleting it", snapshots)
+	default:
+		message = fmt.Sprintf("sandboxes that have not terminated and snapshots that have not expired still depend on this build: sandboxes %s; snapshots %s; "+
+			"terminate the sandboxes and delete the snapshots, or wait for them to expire, before deleting it", sandboxes, snapshots)
 	}
-	raw, err := s.Client.List(ctx, key)
-	if err != nil {
-		return nil, 0, err
-	}
-	visible := s.ownerCheck(ctx, ws)
-	for _, r := range raw {
-		if !validOwnedSandbox(r, ws) || displayImage(r.Image.URI) != buildID || endedLive(r) {
-			continue
-		}
-		ok, err := visible(r.Metadata[metadataOwner])
+	return core.NewConflictError(CodeImageInUse, message,
+		map[string]any{"id": buildID, "dependents": append(slices.Clone(d.sandboxes), d.snapshots...)})
+}
+
+// buildDependents are up to maxImageDependents of what descends from the
+// build, as Render's image_in_use names them (w22/025): the workspace's
+// sandboxes, every member's, that started from it, or from a snapshot that
+// descends from it, and have not terminated or errored, suspended ones
+// included; then its snapshots that have neither expired nor failed, a
+// snapshot of a sandbox restored from an earlier one included. OpenSandbox's
+// own list is the authority on sandboxes, not the best-effort records, so a
+// missed record write cannot let a delete pull the image from under a live
+// sandbox.
+func (s *Service) buildDependents(ctx context.Context, ws, buildID string) (imageDependents, error) {
+	var d imageDependents
+	var held []string
+	origins := map[string]bool{buildID: true} // what a dependent sandbox's image shows
+	if s.Snapshots != nil {
+		snaps, err := s.Snapshots.Store.SandboxBuildSnapshots(ctx, ws, buildID, s.Now())
 		if err != nil {
-			return nil, 0, err
+			return d, store.MapError(err)
 		}
-		if !ok {
-			hidden++
-		} else {
-			dependents = append(dependents, canonicalID(r))
-		}
-		if len(dependents)+hidden == maxImageDependents {
-			break
+		for _, sn := range snaps {
+			origins[sn.ID] = true
+			if sn.Holds {
+				held = append(held, sn.ID)
+			}
 		}
 	}
-	return dependents, hidden, nil
+	if s.enabled() {
+		key, err := s.workspaceKey(ctx)
+		if err != nil {
+			return d, err
+		}
+		raw, err := s.Client.List(ctx, key)
+		if err != nil {
+			return d, err
+		}
+		visible := s.ownerCheck(ctx, ws)
+		for _, r := range raw {
+			if d.count() == maxImageDependents {
+				break
+			}
+			if !validOwnedSandbox(r, ws) || !origins[displayImage(r.Image.URI)] || endedLive(r) {
+				continue
+			}
+			ok, err := visible(r.Metadata[metadataOwner])
+			if err != nil {
+				return d, err
+			}
+			if ok {
+				d.sandboxes = append(d.sandboxes, canonicalID(r))
+			} else {
+				d.hidden++
+			}
+		}
+	}
+	d.snapshots = held[:min(len(held), maxImageDependents-d.count())]
+	return d, nil
 }
 
 // ListImages lists a group's builds newest first, filtered by name and status,

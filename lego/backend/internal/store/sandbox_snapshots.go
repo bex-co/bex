@@ -94,6 +94,9 @@ type SandboxSnapshot struct {
 	RuntimeID *string
 	DeletedAt *time.Time
 	ReapedAt  *time.Time
+	// SourceBuildID is the imported image the snapshot descends from
+	// (NewSandboxSnapshot.SourceBuildID); nil for a template image.
+	SourceBuildID *string
 }
 
 // NewSandboxSnapshot is a capture to record.
@@ -110,6 +113,10 @@ type NewSandboxSnapshot struct {
 	IdleTimeoutSeconds int
 	TTLSeconds         int64
 	RequestedBy        string
+	// SourceBuildID is the imported image (its sbb- build id) the snapshot's
+	// filesystem descends from, which keeps that image from being deleted
+	// while the snapshot lives, as on Render; empty for a template image.
+	SourceBuildID string
 }
 
 // SandboxSnapshotLimits bound captures; a zero field is no limit.
@@ -126,7 +133,7 @@ type SandboxSnapshotLimits struct {
 
 const sandboxSnapshotColumns = `id, workspace_id, sandbox_group_id, source_sandbox_id, source_ref, name, kind, status,
 	plan, network_policy, timeout_seconds, idle_timeout_seconds, ttl_seconds, expires_at, requested_by, requested_at,
-	captured_at, image_digest, size_bytes, error, runtime_id, deleted_at, reaped_at`
+	captured_at, image_digest, size_bytes, error, runtime_id, deleted_at, reaped_at, source_build_id`
 
 // sandboxSnapshotLiveSQL is a snapshot a read still returns at $1: not
 // deleted, not expired.
@@ -141,7 +148,7 @@ func scanSandboxSnapshot(row pgx.Row) (SandboxSnapshot, error) {
 	var s SandboxSnapshot
 	err := row.Scan(&s.ID, &s.WorkspaceID, &s.SandboxGroupID, &s.SourceSandboxID, &s.SourceRef, &s.Name, &s.Kind, &s.Status,
 		&s.Plan, &s.NetworkPolicy, &s.TimeoutSeconds, &s.IdleTimeoutSeconds, &s.TTLSeconds, &s.ExpiresAt, &s.RequestedBy,
-		&s.RequestedAt, &s.CapturedAt, &s.ImageDigest, &s.SizeBytes, &s.Error, &s.RuntimeID, &s.DeletedAt, &s.ReapedAt)
+		&s.RequestedAt, &s.CapturedAt, &s.ImageDigest, &s.SizeBytes, &s.Error, &s.RuntimeID, &s.DeletedAt, &s.ReapedAt, &s.SourceBuildID)
 	return s, err
 }
 
@@ -207,11 +214,13 @@ func (s *PGStore) CreateSandboxSnapshot(ctx context.Context, in NewSandboxSnapsh
 		}
 		snap, err = scanSandboxSnapshot(tx.QueryRow(ctx, `
 			INSERT INTO sandbox_snapshots (id, workspace_id, sandbox_group_id, source_sandbox_id, source_ref, name, kind,
-				plan, network_policy, timeout_seconds, idle_timeout_seconds, ttl_seconds, expires_at, requested_by, requested_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+				plan, network_policy, timeout_seconds, idle_timeout_seconds, ttl_seconds, expires_at, requested_by, requested_at,
+				source_build_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULLIF($16, ''))
 			RETURNING `+sandboxSnapshotColumns,
 			ids.New(ids.SandboxSnapshot), in.WorkspaceID, in.SandboxGroupID, in.SourceSandboxID, in.SourceRef, in.Name, in.Kind,
-			in.Plan, in.NetworkPolicy, in.TimeoutSeconds, in.IdleTimeoutSeconds, in.TTLSeconds, expiresAt, in.RequestedBy, now))
+			in.Plan, in.NetworkPolicy, in.TimeoutSeconds, in.IdleTimeoutSeconds, in.TTLSeconds, expiresAt, in.RequestedBy, now,
+			in.SourceBuildID))
 		return err
 	})
 	var busy *SandboxSnapshotBusyError
@@ -249,6 +258,46 @@ func (s *PGStore) SandboxSnapshots(ctx context.Context, workspaceID, groupID, na
 		  AND ($4 = '' OR name = $4)
 		  AND (COALESCE(cardinality($5::text[]), 0) = 0 OR status = ANY($5))
 		ORDER BY requested_at DESC, id DESC`, now.UTC(), groupID, workspaceID, name, statuses))
+}
+
+// SandboxSnapshotSourceBuild is the imported image (its sbb- build id) the
+// workspace's snapshot id descends from, deleted, expired or failed alike, so
+// a sandbox restored from it passes the lineage on to its own snapshots; ""
+// when it descends from a template image or is not the workspace's.
+func (s *PGStore) SandboxSnapshotSourceBuild(ctx context.Context, workspaceID, id string) (string, error) {
+	var build *string
+	err := s.Pool.QueryRow(ctx, `SELECT source_build_id FROM sandbox_snapshots WHERE id = $1 AND workspace_id = $2`,
+		id, workspaceID).Scan(&build)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && build == nil {
+		return "", nil
+	}
+	if err != nil {
+		return "", classify("sandbox snapshot", err)
+	}
+	return *build, nil
+}
+
+// SandboxBuildSnapshot is one snapshot whose filesystem descends from an
+// imported image.
+type SandboxBuildSnapshot struct {
+	ID string
+	// Holds is whether it still keeps the image from being deleted at the
+	// time asked: Render's "unexpired snapshots that have not failed", which
+	// a deleted one is not either.
+	Holds bool
+}
+
+// SandboxBuildSnapshots are the workspace's snapshots that descend from the
+// build, newest first: those that hold it at now, and the ones that no longer
+// do, from which a sandbox still running may have been restored.
+func (s *PGStore) SandboxBuildSnapshots(ctx context.Context, workspaceID, buildID string, now time.Time) ([]SandboxBuildSnapshot, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, status <> 'failed' AND `+sandboxSnapshotLiveSQL+`
+		FROM sandbox_snapshots WHERE workspace_id = $2 AND source_build_id = $3
+		ORDER BY requested_at DESC, id DESC`, now.UTC(), workspaceID, buildID)
+	if err != nil {
+		return nil, classify("sandbox snapshots", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[SandboxBuildSnapshot])
 }
 
 // NewestAvailableSandboxSnapshot is the group's most recently requested

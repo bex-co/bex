@@ -444,8 +444,33 @@ func (s *conformSandboxStore) CreateSandboxSnapshot(_ context.Context, in store.
 		IdleTimeoutSeconds: in.IdleTimeoutSeconds, TTLSeconds: in.TTLSeconds,
 		ExpiresAt: exp, RequestedBy: in.RequestedBy, RequestedAt: now,
 	}
+	if in.SourceBuildID != "" {
+		snap.SourceBuildID = &in.SourceBuildID
+	}
 	s.snapshots[snap.ID] = snap
 	return snap, nil
+}
+
+func (s *conformSandboxStore) SandboxSnapshotSourceBuild(_ context.Context, ws, id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap, ok := s.snapshots[id]
+	if !ok || snap.WorkspaceID != ws || snap.SourceBuildID == nil {
+		return "", nil
+	}
+	return *snap.SourceBuildID, nil
+}
+
+func (s *conformSandboxStore) SandboxBuildSnapshots(_ context.Context, ws, buildID string, _ time.Time) ([]store.SandboxBuildSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.SandboxBuildSnapshot
+	for _, snap := range s.snapshots {
+		if snap.WorkspaceID == ws && snap.SourceBuildID != nil && *snap.SourceBuildID == buildID {
+			out = append(out, store.SandboxBuildSnapshot{ID: snap.ID, Holds: snap.Status != store.SandboxSnapshotFailed})
+		}
+	}
+	return out, nil
 }
 
 func (s *conformSandboxStore) SandboxSnapshot(_ context.Context, ws, gid, id string, _ time.Time) (store.SandboxSnapshot, error) {

@@ -210,6 +210,14 @@ func (s *stubSnapshotStore) NewestAvailableSandboxSnapshot(context.Context, stri
 	return store.SandboxSnapshot{}, errSnapshotStoreReached
 }
 
+func (s *stubSnapshotStore) SandboxSnapshotSourceBuild(context.Context, string, string) (string, error) {
+	return "", errSnapshotStoreReached
+}
+
+func (s *stubSnapshotStore) SandboxBuildSnapshots(context.Context, string, string, time.Time) ([]store.SandboxBuildSnapshot, error) {
+	return nil, errSnapshotStoreReached
+}
+
 func (s *stubSnapshotStore) SetSandboxSnapshotRuntimeID(context.Context, string, string) (bool, error) {
 	return false, errSnapshotStoreReached
 }

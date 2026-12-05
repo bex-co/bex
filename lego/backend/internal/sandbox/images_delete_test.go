@@ -22,8 +22,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -98,6 +100,97 @@ func TestDeleteImageAsOnRender(t *testing.T) {
 	}
 	if again := f.mustImport(t, fmt.Sprintf(`{"name":"py","sourceImage":%q}`, ref)); again.ID == b.ID {
 		t.Errorf("re-import after delete returned the deleted build %s", b.ID)
+	}
+}
+
+// w22/025: Render's image_in_use also names "unexpired snapshots that have
+// not failed", "snapshots of sandboxes restored from earlier snapshots of the
+// build" included, and so the sandboxes restored from them. Each keeps the
+// image on REST, GraphQL and MCP alike until it ends; a failed or expired
+// snapshot, and one of a template image, keeps nothing.
+func TestSnapshotsKeepTheImageTheyDescendFrom(t *testing.T) {
+	f := newSnapshotFixture(t)
+	gql := newGQLDriver(t, f.svc)
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	b := f.seedBuild(t, "held", store.SandboxBuildSucceeded)
+	buildPath := "/v1/sandbox-groups/" + f.group.ID + "/builds/" + b.ID
+	refusedFor := func(dependent, says string) {
+		t.Helper()
+		code, body := f.do(t, http.MethodDelete, buildPath, "")
+		var refusal struct {
+			Message string `json:"message"`
+			Params  struct {
+				Dependents []string `json:"dependents"`
+			} `json:"params"`
+		}
+		_ = json.Unmarshal([]byte(body), &refusal)
+		if code != http.StatusConflict || errCode(body) != CodeImageInUse || !slices.Equal(refusal.Params.Dependents, []string{dependent}) ||
+			!strings.Contains(refusal.Message, dependent) || !strings.HasPrefix(refusal.Message, says) {
+			t.Fatalf("delete = %d %s, want 409 %s naming only %s and saying %q", code, body, CodeImageInUse, dependent, says)
+		}
+		if out := gql.run("deleteSandboxImage", `mutation($g: String!, $id: String!) { deleteSandboxImage(sandboxGroupId: $g, id: $id) }`,
+			map[string]any{"g": f.group.ID, "id": b.ID}); out.Code != CodeImageInUse {
+			t.Fatalf("GraphQL delete while %s lives = %+v, want %s", dependent, out, CodeImageInUse)
+		}
+		if out := mcpd.call("delete_sandbox_image", map[string]any{"sandboxGroupId": f.group.ID, "id": b.ID}); out.Code != CodeImageInUse {
+			t.Fatalf("MCP delete while %s lives = %+v, want %s", dependent, out, CodeImageInUse)
+		}
+	}
+	const bySandboxes, bySnapshots = "sandboxes that have not terminated", "snapshots that have not expired"
+
+	source := f.sandbox(t, fmt.Sprintf(`"buildId":%q`, b.ID))
+	first, _ := f.available(t, source.ID, `{"kind":"filesystem"}`)
+	broken := f.mustCapture(t, source.ID, `{"kind":"filesystem"}`)
+	f.os.settleCapture(*f.row(t, broken.ID).RuntimeID, osSnapshotFailed)
+	f.sweep(t)
+	f.available(t, f.sandbox(t, "").ID, `{"kind":"filesystem"}`)
+	f.terminate(t, source.ID)
+	refusedFor(first.ID, bySnapshots)
+
+	// A sandbox restored from it keeps the image once the snapshot is deleted.
+	code, out := f.restore(t, fmt.Sprintf(`"snapshotId":%q`, first.ID))
+	var restored Sandbox
+	if err := json.Unmarshal([]byte(out), &restored); code != http.StatusCreated || err != nil {
+		t.Fatalf("restore = %d %s", code, out)
+	}
+	if code, out := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+f.group.ID+"/snapshots/"+first.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("delete %s = %d %s", first.ID, code, out)
+	}
+	refusedFor(restored.ID, bySandboxes)
+
+	// So does that sandbox's own snapshot once the sandbox has terminated,
+	// until it expires.
+	second, _ := f.available(t, restored.ID, `{"kind":"filesystem","ttlSeconds":3600}`)
+	f.terminate(t, restored.ID)
+	refusedFor(second.ID, bySnapshots)
+	f.now = f.now.Add(2 * time.Hour)
+	if code, out := f.do(t, http.MethodDelete, buildPath, ""); code != http.StatusNoContent {
+		t.Fatalf("delete once every snapshot of it expired or failed = %d %s, want 204", code, out)
+	}
+}
+
+// The refusal says what keeps the image and what to do about it: Render's
+// "Terminate the sandboxes and delete the snapshots, or wait for them to
+// expire".
+func TestImageInUseNamesSandboxesThenSnapshots(t *testing.T) {
+	for _, tc := range []struct {
+		d    imageDependents
+		want string
+	}{
+		{imageDependents{sandboxes: []string{"sbx-a", "sbx-b"}},
+			"sandboxes that have not terminated still depend on this build: sbx-a, sbx-b; terminate them before deleting it"},
+		{imageDependents{hidden: 2},
+			"sandboxes that have not terminated still depend on this build: 2 of other members; terminate them before deleting it"},
+		{imageDependents{snapshots: []string{"snp-a"}},
+			"snapshots that have not expired still depend on this build: snp-a; delete them, or wait for them to expire, before deleting it"},
+		{imageDependents{sandboxes: []string{"sbx-a"}, hidden: 1, snapshots: []string{"snp-a", "snp-b"}},
+			"sandboxes that have not terminated and snapshots that have not expired still depend on this build: sandboxes sbx-a and 1 of other members; " +
+				"snapshots snp-a, snp-b; terminate the sandboxes and delete the snapshots, or wait for them to expire, before deleting it"},
+	} {
+		err := imageInUse("sbb-x", tc.d)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("imageInUse(%+v) = %v, want %q", tc.d, err, tc.want)
+		}
 	}
 }
 

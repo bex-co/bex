@@ -300,7 +300,11 @@ Render's sandbox builds are imported images: `render sandbox-groups images impor
 - **Delete (w3/m367).** Render's `delete-sandbox-build` (round 7, 2026-11-13) is served on REST, GraphQL `deleteSandboxImage` and MCP `delete_sandbox_image`.
   - The build is marked deleted. It leaves lists, reads, the create by id or name, the dedupe and the storage gauge, and its registry image is deleted.
   - A repeat answers 204, as Render documents. An import still running stops.
-  - `409 image_in_use` names up to ten sandboxes, from OpenSandbox's own list, that started from it and have not terminated or errored, suspended ones included. bex has no snapshots, Render's other dependents.
+  - `409 image_in_use` names up to ten sandboxes, from OpenSandbox's own list, that started from it and have not terminated or errored, suspended ones included.
+  - **Snapshots keep it too (w22/025, 2026-12-04).** Render's pinned 409 (round 8) reads: "Sandboxes that have not terminated or errored, or unexpired snapshots that have not failed, still depend on this build. This includes suspended sandboxes and snapshots of sandboxes restored from earlier snapshots of the build. The error message lists up to 10 dependencies." A bex filesystem snapshot is a full copy and would survive the image, but parity comes first ([ADR008](ADR008-vision.md#render-parity-first)), so a capture records the build its filesystem descends from (`sandbox_snapshots.source_build_id`): the source sandbox's build, or the one the snapshot it was restored from descends from. Migration 0365 fills it for earlier snapshots from their source sandboxes' records.
+    - Dependents are, in this order and ten at most: the sandboxes, then the snapshots that are creating or available and have not expired. A deleted, expired or failed snapshot keeps nothing.
+    - A sandbox restored from a snapshot that descends from the image is a dependent too, even after that snapshot is deleted. Render does not say so in words; it follows from the snapshots of such a sandbox being dependents.
+    - The message says what to do: "terminate the sandboxes and delete the snapshots, or wait for them to expire". `TestSnapshotsKeepTheImageTheyDescendFrom` drives it on REST, GraphQL and MCP.
 - **Failure codes (w3/m367).** A failed build carries Render's `failureCode` beside `failureReason`, from Render's SDK enum:
   - `image_access_denied`, `image_not_found` or `image_pull_failed` for the source registry's refusal;
   - `deadline_exceeded` for the import timeout;
