@@ -130,6 +130,7 @@ lego/operator/config/egress-meter/daemonset.yaml	controller:latest	same manager 
 lego/operator/config/listener-reader/daemonset.yaml	controller:latest	same manager image, /listener-reader entrypoint; rewritten by the same kustomize edit (w6/m530)
 lego/operator/config/drain-guard/deployment.yaml	controller:latest	same manager image, /drain-guard entrypoint; rewritten by the same kustomize edit (config/prod)
 lego/operator/config/image-pull-proxy/deployment.yaml	controller:latest	same manager image, /image-pull-proxy entrypoint; rewritten by the same kustomize edit (config/prod, w4/m717)
+lego/operator/config/node-fence/deployment.yaml	controller:latest	same manager image, /node-fence entrypoint; rewritten by the same kustomize edit (config/prod, w10/m779)
 dashboard/deploy/deployment.yaml	dashboard:latest	kustomize `images:` placeholder — deploy/gitops/base/dashboard.yaml rewrites it to the dashboard digest deploy.yml pushed
 deploy/opensandbox/server-in-cluster.yaml	opensandbox-server:0.2.2	kustomize `images:` placeholder — deploy/opensandbox/kustomization.yaml carries the digest
 lego/operator/config/samples/app_v1alpha1_app.yaml	traefik/whoami	sample App CR: a TENANT's image choice in documentation, not an image bex resolves

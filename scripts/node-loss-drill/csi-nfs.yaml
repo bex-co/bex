@@ -129,15 +129,15 @@ spec:
           effect: NoSchedule
       containers:
         - name: csi-provisioner
-          image: registry.k8s.io/sig-storage/csi-provisioner:v5.2.0
+          image: registry.k8s.io/sig-storage/csi-provisioner:v5.2.0@sha256:d5e46da8aff7d73d6f00c761dae94472bcda6e78f4f17b3802dc89d44de0111b
           args: ["-v=2", "--csi-address=/csi/csi.sock", "--leader-election", "--leader-election-namespace=bex-drill-csi"]
           volumeMounts: [{ name: socket-dir, mountPath: /csi }]
         - name: csi-attacher
-          image: registry.k8s.io/sig-storage/csi-attacher:v4.8.1
+          image: registry.k8s.io/sig-storage/csi-attacher:v4.8.1@sha256:69888dba58159c8bc0d7c092b9fb97900c9ca8710d088b0b7ea7bd9052df86f6
           args: ["-v=2", "--csi-address=/csi/csi.sock", "--leader-election", "--leader-election-namespace=bex-drill-csi"]
           volumeMounts: [{ name: socket-dir, mountPath: /csi }]
         - name: nfs
-          image: registry.k8s.io/sig-storage/nfsplugin:v4.11.0
+          image: registry.k8s.io/sig-storage/nfsplugin:v4.11.0@sha256:ce5b5ccd5eb099dfa2271f771c2dbcb7b51e0670e03a535834855521a2adc791
           args: ["-v=2", "--nodeid=$(NODE_ID)", "--endpoint=unix:///csi/csi.sock"]
           env:
             - name: NODE_ID
@@ -175,13 +175,13 @@ spec:
         - operator: Exists
       containers:
         - name: node-driver-registrar
-          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0@sha256:d7138bcc3aa5f267403d45ad4292c95397e421ea17a0035888850f424c7de25d
           args: ["--v=2", "--csi-address=/csi/csi.sock", "--kubelet-registration-path=/var/lib/kubelet/plugins/csi-nfsplugin/csi.sock"]
           volumeMounts:
             - { name: socket-dir, mountPath: /csi }
             - { name: registration-dir, mountPath: /registration }
         - name: nfs
-          image: registry.k8s.io/sig-storage/nfsplugin:v4.11.0
+          image: registry.k8s.io/sig-storage/nfsplugin:v4.11.0@sha256:ce5b5ccd5eb099dfa2271f771c2dbcb7b51e0670e03a535834855521a2adc791
           args: ["-v=2", "--nodeid=$(NODE_ID)", "--endpoint=unix:///csi/csi.sock"]
           env:
             - name: NODE_ID

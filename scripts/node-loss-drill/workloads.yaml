@@ -57,7 +57,7 @@ spec:
                 matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
       containers:
         - name: web
-          image: traefik/whoami:v1.10.3
+          image: traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c
           ports: [{ containerPort: 80 }]
           readinessProbe: { httpGet: { path: /, port: 80 }, periodSeconds: 2 }
 ---
@@ -96,7 +96,7 @@ spec:
                 matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
       containers:
         - name: worker
-          image: busybox:1.37
+          image: busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
           command: ["sh", "-c", "touch /tmp/ready && exec sleep 2147483647"]
           readinessProbe: { exec: { command: ["cat", "/tmp/ready"] }, periodSeconds: 2 }
 ---
@@ -134,7 +134,7 @@ spec:
                 matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
       containers:
         - name: disk
-          image: busybox:1.37
+          image: busybox:1.37@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
           # Serves the volume's own file, so an answer proves the volume is mounted.
           command: ["sh", "-c", "[ -f /data/index.html ] || echo disk > /data/index.html; exec httpd -f -p 80 -h /data"]
           ports: [{ containerPort: 80 }]
@@ -178,7 +178,7 @@ spec:
                 matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
       containers:
         - name: valkey
-          image: valkey/valkey:8.1-alpine
+          image: valkey/valkey:8.1-alpine@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7
           args: ["--appendonly", "yes", "--dir", "/data"]
           ports: [{ containerPort: 6379 }]
           readinessProbe: { exec: { command: ["valkey-cli", "ping"] }, periodSeconds: 2 }
@@ -259,7 +259,7 @@ spec:
                 matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
       containers:
         - name: zot
-          image: ghcr.io/project-zot/zot:v2.1.22
+          image: ghcr.io/project-zot/zot:v2.1.22@sha256:96cda11459ce6f8c60da3b03f03e9f67fd11b3ae2d82c4c04c92b3c608996080
           ports: [{ containerPort: 5000 }]
           readinessProbe: { httpGet: { path: /v2/, port: 5000 }, periodSeconds: 2 }
           volumeMounts: [{ name: data, mountPath: /var/lib/registry }]
@@ -298,7 +298,7 @@ spec:
       tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
       containers:
         - name: prober
-          image: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
+          image: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie@sha256:48a0038fdd9672d12853d5300666b2592f97f9d34a993ea42e3ecb5a9a5e43e3
           env:
             - { name: PG_PASSWORD, valueFrom: { secretKeyRef: { name: pg-app, key: password } } }
             - { name: PGHA_PASSWORD, valueFrom: { secretKeyRef: { name: pg-ha-app, key: password } } }
