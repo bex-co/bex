@@ -216,6 +216,10 @@ type Images struct {
 	// nil leaves them, as a deployment without the reaper credential does.
 	Reaper ImageDeleter
 
+	// uploadChunk is the most one request writes to the sandbox registry (0:
+	// defaultUploadChunk). Tests shrink it.
+	uploadChunk int
+
 	workersOnce sync.Once
 	workers     chan struct{}
 	tenants     workspaceSlots
@@ -1164,17 +1168,22 @@ func (im *Images) copy(ctx context.Context, b store.SandboxBuild, ref name.Diges
 	return digest.String(), size, err
 }
 
-// registryOptions reach the sandbox registry with the importer's credential.
+// registryOptions reach the sandbox registry with the importer's credential,
+// and write each blob in chunks no Zot read deadline cuts (chunkedUploads).
 func (im *Images) registryOptions(ctx context.Context) ([]remote.Option, error) {
 	user, password, err := im.Registry.credentials(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("the sandbox registry credential is unavailable: %w", err)
 	}
-	opts := []remote.Option{remote.WithContext(ctx), remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: user, Password: password}))}
+	base := remote.DefaultTransport
 	if im.Registry.HTTP != nil && im.Registry.HTTP.Transport != nil {
-		opts = append(opts, remote.WithTransport(im.Registry.HTTP.Transport))
+		base = im.Registry.HTTP.Transport
 	}
-	return opts, nil
+	return []remote.Option{
+		remote.WithContext(ctx),
+		remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: user, Password: password})),
+		remote.WithTransport(chunkedUploads{next: base, chunk: cmp.Or(im.uploadChunk, defaultUploadChunk)}),
+	}, nil
 }
 
 // snapshotImage is the newest image a paused sandbox committed, and its
