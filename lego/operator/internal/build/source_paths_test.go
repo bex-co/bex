@@ -26,9 +26,9 @@ import (
 
 // runSourceChecks executes the clone script's post-checkout path checks (the
 // real script text) against a fake checkout rooted at dir, at commit
-// e88c7e33. A refusal's termination message must be exactly what it said: the
-// kubelet would otherwise fall back to the log's tail, which opens with
-// Render's clone lines (w6/m771).
+// e88c7e33. A refusal's termination message must be exactly what it said,
+// each `==> ` marker dropped (w6/219): the kubelet would otherwise fall back
+// to the log's tail, which opens with Render's clone lines (w6/m771).
 func runSourceChecks(t *testing.T, o Options, dir string) (string, int) {
 	t.Helper()
 	c := buildCloneContainer(o, "git")
@@ -53,11 +53,20 @@ func runSourceChecks(t *testing.T, o Options, dir string) (string, int) {
 	}
 	said := strings.TrimSpace(string(out))
 	if code != 0 {
-		if written, _ := os.ReadFile(message); strings.TrimSpace(string(written)) != said {
-			t.Errorf("termination message %q, want what the refusal said, %q", written, said)
+		if written, _ := os.ReadFile(message); strings.TrimSpace(string(written)) != unmarked(said) {
+			t.Errorf("termination message %q, want what the refusal said, %q", written, unmarked(said))
 		}
 	}
 	return said, code
+}
+
+// unmarked is out with each line's plain `==> ` marker dropped.
+func unmarked(out string) string {
+	lines := strings.Split(out, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimPrefix(line, plainMarker)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // w8/053: a missing root directory, Docker context or Dockerfile fails the
@@ -83,13 +92,12 @@ func TestCloneRefusesMissingSourcePaths(t *testing.T) {
 		o    Options
 		want string
 	}{
-		{Options{Builder: BuilderNative, RootDir: "examples/no-such-dir"}, `the root directory "examples/no-such-dir" does not exist in the repository at "e88c7e33"`},
 		{Options{Builder: BuilderDockerfile, RootDir: "examples/app", DockerContext: "nope"}, `the Docker build context "nope" does not exist`},
 		// A Dockerfile path that names a directory keeps bex's sentence: Render's
 		// log for it is only quoted with its path elided (w8/404).
 		{Options{Builder: BuilderDockerfile, RootDir: "examples", DockerfilePath: "app"}, `the Dockerfile "examples/app" does not exist`},
 		// Traversal stays inside the checkout: "../../etc" is the repo's "etc".
-		{Options{Builder: BuilderNative, RootDir: "../../etc"}, `the root directory "etc" does not exist`},
+		{Options{Builder: BuilderNative, RootDir: "../../etc"}, `Root directory "etc" does not exist`},
 	}
 	for _, tc := range refused {
 		out, code := runSourceChecks(t, tc.o, dir)
@@ -102,6 +110,49 @@ func TestCloneRefusesMissingSourcePaths(t *testing.T) {
 		if e.Name == "BEX_DOCKERFILE" {
 			t.Error("buildpack build checks for a Dockerfile")
 		}
+	}
+}
+
+// w6/219: a root directory the checkout does not hold fails the clone step as
+// tenant input in Render's line, right after `==> Checking out commit`, naming
+// the directory as configured (emmatheo/agentsettle#1, archdex-art/CodeGraph#30,
+// a Docker service). A native build then reads the line Render's native
+// builder writes when its cd fails (officechbusinessservices-creator/
+// CompliCore#10, nickmora38-blip/My-CRM#16); a Docker build's is not observed.
+// The failure reason carries both, the sentence without its marker, and no
+// bex sentence.
+func TestCloneFailsAMissingRootDirectoryInRendersLines(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(dir, "examples", "app"), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "examples", "file"), []byte("x\n"), 0o644))
+	const verify = `" does not exist. Verify the Root Directory configured in your service settings.`
+	for _, tc := range []struct {
+		o    Options
+		want string
+	}{
+		{Options{Builder: BuilderNative, RootDir: "backend"}, "==> Root directory \"backend" + verify + "\n" +
+			"builder.sh: line 51: cd: /opt/render/project/src/backend: No such file or directory"},
+		{Options{Builder: BuilderNative, RootDir: "./examples/nope/"}, "==> Root directory \"examples/nope" + verify + "\n" +
+			"builder.sh: line 51: cd: /opt/render/project/src/examples/nope: No such file or directory"},
+		{Options{Builder: BuilderNative, RootDir: "examples/file"}, "==> Root directory \"examples/file" + verify + "\n" +
+			"builder.sh: line 51: cd: /opt/render/project/src/examples/file: No such file or directory"},
+		{Options{Builder: BuilderDockerfile, RootDir: "app"}, "==> Root directory \"app" + verify},
+		{Options{Builder: BuilderBuildpack, RootDir: "app"}, "==> Root directory \"app" + verify},
+	} {
+		out, code := runSourceChecks(t, tc.o, dir)
+		if code != ExitTenantError || out != tc.want {
+			t.Errorf("%s rootDir %q: exit %d\n%s\nwant ExitTenantError with\n%s", tc.o.Builder, tc.o.RootDir, code, out, tc.want)
+		}
+		if tail := failureTail(buildkitFailureSummary(unmarked(out))); tail != strings.TrimPrefix(tc.want, plainMarker) {
+			t.Errorf("%s rootDir %q: failure tail %q", tc.o.Builder, tc.o.RootDir, tail)
+		}
+	}
+	// The refusal comes straight after the checkout line, before any other
+	// source check (a Dockerfile under a missing root is missing too).
+	script := buildCloneContainer(Options{Builder: BuilderDockerfile, RootDir: "app"}, "git").Args[0]
+	checkout, root, dockerfile := strings.Index(script, checkedOutLine), strings.Index(script, "Root directory"), strings.Index(script, "BEX_DOCKERFILE_PATH")
+	if checkout < 0 || root < checkout || dockerfile < root {
+		t.Errorf("the root directory check is not the first source check after the checkout line:\n%s", script)
 	}
 }
 

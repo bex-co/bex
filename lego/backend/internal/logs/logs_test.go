@@ -1148,7 +1148,9 @@ func TestTerminalLinesCloseARolloutTimeoutAsRendersDo(t *testing.T) {
 // not observed keeps bex's line with its cause: a build that timed out, hit an
 // infrastructure fault or never started, a pre-deploy failure, an image pull
 // failure and an out-of-memory kill. A static site's publish Job writes no
-// build log, so its missing publish directory's line comes first (w8/395).
+// build log, so its missing publish directory's line comes first (w8/395), as
+// do a missing root directory's two lines, the builder's with no marker
+// (w6/219).
 func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 	exit := func(code int32) *int32 { return &code }
 	rendersBuildFailed := []string{"==> Build failed 😞", rendersTroubleshoot}
@@ -1179,6 +1181,13 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 			FailureReason: "build failed in the publish step:\nPublish directory nope does not exist!"},
 			append([]string{"==> Publish directory nope does not exist!"}, rendersBuildFailed...)},
 		{"a publish's root directory that does not exist", DeployProgress{Status: "build_failed",
+			FailureReason: "build failed in the publish step:\n" + renderlog.MissingRootDirectory("nope") + "\n" + renderlog.RootDirectoryCdFailure("nope")},
+			append([]string{
+				`==> Root directory "nope" does not exist. Verify the Root Directory configured in your service settings.`,
+				"builder.sh: line 51: cd: /opt/render/project/src/nope: No such file or directory",
+			}, rendersBuildFailed...)},
+		// A row an operator recorded before w6/219 keeps the line it closed with.
+		{"an older publish's root directory that does not exist", DeployProgress{Status: "build_failed",
 			FailureReason: `the publish directory "nope/dist" does not exist in the repository at "main"`},
 			[]string{`==> Build failed: the publish directory "nope/dist" does not exist in the repository at "main"`}},
 		{"an infrastructure fault", DeployProgress{Status: "build_failed", FailureReason: infra}, []string{"==> Build failed: " + infra}},
@@ -1233,6 +1242,50 @@ func TestNoBuildPublishFailureReadsAsRendersLog(t *testing.T) {
 		"==> Build queued",
 		"==> Building from https://github.com/x/site@abc1234",
 		"==> Publish directory nope does not exist!",
+		"==> Build failed 😞",
+		rendersTroubleshoot,
+	}
+	got := make([]string, len(entries))
+	for i, e := range entries {
+		got[i] = e.Message
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("build log = %q, want %q", got, want)
+	}
+}
+
+// TestNoBuildPublishOfAMissingRootDirectoryReadsAsRendersLog is w6/219
+// through a read: a static site with no build command whose root directory
+// does not exist reads Render's clone lines, then its root directory line and
+// its builder's (officechbusinessservices-creator/CompliCore#10), then the
+// verdict and troubleshooting line, oldest first, with no `Empty build
+// command` (Render's build stops before it) and no bex sentence.
+func TestNoBuildPublishOfAMissingRootDirectoryReadsAsRendersLog(t *testing.T) {
+	const commit = "4b399e3bd8e0af88da4a16bd20bcb827e78dda3b"
+	app := sampleApp("site")
+	app.Spec.Type, app.Spec.Repo = appv1alpha1.TypeStaticSite, "https://github.com/x/site"
+	svc := newService(nil, app)
+	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+	failed := inFlightDeploy()
+	failed.Status, failed.Built, failed.Commit, failed.Repo, failed.Branch = "build_failed", true, commit, app.Spec.Repo, "main"
+	failed.CloneLines = appv1alpha1.CloneLinesNarration
+	failed.FailureReason = appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep,
+		renderlog.MissingRootDirectory("backend")+"\n"+renderlog.RootDirectoryCdFailure("backend"))
+	failed.FinishedAt = failed.StartedAt.Add(20 * time.Second)
+	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+		return []DeployProgress{failed}, nil
+	}
+	entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "site", Types: []string{LogTypeBuild},
+		Since: failed.CreatedAt, End: failed.FinishedAt})
+	if err != nil {
+		t.Fatalf("QueryLogs: %v", err)
+	}
+	want := []string{
+		"==> Build queued",
+		renderlog.BuildShell.Line("Cloning from https://github.com/x/site"),
+		renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main"),
+		`==> Root directory "backend" does not exist. Verify the Root Directory configured in your service settings.`,
+		"builder.sh: line 51: cd: /opt/render/project/src/backend: No such file or directory",
 		"==> Build failed 😞",
 		rendersTroubleshoot,
 	}

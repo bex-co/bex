@@ -33,7 +33,8 @@ import (
 // older operator built keeps the line it always had. w6/m782: once a direct
 // publish's clone checked out, Render's `==> Empty build command; skipping
 // build` follows, before the publish step's failure or the live line; a
-// clone still running, a fetch failure, a cancel and a build write none.
+// clone still running, a fetch failure, a cancel, a build and a root
+// directory the checkout did not hold (w6/219) write none.
 func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	const (
 		repo   = "https://github.com/bex-co/hello-go.git"
@@ -44,6 +45,7 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	checkout := renderlog.BuildShell.Line("Checking out commit " + commit + " in branch main")
 	empty := "\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mEmpty build command; skipping build\x1b(B\x1b[m"
 	missingDir := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory dist does not exist!")
+	missingRoot := appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, renderlog.MissingRootDirectory("web")+"\n"+renderlog.RootDirectoryCdFailure("web"))
 	row := func(writer, status, reason, sha string) DeployProgress {
 		d := DeployProgress{ID: "dep-1", Status: status, Built: true, Repo: repo, Branch: "main", Commit: sha,
 			CreatedAt: base, StartedAt: base.Add(2 * time.Second), CloneLines: writer, FailureReason: reason}
@@ -70,6 +72,8 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			row(appv1alpha1.CloneLinesNarration, "live", "", commit), []string{cloning, checkout, empty}},
 		"a direct publish missing its publish directory": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "build_failed", missingDir, commit), []string{cloning, checkout, empty}},
+		"a direct publish missing its root directory": {appv1alpha1.TypeStaticSite,
+			row(appv1alpha1.CloneLinesNarration, "build_failed", missingRoot, commit), []string{cloning, checkout}},
 		"a direct publish since replaced": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "deactivated", "", commit), []string{cloning, checkout, empty}},
 		"a direct publish that could not fetch": {appv1alpha1.TypeStaticSite,
@@ -110,6 +114,9 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 				if at(lines, checkout) > at(lines, empty) || at(lines, empty) > at(lines, "==> Publish directory dist does not exist!") {
 					t.Fatalf("the checkout, then the empty build command line, must come before the publish step's failure: %q", lines)
 				}
+			}
+			if tc.d.FailureReason == missingRoot && at(lines, checkout) > at(lines, "==> "+renderlog.MissingRootDirectory("web")) {
+				t.Fatalf("the root directory line must come after the checkout: %q", lines)
 			}
 			if tc.d.Status == "live" && slices.Contains(tc.want, empty) && at(lines, empty) > at(lines, "==> Your site is live 🎉") {
 				t.Fatalf("the empty build command line must come before the live line: %q", lines)

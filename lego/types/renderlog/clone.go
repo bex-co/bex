@@ -25,7 +25,8 @@ import "strings"
 // access no longer reaches first reads LostRepoAccess, plain until a capture
 // shows its codes (w32/085). The build pod's clone step writes these lines,
 // and the deploy log writes them for a static site's direct publish, whose
-// output no build log carries; both take the words from here.
+// output no build log carries; both take the words from here, and so do
+// both refusals of a root directory that does not exist.
 
 // LostRepoAccess is Render's notice before `==> Cloning from` when it clones
 // a repository its GitHub access no longer reaches anonymously
@@ -39,6 +40,44 @@ func CloningFrom(url string) string { return "Cloning from " + url }
 // clone checked out, and the branch the service deploys.
 func CheckingOutCommit(commit, branch string) string {
 	return "Checking out commit " + commit + " in branch " + branch
+}
+
+// MissingRootDirectory is Render's line for a root directory the checkout
+// does not hold, right after `==> Checking out commit` (w6/219), naming dir as
+// configured. It is plain until a capture shows its codes (w32/085). Native
+// builds and static sites then read RootDirectoryCdFailure
+// (officechbusinessservices-creator/CompliCore#10, nickmora38-blip/My-CRM#16);
+// a Docker build's next line is not observed (archdex-art/CodeGraph#30).
+func MissingRootDirectory(dir string) string {
+	return missingRootDirectoryHead + dir + missingRootDirectoryEnd
+}
+
+const (
+	missingRootDirectoryHead = `Root directory "`
+	missingRootDirectoryEnd  = `" does not exist. Verify the Root Directory configured in your service settings.`
+)
+
+// IsMissingRootDirectory reports a MissingRootDirectory line, its marker
+// dropped.
+func IsMissingRootDirectory(line string) bool {
+	line = strings.TrimSpace(line)
+	return strings.HasPrefix(line, missingRootDirectoryHead) && strings.HasSuffix(line, missingRootDirectoryEnd)
+}
+
+// rootDirectoryCdHead opens RootDirectoryCdFailure: Render's native builder's
+// own shell error, with no `==>` marker.
+const rootDirectoryCdHead = "builder.sh: line 51: cd: "
+
+// RootDirectoryCdFailure is the line Render's native builder writes after
+// MissingRootDirectory, when its `cd` into dir under the checkout fails.
+func RootDirectoryCdFailure(dir string) string {
+	return rootDirectoryCdHead + "/opt/render/project/src/" + dir + ": No such file or directory"
+}
+
+// IsBuilderOutput reports a line Render's builder writes itself, which its
+// log shows with no `==>` marker: RootDirectoryCdFailure.
+func IsBuilderOutput(line string) bool {
+	return strings.HasPrefix(strings.TrimSpace(line), rootDirectoryCdHead)
 }
 
 // CloneURL is the address `==> Cloning from` names for repo: its https form,

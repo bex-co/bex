@@ -18,6 +18,35 @@ package renderlog
 
 import "testing"
 
+// w6/219: a root directory the checkout does not hold reads as Render's logs
+// show it (officechbusinessservices-creator/CompliCore#10, 2026-02-28), and
+// the builder's own line is told apart from a `==>` line.
+func TestMissingRootDirectoryReadsAsRendersLog(t *testing.T) {
+	const (
+		line = `Root directory "backend" does not exist. Verify the Root Directory configured in your service settings.`
+		cd   = "builder.sh: line 51: cd: /opt/render/project/src/backend: No such file or directory"
+	)
+	if got := MissingRootDirectory("backend"); got != line {
+		t.Errorf("MissingRootDirectory = %q, want %q", got, line)
+	}
+	if got := RootDirectoryCdFailure("backend"); got != cd {
+		t.Errorf("RootDirectoryCdFailure = %q, want %q", got, cd)
+	}
+	for _, s := range []string{line, " " + line + "\n", MissingRootDirectory(`apps/we"b`)} {
+		if !IsMissingRootDirectory(s) {
+			t.Errorf("IsMissingRootDirectory(%q) = false", s)
+		}
+	}
+	for _, s := range []string{"==> " + line, cd, "Publish directory dist does not exist!", `the root directory "backend" does not exist`} {
+		if IsMissingRootDirectory(s) {
+			t.Errorf("IsMissingRootDirectory(%q) = true", s)
+		}
+	}
+	if !IsBuilderOutput(cd) || IsBuilderOutput(line) || IsBuilderOutput("==> Publish directory dist does not exist!") {
+		t.Error("IsBuilderOutput tells the builder's line from a `==>` line wrongly")
+	}
+}
+
 // w6/m771: `==> Cloning from` names the repository as Render's logs do, the
 // https address with no credentials and no `.git`, whatever form the service
 // saved it in.

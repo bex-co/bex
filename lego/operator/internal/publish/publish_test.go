@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -726,10 +727,10 @@ func TestCloneStepsExplainTheirOwnFailures(t *testing.T) {
 
 	// Every step that can fail on the tenant's own input routes through fail().
 	for _, frag := range []string{
-		`fail() { printf '%s\n' "$2" > /dev/termination-log; exit "$1"; }`,
+		`fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; exit "$fail_code"; }`,
 		`fetch -q --depth 1 origin -- "$REF" || fail 66`,
 		`checkout -q FETCH_HEAD || fail $?`,
-		`cd "/work/$ROOT_DIR" || fail 66`,
+		`cd "/work/$ROOT_DIR" || fail 65`,
 		`cd "/work/$SRC_DIR" || fail 65`,
 		`cp -a . /out/ || fail $?`,
 	} {
@@ -738,11 +739,11 @@ func TestCloneStepsExplainTheirOwnFailures(t *testing.T) {
 		}
 	}
 	// A missing publish directory reads as Render's sentence, naming the path
-	// as configured (w8/395); a missing root directory keeps bex's sentence,
-	// naming the directory and the ref.
+	// as configured (w8/395), and a missing root directory as Render's line
+	// and its builder's (w6/219).
 	for _, frag := range []string{
 		`fail 65 "Publish directory $PUBLISH_PATH does not exist!"`,
-		`the publish directory \"$SRC_DIR\" does not exist in the repository at \"$REF\"`,
+		`fail 65 "Root directory \"$ROOT_DIR\" does not exist. Verify the Root Directory configured in your service settings." "builder.sh: line 51: cd: /opt/render/project/src/$ROOT_DIR: No such file or directory"`,
 	} {
 		if !strings.Contains(script, frag) {
 			t.Errorf("clone script does not explain a missing directory with %q:\n%s", frag, script)
@@ -901,8 +902,8 @@ func addJobPod(t *testing.T, cl client.Client, job *batchv1.Job, name, node stri
 // deploy closes build_failed; a platform fault keeps its diagnostic prefix and
 // stays an update failure. Since w8/395 it reads as the build's own failure,
 // with Render's sentence as the publish step's output, so the deploy's log
-// closes as Render's does; the clone's other user-source failures keep their
-// bare sentence.
+// closes as Render's does, and since w6/219 so does a missing root directory;
+// the clone's other user-source failures keep their bare sentence.
 func TestMissingPublishDirectoryIsAUserSourceError(t *testing.T) {
 	const missing = "Publish directory dist does not exist!"
 	for _, container := range []string{cloneStep, "extract"} {
@@ -912,9 +913,14 @@ func TestMissingPublishDirectoryIsAUserSourceError(t *testing.T) {
 			t.Errorf("%s: observation = %+v, want the publish step's build failure saying %q, flagged as a user error", container, obs, missing)
 		}
 	}
-	const said = `the publish directory "nope/dist" does not exist in the repository at "ad13122c"`
+	root := renderlog.MissingRootDirectory("nope") + "\n" + renderlog.RootDirectoryCdFailure("nope")
+	obs := failedPublishObservation(t, cloneStep, missingDirectoryExit, root+"\n")
+	if output, ok := appv1alpha1.PublishOutput(obs.Message); !obs.UserError || !appv1alpha1.IsBuildFailed(obs.Message) || !ok || output != root {
+		t.Errorf("missing root directory: observation = %+v, want the publish step's build failure saying %q, flagged as a user error", obs, root)
+	}
+	const said = `could not fetch "nope" from this service's repository — check that the branch or commit exists and that bex still has access to the repo`
 	if obs := failedPublishObservation(t, cloneStep, userSourceExit, said); !obs.UserError || obs.Message != said {
-		t.Errorf("missing root directory: observation = %+v, want the bare message flagged as a user error", obs)
+		t.Errorf("unfetchable ref: observation = %+v, want the bare message flagged as a user error", obs)
 	}
 	upload := failedPublishObservation(t, "upload", 1, "")
 	if upload.UserError || !strings.HasPrefix(upload.Message, "upload: ") || !strings.Contains(upload.Message, "(exit 1)") {

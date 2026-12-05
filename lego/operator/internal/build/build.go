@@ -2152,12 +2152,14 @@ var cloneSubmodules = execution.GitSubmoduleUpdate(
 // with $1, saying each further argument as a line on stderr and as the step's
 // termination message. The kubelet otherwise falls back to the log's tail,
 // which opens with Render's clone lines (w6/m771), and the deploy's failure
-// reason would carry them. bex_run writes its own message.
-const cloneFail = `bex_fail() {
+// reason would carry them. bex_run writes its own message. A line in Render's
+// plain `==>` form reaches the message without its marker, as the native
+// publish check's sentence does (w6/219).
+var cloneFail = `bex_fail() {
   bex_code=$1
   shift
   printf '%s\n' "$@" >&2
-  [ -z "${bex_message:-}" ] || { printf '%s\n' "$@" > "$bex_message"; } 2>/dev/null || :
+  [ -z "${bex_message:-}" ] || { for bex_line; do printf '%s\n' "${bex_line#"` + plainMarker + `"}"; done > "$bex_message"; } 2>/dev/null || :
   exit "$bex_code"
 }
 `
@@ -2240,7 +2242,7 @@ bex_contained() {
   esac
 }
 if [ -n "${BEX_ROOT_DIR:-}" ]; then
-  bex_require -d "$BEX_ROOT_DIR_PATH" "root directory" "$BEX_ROOT_DIR"
+  [ -d "$BEX_ROOT_DIR_PATH" ] || ` + missingRootDirectory(o) + `
   bex_contained "$BEX_ROOT_DIR_PATH" "root directory" "$BEX_ROOT_DIR"
 fi
 if [ -n "${BEX_DOCKER_CONTEXT:-}" ]; then

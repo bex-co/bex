@@ -17,6 +17,9 @@ limitations under the License.
 package build
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -49,6 +52,29 @@ var cloneLines = `if [ "${` + repoAccessEnv + `:-}" = '` + appv1alpha1.CloneAcce
 // checkedOutLine is what the clone step writes once it has checked out
 // $commit: `==> Checking out commit <sha> in branch <branch>`.
 var checkedOutLine = shellLine(renderlog.BuildShell, renderlog.CheckingOutCommit("$commit", "$"+cloneBranchEnv)) + " >&2\n"
+
+// plainMarker opens a line in renderlog.Plain.
+var plainMarker = renderlog.Plain.Line("")
+
+// missingRootDirectory is the clone step's refusal of a root directory the
+// checkout does not hold, in Render's lines right after its checkout (w6/219):
+// `==> Root directory "<dir>" does not exist. Verify the Root Directory
+// configured in your service settings.`, then for a native build the line
+// Render's native builder writes when its cd into the directory fails. A
+// Docker build's next line on Render is not observed, so it writes none.
+// bex_fail puts both in the deploy's failure reason, the sentence without its
+// marker, and exits ExitTenantError.
+func missingRootDirectory(o Options) string {
+	lines := []string{renderlog.Plain.Line(renderlog.MissingRootDirectory("$BEX_ROOT_DIR"))}
+	if o.Builder == BuilderNative {
+		lines = append(lines, renderlog.RootDirectoryCdFailure("$BEX_ROOT_DIR"))
+	}
+	words := make([]string, len(lines))
+	for i, line := range lines {
+		words[i] = `"` + strings.ReplaceAll(line, `"`, `\"`) + `"`
+	}
+	return "bex_fail " + strconv.Itoa(ExitTenantError) + " " + strings.Join(words, " ")
+}
 
 // shellLine is a script command that prints text as one line in form f. text
 // is the inside of a double-quoted shell word, so it expands variables and

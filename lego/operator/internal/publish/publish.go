@@ -44,6 +44,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
+	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -416,16 +417,16 @@ func cloneWindow(pods []corev1.Pod) (start, finish time.Time) {
 }
 
 // userSourceExit is the exit code a publish step uses when the tenant's own
-// source is the cause: a missing root directory (w4/493), or a branch,
-// commit, submodule or repository the clone cannot fetch (w32/028). No tool the
-// steps run exits with it (EX_NOINPUT), so it cannot be mistaken for a platform
-// fault. A missing publish directory has its own code, missingDirectoryExit.
+// source is the cause: a branch, commit, submodule or repository the clone
+// cannot fetch (w32/028). No tool the steps run exits with it (EX_NOINPUT), so
+// it cannot be mistaken for a platform fault. A missing root or publish
+// directory has its own code, missingDirectoryExit.
 const userSourceExit = 66
 
-// missingDirectoryExit is the exit code of a publish step that found no
-// publish directory: user source too, but worded as Render words it, so the
-// deploy's log closes as Render's does (w8/395). EX_DATAERR, which no tool the
-// steps run exits with either.
+// missingDirectoryExit is the exit code of a publish step that found no root
+// directory (w6/219) or no publish directory (w8/395): user source too, but
+// worded as Render words it, so the deploy's log closes as Render's does.
+// EX_DATAERR, which no tool the steps run exits with either.
 const missingDirectoryExit = 65
 
 // Render's sentence for a static site's publish directory that does not
@@ -444,11 +445,11 @@ var failUserSource = "fail " + strconv.Itoa(userSourceExit)
 // the first container of the Job's pods that terminated non-zero, or "" when
 // nothing usable is recorded. A failure the tenant's source caused (exit
 // userSourceExit) returns just what the step said, with no container name or
-// exit code, and reports userErr. A publish directory that does not exist
-// (exit missingDirectoryExit) reads as the build's own failure, with Render's
-// sentence as the publish step's output (w8/395). Best effort by construction:
-// no pods (a listing error, or pods already swept) leaves the caller on the
-// Job-level reason rather than failing the observation.
+// exit code, and reports userErr. A root or publish directory that does not
+// exist (exit missingDirectoryExit) reads as the build's own failure, with
+// Render's lines as the publish step's output (w8/395, w6/219). Best effort
+// by construction: no pods (a listing error, or pods already swept) leaves the
+// caller on the Job-level reason rather than failing the observation.
 func failedContainerDetail(pods []corev1.Pod) (detail string, userErr bool) {
 	for i := range pods {
 		statuses := append(
@@ -807,12 +808,18 @@ var directSubmodules = execution.GitSubmoduleUpdate(
 // failures the reconciler reads off the pod.
 const cloneStep = "clone"
 
-// cloneDirectoryChecks enter the checkout's publish directory. A publish
-// directory that does not exist fails in Render's sentence, naming the path as
-// configured, not joined to the root directory (w8/395). A root directory that
-// does not exist keeps bex's sentence: Render's line for it is not observed.
-var cloneDirectoryChecks = `cd "/work/$ROOT_DIR" || ` + failUserSource + ` "the publish directory \"$SRC_DIR\" does not exist in the repository at \"$REF\""
+// cloneDirectoryChecks enter the checkout's root directory, then its publish
+// directory. Each that does not exist fails in Render's words, naming the path
+// as configured: a root directory in Render's line for it, then the line its
+// native builder writes when its cd fails, as Render's logs show them
+// (w6/219); a publish directory in Render's sentence, not joined to the root
+// directory (w8/395).
+var cloneDirectoryChecks = `cd "/work/$ROOT_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + doubleQuoted(renderlog.MissingRootDirectory("$ROOT_DIR")) + `" "` + doubleQuoted(renderlog.RootDirectoryCdFailure("$ROOT_DIR")) + `"
 cd "/work/$SRC_DIR" || fail ` + strconv.Itoa(missingDirectoryExit) + ` "` + MissingDirectoryHead + `$PUBLISH_PATH` + MissingDirectoryEnd + `"`
+
+// doubleQuoted is text as the inside of a double-quoted shell word: its
+// quotes escaped, its variables expanded.
+func doubleQuoted(text string) string { return strings.ReplaceAll(text, `"`, `\"`) }
 
 // cloneContainer stages the site straight from the repository — the direct,
 // no-Dockerfile publish path (w9/010): shallow-fetch Repo@Ref, then copy
@@ -847,7 +854,7 @@ func cloneContainer(o Options) corev1.Container {
 	// unknown branch or commit, or a repository bex can no longer read. It
 	// fails the build, as a repo build's clone does (w32/028, w7/m82).
 	script := `set -e
-fail() { printf '%s\n' "$2" > /dev/termination-log; exit "$1"; }
+fail() { fail_code=$1; shift; printf '%s\n' "$@" > /dev/termination-log; exit "$fail_code"; }
 mkdir -p /work && cd /work
 git init -q .
 git remote add origin "$REPO"

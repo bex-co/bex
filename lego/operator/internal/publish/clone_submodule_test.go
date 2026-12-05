@@ -208,8 +208,10 @@ func TestDirectPublishOfAnUnfetchableRefIsAUserSourceError(t *testing.T) {
 
 // w8/395: a direct publish whose publish directory does not exist fails in
 // Render's sentence, naming the path as configured, not joined to the root
-// directory, and reads as the publish step's build failure. A root directory
-// that does not exist keeps bex's sentence.
+// directory, and reads as the publish step's build failure. w6/219: a root
+// directory that does not exist, or is a file, fails in Render's line and its
+// native builder's, as a static site's log on Render reads
+// (wbdream10-cpu/master7#3), with no bex sentence.
 func TestDirectPublishOfAMissingPublishDirectoryFailsInRendersWords(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -222,7 +224,12 @@ func TestDirectPublishOfAMissingPublishDirectoryFailsInRendersWords(t *testing.T
 	}{
 		{"missing publish directory", "site", "nope", missingDirectoryExit, "Publish directory nope does not exist!"},
 		{"missing publish directory at the root", "", "./nope", missingDirectoryExit, "Publish directory ./nope does not exist!"},
-		{"missing root directory", "gone", "dist", userSourceExit, `the publish directory "gone/dist" does not exist in the repository at "main"`},
+		{"missing root directory", "gone", "dist", missingDirectoryExit,
+			`Root directory "gone" does not exist. Verify the Root Directory configured in your service settings.` + "\n" +
+				"builder.sh: line 51: cd: /opt/render/project/src/gone: No such file or directory"},
+		{"root directory that is a file", "site/index.html", ".", missingDirectoryExit,
+			`Root directory "site/index.html" does not exist. Verify the Root Directory configured in your service settings.` + "\n" +
+				"builder.sh: line 51: cd: /opt/render/project/src/site/index.html: No such file or directory"},
 	} {
 		o := testOptions()
 		o.Image, o.Repo, o.Ref, o.RootDir, o.PublishPath = "", "file://"+repo, "main", tc.rootDir, tc.publishPath

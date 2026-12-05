@@ -556,15 +556,16 @@ func deploySource(d DeployProgress, pc progressContext) (repo, branch string) {
 // gets the same two lines from its row, since its clone's output reaches no
 // build log (narratedCloneLines), then Render's `==> Empty build command;
 // skipping build` once the clone checked out: a direct publish is a site with
-// no build command, and runs none (w6/m782). A row an older operator built
-// keeps bex's own `==> Building from`.
+// no build command, and runs none (w6/m782). A root directory the checkout
+// did not hold stops Render's build before that line (w6/219). A row an older
+// operator built keeps bex's own `==> Building from`.
 func sourceLines(d DeployProgress, repo, branch string) []string {
 	switch d.CloneLines {
 	case appv1alpha1.CloneLinesBuild:
 		return nil
 	case appv1alpha1.CloneLinesNarration:
 		lines := narratedCloneLines(d, repo, branch)
-		if cloneCheckedOut(d) {
+		if cloneCheckedOut(d) && !missingRootDirectory(d) {
 			lines = append(lines, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand))
 		}
 		return lines
@@ -585,8 +586,8 @@ func narratedCloneLines(d DeployProgress, repo, branch string) []string {
 }
 
 // cloneCheckedOut reports whether a direct publish's row shows its clone
-// checked the commit out: the deploy went on to publish, or failed on a
-// publish directory the checkout did not hold (appv1alpha1.PublishOutput).
+// checked the commit out: the deploy went on to publish, or failed on a root
+// or publish directory the checkout did not hold (appv1alpha1.PublishOutput).
 // A clone still running, one that failed on the tenant's source (a branch or
 // commit it could not fetch among them) and a cancel say nothing about it.
 func cloneCheckedOut(d DeployProgress) bool {
@@ -598,6 +599,14 @@ func cloneCheckedOut(d DeployProgress) bool {
 		return ok
 	}
 	return true
+}
+
+// missingRootDirectory reports a direct publish that failed on a root
+// directory its checkout did not hold, in Render's line (w6/219).
+func missingRootDirectory(d DeployProgress) bool {
+	output, ok := appv1alpha1.PublishOutput(strings.TrimSpace(d.FailureReason))
+	first, _, _ := strings.Cut(output, "\n")
+	return ok && renderlog.IsMissingRootDirectory(first)
 }
 
 func buildingFromLine(repo, branch, commit string) string {
@@ -1316,7 +1325,8 @@ func primaryURLLines(d DeployProgress) []string {
 // A static site's publish Job writes nothing to the build log, so what its
 // failing step said comes first, as Render's log carries `==> Publish
 // directory <dir> does not exist!` before its verdict (EthanM32122/cloaket#1;
-// w8/395). A build's own output is in the log already.
+// w8/395), or `==> Root directory "<dir>" does not exist. …` and its
+// builder's line (w6/219). A build's own output is in the log already.
 func closingLines(d DeployProgress, serviceType string) []string {
 	if serviceType != appv1alpha1.TypeBuildSource && (hasFirstExitVerdict(d) || preDeployTimedOut(d)) {
 		return nil
@@ -1327,7 +1337,7 @@ func closingLines(d DeployProgress, serviceType string) []string {
 	}
 	var out []string
 	if output, ok := appv1alpha1.PublishOutput(strings.TrimSpace(d.FailureReason)); ok && verdict == buildFailedLine {
-		out = narrated(strings.Split(output, "\n"))
+		out = publishOutputLines(output)
 	}
 	return append(out, styled(form, verdict), styled(renderlog.PlatformStep, troubleshootLine))
 }
@@ -1400,6 +1410,21 @@ func terminalLines(status, serviceType, reason string) []string {
 		out = append(out, base)
 	}
 	return append(out, narrated(parts[1:])...)
+}
+
+// publishOutputLines is what a static site's publish step said, each line as
+// Render's log writes it: a narration line, but for the line Render's builder
+// writes itself, which carries no marker (renderlog.IsBuilderOutput, w6/219).
+func publishOutputLines(output string) []string {
+	var out []string
+	for _, line := range strings.Split(output, "\n") {
+		if renderlog.IsBuilderOutput(line) {
+			out = append(out, strings.TrimSpace(line))
+			continue
+		}
+		out = append(out, narrated([]string{line})...)
+	}
+	return out
 }
 
 // narrated is each non-empty line as one narration line, with one marker.
