@@ -461,13 +461,25 @@ func TestApplicationDatabaseExtensionsOnCNPG(t *testing.T) {
 				{"DROP EXTENSION pg_stat_statements; CREATE EXTENSION pg_stat_statements; SELECT count(*) > 0 FROM pg_stat_statements", "t"},
 				{"SELECT rolsuper FROM pg_roles WHERE rolname = current_user", "f"},
 			}
+			// A CREATE EXTENSION IF NOT EXISTS that finds PostGIS installed in
+			// another schema than the one it would create in is PostgreSQL's
+			// NOTICE, and the owner still registers a spatial reference system
+			// (w8/421).
+			steps = append(steps, struct{ sql, want string }{
+				"CREATE SCHEMA elsewhere; SET search_path = elsewhere, public; CREATE EXTENSION IF NOT EXISTS postgis; RESET search_path;" +
+					" INSERT INTO spatial_ref_sys (srid, auth_name, auth_srid, proj4text)" +
+					" VALUES (990001, 'bex', 990001, '+proj=longlat +datum=WGS84 +no_defs') RETURNING srid", "990001"})
 			timescale := ownerTimescaleOnCNPG(t, major, asOwner)
 			if slices.Contains(pgExtensionAllowlist[major], "pg_partman") {
 				steps = append(steps, struct{ sql, want string }{
 					"CREATE SCHEMA partman; CREATE EXTENSION pg_partman SCHEMA partman;" +
 						" CREATE TABLE events (id bigint, at timestamptz NOT NULL) PARTITION BY RANGE (at);" +
 						" SELECT partman.create_parent('public.events', 'at', '1 day');" +
-						" SELECT count(*) > 1 FROM pg_inherits WHERE inhparent = 'events'::regclass", "t"})
+						" SELECT count(*) > 1 FROM pg_inherits WHERE inhparent = 'events'::regclass", "t"},
+					// pg_partman's guide installs it in its own schema, and a
+					// migration's plain IF NOT EXISTS meets it there (w8/421).
+					struct{ sql, want string }{"CREATE EXTENSION IF NOT EXISTS pg_partman;" +
+						" UPDATE partman.part_config SET retention = '30 days' WHERE parent_table = 'public.events' RETURNING retention", "30 days"})
 			}
 			for _, step := range steps {
 				if out, err := asOwner(step.sql); err != nil || !strings.HasSuffix(out, step.want) {
