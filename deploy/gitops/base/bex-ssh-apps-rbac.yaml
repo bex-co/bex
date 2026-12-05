@@ -5,7 +5,7 @@
 #
 # Two distinct scopes, on purpose:
 #
-#   1. The sensitive verbs (pods get/list, pods/exec create) stay per-tenant-
+#   1. The sensitive verbs (pods get/list, pods/exec create/get) stay per-tenant-
 #      namespace ONLY. The legacy default-namespace Role below predates ADR043
 #      (when tenant Apps lived in `default`) and is retained as harmless; the
 #      live grant is the `bex-tenant-ssh-gateway` ClusterRole
@@ -37,9 +37,10 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  # create for an SPDY exec, get for a WebSocket one (w22/036).
   - apiGroups: [""]
     resources: ["pods/exec"]
-    verbs: ["create"]
+    verbs: ["create", "get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -1133,13 +1133,20 @@ if [ "$cnpg_bex_ingress" != "bex-db:cnpg-system:TCP:8000" ]; then
 fi
 
 # App SSH gateway trust-boundary guard (w2/m39, docs/ADR035-ssh.md): only the
-# namespace Role may grant pods/exec, and it grants create only. The bex-api
-# Role must stay read-only for pods and must never acquire exec.
+# namespace Role and the per-tenant ClusterRole may grant pods/exec, and they
+# grant create (an SPDY exec) and get (a WebSocket exec, w22/036) only. The
+# bex-api Role must stay read-only for pods and must never acquire exec: get on
+# pods/exec alone is a WebSocket exec.
 echo "==> SSH gateway pods/exec isolation"
 SSH_RBAC="deploy/gitops/base/bex-ssh-apps-rbac.yaml"
-exec_verbs="$(yq -N '. | select(.kind == "Role") | .rules[] | select(.resources[] == "pods/exec") | .verbs | join(",")' "$SSH_RBAC")"
-if [ "$exec_verbs" != "create" ]; then
-  echo "FAIL: SSH gateway pods/exec verbs are '$exec_verbs', want exactly create" >&2
+exec_verbs="$(yq -N '. | select(.kind == "Role") | .rules[] | select(.resources[] == "pods/exec") | .verbs | sort | join(",")' "$SSH_RBAC")"
+if [ "$exec_verbs" != "create,get" ]; then
+  echo "FAIL: SSH gateway pods/exec verbs are '$exec_verbs', want exactly create,get" >&2
+  fail=1
+fi
+tenant_exec_verbs="$(yq -N '. | select(.kind == "ClusterRole" and .metadata.name == "bex-tenant-ssh-gateway") | .rules[] | select(.resources[] == "pods/exec") | .verbs | sort | join(",")' deploy/gitops/base/tenant-namespace-clusterroles.yaml)"
+if [ "$tenant_exec_verbs" != "create,get" ]; then
+  echo "FAIL: bex-tenant-ssh-gateway pods/exec verbs are '$tenant_exec_verbs', want exactly create,get (get is a WebSocket exec, w22/036)" >&2
   fail=1
 fi
 if yq -N '. | select(.kind == "Role" or .kind == "ClusterRole") | .rules[]? | .resources[]?' \
@@ -1208,8 +1215,8 @@ if [ -n "$ssh_cluster_binding" ]; then
 fi
 ssh_namespace="$(yq -N '. | select(.kind == "Role") | .metadata.namespace' "$SSH_RBAC")"
 ssh_namespaced_rules="$(yq -N '. | select(.kind == "Role") | .rules[] | [.apiGroups | join(","), .resources | join(","), .verbs | sort | join(",")] | join("|")' "$SSH_RBAC")"
-if [ "$ssh_namespace" != 'default' ] || [ "$ssh_namespaced_rules" != $'app.bex.co|apps|get,list\n|pods|get,list\n|pods/exec|create' ]; then
-  echo "FAIL: SSH gateway tenant Role must remain default-only App/pod get/list + pods/exec create" >&2
+if [ "$ssh_namespace" != 'default' ] || [ "$ssh_namespaced_rules" != $'app.bex.co|apps|get,list\n|pods|get,list\n|pods/exec|create,get' ]; then
+  echo "FAIL: SSH gateway tenant Role must remain default-only App/pod get/list + pods/exec create,get" >&2
   fail=1
 fi
 # Traefik reaches 2222 (native SSH) + 8080 (Browser Web Shell); monitoring

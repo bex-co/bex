@@ -227,7 +227,7 @@ func main() {
 	// Exec output is read from kube-apiserver at full speed into a bounded
 	// buffer, so a slow SSH client no longer loses its tail (w6/099).
 	executor := sshgateway.DrainingExecutor{
-		Executor: &sshgateway.KubeExecutor{Config: restConfig, Client: clientset},
+		Executor: &sshgateway.KubeExecutor{Config: restConfig, Client: clientset, Metrics: metrics},
 		Budget: sshgateway.NewDrainBudget(
 			intEnv("BEX_SSH_DRAIN_BUFFER_PER_CHANNEL", 64<<20),
 			intEnv("BEX_SSH_DRAIN_BUFFER_TOTAL", 128<<20),

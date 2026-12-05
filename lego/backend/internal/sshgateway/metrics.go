@@ -49,6 +49,7 @@ type Metrics struct {
 	sandboxBrokerCache         *prometheus.CounterVec
 	drainBuffered              prometheus.Gauge
 	drainFallbacks             prometheus.Counter
+	execStreams                *prometheus.CounterVec
 }
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
@@ -163,11 +164,20 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "drain_fallback_writes_total",
 			Help: "Exec output writes forwarded unbuffered because the process-wide drain budget was spent.",
 		}),
+		// w22/036: a held SPDY stream costs about five times a WebSocket one,
+		// so a stream that fell back to SPDY is counted where it shows.
+		execStreams: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "exec_streams_total",
+			Help: "pods/exec streams ended, by the transport that carried them: websocket, or spdy when kube-apiserver refused the WebSocket upgrade.",
+		}, []string{"transport"}),
 	}
 	for _, pool := range []string{sandboxPoolCaller, sandboxPoolPlatform} {
 		m.activeSandboxStreams.WithLabelValues(pool)
 	}
-	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks)
+	for _, transport := range []string{ExecTransportWebSocket, ExecTransportSPDY} {
+		m.execStreams.WithLabelValues(transport)
+	}
+	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams)
 	return m
 }
 
@@ -372,5 +382,13 @@ func (m *Metrics) DrainBuffered(delta int64) {
 func (m *Metrics) DrainFallback() {
 	if m != nil {
 		m.drainFallbacks.Inc()
+	}
+}
+
+// ExecStream counts one ended pods/exec stream by its transport
+// (ExecTransportWebSocket or ExecTransportSPDY).
+func (m *Metrics) ExecStream(transport string) {
+	if m != nil {
+		m.execStreams.WithLabelValues(transport).Inc()
 	}
 }

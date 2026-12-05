@@ -19,7 +19,9 @@ package nativessh
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +36,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 )
 
-// TestGatewayRealKubernetesExec is an opt-in smoke for the protocol-to-SPDY
+// TestGatewayRealKubernetesExec is an opt-in smoke for the protocol-to-exec-stream
 // boundary that unit fakes cannot prove. The caller supplies a disposable,
 // Running pod whose app container has /bin/sh and BEX_SSH_SMOKE_VALUE set.
 // BEX_TEST_SSH_DELETE_POD=1 also proves pod deletion closes an attached stream.
@@ -114,6 +116,44 @@ func TestGatewayRealKubernetesExec(t *testing.T) {
 	if !errors.As(err, &exitErr) || exitErr.ExitStatus() != 37 {
 		t.Fatalf("real Kubernetes exit status = %v, want 37", err)
 	}
+
+	// A PTY's size, then its window change, reach the shell over the exec
+	// stream (w22/036). The first stty waits a second: on either transport the
+	// initial size lands just after the process starts.
+	client, err = dialGateway(addr, "srv-abcdeabcdeabcdeabcde-smoke", clientSigner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err = client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.RequestPty("xterm", 30, 100, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := &syncBuffer{}
+	session.Stdout = terminal
+	if err := session.Start("sleep 1; stty size; read x; stty size"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); !strings.Contains(terminal.String(), "30 100"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("PTY output %q never showed the requested 30x100", terminal.String())
+		}
+	}
+	if err := session.WindowChange(40, 120); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	_, _ = io.WriteString(stdin, "\n")
+	if err := session.Wait(); err != nil || !strings.Contains(terminal.String(), "40 120") {
+		t.Fatalf("PTY session = %v, output %q; want the window change to 40x120", err, terminal.String())
+	}
+	_ = client.Close()
 
 	if os.Getenv("BEX_TEST_SSH_DELETE_POD") != "1" {
 		return

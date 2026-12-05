@@ -299,6 +299,12 @@ preflight_cluster() {
     || fail "isolated SSH gateway lacks its sandbox-namespace pods/exec grant"
   [ "$(kubectl auth can-i create pods --subresource=exec -n opensandbox-system --as "$gateway_as")" = no ] \
     || fail "isolated SSH gateway has pods/exec authority in opensandbox-system"
+  # A WebSocket exec is a GET (w22/036): the gateway needs get beside create,
+  # and get alone is exec authority anywhere else.
+  [ "$(kubectl auth can-i get pods --subresource=exec -n "$namespace_a" --as "$gateway_as")" = yes ] \
+    || fail "isolated SSH gateway lacks get on pods/exec, so its WebSocket execs fall back to SPDY"
+  [ "$(kubectl auth can-i get pods --subresource=exec -n opensandbox-system --as "$gateway_as")" = no ] \
+    || fail "isolated SSH gateway has WebSocket pods/exec authority in opensandbox-system"
   # bex-api reads a create's pod while it waits (w10/m497): pods get/list in
   # the sandbox namespace, and still no Secret or exec there.
   [ "$(kubectl auth can-i list pods -n "$namespace_a" --as "$bex_api_as")" = yes ] \
@@ -307,6 +313,8 @@ preflight_cluster() {
     || fail "bex-api can read Secrets in a sandbox namespace"
   [ "$(kubectl auth can-i create pods --subresource=exec -n "$namespace_a" --as "$bex_api_as")" = no ] \
     || fail "bex-api has pods/exec authority in a sandbox namespace"
+  [ "$(kubectl auth can-i get pods --subresource=exec -n "$namespace_a" --as "$bex_api_as")" = no ] \
+    || fail "bex-api has WebSocket pods/exec authority in a sandbox namespace"
   [ "$(kubectl auth can-i create ciliumnetworkpolicies.cilium.io -n "$namespace_a" --as "$bex_api_as")" = yes ] \
     || fail "bex-api lacks the admission-confined per-session Cilium policy grant"
 

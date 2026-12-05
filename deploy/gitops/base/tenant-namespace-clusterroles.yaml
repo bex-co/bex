@@ -79,9 +79,13 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  # create authorizes an SPDY exec (a POST), get a WebSocket one (a GET; from
+  # Kubernetes v1.35 it needs create too). The gateway execs over WebSockets
+  # (w22/036, ADR104 D7) and falls back to SPDY when refused; both verbs are
+  # the same exec authority.
   - apiGroups: [""]
     resources: ["pods/exec"]
-    verbs: ["create"]
+    verbs: ["create", "get"]
 ---
 # bex-api's read of a sandbox pod's state (w10/m497, ADR047 § w10/m497). The
 # OpenSandbox server deletes a pod it could not start when its 300 s wait ends,

@@ -32,6 +32,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 	kubeexec "k8s.io/client-go/util/exec"
+	"k8s.io/streaming/pkg/httpstream"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 )
@@ -182,7 +183,16 @@ type Executor interface {
 type KubeExecutor struct {
 	Config *rest.Config
 	Client kubernetes.Interface
+	// Metrics, when set, counts each stream by the transport that carried it.
+	Metrics *Metrics
 }
+
+// Exec stream transports: client-go's WebSocket protocol (v5.channel.k8s.io),
+// or SPDY when kube-apiserver refuses the WebSocket upgrade.
+const (
+	ExecTransportWebSocket = "websocket"
+	ExecTransportSPDY      = "spdy"
+)
 
 func (e *KubeExecutor) Execute(ctx context.Context, target apps.SSHInstanceTarget, command []string, tty bool, sizes remotecommand.TerminalSizeQueue, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	req := e.Client.CoreV1().RESTClient().Post().
@@ -191,13 +201,29 @@ func (e *KubeExecutor) Execute(ctx context.Context, target apps.SSHInstanceTarge
 		Container: target.Container, Command: command,
 		Stdin: stdin != nil, Stdout: stdout != nil, Stderr: stderr != nil, TTY: tty,
 	}, scheme.ParameterCodec)
-	executor, err := remotecommand.NewSPDYExecutor(e.Config, http.MethodPost, req.URL())
-	if err != nil {
-		return 126, err
-	}
-	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{
+	options := remotecommand.StreamOptions{
 		Stdin: stdin, Stdout: stdout, Stderr: stderr, Tty: tty, TerminalSizeQueue: sizes,
-	})
+	}
+	// WebSocket first, as kubectl does since v1.31: a held SPDY stream keeps
+	// about 1.4 MiB of the gateway's heap (its header compressor), a WebSocket
+	// one about 0.3 MiB (w22/036, ADR104 D7). SPDY serves the exec only when
+	// the upgrade itself is refused, before any stream was read: by a
+	// kube-apiserver that does not serve v5, or with 403 when the gateway's
+	// Role lacks get on pods/exec, which a WebSocket exec (an HTTP GET) is
+	// authorized as.
+	transport := ExecTransportWebSocket
+	executor, err := remotecommand.NewWebSocketExecutor(e.Config, http.MethodGet, req.URL().String())
+	if err == nil {
+		err = executor.StreamWithContext(ctx, options)
+	}
+	if httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err) {
+		transport = ExecTransportSPDY
+		executor, err = remotecommand.NewSPDYExecutor(e.Config, http.MethodPost, req.URL())
+		if err == nil {
+			err = executor.StreamWithContext(ctx, options)
+		}
+	}
+	e.Metrics.ExecStream(transport)
 	if err == nil {
 		return 0, nil
 	}
