@@ -110,7 +110,13 @@ func TestKubernetesEnforcerPreservesDataAndOnlyRecoversOwnedIntent(t *testing.T)
 		return &got
 	}
 	running := assertApp("running", true, "tea-a:4")
-	assertApp("user-suspended", true, "")
+	// A suspension is a set of holds (w5/m776): the owner's mark-less
+	// suspension is stamped down as the owner's and dunning's stacks beside
+	// it, so a later platform lift cannot release it while overdue.
+	legacy := assertApp("user-suspended", true, "tea-a:4")
+	if legacy.Annotations[appv1alpha1.AnnotationUserSuspended] == "" {
+		t.Fatalf("user-suspended acquired no owner hold to survive dunning's recovery")
+	}
 	assertApp("static", false, "")
 	var db appv1alpha1.Database
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: "apps", Name: "db"}, &db); err != nil {
@@ -126,8 +132,8 @@ func TestKubernetesEnforcerPreservesDataAndOnlyRecoversOwnedIntent(t *testing.T)
 	if kv.Annotations[BillingEnforcementAnnotation] != "" {
 		t.Fatalf("pre-suspended KeyValue acquired marker %q", kv.Annotations[BillingEnforcementAnnotation])
 	}
-	if len(capture.entries) != 2 {
-		t.Fatalf("markers = %d, want running App + Database", len(capture.entries))
+	if len(capture.entries) != 3 {
+		t.Fatalf("markers = %d, want running App + user-suspended App + Database", len(capture.entries))
 	}
 
 	// An independent operator replaces the App marker. Recovery must release its
@@ -268,5 +274,144 @@ func TestEnforceRefusesOpsWorkspace(t *testing.T) {
 		if !got.Spec.Suspended {
 			t.Fatalf("pin %q: enforcement did not suspend", opsID)
 		}
+	}
+}
+
+// TestEnforceStacksDunningBesideExistingHolds is the hold-set half of w5/m776
+// the add path missed: a suspension is a set of holds, so dunning enforcement
+// adds its hold beside one it did not create — its owner's, a platform's, or
+// a legacy mark-less one it stamps down first — instead of leaving the
+// service unmarked. Without the mark, suspenders hides the billing holder and
+// the next platform lift (a month's turn, a card) releases the service into
+// the overdue workspace until the next dunning pass. Datastores keep the
+// single-boolean skip: with no second mark to stack, recovery would resume a
+// suspension its owner still holds.
+func TestEnforceStacksDunningBesideExistingHolds(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+	labels := map[string]string{core.LabelTenant: "tea-a"}
+	web := func(name string) *appv1alpha1.App {
+		return &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "tea-a", Labels: labels},
+			Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService},
+		}
+	}
+	suspend := func(a *appv1alpha1.App, marks map[string]string) *appv1alpha1.App {
+		a.Spec.Suspended = true
+		a.Annotations = marks
+		return a
+	}
+	stamp := "2026-12-04T02:00:00Z"
+	legacy := suspend(web("legacy"), nil)
+	user := suspend(web("user"), map[string]string{appv1alpha1.AnnotationUserSuspended: stamp})
+	combo := suspend(web("combo"), map[string]string{
+		appv1alpha1.AnnotationUserSuspended: stamp,
+		core.AnnotFreeHoursSuspended:        "2026-12",
+	})
+	platformOnly := suspend(web("platform-only"), map[string]string{core.AnnotFreeHoursSuspended: "2026-12"})
+	dunning := suspend(web("dunning"), map[string]string{BillingEnforcementAnnotation: "tea-a:4"})
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		web("running"), legacy, user, combo, platformOnly, dunning,
+		&appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "cache", Namespace: "apps", Labels: labels}, Spec: appv1alpha1.KeyValueSpec{Suspended: true}},
+	).Build()
+	capture := &enforcementCapture{entries: map[string]store.BillingEnforcement{
+		// The dunning hold is already recorded: re-enforcement is a no-op.
+		"service/dunning": {WorkspaceID: "tea-a", ResourceKind: store.ResourceKindService, ResourceName: "dunning", MarkerID: "tea-a:4"},
+	}}
+	enforcer := &KubernetesEnforcer{Client: cl, Store: capture, Namespace: "apps", Clock: func() time.Time {
+		return time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
+	}}
+	if err := enforcer.Enforce(ctx, store.BillingLifecycle{WorkspaceID: "tea-a", TransitionVersion: 4}); err != nil {
+		t.Fatalf("enforce: %v", err)
+	}
+
+	type want struct {
+		marks    map[string]string // marks besides dunning that must survive
+		user     bool              // UserSuspended after enforcement
+		suspends []string          // core.AppSuspenders after enforcement
+		branched string            // coverage flag for the branch this row proves
+	}
+	cases := []struct {
+		name string
+		want want
+	}{
+		{"running", want{marks: nil, user: false, suspends: []string{"billing"}, branched: "running"}},
+		{"legacy", want{marks: nil, user: true, suspends: []string{"billing", "user"}, branched: "legacy-stamped"}},
+		{"user", want{marks: map[string]string{appv1alpha1.AnnotationUserSuspended: stamp}, user: true, suspends: []string{"billing", "user"}, branched: "user-kept"}},
+		{"combo", want{marks: map[string]string{
+			appv1alpha1.AnnotationUserSuspended: stamp,
+			core.AnnotFreeHoursSuspended:        "2026-12",
+		}, user: true, suspends: []string{"billing", "user"}, branched: "combo-kept"}},
+		{"platform-only", want{marks: map[string]string{core.AnnotFreeHoursSuspended: "2026-12"}, user: false, suspends: []string{"billing"}, branched: "platform-kept"}},
+		{"dunning", want{marks: nil, user: false, suspends: []string{"billing"}, branched: "already-noop"}},
+	}
+	hit := map[string]bool{}
+	count := len(cases)
+	for _, tc := range cases {
+		var got appv1alpha1.App
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: tc.name}, &got); err != nil {
+			t.Fatal(err)
+		}
+		hit[tc.want.branched] = true
+		if !got.Spec.Suspended {
+			t.Errorf("%s: suspended=%v, want still suspended", tc.name, got.Spec.Suspended)
+		}
+		if got.Annotations[BillingEnforcementAnnotation] != "tea-a:4" {
+			t.Errorf("%s: dunning mark=%q, want tea-a:4 stacked beside the holds it found", tc.name, got.Annotations[BillingEnforcementAnnotation])
+		}
+		for k, v := range tc.want.marks {
+			if got.Annotations[k] != v {
+				t.Errorf("%s: mark %s=%q, want %q preserved", tc.name, k, got.Annotations[k], v)
+			}
+		}
+		if tc.name == "legacy" && got.Annotations[appv1alpha1.AnnotationUserSuspended] == "" {
+			t.Errorf("legacy: the owner's hold was not stamped down before the platform hold landed")
+		}
+		if got.UserSuspended() != tc.want.user {
+			t.Errorf("%s: UserSuspended=%v, want %v", tc.name, got.UserSuspended(), tc.want.user)
+		}
+		if suspends := core.AppSuspenders(&got); len(suspends) != len(tc.want.suspends) || suspends[0] != tc.want.suspends[0] ||
+			(len(suspends) > 1 && suspends[1] != tc.want.suspends[1]) {
+			t.Errorf("%s: suspenders=%v, want %v: every holder shows on every surface", tc.name, suspends, tc.want.suspends)
+		}
+	}
+	if len(hit) != count {
+		t.Fatalf("covered %d of %d branches %v", len(hit), count, hit)
+	}
+	for _, kind := range []string{"service/running", "service/legacy", "service/user", "service/combo", "service/platform-only"} {
+		if e, ok := capture.entries[kind]; !ok || e.MarkerID != "tea-a:4" {
+			t.Errorf("entry %s = %+v, want the enforcement recorded for recovery", kind, e)
+		}
+	}
+	var kv appv1alpha1.KeyValue
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "apps", Name: "cache"}, &kv); err != nil {
+		t.Fatal(err)
+	}
+	hit["datastore-skip"] = true
+	if kv.Annotations[BillingEnforcementAnnotation] != "" {
+		t.Errorf("datastore: dunning mark=%q, want the single-boolean skip preserved", kv.Annotations[BillingEnforcementAnnotation])
+	}
+	if _, ok := capture.entries["key_value/cache"]; ok {
+		t.Errorf("datastore: enforcement recorded, want no entry for a suspension its owner holds")
+	}
+
+	// The leak itself: the platform-only service's month turns while the
+	// workspace is still overdue. Only the month's hold lifts; dunning keeps
+	// it down.
+	var held appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: "platform-only"}, &held); err != nil {
+		t.Fatal(err)
+	}
+	if held.SuspensionHeldWithout(core.AnnotFreeHoursSuspended) != true {
+		t.Fatalf("platform-only: SuspensionHeldWithout(free-hours)=false, the month's turn would run it while overdue")
+	}
+	held.LiftSuspension(core.AnnotFreeHoursSuspended)
+	if !held.Spec.Suspended {
+		t.Fatalf("platform-only: the month's turn resumed it while dunning still holds")
+	}
+	if suspends := core.AppSuspenders(&held); len(suspends) != 1 || suspends[0] != core.SuspenderBilling {
+		t.Fatalf("platform-only: suspenders=%v after the turn, want [billing]", suspends)
 	}
 }

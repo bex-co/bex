@@ -154,15 +154,22 @@ func setSuspended(obj client.Object, suspended bool) {
 }
 
 // enforceOne applies suspended intent to one CR under the marker protocol: a
-// resource the tenant or operator suspended themselves carries no marker and is
-// left alone, one already enforced under the current marker is a no-op, and the
-// marker is stamped in the SAME patch as the intent so a crash between them
-// cannot orphan either. recoverOne is its exact inverse.
+// datastore the tenant or operator suspended themselves carries no marker and
+// is left alone (one boolean holds no second mark to stack), one already
+// enforced under the current marker is a no-op, and the marker is stamped in
+// the SAME patch as the intent so a crash between them cannot orphan either.
+// An App's suspension is a set of holds (w5/m776), so dunning's stacks beside
+// the holds enforcement found — its owner's, a platform's, or a legacy
+// mark-less one HoldSuspension stamps down first — instead of leaving the App
+// unmarked, where the next platform lift would release it into the overdue
+// workspace. recoverOne is its exact inverse.
 func (e *KubernetesEnforcer) enforceOne(ctx context.Context, obj client.Object, kind, workspaceID, marker string) error {
 	suspended := suspendedIntent(obj)
 	owned := obj.GetAnnotations()[BillingEnforcementAnnotation]
 	if suspended && owned == "" {
-		return nil // user/operator-owned
+		if _, ok := obj.(*appv1alpha1.App); !ok {
+			return nil // user/operator-owned datastore
+		}
 	}
 	entry, err := e.Store.EnsureBillingEnforcement(ctx, store.BillingEnforcement{
 		WorkspaceID: workspaceID, ResourceKind: kind, ResourceName: obj.GetName(), MarkerID: marker,
@@ -183,13 +190,17 @@ func (e *KubernetesEnforcer) enforceOne(ctx context.Context, obj client.Object, 
 	}
 	before := appSuspenders(obj)
 	base := client.MergeFrom(obj.DeepCopyObject().(client.Object))
-	annotations := obj.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
+	if a, ok := obj.(*appv1alpha1.App); ok {
+		a.HoldSuspension(BillingEnforcementAnnotation, entry.MarkerID, e.now())
+	} else {
+		annotations := obj.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[BillingEnforcementAnnotation] = entry.MarkerID
+		obj.SetAnnotations(annotations)
+		setSuspended(obj, true)
 	}
-	annotations[BillingEnforcementAnnotation] = entry.MarkerID
-	obj.SetAnnotations(annotations)
-	setSuspended(obj, true)
 	if err := e.Client.Patch(ctx, obj, base); err != nil {
 		return err
 	}
