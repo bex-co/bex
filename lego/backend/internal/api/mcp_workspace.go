@@ -294,11 +294,17 @@ func takeMCPWorkspaceID(req *mcp.CallToolRequest) (*mcp.CallToolRequest, string,
 	if err != nil {
 		return req, "", fmt.Errorf("encode tool arguments: %w", err)
 	}
+	return withMCPArguments(req, arguments), workspaceID, nil
+}
+
+// withMCPArguments is a copy of the tool call carrying args, leaving the
+// caller's request as it came.
+func withMCPArguments(req *mcp.CallToolRequest, args json.RawMessage) *mcp.CallToolRequest {
 	params := *req.Params
-	params.Arguments = arguments
-	resolved := *req
-	resolved.Params = &params
-	return &resolved, workspaceID, nil
+	params.Arguments = args
+	call := *req
+	call.Params = &params
+	return &call
 }
 
 // mcpCallError renders a gate's refusal as the tool-visible error result, and

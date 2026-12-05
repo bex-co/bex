@@ -146,3 +146,29 @@ func TestAddToolOpensTheTopLevelOfARenderTool(t *testing.T) {
 		t.Errorf("bex-only scale_service input schema was replaced: %#v", schema)
 	}
 }
+
+// TestDropUndeclaredEnvVarKeys is w5/212: a call to a tool sharing Render's
+// name loses the keys its envVars entry schema does not declare, as Render's
+// reader ignores them; an entry that is no object stays for the schema to
+// refuse, and any other call is handed back as it came.
+func TestDropUndeclaredEnvVarKeys(t *testing.T) {
+	registered("update_environment_variables", nil)
+	registered("update_env_vars", nil)
+	for _, tc := range []struct {
+		tool, args, want string
+	}{
+		{"update_environment_variables", `{"serviceId":"s","envVars":[{"key":"A","secret":true},"A=1",null,{"key":"B"}]}`, `{"envVars":[{"key":"A"},"A=1",null,{"key":"B"}],"serviceId":"s"}`},
+		{"update_environment_variables", `{"serviceId":"s","envVars":[{"key":"A"}]}`, ""},
+		{"update_environment_variables", `{"serviceId":"s","envVars":"A=1"}`, ""},
+		{"update_environment_variables", `{"serviceId":"s"}`, ""},
+		{"update_env_vars", `{"serviceId":"s","envVars":[{"key":"A","secret":true}]}`, ""},
+	} {
+		want, wantDropped := tc.want, true
+		if want == "" { // handed back as it came
+			want, wantDropped = tc.args, false
+		}
+		if got, dropped := mcputil.DropUndeclaredEnvVarKeys(tc.tool, json.RawMessage(tc.args)); dropped != wantDropped || string(got) != want {
+			t.Errorf("%s %s => %s (dropped %v), want %s (dropped %v)", tc.tool, tc.args, got, dropped, want, wantDropped)
+		}
+	}
+}

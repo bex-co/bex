@@ -74,6 +74,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/jobs"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/logs"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/members"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/notifications"
@@ -2634,6 +2635,8 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	if s.Apps != nil {
 		base = s.Apps.Base
 	}
+	// Innermost: the SDK validates the call it hands over.
+	srv.AddReceivingMiddleware(mcpRenderEnvVarEntries)
 	srv.AddReceivingMiddleware(mcpArgumentRefusal(s.DashboardURL))
 	srv.AddReceivingMiddleware(mcpWorkspaceMiddleware(base, s.requireMCPScope))
 	// Outside the workspace and scope gate, as the REST limiter is: a Render
@@ -2650,6 +2653,20 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 		srv.AddReceivingMiddleware(mcpToolsetMiddleware(toolset))
 	}
 	return srv
+}
+
+// mcpRenderEnvVarEntries drops the keys an envVars entry's schema does not
+// declare from a call to a tool that shares Render's name, whose reader
+// ignores them, before the SDK validates the call (w5/212).
+func mcpRenderEnvVarEntries(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
+			if args, ok := mcputil.DropUndeclaredEnvVarKeys(call.Params.Name, call.Params.Arguments); ok {
+				req = withMCPArguments(call, args)
+			}
+		}
+		return next(ctx, method, req)
+	}
 }
 
 // mcpArgumentRefusal rewrites the SDK's input schema refusal ("validating

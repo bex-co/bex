@@ -93,7 +93,7 @@ func TestMCPRenderToolsIgnoreAnUndeclaredArgument(t *testing.T) {
 // TestMCPRenderToolsAdvertiseUpstreamsTopLevel: a tool sharing Render's name
 // closes its top level only where upstream's tools/list does, which the pin
 // records (none does at b9c331b), while a nested object stays closed, as
-// upstream advertises create_web_service's envVars items (pkg/service/tools.go),
+// upstream advertises its envVars items (pkg/service/tools.go),
 // and every bex-only tool keeps additionalProperties: false, refusing an
 // argument it does not declare (w5/211).
 func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
@@ -101,7 +101,7 @@ func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared := 0
+	shared, envVarTools := 0, 0
 	for _, tool := range listBexTools(t, fullyWiredServer()).Tools {
 		raw, err := json.Marshal(tool.InputSchema)
 		if err != nil {
@@ -120,11 +120,6 @@ func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
 		if err := json.Unmarshal(raw, &schema); err != nil {
 			t.Fatalf("%s: %v", tool.Name, err)
 		}
-		if tool.Name == "create_web_service" {
-			if got := string(schema.Properties.EnvVars.Items.AdditionalProperties); got != "false" {
-				t.Errorf("create_web_service envVars items: additionalProperties = %q, want false, as upstream advertises", got)
-			}
-		}
 		got := string(bytes.TrimSpace(schema.AdditionalProperties))
 		up, ok := pin.Tool(tool.Name)
 		if !ok {
@@ -134,11 +129,123 @@ func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
 			continue
 		}
 		shared++
+		// The entry stays advertised closed while the call drops an
+		// undeclared key, as Render's reader ignores it (w5/212).
+		if _, ok := up.ArgTypes["envVars"]; ok {
+			envVarTools++
+			if got := string(schema.Properties.EnvVars.Items.AdditionalProperties); got != "false" {
+				t.Errorf("%s envVars items: additionalProperties = %q, want false, as upstream advertises", tool.Name, got)
+			}
+		}
 		if want := string(bytes.TrimSpace(up.AdditionalProperties)); got != want {
 			t.Errorf("%s: top-level additionalProperties = %q, want upstream's %q", tool.Name, got, want)
 		}
 	}
-	if shared != 33 {
-		t.Errorf("checked %d tools sharing Render's name, want 33 (check the upstream pin)", shared)
+	if shared != 33 || envVarTools != 4 {
+		t.Errorf("checked %d tools sharing Render's name, %d with envVars, want 33 and 4 (check the upstream pin)", shared, envVarTools)
 	}
+}
+
+// TestMCPRenderEnvVarEntriesIgnoreAnUndeclaredKey is w5/212 through the
+// composed Server.MCPServer(): Render's envVars reader (render-mcp-server
+// pkg/validate/params.go EnvVars) takes an entry's key and value and ignores
+// any other key, so each tool sharing its name sets A=1 from an entry that
+// also carries secret, where bex's SDK refused the whole call over the
+// entry's closed schema. bex's generateValue still reads on the creates, an
+// entry Render cannot read is still refused in its words, and a bex-only tool
+// still refuses the extra key.
+func TestMCPRenderEnvVarEntriesIgnoreAnUndeclaredKey(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{Secrets: newMemSecretStore()})
+	cs := mcpSessionAs(t, srv, "user-1")
+	answer := func(t *testing.T, tool string, args map[string]any) (bool, string) {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: protocol error: %v", tool, err)
+		}
+		var sb strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				sb.WriteString(tc.Text)
+			}
+		}
+		return res.IsError, sb.String()
+	}
+	call := func(t *testing.T, tool string, args map[string]any) {
+		t.Helper()
+		if isError, text := answer(t, tool, args); isError {
+			t.Fatalf("%s %v => isError: %s", tool, args, text)
+		}
+	}
+	// A service is named by its name here: the fixture resolves no minted id.
+	envVar := func(t *testing.T, service, key string) string {
+		t.Helper()
+		isError, text := answer(t, "get_env_var", map[string]any{"serviceId": service, "key": key})
+		var v struct{ Value string }
+		if err := json.Unmarshal([]byte(text), &v); isError || err != nil {
+			t.Fatalf("get_env_var %s %s => isError=%v %s", service, key, isError, text)
+		}
+		return v.Value
+	}
+	entries := func() []any {
+		return []any{
+			map[string]any{"key": "A", "value": "1", "secret": true},
+			map[string]any{"key": "B", "generateValue": true, "sync": false},
+		}
+	}
+
+	t.Run("create_web_service dryRun", func(t *testing.T) {
+		call(t, "create_web_service", map[string]any{"name": "dry-web", "runtime": "image", "image": "nginx:alpine", "envVars": entries(), "dryRun": true})
+	})
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_web_service", map[string]any{"name": "env-web", "runtime": "image", "image": "nginx:alpine"}},
+		{"create_cron_job", map[string]any{"name": "env-cron", "runtime": "image", "image": "busybox:1.36", "schedule": "0 * * * *"}},
+		{"create_static_site", map[string]any{"name": "env-static", "repo": "https://github.com/acme/site", "buildCommand": "npm run build", "publishPath": "dist"}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			tc.args["envVars"] = entries()
+			call(t, tc.tool, tc.args)
+			name := tc.args["name"].(string)
+			if got := envVar(t, name, "A"); got != "1" {
+				t.Errorf("%s: A = %q, want 1", tc.tool, got)
+			}
+			if got := envVar(t, name, "B"); got == "" {
+				t.Errorf("%s: generateValue B is empty, want a generated value", tc.tool)
+			}
+		})
+	}
+
+	t.Run("update_environment_variables", func(t *testing.T) {
+		// Render's update reads no generateValue either: the literal value wins.
+		call(t, "update_environment_variables", map[string]any{"serviceId": "web", "deploy": false, "envVars": []any{
+			map[string]any{"key": "A", "value": "1", "secret": true},
+			map[string]any{"key": "C", "value": "3", "generateValue": true},
+		}})
+		for key, want := range map[string]string{"A": "1", "C": "3"} {
+			if got := envVar(t, "web", key); got != want {
+				t.Errorf("update_environment_variables: %s = %q, want %q", key, got, want)
+			}
+		}
+	})
+
+	t.Run("an entry Render cannot read is refused in its words", func(t *testing.T) {
+		isError, text := answer(t, "update_environment_variables", map[string]any{"serviceId": "web", "envVars": []any{
+			map[string]any{"key": "A", "secret": true},
+		}})
+		if want := "parameter envVars is not of expected type"; !isError || text != want {
+			t.Errorf("update_environment_variables {key, secret} => isError=%v %q, want %q", isError, text, want)
+		}
+	})
+
+	t.Run("a bex-only tool still refuses the extra key", func(t *testing.T) {
+		isError, text := answer(t, "update_env_vars", map[string]any{"serviceId": "web", "envVars": []any{
+			map[string]any{"key": "A", "value": "1", "secret": true},
+		}})
+		if want := `validating "arguments": validating root: validating /properties/envVars: validating /properties/envVars/items: unexpected additional properties ["secret"]`; !isError || text != want {
+			t.Errorf("update_env_vars {key, value, secret} => isError=%v %q, want %q", isError, text, want)
+		}
+	})
 }

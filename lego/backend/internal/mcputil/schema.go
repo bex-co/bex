@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -120,7 +121,8 @@ func mustProperty(s *jsonschema.Schema, name string) *jsonschema.Schema {
 // handler runs, so an agent written against Render failed on bex. Only the top
 // level opens: a nested object keeps the schema its Go type infers, as Render
 // advertises its envVars and manualEnvVars items closed, and a bex-only tool
-// keeps refusing an argument it does not declare.
+// keeps refusing an argument it does not declare. It records the keys an
+// envVars entry declares, which DropUndeclaredEnvVarKeys keeps.
 func openRenderInput[In any](t *mcp.Tool) {
 	if !renderOpenTops()[t.Name] {
 		return
@@ -139,6 +141,60 @@ func openRenderInput[In any](t *mcp.Tool) {
 	default:
 		panic(fmt.Sprintf("mcputil.AddTool %q: input schema %T is not a *jsonschema.Schema", t.Name, schema))
 	}
+	if schema, ok := t.InputSchema.(*jsonschema.Schema); ok {
+		if entry := schema.Properties["envVars"]; entry != nil && entry.Items != nil {
+			renderEnvVarKeys.Store(t.Name, slices.Collect(maps.Keys(entry.Items.Properties)))
+		}
+	}
+}
+
+// renderEnvVarKeys is, per tool sharing Render's name that takes envVars, the
+// keys its entry schema declares (w5/212).
+var renderEnvVarKeys sync.Map // tool name → []string
+
+// DropUndeclaredEnvVarKeys returns a call's arguments with every envVars entry
+// reduced to the keys the tool's entry schema declares, and true, when the
+// tool shares Render's name and an entry carried another key; otherwise args
+// and false. Render's server advertises its envVars entries closed but checks
+// no input schema, and its reader (render-mcp-server pkg/validate/params.go
+// EnvVars) takes an entry's key and value and ignores the rest, so an entry
+// with an extra key sets its variable there (w5/212). The SDK refuses the
+// whole call over that key before the handler runs, and tools/list must keep
+// advertising the closed entry, so the key goes before the SDK sees the call.
+// An entry that is not an object is left for the schema to refuse, which
+// renderArgumentRefusal answers in Render's words. bex's generateValue is
+// declared on the create tools' entries, so it stays.
+func DropUndeclaredEnvVarKeys(tool string, args json.RawMessage) (json.RawMessage, bool) {
+	keys, ok := renderEnvVarKeys.Load(tool)
+	if !ok {
+		return args, false
+	}
+	declared := keys.([]string)
+	var top map[string]json.RawMessage
+	var entries []json.RawMessage
+	if json.Unmarshal(args, &top) != nil || json.Unmarshal(top["envVars"], &entries) != nil {
+		return args, false
+	}
+	dropped := false
+	for i, raw := range entries {
+		var entry map[string]json.RawMessage
+		if json.Unmarshal(raw, &entry) != nil || entry == nil {
+			continue
+		}
+		n := len(entry)
+		maps.DeleteFunc(entry, func(key string, _ json.RawMessage) bool { return !slices.Contains(declared, key) })
+		if len(entry) == n {
+			continue
+		}
+		entries[i], _ = json.Marshal(entry) // re-encoding decoded JSON values cannot fail
+		dropped = true
+	}
+	if !dropped {
+		return args, false
+	}
+	top["envVars"], _ = json.Marshal(entries)
+	out, _ := json.Marshal(top)
+	return out, true
 }
 
 // openInputs memoizes openInferredInput per argument type, so every server a
