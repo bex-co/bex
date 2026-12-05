@@ -62,8 +62,8 @@ The same request's answer carried `server: cloudflare`, `cf-ray: a60dc4825e08e9e
 | A missing file on a site with `404.html`: the page, `cache-control: public, max-age=0, s-maxage=300` | `BYPASS` | not stored despite its `s-maxage` |
 | A route redirect (`vue`'s `/* → /index.html`, `301`) | `BYPASS` | a fresh `rndr-id` each time |
 | `POST`, `PUT`, `DELETE` or `OPTIONS` (bare `200`, w8/319), on a file, a missing file or a route-redirect path | `DYNAMIC` |  |
-| A suspended static site (`503`, `x-render-routing: suspend-by-user`) | `BYPASS` to `GET`, `DYNAMIC` to `POST` | no `rndr-id`; its `http://` redirect read `EXPIRED` |
-| A suspended web service (`503`) | `BYPASS` with `rndr-id` (`suspend-by-user`), or `DYNAMIC` without (`suspend`) |  |
+| A suspended static site (`503`, `x-render-routing: suspend-by-user`) | `BYPASS` to `GET`/`HEAD` (with `vary: accept-encoding`), `DYNAMIC` to `POST` | no `rndr-id`, no `Retry-After`, no `Cache-Control`, 256-byte HTML page; `http://` redirect read `EXPIRED`/`HIT`; re-verified 2026-12-05 ([suspended-response.md](suspended-response.md)) |
+| A suspended web service (`503`) | `DYNAMIC` across `GET`/`HEAD`/`POST` (`suspend-by-user`, 256 B; `suspend`, 243 B) | re-checked 2026-12-05 across 13 owner-suspended and 2 platform-suspended web services: every one read `DYNAMIC` with no `rndr-id`, no `x-render-origin-server`, no `Retry-After`, and no `Cache-Control` ([suspended-response.md](suspended-response.md)); the lone 2026-11-27 owner-suspended web service that read `BYPASS` with `rndr-id` was an outlier |
 | A host no service owns over `https://`: `404` `Not Found`, `x-render-routing: no-server` | `DYNAMIC` | no `rndr-id` |
 
 **Not captured:** a route rewrite to a file (no public site found with one), an external rewrite, a hashed asset under a long `Cache-Control` header rule, and a header rule that names `CF-Cache-Status` itself (it needs a Render account's own site).

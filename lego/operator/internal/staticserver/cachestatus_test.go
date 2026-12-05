@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/operator/internal/notserving"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -210,13 +211,17 @@ func TestACollapsedFetchReadsMissForEveryWaiter(t *testing.T) {
 	}
 }
 
-// w4/m703, w4/755: an owner-suspended site's answer reads suspend-by-user and
-// BYPASS to GET/HEAD (DYNAMIC to POST), while a platform-suspended site reads
-// suspend and DYNAMIC for every method, whatever a custom header rule says.
+// w4/m703, w4/755, w9/m788: an owner-suspended site's answer reads
+// suspend-by-user, BYPASS + Vary: Accept-Encoding to GET/HEAD (DYNAMIC to
+// POST), and Render's 256-byte owner HTML page; a platform-suspended site reads
+// suspend, DYNAMIC, and Render's 243-byte platform HTML page for every method,
+// with no Retry-After or Cache-Control, whatever custom header rules say.
 func TestASuspendedSiteReadsBypass(t *testing.T) {
 	rules := []appv1alpha1.StaticHeader{
 		{Path: "/*", Name: "CF-Cache-Status", Value: "HIT"},
 		{Path: "/*", Name: "X-Render-Routing", Value: "forged"},
+		{Path: "/*", Name: "Retry-After", Value: "60"},
+		{Path: "/*", Name: "Cache-Control", Value: "public, max-age=300"},
 	}
 	for _, tc := range []struct {
 		name              string
@@ -224,22 +229,35 @@ func TestASuspendedSiteReadsBypass(t *testing.T) {
 		method            string
 		wantRouting       string
 		wantCache         string
+		wantVary          string
+		wantPage          string
 	}{
-		{"owner GET", false, http.MethodGet, "suspend-by-user", "BYPASS"},
-		{"owner HEAD", false, http.MethodHead, "suspend-by-user", "BYPASS"},
-		{"owner POST", false, http.MethodPost, "suspend-by-user", "DYNAMIC"},
-		{"platform GET", true, http.MethodGet, "suspend", "DYNAMIC"},
-		{"platform HEAD", true, http.MethodHead, "suspend", "DYNAMIC"},
-		{"platform POST", true, http.MethodPost, "suspend", "DYNAMIC"},
+		{"owner GET", false, http.MethodGet, "suspend-by-user", "BYPASS", "Accept-Encoding", notserving.SuspendedPage},
+		{"owner HEAD", false, http.MethodHead, "suspend-by-user", "BYPASS", "Accept-Encoding", notserving.SuspendedPage},
+		{"owner POST", false, http.MethodPost, "suspend-by-user", "DYNAMIC", "", notserving.SuspendedPage},
+		{"platform GET", true, http.MethodGet, "suspend", "DYNAMIC", "", notserving.PlatformSuspendedPage},
+		{"platform HEAD", true, http.MethodHead, "suspend", "DYNAMIC", "", notserving.PlatformSuspendedPage},
+		{"platform POST", true, http.MethodPost, "suspend", "DYNAMIC", "", notserving.PlatformSuspendedPage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestHandler(t, Site{Unavailable: true, PlatformSuspended: tc.platformSuspended, Headers: rules}, nil)
 			rec := do(h, tc.method, "/")
+			wantBody := tc.wantPage
+			if tc.method == http.MethodHead {
+				wantBody = ""
+			}
 			if rec.Code != http.StatusServiceUnavailable ||
 				rec.Header().Get("Cf-Cache-Status") != tc.wantCache ||
-				rec.Header().Get("X-Render-Routing") != tc.wantRouting {
-				t.Errorf("%s: %d cache=%q routing=%q, want 503 %s %s",
-					tc.method, rec.Code, rec.Header().Get("Cf-Cache-Status"), rec.Header().Get("X-Render-Routing"), tc.wantCache, tc.wantRouting)
+				rec.Header().Get("X-Render-Routing") != tc.wantRouting ||
+				rec.Header().Get("Vary") != tc.wantVary ||
+				rec.Header().Get("Retry-After") != "" ||
+				rec.Header().Get("Cache-Control") != "" ||
+				rec.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+				rec.Body.String() != wantBody {
+				t.Errorf("%s: %d cache=%q routing=%q vary=%q retry=%q cc=%q ct=%q body=%q",
+					tc.method, rec.Code, rec.Header().Get("Cf-Cache-Status"), rec.Header().Get("X-Render-Routing"),
+					rec.Header().Get("Vary"), rec.Header().Get("Retry-After"), rec.Header().Get("Cache-Control"),
+					rec.Header().Get("Content-Type"), rec.Body.String())
 			}
 		})
 	}

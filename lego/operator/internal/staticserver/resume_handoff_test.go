@@ -125,59 +125,58 @@ func (f *handoffFixture) fetches() int {
 }
 
 // assertSuspended checks a request answered with the activator's suspended
-// response (w4/669): its status, body and content type, platform no-store and
-// Retry-After over any customer rule, and the site's custom headers applied.
-func assertSuspended(t *testing.T, label string, rec *httptest.ResponseRecorder, wantBody, wantType string, wantCustom bool) {
+// response (w4/669, w9/m788): 503, Render's exact HTML page and headers,
+// customer Cache-Control and Retry-After stripped, and non-conflicting custom
+// headers preserved.
+func assertSuspended(t *testing.T, label string, rec *httptest.ResponseRecorder, wantCustom bool) {
 	t.Helper()
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("%s: status %d %q, want 503", label, rec.Code, rec.Body)
 	}
-	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-		t.Errorf("%s: Cache-Control %q, want no-store", label, got)
+	if got := rec.Header().Get("Cache-Control"); got != "" {
+		t.Errorf("%s: Cache-Control %q, want absent", label, got)
 	}
-	if got := rec.Header().Get("Retry-After"); got != notserving.SuspendedRetryAfter {
-		t.Errorf("%s: Retry-After %q, want %s", label, got, notserving.SuspendedRetryAfter)
+	if got := rec.Header().Get("Retry-After"); got != "" {
+		t.Errorf("%s: Retry-After %q, want absent", label, got)
 	}
-	if got := rec.Header().Get("Content-Type"); got != wantType {
-		t.Errorf("%s: Content-Type %q, want %q", label, got, wantType)
+	if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Errorf("%s: Content-Type %q, want text/html; charset=utf-8", label, got)
 	}
-	if got := rec.Body.String(); got != wantBody {
-		t.Errorf("%s: body %q, want the suspended response", label, got)
+	if got := rec.Header().Get("Content-Length"); got != "256" {
+		t.Errorf("%s: Content-Length %q, want 256", label, got)
+	}
+	if got := rec.Header().Get("X-Render-Routing"); got != notserving.RoutingSuspendByUser {
+		t.Errorf("%s: X-Render-Routing %q, want %q", label, got, notserving.RoutingSuspendByUser)
+	}
+	if got := rec.Body.String(); got != notserving.SuspendedPage {
+		t.Errorf("%s: body %q, want Render's suspended HTML page", label, got)
 	}
 	if got := rec.Header().Get("X-QA-A520"); (got == "preserved") != wantCustom {
 		t.Errorf("%s: X-QA-A520 %q, want custom header applied=%v", label, got, wantCustom)
 	}
 }
 
-func assertSuspendedText(t *testing.T, label string, rec *httptest.ResponseRecorder, wantCustom bool) {
-	t.Helper()
-	assertSuspended(t, label, rec, notserving.SuspendedText, "text/plain; charset=utf-8", wantCustom)
-}
-
 // Suspend persists, the snapshot sees it, and the Ingress still points at the
 // static-server until the operator's next reconcile moves it to the activator.
-// Visitors get the activator's suspended response in that window, negotiated
-// by Accept, not a generic "temporarily unavailable" outage (w4/669).
+// Visitors get Render's exact suspended HTML response for every Accept header
+// in that window (w4/669, w9/m788).
 func TestSuspendBeforeIngressMoveServesSuspendedPage(t *testing.T) {
 	f := newHandoffFixture(t)
 	f.setSuspended(t, true)
 	f.refresh(t)
 	before := f.fetches()
-	for _, tc := range []struct {
-		accept, body, ctype string
-	}{
-		{"text/html,application/xhtml+xml,*/*;q=0.8", notserving.SuspendedPage, "text/html; charset=utf-8"},
-		{"application/json", notserving.SuspendedJSON, "application/json"},
-		{"*/*", notserving.SuspendedText, "text/plain; charset=utf-8"},
-		{"", notserving.SuspendedText, "text/plain; charset=utf-8"},
+	for _, accept := range []string{
+		"text/html,application/xhtml+xml,*/*;q=0.8",
+		"application/json",
+		"*/*",
+		"",
 	} {
 		for _, path := range []string{"/", "/friendly"} {
 			hdr := http.Header{}
-			if tc.accept != "" {
-				hdr.Set("Accept", tc.accept)
+			if accept != "" {
+				hdr.Set("Accept", accept)
 			}
-			assertSuspended(t, "GET "+path+" Accept "+tc.accept, doWith(f.h, http.MethodGet, path, hdr),
-				tc.body, tc.ctype, path == "/friendly")
+			assertSuspended(t, "GET "+path+" Accept "+accept, doWith(f.h, http.MethodGet, path, hdr), path == "/friendly")
 		}
 	}
 	if got := f.fetches(); got != before {
@@ -200,7 +199,7 @@ func TestResumeBeforeRefreshServesSuspendedResponse(t *testing.T) {
 	f.setSuspended(t, false) // resumed, not yet refreshed: ingress arrived first
 	before := f.fetches()
 	for _, path := range []string{"/", "/friendly", "/version.txt"} {
-		assertSuspendedText(t, "GET "+path, do(f.h, http.MethodGet, path), path == "/friendly")
+		assertSuspended(t, "GET "+path, do(f.h, http.MethodGet, path), path == "/friendly")
 	}
 	if got := f.fetches(); got != before {
 		t.Fatalf("origin fetches during handoff = %d, want none", got-before)
@@ -211,7 +210,7 @@ func TestResumeBeforeRefreshServesSuspendedResponse(t *testing.T) {
 	if err := f.resolver.Refresh(t.Context()); err == nil {
 		t.Fatal("refresh succeeded, want the staged error")
 	}
-	assertSuspendedText(t, "after failed refresh", do(f.h, http.MethodGet, "/"), false)
+	assertSuspended(t, "after failed refresh", do(f.h, http.MethodGet, "/"), false)
 
 	f.reader.fail = false
 	f.refresh(t)
@@ -249,7 +248,11 @@ func TestSuspendedHEADOverHTTP(t *testing.T) {
 	if resp.StatusCode != http.StatusServiceUnavailable || len(body) != 0 {
 		t.Fatalf("HEAD => %d with %d body bytes, want 503 without a body", resp.StatusCode, len(body))
 	}
-	if resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Retry-After") != notserving.SuspendedRetryAfter ||
+	if resp.Header.Get("Cache-Control") != "" || resp.Header.Get("Retry-After") != "" ||
+		resp.Header.Get("Content-Type") != "text/html; charset=utf-8" ||
+		resp.Header.Get("Content-Length") != "256" ||
+		resp.Header.Get("X-Render-Routing") != notserving.RoutingSuspendByUser ||
+		resp.Header.Get("Cf-Cache-Status") != "BYPASS" ||
 		resp.Header.Get("X-QA-A520") != "preserved" {
 		t.Fatalf("HEAD headers = %v", resp.Header)
 	}

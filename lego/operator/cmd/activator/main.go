@@ -204,7 +204,10 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 		// suspension. Checked after maintenance so an owner who set a
 		// maintenance page still gets that page.
 		if app.Spec.Suspended {
-			notserving.WriteSuspended(w, r, app.PlatformSuspended())
+			notserving.WriteSuspended(w, r, notserving.SuspendedOptions{
+				Platform:   app.PlatformSuspended(),
+				StaticSite: app.Spec.Type == appv1alpha1.TypeStaticSite,
+			})
 			return
 		}
 

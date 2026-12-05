@@ -38,31 +38,54 @@ const (
 	RoutingSuspendByUser = "suspend-by-user"
 )
 
-// WriteSuspended answers a suspended service's public host: 503 plus
-// Retry-After, Render's X-Render-Routing and Cf-Cache-Status (w4/755),
-// negotiated three ways — a document for browsers, a machine-readable object
-// for API clients, plain text for everything else (a bare curl, an uptime
-// monitor). It touches nothing: the caller has already decided not to serve or
-// wake the App.
+// SuspendedOptions describes which service and suspension hold produced a
+// suspended-host response (w4/755, w9/m788).
+type SuspendedOptions struct {
+	// Platform is true when any platform hold (free hours, bandwidth,
+	// crashloop, billing enforcement) is active on the service.
+	Platform bool
+	// StaticSite is true for a static site (behind Cloudflare's static-site
+	// cache rule on Render, where owner-suspended GET/HEAD answers BYPASS).
+	StaticSite bool
+}
+
+// WriteSuspended answers a suspended service's public host with Render's exact
+// "Service Suspended" HTML response (captured 2026-12-05,
+// docs/render-artifacts/suspended-response.md, w9/m788): 503,
+// Content-Type: text/html; charset=utf-8, Content-Length matching the HTML
+// bytes (with an empty body for HEAD), X-Render-Routing, and CF-Cache-Status,
+// for every HTTP method and Accept header, with no Retry-After and no
+// Cache-Control. It touches nothing: the caller has already decided not to
+// serve or wake the App.
 //
-// An owner suspension answers x-render-routing: suspend-by-user and
-// cf-cache-status: BYPASS to GET/HEAD (DYNAMIC otherwise); a platform
-// suspension answers x-render-routing: suspend and cf-cache-status: DYNAMIC
-// for every method.
-//
-// Retry-After is an hour, not the wake path's 5 seconds: a suspended service
-// comes back when a human resumes it, so telling a monitor to retry every five
-// seconds would turn a deliberate suspension into a self-inflicted flood.
-func WriteSuspended(w http.ResponseWriter, r *http.Request, platformSuspended bool) {
-	routing, cacheStatus := RoutingSuspendByUser, "DYNAMIC"
-	if platformSuspended {
+// An owner-suspended web service answers x-render-routing: suspend-by-user,
+// cf-cache-status: DYNAMIC, and SuspendedPage (256 bytes); an owner-suspended
+// static site answers the same page with cf-cache-status: BYPASS and
+// Vary: Accept-Encoding to GET/HEAD (DYNAMIC otherwise). Any platform
+// suspension answers x-render-routing: suspend, cf-cache-status: DYNAMIC, and
+// PlatformSuspendedPage (243 bytes) for every method.
+func WriteSuspended(w http.ResponseWriter, r *http.Request, opts SuspendedOptions) {
+	routing := RoutingSuspendByUser
+	page := SuspendedPage
+	cacheStatus := "DYNAMIC"
+	hdr := w.Header()
+	if opts.Platform {
 		routing = RoutingSuspend
-	} else if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		page = PlatformSuspendedPage
+	} else if opts.StaticSite && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		cacheStatus = "BYPASS"
+		hdr.Set("Vary", "Accept-Encoding")
 	}
-	w.Header().Set(RoutingHeader, routing)
-	w.Header().Set(edgecache.StatusHeader, cacheStatus)
-	Write(w, r, SuspendedRetryAfter, SuspendedPage, SuspendedJSON, SuspendedText)
+	hdr.Del("Retry-After")
+	hdr.Del("Cache-Control")
+	hdr.Set(RoutingHeader, routing)
+	hdr.Set(edgecache.StatusHeader, cacheStatus)
+	hdr.Set("Content-Type", "text/html; charset=utf-8")
+	hdr.Set("Content-Length", strconv.Itoa(len(page)))
+	w.WriteHeader(http.StatusServiceUnavailable)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, page)
+	}
 }
 
 // Write answers a host bex is deliberately not serving: 503 with retryAfter,
@@ -125,28 +148,32 @@ func WriteBody(w http.ResponseWriter, r *http.Request, status int, contentType, 
 	}
 }
 
-// The suspended response's Retry-After, JSON object and plain-text body.
+// Render's exact suspended HTML pages (captured 2026-12-05,
+// docs/render-artifacts/suspended-response.md): 256 bytes for an owner
+// suspension (x-render-routing: suspend-by-user) and 243 bytes for a platform
+// suspension (x-render-routing: suspend).
 const (
-	SuspendedRetryAfter = "3600"
-	SuspendedJSON       = `{"error":"service suspended"}`
-	SuspendedText       = "This service is suspended.\n"
-)
+	SuspendedPage = "<!DOCTYPE html>\n" +
+		"<html lang=\"en\">\n" +
+		"<head>\n" +
+		"    <meta charset=\"UTF-8\">\n" +
+		"    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n" +
+		"    <title>Service Suspended</title>\n" +
+		"</head>\n" +
+		"<body>\n" +
+		"This service has been suspended by its owner.\n" +
+		"</body>\n" +
+		"</html>\n"
 
-// SuspendedPage is the suspended response's document for browsers.
-const SuspendedPage = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>bex &mdash; Service suspended</title>
-  <style>
-    body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;
-      background:#111827;color:#f9fafb}
-    main{max-width:36rem;padding:2rem;text-align:center}h1{font-size:1.75rem;margin-bottom:.75rem}
-    p{color:#d1d5db;line-height:1.6}
-  </style>
-</head>
-<body><main><h1>This service is suspended.</h1>
-<p>Its owner suspended this service, so it is not currently serving traffic.
-It will be available again once the owner resumes it.</p></main></body>
-</html>`
+	PlatformSuspendedPage = "<!DOCTYPE html>\n" +
+		"<html lang=\"en\">\n" +
+		"<head>\n" +
+		"    <meta charset=\"UTF-8\">\n" +
+		"    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n" +
+		"    <title>Service Suspended</title>\n" +
+		"</head>\n" +
+		"<body>\n" +
+		"This service has been suspended.\n" +
+		"</body>\n" +
+		"</html>\n"
+)

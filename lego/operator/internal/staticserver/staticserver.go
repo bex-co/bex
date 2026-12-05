@@ -1441,12 +1441,15 @@ func serveSiteBusy(w http.ResponseWriter, site Site, requestPath string) {
 }
 
 // serveSiteUnavailable answers a site the snapshot sees suspended with the
-// activator's suspended response (w4/669, w4/755). It runs after the custom
-// headers so a customer rule cannot overwrite X-Render-Routing,
-// CF-Cache-Status, cacheability or backoff.
+// activator's suspended response (w4/669, w4/755, w9/m788). It runs after the
+// custom headers so a customer rule cannot overwrite X-Render-Routing,
+// CF-Cache-Status, or inject Retry-After or Cache-Control.
 func serveSiteUnavailable(w http.ResponseWriter, r *http.Request, site Site, requestPath string) {
 	applyErrorHeaders(w.Header(), site.Headers, requestPath)
-	notserving.WriteSuspended(w, r, site.PlatformSuspended)
+	notserving.WriteSuspended(w, r, notserving.SuspendedOptions{
+		Platform:   site.PlatformSuspended,
+		StaticSite: true,
+	})
 }
 
 // normalizePath cleans a request path to a rooted, slash-separated form,

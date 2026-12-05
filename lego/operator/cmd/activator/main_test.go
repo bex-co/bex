@@ -697,99 +697,89 @@ func (c *countingClient) Patch(
 
 // TestSuspendedHandlerNegotiatesContentAndNeverWakes is the w2/m98 contract: a
 // suspended service's public host answers 503 with a bex body in the format the
-// client asked for and a Retry-After — and the request issues no patch at all,
-// so the App stays at zero replicas and last-active never advances. Pre-fix the
-// handler fell straight through to wakeApp, which would have un-suspended the
-// service on the next reconcile.
-func TestSuspendedHandlerNegotiatesContentAndNeverWakes(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		accept   string
-		wantType string
-		wantBody string
-	}{
-		{
-			name:     "browser gets the suspended page",
-			accept:   "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-			wantType: "text/html; charset=utf-8",
-			wantBody: "This service is suspended.",
-		},
-		{
-			name:     "API client gets machine-readable JSON",
-			accept:   "application/json",
-			wantType: "application/json",
-			wantBody: `{"error":"service suspended"}`,
-		},
-		{
-			name:     "no Accept gets bex plain text, not Traefik's",
-			accept:   "",
-			wantType: "text/plain; charset=utf-8",
-			wantBody: "This service is suspended.",
-		},
-		{
-			name:     "wildcard gets bex plain text",
-			accept:   "*/*",
-			wantType: "text/plain; charset=utf-8",
-			wantBody: "This service is suspended.",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			app, dep := suspendedApp()
-			cache, base := primedHostCache(t, app, dep)
-			cl := &countingClient{Client: base}
+// TestSuspendedHandlerServesRendersHTMLAndNeverWakes pins w9/m788: a suspended
+// service answers every method and Accept header with Render's exact 256-byte
+// "Service Suspended" HTML page (empty body on HEAD), 503, X-Render-Routing:
+// suspend-by-user, CF-Cache-Status: DYNAMIC, no Retry-After, no Cache-Control —
+// and issues no patch at all, so the App stays at zero replicas and last-active
+// never advances.
+func TestSuspendedHandlerServesRendersHTMLAndNeverWakes(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+		for _, tc := range []struct {
+			name   string
+			accept string
+		}{
+			{name: "browser Accept", accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+			{name: "JSON Accept", accept: "application/json"},
+			{name: "no Accept", accept: ""},
+			{name: "wildcard Accept", accept: "*/*"},
+		} {
+			t.Run(method+" "+tc.name, func(t *testing.T) {
+				app, dep := suspendedApp()
+				cache, base := primedHostCache(t, app, dep)
+				cl := &countingClient{Client: base}
 
-			req := httptest.NewRequest(http.MethodGet, "https://suspended.onbex.co/anything", nil)
-			if tc.accept != "" {
-				req.Header.Set("Accept", tc.accept)
-			}
-			rr := httptest.NewRecorder()
-			newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, req)
+				req := httptest.NewRequest(method, "https://suspended.onbex.co/anything", nil)
+				if tc.accept != "" {
+					req.Header.Set("Accept", tc.accept)
+				}
+				rr := httptest.NewRecorder()
+				newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, req)
 
-			if rr.Code != http.StatusServiceUnavailable {
-				t.Fatalf("status = %d, want 503", rr.Code)
-			}
-			if got := rr.Header().Get("Retry-After"); got != notserving.SuspendedRetryAfter {
-				t.Fatalf("Retry-After = %q, want %q", got, notserving.SuspendedRetryAfter)
-			}
-			if got := rr.Header().Get("Content-Type"); got != tc.wantType {
-				t.Fatalf("Content-Type = %q, want %q", got, tc.wantType)
-			}
-			if got := rr.Header().Get("Cache-Control"); got != "no-store" {
-				t.Fatalf("Cache-Control = %q, want no-store", got)
-			}
-			if !strings.Contains(rr.Body.String(), tc.wantBody) {
-				t.Fatalf("body = %q, want substring %q", rr.Body.String(), tc.wantBody)
-			}
-			if strings.Contains(rr.Body.String(), "no available server") {
-				t.Fatalf("body still carries Traefik's text: %q", rr.Body.String())
-			}
+				if rr.Code != http.StatusServiceUnavailable {
+					t.Fatalf("status = %d, want 503", rr.Code)
+				}
+				if got := rr.Header().Get("Retry-After"); got != "" {
+					t.Fatalf("Retry-After = %q, want absent", got)
+				}
+				if got := rr.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+					t.Fatalf("Content-Type = %q, want text/html; charset=utf-8", got)
+				}
+				if got := rr.Header().Get("Content-Length"); got != "256" {
+					t.Fatalf("Content-Length = %q, want 256", got)
+				}
+				if got := rr.Header().Get("Cache-Control"); got != "" {
+					t.Fatalf("Cache-Control = %q, want absent", got)
+				}
+				if got := rr.Header().Get(routingHeader); got != routingSuspendByUser {
+					t.Fatalf("%s = %q, want %q", routingHeader, got, routingSuspendByUser)
+				}
+				if got := rr.Header().Get("Cf-Cache-Status"); got != "DYNAMIC" {
+					t.Fatalf("Cf-Cache-Status = %q, want DYNAMIC", got)
+				}
+				wantBody := notserving.SuspendedPage
+				if method == http.MethodHead {
+					wantBody = ""
+				}
+				if rr.Body.String() != wantBody {
+					t.Fatalf("body = %q, want %q", rr.Body.String(), wantBody)
+				}
 
-			if n := cl.patches.Load(); n != 0 {
-				t.Fatalf("suspended request issued %d patches, want 0", n)
-			}
-			var gotDep appsv1.Deployment
-			if err := base.Get(context.Background(), clientKey("suspended"), &gotDep); err != nil {
-				t.Fatal(err)
-			}
-			if gotDep.Spec.Replicas == nil || *gotDep.Spec.Replicas != 0 {
-				t.Fatalf("suspended request scaled the Deployment: replicas=%v", gotDep.Spec.Replicas)
-			}
-			var gotApp appv1alpha1.App
-			if err := base.Get(context.Background(), clientKey("suspended"), &gotApp); err != nil {
-				t.Fatal(err)
-			}
-			if gotApp.Annotations[annotLastActive] != "" {
-				t.Fatalf("suspended request touched %s: %#v", annotLastActive, gotApp.Annotations)
-			}
-		})
+				if n := cl.patches.Load(); n != 0 {
+					t.Fatalf("suspended request issued %d patches, want 0", n)
+				}
+				var gotDep appsv1.Deployment
+				if err := base.Get(context.Background(), clientKey("suspended"), &gotDep); err != nil {
+					t.Fatal(err)
+				}
+				if gotDep.Spec.Replicas == nil || *gotDep.Spec.Replicas != 0 {
+					t.Fatalf("suspended request scaled the Deployment: replicas=%v", gotDep.Spec.Replicas)
+				}
+				var gotApp appv1alpha1.App
+				if err := base.Get(context.Background(), clientKey("suspended"), &gotApp); err != nil {
+					t.Fatal(err)
+				}
+				if gotApp.Annotations[annotLastActive] != "" {
+					t.Fatalf("suspended request touched %s: %#v", annotLastActive, gotApp.Annotations)
+				}
+			})
+		}
 	}
 }
 
-// TestSuspendedHTMLHeadHasNoBody mirrors the wake path's HEAD contract: the
-// suspended page's own reload probe uses HEAD, so it must carry headers only.
-// w4/160: a suspended static site is routed here too, and gets the same
-// suspended answer as a web service. A static site has no Deployment, so the
-// answer cannot depend on one.
+// w4/160, w9/m788: a suspended static site is routed here too, and gets
+// Render's exact suspended HTML page (with static-site BYPASS on GET/HEAD)
+// without depending on a Deployment.
 func TestSuspendedStaticSiteGetsTheSuspendedResponse(t *testing.T) {
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "site", Namespace: "bex-system"},
@@ -804,12 +794,22 @@ func TestSuspendedStaticSiteGetsTheSuspendedResponse(t *testing.T) {
 	rr := httptest.NewRecorder()
 	newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, req)
 
-	if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != notserving.SuspendedRetryAfter {
-		t.Fatalf("status %d, Retry-After %q; want 503 with %q",
-			rr.Code, rr.Header().Get("Retry-After"), notserving.SuspendedRetryAfter)
+	if rr.Code != http.StatusServiceUnavailable ||
+		rr.Header().Get("Retry-After") != "" ||
+		rr.Header().Get("Cache-Control") != "" {
+		t.Fatalf("status %d, Retry-After %q, Cache-Control %q; want 503 with neither",
+			rr.Code, rr.Header().Get("Retry-After"), rr.Header().Get("Cache-Control"))
 	}
-	if body := rr.Body.String(); body != notserving.SuspendedJSON {
-		t.Fatalf("body = %q, want %q", body, notserving.SuspendedJSON)
+	if rr.Header().Get("Content-Type") != "text/html; charset=utf-8" || rr.Header().Get("Content-Length") != "256" {
+		t.Fatalf("Content-Type=%q Content-Length=%q, want html 256",
+			rr.Header().Get("Content-Type"), rr.Header().Get("Content-Length"))
+	}
+	if rr.Header().Get("Cf-Cache-Status") != "BYPASS" || rr.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("Cf-Cache-Status=%q Vary=%q, want BYPASS Accept-Encoding",
+			rr.Header().Get("Cf-Cache-Status"), rr.Header().Get("Vary"))
+	}
+	if body := rr.Body.String(); body != notserving.SuspendedPage {
+		t.Fatalf("body = %q, want %q", body, notserving.SuspendedPage)
 	}
 	if cl.patches.Load() != 0 {
 		t.Fatalf("a suspended site must not be woken: %d patches", cl.patches.Load())
@@ -817,15 +817,23 @@ func TestSuspendedStaticSiteGetsTheSuspendedResponse(t *testing.T) {
 }
 
 func TestSuspendedHTMLHeadHasNoBody(t *testing.T) {
-	for _, accept := range []string{"text/html", "application/json", ""} {
+	for _, accept := range []string{"text/html", "application/json", "*/*", ""} {
 		rr := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodHead, "https://suspended.onbex.co/", nil)
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
-		notserving.WriteSuspended(rr, req, false)
+		notserving.WriteSuspended(rr, req, notserving.SuspendedOptions{})
 		if rr.Code != http.StatusServiceUnavailable || rr.Body.Len() != 0 {
 			t.Fatalf("HEAD (Accept %q) = %d %q", accept, rr.Code, rr.Body.String())
+		}
+		if rr.Header().Get("Content-Length") != "256" || rr.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+			t.Fatalf("HEAD (Accept %q) Content-Length=%q Content-Type=%q",
+				accept, rr.Header().Get("Content-Length"), rr.Header().Get("Content-Type"))
+		}
+		if rr.Header().Get("Retry-After") != "" || rr.Header().Get("Cache-Control") != "" {
+			t.Fatalf("HEAD (Accept %q) carried Retry-After=%q Cache-Control=%q",
+				accept, rr.Header().Get("Retry-After"), rr.Header().Get("Cache-Control"))
 		}
 	}
 }
@@ -859,8 +867,9 @@ func TestMaintenanceWinsOverSuspended(t *testing.T) {
 var healthPaths = []string{"/healthz", "/healthz?qa=r52", "/health%7a", "/healthz/"}
 
 // TestHealthPathsFollowTheSuspendedContract: a suspended web service or static
-// site answers its health paths exactly as it answers "/" — 503, an hour's
-// Retry-After, no-store, no body on HEAD — and nothing is woken.
+// site answers its health paths exactly as it answers "/" — 503, Render's
+// suspended HTML page (no body on HEAD), no Retry-After or Cache-Control — and
+// nothing is woken.
 func TestHealthPathsFollowTheSuspendedContract(t *testing.T) {
 	static := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "site", Namespace: "bex-system"},
@@ -884,13 +893,19 @@ func TestHealthPathsFollowTheSuspendedContract(t *testing.T) {
 					if rr.Code != http.StatusServiceUnavailable {
 						t.Fatalf("status = %d, want 503", rr.Code)
 					}
-					if got := rr.Header().Get("Retry-After"); got != notserving.SuspendedRetryAfter {
-						t.Fatalf("Retry-After = %q, want %q", got, notserving.SuspendedRetryAfter)
+					if got := rr.Header().Get("Retry-After"); got != "" {
+						t.Fatalf("Retry-After = %q, want absent", got)
 					}
-					if got := rr.Header().Get("Cache-Control"); got != "no-store" {
-						t.Fatalf("Cache-Control = %q, want no-store", got)
+					if got := rr.Header().Get("Cache-Control"); got != "" {
+						t.Fatalf("Cache-Control = %q, want absent", got)
 					}
-					want := notserving.SuspendedJSON
+					if got := rr.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+						t.Fatalf("Content-Type = %q, want text/html; charset=utf-8", got)
+					}
+					if got := rr.Header().Get("Content-Length"); got != "256" {
+						t.Fatalf("Content-Length = %q, want 256", got)
+					}
+					want := notserving.SuspendedPage
 					if method == http.MethodHead {
 						want = ""
 					}
@@ -1174,7 +1189,7 @@ func TestFirstDeployYieldsToEveryOwnerChoice(t *testing.T) {
 			a.Spec.Type, a.Status.ActiveRevision = appv1alpha1.TypeStaticSite, "rev-1"
 		}, "10", firstDeployText},
 		{"suspended", func(a *appv1alpha1.App) { a.Spec.Suspended = true },
-			notserving.SuspendedRetryAfter, notserving.SuspendedText},
+			"", notserving.SuspendedPage},
 		{"failed first release", func(a *appv1alpha1.App) {
 			a.Status.Phase = appv1alpha1.PhaseFailed
 		}, "", "service unavailable"},
@@ -1395,44 +1410,61 @@ func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 	}
 }
 
-// TestSuspendedResponsesCarryRendersHeaders pins w4/755: an owner-suspended
-// web service or static site answers 503 with x-render-routing: suspend-by-user
-// and cf-cache-status: BYPASS to GET/HEAD (DYNAMIC otherwise); any platform
-// suspension (free hours, bandwidth, crash loop, billing enforcement) answers
-// 503 with x-render-routing: suspend and cf-cache-status: DYNAMIC for every
-// method.
+// TestSuspendedResponsesCarryRendersHeaders pins w4/755 and w9/m788: an
+// owner-suspended web service answers 503 with x-render-routing:
+// suspend-by-user, cf-cache-status: DYNAMIC, and Render's 256-byte owner HTML
+// page; an owner-suspended static site answers the same page with
+// cf-cache-status: BYPASS and Vary: Accept-Encoding to GET/HEAD (DYNAMIC
+// otherwise); any platform suspension (free hours, bandwidth, crash loop,
+// billing enforcement — alone or combined with a user hold) answers 503 with
+// x-render-routing: suspend, cf-cache-status: DYNAMIC, and Render's 243-byte
+// platform HTML page for every method, with no Retry-After or Cache-Control.
 func TestSuspendedResponsesCarryRendersHeaders(t *testing.T) {
 	for _, svcType := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypeStaticSite} {
+		isStatic := svcType == appv1alpha1.TypeStaticSite
+		ownerGetCache := "DYNAMIC"
+		if isStatic {
+			ownerGetCache = "BYPASS"
+		}
 		for _, tc := range []struct {
 			name        string
 			annotations map[string]string
 			method      string
 			wantRouting string
 			wantCache   string
+			wantPage    string
 		}{
-			{"owner GET", nil, http.MethodGet, routingSuspendByUser, "BYPASS"},
-			{"owner HEAD", nil, http.MethodHead, routingSuspendByUser, "BYPASS"},
-			{"owner POST", nil, http.MethodPost, routingSuspendByUser, "DYNAMIC"},
-			{"owner PUT", nil, http.MethodPut, routingSuspendByUser, "DYNAMIC"},
+			{"owner GET", nil, http.MethodGet, routingSuspendByUser, ownerGetCache, notserving.SuspendedPage},
+			{"owner HEAD", nil, http.MethodHead, routingSuspendByUser, ownerGetCache, notserving.SuspendedPage},
+			{"owner POST", nil, http.MethodPost, routingSuspendByUser, "DYNAMIC", notserving.SuspendedPage},
+			{"owner PUT", nil, http.MethodPut, routingSuspendByUser, "DYNAMIC", notserving.SuspendedPage},
 			{
 				"free-hours GET",
 				map[string]string{appv1alpha1.AnnotationFreeHoursSuspended: "2026-11"},
-				http.MethodGet, routingSuspend, "DYNAMIC",
+				http.MethodGet, routingSuspend, "DYNAMIC", notserving.PlatformSuspendedPage,
 			},
 			{
 				"bandwidth GET",
 				map[string]string{appv1alpha1.AnnotationBandwidthSuspended: "2026-11"},
-				http.MethodGet, routingSuspend, "DYNAMIC",
+				http.MethodGet, routingSuspend, "DYNAMIC", notserving.PlatformSuspendedPage,
 			},
 			{
 				"crashloop HEAD",
 				map[string]string{appv1alpha1.AnnotationCrashLoopSuspended: "2026-11-29T00:00:00Z"},
-				http.MethodHead, routingSuspend, "DYNAMIC",
+				http.MethodHead, routingSuspend, "DYNAMIC", notserving.PlatformSuspendedPage,
 			},
 			{
 				"billing-enforcement POST",
 				map[string]string{appv1alpha1.AnnotationBillingEnforcement: "tea-1:2"},
-				http.MethodPost, routingSuspend, "DYNAMIC",
+				http.MethodPost, routingSuspend, "DYNAMIC", notserving.PlatformSuspendedPage,
+			},
+			{
+				"user plus platform hold GET",
+				map[string]string{
+					appv1alpha1.AnnotationUserSuspended:      "2026-12-05T00:00:00Z",
+					appv1alpha1.AnnotationFreeHoursSuspended: "2026-12",
+				},
+				http.MethodGet, routingSuspend, "DYNAMIC", notserving.PlatformSuspendedPage,
 			},
 		} {
 			t.Run(svcType+" "+tc.name, func(t *testing.T) {
@@ -1460,6 +1492,19 @@ func TestSuspendedResponsesCarryRendersHeaders(t *testing.T) {
 				}
 				if got := rr.Header().Get("Cf-Cache-Status"); got != tc.wantCache {
 					t.Errorf("Cf-Cache-Status = %q, want %q", got, tc.wantCache)
+				}
+				if got := rr.Header().Get("Retry-After"); got != "" {
+					t.Errorf("Retry-After = %q, want absent", got)
+				}
+				if got := rr.Header().Get("Cache-Control"); got != "" {
+					t.Errorf("Cache-Control = %q, want absent", got)
+				}
+				wantBody := tc.wantPage
+				if tc.method == http.MethodHead {
+					wantBody = ""
+				}
+				if got := rr.Body.String(); got != wantBody {
+					t.Errorf("body = %q, want %q", got, wantBody)
 				}
 				if cl.patches.Load() != 0 {
 					t.Errorf("suspended request issued %d patches, want 0", cl.patches.Load())

@@ -181,60 +181,73 @@ func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 		redirectSpec      map[string]any
 		originServer      bool
 		platformSuspended bool
+		staticSite        bool
 		wantRouting       string
 		wantGetCache      string
 		wantPostCache     string
 		wantRndrID        bool
 		wantOriginHeader  string
+		wantPage          string
 	}{
 		{
 			name:              "owner-suspended web service",
 			redirectSpec:      httpsRedirectSpec,
 			originServer:      true,
 			platformSuspended: false,
+			staticSite:        false,
 			wantRouting:       notserving.RoutingSuspendByUser,
-			wantGetCache:      "BYPASS",
+			wantGetCache:      "DYNAMIC",
 			wantPostCache:     "DYNAMIC",
 			wantRndrID:        true,
 			wantOriginHeader:  "Render",
+			wantPage:          notserving.SuspendedPage,
 		},
 		{
 			name:              "platform-suspended web service",
 			redirectSpec:      suspendedWebRedirectSpec,
 			originServer:      false,
 			platformSuspended: true,
+			staticSite:        false,
 			wantRouting:       notserving.RoutingSuspend,
 			wantGetCache:      "DYNAMIC",
 			wantPostCache:     "DYNAMIC",
 			wantRndrID:        false,
 			wantOriginHeader:  "",
+			wantPage:          notserving.PlatformSuspendedPage,
 		},
 		{
 			name:              "owner-suspended static site",
 			redirectSpec:      suspendedStaticSiteRedirectSpec,
 			originServer:      false,
 			platformSuspended: false,
+			staticSite:        true,
 			wantRouting:       notserving.RoutingSuspendByUser,
 			wantGetCache:      "BYPASS",
 			wantPostCache:     "DYNAMIC",
 			wantRndrID:        false,
 			wantOriginHeader:  "",
+			wantPage:          notserving.SuspendedPage,
 		},
 		{
 			name:              "platform-suspended static site",
 			redirectSpec:      suspendedStaticSiteRedirectSpec,
 			originServer:      false,
 			platformSuspended: true,
+			staticSite:        true,
 			wantRouting:       notserving.RoutingSuspend,
 			wantGetCache:      "DYNAMIC",
 			wantPostCache:     "DYNAMIC",
 			wantRndrID:        false,
 			wantOriginHeader:  "",
+			wantPage:          notserving.PlatformSuspendedPage,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-				notserving.WriteSuspended(rw, req, tc.platformSuspended)
+				notserving.WriteSuspended(rw, req, notserving.SuspendedOptions{
+					Platform:   tc.platformSuspended,
+					StaticSite: tc.staticSite,
+				})
 			})
 			chain := []string{"probe-https"}
 			extra := map[string]any{"probe-https": tc.redirectSpec}
@@ -266,20 +279,29 @@ func TestSuspendedHeadersOnTheDeployedTraefik(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, _ = io.ReadAll(resp.Body)
+				body, _ := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()
 				h := resp.Header
 				if resp.StatusCode != http.StatusServiceUnavailable {
 					t.Fatalf("%s: status = %d, want 503", m.method, resp.StatusCode)
 				}
+				wantBody := tc.wantPage
+				if m.method == http.MethodHead {
+					wantBody = ""
+				}
 				if h.Get("X-Render-Routing") != tc.wantRouting ||
 					h.Get("Cf-Cache-Status") != m.wantCache ||
 					(h.Get("Rndr-Id") != "") != tc.wantRndrID ||
 					h.Get("X-Render-Origin-Server") != tc.wantOriginHeader ||
+					h.Get("Content-Type") != "text/html; charset=utf-8" ||
+					h.Get("Retry-After") != "" ||
+					h.Get("Cache-Control") != "" ||
+					string(body) != wantBody ||
 					h.Get("Server") != "cloudflare" ||
 					!cfRayShape.MatchString(h.Get("Cf-Ray")) {
-					t.Errorf("%s: routing=%q cache=%q rndr-id=%q origin=%q server=%q ray=%q; want routing=%q cache=%q rndr-id=%v origin=%q server=cloudflare",
-						m.method, h.Get("X-Render-Routing"), h.Get("Cf-Cache-Status"), h.Get("Rndr-Id"), h.Get("X-Render-Origin-Server"), h.Get("Server"), h.Get("Cf-Ray"),
+					t.Errorf("%s: routing=%q cache=%q rndr-id=%q origin=%q ct=%q retry=%q cc=%q server=%q ray=%q body=%q; want routing=%q cache=%q rndr-id=%v origin=%q server=cloudflare",
+						m.method, h.Get("X-Render-Routing"), h.Get("Cf-Cache-Status"), h.Get("Rndr-Id"), h.Get("X-Render-Origin-Server"),
+						h.Get("Content-Type"), h.Get("Retry-After"), h.Get("Cache-Control"), h.Get("Server"), h.Get("Cf-Ray"), string(body),
 						tc.wantRouting, m.wantCache, tc.wantRndrID, tc.wantOriginHeader)
 				}
 			}
