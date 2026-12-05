@@ -17,7 +17,7 @@
 
 ## Parked (2026-12-05, `/loopx w9`)
 
-Implementation, Render capture artifact (`docs/render-artifacts/suspended-response.md`), ADR amendments, parity audit, simplification review, and test coverage shipped in `5fac36c99d` (t001–t003 and t005–t007 done; full operator `make test`, `make lint`, and `BEX_TRAEFIK_INTEGRATION=1 TestSuspendedHeadersOnTheDeployedTraefik` green). `t004` verifies a disposable suspended web service and static site in `bex-canary` once production's pin carries `5fac36c99d`, then `t008` closes the milestone. Adjacent drift discovered in `t001` (`rndr-id` and `x-render-origin-server: Render` still sent on owner-suspended web services) is filed as [w9/147](../../147.md).
+Implementation, Render capture artifact (`docs/render-artifacts/suspended-response.md`), ADR amendments, parity audit, simplification review, and test coverage shipped in `5fac36c99d` (t001–t003 and t005–t007 done; full operator `make test`, `make lint`, and `BEX_TRAEFIK_INTEGRATION=1 TestSuspendedHeadersOnTheDeployedTraefik` green). `t004` verifies a disposable suspended web service and static site in `bex-canary` once production's pin carries `5fac36c99d`, then `t008` closes the milestone. Adjacent drift discovered in `t001` (`rndr-id` and `x-render-origin-server: Render` still sent on owner-suspended web services) is filed as [w9/147](../147.md).
 
 ## Definition of done
 
