@@ -1,6 +1,6 @@
 # w1 · m764 — Every project resource is in one of its environments, as on Render
 
-**Worker:** worker1 **Goal:** no REST, GraphQL, MCP or dashboard write leaves a service, Postgres or Key Value in a project without one of its environments. Production's existing ones are placed, and the project page's `Unassigned` section and the Move Services modal's `Unassigned` group are gone. **Status:** blocked (pin must carry `a5bae0d13c`, then t004's production counts and t006's production walk; the counts also need `HCLOUD_TOKEN` in this checkout's `.env`. t001–t003, t005 and t007–t009 done)
+**Worker:** worker1 **Goal:** no REST, GraphQL, MCP or dashboard write leaves a service, Postgres or Key Value in a project without one of its environments. Production's existing ones are placed, and the project page's `Unassigned` section and the Move Services modal's `Unassigned` group are gone. **Status:** blocked (pin must carry `b2ec9ce8ab`, then t006's re-check at 390 px; t004's workspace-wide production counts need `HCLOUD_TOKEN` in this checkout's `.env`, from the user. t001–t003, t005 and t007–t009 done; t006's production walk ran on pin `ff009a4e12d5` and found the two 390 px defects that `3b0321c6d9` and `b2ec9ce8ab` fix)
 
 ## Tasks (in order)
 
@@ -39,6 +39,17 @@ Total: **10 tasks, about 10h15m**.
   - The row Move is nested submenus that move on the first click, lists the current environment disabled and checked, and has no New project or New environment entries (Render's panel: [w1/241](../../241.md)).
 - **Production counts (t004):** not taken before the deploy. This checkout has no `.env`, so `scripts/fetch-app-kubeconfig.sh` has no `HCLOUD_TOKEN`, and the run may take one from nowhere else. The before-count is read after the deploy from the repair's own audit rows (t004 § Progress), with the recount.
 - **Local walk (t006):** no dev-N stack could start (the mock cluster's API server is down, and this run may not reprovision it). The surfaces were driven in tests; the frames move to the production walk.
+
+## Unblock record and production walk (2026-12-04, pin `ff009a4e12d5`)
+
+- **Source:** verified evidence, `/loopx w1`. The pin gate cleared by itself: `chore(deploy): pin platform images to ff009a4e12d5` (`4278f65466`) carries `a5bae0d13c` (`git merge-base --is-ancestor a5bae0d13c ff009a4e12d5`). It is the first pin that does: `3c628aa47aea` and `5eeb1d06dec8` do not.
+- **The deploy.** `deploy.yml` run 47428430591 ran `build` (21:27:52–21:45:30Z) and `deploy` (21:53:16–22:01:03Z), both successful. It was the newest pin at the sign-in (23:35Z) and after the logout (00:23Z). The sign-in page's 11 files, all 299 scripts of the pinned dashboard image (`bex-dashboard@sha256:e4b14cd9…`, amd64 layers) and the 33 files the dashboard walk loaded were byte for byte the image's, and every frame run loaded only the image's files, some of them in no earlier pin. No served script carries `environments.unassignedOption` or `environments.unassignedDescription` in any locale.
+- **The repair, as far as the API shows.** bex-api serves the commit: every project membership write below answers `PROJECT_MEMBER_NEEDS_ENVIRONMENT`, which only `a5bae0d13c` has. The repair runs at each bex-api start (`cmd/api/main.go`), so it ran with the 21:53–22:01Z rollout. Its rows cannot be read workspace-wide without the database ([t004](t004.md)). In `bex-canary`, which held no project before the walk, the audit log has none: 761 events from 21:00Z to 23:44Z, no row from `placement-repair`. A read-only recount there at 00:19Z found 0 project-only resources among its 3 project members.
+- **The walk** ([t006](t006.md#production-walk-2026-12-04-pin-ff009a4e12d5)): REST, GraphQL and MCP held in all 63 steps; the dashboard held at 1440 px; at 390 px the moves held but the row Move's projects list opened 50–51 px past the screen's left edge, and the section's loading table was 4–8.5 px shorter than ready in all eight locales. Both are fixed: `3b0321c6d9` (each Move submenu is bounded by the room on its side) and `b2ec9ce8ab` (the loading table's header row stands at the touch height).
+- **What remains.**
+  - Once a pin carries `b2ec9ce8ab`, nothing is needed from the user: t006's re-check at 390 px (the row Move's submenus on screen, and the section's loading table at its ready height in eight locales) as the QA user in `bex-canary`.
+  - From the user: `HCLOUD_TOKEN` in this checkout's `.env` for t004's workspace-wide counts (the repair's `placement-repair` rows by verb and first-party workspace, and the recount of `apps` rows and Database and KeyValue CRs, which must be zero). `/unblock w1`.
+  - Then t010.
 
 ## Choices made for this milestone (w1/176's triage, 2026-12-04)
 
