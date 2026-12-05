@@ -20,6 +20,7 @@ import { useJoinOrganizationWorkspace } from "@/features/organizations/hooks/use
 import {
   organization,
   refusal,
+  renderAtOrgRoute,
   scriptedClient,
 } from "@/features/organizations/__tests__/org-fixtures";
 
@@ -152,14 +153,18 @@ describe("OrganizationMembersCard (Owner)", () => {
       OrganizationInvites: () => ({ organizationInvites: [] }),
       ...answers,
     });
-    render(
-      <OrganizationMembersCard
-        organizationId="org-1"
-        role="OWNER"
-        workspaceName={(id) => (id === "tea-web" ? "acme-web" : undefined)}
-        workspace={() => undefined}
-      />,
-      { wrapper: script.wrapper },
+    // Under the org route, as in the app: while the list loads, its frame
+    // reads the caller's email from the root route's session (w1/185).
+    renderAtOrgRoute(
+      "members",
+      <script.wrapper>
+        <OrganizationMembersCard
+          organizationId="org-1"
+          role="OWNER"
+          workspaceName={(id) => (id === "tea-web" ? "acme-web" : undefined)}
+          workspace={() => undefined}
+        />
+      </script.wrapper>,
     );
     return { user: userEvent.setup(), sent: script.sent };
   }

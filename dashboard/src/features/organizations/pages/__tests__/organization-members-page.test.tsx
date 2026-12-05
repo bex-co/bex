@@ -18,6 +18,8 @@ import {
   pageStructure,
   renderPendingAtOrgRoute,
   renderAtOrgRoute,
+  sessionFor,
+  type CallerSession,
 } from "@/features/organizations/__tests__/org-fixtures";
 import {
   toOrganizationRole,
@@ -169,11 +171,15 @@ beforeEach(() => {
   });
 });
 
-async function renderPage(role: OrganizationRole) {
+async function renderPage(
+  role: OrganizationRole,
+  session: CallerSession | null = null,
+) {
   orgState = ready(organization(role));
   const view = renderAtOrgRoute(
     "members",
     <OrganizationMembersPage organizationId="org-1" />,
+    session,
   );
   await screen.findByRole("heading", { level: 1, name: "Acme" });
   return view;
@@ -373,7 +379,8 @@ describe("OrganizationMembersPage (w7/m464)", () => {
 
   // The route's pending frame is the ready page's structure: the header, the
   // navigation, the card and its Owner action, and the caller's own row (or
-  // a Guest's refusal), read from the org the client already holds (w4/706).
+  // a Guest's refusal), read from the org the client already holds (w4/706),
+  // with the caller's own email from the session (w1/185).
   it.each(
     (["OWNER", "MEMBER", "GUEST"] as const).flatMap((role) =>
       KNOWN_FROM.map((knownFrom) => [role, knownFrom] as const),
@@ -381,11 +388,12 @@ describe("OrganizationMembersPage (w7/m464)", () => {
   )(
     "previews the ready page for an %s known from the %s",
     async (role, knownFrom) => {
+      const session = sessionFor("me@example.com");
       membersState =
         role === "GUEST"
           ? members({ forbidden: true })
           : members({ members: [PEOPLE(role)[0]] });
-      const ready = await renderPage(role);
+      const ready = await renderPage(role, session);
       const readyStructure = pageStructure(ready.container);
       const readyText = ready.container.querySelector(
         "[data-slot=card-content]",
@@ -397,6 +405,7 @@ describe("OrganizationMembersPage (w7/m464)", () => {
         <OrganizationMembersRouteSkeleton />,
         organization(role),
         knownFrom,
+        session,
       );
       await waitFor(() =>
         expect(
@@ -414,4 +423,48 @@ describe("OrganizationMembersPage (w7/m464)", () => {
       }
     },
   );
+
+  // w1/185: at 390 px the frame's own row wrapped where the ready one did
+  // not, because it laid out a placeholder email. A 36-character email wraps
+  // at that width where the placeholder fits on one line.
+  it("lays out the caller's own email from the session while the list loads", async () => {
+    const email = "qa-20261119-w7094-member@example.com";
+    membersState = members({ loading: true });
+    const loading = await renderPage("OWNER", sessionFor(email));
+    const frame = pageStructure(loading.container).rows;
+    loading.unmount();
+    expect(frame).toHaveLength(1);
+    expect(frame[0]).toMatchObject({
+      detailsWords: email,
+      secondColumn: "Owner",
+    });
+
+    membersState = members({
+      members: [member("sub-me", email, "OWNER", ["tea-hq"], true)],
+    });
+    const ready = await renderPage("OWNER", sessionFor(email));
+    expect(pageStructure(ready.container).rows).toEqual(frame);
+  });
+
+  it("keeps the placeholder email in the frame without a session", async () => {
+    const pending = renderPendingAtOrgRoute(
+      "members",
+      <OrganizationMembersRouteSkeleton />,
+      organization("MEMBER"),
+      "org list",
+    );
+    await waitFor(() =>
+      expect(
+        pending.container.querySelector(
+          '[data-route-skeleton="organization-members"]',
+        ),
+      ).not.toBeNull(),
+    );
+    expect(pageStructure(pending.container).rows).toEqual([
+      expect.objectContaining({
+        detailsWords: "member@example.com",
+        secondColumn: "Member",
+      }),
+    ]);
+  });
 });

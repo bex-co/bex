@@ -72,13 +72,23 @@ export function organization(
   };
 }
 
+/** A signed-in caller's Kratos session, as the root route holds it: what
+ *  a frame reads the caller's own email from (w1/185). */
+export function sessionFor(email: string) {
+  return { identity: { id: "kratos-me", traits: { email } } };
+}
+
+export type CallerSession = ReturnType<typeof sessionFor>;
+
 /**
  * The org pages inside a memory router at `/org/org-1/<section>`, so their
- * navigation links and the skeletons' `useParams` resolve as in the app.
+ * navigation links and the skeletons' `useParams` resolve as in the app,
+ * with the root route's `session` (none by default).
  */
 export function renderAtOrgRoute(
   section: "workspaces" | "members" | "settings",
   element: ReactNode,
+  session: CallerSession | null = null,
 ) {
   const rootRoute = createRootRoute();
   const page = createRoute({
@@ -96,7 +106,7 @@ export function renderAtOrgRoute(
     history: createMemoryHistory({
       initialEntries: [`/org/org-1/${section}`],
     }),
-    context: { client: {} as never, session: null },
+    context: { client: {} as never, session },
   });
   return { ...render(<RouterProvider router={router} />), router };
 }
@@ -118,6 +128,7 @@ export function renderPendingAtOrgRoute(
   element: ReactNode,
   org: Organization,
   knownFrom: (typeof KNOWN_FROM)[number],
+  session: CallerSession | null = null,
 ) {
   const client = new ApolloClient({
     link: ApolloLink.empty(),
@@ -136,6 +147,7 @@ export function renderPendingAtOrgRoute(
   return renderAtOrgRoute(
     section,
     <ApolloProvider client={client}>{element}</ApolloProvider>,
+    session,
   );
 }
 
@@ -191,6 +203,18 @@ function loginRequirementControl(section: Element): string | null {
     : null;
 }
 
+/** A member row's details link's words, without the avatar's monogram
+ *  letter (the frame's avatar is a bar). */
+function detailsWords(row: Element): string | null {
+  const link = row.querySelector("[data-slot=member-details-link]");
+  if (!link) return null;
+  const copy = link.cloneNode(true) as Element;
+  copy
+    .querySelectorAll("[data-slot=monogram]")
+    .forEach((node) => node.remove());
+  return copy.textContent;
+}
+
 /**
  * The geometry-bearing structure of an org page, read the same way from the
  * ready page and from its pending frame: the frame's width, the header's
@@ -225,6 +249,8 @@ export function pageStructure(root: HTMLElement) {
       /** A member's avatar and email, the link to their details (w1/160). */
       detailsLink:
         row.querySelector("[data-slot=member-details-link]")?.className ?? null,
+      /** The link's words, the email a frame lays out invisibly (w1/185). */
+      detailsWords: detailsWords(row),
       /** The second column's words (a member's role, a workspace's
        *  privacy), which a frame reserves invisibly. */
       secondColumn: row.children[1]?.textContent,

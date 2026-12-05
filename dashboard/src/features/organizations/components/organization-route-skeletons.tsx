@@ -33,6 +33,7 @@ import {
 import { WorkspacePrivacyOption } from "@/features/workspaces/components/workspace-privacy-card-skeleton";
 import { AuditLogExportFrame } from "@/features/audit/components/audit-log-panel-skeleton";
 import { useCachedOrganization } from "@/features/organizations/hooks/use-cached-organization";
+import { useOwnIdentity } from "@/features/team/hooks/use-own-identity";
 import { OrganizationPageHeader } from "@/features/organizations/components/organization-page-header";
 import {
   OrganizationWorkspacesCardHeader,
@@ -88,7 +89,6 @@ import {
  */
 
 const PLACEHOLDER_WORKSPACE = "workspace-name";
-const PLACEHOLDER_EMAIL = "member@example.com";
 
 type SkeletonWorkspace = Pick<
   OrganizationWorkspace,
@@ -184,11 +184,13 @@ export function OrganizationWorkspacesCardSkeleton({
 
 /**
  * The member table while it loads: its header and the one row every org's
- * list holds for the caller, their own (the avatar and email in the box of
- * the link that opens their details, the "You" badge, the caller's `role` as
- * text, Member while it is not known, and the row menu's box: its View
- * details is the only item, since nobody changes their own role or removes
- * themselves).
+ * list holds for the caller, their own (the avatar and the caller's email
+ * from the session in the box of the link that opens their details, the
+ * "You" badge, the caller's `role` as text, Member while it is not known,
+ * and the row menu's box: its View details is the only item, since nobody
+ * changes their own role or removes themselves). The email and the role are
+ * the ready row's own words, so the row wraps as it will at phone width
+ * (w1/185).
  */
 export function OrganizationMembersTableFrame({
   role,
@@ -196,6 +198,7 @@ export function OrganizationMembersTableFrame({
   role: OrganizationRole | null;
 }) {
   const { t } = useTranslations();
+  const { email } = useOwnIdentity();
   return (
     <PanelTableFrame columns={MEMBER_COLUMN_KEYS.map((key) => t(key))}>
       <TableRow className={MEMBER_ROW_CLASS}>
@@ -208,7 +211,7 @@ export function OrganizationMembersTableFrame({
             >
               <Skeleton className="size-5 shrink-0 rounded-full" />
               <span className="relative min-w-0 break-words">
-                <ReservedText>{PLACEHOLDER_EMAIL}</ReservedText>
+                <ReservedText>{email}</ReservedText>
               </span>
             </div>
             <ReservedBadge variant="secondary">{t("team.you")}</ReservedBadge>
