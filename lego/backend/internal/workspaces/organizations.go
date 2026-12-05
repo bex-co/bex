@@ -23,6 +23,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -47,7 +48,7 @@ type OrganizationStore interface {
 	ListOrganizationWorkspaces(ctx context.Context, orgID string) ([]store.Tenant, error)
 	// ListMembersOfTenants lists the people of several workspaces in one read.
 	ListMembersOfTenants(ctx context.Context, tenantIDs []string) ([]store.TenantMember, error)
-	UpgradeToOrganization(ctx context.Context, workspaceID, plan string, owners []string) (store.Tenant, store.Organization, []store.OrganizationMember, error)
+	UpgradeToOrganization(ctx context.Context, workspaceID, plan string, owners []string, at time.Time) (store.Tenant, store.Organization, []store.OrganizationMember, error)
 	ChangeOrganizationPlan(ctx context.Context, orgID, plan string) ([]store.Tenant, error)
 	DissolveOrganization(ctx context.Context, orgID, plan string) (store.Tenant, error)
 	CreateOrganizationWorkspace(ctx context.Context, orgID, name, privacy, creator string) (store.Tenant, error)
@@ -665,13 +666,14 @@ func serviceRestrictsInbound(spec appv1alpha1.AppSpec) bool {
 
 // upgradeToOrganization is ChangePlan's upgrade of a standalone workspace to
 // Scale or Enterprise: the plan write and the new org land in one
-// transaction, with the caller as Owner (ADR115 D2).
+// transaction, with the caller as Owner (ADR115 D2). The org's audit history
+// starts at s.Now(), the clock its audit rows are stamped with (w22/023).
 func (s *Service) upgradeToOrganization(ctx context.Context, orgs OrganizationStore, workspaceID, plan, caller string) (WorkspaceView, error) {
 	var owners []string
 	if caller != "" {
 		owners = []string{caller}
 	}
-	t, o, members, err := orgs.UpgradeToOrganization(ctx, workspaceID, plan, owners)
+	t, o, members, err := orgs.UpgradeToOrganization(ctx, workspaceID, plan, owners, s.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrInOrganization) {
 			return WorkspaceView{}, core.NewWorkspaceInOrganizationError(workspaceID)

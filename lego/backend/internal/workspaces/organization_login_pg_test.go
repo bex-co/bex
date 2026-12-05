@@ -77,7 +77,7 @@ func newOrgLoginFixture(t *testing.T) *orgLoginFixture {
 			t.Fatal(err)
 		}
 	}
-	_, org, _, err := pg.UpgradeToOrganization(ctx, f.primary, store.PlanScale, []string{f.owner, f.owner2})
+	_, org, _, err := pg.UpgradeToOrganization(ctx, f.primary, store.PlanScale, []string{f.owner, f.owner2}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

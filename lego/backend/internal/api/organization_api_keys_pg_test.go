@@ -82,7 +82,7 @@ func TestOrganizationAuditLogKeyPG(t *testing.T) {
 	organization := func(name string) (store.Tenant, store.Organization) {
 		t.Helper()
 		primary := workspace(name)
-		_, org, _, err := pg.UpgradeToOrganization(ctx, primary.ID, store.PlanScale, []string{owner})
+		_, org, _, err := pg.UpgradeToOrganization(ctx, primary.ID, store.PlanScale, []string{owner}, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}

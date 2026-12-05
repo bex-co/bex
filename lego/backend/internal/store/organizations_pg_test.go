@@ -159,7 +159,7 @@ func newOrgFixture(t *testing.T, ctx context.Context, st *PGStore, label string)
 	if _, err := st.Pool.Exec(ctx, `INSERT INTO tenant_members (tenant_id, subject, role) VALUES ($1, $2, 'developer')`, ws.ID, f.member); err != nil {
 		t.Fatal(err)
 	}
-	primary, org, members, err := st.UpgradeToOrganization(ctx, ws.ID, PlanScale, []string{f.owner})
+	primary, org, members, err := st.UpgradeToOrganization(ctx, ws.ID, PlanScale, []string{f.owner}, time.Now())
 	if err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestOrganizationStorePG(t *testing.T) {
 	f := newOrgFixture(t, ctx, st, "orgstore")
 
 	// An upgrade of a workspace already in an org is refused.
-	if _, _, _, err := st.UpgradeToOrganization(ctx, f.primary.ID, PlanEnterprise, nil); !errors.Is(err, ErrInOrganization) {
+	if _, _, _, err := st.UpgradeToOrganization(ctx, f.primary.ID, PlanEnterprise, nil, time.Now()); !errors.Is(err, ErrInOrganization) {
 		t.Fatalf("second upgrade = %v, want ErrInOrganization", err)
 	}
 

@@ -320,7 +320,12 @@ func lockOrganization(ctx context.Context, tx pgx.Tx, orgID string) (Organizatio
 // render.com/docs/organizations). An owners list that names no person in the
 // workspace leaves every user admin as Owner instead. A workspace already in
 // an org is ErrInOrganization.
-func (s *PGStore) UpgradeToOrganization(ctx context.Context, workspaceID, plan string, owners []string) (Tenant, Organization, []OrganizationMember, error) {
+//
+// at is when the org's audit history starts, read from the caller's clock:
+// bex-api stamps every audit row's at, so the bound has to come from the same
+// clock. Postgres's now() would hide the org's first events whenever the
+// database's clock runs ahead of bex-api's (w22/023).
+func (s *PGStore) UpgradeToOrganization(ctx context.Context, workspaceID, plan string, owners []string, at time.Time) (Tenant, Organization, []OrganizationMember, error) {
 	var t Tenant
 	var o Organization
 	var members []OrganizationMember
@@ -338,7 +343,7 @@ func (s *PGStore) UpgradeToOrganization(ctx context.Context, workspaceID, plan s
 			return err
 		}
 		id := ids.New(ids.Organization)
-		if _, err := tx.Exec(ctx, `INSERT INTO organizations (id, name, primary_workspace_id) VALUES ($1, $2, $3)`, id, name, workspaceID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO organizations (id, name, primary_workspace_id, audit_visible_from) VALUES ($1, $2, $3, $4)`, id, name, workspaceID, at); err != nil {
 			return err
 		}
 		if t, err = scanTenant(tx.QueryRow(ctx, `UPDATE tenants SET organization_id = $2, updated_at = now() WHERE id = $1 RETURNING `+tenantColumns, workspaceID, id)); err != nil {

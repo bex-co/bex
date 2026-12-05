@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
@@ -72,7 +73,7 @@ func (f *fakeOrgPlanStore) ListWorkspaceEnvironments(_ context.Context, _ string
 	return nil, nil
 }
 
-func (f *fakeOrgPlanStore) UpgradeToOrganization(_ context.Context, workspaceID, plan string, owners []string) (store.Tenant, store.Organization, []store.OrganizationMember, error) {
+func (f *fakeOrgPlanStore) UpgradeToOrganization(_ context.Context, workspaceID, plan string, owners []string, _ time.Time) (store.Tenant, store.Organization, []store.OrganizationMember, error) {
 	f.upgradeOwners = slices.Clone(owners)
 	t, err := f.UpdateTenantPlan(context.Background(), workspaceID, plan)
 	if err != nil {

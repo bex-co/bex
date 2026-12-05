@@ -531,6 +531,52 @@ func TestOrganizationInviteLinkE2E(t *testing.T) {
 	}
 }
 
+// TestOrganizationAuditLogStartsOnBexAPIsClockE2E (w22/023): bex-api stamps
+// each audit row's at, so the org's history has to start on the same clock.
+// Here bex-api's clock runs a minute behind the database's, the way a colima
+// VM's runs ahead of its Mac's, and the org's first events are still listed:
+// a bound from Postgres's now() would start the log after them.
+func TestOrganizationAuditLogStartsOnBexAPIsClockE2E(t *testing.T) {
+	e := newOrgE2E(t, func(b *core.Base, _ *Deps) {
+		b.Clock = func() time.Time { return time.Now().Add(-time.Minute) }
+	})
+	ctx := context.Background()
+	alice := e.person("alice")
+	acme, err := e.st.CreateWorkspace(ctx, "skew-"+e.stamp, store.PlanPro, alice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), acme.ID) })
+	if err := e.fga.(workspaces.WorkspaceGranter).GrantWorkspaceAdmin(ctx, acme.ID, "user:"+alice.Subject); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := e.ok(alice, fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: "scale") { organization { id } } }`, acme.ID))
+	orgID := upgraded["changeWorkspacePlan"].(map[string]any)["organization"].(map[string]any)["id"].(string)
+	e.ok(alice, fmt.Sprintf(`mutation { renameOrganization(organizationId: %q, name: %q) { id } }`, orgID, "skew-renamed-"+e.stamp))
+	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "MEMBER") { id } }`, orgID, "skew-"+e.stamp+"@example.com"))
+
+	status, body := restRaw(t, e.srv, alice, http.MethodGet, "/v1/organizations/"+orgID+"/audit-logs?limit=100")
+	if status != http.StatusOK {
+		t.Fatalf("org audit log = %d %s", status, body)
+	}
+	var rows []struct {
+		AuditLog struct {
+			Event string `json:"event"`
+		} `json:"auditLog"`
+	}
+	if err := json.Unmarshal(body, &rows); err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	for _, r := range rows {
+		events = append(events, r.AuditLog.Event)
+	}
+	slices.Sort(events)
+	if want := []string{"ChangeOrgNameEvent", "InviteToOrgEvent"}; !slices.Equal(events, want) {
+		t.Fatalf("org log lists %v, want %v", events, want)
+	}
+}
+
 // preconditionKinds reads the kinds of an ORGANIZATION_DOWNGRADE_BLOCKED
 // refusal's preconditions.
 func preconditionKinds(out map[string]any) []string {

@@ -42,7 +42,7 @@ func TestPGOrganizationLoginRequirements(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create primary: %v", err)
 	}
-	_, org, _, err := st.UpgradeToOrganization(ctx, primary.ID, PlanScale, []string{owner})
+	_, org, _, err := st.UpgradeToOrganization(ctx, primary.ID, PlanScale, []string{owner}, time.Now())
 	if err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestPGOrganizationLoginRequirementsFollowMembershipOfTheOrg(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, org, _, err := st.UpgradeToOrganization(ctx, primary.ID, PlanScale, []string{owner})
+	_, org, _, err := st.UpgradeToOrganization(ctx, primary.ID, PlanScale, []string{owner}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

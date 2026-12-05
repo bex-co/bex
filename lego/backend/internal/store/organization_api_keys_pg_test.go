@@ -39,7 +39,7 @@ func TestOrganizationAPIKeysPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), primary.ID) })
-	_, org, _, err := st.UpgradeToOrganization(ctx, primary.ID, PlanScale, []string{"owner-" + stamp})
+	_, org, _, err := st.UpgradeToOrganization(ctx, primary.ID, PlanScale, []string{"owner-" + stamp}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
