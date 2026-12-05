@@ -162,7 +162,7 @@ func TestHoldIsBoundedAndAnswersAGatewayTimeout(t *testing.T) {
 }
 
 // The hold applies to a hibernated App only; an awake App the readiness hold
-// routes here keeps the immediate not-ready answer.
+// routes here answers 502 no-deploy immediately without holding (w9/m789).
 func TestAwakeUnreadyServiceIsNotHeld(t *testing.T) {
 	app, dep := sleepingApp()
 	app.Status.Phase = appv1alpha1.PhaseDeploying
@@ -177,12 +177,15 @@ func TestAwakeUnreadyServiceIsNotHeld(t *testing.T) {
 	rr := httptest.NewRecorder()
 	start := time.Now()
 	handler.ServeHTTP(rr, req)
-	if rr.Code != http.StatusServiceUnavailable || time.Since(start) > time.Second {
-		t.Fatalf("awake-but-unready response = %d after %v, want an immediate 503", rr.Code, time.Since(start))
+	if rr.Code != http.StatusBadGateway || time.Since(start) > time.Second {
+		t.Fatalf("awake-but-unready response = %d after %v, want an immediate 502", rr.Code, time.Since(start))
 	}
 	// An awake App failing its health check is not a pending wake.
-	if got := rr.Header().Get(routingHeader); got != routingNoServer {
-		t.Errorf("%s = %q, want %q", routingHeader, got, routingNoServer)
+	if got := rr.Header().Get(routingHeader); got != routingNoDeploy {
+		t.Errorf("%s = %q, want %q", routingHeader, got, routingNoDeploy)
+	}
+	if got := rr.Header().Get("Retry-After"); got != "" {
+		t.Errorf("Retry-After = %q, want absent", got)
 	}
 }
 
@@ -339,8 +342,8 @@ func TestRequestDuringAWakeOnAnotherReplicaJoinsIt(t *testing.T) {
 }
 
 // A wake stamp older than the wake window is not a wake in flight: an awake
-// App failing its health check long after it woke keeps the immediate
-// no-server answer, and the request does not restamp the wake.
+// App failing its health check long after it woke gets the immediate 502
+// no-deploy answer, and the request does not restamp the wake (w9/m789).
 func TestStaleWakeStampIsNotAWakeInFlight(t *testing.T) {
 	app, dep := sleepingApp()
 	app.Status.Phase = appv1alpha1.PhaseRunning
@@ -356,10 +359,13 @@ func TestStaleWakeStampIsNotAWakeInFlight(t *testing.T) {
 	rr := httptest.NewRecorder()
 	start := time.Now()
 	handler.ServeHTTP(rr, req)
-	if tag := rr.Header().Get(routingHeader); rr.Code != http.StatusServiceUnavailable ||
-		time.Since(start) > time.Second || tag != routingNoServer {
-		t.Fatalf("response = %d tagged %q after %v, want an immediate 503 tagged %s",
-			rr.Code, tag, time.Since(start), routingNoServer)
+	if tag := rr.Header().Get(routingHeader); rr.Code != http.StatusBadGateway ||
+		time.Since(start) > time.Second || tag != routingNoDeploy {
+		t.Fatalf("response = %d tagged %q after %v, want an immediate 502 tagged %s",
+			rr.Code, tag, time.Since(start), routingNoDeploy)
+	}
+	if got := rr.Header().Get("Retry-After"); got != "" {
+		t.Errorf("Retry-After = %q, want absent", got)
 	}
 	stored := &appv1alpha1.App{}
 	if err := base.Get(context.Background(), clientKey("sleeping"), stored); err != nil {
@@ -457,15 +463,19 @@ func TestServedStaticSiteIsProxiedToTheStaticServer(t *testing.T) {
 		t.Errorf("serving a static site patched %d objects", cl.patches.Load())
 	}
 
-	// A site that never served keeps the first-deploy page.
+	// A site that never served answers 502 no-deploy (w9/m789).
 	app.Status.ActiveRevision = ""
 	cl2 := &countingClient{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()}
 	cache2 := newHostCache(cl2, logr.Discard(), "onbex.co")
 	cache2.refreshOnce(context.Background())
 	rr := httptest.NewRecorder()
 	newHoldingHandler(cl2, cache2, logr.Discard(), h).ServeHTTP(rr, firstDeployRequest())
-	if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "first deploy") {
-		t.Fatalf("never-served site = %d %q, want the first-deploy page", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusBadGateway ||
+		rr.Header().Get(routingHeader) != routingNoDeploy ||
+		rr.Header().Get("Retry-After") != "" ||
+		rr.Body.String() != noDeployText {
+		t.Fatalf("never-served site = %d routing %q Retry-After %q %q, want 502 no-deploy",
+			rr.Code, rr.Header().Get(routingHeader), rr.Header().Get("Retry-After"), rr.Body.String())
 	}
 }
 

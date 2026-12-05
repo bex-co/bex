@@ -88,27 +88,6 @@ func WriteSuspended(w http.ResponseWriter, r *http.Request, opts SuspendedOption
 	}
 }
 
-// Write answers a host bex is deliberately not serving: 503 with retryAfter,
-// a page for an explicit text/html, JSON for an explicit application/json,
-// and plain text for everything else.
-func Write(w http.ResponseWriter, r *http.Request, retryAfter, page, json, text string) {
-	w.Header().Set("Retry-After", retryAfter)
-	negotiate(w, r, http.StatusServiceUnavailable, page, json, text)
-}
-
-// negotiate answers status with a page for an explicit text/html, JSON for an
-// explicit application/json, and plain text for everything else.
-func negotiate(w http.ResponseWriter, r *http.Request, status int, page, json, text string) {
-	switch {
-	case AcceptsMedia(r.Header.Values("Accept"), "text/html"):
-		WriteHTMLPage(w, r, status, page)
-	case AcceptsMedia(r.Header.Values("Accept"), "application/json"):
-		WriteBody(w, r, status, "application/json", json)
-	default:
-		WriteBody(w, r, status, "text/plain; charset=utf-8", text)
-	}
-}
-
 // AcceptsMedia reports whether the Accept header values name want explicitly
 // with a non-zero q. Deliberately exact: a wildcard `*/*` (or no Accept at all)
 // is NOT a request for any particular representation, so callers fall through

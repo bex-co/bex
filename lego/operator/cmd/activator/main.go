@@ -211,26 +211,15 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 			return
 		}
 
-		// A first release that never served and failed (w1/m179) or was
-		// canceled (w1/132) is stopped at zero: there is no release to wake
-		// into, and a wake would only start its pod again for the operator to
-		// stop. It answers like an unrouted host — no Retry-After, because
-		// retrying cannot help.
-		if app.Status.ActiveRevision == "" &&
-			(app.Status.Phase == appv1alpha1.PhaseFailed || app.Status.Phase == appv1alpha1.PhaseCanceled) {
-			setRouting(w, routingNoServer)
-			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
-			return
-		}
-
-		// A first release still building, publishing or starting its first pod
-		// has nothing to wake: the operator routes a never-served public App
-		// here from its first reconcile and moves the route once that release
-		// serves (w4/m235). A hibernated App always served once, so it wakes
-		// even if its status lost the revision.
+		// A public App that has never served — whether its first release is
+		// still building/starting (w4/m235), failed (w1/m179), or was canceled
+		// (w1/132) — has no release to wake into. Render answers "Your service
+		// has never had a successful deploy" with 502 Bad Gateway tagged
+		// X-Render-Routing: no-deploy and no Retry-After (w9/m789,
+		// docs/render-artifacts/no-deploy-response.md). A hibernated App always
+		// served once, so it wakes even if its status lost the revision.
 		if app.Status.ActiveRevision == "" && app.Status.Phase != appv1alpha1.PhaseHibernated {
-			setRouting(w, routingNoServer)
-			writeFirstDeployResponse(w, r)
+			writeNoDeployResponse(w, r)
 			return
 		}
 		// An unsuspended static site has no workload to wake. It reaches here
@@ -239,14 +228,12 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 		if app.Spec.Type == appv1alpha1.TypeStaticSite {
 			// A site that has served (a resume, or the handover after a
 			// publish) gets its own response from the static-server, which
-			// sees the resumed spec within seconds, not a first-deploy page
-			// while its route moves back (w4/636).
+			// sees the resumed spec within seconds (w4/636).
 			if app.Status.ActiveRevision != "" && hold != nil && hold.static != nil {
 				hold.proxyNow(w, r, app)
 				return
 			}
-			setRouting(w, routingNoServer)
-			writeFirstDeployResponse(w, r)
+			writeNoDeployResponse(w, r)
 			return
 		}
 
@@ -267,19 +254,16 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 		// wake, from the App as cached: hibernated, woken within the wake
 		// window by a request to any replica (w8/216), or woken by a wake this
 		// process started. An awake App failing its health check (the
-		// readiness hold) is none of these. The tag is set only on the answer
-		// below: a held request is the App's own response once it wakes.
+		// readiness hold) is none of these and answers 502 no-deploy below.
+		// The tag is set only on the answer below: a held request is the App's
+		// own response once it wakes.
 		waking := wakeInFlight(app, time.Now()) || (hold != nil && hold.wakingHere(key))
-		routing := routingNoServer
-		if waking {
-			routing = routingWake
-		}
 		// A client that is not a browser has no loading page to poll, so its
 		// request is held through the cold start and then served (w8/178).
 		// An awake App that can already serve reaches here only while its
 		// route moves back from the activator: maintenance just turned off, a
 		// resume, a scale-up from zero. Serve it the app's own response now —
-		// no wake, no last-active or replica patch, no not-ready page (w4/603).
+		// no wake, no last-active or replica patch, no error response (w4/603).
 		if hold != nil && !waking && app.Status.Phase != appv1alpha1.PhaseHibernated && hold.ready(ctx, app) {
 			hold.proxyNow(w, r, app)
 			return
@@ -295,17 +279,22 @@ func newHoldingHandler(c client.Client, cache *hostCache, log logr.Logger, hold 
 		if holdable && hold.serve(w, r, app, key) {
 			return
 		}
-		setRouting(w, routing)
+		if !waking {
+			writeNoDeployResponse(w, r)
+			return
+		}
+		setRouting(w, routingWake)
 		writeWakeResponse(w, r)
 	})
 }
 
 // Render tags a response its edge gives in place of the service with
 // X-Render-Routing (w8/213), which tells "the platform has no server for this"
-// from the app's own 404 or 503. Only platform answers carry it; a request the
-// activator proxies to the App never does.
+// from the app's own 404, 502 or 503. Only platform answers carry it; a request
+// the activator proxies to the App never does.
 const (
 	routingHeader        = notserving.RoutingHeader
+	routingNoDeploy      = "no-deploy"
 	routingNoServer      = "no-server"
 	routingSuspend       = notserving.RoutingSuspend
 	routingSuspendByUser = notserving.RoutingSuspendByUser
@@ -372,12 +361,9 @@ func wakeApp(ctx context.Context, c client.Client, app *appv1alpha1.App, host st
 	log.Info("waking app", "app", app.Name, "host", host)
 }
 
-// writeWakeResponse answers every request the activator holds while the App
-// has no ready instance. That is a sleeping App waking, and also an awake one
-// whose health check is failing (the w6/m94 readiness hold), so its JSON names
-// neither: it used to say "service hibernated" to a client investigating a
-// readiness outage on a running instance (w4/211). Phase cannot tell them
-// apart either — a cold wake reads Deploying before it is ready.
+// writeWakeResponse answers a browser request (or a shed non-browser request)
+// for a sleeping App that is waking from hibernation: 503 with Retry-After: 5
+// and Cache-Control: no-store.
 func writeWakeResponse(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Retry-After", "5")
 	w.Header().Set("Cache-Control", "no-store")
@@ -406,22 +392,26 @@ func writeUnknownHostResponse(w http.ResponseWriter, r *http.Request) {
 
 const unknownHostText = "Not Found\n"
 
-// writeFirstDeployResponse answers a public host whose first release has not
-// served yet (w4/m235): 503 with a Retry-After, negotiated like the suspended
-// response. The page checks back on the same cadence and replaces itself once
-// the host answers anything but this retryable 503 (a failed first release's
-// 503 has no Retry-After). A first deploy usually serves within a
-// couple of minutes, so ten seconds neither floods the host nor keeps a
-// visitor waiting long after it is live.
-func writeFirstDeployResponse(w http.ResponseWriter, r *http.Request) {
-	notserving.Write(w, r, firstDeployRetryAfter, firstDeployPage, firstDeployJSON, firstDeployText)
+// writeNoDeployResponse answers a service with no instance able to serve — a
+// first deploy in progress, a failed or canceled first release, or an awake
+// service failing its health check on the readiness hold — with Render's 502
+// tagged X-Render-Routing: no-deploy and no Retry-After (w9/m789,
+// docs/render-artifacts/no-deploy-response.md).
+func writeNoDeployResponse(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Del("Retry-After")
+	h.Set(routingHeader, routingNoDeploy)
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Content-Length", strconv.Itoa(len(noDeployText)))
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusBadGateway)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, noDeployText)
+	}
 }
 
-const (
-	firstDeployRetryAfter = "10"
-	firstDeployJSON       = `{"error":"first deploy in progress","retryAfter":10}`
-	firstDeployText       = "This service's first deploy is in progress. Try again in a few seconds.\n"
-)
+const noDeployText = "Bad Gateway\n"
 
 // acceptsHTML requires an explicit, non-zero text/html media range. Browsers
 // send one; API clients that omit Accept or send only */* keep the historical
@@ -890,44 +880,6 @@ const maintenancePage = `<!DOCTYPE html>
 </head>
 <body><main><h1>This site is currently under maintenance.</h1>
 <p>The owner will restore service as soon as possible. Please try again later.</p></main></body>
-</html>`
-
-const firstDeployPage = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>bex &mdash; First deploy in progress</title>
-  <style>
-    body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;
-      background:#111827;color:#f9fafb}
-    main{max-width:36rem;padding:2rem;text-align:center}h1{font-size:1.75rem;margin-bottom:.75rem}
-    p{color:#d1d5db;line-height:1.6}.s{display:inline-block;width:24px;height:24px;
-      border:3px solid #4b5563;border-top-color:#f9fafb;border-radius:50%;animation:spin 1s linear infinite}
-    @keyframes spin{to{transform:rotate(360deg)}}
-  </style>
-</head>
-<body><main><div class="s" aria-hidden="true"></div><h1>This service's first deploy is in progress.</h1>
-<p>It starts serving here as soon as its first deploy is live.</p>
-<p><small>Checking again every 10 seconds&hellip;</small></p></main>
-<script>
-  async function testIfServerIsUp() {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch(window.location.href, {
-        method: "HEAD", cache: "no-store", signal: controller.signal
-      });
-      const retryable = response.status === 503 && response.headers.get("Retry-After");
-      if (!retryable) window.location.replace(window.location.href);
-    } catch (_) {
-      // The route can move between probes.
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-  setInterval(testIfServerIsUp, 10000);
-</script></body>
 </html>`
 
 const wakePage = `<!DOCTYPE html>

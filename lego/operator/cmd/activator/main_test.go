@@ -134,7 +134,11 @@ func TestWakeHandlerNegotiatesContentAndAlwaysWakes(t *testing.T) {
 			zero := int32(0)
 			app := &appv1alpha1.App{
 				ObjectMeta: metav1.ObjectMeta{Name: "sleeping", Namespace: "bex-system"},
-				Status:     appv1alpha1.AppStatus{URL: "https://sleeping.onbex.co", ActiveRevision: "rev-1"},
+				Status: appv1alpha1.AppStatus{
+					URL:            "https://sleeping.onbex.co",
+					Phase:          appv1alpha1.PhaseHibernated,
+					ActiveRevision: "rev-1",
+				},
 			}
 			dep := &appsv1.Deployment{
 				ObjectMeta: metav1.ObjectMeta{Name: "sleeping", Namespace: "bex-system"},
@@ -149,6 +153,9 @@ func TestWakeHandlerNegotiatesContentAndAlwaysWakes(t *testing.T) {
 
 			if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != "5" {
 				t.Fatalf("response = %d, Retry-After %q", rr.Code, rr.Header().Get("Retry-After"))
+			}
+			if got := rr.Header().Get(routingHeader); got != routingWake {
+				t.Fatalf("%s = %q, want %q", routingHeader, got, routingWake)
 			}
 			if got := rr.Header().Get("Content-Type"); got != tc.wantType {
 				t.Fatalf("Content-Type = %q, want %q", got, tc.wantType)
@@ -408,6 +415,7 @@ func sleepingApp() (*appv1alpha1.App, *appsv1.Deployment) {
 		Status: appv1alpha1.AppStatus{
 			URL:            "https://sleeping.onbex.co",
 			URLs:           []string{"https://sleeping.onbex.co", "https://a.onbex.co", "https://b.onbex.co"},
+			Phase:          appv1alpha1.PhaseHibernated,
 			ActiveRevision: "rev-1",
 		},
 	}
@@ -1032,12 +1040,11 @@ func TestTenantListenerServesNoDebugPath(t *testing.T) {
 	}
 }
 
-// TestAwakeUnreadyServiceIsNotReportedAsHibernated is w4/211: the readiness
-// hold routes an awake Free service whose health check fails to the activator,
-// which answered JSON clients "service hibernated" about a running instance.
-// The shared response is the neutral not-ready one, and an awake App keeps its
-// replicas.
-func TestAwakeUnreadyServiceIsNotReportedAsHibernated(t *testing.T) {
+// TestAwakeUnreadyServiceAnswersNoDeploy is w4/211 + w9/m789: an awake Free
+// service whose health check fails while on the readiness hold (not in a cold
+// wake) answers Render's 502 with X-Render-Routing: no-deploy and no
+// Retry-After, never "hibernated" or a wake 503, and keeps its replicas.
+func TestAwakeUnreadyServiceAnswersNoDeploy(t *testing.T) {
 	one := int32(1)
 	app := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "sleeping", Namespace: "bex-system"},
@@ -1055,10 +1062,13 @@ func TestAwakeUnreadyServiceIsNotReportedAsHibernated(t *testing.T) {
 		req.Header.Set("Accept", "application/json")
 		rr := httptest.NewRecorder()
 		newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, req)
-		if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != "5" {
-			t.Fatalf("%s = %d, Retry-After %q", method, rr.Code, rr.Header().Get("Retry-After"))
+		if rr.Code != http.StatusBadGateway || rr.Header().Get("Retry-After") != "" {
+			t.Fatalf("%s = %d, Retry-After %q; want 502 with no Retry-After", method, rr.Code, rr.Header().Get("Retry-After"))
 		}
-		want := `{"error":"service not ready","retryAfter":5}`
+		if got := rr.Header().Get(routingHeader); got != routingNoDeploy {
+			t.Fatalf("%s %s = %q, want %q", method, routingHeader, got, routingNoDeploy)
+		}
+		want := noDeployText
 		if method == http.MethodHead {
 			want = ""
 		}
@@ -1075,11 +1085,12 @@ func TestAwakeUnreadyServiceIsNotReportedAsHibernated(t *testing.T) {
 	}
 }
 
-// TestFailedFirstReleaseIsNeverWoken is the w1/m179 contract: a first release
-// that never served and settled Failed is stopped at zero, so a request answers
-// 503 without a Retry-After and issues no patch — waking it would only start
-// the failed pod for the operator to stop again. A release that served still
-// wakes, so the guard is the never-served Failed shape alone.
+// TestFailedFirstReleaseIsNeverWoken is the w1/m179 + w9/m789 contract: a first
+// release that never served and settled Failed or Canceled is stopped at zero,
+// so a request answers 502 with X-Render-Routing: no-deploy, no Retry-After,
+// and issues no patch — waking it would only start the failed pod for the
+// operator to stop again. A release that served still wakes its workload when
+// scaled to zero, so the no-patch guard is the never-served shape alone.
 func TestFailedFirstReleaseIsNeverWoken(t *testing.T) {
 	zero := int32(0)
 	for _, tc := range []struct {
@@ -1110,14 +1121,17 @@ func TestFailedFirstReleaseIsNeverWoken(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "https://failed.onbex.co/", nil)
 			newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, req)
 
-			if rr.Code != http.StatusServiceUnavailable {
-				t.Fatalf("status = %d, want 503", rr.Code)
+			if rr.Code != http.StatusBadGateway {
+				t.Fatalf("status = %d, want 502", rr.Code)
+			}
+			if got := rr.Header().Get(routingHeader); got != routingNoDeploy {
+				t.Fatalf("%s = %q, want %q", routingHeader, got, routingNoDeploy)
 			}
 			if woke := cl.patches.Load() > 0; woke != tc.wantWakes {
 				t.Fatalf("patches = %d, want wake=%v", cl.patches.Load(), tc.wantWakes)
 			}
-			if !tc.wantWakes && rr.Header().Get("Retry-After") != "" {
-				t.Errorf("a stopped release must not invite a retry: Retry-After %q", rr.Header().Get("Retry-After"))
+			if rr.Header().Get("Retry-After") != "" {
+				t.Errorf("no-deploy must not invite a retry: Retry-After %q", rr.Header().Get("Retry-After"))
 			}
 		})
 	}
@@ -1137,29 +1151,33 @@ func firstDeployRequest() *http.Request {
 	return httptest.NewRequest(http.MethodGet, "https://first.onbex.co/", nil)
 }
 
-// TestFirstDeployAnswersRetryableAndNeverWakes is w4/m235: a public host whose
-// first release has not served answers bex's first-deploy 503 with Retry-After,
-// negotiated like the suspended response, and wakes nothing. Its platform host
-// resolves from the spec, so the handover never meets the bare unrouted text.
-func TestFirstDeployAnswersRetryableAndNeverWakes(t *testing.T) {
+// TestFirstDeployAnswersNoDeployAndNeverWakes is w9/m789: a public host whose
+// first release has not served answers Render's 502 with X-Render-Routing:
+// no-deploy and no Retry-After for every Accept header, and wakes nothing. Its
+// platform host resolves from the spec, so it never meets 404 no-server.
+func TestFirstDeployAnswersNoDeployAndNeverWakes(t *testing.T) {
 	cl := &countingClient{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(firstDeployApp()).Build()}
 	cache := newHostCache(cl, logr.Discard(), "onbex.co")
 	cache.refreshOnce(context.Background())
-	for _, tc := range []struct{ accept, contentType, body string }{
-		{"text/html,application/xhtml+xml", "text/html; charset=utf-8", "This service's first deploy is in progress."},
-		{"application/json", "application/json", firstDeployJSON},
-		{"*/*", "text/plain; charset=utf-8", firstDeployText},
-		{"", "text/plain; charset=utf-8", firstDeployText},
+	for _, accept := range []string{
+		"text/html,application/xhtml+xml",
+		"application/json",
+		"*/*",
+		"",
 	} {
 		req := httptest.NewRequest(http.MethodGet, "https://first.onbex.co/", nil)
-		if tc.accept != "" {
-			req.Header.Set("Accept", tc.accept)
+		if accept != "" {
+			req.Header.Set("Accept", accept)
 		}
 		rr := httptest.NewRecorder()
 		newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, req)
-		if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != "10" ||
-			rr.Header().Get("Content-Type") != tc.contentType || !strings.Contains(rr.Body.String(), tc.body) {
-			t.Errorf("Accept %q = %d Retry-After %q %q: %q", tc.accept, rr.Code, rr.Header().Get("Retry-After"),
+		if rr.Code != http.StatusBadGateway ||
+			rr.Header().Get(routingHeader) != routingNoDeploy ||
+			rr.Header().Get("Retry-After") != "" ||
+			rr.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
+			rr.Body.String() != noDeployText {
+			t.Errorf("Accept %q = %d routing %q Retry-After %q %q: %q",
+				accept, rr.Code, rr.Header().Get(routingHeader), rr.Header().Get("Retry-After"),
 				rr.Header().Get("Content-Type"), rr.Body.String())
 		}
 	}
@@ -1168,37 +1186,36 @@ func TestFirstDeployAnswersRetryableAndNeverWakes(t *testing.T) {
 	}
 }
 
-// TestFirstDeployYieldsToEveryOwnerChoice: maintenance, suspension and a
-// failed or canceled first release keep their own answers; only an App still
-// on its way to its first release (or a static site's first-publish handover)
-// gets the first-deploy one.
+// TestFirstDeployYieldsToEveryOwnerChoice: maintenance and suspension keep
+// their 503 answers; every never-served state (building, starting, failed,
+// canceled, and static handover without static-server) answers 502 no-deploy
+// without waking anything.
 func TestFirstDeployYieldsToEveryOwnerChoice(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		mutate     func(*appv1alpha1.App)
-		retryAfter string
-		body       string
+		name        string
+		mutate      func(*appv1alpha1.App)
+		wantCode    int
+		wantRouting string
+		body        string
 	}{
-		{"building", func(*appv1alpha1.App) {}, "10", firstDeployText},
+		{"building", func(*appv1alpha1.App) {}, http.StatusBadGateway, routingNoDeploy, noDeployText},
 		{"first pod starting", func(a *appv1alpha1.App) {
 			a.Status.Phase = appv1alpha1.PhaseDeploying
-		}, "10", firstDeployText},
-		// The first publish's handover keeps the first-deploy answer, three-way
-		// negotiated, rather than the wake path's JSON (w4/m235 t008).
+		}, http.StatusBadGateway, routingNoDeploy, noDeployText},
 		{"static handover", func(a *appv1alpha1.App) {
 			a.Spec.Type, a.Status.ActiveRevision = appv1alpha1.TypeStaticSite, "rev-1"
-		}, "10", firstDeployText},
+		}, http.StatusBadGateway, routingNoDeploy, noDeployText},
 		{"suspended", func(a *appv1alpha1.App) { a.Spec.Suspended = true },
-			"", notserving.SuspendedPage},
+			http.StatusServiceUnavailable, routingSuspendByUser, notserving.SuspendedPage},
 		{"failed first release", func(a *appv1alpha1.App) {
 			a.Status.Phase = appv1alpha1.PhaseFailed
-		}, "", "service unavailable"},
+		}, http.StatusBadGateway, routingNoDeploy, noDeployText},
 		{"canceled first release", func(a *appv1alpha1.App) {
 			a.Status.Phase = appv1alpha1.PhaseCanceled
-		}, "", "service unavailable"},
+		}, http.StatusBadGateway, routingNoDeploy, noDeployText},
 		{"maintenance", func(a *appv1alpha1.App) {
 			a.Spec.MaintenanceMode = &appv1alpha1.MaintenanceModeSpec{Enabled: true}
-		}, "", "under maintenance"},
+		}, http.StatusServiceUnavailable, routingNoServer, "under maintenance"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := firstDeployApp()
@@ -1208,9 +1225,10 @@ func TestFirstDeployYieldsToEveryOwnerChoice(t *testing.T) {
 			cache.refreshOnce(context.Background())
 			rr := httptest.NewRecorder()
 			newHandler(cl, cache, logr.Discard()).ServeHTTP(rr, firstDeployRequest())
-			if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") != tc.retryAfter ||
-				!strings.Contains(rr.Body.String(), tc.body) {
-				t.Fatalf("= %d Retry-After %q: %q", rr.Code, rr.Header().Get("Retry-After"), rr.Body.String())
+			if rr.Code != tc.wantCode || rr.Header().Get(routingHeader) != tc.wantRouting ||
+				rr.Header().Get("Retry-After") != "" || !strings.Contains(rr.Body.String(), tc.body) {
+				t.Fatalf("= %d routing %q Retry-After %q: %q",
+					rr.Code, rr.Header().Get(routingHeader), rr.Header().Get("Retry-After"), rr.Body.String())
 			}
 			if cl.patches.Load() != 0 {
 				t.Fatalf("woke the App: %d patches", cl.patches.Load())
@@ -1304,15 +1322,19 @@ func TestRobotsTxtExceptionIsOnlyForTheHibernatedGetPath(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, target string
 		phase                appv1alpha1.AppPhase
+		waking               bool
 	}{
-		{"waking service", http.MethodGet, "/robots.txt", appv1alpha1.PhaseDeploying},
-		{"other path", http.MethodGet, "/robots.txt/x", appv1alpha1.PhaseHibernated},
-		{"nested robots", http.MethodGet, "/a/robots.txt", appv1alpha1.PhaseHibernated},
-		{"POST", http.MethodPost, "/robots.txt", appv1alpha1.PhaseHibernated},
+		{"waking service", http.MethodGet, "/robots.txt", appv1alpha1.PhaseDeploying, true},
+		{"other path", http.MethodGet, "/robots.txt/x", appv1alpha1.PhaseHibernated, false},
+		{"nested robots", http.MethodGet, "/a/robots.txt", appv1alpha1.PhaseHibernated, false},
+		{"POST", http.MethodPost, "/robots.txt", appv1alpha1.PhaseHibernated, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app, dep := sleepingApp()
 			app.Status.Phase = tc.phase
+			if tc.waking {
+				app.Annotations = map[string]string{annotWakeStarted: time.Now().UTC().Format(time.RFC3339)}
+			}
 			cache, base := primedHostCache(t, app, dep)
 			cl := &countingClient{Client: base}
 
@@ -1330,8 +1352,8 @@ func TestRobotsTxtExceptionIsOnlyForTheHibernatedGetPath(t *testing.T) {
 
 // The platform-host fallback route reaches here for any platform host
 // (w4/m235 t008): a private service's would-be host answers Render's plain-text
-// 404 (w8/320) and is
-// never woken, and a never-served public App answers its first-deploy response.
+// 404 (w8/320) and is never woken, and a never-served public App answers 502
+// no-deploy (w9/m789).
 func TestFallbackHostsNeverWakeANonPublicApp(t *testing.T) {
 	private := &appv1alpha1.App{
 		ObjectMeta: metav1.ObjectMeta{Name: "db-proxy", Namespace: "bex-system"},
@@ -1353,20 +1375,29 @@ func TestFallbackHostsNeverWakeANonPublicApp(t *testing.T) {
 	}
 	rr = httptest.NewRecorder()
 	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "https://fresh.onbex.co/", nil))
-	if rr.Code != http.StatusServiceUnavailable || rr.Body.String() != firstDeployText {
-		t.Fatalf("new public host = %d %q, want the first-deploy response", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusBadGateway ||
+		rr.Header().Get(routingHeader) != routingNoDeploy ||
+		rr.Body.String() != noDeployText {
+		t.Fatalf("new public host = %d routing %q %q, want 502 no-deploy",
+			rr.Code, rr.Header().Get(routingHeader), rr.Body.String())
 	}
 	if n := cl.patches.Load(); n != 0 {
 		t.Fatalf("fallback requests issued %d patches, want 0", n)
 	}
 }
 
-// TestPlatformResponsesCarryRenderRouting pins w8/213: every answer the
-// activator gives in place of the service names why, as Render's edge does
-// with X-Render-Routing, in every negotiated format.
+// TestPlatformResponsesCarryRenderRouting pins w8/213 and w9/m789: every answer
+// the activator gives in place of the service names why, as Render's edge does
+// with X-Render-Routing, in every format.
 func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 	hibernated, hibernatedDep := sleepingApp()
 	hibernated.Status.Phase = appv1alpha1.PhaseHibernated
+	awakeUnready, awakeUnreadyDep := sleepingApp()
+	awakeUnready.Status.Phase = appv1alpha1.PhaseDeploying
+	failedFirst := firstDeployApp()
+	failedFirst.Status.Phase = appv1alpha1.PhaseFailed
+	canceledFirst := firstDeployApp()
+	canceledFirst.Status.Phase = appv1alpha1.PhaseCanceled
 	suspended, suspendedDep := suspendedApp()
 	platformSuspended, platformSuspendedDep := suspendedApp()
 	platformSuspended.Name = "billing-suspended"
@@ -1387,8 +1418,11 @@ func TestPlatformResponsesCarryRenderRouting(t *testing.T) {
 			"billing-suspended.onbex.co", "/", routingSuspend,
 		},
 		{"hibernated wake", []client.Object{hibernated, hibernatedDep}, "sleeping.onbex.co", "/", routingWake},
+		{"awake unready", []client.Object{awakeUnready, awakeUnreadyDep}, "sleeping.onbex.co", "/", routingNoDeploy},
 		{"maintenance", []client.Object{maintenanceApp("")}, "web.onbex.co", "/", routingNoServer},
-		{"first deploy", []client.Object{firstDeployApp()}, "first.onbex.co", "/", routingNoServer},
+		{"first deploy", []client.Object{firstDeployApp()}, "first.onbex.co", "/", routingNoDeploy},
+		{"failed first release", []client.Object{failedFirst}, "first.onbex.co", "/", routingNoDeploy},
+		{"canceled first release", []client.Object{canceledFirst}, "first.onbex.co", "/", routingNoDeploy},
 		{"robots.txt is untagged", []client.Object{hibernated, hibernatedDep}, "sleeping.onbex.co", "/robots.txt", ""},
 	} {
 		for _, accept := range []string{"text/html", "application/json", ""} {
@@ -1617,6 +1651,156 @@ func TestAnUnknownHostAnswersRendersPlainNotFound(t *testing.T) {
 				hdr.Get("Content-Type") != "text/plain; charset=utf-8" || hdr.Get("X-Content-Type-Options") != "nosniff" ||
 				hdr.Get("X-Render-Routing") != "no-server" || hdr.Get("Cache-Control") != "" {
 				t.Fatalf("%s Accept %q => %d %q %v, want Render's plain 404", method, accept, rr.Code, rr.Body.String(), hdr)
+			}
+		}
+	}
+}
+
+// TestNoDeployResponseMatrix pins w9/m789 across GET, HEAD, and POST and every
+// Accept header variant for all no-serving-instance states: failed first
+// deploy, canceled first deploy, first deploy in progress (web service and
+// static site), and an awake App failing its health check (!waking readiness
+// hold).
+func TestNoDeployResponseMatrix(t *testing.T) {
+	one := int32(1)
+	newAwakeUnready := func() ([]client.Object, string) {
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "unready", Namespace: "bex-system"},
+			Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Expose: true, Subdomain: "unready"},
+			Status: appv1alpha1.AppStatus{
+				URL:            "https://unready.onbex.co",
+				Phase:          appv1alpha1.PhaseRunning,
+				ActiveRevision: "rev-1",
+			},
+		}
+		dep := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "unready", Namespace: "bex-system"},
+			Spec:       appsv1.DeploymentSpec{Replicas: &one},
+			Status:     appsv1.DeploymentStatus{ReadyReplicas: 0},
+		}
+		return []client.Object{app, dep}, "unready.onbex.co"
+	}
+	cases := []struct {
+		name      string
+		build     func() ([]client.Object, string)
+		noPatches bool
+	}{
+		{
+			name: "failed first deploy",
+			build: func() ([]client.Object, string) {
+				app := firstDeployApp()
+				app.Status.Phase = appv1alpha1.PhaseFailed
+				return []client.Object{app}, "first.onbex.co"
+			},
+			noPatches: true,
+		},
+		{
+			name: "canceled first deploy",
+			build: func() ([]client.Object, string) {
+				app := firstDeployApp()
+				app.Status.Phase = appv1alpha1.PhaseCanceled
+				return []client.Object{app}, "first.onbex.co"
+			},
+			noPatches: true,
+		},
+		{
+			name: "first deploy in progress (web)",
+			build: func() ([]client.Object, string) {
+				return []client.Object{firstDeployApp()}, "first.onbex.co"
+			},
+			noPatches: true,
+		},
+		{
+			name: "first deploy in progress (static)",
+			build: func() ([]client.Object, string) {
+				app := firstDeployApp()
+				app.Spec.Type = appv1alpha1.TypeStaticSite
+				return []client.Object{app}, "first.onbex.co"
+			},
+			noPatches: true,
+		},
+		{
+			name:      "awake readiness hold (!waking)",
+			build:     newAwakeUnready,
+			noPatches: false,
+		},
+	}
+
+	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost}
+	accepts := []string{"text/html", "application/json", "*/*", ""}
+	wantLen := strconv.Itoa(len(noDeployText))
+
+	for _, tc := range cases {
+		for _, method := range methods {
+			for _, accept := range accepts {
+				t.Run(tc.name+"/"+method+"/Accept="+accept, func(t *testing.T) {
+					objs, host := tc.build()
+					base := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+					cl := &countingClient{Client: base}
+					cache := newHostCache(cl, logr.Discard(), "onbex.co")
+					cache.refreshOnce(context.Background())
+
+					h := newHolder(cl)
+					h.bound = 5 * time.Second
+					handler := newHoldingHandler(cl, cache, logr.Discard(), h)
+
+					req := httptest.NewRequest(method, "https://"+host+"/probe", nil)
+					if accept != "" {
+						req.Header.Set("Accept", accept)
+					}
+					rr := httptest.NewRecorder()
+					handler.ServeHTTP(rr, req)
+
+					hdr := rr.Header()
+					if rr.Code != http.StatusBadGateway {
+						t.Fatalf("status = %d, want 502", rr.Code)
+					}
+					if got := hdr.Get(routingHeader); got != routingNoDeploy {
+						t.Errorf("%s = %q, want %q", routingHeader, got, routingNoDeploy)
+					}
+					if got := hdr.Get("Retry-After"); got != "" {
+						t.Errorf("Retry-After = %q, want absent", got)
+					}
+					if got := hdr.Get("Cache-Control"); got != "no-store" {
+						t.Errorf("Cache-Control = %q, want no-store", got)
+					}
+					if got := hdr.Get("Content-Type"); got != "text/plain; charset=utf-8" {
+						t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", got)
+					}
+					if got := hdr.Get("Content-Length"); got != wantLen {
+						t.Errorf("Content-Length = %q, want %q", got, wantLen)
+					}
+					if got := hdr.Get("X-Content-Type-Options"); got != "nosniff" {
+						t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+					}
+					wantBody := noDeployText
+					if method == http.MethodHead {
+						wantBody = ""
+					}
+					if got := rr.Body.String(); got != wantBody {
+						t.Errorf("body = %q, want %q", got, wantBody)
+					}
+					if tc.noPatches {
+						if n := cl.patches.Load(); n != 0 {
+							t.Errorf("never-served request issued %d patches, want 0", n)
+						}
+					} else {
+						var gotApp appv1alpha1.App
+						if err := base.Get(context.Background(), clientKey("unready"), &gotApp); err != nil {
+							t.Fatal(err)
+						}
+						if got := gotApp.Annotations[annotWakeStarted]; got != "" {
+							t.Errorf("awake readiness hold stamped %s = %q", annotWakeStarted, got)
+						}
+						var gotDep appsv1.Deployment
+						if err := base.Get(context.Background(), clientKey("unready"), &gotDep); err != nil {
+							t.Fatal(err)
+						}
+						if gotDep.Spec.Replicas == nil || *gotDep.Spec.Replicas != 1 {
+							t.Errorf("awake readiness hold changed replicas to %v, want 1", gotDep.Spec.Replicas)
+						}
+					}
+				})
 			}
 		}
 	}
