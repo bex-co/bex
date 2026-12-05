@@ -109,13 +109,15 @@ func assertResourceMetadata(t *testing.T, object map[string]any, workspaceName, 
 	if object["updatedAt"] != "2026-07-15T12:05:00Z" || object["updatedAt"] == object["createdAt"] {
 		t.Fatalf("timestamps created=%#v updated=%#v", object["createdAt"], object["updatedAt"])
 	}
+	// Created without a region: Render's default, whatever BEX_REGION is
+	// (w8/m784).
 	if service {
 		details, _ := object["serviceDetails"].(map[string]any)
-		if details["region"] != "frankfurt" {
-			t.Fatalf("serviceDetails.region = %#v, want frankfurt", details["region"])
+		if details["region"] != "oregon" {
+			t.Fatalf("serviceDetails.region = %#v, want oregon", details["region"])
 		}
-	} else if object["region"] != "frankfurt" {
-		t.Fatalf("region = %#v, want frankfurt", object["region"])
+	} else if object["region"] != "oregon" {
+		t.Fatalf("region = %#v, want oregon", object["region"])
 	}
 }
 
@@ -229,13 +231,15 @@ func TestResourceRESTMetadataOmitsUnavailableConfigurationAndLegacyOwner(t *test
 		if _, ok := object["dashboardUrl"]; ok {
 			t.Fatalf("dashboardUrl should be omitted: %s", rec.Body.String())
 		}
+		// The region needs no configuration: with no BEX_REGION a resource
+		// created without one still reads back Render's default (w8/m784).
+		region := object["region"]
 		if tt.service {
 			details, _ := object["serviceDetails"].(map[string]any)
-			if _, ok := details["region"]; ok {
-				t.Fatalf("region should be omitted: %s", rec.Body.String())
-			}
-		} else if _, ok := object["region"]; ok {
-			t.Fatalf("region should be omitted: %s", rec.Body.String())
+			region = details["region"]
+		}
+		if region != "oregon" {
+			t.Fatalf("region = %#v, want oregon with no BEX_REGION: %s", region, rec.Body.String())
 		}
 	}
 

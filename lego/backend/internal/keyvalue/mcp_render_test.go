@@ -63,7 +63,7 @@ func TestMCPKeyValueToolsAnswerRESTsDetail(t *testing.T) {
 	svc, _ := newService()
 	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
 	svc.Owners = fixedOwnerResolver{"tea-a": resourcemeta.Owner{ID: "tea-a", Name: "Acme", Email: "a@acme.test", Type: "team"}}
-	svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 	mcpCall := kvMCPCall(t, svc)
 	call := func(name string, args map[string]any) *mcp.CallToolResult {
 		t.Helper()

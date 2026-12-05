@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -38,7 +37,6 @@ import (
 // answers insufficient_scope to such a token.
 func TestBuildSourceLinkLetsScopeShortfallThrough(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
-	svc.Metadata = resourcemeta.Config{Region: "fsn1"} // default Render region = frankfurt
 
 	src, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
 		OwnerID: "tea-a", Name: "ImgSrc",

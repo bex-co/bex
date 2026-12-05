@@ -30,6 +30,7 @@
       "generation": "off"
     },
     "pullRequestPreviewsEnabled": "no",
+    "region": "oregon",
     "runtime": "image"
   },
   "slug": "qa-image-predeploy",

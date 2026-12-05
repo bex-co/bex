@@ -35,9 +35,9 @@ func TestUnallowedExcusesOnlyTheUnconfiguredSources(t *testing.T) {
 		want         []string
 	}{
 		{"a production-configured server is held to every field", nil, all},
-		{"no region source excuses region alone", []Source{SourceRegion}, []string{diskID, email, other}},
+		{"no dashboard URL source excuses no other field", []Source{SourceDashboardURL}, all},
 		{"no workspace store excuses the disk id, not the owner's email", []Source{SourceWorkspaces}, []string{region, email, other}},
-		{"every source missing still keeps a wrong value", AllSources, []string{other}},
+		{"every source missing still keeps a wrong value and a missing region", AllSources, []string{region, other}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Unallowed(op, all, tc.unconfigured...); !slices.Equal(got, tc.want) {

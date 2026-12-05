@@ -112,8 +112,8 @@ type Config struct {
 	ImageRegistryProxyURL string
 	RouterURL             string
 	RouterSecret          string
-	// BEX_REGION is the explicit platform placement surfaced in Render resource
-	// metadata. Empty is honestly omitted.
+	// BEX_REGION is the platform's placement, which sandboxes read back
+	// (api.Deps.Region). Empty is honestly omitted.
 	Region       string
 	APIPublicURL string // BEX_API_PUBLIC_URL (deploy-hook base URL)
 	// OIDCIssuerURL (BEX_OIDC_ISSUER_URL) is the Managed OIDC issuer origin,

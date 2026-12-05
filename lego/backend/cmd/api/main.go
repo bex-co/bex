@@ -80,7 +80,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/registrycreds"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
-	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
@@ -330,8 +329,8 @@ func main() {
 		// One shared detector (and DNS cache) for the allowlist's
 		// Cloudflare-proxied-domain warning on services and environments.
 		ProxiedHosts: core.NewProxiedHostDetector(),
-		// BEX_REGION is the explicit platform placement surfaced in Render
-		// resource metadata. Empty is honestly omitted.
+		// BEX_REGION is the platform's placement, which sandboxes read back.
+		// Empty is honestly omitted.
 		Region:        cfg.Region,
 		PodLogs:       logs.NewPodLogSource(cs),
 		PodLogsFollow: logs.NewPodLogStream(cs), // live tail for GET /v1/logs/subscribe (always pod logs)
@@ -2068,9 +2067,6 @@ func wireReconcilers(ctx context.Context, srv *api.Server, rec *store.Reconciler
 		cpIdentity := cfg.CPIdentity
 		nsRec := store.NewNamespaceReconciler(cl, st)
 		nsRec.Identity = cpIdentity
-		// The private network is split by region (w4/m712): a pod without a
-		// region label is in the one an unstamped resource reads back.
-		nsRec.Region = resourcemeta.Config{Region: cfg.Region}.EffectiveRegion("")
 		rec.Identity = cpIdentity
 		// w10/m778: both prunes delete only what the database recorded as
 		// deleted, count what they keep, and pause on BEX_CP_PRUNE_PAUSED.

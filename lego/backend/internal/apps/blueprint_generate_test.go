@@ -663,48 +663,43 @@ func TestGenerateBlueprintExportsPendingDomain(t *testing.T) {
 	}
 }
 
-func TestGenerateBlueprintExportsPublicRegionWhenConfigured(t *testing.T) {
-	for _, tc := range []struct{ placement, public string }{{"fsn1", "frankfurt"}, {"", ""}} {
-		t.Run("placement="+tc.placement, func(t *testing.T) {
-			svc := generateFixtureService()
-			svc.Metadata = resourcemeta.Config{Region: tc.placement}
-			static := &appv1alpha1.App{
-				ObjectMeta: metav1.ObjectMeta{Name: "static", Namespace: "default"},
-				Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/acme/static", Runtime: "static", BuildCommand: "make build", PublishPath: "dist"},
+// A resource created without a region exports Render's default, oregon, the
+// region it reads back on every other surface (w8/m784), and a static site
+// exports none, as Render's Blueprint spec has no region for one.
+func TestGenerateBlueprintExportsTheDefaultRegionForUnstampedResources(t *testing.T) {
+	svc := generateFixtureService()
+	static := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "static", Namespace: "default"},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "https://github.com/acme/static", Runtime: "static", BuildCommand: "make build", PublishPath: "dist"},
+	}
+	if err := svc.Client.Create(context.Background(), static); err != nil {
+		t.Fatal(err)
+	}
+	out, err := svc.GenerateBlueprint(context.Background(), GenerateBlueprintRequest{
+		ServiceIDs: []string{"web", "static"}, PostgresIDs: []string{"dpg-abc123"}, KeyValueIDs: []string{"red-xyz789"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Services  []map[string]any `json:"services"`
+		Databases []map[string]any `json:"databases"`
+	}
+	if err := yaml.Unmarshal([]byte(out.Manifest), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Services) != 3 || len(manifest.Databases) != 1 {
+		t.Fatalf("missing selected resources: %+v", manifest)
+	}
+	for _, entry := range append(manifest.Services, manifest.Databases...) {
+		got, present := entry["region"]
+		if entry["runtime"] == "static" {
+			if present {
+				t.Errorf("%s exported a static site's region %v", entry["name"], got)
 			}
-			if err := svc.Client.Create(context.Background(), static); err != nil {
-				t.Fatal(err)
-			}
-			out, err := svc.GenerateBlueprint(context.Background(), GenerateBlueprintRequest{
-				ServiceIDs: []string{"web", "static"}, PostgresIDs: []string{"dpg-abc123"}, KeyValueIDs: []string{"red-xyz789"},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var manifest struct {
-				Services  []map[string]any `json:"services"`
-				Databases []map[string]any `json:"databases"`
-			}
-			if err := yaml.Unmarshal([]byte(out.Manifest), &manifest); err != nil {
-				t.Fatal(err)
-			}
-			if len(manifest.Services) != 3 || len(manifest.Databases) != 1 {
-				t.Fatalf("missing selected resources: %+v", manifest)
-			}
-			for _, entry := range append(manifest.Services, manifest.Databases...) {
-				got, present := entry["region"]
-				if tc.public == "" || entry["runtime"] == "static" {
-					if present {
-						t.Errorf("%s exported an unavailable/static region %v", entry["name"], got)
-					}
-				} else if !present || got != tc.public {
-					t.Errorf("%s region = %v (present=%v), want %s", entry["name"], got, present, tc.public)
-				}
-			}
-			if svc.Metadata.PlatformRegion() != tc.placement {
-				t.Fatal("export mutated internal placement")
-			}
-		})
+		} else if !present || got != "oregon" {
+			t.Errorf("%s region = %v (present=%v), want oregon", entry["name"], got, present)
+		}
 	}
 }
 
@@ -712,7 +707,6 @@ func TestGenerateBlueprintExportsPublicRegionWhenConfigured(t *testing.T) {
 // file declares what the resource reads back on every other surface (w9/105).
 func TestGenerateBlueprintExportsEachResourceRegion(t *testing.T) {
 	svc := generateFixtureService()
-	svc.Metadata = resourcemeta.Config{Region: "fsn1"}
 	ctx := context.Background()
 	for _, created := range []struct {
 		obj          client.Object

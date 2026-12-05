@@ -40,6 +40,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/tiers"
@@ -217,9 +218,7 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 	}
 	for _, kv := range keyValues {
 		entry := generateKeyValueEntry(kv)
-		if region := s.Metadata.ResourceRegion(kv); region != "" {
-			entry["region"] = region
-		}
+		entry["region"] = resourcemeta.ResourceRegion(kv)
 		services = append(services, entry)
 	}
 
@@ -264,9 +263,7 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		var out []map[string]any
 		for _, d := range databases {
 			entry := generateDatabaseEntry(d)
-			if region := s.Metadata.ResourceRegion(d); region != "" {
-				entry["region"] = region
-			}
+			entry["region"] = resourcemeta.ResourceRegion(d)
 			out = append(out, entry)
 		}
 		doc["databases"] = out
@@ -381,8 +378,8 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 		"type": blueprintTypeSpelling[svcType],
 	}
 	static := svcType == appv1alpha1.TypeStaticSite
-	if region := s.Metadata.ResourceRegion(a); !static && region != "" {
-		entry["region"] = region
+	if !static {
+		entry["region"] = resourcemeta.ResourceRegion(a)
 	}
 
 	// A linked service takes its whole source and build configuration from

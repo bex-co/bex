@@ -33,8 +33,8 @@ import (
 // w4/m712: a workspace's private network is split by region, as Render's is
 // (render.com/docs/regions: "services in different regions can't communicate
 // directly over a private network"). A pod's region is its
-// app.bex.co/region label, or the region an unstamped resource reads back
-// (frankfurt on production) when it carries none.
+// app.bex.co/region label, or, when it carries none, the region a resource
+// created without one is in: Render's default, oregon (w8/m784).
 
 // regionPod is one pod of the matrix: its kind (an App's instance, a Key
 // Value's or a Postgres's), its region label ("" for a resource created
@@ -74,21 +74,60 @@ func (p regionPod) String() string {
 	return fmt.Sprintf("%s (%s, %s)", p.kind, region, env)
 }
 
-// The platform region on the harness (newIsolationHarness), the one an
-// unstamped resource reads back.
-const harnessRegion = "frankfurt"
-
-func effectivePodRegion(p regionPod) string {
+// effectivePodRegion is the network a pod is in when the unstamped ones are
+// in defaultRegion's.
+func effectivePodRegion(p regionPod, defaultRegion string) string {
 	if p.region == "" {
-		return harnessRegion
+		return defaultRegion
 	}
 	return p.region
 }
 
-// TestPrivateNetworkIsSplitByRegionAndEnvironment checks every pair of the
-// matrix against the rule: two pods reach each other privately exactly when
+// regionMatrix is every pod kind in no region, the default region, a region
+// that was the default before w8/m784 (frankfurt) and one other, in no
+// environment, an open one and two isolated ones.
+func regionMatrix() []regionPod {
+	var pods []regionPod
+	for _, kind := range []string{"app", "keyvalue", "postgres"} {
+		for _, region := range []string{"", resourcemeta.DefaultRegion, "frankfurt", "singapore"} {
+			for _, env := range []string{"", "evm-open", "evm-iso", "evm-iso2"} {
+				pods = append(pods, regionPod{kind, region, env})
+			}
+		}
+	}
+	return pods
+}
+
+// regionPairs is every pair of the matrix a service starts: a datastore only
+// answers.
+func regionPairs() [][2]regionPod {
+	var pairs [][2]regionPod
+	for _, from := range regionMatrix() {
+		if from.kind != "app" {
+			continue
+		}
+		for _, to := range regionMatrix() {
+			pairs = append(pairs, [2]regionPod{from, to})
+		}
+	}
+	return pairs
+}
+
+// sameNetwork is the rule: two pods reach each other privately exactly when
 // they are in the same region and in the same environment scope (the same
 // isolated environment, or both outside every isolated one).
+func sameNetwork(from, to regionPod, defaultRegion string, isolated map[string]bool) bool {
+	scope := func(p regionPod) string {
+		if isolated[p.env] {
+			return p.env
+		}
+		return ""
+	}
+	return effectivePodRegion(from, defaultRegion) == effectivePodRegion(to, defaultRegion) && scope(from) == scope(to)
+}
+
+// TestPrivateNetworkIsSplitByRegionAndEnvironment checks every pair of the
+// matrix against the rule, with unstamped pods in oregon's network.
 func TestPrivateNetworkIsSplitByRegionAndEnvironment(t *testing.T) {
 	bothConverges(t, testPrivateNetworkIsSplitByRegionAndEnvironment)
 }
@@ -99,35 +138,17 @@ func testPrivateNetworkIsSplitByRegionAndEnvironment(t *testing.T, h *isolationH
 	h.setIsolation("evm-iso2", true)
 	h.ensure(t)
 	isolated := map[string]bool{"evm-iso": true, "evm-iso2": true}
-	scope := func(p regionPod) string {
-		if isolated[p.env] {
-			return p.env
-		}
-		return ""
-	}
-	var pods []regionPod
-	for _, kind := range []string{"app", "keyvalue", "postgres"} {
-		for _, region := range []string{"", harnessRegion, "oregon", "singapore"} {
-			for _, env := range []string{"", "evm-open", "evm-iso", "evm-iso2"} {
-				pods = append(pods, regionPod{kind, region, env})
-			}
-		}
-	}
-	for _, from := range pods {
-		if from.kind != "app" {
-			continue // a datastore only answers; its clients are services
-		}
-		for _, to := range pods {
-			want := effectivePodRegion(from) == effectivePodRegion(to) && scope(from) == scope(to)
-			if got := h.reachable(t, from.labels(), to.labels()); got != want {
-				t.Errorf("%v -> %v reachable = %v, want %v", from, to, got, want)
-			}
+	for _, pair := range regionPairs() {
+		from, to := pair[0], pair[1]
+		want := sameNetwork(from, to, "oregon", isolated)
+		if got := h.reachable(t, from.labels(), to.labels()); got != want {
+			t.Errorf("%v -> %v reachable = %v, want %v", from, to, got, want)
 		}
 	}
 }
 
-// The definition of done's own pairs, by name.
-func TestOregonCannotReachFrankfurtPrivately(t *testing.T) {
+// The definition of done's own pairs, by name (w4/m712, w8/m784).
+func TestUnstampedResourcesShareOregonsPrivateNetwork(t *testing.T) {
 	h := newIsolationHarness(t)
 	h.ensure(t)
 	for _, pair := range []struct {
@@ -135,20 +156,26 @@ func TestOregonCannotReachFrankfurtPrivately(t *testing.T) {
 		from, to regionPod
 		want     bool
 	}{
-		{"oregon service to frankfurt service", regionPod{"app", "oregon", ""}, regionPod{"app", harnessRegion, ""}, false},
-		{"oregon service to frankfurt Key Value", regionPod{"app", "oregon", ""}, regionPod{"keyvalue", harnessRegion, ""}, false},
-		{"oregon service to frankfurt Postgres", regionPod{"app", "oregon", ""}, regionPod{"postgres", harnessRegion, ""}, false},
-		{"frankfurt service to oregon service", regionPod{"app", harnessRegion, ""}, regionPod{"app", "oregon", ""}, false},
-		{"oregon service to an unstamped (frankfurt) Key Value", regionPod{"app", "oregon", ""}, regionPod{"keyvalue", "", ""}, false},
-		{"two frankfurt services", regionPod{"app", harnessRegion, ""}, regionPod{"app", harnessRegion, ""}, true},
-		{"frankfurt service to frankfurt Key Value", regionPod{"app", harnessRegion, ""}, regionPod{"keyvalue", harnessRegion, ""}, true},
-		{"an unstamped service counts as frankfurt", regionPod{"app", "", ""}, regionPod{"postgres", harnessRegion, ""}, true},
+		{"an unstamped service to the CLI's default (oregon) Key Value", regionPod{"app", "", ""}, regionPod{"keyvalue", "oregon", ""}, true},
+		{"an oregon service to an unstamped Key Value", regionPod{"app", "oregon", ""}, regionPod{"keyvalue", "", ""}, true},
+		{"an unstamped service to an unstamped Postgres", regionPod{"app", "", ""}, regionPod{"postgres", "", ""}, true},
+		{"an unstamped service to a frankfurt Key Value", regionPod{"app", "", ""}, regionPod{"keyvalue", "frankfurt", ""}, false},
+		{"a frankfurt service to an unstamped Postgres", regionPod{"app", "frankfurt", ""}, regionPod{"postgres", "", ""}, false},
+		{"a frankfurt service to a frankfurt Key Value", regionPod{"app", "frankfurt", ""}, regionPod{"keyvalue", "frankfurt", ""}, true},
+		{"two frankfurt services", regionPod{"app", "frankfurt", ""}, regionPod{"app", "frankfurt", ""}, true},
+		{"an oregon service to a frankfurt service", regionPod{"app", "oregon", ""}, regionPod{"app", "frankfurt", ""}, false},
+		{"an oregon service to a frankfurt Postgres", regionPod{"app", "oregon", ""}, regionPod{"postgres", "frankfurt", ""}, false},
 		{"two oregon services", regionPod{"app", "oregon", ""}, regionPod{"app", "oregon", ""}, true},
-		{"oregon service to oregon Postgres", regionPod{"app", "oregon", ""}, regionPod{"postgres", "oregon", ""}, true},
 	} {
 		if got := h.reachable(t, pair.from.labels(), pair.to.labels()); got != pair.want {
 			t.Errorf("%s: reachable = %v, want %v", pair.what, got, pair.want)
 		}
+	}
+	if np := h.policy(t, regionAllowName("frankfurt")); np == nil {
+		t.Errorf("frankfurt must have its own %s", regionAllowName("frankfurt"))
+	}
+	if np := h.policy(t, regionAllowName(resourcemeta.DefaultRegion)); np != nil {
+		t.Errorf("the default region shares allow-same-namespace, but %s exists", np.Name)
 	}
 }
 
@@ -165,26 +192,6 @@ func TestEveryRenderRegionHasItsPrivateNetwork(t *testing.T) {
 			if !h.reachable(t, pod.labels(), regionPod{"keyvalue", region, env}.labels()) {
 				t.Errorf("%v cannot reach its own region's Key Value", pod)
 			}
-		}
-	}
-}
-
-// With no platform region every Render region is its own network, and an
-// unstamped resource (which then reads back no region) shares none of them.
-func TestNoPlatformRegionKeepsUnstampedPodsApart(t *testing.T) {
-	h := newIsolationHarness(t)
-	h.r.Region = ""
-	h.ensure(t)
-	unstamped := regionPod{"app", "", ""}
-	if !h.reachable(t, unstamped.labels(), regionPod{"postgres", "", ""}.labels()) {
-		t.Error("two unstamped pods must still reach each other")
-	}
-	for _, region := range resourcemeta.RenderRegions {
-		if h.reachable(t, unstamped.labels(), regionPod{"postgres", region, ""}.labels()) {
-			t.Errorf("an unstamped pod reaches a %s one with no platform region", region)
-		}
-		if !h.reachable(t, regionPod{"app", region, ""}.labels(), regionPod{"postgres", region, ""}.labels()) {
-			t.Errorf("two %s pods must reach each other with no platform region", region)
 		}
 	}
 }
@@ -206,17 +213,47 @@ func preRegionPolicies(namespace string, isolated []string) []*networkingv1.Netw
 	return policies
 }
 
-// Converging from the policies production ran before the split never drops
-// a same-region path, between any two writes: the region unstamped resources
-// read back keeps its policies' names, so allow-same-namespace and
-// isolate-<env> only narrow away from pods of other regions, and each other
-// region's policy is written before they do. Pods the operator already
-// labelled (it ships in the same image) keep their path too.
-func TestConvergingFromThePreRegionPoliciesDropsNoSameRegionPath(t *testing.T) {
-	h := newIsolationHarness(t)
-	h.setIsolation("evm-iso", true)
-	h.ensure(t)
-	ns := WorkspaceNamespace(h.tenant.ID)
+// frankfurtDefaultPolicies is the private network as w4/m712 wrote it on
+// production, where unstamped pods were in BEX_REGION's alias, frankfurt:
+// each other region's allow-same-region-<region> and isolate-<env>-<region>,
+// then allow-same-namespace and isolate-<env> for frankfurt and the
+// unstamped pods.
+func frankfurtDefaultPolicies(namespace string, isolated []string) []*networkingv1.NetworkPolicy {
+	var others []string
+	var policies []*networkingv1.NetworkPolicy
+	scope := func(name string, member metav1.LabelSelectorRequirement) {
+		var outside []metav1.LabelSelectorRequirement
+		if len(isolated) > 0 {
+			outside = []metav1.LabelSelectorRequirement{{Key: core.LabelEnvironment, Operator: metav1.LabelSelectorOpNotIn, Values: isolated}}
+		}
+		policies = append(policies, privateNetworkPolicy(npMeta(namespace, "allow-same-"+name), metav1.LabelSelector{
+			MatchExpressions: append(outside, member),
+		}))
+		suffix := strings.TrimPrefix(strings.TrimPrefix(name, "namespace"), "region")
+		for _, env := range isolated {
+			meta := npMeta(namespace, "isolate-"+env+suffix)
+			meta.Labels[isolatedEnvironmentLabel] = env
+			policies = append(policies, privateNetworkPolicy(meta, metav1.LabelSelector{
+				MatchLabels:      map[string]string{core.LabelEnvironment: env},
+				MatchExpressions: []metav1.LabelSelectorRequirement{member},
+			}))
+		}
+	}
+	for _, r := range resourcemeta.RenderRegions {
+		if r == "frankfurt" {
+			continue
+		}
+		others = append(others, r)
+		scope("region-"+r, metav1.LabelSelectorRequirement{Key: appv1alpha1.LabelRegion, Operator: metav1.LabelSelectorOpIn, Values: []string{r}})
+	}
+	scope("namespace", metav1.LabelSelectorRequirement{Key: appv1alpha1.LabelRegion, Operator: metav1.LabelSelectorOpNotIn, Values: others})
+	return policies
+}
+
+// replacePrivateNetwork swaps the harness namespace's private-network policies
+// for policies, leaving the rest of what the converge wrote.
+func (h *isolationHarness) replacePrivateNetwork(t *testing.T, policies []*networkingv1.NetworkPolicy) {
+	t.Helper()
 	var current networkingv1.NetworkPolicyList
 	if err := h.cl.List(context.Background(), &current); err != nil {
 		t.Fatal(err)
@@ -229,18 +266,31 @@ func TestConvergingFromThePreRegionPoliciesDropsNoSameRegionPath(t *testing.T) {
 			}
 		}
 	}
-	for _, np := range preRegionPolicies(ns, []string{"evm-iso"}) {
+	for _, np := range policies {
 		if err := h.cl.Create(context.Background(), np); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// Converging from the policies production ran before the split never drops
+// a same-region path, between any two writes: the region unstamped resources
+// are in keeps its policies' names, so allow-same-namespace and
+// isolate-<env> only narrow away from pods of other regions, and each other
+// region's policy is written before they do. Pods the operator already
+// labelled (it ships in the same image) keep their path too.
+func TestConvergingFromThePreRegionPoliciesDropsNoSameRegionPath(t *testing.T) {
+	h := newIsolationHarness(t)
+	h.setIsolation("evm-iso", true)
+	h.ensure(t)
+	h.replacePrivateNetwork(t, preRegionPolicies(WorkspaceNamespace(h.tenant.ID), []string{"evm-iso"}))
 	samePairs := [][2]regionPod{
 		{{"app", "", ""}, {"postgres", "", ""}},
 		{{"app", "", "evm-open"}, {"keyvalue", "", ""}},
 		{{"app", "", "evm-iso"}, {"keyvalue", "", "evm-iso"}},
-		{{"app", harnessRegion, ""}, {"keyvalue", "", ""}},
-		{{"app", "oregon", ""}, {"keyvalue", "oregon", ""}},
-		{{"app", "oregon", "evm-iso"}, {"postgres", "oregon", "evm-iso"}},
+		{{"app", "oregon", ""}, {"keyvalue", "", ""}},
+		{{"app", "frankfurt", ""}, {"keyvalue", "frankfurt", ""}},
+		{{"app", "frankfurt", "evm-iso"}, {"postgres", "frankfurt", "evm-iso"}},
 	}
 	check := func(when string) {
 		for _, pair := range samePairs {
@@ -253,12 +303,70 @@ func TestConvergingFromThePreRegionPoliciesDropsNoSameRegionPath(t *testing.T) {
 	h.afterWrite = func() { check("after " + h.writes[len(h.writes)-1]) }
 	h.ensure(t)
 	h.afterWrite = nil
-	if h.reachable(t, regionPod{"app", "oregon", ""}.labels(), regionPod{"keyvalue", "", ""}.labels()) {
-		t.Error("after the converge an oregon pod must not reach a frankfurt one")
+	if h.reachable(t, regionPod{"app", "frankfurt", ""}.labels(), regionPod{"keyvalue", "", ""}.labels()) {
+		t.Error("after the converge a frankfurt pod must not reach an unstamped (oregon) one")
 	}
 	for _, w := range h.writes {
 		if w == "delete allow-same-namespace" || w == "delete isolate-evm-iso" {
 			t.Errorf("the converge must keep the existing policies, not replace them: %v", h.writes)
+		}
+	}
+}
+
+// w8/m784: converging from the policies production ran while unstamped pods
+// were frankfurt's (w4/m712 with BEX_REGION's alias) to oregon's. Every pair
+// that is in one network before and after keeps a path between any two
+// writes, on either converge: frankfurt's own allow and boundaries are
+// written before allow-same-namespace and isolate-<env> narrow away from
+// frankfurt's pods, and oregon's old ones go only after those widened to
+// oregon's. Afterwards the unstamped pods are oregon's, and frankfurt's their
+// own.
+func TestConvergingFromTheFrankfurtDefaultDropsNoSharedPath(t *testing.T) {
+	bothConverges(t, testConvergingFromTheFrankfurtDefaultDropsNoSharedPath)
+}
+
+func testConvergingFromTheFrankfurtDefaultDropsNoSharedPath(t *testing.T, h *isolationHarness) {
+	h.setIsolation("evm-open", false)
+	h.setIsolation("evm-iso", true)
+	h.setIsolation("evm-iso2", true)
+	isolated := map[string]bool{"evm-iso": true, "evm-iso2": true}
+	h.ensure(t)
+	h.replacePrivateNetwork(t, frankfurtDefaultPolicies(WorkspaceNamespace(h.tenant.ID), []string{"evm-iso", "evm-iso2"}))
+	var kept [][2]regionPod
+	for _, pair := range regionPairs() {
+		before := sameNetwork(pair[0], pair[1], "frankfurt", isolated)
+		if got := h.reachable(t, pair[0].labels(), pair[1].labels()); got != before {
+			t.Fatalf("the frankfurt-default fixture: %v -> %v reachable = %v, want %v", pair[0], pair[1], got, before)
+		}
+		if before && sameNetwork(pair[0], pair[1], "oregon", isolated) {
+			kept = append(kept, pair)
+		}
+	}
+	h.afterWrite = func() {
+		for _, pair := range kept {
+			if !h.reachable(t, pair[0].labels(), pair[1].labels()) {
+				t.Errorf("after %s: %v lost its path to %v", h.writes[len(h.writes)-1], pair[0], pair[1])
+			}
+		}
+	}
+	h.ensure(t)
+	h.afterWrite = nil
+	for _, pair := range regionPairs() {
+		want := sameNetwork(pair[0], pair[1], "oregon", isolated)
+		if got := h.reachable(t, pair[0].labels(), pair[1].labels()); got != want {
+			t.Errorf("after the converge: %v -> %v reachable = %v, want %v", pair[0], pair[1], got, want)
+		}
+	}
+	// The policy-only converge leaves oregon's old allow to the next full one;
+	// meanwhile it admits nothing allow-same-namespace does not.
+	if strings.HasSuffix(t.Name(), "/EnsureWorkspace") {
+		if np := h.policy(t, regionAllowName("oregon")); np != nil {
+			t.Errorf("the full converge must prune %s once allow-same-namespace admits oregon's pods", np.Name)
+		}
+	}
+	for _, w := range h.writes {
+		if w == "delete allow-same-namespace" || strings.HasPrefix(w, "delete isolate-evm-iso") && !strings.HasSuffix(w, "-oregon") {
+			t.Errorf("the converge must rewrite the policies it keeps, not delete them: %v", h.writes)
 		}
 	}
 }

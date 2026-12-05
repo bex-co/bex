@@ -29,7 +29,6 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
-	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -199,11 +198,17 @@ func TestBuildSourceGraphQLLink(t *testing.T) {
 // refusal identically to REST POST /v1/services.
 func TestBuildSourceGraphQLCreateService(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
-	svc.Metadata = resourcemeta.Config{Region: "fsn1"} // default Render region = frankfurt
 
 	nativeSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
 		OwnerID: "tea-a", Name: "NativeMono",
 		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "node", BuildCommand: "npm ci", Region: "oregon"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frankfurtSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "FrankfurtMono",
+		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "node", BuildCommand: "npm ci", Region: "frankfurt"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +326,7 @@ func TestBuildSourceGraphQLCreateService(t *testing.T) {
 		},
 		{
 			name:     "region mismatch default",
-			args:     `ownerId:"tea-a", name:"bad-reg-def", buildSourceId:"` + nativeSrc.ID + `", startCommand:"node x.js"`,
+			args:     `ownerId:"tea-a", name:"bad-reg-def", buildSourceId:"` + frankfurtSrc.ID + `", startCommand:"node x.js"`,
 			wantCode: BuildSourceRegionMismatchCode,
 		},
 		{
@@ -387,7 +392,6 @@ func TestBuildSourceGraphQLCreateService(t *testing.T) {
 // Render's mutual exclusion, region match, and command rules identically to REST.
 func TestBuildSourceMCPCreateTools(t *testing.T) {
 	svc, _, ctx := newBuildSourceService(t)
-	svc.Metadata = resourcemeta.Config{Region: "fsn1"}
 
 	nativeSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
 		OwnerID: "tea-a", Name: "NativeMono",

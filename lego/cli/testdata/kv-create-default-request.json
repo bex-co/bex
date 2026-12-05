@@ -1,0 +1,7 @@
+{
+  "maxmemoryPolicy": "allkeys_lru",
+  "name": "cache",
+  "ownerId": "tea-bex",
+  "plan": "free",
+  "region": "oregon"
+}

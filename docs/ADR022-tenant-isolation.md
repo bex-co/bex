@@ -303,7 +303,7 @@ The original w7/m2 text follows; its "all Linux capabilities dropped" now descri
 
 ## Private network per region (w4/m712)
 
-The same-workspace allow is per region, as Render's private network is ([ADR043 D11](ADR043-tenant-namespace-isolation.md#d11--the-private-network-is-per-region-w4m712-2026-11-27)): every pod carries its resource's `app.bex.co/region` (none for a resource created without a region, which counts as `BEX_REGION`'s alias), and bex-api writes one allow per Render region, split again by isolated environment. A pod in another region of the same workspace is refused like one of another workspace, by pod IP, internal address or datastore URL.
+The same-workspace allow is per region, as Render's private network is ([ADR043 D11](ADR043-tenant-namespace-isolation.md#d11--the-private-network-is-per-region-w4m712-2026-11-27)): every pod carries its resource's `app.bex.co/region` (none for a resource created without a region, which counts as Render's default `oregon`, w8/m784), and bex-api writes one allow per Render region, split again by isolated environment. A pod in another region of the same workspace is refused like one of another workspace, by pod IP, internal address or datastore URL.
 
 ## Datastore pod labels
 

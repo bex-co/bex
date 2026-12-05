@@ -109,12 +109,12 @@ func TestRESTKeyValueMetadataParity_Present(t *testing.T) {
 	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
 	wantOwner := resourcemeta.Owner{ID: "tea-a", Name: "Acme", Email: "a@acme.test", Type: "team"}
 	svc.Owners = fixedOwnerResolver{"tea-a": wantOwner}
-	svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 
 	check := func(step string, body map[string]any) {
 		t.Helper()
 		assertOwnerPresent(t, step, body, wantOwner)
-		assertStringField(t, step, body, "region", "frankfurt")
+		assertStringField(t, step, body, "region", "oregon")
 		assertNonEmptyString(t, step, body, "dashboardUrl")
 		assertNonEmptyString(t, step, body, "updatedAt")
 	}
@@ -169,16 +169,17 @@ func TestRESTKeyValueMetadataParity_Present(t *testing.T) {
 }
 
 // TestRESTKeyValueMetadataParity_OmittedWhenUnresolved is the omission half:
-// no owner resolver, no region, no dashboard base URL configured. owner/
-// region/dashboardUrl must be OMITTED (absent keys), never faked as zero
-// values — while updatedAt still stamps on every mutation.
+// no owner resolver and no dashboard base URL configured. owner/dashboardUrl
+// must be OMITTED (absent keys), never faked as zero values — while updatedAt
+// still stamps on every mutation, and region, which needs no configuration,
+// reads Render's default, oregon (w8/m784).
 func TestRESTKeyValueMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	svc, _ := newService() // no Workspace, no Owners, no Metadata
 
 	check := func(step string, body map[string]any) {
 		t.Helper()
 		assertOwnerAbsent(t, step, body)
-		assertFieldAbsent(t, step, body, "region")
+		assertStringField(t, step, body, "region", "oregon")
 		assertFieldAbsent(t, step, body, "dashboardUrl")
 		assertNonEmptyString(t, step, body, "updatedAt")
 	}

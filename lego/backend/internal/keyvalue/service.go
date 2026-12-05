@@ -425,7 +425,7 @@ func viewPersistenceMode(kv *appv1alpha1.KeyValue) string {
 // the apps.Service.view pattern so GraphQL and MCP return the enriched shape.
 func (s *Service) view(kv *appv1alpha1.KeyValue) KeyValueView {
 	v := kvView(kv)
-	v.Region = s.Metadata.ResourceRegion(kv)
+	v.Region = resourcemeta.ResourceRegion(kv)
 	v.DashboardURL = s.Metadata.DashboardURL(resourcemeta.KeyValueDashboardRoute, v.ID)
 	return v
 }

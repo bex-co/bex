@@ -124,9 +124,6 @@ func validatingRenderResponses(t testing.TB, rest *http.ServeMux, next http.Hand
 // only, and holds a server configured like production to the full schema.
 func unconfiguredSources(srv *Server) []rendertest.Source {
 	var missing []rendertest.Source
-	if srv.Apps == nil || srv.Apps.Metadata.PlatformRegion() == "" {
-		missing = append(missing, rendertest.SourceRegion)
-	}
 	if srv.Apps == nil || !srv.Apps.Metadata.DashboardConfigured() {
 		missing = append(missing, rendertest.SourceDashboardURL)
 	}

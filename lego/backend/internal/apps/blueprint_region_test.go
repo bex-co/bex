@@ -186,7 +186,7 @@ version: "1"
 `
 
 func TestBlueprintRenderExportWithRegionsValidatesAndPlans(t *testing.T) {
-	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}, Metadata: resourcemeta.Config{Region: "fsn1"}}
+	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
 	v, err := svc.ValidateBlueprint(context.Background(), "", renderExportBlueprint, "")
 	if err != nil {
 		t.Fatalf("ValidateBlueprint: %v", err)
@@ -225,17 +225,16 @@ func TestBlueprintRenderExportWithRegionsValidatesAndPlans(t *testing.T) {
 // resources are placed in BEX_REGION, and each new resource reads back the
 // region its entry declared, as on Render (w9/105). Render's region is fixed
 // at creation, so a later sync that declares another region leaves it, and an
-// entry with no region reads back the platform's public alias. (Projects need
+// entry with no region reads back Render's default, oregon (w8/m784). (Projects need
 // the workspace store, so apply runs the top-level half; validation covers
 // the nested half above.)
 func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 	svc, _ := newService(nil)
-	svc.Metadata = resourcemeta.Config{Region: "fsn1"}
 	ctx := context.Background()
-	manifest, _, _ := strings.Cut(regionBlueprint("oregon"), "projects:")
+	manifest, _, _ := strings.Cut(regionBlueprint("ohio"), "projects:")
 	res, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest})
 	if err != nil {
-		t.Fatalf("DeployStack(region oregon): %v", err)
+		t.Fatalf("DeployStack(region ohio): %v", err)
 	}
 	if len(res.Databases) != 1 || len(res.KeyValues) != 1 {
 		t.Fatalf("applied databases=%+v keyValues=%+v, want 1 each", res.Databases, res.KeyValues)
@@ -258,14 +257,14 @@ func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := range databases.Items {
-			got[databases.Items[i].Spec.Name] = svc.Metadata.ResourceRegion(&databases.Items[i])
+			got[databases.Items[i].Spec.Name] = resourcemeta.ResourceRegion(&databases.Items[i])
 		}
 		for i := range keyValues.Items {
-			got[keyValues.Items[i].Spec.Name] = svc.Metadata.ResourceRegion(&keyValues.Items[i])
+			got[keyValues.Items[i].Spec.Name] = resourcemeta.ResourceRegion(&keyValues.Items[i])
 		}
 		return got
 	}
-	want := map[string]string{"web": "oregon", "nightly": "oregon", "data": "oregon", "cache": "oregon"}
+	want := map[string]string{"web": "ohio", "nightly": "ohio", "data": "ohio", "cache": "ohio"}
 	if got := regions(); !maps.Equal(got, want) {
 		t.Fatalf("regions after create = %v, want %v", got, want)
 	}
@@ -279,13 +278,12 @@ func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 	}
 
 	fresh, _ := newService(nil)
-	fresh.Metadata = resourcemeta.Config{Region: "fsn1"}
 	bare, _, _ := strings.Cut(regionBlueprint(""), "projects:")
 	if _, err := fresh.DeployStack(ctx, DeployRequest{Manifest: bare}); err != nil {
 		t.Fatalf("DeployStack(no region): %v", err)
 	}
-	if v, err := fresh.Get(ctx, "web"); err != nil || v.Region != "frankfurt" {
-		t.Errorf("web with no region: region = %q (err %v), want the public alias frankfurt", v.Region, err)
+	if v, err := fresh.Get(ctx, "web"); err != nil || v.Region != "oregon" {
+		t.Errorf("web with no region: region = %q (err %v), want Render's default oregon", v.Region, err)
 	}
 }
 
@@ -293,8 +291,8 @@ func TestBlueprintApplyReadsBackTheDeclaredRegion(t *testing.T) {
 // in BEX_REGION, an absent one is fine, and anything else, BEX_REGION's own
 // spelling included, is a 400 listing Render's regions and nothing of bex's
 // placement (w8/415). The create's answer and every later read report the
-// Render region the service was created with, as Render's do, and the public
-// alias for an omitted region (w9/105).
+// Render region the service was created with, as Render's do (w9/105), and
+// Render's default, oregon, for an omitted region (w8/m784).
 func TestCreateServiceRegionPolicyAcrossSurfaces(t *testing.T) {
 	type outcome struct {
 		ok     bool
@@ -371,13 +369,12 @@ func TestCreateServiceRegionPolicyAcrossSurfaces(t *testing.T) {
 				{"oregon", true, "oregon"},
 				{"frankfurt", true, "frankfurt"},
 				{"virginia", true, "virginia"},
-				{"", true, "frankfurt"},
+				{"", true, "oregon"},
 				{"fsn1", false, ""},
 				{"Vietnam", false, ""},
 				{"us-east-1", false, ""},
 			} {
 				svc, _ := newService(nil)
-				svc.Metadata = resourcemeta.Config{Region: "fsn1"}
 				got := create(t, svc, fmt.Sprintf("web-%d", i), tc.region)
 				if got.ok != tc.ok {
 					t.Errorf("region %q: ok=%v (%s), want ok=%v", tc.region, got.ok, got.err, tc.ok)

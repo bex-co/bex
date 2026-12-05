@@ -376,14 +376,16 @@ func TestBuildSourceRegionMismatchAcrossSurfaces(t *testing.T) {
 		}
 	}
 
-	// REST POST /v1/services: frankfurt (explicit and default from fsn1) + oregon git source → 400 build_source_region_mismatch.
+	// REST POST /v1/services: an explicit frankfurt + oregon git source, and
+	// the default region (oregon, whatever BEX_REGION is; w8/m784) + frankfurt
+	// git source → 400 build_source_region_mismatch.
 	assertRESTErrorCode("POST /v1/services explicit mismatch",
 		do(t, h, http.MethodPost, "/v1/services", testToken,
 			`{"type":"web_service","name":"web-mismatch","ownerId":"`+ws+`","serviceDetails":{"region":"frankfurt","buildSourceId":"`+oregonGit+`","envSpecificDetails":{"startCommand":"node server.js"}}}`),
 		http.StatusBadRequest, apps.BuildSourceRegionMismatchCode)
 	assertRESTErrorCode("POST /v1/services default-region mismatch",
 		do(t, h, http.MethodPost, "/v1/services", testToken,
-			`{"type":"web_service","name":"web-default-mismatch","ownerId":"`+ws+`","serviceDetails":{"buildSourceId":"`+oregonGit+`","envSpecificDetails":{"startCommand":"node server.js"}}}`),
+			`{"type":"web_service","name":"web-default-mismatch","ownerId":"`+ws+`","serviceDetails":{"buildSourceId":"`+frankfurtGit+`","envSpecificDetails":{"startCommand":"node server.js"}}}`),
 		http.StatusBadRequest, apps.BuildSourceRegionMismatchCode)
 
 	// REST POST /v1/services: matching region and image-backed build source succeed.

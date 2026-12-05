@@ -52,6 +52,7 @@
       "generation": "off"
     },
     "pullRequestPreviewsEnabled": "no",
+    "region": "oregon",
     "renderSubdomainPolicy": "enabled",
     "runtime": "image",
     "url": "https://qa-image-predeploy.onbex.co"

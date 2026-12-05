@@ -17,13 +17,20 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestCreateRegionPolicyThroughComposedServer drives w8/152's one region
@@ -71,31 +78,116 @@ func TestCreateRegionPolicyThroughComposedServer(t *testing.T) {
 					}
 					continue
 				}
-				var created map[string]json.RawMessage
-				if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
-					t.Fatalf("decode create: %v", err)
-				}
-				if route.idPath != "" {
-					if err := json.Unmarshal(created[route.idPath], &created); err != nil {
-						t.Fatalf("decode %s envelope: %v", route.idPath, err)
-					}
-				}
-				var id string
-				_ = json.Unmarshal(created["id"], &id)
-				r := do(t, h, http.MethodGet, route.path+"/"+id, testToken, "")
-				var got struct {
-					Region         string `json:"region"`
-					ServiceDetails struct {
-						Region string `json:"region"`
-					} `json:"serviceDetails"`
-				}
-				if err := json.Unmarshal(r.Body.Bytes(), &got); err != nil || r.Code != http.StatusOK {
-					t.Fatalf("GET %s/%s = %d: %s", route.path, id, r.Code, r.Body.String())
-				}
-				if region := got.Region + got.ServiceDetails.Region; region != tc.region {
+				id := createdID(t, w.Body.Bytes(), route.idPath)
+				if region := readBackRegion(t, h, route.path+"/"+id); region != tc.region {
 					t.Errorf("region %q: readback region = %q, want the created region", tc.region, region)
 				}
 			}
 		})
+	}
+}
+
+// createdID is the id in a create's response body, inside envelope when the
+// route wraps the resource (POST /v1/services answers {"service": ...}).
+func createdID(t *testing.T, body []byte, envelope string) string {
+	t.Helper()
+	var created map[string]json.RawMessage
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+	if envelope != "" {
+		if err := json.Unmarshal(created[envelope], &created); err != nil {
+			t.Fatalf("decode %s envelope: %v", envelope, err)
+		}
+	}
+	var id string
+	_ = json.Unmarshal(created["id"], &id)
+	return id
+}
+
+// readBackRegion is the region GET path reports: `region` on a datastore,
+// `serviceDetails.region` on a service.
+func readBackRegion(t *testing.T, h http.Handler, path string) string {
+	t.Helper()
+	r := do(t, h, http.MethodGet, path, testToken, "")
+	var got struct {
+		Region         string `json:"region"`
+		ServiceDetails struct {
+			Region string `json:"region"`
+		} `json:"serviceDetails"`
+	}
+	if err := json.Unmarshal(r.Body.Bytes(), &got); err != nil || r.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d: %s", path, r.Code, r.Body.String())
+	}
+	return got.Region + got.ServiceDetails.Region
+}
+
+// TestCLIDefaultKeyValueSharesANoRegionServicesNetwork is w8/m784's contract
+// through the composed server: `bex kv create` with no --region sends
+// Render's default, oregon (lego/cli/testdata/kv-create-default-request.json,
+// which lego/cli's TestKeyValueCreateWithNoRegionSendsRendersDefault records
+// from the pinned client), while `services create`, `pg create`, the
+// dashboard, GraphQL, MCP and Blueprints send no region. All three read back
+// the same region on a production-shaped server (BEX_REGION=fsn1), so their
+// pods share one private network: the Key Value carries oregon, which the
+// operator copies onto its pods, and the unstamped service and Postgres are
+// in the network of the region they read back (store's region matrix).
+func TestCLIDefaultKeyValueSharesANoRegionServicesNetwork(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "kv-create-default-request.json"))
+	if err != nil {
+		t.Fatalf("read the pinned client's kv create body: %v", err)
+	}
+	var cliBody map[string]any
+	if err := json.Unmarshal(raw, &cliBody); err != nil {
+		t.Fatal(err)
+	}
+	cliBody["ownerId"] = "tea-cli"
+	kvBody, err := json.Marshal(cliBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"}}
+	h, _ := serverWith(t, base, Deps{APIKeys: newFakeKeyStore(), Region: "fsn1"})
+
+	created := func(path, body, envelope string) string {
+		t.Helper()
+		w := do(t, h, http.MethodPost, path, testToken, body)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("POST %s = %d: %s", path, w.Code, w.Body.String())
+		}
+		return createdID(t, w.Body.Bytes(), envelope)
+	}
+
+	kv := created("/v1/key-value", string(kvBody), "")
+	srv := created("/v1/services", `{"name":"web","ownerId":"tea-cli","type":"web_service","image":{"imagePath":"nginx:alpine","ownerId":""},"serviceDetails":{"plan":"starter","runtime":"image"}}`, "service")
+	pg := created("/v1/postgres", `{"name":"db","ownerId":"tea-cli","plan":"free"}`, "")
+	for path, want := range map[string]string{"/v1/key-value/" + kv: "oregon", "/v1/services/" + srv: "oregon", "/v1/postgres/" + pg: "oregon"} {
+		if got := readBackRegion(t, h, path); got != want {
+			t.Errorf("GET %s region = %q, want %q: the CLI's default Key Value and the no-region resources must share one region", path, got, want)
+		}
+	}
+
+	ctx := context.Background()
+	var kvs appv1alpha1.KeyValueList
+	var apps appv1alpha1.AppList
+	var dbs appv1alpha1.DatabaseList
+	for _, list := range []client.ObjectList{&kvs, &apps, &dbs} {
+		if err := base.Client.List(ctx, list); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(kvs.Items) != 1 || len(apps.Items) != 1 || len(dbs.Items) != 1 {
+		t.Fatalf("stored %d Key Values, %d Apps, %d Databases, want 1 each", len(kvs.Items), len(apps.Items), len(dbs.Items))
+	}
+	if got := kvs.Items[0].Annotations[resourcemeta.AnnotRegion]; got != "oregon" {
+		t.Errorf("the Key Value's region annotation = %q, want oregon, the label its pods carry", got)
+	}
+	for _, obj := range []client.Object{&apps.Items[0], &dbs.Items[0]} {
+		if got, stamped := obj.GetAnnotations()[resourcemeta.AnnotRegion]; stamped {
+			t.Errorf("%T created with no region was stamped %q", obj, got)
+		}
+		if got := resourcemeta.ResourceRegion(obj); got != resourcemeta.ResourceRegion(&kvs.Items[0]) {
+			t.Errorf("%T is in %q's private network, the Key Value in %q's", obj, got, resourcemeta.ResourceRegion(&kvs.Items[0]))
+		}
 	}
 }

@@ -716,9 +716,11 @@ type Deps struct {
 	// and environment allowlist responses can warn that the allowlist sees
 	// Cloudflare's edge there (w1/m171). nil (tests) detects nothing.
 	ProxiedHosts *core.ProxiedHostDetector
-	// Region is BEX_REGION, the explicit platform placement name projected onto
-	// Render resource metadata. Empty means region is unavailable and omitted;
-	// it is never inferred from an object-store or provider setting.
+	// Region is BEX_REGION, the platform's placement. Only sandboxes read it,
+	// by its public alias (resourcemeta.RenderRegion); a service, Postgres or
+	// Key Value reads back the region it was created in, Render's default
+	// oregon when it named none (resourcemeta.ResourceRegion, w8/m784). It is
+	// never inferred from an object-store or provider setting.
 	Region string
 	// Workspace lifecycle (w6/m1): the control-plane store seam + the OpenFGA
 	// grant/revoke sides + the projector nudge. All nil when BEX_CP_DB_URI is
@@ -1045,7 +1047,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		// most once per GET /v1/users (cold path), only for API-key callers.
 		KeyOwners: d.APIKeys,
 	}
-	resourceMetadata := resourcemeta.Config{Region: d.Region, DashboardBaseURL: d.DashboardURL}
+	resourceMetadata := resourcemeta.Config{DashboardBaseURL: d.DashboardURL}
 	// The GitHub-connect service is also the apps deploy path's clone-token seam
 	// (docs/ADR026-github-integration.md), so build it once and share it. Always
 	// non-nil; its verbs 503 until BEX_GITHUB_APP_* + the store are wired.

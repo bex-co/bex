@@ -91,7 +91,7 @@ func TestMCPCreateKeyValueAcceptsServiceSpellings(t *testing.T) {
 		svc, cl := newService()
 		svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
 		svc.Owners = fixedOwnerResolver{"tea-a": resourcemeta.Owner{ID: "tea-a", Name: "Acme", Email: "a@acme.test", Type: "team"}}
-		svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+		svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 		call := kvTestServer(t, svc)
 		res, err := call("create_key_value", map[string]any{
 			"name":            "kv-spelled",
@@ -137,7 +137,7 @@ func TestMCPCreateKeyValueAgreesWithServiceUpdate(t *testing.T) {
 	svc, cl := newService()
 	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
 	svc.Owners = fixedOwnerResolver{"tea-a": resourcemeta.Owner{ID: "tea-a", Name: "Acme", Email: "a@acme.test", Type: "team"}}
-	svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 	seedKeyValue(t, cl, "kv-spelled")
 	// The seeded store carries no ownership; the MCP caller acts as user-a of
 	// workspace tea-a, so label it theirs the way a real create would.

@@ -26,6 +26,7 @@
       "startCommand": "echo QA_CLONE_MARKER"
     },
     "plan": "starter",
+    "region": "oregon",
     "runtime": "image",
     "schedule": "*/2 * * * *",
     "url": "https://qa-image-cron.onbex.co"

@@ -22,18 +22,18 @@ import (
 )
 
 // Source is a resource-metadata source a test server can run without. A
-// production bex-api always has each one (BEX_REGION, BEX_DASHBOARD_URL, the
-// workspace store and the identity reader), so a field missing because a test
+// production bex-api always has each one (BEX_DASHBOARD_URL, the workspace
+// store and the identity reader), so a field missing because a test
 // server lacks one is a fixture gap, not a divergence from Render. Wrap excuses
 // that omission only for a server that really lacks the source; a server
 // configured like production is held to the full schema, so a read that drops
 // the field fails the test that served it.
 type Source string
 
+// Every server has `region`: a resource reads back the Render region it was
+// created in, or Render's default when it named none, whatever BEX_REGION is
+// (resourcemeta.ResourceRegion, w8/m784).
 const (
-	// SourceRegion is BEX_REGION: `region`, and a service's
-	// `serviceDetails.region`.
-	SourceRegion Source = "region"
 	// SourceDashboardURL is BEX_DASHBOARD_URL: `dashboardUrl`.
 	SourceDashboardURL Source = "dashboardUrl"
 	// SourceWorkspaces is the workspace store: `owner` and `ownerId` (with no
@@ -46,7 +46,6 @@ const (
 
 // sourceFields are the JSON pointer tails each source fills.
 var sourceFields = map[Source][]string{
-	SourceRegion:       {"region"},
 	SourceDashboardURL: {"dashboardUrl"},
 	SourceWorkspaces:   {"owner", "ownerId", "serviceDetails/disk/id"},
 	SourceIdentities:   {"owner/email"},
@@ -54,7 +53,7 @@ var sourceFields = map[Source][]string{
 
 // AllSources is every source, for a bare feature mux that runs without the
 // platform's metadata wiring.
-var AllSources = []Source{SourceRegion, SourceDashboardURL, SourceWorkspaces, SourceIdentities}
+var AllSources = []Source{SourceDashboardURL, SourceWorkspaces, SourceIdentities}
 
 // withoutUnconfigured drops the missing-property violations the unconfigured
 // sources explain, and keeps every other violation.

@@ -820,7 +820,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 // return the enriched shape through GraphQL and MCP as well as REST.
 func (s *Service) view(d *appv1alpha1.Database) PostgresView {
 	v := pgView(d)
-	v.Region = s.Metadata.ResourceRegion(d)
+	v.Region = resourcemeta.ResourceRegion(d)
 	v.DashboardURL = s.Metadata.DashboardURL(resourcemeta.PostgresDashboardRoute, v.ID)
 	v.storage = s.storageUsage(d.Namespace, d.Labels[core.LabelTenant], d.Name)
 	return v

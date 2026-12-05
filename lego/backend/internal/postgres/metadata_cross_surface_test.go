@@ -41,7 +41,7 @@ import (
 // values the REST handler emits for the same resource.
 func TestGraphQLPostgresMetadataParity(t *testing.T) {
 	svc, _ := newService()
-	svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 
 	restW := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"gql-meta-pg","plan":"free"}`)
 	if restW.Code != http.StatusCreated {
@@ -72,8 +72,8 @@ func TestGraphQLPostgresMetadataParity(t *testing.T) {
 		t.Fatalf("GraphQL database nil: %#v", res.Data)
 	}
 
-	if gql["region"] != "frankfurt" {
-		t.Errorf("GraphQL region = %v, want frankfurt", gql["region"])
+	if gql["region"] != "oregon" {
+		t.Errorf("GraphQL region = %v, want oregon", gql["region"])
 	}
 	if du, _ := gql["dashboardUrl"].(string); du == "" {
 		t.Errorf("GraphQL dashboardUrl missing or empty")
@@ -93,7 +93,7 @@ func TestGraphQLPostgresMetadataParity(t *testing.T) {
 // match the values the REST handler emits for the same resource.
 func TestMCPPostgresMetadataParity(t *testing.T) {
 	svc, _ := newService()
-	svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 
 	restW := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"mcp-meta-pg","plan":"free"}`)
 	if restW.Code != http.StatusCreated {
@@ -109,8 +109,8 @@ func TestMCPPostgresMetadataParity(t *testing.T) {
 	defer cleanup()
 	got := call("get_postgres", map[string]any{"postgresId": id})
 
-	if got["region"] != "frankfurt" {
-		t.Errorf("MCP region = %v, want frankfurt", got["region"])
+	if got["region"] != "oregon" {
+		t.Errorf("MCP region = %v, want oregon", got["region"])
 	}
 	if du, _ := got["dashboardUrl"].(string); du == "" {
 		t.Errorf("MCP dashboardUrl missing or empty")
@@ -127,8 +127,10 @@ func TestMCPPostgresMetadataParity(t *testing.T) {
 }
 
 // TestGraphQLAndMCPPostgresMetadataAbsentWhenUnconfigured is the omission half:
-// with no Metadata set, region and dashboardUrl must resolve to empty on both
-// GraphQL and MCP (zero-value strings, not the configured value).
+// with no Metadata set, dashboardUrl must resolve to empty on both GraphQL and
+// MCP (a zero-value string, not the configured value). The region needs no
+// configuration: one created without a region reads Render's default, oregon
+// (w8/m784).
 func TestGraphQLAndMCPPostgresMetadataAbsentWhenUnconfigured(t *testing.T) {
 	svc, _ := newService() // no Metadata
 
@@ -159,8 +161,8 @@ func TestGraphQLAndMCPPostgresMetadataAbsentWhenUnconfigured(t *testing.T) {
 	if !ok {
 		t.Fatalf("GraphQL database nil: %#v", res.Data)
 	}
-	if r, _ := gql["region"].(string); r != "" {
-		t.Errorf("GraphQL region = %q, want empty when unconfigured", r)
+	if r, _ := gql["region"].(string); r != "oregon" {
+		t.Errorf("GraphQL region = %q, want oregon", r)
 	}
 	if du, _ := gql["dashboardUrl"].(string); du != "" {
 		t.Errorf("GraphQL dashboardUrl = %q, want empty when unconfigured", du)
@@ -169,8 +171,8 @@ func TestGraphQLAndMCPPostgresMetadataAbsentWhenUnconfigured(t *testing.T) {
 	call, cleanup := pgMCPClient(t, svc)
 	defer cleanup()
 	got := call("get_postgres", map[string]any{"postgresId": id})
-	if r, _ := got["region"].(string); r != "" {
-		t.Errorf("MCP region = %q, want empty when unconfigured", r)
+	if r, _ := got["region"].(string); r != "oregon" {
+		t.Errorf("MCP region = %q, want oregon", r)
 	}
 	if du, _ := got["dashboardUrl"].(string); du != "" {
 		t.Errorf("MCP dashboardUrl = %q, want empty when unconfigured", du)

@@ -54,7 +54,10 @@ func TestServiceListFiltersThroughComposedServer(t *testing.T) {
 		{"env=node", []string{"node"}, 200},
 		{"env=node&env=docker", []string{"docker", "node", "suspended"}, 200},
 		{"env=docker&suspended=not_suspended", []string{"docker"}, 200},
-		{"region=oregon", []string{}, 200},
+		// Created without a region, so in Render's default whatever BEX_REGION
+		// is (w8/m784).
+		{"region=oregon", []string{"docker", "node", "static", "suspended"}, 200},
+		{"region=frankfurt", []string{}, 200},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			w := do(t, h, http.MethodGet, "/v1/services?"+tc.query, testToken, "")

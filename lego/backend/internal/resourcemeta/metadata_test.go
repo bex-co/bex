@@ -51,10 +51,7 @@ func TestResolveOwnersBatchesUniqueNonEmptyIDs(t *testing.T) {
 }
 
 func TestConfigAndTimestampOmissionRules(t *testing.T) {
-	configured := Config{Region: " fsn1 ", DashboardBaseURL: "https://dashboard.bex.co/root?discard=yes"}
-	if got := configured.PlatformRegion(); got != "fsn1" {
-		t.Fatalf("region = %q", got)
-	}
+	configured := Config{DashboardBaseURL: "https://dashboard.bex.co/root?discard=yes"}
 	if got := configured.DashboardURL("services", "srv-one"); got != "https://dashboard.bex.co/root/services/srv-one" {
 		t.Fatalf("dashboard URL = %q", got)
 	}
@@ -185,10 +182,6 @@ func TestRenderRegionPreservesPlacementAndProvidesCLICompatibleReadback(t *testi
 			t.Errorf("RenderRegion(%q) = %q, want %q", tc.input, got, tc.public)
 		}
 	}
-	configured := Config{Region: "fsn1"}
-	if configured.PlatformRegion() != "fsn1" {
-		t.Fatal("public alias changed internal placement")
-	}
 }
 
 // TestCheckRequestedRegionSpeaksOnlyRendersVocabulary pins w8/415: a create
@@ -211,30 +204,34 @@ func TestCheckRequestedRegionSpeaksOnlyRendersVocabulary(t *testing.T) {
 }
 
 // TestResourceRegionReadsBackTheCreatedRegion pins w9/105: a resource reads
-// back the Render region it was created with, as on Render, while one created
-// without a region reads back the platform's public alias (D7, w8/218). A
-// value outside Render's enum is never stamped.
+// back the Render region it was created with, as on Render, and one created
+// without a region reads back Render's default, oregon (w8/m784; it read
+// BEX_REGION's alias, frankfurt on production, under D7 of w8/218), whatever
+// the platform places it in. A value outside Render's enum is never stamped.
 func TestResourceRegionReadsBackTheCreatedRegion(t *testing.T) {
+	if DefaultRegion != "oregon" {
+		t.Fatalf("DefaultRegion = %q, want Render's default oregon", DefaultRegion)
+	}
 	for _, tc := range []struct {
-		platform, requested, want string
+		requested, want string
 	}{
-		{"fsn1", "oregon", "oregon"},
-		{"fsn1", "ohio", "ohio"},
-		{"fsn1", "frankfurt", "frankfurt"},
-		{"fsn1", "", "frankfurt"},
-		{"fsn1", "fsn1", "frankfurt"},
-		{"fsn1", "Vietnam", "frankfurt"},
-		{"", "singapore", "singapore"},
-		{"", "", ""},
+		{"oregon", "oregon"},
+		{"ohio", "ohio"},
+		{"frankfurt", "frankfurt"},
+		{"singapore", "singapore"},
+		{"virginia", "virginia"},
+		{"", "oregon"},
+		{"fsn1", "oregon"},
+		{"Vietnam", "oregon"},
+		{"local-capd", "oregon"},
 	} {
 		obj := &metav1.ObjectMeta{}
 		StampRegion(obj, tc.requested)
-		cfg := Config{Region: tc.platform}
-		if got := cfg.ResourceRegion(obj); got != tc.want {
-			t.Errorf("platform %q, created with %q: region = %q, want %q", tc.platform, tc.requested, got, tc.want)
+		if got := ResourceRegion(obj); got != tc.want {
+			t.Errorf("created with %q: region = %q, want %q", tc.requested, got, tc.want)
 		}
-		if got := cfg.EffectiveRegion(tc.requested); got != tc.want {
-			t.Errorf("platform %q, effective(%q) = %q, want %q", tc.platform, tc.requested, got, tc.want)
+		if got := EffectiveRegion(tc.requested); got != tc.want {
+			t.Errorf("effective(%q) = %q, want %q", tc.requested, got, tc.want)
 		}
 		if _, stamped := obj.Annotations[AnnotRegion]; stamped != slices.Contains(RenderRegions, tc.requested) {
 			t.Errorf("created with %q: stamped = %v", tc.requested, stamped)
@@ -242,7 +239,7 @@ func TestResourceRegionReadsBackTheCreatedRegion(t *testing.T) {
 	}
 	// A hand-edited annotation outside Render's enum is never echoed.
 	obj := &metav1.ObjectMeta{Annotations: map[string]string{AnnotRegion: "mars"}}
-	if got := (Config{Region: "fsn1"}).ResourceRegion(obj); got != "frankfurt" {
-		t.Errorf("annotation mars: region = %q, want frankfurt", got)
+	if got := ResourceRegion(obj); got != "oregon" {
+		t.Errorf("annotation mars: region = %q, want oregon", got)
 	}
 }

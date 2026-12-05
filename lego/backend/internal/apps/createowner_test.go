@@ -324,7 +324,7 @@ func TestMCPCreatesReturnServiceAndDeploy(t *testing.T) {
 	} {
 		t.Run(tool, func(t *testing.T) {
 			svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, &recordingStore{})
-			svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+			svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 			srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 			svc.RegisterMCP(srv)
 			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})

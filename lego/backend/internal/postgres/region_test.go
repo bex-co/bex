@@ -36,9 +36,9 @@ import (
 // placed in BEX_REGION; anything else, BEX_REGION's own spelling included, is
 // a 400 with the shared message, which names no bex placement, on REST,
 // GraphQL and MCP alike (w8/415). The create's answer and every later read
-// report the Render region it was created with, as Render's do, and the
-// platform's public alias when it named none (w9/105: Render's Terraform
-// provider aborts an apply that reads back another region).
+// report the Render region it was created with, as Render's do (w9/105:
+// Render's Terraform provider aborts an apply that reads back another
+// region), and Render's default, oregon, when it named none (w8/m784).
 func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 	type outcome struct{ id, region, err string }
 	surfaces := map[string]func(t *testing.T, svc *Service, name, region string) outcome{
@@ -113,12 +113,11 @@ func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 				{"oregon", true, "oregon"},
 				{"frankfurt", true, "frankfurt"},
 				{"singapore", true, "singapore"},
-				{"", true, "frankfurt"},
+				{"", true, "oregon"},
 				{"fsn1", false, ""},
 				{"Vietnam", false, ""},
 			} {
 				svc, _ := newService()
-				svc.Metadata = resourcemeta.Config{Region: "fsn1"}
 				got := create(t, svc, fmt.Sprintf("db-%d", i), tc.region)
 				if (got.err == "") != tc.ok {
 					t.Errorf("region %q: err=%q, want ok=%v", tc.region, got.err, tc.ok)
@@ -154,7 +153,6 @@ func TestCreatePostgresRegionPolicyAcrossSurfaces(t *testing.T) {
 func TestRecoverReadsBackTheSourcesRegion(t *testing.T) {
 	ctx := context.Background()
 	svc, cl := newServicePostgresResources()
-	svc.Metadata = resourcemeta.Config{Region: "fsn1"}
 	src := seedDatabaseSpec(t, cl, "src-db", appv1alpha1.DatabaseSpec{Plan: "basic-1gb", StorageGB: 10}, true)
 	resourcemeta.StampRegion(src, "ohio")
 	if err := cl.Update(ctx, src); err != nil {

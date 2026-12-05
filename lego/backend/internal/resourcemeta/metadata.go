@@ -96,10 +96,9 @@ func ResolveOwners(ctx context.Context, resolver OwnerResolver, ownerIDs []strin
 	return resolver.ResolveResourceOwners(ctx, ids)
 }
 
-// Config is the explicit platform metadata source. Region is BEX_REGION, not
-// an application/storage setting. DashboardBaseURL is BEX_DASHBOARD_URL.
+// Config is the explicit platform metadata source. DashboardBaseURL is
+// BEX_DASHBOARD_URL.
 type Config struct {
-	Region           string
 	DashboardBaseURL string
 }
 
@@ -122,13 +121,11 @@ func (c Config) dashboardBase() (*url.URL, bool) {
 	return u, true
 }
 
-// PlatformRegion returns the configured region after treating whitespace-only
-// configuration as unavailable.
-func (c Config) PlatformRegion() string { return strings.TrimSpace(c.Region) }
-
 // RenderRegion maps physical placement to the public region accepted by the
 // Render CLI. Internal placement stays fsn1; its public alias is frankfurt
-// (user decision D7, 2026-10-29, w8/218).
+// (user decision D7, 2026-10-29, w8/218). Only a surface that reports where
+// bex runs uses it (sandboxes); a service, Postgres or Key Value reads back
+// its own region (ResourceRegion).
 func RenderRegion(region string) string {
 	region = strings.TrimSpace(region)
 	if region == "fsn1" {
@@ -141,6 +138,15 @@ func RenderRegion(region string) string {
 // and its Blueprint schema.
 var RenderRegions = []string{"frankfurt", "ohio", "oregon", "singapore", "virginia"}
 
+// DefaultRegion is the region a resource created without one is in: Render's
+// default, `"default": "oregon"` in its OpenAPI region schema and "If omitted,
+// the default value is oregon" for services, Postgres and Key Value in its
+// Blueprint spec. The pinned Render CLI sends it itself from `kv create` with
+// no --region, so a resource from any default path shares the private network
+// with that Key Value, as on Render (w8/m784; amends D7 of w8/218, which read
+// back BEX_REGION's alias).
+const DefaultRegion = "oregon"
+
 // AnnotRegion records the Render region a service, Postgres or Key Value was
 // created with. Placement stays BEX_REGION; the annotation is only what the
 // resource reads back, as Render reads back the region it was created in
@@ -151,8 +157,8 @@ var RenderRegions = []string{"frankfurt", "ohio", "oregon", "singapore", "virgin
 const AnnotRegion = appv1alpha1.AnnotationRegion
 
 // StampRegion records requested on a new resource when it is a Render region.
-// An omitted region records nothing, so the resource reads back the platform's
-// public alias. Render's region is fixed at creation
+// An omitted region records nothing, so the resource reads back DefaultRegion.
+// Render's region is fixed at creation
 // (render.com/docs/blueprint-spec: "You can't modify this value after
 // creation"), so only creates call this.
 func StampRegion(obj metav1.Object, requested string) {
@@ -168,30 +174,29 @@ func StampRegion(obj metav1.Object, requested string) {
 }
 
 // EffectiveRegion returns the Render region a resource created with requested
-// reads back: requested when it is a Render region, else the public alias of
-// BEX_REGION (RenderRegion; user decision D7, w8/218), or "" when neither is
-// known.
-func (c Config) EffectiveRegion(requested string) string {
+// is in: requested when it is a Render region, else DefaultRegion. It is the
+// region the resource reads back on every surface and the private network its
+// pods join (w4/m712), whatever BEX_REGION places it in.
+func EffectiveRegion(requested string) string {
 	if slices.Contains(RenderRegions, requested) {
 		return requested
 	}
-	return RenderRegion(c.PlatformRegion())
+	return DefaultRegion
 }
 
 // ResourceRegion is the region a resource reads back on every surface: the
-// Render region it was created with (StampRegion), else the public alias of
-// BEX_REGION (RenderRegion; user decision D7, w8/218), or "" when neither is
-// known.
-func (c Config) ResourceRegion(obj metav1.Object) string {
-	return c.EffectiveRegion(obj.GetAnnotations()[AnnotRegion])
+// Render region it was created with (StampRegion), else DefaultRegion.
+func ResourceRegion(obj metav1.Object) string {
+	return EffectiveRegion(obj.GetAnnotations()[AnnotRegion])
 }
 
 // CheckRequestedRegion is bex's one region policy for every create surface
 // (REST, GraphQL, MCP; Blueprints apply the same rule through the schema enum
 // and the capability registry). bex runs one region per control plane, so any
 // Render region is accepted and the resource is placed in BEX_REGION; the
-// region is recorded only so the resource reads it back (StampRegion; ADR049
-// D7, user decision D1 2026-10-29, w8/152; w9/105). BEX_REGION's own spelling
+// region is recorded so the resource reads it back and joins that region's
+// private network (StampRegion; ADR049 D7, user decision D1 2026-10-29,
+// w8/152; w9/105; w4/m712). BEX_REGION's own spelling
 // is not one of Render's regions and no surface reads it back (D7, w8/218),
 // so it is refused like any other value outside Render's enum (w8/415).
 func CheckRequestedRegion(region string) error {

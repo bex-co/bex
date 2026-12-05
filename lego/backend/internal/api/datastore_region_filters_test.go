@@ -159,25 +159,27 @@ func TestDatastoreRegionFiltersThroughREST(t *testing.T) {
 	}
 }
 
-func TestDatastoreRegionUsesPublicPlacementAlias(t *testing.T) {
-	for _, region := range []string{"fsn1", ""} {
+// A datastore created without a region reads back Render's default, oregon,
+// and the public filter finds it there, whatever BEX_REGION places it in
+// (w8/m784; it read BEX_REGION's alias, frankfurt on production, under D7 of
+// w8/218). The placement itself is never a public filter.
+func TestDatastoreRegionReadsRendersDefaultWhateverThePlacement(t *testing.T) {
+	for _, region := range []string{"fsn1", "", "local-capd"} {
 		t.Run("configured="+region, func(t *testing.T) {
-			publicRegion := ""
-			want := 0
-			if region == "fsn1" {
-				publicRegion, want = "frankfurt", 3
-			}
 			direct := datastoreRegionFixture(t, region, false)
 			composed := datastoreRegionFixture(t, region, true)
 			for _, route := range []struct{ path, key string }{{"/v1/postgres", "postgres"}, {"/v1/key-value", "keyValue"}} {
 				t.Run(route.key, func(t *testing.T) {
 					for _, h := range []http.Handler{direct, composed} {
 						page := readDatastoreRegionPage(t, h, route.path, route.key, "")
-						if len(page) != 3 || page[0].Region != publicRegion {
-							t.Fatalf("unfiltered placement = %+v, want 3 resources in %q", page, publicRegion)
+						if len(page) != 3 || page[0].Region != "oregon" {
+							t.Fatalf("unfiltered placement = %+v, want 3 resources in oregon", page)
 						}
-						if page := readDatastoreRegionPage(t, h, route.path, route.key, "region=frankfurt"); len(page) != want {
-							t.Fatalf("public region filter for %q: %+v, want %d", region, page, want)
+						if page := readDatastoreRegionPage(t, h, route.path, route.key, "region=oregon"); len(page) != 3 {
+							t.Fatalf("region=oregon with BEX_REGION %q: %+v, want 3", region, page)
+						}
+						if page := readDatastoreRegionPage(t, h, route.path, route.key, "region=frankfurt"); len(page) != 0 {
+							t.Fatalf("region=frankfurt with BEX_REGION %q: %+v, want none", region, page)
 						}
 					}
 					page := readDatastoreRegionPage(t, direct, route.path, route.key, "region=fsn1")
@@ -185,13 +187,13 @@ func TestDatastoreRegionUsesPublicPlacementAlias(t *testing.T) {
 						t.Fatalf("physical region leaked into public filter: %+v", page)
 					}
 					// The pinned Render enum remains the public gate. A real bex
-					// placement remains invalid as a public filter, even when its readback is aliased.
+					// placement remains invalid as a public filter.
 					for _, query := range []string{
 						"region=fsn1",
-						"region=frankfurt,fsn1",
-						"region=frankfurt&region=fsn1",
-						"region=fsn1&region=frankfurt",
-						"region=frankfurt&region=bogus",
+						"region=oregon,fsn1",
+						"region=oregon&region=fsn1",
+						"region=fsn1&region=oregon",
+						"region=oregon&region=bogus",
 					} {
 						res := do(t, composed, http.MethodGet, route.path+"?"+query, testToken, "")
 						if res.Code != http.StatusBadRequest {

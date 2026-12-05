@@ -1,17 +1,17 @@
 # w8 · m784 — A Key Value made by `bex kv create` with no region is reachable from services made with no region, as on Render
 
-**Worker:** worker8 **Goal:** a resource created without a region is in Render's default region, `oregon`, on every surface and on the private network. A Key Value from `bex kv create` with no `--region`, which the pinned CLI sends as `oregon`, is then reachable over its internal URL from a service, Postgres or Key Value created with no region, as on Render. **Status:** todo
+**Worker:** worker8 **Goal:** a resource created without a region is in Render's default region, `oregon`, on every surface and on the private network. A Key Value from `bex kv create` with no `--region`, which the pinned CLI sends as `oregon`, is then reachable over its internal URL from a service, Postgres or Key Value created with no region, as on Render. **Status:** in progress (t001–t006 done; t007 waits for production to carry t002)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Read-only production inventory of region pairs, and the decision record that amends w8/218 D7's fallback | 30m | — |
-| [t002](t002.md) | A resource with no recorded region reads back and networks as `oregon` | 1h | t001 |
-| [t003](t003.md) | Copy and docs: MCP/GraphQL field text, Connect menus, ADR018, ADR043 D11, ADR049 | 30m | t002 |
-| [t004](t004.md) | Render parity | 20m | t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004, t005 |
+| [t001](done/t001.md) | Read-only production inventory of region pairs, and the decision record that amends w8/218 D7's fallback — **DONE** | 30m | — |
+| [t002](done/t002.md) | A resource with no recorded region reads back and networks as `oregon` — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Copy and docs: MCP/GraphQL field text, Connect menus, ADR018, ADR043 D11, ADR049 — **DONE** | 30m | t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 20m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
 | [t007](t007.md) | Production walk: the CLI's default Key Value answers PING from a no-region service | 30m | t006 |
 | [t008](t008.md) | Closeout | 10m | t007 |
 
@@ -37,3 +37,37 @@ Total: **8 tasks, about 3h45m**.
 - **Expected outcome:** a customer who creates a Key Value, Postgres or service by any default path (CLI, dashboard, REST, GraphQL, MCP, Blueprint) can reach it from their other default-path resources, as on Render. Explicit regions keep Render's per-region isolation.
 - **Why now:** a regression since w4/m712 split the network by region, on the most common CLI journey (a cache for a web app). Severity major. The parity-sufficient choice is Render's default; D7 chose `frankfurt` when the region was only a label (Falkenstein is in Germany) and recorded it as no divergence. It now changes reachability, and ADR018 records no sign-off for that ([DO_NOT_DO](../../DO_NOT_DO.md): do not keep a parity gap because an older decision chose otherwise). Keeping `frankfurt` instead would need the user's sign-off on an ADR018 divergence: "`bex kv create` with no `--region` cannot be reached from resources created with no region".
 - **Render parity task:** included. The change is user-facing on REST, GraphQL, MCP, the dashboard and Blueprints.
+
+## t001 — production inventory (2026-12-05, read-only)
+
+The production app cluster, every hosting namespace, at pin `34931b9411e2` (06:50 and again 07:05 UTC; the counts grew between the passes as customers created resources, and nothing else changed):
+
+| Resource | No recorded region | `frankfurt` | `oregon` | Other |
+| --- | --- | --- | --- | --- |
+| Apps (services, cron jobs, static sites) | 37 (34 at the first pass) | 0 | 0 | 1 `virginia` |
+| Postgres (`Database`) | 6 (5) | 0 | 0 | 0 |
+| Key Value | 4 (3) | 0 | 0 | 0 |
+
+- 11 of 89 hosting namespaces held a resource at the first pass. Every one of the 89 held w4/m712's policy set (`allow-same-namespace` plus an `allow-same-region-<region>` for `ohio`, `oregon`, `singapore` and `virginia`).
+- Pods carrying `app.bex.co/region`: 1 (the `virginia` App's), none `frankfurt` or `oregon`.
+- Namespaces holding an unstamped resource and a `frankfurt` one: **0**. So no pair that talks today loses its path: every unstamped pod moves together from `frankfurt`'s network to `oregon`'s, which no stamped pod is in, and the `virginia` App keeps its own network. Step 4 (block on the user) does not apply.
+- The decision is recorded in [w8/218](../done/218.md) as a dated D7 amendment.
+
+## t004 — Render parity (2026-12-05)
+
+A resource created without a region, read back on every surface. Verified by the composed-server and package tests listed under t006 (a dev stack adds nothing these do not exercise: the read-back is one function, `resourcemeta.ResourceRegion`, and every surface's test drives its real handler).
+
+| Surface | Service | Postgres | Key Value | Test |
+| --- | --- | --- | --- | --- |
+| REST create with no region, then `GET` | `oregon` | `oregon` | `oregon` | `api.TestCLIDefaultKeyValueSharesANoRegionServicesNetwork` (the CLI's own `kv create` body), `apps.TestRESTServiceMetadataParity_*`, `api.TestResourceRESTMetadataUsesOwnWorkspaceAndAuthoritativeSources` |
+| REST, GraphQL and MCP create with no region | `oregon` | `oregon` | `oregon` | `apps.TestCreateServiceRegionPolicyAcrossSurfaces`, `postgres.TestCreatePostgresRegionPolicyAcrossSurfaces`, `keyvalue.TestCreateKeyValueRegionPolicyAcrossSurfaces` |
+| REST list `?region=` | `oregon` keeps it, `frankfurt` drops it | same | same | `api.TestServiceListFiltersThroughComposedServer`, `api.TestDatastoreRegionReadsRendersDefaultWhateverThePlacement` |
+| GraphQL `region` | `oregon` | `oregon` | `oregon` | `apps.TestGraphQLServiceListMetadata`, `postgres.TestGraphQLPostgresMetadataParity`, `keyvalue.TestGraphQLKeyValueMetadataParity` |
+| MCP | `oregon` | `oregon` | `oregon` | `postgres.TestMCPPostgresMetadataParity`, `keyvalue.TestMCPKeyValueMetadataParity` |
+| Blueprint export (`generate_blueprint`) | `region: oregon` (static sites: none, as on Render) | `region: oregon` | `region: oregon` | `apps.TestGenerateBlueprintExportsTheDefaultRegionForUnstampedResources` |
+| Blueprint apply with no `region` | `oregon` | `oregon` | `oregon` | `apps.TestBlueprintRenderRegionNormalizesToBexRegion`, `apps.TestBlueprintApplyReadsBackTheDeclaredRegion` |
+| Dashboard | reads GraphQL `region` (above); the Connect menus' "same region" line is unchanged, and no copy names a default region | same | same | — |
+| Private network | `oregon`'s, shared with the CLI's default Key Value | same | same | `store.TestUnstampedResourcesShareOregonsPrivateNetwork`, `store.TestConvergingFromTheFrankfurtDefaultDropsNoSharedPath` |
+
+- Render's contract, re-read 2026-12-05: the pinned OpenAPI (`lego/backend/internal/api/openapi/render-public-api-1.json`) `region` schema says `"default": "oregon"`; the Blueprint spec's "If omitted, the default value is `oregon`"; the pinned CLI's `kv create` still sends `oregon` with no `--region` (`lego/cli/kv_create_default_region_contract_test.go` records the body it sends, which the backend contract test replays).
+- Drift found, outside this milestone: a logs or metrics `region` filter keeps resources of every region (`savedsearch.ResolveScope` accepts any Render region "without dropping resources", and ADR018 calls Render's `multiple_regions` N/A on a single-region `BEX_REGION`), while since w9/105 resources read back different regions. Filed as [w8/426](../426.md).

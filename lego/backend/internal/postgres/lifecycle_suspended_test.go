@@ -373,11 +373,11 @@ func TestFailoverSuspendedRefusedAcrossSurfaces(t *testing.T) {
 // service, GraphQL, and MCP responses.
 func TestIdempotentSuspendResumePreservesViewMetadata(t *testing.T) {
 	svc, cl := newService()
-	svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 	seedLifecycleDB(t, cl, "dpg-idem-susp", true)
 	seedLifecycleDB(t, cl, "dpg-idem-run", false)
 
-	wantRegion := "frankfurt"
+	wantRegion := "oregon"
 	wantSuspURL := "https://dashboard.bex.co/d/dpg-idem-susp"
 	wantRunURL := "https://dashboard.bex.co/d/dpg-idem-run"
 

@@ -270,7 +270,7 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 		return BuildSourceView{}, err
 	}
 	native := req.Git != nil && blueprintNativeRuntime(req.Git.Runtime)
-	links, err := s.checkBuildSourceCreateLinks(ctx, req.ServiceIDs, native, req.Git != nil, s.Metadata.EffectiveRegion(create.Region))
+	links, err := s.checkBuildSourceCreateLinks(ctx, req.ServiceIDs, native, req.Git != nil, resourcemeta.EffectiveRegion(create.Region))
 	if err != nil {
 		return BuildSourceView{}, err
 	}
@@ -339,7 +339,7 @@ func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, serviceIDs []
 		if err != nil {
 			return nil, err
 		}
-		if err := checkBuildSourceRegion(gitBacked, sourceRegion, s.Metadata.ResourceRegion(a), "being created"); err != nil {
+		if err := checkBuildSourceRegion(gitBacked, sourceRegion, resourcemeta.ResourceRegion(a), "being created"); err != nil {
 			return nil, fmt.Errorf("service %s: %w", id, err)
 		}
 		existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
@@ -1055,7 +1055,7 @@ func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType, se
 	if tenantID != "" && carrier.Labels[core.LabelTenant] != tenantID {
 		return nil, "", nil, fmt.Errorf("%w: buildSourceId %s names no build source in this workspace", core.ErrBadRequest, id)
 	}
-	if err := checkBuildSourceRegion(carrier.Spec.Image == "", s.Metadata.ResourceRegion(carrier), serviceRegion, id); err != nil {
+	if err := checkBuildSourceRegion(carrier.Spec.Image == "", resourcemeta.ResourceRegion(carrier), serviceRegion, id); err != nil {
 		return nil, "", nil, err
 	}
 	command, err := buildSourceLinkCommand(buildSourceNative(carrier.Spec), start, docker, existing, id)
@@ -1226,7 +1226,7 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	}
 	cron := a.Spec.Type == appv1alpha1.TypeCronJob
 	existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
-	link, start, _, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, s.Metadata.ResourceRegion(a), startCommand, false, existing)
+	link, start, _, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, resourcemeta.ResourceRegion(a), startCommand, false, existing)
 	if err != nil {
 		return AppView{}, err
 	}

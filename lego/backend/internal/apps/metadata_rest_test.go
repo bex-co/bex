@@ -118,15 +118,15 @@ func TestRESTServiceMetadataParity_Present(t *testing.T) {
 	svc := danaService()
 	wantOwner := resourcemeta.Owner{ID: "tea-2", Name: "Acme", Email: "a@acme.test", Type: "team"}
 	svc.Owners = fixedOwnerResolver{"tea-2": wantOwner}
-	svc.Metadata = resourcemeta.Config{Region: "fsn1", DashboardBaseURL: "https://dashboard.bex.co"}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 
 	check := func(step string, body map[string]any) {
 		t.Helper()
 		assertOwnerPresent(t, step, body, wantOwner)
-		if region, ok := serviceDetailsRegion(body); !ok || region != "frankfurt" {
-			t.Fatalf("%s: serviceDetails.region = %q (present=%v), want frankfurt (body=%#v)", step, region, ok, body)
+		if region, ok := serviceDetailsRegion(body); !ok || region != "oregon" {
+			t.Fatalf("%s: serviceDetails.region = %q (present=%v), want oregon (body=%#v)", step, region, ok, body)
 		}
 		assertNonEmptyString(t, step, body, "dashboardUrl")
 		assertNonEmptyString(t, step, body, "updatedAt")
@@ -201,9 +201,10 @@ func TestRESTServiceMetadataParity_Present(t *testing.T) {
 }
 
 // TestRESTServiceMetadataParity_OmittedWhenUnresolved is the omission half:
-// no owner resolver, no region, no dashboard base URL configured. owner/
-// region/dashboardUrl must be OMITTED (absent keys), never faked as zero
-// values — while updatedAt still stamps on every mutation.
+// no owner resolver and no dashboard base URL configured. owner/dashboardUrl
+// must be OMITTED (absent keys), never faked as zero values — while updatedAt
+// still stamps on every mutation, and serviceDetails.region, which needs no
+// configuration, reads Render's default, oregon (w8/m784).
 func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	svc := danaService() // Owners/Metadata left zero-valued
 	mux := http.NewServeMux()
@@ -212,8 +213,8 @@ func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	check := func(step string, body map[string]any) {
 		t.Helper()
 		assertOwnerAbsent(t, step, body)
-		if region, ok := serviceDetailsRegion(body); ok {
-			t.Fatalf("%s: serviceDetails.region should be omitted (unconfigured), got %q", step, region)
+		if region, ok := serviceDetailsRegion(body); !ok || region != "oregon" {
+			t.Fatalf("%s: serviceDetails.region = %q (present=%v), want oregon", step, region, ok)
 		}
 		assertFieldAbsent(t, step, body, "dashboardUrl")
 		assertNonEmptyString(t, step, body, "updatedAt")
@@ -284,28 +285,28 @@ func TestRESTServiceMetadataParity_OmittedWhenUnresolved(t *testing.T) {
 	check("get after resume", decodeMap(t, getAfterResume.Body.Bytes()))
 }
 
-// TestGraphQLServiceListMetadata exposes the same authoritative placement and
-// update-time facts the REST Service shape carries. Region is nullable when the
-// installation does not configure BEX_REGION; updatedAt and runtime remain
-// independent server facts rather than dashboard derivations.
+// TestGraphQLServiceListMetadata exposes the same region and update-time
+// facts the REST Service shape carries. A service created without a region
+// reads Render's default, oregon, whatever BEX_REGION places it in (w8/m784);
+// updatedAt and runtime remain independent server facts rather than dashboard
+// derivations.
 func TestGraphQLServiceListMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		region     string
 		wantRegion any
 	}{
-		{name: "configured", region: "fsn1", wantRegion: "frankfurt"},
-		{name: "unconfigured", wantRegion: ""},
+		{name: "no region", wantRegion: "oregon"},
+		{name: "frankfurt", region: `,"region":"frankfurt"`, wantRegion: "frankfurt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := danaService()
-			svc.Metadata = resourcemeta.Config{Region: tc.region}
 
 			mux := http.NewServeMux()
 			svc.RegisterREST(mux)
 			createRec := httptest.NewRecorder()
 			createReq := httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(
-				`{"name":"web-meta","repo":"https://github.com/acme/web","serviceDetails":{"runtime":"node","envSpecificDetails":{"buildCommand":"npm install","startCommand":"npm start"}}}`))
+				`{"name":"web-meta","repo":"https://github.com/acme/web","serviceDetails":{"runtime":"node"`+tc.region+`,"envSpecificDetails":{"buildCommand":"npm install","startCommand":"npm start"}}}`))
 			validated(t, mux).ServeHTTP(createRec, createReq.WithContext(ctxAs("dana")))
 			if createRec.Code != http.StatusCreated {
 				t.Fatalf("create => %d: %s", createRec.Code, createRec.Body.String())
@@ -336,20 +337,26 @@ func TestGraphQLServiceListMetadata(t *testing.T) {
 	}
 }
 
-func TestRenderServiceStoredViewUsesPublicRegionAlias(t *testing.T) {
-	view := AppView{Region: "fsn1", Type: "web_service"}
-	encoded, err := json.Marshal(toRenderService(view))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var object map[string]any
-	if err := json.Unmarshal(encoded, &object); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := serviceDetailsRegion(object); !ok || got != "frankfurt" {
-		t.Fatalf("stored view region = %q (present=%v), want frankfurt", got, ok)
-	}
-	if view.Region != "fsn1" {
-		t.Fatal("public readback mutated stored placement")
+// A view whose region is not one of Render's (built without one, or carrying
+// a placement such as fsn1) reads Render's default, never the placement.
+func TestRenderServiceViewReadsARenderRegion(t *testing.T) {
+	for _, tc := range []struct{ region, want string }{
+		{"", "oregon"}, {"fsn1", "oregon"}, {"ohio", "ohio"}, {"frankfurt", "frankfurt"},
+	} {
+		view := AppView{Region: tc.region, Type: "web_service"}
+		encoded, err := json.Marshal(toRenderService(view))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var object map[string]any
+		if err := json.Unmarshal(encoded, &object); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := serviceDetailsRegion(object); !ok || got != tc.want {
+			t.Errorf("view region %q reads %q (present=%v), want %s", tc.region, got, ok, tc.want)
+		}
+		if view.Region != tc.region {
+			t.Fatal("the read mutated the view")
+		}
 	}
 }
