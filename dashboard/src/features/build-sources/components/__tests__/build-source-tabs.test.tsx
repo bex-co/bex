@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { loadSavedValue, replaceSavedValue } from "@/test/env-draft";
 import {
@@ -32,7 +32,11 @@ const updateState = vi.hoisted(() => ({
   clearNameTaken: vi.fn(),
 }));
 const envSaveMock = vi.hoisted(() =>
-  vi.fn(async () => ({ refreshFailed: false, rolledOut: false })),
+  vi.fn(async () => ({
+    refreshFailed: false,
+    rolledOut: false,
+    buildId: null as string | null,
+  })),
 );
 const envGroupLinkMock = vi.hoisted(() => vi.fn(async () => true));
 const revealEnvMock = vi.hoisted(() => vi.fn(async () => "secret-val"));
@@ -434,6 +438,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     envSaveMock.mockResolvedValueOnce({
       refreshFailed: false,
       rolledOut: builds,
+      buildId: null,
     });
     const user = userEvent.setup();
     renderTab(<BuildSourceEnvironmentTab />);
@@ -459,6 +464,53 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       expect(toastSuccess).not.toHaveBeenCalledWith("Build triggered");
     }
   });
+
+  // w1/208: Render's build source "Save and rebuild" opens the build it
+  // started (`JO`); "Save only" opens nothing, and neither does a build that
+  // did not start.
+  it.each([
+    [
+      "Save and rebuild",
+      true,
+      "bld-1",
+      "/build-sources/bds-git-1/builds/bld-1",
+    ],
+    ["Save and rebuild", false, null, "/"],
+    ["Save only", false, null, "/"],
+  ])(
+    "%s (started %s) lands on its build or stays",
+    async (choice, builds, buildId, landing) => {
+      envSaveMock.mockResolvedValueOnce({
+        refreshFailed: false,
+        rolledOut: builds,
+        buildId,
+      });
+      const user = userEvent.setup();
+      const { router } = renderTab(<BuildSourceEnvironmentTab />);
+      await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+      await replaceSavedValue(
+        user,
+        screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
+        "fake-token",
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Environment save options" }),
+      );
+      await user.click(screen.getByRole("menuitem", { name: choice }));
+      await waitFor(() => expect(envSaveMock).toHaveBeenCalledTimes(1));
+      if (buildId) {
+        expect(await screen.findByTestId("build-route")).toBeInTheDocument();
+      } else {
+        expect(
+          await screen.findByRole("button", { name: /^Edit$/i }),
+        ).toBeInTheDocument();
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      }
+      expect(router.state.location.pathname).toBe(landing);
+    },
+  );
 
   // w1/207: a saved value is shown in its row while editing, through the
   // build source's own audited reveal, as Render's build source editor does.

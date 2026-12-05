@@ -169,8 +169,12 @@ function GitBuildSourceEnvironment({
         saving={saving}
         save={async (patch, choice) => {
           if (choice === "rebuild") {
-            const { refreshFailed, rolledOut } = await rebuild(patch);
-            return { rolloutFailed: !rolledOut, refreshFailed };
+            const { refreshFailed, rolledOut, buildId } = await rebuild(patch);
+            return {
+              rolloutFailed: !rolledOut,
+              refreshFailed,
+              started: { buildId },
+            };
           }
           const { refreshFailed } = await save(
             buildSourceId,

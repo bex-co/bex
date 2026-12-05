@@ -96,9 +96,9 @@ type Service struct {
 	Rollout *rollout.Tracker
 	// RebuildService opens the rebuild a "rebuild" environment save asks for,
 	// recorded as a configuration change (deploys.Service.Rebuild, w4/347), and
-	// returns that deploy's Render JSON (nil when unknown). Nil makes that save
-	// mode unavailable while save_only/deploy still work.
-	RebuildService func(ctx context.Context, serviceID string) (json.RawMessage, error)
+	// returns that deploy's id and Render JSON (nil when unknown). Nil makes
+	// that save mode unavailable while save_only/deploy still work.
+	RebuildService func(ctx context.Context, serviceID string) (deployID string, deploy json.RawMessage, err error)
 	// BuildBuildSource starts one build of a build source, as its own Trigger
 	// build does (deploys.Service.TriggerBuild), for its Environment's "Save
 	// and rebuild" (w1/m700), and returns the build's id. Nil makes that save

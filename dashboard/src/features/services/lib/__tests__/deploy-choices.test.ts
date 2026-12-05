@@ -408,6 +408,22 @@ describe("startedLocation", () => {
       { buildId: null },
       null,
     ],
+    // Render opens nothing after a choice that deploys nothing, whatever the
+    // answer carries ("Save only", w1/208).
+    [
+      "Save only stays even with a deploy in the answer",
+      repoWeb,
+      DeployMode.NoDeploy,
+      { deployId: "dep-1" },
+      null,
+    ],
+    [
+      "a build source's Save only stays even with a build in the answer",
+      { kind: "buildSource" },
+      DeployMode.NoDeploy,
+      { buildId: "bld-1" },
+      null,
+    ],
   ])("%s", (_, target, mode, started, want) => {
     expect(startedLocation(target, "srv-1", mode, started)).toEqual(want);
   });

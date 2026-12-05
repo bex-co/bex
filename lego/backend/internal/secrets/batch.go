@@ -17,6 +17,7 @@ limitations under the License.
 package secrets
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -81,6 +82,13 @@ type EnvironmentPatchResult struct {
 	RolloutError string `json:"rolloutError,omitempty"`
 	// Revision is null for sparse patches, which make no caller-visible CAS promise.
 	Revision *string `json:"revision"`
+	// DeployID is the deploy the save started, which the dashboard then
+	// opens, as Render's Environment page does (w1/208): a deploying save's
+	// release (or the deploy it waits as, behind one in flight) or a rebuild
+	// save's rebuild. Empty when nothing started.
+	DeployID string `json:"deployId,omitempty"`
+	// BuildID is the build a build source's rebuild save started (w1/208).
+	BuildID string `json:"buildId,omitempty"`
 	// Deploy is the Render-shaped deploy a rebuild save opened, when the
 	// rebuild hook reports one; Render's MCP tool answers with it.
 	Deploy json.RawMessage `json:"-"`
@@ -149,11 +157,12 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	}
 	// By id: service is now the name label, which a rename can hand to
 	// another App.
+	var deployID, buildID string
 	var deploy json.RawMessage
 	if buildSource {
-		err = s.buildAfterSave(callerCtx, core.AppPublicID(a))
+		buildID, err = s.buildAfterSave(callerCtx, core.AppPublicID(a))
 	} else {
-		deploy, err = s.RebuildService(callerCtx, core.AppPublicID(a))
+		deployID, deploy, err = s.RebuildService(callerCtx, core.AppPublicID(a))
 	}
 	if err != nil {
 		// Redacted like any API error (core.IsPublicError): a public refusal
@@ -169,7 +178,7 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 		}
 		return result, nil
 	}
-	result.RolledOut, result.Deploy = true, deploy
+	result.RolledOut, result.DeployID, result.BuildID, result.Deploy = true, deployID, buildID, deploy
 	return result, nil
 }
 
@@ -177,13 +186,13 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 // for, authorized as any build is: the build verb checks the caller may run
 // it (can_operate), and an API key needs the build permission its own
 // Trigger build route needs, beside the env-write one that let it save. A
-// refusal leaves the save standing, as a service's refused rebuild does.
-func (s *Service) buildAfterSave(ctx context.Context, id string) error {
+// refusal leaves the save standing, as a service's refused rebuild does. It
+// answers the build's id.
+func (s *Service) buildAfterSave(ctx context.Context, id string) (string, error) {
 	if err := s.RequireKeyGrant(ctx, core.KeyBuildSourcesBuild); err != nil {
-		return err
+		return "", err
 	}
-	_, err := s.BuildBuildSource(ctx, id)
-	return err
+	return s.BuildBuildSource(ctx, id)
 }
 
 // suspendedSaveMessage answers a deploying environment save on a suspended
@@ -463,12 +472,13 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 		}
 	}
 	suspendedAtWrite := false
-	appCtx := ctx
+	// A deploying save's release opens its deploy here (rollout.Tracker.Open).
+	appCtx, opened := rollout.WithOpenedDeploy(ctx)
 	if saveMode == SaveModeOnly && len(txn.moved) > 0 {
 		// A moved literal leaves the pod template, which rolls a release. Save
 		// only keeps it for the next deploy, as every other save-only write
 		// that changes the template does (rollout.WithSaveOnly).
-		appCtx = rollout.WithSaveOnly(ctx)
+		appCtx = rollout.WithSaveOnly(appCtx)
 	}
 	err := s.rollApp(appCtx, a, func(a *appv1alpha1.App) error {
 		// A revision-checked save lands only on the spec.Env its caller
@@ -519,6 +529,11 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 	// deploy row) — exactly the rollout the user just asked for, and nothing for
 	// the save they explicitly deferred.
 	result.RolledOut = saveMode == SaveModeDeploy && !suspendedAtWrite
+	if result.RolledOut {
+		// The deploy it started: the one waiting behind a deploy in flight,
+		// or else the release it rolled (w1/208).
+		result.DeployID = cmp.Or(waiting, opened())
+	}
 	if suspendedAtWrite {
 		result.RolloutError = suspendedSaveMessage
 	}

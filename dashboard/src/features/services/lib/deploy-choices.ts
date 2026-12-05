@@ -263,7 +263,9 @@ export type StartedLocation =
  * `index` chunk, read 2026-12-02, w4/773): a service opens the deploy the
  * change returned; a cron job only its rebuild ("Link, rebuild, and apply on
  * next run"), never "Link and apply on next run"; a build source its build.
- * Nothing started ("Link only", a suspended service) stays on the page.
+ * Nothing started ("Link only", a suspended service) stays on the page, and
+ * so does a choice that deploys nothing, whatever came back ("Save only",
+ * w1/208).
  */
 export function startedLocation(
   target: DeployChoiceTarget,
@@ -271,6 +273,7 @@ export function startedLocation(
   mode: DeployMode,
   started: DeployChoiceStarted | null | undefined,
 ): StartedLocation | null {
+  if (mode === DeployMode.NoDeploy) return null;
   if (target.kind === "buildSource") {
     return started?.buildId
       ? {

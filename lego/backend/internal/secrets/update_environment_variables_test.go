@@ -47,12 +47,12 @@ func newRenderEnvService(t *testing.T, env map[string]string, rebuildErr error) 
 	}
 	r := &renderEnvService{Service: newService(store, blueprintApp("web")), store: store,
 		deploy: json.RawMessage(`{"id":"dep-abc","status":"created","trigger":"service_updated"}`)}
-	r.RebuildService = func(context.Context, string) (json.RawMessage, error) {
+	r.RebuildService = func(context.Context, string) (string, json.RawMessage, error) {
 		r.rebuilds++
 		if rebuildErr != nil {
-			return nil, rebuildErr
+			return "", nil, rebuildErr
 		}
-		return r.deploy, nil
+		return "dep-abc", r.deploy, nil
 	}
 	return r
 }

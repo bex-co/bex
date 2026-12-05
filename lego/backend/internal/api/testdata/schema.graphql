@@ -1786,6 +1786,8 @@ input EnvironmentEnvVarPatchInput {
 }
 
 type EnvironmentPatchResult {
+  buildId: String
+  deployId: String
   envVarKeys: [String!]!
   revision: String
   rolledOut: Boolean!

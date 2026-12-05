@@ -2139,6 +2139,8 @@ export type EnvironmentEnvVarPatchInput = {
 
 export type EnvironmentPatchResult = {
   __typename: 'EnvironmentPatchResult';
+  buildId: Maybe<Scalars['String']['output']>;
+  deployId: Maybe<Scalars['String']['output']>;
   envVarKeys: Array<Scalars['String']['output']>;
   revision: Maybe<Scalars['String']['output']>;
   rolledOut: Scalars['Boolean']['output'];

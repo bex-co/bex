@@ -67,7 +67,7 @@ Triage against `main` at `6cc21b35ee`: the premise held. Every kind offered the 
 - **bex-api.** `saveMode: "rebuild"` on a build source saves as `save_only`, then starts one build through `TriggerBuild` (can_operate, billing, audit, the overlapping-deploy policy; an API key also needs the Build sources write permission). A refused build keeps the save and answers `rolloutError`; an empty `rebuild` patch retries only the build. `deploy` is refused, and `rebuild` on an image-backed build source, before anything is written. REST gains `PATCH /v1/build-sources/{buildSourceId}/environment`; GraphQL `patchServiceEnvironment` and MCP `patch_service_environment` take the `bds-` id as before. Render's MCP `update_environment_variables` refuses a build source's id.
 - **Tests.** `deploy-choices.test.ts`, `service-environment-editor.test.tsx` § Render's save choices, `env-group-editors.test.tsx` § save choices, `build-source-tabs.test.tsx`, and in Go `secrets/build_source_rebuild_test.go` (one build after the save, the retry, a refused build, a key without the build permission, deploy and an image source refused before writing) and `api/build_source_rebuild_save_test.go` (a member who may edit variables but not run builds saves and starts no build; the route reaches only build sources).
 - **Docs.** ADR018 (environment-config, services-lifecycle), ADR097, ADR004 § Saves on a suspended service, ADR006 § Coherent Environment save.
-- **Follow-ups filed (t007):** [w1/208](../../208.md) (open what a save started) and [w1/209](../../209.md) (Render's menu icons). The toast words are [w4/793](../../../w4/793.md). The Link control already matches (w4/m740).
+- **Follow-ups filed (t007):** [w1/208](../../done/208.md) (open what a save started) and [w1/209](../../209.md) (Render's menu icons). The toast words are [w4/793](../../../w4/793.md). The Link control already matches (w4/m740).
 
 ### Local walk (t006, simulated)
 
@@ -181,7 +181,7 @@ Every value was a fake (`fake-…`), and no other resource's variables were read
 - **A member whose role may edit variables but not run builds:** the walk may not change a member's role, so this is simulated: `TestBuildSourceRebuildSaveIsAuthorizedAsABuild` (`lego/backend/internal/api/build_source_rebuild_save_test.go`, with fakes) passed at `575a24bad5` on this machine, as in CI: the save stands, the build is refused as forbidden, and no build starts. The API key above is the real path.
 - **A scoped API key on GraphQL or MCP:** both gate the coherent save on the wrong permission, already filed as [w31/050](../../../w31/050.md); a key that may not run deploys rebuilding a service is [w31/078](../../../w31/078.md). Neither is m700's. The REST route the build source gained checks the build-source permissions, as the key test shows.
 - **The pipeline-minutes notice** on a rebuilding choice (the workspace had minutes left), **a refused rebuild's retry** (an empty `rebuild` patch), and **saves in the seven other languages** (the choices were read in all eight; the saves ran in English).
-- **Opening what a save started:** not built yet ([w1/208](../../208.md)).
+- **Opening what a save started:** not built yet ([w1/208](../../done/208.md)).
 
 ### A defect of m700's own, fixed in `b67bf326e7`
 

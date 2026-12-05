@@ -163,9 +163,12 @@ import {
   defaultSaveChoice,
   saveChoices,
   saveModeOf,
+  startedLocation,
+  type DeployChoiceStarted,
   type EnvironmentSaveChoice,
   type SaveChoiceTarget,
 } from "@/features/services/lib/deploy-choices";
+import { useOpenStarted } from "@/features/env-groups/hooks/use-open-started";
 import type { ServiceView } from "@/features/services/types";
 import { isStaticSiteType } from "@/features/services/lib/service-type";
 import { DeployMode } from "@/graphql/schema-types";
@@ -314,14 +317,15 @@ export function ServiceEnvironmentEditor({
         if (choice === "rebuild") {
           // One call saves and rebuilds, so the deploy reads as a
           // configuration change (w4/347). It always rebuilds once.
-          const { refreshFailed, rolledOut } = await rebuild(patch);
+          const { refreshFailed, rolledOut, deployId } = await rebuild(patch);
           return {
             affectedServiceIds: [serviceId],
             rolloutFailed: !rolledOut,
             refreshFailed,
+            started: { deployId },
           };
         }
-        const { refreshFailed, rolledOut } = await save(
+        const { refreshFailed, rolledOut, deployId } = await save(
           serviceId,
           patch,
           choice === "deploy" ? "deploy" : "save_only",
@@ -332,6 +336,7 @@ export function ServiceEnvironmentEditor({
           affectedServiceIds:
             choice === "deploy" && rolledOut ? [serviceId] : [],
           refreshFailed,
+          started: { deployId },
         };
       }}
       // Only a rebuild reports a failed rollout. Its retry re-sends an empty
@@ -390,6 +395,11 @@ export interface EnvironmentEditorProps {
     failedServiceIds?: readonly string[];
     rolloutFailed?: boolean;
     refreshFailed?: boolean;
+    /**
+     * The deploy or build the save started, which the page then opens as
+     * Render's Environment page does (`startedLocation`, w1/208).
+     */
+    started?: DeployChoiceStarted;
   }>;
   retryRollout: (choice: Exclude<SaveChoice, "only">) => Promise<boolean>;
   saving: boolean;
@@ -483,6 +493,7 @@ export function EnvironmentEditor({
 }: EnvironmentEditorProps) {
   const { t } = useTranslations();
   const navigate = useNavigate();
+  const openStarted = useOpenStarted();
   const envTitle = copy?.envTitle ?? t("services.envTitle");
   const envDescription = copy?.envDescription ?? t("services.envDescription");
   const envEmptyTitle = copy?.envEmptyTitle ?? t("services.envEmptyTitle");
@@ -700,6 +711,17 @@ export function EnvironmentEditor({
     if (draft && dirty) persistDraft(withoutLoadedValues(draft));
     else clearPersistedDraft();
   }, [draft, dirty, persistDraft, clearPersistedDraft]);
+
+  // What a save started opens once the editor has left Edit, after the
+  // effects above: by then the unsaved-changes blocker lets the page go and
+  // the kept draft is gone (w1/208).
+  const openAfterSave = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (draft) return;
+    const open = openAfterSave.current;
+    openAfterSave.current = null;
+    open?.();
+  }, [draft]);
 
   const editUnavailable =
     loading || Boolean(errorKind) || createDenied || revision === null;
@@ -977,8 +999,9 @@ export function EnvironmentEditor({
     }
   }
 
-  async function commit(choice: SaveChoice) {
+  async function commit(mode: DeployMode) {
     if (createDenied || !draft || !dirty || !isDraftValid(validation)) return;
+    const choice = modeOf(mode);
     setSaveError(false);
     // A revision-aware draft with no base was stored before drafts carried one.
     // Sending it with today's revision would overwrite whatever changed since,
@@ -989,6 +1012,9 @@ export function EnvironmentEditor({
       toast.error(t("services.environmentDraftStale"));
       return;
     }
+    // Render opens what a save started only while the owner is still on the
+    // page they saved from (`captureStartPath`, `isSamePath`, w1/208).
+    const open = openStarted();
     let result: Awaited<ReturnType<EnvironmentEditorProps["save"]>>;
     try {
       result = await save(patch, choice, draft.baseRevision);
@@ -1004,6 +1030,11 @@ export function EnvironmentEditor({
       return;
     }
 
+    const to =
+      saveTarget && saveTarget.kind !== "envGroup"
+        ? startedLocation(saveTarget, resourceId, mode, result.started)
+        : null;
+    if (to) openAfterSave.current = () => open(to);
     // The save committed even if a follow-up read or deploy failed. Retrying
     // that follow-up must not reapply the accepted secret patch.
     setEditor(endEdit);
@@ -1483,7 +1514,7 @@ export function EnvironmentEditor({
                       <Button
                         className="h-auto min-h-9 min-w-0 flex-1 rounded-r-none py-1.5 whitespace-normal @2xl/page:flex-none"
                         disabled={saveDisabled || mainBlocked != null}
-                        onClick={() => void commit(modeOf(mainChoice.id))}
+                        onClick={() => void commit(mainChoice.id)}
                       >
                         {busy ? (
                           <Loader2 className="animate-spin" />
@@ -1516,7 +1547,7 @@ export function EnvironmentEditor({
                         permissionReason={minutesReason(choice.id)}
                         onSelect={() => {
                           setPicked(choice.id);
-                          void commit(modeOf(choice.id));
+                          void commit(choice.id);
                         }}
                       >
                         {t(choice.labelKey)}
@@ -1531,7 +1562,7 @@ export function EnvironmentEditor({
                   <Button
                     className="flex-1 @2xl/page:flex-none"
                     disabled={saveDisabled}
-                    onClick={() => void commit("only")}
+                    onClick={() => void commit(DeployMode.NoDeploy)}
                   >
                     {busy ? <Loader2 className="animate-spin" /> : <Check />}
                     {t("services.environmentSave")}

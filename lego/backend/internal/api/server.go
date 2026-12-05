@@ -1341,12 +1341,13 @@ func NewServer(base *core.Base, d Deps) *Server {
 	}
 	envGroupsSvc.BuildBuildSource = buildBuildSource
 	secretsSvc.BuildBuildSource = buildBuildSource
-	secretsSvc.RebuildService = func(ctx context.Context, serviceID string) (json.RawMessage, error) {
+	secretsSvc.RebuildService = func(ctx context.Context, serviceID string) (string, json.RawMessage, error) {
 		d, err := deploysSvc.Rebuild(ctx, serviceID)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
-		return deploys.RenderJSON(d)
+		deploy, err := deploys.RenderJSON(d)
+		return d.ID, deploy, err
 	}
 	// REST and MCP restart (in apps) run the same deploys verb as GraphQL
 	// restartServer, so every surface keeps the running commit (w1/m148).

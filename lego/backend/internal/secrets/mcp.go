@@ -154,7 +154,7 @@ func envVarKeysServiceID(raw string) (string, error) {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "patch_service_environment",
-		Description: "Apply one sparse env-var and secret-file patch without returning secret material; save_only causes no rollout, deploy rolls the service once, and rebuild saves and rebuilds it once (on a build source, starts one build).",
+		Description: "Apply one sparse env-var and secret-file patch without returning secret material; save_only causes no rollout, deploy rolls the service once, and rebuild saves and rebuilds it once (on a build source, starts one build). The result names the deploy (deployId) or build (buildId) the save started.",
 	}, mcputil.Scoped(s.envScope, func(in patchEnvironmentArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in patchEnvironmentArgs) (*mcp.CallToolResult, EnvironmentPatchResult, error) {
 		result, err := s.PatchEnvironment(ctx, in.ServiceID, EnvironmentPatch{EnvVars: in.EnvVars, SecretFiles: in.SecretFiles, SaveMode: in.SaveMode, ExpectedEnvRevision: in.ExpectedEnvRevision})
 		return nil, result, err

@@ -155,12 +155,29 @@ function renderEditor({
       );
     },
   });
+  // Where a save that started a deploy lands (w1/208), and a page the owner
+  // can leave to.
+  const landing = (path: string) =>
+    createRoute({
+      getParentRoute: () => root,
+      path,
+      component: function Landing() {
+        const location = useRouterState({ select: (s) => s.location });
+        return <output aria-label="Landed on">{location.pathname}</output>;
+      },
+    });
   const router = createRouter({
-    routeTree: root.addChildren([route, newGroup]),
+    routeTree: root.addChildren([
+      route,
+      newGroup,
+      landing("/services/$serviceId/deploys/$deployId"),
+      landing("/static/$serviceId/deploys/$deployId"),
+      landing("/elsewhere"),
+    ]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
     context: { client: {} as never, session: null },
   });
-  return render(<RouterProvider router={router} />);
+  return { router, ...render(<RouterProvider router={router} />) };
 }
 
 beforeEach(() => {
@@ -2560,6 +2577,202 @@ describe("ServiceEnvironmentEditor in Render's words (w4/771)", () => {
       await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
       expect(save.mock.calls[1][2]).toBe("save_only");
     });
+  });
+});
+
+// w1/208: after a save, Render's Environment page opens what the save
+// started (`JO`), and only while the owner is still on the page
+// (`isSamePath`): a service its deploy, a cron job only its rebuild ("Save,
+// rebuild, and apply on next run"); "Save only" opens nothing.
+describe("ServiceEnvironmentEditor opens what a save started (w1/208)", () => {
+  // bex-api answers the deploy a deploying or rebuild save started, and none
+  // for Save only.
+  function answerStarted() {
+    save.mockImplementation(async (_id: string, _patch: unknown, mode) => ({
+      envVarKeys: [],
+      secretFileNames: [],
+      rolledOut: mode !== "save_only",
+      rolloutError: null,
+      deployId: mode === "save_only" ? null : "dep-started",
+      buildId: null,
+    }));
+  }
+  async function saveWith(
+    user: ReturnType<typeof userEvent.setup>,
+    choice: string,
+  ) {
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSavedValue(
+      user,
+      screen.getAllByRole("textbox", { name: /Value for / })[0],
+      "replacement",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Environment save options" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: choice }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  }
+  // The editor is back in its read view, and the page did not move.
+  async function stays(router: { state: { location: { pathname: string } } }) {
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeEnabled();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.queryByLabelText("Landed on")).toBeNull();
+  }
+
+  it.each<[string, string, EditorService, string]>([
+    [
+      "an image-backed web service",
+      "Save and deploy",
+      IMAGE_SERVICE,
+      "/services/web/deploys/dep-started",
+    ],
+    [
+      "a repository-built web service",
+      "Save, rebuild, and deploy",
+      REPO_SERVICE,
+      "/services/web/deploys/dep-started",
+    ],
+    [
+      "a repository-built web service",
+      "Save and deploy",
+      REPO_SERVICE,
+      "/services/web/deploys/dep-started",
+    ],
+    [
+      "a private service",
+      "Save and deploy",
+      { ...IMAGE_SERVICE, type: "private_service" },
+      "/services/web/deploys/dep-started",
+    ],
+    [
+      "a background worker",
+      "Save, rebuild, and deploy",
+      { ...REPO_SERVICE, type: "background_worker" },
+      "/services/web/deploys/dep-started",
+    ],
+    [
+      "a static site",
+      "Save and deploy",
+      { ...REPO_SERVICE, type: "static_site" },
+      "/static/web/deploys/dep-started",
+    ],
+    [
+      "a cron job",
+      "Save, rebuild, and apply on next run",
+      { ...REPO_SERVICE, type: "cron_job" },
+      "/services/web/deploys/dep-started",
+    ],
+  ])("opens %s's deploy after %s", async (_kind, choice, service, landing) => {
+    answerStarted();
+    const user = userEvent.setup();
+    const { router } = renderEditor({ service });
+    await saveWith(user, choice);
+    expect(await screen.findByLabelText("Landed on")).toHaveTextContent(
+      landing,
+    );
+    expect(router.state.location.pathname).toBe(landing);
+    // The save is over: no draft is kept to restore on the way back.
+    expect(
+      Object.keys(window.sessionStorage).filter((key) =>
+        key.includes("env:web"),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each<[string, EditorService, string]>([
+    [
+      "a cron job's Save and apply on next run",
+      { ...REPO_SERVICE, type: "cron_job" },
+      "Save and apply on next run",
+    ],
+    ["a web service's Save only", REPO_SERVICE, "Save only"],
+    ["an image-backed web service's Save only", IMAGE_SERVICE, "Save only"],
+    [
+      "a static site's Save only",
+      { ...REPO_SERVICE, type: "static_site" },
+      "Save only",
+    ],
+    [
+      "a cron job's Save only",
+      { ...REPO_SERVICE, type: "cron_job" },
+      "Save only",
+    ],
+  ])("stays on the page after %s", async (_case, service, choice) => {
+    answerStarted();
+    const user = userEvent.setup();
+    const { router } = renderEditor({ service });
+    await saveWith(user, choice);
+    await stays(router);
+  });
+
+  // "Save only" opens nothing even were a deploy answered: Render opens a
+  // deploy only for a choice that deploys.
+  it("opens nothing after Save only whatever the answer", async () => {
+    save.mockResolvedValue({
+      envVarKeys: [],
+      secretFileNames: [],
+      rolledOut: false,
+      deployId: "dep-started",
+    });
+    const user = userEvent.setup();
+    const { router } = renderEditor({ service: IMAGE_SERVICE });
+    await saveWith(user, "Save only");
+    await stays(router);
+  });
+
+  it("stays when the rebuild was refused, and offers the retry", async () => {
+    save.mockResolvedValue({
+      envVarKeys: [],
+      secretFileNames: [],
+      rolledOut: false,
+      rolloutError: "Billing is suspended for this workspace.",
+      deployId: null,
+    });
+    const user = userEvent.setup();
+    const { router } = renderEditor({ service: REPO_SERVICE });
+    await saveWith(user, "Save, rebuild, and deploy");
+    expect(toastError).toHaveBeenCalledWith(
+      "Billing is suspended for this workspace.",
+    );
+    await stays(router);
+  });
+
+  it("opens nothing once the owner has left the page", async () => {
+    let answer!: (value: unknown) => void;
+    save.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    const { router } = renderEditor({ service: IMAGE_SERVICE });
+    await saveWith(user, "Save and deploy");
+    // The owner leaves while the save is in flight, past the unsaved-changes
+    // guard.
+    await act(async () => {
+      router.history.push("/elsewhere");
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Discard and leave" }),
+    );
+    expect(await screen.findByLabelText("Landed on")).toHaveTextContent(
+      "/elsewhere",
+    );
+    await act(async () => {
+      answer({
+        envVarKeys: [],
+        secretFileNames: [],
+        rolledOut: true,
+        deployId: "dep-started",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(router.state.location.pathname).toBe("/elsewhere");
   });
 });
 

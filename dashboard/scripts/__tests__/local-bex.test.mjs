@@ -435,6 +435,63 @@ describe("local-bex.mjs service environment", () => {
     );
     expect(unchanged.data.service.envVar.value).toContain("postgres://");
   });
+
+  // w1/208: the Environment page opens the deploy a save started, so a
+  // deploying save answers one the deploy page can read.
+  it("answers the deploy a deploying save started, and none for Save only", async () => {
+    const saveAs = async (saveMode) =>
+      (
+        await graphql(
+          "PatchServiceEnvironment",
+          `
+            mutation PatchServiceEnvironment(
+              $serviceId: String!
+              $envVars: [EnvironmentEnvVarPatchInput!]
+              $saveMode: String!
+            ) {
+              patchServiceEnvironment(
+                serviceId: $serviceId
+                envVars: $envVars
+                saveMode: $saveMode
+              ) {
+                rolledOut
+                deployId
+                buildId
+              }
+            }
+          `,
+          {
+            serviceId: "eden-cms-v2",
+            saveMode,
+            envVars: [{ key: "FAKE_FLAG", value: saveMode }],
+          },
+        )
+      ).data.patchServiceEnvironment;
+
+    expect(await saveAs("save_only")).toMatchObject({
+      rolledOut: false,
+      deployId: null,
+      buildId: null,
+    });
+    const deployed = await saveAs("deploy");
+    expect(deployed).toMatchObject({ rolledOut: true, buildId: null });
+    const opened = await graphql(
+      "Deploy",
+      `
+        query Deploy($serviceId: String!, $deployId: String!) {
+          deploy(serviceId: $serviceId, deployId: $deployId) {
+            id
+            trigger
+          }
+        }
+      `,
+      { serviceId: "eden-cms-v2", deployId: deployed.deployId },
+    );
+    expect(opened.data.deploy).toMatchObject({
+      id: deployed.deployId,
+      trigger: "config_change",
+    });
+  });
 });
 
 describe("local-bex.mjs service environment groups", () => {

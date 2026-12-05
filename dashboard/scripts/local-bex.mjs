@@ -1053,6 +1053,43 @@ function makeDeploy({
   };
 }
 
+// startStubDeploy opens a deploy of serviceId that goes live 5s later, as a
+// Manual Deploy (TriggerDeploy) or a deploying environment save does.
+function startStubDeploy(serviceId, trigger, { manual, envUpdated = false }) {
+  const svc = serviceById(serviceId);
+  const deploy = makeDeploy({
+    id: `dep-stub-${Date.now().toString(36)}`,
+    status: "update_in_progress",
+    trigger,
+    image: svc ? `registry.example.com/${svc.id}:stub` : null,
+    // A pre-deploy step runs only when the service has one configured
+    // (Settings → preDeployCommand, w1/m33); starts "running" so the deploy
+    // page's log panel has a predeploy line to show immediately.
+    preDeployStatus: svc?.preDeployCommand ? "running" : "",
+  });
+  (DEPLOYS_BY_SERVICE[serviceId] ??= []).unshift(deploy);
+  (EVENTS_BY_SERVICE[serviceId] ??= []).unshift(
+    deployServiceEvent(deploy, {
+      __typename: "DeployTrigger",
+      firstBuild: false,
+      envUpdated,
+      manual,
+      deployedByRender: false,
+      clearCache: false,
+      rollback: false,
+    }),
+  );
+  // Only the Deploy row's own fields need updating — ServiceEvents reads
+  // them live via deployServiceEvent's getter, so there's no second copy
+  // to remember to flip alongside it.
+  setTimeout(() => {
+    if (deploy.preDeployStatus) deploy.preDeployStatus = "succeeded";
+    deploy.status = "live";
+    deploy.finishedAt = new Date().toISOString();
+  }, 5000);
+  return deploy;
+}
+
 // deployServiceEvent projects a Deploy row onto the Events-tab shape
 // (EVENTS_BY_SERVICE's ServiceEvent, a different shape from Deploy: boolean
 // trigger flags instead of a plain string, no rollbackOf/image). `details`
@@ -2945,12 +2982,24 @@ function resolveGraphQL({ operationName, variables = {} }) {
       }
       ENV_BY_SERVICE.set(variables.serviceId, env);
       SECRET_FILES_BY_SERVICE.set(variables.serviceId, secretFiles);
+      // A deploying or rebuild save of a service opens its deploy, which the
+      // Environment page then opens (w1/208).
+      const deploy =
+        variables.saveMode !== "save_only" && serviceById(variables.serviceId)
+          ? startStubDeploy(variables.serviceId, "config_change", {
+              manual: false,
+              envUpdated: true,
+            })
+          : null;
       return {
         patchServiceEnvironment: {
           __typename: "EnvironmentPatchResult",
           envVarKeys: [...env.keys()].sort(),
           secretFileNames: [...secretFiles.keys()].sort(),
-          rolledOut: variables.saveMode === "deploy",
+          rolledOut: deploy !== null,
+          rolloutError: null,
+          deployId: deploy?.id ?? null,
+          buildId: null,
         },
       };
     }
@@ -3940,38 +3989,11 @@ function resolveGraphQL({ operationName, variables = {} }) {
         failDeployOnce = false;
         throw new Error("local-bex injected deploy trigger failure");
       }
-      const svc = serviceById(variables.serviceId);
-      const deploy = makeDeploy({
-        id: `dep-stub-${Date.now().toString(36)}`,
-        status: "update_in_progress",
-        trigger: "api",
-        image: svc ? `registry.example.com/${svc.id}:stub` : null,
-        // A pre-deploy step runs only when the service has one configured
-        // (Settings → preDeployCommand, w1/m33); starts "running" so the deploy
-        // page's log panel has a predeploy line to show immediately.
-        preDeployStatus: svc?.preDeployCommand ? "running" : "",
-      });
-      (DEPLOYS_BY_SERVICE[variables.serviceId] ??= []).unshift(deploy);
-      (EVENTS_BY_SERVICE[variables.serviceId] ??= []).unshift(
-        deployServiceEvent(deploy, {
-          __typename: "DeployTrigger",
-          firstBuild: false,
-          envUpdated: false,
+      return {
+        triggerDeploy: startStubDeploy(variables.serviceId, "api", {
           manual: true,
-          deployedByRender: false,
-          clearCache: false,
-          rollback: false,
         }),
-      );
-      // Only the Deploy row's own fields need updating — ServiceEvents reads
-      // them live via deployServiceEvent's getter, so there's no second copy
-      // to remember to flip alongside it.
-      setTimeout(() => {
-        if (deploy.preDeployStatus) deploy.preDeployStatus = "succeeded";
-        deploy.status = "live";
-        deploy.finishedAt = new Date().toISOString();
-      }, 5000);
-      return { triggerDeploy: deploy };
+      };
     }
     // CancelDeploy: close the Deploy row canceled — the Events tab picks it
     // up automatically (deployServiceEvent's live getter).

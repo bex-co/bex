@@ -71,5 +71,8 @@ mutation PatchServiceEnvironment(
     rolledOut
     # Why a "rebuild" save's rebuild did not start; the save itself stands.
     rolloutError
+    # What the save started, which the page opens as Render's does (w1/208).
+    deployId
+    buildId
   }
 }

@@ -57,9 +57,9 @@ func TestBuildSourceRebuildSaveStagesThenBuildsOnce(t *testing.T) {
 	id := ids.New(ids.BuildSource)
 	secretStore := newFakeSecretStore()
 	svc := newService(secretStore, gitBuildSource(id))
-	svc.RebuildService = func(context.Context, string) (json.RawMessage, error) {
+	svc.RebuildService = func(context.Context, string) (string, json.RawMessage, error) {
 		t.Error("a build source's rebuild save rebuilt it as a service")
-		return nil, nil
+		return "", nil, nil
 	}
 	callerCtx := buildSourceCtx()
 	var built []string

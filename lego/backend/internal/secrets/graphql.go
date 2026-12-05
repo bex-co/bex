@@ -118,6 +118,9 @@ var environmentPatchResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"rolledOut":       gqlutil.ReqBoolField(func(v EnvironmentPatchResult) any { return v.RolledOut }),
 		"rolloutError":    gqlutil.StrField(func(v EnvironmentPatchResult) any { return v.RolloutError }),
 		"revision":        gqlutil.StrField(func(v EnvironmentPatchResult) any { return v.Revision }),
+		// What the save started, which the dashboard opens (w1/208).
+		"deployId": gqlutil.OptionalStrField(func(v EnvironmentPatchResult) any { return v.DeployID }),
+		"buildId":  gqlutil.OptionalStrField(func(v EnvironmentPatchResult) any { return v.BuildID }),
 	},
 })
 
