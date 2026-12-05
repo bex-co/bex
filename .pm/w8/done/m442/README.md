@@ -1,6 +1,6 @@
 # w8 · m442 — Render contract round 8: logs take a `build` filter, an env group read omits the values a caller cannot see, and a sandbox build name cannot start with `sbb-`
 
-**Worker:** worker8 **Goal:** bex answers the three operations Render changed in its public API on or before 2026-11-16 as Render now does, and the pinned spec matches Render's again, so the daily drift check is green. **Status:** blocked (`w22/m444`: t001–t007 are done, shipped in `9c58dd1ac` and live since pin `55c120858af0`. The logs, sandbox-build and spec parts of the definition of done passed live on 2026-11-17 (decision record below). t008 waits for the drift job's CLI check, which needs `w22/m444`'s render-oss/cli v2.37.0 pin, and then the env-group viewer read)
+**Worker:** worker8 **Goal:** bex answers the three operations Render changed in its public API on or before 2026-11-16 as Render now does, and the pinned spec matches Render's again, so the daily drift check is green. **Status:** done (2026-12-05: t001–t007 shipped in `9c58dd1ac`; the logs and sandbox-build checks passed on production on 2026-11-17 and the env-group viewer read on 2026-12-05, pin `ff009a4e12d5`; the spec matches Render's, and the drift job's last red is render-oss/cli v2.41.1, w8/423)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | t005 | Render parity — **DONE** | 20m | t004 |
 | t006 | Simplify — **DONE** | 15m | t005 |
 | t007 | Test coverage — **DONE** | 30m | t005 |
-| t008 | Closeout | 10m | t007 |
+| t008 | Closeout — **DONE** | 10m | t007 |
 
 ## Definition of done
 
@@ -104,3 +104,45 @@ GET /v1/logs/values?ownerId=<tea>&resource=<srv>&label=build             → 400
 - **Next steps for t008:**
   1. Once `gh run list --workflow render-schema-drift.yml --limit 1` reads `success`, run the env-group viewer read with a workspace member who lacks `can_view_sensitive`: `GET /v1/env-groups/<id>` → 200 without `envVars`/`secretFiles`; an admin's read still lists them.
   2. Then close the milestone.
+
+## Decision record — 2026-12-05: `w22/m444` gate cleared; the drift job's last red is a newer Render CLI release, tracked on its own
+
+- **Affected:** w8/m442 (t008); former gate owner `w22/m444`.
+- **Source:** verified evidence, `/loopx w8` (no new user decision).
+  - `w22/m444` is done (`.pm/w22/done/m444`), and the CLI pin has since moved twice, to render-oss/cli v2.40.0 (`e3077de40c`, `w3/m747`).
+  - Production pin `ff009a4e12d5` carries m442's code commit `9c58dd1ac` (`git merge-base --is-ancestor`).
+  - `bash scripts/render-schema-drift.sh` on `4a818e609d` (2026-12-05 03:45 UTC): the Blueprint schema matches pinned `cd87c5fb…`, the 68-value webhook enum matches, all 267 REST operations match, and the schemas of the 221 operations bex serves match. It exits 1 only on `render-oss/cli v2.41.1 is newer than bex's pin v2.40.0`. The latest `render-schema-drift.yml` run (`47077981043`, dispatched 2026-12-03) failed on that check alone, then naming v2.40.0 against v2.38.0.
+- **Chosen scope:** the definition of done's spec bullet is met for m442's three contract changes: the pinned spec matches Render's. The CLI release check is a separate watch that goes red on every upstream CLI release. v2.37.0 was `w22/m444`, and v2.41.1 is filed as its own inbox note, [w8/423](../../423.md), through `/pm add`. It is not m442's work, and m442 does not wait for it.
+- **Remaining gate:** none. **Next steps for t008:** replay the env-group read on production as a member without `can_view_sensitive`, through a throwaway identity with a verified email created with the Kratos admin API (the route of w9/m449 and w5/m372). Check that an Admin's read still lists the values and that the viewer's read leaves no `ViewEnvVarValuesEvent`. Delete every fixture, then close the milestone.
+
+## Findings — 2026-12-05: the env-group viewer read on production (t008)
+
+Ran on api.bex.co on production pin `ff009a4e12d5`, which carries `9c58dd1ac`, between 03:48 and 03:53 UTC, in `bex-canary`.
+
+- **Setup:**
+  - A throwaway identity (disposable) was created through the production Kratos admin API with its email marked verified, the w9/m449 route: `m442-viewer-12050348@example.com`.
+  - The QA user created the env group `m442-viewer-read` (`evg-dc9oj92do2qc73aulojg`, disposable). It holds one env var and one secret file.
+  - The QA user invited the identity as `VIEWER` (`inv-dc9oja849b0c73a6orgg`). Its first session redeemed the invite, and `GET /v1/owners/{bex-canary}/members` listed it as `WORKSPACE_VIEWER`.
+  - The identity read through a Kratos session token (`X-Session-Token`).
+- **Reads:**
+
+  ```text
+  viewer GET /v1/env-groups/evg-dc9oj92do2qc73aulojg                 → 200 {id,name,ownerId,serviceLinks,createdAt,updatedAt}; envVars and secretFiles absent
+  viewer GET /v1/env-groups?ownerId=<bex-canary>&name=m442-viewer-read → 200, the same group, no values
+  Admin  GET /v1/env-groups/evg-dc9oj92do2qc73aulojg (the QA user)   → 200 with envVars [M442_MARKER=…] and secretFiles [m442.txt]
+  ```
+
+- **Audit** (`GET /v1/owners/{bex-canary}/audit-logs`, 03:47–03:52 UTC):
+  - The viewer's two reads at 03:49:18–19 recorded no row at all: no `ViewEnvVarValuesEvent` and no denied row.
+  - The Admin's read at 03:50:23 recorded one `ViewEnvVarValuesEvent` for the group.
+  - The other rows in the window are the setup's own: `LoginEvent` ×2, `envgroups.CreateEnvGroup`, `InviteToTeamEvent` and `AcceptTeamInviteEvent` (`roleTo` viewer).
+- **Cleanup:**
+  - The env group was deleted (204, then 404).
+  - The QA user removed the member (204). `bex-canary` lists one member again and no open invite.
+  - The identity deleted its own account (`DELETE /v1/users`, 202), which removed its personal workspace: 404 to the QA user. Its Kratos identity answers 404 on the admin API, and its session token 401.
+  - The QA session was logged out (whoami 401), and the port-forward and kubeconfig were removed.
+- **Verdict:** every definition-of-done bullet holds.
+  - Logs and sandbox builds passed on 2026-11-17 (decision record above).
+  - The env-group read passed here.
+  - The spec matches Render's (decision record of 2026-12-05). The drift job's one remaining red is the newer CLI release, which is [w8/423](../../423.md).
+
