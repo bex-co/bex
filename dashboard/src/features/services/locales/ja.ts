@@ -533,9 +533,9 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.suspendCronDescription": {
     message:
-      "この Cron Job を一時停止すると、今後のスケジュール実行が停止します。実行中のものは継続します。停止するには、「実行」ページで「キャンセル」を選択してください。",
+      "この Cron Job を一時停止すると、実行中のものはキャンセルされ、今後のスケジュール実行が停止します。いつでも再開できます。",
     description:
-      "Cron suspension explanation in Settings and suspend confirmations; suspension does not cancel an active run",
+      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
   },
   "services.confirmRestartTitle": {
     message: "{name} を再起動しますか？",

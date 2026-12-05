@@ -532,9 +532,9 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.suspendCronDescription": {
     message:
-      "이 Cron Job을 일시 중지하면 이후 예약된 실행이 중단됩니다. 진행 중인 실행은 계속됩니다. 중지하려면 실행 페이지에서 취소를 선택하세요.",
+      "이 Cron Job을 일시 중지하면 진행 중인 실행이 취소되고 이후 예약된 실행이 중단됩니다. 언제든지 재개할 수 있습니다.",
     description:
-      "Cron suspension explanation in Settings and suspend confirmations; suspension does not cancel an active run",
+      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
   },
   "services.confirmRestartTitle": {
     message: "{name} 서비스를 다시 시작하시겠습니까?",

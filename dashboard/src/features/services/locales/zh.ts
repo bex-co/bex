@@ -516,9 +516,9 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.suspendCronDescription": {
     message:
-      "暂停此定时任务会暂停后续的计划运行。正在运行的任务会继续。如需停止它，请在“运行”页面中选择“取消”。",
+      "暂停此定时任务会取消正在进行的运行，并暂停后续的计划运行。你可以随时恢复。",
     description:
-      "Cron suspension explanation in Settings and suspend confirmations; suspension does not cancel an active run",
+      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
   },
   "services.confirmRestartTitle": {
     message: "重启 {name}？",

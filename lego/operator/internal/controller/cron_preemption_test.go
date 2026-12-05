@@ -19,11 +19,13 @@ package controller
 import (
 	"context"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -177,10 +179,84 @@ func TestARecordedCancellationKeepsItsFinishTime(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, cron, active).WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
 	r := wakeReconciler(cl, scheme)
 
-	if pending, err := r.preemptOtherCronRuns(t.Context(), app, cron); err != nil || !pending {
-		t.Fatalf("preemptOtherCronRuns = %v, %v; want the run still pending", pending, err)
+	if pending, err := r.preemptCronRuns(t.Context(), app, cron); err != nil || !pending {
+		t.Fatalf("preemptCronRuns = %v, %v; want the run still pending", pending, err)
 	}
 	if got := app.Status.Runs[0].FinishedAt; got != canceledAt {
 		t.Fatalf("the canceled run finished at %s, want the recorded %s", got, canceledAt)
+	}
+}
+
+// w5/m775: a suspend stops every run in progress, as Render's suspend cancels
+// the run in progress: the run the API named, a scheduled run it could not
+// name, and the manual run, which preemption for a trigger keeps. Each is
+// recorded canceled before its Job is deleted, the named one at the time the
+// API recorded the cancel, and the pass comes back until their Pods are gone.
+func TestASuspendStopsEveryRunInProgress(t *testing.T) {
+	ctx := t.Context()
+	scheme := wakeScheme()
+	app := cronAppAt(nil, nil)
+	app.UID = "cron-suspend-app"
+	app.Spec.Suspended = true
+	const requestedAt = "2026-12-04T10:00:00.5Z"
+	cron := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.CronJobName(app.Name), Namespace: app.Namespace, UID: "cron-scheduler"}}
+	scheduled := func(name string) *batchv1.Job {
+		return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: app.Namespace,
+			Labels: map[string]string{labelApp: app.Name}, Finalizers: []string{"test.bex.co/pods-running"},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: cron.Name, UID: cron.UID, Controller: new(true)}},
+		}}
+	}
+	named, unnamed := scheduled(app.Name+"-29000001"), scheduled(app.Name+"-29000002")
+	manual := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+		Name: appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt), Namespace: app.Namespace,
+		Labels: map[string]string{labelApp: app.Name}, Annotations: map[string]string{annotationManualRunAt: app.Spec.RunAt},
+		Finalizers:      []string{"test.bex.co/pods-running"},
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "app.bex.co/v1alpha1", Kind: "App", Name: app.Name, UID: app.UID, Controller: new(true)}},
+	}}
+	app.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: named.Name, RequestedAt: requestedAt}
+	app.Status.ManualRunHandledAt = app.Spec.RunAt
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app, cron, named, unnamed, manual).WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+	r := wakeReconciler(cl, scheme)
+	template := corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{labelApp: app.Name}}, Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "app", Image: "busybox:latest"}}}}
+
+	res, err := r.convergeCronRuntime(ctx, app, template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter != time.Second {
+		t.Errorf("requeue = %v while the runs' Pods stop, want 1s", res.RequeueAfter)
+	}
+	var stored appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &stored); err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []*batchv1.Job{named, unnamed, manual} {
+		var live batchv1.Job
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(job), &live); err != nil || live.DeletionTimestamp.IsZero() {
+			t.Errorf("run %s was not stopped: %v", job.Name, err)
+		}
+		assertCronRunCanceled(t, stored.Status.Runs, job.Name)
+	}
+	if i := slicesIndex(stored.Status.Runs, named.Name); i < 0 || stored.Status.Runs[i].FinishedAt != requestedAt {
+		t.Errorf("the named run was recorded %+v, want it finished at the cancel's %s", stored.Status.Runs, requestedAt)
+	}
+
+	// The Pods are gone: nothing is left to wait for.
+	for _, job := range []*batchv1.Job{named, unnamed, manual} {
+		var live batchv1.Job
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(job), &live); err != nil {
+			t.Fatal(err)
+		}
+		live.Finalizers = nil
+		if err := cl.Update(ctx, &live); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res, err = r.convergeCronRuntime(ctx, app, template); err != nil || res != (ctrl.Result{}) {
+		t.Fatalf("settled suspended pass = %+v, %v; want no requeue", res, err)
+	}
+	for _, job := range []*batchv1.Job{named, unnamed, manual} {
+		assertCronRunCanceled(t, app.Status.Runs, job.Name)
 	}
 }

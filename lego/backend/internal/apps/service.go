@@ -1614,6 +1614,12 @@ func unmaterializedRun(a *appv1alpha1.App, name string) bool {
 	return !slices.ContainsFunc(a.Status.Runs, func(run appv1alpha1.CronRun) bool { return run.Name == name })
 }
 
+// cronRunCancel is the spec.cancelRun intent that cancels a's run name, asked
+// for at at (RFC3339Nano).
+func cronRunCancel(a *appv1alpha1.App, name, at string) *appv1alpha1.CronRunCancellation {
+	return &appv1alpha1.CronRunCancellation{Name: name, RequestedAt: at, Unmaterialized: unmaterializedRun(a, name)}
+}
+
 func recentRFC3339(at string, now time.Time) bool {
 	t, err := time.Parse(time.RFC3339Nano, at)
 	return err == nil && now.Sub(t) < cronRunAckWindow
@@ -4923,7 +4929,7 @@ func (s *Service) TriggerCronRun(ctx context.Context, name string, cancelActive 
 	_, err = s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		replaced = nil
 		if active, ok := pendingCronRun(a, now); ok {
-			a.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: active.Name, RequestedAt: runAt, Unmaterialized: unmaterializedRun(a, active.Name)}
+			a.Spec.CancelRun = cronRunCancel(a, active.Name, runAt)
 			replaced = &active
 		}
 		a.Spec.RunAt = runAt
@@ -5120,13 +5126,33 @@ func (s *Service) cancelCronRunFetched(ctx context.Context, a *appv1alpha1.App, 
 	}
 	now := s.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
-		a.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: run.Name, RequestedAt: now, Unmaterialized: unmaterializedRun(a, run.Name)}
+		a.Spec.CancelRun = cronRunCancel(a, run.Name, now)
 	}); err != nil {
 		return CronRunView{}, err
 	}
 	run.Status = cronRunCanceled
 	run.FinishedAt = now
 	return s.withCronRunActors(ctx, appID, []CronRunView{run})[0], nil
+}
+
+// suspendCancelsCronRun is the cancellation a suspend of a writes for its run
+// in progress, nil when a is no cron job or has none. The caller is recorded
+// as the run's canceler first, as CancelCronRun records its own (ADR038), and
+// the operator stops the run's Job when the suspend lands. A failed record
+// costs only the run's canceledBy: the suspend still cancels it.
+func (s *Service) suspendCancelsCronRun(ctx context.Context, a *appv1alpha1.App) *appv1alpha1.CronRunCancellation {
+	if a.Spec.Type != appv1alpha1.TypeCronJob {
+		return nil
+	}
+	now := s.Now()
+	run, ok := pendingCronRun(a, now)
+	if !ok {
+		return nil
+	}
+	if err := s.recordCronRunCancel(ctx, a.Labels[store.LabelAppID], run.ID); err != nil {
+		log.Printf("apps: cron %s: record the suspend's cancel of %s: %v", a.Name, run.ID, err)
+	}
+	return cronRunCancel(a, run.Name, now.UTC().Format(time.RFC3339Nano))
 }
 
 func cronRunByID(runs []appv1alpha1.CronRun, runID string) (CronRunView, error) {
@@ -6576,10 +6602,19 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	if a.Spec.Suspended == suspended && !endsResume {
 		return s.view(a), nil
 	}
+	// A suspend cancels a cron job's run in progress in its own write, as
+	// Render's does (#291, w5/m775).
+	var cancelRun *appv1alpha1.CronRunCancellation
+	if suspended {
+		cancelRun = s.suspendCancelsCronRun(ctx, a)
+	}
 	writeRow := func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, suspended) }
 	mutate := func(a *appv1alpha1.App) {
 		a.Spec.Suspended = suspended
 		delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+		if cancelRun != nil {
+			a.Spec.CancelRun = cancelRun
+		}
 		if !suspended {
 			clearPlatformSuspension(a)
 		}

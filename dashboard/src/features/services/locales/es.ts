@@ -537,9 +537,9 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.suspendCronDescription": {
     message:
-      "Suspender este Cron Job pausa las próximas ejecuciones programadas. Una ejecución activa continúa. Para detenerla, selecciona Cancelar en la página Ejecuciones.",
+      "Suspender este Cron Job cancela la ejecución en curso y pausa las próximas ejecuciones programadas. Puedes reanudarlo en cualquier momento.",
     description:
-      "Cron suspension explanation in Settings and suspend confirmations; suspension does not cancel an active run",
+      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
   },
   "services.confirmRestartTitle": {
     message: "¿Reiniciar {name}?",

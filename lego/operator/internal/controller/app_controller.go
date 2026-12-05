@@ -6047,8 +6047,16 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 	if err != nil {
 		return ctrl.Result{}, &stepFailure{reason: "CronRunCancelFailed", err: err}
 	}
-	if manualRunActive {
-		pending, err := r.preemptOtherCronRuns(ctx, app, cj)
+	if suspended {
+		if err := r.cancelHeldManualRun(ctx, app); err != nil {
+			return ctrl.Result{}, &stepFailure{reason: "CronRunCancelFailed", err: err}
+		}
+	}
+	// A suspend ends every run in progress, whether or not the API named it: a
+	// platform suspension names none, and a scheduled run may have started
+	// since the API last read the history.
+	if manualRunActive || suspended {
+		pending, err := r.preemptCronRuns(ctx, app, cj)
 		if err != nil {
 			return ctrl.Result{}, &stepFailure{reason: "CronRunCancelFailed", err: err}
 		}
@@ -6072,11 +6080,11 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 
 	app.Status.Runs = runs
 	app.Status.LastSuccessfulRunAt = appv1alpha1.NewestSuccessfulRunAt(app.Status.LastSuccessfulRunAt, runs)
-	if suspended {
-		return ctrl.Result{}, nil
-	}
 	if cancelPending {
 		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+	if suspended {
+		return ctrl.Result{}, nil
 	}
 	if startHold > 0 {
 		return ctrl.Result{RequeueAfter: startHold}, nil
@@ -6137,6 +6145,24 @@ func (r *AppReconciler) cancelRequestedCronRun(ctx context.Context, app *appv1al
 	return true, nil
 }
 
+// cancelHeldManualRun records canceled, and handled, a manual run a
+// suspension caught before its Job existed (inside manualRunStartHold), so a
+// resume never starts it (w5/m775). A user's suspend names that run in
+// spec.cancelRun, which recordUnmaterializedCancel records first; a platform
+// suspension names none. adoptManualRun has already handled a run whose Job
+// exists, so a run not handled by now has none.
+func (r *AppReconciler) cancelHeldManualRun(ctx context.Context, app *appv1alpha1.App) error {
+	if app.Spec.RunAt == "" || manualRunHandled(app) || manualRunSettled(app) {
+		return nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	run := appv1alpha1.CronRun{Name: appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt), Status: appv1alpha1.CronRunCanceled, FinishedAt: now, OrderedAt: now}
+	return r.patchAppStatus(ctx, app, func(status *appv1alpha1.AppStatus) {
+		status.Runs = append([]appv1alpha1.CronRun{run}, status.Runs...)
+		status.ManualRunHandledAt = app.Spec.RunAt
+	})
+}
+
 // recordUnmaterializedCancel records, once, the Canceled outcome of a manual
 // run canceled or replaced before its Job existed (w4/m300). Render's single-
 // run guarantee cancels the active run before its replacement; a run that
@@ -6194,12 +6220,13 @@ func (r *AppReconciler) manualCronRunActive(ctx context.Context, app *appv1alpha
 	return !manualRunHandled(app), nil
 }
 
-// preemptOtherCronRuns catches runs missing from the backend's last history
-// snapshot. Reads bypass the informer cache, and foreground deletion keeps the
-// replacement gated until dependent Pods are gone. Suspension plus a fresh list
-// closes the observed handoff race; Kubernetes does not expose a suspension
-// acknowledgement that could exclude an already-in-flight scheduler Create.
-func (r *AppReconciler) preemptOtherCronRuns(ctx context.Context, app *appv1alpha1.App, cron *batchv1.CronJob) (bool, error) {
+// preemptCronRuns cancels the runs preemptedCronRun selects, catching those
+// missing from the backend's last history snapshot. Reads bypass the informer
+// cache, and foreground deletion keeps the replacement gated until dependent
+// Pods are gone. Suspension plus a fresh list closes the observed handoff race;
+// Kubernetes does not expose a suspension acknowledgement that could exclude an
+// already-in-flight scheduler Create.
+func (r *AppReconciler) preemptCronRuns(ctx context.Context, app *appv1alpha1.App, cron *batchv1.CronJob) (bool, error) {
 	cl := r.buildPlaneClient()
 	var jobs batchv1.JobList
 	if err := cl.List(ctx, &jobs, client.InNamespace(app.Namespace), client.MatchingLabels{labelApp: app.Name}); err != nil {
@@ -6211,13 +6238,18 @@ func (r *AppReconciler) preemptOtherCronRuns(ctx context.Context, app *appv1alph
 		if jobSettled(job) {
 			continue
 		}
-		if !otherOwnedCronRun(app, cron, job) {
+		if !preemptedCronRun(app, cron, job) {
 			continue
 		}
 		pending = true
 		run := toCronRun(job)
 		run.Status = appv1alpha1.CronRunCanceled
 		run.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+		// The run the API canceled finished when it recorded the cancel, as
+		// cronRuns reports it: the record kept here is the one events read.
+		if c := app.Spec.CancelRun; c != nil && c.Name == run.Name {
+			run.FinishedAt = c.RequestedAt
+		}
 		// Persist the extra cancellation before deleting its only backing object.
 		// A crash or later reconcile error must not erase this run's outcome.
 		recorded := slices.IndexFunc(app.Status.Runs, func(existing appv1alpha1.CronRun) bool { return existing.Name == run.Name })
@@ -6241,11 +6273,18 @@ func (r *AppReconciler) preemptOtherCronRuns(ctx context.Context, app *appv1alph
 	return pending, nil
 }
 
-// Scheduled Jobs belong to the CronJob; manual Jobs belong directly to the App.
-// A superseding trigger may arrive before the previous manual Job reached run
-// history, so both owner kinds must participate in foreground preemption.
-func otherOwnedCronRun(app *appv1alpha1.App, cron *batchv1.CronJob, job *batchv1.Job) bool {
-	return !isManualRunJob(app.Name, app.Spec.RunAt, job.Name) && ownedCronRun(app, cron, job)
+// preemptedCronRun reports a run of app's that must end now: while a manual
+// run is active, every other run, as Render runs one at a time; while app is
+// suspended, every run, as Render's suspend cancels the run in progress (#291,
+// w5/m775). Scheduled Jobs belong to the CronJob; manual Jobs belong directly
+// to the App. A superseding trigger may arrive before the previous manual Job
+// reached run history, so both owner kinds must participate in foreground
+// preemption.
+func preemptedCronRun(app *appv1alpha1.App, cron *batchv1.CronJob, job *batchv1.Job) bool {
+	if !app.Spec.Suspended && isManualRunJob(app.Name, app.Spec.RunAt, job.Name) {
+		return false
+	}
+	return ownedCronRun(app, cron, job)
 }
 
 func ownedCronRun(app *appv1alpha1.App, cron *batchv1.CronJob, job *batchv1.Job) bool {

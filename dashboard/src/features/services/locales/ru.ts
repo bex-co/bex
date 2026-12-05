@@ -534,9 +534,9 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.suspendCronDescription": {
     message:
-      "Приостановка этого Cron Job отменяет будущие запуски по расписанию. Активный запуск продолжится. Чтобы остановить его, нажмите «Отменить» на странице запусков.",
+      "Приостановка этого Cron Job отменяет текущий запуск и приостанавливает будущие запуски по расписанию. Вы можете возобновить его в любой момент.",
     description:
-      "Cron suspension explanation in Settings and suspend confirmations; suspension does not cancel an active run",
+      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
   },
   "services.confirmRestartTitle": {
     message: "Перезапустить {name}?",

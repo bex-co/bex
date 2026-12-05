@@ -79,10 +79,11 @@ func TestExistingCronRunsReceiveDeadlineWithoutResettingExecution(t *testing.T) 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r, app, template := manualIntentFixture(t)
-			// Suspending the service pauses future scheduling; existing executions
-			// still consume their deadline and must receive the compatibility cap.
-			app.Spec.Suspended = true
-			persistManualIntent(t, r, app)
+			// The trigger is already handled, so no manual run starts and none
+			// preempts the fixture's Job: existing executions keep running and
+			// must receive the compatibility cap. (A suspension now cancels
+			// them instead, w5/m775.)
+			app.Status.ManualRunHandledAt = app.Spec.RunAt
 			cron := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.CronJobName(app.Name), Namespace: app.Namespace, UID: "deadline-schedule"}}
 			if err := r.Create(t.Context(), cron); err != nil {
 				t.Fatal(err)

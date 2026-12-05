@@ -943,8 +943,8 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 
 	// Render's descriptions (pkg/service/tools.go, #291) with bex's names. Its
 	// sentences on pull request previews are left out: bex builds none
-	// (.pm/DO_NOT_DO.md). bex does not yet cancel a cron job's run in progress
-	// on suspend (w5/m775), so the description says a deploy only.
+	// (.pm/DO_NOT_DO.md). A suspend cancels a cron job's run in progress as
+	// Render's does (w5/m775).
 	suspendAnnotations := mcputil.DestructiveAnnotations(true)
 	suspendAnnotations.Title = "Suspend service"
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -952,7 +952,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Description: "Suspend a service: take it offline without deleting it. Works on web services, private services, " +
 			"background workers, static sites, and cron jobs. A suspended service stops running and stops serving " +
 			"traffic, a static site stops being served, and a cron job stops running on its schedule. Suspending " +
-			"also cancels a deploy that is in progress.\n\n" +
+			"also cancels a deploy or cron job run that is in progress.\n\n" +
 			"Suspending is reversible: the service, its settings, environment variables, and disk are kept, and " +
 			"resume_service brings it back. It does not delete anything, and it does not suspend a Postgres " +
 			"database or Key Value instance the service uses; those keep running.\n\n" +

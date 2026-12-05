@@ -1781,7 +1781,7 @@ describe("service settings structural card skeletons (w3/175)", () => {
       "a running cron job",
       { type: "cron_job" },
       "Suspend Service",
-      "An active run continues",
+      "cancels a run in progress",
     ],
     [
       "a running worker",

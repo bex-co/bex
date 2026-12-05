@@ -537,9 +537,9 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.suspendCronDescription": {
     message:
-      "Das Pausieren dieses Cron Jobs hält künftige geplante Läufe an. Ein aktiver Lauf wird fortgesetzt. Um ihn zu stoppen, wähle auf der Seite „Läufe“ die Option „Abbrechen“.",
+      "Das Pausieren dieses Cron Jobs bricht einen laufenden Lauf ab und hält künftige geplante Läufe an. Du kannst ihn jederzeit fortsetzen.",
     description:
-      "Cron suspension explanation in Settings and suspend confirmations; suspension does not cancel an active run",
+      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
   },
   "services.confirmRestartTitle": {
     message: "{name} neu starten?",

@@ -532,9 +532,9 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.suspendCronDescription": {
     message:
-      "Suspending this cron job pauses future scheduled runs. An active run continues. To stop it, select Cancel on the Runs page.",
+      "Suspending this cron job cancels a run in progress and pauses future scheduled runs. You can resume it at any time.",
     description:
-      "Cron suspension explanation in Settings and suspend confirmations; suspension does not cancel an active run",
+      "Cron suspension explanation in Settings and suspend confirmations; a suspend cancels the run in progress, as Render's does (w5/m775)",
   },
   "services.confirmRestartTitle": {
     message: "Restart {name}?",

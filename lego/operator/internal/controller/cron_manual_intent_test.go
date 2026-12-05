@@ -168,25 +168,37 @@ func TestLegacyManualIntentAdoptsExistingHistory(t *testing.T) {
 	}
 }
 
-func TestLegacyManualIntentWithoutEvidenceRemainsPending(t *testing.T) {
+// A very old RunAt and fully observed generation cannot distinguish lost
+// historical evidence from a trigger a suspension caught inside its start
+// hold, before its Job existed. Either way the suspension ends it as it ends
+// any run in progress (w5/m775): it is recorded canceled and handled, and the
+// resume never starts it. Before, it started on resume. A user's suspend names
+// it in spec.cancelRun; a platform suspension names none, and this is that
+// case.
+func TestLegacyManualIntentWithoutEvidenceIsCanceledBySuspension(t *testing.T) {
 	r, app, template := manualIntentFixture(t)
-	// A very old RunAt and fully observed generation cannot distinguish lost
-	// historical evidence from a valid trigger queued while suspended.
 	app.Spec.Suspended = true
 	app.Status.ObservedGeneration = app.Generation
 	persistManualIntent(t, r, app)
-	reconcileManualIntent(t, r, app, template)
-	if app.Status.ManualRunHandledAt != "" {
-		t.Fatal("unproven legacy intent was silently acknowledged")
+	manual := appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt)
+	for range 2 {
+		reconcileManualIntent(t, r, app, template)
 	}
 	assertManualJobAbsent(t, r, app, app.Spec.RunAt)
+	if app.Status.ManualRunHandledAt != app.Spec.RunAt {
+		t.Fatalf("handled = %q, want the caught trigger %q handled", app.Status.ManualRunHandledAt, app.Spec.RunAt)
+	}
+	if len(app.Status.Runs) != 1 || app.Status.Runs[0].Name != manual || app.Status.Runs[0].Status != appv1alpha1.CronRunCanceled || app.Status.Runs[0].FinishedAt == "" {
+		t.Fatalf("history = %+v, want the caught trigger recorded canceled once", app.Status.Runs)
+	}
 	app.Spec.Suspended = false
 	persistManualIntent(t, r, app)
-	reconcileManualIntent(t, r, app, template)
-	if app.Status.ManualRunHandledAt != app.Spec.RunAt {
-		t.Fatal("fresh pending intent did not execute on resume")
+	for range 2 {
+		reconcileManualIntent(t, r, app, template)
 	}
-	assertManualScheduleSuspended(t, r, app, true)
+	assertManualJobAbsent(t, r, app, app.Spec.RunAt)
+	assertCronRunCanceled(t, app.Status.Runs, manual)
+	assertManualScheduleSuspended(t, r, app, false)
 }
 
 func TestLegacyTerminalManualJobAcknowledgedBeforeHistoryTruncation(t *testing.T) {
