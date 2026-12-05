@@ -1,6 +1,6 @@
 # w6 · m772 — A start command that exits reads as Render's: Application exited early, and Instance restarted
 
-**Worker:** worker6 **Goal:** a start command that exits with status 0 during a deploy logs Render's `==> Application exited early` and the troubleshooting line instead of `==> Exited with status 0`, and each restart the platform makes of a crashed instance during a deploy logs Render's `==> Instance <instance id> restarted`, in the order Render's logs show. **Status:** todo (t001–t005, t008, t009 done; t006, t007 and t010 wait for production to run the change)
+**Worker:** worker6 **Goal:** a start command that exits with status 0 during a deploy logs Render's `==> Application exited early` and the troubleshooting line instead of `==> Exited with status 0`, and each restart the platform makes of a crashed instance during a deploy logs Render's `==> Instance <instance id> restarted`, in the order Render's logs show. **Status:** blocked (t001–t005, t008, t009 done and shipped in `5cf069193f`; t006, t007 and t010 wait for production to run it: pin must carry `5cf069193f`)
 
 ## Tasks (in order)
 
@@ -34,7 +34,7 @@ Total: **10 tasks, about 5h20m**.
   - `exitedLineFormat = "==> Exited with status %d"` (`lego/backend/internal/logs/progress.go:1124`) is written for every first exit (860) and at the close (1221, 1231), status 0 included.
   - `ReleaseRolloutStatus.AppStarts` (`lego/types/v1alpha1/app_types.go:2032-2040`) records up to 10 starts, one per restart, but not which instance restarted; the narrator writes `==> Running '<cmd>'` for each (`progress.go:879`) and nothing for the restart itself.
   - w8/383 shipped the structured `earlyExit` reason and w8/393 `Exited with status N`; neither wrote these two lines.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); [ADR018 § Logs](../../../docs/ADR018/logs.md) Build logs row.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); [ADR018 § Logs](../../../../docs/ADR018/logs.md) Build logs row.
 - **Expected outcome:** a person or agent who reads a bex deploy log with a start command that exits, or an instance that crash-loops, sees Render's words, so Render's troubleshooting docs and skills apply directly.
 - **Why now:** these are the two gaps left on the line w8/383, w8/393 and w32/m591 drew, and nothing on the board owns them.
 - **Recommendation, not a user decision** (ADR008 Render parity first): status 0 replaces `Exited with status 0` rather than adding a line beside it, as Render's logs show one line, not two.
