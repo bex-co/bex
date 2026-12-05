@@ -918,15 +918,21 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     "draws the Project row on %s only where the form has one",
     (_path, route, keepsRow) => {
       const Pending = route.options.pendingComponent as ComponentType;
+      let slash: Element | null = null;
       const regionsWhen = (first: boolean) => {
         vi.mocked(useFirstResource).mockReturnValue(first);
         const { container, unmount } = render(<Pending />);
         const found = regions(container);
+        slash = container.querySelector(
+          '[data-skeleton-region="project-environment"] [data-slot="project-selects-separator"]',
+        );
         unmount();
         return found;
       };
       const later = regionsWhen(false);
       expect(later).toContain("project-environment");
+      // The page's own slash, inkless (w1/197).
+      expect(slash).toHaveClass("invisible");
       expect(regionsWhen(true)).toEqual(
         keepsRow
           ? later

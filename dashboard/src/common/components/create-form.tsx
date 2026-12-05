@@ -581,12 +581,36 @@ export function CreateFieldSkeleton({
   );
 }
 
+/**
+ * The slash between the Project row's selects, from @2xl. A frame draws the
+ * same slash inkless (`reserved`), so its selects are as wide as the page's in
+ * whatever font the slash is set (w1/197).
+ */
+export function ProjectSelectsSeparator({
+  reserved = false,
+}: {
+  reserved?: boolean;
+}) {
+  return (
+    <span
+      aria-hidden
+      data-slot="project-selects-separator"
+      className={cn(
+        "text-muted-foreground hidden px-1 @2xl:block",
+        reserved && "invisible",
+      )}
+    >
+      /
+    </span>
+  );
+}
+
 /** The shared Project row's selects, pending. */
 export function ProjectSelectsSkeleton() {
   return (
     <div className={PROJECT_SELECTS_GRID_CLASS}>
       <Skeleton className={cn(CREATE_INPUT_CLASS, "w-full rounded-md")} />
-      <span className="hidden w-[1.125rem] @2xl:block" />
+      <ProjectSelectsSeparator reserved />
       <Skeleton className={cn(CREATE_INPUT_CLASS, "w-full rounded-md")} />
     </div>
   );

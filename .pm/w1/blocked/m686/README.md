@@ -83,7 +83,7 @@ Total: **8 tasks, about 5h30m**.
     - **Hover (64 runs):** a real pointer on the link until those reads were answered, then a click. No frame was drawn.
     - **Direct (64 runs):** measured from the first layout. No frame was drawn. At `/new/…`, the server's own render had the record as `true` in all 32.
   - **Frame against page (the 64 held runs).** Every frame had its Project row in the same place as its form's, with the same labels. Postgres had 9 rows and Key Value 6, in the frame and on the page. `/new/…` and the environment's URL differed from their pages by the same amounts in all 32 pairs.
-    - **At 1440 px,** the rows, labels and action bar matched in all eight languages. Inside the Project row, the frame's two selects are 2.5 px narrower than the page's. No earlier sweep measured them, and the cause is older than m686: [w1/197](../../197.md).
+    - **At 1440 px,** the rows, labels and action bar matched in all eight languages. Inside the Project row, the frame's two selects are 2.5 px narrower than the page's. No earlier sweep measured them, and the cause is older than m686: [w1/197](../../done/197.md).
     - **At 390 px,** only w1/182's rows and w1/190's action bar differed:
 
       | At 390 px, the page against its frame | px |

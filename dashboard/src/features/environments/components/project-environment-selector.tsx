@@ -10,6 +10,7 @@ import {
   CREATE_SELECT_CLASS,
   PROJECT_SELECTS_GRID_CLASS,
   CreateField,
+  ProjectSelectsSeparator,
 } from "@/common/components/create-form";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCatalogRetry } from "@/common/hooks/use-catalog-retry";
@@ -176,12 +177,7 @@ export function ProjectEnvironmentSelector({
             ) : null}
           </SelectContent>
         </Select>
-        <span
-          aria-hidden
-          className="text-muted-foreground hidden px-1 @2xl:block"
-        >
-          /
-        </span>
+        <ProjectSelectsSeparator />
         <Select
           disabled={projectId == null}
           value={environmentId ?? "unassigned"}

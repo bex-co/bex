@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ProjectEnvironmentSelector } from "../project-environment-selector";
+import { ProjectSelectsSkeleton } from "@/common/components/create-form";
 import { parseNewServiceSearch } from "@/features/services/lib/create-context";
 
 beforeAll(() => {
@@ -99,6 +100,34 @@ describe("ProjectEnvironmentSelector", () => {
     expect(
       screen.queryByText(/create one from the project's page/i),
     ).not.toBeInTheDocument();
+  });
+
+  // w1/197: the frame left the slash a fixed 18 px slot where the page's is
+  // 12.5 px at 1440 px, so both selects grew 2.5 px once the form replaced it.
+  // The frame now draws the page's own slash, inkless.
+  it("draws the frame's slash between the selects as its own, inkless", () => {
+    const ready = renderSelector().container;
+    const pending = render(<ProjectSelectsSkeleton />).container;
+    const separator = (container: HTMLElement) =>
+      container.querySelector<HTMLElement>(
+        '[data-slot="project-selects-separator"]',
+      )!;
+    const readySlash = separator(ready);
+    const pendingSlash = separator(pending);
+
+    expect(readySlash.previousElementSibling).toBe(
+      within(ready).getByRole("combobox", { name: "Project" }),
+    );
+    expect(readySlash.nextElementSibling).toBe(
+      within(ready).getByRole("combobox", { name: "Environment" }),
+    );
+    expect(
+      [...pendingSlash.parentElement!.children].indexOf(pendingSlash),
+    ).toBe(1);
+    expect(readySlash).not.toHaveClass("invisible");
+    expect(pendingSlash).toHaveClass("invisible");
+    pendingSlash.classList.remove("invisible");
+    expect(pendingSlash.outerHTML).toBe(readySlash.outerHTML);
   });
 
   it("offers no phantom create affordance in the Environment option list (w6/042)", async () => {

@@ -433,4 +433,19 @@ describe("NewSandboxGroupPage (w3/156)", () => {
       pending.querySelector(".grid.grid-cols-1.items-start.gap-8"),
     ).not.toBeNull();
   });
+
+  // w1/197: the Project row's selects are as wide in the frame as on the
+  // page only if the slash between them is: the frame draws the page's own.
+  it("draws the page's slash between the Project row's selects, inkless", () => {
+    const slash = (container: HTMLElement) =>
+      container.querySelector<HTMLElement>(
+        '[data-slot="project-selects-separator"]',
+      )!;
+    const pending = slash(render(<NewSandboxGroupPageSkeleton />).container);
+    const ready = slash(render(<NewSandboxGroupPage />).container);
+    expect(pending).toHaveClass("invisible");
+    expect(ready).not.toHaveClass("invisible");
+    pending.classList.remove("invisible");
+    expect(pending.outerHTML).toBe(ready.outerHTML);
+  });
 });
