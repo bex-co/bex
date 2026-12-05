@@ -1,6 +1,6 @@
 # w22 · m785 — A sandbox image import that Render fails with `unsupported_platform`, `missing_boot_tools` or `invalid_image` answers 201 and then fails with that code, as on Render
 
-**Worker:** worker22 **Goal:** an import of an image that cannot run as a sandbox answers as Render's does. The import is accepted (201, `pending`), and the build then reads `failed` with Render's `failureCode` (`unsupported_platform`, `missing_boot_tools` or `invalid_image`) and a `failureReason` that names the problem. Render's SDK `waitUntilReady()` then raises `SandboxImageFailedError` / `ImageFailedError`, where today bex refuses an image with no linux/amd64 variant with a 400 (a plain `ClientError` at `import()`), and imports an image with no `/bin/sh` as `succeeded` so that it fails only when a sandbox starts from it. **Status:** todo (t001–t003 and t005–t007 done, shipped in `6123a49016`; t009 done; t004 seen on production except `python:3.13`, which needs t009 deployed; then t008)
+**Worker:** worker22 **Goal:** an import of an image that cannot run as a sandbox answers as Render's does. The import is accepted (201, `pending`), and the build then reads `failed` with Render's `failureCode` (`unsupported_platform`, `missing_boot_tools` or `invalid_image`) and a `failureReason` that names the problem. Render's SDK `waitUntilReady()` then raises `SandboxImageFailedError` / `ImageFailedError`, where today bex refuses an image with no linux/amd64 variant with a 400 (a plain `ClientError` at `import()`), and imports an image with no `/bin/sh` as `succeeded` so that it fails only when a sandbox starts from it. **Status:** blocked (t001–t003 and t005–t007 done, shipped in `6123a49016`; t009 done, shipped in `d454ce6413`; t004 seen on production except `python:3.13`, which waits for a pin carrying `d454ce6413`; then t008)
 
 ## Tasks (in order)
 
@@ -45,7 +45,7 @@ The note's premise holds at `origin/main` `bd140b8c4d`:
 
 ## Choices this milestone makes, for the workers to confirm and report
 
-- **Render's six tools, nothing more.** The import requires exactly Render's list. bex's entrypoint today also needs `sleep`, so until [w3/m765](../../w3/blocked/m765/README.md) lands, an image with the six and no `sleep` imports `succeeded` and still fails to start, as it does today. w3/m765's stashed change makes such an image start. Requiring `sleep` here as well would refuse an image Render accepts. Report it in `decisions:`.
+- **Render's six tools, nothing more.** The import requires exactly Render's list. bex's entrypoint today also needs `sleep`, so until [w3/m765](../../../w3/blocked/m765/README.md) lands, an image with the six and no `sleep` imports `succeeded` and still fails to start, as it does today. w3/m765's stashed change makes such an image start. Requiring `sleep` here as well would refuse an image Render accepts. Report it in `decisions:`.
 - **Where the tools are looked for.** `/bin/sh` at that path; the other five on the image's `PATH` (its config's `Env`), or the standard `PATH` (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`) when it names none. Render does not say how it looks. Report it in `decisions:`.
 - **Where the check runs.** In the background import, after the 201, from the image bex copies. `mutate.Extract` (go-containerregistry, already in the module) flattens the layers with their whiteouts. A failed check deletes what the copy wrote, as the `!settled` path does.
 
@@ -86,6 +86,10 @@ Run on production pin `4216b9728a2c` from 17:49 to 18:06 UTC, as the QA user in 
 - **Cleanup:** all fourteen builds were deleted (`204` each) and the sandbox reads `terminated`. The group lists the same four builds it had before the run. The key was revoked and the session logged out.
 - **Left for t004:** once the pin carries t009, import `python:3.13` through the CLI with `--wait` at least three times. Each must read `succeeded`. Zot's log shows a second GET of a layer's blob wherever an answer was cut. Then start a sandbox from one of them and delete everything.
 
+## Parked again (2026-12-05, `/loopx w22`)
+
+t009 shipped in `d454ce6413`. What remains of t004 is the `python:3.13` imports, which need production to run the check's resume. So the milestone waits for a pin that carries `d454ce6413`. Then t004 imports `python:3.13` through the CLI with `--wait` at least three times, sees `succeeded` each time, starts a sandbox from one and deletes everything, and t008 closes the milestone. A layer too large for the copy itself is w22/047, not this milestone.
+
 ## Coordination
 
 - **w3/m765** (blocked; its code is in a stash in another checkout) changes the same import: it writes the stored image with its config's `User` emptied (`copy`) and reads the config in `resolveSource`. Whichever of the two lands second rebases onto the other. Neither depends on the other to be correct.
@@ -93,8 +97,8 @@ Run on production pin `4216b9728a2c` from 17:49 to 18:06 UTC, as the QA user in 
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/032](../done/032.md) (found by w22/m445 t007, 2026-11-23, from Render's SDK v1.10.0 `failureCode` vocabulary) on 2026-12-05 by `/loopx w22`.
-- **Goal linkage:** Render parity is the top product principle ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)). [ADR104 § Images](../../../docs/ADR104-sandbox-render-parity.md#images-w2m358) grades bex's imported images against Render's contract, and D9's SDK fixture names the three codes bex never records.
+- **Source:** promoted from inbox note [w22/032](../../done/032.md) (found by w22/m445 t007, 2026-11-23, from Render's SDK v1.10.0 `failureCode` vocabulary) on 2026-12-05 by `/loopx w22`.
+- **Goal linkage:** Render parity is the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). [ADR104 § Images](../../../../docs/ADR104-sandbox-render-parity.md#images-w2m358) grades bex's imported images against Render's contract, and D9's SDK fixture names the three codes bex never records.
 - **Expected outcome:** code written for Render's SDKs that imports an image and waits for it gets the same error, at the same call, on bex: `SandboxImageFailedError` / `ImageFailedError` from `waitUntilReady()` with Render's code, never a `ClientError` from `import()` for the platform, and never a sandbox that fails to start because its image had no shell. The dashboard's image list shows the failed build and its reason, as it does for other failed imports.
 - **Why now:** Render announced custom base images on 2026-11-25 (render.com/changelog, "Use custom base images with Render Sandboxes") and its § Image requirements went up on 2026-12-03, so users now import their own images following Render's docs. An arm64 image built on an Apple Silicon laptop is the most common way to hit `unsupported_platform`.
 - **Render parity task:** included (t005). The import is served on REST, GraphQL (`importSandboxImage`) and MCP (`import_sandbox_image`), all through `Service.ImportImage`, and read on the dashboard's image pages (`dashboard/src/features/sandbox-group-pages/components/images-page.tsx`, which shows `failureReason`).
