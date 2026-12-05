@@ -1,6 +1,6 @@
 # w8 · m781 — An HA logical-replication publisher on PostgreSQL 13–16 keeps its slots through a failover
 
-**Worker:** worker8 **Goal:** on PostgreSQL 13–16, an enabled publisher with a standby keeps every logical replication slot through a failover or switchover through `pg_failover_slots`, which bex's operands already carry from CloudNativePG's base, so a subscriber continues without being re-created, as it does on 17 and later. **Status:** in progress (t001–t007 done; t008 needs a paid HA 16 fixture)
+**Worker:** worker8 **Goal:** on PostgreSQL 13–16, an enabled publisher with a standby keeps every logical replication slot through a failover or switchover through `pg_failover_slots`, which bex's operands already carry from CloudNativePG's base, so a subscriber continues without being re-created, as it does on 17 and later. **Status:** blocked (t001–t007 done in `2599c4498a`; t008 needs a user OK for one paid HA PostgreSQL 16 database in `bex-canary` (disposable), and production's pin must carry `2599c4498a`)
 
 ## Tasks (in order)
 
@@ -27,7 +27,7 @@ Total: **9 tasks, about 5h05m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w8/420](../done/420.md), moved out of w8/m92 when it closed on 2026-12-04, and promoted by `/loopx w8` the same day.
+- **Source:** inbox note [w8/420](../../done/420.md), moved out of w8/m92 when it closed on 2026-12-04, and promoted by `/loopx w8` the same day.
 - **Triage evidence (2026-12-04, `a7d62b70bc`):**
   - **The gap holds.** `syncsLogicalSlots` (`lego/operator/internal/controller/database_publication.go:80`) turns slot synchronization on only from `appv1alpha1.LogicalSlotsCarriedMajor` (17). `failoverWarnings` (`lego/backend/internal/postgres/logical_replication.go:578`) tells an HA publisher on 13–16 that a failover loses every slot.
   - **The image is not the gap.** CloudNativePG's `standard` and `system` images install `postgresql-<major>-pg-failover-slots` on every major up to 18 (`cloudnative-pg/postgres-containers` `docker-bake.hcl`, `extensions` and `extensionsMaxMajor`). The pinned 15.20 base (`ghcr.io/cloudnative-pg/postgresql:15.20-system-bookworm@sha256:457b7cb2…`) carries `/usr/lib/postgresql/15/lib/pg_failover_slots.so` from `postgresql-15-pg-failover-slots 1.2.1-2.pgdg12+2` (read locally with `docker run` on 2026-12-04). `deploy/pg-operand/Dockerfile` builds `FROM ${BASE_IMAGE}` and deletes only TimescaleDB's TSL module. So no new operand digest is needed, and ADR092 D4's fleet-wide restart is not involved.
@@ -36,10 +36,10 @@ Total: **9 tasks, about 5h05m**.
     - A `pg_failover_slots.*` parameter makes CloudNativePG add the library to `shared_preload_libraries` (`pkg/postgres/configuration.go` `ManagedExtensions`). It then sets `pg_failover_slots.standby_slot_names` to the standbys' HA slots (`CreatePostgresqlConfiguration`). `pg_failover_slots.primary_dsn` and `standby_slot_names` are fixed parameters.
     - `docs/src/postgresql_conf.md` § Enabling `pg_failover_slots` asks for a `pg_hba` rule per database that holds slots. The standby's worker connects to the primary as `streaming_replica` with `dbname=<the slot's database>` (`pg_failover_slots.c` `wait_for_primary_slot_catchup`). CloudNativePG's fixed rules admit `streaming_replica` only to `postgres` and `replication`.
   - **Sizing:** an operator projection with its `pg_hba` rule, a real-PostgreSQL check, the verb's warning, four documents, the closing tasks and a production replay after a pin move. That is about 5h across 9 tasks, more than one sitting.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Render documents failover for every paid Postgres ([render.com/docs/postgresql-high-availability](https://render.com/docs/postgresql-high-availability)), and ADR018 holds "Logical replication (lifecycle)" at ◐ because of this gap. The requirement is [ADR009 § Lifecycle](../../../docs/ADR009-postgresql-management.md#lifecycle-w34m543) (w34/m543); [ADR092 § Consequences](../../../docs/ADR092-postgres-extension-supply.md#consequences) names this item as its owner.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Render documents failover for every paid Postgres ([render.com/docs/postgresql-high-availability](https://render.com/docs/postgresql-high-availability)), and ADR018 holds "Logical replication (lifecycle)" at ◐ because of this gap. The requirement is [ADR009 § Lifecycle](../../../../docs/ADR009-postgresql-management.md#lifecycle-w34m543) (w34/m543); [ADR092 § Consequences](../../../../docs/ADR092-postgres-extension-supply.md#consequences) names this item as its owner.
 - **Expected outcome:** a customer publishing from an HA database on 13–16 keeps its subscribers through a failover or switchover, without re-creating each subscription and copying every table again.
 - **Why now:** w8/m92 closed on 2026-12-04 without it, and this item now owns the gap. Each HA 13–16 publisher's next failover still forces a full resync, and nothing else depends on this work.
-- **Render parity task included:** a failover is requested through REST, GraphQL, MCP and the dashboard, and the subscriber's experience after it is customer-facing. Render's own behavior on failover is still uncaptured ([w34/001](../../w34/blocked/001.md)).
+- **Render parity task included:** a failover is requested through REST, GraphQL, MCP and the dashboard, and the subscriber's experience after it is customer-facing. Render's own behavior on failover is still uncaptured ([w34/001](../../../w34/blocked/001.md)).
 
 ## Results (2026-12-04)
 
@@ -75,7 +75,7 @@ Total: **9 tasks, about 5h05m**.
 ### t005 — Render parity
 
 - **Every surface reaches one path.** REST `POST /v1/postgres/{id}/failover` (`rest.go`), GraphQL `failoverDatabase` (`graphql.go`), MCP (`mcp.go`) and the dashboard's HA panel (through `failoverDatabase`) all call `Service.Failover`, which stamps `spec.failoverAt`. The operator's switchover then keeps the slots on 13–16 the same way whichever surface asked. No surface's copy mentions logical slots. The only customer-facing text that said 13–16 slots are lost was the verb's warning and the `bex-postgres` skill, both corrected.
-- **Render, re-read 2026-12-04.** [postgresql-high-availability](https://render.com/docs/postgresql-high-availability): the standby "asynchronously replicates", a failover takes "a few seconds", "When the degraded instance becomes healthy again, it becomes the new standby", and "Enabling HA requires a database restart". [postgresql-logical-replication](https://render.com/docs/postgresql-logical-replication) still says nothing about failover, standbys or slots. No drift to file: Render's own failover behavior for slots stays uncaptured under [w34/001](../../w34/blocked/001.md).
+- **Render, re-read 2026-12-04.** [postgresql-high-availability](https://render.com/docs/postgresql-high-availability): the standby "asynchronously replicates", a failover takes "a few seconds", "When the degraded instance becomes healthy again, it becomes the new standby", and "Enabling HA requires a database restart". [postgresql-logical-replication](https://render.com/docs/postgresql-logical-replication) still says nothing about failover, standbys or slots. No drift to file: Render's own failover behavior for slots stays uncaptured under [w34/001](../../../w34/blocked/001.md).
 
 ### t006 — simplify
 
