@@ -1,6 +1,6 @@
 # w6 · m782 — A deploy with no build command logs Render's `==> Empty build command; skipping build`, and a native service may have one
 
-**Worker:** worker6 **Goal:** a static site that publishes its files as they are, and a native service or static site whose build command is empty, log `==> Empty build command; skipping build` where Render's log has it. bex accepts an empty build command on a native service, as Render does, instead of refusing it. **Status:** blocked — pin must carry `e1cd0f7e2f` for t008's production walk (t001–t007 done)
+**Worker:** worker6 **Goal:** a static site that publishes its files as they are, and a native service or static site whose build command is empty, log `==> Empty build command; skipping build` where Render's log has it. bex accepts an empty build command on a native service, as Render does, instead of refusing it. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,8 +13,8 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 20m | t001, t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005, t006 |
-| [t008](t008.md) | Production walk: a native service and a static site with no build command in `bex-canary` | 40m | t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t008](done/t008.md) | Production walk: a native service and a static site with no build command in `bex-canary` — **DONE** | 40m | t007 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 5h35m**.
 
@@ -66,3 +66,31 @@ Total: **9 tasks, about 5h35m**.
 ## Parked 2026-12-04
 
 t001–t007 shipped in `e1cd0f7e2f`. t008's production walk needs production to run it: the gate is ``pin must carry `e1cd0f7e2f` ``. Next: confirm the pin's `deploy.yml` run deployed, run t008 as written (a disposable native Node web service with an empty build command and a disposable static site with no build command in `bex-canary`, the line read in place on REST, GraphQL, MCP, the dashboard's deploy log and `bex logs`, both deleted and 404 confirmed), record the walk here, then t009.
+
+## Unblocked 2026-12-05
+
+- **Finding (verified evidence):** production pin `34931b9411e2` (`d5946b6034`) carries `e1cd0f7e2f` (`git merge-base --is-ancestor e1cd0f7e2f 34931b9411e2` succeeds). Its `deploy.yml` run 47475877868 succeeded, and the app cluster's `bex-api`, controller and activator run `bex-operator@sha256:3e23c632f84b…`, the dashboard `bex-dashboard@sha256:fb25de853354…`, the pin's digests. No gate remains.
+- **Next:** t008's production walk as written, then t009.
+
+## Production check (2026-12-05, t008, pin `34931b9411e2`)
+
+Pin `34931b9411e2` (`d5946b6034`, carries `e1cd0f7e2f`; its `deploy.yml` run 47475877868 succeeded): `bex-api`, the controller and the activator ran `bex-operator@sha256:3e23c632f84b…` and the dashboard `bex-dashboard@sha256:fb25de853354…`. Walked 06:17–06:24 UTC as the QA user (`scripts/qa-login.sh`) with a run-minted key (`scripts/qa-mcp.py`) in `bex-canary`, on two Free services created for it over REST from `bex-co/bex` `main` with `autoDeploy: no` (both disposable):
+
+- `qa-20261205-m782-native` (`srv-dc9qp208a4ks738emha0`, Node, root `examples/hello-node`, `"buildCommand": ""`, start `node main.js`): create answered 201 with `buildCommand: ""`; first deploy `dep-dc9qp208a4ks738emhag` live 06:20:17, the URL answered `hello from bex`.
+- `qa-20261205-m782-static` (`srv-dc9qp3g8a4ks738emhd0`, static site, root `examples/static-site`, publish `.`, no build command: the direct publish); first deploy `dep-dc9qp3g8a4ks738emhdg` live 06:18:19, the URL answered the example's page.
+
+| Service | Build log around the line (REST `GET /v1/logs?type=build`, forward) | Verdict |
+| --- | --- | --- |
+| Native | `Cloning from https://github.com/bex-co/bex` 06:17:47.49, `Checking out commit 7445ff53… in branch main` 06:18:05.41, `Requesting Node.js version >=20`, `Using Node.js version 26.13.1 via …/examples/hello-node/package.json` and the docs line 06:18:11.88, `Empty build command; skipping build` 06:18:54.333, `Uploading build...` 06:18:54.334, `Uploaded in 39.7s…`, `Build successful 🎉` 06:19:49.50, then `Deploying...` and `Your service is live 🎉`; no `Running build command` line | holds |
+| Static | `Build queued` 06:17:50.89, then `Cloning from https://github.com/bex-co/bex`, `Checking out commit 7445ff53… in branch main` and `Empty build command; skipping build`, all three at the row's start 06:17:53.582849 (w6/225's shared instant), then `Your site is live 🎉` 06:18:19.61 | holds |
+
+The line carried `renderlog.BuildShell`'s bytes (`\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mEmpty build command; skipping build\x1b(B\x1b[m`) on both services.
+
+- **Surfaces:** the same lines, order and bytes on REST `GET /v1/logs` (forward), GraphQL `logs` (`type: "build"`, forward), MCP `list_logs` (`type: ["build"]`, forward), `bex` v0.9.0 (the signed release, checksum and sigstore bundle verified; `logs -r <id> --type build --direction forward -o text`, raw bytes to a file) and the dashboard's deploy page at 1440 px (headless Chrome: the native log's row between the docs line and `Uploading build...`, the static log's between `Checking out commit` and `Your site is live 🎉`, its `==>` blue `oklch(0.488 0.243 264.376)` and the text weight 600, as the other build shell lines).
+- **Config (DoD 3):** on the native service a REST `PATCH` to `"buildCommand": "echo m782"` and back to `""` answered 200 and read `""`, and a `PATCH` clearing `startCommand` answered `400 bad request: native runtime node requires startCommand`.
+
+**Cleanup:** both services were deleted by id (`DELETE` 204 at 06:22:39–40, by-id `GET` 404), and by 06:23:58 the cluster held no App, Deployment or Pod of them. The run's key was revoked, both QA sessions were logged out, and their jars, the storage state, the CLI's temporary config and the kubeconfig were deleted.
+
+## Closeout (2026-12-05, t009)
+
+DoD 1–2: t001 and t002's guards pass at `e1cd0f7e2f`, and production shows both orders above. DoD 3: t003–t004's guards, plus production's 201 create with `""`, its live deploy, the 200 clear and the 400 start-command refusal. DoD 4: the production check above. DoD 5: `docs/ADR018/logs.md` (Build logs) records the line, its 2026 evidence, its `BuildShell` form and why, and now the production check; `docs/ADR018/services-lifecycle.md` records that a native service may have an empty build command. Follow-up filed by t005: [w6/221](../../221.md).
