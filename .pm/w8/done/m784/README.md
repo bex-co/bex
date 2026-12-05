@@ -1,6 +1,6 @@
 # w8 · m784 — A Key Value made by `bex kv create` with no region is reachable from services made with no region, as on Render
 
-**Worker:** worker8 **Goal:** a resource created without a region is in Render's default region, `oregon`, on every surface and on the private network. A Key Value from `bex kv create` with no `--region`, which the pinned CLI sends as `oregon`, is then reachable over its internal URL from a service, Postgres or Key Value created with no region, as on Render. **Status:** blocked (t001–t006 done; pin must carry `49cc7411d0` before t007 walks it on production)
+**Worker:** worker8 **Goal:** a resource created without a region is in Render's default region, `oregon`, on every surface and on the private network. A Key Value from `bex kv create` with no `--region`, which the pinned CLI sends as `oregon`, is then reachable over its internal URL from a service, Postgres or Key Value created with no region, as on Render. **Status:** done (2026-12-05; production walk on pin `5d12d65a8c7e`)
 
 ## Tasks (in order)
 
@@ -12,8 +12,8 @@
 | [t004](done/t004.md) | Render parity — **DONE** | 20m | t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
-| [t007](t007.md) | Production walk: the CLI's default Key Value answers PING from a no-region service | 30m | t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t007](done/t007.md) | Production walk: the CLI's default Key Value answers PING from a no-region service — **DONE** | 30m | t006 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, about 3h45m**.
 
@@ -24,6 +24,41 @@ Total: **8 tasks, about 3h45m**.
 3. Every resource that recorded no region (no `app.bex.co/region` annotation) reads back `oregon` wherever it read `frankfurt`: services, Postgres, Key Value, build sources, Blueprint generate, and the region filters of the lists, metrics and logs. Explicitly recorded regions read back unchanged.
 4. Converging the hosting namespaces to the new policies restarted no pod and opened no gap: other regions' policies are written before `allow-same-namespace`, as in w4/m712, and every pair of resources that reached each other before the change still does unless t001's record names it and why.
 5. ADR018's Create service row and its Private network row, ADR043 D11 and ADR049 say what an omitted region means, and w8/218's D7 record carries the amendment and its reason.
+
+## t007 — production walk (2026-12-05 12:13–12:31 UTC)
+
+Pin `5d12d65a8c7e`, unchanged through the walk. The QA user, by device login, in `bex-canary`, with the released `bex` v0.9.0 (Render CLI v2.36.0, whose `kv create` sends `oregon` with no `--region`, as v2.41.1 does). Every fixture is a Free plan, named `qa-20261205-m784-ef22-*` (disposable), and deleted at the end. The probe is a Free web service that answers `GET /ping?host=<red-id>` by opening TCP to that host on 6379 (20 s timeout) and sending `PING`.
+
+**Before the fixtures (definition of done, item 4).**
+
+- `https://beancount.io/`, `https://bex.co/` and `https://api.bex.co/healthz` answered 200.
+- All 89 hosting namespaces hold the new set, written at 11:05–11:06 UTC, minutes after the roll: `allow-same-namespace` with `app.bex.co/region NotIn [frankfurt, ohio, singapore, virginia]`, and one `allow-same-region-<region>` (`In`) each for `frankfurt`, `ohio`, `singapore` and `virginia`. None holds `allow-same-region-oregon` any more.
+- 33 of the 37 hosting pods were created before 11:05 UTC, and none of their containers restarted after it. t001 recorded no pod UIDs, so this replaces the UID comparison.
+- Pod region labels across the hosting namespaces: 34 without one, 2 `oregon`, 1 `virginia`, none `frankfurt`. No pair that talked before the change was split.
+
+**The walk.**
+
+| Fixture | Created by | Region read back (REST, GraphQL, MCP, dashboard) | Pod label |
+| --- | --- | --- | --- |
+| `red-dca01cddeenc73d9r4sg` (`-kv`) | `bex kv create --plan free --confirm`, no `--region` | `oregon` everywhere; the dashboard's Key Value page carries `region: "oregon"` | `oregon` |
+| `srv-dca01ethb6ps73c5abv0` (`-rest`) | REST `POST /v1/services`, no `region`, `python:3.12-alpine` | `oregon`; the Settings page shows "Oregon, USA" | none |
+| `srv-dca01jthb6ps73c5ac3g` (`-cli`) | `bex services create`, no `--region` (native Python; the pinned CLI refuses `--start-command` on an image) | `oregon`; "Oregon, USA" | none |
+| `srv-dca01ethb6ps73c5ac10` (`-fra`) | REST `POST /v1/services`, `region: frankfurt` | `frankfurt`; "Frankfurt, Germany" | `frankfurt` |
+
+- Item 1: `-rest` got `+PONG` from the Key Value's internal host 4 times out of 4 (12:20–12:25 UTC, 0.01–0.11 s), and `-cli` got it 3 times out of 3 (12:26 UTC). The Key Value's pods carry `oregon` and the services' none, so this is the pair that timed out before.
+- Item 2: `-fra`'s TCP connect to the same host timed out after 20 s 4 times out of 4. The host resolved, so the network refused it, not DNS.
+- Item 2, the other way: the default Key Value was deleted (404) to free the workspace's one Free Key Value. `bex kv create --region frankfurt --plan free` then made `red-dca05tldeenc73d9r5jg` (`-kvfra`), which reads back `frankfurt`. `-fra` got `+PONG` from it 2 times out of 2, while `-rest` and `-cli` timed out 2 times out of 2 each (12:26–12:28 UTC).
+- Item 3: `bex pg create --plan free --confirm` with no `--region` made `dpg-dca06qlhb6ps73c5aclg` (`-pg`), which reads back `oregon` on REST, GraphQL and MCP. `hello-go`, created long before and never given a region, reads back `oregon` on the same three surfaces.
+  - The REST list `?region=oregon` keeps `-rest`, `-cli` and `hello-go`, and `?region=frankfurt` keeps only `-fra` (and `-kvfra` among the Key Values).
+  - GraphQL `generateBlueprint` over the five fixtures writes `region: oregon` for `-pg`, `-rest` and `-cli`, and `region: frankfurt` for `-fra` and `-kvfra`.
+- Deleted by recorded id at 12:26 (`-kv`) and 12:29 UTC (the other five). All six answer 404 on REST, the workspace's lists match its baseline apart from another run's fixture its own run deleted, and the fixtures' pods were terminating. Then `bex logout`, and the Kratos session was revoked with `qa-login.sh --logout`.
+
+## Unblock (2026-12-05, verified evidence, not a user decision)
+
+- **Affected:** t007, then t008; the definition of done's items 1, 2 and 4.
+- **Finding:** the gate `pin must carry 49cc7411d0` holds. The newest pin on `origin/main` is `85273133c8` (`chore(deploy): pin platform images to 5d12d65a8c7e`, 2026-12-05 11:00Z), and `git merge-base --is-ancestor 49cc7411d0 5d12d65a8c7e` succeeds.
+- **Status:** pending verification. A deployed pin is not proof that the definition of done holds on production.
+- **Remaining gates:** none. **Next:** t007 as the QA user in `bex-canary` (Free plans only; delete every fixture and log out), then t008.
 
 ## Source + Goal linkage
 
@@ -51,7 +86,7 @@ The production app cluster, every hosting namespace, at pin `34931b9411e2` (06:5
 - 11 of 89 hosting namespaces held a resource at the first pass. Every one of the 89 held w4/m712's policy set (`allow-same-namespace` plus an `allow-same-region-<region>` for `ohio`, `oregon`, `singapore` and `virginia`).
 - Pods carrying `app.bex.co/region`: 1 (the `virginia` App's), none `frankfurt` or `oregon`.
 - Namespaces holding an unstamped resource and a `frankfurt` one: **0**. So no pair that talks today loses its path: every unstamped pod moves together from `frankfurt`'s network to `oregon`'s, which no stamped pod is in, and the `virginia` App keeps its own network. Step 4 (block on the user) does not apply.
-- The decision is recorded in [w8/218](../../done/218.md) as a dated D7 amendment.
+- The decision is recorded in [w8/218](../218.md) as a dated D7 amendment.
 
 ## t004 — Render parity (2026-12-05)
 
@@ -70,4 +105,4 @@ A resource created without a region, read back on every surface. Verified by the
 | Private network | `oregon`'s, shared with the CLI's default Key Value | same | same | `store.TestUnstampedResourcesShareOregonsPrivateNetwork`, `store.TestConvergingFromTheFrankfurtDefaultDropsNoSharedPath` |
 
 - Render's contract, re-read 2026-12-05: the pinned OpenAPI (`lego/backend/internal/api/openapi/render-public-api-1.json`) `region` schema says `"default": "oregon"`; the Blueprint spec's "If omitted, the default value is `oregon`"; the pinned CLI's `kv create` still sends `oregon` with no `--region` (`lego/cli/kv_create_default_region_contract_test.go` records the body it sends, which the backend contract test replays).
-- Drift found, outside this milestone: a logs or metrics `region` filter keeps resources of every region (`savedsearch.ResolveScope` accepts any Render region "without dropping resources", and ADR018 calls Render's `multiple_regions` N/A on a single-region `BEX_REGION`), while since w9/105 resources read back different regions. Filed as [w8/426](../../done/426.md).
+- Drift found, outside this milestone: a logs or metrics `region` filter keeps resources of every region (`savedsearch.ResolveScope` accepts any Render region "without dropping resources", and ADR018 calls Render's `multiple_regions` N/A on a single-region `BEX_REGION`), while since w9/105 resources read back different regions. Filed as [w8/426](../426.md).
