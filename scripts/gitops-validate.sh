@@ -3540,22 +3540,24 @@ if [ "$operator_delete_shape_bypasses" -ne 9 ]; then
   echo "FAIL: operator workload admission has $operator_delete_shape_bypasses DELETE shape bypasses, want 9" >&2
   fail=1
 fi
-# w21/m409: the activator and drain-guard identities hold cluster-wide patch
-# rights that RBAC cannot narrow, so each is confined by its own policy; the
-# envtests (cmd/activator/admission_test.go, internal/drainguard/admission_test.go)
+# w21/m409: the activator, drain-guard and node-fence (w10/m779) identities hold
+# cluster-wide patch rights that RBAC cannot narrow, so each is confined by its
+# own policy; the envtests (cmd/activator/admission_test.go,
+# internal/drainguard/admission_test.go, internal/nodefence/admission_test.go)
 # prove what they deny, and this pins that the policies stay deployed and keep
 # their clauses.
 confined_write_objects="$(yq -N '
   select((.kind == "ValidatingAdmissionPolicy" or .kind == "ValidatingAdmissionPolicyBinding") and
-    (.metadata.name == "bex-activator-writes" or .metadata.name == "bex-drain-guard-writes")) |
+    (.metadata.name == "bex-activator-writes" or .metadata.name == "bex-drain-guard-writes" or
+     .metadata.name == "bex-node-fence-writes")) |
   [.kind, .metadata.name,
    .metadata.annotations."argocd.argoproj.io/sync-wave",
    (.spec.failurePolicy // ""),
    ((.spec.validationActions // []) | sort | join(","))] | join(":")' \
   - <<<"$BASE_RENDER" | sed '/^[[:space:]]*$/d' | sort)"
-expected_confined_write_objects=$'ValidatingAdmissionPolicy:bex-activator-writes:-3:Fail:\nValidatingAdmissionPolicy:bex-drain-guard-writes:-3:Fail:\nValidatingAdmissionPolicyBinding:bex-activator-writes:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-drain-guard-writes:-2::Audit,Deny'
+expected_confined_write_objects=$'ValidatingAdmissionPolicy:bex-activator-writes:-3:Fail:\nValidatingAdmissionPolicy:bex-drain-guard-writes:-3:Fail:\nValidatingAdmissionPolicy:bex-node-fence-writes:-3:Fail:\nValidatingAdmissionPolicyBinding:bex-activator-writes:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-drain-guard-writes:-2::Audit,Deny\nValidatingAdmissionPolicyBinding:bex-node-fence-writes:-2::Audit,Deny'
 [ "$confined_write_objects" = "$expected_confined_write_objects" ] || {
-  echo "FAIL: activator/drain-guard write admission policy/binding shape drifted" >&2
+  echo "FAIL: activator/drain-guard/node-fence write admission policy/binding shape drifted" >&2
   fail=1
 }
 for required_activator_guard in \
@@ -3580,6 +3582,21 @@ for required_drain_guard_clause in \
   "object.spec.template.metadata.?namespace.orValue('')"; do
   grep -qF "$required_drain_guard_clause" deploy/gitops/base/drain-guard-admission.yaml || {
     echo "FAIL: drain-guard admission lost '$required_drain_guard_clause'" >&2
+    fail=1
+  }
+done
+# The fence may taint only a node the node lifecycle controller reports
+# unreachable, and only with the taint and the mark together (w10/m779).
+for required_node_fence_clause in \
+  "request.userInfo.username == 'system:serviceaccount:bex-capi:bex-node-fence'" \
+  "variables.taints.filter(t, t.key != variables.oos) == variables.oldTaints.filter(t, t.key != variables.oos)" \
+  "request.operation == 'UPDATE' && request.?subResource.orValue('') == ''" \
+  "(!variables.wasFenced && !variables.wasMarked && variables.fenced && variables.marked &&" \
+  "variables.readyStatus == 'Unknown' &&" \
+  "(variables.wasFenced && variables.wasMarked && !variables.fenced && !variables.marked &&" \
+  "variables.oldLabels.all(k, k in variables.labels)"; do
+  grep -qF "$required_node_fence_clause" deploy/gitops/base/node-fence-admission.yaml || {
+    echo "FAIL: node-fence admission lost '$required_node_fence_clause'" >&2
     fail=1
   }
 done

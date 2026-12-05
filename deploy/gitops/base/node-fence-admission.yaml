@@ -1,0 +1,134 @@
+# Fail-closed write boundary for the node fence (w10/m779), which powers off
+# the server of a node that stopped answering and then marks the node out of
+# service (lego/operator/internal/nodefence, docs/runbooks/node-fence.md).
+#
+# Marking a node out of service makes Kubernetes delete its pods and detach
+# its volumes at once, which is safe only for a node whose server is off. RBAC
+# cannot say "this taint only", so whatever the fence's Role and ClusterRole
+# (lego/operator/config/node-fence/) grow into, the identity may:
+#
+#   - Nodes: add node.kubernetes.io/out-of-service=nodeshutdown:NoExecute with
+#     its node-fence.bex.co/fenced-at mark to a node the node lifecycle
+#     controller reports unreachable (Ready Unknown), or remove both from a
+#     node that is Ready again; nothing else, and no other taint;
+#   - Machines: add bex.co/node-joined=true, nothing else, and never remove it.
+#
+# Every other write by it, CREATE, DELETE and any subresource such as status
+# included, is denied. Only the
+# fence's own code checks that the server is off: the provider is outside the
+# cluster.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-node-fence-writes
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cluster.x-k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["machines", "machines/*"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["nodes", "nodes/*"]
+  matchConditions:
+    - name: node-fence-service-account
+      expression: request.userInfo.username == 'system:serviceaccount:bex-capi:bex-node-fence'
+  variables:
+    - name: oos
+      expression: "'node.kubernetes.io/out-of-service'"
+    - name: fencedAt
+      expression: "'node-fence.bex.co/fenced-at'"
+    - name: joined
+      expression: "'bex.co/node-joined'"
+    # Variables are evaluated lazily, and every use below sits behind
+    # sameMetadata (an UPDATE of the object itself, never of a subresource
+    # such as status) and a resource check, so the ones that read object or
+    # oldObject need no guards of their own.
+    - name: sameMetadata
+      expression: >-
+        request.operation == 'UPDATE' && request.?subResource.orValue('') == '' &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: oldLabels
+      expression: oldObject.metadata.?labels.orValue({})
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: oldAnnotations
+      expression: oldObject.metadata.?annotations.orValue({})
+    - name: taints
+      expression: object.spec.?taints.orValue([])
+    - name: oldTaints
+      expression: oldObject.spec.?taints.orValue([])
+    - name: fenced
+      expression: variables.taints.exists(t, t.key == variables.oos)
+    - name: wasFenced
+      expression: variables.oldTaints.exists(t, t.key == variables.oos)
+    - name: marked
+      expression: variables.fencedAt in variables.annotations
+    - name: wasMarked
+      expression: variables.fencedAt in variables.oldAnnotations
+    - name: readyStatus
+      expression: >-
+        oldObject.status.?conditions.orValue([]).exists(c, c.type == 'Ready')
+          ? oldObject.status.conditions.filter(c, c.type == 'Ready')[0].status : ''
+    # A Node may differ only in the out-of-service taint and the fence's mark,
+    # which come and go together: on an unreachable node that had neither, off
+    # a Ready node that had both. So the fence never adopts a taint someone
+    # else put on, nor lifts one. Every other taint, label, annotation and
+    # spec field stays.
+    - name: nodeWrite
+      expression: >-
+        request.resource.resource == 'nodes' &&
+        variables.sameMetadata &&
+        variables.labels == variables.oldLabels &&
+        variables.annotations.all(k, k == variables.fencedAt ||
+          (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.annotations[k])) &&
+        variables.oldAnnotations.all(k, k == variables.fencedAt || k in variables.annotations) &&
+        variables.taints.filter(t, t.key != variables.oos) == variables.oldTaints.filter(t, t.key != variables.oos) &&
+        object.spec.?unschedulable.orValue(false) == oldObject.spec.?unschedulable.orValue(false) &&
+        object.spec.?providerID.orValue('') == oldObject.spec.?providerID.orValue('') &&
+        object.spec.?podCIDR.orValue('') == oldObject.spec.?podCIDR.orValue('') &&
+        object.spec.?podCIDRs.orValue([]) == oldObject.spec.?podCIDRs.orValue([]) &&
+        has(object.spec.configSource) == has(oldObject.spec.configSource) &&
+        (!has(object.spec.configSource) || object.spec.configSource == oldObject.spec.configSource) &&
+        ((!variables.wasFenced && !variables.wasMarked && variables.fenced && variables.marked &&
+          variables.readyStatus == 'Unknown' &&
+          size(variables.taints.filter(t, t.key == variables.oos)) == 1 &&
+          variables.taints.filter(t, t.key == variables.oos).all(t, t.?value.orValue('') == 'nodeshutdown' && t.effect == 'NoExecute') &&
+          variables.annotations[variables.fencedAt].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$')) ||
+         (variables.wasFenced && variables.wasMarked && !variables.fenced && !variables.marked &&
+          variables.readyStatus == 'True'))
+    # A Machine may gain bex.co/node-joined=true and differ in nothing else.
+    - name: machineWrite
+      expression: >-
+        request.resource.resource == 'machines' &&
+        variables.sameMetadata &&
+        object.spec == oldObject.spec &&
+        variables.annotations == variables.oldAnnotations &&
+        variables.labels.all(k, k == variables.joined
+          ? variables.labels[k] == 'true'
+          : (k in variables.oldLabels && variables.oldLabels[k] == variables.labels[k])) &&
+        variables.oldLabels.all(k, k in variables.labels)
+  validations:
+    - expression: variables.nodeWrite || variables.machineWrite
+      reason: Forbidden
+      message: >-
+        the node fence may only mark an unreachable Node out of service (or lift
+        that from a Ready one) and label a Machine bex.co/node-joined=true
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-node-fence-writes
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-node-fence-writes
+  validationActions: [Deny, Audit]

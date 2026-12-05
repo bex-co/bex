@@ -124,10 +124,13 @@ spec:
     name: customImage
   - definitions:
     - jsonPatches:
+      # APPEND to extraArgs, as to files below: the KCP template carries the
+      # eviction tolerations of its own (w10/m779), which `add` on the list
+      # would replace.
       - op: add
-        path: /spec/template/spec/kubeadmConfigSpec/clusterConfiguration/apiServer/extraArgs
+        path: /spec/template/spec/kubeadmConfigSpec/clusterConfiguration/apiServer/extraArgs/-
         value:
-        - name: admission-control-config-file
+          name: admission-control-config-file
           value: /etc/kubernetes/kube-apiserver-admission-pss.yaml
       - op: add
         path: /spec/template/spec/kubeadmConfigSpec/clusterConfiguration/apiServer/extraVolumes
@@ -357,6 +360,14 @@ spec:
             - 127.0.0.1
             - 0.0.0.0
             - host.docker.internal
+            # Production's eviction clock (hetzner-caph/cluster.yaml): a pod on a
+            # NotReady or unreachable node is evicted after 45 s, not 300 s, so a
+            # node-loss drill here times what production does (w10/m779 t001).
+            extraArgs:
+            - name: default-not-ready-toleration-seconds
+              value: "45"
+            - name: default-unreachable-toleration-seconds
+              value: "45"
           scheduler:
             # Bin-pack (w1/m3): NodeResourcesFit MostAllocated — pods land on the
             # fullest node so empty nodes free up for autoscaler scale-down.

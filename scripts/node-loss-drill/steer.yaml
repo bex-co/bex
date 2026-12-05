@@ -1,0 +1,40 @@
+# Puts a real App's pods (label app.bex.co/app=@APP@ in namespace @NS@) on the
+# drill's nodes, preferring @NODE_A@, so a drill also covers what bex-api
+# records for it (server_hardware_failure). It edits those pods as they are
+# created; the operator's Deployment is untouched. Placeholders are replaced
+# by scripts/node-loss-drill.sh steer.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata: { name: bex-drill-steer }
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - { apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods] }
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: "@NS@" }
+    objectSelector:
+      matchLabels: { app.bex.co/app: "@APP@" }
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [
+            JSONPatch{op: "add", path: "/spec/tolerations/-", value: Object.spec.tolerations{key: "bex.co/drill", operator: "Exists", effect: "NoSchedule"}},
+            JSONPatch{op: "add", path: "/spec/affinity", value: Object.spec.affinity{nodeAffinity: Object.spec.affinity.nodeAffinity{
+              requiredDuringSchedulingIgnoredDuringExecution: Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution{
+                nodeSelectorTerms: [Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms{
+                  matchExpressions: [Object.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms.matchExpressions{
+                    key: "bex.co/drill", operator: "In", values: ["node-loss"]}]}]},
+              preferredDuringSchedulingIgnoredDuringExecution: [Object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution{
+                weight: 50, preference: Object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution.preference{
+                  matchExpressions: [Object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution.preference.matchExpressions{
+                    key: "kubernetes.io/hostname", operator: "In", values: ["@NODE_A@"]}]}}]}}}
+          ]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata: { name: bex-drill-steer }
+spec:
+  policyName: bex-drill-steer

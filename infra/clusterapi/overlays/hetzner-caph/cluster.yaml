@@ -1273,7 +1273,7 @@ spec:
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
 metadata:
-  name: bex-control-plane-unhealthy-5m
+  name: bex-control-plane-ready-10m
   namespace: bex-capi
 spec:
   clusterName: bex
@@ -1303,7 +1303,7 @@ spec:
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
 metadata:
-  name: bex-tenant-0-unhealthy-5m
+  name: bex-tenant-0-joining-ready-10m
   namespace: bex-capi
 spec:
   clusterName: bex
@@ -1316,7 +1316,10 @@ spec:
   selector:
     matchLabels:
       nodepool: bex-tenant-0
-  unhealthyConditions: # Ready 600s (t006): fresh nodes stay NotReady until CNI converges (pulls + cilium init retries) — 180s remediated healthy joins mid-bring-up
+    matchExpressions:
+      - key: bex.co/node-joined
+        operator: DoesNotExist
+  unhealthyConditions: # Ready 600s while joining (t006): fresh nodes stay NotReady until CNI converges (pulls + cilium init retries) — 180s remediated healthy joins mid-bring-up
     - status: Unknown
       timeout: 600s
       type: Ready
@@ -1327,7 +1330,36 @@ spec:
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
 metadata:
-  name: bex-tenant-burst-unhealthy-5m
+  # A node that was Ready and lost it (w10/m779): the node fence stamped its
+  # Machine bex.co/node-joined once it was Ready, so two minutes is enough.
+  # At most two at once, as the fence: more lost together is likelier the
+  # control plane losing them than the nodes failing, and rebooting them all
+  # would turn a network fault into an outage.
+  name: bex-tenant-0-joined-ready-2m
+  namespace: bex-capi
+spec:
+  clusterName: bex
+  maxUnhealthy: 2
+  remediationTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+    kind: HCloudRemediationTemplate
+    name: worker-remediation-request
+  selector:
+    matchLabels:
+      nodepool: bex-tenant-0
+      bex.co/node-joined: "true"
+  unhealthyConditions:
+    - status: Unknown
+      timeout: 120s
+      type: Ready
+    - status: "False"
+      timeout: 120s
+      type: Ready
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineHealthCheck
+metadata:
+  name: bex-tenant-burst-joining-ready-10m
   namespace: bex-capi
 spec:
   clusterName: bex
@@ -1340,7 +1372,10 @@ spec:
   selector:
     matchLabels:
       nodepool: bex-tenant-burst
-  unhealthyConditions:
+    matchExpressions:
+      - key: bex.co/node-joined
+        operator: DoesNotExist
+  unhealthyConditions: # 600s while joining, matching the siblings: a fresh node stays NotReady until CNI converges.
     - status: Unknown
       timeout: 600s
       type: Ready
@@ -1351,10 +1386,39 @@ spec:
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
 metadata:
+  # A node that was Ready and lost it (w10/m779): the node fence stamped its
+  # Machine bex.co/node-joined once it was Ready, so two minutes is enough.
+  # At most two at once, as the fence: more lost together is likelier the
+  # control plane losing them than the nodes failing, and rebooting them all
+  # would turn a network fault into an outage.
+  name: bex-tenant-burst-joined-ready-2m
+  namespace: bex-capi
+spec:
+  clusterName: bex
+  maxUnhealthy: 2
+  remediationTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+    kind: HCloudRemediationTemplate
+    name: worker-remediation-request
+  selector:
+    matchLabels:
+      nodepool: bex-tenant-burst
+      bex.co/node-joined: "true"
+  unhealthyConditions:
+    - status: Unknown
+      timeout: 120s
+      type: Ready
+    - status: "False"
+      timeout: 120s
+      type: Ready
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineHealthCheck
+metadata:
   # Same remediation contract the other two tenant pools carry, so the new node
   # is replaced if it stops being Ready rather than silently removing the very
   # headroom this pool exists to provide.
-  name: bex-tenant-lg-unhealthy-5m
+  name: bex-tenant-lg-joining-ready-10m
   namespace: bex-capi
 spec:
   clusterName: bex
@@ -1367,7 +1431,10 @@ spec:
   selector:
     matchLabels:
       nodepool: bex-tenant-lg
-  unhealthyConditions: # 600s, matching the siblings: a fresh node stays NotReady until CNI converges.
+    matchExpressions:
+      - key: bex.co/node-joined
+        operator: DoesNotExist
+  unhealthyConditions: # 600s while joining, matching the siblings: a fresh node stays NotReady until CNI converges.
     - status: Unknown
       timeout: 600s
       type: Ready
@@ -1378,8 +1445,37 @@ spec:
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
 metadata:
+  # A node that was Ready and lost it (w10/m779): the node fence stamped its
+  # Machine bex.co/node-joined once it was Ready, so two minutes is enough.
+  # At most two at once, as the fence: more lost together is likelier the
+  # control plane losing them than the nodes failing, and rebooting them all
+  # would turn a network fault into an outage.
+  name: bex-tenant-lg-joined-ready-2m
+  namespace: bex-capi
+spec:
+  clusterName: bex
+  maxUnhealthy: 2
+  remediationTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+    kind: HCloudRemediationTemplate
+    name: worker-remediation-request
+  selector:
+    matchLabels:
+      nodepool: bex-tenant-lg
+      bex.co/node-joined: "true"
+  unhealthyConditions:
+    - status: Unknown
+      timeout: 120s
+      type: Ready
+    - status: "False"
+      timeout: 120s
+      type: Ready
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineHealthCheck
+metadata:
   # Same remediation contract as the other tenant pools (w2/m250).
-  name: bex-tenant-xl-unhealthy-5m
+  name: bex-tenant-xl-joining-ready-10m
   namespace: bex-capi
 spec:
   clusterName: bex
@@ -1392,7 +1488,10 @@ spec:
   selector:
     matchLabels:
       nodepool: bex-tenant-xl
-  unhealthyConditions: # 600s, matching the siblings: a fresh node stays NotReady until CNI converges.
+    matchExpressions:
+      - key: bex.co/node-joined
+        operator: DoesNotExist
+  unhealthyConditions: # 600s while joining, matching the siblings: a fresh node stays NotReady until CNI converges.
     - status: Unknown
       timeout: 600s
       type: Ready
@@ -1403,8 +1502,37 @@ spec:
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
 metadata:
+  # A node that was Ready and lost it (w10/m779): the node fence stamped its
+  # Machine bex.co/node-joined once it was Ready, so two minutes is enough.
+  # At most two at once, as the fence: more lost together is likelier the
+  # control plane losing them than the nodes failing, and rebooting them all
+  # would turn a network fault into an outage.
+  name: bex-tenant-xl-joined-ready-2m
+  namespace: bex-capi
+spec:
+  clusterName: bex
+  maxUnhealthy: 2
+  remediationTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+    kind: HCloudRemediationTemplate
+    name: worker-remediation-request
+  selector:
+    matchLabels:
+      nodepool: bex-tenant-xl
+      bex.co/node-joined: "true"
+  unhealthyConditions:
+    - status: Unknown
+      timeout: 120s
+      type: Ready
+    - status: "False"
+      timeout: 120s
+      type: Ready
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineHealthCheck
+metadata:
   # Same remediation contract as the other tenant pools (w2/m250).
-  name: bex-tenant-xxl-unhealthy-5m
+  name: bex-tenant-xxl-joining-ready-10m
   namespace: bex-capi
 spec:
   clusterName: bex
@@ -1417,12 +1545,44 @@ spec:
   selector:
     matchLabels:
       nodepool: bex-tenant-xxl
-  unhealthyConditions: # 600s, matching the siblings: a fresh node stays NotReady until CNI converges.
+    matchExpressions:
+      - key: bex.co/node-joined
+        operator: DoesNotExist
+  unhealthyConditions: # 600s while joining, matching the siblings: a fresh node stays NotReady until CNI converges.
     - status: Unknown
       timeout: 600s
       type: Ready
     - status: "False"
       timeout: 600s
+      type: Ready
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineHealthCheck
+metadata:
+  # A node that was Ready and lost it (w10/m779): the node fence stamped its
+  # Machine bex.co/node-joined once it was Ready, so two minutes is enough.
+  # At most two at once, as the fence: more lost together is likelier the
+  # control plane losing them than the nodes failing, and rebooting them all
+  # would turn a network fault into an outage.
+  name: bex-tenant-xxl-joined-ready-2m
+  namespace: bex-capi
+spec:
+  clusterName: bex
+  maxUnhealthy: 2
+  remediationTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+    kind: HCloudRemediationTemplate
+    name: worker-remediation-request
+  selector:
+    matchLabels:
+      nodepool: bex-tenant-xxl
+      bex.co/node-joined: "true"
+  unhealthyConditions:
+    - status: Unknown
+      timeout: 120s
+      type: Ready
+    - status: "False"
+      timeout: 120s
       type: Ready
 ---
 apiVersion: controlplane.cluster.x-k8s.io/v1beta1
@@ -2285,7 +2445,7 @@ spec:
 apiVersion: cluster.x-k8s.io/v1beta1
 kind: MachineHealthCheck
 metadata:
-  name: bex-platform-unhealthy-5m
+  name: bex-platform-joining-ready-10m
   namespace: bex-capi
 spec:
   clusterName: bex
@@ -2298,10 +2458,42 @@ spec:
   selector:
     matchLabels:
       nodepool: bex-platform
-  unhealthyConditions: # Ready 600s (t006): fresh nodes stay NotReady until CNI converges (pulls + cilium init retries) — 180s remediated healthy joins mid-bring-up
+    matchExpressions:
+      - key: bex.co/node-joined
+        operator: DoesNotExist
+  unhealthyConditions: # Ready 600s while joining (t006): fresh nodes stay NotReady until CNI converges (pulls + cilium init retries) — 180s remediated healthy joins mid-bring-up
     - status: Unknown
       timeout: 600s
       type: Ready
     - status: "False"
       timeout: 600s
+      type: Ready
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachineHealthCheck
+metadata:
+  # A node that was Ready and lost it (w10/m779): the node fence stamped its
+  # Machine bex.co/node-joined once it was Ready, so two minutes is enough.
+  # At most two at once, as the fence: more lost together is likelier the
+  # control plane losing them than the nodes failing, and rebooting them all
+  # would turn a network fault into an outage.
+  name: bex-platform-joined-ready-2m
+  namespace: bex-capi
+spec:
+  clusterName: bex
+  maxUnhealthy: 2
+  remediationTemplate:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+    kind: HCloudRemediationTemplate
+    name: worker-remediation-request
+  selector:
+    matchLabels:
+      nodepool: bex-platform
+      bex.co/node-joined: "true"
+  unhealthyConditions:
+    - status: Unknown
+      timeout: 120s
+      type: Ready
+    - status: "False"
+      timeout: 120s
       type: Ready

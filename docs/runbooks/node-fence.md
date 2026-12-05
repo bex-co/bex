@@ -1,0 +1,89 @@
+# Runbook: node fence (a node that fails outright)
+
+**What it is:** `bex-capi/bex-node-fence` watches every node of the serving, build and platform pools. When one is unreachable (Ready `Unknown` under the node lifecycle controller's `node.kubernetes.io/unreachable` taint) and its kubelet has not renewed its Lease in `kube-node-lease` for 30 s, it powers the server off through the Hetzner Cloud API, waits for Hetzner to report the server `off`, and only then taints the node `node.kubernetes.io/out-of-service=nodeshutdown:NoExecute`. Kubernetes then deletes the node's pods and detaches its volumes at once, so Key Value, Postgres, Zot and disk-backed services start on another node within a few minutes instead of waiting for CAPI to delete the Machine. It lifts the taint when the node is Ready again. It also labels each Machine `bex.co/node-joined=true` once its node has been Ready, which moves the Machine from its pool's `*-joining-ready-10m` MachineHealthCheck to the `*-joined-ready-2m` one. Design: [ADR004 § A node that fails outright](../ADR004-app-deployment.md#a-node-that-fails-outright-w10m779). Security review: [ADR127](../ADR127-security-review-node-fence.md). Board: `w10/m779`.
+
+## The one rule
+
+**Never taint a node out of service whose server may still be running.** The taint detaches its volumes and lets another node mount them. A server that is still running keeps writing to them, and two writers corrupt the disk. The fence checks that the server is off before it taints, every time. Do the same by hand:
+
+```bash
+hcloud server describe <server-id> -o format='{{.Status}}'   # must print: off
+```
+
+## What you will see when a node fails
+
+- The node goes `NotReady` about 50 s after the server stopped answering.
+- 30 s later the fence logs `powering off the unreachable node's server`, then `the server is off; marked the node out of service so its pods and volumes move`.
+- The node carries the taint and `node-fence.bex.co/fenced-at: <time>`.
+- Its pods are deleted (their `DisruptionTarget` reason is `DeletionByTaintManager` or `DeletionByPodGC`), and the services' `server_hardware_failure` events are recorded as before.
+- About 2 minutes after the node went unreachable, the `*-joined-ready-2m` MachineHealthCheck asks CAPH to reboot it. If the server comes back, the node turns Ready and the fence lifts its taint (`the node is Ready again; lifted the fence`). If not, CAPI replaces the Machine.
+
+```bash
+kubectl -n bex-capi logs deploy/bex-node-fence --since=1h
+kubectl get nodes -o custom-columns=NAME:.metadata.name,FENCED:.metadata.annotations.node-fence\\.bex\\.co/fenced-at,TAINTS:.spec.taints[*].key
+kubectl -n bex-capi get machines -L nodepool,bex.co/node-joined
+```
+
+## When it does not act
+
+- **`BexNodeFenceAwaitingPowerOff`.** Hetzner has not confirmed the power-off for 2 minutes. The log names the node and the API error. Check the token (`bex-capi/hetzner`, key `hcloud`) and Hetzner's status page. Once `hcloud server describe` says `off`, the fence taints on its next pass. Never taint by hand while it says anything else.
+- **`BexNodeFenceProviderUnreachable`.** The fence checks its token every 10 minutes (`GET /servers`), and Hetzner has refused it, or been unreachable, for 20. Until it works, a failed node is never fenced. Check `bex-capi/hetzner` (key `hcloud`): CAPH uses the same token, so a revoked one breaks CAPH as well.
+- **`BexNodeFenceRefusing`, `too_many_unreachable`.** More than two covered nodes, or more than half of them, are Ready `Unknown` at once. That is likelier the control plane or the network losing the nodes than the nodes failing, and powering them all off would turn a network fault into an outage. Fix the control plane or network first. If the nodes really are gone, power each server off with `hcloud server poweroff`, confirm `off`, and the fence taints them (or taint by hand, after the same check).
+- **`provider_id_mismatch`.** The node's `spec.providerID` is not its Machine's. The fence powers off only servers CAPI created for a covered pool, so a node object alone can never point it at a server. Investigate the node before anything else.
+- **`unknown_provider`.** The node is not a Hetzner Cloud server.
+- **`no_lease`.** The node has no Lease in `kube-node-lease`, so nothing proves its kubelet silent.
+
+A kubelet that renews its Lease is alive, whatever the node's status says, so the fence starts its 30 s wait again at each renewal. Hetzner's API allows 3,600 requests an hour for the whole project, shared with CAPH, the CCM and the CSI driver, so the fence checks an unconfirmed power-off less and less often (every minute after two minutes) and waits out a 429.
+
+The fence never covers the control plane (etcd quorum recovers on its own path) or `bex-sandbox`, whose sandboxes ride out a 300 s node stall on purpose.
+
+## If the fence is down
+
+Nothing is tainted and no Machine is stamped. A failed node's stateless services still move after 45 s. Its stateful ones wait for CAPI to replace the Machine, as before m779. A Machine created while the fence is down stays on the 10-minute joining check, which is the safe default. Restore it first:
+
+```bash
+kubectl -n bex-capi rollout status deploy/bex-node-fence
+```
+
+It is configured by environment variables, `BEX_NODE_FENCE_<FLAG>` for each flag of `/node-fence` (`BEX_NODE_FENCE_MACHINE_SELECTOR`, for example), never by arguments: Argo applies the manifest before the image it names is pinned.
+
+To disarm it, scale it to zero. Labels already stamped stay, so those Machines keep the 2-minute check:
+
+```bash
+kubectl -n bex-capi scale deploy/bex-node-fence --replicas=0
+```
+
+## What the identity can do
+
+`system:serviceaccount:bex-capi:bex-node-fence` holds, in `lego/operator/config/node-fence/`:
+
+- a Role in `bex-capi`: Machines get/list/watch/patch, its own leader Lease, events;
+- a Role in `kube-node-lease`: Leases get;
+- a ClusterRole: nodes get/list/watch/patch;
+- no Secrets. The kubelet mounts the `hcloud` key of `bex-capi/hetzner`, CAPH's own credential, at `/var/run/secrets/hcloud/token`.
+
+The fail-closed policy `bex-node-fence-writes` (`deploy/gitops/base/node-fence-admission.yaml`) narrows every write to:
+
+- adding the out-of-service taint with its `fenced-at` mark to a node whose Ready is `Unknown` and that had neither, or removing both from a node whose Ready is `True` and that had both;
+- adding `bex.co/node-joined=true` to a Machine;
+- never a subresource such as status.
+
+Check it with:
+
+```bash
+kubectl auth can-i get secret/hetzner -n bex-capi --as=system:serviceaccount:bex-capi:bex-node-fence      # no
+kubectl cordon <n> --as=system:serviceaccount:bex-capi:bex-node-fence --dry-run=server                    # denied
+kubectl taint node <ready-node> node.kubernetes.io/out-of-service=nodeshutdown:NoExecute \
+  --as=system:serviceaccount:bex-capi:bex-node-fence --dry-run=server                                     # denied
+```
+
+## Drilling it locally
+
+`scripts/node-loss-drill.sh` kills a worker of the local CAPD cluster and times each kind back. Run the fence from the host against it, covering only the drill's nodes:
+
+```bash
+cd lego/operator && go run ./cmd/node-fence --provider=docker --kubeconfig ../../infra/local/bex.kubeconfig \
+  --capi-kubeconfig ../../infra/local/bex-mgmt.kubeconfig --machine-namespace default \
+  --machine-selector '!cluster.x-k8s.io/control-plane' --node-selector bex.co/drill=node-loss \
+  --metrics-bind-address 0 --health-probe-bind-address 0
+```

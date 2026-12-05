@@ -34,6 +34,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	"github.com/bex-co/bex/lego/operator/internal/capi"
 )
 
 const (
@@ -52,14 +54,14 @@ func testScheme(t *testing.T) *runtime.Scheme {
 	if err := clientgoscheme.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
-	s.AddKnownTypeWithName(MachineGVK, &unstructured.Unstructured{})
-	s.AddKnownTypeWithName(MachineGVK.GroupVersion().WithKind("MachineList"), &unstructured.UnstructuredList{})
+	s.AddKnownTypeWithName(capi.MachineGVK, &unstructured.Unstructured{})
+	s.AddKnownTypeWithName(capi.MachineGVK.GroupVersion().WithKind("MachineList"), &unstructured.UnstructuredList{})
 	return s
 }
 
 // machine is a tenant-pool Machine on node (none for ""), shaped by opts.
 func machine(node string, opts ...func(*unstructured.Unstructured)) *unstructured.Unstructured {
-	m := NewMachine()
+	m := capi.NewMachine()
 	m.SetNamespace(capiNS)
 	m.SetName(machName)
 	m.SetLabels(map[string]string{"nodepool": "bex-tenant-0"})
@@ -205,7 +207,7 @@ func (f *fixture) reconcileNode(t *testing.T) ctrl.Result {
 
 func (f *fixture) machine(t *testing.T) *unstructured.Unstructured {
 	t.Helper()
-	m := NewMachine()
+	m := capi.NewMachine()
 	if err := f.r.Machines.Get(context.Background(), types.NamespacedName{Namespace: capiNS, Name: machName}, m); err != nil {
 		t.Fatal(err)
 	}

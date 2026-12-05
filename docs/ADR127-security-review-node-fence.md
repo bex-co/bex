@@ -1,0 +1,57 @@
+# ADR127: Security review — the node fence's power-off credential and taint rights
+
+- **Status**: Accepted (2026-12-05, w10/m779 t005)
+- **Trigger**: w10/m779 adds `bex-node-fence` ([ADR004 § A node that fails outright](ADR004-app-deployment.md#a-node-that-fails-outright-w10m779)). It holds a credential that can power off any server of the Hetzner project, and it can make Kubernetes delete a node's pods and detach its volumes at once. It also shortens the MachineHealthCheck of every Machine it labels joined, from 600 s to 120 s.
+- **Lineage**: the platform-identity reviews after drain-guard's (w1/m186, [runbooks/drain-guard.md](runbooks/drain-guard.md)), whose pattern it follows: its own ServiceAccount, never the operator's, and a fail-closed admission policy over every write RBAC cannot narrow. The previous review in the chain is [ADR126](ADR126-security-review-agent-session-terminal.md).
+
+## Scope
+
+- `lego/operator/internal/nodefence/` (the fence, the joined stamp, the hcloud and docker providers, metrics) and `lego/operator/cmd/node-fence/`.
+- `lego/operator/config/node-fence/`: the ServiceAccount, Roles, ClusterRole and Deployment in `bex-capi`, which mounts the `hcloud` key of `bex-capi/hetzner`.
+- `deploy/gitops/base/node-fence-admission.yaml`.
+- The split MachineHealthChecks in `infra/clusterapi/overlays/hetzner-caph/cluster.yaml`.
+
+An independent reviewer read the change first. Its nine findings are below with their fixes, after the attack paths checked during the design.
+
+## What changed in the trust model
+
+Before, no bex identity could power a server off, and nothing in the cluster could make Kubernetes give up on a node's pods before CAPI deleted the node.
+
+Now one identity can do both, under these conditions:
+
+- The power-off reaches only a server that CAPI created for a covered pool, and only after that node's kubelet has been silent for the whole wait.
+- The taint lands only on a node whose server Hetzner reports `off`.
+
+The credential is CAPH's own Hetzner token. The same token is already held by CAPH and the CCM on the control plane, and by the CSI controller in `kube-system`. The fence reads it from a kubelet-mounted file, and its identity has no right to read any Secret.
+
+## Verdicts
+
+| # | Attack or failure | Verdict | Evidence |
+| --- | --- | --- | --- |
+| 1 | A Node object, made or edited by someone, points the fence at another server (a control-plane server, the infra cluster, another tenant's node) | Blocked | `spec.providerID` can be set once and never changed. NodeRestriction lets a kubelet write only its own Node. The fence powers off only a node that a covered Machine names in `status.nodeRef` with the same `spec.providerID`, and re-checks it on a live read (`TestFenceLeavesAloneWhatItMustNotPowerOff`: "a node whose providerID is not its Machine's", "a control-plane node no covered Machine names", "a node of an uncovered pool") |
+| 2 | A compromised kubelet (a breakout on one node) gets other servers powered off | Blocked | as in 1, its own Node is the only one it can write, and its own server is the only one it can get powered off, which harms only itself |
+| 3 | The fence taints a node whose server still runs, so two servers write one volume | Blocked | only Hetzner's `off` confirms, read just before the taint. A refused power-off, an unreadable status, a token for another project, or a server Hetzner does not know never does (`TestUnconfirmedPowerOffNeverTaints`, `TestHCloudOnlyOffConfirms`). The taint carries the node's resourceVersion, and admission refuses it on a node whose Ready is not `Unknown` |
+| 4 | CAPH, or the health check's Reboot, powers the server back on around the taint | Not a gap | an `off` reading means the server went through a power cycle, which ended the old writers. A kubelet that comes back starts none of the deleted pods. A taint that races the kubelet's return fails on the resourceVersion or on the Ready rule |
+| 5 | A control-plane or network fault makes many nodes look dead, and the fence powers them all off | Bounded | it acts only while at most two covered nodes, and at most half of them, are Ready `Unknown` (`TestTooManyUnreachableHoldsTheFence`); `BexNodeFenceRefusing` pages |
+| 6 | The token leaks through logs, errors or metrics | Not a gap | errors carry the method, the path and Hetzner's error code and message, never a header; the token is read from the file for each call and never logged; Go drops `Authorization` on a cross-host redirect |
+| 7 | The fence is down or crash-loops | Fails safe | nothing is tainted and no Machine is stamped. Stateful services wait for CAPI as before m779, and a new Machine stays on the 10-minute check |
+
+## Findings of the independent review
+
+| # | Finding | Severity | Resolution |
+| --- | --- | --- | --- |
+| F1 | The wait was measured from the Ready condition's `lastTransitionTime`, which anyone who can patch `nodes/status` can forge on a healthy node | Medium | **Fixed.** The wait now counts from the fence's own first sighting, and only while the node's Lease in `kube-node-lease` stays unchanged. Only the node's own kubelet renews that Lease, every 10 s. A renewal starts the wait again, so a forged status never outlasts a live kubelet (`TestARenewedLeaseRestartsTheWait`). A node with no Lease is never powered off (`TestANodeWithoutALeaseIsNotPoweredOff`). The fence reads Leases there and nothing else |
+| F2 | A server that never reads `off` was polled every 2 s and asked to power off every 15 s, enough to use up the project's 3,600 requests per hour that CAPH, the CCM and the CSI driver share | Medium | **Fixed.** It is checked every 2 s for 30 s, every 10 s until two minutes, then every minute. The power-off is asked every 15 s, then every minute after two minutes (`TestAnUnconfirmedPowerOffBacksOff`). A 429 is waited out until `RateLimit-Reset`, at most 5 minutes (`TestHCloudRateLimit`, `TestARateLimitIsWaitedOut`) |
+| F3 | The 2-minute health checks kept `maxUnhealthy: 100%`, so a partition longer than 120 s would reboot every joined worker | Medium | **Fixed.** Each `*-joined-ready-2m` check has `maxUnhealthy: 2`, the fence's own bound. `scripts/clusterapi-validate.sh` holds it, and its self-test proves the red case |
+| F4 | A power-state read that failed on the first try left the awaiting gauge at 0, so `BexNodeFenceAwaitingPowerOff` stayed silent | Low | **Fixed.** A node counts as awaiting before the first read (`TestAwaitingIsCountedBeforeTheFirstRead`) |
+| F5 | The census counted only nodes carrying the unreachable taint, which the node lifecycle controller stops adding once most of a zone is down | Low | **Fixed.** It counts every covered node whose Ready is `Unknown`, tainted or not (`TestTooManyUnreachableHoldsTheFence`, "one tainted of three Unknown"). A joining node, Ready `False`, does not count |
+| F6 | The admission policy matched `nodes` and `machines` but not their subresources | Low | **Fixed for the fence.** It matches `nodes/*` and `machines/*` and allows only writes without a subresource ("a status write" cases). drain-guard's policy has the same gap, and its RBAC grants no subresource: **residual, owner drain-guard** (`deploy/gitops/base/drain-guard-admission.yaml`) |
+| F7 | The identity could add its mark to an out-of-service taint someone else put on, and lift that taint later | Informational | **Fixed.** The taint and the mark can only be added together, to a node that had neither, and only removed together, from a node that had both ("adopt a taint someone else put on", "lift a taint someone else put on") |
+| F8 | The token gives full control of the project: delete servers and volumes, or reach a control-plane server through rescue mode | Accepted residual | the same value is already on the platform pool in `kube-system/hcloud` for the CSI controller, so the fence exposes it to no new class of node. The pod runs non-root on a read-only root filesystem, with every capability dropped, under RuntimeDefault seccomp, with only the `hcloud` key projected at `0440`. `--hcloud-endpoint` must be `https`. Two items stay open. **Owner w10/m779 t007:** restrict the pod's egress to `api.hetzner.cloud:443` and the API server with a Cilium policy, which the Calico mock cannot test, so it is verified on production. **Owner the user:** a separate token in the same project, which could be revoked on its own (optional) |
+| F9 | The Lease rule covered every Lease in `bex-capi`; anti-affinity was only preferred; the runbook linked this ADR before it existed | Informational | **Fixed.** get, update and patch are limited to the Lease `bex-node-fence`; the replicas never share a node; this ADR exists |
+
+## Residuals
+
+- drain-guard's admission policy does not match subresources (F6). Its RBAC grants none, so the gap only matters if its Role grows. Owner: drain-guard.
+- The fence's egress is not yet restricted to Hetzner's API and the API server (F8). Owner: w10/m779 t007, on production.
+- The fence uses CAPH's project-wide token rather than a token of its own (F8). Owner: the user, optional.

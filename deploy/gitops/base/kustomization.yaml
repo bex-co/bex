@@ -63,6 +63,7 @@ resources:
   - operator-pod-label-admission.yaml # API-server CEL guard: the operator may relabel a pod's network-isolation and environment-id labels and nothing else (w8/m136, w3/055)
   - operator-alias-admission.yaml # API-server CEL guard: only exact App-owned static/maintenance ExternalName aliases may exist in tenant namespaces (w7/m54)
   - drain-guard-admission.yaml # API-server CEL guard: drain-guard may only set its CAPI pre-drain hook, cordon, and mark an App template for evacuation (w1/m186)
+  - node-fence-admission.yaml # API-server CEL guard: the node fence may only mark an unreachable node out of service, lift that from a Ready one, and label a Machine joined (w10/m779)
   - activator-admission.yaml # API-server CEL guard: the activator may only set its two wake annotations on an App and raise a Deployment from zero to one replica (w21/m409)
   - sandbox-pod-admission.yaml # API-server guard: every sandbox Pod must retain gVisor/placement/token invariants (w3/m35)
 

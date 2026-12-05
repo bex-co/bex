@@ -332,6 +332,20 @@ d="$(fixture image-proxy-on-platform)"
 yq -i '(select(.kind=="KubeadmConfigTemplate" and .metadata.name=="bex-platform") | .spec.template.spec.preKubeadmCommands) += ["systemctl start --no-block bex-image-proxy-activate.service"]' "$d/cluster.yaml"
 assert "platform template must not depend on tenant image-pull proxy" 1 "$d" "KubeadmConfigTemplate/bex-platform must NOT depend on the tenant image-pull proxy"
 
+# ── RED (w10/m779): a joined node is remediated in 2 minutes, a joining one in 10 ──
+d="$(fixture joined-check-slow)"
+yq -i '(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-tenant-0-joined-ready-2m") | .spec.unhealthyConditions[].timeout) = "600s"' "$d/cluster.yaml"
+assert "a joined check that waits 600s" 1 "$d" "bex-tenant-0's MachineHealthChecks are not the joining/joined split"
+d="$(fixture joined-check-unbounded)"
+yq -i '(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-tenant-xl-joined-ready-2m") | .spec.maxUnhealthy) = "100%"' "$d/cluster.yaml"
+assert "a joined check that reboots a whole pool at once" 1 "$d" "bex-tenant-xl's MachineHealthChecks are not the joining/joined split"
+d="$(fixture joining-check-overlaps)"
+yq -i 'del(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-platform-joining-ready-10m") | .spec.selector.matchExpressions)' "$d/cluster.yaml"
+assert "a joining check that also selects joined Machines" 1 "$d" "bex-platform's MachineHealthChecks are not the joining/joined split"
+d="$(fixture retired-check)"
+yq -i '(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-control-plane-ready-10m") | .metadata.name) = "bex-control-plane-unhealthy-5m"' "$d/cluster.yaml"
+assert "a retired MachineHealthCheck name" 1 "$d" "retired MachineHealthCheck names are back"
+
 # ── GREEN: the real tree, with no overrides at all ───────────────────────────
 if "$SCRIPT" >/dev/null 2>&1; then
   echo "ok: real tree passes end-to-end"

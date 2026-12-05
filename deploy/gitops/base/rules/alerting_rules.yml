@@ -147,6 +147,39 @@ groups:
           summary: "Node {{ $labels.node }} is NotReady"
           description: "A worker node has been NotReady for >5m. Debug: kubectl describe node {{ $labels.node }}; kubectl get pods -A --field-selector spec.nodeName={{ $labels.node }}"
 
+      # The node fence (w10/m779, docs/runbooks/node-fence.md) moves a dead
+      # node's stateful services only once Hetzner confirms its server off.
+      # Until then they stay down, so a power-off still unconfirmed 2m after
+      # the fence asked, or a fence that declines to act, pages.
+      - alert: BexNodeFenceAwaitingPowerOff
+        expr: max(bex_node_fence_awaiting_power_off_nodes) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The node fence cannot confirm an unreachable node's server off"
+          description: "A covered node has been unreachable for over 2.5 minutes and Hetzner has not reported its server off, so the fence has not marked it out of service: its Key Value, Postgres, Zot and disk-backed services stay down until it does or CAPI replaces the Machine. The fence's log names the node and the Hetzner API error: kubectl -n bex-capi logs deploy/bex-node-fence. Never taint a node out of service by hand before its server is off. Runbook: docs/runbooks/node-fence.md"
+
+      - alert: BexNodeFenceRefusing
+        expr: sum by (reason) (increase(bex_node_fence_refusals_total[10m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "The node fence declined to act on an unreachable node ({{ $labels.reason }})"
+          description: "A covered node is unreachable and the fence will not power it off. too_many_unreachable: more than two covered nodes, or more than half of them, are unreachable at once, which looks like the control plane losing the nodes; check the control plane and network before anything else. provider_id_mismatch: the node's providerID is not its Machine's. unknown_provider: the server is not a Hetzner Cloud server. no_lease: the node has no Lease in kube-node-lease, so nothing proves it silent. Its stateful services stay down until it answers or CAPI replaces the Machine. Log: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md"
+
+      # The fence checks its Hetzner token every 10 minutes, so a revoked or
+      # rotated-away token pages before a node needs it. Only the leader
+      # checks; a standby reports 0, hence max.
+      - alert: BexNodeFenceProviderUnreachable
+        expr: max(bex_node_fence_provider_reachable) == 0
+        for: 20m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The node fence cannot use its Hetzner token"
+          description: "Hetzner refused the node fence's credential (bex-capi/hetzner, key hcloud) at its last two checks, or the API was unreachable. Until it works, a node that fails outright keeps its Key Value, Postgres, Zot and disk-backed services down until CAPI replaces it. The log names the error: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md"
+
       # etcd members (w7/m160), scraped per control-plane node through
       # deploy/gitops/charts/etcd-metrics. Telemetry loss and etcd health
       # are separate alerts: a member we cannot scrape is

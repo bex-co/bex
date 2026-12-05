@@ -664,6 +664,106 @@ drain-guard watches the workload cluster's Nodes. When the taint lands on a guar
 
 **Tenant visibility (`w4/m504`, 2026-11-19).** When a non-`Recreate` App Deployment gains a new `drain-guard.bex.co/evacuated-from` value, the App reconciler records the transition on `App.status.platformRedeploy` (keyed by node and Deployment generation; trigger `node_replacement` for a CAPI Machine roll or `node_consolidation` when the node carries `ToBeDeletedByClusterAutoscaler`), and ends it once that generation's rollout completes or the old pod is gone after hold expiry. The control-plane reconciler projects it into idempotent `zero_downtime_redeploy_started` and `zero_downtime_redeploy_ended` service events on REST, GraphQL, MCP, outbound webhooks and the dashboard. Disk-attached (`Recreate`) services record neither.
 
+## A node that fails outright (w10/m779)
+
+Render: when a node fails, Render "automatically moves affected services to new instances, but this can take a few minutes" ([uptime-best-practices](https://render.com/docs/uptime-best-practices)). A node that is drained or consolidated hands its services over first (the section above). A node that stops outright cannot: a power cut, a kernel hang or a lost host gives no warning.
+
+### What happens without a fence
+
+The node lifecycle controller marks a node unreachable (Ready `Unknown`) once its kubelet has missed heartbeats for 50 s, and evicts its pods 45 s later (production's `default-unreachable-toleration-seconds`). Evicting cannot finish deleting them: the kubelet that would confirm their end is gone, so they stay `Terminating`. What happens next depends on the kind:
+
+- **Web services, private services, background workers.** Their ReplicaSet does not count a terminating pod, so the replacement starts on another node at once.
+- **Key Value and the Zot registry.** A StatefulSet never runs two pods of one identity, so it waits for the old pod to be gone.
+- **Postgres.** CloudNativePG waits for its instance pod in the same way. A highly available cluster fails over to its standby instead.
+- **Disk-backed services.** The replacement starts but cannot mount the disk: the `ReadWriteOnce` volume stays attached to the dead node (Multi-Attach) while its old pod exists.
+
+The old pods go only when the Node object does, that is when CAPI deletes the Machine. In production that means: the MachineHealthCheck waits 600 s, CAPH's Reboot remediation waits up to 180 s, and then the Machine's drain waits for every evicted pod's deletion time plus 5 minutes. CloudNativePG gives its pods a 1800 s grace period, so a node that ran a Postgres instance is not deleted for about 35 minutes after its pods were evicted, and every stateful service on it waits as long.
+
+**Measured on the mock cluster (2026-12-05, `scripts/node-loss-drill.sh`, CAPD on Kubernetes v1.36.1 with production's 45 s tolerations).** The drill kills a worker's container (SIGKILL, no drain) under one of each kind, on attachable network volumes that behave as Hetzner's do (below). Times are from the kill:
+
+| kind | serving again | what it waited for |
+| --- | --- | --- |
+| HA Postgres (two instances) | 72 s | CloudNativePG promoted the standby on the other node |
+| background worker | 95 s | eviction at 93 s (Unknown at 46 s, plus 45 s); the replacement started at once |
+| web service | 98 s | the same |
+| disk-backed service | 39 min 11 s | Multi-Attach: the volume stayed attached to the dead node until its Node was deleted, then 6 more minutes |
+| Zot registry | 39 min 46 s | the old pod stayed `Terminating` until the Node was deleted, then the same volume wait |
+| Key Value | 40 min 0 s | the same |
+| single-instance Postgres | 41 min 16 s | the same, plus Postgres' own start |
+
+The health check deleted the Machine at 348 s, after the mock's 300 s, but its drain then waited for the two Postgres pods. Their deletion times lay 1800 s after their eviction, CloudNativePG's grace period, and an unreachable node's drain skips a pod only 5 minutes past that. The Node went at about 32 minutes. The attach/detach controller then waited its 6-minute maximum for an unmount that a gone node can never report, before it detached the volumes. At no sampled moment was a volume attached to two nodes.
+
+On production the same failure costs as much or more: 600 s of health check and up to 180 s of Reboot before CAPI deletes the Machine, the same 1800 s grace plus 5 minutes for any Postgres instance on the node, then the same 6 minutes for the volumes. A node with no Postgres instance on it holds its stateful services about 20 minutes instead. When the dead node is the platform node that runs Zot, every image pull in the cluster waits as long.
+
+### The fence
+
+`bex-node-fence` (`lego/operator/cmd/node-fence`, `internal/nodefence`) uses Kubernetes' non-graceful node shutdown (GA since 1.28; production runs 1.34). Once a node carries `node.kubernetes.io/out-of-service=nodeshutdown:NoExecute`, Kubernetes deletes its pods and detaches its volumes without waiting for the kubelet. That is safe only when the node's server is off. A server that still runs keeps writing to volumes that another node now mounts. So the fence takes these steps for each covered node:
+
+1. **Unreachable.** Ready is `Unknown` under the node lifecycle controller's `node.kubernetes.io/unreachable:NoExecute` taint. A node whose kubelet reports NotReady itself (Ready `False`) is left alone, because that kubelet still stops its own pods.
+2. **Silent for 30 s more.** The wait counts from the fence's own first sighting, and only while the node's Lease in `kube-node-lease` stays unchanged. Only the node's own kubelet renews that Lease, every 10 s, whereas other identities can write a node's status. A renewal starts the wait again. By the end, the server has been silent for about 80 s. The fence acts only on what the API server says now, re-read past its cache.
+3. **Power-off requested.** The fence calls Hetzner's `poweroff` action, a hard power cut that a hung kernel cannot ignore. It checks the server every 2 s for 30 s, every 10 s until two minutes, then every minute, and asks again every 15 s, then every minute. The project's API limit (3,600 requests an hour) is shared with CAPH, the CCM and the CSI driver, so a 429 is waited out.
+4. **Power-off confirmed.** Hetzner reports the server's status as `off`. No other answer confirms, not even a server Hetzner does not know: a token for the wrong project must never read as off.
+5. **Tainted.** The node gets the taint and `node-fence.bex.co/fenced-at`, in one write that carries the node's resourceVersion.
+6. **Lifted.** Once the node is Ready again, the fence removes both. The node may have been rebooted by the health check, or powered back on by CAPH. CAPH powers a server it finds `off` back on, which is safe: the pods were deleted while it was off, and its kubelet starts none of them again. If the node is never Ready again, CAPI deletes it with its taint.
+
+**The hard rule: the fence never taints a node whose power-off it has not confirmed.** It holds under every failure: an API error, a refused power-off, a token that cannot read the server, or a status that never turns `off`. `TestUnconfirmedPowerOffNeverTaints` covers each one. The fence's identity can add the taint only to a node whose Ready is `Unknown`, enforced by admission and not only by its code.
+
+**What it covers.** Every node of `bex-tenant-0`, `-burst`, `-lg`, `-xl`, `-xxl` and `bex-platform`, which holds Zot and the operator. It does not cover:
+
+- the control plane, because etcd quorum has its own recovery;
+- `bex-sandbox`, whose sandboxes ride out a 300 s node stall on purpose (`deploy/opensandbox/batchsandbox-template.yaml`).
+
+A node is covered only when a Machine of those pools names it and carries the same providerID. A Node object alone can never point the fence at a server.
+
+**When it holds back.** It powers nothing off while more than two covered nodes, or more than half of them, are Ready `Unknown` at once, tainted or not. Many nodes failing together are likelier the control plane or the network losing them, and powering them off would turn a network fault into an outage. It then falls back to the health checks, and `BexNodeFenceRefusing` pages.
+
+**Identity and credential.** The fence is not drain-guard. drain-guard reads no Secrets by design, and a power-off credential would widen what it can do. The fence runs as its own ServiceAccount `bex-capi/bex-node-fence`, two replicas on different platform nodes with one leader. If the leader's node is the one that failed, the standby takes over in about 15 s. It lives in the CAPI namespace so that the kubelet mounts the `hcloud` key of `bex-capi/hetzner`, CAPH's own token. The identity therefore holds no right to read any Secret. Its RBAC covers Nodes, Machines, node Leases (read) and its own leader Lease. It is configured by environment variables (`BEX_NODE_FENCE_<FLAG>`), never arguments, because Argo applies a manifest before the image it names is pinned. The fail-closed policy `bex-node-fence-writes` (`deploy/gitops/base/node-fence-admission.yaml`) narrows every write:
+
+- the taint and its mark, added together to an unreachable node that had neither, or removed together from a Ready node that had both, so the fence never adopts or lifts someone else's taint;
+- `bex.co/node-joined=true` on a Machine;
+- never a subresource such as status.
+
+The security review is [ADR127](ADR127-security-review-node-fence.md). Operations are in [runbooks/node-fence.md](runbooks/node-fence.md).
+
+**Metrics and alerts.** The fence exports `bex_node_fence_watched_nodes{pool}`, `_unreachable_nodes`, `_awaiting_power_off_nodes`, `_power_offs_total{result}`, `_fenced_total`, `_lifted_total`, `_refusals_total{reason}`, `_provider_reachable` and `_machines_joined_total`. They are on the Platform availability dashboard. `BexNodeFenceAwaitingPowerOff` pages when a power-off is still unconfirmed after 2 minutes. `BexNodeFenceRefusing` pages on any refusal. The fence checks its Hetzner token every 10 minutes, and `BexNodeFenceProviderUnreachable` pages when it has not worked for 20, before a node needs it.
+
+### Health checks: two minutes once a node has joined
+
+Every pool's MachineHealthCheck allowed 600 s of NotReady before the Reboot remediation, because a fresh node stays NotReady until its CNI converges. That allowance only matters while a node joins. The fence labels a Machine `bex.co/node-joined=true` once its node is Ready, and each covered pool now has two disjoint checks:
+
+- `<pool>-joining-ready-10m`, for Machines without the label, keeps 600 s;
+- `<pool>-joined-ready-2m`, for Machines with it, remediates after 120 s of Ready `Unknown` or `False`, at most two Machines at once (`maxUnhealthy: 2`, the fence's own bound), so a partition does not reboot a whole pool.
+
+The label is only ever added. A Machine created while the fence is down stays on the 10-minute check. `scripts/clusterapi-validate.sh` holds the split and the fence's pool list to one set. The control plane's check is only renamed (`bex-control-plane-ready-10m`). `app-cluster.yml` deletes the retired `*-unhealthy-5m` names before it applies the overlay, because two checks selecting one Machine are undefined in CAPI. The local mock keeps its ClusterClass checks (300 s), because no fence runs there persistently: drills run it from the host.
+
+The fence does not depend on the health check. The fence moves the services within about a minute of the node going unreachable. The health check then restores the capacity: a reboot brings a hung node back, and a server that stays dead gets its Machine replaced.
+
+### Measured with the fence
+
+The same drill on the mock (2026-12-05), with the fence running from the host (`--provider=docker`, covering only the drill's nodes) and a real web service of dev-10's bex-api steered onto the failed node. Times are from the failure:
+
+| kind | power cut | power cut | hung node | power cut |
+| --- | --- | --- | --- | --- |
+| node unreachable | 56 s | 49 s | 51 s | 56 s |
+| power-off requested | not needed (already off) | not needed | 82 s | not needed |
+| confirmed off, tainted | 84 s | 98 s | 84 s | 85 s |
+| HA Postgres | 87 s | 93 s | 75 s | 79 s |
+| background worker | 92 s | not sampled | 87 s | 87 s |
+| web service | 94 s | 107 s | 86 s | 88 s |
+| disk-backed service | 117 s | 120 s | 96 s | 96 s |
+| Key Value | 121 s | 118 s | 96 s | 96 s |
+| Zot registry | 124 s | 123 s | 98 s | 96 s |
+| single-instance Postgres | 213 s | 155 s | 105 s | 105 s |
+| dev-10 web service: `server_hardware_failure`, then `server_available` | 54 s, 107 s | 63 s, 112 s | 50 s, 96 s | 55 s, 95 s |
+
+- **The hung node** (`DRILL_FAILURE=hang`, `docker pause`) is the case the power-off exists for. Its server still ran, so the fence asked for the power-off, read `off` two seconds later, and only then tainted the node.
+- **The first run's Postgres** spent 89 s of its 213 s in the kubelet's ownership change of its data directory over NFS, one network round trip per file. That is a mock artifact: on a Hetzner volume the same change is a local ext4 walk. The drill's storage class skips it since (`scripts/node-loss-drill/csi-nfs.yaml`).
+- **The second run** was sampled only by the prober: Docker took 14 s to finish killing the node and the script stopped sampling, which it no longer does.
+- **No volume was ever attached to two nodes** in any sample: the first run from 0 to 212 s, the third from 0 to 106 s, the fourth from 0 to 105 s.
+- **The health check still restores capacity.** The mock's 300 s check deleted the fenced Machine, whose drain no longer waited on anything, and a new node was Ready 6 min 45 s after the power cut.
+
+Once the NFS artifact was gone, every stateful kind served again within 3 minutes (155 s at worst) and every stateless one within 2 (107 s at worst), against 39 to 41 minutes and 98 s before. Production has not been drilled yet: that needs the user's go-ahead (w10/m779 t007).
+
 ## Multiple instances run on different nodes (w21/m617)
 
 Render: "When you scale your service to multiple instances, Render runs those instances on different nodes", so that if an instance "(or an entire node) goes down", "at least one instance of your service stays up and running" ([uptime-best-practices](https://render.com/docs/uptime-best-practices), read 2026-11-24). The scheduler alone does not promise that. Production scores nodes with `NodeResourcesFit` `MostAllocated` (`infra/clusterapi/overlays/hetzner-caph/cluster.yaml`, the local overlay too), which prefers the fullest node, and Kubernetes' built-in spread is only a score (`maxSkew: 3`, `ScheduleAnyway`). When the only node with room already holds an instance, the next one lands beside it.

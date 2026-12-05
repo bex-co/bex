@@ -1,0 +1,330 @@
+# One instance of each kind of bex workload, in the shapes the operator gives
+# them, for the local node-loss drill (w10/m779). What decides how each one
+# comes back from a dead node is its controller, its update strategy and its
+# volume, so those follow the operator; the images are small stand-ins.
+#
+#   web, worker  one-instance Deployments, RollingUpdate maxUnavailable 0 (ADR004)
+#   disk         a Recreate Deployment on one ReadWriteOnce volume (ADR082 D3)
+#   kv           a one-replica StatefulSet on a ReadWriteOnce volume (ADR021)
+#   pg, pg-ha    CNPG Clusters of one and two instances (ADR009)
+#   zot          a one-replica StatefulSet on a ReadWriteOnce volume, as the
+#                platform registry (deploy/gitops/base/zot.yaml)
+#
+# Every pod may run only on the drill's nodes and prefers @NODE_A@, the one the
+# drill stops; the prober runs on @NODE_B@. @NS@, @NODE_A@ and @NODE_B@ are
+# replaced by scripts/node-loss-drill.sh.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: "@NS@"
+---
+# The cluster confines CNPG pods' egress to the API server unless their
+# namespace allows more, as a workspace namespace does (ADR043 D8.3); a
+# replica needs DNS and its primary.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress
+  namespace: "@NS@"
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: [{}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: "@NS@"
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { drill: web }
+  template:
+    metadata:
+      labels: { drill: web }
+    spec:
+      nodeSelector: { bex.co/drill: node-loss }
+      tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
+      containers:
+        - name: web
+          image: traefik/whoami:v1.10.3
+          ports: [{ containerPort: 80 }]
+          readinessProbe: { httpGet: { path: /, port: 80 }, periodSeconds: 2 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: "@NS@"
+spec:
+  selector: { drill: web }
+  ports: [{ port: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: "@NS@"
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { drill: worker }
+  template:
+    metadata:
+      labels: { drill: worker }
+    spec:
+      nodeSelector: { bex.co/drill: node-loss }
+      tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
+      containers:
+        - name: worker
+          image: busybox:1.37
+          command: ["sh", "-c", "touch /tmp/ready && exec sleep 2147483647"]
+          readinessProbe: { exec: { command: ["cat", "/tmp/ready"] }, periodSeconds: 2 }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: disk
+  namespace: "@NS@"
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: bex-drill-attachable
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: disk
+  namespace: "@NS@"
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { drill: disk }
+  template:
+    metadata:
+      labels: { drill: disk }
+    spec:
+      nodeSelector: { bex.co/drill: node-loss }
+      tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
+      containers:
+        - name: disk
+          image: busybox:1.37
+          # Serves the volume's own file, so an answer proves the volume is mounted.
+          command: ["sh", "-c", "[ -f /data/index.html ] || echo disk > /data/index.html; exec httpd -f -p 80 -h /data"]
+          ports: [{ containerPort: 80 }]
+          readinessProbe: { httpGet: { path: /index.html, port: 80 }, periodSeconds: 2 }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: disk }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: disk
+  namespace: "@NS@"
+spec:
+  selector: { drill: disk }
+  ports: [{ port: 80 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kv
+  namespace: "@NS@"
+spec:
+  replicas: 1
+  serviceName: kv
+  persistentVolumeClaimRetentionPolicy: { whenDeleted: Delete, whenScaled: Retain }
+  selector:
+    matchLabels: { drill: kv }
+  template:
+    metadata:
+      labels: { drill: kv }
+    spec:
+      nodeSelector: { bex.co/drill: node-loss }
+      tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
+      containers:
+        - name: valkey
+          image: valkey/valkey:8.1-alpine
+          args: ["--appendonly", "yes", "--dir", "/data"]
+          ports: [{ containerPort: 6379 }]
+          readinessProbe: { exec: { command: ["valkey-cli", "ping"] }, periodSeconds: 2 }
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: bex-drill-attachable
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kv
+  namespace: "@NS@"
+spec:
+  selector: { drill: kv }
+  ports: [{ port: 6379 }]
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pg
+  namespace: "@NS@"
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
+  storage: { size: 1Gi, storageClass: bex-drill-attachable }
+  affinity:
+    nodeSelector: { bex.co/drill: node-loss }
+    tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 50
+          preference:
+            matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pg-ha
+  namespace: "@NS@"
+spec:
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
+  storage: { size: 1Gi, storageClass: bex-drill-attachable }
+  affinity:
+    nodeSelector: { bex.co/drill: node-loss }
+    tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 50
+          preference:
+            matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zot
+  namespace: "@NS@"
+spec:
+  replicas: 1
+  serviceName: zot
+  selector:
+    matchLabels: { drill: zot }
+  template:
+    metadata:
+      labels: { drill: zot }
+    spec:
+      nodeSelector: { bex.co/drill: node-loss }
+      tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 50
+              preference:
+                matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: ["@NODE_A@"] }]
+      containers:
+        - name: zot
+          image: ghcr.io/project-zot/zot:v2.1.22
+          ports: [{ containerPort: 5000 }]
+          readinessProbe: { httpGet: { path: /v2/, port: 5000 }, periodSeconds: 2 }
+          volumeMounts: [{ name: data, mountPath: /var/lib/registry }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: bex-drill-attachable
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zot
+  namespace: "@NS@"
+spec:
+  selector: { drill: zot }
+  ports: [{ port: 5000 }]
+---
+# Checks each kind once a second from @NODE_B@ and prints a line when one goes
+# up or down: an HTTP 200, a PONG, a SELECT 1, a manifest pulled from Zot.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prober
+  namespace: "@NS@"
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { drill: prober }
+  template:
+    metadata:
+      labels: { drill: prober }
+    spec:
+      nodeSelector: { kubernetes.io/hostname: "@NODE_B@" }
+      tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+      containers:
+        - name: prober
+          image: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
+          env:
+            - { name: PG_PASSWORD, valueFrom: { secretKeyRef: { name: pg-app, key: password } } }
+            - { name: PGHA_PASSWORD, valueFrom: { secretKeyRef: { name: pg-ha-app, key: password } } }
+          command: ["bash", "-c"]
+          args:
+            - |
+              http() { timeout 2 bash -c 'exec 3<>/dev/tcp/$0/$1 && printf "GET %s HTTP/1.0\r\nAccept: application/vnd.oci.image.manifest.v1+json\r\n\r\n" "$2" >&3 && head -1 <&3' "$@" 2>/dev/null | grep -q ' 200 '; }
+              pong() { timeout 2 bash -c 'exec 3<>/dev/tcp/kv/6379 && printf "PING\r\n" >&3 && head -c 5 <&3' 2>/dev/null | grep -q PONG; }
+              sql() { PGCONNECT_TIMEOUT=2 timeout 3 psql "host=$1 user=app dbname=app password=$2" -tAc 'select 1' 2>/dev/null | grep -qx 1; }
+              check() {
+                case $1 in
+                  web) http web 80 / ;;
+                  disk) http disk 80 /index.html ;;
+                  kv) pong ;;
+                  pg) sql pg-rw "$PG_PASSWORD" ;;
+                  pg-ha) sql pg-ha-rw "$PGHA_PASSWORD" ;;
+                  zot) http zot 5000 /v2/drill/manifests/v1 ;;
+                esac
+              }
+              watch() {
+                local last=""
+                while true; do
+                  if check "$1"; then s=up; else s=down; fi
+                  [ "$s" = "$last" ] || { echo "$(date -u +%FT%T.%3NZ) $1 $s"; last=$s; }
+                  sleep 1
+                done
+              }
+              for t in web disk kv pg pg-ha zot; do watch "$t" & done
+              wait

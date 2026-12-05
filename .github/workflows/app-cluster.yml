@@ -212,6 +212,17 @@ jobs:
             ssh_host_ed25519_key.pub "$pub"$'\n'
           ssh-keygen -lf - <<<"$pub"
 
+      # w10/m779 split each worker pool's MachineHealthCheck into a joining
+      # check (600 s) and a joined one (2 min) under new names. `apply` never
+      # deletes, and two checks selecting one Machine are undefined in CAPI,
+      # so the retired names go first. A no-op once they are gone.
+      - name: retire the renamed MachineHealthChecks
+        run: |
+          kubectl -n bex-capi delete machinehealthcheck --ignore-not-found \
+            bex-control-plane-unhealthy-5m bex-tenant-0-unhealthy-5m bex-tenant-burst-unhealthy-5m \
+            bex-tenant-lg-unhealthy-5m bex-tenant-xl-unhealthy-5m bex-tenant-xxl-unhealthy-5m \
+            bex-platform-unhealthy-5m
+
       # --- apply the overlay -> the cluster reconciles its own machines ---
       - name: apply CAPH overlay
         run: kubectl apply -f infra/clusterapi/overlays/hetzner-caph/cluster.yaml

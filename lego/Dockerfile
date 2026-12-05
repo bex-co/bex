@@ -60,6 +60,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/disk-snapshot ./cmd/disk-snapshot
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /workspace/disk-chown ./cmd/disk-chown
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/drain-guard ./cmd/drain-guard
+RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/node-fence ./cmd/node-fence
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/image-pull-proxy ./cmd/image-pull-proxy
 # The static-site publish Job's compression step (w6/m744).
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/static-variants ./cmd/static-variants
@@ -98,6 +99,7 @@ COPY --from=builder /workspace/native-init /native-init
 COPY --from=builder /workspace/disk-snapshot /disk-snapshot
 COPY --from=builder /workspace/disk-chown /disk-chown
 COPY --from=builder /workspace/drain-guard /drain-guard
+COPY --from=builder /workspace/node-fence /node-fence
 COPY --from=builder /workspace/image-pull-proxy /image-pull-proxy
 COPY --from=builder /workspace/static-variants /static-variants
 COPY --from=builder /workspace/ssh-gateway /ssh-gateway

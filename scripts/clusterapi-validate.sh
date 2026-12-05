@@ -830,6 +830,39 @@ case "$delete_delay" in
     ;;
 esac
 
+# A node that lost Ready after it joined is remediated in about two minutes,
+# at most two at once, while one still joining keeps the 600 s CNI convergence
+# needs (w10/m779).
+# The node fence stamps bex.co/node-joined only on the pools it covers, so the
+# split pools and the fence's --machine-selector are one set.
+echo "==> every fenced pool splits its MachineHealthCheck into joining (10m) and joined (2m)"
+fence_pools="$(yq -N '.spec.template.spec.containers[0].env[] | select(.name == "BEX_NODE_FENCE_MACHINE_SELECTOR") | .value | sub("^nodepool in \\(", "") | sub("\\)$", "") | split(",") | .[]' \
+  "$OPERATOR_CONFIG/node-fence/deployment.yaml" | sort | tr '\n' ' ')"
+worker_pools="$(yq -N 'select(.kind == "MachineDeployment") | .metadata.labels.nodepool' "$OVERLAY" | sort | tr '\n' ' ')"
+if [ -z "$worker_pools" ] || [ "$fence_pools" != "$worker_pools" ]; then
+  echo "FAIL: node-fence covers '$fence_pools' but the worker pools are '$worker_pools'" >&2
+  fail=1
+fi
+for pool in $worker_pools; do
+  checks="$(yq -N "select(.kind == \"MachineHealthCheck\" and .spec.selector.matchLabels.nodepool == \"$pool\")
+    | [.metadata.name, (.spec.maxUnhealthy | tostring), (.spec.selector.matchLabels[\"bex.co/node-joined\"] // \"-\"),
+       ((.spec.selector.matchExpressions // []) | map(.key + \":\" + .operator) | join(\",\")),
+       ((.spec.unhealthyConditions // []) | map(.type + \"/\" + .status + \"=\" + .timeout) | sort | join(\",\"))] | join(\" \")" "$OVERLAY" | sed '/^$/d')"
+  want="$pool-joining-ready-10m 100% - bex.co/node-joined:DoesNotExist Ready/False=600s,Ready/Unknown=600s
+$pool-joined-ready-2m 2 true  Ready/False=120s,Ready/Unknown=120s"
+  if [ "$checks" != "$want" ]; then
+    echo "FAIL: $pool's MachineHealthChecks are not the joining/joined split:" >&2
+    printf '%s\n' "$checks" | sed 's/^/    got:  /' >&2
+    printf '%s\n' "$want" | sed 's/^/    want: /' >&2
+    fail=1
+  fi
+done
+retired="$(yq -N 'select(.kind == "MachineHealthCheck" and (.metadata.name | test("-unhealthy-5m$"))) | .metadata.name' "$OVERLAY")"
+if [ -n "$retired" ]; then
+  echo "FAIL: retired MachineHealthCheck names are back: $retired" >&2
+  fail=1
+fi
+
 # 3. The bake must not reintroduce a trimmed package.
 echo "==> $PACKER installs no trimmed apt package"
 if [ -f "$PACKER" ]; then

@@ -1,0 +1,26 @@
+# Pushes a one-blob manifest into the drill's Zot as drill:v1, the manifest the
+# prober pulls. @NODE_B@ is replaced by scripts/node-loss-drill.sh.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: seed-zot }
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      nodeSelector: { kubernetes.io/hostname: "@NODE_B@" }
+      tolerations: [{ key: bex.co/drill, operator: Exists, effect: NoSchedule }]
+      containers:
+        - name: seed
+          image: curlimages/curl:8.11.1
+          command: ["sh", "-ec"]
+          args:
+            - |
+              z=http://zot:5000/v2/drill
+              d=sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+              loc=$(curl -fsSi -X POST $z/blobs/uploads/ | tr -d '\r' | sed -n 's/^[Ll]ocation: //p')
+              case $loc in *\?*) sep='&' ;; *) sep='?' ;; esac
+              case $loc in http*) ;; *) loc=http://zot:5000$loc ;; esac
+              printf '{}' | curl -fsS -X PUT "$loc${sep}digest=$d" -H 'Content-Type: application/octet-stream' --data-binary @-
+              m='{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","artifactType":"application/vnd.bex.drill","config":{"mediaType":"application/vnd.oci.empty.v1+json","digest":"'$d'","size":2},"layers":[{"mediaType":"application/vnd.oci.empty.v1+json","digest":"'$d'","size":2}]}'
+              printf '%s' "$m" | curl -fsS -X PUT $z/manifests/v1 -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @-

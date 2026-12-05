@@ -1,0 +1,92 @@
+# Machines and its leader Lease in bex-capi, node Leases, Nodes cluster-wide.
+# No Secrets:
+# the token is a mounted file. The admission policy
+# deploy/gitops/base/node-fence-admission.yaml narrows the two patches to the
+# out-of-service taint and the bex.co/node-joined label, whatever these rules
+# grow into.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bex-node-fence
+  namespace: bex-capi
+rules:
+  # Map a node to its Machine and providerID; stamp bex.co/node-joined.
+  - apiGroups: ["cluster.x-k8s.io"]
+    resources: ["machines"]
+    verbs: ["get", "list", "watch", "patch"]
+  # One active replica: its own Lease only (the cluster-autoscaler keeps one
+  # here too). A create cannot be scoped to a name.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["bex-node-fence"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+# Read each node's Lease: only its own kubelet renews it, so a Lease that does
+# not change proves the node silent where its status, which other identities
+# can write, cannot.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bex-node-fence
+  namespace: kube-node-lease
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bex-node-fence
+  namespace: kube-node-lease
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bex-node-fence
+subjects:
+  - kind: ServiceAccount
+    name: bex-node-fence
+    namespace: bex-capi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bex-node-fence
+  namespace: bex-capi
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bex-node-fence
+subjects:
+  - kind: ServiceAccount
+    name: bex-node-fence
+    namespace: bex-capi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bex-node-fence
+rules:
+  # Watch every node for Ready; mark one out of service and lift it again.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bex-node-fence
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-node-fence
+subjects:
+  - kind: ServiceAccount
+    name: bex-node-fence
+    namespace: bex-capi

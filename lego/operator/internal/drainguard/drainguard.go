@@ -52,7 +52,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -63,6 +62,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
+	"github.com/bex-co/bex/lego/operator/internal/capi"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -95,23 +95,6 @@ const (
 	recheck = 5 * time.Second
 )
 
-// MachineGVK is the CAPI Machine drain-guard watches. v1beta2 is the storage
-// version from CAPI v1.11; status.nodeRef.name reads the same in v1beta1.
-var MachineGVK = schema.GroupVersionKind{Group: "cluster.x-k8s.io", Version: "v1beta2", Kind: "Machine"}
-
-// NewMachine is an empty Machine to read into.
-func NewMachine() *unstructured.Unstructured {
-	m := &unstructured.Unstructured{}
-	m.SetGroupVersionKind(MachineGVK)
-	return m
-}
-
-// nodeOf is the node a Machine runs, or "" before it has one.
-func nodeOf(m *unstructured.Unstructured) string {
-	name, _, _ := unstructured.NestedString(m.Object, "status", "nodeRef", "name")
-	return name
-}
-
 // Reconciler guards Machines and the nodes CA marks for removal. Machines and
 // Workload are the same cluster in production (CAPI manages its own cluster)
 // and two in the local mock.
@@ -130,7 +113,7 @@ type Reconciler struct {
 // the Machines' namespace (drain-guard's Role covers only that namespace), and
 // the Nodes CA marks for removal through nodes, a cache of the workload cluster.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, nodes cache.Cache) error {
-	if err := ctrl.NewControllerManagedBy(mgr).Named("drain-guard").For(NewMachine()).Complete(r); err != nil {
+	if err := ctrl.NewControllerManagedBy(mgr).Named("drain-guard").For(capi.NewMachine()).Complete(r); err != nil {
 		return err
 	}
 	return ctrl.NewControllerManagedBy(mgr).Named("drain-guard-scale-down").
@@ -140,7 +123,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, nodes cache.Cache) error
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	m := NewMachine()
+	m := capi.NewMachine()
 	if err := r.Machines.Get(ctx, req.NamespacedName, m); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
@@ -167,7 +150,7 @@ func (r *Reconciler) hold(ctx context.Context, m *unstructured.Unstructured) (ct
 		return ctrl.Result{}, r.setHook(ctx, m, false)
 	}
 
-	nodeName := nodeOf(m)
+	nodeName := capi.NodeOf(m)
 	if nodeName == "" {
 		return release("the Machine has no node")
 	}
@@ -254,12 +237,11 @@ func (r *Reconciler) handOver(ctx context.Context, nodeName string) (ctrl.Result
 // guardsNode reports whether node belongs to a guarded Machine, so the
 // Machine selector stays the pool's only definition.
 func (r *Reconciler) guardsNode(ctx context.Context, node string) (bool, error) {
-	machines := &unstructured.UnstructuredList{}
-	machines.SetGroupVersionKind(MachineGVK.GroupVersion().WithKind("MachineList"))
+	machines := capi.NewMachineList()
 	if err := r.Machines.List(ctx, machines, client.MatchingLabelsSelector{Selector: r.Selector}); err != nil {
 		return false, fmt.Errorf("list guarded Machines: %w", err)
 	}
-	return slices.ContainsFunc(machines.Items, func(m unstructured.Unstructured) bool { return nodeOf(&m) == node }), nil
+	return slices.ContainsFunc(machines.Items, func(m unstructured.Unstructured) bool { return capi.NodeOf(&m) == node }), nil
 }
 
 // evacuate rolls each at-risk App whose rollout has finished off node. One
@@ -381,11 +363,4 @@ func markedForScaleDown(node *corev1.Node) bool {
 	return slices.ContainsFunc(node.Spec.Taints, func(t corev1.Taint) bool { return t.Key == ScaleDownTaint })
 }
 
-func nodeReady(node *corev1.Node) bool {
-	for _, c := range node.Status.Conditions {
-		if c.Type == corev1.NodeReady {
-			return c.Status == corev1.ConditionTrue
-		}
-	}
-	return false
-}
+func nodeReady(node *corev1.Node) bool { return capi.ReadyStatus(node) == corev1.ConditionTrue }

@@ -1,0 +1,199 @@
+# Attachable network volumes for the local node-loss drill (w10/m779).
+#
+# The mock cluster's classes are local-path: a volume lives on one node's disk
+# and can never move, so it cannot show how production's Hetzner volumes leave
+# a dead node. This is csi-driver-nfs (v4.11.0) on an NFS server outside the
+# cluster (scripts/node-loss-drill.sh starts it on the kind Docker network),
+# with one change: the CSIDriver says attachRequired, and the controller runs
+# csi-attacher. The attach/detach controller then keeps a VolumeAttachment per
+# volume and refuses a second node for a ReadWriteOnce volume (Multi-Attach)
+# until the first detaches, as it does for csi.hetzner.cloud. The NFS plugin
+# has no ControllerPublish, so csi-attacher attaches and detaches trivially:
+# what the drill times is Kubernetes deciding to detach, not a provider call.
+#
+# Two settings keep NFS from adding time a Hetzner volume does not. The
+# kubelet would apply a pod's fsGroup by changing the ownership of every file
+# on the volume, one network round trip each: 89 s for a Postgres data
+# directory, against milliseconds on a local ext4 mount. So the driver asks
+# for that only on volumes with an fsType, which NFS volumes have none of, and
+# each volume's directory is created writable for every uid instead.
+#
+# @NFS_SERVER@ is replaced by the script.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bex-drill-csi
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: csi-nfs-controller
+  namespace: bex-drill-csi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: csi-nfs-node
+  namespace: bex-drill-csi
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bex-drill-csi-controller
+rules:
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses", "csinodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments/status"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bex-drill-csi-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-drill-csi-controller
+subjects:
+  - kind: ServiceAccount
+    name: csi-nfs-controller
+    namespace: bex-drill-csi
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: nfs.csi.k8s.io
+spec:
+  attachRequired: true
+  podInfoOnMount: false
+  volumeLifecycleModes: [Persistent]
+  fsGroupPolicy: ReadWriteOnceWithFSType
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: bex-drill-attachable
+provisioner: nfs.csi.k8s.io
+parameters:
+  server: "@NFS_SERVER@"
+  share: /
+  mountPermissions: "0777"
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
+mountOptions: ["nfsvers=4.1"]
+---
+# The controller runs on the control plane, which no drill stops.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csi-nfs-controller
+  namespace: bex-drill-csi
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: csi-nfs-controller }
+  template:
+    metadata:
+      labels: { app: csi-nfs-controller }
+    spec:
+      hostNetwork: true # the controller mounts the share to make each volume's directory
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: csi-nfs-controller
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: csi-provisioner
+          image: registry.k8s.io/sig-storage/csi-provisioner:v5.2.0
+          args: ["-v=2", "--csi-address=/csi/csi.sock", "--leader-election", "--leader-election-namespace=bex-drill-csi"]
+          volumeMounts: [{ name: socket-dir, mountPath: /csi }]
+        - name: csi-attacher
+          image: registry.k8s.io/sig-storage/csi-attacher:v4.8.1
+          args: ["-v=2", "--csi-address=/csi/csi.sock", "--leader-election", "--leader-election-namespace=bex-drill-csi"]
+          volumeMounts: [{ name: socket-dir, mountPath: /csi }]
+        - name: nfs
+          image: registry.k8s.io/sig-storage/nfsplugin:v4.11.0
+          args: ["-v=2", "--nodeid=$(NODE_ID)", "--endpoint=unix:///csi/csi.sock"]
+          env:
+            - name: NODE_ID
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          securityContext:
+            privileged: true
+            capabilities: { add: ["SYS_ADMIN"] }
+            allowPrivilegeEscalation: true
+          volumeMounts:
+            - { name: pods-mount-dir, mountPath: /var/lib/kubelet/pods, mountPropagation: Bidirectional }
+            - { name: socket-dir, mountPath: /csi }
+      volumes:
+        - { name: pods-mount-dir, hostPath: { path: /var/lib/kubelet/pods, type: Directory } }
+        - { name: socket-dir, emptyDir: {} }
+---
+# The node plugin runs only on the drill's nodes.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: csi-nfs-node
+  namespace: bex-drill-csi
+spec:
+  selector:
+    matchLabels: { app: csi-nfs-node }
+  template:
+    metadata:
+      labels: { app: csi-nfs-node }
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: csi-nfs-node
+      nodeSelector:
+        bex.co/drill: node-loss
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: node-driver-registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0
+          args: ["--v=2", "--csi-address=/csi/csi.sock", "--kubelet-registration-path=/var/lib/kubelet/plugins/csi-nfsplugin/csi.sock"]
+          volumeMounts:
+            - { name: socket-dir, mountPath: /csi }
+            - { name: registration-dir, mountPath: /registration }
+        - name: nfs
+          image: registry.k8s.io/sig-storage/nfsplugin:v4.11.0
+          args: ["-v=2", "--nodeid=$(NODE_ID)", "--endpoint=unix:///csi/csi.sock"]
+          env:
+            - name: NODE_ID
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          securityContext:
+            privileged: true
+            capabilities: { add: ["SYS_ADMIN"] }
+            allowPrivilegeEscalation: true
+          volumeMounts:
+            - { name: socket-dir, mountPath: /csi }
+            - { name: pods-mount-dir, mountPath: /var/lib/kubelet/pods, mountPropagation: Bidirectional }
+      volumes:
+        - { name: socket-dir, hostPath: { path: /var/lib/kubelet/plugins/csi-nfsplugin, type: DirectoryOrCreate } }
+        - { name: pods-mount-dir, hostPath: { path: /var/lib/kubelet/pods, type: Directory } }
+        - { name: registration-dir, hostPath: { path: /var/lib/kubelet/plugins_registry, type: Directory } }

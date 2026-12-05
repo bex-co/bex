@@ -4302,6 +4302,55 @@ dashboards:
                  "legendFormat": "observation errors (15m)"
                 }
               ]
+            },
+            {
+             "id": 35,
+             "type": "timeseries",
+             "title": "Node fence: unreachable nodes, awaiting power-off, refusals",
+             "description": "The node fence (w10/m779, docs/runbooks/node-fence.md) powers off the server of a node unreachable for 30 s, waits for Hetzner to report it off, then marks the node out of service so its pods and volumes move. Unreachable: covered nodes the node lifecycle controller marks unreachable now. Awaiting power-off: nodes past the 30 s whose power-off is not confirmed yet; their Key Value, Postgres, Zot and disk-backed services stay down meanwhile, and BexNodeFenceAwaitingPowerOff fires after 2m. Refusals: checks the fence declined to act on, by reason; BexNodeFenceRefusing fires on any increase. Fenced and lifted count each fence and each lift. Watched: covered nodes by pool, zero for every pool when the fence is not running. Token works: 1 when Hetzner took the fence's credential at its last 10-minute check; BexNodeFenceProviderUnreachable fires after 20m at 0.",
+             "gridPos": { "h": 8, "w": 24, "x": 0, "y": 164 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "short", "min": 0 },
+               "overrides": []
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max(bex_node_fence_unreachable_nodes)",
+                 "legendFormat": "unreachable"
+                },
+                {
+                 "refId": "B",
+                 "expr": "max(bex_node_fence_awaiting_power_off_nodes)",
+                 "legendFormat": "awaiting power-off"
+                },
+                {
+                 "refId": "C",
+                 "expr": "sum by (reason) (increase(bex_node_fence_refusals_total[10m]))",
+                 "legendFormat": "refused: {{reason}}"
+                },
+                {
+                 "refId": "D",
+                 "expr": "sum(increase(bex_node_fence_fenced_total[10m]))",
+                 "legendFormat": "fenced (10m)"
+                },
+                {
+                 "refId": "E",
+                 "expr": "sum(increase(bex_node_fence_lifted_total[10m]))",
+                 "legendFormat": "lifted (10m)"
+                },
+                {
+                 "refId": "F",
+                 "expr": "max by (pool) (bex_node_fence_watched_nodes)",
+                 "legendFormat": "watched: {{pool}}"
+                },
+                {
+                 "refId": "G",
+                 "expr": "max(bex_node_fence_provider_reachable)",
+                 "legendFormat": "Hetzner token works (1)"
+                }
+              ]
             }
           ]
         }

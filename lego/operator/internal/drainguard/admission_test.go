@@ -38,6 +38,8 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+
+	"github.com/bex-co/bex/lego/operator/internal/capi"
 )
 
 // drainGuardUser is the identity the admission policy confines.
@@ -205,11 +207,11 @@ func machineCRD() *apiextensionsv1.CustomResourceDefinition {
 	return &apiextensionsv1.CustomResourceDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: "machines.cluster.x-k8s.io"},
 		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
-			Group: MachineGVK.Group,
+			Group: capi.MachineGVK.Group,
 			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: "machines", Singular: "machine", Kind: "Machine", ListKind: "MachineList"},
 			Scope: apiextensionsv1.NamespaceScoped,
 			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
-				Name: MachineGVK.Version, Served: true, Storage: true,
+				Name: capi.MachineGVK.Version, Served: true, Storage: true,
 				Schema:       &apiextensionsv1.CustomResourceValidation{OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{Type: "object", XPreserveUnknownFields: &preserve}},
 				Subresources: &apiextensionsv1.CustomResourceSubresources{Status: &apiextensionsv1.CustomResourceSubresourceStatus{}},
 			}},
@@ -218,7 +220,7 @@ func machineCRD() *apiextensionsv1.CustomResourceDefinition {
 }
 
 func testMachine(name string, hooked bool) *unstructured.Unstructured {
-	m := NewMachine()
+	m := capi.NewMachine()
 	m.SetNamespace(capiNS)
 	m.SetName(name)
 	m.SetLabels(map[string]string{"nodepool": "bex-tenant-0"})

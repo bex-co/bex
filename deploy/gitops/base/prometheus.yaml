@@ -722,6 +722,28 @@ spec:
                     # no workspace's namespace holds, which nothing else lists.
                     regex: bex_(build|datastore|registry_activation|autoscaling_metrics|app_placement).*|workqueue_(depth|queue_duration_seconds_.*|work_duration_seconds_.*)|controller_runtime_(reconcile_time_seconds_.*|active_workers|max_concurrent_reconciles)
                     action: keep
+              # The node fence (w10/m779): which pools it watches, and every
+              # power-off, fence, lift and refusal. Only the leader reports;
+              # the standby's series are empty.
+              - job_name: bex-node-fence
+                scrape_interval: 15s
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [bex-capi]
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_pod_label_app_bex_co_component]
+                    action: keep
+                    regex: node-fence
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    target_label: __address__
+                    replacement: ${1}:8080
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: bex_node_fence_.*
+                    action: keep
               # One post-policy netfilter meter per untainted tenant node, serving-pool
               # node and sandbox-pool node. Pod discovery
               # (rather than the round-robin Service) preserves the node and

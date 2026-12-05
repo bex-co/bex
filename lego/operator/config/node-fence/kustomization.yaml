@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# node-fence (w10/m779): powers off the server of a node that stopped
+# answering, confirms it is off, then marks the node out of service so its
+# pods and volumes move at once; and stamps joined Machines for the split
+# MachineHealthChecks. Production only: config/prod includes it once a pin
+# carries /node-fence (w10/m779 t007), since before that the pinned image has
+# no such binary. The local mock keeps CAPI in kind-bex-mgmt and its servers
+# are containers, so the fence runs from the host there (--provider=docker,
+# scripts/node-loss-drill.sh). No namePrefix or namespace transformer reaches
+# this tree, so names are written in full.
+resources:
+  - serviceaccount.yaml
+  - rbac.yaml
+  - deployment.yaml
