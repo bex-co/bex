@@ -172,11 +172,12 @@ func TestMCPComposedInputSchemaValidation(t *testing.T) {
 				t.Errorf("create_postgres version=%v (%T) failed: %s", v, v, text)
 			}
 		}
+		// Refused by the schema in Render's words (w5/208).
 		res, text := callRaw(t, "create_postgres", map[string]any{
 			"name": "pg-ver-bad", "plan": "free", "version": true, "dryRun": true,
 		})
-		if !res.IsError || !strings.Contains(text, "/properties/version") {
-			t.Errorf("create_postgres version=true => isError=%v text=%q, want /properties/version schema refusal", res.IsError, text)
+		if want := "parameter version is not of expected type: float64"; !res.IsError || text != want {
+			t.Errorf("create_postgres version=true => isError=%v text=%q, want %q", res.IsError, text, want)
 		}
 	})
 
@@ -201,26 +202,29 @@ func TestMCPComposedInputSchemaValidation(t *testing.T) {
 		res, text := callRaw(t, "trigger_deploy", map[string]any{
 			"serviceId": "repo-web", "clearCache": 123,
 		})
-		if !res.IsError || !strings.Contains(text, "/properties/clearCache") {
-			t.Errorf("trigger_deploy clearCache=123 => isError=%v text=%q, want /properties/clearCache schema refusal", res.IsError, text)
+		if want := "parameter clearCache is not of expected type: bool"; !res.IsError || text != want {
+			t.Errorf("trigger_deploy clearCache=123 => isError=%v text=%q, want %q", res.IsError, text, want)
 		}
 	})
 
+	// The schema refuses each before the handler runs, in the sentence
+	// Render's handler answers where it has one (w5/208), and in the SDK's
+	// words where Render forwards the value to its REST API.
 	t.Run("enum rejections fire at MCP schema validation", func(t *testing.T) {
 		for _, tc := range []struct {
 			tool string
-			prop string
 			args map[string]any
+			want string
 		}{
-			{"list_logs", "direction", map[string]any{"resource": []string{"web"}, "direction": "sideways"}},
-			{"list_log_label_values", "label", map[string]any{"resource": []string{"web"}, "label": "bogus"}},
-			{"get_metrics", "cpuUsageAggregationMethod", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "cpuUsageAggregationMethod": "P99"}},
-			{"create_blueprint", "existingResources", map[string]any{"repoUrl": "https://github.com/acme/app", "existingResources": "overwrite"}},
-			{"create_key_value", "persistenceMode", map[string]any{"name": "kv-bad", "persistenceMode": "aof"}},
+			{"list_logs", map[string]any{"resource": []string{"web"}, "direction": "sideways"}, `invalid direction "sideways": must be one of: backward, forward`},
+			{"list_log_label_values", map[string]any{"resource": []string{"web"}, "label": "bogus"}, `validating "arguments": validating root: validating /properties/label: enum: the value is not allowed`},
+			{"get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "cpuUsageAggregationMethod": "P99"}, "invalid cpuUsageAggregationMethod: P99. Must be one of: AVG, MAX, MIN"},
+			{"create_blueprint", map[string]any{"repoUrl": "https://github.com/acme/app", "existingResources": "overwrite"}, "existingResources must be adopt or create_new"},
+			{"create_key_value", map[string]any{"name": "kv-bad", "persistenceMode": "aof"}, `validating "arguments": validating root: validating /properties/persistenceMode: enum: the value is not allowed`},
 		} {
 			res, text := callRaw(t, tc.tool, tc.args)
-			if !res.IsError || !strings.Contains(text, "/properties/"+tc.prop) {
-				t.Errorf("%s invalid %s => isError=%v text=%q, want /properties/%s schema refusal", tc.tool, tc.prop, res.IsError, text, tc.prop)
+			if !res.IsError || text != tc.want {
+				t.Errorf("%s => isError=%v text=%q, want %q", tc.tool, res.IsError, text, tc.want)
 			}
 		}
 	})

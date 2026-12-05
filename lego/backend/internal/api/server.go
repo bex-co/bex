@@ -2634,7 +2634,7 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	if s.Apps != nil {
 		base = s.Apps.Base
 	}
-	srv.AddReceivingMiddleware(mcpArgumentValueRedaction)
+	srv.AddReceivingMiddleware(mcpArgumentRefusal)
 	srv.AddReceivingMiddleware(mcpWorkspaceMiddleware(base, s.requireMCPScope))
 	// Outside the workspace and scope gate, as the REST limiter is: a Render
 	// tool call spends its row whether or not the gate then refuses it.
@@ -2652,16 +2652,29 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	return srv
 }
 
-// mcpArgumentValueRedaction drops the argument value the SDK's input schema
-// check echoes ("validating \"arguments\": … type: <value> has type …"),
-// the MCP side of redactInvalidValue: the value may be a write-only secret
-// (an agent environment's modelApiKey) put in the wrong field.
-func mcpArgumentValueRedaction(next mcp.MethodHandler) mcp.MethodHandler {
+// mcpArgumentRefusal rewrites the SDK's input schema refusal ("validating
+// \"arguments\": …"). A tool that shares Render's name answers Render's own
+// sentence where Render has one (renderArgumentRefusal, w5/208). Any other
+// refusal drops the argument value the SDK echoes ("type: <value> has type
+// …"), the MCP side of redactInvalidValue: the value may be a write-only
+// secret (an agent environment's modelApiKey) put in the wrong field.
+func mcpArgumentRefusal(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		result, err := next(ctx, method, req)
-		if res, ok := result.(*mcp.CallToolResult); ok && res != nil && res.IsError {
-			for _, c := range res.Content {
-				if text, ok := c.(*mcp.TextContent); ok {
+		res, ok := result.(*mcp.CallToolResult)
+		if !ok || res == nil || !res.IsError {
+			return result, err
+		}
+		var tool string
+		var args json.RawMessage
+		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
+			tool, args = call.Params.Name, call.Params.Arguments
+		}
+		for _, c := range res.Content {
+			if text, ok := c.(*mcp.TextContent); ok {
+				if sentence, ok := renderArgumentRefusal(tool, args, text.Text); ok {
+					text.Text = sentence
+				} else {
 					text.Text = redactArgumentValue(text.Text)
 				}
 			}
