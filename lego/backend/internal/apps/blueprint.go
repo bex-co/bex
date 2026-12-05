@@ -1805,11 +1805,23 @@ func (s *Service) ListBlueprints(ctx context.Context, ownerID string) ([]Bluepri
 	return views, nil
 }
 
+// listApprovedBlueprintViews is Render's REST GET /blueprints list: the
+// workspace's Blueprints whose first sync was approved. A Blueprint still
+// awaiting its first approval (created) is left out, as render-mcp-server
+// #245 documents for the list_blueprints tool that passes Render's REST page
+// through unfiltered; get_blueprint, GraphQL blueprints and the dashboard,
+// which shows it on its Blueprints page as Render's does, still read it.
+func (s *Service) listApprovedBlueprintViews(ctx context.Context, ownerID string) ([]BlueprintView, error) {
+	views, err := s.ListBlueprints(ctx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(views, func(v BlueprintView) bool { return v.Status == store.BlueprintStatusCreated }), nil
+}
+
 // listApprovedBlueprints is MCP list_blueprints' page (render-mcp-server
-// #245): the workspace's Blueprints whose first sync was approved, as Render's
-// blueprint objects, at most limit (1-100, default 20) after cursor. A
-// Blueprint still awaiting its first approval (created) is left out, as
-// Render's tool documents; get_blueprint reads it.
+// #245): REST's approved Blueprints as Render's blueprint objects, at most
+// limit (1-100, default 20) after cursor.
 func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsArgs) ([]renderBlueprint, error) {
 	limit := core.DefaultPageLimit
 	if in.Limit != nil {
@@ -1817,11 +1829,10 @@ func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsA
 			return nil, fmt.Errorf("%w: limit must be an integer from 1 to 100", core.ErrBadRequest)
 		}
 	}
-	views, err := s.ListBlueprints(ctx, core.NamedWorkspace(ctx))
+	approved, err := s.listApprovedBlueprintViews(ctx, core.NamedWorkspace(ctx))
 	if err != nil {
 		return nil, err
 	}
-	approved := slices.DeleteFunc(views, func(v BlueprintView) bool { return v.Status == store.BlueprintStatusCreated })
 	page := core.StablePage(approved, ids.BlueprintPublicID(in.Cursor), limit, true,
 		func(v BlueprintView) string { return v.ID })
 	out := make([]renderBlueprint, len(page))

@@ -1897,7 +1897,7 @@ func (s *Service) registerBlueprintRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /v1/blueprints", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), s.ListBlueprints)
+		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), s.listApprovedBlueprintViews)
 		if err != nil {
 			return nil, err
 		}

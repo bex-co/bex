@@ -119,8 +119,14 @@ func (f *blueprintFixtureStore) BlueprintCreateRetry(context.Context, string, st
 	return store.Blueprint{}, fmt.Errorf("blueprint: %w", store.ErrNotFound)
 }
 
-func (f *blueprintFixtureStore) ListBlueprints(context.Context, string) ([]store.Blueprint, error) {
-	return nil, nil
+func (f *blueprintFixtureStore) ListBlueprints(_ context.Context, tenantID string) ([]store.Blueprint, error) {
+	var out []store.Blueprint
+	for _, row := range f.rows {
+		if row.TenantID == tenantID {
+			out = append(out, row)
+		}
+	}
+	return out, nil
 }
 
 func (f *blueprintFixtureStore) ListAutoSyncBlueprints(context.Context, string, string) ([]store.Blueprint, error) {
@@ -285,10 +291,13 @@ func blueprintRequest(t *testing.T, h http.Handler, method, target, body string)
 func TestBlueprintIDRoutesPassTheRenderOpenAPIGate(t *testing.T) {
 	mine := ids.New(ids.Blueprint)
 	theirs := ids.New(ids.Blueprint)
+	pending := ids.New(ids.Blueprint)
+	synced := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) // approved, so the REST list carries it (w5/202)
 	fixture := &blueprintFixtureStore{
 		rows: map[string]store.Blueprint{
-			mine:   {ID: mine, TenantID: "tea-a", Name: "app", Repo: "https://github.com/a/app", Branch: "main", Status: "active"},
-			theirs: {ID: theirs, TenantID: "tea-zzz", Name: "other", Repo: "https://github.com/z/other", Branch: "main", Status: "active"},
+			mine:    {ID: mine, TenantID: "tea-a", Name: "app", Repo: "https://github.com/a/app", Branch: "main", Status: "active", LastSyncAt: &synced},
+			theirs:  {ID: theirs, TenantID: "tea-zzz", Name: "other", Repo: "https://github.com/z/other", Branch: "main", Status: "active"},
+			pending: {ID: pending, TenantID: "tea-a", Name: "pending", Repo: "https://github.com/a/app", Branch: "main", Status: store.BlueprintStatusCreated},
 		},
 		syncs: []store.BlueprintSync{{ID: ids.New(ids.BlueprintSync), BlueprintID: mine, State: store.BlueprintSyncStateSuccess}},
 	}
@@ -350,10 +359,18 @@ func TestBlueprintIDRoutesPassTheRenderOpenAPIGate(t *testing.T) {
 		}
 	})
 
+	// Render's list leaves out a Blueprint awaiting its first approval
+	// (render-mcp-server #245, w5/202).
 	t.Run("GET list matches Render's blueprintWithCursor schema", func(t *testing.T) {
 		rec := blueprintRequest(t, h, http.MethodGet, "/v1/blueprints?ownerId=tea-a", "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /v1/blueprints = %d %s, want 200", rec.Code, rec.Body)
+		}
+		var rows []struct {
+			Cursor string `json:"cursor"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0].Cursor != ids.BlueprintPublicID(mine) {
+			t.Fatalf("GET /v1/blueprints = %s, want only the approved %s, not the pending %s", rec.Body, ids.BlueprintPublicID(mine), ids.BlueprintPublicID(pending))
 		}
 		if problems := loadRenderSpec(t).validate("list-blueprints", rec.Body.Bytes()); len(problems) > 0 {
 			t.Errorf("GET /v1/blueprints does not match Render's pinned schema: %v", problems)

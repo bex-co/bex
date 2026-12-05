@@ -3456,20 +3456,29 @@ func TestRESTValidateBlueprintBadYAML(t *testing.T) {
 	}
 }
 
+// w5/202: REST lists the Blueprints whose first sync was approved, as
+// Render's GET /blueprints does (render-mcp-server #245 passes that page
+// through and documents the exclusion). A Blueprint awaiting its first
+// approval stays off the REST list but on GraphQL's, which the dashboard's
+// Blueprints page reads, as Render's dashboard shows it.
 func TestRESTListBlueprints(t *testing.T) {
 	ws := fakeWorkspace{"user-a": "tea-a"}
-	durable := ids.New(ids.Blueprint)
+	durable, pending := ids.New(ids.Blueprint), ids.New(ids.Blueprint)
 	public := ids.BlueprintPublicID(durable)
+	synced := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	fs := newFakeBlueprintStore(store.Blueprint{
 		ID: durable, TenantID: "tea-a", Repo: "https://github.com/a/app",
-		Branch: "main", Status: "active", Name: "app",
+		Branch: "main", Status: "active", Name: "app", LastSyncAt: &synced,
+	}, store.Blueprint{
+		ID: pending, TenantID: "tea-a", Repo: "https://github.com/a/app",
+		Branch: "main", Status: store.BlueprintStatusCreated, Name: "pending",
 	})
 	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default", Workspace: ws}, Blueprints: fs}
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "oauth2"})
 
-	req := httptest.NewRequest("GET", "/v1/blueprints?ownerId=tea-a", nil)
-	req = req.WithContext(core.WithIdentity(req.Context(), core.Identity{Subject: "user-a", Method: "oauth2"}))
+	req := httptest.NewRequest("GET", "/v1/blueprints?ownerId=tea-a", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -3495,17 +3504,30 @@ func TestRESTListBlueprints(t *testing.T) {
 	if _, ok := out[0].Blueprint["manifest"]; ok {
 		t.Error("a list row must not carry the whole manifest")
 	}
+
+	res := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ctx,
+		RequestString: `{ blueprints(ownerId: "tea-a") { id status } }`})
+	if len(res.Errors) > 0 {
+		t.Fatalf("blueprints query: %v", res.Errors)
+	}
+	raw, _ := json.Marshal(res.Data)
+	if !strings.Contains(string(raw), ids.BlueprintPublicID(pending)) || !strings.Contains(string(raw), public) {
+		t.Errorf("GraphQL blueprints = %s, want the approved %s and the pending %s", raw, public, ids.BlueprintPublicID(pending))
+	}
 }
 
-// w4/157: limit + cursor walk every blueprint exactly once, like every other
-// bex list.
+// w4/157: limit + cursor walk every approved blueprint exactly once, like
+// every other bex list; one awaiting its first approval is never a row and
+// never a cursor (w5/202).
 func TestRESTListBlueprintsPagesByCursor(t *testing.T) {
 	ws := fakeWorkspace{"user-a": "tea-a"}
-	minted := []string{ids.New(ids.Blueprint), ids.New(ids.Blueprint), ids.New(ids.Blueprint)}
+	minted := []string{ids.New(ids.Blueprint), ids.New(ids.Blueprint), ids.New(ids.Blueprint), ids.New(ids.Blueprint)}
+	synced := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	fs := newFakeBlueprintStore(
-		store.Blueprint{ID: minted[0], TenantID: "tea-a", Repo: "https://github.com/a/one", Branch: "main", Status: "active", Name: "one"},
-		store.Blueprint{ID: minted[1], TenantID: "tea-a", Repo: "https://github.com/a/two", Branch: "main", Status: "active", Name: "two"},
-		store.Blueprint{ID: minted[2], TenantID: "tea-a", Repo: "https://github.com/a/three", Branch: "main", Status: "active", Name: "three"},
+		store.Blueprint{ID: minted[0], TenantID: "tea-a", Repo: "https://github.com/a/one", Branch: "main", Status: "active", Name: "one", LastSyncAt: &synced},
+		store.Blueprint{ID: minted[1], TenantID: "tea-a", Repo: "https://github.com/a/pending", Branch: "main", Status: store.BlueprintStatusCreated, Name: "pending"},
+		store.Blueprint{ID: minted[2], TenantID: "tea-a", Repo: "https://github.com/a/two", Branch: "main", Status: store.BlueprintStatusError, Name: "two", LastSyncAt: &synced},
+		store.Blueprint{ID: minted[3], TenantID: "tea-a", Repo: "https://github.com/a/three", Branch: "main", Status: "active", Name: "three", LastSyncAt: &synced},
 	)
 	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default", Workspace: ws}, Blueprints: fs}
 	mux := http.NewServeMux()
@@ -3540,7 +3562,7 @@ func TestRESTListBlueprintsPagesByCursor(t *testing.T) {
 		seen = append(seen, out[0].Blueprint.ID)
 		cursor = out[0].Cursor
 	}
-	want := []string{ids.BlueprintPublicID(minted[0]), ids.BlueprintPublicID(minted[1]), ids.BlueprintPublicID(minted[2])}
+	want := []string{ids.BlueprintPublicID(minted[0]), ids.BlueprintPublicID(minted[2]), ids.BlueprintPublicID(minted[3])}
 	if !slices.Equal(seen, want) {
 		t.Fatalf("paged walk = %v, want each blueprint exactly once: %v", seen, want)
 	}
