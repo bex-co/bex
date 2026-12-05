@@ -15,10 +15,12 @@ limitations under the License.
 */
 
 // Package openapi holds pinned Render contracts as bytes and nothing else: the
-// public OpenAPI document and the MCP result shapes. internal/api verifies the
-// OpenAPI digest and serves the request gate from it; internal/rendertest
-// validates test responses against the same bytes, which is why the assets
-// live in a leaf package both can import.
+// public OpenAPI document, the MCP tool list and the MCP result shapes.
+// internal/api verifies the digests and serves the request gate from them;
+// internal/rendertest validates test responses against the same bytes, and
+// internal/mcputil registers a tool that shares Render's name to its input
+// contract, which is why the assets live in a leaf package all three can
+// import.
 package openapi
 
 import _ "embed"
@@ -31,6 +33,13 @@ import _ "embed"
 //
 //go:embed render-public-api-1.json
 var RenderPublicAPI []byte
+
+// RenderMCPTools is what render-oss/render-mcp-server registers, read from its
+// own tools/list by scripts/render-mcp-capture.py: each tool's name, arguments
+// and their types. internal/api hash-pins it (renderMCPToolsSHA256).
+//
+//go:embed render-mcp-tools.json
+var RenderMCPTools []byte
 
 // RenderMCPResults is the result shape of every MCP tool bex shares with
 // render-oss/render-mcp-server, captured at the commit the tools pin

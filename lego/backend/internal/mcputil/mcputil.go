@@ -50,6 +50,7 @@ import (
 // calls instead of the SDK directly.
 func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
 	annotate(t)
+	openRenderInput[In](t)
 	if rt := reflect.TypeFor[Out](); t.OutputSchema == nil && rt.Kind() != reflect.Pointer && rt != reflect.TypeFor[any]() {
 		t.OutputSchema = outputSchema(t.Name, rt)
 	}

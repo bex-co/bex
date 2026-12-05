@@ -30,8 +30,9 @@ import (
 )
 
 // create_key_value has no version argument, as Render's MCP tool has none: a
-// new store always runs Valkey 8 (w4/743). A call naming a version is refused
-// and writes nothing, and a store the tool creates reads Valkey 8.
+// new store always runs Valkey 8 (w4/743). A call naming a version creates a
+// Valkey 8 store all the same, as Render's server, which reads only the
+// arguments it declares, does (w5/211).
 func TestMCPCreateKeyValueOffersNoVersion(t *testing.T) {
 	svc, cl := newService()
 	cs := kvMCPSession(t, svc)
@@ -63,33 +64,27 @@ func TestMCPCreateKeyValueOffersNoVersion(t *testing.T) {
 		t.Fatal("create_key_value is not registered")
 	}
 
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "create_key_value", Arguments: map[string]any{"name": "mcp7", "version": "7"}})
-	if err == nil && !res.IsError {
-		t.Fatalf("create_key_value with version 7 succeeded: %+v", res.StructuredContent)
-	}
-	if n := countKeyValues(t, cl); n != 0 {
-		t.Fatalf("a refused create wrote %d KeyValue(s)", n)
-	}
-
-	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "create_key_value", Arguments: map[string]any{"name": "mcp8"}})
-	if err != nil || res.IsError {
-		t.Fatalf("create_key_value: err=%v isError=%v", err, res.IsError)
-	}
-	raw, _ := json.Marshal(res.StructuredContent)
-	var created struct {
-		ID      string `json:"id"`
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(raw, &created); err != nil {
-		t.Fatal(err)
-	}
-	if created.Version != "8" {
-		t.Fatalf("a new store reads version %q, want 8", created.Version)
-	}
-	// The spec leaves the major to the operator's default, as every Blueprint
-	// create does, and the operator runs that default as Valkey 8.
-	if got := getKeyValueCR(t, cl, created.ID).Spec.Version; got != "" {
-		t.Fatalf("a new store's spec.version = %q, want the operator default", got)
+	for _, args := range []map[string]any{{"name": "mcp8"}, {"name": "mcp7", "version": "7"}} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "create_key_value", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("create_key_value %v: err=%v isError=%v %+v", args, err, res.IsError, res.Content)
+		}
+		raw, _ := json.Marshal(res.StructuredContent)
+		var created struct {
+			ID      string `json:"id"`
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(raw, &created); err != nil {
+			t.Fatal(err)
+		}
+		if created.Version != "8" {
+			t.Fatalf("create_key_value %v reads version %q, want 8", args, created.Version)
+		}
+		// The spec leaves the major to the operator's default, as every
+		// Blueprint create does, and the operator runs that default as Valkey 8.
+		if got := getKeyValueCR(t, cl, created.ID).Spec.Version; got != "" {
+			t.Fatalf("create_key_value %v: spec.version = %q, want the operator default", args, got)
+		}
 	}
 }
 

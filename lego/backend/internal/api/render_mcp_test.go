@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/api/openapi"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
 
@@ -84,14 +85,14 @@ func TestRenderMCPPinRejectsCorruption(t *testing.T) {
 	}{
 		{
 			name: "wrong digest",
-			data: renderMCPToolsSource,
+			data: openapi.RenderMCPTools,
 			hash: strings.Repeat("0", 64),
 			want: "integrity mismatch",
 		},
 		{
 			name: "truncated file",
-			data: renderMCPToolsSource[:len(renderMCPToolsSource)/2],
-			hash: sha256Hex(renderMCPToolsSource[:len(renderMCPToolsSource)/2]),
+			data: openapi.RenderMCPTools[:len(openapi.RenderMCPTools)/2],
+			hash: sha256Hex(openapi.RenderMCPTools[:len(openapi.RenderMCPTools)/2]),
 			want: "parse embedded",
 		},
 		{
@@ -147,7 +148,7 @@ func TestRenderMCPPinRejectsCorruption(t *testing.T) {
 // TestRenderMCPPinMismatchNamesTheFix keeps the failure actionable: whoever
 // trips this is refreshing the pin and needs to be told how.
 func TestRenderMCPPinMismatchNamesTheFix(t *testing.T) {
-	_, err := loadRenderMCPContractData(renderMCPToolsSource, strings.Repeat("0", 64))
+	_, err := loadRenderMCPContractData(openapi.RenderMCPTools, strings.Repeat("0", 64))
 	if err == nil {
 		t.Fatal("want error")
 	}

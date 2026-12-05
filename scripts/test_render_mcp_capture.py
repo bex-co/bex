@@ -104,6 +104,19 @@ class WithGatedToolsTest(unittest.TestCase):
         self.assertEqual({t["name"]: t.get("feature") for t in merged}["suspend_service"], "a-feature")
 
 
+class NormalizeTest(unittest.TestCase):
+    def listed(self, **schema):
+        return {"name": "list_services", "inputSchema": dict({"type": "object", "properties": {"mode": {"type": "string"}}}, **schema)}
+
+    def test_an_open_top_level_records_nothing(self):
+        # Every tool at b9c331b: the pin stays byte-identical.
+        self.assertNotIn("additionalProperties", capture.normalize([self.listed()])[0])
+
+    def test_a_closed_top_level_is_recorded(self):
+        # mcp-go's WithStrictInputSchemaDefault or WithSchemaAdditionalProperties (w5/211).
+        self.assertIs(capture.normalize([self.listed(additionalProperties=False)])[0]["additionalProperties"], False)
+
+
 # pkg/service/tools.go's two result shapes #295 and #297 added (b9c331b): a
 # map literal in listEnvVars, and a struct declared inside a handler.
 TOOLS_GO = """package service

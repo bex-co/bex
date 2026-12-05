@@ -17,10 +17,11 @@ limitations under the License.
 package api
 
 import (
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/bex-co/bex/lego/backend/internal/api/openapi"
 )
 
 // render_mcp.go pins Render's official MCP tool surface, closing the asymmetry
@@ -39,9 +40,6 @@ import (
 // drift editorially. What each shared tool ANSWERS is pinned beside it in
 // openapi/render-mcp-results.json (w4/m378, TestRenderMCPResultsCoverEverySharedTool
 // and rendertest.AssertRenderMCPResult).
-
-//go:embed openapi/render-mcp-tools.json
-var renderMCPToolsSource []byte
 
 // renderMCPToolsSHA256 pins the embedded capture the way renderOpenAPISHA256
 // pins the REST spec: a hand-edit or a truncated file fails loudly at load
@@ -68,6 +66,11 @@ type renderMCPTool struct {
 	// rollout step, and its contract is the one an agent meets once Render
 	// turns the feature on.
 	Feature string `json:"feature,omitempty"`
+	// AdditionalProperties is the top level's additionalProperties, recorded
+	// only where upstream's tools/list advertises one (w5/211). None does at
+	// the pin: Render's server reads the arguments it knows and ignores the
+	// rest, so bex's same-named tool must not refuse an unknown one.
+	AdditionalProperties json.RawMessage `json:"additionalProperties,omitempty"`
 }
 
 // renderMCPArgType is one upstream argument's JSON type, plus its enum.
@@ -106,7 +109,7 @@ func (c *renderMCPContract) Names() []string {
 }
 
 func loadRenderMCPContract() (*renderMCPContract, error) {
-	return loadRenderMCPContractData(renderMCPToolsSource, renderMCPToolsSHA256)
+	return loadRenderMCPContractData(openapi.RenderMCPTools, renderMCPToolsSHA256)
 }
 
 func loadRenderMCPContractData(data []byte, expectedSHA256 string) (*renderMCPContract, error) {

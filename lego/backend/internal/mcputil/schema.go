@@ -17,10 +17,17 @@ limitations under the License.
 package mcputil
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
+	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/api/openapi"
 )
 
 // SchemaOption adjusts a property on an inferred MCP input schema.
@@ -101,3 +108,83 @@ func mustProperty(s *jsonschema.Schema, name string) *jsonschema.Schema {
 	}
 	return prop
 }
+
+// openRenderInput leaves the top level of a tool's input schema open when the
+// tool shares its name with one Render's MCP server registers (w5/211).
+// Render's server (render-mcp-server cmd/server.go, on mark3labs/mcp-go)
+// enables neither WithInputSchemaValidation nor WithStrictInputSchemaDefault,
+// so its tools/list advertises no top-level additionalProperties and each
+// handler reads the arguments it knows and ignores the rest: list_services
+// with a limit lists the services. jsonschema-go closes every struct it
+// infers, and the SDK refuses the whole call over an unknown key before the
+// handler runs, so an agent written against Render failed on bex. Only the top
+// level opens: a nested object keeps the schema its Go type infers, as Render
+// advertises its envVars and manualEnvVars items closed, and a bex-only tool
+// keeps refusing an argument it does not declare.
+func openRenderInput[In any](t *mcp.Tool) {
+	if !renderOpenTops()[t.Name] {
+		return
+	}
+	switch schema := t.InputSchema.(type) {
+	case nil:
+		if open := openInferredInput(t.Name, reflect.TypeFor[In]()); open != nil {
+			t.InputSchema = open
+		}
+	case *jsonschema.Schema:
+		if schema.AdditionalProperties != nil {
+			open := *schema
+			open.AdditionalProperties = nil
+			t.InputSchema = &open
+		}
+	default:
+		panic(fmt.Sprintf("mcputil.AddTool %q: input schema %T is not a *jsonschema.Schema", t.Name, schema))
+	}
+}
+
+// openInputs memoizes openInferredInput per argument type, so every server a
+// process builds hands the SDK the same schema, which its SchemaCache then
+// resolves once (w5/107).
+var openInputs sync.Map // reflect.Type → *jsonschema.Schema
+
+// openInferredInput is the input schema the SDK would infer for an argument
+// struct, top level open; nil for any other type, which the SDK already
+// infers open.
+func openInferredInput(tool string, rt reflect.Type) *jsonschema.Schema {
+	if rt.Kind() == reflect.Pointer {
+		rt = rt.Elem()
+	}
+	if rt.Kind() != reflect.Struct {
+		return nil
+	}
+	if cached, ok := openInputs.Load(rt); ok {
+		return cached.(*jsonschema.Schema)
+	}
+	schema, err := jsonschema.ForType(rt, &jsonschema.ForOptions{})
+	if err != nil {
+		panic(fmt.Errorf("mcputil.AddTool %q: input schema: %w", tool, err)) // as mcp.AddTool fails a schema it cannot infer
+	}
+	schema.AdditionalProperties = nil
+	cached, _ := openInputs.LoadOrStore(rt, schema)
+	return cached.(*jsonschema.Schema)
+}
+
+// renderOpenTops is true for each tool the Render MCP pin lists whose input
+// schema upstream does not close at the top level: every tool, at the pin,
+// since the capture records additionalProperties only where upstream's
+// tools/list advertises it.
+var renderOpenTops = sync.OnceValue(func() map[string]bool {
+	var pin struct {
+		Tools []struct {
+			Name                 string          `json:"name"`
+			AdditionalProperties json.RawMessage `json:"additionalProperties"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(openapi.RenderMCPTools, &pin); err != nil || len(pin.Tools) == 0 {
+		panic(fmt.Sprintf("mcputil: read the Render MCP tool pin: %d tools, %v", len(pin.Tools), err))
+	}
+	open := make(map[string]bool, len(pin.Tools))
+	for _, tool := range pin.Tools {
+		open[tool.Name] = !bytes.Equal(bytes.TrimSpace(tool.AdditionalProperties), []byte("false"))
+	}
+	return open
+})

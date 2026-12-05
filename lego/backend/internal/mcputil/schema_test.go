@@ -17,9 +17,13 @@ limitations under the License.
 package mcputil_test
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
@@ -88,5 +92,57 @@ func TestInputSchemaPanicsOnBadConfig(t *testing.T) {
 			}()
 			tc.fn()
 		})
+	}
+}
+
+type renderToolArgs struct {
+	ServiceID string `json:"serviceId"`
+	EnvVars   []struct {
+		Key string `json:"key"`
+	} `json:"envVars,omitempty"`
+}
+
+// registered is the tool as AddTool hands it to the SDK.
+func registered(name string, schema any) *mcp.Tool {
+	tool := &mcp.Tool{Name: name, InputSchema: schema}
+	mcputil.AddTool(mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil), tool,
+		func(context.Context, *mcp.CallToolRequest, renderToolArgs) (*mcp.CallToolResult, any, error) {
+			return nil, nil, nil
+		})
+	return tool
+}
+
+// TestAddToolOpensTheTopLevelOfARenderTool is w5/211: a tool named as Render's
+// MCP server names one advertises its top level open, as Render's does, inferred
+// or built with InputSchema, and keeps its nested objects closed; a bex-only
+// tool's schema is left to the SDK, which closes it.
+func TestAddToolOpensTheTopLevelOfARenderTool(t *testing.T) {
+	inferred, ok := registered("get_service", nil).InputSchema.(*jsonschema.Schema)
+	if !ok || inferred.AdditionalProperties != nil {
+		t.Fatalf("get_service inferred schema = %#v, want one with the top level open", inferred)
+	}
+	if items := inferred.Properties["envVars"].Items; items == nil || items.AdditionalProperties == nil || items.AdditionalProperties.Not == nil {
+		t.Errorf("get_service envVars items = %#v, want additionalProperties: false kept", items)
+	}
+	// Every server a process builds gets the same schema, so the SDK's
+	// SchemaCache resolves it once.
+	if again := registered("get_service", nil).InputSchema; again != any(inferred) {
+		t.Error("a second get_service registration inferred a new schema")
+	}
+
+	built := mcputil.InputSchema[renderToolArgs]()
+	listed, ok := registered("list_services", built).InputSchema.(*jsonschema.Schema)
+	if !ok || listed.AdditionalProperties != nil || listed.Properties["serviceId"] == nil {
+		t.Fatalf("list_services built schema = %#v, want its properties with the top level open", listed)
+	}
+	if built.AdditionalProperties == nil {
+		t.Error("opening list_services' schema changed the caller's schema")
+	}
+
+	if schema := registered("scale_service", nil).InputSchema; schema != nil {
+		t.Errorf("bex-only scale_service input schema = %#v, want it left for the SDK to infer closed", schema)
+	}
+	if schema := registered("scale_service", built).InputSchema; schema != any(built) {
+		t.Errorf("bex-only scale_service input schema was replaced: %#v", schema)
 	}
 }

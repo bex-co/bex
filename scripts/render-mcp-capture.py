@@ -206,7 +206,10 @@ def normalize(tools):
     (readOnlyHint/destructiveHint/idempotentHint/openWorldHint) — w5/m145: a
     type mismatch breaks a call as surely as a missing argument, and a missing
     readOnlyHint makes a client prompt before every read. Descriptions and
-    annotation titles stay out: they drift editorially.
+    annotation titles stay out: they drift editorially. The top level's
+    additionalProperties is kept only where upstream advertises one (w5/211):
+    none does, so bex's same-named tools ignore an argument they do not
+    declare, and a tool upstream closes shows up as changed.
     """
     out = []
     for t in tools:
@@ -224,15 +227,16 @@ def normalize(tools):
             for k, v in sorted((t.get("annotations") or {}).items())
             if k in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
         }
-        out.append(
-            {
-                "name": t["name"],
-                "args": sorted(props.keys()),
-                "required": sorted(schema.get("required") or []),
-                "argTypes": arg_types,
-                "annotations": hints,
-            }
-        )
+        entry = {
+            "name": t["name"],
+            "args": sorted(props.keys()),
+            "required": sorted(schema.get("required") or []),
+            "argTypes": arg_types,
+            "annotations": hints,
+        }
+        if "additionalProperties" in schema:
+            entry["additionalProperties"] = schema["additionalProperties"]
+        out.append(entry)
     return sorted(out, key=lambda t: t["name"])
 
 
