@@ -22,12 +22,14 @@ const FILTER_KEYS: Array<{
 
 /**
  * Digits of one width, so the pills are as wide loading, at `(0)`, as ready
- * with any single-digit count, and the row wraps the same way in both. With
- * proportional digits, English at 390px put the ••• menu on a second row only
- * while loading: `(0) (0) (0)` needs 361px of the row's 358, `(4) (3) (1)`
- * 357 (w1/m682).
+ * with any single-digit count, and none moves sideways when the counts arrive
+ * (w1/m682). A longer count only widens its pill: the pills stay on one line,
+ * which scrolls in its slot where it is too narrow (w1/194).
  */
 const COUNT_CLASS = "tabular-nums";
+
+/** One line of pills, ready and loading: never wrapped (w1/194). */
+const SWITCHER_CLASS = "flex gap-1";
 
 /**
  * An environment section's counted All / Services / Env Groups switcher, as
@@ -47,7 +49,7 @@ export function EnvironmentResourceSwitcher({
   return (
     <div
       role="group"
-      className="flex flex-wrap gap-1"
+      className={SWITCHER_CLASS}
       aria-label={t("projects.filterTypeLabel")}
     >
       {FILTER_KEYS.map(({ filter: option, key }) => {
@@ -110,7 +112,7 @@ export function EnvironmentResourceSearch({
 export function EnvironmentResourceSwitcherSkeleton() {
   const { t } = useTranslations();
   return (
-    <div className="flex flex-wrap gap-1">
+    <div className={SWITCHER_CLASS}>
       {FILTER_KEYS.map(({ filter, key }) => (
         <ReservedButton
           key={filter}

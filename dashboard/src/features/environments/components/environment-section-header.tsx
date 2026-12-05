@@ -7,7 +7,11 @@ import type { ReactNode } from "react";
  * icon, and "Protected environment" under it), then one row holding the
  * counted switcher on the left and the section's actions on the right. The
  * name is one 28px line at every width: it truncates rather than wrapping.
- * Where the row is too narrow for both, the actions wrap under the switcher.
+ * The row never wraps, as Render's does not (w1/194): where it is too narrow
+ * for the pills (a phone, a longer language, counts of 10 or more), they
+ * scroll sideways in their own slot and the actions keep their place. So the
+ * row is one control tall whatever the counts, and the loading frame, which
+ * cannot know them, has the ready row's height.
  */
 export function EnvironmentSectionHeader({
   titleId,
@@ -42,11 +46,24 @@ export function EnvironmentSectionHeader({
         </Title>
         {description}
       </div>
-      {/* gap-x-2: beside single-digit counts, the ••• menu stays on the
-          switcher's row in English at 390px (w1/m682). */}
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
-        {switcher}
-        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      <div className="flex items-center gap-x-2">
+        {/* p-1 inside, -m-1 outside: room for a pill's focus outline,
+            which the scroller would otherwise clip. A pill that takes the
+            focus while clipped is scrolled whole into view, outline
+            included (scroll-px-1): Chrome leaves a partly visible one
+            where it is. */}
+        <div
+          className="-m-1 flex min-w-0 flex-1 scroll-px-1 overflow-x-auto p-1 scrollbar-none"
+          onFocus={(event) =>
+            event.target.scrollIntoView({
+              block: "nearest",
+              inline: "nearest",
+            })
+          }
+        >
+          {switcher}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">{actions}</div>
       </div>
     </div>
   );

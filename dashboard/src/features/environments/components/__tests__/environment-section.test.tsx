@@ -1118,12 +1118,13 @@ describe("EnvironmentSection header and loading preview (w4/715)", () => {
       "section > div:first-child, [data-skeleton-item] > div:first-child",
     )!;
     const [titleBlock, row] = Array.from(header.children) as HTMLElement[];
-    const [switcher, actions] = Array.from(row.children) as HTMLElement[];
+    const [slot, actions] = Array.from(row.children) as HTMLElement[];
+    const switcher = slot.firstElementChild as HTMLElement;
     const title = titleBlock.firstElementChild as HTMLElement;
-    return { header, titleBlock, title, row, switcher, actions };
+    return { header, titleBlock, title, row, slot, switcher, actions };
   }
 
-  it("keeps the name whole on one line and lets the actions wrap under the switcher", () => {
+  it("keeps the name whole on one line and the ••• menu on the switcher's row (w1/194)", () => {
     renderSection({ environment: { ...env, name: "production" } });
     const heading = screen.getByRole("heading", {
       level: 2,
@@ -1133,9 +1134,11 @@ describe("EnvironmentSection header and loading preview (w4/715)", () => {
     expect(name).toHaveClass("min-w-0", "truncate");
     expect(name).toHaveAttribute("title", "production");
     expect(heading).toHaveClass("h-7");
-    expect(heading.parentElement?.nextElementSibling).toHaveClass(
-      "flex-wrap",
-      "justify-between",
+    const row = heading.parentElement?.nextElementSibling;
+    expect(row).toHaveClass("flex", "items-center");
+    expect(row).not.toHaveClass("flex-wrap");
+    expect(row?.lastElementChild).toContainElement(
+      screen.getByRole("button", { name: "More actions" }),
     );
   });
 
@@ -1151,6 +1154,10 @@ describe("EnvironmentSection header and loading preview (w4/715)", () => {
     );
     expect(pendingHeader.title.className).toBe(readyHeader.title.className);
     expect(pendingHeader.row.className).toBe(readyHeader.row.className);
+    expect(pendingHeader.slot.className).toBe(readyHeader.slot.className);
+    expect(pendingHeader.switcher.className).toBe(
+      readyHeader.switcher.className,
+    );
     expect(pendingHeader.actions.className).toBe(readyHeader.actions.className);
     // The three switcher pills, each label at its ready box.
     const labels = (switcher: HTMLElement) =>

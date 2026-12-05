@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -114,16 +114,111 @@ describe("EnvironmentResourceSwitcher loading frame (w1/m682)", () => {
       }
     },
   );
+});
 
-  it("leaves the switcher and the ••• menu 8px apart on one row", () => {
+// A count of 10 or more widened a pill until the row wrapped the ••• menu (in
+// English at 390px), or the pills themselves (Japanese), so the finished
+// section was 48–56px taller than its frame, which reserves one digit per
+// count (w1/194). Render's row never wraps. jsdom lays nothing out, so this
+// holds what keeps the row one control tall at any count: nothing in it
+// wraps, the pills scroll in a slot that may shrink, and the menu keeps its
+// width, loading and ready alike.
+describe("EnvironmentSectionHeader's one row (w1/194)", () => {
+  const header = (switcher: ReactNode) =>
     render(
       <EnvironmentSectionHeader
         title="Production"
-        switcher={<span>switcher</span>}
-        actions={<span>menu</span>}
+        switcher={switcher}
+        actions={<button type="button">menu</button>}
       />,
+    ).container;
+  const parts = (container: HTMLElement) => {
+    const actions = within(container).getByRole("button", {
+      name: "menu",
+    }).parentElement!;
+    const row = actions.parentElement!;
+    const slot = row.firstElementChild as HTMLElement;
+    return {
+      row,
+      slot,
+      switcher: slot.firstElementChild as HTMLElement,
+      actions,
+    };
+  };
+
+  it.each([
+    [9, 9, 9],
+    [10, 9, 1],
+    [24, 12, 12],
+    [120, 100, 20],
+  ])(
+    "keeps the ••• menu beside the pills with counts %i / %i / %i",
+    (all, services, envgroups) => {
+      const ready = parts(
+        header(
+          <EnvironmentResourceSwitcher
+            filter="all"
+            counts={{ all, services, envgroups }}
+            onChange={vi.fn()}
+          />,
+        ),
+      );
+      const frame = parts(header(<EnvironmentResourceSwitcherSkeleton />));
+
+      expect(
+        within(ready.switcher)
+          .getAllByRole("button")
+          .map((pill) => pill.textContent),
+      ).toEqual([
+        `All (${all})`,
+        `Services (${services})`,
+        `Env Groups (${envgroups})`,
+      ]);
+      for (const part of ["row", "slot", "switcher", "actions"] as const) {
+        expect(ready[part]).not.toHaveClass("flex-wrap");
+        // The frame lays out the same row around its one-digit pills.
+        expect(frame[part].className).toBe(ready[part].className);
+      }
+      expect(ready.row).toHaveClass("flex", "items-center", "gap-x-2");
+      expect(ready.slot).toHaveClass(
+        "min-w-0",
+        "flex-1",
+        "overflow-x-auto",
+        "scrollbar-none",
+      );
+      expect(ready.actions).toHaveClass("shrink-0");
+      for (const pill of within(ready.switcher).getAllByRole("button")) {
+        expect(pill).toHaveClass("shrink-0", "whitespace-nowrap");
+      }
+      for (const pill of Array.from(frame.switcher.children)) {
+        expect(pill).toHaveClass("shrink-0");
+      }
+    },
+  );
+
+  it("brings a clipped pill whole into view when it takes the focus", async () => {
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+    scrollIntoView.mockClear();
+    const user = userEvent.setup();
+    const { slot } = parts(
+      header(
+        <EnvironmentResourceSwitcher
+          filter="all"
+          counts={{ all: 120, services: 100, envgroups: 20 }}
+          onChange={vi.fn()}
+        />,
+      ),
     );
-    const row = screen.getByText("switcher").parentElement!;
-    expect(row).toHaveClass("flex-wrap", "gap-x-2", "gap-y-3");
+    expect(slot).toHaveClass("scroll-px-1");
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    const pill = screen.getByRole("button", { name: "Env Groups (20)" });
+    expect(pill).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenLastCalledWith({
+      block: "nearest",
+      inline: "nearest",
+    });
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(pill);
   });
 });
