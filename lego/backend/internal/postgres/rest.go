@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
@@ -407,7 +408,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// --- logs (w3/m28) ---
 	mux.HandleFunc("GET "+base+"/{id}/logs", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		limit, err := core.QueryLimit64(q, "limit")
+		limit, err := core.QueryLimitRange64(q, "limit", datastorelogs.MaxLimit)
 		if err != nil {
 			return nil, err
 		}

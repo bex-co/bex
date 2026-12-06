@@ -23,6 +23,7 @@ import (
 	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
@@ -396,7 +397,7 @@ func (s *Service) handleSetIPAllowList(w http.ResponseWriter, r *http.Request) {
 // handleKeyValueLogs is GET /v1/key-value/{id}/logs (w3/m30).
 func (s *Service) handleKeyValueLogs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit, err := core.QueryLimit64(q, "limit")
+	limit, err := core.QueryLimitRange64(q, "limit", datastorelogs.MaxLimit)
 	if err != nil {
 		core.WriteErr(w, err)
 		return

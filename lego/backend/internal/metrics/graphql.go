@@ -755,7 +755,9 @@ func windowFromInput(input map[string]any) (start, end time.Time, resolution tim
 		return time.Time{}, time.Time{}, 0, err
 	}
 	if n, ok := input["resolution"].(int); ok {
-		resolution = time.Duration(n) * time.Second
+		if resolution, err = parseResolutionSeconds("resolution", float64(n), 1); err != nil {
+			return time.Time{}, time.Time{}, 0, err
+		}
 	}
 	return start, end, resolution, nil
 }

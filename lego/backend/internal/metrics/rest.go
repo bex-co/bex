@@ -160,6 +160,9 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
 	}
+	if err := checkQuantileRange(q); err != nil {
+		return nil, err
+	}
 	metric, err := activeConnectionsMetric(kind, resource)
 	if err != nil {
 		return nil, err
@@ -199,6 +202,12 @@ func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resourc
 	// reads 403/404, never a 400 for a filter.
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
+	}
+	if err := checkQuantileRange(q); err != nil {
+		return nil, err
+	}
+	if !isAppMetric(q.Metric) {
+		return nil, unknownMetricError{metric: q.Metric}
 	}
 	// No datastore metric has a per-request status axis, so any statusCode
 	// filter is refused before any store — like the service read's refusal.
@@ -523,14 +532,28 @@ func parseTimeWindow(v url.Values) (start, end time.Time, resolution time.Durati
 		return time.Time{}, time.Time{}, 0, err
 	}
 	if rs := v.Get("resolutionSeconds"); rs != "" {
-		f, err := strconv.ParseFloat(rs, 64)
-		// !(f >= min) also refuses NaN, which compares false with everything.
-		if err != nil || !(f >= minResolutionSeconds) || math.IsInf(f, 0) {
-			return time.Time{}, time.Time{}, 0, fmt.Errorf("%w: resolutionSeconds must be a number of at least %d", core.ErrBadRequest, minResolutionSeconds)
+		f, parseErr := strconv.ParseFloat(rs, 64)
+		if parseErr != nil {
+			f = math.NaN()
 		}
-		resolution = time.Duration(math.Round(min(f, maxResolutionSeconds))) * time.Second
+		if resolution, err = parseResolutionSeconds("resolutionSeconds", f, minResolutionSeconds); err != nil {
+			return time.Time{}, time.Time{}, 0, err
+		}
 	}
 	return start, end, resolution, nil
+}
+
+// parseResolutionSeconds validates a caller-supplied step in seconds against
+// minSeconds (30 on Render's REST and MCP surfaces; 1 on GraphQL so dashboard
+// 15 s and custom-range presets keep working), rejects NaN and ±Inf, rounds
+// fractional values to the nearest whole second, and clamps to
+// maxResolutionSeconds so converting to time.Duration cannot overflow int64.
+func parseResolutionSeconds(param string, v, minSeconds float64) (time.Duration, error) {
+	// !(v >= minSeconds) also refuses NaN, which compares false with everything.
+	if !(v >= minSeconds) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("%w: %s must be a number of at least %g", core.ErrBadRequest, param, minSeconds)
+	}
+	return time.Duration(math.Round(min(v, maxResolutionSeconds))) * time.Second, nil
 }
 
 // Render types resolutionSeconds as a number of at least 30 on every metrics

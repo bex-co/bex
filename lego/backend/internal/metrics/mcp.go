@@ -47,8 +47,8 @@ type getMetricsArgs struct {
 	StartTime   string   `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window (request metrics)"`
 	EndTime     string   `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window (request metrics)"`
 	// Resolution is Render's spelling; ResolutionSeconds is the legacy bex alias.
-	Resolution        *int64 `json:"resolution,omitempty" jsonschema:"request-metric step in seconds — Render's MCP spelling; bandwidth (bex) refuses a step below 60 or a window shorter than 60 seconds"`
-	ResolutionSeconds *int64 `json:"resolutionSeconds,omitempty" jsonschema:"legacy bex alias of resolution; ignored when resolution is also set"`
+	Resolution        *float64 `json:"resolution,omitempty" jsonschema:"request-metric step in seconds — Render's MCP spelling; bandwidth (bex) refuses a step below 60 or a window shorter than 60 seconds"`
+	ResolutionSeconds *float64 `json:"resolutionSeconds,omitempty" jsonschema:"legacy bex alias of resolution; ignored when resolution is also set"`
 	// HTTPLatencyQuantile is Render's spelling; Quantile is the legacy bex alias.
 	HTTPLatencyQuantile *float64  `json:"httpLatencyQuantile,omitempty" jsonschema:"http_latency percentile 0..1 (default .95) — Render's MCP spelling"`
 	Quantile            *float64  `json:"quantile,omitempty" jsonschema:"legacy bex alias of httpLatencyQuantile; ignored when httpLatencyQuantile is also set"`
@@ -110,8 +110,20 @@ func renderTimeBound(t time.Time) string {
 	return t.Format(time.RFC3339Nano)
 }
 
-func (a getMetricsArgs) resolutionSeconds() int64 {
-	return mcputil.PreferPtrOrZero(a.Resolution, a.ResolutionSeconds)
+// parseMCPResolution validates Render's `resolution` (or legacy
+// `resolutionSeconds`) against Render's >= 30 s contract and clamps overflow.
+func parseMCPResolution(primary, alias *float64) (time.Duration, error) {
+	if primary != nil {
+		return parseResolutionSeconds("resolution", *primary, minResolutionSeconds)
+	}
+	if alias != nil {
+		return parseResolutionSeconds("resolutionSeconds", *alias, minResolutionSeconds)
+	}
+	return 0, nil
+}
+
+func (a getMetricsArgs) resolution() (time.Duration, error) {
+	return parseMCPResolution(a.Resolution, a.ResolutionSeconds)
 }
 
 func (a getMetricsArgs) quantile() float64 {
@@ -221,6 +233,25 @@ var errNoMetricTypes = core.BadRequestSentence("at least one metric type must be
 // and GraphQL name their own resource arguments.
 var errNoResourceID = core.BadRequestSentence("resourceId parameter error: required parameter not present: resourceId")
 
+// renderMCPMetricTypesList matches pinned render-oss/render-mcp-server@b9c331b
+// pkg/metrics/tools.go's exact valid-types order for unknown metricType refusals.
+const renderMCPMetricTypesList = "cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"
+
+// mcpMetricsError maps post-authz unknown-metric and quantile-range errors to
+// pinned render-mcp-server's exact bare sentences (pkg/metrics/tools.go,
+// w31/517), leaving authorization errors and every other refusal untouched.
+func mcpMetricsError(err error, metricType string) error {
+	var qe quantileRangeError
+	if errors.As(err, &qe) {
+		return core.BadRequestSentence(fmt.Sprintf("invalid httpLatencyQuantile: %.6f. Must be between 0.0 and 1.0", qe.value))
+	}
+	var ue unknownMetricError
+	if errors.As(err, &ue) {
+		return core.BadRequestSentence(fmt.Sprintf("invalid metric type: %s. Must be one of: %s", metricType, renderMCPMetricTypesList))
+	}
+	return err
+}
+
 // RegisterMCP adds the get_metrics tool to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -282,11 +313,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			hosts:          singleValue(in.host()),
 			paths:          singleValue(in.path()),
 		}
+		resolution, err := in.resolution()
+		if err != nil {
+			return nil, nil, err
+		}
 		q := MetricQuery{
 			Quantile:   in.quantile(),
 			Quantiles:  in.Quantiles,
 			Percentage: in.Percentage,
-			Resolution: time.Duration(in.resolutionSeconds()) * time.Second,
+			Resolution: resolution,
 			Instances:  in.Instance,
 		}
 		if in.AggregateAllMethod != "" {
@@ -348,7 +383,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 						skipped = true
 						break
 					}
-					return nil, nil, err
+					return nil, nil, mcpMetricsError(err, metricType)
 				}
 				// The entry's type is the caller's own spelling, as Render echoes it.
 				resp.Metrics = append(resp.Metrics, renderMetricData{Type: metricType, Data: toRenderMetrics(series)})
@@ -395,16 +430,16 @@ type getDatastoreMetricsArgs struct {
 	MetricTypes       []string `json:"metricTypes" jsonschema:"metric ids: disk|disk_capacity (Database, KeyValue, or a service with an attached disk) | db_connections|replication_lag (Database only; replication_lag is omitted when Postgres has neither HA nor read replicas, w1/m22, w34/011) | kv_memory|kv_connections (KeyValue only) | cpu|memory|cpu_limit|memory_limit (Database or KeyValue: the datastore's own container; a KeyValue's memory is kv_memory) | network_activity|transaction_volume|lock_delayed_queries (Database only; per-bucket bytes or counts, network split by direction read|write; lock_delayed_queries needs the log store) | disk_activity (Database, KeyValue, or a service with a disk; bytes read and written per bucket, by direction) | disk_operations (Database or a service with a disk; read and write operations per bucket, by direction)"`
 	StartTime         string   `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window"`
 	EndTime           string   `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window"`
-	Resolution        *int64   `json:"resolution,omitempty" jsonschema:"step in seconds — Render-shaped alias of resolutionSeconds"`
-	ResolutionSeconds *int64   `json:"resolutionSeconds,omitempty" jsonschema:"legacy bex alias of resolution; ignored when resolution is also set"`
+	Resolution        *float64 `json:"resolution,omitempty" jsonschema:"step in seconds — Render-shaped alias of resolutionSeconds"`
+	ResolutionSeconds *float64 `json:"resolutionSeconds,omitempty" jsonschema:"legacy bex alias of resolution; ignored when resolution is also set"`
 }
 
 func (a getDatastoreMetricsArgs) resource() (string, error) {
 	return mcputil.RequireAliasString(a.ResourceID, a.Resource, "resourceId", "resource")
 }
 
-func (a getDatastoreMetricsArgs) resolutionSeconds() int64 {
-	return mcputil.PreferPtrOrZero(a.Resolution, a.ResolutionSeconds)
+func (a getDatastoreMetricsArgs) resolution() (time.Duration, error) {
+	return parseMCPResolution(a.Resolution, a.ResolutionSeconds)
 }
 
 // RegisterDatastoreMetricsMCP adds the get_datastore_metrics tool — split from
@@ -428,10 +463,14 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 			// without a kind answers alike on both surfaces.
 			kind = datastoreKindFor(resource)
 		}
+		resolution, err := in.resolution()
+		if err != nil {
+			return nil, datastoreMetricsResult{}, err
+		}
 		q := DatastoreMetricQuery{
 			Kind:       kind,
 			Resource:   resource,
-			Resolution: time.Duration(in.resolutionSeconds()) * time.Second,
+			Resolution: resolution,
 		}
 		if q.Start, err = core.ParseTime("startTime", in.StartTime); err != nil {
 			return nil, datastoreMetricsResult{}, err

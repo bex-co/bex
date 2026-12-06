@@ -348,15 +348,144 @@ func TestMCPGetMetricsRejectsEmptyMetricTypes(t *testing.T) {
 
 	t.Run("unknown metric on foreign resource still fails authorization", func(t *testing.T) {
 		got := callErrText(t, "get_metrics", map[string]any{"resourceId": "srv-foreign", "metricTypes": []string{"not_a_metric"}})
-		if strings.Contains(got, "unknown metric") {
+		if strings.Contains(got, "unknown metric") || strings.Contains(got, "invalid metric type") {
 			t.Errorf("unknown metric on foreign resource bypassed authz: %q", got)
 		}
 	})
 
 	t.Run("unknown metric on authorized resource fails cleanly", func(t *testing.T) {
 		got := callErrText(t, "get_metrics", map[string]any{"resourceId": "srv-own", "metricTypes": []string{"not_a_metric"}})
-		if !strings.Contains(got, "unknown metric") {
-			t.Errorf("unknown metric on own resource = %q, want unknown metric error", got)
+		const want = "invalid metric type: not_a_metric. Must be one of: cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"
+		if got != want {
+			t.Errorf("unknown metric on own resource = %q, want %q", got, want)
 		}
 	})
+}
+
+// TestMCPGetMetricsRenderRefusalSentences guards w9/m799/t004 (w31/517):
+// unknown metricTypes and out-of-range httpLatencyQuantile emit Render's exact
+// bare sentences after resource authorization (for services and datastores),
+// foreign resources still fail authorization first, legacy aliases stay valid,
+// and REST keeps its own 400 text.
+func TestMCPGetMetricsRenderRefusalSentences(t *testing.T) {
+	ownApp := sampleApp("web")
+	ownApp.Labels = map[string]string{core.LabelTenant: "tea-own", core.LabelAppID: "srv-own"}
+	foreignApp := sampleApp("foreign")
+	foreignApp.Labels = map[string]string{core.LabelTenant: "tea-other", core.LabelAppID: "srv-foreign"}
+	const ownDBID = "dpg-c185th5c2rvvnhbfiltg"
+	const foreignDBID = "dpg-c185th5c2rvvnhbfilth"
+	ownDB := sampleDatabase(ownDBID, false)
+	ownDB.Labels = map[string]string{core.LabelTenant: "tea-own"}
+	foreignDB := sampleDatabase(foreignDBID, false)
+	foreignDB.Labels = map[string]string{core.LabelTenant: "tea-other"}
+
+	reqSrc := func(_ context.Context, _ RequestMetricsRequest) ([]MetricSeries, error) {
+		return []MetricSeries{{Unit: "requests", Points: []MetricPoint{{Value: 1}}}}, nil
+	}
+	svc := newService(staticResourceMetrics(map[string]PodResourceUsage{
+		webInst: {CPUCores: 0.5, MemoryBytes: 1024},
+	}), reqSrc, ownApp, foreignApp, ownDB, foreignDB, podWithLimits(webInst))
+	svc.Authz = selectiveAuthChecker{allowed: map[string]bool{core.WorkspaceObject("tea-own"): true}}
+	svc.Workspace = multiWorkspaceResolver{defaultTenant: "tea-own", members: map[string]bool{"tea-own": true}}
+
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: "session"})
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	callErr := func(t *testing.T, args map[string]any) string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: args})
+		if err != nil {
+			t.Fatalf("protocol error: %v", err)
+		}
+		if !res.IsError {
+			t.Fatalf("get_metrics %v succeeded (%+v), want error", args, res.Content)
+		}
+		return rendertest.MCPText(t, res)
+	}
+
+	const wantUnknown = "invalid metric type: bogus_metric. Must be one of: cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"
+	for _, resID := range []string{"srv-own", ownDBID} {
+		t.Run("unknown metric "+resID, func(t *testing.T) {
+			if got := callErr(t, map[string]any{"resourceId": resID, "metricTypes": []string{"bogus_metric"}}); got != wantUnknown {
+				t.Errorf("got %q, want %q", got, wantUnknown)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{
+			name: "service latency > 1",
+			args: map[string]any{"resourceId": "srv-own", "metricTypes": []string{"http_latency"}, "httpLatencyQuantile": 1.5},
+			want: "invalid httpLatencyQuantile: 1.500000. Must be between 0.0 and 1.0",
+		},
+		{
+			name: "service cpu < 0",
+			args: map[string]any{"resourceId": "srv-own", "metricTypes": []string{"cpu_usage"}, "httpLatencyQuantile": -0.1},
+			want: "invalid httpLatencyQuantile: -0.100000. Must be between 0.0 and 1.0",
+		},
+		{
+			name: "datastore cpu > 1",
+			args: map[string]any{"resourceId": ownDBID, "metricTypes": []string{"cpu_usage"}, "httpLatencyQuantile": 1.5},
+			want: "invalid httpLatencyQuantile: 1.500000. Must be between 0.0 and 1.0",
+		},
+		{
+			name: "datastore active_connections < 0",
+			args: map[string]any{"resourceId": ownDBID, "metricTypes": []string{"active_connections"}, "httpLatencyQuantile": -0.1},
+			want: "invalid httpLatencyQuantile: -0.100000. Must be between 0.0 and 1.0",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := callErr(t, tc.args); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Foreign resources fail authorization first without leaking metric/quantile validation.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"foreign service unknown metric", map[string]any{"resourceId": "srv-foreign", "metricTypes": []string{"bogus_metric"}}},
+		{"foreign service bad quantile", map[string]any{"resourceId": "srv-foreign", "metricTypes": []string{"cpu_usage"}, "httpLatencyQuantile": 1.5}},
+		{"foreign datastore unknown metric", map[string]any{"resourceId": foreignDBID, "metricTypes": []string{"bogus_metric"}}},
+		{"foreign datastore bad quantile", map[string]any{"resourceId": foreignDBID, "metricTypes": []string{"cpu_usage"}, "httpLatencyQuantile": 1.5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := callErr(t, tc.args)
+			if strings.Contains(got, "invalid metric type") || strings.Contains(got, "invalid httpLatencyQuantile") {
+				t.Errorf("%s bypassed authz: %q", tc.name, got)
+			}
+		})
+	}
+
+	// Legacy bex aliases stay valid.
+	for _, alias := range []string{MetricCPU, MetricMemory, MetricHTTPRequests, MetricBandwidth} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+			"resourceId": "srv-own", "metricTypes": []string{alias},
+		}})
+		if err != nil || res.IsError {
+			t.Errorf("legacy alias %q = %+v, %v; want success", alias, res, err)
+		}
+	}
+
+	// REST control keeps its existing 400 text.
+	rec := serveREST(svc, "/v1/metrics/http-latency?resource=srv-own&quantile=1.5")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "quantile must be a number between 0 and 1") {
+		t.Errorf("REST quantile=1.5 = %d %s, want REST 400 text", rec.Code, rec.Body)
+	}
 }

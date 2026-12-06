@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 
@@ -225,7 +226,7 @@ type postgresLogsArgs struct {
 	Text       string   `json:"text,omitempty" jsonschema:"case-insensitive substring to match against log lines"`
 	StartTime  string   `json:"startTime,omitempty" jsonschema:"RFC3339 lower bound (inclusive)"`
 	EndTime    string   `json:"endTime,omitempty" jsonschema:"RFC3339 upper bound (exclusive)"`
-	Limit      int      `json:"limit,omitempty" jsonschema:"max lines to return (1–100, default 20)"`
+	Limit      *int     `json:"limit,omitempty" jsonschema:"max lines to return (1–100, default 20)"`
 	Direction  string   `json:"direction,omitempty" jsonschema:"backward (default, newest) or forward (oldest)"`
 	Instance   []string `json:"instance,omitempty" jsonschema:"restrict to these pod names (empty = all replicas)"`
 }
@@ -243,11 +244,18 @@ func (s *Service) registerLogsMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, postgresLogsResult{}, err
 		}
+		var limit int64
+		if in.Limit != nil {
+			if err := core.CheckLimitRange(int64(*in.Limit), datastorelogs.MaxLimit); err != nil {
+				return nil, postgresLogsResult{}, err
+			}
+			limit = int64(*in.Limit)
+		}
 		entries, err := s.QueryDatabaseLogs(ctx, in.PostgresID, DatabaseLogQuery{
 			Search:    in.Text,
 			Since:     since,
 			End:       end,
-			Limit:     int64(in.Limit),
+			Limit:     limit,
 			Direction: in.Direction,
 			Instance:  in.Instance,
 		})

@@ -513,3 +513,27 @@ func QueryLimit64(q url.Values, key string) (int64, error) {
 	}
 	return n, nil
 }
+
+// CheckLimitRange validates an explicit log-query limit against [1, max].
+func CheckLimitRange(n, max int64) error {
+	if n < 1 || n > max {
+		return fmt.Errorf("%w: limit must be an integer between 1 and %d", ErrBadRequest, max)
+	}
+	return nil
+}
+
+// QueryLimitRange64 parses an optional `limit` query param and, when present,
+// enforces 1 <= limit <= max.
+func QueryLimitRange64(q url.Values, key string, max int64) (int64, error) {
+	if q.Get(key) == "" {
+		return 0, nil
+	}
+	n, err := QueryLimit64(q, key)
+	if err != nil {
+		return 0, err
+	}
+	if err := CheckLimitRange(n, max); err != nil {
+		return 0, err
+	}
+	return n, nil
+}

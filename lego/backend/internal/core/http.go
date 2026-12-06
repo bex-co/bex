@@ -587,21 +587,16 @@ func DryRunRequested(r *http.Request, body bool) bool {
 }
 
 // ParseTimeWindow parses the optional startTime/endTime RFC3339 bounds the
-// log-query surfaces share (REST `?startTime=&endTime=`, GraphQL arguments) —
-// one parser so the surfaces cannot drift on the accepted format or the error
-// text naming the offending field. Empty stays the zero time (bound unset).
-// The logs MCP tool keeps its own copy: its error type, Err, differs from the
-// ErrBadRequest wrap here, so unifying it would change its error shape.
+// log-query surfaces share (REST `?startTime=&endTime=`, GraphQL, and MCP) —
+// one parser so the surfaces cannot drift on the accepted format or the
+// non-echoing bad-request error naming the offending field. Empty stays the
+// zero time (bound unset).
 func ParseTimeWindow(startTime, endTime string) (since, end time.Time, err error) {
-	if startTime != "" {
-		if since, err = time.Parse(time.RFC3339, startTime); err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("%w: startTime: %s", ErrBadRequest, err)
-		}
+	if since, err = ParseTime("startTime", startTime); err != nil {
+		return time.Time{}, time.Time{}, err
 	}
-	if endTime != "" {
-		if end, err = time.Parse(time.RFC3339, endTime); err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("%w: endTime: %s", ErrBadRequest, err)
-		}
+	if end, err = ParseTime("endTime", endTime); err != nil {
+		return time.Time{}, time.Time{}, err
 	}
 	return since, end, nil
 }

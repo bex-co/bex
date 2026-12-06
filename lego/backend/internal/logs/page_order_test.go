@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -260,18 +261,27 @@ func TestOversizeLimitServesClampedPagesThatKeepPaging(t *testing.T) {
 		}
 	}
 
-	// GraphQL and MCP take the same oversize limit to the same clamped page.
+	// Unlike REST (which admits 1..1000 for Render CLI paging, w3/m475), GraphQL
+	// and MCP enforce Render's 1..100 ceiling and reject oversize limits
+	// (w9/m799 / w31/012), while limit=100 returns a full page with hasMore.
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(runQuery(t, schema, `{ logs(resource:"web", startTime:"`+start+`", endTime:"`+end+`", limit:1000) { hasMore logs { message } } }`)["logs"])
+	if res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ logs(resource:"web", startTime:"` + start + `", endTime:"` + end + `", limit:1000) { hasMore logs { message } } }`, Context: context.Background()}); len(res.Errors) == 0 {
+		t.Fatalf("GraphQL logs limit=1000 succeeded, want bad request")
+	}
+	if result, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+		"resource": []string{"web"}, "startTime": start, "endTime": end, "limit": 1000}}); err != nil || !result.IsError {
+		t.Fatalf("MCP list_logs limit=1000 = %+v, %v; want error", result, err)
+	}
+	raw, _ := json.Marshal(runQuery(t, schema, `{ logs(resource:"web", startTime:"`+start+`", endTime:"`+end+`", limit:100) { hasMore logs { message } } }`)["logs"])
 	var viaGraphQL wirePage
 	if err := json.Unmarshal(raw, &viaGraphQL); err != nil {
 		t.Fatal(err)
 	}
 	result, err := mcpLogsClient(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{"web"}, "startTime": start, "endTime": end, "limit": 1000}})
+		"resource": []string{"web"}, "startTime": start, "endTime": end, "limit": 100}})
 	if err != nil || result.IsError {
 		t.Fatalf("MCP list_logs = %+v, %v", result, err)
 	}
@@ -281,7 +291,7 @@ func TestOversizeLimitServesClampedPagesThatKeepPaging(t *testing.T) {
 	}
 	for surface, page := range map[string]wirePage{"GraphQL": viaGraphQL, "MCP": viaMCP} {
 		if len(page.Logs) != maxLogLimit || !page.HasMore {
-			t.Errorf("%s limit=1000 = %d lines hasMore=%v, want %d and more", surface, len(page.Logs), page.HasMore, maxLogLimit)
+			t.Errorf("%s limit=100 = %d lines hasMore=%v, want %d and more", surface, len(page.Logs), page.HasMore, maxLogLimit)
 		}
 	}
 }

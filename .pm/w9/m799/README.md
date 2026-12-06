@@ -1,18 +1,18 @@
 # w9 · m799 — MCP `list_logs`, `list_log_label_values`, and `get_metrics` parameter & refusal parity
 
-**Worker:** worker9 **Goal:** eliminate `"internal error"` timestamp failures on `list_logs` / `list_log_label_values`, enforce explicit `limit` bounds (`1..100`) on MCP and GraphQL logs, enforce Render's float `resolution >= 30` and overflow clamping on MCP metrics (and `> 0` on GraphQL without breaking dashboard 15 s / custom-range presets), and emit Render's bare refusal sentences for unknown `metricTypes` and out-of-range `httpLatencyQuantile` on `get_metrics`. **Status:** todo
+**Worker:** worker9 **Goal:** eliminate `"internal error"` timestamp failures on `list_logs` / `list_log_label_values`, enforce explicit `limit` bounds (`1..100`) on MCP and GraphQL logs, enforce Render's float `resolution >= 30` and overflow clamping on MCP metrics (and `> 0` on GraphQL without breaking dashboard 15 s / custom-range presets), and emit Render's bare refusal sentences for unknown `metricTypes` and out-of-range `httpLatencyQuantile` on `get_metrics`. **Status:** todo (t001–t007 done; t008 waiting on live `bex-canary` verification)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Replace unclassified `core.Err` timestamp parsing in `logs/mcp.go` with `core.ParseTime` (`w31/003`) | 25m | — |
-| [t002](t002.md) | Enforce explicit `limit` range `1..100` on MCP `list_logs`, datastore log tools, and GraphQL `logs` (`w31/012`) | 35m | — |
-| [t003](t003.md) | Share `parseResolutionSeconds` (`>= 30`, float `*float64`, overflow-clamped) across REST and MCP `get_metrics`/`get_datastore_metrics`, and reject `<= 0` on GraphQL without breaking dashboard `< 30s` presets (`w31/006`) | 40m | — |
-| [t004](t004.md) | Return Render's bare refusal sentences on MCP `get_metrics` for unknown `metricTypes` and out-of-range `httpLatencyQuantile` post-authz (`w31/517`) | 25m | — |
-| [t005](t005.md) | Render parity | 25m | t001, t002, t003, t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t001](done/t001.md) | Replace unclassified `core.Err` timestamp parsing in `logs/mcp.go` with `core.ParseTime` (`w31/003`) — **DONE** | 25m | — |
+| [t002](done/t002.md) | Enforce explicit `limit` range `1..100` on MCP `list_logs`, datastore log tools, and GraphQL `logs` (`w31/012`) — **DONE** | 35m | — |
+| [t003](done/t003.md) | Share `parseResolutionSeconds` (`>= 30`, float `*float64`, overflow-clamped) across REST and MCP `get_metrics`/`get_datastore_metrics`, and reject `<= 0` on GraphQL without breaking dashboard `< 30s` presets (`w31/006`) — **DONE** | 40m | — |
+| [t004](done/t004.md) | Return Render's bare refusal sentences on MCP `get_metrics` for unknown `metricTypes` and out-of-range `httpLatencyQuantile` post-authz (`w31/517`) — **DONE** | 25m | — |
+| [t005](done/t005.md) | Render parity — **DONE** | 25m | t001, t002, t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Total: **8 tasks, about 3h25m**.

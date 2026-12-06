@@ -22,6 +22,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -29,8 +30,8 @@ import (
 )
 
 func TestGetMetricsArgsAliasPolicy(t *testing.T) {
-	res := int64(30)
-	legacy := int64(60)
+	res := float64(30)
+	legacy := float64(60)
 	qRender := 0.9
 	qLegacy := 0.5
 
@@ -44,8 +45,8 @@ func TestGetMetricsArgsAliasPolicy(t *testing.T) {
 		HTTPPath:            "/render",
 		Path:                "/legacy",
 	}
-	if args.resolutionSeconds() != 30 {
-		t.Errorf("resolutionSeconds() = %d, want 30", args.resolutionSeconds())
+	if got, err := args.resolution(); err != nil || got != 30*time.Second {
+		t.Errorf("resolution() = %v, %v, want 30s", got, err)
 	}
 	if args.quantile() != 0.9 {
 		t.Errorf("quantile() = %v, want 0.9", args.quantile())
@@ -55,8 +56,8 @@ func TestGetMetricsArgsAliasPolicy(t *testing.T) {
 	}
 
 	legacyOnly := getMetricsArgs{Resource: []string{"a", "b"}, ResolutionSeconds: &legacy, Quantile: &qLegacy, Host: "h", Path: "/p"}
-	if legacyOnly.resolutionSeconds() != 60 || legacyOnly.quantile() != 0.5 {
-		t.Errorf("legacy-only merge failed: res=%d q=%v", legacyOnly.resolutionSeconds(), legacyOnly.quantile())
+	if got, err := legacyOnly.resolution(); err != nil || got != 60*time.Second || legacyOnly.quantile() != 0.5 {
+		t.Errorf("legacy-only merge failed: res=%v err=%v q=%v", got, err, legacyOnly.quantile())
 	}
 }
 
@@ -161,7 +162,7 @@ func TestMCPGetMetricsRenderSpellings(t *testing.T) {
 			"metricTypes":         []string{MetricHTTPLatency},
 			"httpLatencyQuantile": 0.9,
 			"quantile":            0.5,
-			"resolution":          float64(15),
+			"resolution":          float64(30),
 		},
 	})
 	if err != nil || result.IsError {

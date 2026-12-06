@@ -19,11 +19,13 @@ package logs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
@@ -109,5 +111,116 @@ func TestMCPListLogsIsRESTsBody(t *testing.T) {
 	}
 	if values.StructuredContent != nil {
 		t.Errorf("list_log_label_values structuredContent = %v, want text only", values.StructuredContent)
+	}
+}
+
+// TestMCPListLogsAndLabelValuesRejectMalformedTimestamps guards w9/m799/t001
+// (w31/003): malformed startTime/endTime on list_logs and list_log_label_values
+// must return a non-echoing RFC3339 bad request, never scrubbed to "internal error".
+func TestMCPListLogsAndLabelValuesRejectMalformedTimestamps(t *testing.T) {
+	svc := newService(nil, sampleApp("web"))
+	cs := mcpLogsClient(t, svc)
+	ctx := context.Background()
+	const bad = "not-a-timestamp-SECRET"
+
+	for _, tool := range []string{"list_logs", "list_log_label_values"} {
+		for _, field := range []string{"startTime", "endTime"} {
+			t.Run(tool+"/"+field, func(t *testing.T) {
+				args := map[string]any{"resource": []string{"web"}, field: bad}
+				if tool == "list_log_label_values" {
+					args["label"] = "level"
+				}
+				res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+				if err != nil {
+					t.Fatalf("protocol error: %v", err)
+				}
+				if !res.IsError {
+					t.Fatalf("got success %+v, want error", res.Content)
+				}
+				text := rendertest.MCPText(t, res)
+				want := "bad request: " + field + " must be an RFC3339 timestamp"
+				if !strings.Contains(text, want) || strings.Contains(text, "internal error") || strings.Contains(text, bad) {
+					t.Errorf("%s %s error = %q, want %q without raw input or internal error", tool, field, text, want)
+				}
+			})
+		}
+	}
+}
+
+// TestLogsLimitBoundsAcrossSurfaces guards w9/m799/t002 (w31/012): explicit
+// out-of-range limits fail on MCP (1..100, Render's bare sentence, preserving
+// missing-resource precedence), GraphQL (1..100), and REST (1..1000 for CLI
+// paging), while omitted limits keep each surface's default.
+func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
+	svc := newService(nil, sampleApp("web"))
+	svc.PodLogs, svc.PodLogsFollow = nil, nil
+	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) {
+		return []LogEntry{{Timestamp: "2026-07-05T00:00:01Z", Message: "ok"}}, nil
+	}
+	cs := mcpLogsClient(t, svc)
+	ctx := context.Background()
+	const start, end = "2026-07-05T00:00:00Z", "2026-07-05T01:00:00Z"
+
+	// Missing resource still takes precedence over an invalid limit.
+	noRes, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{"limit": 0}})
+	if err != nil || !noRes.IsError || rendertest.MCPText(t, noRes) != "required parameter not present: resource" {
+		t.Errorf("list_logs missing resource with limit=0 = %+v, %v", noRes, err)
+	}
+
+	for _, bad := range []int{0, -5, 101, 9999} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+			"resource": []string{"web"}, "startTime": start, "endTime": end, "limit": bad,
+		}})
+		if err != nil || !res.IsError {
+			t.Fatalf("MCP list_logs limit=%d = %+v, %v; want error", bad, res, err)
+		}
+		want := fmt.Sprintf("invalid limit %d: must be between 1 and 100", bad)
+		if got := rendertest.MCPText(t, res); got != want {
+			t.Errorf("MCP list_logs limit=%d = %q, want %q", bad, got, want)
+		}
+	}
+	for _, args := range []map[string]any{
+		{"resource": []string{"web"}, "startTime": start, "endTime": end},
+		{"resource": []string{"web"}, "startTime": start, "endTime": end, "limit": 1},
+		{"resource": []string{"web"}, "startTime": start, "endTime": end, "limit": 100},
+	} {
+		if res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: args}); err != nil || res.IsError {
+			t.Errorf("MCP list_logs %v = %+v, %v; want success", args, res, err)
+		}
+	}
+
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []int{0, -5, 101, 9999} {
+		q := fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:%d) { hasMore } }`, start, end, bad)
+		res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 100") {
+			t.Errorf("GraphQL logs limit=%d errors = %v, want bad request", bad, res.Errors)
+		}
+	}
+	for _, q := range []string{
+		fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q) { hasMore } }`, start, end),
+		fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:1) { hasMore } }`, start, end),
+		fmt.Sprintf(`{ logs(resource:"web", startTime:%q, endTime:%q, limit:100) { hasMore } }`, start, end),
+	} {
+		if res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx}); len(res.Errors) > 0 {
+			t.Errorf("GraphQL %s unexpected errors: %v", q, res.Errors)
+		}
+	}
+
+	// Direct REST handler (without OpenAPI middleware) enforces 1..1000.
+	for _, bad := range []string{"0", "-5", "1001"} {
+		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&startTime="+start+"&endTime="+end+"&limit="+bad)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "limit must be an integer between 1 and 1000") {
+			t.Errorf("REST limit=%s = %d %s, want 400", bad, rec.Code, rec.Body)
+		}
+	}
+	for _, okLimit := range []string{"", "&limit=1", "&limit=100", "&limit=1000"} {
+		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&startTime="+start+"&endTime="+end+okLimit)
+		if rec.Code != http.StatusOK {
+			t.Errorf("REST %q = %d %s, want 200", okLimit, rec.Code, rec.Body)
+		}
 	}
 }

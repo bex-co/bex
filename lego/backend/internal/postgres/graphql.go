@@ -27,6 +27,7 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 )
 
@@ -638,6 +639,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				var limit int64
 				if v, ok := p.Args["limit"].(int); ok {
+					if err := core.CheckLimitRange(int64(v), datastorelogs.MaxLimit); err != nil {
+						return nil, err
+					}
 					limit = int64(v)
 				}
 				return s.QueryDatabaseLogs(p.Context, p.Args["id"].(string), DatabaseLogQuery{

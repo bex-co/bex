@@ -506,6 +506,10 @@ func listHandlerQueryReads(t *testing.T, cache map[string]*parsedPkg, root listH
 						for _, arg := range call.Args[1:] {
 							addLiteral(summary.reads, arg)
 						}
+					case "QueryLimitRange64":
+						if len(call.Args) >= 2 {
+							addLiteral(summary.reads, call.Args[1])
+						}
 					}
 				} else if callee.Sel.Name == "Get" || callee.Sel.Name == "Has" {
 					if len(call.Args) == 1 {

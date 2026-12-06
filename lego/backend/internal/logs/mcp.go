@@ -19,8 +19,8 @@ package logs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -68,7 +68,7 @@ type logFilters struct {
 // listLogsArgs mirrors Render's list_logs: the shared filters plus a line cap.
 type listLogsArgs struct {
 	logFilters
-	Limit int64 `json:"limit,omitempty" jsonschema:"max log lines to return (default 20, max 100)"`
+	Limit *int64 `json:"limit,omitempty" jsonschema:"max log lines to return (default 20, max 100)"`
 }
 
 // listLogLabelValuesArgs mirrors Render's list_log_label_values: the shared
@@ -110,19 +110,8 @@ func (f logFilters) query() (LogQuery, error) {
 		Sandbox:    f.Sandbox,
 		Direction:  f.Direction,
 	}
-	if f.StartTime != "" {
-		t, err := time.Parse(time.RFC3339, f.StartTime)
-		if err != nil {
-			return LogQuery{}, core.Err("startTime: " + err.Error())
-		}
-		q.Since = t
-	}
-	if f.EndTime != "" {
-		t, err := time.Parse(time.RFC3339, f.EndTime)
-		if err != nil {
-			return LogQuery{}, core.Err("endTime: " + err.Error())
-		}
-		q.End = t
+	if q.Since, q.End, err = core.ParseTimeWindow(f.StartTime, f.EndTime); err != nil {
+		return LogQuery{}, err
 	}
 	return q, nil
 }
@@ -158,6 +147,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listLogsArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
 			mcpLogNonNullProps,
+			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogsArgs) (*mcp.CallToolResult, renderLogList, error) {
 		if in.namesNoResource() {
@@ -174,7 +164,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err := s.renderWindow(&q); err != nil {
 			return nil, renderLogList{}, err
 		}
-		q.Limit = in.Limit
+		if in.Limit != nil {
+			if *in.Limit < 1 || *in.Limit > maxLogLimit {
+				return nil, renderLogList{}, core.BadRequestSentence(fmt.Sprintf("invalid limit %d: must be between 1 and %d", *in.Limit, maxLogLimit))
+			}
+			q.Limit = *in.Limit
+		}
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
 		resolved, err := s.resolveLogScope(ctx, savedsearch.ScopeRequest{
 			Project:     in.Project,

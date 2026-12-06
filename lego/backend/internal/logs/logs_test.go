@@ -1348,10 +1348,9 @@ func TestGraphQLLogsTimeWindow(t *testing.T) {
 	}
 }
 
-// TestGraphQLLogsMalformedTimeErrors covers w9/m1/t002's error-shape parity:
-// a malformed startTime/endTime is a resolver error naming the offending
-// field, mirroring REST's `%w: startTime: …`/`%w: endTime: …` (rest.go) —
-// never a silently-dropped filter.
+// TestGraphQLLogsMalformedTimeErrors covers w9/m1/t002 + w9/m799/t001's
+// error-shape parity: a malformed startTime/endTime is a non-echoing bad
+// request naming the offending field — never a silently-dropped filter.
 func TestGraphQLLogsMalformedTimeErrors(t *testing.T) {
 	svc := newService(map[string][]string{webInst: {"2026-07-05T00:00:01Z hi"}},
 		sampleApp("web"), podFor("web", webInst))
@@ -1367,8 +1366,9 @@ func TestGraphQLLogsMalformedTimeErrors(t *testing.T) {
 		if len(res.Errors) == 0 {
 			t.Fatalf("malformed %s: want a resolver error, got none", tc.field)
 		}
-		if !strings.Contains(res.Errors[0].Message, tc.field+":") {
-			t.Errorf("malformed %s error = %q, want it to name the field", tc.field, res.Errors[0].Message)
+		msg := res.Errors[0].Message
+		if !strings.Contains(msg, tc.field+" must be an RFC3339 timestamp") || strings.Contains(msg, "not-a-time") {
+			t.Errorf("malformed %s error = %q, want non-echoing RFC3339 bad request naming the field", tc.field, msg)
 		}
 	}
 }

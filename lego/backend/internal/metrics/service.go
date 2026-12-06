@@ -228,13 +228,48 @@ func (q MetricQuery) normalized(now time.Time) MetricQuery {
 	return q
 }
 
+// quantileRangeError wraps core.ErrBadRequest while preserving the offending
+// percentile value so MCP get_metrics can format Render's exact refusal
+// sentence without altering REST or GraphQL messages.
+type quantileRangeError struct{ value float64 }
+
+func (e quantileRangeError) Error() string {
+	return fmt.Sprintf("%s: quantile must be between 0 and 1", core.ErrBadRequest)
+}
+
+func (e quantileRangeError) Unwrap() error { return core.ErrBadRequest }
+
+// unknownMetricError wraps core.ErrBadRequest for unrecognized metric names
+// so MCP get_metrics can emit Render's exact bare refusal sentence after
+// resource authorization while REST and GraphQL keep their existing message.
+type unknownMetricError struct{ metric string }
+
+func (e unknownMetricError) Error() string {
+	return fmt.Sprintf("%s: unknown metric %q", core.ErrBadRequest, e.metric)
+}
+
+func (e unknownMetricError) Unwrap() error { return core.ErrBadRequest }
+
+func isAppMetric(metric string) bool {
+	switch metric {
+	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit,
+		MetricInstanceCount, MetricHTTPRequests, MetricHTTPLatency,
+		MetricBandwidth, MetricCPUTarget, MetricMemoryTarget:
+		return true
+	}
+	return false
+}
+
 // checkQuantileRange refuses a latency percentile outside [0, 1]: above 1
 // Prometheus answers +Inf, which JSON cannot carry, and a negative value was
 // silently replaced by the default (w4/480).
 func checkQuantileRange(q MetricQuery) error {
-	for _, v := range append([]float64{q.Quantile}, q.Quantiles...) {
-		if v < 0 || v > 1 {
-			return fmt.Errorf("%w: quantile must be between 0 and 1", core.ErrBadRequest)
+	if !(q.Quantile >= 0 && q.Quantile <= 1) {
+		return quantileRangeError{value: q.Quantile}
+	}
+	for _, v := range q.Quantiles {
+		if !(v >= 0 && v <= 1) {
+			return quantileRangeError{value: v}
 		}
 	}
 	return nil
@@ -711,7 +746,7 @@ func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricS
 	case MetricCPUTarget, MetricMemoryTarget:
 		series = autoscaleTargetMetric(app, q, s.Now())
 	default:
-		return nil, fmt.Errorf("%w: unknown metric %q", core.ErrBadRequest, q.Metric)
+		return nil, unknownMetricError{metric: q.Metric}
 	}
 	if err != nil {
 		return nil, err

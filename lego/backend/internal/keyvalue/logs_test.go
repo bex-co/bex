@@ -19,11 +19,14 @@ package keyvalue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -226,5 +229,82 @@ func TestQueryKeyValueLogsCrossWorkspaceIsNotFound(t *testing.T) {
 	_, err := svcOther.QueryKeyValueLogs(ctx, "my-kv", KeyValueLogQuery{})
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("cross-workspace QueryKeyValueLogs = %v, want ErrForbidden", err)
+	}
+}
+
+func TestKeyValueLogsLimitBoundsAcrossSurfaces(t *testing.T) {
+	svc, cl := newService()
+	seedKeyValue(t, cl, "my-kv")
+	seedKVPods(t, svc, "my-kv", "my-kv-1")
+	svc.PodLogs = staticKVPodLogs(map[string]string{
+		"my-kv-1": "2026-07-16T12:00:00.000000000Z * Ready to accept connections\n",
+	})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "any", Method: "session"})
+
+	// MCP get_key_value_logs
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	for _, bad := range []int{0, -5, 101} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_key_value_logs", Arguments: map[string]any{
+			"keyValueId": "my-kv", "limit": bad,
+		}})
+		if err != nil || !res.IsError {
+			t.Errorf("MCP get_key_value_logs limit=%d = %+v, %v; want error", bad, res, err)
+		}
+	}
+	for _, args := range []map[string]any{
+		{"keyValueId": "my-kv"},
+		{"keyValueId": "my-kv", "limit": 1},
+		{"keyValueId": "my-kv", "limit": 100},
+	} {
+		if res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_key_value_logs", Arguments: args}); err != nil || res.IsError {
+			t.Errorf("MCP get_key_value_logs %v = %+v, %v; want success", args, res, err)
+		}
+	}
+
+	// GraphQL keyValueLogs
+	schema, err := kvGQLSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []int{0, -5, 101} {
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			RequestString: fmt.Sprintf(`{ keyValueLogs(id:"my-kv", limit:%d) { message } }`, bad),
+			Context:       ctx,
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit must be an integer between 1 and 100") {
+			t.Errorf("GraphQL keyValueLogs limit=%d errors = %v, want bad request", bad, res.Errors)
+		}
+	}
+	for _, q := range []string{
+		`{ keyValueLogs(id:"my-kv") { message } }`,
+		`{ keyValueLogs(id:"my-kv", limit:1) { message } }`,
+		`{ keyValueLogs(id:"my-kv", limit:100) { message } }`,
+	} {
+		if res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx}); len(res.Errors) > 0 {
+			t.Errorf("GraphQL %s errors = %v", q, res.Errors)
+		}
+	}
+
+	// REST GET /v1/key-value/{id}/logs
+	for _, bad := range []string{"0", "-5", "101"} {
+		rec := serveREST(svc, http.MethodGet, "/v1/key-value/my-kv/logs?limit="+bad, "")
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("REST key-value logs limit=%s = %d %s, want 400", bad, rec.Code, rec.Body)
+		}
+	}
+	if rec := serveREST(svc, http.MethodGet, "/v1/key-value/my-kv/logs?limit=100", ""); rec.Code != http.StatusOK {
+		t.Errorf("REST key-value logs limit=100 = %d %s, want 200", rec.Code, rec.Body)
 	}
 }

@@ -1034,11 +1034,15 @@ func parseLogQuery(v url.Values) (LogQuery, error) {
 	if err != nil {
 		return LogQuery{}, err
 	}
-	if q.Limit, err = core.QueryLimit64(v, "limit"); err != nil {
+	if q.Limit, err = core.QueryLimitRange64(v, "limit", maxRESTLogLimit); err != nil {
 		return LogQuery{}, err
 	}
 	return q, nil
 }
+
+// maxRESTLogLimit is the ceiling REST GET /v1/logs admits for the pinned Render
+// CLI's log viewer (w3/m475); pages still clamp to maxLogLimit (100).
+const maxRESTLogLimit = 1000
 
 // maxLogResources bounds the per-request authorization + Loki/Kubernetes fan-out
 // of Render's repeatable resource filter and project-scoped log reads.
