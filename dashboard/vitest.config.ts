@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react-swc";
+import os from "os";
 import path from "path";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 
@@ -12,7 +13,9 @@ const maxWorkers = (() => {
     const parsed = Number.parseInt(raw, 10);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
-  return process.env.CI ? undefined : 4;
+  return process.env.CI
+    ? undefined
+    : Math.min(8, Math.max(4, Math.floor(os.cpus().length / 2)));
 })();
 
 export default defineConfig({

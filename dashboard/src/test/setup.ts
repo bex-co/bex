@@ -1,6 +1,12 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+
+// Testing Library's default asyncUtilTimeout is 1000ms, which flakes under
+// multi-agent host CPU contention (e.g. a 1035ms waitFor while Vitest's own
+// testTimeout is 10000ms). 3000ms absorbs brief scheduling stalls while real
+// hangs still fail quickly.
+configure({ asyncUtilTimeout: 3000 });
 
 // React Testing Library unmounts rendered trees after each test, but Radix
 // FocusScope dispatches its unmount autofocus event from a zero-delay timer.
