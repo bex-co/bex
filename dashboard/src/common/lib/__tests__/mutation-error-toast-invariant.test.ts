@@ -35,7 +35,7 @@ const SHARED_MESSAGE =
   "message is mutationErrorMessage(err, …), shared with the inline error";
 
 const ALLOWED: Record<string, string> = {
-  'common/components/user-nav.tsx: toast.error(t("auth.logoutFailedSubtitle"))':
+  'common/hooks/use-sign-out.ts: toast.error(t("auth.logoutFailedSubtitle"))':
     "Kratos logout, not a bex-api request; the cause is logged",
   "common/hooks/use-copy-to-clipboard.ts: toast.error(errorText)":
     "the browser clipboard API failed; there is no server to relay",

@@ -635,20 +635,6 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     message: "Google 로그인을 시작하지 못했습니다. 다시 시도하세요.",
     description: "Shown when Kratos did not start the Google sign-in",
   },
-  "workspaces.googleLoginBlockedTitle": {
-    message: "{workspace}에서 Google 로그인을 요구합니다",
-    description:
-      "Heading of the page a member who did not sign in with Google sees (w7/m465)",
-  },
-  "workspaces.googleLoginBlockedBody": {
-    message:
-      "이 워크스페이스의 관리자가 모든 멤버에게 Google 로그인을 요구합니다. bex 이메일 주소의 Google 계정으로 로그인하기 전에는 이 워크스페이스의 리소스나 설정에 접근할 수 없으며, 다른 방법으로 로그인한 상태에서 만든 API 키와 SSH 키도 이 워크스페이스에서 사용할 수 없습니다.",
-    description: "Why the Google login blocked page is shown",
-  },
-  "workspaces.googleLoginBlockedHint": {
-    message: "로그인하면 이 페이지로 돌아옵니다.",
-    description: "Hint under the blocked page's Sign in with Google button",
-  },
   "workspaces.loginPreconditionTitleTwoFactor": {
     message: "2단계 인증을 켜지 않았습니다",
     description:
@@ -1060,46 +1046,42 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
-  "workspaces.googleLoginBlockedOrganizationTitle": {
-    message:
-      "{organization}에서 모든 워크스페이스에 Google 로그인을 요구합니다",
-    description:
-      "Heading of the Google login blocked page when the organization's setting refuses the member (w7/m466)",
-  },
-  "workspaces.googleLoginBlockedOrganizationBody": {
-    message:
-      "이 조직의 소유자가 조직과 모든 워크스페이스에서 모든 멤버에게 Google 로그인을 요구합니다. bex 이메일 주소의 Google 계정으로 로그인하기 전에는 여기에 접근할 수 없으며, 다른 방법으로 로그인한 상태에서 만든 API 키와 SSH 키도 사용할 수 없습니다.",
-    description:
-      "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization}에서 모든 워크스페이스에 {methods} 로그인을 요구합니다.",
     description:
       "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
   },
-  "workspaces.loginMethodBlockedOrganizationTitle": {
-    message:
-      "{organization}에서 모든 워크스페이스에 {methods} 로그인을 요구합니다",
+  "workspaces.loginMethodRequiredTitle": {
+    message: "이 팀에 접근하려면 {methods}로 로그인하세요",
     description:
-      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+      "Heading of Render's dialog for a member whose sign-in the workspace's or organization's login requirement does not allow; {methods} is the allowed methods joined with 'or', such as 'your email and password or Google' (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodBlockedOrganizationBody": {
+  "workspaces.loginMethodRequiredBody": {
     message:
-      "이 조직의 소유자가 조직과 모든 워크스페이스에서 모든 멤버에게 조직의 로그인 방법 중 하나로 로그인하도록 요구합니다. 해당 방법으로 로그인하기 전에는 여기에 접근할 수 없으며, 다른 방법으로 로그인한 상태에서 만든 API 키와 SSH 키도 사용할 수 없습니다.",
+      "이 팀은 {methods}로 로그인해야 합니다. 올바른 방법으로 로그인하기 전까지는 이 팀에 접근할 수 없습니다.",
     description:
-      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+      "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOut": {
-    message: "로그아웃하고 이메일 및 비밀번호로 로그인",
+  "workspaces.loginMethodRequiredSettings": {
+    message: "설정으로 이동",
     description:
-      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+      "The dialog's button that opens account security (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOutHint": {
-    message:
-      "비밀번호를 설정한 적이 없다면 로그인 페이지의 “비밀번호를 잊으셨나요?”를 사용해 설정하세요.",
+  "workspaces.loginMethodRequiredSignOut": {
+    message: "로그아웃 후 다시 로그인",
     description:
-      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+      "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNamePassword": {
+    message: "이메일과 비밀번호",
+    description:
+      "Email and password as the dialog names it inside {methods} (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNameGoogle": {
+    message: "Google",
+    description:
+      "Google sign-in as the dialog names it inside {methods} (Render's wording, w1/219)",
   },
   "workspaces.updatePlanPageTitle": {
     message: "플랜 변경",

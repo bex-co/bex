@@ -9,7 +9,8 @@ import type {
  * `WORKSPACE_GOOGLE_LOGIN_REQUIRED` (w7/m465, 9b), per workspace and per
  * organization. The Apollo auth error link reports every such refusal here,
  * once however many queries failed, and `WorkspaceLoginGate` (or an org page's
- * shell) shows ONE blocked page instead of a toast or error card per query.
+ * shell) shows ONE wall (a blocked page, or Render's sign-in dialog) instead
+ * of a toast or error card per query.
  *
  * A refusal an org's own setting decided names the org (w7/m466, 9c). It is
  * recorded against its workspace, when it has one, with the org kept so the

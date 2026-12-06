@@ -33,10 +33,10 @@ export const RootComponent = () => {
   // the same chrome-only mount, so the bare routes stay ungated.
   // `WorkspaceLoginGate` is the outermost gate around the routed content,
   // inside the shell: a workspace whose login requirement the member does
-  // not meet (two-factor authentication, or a Google sign-in) is replaced by
-  // one explanatory page there, while the sidebar's workspace switcher stays
-  // usable. `AccountThemeSync` binds the signed-in account's theme to the
-  // theme provider (w3/m531), so the account's stored theme wins over the
+  // not meet is replaced there by one explanatory page (two-factor
+  // authentication) or Render's sign-in dialog (a login method, w1/219).
+  // `AccountThemeSync` binds the signed-in account's theme to the theme
+  // provider (w3/m531), so the account's stored theme wins over the
   // browser's copy and every change is written to the account.
   // `UnsavedChangesProvider` is Render's root unsaved-changes warning (w3/118):
   // a navigation away from an edited, unsaved settings row asks first.

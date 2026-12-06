@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -14,7 +14,6 @@ import { codedGraphQLError } from "@/test/mocks/apollo";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import { WorkspaceLoginGate } from "@/features/workspaces/components/workspace-login-gate";
 import { WorkspaceTwoFactorBlockedSkeleton } from "@/features/workspaces/components/workspace-two-factor-blocked-skeleton";
-import { WorkspaceGoogleLoginBlockedSkeleton } from "@/features/workspaces/components/workspace-google-login-blocked-skeleton";
 import { shape } from "@/test/card-shape";
 import type {
   LoginRefusalOrganization,
@@ -26,6 +25,7 @@ import {
   workspaceLoginBlock,
 } from "@/features/workspaces/lib/workspace-login-block";
 import type { WorkspaceView } from "@/features/workspaces/types";
+import { switchLanguage } from "@/i18n/init";
 
 /** bex-api refused `workspaceId`: its own setting, or `organization`'s. */
 function reportWorkspaceLoginRequired(
@@ -41,8 +41,11 @@ vi.mock("@apollo/client/react", () => ({
   useMutation: () => [leaveMutate],
 }));
 
-const startGoogleSignIn = vi.hoisted(() => vi.fn());
-vi.mock("@/features/auth/lib/google-sign-in", () => ({ startGoogleSignIn }));
+const endBrowserSession = vi.hoisted(() => vi.fn());
+vi.mock("@/common/lib/ory/logout", () => ({ endBrowserSession }));
+
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
 
 function workspace(id: string, name: string): WorkspaceView {
   return {
@@ -65,6 +68,8 @@ const BETA = workspace("tea-beta", "Beta");
 
 const refetch = vi.fn();
 const selections: string[] = [];
+/** Answers the workspace list after the first render, as the network does. */
+let setWorkspaceList: ((list: WorkspaceView[]) => void) | null = null;
 
 /** WorkspaceProvider's contract with a selection the test controls. */
 function Workspaces({
@@ -77,12 +82,19 @@ function Workspaces({
   children: ReactNode;
 }) {
   const [selected, setSelected] = useState(initial);
+  const [items, setItems] = useState(list);
+  useEffect(() => {
+    setWorkspaceList = setItems;
+    return () => {
+      setWorkspaceList = null;
+    };
+  }, []);
   return (
     <WorkspaceContext.Provider
       value={{
-        workspaces: list,
+        workspaces: items,
         currentWorkspaceId: selected,
-        currentWorkspace: list.find((w) => w.id === selected) ?? null,
+        currentWorkspace: items.find((w) => w.id === selected) ?? null,
         setCurrentWorkspaceId: (id) => {
           selections.push(id);
           setSelected(id);
@@ -124,6 +136,7 @@ async function renderApp({
       page("/services/srv-1", "Service detail page"),
       page("/settings", "Account settings page"),
       page("/new/workspace", "New workspace page"),
+      page("/auth/login", "Sign-in page"),
     ]),
     history: createMemoryHistory({ initialEntries: [path] }),
     context: { client: {} as never, session: null },
@@ -135,8 +148,9 @@ async function renderApp({
 
 beforeEach(() => {
   clearLoginBlocks();
-  startGoogleSignIn.mockReset();
-  startGoogleSignIn.mockResolvedValue(true);
+  endBrowserSession.mockReset();
+  endBrowserSession.mockResolvedValue(undefined);
+  toastError.mockReset();
   leaveMutate.mockReset();
   leaveMutate.mockResolvedValue({ data: { leaveWorkspace: true } });
   refetch.mockReset();
@@ -443,10 +457,22 @@ describe("WorkspaceTwoFactorBlockedSkeleton matches the blocked page (w22/m402)"
   });
 });
 
-// w7/m465: the Google login requirement's blocked page, the 2FA page's
-// sibling behind the same gate and record.
-describe("WorkspaceLoginGate — Google login (w7/m465)", () => {
-  it("replaces the routed content with ONE Google login page, naming the workspace and why", async () => {
+// w1/219: a sign-in the requirement does not allow (a workspace's Google
+// login, w7/m465; an org's allowed login methods, w1/m792) opens Render's
+// "Sign in with … to access this team" dialog, over an empty page.
+describe("WorkspaceLoginGate — a sign-in the requirement does not allow (w1/219)", () => {
+  const ORG = { id: "org-1", name: "Acme Corp" };
+
+  function reportLoginMethods(loginMethods?: readonly string[]) {
+    reportLoginRefusal({
+      workspaceId: "tea-acme",
+      organization: loginMethods ? ORG : null,
+      requirement: "googleLogin",
+      ...(loginMethods ? { loginMethods } : {}),
+    });
+  }
+
+  it("opens Render's dialog in place of the routed content, naming the workspace", async () => {
     await renderApp();
     await screen.findByText("Services page");
 
@@ -455,262 +481,308 @@ describe("WorkspaceLoginGate — Google login (w7/m465)", () => {
       reportWorkspaceLoginRequired("tea-acme", "googleLogin");
     });
 
+    const dialog = await screen.findByRole("dialog", {
+      name: "Sign in with Google to access this team",
+    });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(dialog).toHaveAccessibleDescription(
+      "This team requires Google. Until you sign in with the right method, you won’t be able to access this team.",
+    );
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent("Acme");
     expect(
-      await screen.findByRole("heading", {
-        level: 1,
-        name: "Acme requires Google login",
+      within(dialog).getByRole("link", { name: "Go to settings" }),
+    ).toHaveAttribute("href", "/settings#account-security");
+    expect(
+      within(dialog).getByRole("button", {
+        name: "Sign out and sign in again",
       }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(
-      screen.getAllByTestId("workspace-google-login-blocked"),
-    ).toHaveLength(1);
+    ).toBeEnabled();
+    // Render's two actions and nothing of bex's former page.
+    expect(within(dialog).getAllByRole("button")).toHaveLength(1);
+    expect(within(dialog).getAllByRole("link")).toHaveLength(1);
+    expect(screen.queryByText("Services page")).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("workspace-two-factor-blocked"),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/the Google account of your bex email address/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /you can't access this workspace's resources or settings/,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Services page")).not.toBeInTheDocument();
-    // Signing in is the way back, not account security's 2FA enrollment.
-    expect(
-      screen.queryByRole("link", { name: "Set up two-factor authentication" }),
-    ).not.toBeInTheDocument();
   });
 
-  it("signs the session in with Google and comes back to this page", async () => {
-    const user = userEvent.setup();
-    await renderApp({ path: "/services/srv-1" });
-    await screen.findByText("Service detail page");
-    act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
-    await screen.findByTestId("workspace-google-login-blocked");
+  it.each([
+    [["pwd"], "your email and password"],
+    [["google", "pwd"], "your email and password or Google"],
+    [["pwd", "google"], "your email and password or Google"],
+  ] as const)(
+    "names an org's methods %j in Render's order and words",
+    async (loginMethods, methods) => {
+      await renderApp();
+      await screen.findByText("Services page");
 
-    const signIn = screen.getByRole("button", { name: "Sign in with Google" });
-    await user.click(signIn);
+      act(() => reportLoginMethods(loginMethods));
 
-    expect(startGoogleSignIn).toHaveBeenCalledTimes(1);
-    expect(startGoogleSignIn).toHaveBeenCalledWith(window.location.href);
-    // The page is leaving for Google: no second click while it goes.
-    expect(signIn).toBeDisabled();
-    expect(
-      screen.getByText("You'll come back to this page once you've signed in."),
-    ).toBeInTheDocument();
+      const dialog = await screen.findByRole("dialog", {
+        name: `Sign in with ${methods} to access this team`,
+      });
+      expect(dialog).toHaveAccessibleDescription(
+        `This team requires ${methods}. Until you sign in with the right method, you won’t be able to access this team.`,
+      );
+      // As on Render, the row is the refused workspace (its team), even when
+      // its org is what requires it.
+      expect(within(dialog).getByRole("listitem")).toHaveTextContent("Acme");
+      expect(within(dialog).queryByText("Acme Corp")).not.toBeInTheDocument();
+    },
+  );
+
+  // Each language names the methods in its own words and joins them with
+  // its own "or".
+  describe("in every dashboard language", () => {
+    afterEach(async () => {
+      await act(() => switchLanguage("en"));
+    });
+
+    it.each([
+      [
+        "de",
+        "Melde dich mit deiner E-Mail und deinem Passwort oder Google an, um auf dieses Team zuzugreifen",
+        "Abmelden und erneut anmelden",
+      ],
+      [
+        "es",
+        "Inicia sesión con tu correo electrónico y contraseña o Google para acceder a este equipo",
+        "Cerrar sesión y volver a iniciarla",
+      ],
+      [
+        "ja",
+        "このチームにアクセスするにはメールアドレスとパスワードまたはGoogleでログインしてください",
+        "ログアウトして再度ログイン",
+      ],
+      [
+        "ko",
+        "이 팀에 접근하려면 이메일과 비밀번호 또는 Google로 로그인하세요",
+        "로그아웃 후 다시 로그인",
+      ],
+      [
+        "pt",
+        "Faça login com seu e-mail e senha ou Google para acessar esta equipe",
+        "Sair e fazer login novamente",
+      ],
+      [
+        "ru",
+        "Войдите с помощью электронной почты и пароля или Google, чтобы получить доступ к этой команде",
+        "Выйти и войти снова",
+      ],
+      ["zh", "使用邮箱和密码或Google登录以访问此团队", "退出登录并重新登录"],
+    ] as const)("%s", async (language, title, signOut) => {
+      await act(() => switchLanguage(language));
+      await renderApp();
+      await screen.findByText("Services page");
+
+      act(() => reportLoginMethods(["google", "pwd"]));
+
+      const dialog = await screen.findByRole("dialog", { name: title });
+      expect(
+        within(dialog).getByRole("button", { name: signOut }),
+      ).toBeInTheDocument();
+    });
   });
 
-  it("says so when the sign-in does not start, and lets the member retry", async () => {
-    startGoogleSignIn.mockRejectedValueOnce(new Error("not configured"));
-    const user = userEvent.setup();
+  it("draws the one method's mark, or a sign-in arrow for a choice", async () => {
     await renderApp();
     await screen.findByText("Services page");
-    act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
-    await screen.findByTestId("workspace-google-login-blocked");
+    const icon = () =>
+      screen
+        .getByRole("dialog")
+        .querySelector('[data-slot="login-method-icon"] > svg')!;
 
-    await user.click(
-      screen.getByRole("button", { name: "Sign in with Google" }),
-    );
+    act(() => reportLoginMethods());
+    await screen.findByRole("dialog");
+    expect(icon()).toHaveAttribute("data-sso-logo", "google");
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't start signing in with Google. Try again.",
-    );
-    const retry = screen.getByRole("button", { name: "Sign in with Google" });
-    expect(retry).toBeEnabled();
-    await user.click(retry);
-    expect(startGoogleSignIn).toHaveBeenCalledTimes(2);
+    act(() => reportLoginMethods(["pwd"]));
+    await waitFor(() => expect(icon()).toHaveClass("lucide-key-round"));
+
+    act(() => reportLoginMethods(["google", "pwd"]));
+    await waitFor(() => expect(icon()).toHaveClass("lucide-log-in"));
   });
 
-  it("offers the same switch and leave exits", async () => {
+  it("goes to account security from Go to settings, where nothing is walled, and drops the block on leaving", async () => {
     const user = userEvent.setup();
     const router = await renderApp({ path: "/services/srv-1" });
     await screen.findByText("Service detail page");
-    act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
-    await screen.findByTestId("workspace-google-login-blocked");
+    act(() => reportLoginMethods(["pwd"]));
+    const dialog = await screen.findByRole("dialog");
 
-    expect(
-      screen.getByRole("button", { name: "Leave workspace" }),
-    ).toBeInTheDocument();
     await user.click(
-      screen.getByRole("combobox", { name: "Switch to another workspace" }),
+      within(dialog).getByRole("link", { name: "Go to settings" }),
     );
-    await user.click((await screen.findAllByRole("option"))[0]);
 
-    expect(selections).toEqual(["tea-beta"]);
-    expect(await screen.findByText("Services page")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/");
-  });
-
-  it("leaves the account pages open, and drops the block on leaving them", async () => {
-    const router = await renderApp();
-    await screen.findByText("Services page");
-    act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
-    await screen.findByTestId("workspace-google-login-blocked");
-
-    await act(() => router.navigate({ to: "/settings" }));
     expect(
       await screen.findByText("Account settings page"),
     ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(router.state.location.hash).toBe("account-security");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
 
     await act(() => router.navigate({ to: "/" }));
     expect(await screen.findByText("Services page")).toBeInTheDocument();
     expect(workspaceLoginBlock("tea-acme")).toBeNull();
   });
 
-  // A member who fails both requirements is refused for Google first; once
-  // signed in with Google, the server names the second factor instead.
-  it("shows the page of the requirement the server named last", async () => {
+  // Render's modal focuses its first control; Enter must not sign out.
+  it("focuses Go to settings first, not signing out", async () => {
+    await renderApp();
+    await screen.findByText("Services page");
+    act(() => reportLoginMethods(["pwd"]));
+    const dialog = await screen.findByRole("dialog");
+
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole("link", { name: "Go to settings" }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("goes to account security when closed with Escape, as Render's does", async () => {
+    const user = userEvent.setup();
+    const router = await renderApp();
+    await screen.findByText("Services page");
+    act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
+    await screen.findByRole("dialog");
+
+    await user.keyboard("{Escape}");
+
+    expect(
+      await screen.findByText("Account settings page"),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(router.state.location.hash).toBe("account-security");
+  });
+
+  it("signs out at once and lands on the sign-in page", async () => {
+    const user = userEvent.setup();
+    const router = await renderApp();
+    await screen.findByText("Services page");
+    act(() => reportLoginMethods(["google", "pwd"]));
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Sign out and sign in again",
+      }),
+    );
+
+    expect(endBrowserSession).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/auth/login"),
+    );
+  });
+
+  it("keeps the member here, with the button back, when the sign-out fails", async () => {
+    endBrowserSession.mockRejectedValueOnce(new Error("kratos down"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    const router = await renderApp();
+    await screen.findByText("Services page");
+    act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
+    const dialog = await screen.findByRole("dialog");
+    const signOut = within(dialog).getByRole("button", {
+      name: "Sign out and sign in again",
+    });
+
+    await user.click(signOut);
+
+    await waitFor(() => expect(signOut).toBeEnabled());
+    expect(toastError).toHaveBeenCalledWith(
+      "We couldn't end your session. You may still be signed in — please try again.",
+    );
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  // A member who fails both requirements is refused for the sign-in first;
+  // once signed in the right way, the server names the second factor.
+  it("shows the wall of the requirement the server named last", async () => {
     await renderApp();
     await screen.findByText("Services page");
 
     act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
-    expect(
-      await screen.findByTestId("workspace-google-login-blocked"),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
 
     act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
     expect(
       await screen.findByTestId("workspace-two-factor-blocked"),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("workspace-google-login-blocked"),
-    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
   });
 
-  it("holds the page's skeleton until the workspace list names the workspace", async () => {
+  // The loading frame: the dialog's words and actions do not wait for the
+  // workspace list, and its row holds the row's place, the avatar's circle at
+  // the avatar's size, so nothing moves when the name arrives.
+  it("holds the row's place until the workspace list names the workspace", async () => {
     await renderApp({ initial: "tea-acme", list: [] });
     await screen.findByText("Services page");
     act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
 
+    const pending = await screen.findByRole("dialog");
+    const pendingRow = within(pending).getByRole("listitem");
+    expect(pendingRow).not.toHaveTextContent(/\S/);
+    const placeholders = pendingRow.querySelectorAll('[data-slot="skeleton"]');
+    expect(placeholders).toHaveLength(2);
+    expect(placeholders[0]).toHaveClass("size-6", "rounded-full");
     expect(
-      await screen.findByTestId("workspace-google-login-blocked-skeleton"),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      within(pending).getByRole("button", {
+        name: "Sign out and sign in again",
+      }),
+    ).toBeEnabled();
+    const pendingRowClass = pendingRow.className;
+
+    act(() => setWorkspaceList!([ACME, BETA]));
+
+    const name = await within(pending).findByText("Acme");
+    // The same dialog, its row now named, in the same box.
+    expect(screen.getByRole("dialog")).toBe(pending);
+    expect(within(pending).getByRole("listitem").className).toBe(
+      pendingRowClass,
+    );
+    expect(
+      name.parentElement!.querySelector('[data-slot="monogram"]'),
+    ).toHaveClass("size-6", "rounded-full");
   });
 });
 
-// Shape parity, for the Google login page: the same
-// frame, card, heading row, explanation and regions as the ready page, at the
-// same responsive classes (the picker is full width on narrow screens and
-// 18rem from sm; every other compared class holds at every width).
-describe("WorkspaceGoogleLoginBlockedSkeleton matches the blocked page (w7/m465)", () => {
-  async function renderReadyPage() {
-    await renderApp();
-    await screen.findByText("Services page");
-    act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
-    return screen.findByTestId("workspace-google-login-blocked");
-  }
-
-  it("has the same frame, card, heading row and explanation", async () => {
-    const ready = await renderReadyPage();
-    const { getByTestId } = render(<WorkspaceGoogleLoginBlockedSkeleton />);
-    const pending = getByTestId("workspace-google-login-blocked-skeleton");
-
-    expect(pending.className).toBe(ready.className);
-    expect(pending.firstElementChild!.className).toBe(
-      ready.firstElementChild!.className,
-    );
-    const pendingCard = pending.querySelector('[data-slot="card"]')!;
-    const readyCard = ready.querySelector('[data-slot="card"]')!;
-    expect(pendingCard.className).toBe(readyCard.className);
-    expect(
-      shape(pendingCard.querySelector('[data-slot="card-description"]')!),
-    ).toBe(shape(readyCard.querySelector('[data-slot="card-description"]')!));
-    const pendingTitle = pendingCard.querySelector('[data-slot="card-title"]')!;
-    const readyTitle = readyCard.querySelector('[data-slot="card-title"]')!;
-    expect(pendingTitle.tagName).toBe("H1");
-    expect(pendingTitle.className).toBe(readyTitle.className);
-    expect(pendingTitle.querySelector("svg")!.getAttribute("class")).toBe(
-      readyTitle.querySelector("svg")!.getAttribute("class"),
-    );
-  });
-
-  it("has the same three regions in the same order and spacing", async () => {
-    const ready = await renderReadyPage();
-    const { getByTestId } = render(<WorkspaceGoogleLoginBlockedSkeleton />);
-    const pending = getByTestId("workspace-google-login-blocked-skeleton");
-
-    const regions = (root: Element, attribute: string) =>
-      [...root.querySelectorAll(`[${attribute}]`)].map((region) => ({
-        name: region.getAttribute(attribute),
-        className: region.className,
-      }));
-    expect(regions(pending, "data-skeleton-region")).toEqual(
-      regions(ready, "data-region"),
-    );
-    expect(regions(ready, "data-region").map((r) => r.name)).toEqual([
-      "sign-in",
-      "switch",
-      "leave",
-    ]);
-    // The sign-in button is one h-9 row that wraps like the page's.
-    const pendingRow = pending.querySelector(
-      '[data-skeleton-region="sign-in"] > div',
-    )!;
-    const readyRow = ready.querySelector('[data-region="sign-in"] > div')!;
-    expect(pendingRow.className).toBe(readyRow.className);
-    expect(pendingRow.children).toHaveLength(readyRow.children.length);
-    for (const box of pendingRow.children) expect(box).toHaveClass("h-9");
-    expect(readyRow.querySelector("button")).toHaveClass("h-9");
-    // The static hint is the same text in the same classes.
-    expect(
-      shape(pending.querySelector('[data-skeleton-region="sign-in"] > p')!),
-    ).toBe(shape(ready.querySelector('[data-region="sign-in"] > p')!));
-    // The shared exits keep their responsive picker width.
-    const pendingPicker = pending.querySelector(
-      '[data-skeleton-region="switch"] [data-slot="skeleton"]',
-    )!;
-    const readyPicker = ready.querySelector('[data-slot="select-trigger"]')!;
-    for (const width of ["w-full", "sm:w-72"]) {
-      expect(pendingPicker).toHaveClass(width);
-      expect(readyPicker).toHaveClass(width);
-    }
-  });
-});
-
-// w7/m466: when the workspace's org is what requires it, the refusal names the
-// org and the blocked page says so, keeping the workspace's own exits.
+// w7/m466: when the workspace's org is what requires 2FA, the refusal names
+// the org and the blocked page says so, keeping the workspace's own exits.
 describe("WorkspaceLoginGate — an organization's requirement (w7/m466)", () => {
   const ORG = { id: "org-1", name: "Acme Corp" };
 
-  it.each([
-    [
-      "twoFactor",
-      "workspace-two-factor-blocked",
-      "Acme Corp requires two-factor authentication in all of its workspaces",
-      /every member to use two-factor authentication \(2FA\) in the organization and all of its workspaces/,
-    ],
-    [
-      "googleLogin",
-      "workspace-google-login-blocked",
-      "Acme Corp requires Google login in all of its workspaces",
-      /every member to sign in with Google in the organization and all of its workspaces/,
-    ],
-  ] as const)(
-    "names the org on the %s page, not the workspace",
-    async (requirement, testId, heading, body) => {
-      await renderApp();
-      await screen.findByText("Services page");
+  it("names the org on the 2FA page, not the workspace", async () => {
+    await renderApp();
+    await screen.findByText("Services page");
 
-      act(() => reportWorkspaceLoginRequired("tea-acme", requirement, ORG));
+    act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor", ORG));
 
-      const page = await screen.findByTestId(testId);
-      expect(
-        within(page).getByRole("heading", { level: 1, name: heading }),
-      ).toBeInTheDocument();
-      expect(within(page).getByText(body)).toBeInTheDocument();
-      expect(
-        within(page).queryByText(/An admin of this workspace/),
-      ).not.toBeInTheDocument();
-      // The workspace's own exits stay: the org's setting holds this one too.
-      expect(
-        within(page).getByRole("button", { name: "Leave workspace" }),
-      ).toBeInTheDocument();
-    },
-  );
+    const page = await screen.findByTestId("workspace-two-factor-blocked");
+    expect(
+      within(page).getByRole("heading", {
+        level: 1,
+        name: "Acme Corp requires two-factor authentication in all of its workspaces",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(page).getByText(
+        /every member to use two-factor authentication \(2FA\) in the organization and all of its workspaces/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(page).queryByText(/An admin of this workspace/),
+    ).not.toBeInTheDocument();
+    // The workspace's own exits stay: the org's setting holds this one too.
+    expect(
+      within(page).getByRole("button", { name: "Leave workspace" }),
+    ).toBeInTheDocument();
+  });
 
   it("previews the org's explanation while the workspace list loads", async () => {
     await renderApp({ initial: "tea-acme", list: [] });
@@ -726,43 +798,4 @@ describe("WorkspaceLoginGate — an organization's requirement (w7/m466)", () =>
       "An Owner of this organization requires every member to use two-factor authentication",
     );
   });
-});
-
-describe("WorkspaceLoginGate — an org's login methods (w1/m792)", () => {
-  it.each([
-    [["pwd"], "email and password", false],
-    [["google", "pwd"], "password or Sign in with Google", true],
-  ] as const)(
-    "walls the workspace for %j, naming the org and its methods",
-    async (loginMethods, label, google) => {
-      await renderApp();
-      await screen.findByText("Services page");
-      act(() =>
-        reportLoginRefusal({
-          workspaceId: "tea-acme",
-          organization: { id: "org-1", name: "Acme Org" },
-          requirement: "googleLogin",
-          loginMethods,
-        }),
-      );
-      expect(
-        await screen.findByRole("heading", {
-          level: 1,
-          name: `Acme Org requires signing in with ${label} in all of its workspaces`,
-        }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByTestId("workspace-login-method-blocked"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("link", {
-          name: "Sign out to sign in with email and password",
-        }),
-      ).toHaveAttribute("href", "/auth/logout");
-      expect(
-        screen.queryAllByRole("button", { name: "Sign in with Google" }),
-      ).toHaveLength(google ? 1 : 0);
-      expect(screen.queryByText("Services page")).not.toBeInTheDocument();
-    },
-  );
 });

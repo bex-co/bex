@@ -9,7 +9,7 @@ import {
 import { WorkspaceTwoFactorBlockedSkeleton } from "@/features/workspaces/components/workspace-two-factor-blocked-skeleton";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { clearLoginBlocks } from "@/features/workspaces/lib/workspace-login-block";
-import { loginBlockedCopy } from "@/features/workspaces/lib/login-requirements";
+import { twoFactorBlockedCopy } from "@/features/workspaces/lib/login-requirements";
 
 /**
  * Two-factor authentication's way back in, on every page it blocks (a
@@ -79,7 +79,7 @@ export function WorkspaceTwoFactorBlockedPage({
   return (
     <WorkspaceBlockedFrame
       testId="workspace-two-factor-blocked"
-      {...loginBlockedCopy(t, "twoFactor", organization, name)}
+      {...twoFactorBlockedCopy(t, organization, name)}
     >
       <TwoFactorEnrollSection onRecheck={recheck} />
       <WorkspaceBlockedExits workspaceId={workspaceId} name={name} />

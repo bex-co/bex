@@ -649,20 +649,6 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     message: "Не удалось начать вход через Google. Повторите попытку.",
     description: "Shown when Kratos did not start the Google sign-in",
   },
-  "workspaces.googleLoginBlockedTitle": {
-    message: "{workspace} требует вход через Google",
-    description:
-      "Heading of the page a member who did not sign in with Google sees (w7/m465)",
-  },
-  "workspaces.googleLoginBlockedBody": {
-    message:
-      "Администратор этого рабочего пространства требует, чтобы все участники входили через Google. Пока вы не войдёте через аккаунт Google своего адреса электронной почты в bex, вы не сможете получить доступ к ресурсам и настройкам этого рабочего пространства, а API-ключи и SSH-ключи, созданные вами при входе другим способом, нельзя будет с ним использовать.",
-    description: "Why the Google login blocked page is shown",
-  },
-  "workspaces.googleLoginBlockedHint": {
-    message: "После входа вы вернётесь на эту страницу.",
-    description: "Hint under the blocked page's Sign in with Google button",
-  },
   "workspaces.loginPreconditionTitleTwoFactor": {
     message: "У вас не включена двухфакторная аутентификация",
     description:
@@ -1238,46 +1224,43 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
-  "workspaces.googleLoginBlockedOrganizationTitle": {
-    message:
-      "{organization} требует вход через Google во всех своих рабочих пространствах",
-    description:
-      "Heading of the Google login blocked page when the organization's setting refuses the member (w7/m466)",
-  },
-  "workspaces.googleLoginBlockedOrganizationBody": {
-    message:
-      "Владелец этой организации требует, чтобы все участники входили через Google в организации и во всех её рабочих пространствах. Пока вы не войдёте через аккаунт Google своего адреса электронной почты в bex, вы не сможете получить к ним доступ, а API-ключи и SSH-ключи, созданные вами при входе другим способом, нельзя будет с ними использовать.",
-    description:
-      "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization} требует использовать для входа «{methods}» во всех своих рабочих пространствах.",
     description:
       "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
   },
-  "workspaces.loginMethodBlockedOrganizationTitle": {
+  "workspaces.loginMethodRequiredTitle": {
     message:
-      "{organization} требует использовать для входа «{methods}» во всех своих рабочих пространствах",
+      "Войдите с помощью {methods}, чтобы получить доступ к этой команде",
     description:
-      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+      "Heading of Render's dialog for a member whose sign-in the workspace's or organization's login requirement does not allow; {methods} is the allowed methods joined with 'or', such as 'your email and password or Google' (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodBlockedOrganizationBody": {
+  "workspaces.loginMethodRequiredBody": {
     message:
-      "Владелец этой организации требует, чтобы все участники входили одним из её способов входа в организации и во всех её рабочих пространствах. Пока вы не войдёте этим способом, вы не сможете получить к ним доступ, а API-ключи и SSH-ключи, созданные вами при входе другим способом, нельзя будет с ними использовать.",
+      "Эта команда требует входа с помощью {methods}. Пока вы не войдёте нужным способом, у вас не будет доступа к этой команде.",
     description:
-      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+      "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOut": {
-    message: "Выйти, чтобы войти с электронной почтой и паролем",
+  "workspaces.loginMethodRequiredSettings": {
+    message: "Перейти в настройки",
     description:
-      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+      "The dialog's button that opens account security (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOutHint": {
-    message:
-      "Если вы ещё не задавали пароль, задайте его через «Забыли пароль?» на странице входа.",
+  "workspaces.loginMethodRequiredSignOut": {
+    message: "Выйти и войти снова",
     description:
-      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+      "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNamePassword": {
+    message: "электронной почты и пароля",
+    description:
+      "Email and password as the dialog names it inside {methods} (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNameGoogle": {
+    message: "Google",
+    description:
+      "Google sign-in as the dialog names it inside {methods} (Render's wording, w1/219)",
   },
   "workspaces.updatePlanPageTitle": {
     message: "Изменить тариф",

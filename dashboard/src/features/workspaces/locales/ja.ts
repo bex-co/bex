@@ -647,20 +647,6 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
       "Google でのログインを開始できませんでした。もう一度お試しください。",
     description: "Shown when Kratos did not start the Google sign-in",
   },
-  "workspaces.googleLoginBlockedTitle": {
-    message: "{workspace} では Google ログインが必須です",
-    description:
-      "Heading of the page a member who did not sign in with Google sees (w7/m465)",
-  },
-  "workspaces.googleLoginBlockedBody": {
-    message:
-      "このワークスペースの管理者が、すべてのメンバーに Google でのログインを求めています。bex のメールアドレスの Google アカウントでログインするまで、このワークスペースのリソースや設定にはアクセスできず、ほかの方法でログインしているときに作成した API キーと SSH キーも使用できません。",
-    description: "Why the Google login blocked page is shown",
-  },
-  "workspaces.googleLoginBlockedHint": {
-    message: "ログインすると、このページに戻ります。",
-    description: "Hint under the blocked page's Sign in with Google button",
-  },
   "workspaces.loginPreconditionTitleTwoFactor": {
     message: "二要素認証が有効になっていません",
     description:
@@ -1077,46 +1063,42 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
-  "workspaces.googleLoginBlockedOrganizationTitle": {
-    message:
-      "{organization} ではすべてのワークスペースで Google ログインが必須です",
-    description:
-      "Heading of the Google login blocked page when the organization's setting refuses the member (w7/m466)",
-  },
-  "workspaces.googleLoginBlockedOrganizationBody": {
-    message:
-      "この組織のオーナーが、組織とそのすべてのワークスペースで、すべてのメンバーに Google でのログインを求めています。bex のメールアドレスの Google アカウントでログインするまで、これらにはアクセスできず、ほかの方法でログインしているときに作成した API キーと SSH キーも使用できません。",
-    description:
-      "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization} ではすべてのワークスペースで、ログイン方法として{methods}が必須です。",
     description:
       "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
   },
-  "workspaces.loginMethodBlockedOrganizationTitle": {
-    message:
-      "{organization} ではすべてのワークスペースで、ログイン方法として{methods}が必須です",
+  "workspaces.loginMethodRequiredTitle": {
+    message: "このチームにアクセスするには{methods}でログインしてください",
     description:
-      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+      "Heading of Render's dialog for a member whose sign-in the workspace's or organization's login requirement does not allow; {methods} is the allowed methods joined with 'or', such as 'your email and password or Google' (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodBlockedOrganizationBody": {
+  "workspaces.loginMethodRequiredBody": {
     message:
-      "この組織のオーナーが、組織とそのすべてのワークスペースで、すべてのメンバーに組織のいずれかのログイン方法でのログインを求めています。その方法でログインするまで、これらにはアクセスできず、ほかの方法でログインしているときに作成した API キーと SSH キーも使用できません。",
+      "このチームでは{methods}でのログインが必要です。正しい方法でログインするまで、このチームにはアクセスできません。",
     description:
-      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+      "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOut": {
-    message: "ログアウトしてメールアドレスとパスワードでログイン",
+  "workspaces.loginMethodRequiredSettings": {
+    message: "設定に移動",
     description:
-      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+      "The dialog's button that opens account security (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOutHint": {
-    message:
-      "パスワードを設定したことがない場合は、ログインページの「パスワードを忘れた場合？」から設定してください。",
+  "workspaces.loginMethodRequiredSignOut": {
+    message: "ログアウトして再度ログイン",
     description:
-      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+      "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNamePassword": {
+    message: "メールアドレスとパスワード",
+    description:
+      "Email and password as the dialog names it inside {methods} (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNameGoogle": {
+    message: "Google",
+    description:
+      "Google sign-in as the dialog names it inside {methods} (Render's wording, w1/219)",
   },
   "workspaces.updatePlanPageTitle": {
     message: "プランを変更",

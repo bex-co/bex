@@ -3,6 +3,7 @@ import { createFrontendApi } from "@/common/lib/ory/frontend";
 import { invalidateSessionCache } from "@/common/server-fn/session";
 import { getClient } from "@/common/apollo/client";
 import { reportSignOut } from "@/common/lib/ory/report-sign-out";
+import { clearLoginBlocks } from "@/features/workspaces/lib/workspace-login-block";
 
 /**
  * True when Kratos refuses the logout flow because there is already no
@@ -23,6 +24,10 @@ export async function clearBrowserAccountState(): Promise<void> {
   // without this the next account could read the previous one's cached
   // workspaces/resources (codex-security #24).
   invalidateSessionCache();
+  // So are the login refusals it recorded: the next sign-in, the very one a
+  // "Sign in with … to access this team" dialog asked for (w1/219), must not
+  // find the workspace still walled. Its own queries decide again.
+  clearLoginBlocks();
   await getClient().clearStore();
 }
 

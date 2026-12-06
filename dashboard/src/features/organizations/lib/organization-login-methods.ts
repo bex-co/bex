@@ -1,6 +1,4 @@
 import type { en } from "@/i18n";
-import type { LoginRefusalOrganization } from "@/common/apollo/auth-error-link";
-import type { Translate } from "@/common/hooks/use-translations";
 import { LoginType } from "@/graphql/definitions";
 
 /**
@@ -100,25 +98,6 @@ export function dialogOnSave(
     default:
       return "requiring";
   }
-}
-
-/**
- * The blocked page's heading and explanation for an org's allowed login
- * methods (w1/m792): the org and its methods ("email and password", "password
- * or Sign in with Google").
- */
-export function loginMethodBlockedCopy(
-  t: Translate,
-  organization: Pick<LoginRefusalOrganization, "name"> | null,
-  loginMethods: readonly string[],
-): { title: string; description: string } {
-  return {
-    title: t("workspaces.loginMethodBlockedOrganizationTitle", {
-      organization: organization?.name ?? "",
-      methods: t(SELECTION_LABEL_KEYS[selectionOf(loginMethods)]),
-    }),
-    description: t("workspaces.loginMethodBlockedOrganizationBody"),
-  };
 }
 
 /** Render's two 2FA choices, the dropdown's values. */

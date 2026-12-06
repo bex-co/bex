@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { endBrowserSession } from "../logout";
+import {
+  reportLoginRefusal,
+  workspaceLoginBlock,
+} from "@/features/workspaces/lib/workspace-login-block";
 
 const {
   createBrowserLogoutFlow,
@@ -54,6 +58,25 @@ describe("endBrowserSession", () => {
       createBrowserLogoutFlow.mock.invocationCallOrder[0],
     );
     expect(clearStore).toHaveBeenCalledOnce();
+  });
+
+  // w1/219: the dialog's "Sign out and sign in again" leads to a sign-in in
+  // this same page; a refusal recorded for the old sign-in must not wall it.
+  it("forgets the login refusals recorded for this sign-in", async () => {
+    createBrowserLogoutFlow.mockResolvedValue({
+      logout_url: "https://auth.example/logout?token=abc",
+    });
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 204 }));
+    clearStore.mockResolvedValue(undefined);
+    reportLoginRefusal({
+      workspaceId: "tea-acme",
+      organization: null,
+      requirement: "googleLogin",
+    });
+
+    await endBrowserSession();
+
+    expect(workspaceLoginBlock("tea-acme")).toBeNull();
   });
 
   it("fetches the Kratos logout URL then drops cached session data", async () => {

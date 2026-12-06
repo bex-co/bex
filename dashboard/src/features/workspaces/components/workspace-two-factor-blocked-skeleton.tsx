@@ -1,7 +1,7 @@
 import { Skeleton } from "@/common/components/ui/skeleton";
 import type { LoginRefusalOrganization } from "@/common/apollo/auth-error-link";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { loginBlockedCopy } from "@/features/workspaces/lib/login-requirements";
+import { twoFactorBlockedCopy } from "@/features/workspaces/lib/login-requirements";
 import { WorkspaceBlockedFrameSkeleton } from "@/features/workspaces/components/workspace-blocked-frame-skeleton";
 
 /**
@@ -19,7 +19,7 @@ export function WorkspaceTwoFactorBlockedSkeleton({
   return (
     <WorkspaceBlockedFrameSkeleton
       testId="workspace-two-factor-blocked-skeleton"
-      description={loginBlockedCopy(t, "twoFactor", organization).description}
+      description={twoFactorBlockedCopy(t, organization).description}
     >
       <section data-skeleton-region="enroll" className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">

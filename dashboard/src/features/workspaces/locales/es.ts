@@ -652,20 +652,6 @@ const esWorkspaces: Record<string, TranslationEntry> = {
       "No se pudo empezar a iniciar sesión con Google. Inténtalo de nuevo.",
     description: "Shown when Kratos did not start the Google sign-in",
   },
-  "workspaces.googleLoginBlockedTitle": {
-    message: "{workspace} requiere iniciar sesión con Google",
-    description:
-      "Heading of the page a member who did not sign in with Google sees (w7/m465)",
-  },
-  "workspaces.googleLoginBlockedBody": {
-    message:
-      "Un administrador de este espacio de trabajo exige que todos los miembros inicien sesión con Google. Hasta que inicies sesión con la cuenta de Google de tu correo electrónico de bex, no puedes acceder a los recursos ni a la configuración de este espacio de trabajo, y las claves de API y claves SSH que creaste con otro inicio de sesión no se pueden usar con él.",
-    description: "Why the Google login blocked page is shown",
-  },
-  "workspaces.googleLoginBlockedHint": {
-    message: "Volverás a esta página después de iniciar sesión.",
-    description: "Hint under the blocked page's Sign in with Google button",
-  },
   "workspaces.loginPreconditionTitleTwoFactor": {
     message: "No tienes activada la autenticación de dos factores",
     description:
@@ -1190,47 +1176,42 @@ const esWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
-  "workspaces.googleLoginBlockedOrganizationTitle": {
-    message:
-      "{organization} requiere iniciar sesión con Google en todos sus espacios de trabajo",
-    description:
-      "Heading of the Google login blocked page when the organization's setting refuses the member (w7/m466)",
-  },
-  "workspaces.googleLoginBlockedOrganizationBody": {
-    message:
-      "Un propietario de esta organización exige que todos los miembros inicien sesión con Google en la organización y en todos sus espacios de trabajo. Hasta que inicies sesión con la cuenta de Google de tu correo electrónico de bex, no puedes acceder a ellos, y las claves de API y claves SSH que creaste con otro inicio de sesión no se pueden usar con ellos.",
-    description:
-      "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization} requiere iniciar sesión con {methods} en todos sus espacios de trabajo.",
     description:
       "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
   },
-  "workspaces.loginMethodBlockedOrganizationTitle": {
-    message:
-      "{organization} requiere iniciar sesión con {methods} en todos sus espacios de trabajo",
+  "workspaces.loginMethodRequiredTitle": {
+    message: "Inicia sesión con {methods} para acceder a este equipo",
     description:
-      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+      "Heading of Render's dialog for a member whose sign-in the workspace's or organization's login requirement does not allow; {methods} is the allowed methods joined with 'or', such as 'your email and password or Google' (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodBlockedOrganizationBody": {
+  "workspaces.loginMethodRequiredBody": {
     message:
-      "Un propietario de esta organización exige que todos los miembros inicien sesión con uno de sus métodos de inicio de sesión, en la organización y en todos sus espacios de trabajo. Hasta que inicies sesión de esa forma, no puedes acceder a ellos, y las claves de API y claves SSH que creaste con otro inicio de sesión no se pueden usar con ellos.",
+      "Este equipo requiere iniciar sesión con {methods}. Hasta que inicies sesión con el método correcto, no podrás acceder a este equipo.",
     description:
-      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+      "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOut": {
-    message:
-      "Cerrar sesión para iniciar sesión con correo electrónico y contraseña",
+  "workspaces.loginMethodRequiredSettings": {
+    message: "Ir a la configuración",
     description:
-      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+      "The dialog's button that opens account security (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOutHint": {
-    message:
-      "Si nunca has establecido una contraseña, usa “¿Olvidaste tu contraseña?” en la página de inicio de sesión para crear una.",
+  "workspaces.loginMethodRequiredSignOut": {
+    message: "Cerrar sesión y volver a iniciarla",
     description:
-      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+      "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNamePassword": {
+    message: "tu correo electrónico y contraseña",
+    description:
+      "Email and password as the dialog names it inside {methods} (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNameGoogle": {
+    message: "Google",
+    description:
+      "Google sign-in as the dialog names it inside {methods} (Render's wording, w1/219)",
   },
   "workspaces.updatePlanPageTitle": {
     message: "Cambiar plan",

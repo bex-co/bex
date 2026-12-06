@@ -73,6 +73,36 @@ What the bundle now settles of what the pages did not say: the org's set is Emai
 - **Error codes, metadata.** Render documents no API refusal and no metadata keys for the two events. bex answers its own codes (`WORKSPACE_LOGIN_METHOD_REQUIRED` for a set with `pwd`) and records `metadata.from` and `metadata.to`.
 - **A non-Owner's notice.** The server's message; bex's is "Only Owners can change these settings.".
 
+## A member a login method refuses (w1/219)
+
+Read 2026-12-06 for `w1/219` from Render's dashboard bundle, through the entry page's import map as above. The entry chunk (`index-*.js`) holds all of it. Its hash changes with every deploy, so find it by the strings below. bex's design is [ADR012 §9b](../ADR012-auth.md#9b-workspace-enforced-google-login-w7m465) and [§9c](../ADR012-auth.md#9c-organization-enforced-two-factor-authentication-and-google-login-w7m466).
+
+- **When it shows.** The dashboard decides on its own. It reads `query session { session { hasGoogleLogin loginMethods } }` and `teamsForUser { id name email is2FARequired allowedLoginMethods loginMethodAllowed { reason allowed } avatarDownload { url } }`, both `network-only`. It shows the dialog when all of these hold:
+
+  - the active team's `loginMethodAllowed` is not allowed, with reason `DENY_REQUIRE_LOGIN_METHOD`;
+  - none of the session's methods (`pwd`, `google`, `saml-sso…`, `github`, `gitlab`, `bitbucket`) is among the team's `allowedLoginMethods`;
+  - the session read did not fail, nobody is impersonating the user, and the page is not account settings (`/u/settings`, `/u/{id}`).
+
+  It comes before every 2FA and invite dialog.
+
+- **The dialog.** A modal (`max-w-xl`) with no header and no corner close. It shows, in order:
+
+  - the methods' icon: a key for `pwd` alone, the Google logo for `google` alone, a sign-in arrow for several;
+  - "Sign in with {methods} to access this team";
+  - a bordered list holding the team, as its avatar and name;
+  - "This team requires {methods}. Until you sign in with the right method, you won’t be able to access this team.";
+  - a footer with "Go to settings" (secondary, `/u/settings#account-security`, on the left) and "Sign out and sign in again" (primary, signs out at once).
+
+  Escape and the backdrop close it by going to `/u/settings#account-security`. Its modal focuses its first control.
+
+- **The methods' names.** `{methods}` lists the team's allowed methods in Render's order (`pwd`, `google`, `saml-sso`, `github`, `gitlab`, `bitbucket`). Each reads "your email and password", "Google", "your SSO provider", "GitHub", "GitLab" or "Bitbucket", and they are joined by `Intl.ListFormat("en-US", {type: "disjunction"})`: "your email and password or Google".
+- **2FA, its sibling.** The same chunk has two 2FA dialogs:
+
+  - for the active team, "Enable two-factor authentication to access this team", the team, "This team requires two-factor authentication. Until you enable this on your personal account, you won’t be able to access this team." and "Go to settings";
+  - for other teams, a dismissible "It’s time to set up two-factor authentication for your account".
+
+  bex's 2FA wall is still its own page ([w1/259](../../.pm/w1/259.md)).
+
 ## Account providers (w7/m468)
 
 Read 2026-11-17 from [render.com/docs/login-settings](https://render.com/docs/login-settings) for `w7/m468` (sign in with GitLab and Bitbucket). bex's design is [ADR012 §10](../ADR012-auth.md#10-social-login-sign-in-with-github-google-gitlab-and-bitbucket-kratos-oidc-w4003-w7m465-w7m468).

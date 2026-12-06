@@ -21,7 +21,8 @@ import type {
  * org that could not be read is said so; a read org renders `children`.
  *
  * A person the org's own login setting refuses (w7/m466, docs/ADR012-auth.md
- * 9c) sees one blocked card in place of the body, whichever page they are on:
+ * 9c) sees one wall in place of the body, whichever page they are on (the
+ * 2FA card, or Render's sign-in dialog, w1/219):
  * the server refuses the org's own reads and actions with the coded 403 that
  * names only the org, the auth error link records it, and
  * `useOrganizationLoginCheck` reads the record and asks on the pages whose

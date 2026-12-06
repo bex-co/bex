@@ -629,20 +629,6 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     message: "无法开始使用 Google 登录，请重试。",
     description: "Shown when Kratos did not start the Google sign-in",
   },
-  "workspaces.googleLoginBlockedTitle": {
-    message: "{workspace} 要求使用 Google 登录",
-    description:
-      "Heading of the page a member who did not sign in with Google sees (w7/m465)",
-  },
-  "workspaces.googleLoginBlockedBody": {
-    message:
-      "此工作区的管理员要求每位成员使用 Google 登录。在你使用 bex 邮箱对应的 Google 账号登录之前，你无法访问此工作区的资源或设置，你以其他方式登录时创建的 API 密钥和 SSH 密钥也无法在其中使用。",
-    description: "Why the Google login blocked page is shown",
-  },
-  "workspaces.googleLoginBlockedHint": {
-    message: "登录后你会回到此页面。",
-    description: "Hint under the blocked page's Sign in with Google button",
-  },
   "workspaces.loginPreconditionTitleTwoFactor": {
     message: "你尚未启用两步验证",
     description:
@@ -1036,42 +1022,41 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
-  "workspaces.googleLoginBlockedOrganizationTitle": {
-    message: "{organization} 要求在其所有工作区中使用 Google 登录",
-    description:
-      "Heading of the Google login blocked page when the organization's setting refuses the member (w7/m466)",
-  },
-  "workspaces.googleLoginBlockedOrganizationBody": {
-    message:
-      "此组织的所有者要求每位成员在组织及其所有工作区中使用 Google 登录。在你使用 bex 邮箱对应的 Google 账号登录之前，你无法访问它们，你以其他方式登录时创建的 API 密钥和 SSH 密钥也无法在其中使用。",
-    description:
-      "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message: "{organization} 要求在其所有工作区中以{methods}作为登录方式。",
     description:
       "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
   },
-  "workspaces.loginMethodBlockedOrganizationTitle": {
-    message: "{organization} 要求在其所有工作区中以{methods}作为登录方式",
+  "workspaces.loginMethodRequiredTitle": {
+    message: "使用{methods}登录以访问此团队",
     description:
-      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+      "Heading of Render's dialog for a member whose sign-in the workspace's or organization's login requirement does not allow; {methods} is the allowed methods joined with 'or', such as 'your email and password or Google' (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodBlockedOrganizationBody": {
+  "workspaces.loginMethodRequiredBody": {
     message:
-      "此组织的所有者要求每位成员在组织及其所有工作区中使用组织的登录方式之一登录。在你以该方式登录之前，你无法访问它们，你以其他方式登录时创建的 API 密钥和 SSH 密钥也无法在其中使用。",
+      "此团队要求使用{methods}登录。在你使用正确的方式登录之前，你将无法访问此团队。",
     description:
-      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+      "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOut": {
-    message: "退出登录，然后使用邮箱和密码登录",
+  "workspaces.loginMethodRequiredSettings": {
+    message: "前往设置",
     description:
-      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+      "The dialog's button that opens account security (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodSignOutHint": {
-    message: "如果你从未设置过密码，请在登录页面使用“忘记密码？”来设置。",
+  "workspaces.loginMethodRequiredSignOut": {
+    message: "退出登录并重新登录",
     description:
-      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+      "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNamePassword": {
+    message: "邮箱和密码",
+    description:
+      "Email and password as the dialog names it inside {methods} (Render's wording, w1/219)",
+  },
+  "workspaces.loginMethodNameGoogle": {
+    message: "Google",
+    description:
+      "Google sign-in as the dialog names it inside {methods} (Render's wording, w1/219)",
   },
   "workspaces.updatePlanPageTitle": {
     message: "更改套餐",

@@ -57,12 +57,6 @@ interface LoginRequirementSetting extends LoginRequirementOutcomeCopy {
   switchLabelKey: string;
   /** The notice below Pro, and the text of the server's PLAN_FEATURE_REQUIRED. */
   proPlanOnlyKey: string;
-  /** The blocked page's heading and why, when the workspace's own setting
-   *  refused; and when its org's did (w7/m466), naming the org. */
-  blockedTitleKey: string;
-  blockedBodyKey: string;
-  blockedOrganizationTitleKey: string;
-  blockedOrganizationBodyKey: string;
   /** Render's precondition dialog, when the admin turning it on does not
    *  meet it themselves (w1/m755): its heading and why. */
   preconditionTitleKey: string;
@@ -96,10 +90,6 @@ export const LOGIN_REQUIREMENT_SETTINGS: Readonly<
     switchLabelKey: "workspaces.twoFactorSwitchLabel",
     proPlanOnlyKey: "workspaces.twoFactorProPlanOnly",
     errorKey: "workspaces.twoFactorUnenforceError",
-    blockedTitleKey: "workspaces.twoFactorBlockedTitle",
-    blockedBodyKey: "workspaces.twoFactorBlockedBody",
-    blockedOrganizationTitleKey: "workspaces.twoFactorBlockedOrganizationTitle",
-    blockedOrganizationBodyKey: "workspaces.twoFactorBlockedOrganizationBody",
     preconditionTitleKey: "workspaces.loginPreconditionTitleTwoFactor",
     preconditionBodyKey: "workspaces.loginPreconditionBodyTwoFactor",
     enforceTitleKey: "workspaces.loginEnforceTitleTwoFactor",
@@ -133,11 +123,6 @@ export const LOGIN_REQUIREMENT_SETTINGS: Readonly<
     switchLabelKey: "workspaces.googleLoginSwitchLabel",
     proPlanOnlyKey: "workspaces.googleLoginProPlanOnly",
     errorKey: "workspaces.googleLoginUnenforceError",
-    blockedTitleKey: "workspaces.googleLoginBlockedTitle",
-    blockedBodyKey: "workspaces.googleLoginBlockedBody",
-    blockedOrganizationTitleKey:
-      "workspaces.googleLoginBlockedOrganizationTitle",
-    blockedOrganizationBodyKey: "workspaces.googleLoginBlockedOrganizationBody",
     preconditionTitleKey: "workspaces.loginPreconditionTitleGoogleLogin",
     preconditionBodyKey: "workspaces.loginPreconditionBodyGoogleLogin",
     enforceTitleKey: "workspaces.loginEnforceTitleGoogleLogin",
@@ -201,27 +186,26 @@ export function workspaceRequires(
 }
 
 /**
- * A blocked page's heading and explanation for `requirement`: naming the
- * workspace when its own setting refused, or the org when the org's did
- * (w7/m466), which also holds the org's own pages, where there is no
- * workspace to name.
+ * The 2FA blocked page's heading and explanation: naming the workspace when
+ * its own setting refused, or the org when the org's did (w7/m466), which
+ * also holds the org's own pages, where there is no workspace to name. A
+ * sign-in refusal is Render's dialog instead (`LoginMethodRequiredDialog`,
+ * w1/219).
  */
-export function loginBlockedCopy(
+export function twoFactorBlockedCopy(
   t: Translate,
-  requirement: WorkspaceLoginRequirement,
   organization: Pick<LoginRefusalOrganization, "name"> | null,
   workspace = "",
 ): { title: string; description: string } {
-  const setting = LOGIN_REQUIREMENT_SETTINGS[requirement];
   return organization
     ? {
-        title: t(setting.blockedOrganizationTitleKey, {
+        title: t("workspaces.twoFactorBlockedOrganizationTitle", {
           organization: organization.name,
         }),
-        description: t(setting.blockedOrganizationBodyKey),
+        description: t("workspaces.twoFactorBlockedOrganizationBody"),
       }
     : {
-        title: t(setting.blockedTitleKey, { workspace }),
-        description: t(setting.blockedBodyKey),
+        title: t("workspaces.twoFactorBlockedTitle", { workspace }),
+        description: t("workspaces.twoFactorBlockedBody"),
       };
 }

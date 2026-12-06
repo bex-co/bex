@@ -395,7 +395,8 @@ export function OrganizationSettingsSkeleton({
 /**
  * An org route's pending frame: the page's header, then `children`; or, when
  * the org's login requirement is already known to refuse the caller
- * (w7/m466), the blocked card the page will show instead.
+ * (w7/m466), the blocked card the page will show instead (and for a sign-in
+ * the org's login methods refuse, nothing: the page opens their dialog).
  */
 function OrganizationRouteSkeleton({
   section,
@@ -419,7 +420,7 @@ function OrganizationRouteSkeleton({
       }
     >
       {block ? (
-        <OrganizationLoginBlocked block={block} />
+        <OrganizationLoginBlocked block={block} pending />
       ) : (
         children(organizationId)
       )}
@@ -501,11 +502,11 @@ export function OrganizationCreateWorkspaceForbidden({
   return (
     <Card
       aria-hidden={pending || undefined}
-      data-testid={
-        pending ? "organization-new-workspace-skeleton" : undefined
-      }
+      data-testid={pending ? "organization-new-workspace-skeleton" : undefined}
     >
-      <CardContent>{pending ? <div inert>{content}</div> : content}</CardContent>
+      <CardContent>
+        {pending ? <div inert>{content}</div> : content}
+      </CardContent>
     </Card>
   );
 }
@@ -539,7 +540,9 @@ export function OrganizationNewWorkspaceFormSkeleton({
       data-testid="organization-new-workspace-skeleton"
     >
       <Region name="workspace-details" className="space-y-4">
-        <h2 className="text-lg font-semibold">{t("workspaces.detailsTitle")}</h2>
+        <h2 className="text-lg font-semibold">
+          {t("workspaces.detailsTitle")}
+        </h2>
         <div className="space-y-2">
           <Label>{t("organizations.fieldName")}</Label>
           <Skeleton className="h-9 w-full" />
@@ -610,7 +613,7 @@ export function OrganizationNewWorkspaceRouteSkeleton() {
       }
     >
       {block ? (
-        <OrganizationLoginBlocked block={block} />
+        <OrganizationLoginBlocked block={block} pending />
       ) : (
         <OrganizationNewWorkspaceFormSkeleton organizationId={organizationId} />
       )}

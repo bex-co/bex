@@ -28,13 +28,8 @@ vi.mock("@/common/components/dashboard-layout", () => ({
   ),
 }));
 
-const startGoogleSignIn = vi.hoisted(() => vi.fn());
-vi.mock("@/features/auth/lib/google-sign-in", () => ({ startGoogleSignIn }));
-
 beforeEach(() => {
   clearLoginBlocks();
-  startGoogleSignIn.mockReset();
-  startGoogleSignIn.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -96,7 +91,8 @@ async function renderOrgPage(
       )}
     </ApolloProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "Acme" });
+  // The header's heading, even behind a modal dialog's aria-hidden.
+  await screen.findByRole("heading", { level: 1, name: "Acme", hidden: true });
   return { ...script, user: userEvent.setup() };
 }
 
@@ -165,55 +161,52 @@ describe("an org page the org's login setting refuses (w7/m466)", () => {
     );
   });
 
-  it("walls Settings for a Member the org's Google login setting refuses", async () => {
-    const { user } = await renderOrgPage("settings", {
-      role: "MEMBER",
-      settings: { allowedLoginMethods: ["google"] },
-      members: () => orgRefusal("WORKSPACE_GOOGLE_LOGIN_REQUIRED"),
-    });
+  // w1/219: a sign-in the org's login methods do not allow opens Render's
+  // "Sign in with … to access this team" dialog, its row naming the org, and
+  // nothing of the page under the org's header.
+  it.each([
+    ["Google alone", "WORKSPACE_GOOGLE_LOGIN_REQUIRED", ["google"], "Google"],
+    [
+      "a set with a password",
+      "WORKSPACE_LOGIN_METHOD_REQUIRED",
+      ["google", "pwd"],
+      "your email and password or Google",
+    ],
+  ] as const)(
+    "opens Render's dialog for a Member the org's login methods (%s) refuse",
+    async (_, code, allowedLoginMethods, methods) => {
+      await renderOrgPage("settings", {
+        role: "MEMBER",
+        settings: { allowedLoginMethods: [...allowedLoginMethods] },
+        members: () =>
+          refusal(code, {
+            organizationId: "org-1",
+            organizationName: "Acme",
+            ...(code === "WORKSPACE_LOGIN_METHOD_REQUIRED"
+              ? { allowedLoginMethods }
+              : {}),
+          }),
+      });
 
-    const card = await screen.findByTestId("organization-login-blocked");
-    expect(
-      within(card).getByRole("heading", {
-        level: 2,
-        name: "Acme requires Google login in all of its workspaces",
-      }),
-    ).toBeInTheDocument();
-    await user.click(
-      within(card).getByRole("button", { name: "Sign in with Google" }),
-    );
-    expect(startGoogleSignIn).toHaveBeenCalledTimes(1);
-  });
-
-  // w1/m792: an org that allows email and password refuses with its own
-  // code, naming its methods; the card offers each way back in.
-  it("walls Settings for a Member the org's login methods refuse, with each way back in", async () => {
-    await renderOrgPage("settings", {
-      role: "MEMBER",
-      settings: { allowedLoginMethods: ["google", "pwd"] },
-      members: () =>
-        refusal("WORKSPACE_LOGIN_METHOD_REQUIRED", {
-          organizationId: "org-1",
-          organizationName: "Acme",
-          allowedLoginMethods: ["google", "pwd"],
+      const dialog = await screen.findByRole("dialog", {
+        name: `Sign in with ${methods} to access this team`,
+      });
+      expect(dialog).toHaveAccessibleDescription(
+        `This team requires ${methods}. Until you sign in with the right method, you won’t be able to access this team.`,
+      );
+      expect(within(dialog).getByRole("listitem")).toHaveTextContent("Acme");
+      expect(
+        within(dialog).getByRole("link", { name: "Go to settings" }),
+      ).toHaveAttribute("href", "/settings#account-security");
+      expect(
+        within(dialog).getByRole("button", {
+          name: "Sign out and sign in again",
         }),
-    });
-    const card = await screen.findByTestId("organization-login-blocked");
-    expect(
-      within(card).getByRole("heading", {
-        level: 2,
-        name: "Acme requires signing in with password or Sign in with Google in all of its workspaces",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(card).getByRole("button", { name: "Sign in with Google" }),
-    ).toBeInTheDocument();
-    expect(
-      within(card).getByRole("link", {
-        name: "Sign out to sign in with email and password",
-      }),
-    ).toBeInTheDocument();
-  });
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("organization-login-blocked")).toBeNull();
+      expect(screen.queryByText("Organization name")).toBeNull();
+    },
+  );
 
   // The Members page's own read is refused with the org-only refusal: the
   // block follows from that answer, whatever the cached org said.
@@ -318,5 +311,49 @@ describe("the org pages' pending frame for a refused person (w7/m466)", () => {
     });
     const readyCard = await screen.findByTestId("organization-login-blocked");
     expect(readyCard.innerHTML).toBe(pendingShape);
+  });
+
+  // w1/219: the dialog opens once, on the page. Drawn in the pending frame
+  // too, it would close and open again (its fade and zoom) when the page
+  // replaced the frame.
+  it("leaves the login-method dialog to the page, under the same header", async () => {
+    act(() =>
+      reportLoginRefusal({
+        workspaceId: null,
+        organization: { id: "org-1", name: "Acme" },
+        requirement: "googleLogin",
+        loginMethods: ["pwd"],
+      }),
+    );
+    const pending = renderAtOrgRoute(
+      "settings",
+      <OrganizationSettingsRouteSkeleton />,
+    );
+    const frame = await waitFor(() => {
+      const node = pending.container.querySelector(
+        '[data-route-skeleton="organization-settings"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      within(frame as HTMLElement).queryByTestId("organization-login-blocked"),
+    ).toBeNull();
+    expect(
+      frame.querySelector('[data-testid="organization-name-skeleton"]'),
+    ).toBeNull();
+    pending.unmount();
+
+    await renderOrgPage("settings", {
+      role: "MEMBER",
+      settings: { allowedLoginMethods: ["pwd"] },
+      members: () => ({ organizationMembers: [member] }),
+    });
+    expect(
+      await screen.findByRole("dialog", {
+        name: "Sign in with your email and password to access this team",
+      }),
+    ).toBeInTheDocument();
   });
 });

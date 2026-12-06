@@ -1,10 +1,9 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { LoginBlockedCard } from "@/features/workspaces/components/workspace-blocked-frame";
-import { GoogleSignInSection } from "@/features/workspaces/components/workspace-google-login-blocked-page";
+import { LoginMethodRequiredDialog } from "@/features/workspaces/components/login-method-required-dialog";
+import { requiredLoginMethods } from "@/features/workspaces/lib/required-login-methods";
 import { TwoFactorEnrollSection } from "@/features/workspaces/components/workspace-two-factor-blocked-page";
-import { LoginMethodSignInSection } from "@/features/workspaces/components/workspace-login-method-blocked-page";
-import { loginMethodBlockedCopy } from "@/features/organizations/lib/organization-login-methods";
-import { loginBlockedCopy } from "@/features/workspaces/lib/login-requirements";
+import { twoFactorBlockedCopy } from "@/features/workspaces/lib/login-requirements";
 import {
   clearLoginBlocks,
   type OrganizationLoginBlock,
@@ -12,38 +11,42 @@ import {
 
 /**
  * What an org page shows a person the org's own login setting refuses
- * (w7/m466, docs/ADR012-auth.md 9c): the workspace blocked pages' card, naming
- * the org and what it requires in all of its workspaces, with the
- * requirement's way back in. It sits under the org page's header, so the org
+ * (w7/m466, docs/ADR012-auth.md 9c), under the org page's header, so the org
  * navigation and the sidebar's workspace switcher stay usable; there is no
  * workspace here to leave. The org's name is the one the refusal carried.
  *
- * "Check again" (after enrolling a second factor) drops the recorded block;
- * the page's own check then asks the server again
- * (`useOrganizationLoginCheck`), and the card comes straight back if it
- * still refuses.
+ * - A sign-in the org's login methods do not allow opens Render's "Sign in
+ *   with … to access this team" dialog (w1/219), its row naming the org.
+ *   `pending` (an org route's pending frame) leaves it out: the page that
+ *   follows opens it once, rather than closing and opening it again.
+ * - 2FA is the workspace blocked pages' card, naming the org, with "Check
+ *   again" after enrolling: it drops the recorded block, the page's own check
+ *   then asks the server again (`useOrganizationLoginCheck`), and the card
+ *   comes straight back if it still refuses.
  */
 export function OrganizationLoginBlocked({
   block,
+  pending = false,
 }: {
   block: OrganizationLoginBlock;
+  pending?: boolean;
 }) {
   const { t } = useTranslations();
+  if (block.requirement === "googleLogin") {
+    return pending ? null : (
+      <LoginMethodRequiredDialog
+        loginMethods={requiredLoginMethods(block.loginMethods)}
+        owner={block.organization}
+      />
+    );
+  }
   return (
     <div className="w-full max-w-xl" data-testid="organization-login-blocked">
       <LoginBlockedCard
-        {...(block.loginMethods
-          ? loginMethodBlockedCopy(t, block.organization, block.loginMethods)
-          : loginBlockedCopy(t, block.requirement, block.organization))}
+        {...twoFactorBlockedCopy(t, block.organization)}
         heading="h2"
       >
-        {block.loginMethods ? (
-          <LoginMethodSignInSection loginMethods={block.loginMethods} />
-        ) : block.requirement === "googleLogin" ? (
-          <GoogleSignInSection />
-        ) : (
-          <TwoFactorEnrollSection onRecheck={clearLoginBlocks} />
-        )}
+        <TwoFactorEnrollSection onRecheck={clearLoginBlocks} />
       </LoginBlockedCard>
     </div>
   );

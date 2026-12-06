@@ -29,8 +29,8 @@ import { useLeaveWorkspace } from "@/features/team/hooks/use-leave-workspace";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 /**
- * The card every login-requirement block shows (2FA, w22/m402; Google login,
- * w7/m465; an org's requirement, w7/m466): the title naming what requires it
+ * The card the 2FA block shows (w22/m402; an org's, w7/m466; a sign-in
+ * block is Render's dialog instead, w1/219): the title naming what requires it
  * and the explanation, then `children`, its first region the requirement's
  * own way back in. `heading` is the title's level: the page's own heading on
  * a workspace's blocked page, a section heading under an org page's header.
@@ -61,7 +61,7 @@ export function LoginBlockedCard({
 }
 
 /**
- * The frame both workspace blocked pages share: one card naming the workspace
+ * The 2FA blocked page's frame: one card naming the workspace
  * (or the org whose setting it is) and why, its first region the
  * requirement's own way back in, then `WorkspaceBlockedExits`.
  * `WorkspaceBlockedFrameSkeleton` is its pending shape.

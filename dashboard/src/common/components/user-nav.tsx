@@ -1,6 +1,4 @@
-import { useState } from "react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
-import { toast } from "sonner";
+import { useNavigate } from "@tanstack/react-router";
 import {
   LogOut,
   Loader2,
@@ -12,8 +10,6 @@ import {
   Globe,
   Check,
 } from "lucide-react";
-import { endBrowserSession } from "@/common/lib/ory/logout";
-import { EMPTY_LOGIN_SEARCH } from "@/common/lib/auth/auth";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,6 +25,7 @@ import {
 import { useTheme } from "@/common/providers/theme-provider";
 import { useIsMobile } from "@/common/hooks/use-mobile";
 import { useRootContext } from "@/common/hooks/use-root-context";
+import { useSignOut } from "@/common/hooks/use-sign-out";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { Button } from "@/common/components/ui/button.tsx";
 import { UserAvatar } from "@/features/avatars/components/avatar";
@@ -94,12 +91,11 @@ type IdentityTraits = { email?: string; name?: string };
  */
 export function UserNav() {
   const navigate = useNavigate();
-  const router = useRouter();
   const { theme, setTheme } = useTheme();
   const isMobile = useIsMobile();
   const { session } = useRootContext();
   const { t, i18n } = useTranslations();
-  const [signingOut, setSigningOut] = useState(false);
+  const { signOut, signingOut } = useSignOut();
 
   const currentLanguage = i18n.language as SupportedLanguage;
   const handleLanguage = (lang: SupportedLanguage) => {
@@ -112,25 +108,6 @@ export function UserNav() {
 
   const identity = session?.identity;
   const traits = identity?.traits as IdentityTraits | undefined;
-
-  const handleLogout = () => {
-    if (signingOut) return;
-    setSigningOut(true);
-    void (async () => {
-      try {
-        // The dropdown click is the explicit user action (codex #12). Auto-
-        // logout on GET /auth/logout would still be CSRF, so that page keeps
-        // its confirmation; this menu item does not need a second one.
-        await endBrowserSession();
-        await router.invalidate();
-        void navigate({ to: "/auth/login", search: EMPTY_LOGIN_SEARCH });
-      } catch (error) {
-        console.error("Logout failed:", error);
-        setSigningOut(false);
-        toast.error(t("auth.logoutFailedSubtitle"));
-      }
-    })();
-  };
 
   const handleSettings = () => {
     void navigate({ to: "/settings" });
@@ -249,7 +226,7 @@ export function UserNav() {
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          onClick={handleLogout}
+          onClick={signOut}
           variant="destructive"
           disabled={signingOut}
         >
