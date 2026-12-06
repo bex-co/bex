@@ -2801,7 +2801,7 @@ for required in \
   '[secure_runtime]' \
   'type = "gvisor"' \
   'k8s_runtime_class = "gvisor"' \
-  'execd_image = "opensandbox/execd:v1.0.16@sha256:af7b55c861926c1304371c4578007fbaa424538219154a6a49a5d636217d2a3a"' \
+  'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-f5d392cb0355ab80f64039c2747c944dda50d258@sha256:fd36ca3618430c682788ffa902b2d061940b3b07912fad58a01d179af667eeea"' \
   '[kubernetes.execd_init_resources]' \
   'limits = { cpu = "500m" }' \
   'requests = { cpu = "100m" }' \
@@ -2832,7 +2832,7 @@ fi
 for legacy_config in deploy/opensandbox/sandbox.toml deploy/opensandbox/sandbox-k8s.toml; do
   for required in \
     'LEGACY LOCAL-DEV ONLY' \
-    'execd_image = "opensandbox/execd:v1.0.16@sha256:af7b55c861926c1304371c4578007fbaa424538219154a6a49a5d636217d2a3a"' \
+    'execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-f5d392cb0355ab80f64039c2747c944dda50d258@sha256:fd36ca3618430c682788ffa902b2d061940b3b07912fad58a01d179af667eeea"' \
     'image = "opensandbox/egress:v1.0.12@sha256:ddf92e8f303c5715c8bbe8f346af80d7f14efaef6d760add92bf50e558b06c2a"'; do
     grep -qF "$required" "$legacy_config" \
       || { echo "FAIL: $legacy_config lost legacy-path pin/guard: $required" >&2; fail=1; }

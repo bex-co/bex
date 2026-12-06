@@ -25,7 +25,11 @@ level = "INFO"
 
 [runtime]
 type = "kubernetes"
-execd_image = "opensandbox/execd:v1.0.16@sha256:af7b55c861926c1304371c4578007fbaa424538219154a6a49a5d636217d2a3a"
+# OpenSandbox's execd v1.0.16 with bex's exec helper beside execd
+# (deploy/opensandbox/execd.Dockerfile, w22/m790): the server's patched
+# installer copies both into every sandbox pod. Published by
+# sandbox-execd-image.yml; pinned here by digest.
+execd_image = "ghcr.io/bex-co/bex-operator:sandbox-execd-f5d392cb0355ab80f64039c2747c944dda50d258@sha256:fd36ca3618430c682788ffa902b2d061940b3b07912fad58a01d179af667eeea"
 
 # gVisor is the host/kernel boundary. A missing RuntimeClass fails scheduling
 # rather than falling back to runc.
