@@ -1037,17 +1037,18 @@ func renderAutoDeployTrigger(spec appv1alpha1.AppSpec) string {
 }
 
 func imageBackedBranch(a *appv1alpha1.App) string {
-	if prebuiltImageSource(a.Spec) {
+	if a.Spec.Repo == "" {
 		return ""
 	}
 	return a.Spec.Branch
 }
 
 // viewRootDir reports the root directory a service actually builds from: empty
-// when it runs a prebuilt image, since spec.RootDir is retained only for a
-// later switch back to Git (w4/m202, w32/103).
+// when it runs a prebuilt image or links a build source, since spec.RootDir is
+// retained only for a later switch back to Git (w4/m202, w32/103) and a build
+// source owns its own rootDir.
 func viewRootDir(spec appv1alpha1.AppSpec) string {
-	if prebuiltImageSource(spec) {
+	if prebuiltImageSource(spec) || spec.BuildSource != nil {
 		return ""
 	}
 	return spec.RootDir
@@ -1342,7 +1343,7 @@ func view(a *appv1alpha1.App) AppView {
 	builder := a.Spec.Builder
 	dockerfilePath := viewDockerfilePath(a.Spec)
 	buildFilter := buildFilterView(a.Spec.BuildFilter)
-	if prebuiltImageSource(a.Spec) {
+	if prebuiltImageSource(a.Spec) || a.Spec.BuildSource != nil {
 		buildCommand, builder, buildFilter = "", "", nil
 	}
 	return AppView{
@@ -1409,10 +1410,10 @@ func view(a *appv1alpha1.App) AppView {
 		// A branch is the build-from-git source and is meaningless without a
 		// repo, which is what AppView.Branch already documents ("empty for an
 		// image-backed App"). The CRD defaults spec.branch to main regardless,
-		// so a prebuilt-image service used to READ BACK branch:"main" that its
-		// own create then refused ("prebuilt image services cannot declare
-		// branch" — the shared prebuiltImageSourceFields policy, which is
-		// correct), making `services create --from <image service>` impossible.
+		// so a prebuilt-image or build-source-linked service used to READ BACK
+		// branch:"main" that create/update then refused (prebuiltImageSourceFields
+		// and w32/110's next.repo == "" rule), breaking `services create --from`
+		// and read-back/write parity (w9/069, w34-routine/017).
 		// Same class as w9/068: never publish a value the write side rejects.
 		Branch:            imageBackedBranch(a),
 		BuildFilter:       buildFilter,

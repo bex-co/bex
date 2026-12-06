@@ -27,6 +27,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -1189,5 +1190,306 @@ func TestBuildSourceRegionMismatch(t *testing.T) {
 	assertMismatch(t, "CreateBuildSource ohio linking oregon service", err)
 	if len(st.rows) != beforeRows {
 		t.Fatalf("refused CreateBuildSource wrote %d carrier row(s)", len(st.rows)-beforeRows)
+	}
+}
+
+// w34-routine/017: Kubernetes CRD defaulting (+kubebuilder:default=main on
+// spec.branch and +kubebuilder:default=auto on spec.builder) re-populates those
+// fields on build-source-linked Apps after linkBuildSourceSpec clears them.
+// Every read surface (apps.Service, REST, MCP, GraphQL) must omit/blank branch
+// (and builder/dockerContext from the linked App's own spec) so reads never
+// publish "branch": "main" that write verbs reject, while repo-backed services
+// and git build source carriers still report their branch.
+func TestBuildSourceLinkedServiceOmitsBranchAcrossSurfaces(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
+
+	applyCRDDefaults := func(obj client.Object) {
+		app, ok := obj.(*appv1alpha1.App)
+		if !ok {
+			return
+		}
+		if app.Spec.Branch == "" {
+			app.Spec.Branch = appv1alpha1.DefaultBranch
+		}
+		if app.Spec.Builder == "" {
+			app.Spec.Builder = "auto"
+		}
+	}
+	baseClient := svc.Client.(client.WithWatch)
+	svc.Client = interceptor.NewClient(baseClient, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			applyCRDDefaults(obj)
+			return c.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			applyCRDDefaults(obj)
+			return c.Update(ctx, obj, opts...)
+		},
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if err := c.Patch(ctx, obj, patch, opts...); err != nil {
+				return err
+			}
+			app, ok := obj.(*appv1alpha1.App)
+			if !ok || (app.Spec.Branch != "" && app.Spec.Builder != "") {
+				return nil
+			}
+			applyCRDDefaults(app)
+			return c.Update(ctx, app)
+		},
+	})
+
+	imgSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "ImgSrc",
+		Image: &BuildSourceImage{ImageURL: "docker.io/traefik/whoami:v1.10"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "GitSrc",
+		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "node", BuildCommand: "npm ci"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a prebuilt-image web service (matching the QA repro), a service
+	// created directly against the git build source, and a repo-backed control.
+	if _, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "img-linked", Type: appv1alpha1.TypeWebService,
+		Runtime: "image", Image: "traefik/whoami:v1.10",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "git-linked", Type: appv1alpha1.TypeWebService,
+		BuildSourceID: gitSrc.ID, StartCommand: "node server.js",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "repo-control", Type: appv1alpha1.TypeWebService,
+		Repo: "https://github.com/acme/web", Branch: "main",
+		Runtime: "node", BuildCommand: "npm ci", StartCommand: "node server.js",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wire MCP and link img-linked via link_service_to_build_source.
+	server := mcp.NewServer(&mcp.Implementation{Name: "w34-017", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	t1, t2 := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, t1, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "w34-017", Version: "0"}, nil).Connect(context.Background(), t2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	callMCP := func(tool string, args map[string]any, out any) {
+		t.Helper()
+		res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || res.IsError || len(res.Content) == 0 {
+			t.Fatalf("%s(%v) = %+v, err=%v", tool, args, res, err)
+		}
+		if err := json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), out); err != nil {
+			t.Fatalf("%s decode: %v", tool, err)
+		}
+	}
+
+	var linkedMCP map[string]any
+	callMCP("link_service_to_build_source", map[string]any{
+		"serviceId": "img-linked", "buildSourceId": imgSrc.ID,
+	}, &linkedMCP)
+	if v, has := linkedMCP["branch"]; has {
+		t.Errorf("MCP link_service_to_build_source returned branch=%v, want omitted", v)
+	}
+
+	// Confirm the stored App CRs actually hold the CRD defaults spec.branch="main"
+	// and spec.builder="auto" so the test proves the read-side suppression.
+	for _, name := range []string{"img-linked", "git-linked"} {
+		a, err := svc.GetApp(ctx, core.RelCanView, name)
+		if err != nil {
+			t.Fatalf("GetApp(%s): %v", name, err)
+		}
+		if a.Spec.BuildSource == nil || a.Spec.Repo != "" || a.Spec.Image != "" {
+			t.Fatalf("%s stored spec = %+v, want build-source link with empty repo/image", name, a.Spec)
+		}
+		if a.Spec.Branch != appv1alpha1.DefaultBranch || a.Spec.Builder != "auto" {
+			t.Fatalf("%s stored CRD defaults = branch %q builder %q, want %q / auto", name, a.Spec.Branch, a.Spec.Builder, appv1alpha1.DefaultBranch)
+		}
+	}
+
+	// 1. apps.Service Get and List.
+	listed, err := svc.List(ctx, "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listedByName := map[string]AppView{}
+	for _, v := range listed {
+		listedByName[v.Name] = v
+	}
+	for _, name := range []string{"img-linked", "git-linked"} {
+		got, err := svc.Get(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for label, v := range map[string]AppView{"Get": got, "List": listedByName[name]} {
+			if v.Branch != "" {
+				t.Errorf("%s(%s).Branch = %q, want empty", label, name, v.Branch)
+			}
+			if v.Builder != "" || v.DockerContext != "" || v.RootDir != "" || v.DockerfilePath != "" {
+				t.Errorf("%s(%s) build fields = builder %q ctx %q root %q df %q, want all empty",
+					label, name, v.Builder, v.DockerContext, v.RootDir, v.DockerfilePath)
+			}
+		}
+	}
+	ctrlGet, err := svc.Get(ctx, "repo-control")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctrlGet.Branch != "main" || listedByName["repo-control"].Branch != "main" {
+		t.Errorf("repo-control Branch: Get=%q List=%q, want main", ctrlGet.Branch, listedByName["repo-control"].Branch)
+	}
+	// Git build source carrier itself keeps its branch.
+	if gotGitSrc, err := svc.GetBuildSource(ctx, gitSrc.ID); err != nil || gotGitSrc.Git == nil || gotGitSrc.Git.Branch != "main" {
+		t.Fatalf("GetBuildSource(%s) = %+v, err=%v; want git.branch=main", gitSrc.ID, gotGitSrc, err)
+	}
+
+	// 2. REST GET /v1/services/{id} and GET /v1/services.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	restGet := func(path string) []byte {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	for _, name := range []string{"img-linked", "git-linked"} {
+		var raw map[string]any
+		if err := json.Unmarshal(restGet("/v1/services/"+name), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if v, has := raw["branch"]; has {
+			t.Errorf("REST GET /v1/services/%s returned branch=%v, want omitted", name, v)
+		}
+	}
+	var ctrlREST map[string]any
+	if err := json.Unmarshal(restGet("/v1/services/repo-control"), &ctrlREST); err != nil {
+		t.Fatal(err)
+	}
+	if ctrlREST["branch"] != "main" {
+		t.Errorf("REST GET /v1/services/repo-control branch = %v, want main", ctrlREST["branch"])
+	}
+	var restList []struct {
+		Service map[string]any `json:"service"`
+	}
+	if err := json.Unmarshal(restGet("/v1/services"), &restList); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range restList {
+		name, _ := item.Service["name"].(string)
+		switch name {
+		case "img-linked", "git-linked":
+			if v, has := item.Service["branch"]; has {
+				t.Errorf("REST list %s returned branch=%v, want omitted", name, v)
+			}
+		case "repo-control":
+			if item.Service["branch"] != "main" {
+				t.Errorf("REST list repo-control branch = %v, want main", item.Service["branch"])
+			}
+		}
+	}
+
+	// 3. MCP get_service and list_services.
+	for _, name := range []string{"img-linked", "git-linked"} {
+		var raw map[string]any
+		callMCP("get_service", map[string]any{"serviceId": name}, &raw)
+		if v, has := raw["branch"]; has {
+			t.Errorf("MCP get_service(%s) returned branch=%v, want omitted", name, v)
+		}
+	}
+	var ctrlMCP map[string]any
+	callMCP("get_service", map[string]any{"serviceId": "repo-control"}, &ctrlMCP)
+	if ctrlMCP["branch"] != "main" {
+		t.Errorf("MCP get_service(repo-control) branch = %v, want main", ctrlMCP["branch"])
+	}
+	var mcpList []map[string]any
+	callMCP("list_services", map[string]any{}, &mcpList)
+	for _, item := range mcpList {
+		name, _ := item["name"].(string)
+		switch name {
+		case "img-linked", "git-linked":
+			if v, has := item["branch"]; has {
+				t.Errorf("MCP list_services %s returned branch=%v, want omitted", name, v)
+			}
+		case "repo-control":
+			if item["branch"] != "main" {
+				t.Errorf("MCP list_services repo-control branch = %v, want main", item["branch"])
+			}
+		}
+	}
+
+	// 4. GraphQL service / server / services.
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlDo := func(q string) map[string]any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: q})
+		if res.HasErrors() {
+			t.Fatalf("%s: %v", q, res.Errors)
+		}
+		return res.Data.(map[string]any)
+	}
+	for _, name := range []string{"img-linked", "git-linked"} {
+		for _, field := range []string{"service", "server"} {
+			got := gqlDo(`{ ` + field + `(id:"` + name + `") { id branch builder buildSourceId } }`)[field].(map[string]any)
+			if got["branch"] != "" || got["builder"] != "" {
+				t.Errorf("GraphQL %s(%s) = branch %q builder %q, want empty", field, name, got["branch"], got["builder"])
+			}
+		}
+	}
+	ctrlGQL := gqlDo(`{ service(id:"repo-control") { id branch } }`)["service"].(map[string]any)
+	if ctrlGQL["branch"] != "main" {
+		t.Errorf("GraphQL service(repo-control) branch = %v, want main", ctrlGQL["branch"])
+	}
+	gqlList := gqlDo(`{ services(ownerId:"tea-a") { name branch builder } }`)["services"].([]any)
+	for _, raw := range gqlList {
+		item := raw.(map[string]any)
+		switch item["name"] {
+		case "img-linked", "git-linked":
+			if item["branch"] != "" || item["builder"] != "" {
+				t.Errorf("GraphQL services %s = branch %q builder %q, want empty", item["name"], item["branch"], item["builder"])
+			}
+		case "repo-control":
+			if item["branch"] != "main" {
+				t.Errorf("GraphQL services repo-control branch = %v, want main", item["branch"])
+			}
+		}
+	}
+
+	// 5. Write-side consistency: PATCH /v1/services/{id} with branch:"main"
+	// and Create with buildSourceId + branch:"main" remain refused with 400.
+	for _, name := range []string{"img-linked", "git-linked"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/services/"+name, strings.NewReader(`{"branch":"main"}`)).WithContext(ctx))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("PATCH /v1/services/%s branch:main = %d %s, want 400", name, rec.Code, rec.Body.String())
+		}
+	}
+	if _, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "bds-with-branch", Type: appv1alpha1.TypeWebService,
+		BuildSourceID: imgSrc.ID, Branch: "main", DryRun: true,
+	}); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("Create(buildSourceId + branch:main) err = %v, want ErrBadRequest", err)
 	}
 }

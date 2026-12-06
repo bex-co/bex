@@ -229,10 +229,12 @@ func (s *Service) checkRootDir(ctx context.Context, a *appv1alpha1.App, name, ro
 }
 
 // viewDockerfilePath reports the Dockerfile path a service actually builds
-// from: empty when it runs a prebuilt image, since spec.DockerfilePath is
-// retained only for a later switch back to Git (w4/m202, w32/103).
+// from: empty when it runs a prebuilt image or links a build source, since
+// spec.DockerfilePath is retained only for a later switch back to Git
+// (w4/m202, w32/103) and a build source provides its own path via
+// linkedBuildView.
 func viewDockerfilePath(spec appv1alpha1.AppSpec) string {
-	if prebuiltImageSource(spec) {
+	if prebuiltImageSource(spec) || spec.BuildSource != nil {
 		return ""
 	}
 	return spec.DockerfilePath

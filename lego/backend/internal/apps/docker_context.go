@@ -92,10 +92,11 @@ func cmpRoot(rootDir string) string {
 // viewDockerContext is AppView's dockerContext: the wire value for a Dockerfile
 // build ("." when unset, as Render reports it), empty for a prebuilt image
 // (whose retained spec.dockerContext is kept only for a switch back to Git,
-// w32/103), and for any other Git build only a context it still stores from
-// before create refused one (w5/090).
+// w32/103) or a build-source-linked service (whose build source provides any
+// dockerContext via linkedBuildView), and for any other Git build only a
+// context it still stores from before create refused one (w5/090).
 func viewDockerContext(spec appv1alpha1.AppSpec) string {
-	if prebuiltImageSource(spec) {
+	if prebuiltImageSource(spec) || spec.BuildSource != nil {
 		return ""
 	}
 	if spec.DockerContext == "" && buildStrategy(spec) != buildDockerfile {
