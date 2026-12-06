@@ -30,11 +30,13 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
@@ -107,17 +109,63 @@ type MetricsReader func(ctx context.Context, namespace, app string) ([]PodUsage,
 // NewMetricsServerReader returns a MetricsReader backed by the metrics.k8s.io
 // aggregated API (metrics-server). Uses the kubernetes clientset's REST client
 // to avoid a direct dependency on the metrics-server client library.
+//
+// The label selector requires both labelApp=<app> and the existence of
+// labelAppID so pre-deploy and initial-deploy hook Job pods (which run in the
+// App's namespace with labelApp alone) are excluded at the query layer.
 func NewMetricsServerReader(cs kubernetes.Interface) MetricsReader {
 	return func(ctx context.Context, namespace, app string) ([]PodUsage, error) {
 		raw, err := cs.Discovery().RESTClient().Get().
 			AbsPath("/apis/metrics.k8s.io/v1beta1/namespaces", namespace, "pods").
-			Param("labelSelector", labelApp+"="+app).
+			Param("labelSelector", labelApp+"="+app+","+labelAppID).
 			DoRaw(ctx)
 		if err != nil {
 			return nil, describeMetricsReadError(err, raw)
 		}
 		return podmetrics.Parse(raw)
 	}
+}
+
+// filterServingPodUsage restricts metrics-server samples to Ready,
+// non-terminating serving Deployment pods of app (carrying labelAppID and, when
+// dep sets a revision label, matching dep's current revision). When no Pod
+// objects for app exist in the client (fake-client or pod-less envtest
+// fixtures), usage is returned unchanged — matching currentRevisionPodsReady's
+// inconclusive-empty semantics.
+func (r *AppReconciler) filterServingPodUsage(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment, usage []PodUsage) ([]PodUsage, error) {
+	if len(usage) == 0 || r.Client == nil {
+		return usage, nil
+	}
+	var pods corev1.PodList
+	if err := r.List(ctx, &pods, client.InNamespace(app.Namespace), client.MatchingLabels{labelApp: app.Name}); err != nil {
+		return nil, err
+	}
+	if len(pods.Items) == 0 {
+		return usage, nil
+	}
+	revision := ""
+	if dep != nil {
+		revision = dep.Spec.Template.Labels[labelRevision]
+	}
+	serving := make(map[string]struct{}, len(pods.Items))
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !pod.DeletionTimestamp.IsZero() || pod.Labels[labelAppID] == "" ||
+			(revision != "" && pod.Labels[labelRevision] != revision) || !podReady(pod) {
+			continue
+		}
+		serving[pod.Name] = struct{}{}
+	}
+	if len(serving) == 0 {
+		return nil, nil
+	}
+	filtered := make([]PodUsage, 0, len(usage))
+	for _, u := range usage {
+		if _, ok := serving[u.Pod]; ok {
+			filtered = append(filtered, u)
+		}
+	}
+	return filtered, nil
 }
 
 // describeMetricsReadError names the HTTP status and the server's own reason
@@ -211,28 +259,28 @@ func promInstantQuery(ctx context.Context, hc *http.Client, base, query string) 
 // autoscaleDesired computes the desired replica count for an App based on
 // current pod utilization vs the declared targets. Returns (desired, skip):
 //   - desired is the clamped replica count [min, max]
-//   - skip is true when metrics are unavailable and no action should be taken
+//   - skip is true when metrics are unavailable, partial (fewer samples than
+//     current), or no target can be evaluated, so no action should be taken
 //
-// The algorithm mirrors HPA: for each enabled metric, desired = ceil(actual /
-// target) * current. The maximum across all enabled metrics is used so the
-// replica count satisfies all constraints simultaneously.
-func autoscaleDesired(as *appv1alpha1.AutoscalingSpec, usage []PodUsage, tier string) (int32, bool) {
-	if as == nil || !as.Enabled || len(usage) == 0 {
-		return 0, true // no metrics or not enabled — skip
+// The algorithm mirrors HPA: for each enabled metric, desired = ceil(current *
+// (avg / target)), using the active serving replica count (current) rather than
+// raw len(usage). The maximum across all enabled metrics is used so the replica
+// count satisfies all constraints simultaneously.
+func autoscaleDesired(as *appv1alpha1.AutoscalingSpec, usage []PodUsage, current int32, tier string) (int32, bool) {
+	if as == nil || !as.Enabled || current <= 0 || len(usage) < int(current) {
+		return current, true // no metrics, partial sample coverage, or not enabled — skip
 	}
 
 	minR, maxR := autoscaleBounds(as)
 
-	current := int32(len(usage))
-
-	// Sum utilization across all pods.
+	// Average utilization across sampled pods.
 	var totalCPU, totalMem float64
 	for _, u := range usage {
 		totalCPU += u.CPUCores
 		totalMem += u.MemoryBytes
 	}
-	avgCPU := totalCPU / float64(current)
-	avgMem := totalMem / float64(current)
+	avgCPU := totalCPU / float64(len(usage))
+	avgMem := totalMem / float64(len(usage))
 
 	// Resolve tier resources so we can compute utilization as a %.
 	cpuLimit, memLimit := tierLimits(tier)
@@ -306,7 +354,7 @@ func autoscaleBounds(as *appv1alpha1.AutoscalingSpec) (minR, maxR int32) {
 // asked for, and that count is committed once the window elapses. Any other
 // decision clears both (w5/109, w5/120). Returns the replica count to use and
 // whether to requeue.
-func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.App, current int32) (desired int32, requeue bool) {
+func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.App, current int32, dep *appsv1.Deployment) (desired int32, requeue bool) {
 	if r.MetricsReader == nil {
 		r.skipAutoscaling(ctx, app)
 		return current, false
@@ -325,10 +373,12 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 		return transition.ToReplicas, true
 	}
 
-	// A held release's new pods are all up beside the serving ones and take
-	// no traffic; counting their start-up usage would scale the service in
-	// the middle of its deploy (w4/571).
-	if webImageReleaseHeld(app) {
+	// Hold utilization scaling while pods are turning over:
+	// - webImageReleaseHeld: new pods run beside serving ones without traffic (w4/571);
+	// - platformRedeployInProgress: drain-guard zero-downtime handover in flight;
+	// - dep != nil && !deploymentRolloutReady(dep, current): active rolling deploy
+	//   (surging/draining pods) or unsettled initial rollout.
+	if webImageReleaseHeld(app) || platformRedeployInProgress(app) || (dep != nil && !deploymentRolloutReady(dep, current)) {
 		return current, true
 	}
 	usage, err := r.MetricsReader(ctx, app.Namespace, app.Name)
@@ -339,7 +389,14 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 	}
 	r.metricsReadRecovered(ctx, app)
 
-	want, skip := autoscaleDesired(as, usage, app.Spec.Tier)
+	usage, err = r.filterServingPodUsage(ctx, app, dep, usage)
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "autoscaling pod list failed; holding the instance count",
+			"app", app.Name, "namespace", app.Namespace)
+		return current, true
+	}
+
+	want, skip := autoscaleDesired(as, usage, current, app.Spec.Tier)
 	if skip {
 		return current, true
 	}

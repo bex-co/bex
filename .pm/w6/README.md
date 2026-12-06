@@ -210,7 +210,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 
 - **Recommendations, not user decisions** (ADR008 Render parity first): m794 sets a bounded operator stall timeout for `AutoscalingTransitionStarted` (Render publishes no internal transition timeout); m796 matches `refuseAutoscalingType`'s named-type 400 shape for scaling non-scalable service types (Render's exact 400 wording is unverified); 232 draws `cpu_target`/`memory_target` reference lines on the Compute page's Recent Metrics charts matching bex's Metrics tab (Render's own Compute-page chart overlay is unverified without a live Pro capture).
 - **Not filed:** `PUT …/autoscaling` with `enabled: false` body persistence (already tracked in `w4/blocked/598.md`), >8 CPU / >32 GB 5-instance ceiling (no active tier >8c/32g; blocked on Hetzner capacity in `w6/blocked/m332`/`w6/blocked/114`), and preview-environment scaling suppression (PR previews not yet implemented).
 
-1. **[m793](m793/README.md)** — Autoscaling pod sampling & rollout-safe evaluation (7 tasks, ~4h45m).
+1. **[m793](done/m793/README.md)** — **done 2026-12-06** — Autoscaling pod sampling & rollout-safe evaluation (7 tasks, ~4h45m).
 2. **[m794](m794/README.md)** — Autoscaling bounds enforcement & stuck-transition recovery (7 tasks, ~4h45m).
 3. **[m795](m795/README.md)** — Save-only compute plan parity for scaling, instance caps, and Free downgrades (7 tasks, ~4h15m).
 4. **[m796](m796/README.md)** — Refuse manual scale and `numInstances` on non-scalable service types (6 tasks, ~3h45m).
@@ -218,7 +218,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 
 
 ## Milestones
 
-- [ ] **m793** — [Autoscaling pod sampling & rollout-safe evaluation](m793/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 1
+- [x] **m793** — [Autoscaling pod sampling & rollout-safe evaluation](done/m793/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 1 — **done 2026-12-06:** `NewMetricsServerReader` selects `app=<name>,app.bex.co/app-id`, `applyAutoscaling` filters samples to Ready, non-terminating current-revision serving pods and holds `current` during `!deploymentRolloutReady` or `PlatformRedeployStateStarted` without reading metrics or advancing a scale-down window, and `autoscaleDesired` scales from the active serving count while holding steady on partial samples; `make lint` and `make test` pass, all four revert checks fail as expected, and ADR018 (`services-lifecycle.md`) records it
 - [ ] **m794** — [Autoscaling bounds enforcement & stuck-transition recovery](m794/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 2
 - [ ] **m795** — [Save-only compute plan parity for scaling, instance caps, and Free downgrades](m795/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 3
 - [ ] **m796** — [Refuse manual scale and `numInstances` on non-scalable service types](m796/README.md) (6 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 4

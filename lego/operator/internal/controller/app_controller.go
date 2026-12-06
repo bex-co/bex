@@ -3784,7 +3784,7 @@ func (r *AppReconciler) desiredReplicas(ctx context.Context, app *appv1alpha1.Ap
 	// Web, private, and background_worker all honor autoscaling (w4/m101); cron/static
 	// never reach this path. The API refuses config for types that cannot scale.
 	if autoscalingEnabled(app) && !f.suspended {
-		replicas, autoscaleRequeue = r.applyAutoscaling(ctx, app, autoscaleStart(app, configured, obs.dep))
+		replicas, autoscaleRequeue = r.applyAutoscaling(ctx, app, autoscaleStart(app, configured, obs.dep), obs.dep)
 	} else {
 		r.skipAutoscaling(ctx, app)
 	}

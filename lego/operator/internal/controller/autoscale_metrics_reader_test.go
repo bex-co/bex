@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -62,6 +63,9 @@ func TestMetricsServerReaderErrorNamesStatusAndReason(t *testing.T) {
 				if r.URL.Path != "/apis/metrics.k8s.io/v1beta1/namespaces/tenant/pods" {
 					t.Errorf("path = %q", r.URL.Path)
 				}
+				if got, want := r.URL.Query().Get("labelSelector"), labelApp+"=web,"+labelAppID; got != want {
+					t.Errorf("labelSelector = %q, want %q", got, want)
+				}
 				w.Header().Set("Content-Type", tc.contentType)
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
@@ -88,5 +92,50 @@ func TestMetricsServerReaderErrorNamesStatusAndReason(t *testing.T) {
 				t.Errorf("error %q lost its API status", msg)
 			}
 		})
+	}
+}
+
+// w6/m793: NewMetricsServerReader must require labelAppID existence alongside
+// labelApp=<app> so pre-deploy and initial-deploy hook Job pods (which run in
+// the App's namespace with labelApp alone) are excluded at the query layer.
+func TestMetricsServerReaderSelectsOnlyServingPods(t *testing.T) {
+	var gotSelector string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/apis/metrics.k8s.io/v1beta1/namespaces/tenant/pods" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		gotSelector = r.URL.Query().Get("labelSelector")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"web-abc"},"containers":[{"name":"app","usage":{"cpu":"200m","memory":"128Mi"}}]}]}`))
+	}))
+	defer srv.Close()
+
+	cs, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage, err := NewMetricsServerReader(cs)(context.Background(), "tenant", "web")
+	if err != nil {
+		t.Fatalf("NewMetricsServerReader: %v", err)
+	}
+	if len(usage) != 1 || usage[0].Pod != "web-abc" {
+		t.Fatalf("usage = %+v, want single web-abc sample", usage)
+	}
+	wantSelector := labelApp + "=web," + labelAppID
+	if gotSelector != wantSelector {
+		t.Fatalf("labelSelector = %q, want %q", gotSelector, wantSelector)
+	}
+	sel, err := labels.Parse(gotSelector)
+	if err != nil {
+		t.Fatalf("labels.Parse(%q): %v", gotSelector, err)
+	}
+	if !sel.Matches(labels.Set{labelApp: "web", labelAppID: "srv-123"}) {
+		t.Fatalf("selector %q did not match a serving pod", gotSelector)
+	}
+	if sel.Matches(labels.Set{labelApp: "web", "app.bex.co/component": "pre-deploy"}) {
+		t.Fatalf("selector %q matched a pre-deploy Job pod without %s", gotSelector, labelAppID)
+	}
+	if sel.Matches(labels.Set{labelApp: "other", labelAppID: "srv-456"}) {
+		t.Fatalf("selector %q matched another app's serving pod", gotSelector)
 	}
 }

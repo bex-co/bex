@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -111,7 +113,7 @@ func TestParsePodUsage(t *testing.T) {
 }
 
 func TestAutoscaleDesiredNilSpec(t *testing.T) {
-	_, skip := autoscaleDesired(nil, []PodUsage{{Pod: "p", CPUCores: 0.5}}, "starter")
+	_, skip := autoscaleDesired(nil, []PodUsage{{Pod: "p", CPUCores: 0.5}}, 1, "starter")
 	if !skip {
 		t.Fatal("nil spec should skip")
 	}
@@ -124,7 +126,7 @@ func TestAutoscaleDesiredNoUsage(t *testing.T) {
 		MaxReplicas:      5,
 		TargetCPUPercent: new(int32(80)),
 	}
-	_, skip := autoscaleDesired(as, nil, "starter")
+	_, skip := autoscaleDesired(as, nil, 1, "starter")
 	if !skip {
 		t.Fatal("empty usage should skip")
 	}
@@ -139,7 +141,7 @@ func TestAutoscaleDesiredBestEffortTier(t *testing.T) {
 		TargetCPUPercent: new(int32(80)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 999, MemoryBytes: 999e9}}
-	_, skip := autoscaleDesired(as, usage, "") // empty tier = best-effort
+	_, skip := autoscaleDesired(as, usage, 1, "") // empty tier = best-effort
 	if !skip {
 		t.Fatal("best-effort tier should skip (no limits)")
 	}
@@ -156,7 +158,7 @@ func TestAutoscaleDesiredScaleUp(t *testing.T) {
 		TargetCPUPercent: new(int32(80)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.6, MemoryBytes: 100 * 1024 * 1024}}
-	got, skip := autoscaleDesired(as, usage, "starter")
+	got, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip for starter tier")
 	}
@@ -181,7 +183,7 @@ func TestAutoscaleDesiredScaleDown(t *testing.T) {
 		{Pod: "p2", CPUCores: 0.05},
 		{Pod: "p3", CPUCores: 0.05},
 	}
-	got, skip := autoscaleDesired(as, usage, "starter")
+	got, skip := autoscaleDesired(as, usage, 3, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -199,7 +201,7 @@ func TestAutoscaleDesiredClampToMax(t *testing.T) {
 		TargetCPUPercent: new(int32(10)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.5}} // starter limit 0.5; target 10% = 0.05
-	got, skip := autoscaleDesired(as, usage, "starter")
+	got, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -219,7 +221,7 @@ func TestAutoscaleDesiredCapsOversizedBounds(t *testing.T) {
 		TargetCPUPercent: new(int32(1)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.5}}
-	got, skip := autoscaleDesired(as, usage, "starter")
+	got, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -237,7 +239,7 @@ func TestAutoscaleDesiredClampToMin(t *testing.T) {
 		TargetCPUPercent: new(int32(80)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.05}}
-	got, skip := autoscaleDesired(as, usage, "starter")
+	got, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -256,7 +258,7 @@ func TestAutoscaleDesiredMemoryMetric(t *testing.T) {
 		TargetMemoryPercent: new(int32(50)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.1, MemoryBytes: 1.5 * 1024 * 1024 * 1024}}
-	got, skip := autoscaleDesired(as, usage, "standard")
+	got, skip := autoscaleDesired(as, usage, 1, "standard")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -278,7 +280,7 @@ func TestAutoscaleDesiredBothMetrics(t *testing.T) {
 	// CPU: target 0.4, avg usage 0.6 → desired = ceil(1*0.6/0.4) = 2
 	// mem: target 256 MiB (50% of 512), avg usage 768 MiB → desired = ceil(1*768/256) = 3
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.6, MemoryBytes: 768 * 1024 * 1024}}
-	got, skip := autoscaleDesired(as, usage, "starter")
+	got, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -313,7 +315,7 @@ func TestAutoscalingLeavesTheEdgeCacheSidecarOut(t *testing.T) {
 		if err != nil {
 			t.Fatalf("podmetrics.Parse: %v", err)
 		}
-		got, skip := autoscaleDesired(as, usage, "starter")
+		got, skip := autoscaleDesired(as, usage, 2, "starter")
 		if skip {
 			t.Fatal("should not skip")
 		}
@@ -365,7 +367,7 @@ func TestApplyAutoscalingWritesAnnotationNotSpec(t *testing.T) {
 		},
 	}
 
-	got, _ := r.applyAutoscaling(context.Background(), app, 1)
+	got, _ := r.applyAutoscaling(context.Background(), app, 1, nil)
 
 	if got != 2 {
 		t.Errorf("applyAutoscaling returned %d, want 2", got)
@@ -438,10 +440,19 @@ func autoscaledApp(stamped time.Time) *appv1alpha1.App {
 	}
 }
 
+// podsAt is n pods using cpu cores each.
+func podsAt(n int32, cpu float64) []PodUsage {
+	out := make([]PodUsage, n)
+	for i := range n {
+		out[i] = PodUsage{Pod: string('a' + i), CPUCores: cpu}
+	}
+	return out
+}
+
 // threePodsAt is three pods using cpu cores each. On the starter tier the
 // target is 0.4 cores a pod: at 0.35 the autoscaler wants three, at 0.05 one.
 func threePodsAt(cpu float64) []PodUsage {
-	return []PodUsage{{Pod: "a", CPUCores: cpu}, {Pod: "b", CPUCores: cpu}, {Pod: "c", CPUCores: cpu}}
+	return podsAt(3, cpu)
 }
 
 // TestARecoveredSignalVoidsAPendingScaleDown (w5/109): a dip stamps a pending
@@ -466,12 +477,12 @@ func TestARecoveredSignalVoidsAPendingScaleDown(t *testing.T) {
 				MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return usage, nil },
 			}
 
-			if got, _ := r.applyAutoscaling(context.Background(), app, 3); got != tc.replicas {
+			if got, _ := r.applyAutoscaling(context.Background(), app, 3, nil); got != tc.replicas {
 				t.Fatalf("the recovered signal scaled to %d, want %d", got, tc.replicas)
 			}
 			completeAutoscalingTransition(app, tc.replicas, tc.replicas, time.Now())
-			usage = threePodsAt(0.05)
-			if got, _ := r.applyAutoscaling(context.Background(), app, tc.replicas); got != tc.replicas {
+			usage = podsAt(tc.replicas, 0.05)
+			if got, _ := r.applyAutoscaling(context.Background(), app, tc.replicas, nil); got != tc.replicas {
 				t.Fatalf("the new dip scaled to %d at once, want it held for a full window", got)
 			}
 			if stamped, err := time.Parse(time.RFC3339, app.Annotations[annotAutoscaleScaleDown]); err != nil || time.Since(stamped) > time.Minute {
@@ -503,14 +514,14 @@ func TestACommittedScaleDownSettlesInOneWrite(t *testing.T) {
 		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return threePodsAt(0.05), nil },
 	}
 
-	got, _ := r.applyAutoscaling(context.Background(), app, 3)
+	got, _ := r.applyAutoscaling(context.Background(), app, 3, nil)
 	if !failed {
 		t.Fatal("setup: the pass never wrote the stamp's clear")
 	}
 	if got != 3 {
 		t.Fatalf("the pass whose write failed scaled to %d, want it held at 3", got)
 	}
-	if got, _ := r.applyAutoscaling(context.Background(), app, 3); got != 1 {
+	if got, _ := r.applyAutoscaling(context.Background(), app, 3, nil); got != 1 {
 		t.Fatalf("the retry scaled to %d, want 1: a failed write must not restart the window", got)
 	}
 }
@@ -527,7 +538,7 @@ func TestAnUnreadableScaleDownStampRestartsTheWindow(t *testing.T) {
 		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return threePodsAt(0.05), nil },
 	}
 
-	if got, _ := r.applyAutoscaling(context.Background(), app, 3); got != 3 {
+	if got, _ := r.applyAutoscaling(context.Background(), app, 3, nil); got != 3 {
 		t.Fatalf("the dip scaled to %d at once, want it held", got)
 	}
 	if stamped, err := time.Parse(time.RFC3339, app.Annotations[annotAutoscaleScaleDown]); err != nil || time.Since(stamped) > time.Minute {
@@ -553,7 +564,7 @@ func TestAScaleDownWindowCommitsTheHighestCountItAskedFor(t *testing.T) {
 		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return usage, nil },
 	}
 
-	if got, _ := r.applyAutoscaling(ctx, app, 3); got != 3 {
+	if got, _ := r.applyAutoscaling(ctx, app, 3, nil); got != 3 {
 		t.Fatalf("the shallow reading scaled to %d inside the window, want it held", got)
 	}
 	if got := app.Annotations[annotAutoscaleScaleDownTo]; got != "2" {
@@ -565,7 +576,7 @@ func TestAScaleDownWindowCommitsTheHighestCountItAskedFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	usage = threePodsAt(0.05) // wants one: a deep reading at the end
-	if got, _ := r.applyAutoscaling(ctx, app, 3); got != 2 {
+	if got, _ := r.applyAutoscaling(ctx, app, 3, nil); got != 2 {
 		t.Fatalf("the window committed %d, want the 2 the whole window supports", got)
 	}
 	if scaleDownPending(app) {
@@ -601,7 +612,7 @@ func TestAPauseInAutoscalingClearsAPendingScaleDown(t *testing.T) {
 
 			resumed := paused.DeepCopy()
 			resumed.Spec = app.Spec
-			if got, _ := r.applyAutoscaling(ctx, resumed, 3); got != 3 {
+			if got, _ := r.applyAutoscaling(ctx, resumed, 3, nil); got != 3 {
 				t.Fatalf("the first dip after the pause scaled to %d, want it held for a full window", got)
 			}
 		})
@@ -685,7 +696,7 @@ func TestAScaleDownWindowHonorsAMaxLoweredWhileItRan(t *testing.T) {
 		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return fivePods, nil },
 	}
 
-	if got, _ := r.applyAutoscaling(context.Background(), app, 5); got != 2 {
+	if got, _ := r.applyAutoscaling(context.Background(), app, 5, nil); got != 2 {
 		t.Fatalf("the window committed %d, want the new max 2", got)
 	}
 }
@@ -723,7 +734,407 @@ func TestAHeldWebImageReleaseHoldsTheReplicaCount(t *testing.T) {
 			return threePodsAt(2), nil
 		},
 	}
-	if got, requeue := r.applyAutoscaling(context.Background(), app, 3); got != 3 || !requeue || read {
+	if got, requeue := r.applyAutoscaling(context.Background(), app, 3, nil); got != 3 || !requeue || read {
 		t.Fatalf("held release: replicas %d requeue %v metrics read %v, want 3, true, unread", got, requeue, read)
+	}
+}
+
+// w6/m793: autoscaleDesired scales from the active serving replica count
+// (current) rather than raw len(usage), holding steady when metrics-server
+// omits one or more Ready pods during startup and never inflating on excess
+// samples.
+func TestAutoscaleDesiredUsesActiveReplicaCountAndHoldsOnPartialSamples(t *testing.T) {
+	as := &appv1alpha1.AutoscalingSpec{
+		Enabled:          true,
+		MinReplicas:      1,
+		MaxReplicas:      5,
+		TargetCPUPercent: new(int32(80)), // starter 0.5 CPU → 0.4 CPU/pod target
+	}
+
+	t.Run("partial coverage holds steady on low usage", func(t *testing.T) {
+		got, skip := autoscaleDesired(as, podsAt(3, 0.05), 4, "starter")
+		if !skip || got != 4 {
+			t.Fatalf("partial sample (3 of 4) = (%d, %v), want (4, true)", got, skip)
+		}
+	})
+
+	t.Run("partial coverage holds steady on high usage", func(t *testing.T) {
+		got, skip := autoscaleDesired(as, podsAt(3, 0.45), 4, "starter")
+		if !skip || got != 4 {
+			t.Fatalf("partial sample (3 of 4) = (%d, %v), want (4, true)", got, skip)
+		}
+	})
+
+	t.Run("zero current holds steady", func(t *testing.T) {
+		got, skip := autoscaleDesired(as, podsAt(1, 0.5), 0, "starter")
+		if !skip || got != 0 {
+			t.Fatalf("zero current = (%d, %v), want (0, true)", got, skip)
+		}
+	})
+
+	t.Run("extra samples scale from active count not len(usage)", func(t *testing.T) {
+		// 2 active replicas; 3 samples each at 0.35 CPU (87.5% of 0.4 target).
+		// Using len(usage)=3 would compute ceil(3 * 0.35/0.4) = 3; using
+		// current=2 keeps ceil(2 * 0.35/0.4) = 2.
+		got, skip := autoscaleDesired(as, podsAt(3, 0.35), 2, "starter")
+		if skip || got != 2 {
+			t.Fatalf("extra samples (3 for 2 active) = (%d, %v), want (2, false)", got, skip)
+		}
+	})
+}
+
+func makeTestPod(name string, labels map[string]string, ready, terminating bool) *corev1.Pod {
+	status := corev1.ConditionFalse
+	if ready {
+		status = corev1.ConditionTrue
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: "default",
+			Labels:    labels,
+		},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning,
+			Conditions: []corev1.PodCondition{{
+				Type:   corev1.PodReady,
+				Status: status,
+			}},
+		},
+	}
+	if terminating {
+		now := metav1.Now()
+		pod.DeletionTimestamp = &now
+		pod.Finalizers = []string{"test/finalizer"}
+	}
+	return pod
+}
+
+func settledDeployment(app *appv1alpha1.App, replicas int32, revision string) *appsv1.Deployment {
+	labels := map[string]string{labelApp: app.Name, labelAppID: "srv-test"}
+	if revision != "" {
+		labels[labelRevision] = revision
+	}
+	return &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace, Generation: 2},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+			},
+		},
+		Status: appsv1.DeploymentStatus{
+			ObservedGeneration: 2,
+			Replicas:           replicas,
+			UpdatedReplicas:    replicas,
+			ReadyReplicas:      replicas,
+			AvailableReplicas:  replicas,
+		},
+	}
+}
+
+// w6/m793: pre-deploy Job pods, terminating pods, unready pods, and old-revision
+// pods must never skew autoscaling utilization or trigger spurious scaling.
+func TestApplyAutoscalingExcludesNonServingPods(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("ignores spiking pre-deploy, terminating, unready, and old-revision pods", func(t *testing.T) {
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "web", Namespace: "default",
+				Annotations: map[string]string{annotAutoscaleReplicas: "2"},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Tier: "starter", Replicas: 2,
+				Autoscaling: &appv1alpha1.AutoscalingSpec{
+					Enabled: true, MinReplicas: 1, MaxReplicas: 5, TargetCPUPercent: new(int32(80)),
+				},
+			},
+		}
+		dep := settledDeployment(app, 2, "rev-2")
+		servingLabels := map[string]string{labelApp: "web", labelAppID: "srv-web", labelRevision: "rev-2"}
+		pods := []client.Object{
+			app,
+			makeTestPod("web-serving-1", servingLabels, true, false),
+			makeTestPod("web-serving-2", servingLabels, true, false),
+			makeTestPod("web-predeploy", map[string]string{labelApp: "web", "app.bex.co/component": "pre-deploy"}, true, false),
+			makeTestPod("web-terminating", servingLabels, true, true),
+			makeTestPod("web-unready", servingLabels, false, false),
+			makeTestPod("web-old-rev", map[string]string{labelApp: "web", labelAppID: "srv-web", labelRevision: "rev-1"}, true, false),
+		}
+		r := &AppReconciler{
+			Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(pods...).Build(),
+			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+				// Serving pods are comfortable (0.30 CPU vs 0.40 target → stay at 2);
+				// non-serving pods spike at 2.0 CPU each (would drive to max=5 if included).
+				return []PodUsage{
+					{Pod: "web-serving-1", CPUCores: 0.30},
+					{Pod: "web-serving-2", CPUCores: 0.30},
+					{Pod: "web-predeploy", CPUCores: 2.0},
+					{Pod: "web-terminating", CPUCores: 2.0},
+					{Pod: "web-unready", CPUCores: 2.0},
+					{Pod: "web-old-rev", CPUCores: 2.0},
+				}, nil
+			},
+		}
+
+		got, requeue := r.applyAutoscaling(ctx, app, 2, dep)
+		if got != 2 || !requeue {
+			t.Fatalf("got (%d, %v), want (2, true) — non-serving pods must not skew utilization", got, requeue)
+		}
+		if app.Status.Autoscaling != nil {
+			t.Fatalf("unexpected autoscaling transition started: %+v", app.Status.Autoscaling)
+		}
+	})
+
+	t.Run("holds steady when only non-serving pods exist in namespace", func(t *testing.T) {
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "web", Namespace: "default",
+				Annotations: map[string]string{annotAutoscaleReplicas: "1"},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Tier: "starter", Replicas: 1,
+				Autoscaling: &appv1alpha1.AutoscalingSpec{
+					Enabled: true, MinReplicas: 1, MaxReplicas: 5, TargetCPUPercent: new(int32(80)),
+				},
+			},
+		}
+		predeployPod := makeTestPod("web-predeploy", map[string]string{labelApp: "web"}, true, false)
+		r := &AppReconciler{
+			Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app, predeployPod).Build(),
+			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+				return []PodUsage{{Pod: "web-predeploy", CPUCores: 2.0}}, nil
+			},
+		}
+		got, requeue := r.applyAutoscaling(ctx, app, 1, nil)
+		if got != 1 || !requeue {
+			t.Fatalf("only pre-deploy pod present: got (%d, %v), want (1, true)", got, requeue)
+		}
+		if app.Status.Autoscaling != nil {
+			t.Fatalf("unexpected autoscaling transition: %+v", app.Status.Autoscaling)
+		}
+	})
+
+	t.Run("holds steady when listing pods fails", func(t *testing.T) {
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "web", Namespace: "default",
+				Annotations: map[string]string{annotAutoscaleReplicas: "2"},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Tier: "starter", Replicas: 2,
+				Autoscaling: &appv1alpha1.AutoscalingSpec{
+					Enabled: true, MinReplicas: 1, MaxReplicas: 5, TargetCPUPercent: new(int32(80)),
+				},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+			List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+				return errors.New("apiserver pod list unavailable")
+			},
+		}).Build()
+		r := &AppReconciler{
+			Client: cl,
+			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+				return []PodUsage{{Pod: "a", CPUCores: 2.0}, {Pod: "b", CPUCores: 2.0}}, nil
+			},
+		}
+		got, requeue := r.applyAutoscaling(ctx, app, 2, nil)
+		if got != 2 || !requeue {
+			t.Fatalf("pod list failure: got (%d, %v), want (2, true)", got, requeue)
+		}
+	})
+}
+
+// w6/m793: active Deployment rollouts (rolling deploys with surge/draining pods,
+// stale observed generation, or unavailable replicas) and active platform
+// zero-downtime redeploys hold the current replica count without reading
+// metrics or advancing a scale-down window across web, private, and worker
+// services, then resume normally once settled.
+func TestApplyAutoscalingPausesDuringRolloutAndPlatformRedeploy(t *testing.T) {
+	ctx := context.Background()
+	elapsedStamp := time.Now().Add(-scaleDownStabilizationWindow - time.Minute).UTC().Format(time.RFC3339)
+
+	cases := []struct {
+		name        string
+		serviceType string
+		mutate      func(*appv1alpha1.App, *appsv1.Deployment)
+		settle      func(*appv1alpha1.App, *appsv1.Deployment)
+	}{
+		{
+			name:        "rolling deploy surge on web service",
+			serviceType: appv1alpha1.TypeWebService,
+			mutate: func(_ *appv1alpha1.App, dep *appsv1.Deployment) {
+				dep.Status = appsv1.DeploymentStatus{
+					ObservedGeneration: dep.Generation,
+					Replicas:           5,
+					UpdatedReplicas:    2,
+					ReadyReplicas:      4,
+					AvailableReplicas:  4,
+				}
+			},
+			settle: func(_ *appv1alpha1.App, dep *appsv1.Deployment) {
+				dep.Status = appsv1.DeploymentStatus{
+					ObservedGeneration: dep.Generation,
+					Replicas:           4,
+					UpdatedReplicas:    4,
+					ReadyReplicas:      4,
+					AvailableReplicas:  4,
+				}
+			},
+		},
+		{
+			name:        "stale observed generation on private service",
+			serviceType: appv1alpha1.TypePrivateService,
+			mutate: func(_ *appv1alpha1.App, dep *appsv1.Deployment) {
+				dep.Generation = 3
+				dep.Status.ObservedGeneration = 2
+			},
+			settle: func(_ *appv1alpha1.App, dep *appsv1.Deployment) {
+				dep.Status.ObservedGeneration = 3
+			},
+		},
+		{
+			name:        "unavailable replica during rollout on background worker",
+			serviceType: appv1alpha1.TypeBackgroundWorker,
+			mutate: func(_ *appv1alpha1.App, dep *appsv1.Deployment) {
+				dep.Status.AvailableReplicas = 3
+			},
+			settle: func(_ *appv1alpha1.App, dep *appsv1.Deployment) {
+				dep.Status.AvailableReplicas = 4
+			},
+		},
+		{
+			name:        "active platform zero-downtime redeploy",
+			serviceType: appv1alpha1.TypeWebService,
+			mutate: func(app *appv1alpha1.App, _ *appsv1.Deployment) {
+				app.Status.PlatformRedeploy = &appv1alpha1.PlatformRedeployStatus{
+					TransitionID: "node-1-2",
+					Node:         "node-1",
+					Generation:   2,
+					Trigger:      appv1alpha1.PlatformRedeployTriggerNodeReplacement,
+					State:        appv1alpha1.PlatformRedeployStateStarted,
+					StartedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+				}
+			},
+			settle: func(app *appv1alpha1.App, _ *appsv1.Deployment) {
+				app.Status.PlatformRedeploy.State = appv1alpha1.PlatformRedeployStateEnded
+				app.Status.PlatformRedeploy.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "svc", Namespace: "default",
+					Annotations: map[string]string{
+						annotAutoscaleReplicas:    "4",
+						annotAutoscaleScaleDown:   elapsedStamp,
+						annotAutoscaleScaleDownTo: "2",
+					},
+				},
+				Spec: appv1alpha1.AppSpec{
+					Type: tc.serviceType, Tier: "starter", Replicas: 1,
+					Autoscaling: &appv1alpha1.AutoscalingSpec{
+						Enabled: true, MinReplicas: 1, MaxReplicas: 6, TargetCPUPercent: new(int32(80)),
+					},
+				},
+			}
+			dep := settledDeployment(app, 4, "rev-2")
+			tc.mutate(app, dep)
+
+			read := false
+			r := &AppReconciler{
+				Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+				MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+					read = true
+					return podsAt(4, 0.05), nil // low load: would commit scale-down to 2 if evaluated
+				},
+			}
+
+			got, requeue, _ := r.desiredReplicas(ctx, app, effectiveReplicas(app), releaseObservation{dep: dep})
+			if got != 4 || !requeue || read {
+				t.Fatalf("during rollout: got=%d requeue=%v read=%v, want 4, true, false", got, requeue, read)
+			}
+			if app.Status.Autoscaling != nil {
+				t.Fatalf("during rollout: started unexpected transition %+v", app.Status.Autoscaling)
+			}
+			if app.Annotations[annotAutoscaleScaleDown] != elapsedStamp {
+				t.Fatalf("during rollout: scale-down stamp changed to %q, want %q untouched", app.Annotations[annotAutoscaleScaleDown], elapsedStamp)
+			}
+
+			// Once settled, the next pass reads metrics and scales normally.
+			tc.settle(app, dep)
+			got, requeue, _ = r.desiredReplicas(ctx, app, effectiveReplicas(app), releaseObservation{dep: dep})
+			if !read || !requeue || got != 2 {
+				t.Fatalf("after rollout settled: got=%d requeue=%v read=%v, want 2, true, true", got, requeue, read)
+			}
+			if app.Status.Autoscaling == nil || app.Status.Autoscaling.FromReplicas != 4 || app.Status.Autoscaling.ToReplicas != 2 {
+				t.Fatalf("after rollout settled: transition = %+v, want Started 4→2", app.Status.Autoscaling)
+			}
+		})
+	}
+}
+
+// w6/m793: when metrics-server omits one or more Ready serving pods (partial
+// coverage during startup), applyAutoscaling holds steady without advancing or
+// committing a scale-down window until every active replica reports usage.
+func TestApplyAutoscalingHoldsOnPartialPodSamples(t *testing.T) {
+	ctx := context.Background()
+	elapsedStamp := time.Now().Add(-scaleDownStabilizationWindow - time.Minute).UTC().Format(time.RFC3339)
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "web", Namespace: "default",
+			Annotations: map[string]string{
+				annotAutoscaleReplicas:    "4",
+				annotAutoscaleScaleDown:   elapsedStamp,
+				annotAutoscaleScaleDownTo: "1",
+			},
+		},
+		Spec: appv1alpha1.AppSpec{
+			Tier: "starter", Replicas: 1,
+			Autoscaling: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 6, TargetCPUPercent: new(int32(80)),
+			},
+		},
+	}
+	dep := settledDeployment(app, 4, "rev-1")
+	servingLabels := map[string]string{labelApp: "web", labelAppID: "srv-web", labelRevision: "rev-1"}
+	objs := []client.Object{
+		app,
+		makeTestPod("web-1", servingLabels, true, false),
+		makeTestPod("web-2", servingLabels, true, false),
+		makeTestPod("web-3", servingLabels, true, false),
+		makeTestPod("web-4", servingLabels, true, false),
+	}
+	samples := make([]PodUsage, 0, 4)
+	samples = append(samples,
+		PodUsage{Pod: "web-1", CPUCores: 0.05},
+		PodUsage{Pod: "web-2", CPUCores: 0.05},
+		PodUsage{Pod: "web-3", CPUCores: 0.05},
+	)
+	r := &AppReconciler{
+		Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(objs...).Build(),
+		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+			return samples, nil
+		},
+	}
+
+	got, requeue := r.applyAutoscaling(ctx, app, 4, dep)
+	if got != 4 || !requeue {
+		t.Fatalf("partial samples (3 of 4): got (%d, %v), want (4, true)", got, requeue)
+	}
+	if app.Status.Autoscaling != nil {
+		t.Fatalf("partial samples started unexpected transition: %+v", app.Status.Autoscaling)
+	}
+
+	// Once the 4th serving pod reports usage, scale-down commits normally.
+	samples = append(samples, PodUsage{Pod: "web-4", CPUCores: 0.05})
+	got, requeue = r.applyAutoscaling(ctx, app, 4, dep)
+	if got != 1 || !requeue {
+		t.Fatalf("complete samples (4 of 4): got (%d, %v), want (1, true)", got, requeue)
 	}
 }

@@ -45,11 +45,17 @@ func freshlyAutoscaledApp(name string, replicas int32) *appv1alpha1.App {
 	}
 }
 
-// runningDeployment is the Deployment of app running n replicas.
+// runningDeployment is a settled Deployment of app running n replicas.
 func runningDeployment(app *appv1alpha1.App, n int32) *appsv1.Deployment {
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace},
 		Spec:       appsv1.DeploymentSpec{Replicas: &n},
+		Status: appsv1.DeploymentStatus{
+			Replicas:          n,
+			UpdatedReplicas:   n,
+			ReadyReplicas:     n,
+			AvailableReplicas: n,
+		},
 	}
 }
 
@@ -79,7 +85,7 @@ func TestAFailedMetricsReadIsVisibleAndClearsOnRecovery(t *testing.T) {
 	before := failures()
 
 	for range 3 {
-		if got, requeue := r.applyAutoscaling(ctx, app, 3); got != 3 || !requeue {
+		if got, requeue := r.applyAutoscaling(ctx, app, 3, nil); got != 3 || !requeue {
 			t.Fatalf("a failed read returned %d requeue %v, want the count held at 3 and a retry", got, requeue)
 		}
 	}
@@ -99,13 +105,13 @@ func TestAFailedMetricsReadIsVisibleAndClearsOnRecovery(t *testing.T) {
 
 	// Past the window a still-failing read is logged again.
 	r.metricsFailureLogged.Store(app.Namespace+"/"+app.Name, time.Now().Add(-metricsFailureLogInterval-time.Second))
-	r.applyAutoscaling(ctx, app, 3)
+	r.applyAutoscaling(ctx, app, 3, nil)
 	if len(logged.lines) != 2 {
 		t.Fatalf("logged %d lines after the window, want a second", len(logged.lines))
 	}
 
 	failing = false
-	r.applyAutoscaling(ctx, app, 3)
+	r.applyAutoscaling(ctx, app, 3, nil)
 	if cond := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionAutoscalingMetricsAvailable); cond != nil {
 		t.Fatalf("a good read left the condition %+v", cond)
 	}
@@ -240,7 +246,7 @@ func TestTheSeedKeepsATransitionUnderWay(t *testing.T) {
 			return nil, errors.New("metrics unavailable")
 		},
 	}
-	got, _ := r.applyAutoscaling(context.Background(), app, 5)
+	got, _ := r.applyAutoscaling(context.Background(), app, 5, nil)
 	if transition := app.Status.Autoscaling; transition.TransitionID != "to-2" {
 		t.Fatalf("the seed replaced the transition under way with %+v", transition)
 	}

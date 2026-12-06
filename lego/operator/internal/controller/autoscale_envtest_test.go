@@ -25,10 +25,12 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	controllerconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -130,5 +132,153 @@ var _ = Describe("Autoscaling with a refused metrics read (w4/m364)", func() {
 		By("turning autoscaling off runs the stored manual count")
 		updateApp(func(a *appv1alpha1.App) { a.Spec.Autoscaling.Enabled = false })
 		Eventually(func(g Gomega) int32 { return deploymentReplicas(g) }, 10*time.Second, 100*time.Millisecond).Should(Equal(int32(3)))
+	})
+
+	// w6/m793 through the real reconcile loop: a spiking pre-deploy Job pod and
+	// a spiking terminating/unready pod do not trigger scale-up, and an active
+	// rolling deploy holds replicas without reading metrics until settled.
+	It("ignores non-serving pod spikes and pauses scaling during active rollouts (w6/m793)", func() {
+		limit, _ := tierLimits("starter")
+		var metricsReads atomic.Int32
+		var podsCreated atomic.Bool
+		var spikeServing atomic.Bool
+		reader := func(context.Context, string, string) ([]PodUsage, error) {
+			metricsReads.Add(1)
+			if !podsCreated.Load() {
+				return nil, nil
+			}
+			servingCPU := limit * 0.25 // well below 50% target → stay at 2
+			if spikeServing.Load() {
+				servingCPU = limit // 2× target → scale to 4
+			}
+			return []PodUsage{
+				{Pod: "rollout-safe-serving-1", CPUCores: servingCPU},
+				{Pod: "rollout-safe-serving-2", CPUCores: servingCPU},
+				{Pod: "rollout-safe-predeploy", CPUCores: limit * 4},
+				{Pod: "rollout-safe-terminating", CPUCores: limit * 4},
+				{Pod: "rollout-safe-unready", CPUCores: limit * 4},
+			}, nil
+		}
+
+		nn := types.NamespacedName{Name: "rollout-safe", Namespace: "default"}
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace},
+			Spec: appv1alpha1.AppSpec{
+				Image: "nginx:1", Port: 3000, Replicas: 2, Tier: "starter",
+				Autoscaling: &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 4, TargetCPUPercent: new(int32(50))},
+			},
+		}
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), app) })
+
+		r := &AppReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, MetricsReader: reader,
+		}
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+
+		dep := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		rev := dep.Spec.Template.Labels[labelRevision]
+		Expect(rev).NotTo(BeEmpty())
+
+		createPod := func(name string, labels map[string]string, ready bool, finalizer string) *corev1.Pod {
+			p := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: nn.Namespace, Labels: labels},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "nginx:1"}}},
+			}
+			if finalizer != "" {
+				p.Finalizers = []string{finalizer}
+			}
+			Expect(k8sClient.Create(ctx, p)).To(Succeed())
+			condStatus := corev1.ConditionFalse
+			if ready {
+				condStatus = corev1.ConditionTrue
+			}
+			p.Status = corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: condStatus}},
+			}
+			Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+			DeferCleanup(func() {
+				cur := &corev1.Pod{}
+				if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: name, Namespace: nn.Namespace}, cur); err == nil {
+					if len(cur.Finalizers) > 0 {
+						patch := client.MergeFrom(cur.DeepCopy())
+						cur.Finalizers = nil
+						_ = k8sClient.Patch(context.Background(), cur, patch)
+					}
+					_ = k8sClient.Delete(context.Background(), cur)
+				}
+			})
+			return p
+		}
+
+		servingLabels := map[string]string{labelApp: nn.Name, labelAppID: appIDOrName(app), labelRevision: rev}
+		createPod("rollout-safe-serving-1", servingLabels, true, "")
+		createPod("rollout-safe-serving-2", servingLabels, true, "")
+
+		// Settle the initial deploy so the service reaches Running and
+		// observeRelease populates obs.dep on subsequent rolling deploys.
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		dep.Status = appsv1.DeploymentStatus{
+			ObservedGeneration: dep.Generation,
+			Replicas:           2,
+			UpdatedReplicas:    2,
+			ReadyReplicas:      2,
+			AvailableReplicas:  2,
+		}
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+
+		createPod("rollout-safe-predeploy", map[string]string{labelApp: nn.Name, "app.bex.co/component": "pre-deploy"}, true, "")
+		createPod("rollout-safe-unready", servingLabels, false, "")
+		termPod := createPod("rollout-safe-terminating", servingLabels, true, "test.bex.co/hold-drain")
+		Expect(k8sClient.Delete(ctx, termPod)).To(Succeed())
+		podsCreated.Store(true)
+
+		By("during an active rolling deploy (surging), metrics are not read and replicas hold at 2")
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		dep.Status = appsv1.DeploymentStatus{
+			ObservedGeneration: dep.Generation,
+			Replicas:           3,
+			UpdatedReplicas:    1,
+			ReadyReplicas:      2,
+			AvailableReplicas:  2,
+		}
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		spikeServing.Store(true)
+		beforeReads := metricsReads.Load()
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(metricsReads.Load()).To(Equal(beforeReads))
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(2)))
+
+		By("once settled, non-serving pod spikes are ignored and replicas hold at 2")
+		spikeServing.Store(false)
+		dep.Status = appsv1.DeploymentStatus{
+			ObservedGeneration: dep.Generation,
+			Replicas:           2,
+			UpdatedReplicas:    2,
+			ReadyReplicas:      2,
+			AvailableReplicas:  2,
+		}
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(metricsReads.Load()).To(BeNumerically(">", beforeReads))
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(2)))
+
+		By("when the Ready serving pods themselves spike, the autoscaler scales up to 4")
+		spikeServing.Store(true)
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(4)))
 	})
 })
