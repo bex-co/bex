@@ -521,3 +521,91 @@ func TestDirectPublishStampsCloneLinesAtCloneStartAndCheckoutMoments(t *testing.
 		}
 	})
 }
+
+// An update_failed direct publish whose clone never checked out lost its
+// publish to infrastructure before the clone exited, so the log must not
+// narrate `Checking out commit` or `Empty build command`: those lines assert
+// a checkout that never ran. A failure after the checkout recorded its moment
+// and keeps its lines, and older rows keep theirs.
+func TestUpdateFailedWithoutACheckoutNarratesNoCheckout(t *testing.T) {
+	const (
+		repo   = "https://github.com/bex-co/site"
+		commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
+	)
+	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	cloning := renderlog.BuildShell.Line(renderlog.CloningFrom(repo))
+	checkout := renderlog.BuildShell.Line(renderlog.CheckingOutCommit(commit, "main"))
+	empty := renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)
+	msgs := func(d DeployProgress) []string {
+		t.Helper()
+		var out []string
+		for _, e := range progressLines(d, progressContext{serviceType: appv1alpha1.TypeStaticSite}) {
+			out = append(out, e.Message)
+		}
+		return out
+	}
+	newRow := func() DeployProgress {
+		return DeployProgress{ID: "dep-site", Status: "update_failed", Built: true, Repo: repo, Branch: "main", Commit: commit,
+			CreatedAt: base, StartedAt: base.Add(2 * time.Second), FinishedAt: base.Add(20 * time.Second),
+			CloneLines: appv1alpha1.CloneLinesNarration}
+	}
+	t.Run("clone never started", func(t *testing.T) {
+		got := msgs(newRow())
+		if !slices.Contains(got, cloning) {
+			t.Fatalf("want Cloning from in %q", got)
+		}
+		if slices.Contains(got, checkout) || slices.Contains(got, empty) {
+			t.Fatalf("a publish that never checked out must not narrate it: %q", got)
+		}
+	})
+	t.Run("clone started but infrastructure killed it before checkout", func(t *testing.T) {
+		d := newRow()
+		d.CloneStartedAt = base.Add(4 * time.Second)
+		got := msgs(d)
+		if !slices.Contains(got, cloning) {
+			t.Fatalf("want Cloning from in %q", got)
+		}
+		if slices.Contains(got, checkout) || slices.Contains(got, empty) {
+			t.Fatalf("a publish killed before checkout must not narrate it: %q", got)
+		}
+	})
+	t.Run("failure after the checkout keeps its lines", func(t *testing.T) {
+		d := newRow()
+		d.CloneStartedAt = base.Add(4 * time.Second)
+		d.CloneCheckedOutAt = base.Add(9 * time.Second)
+		got := msgs(d)
+		for _, want := range []string{cloning, checkout, empty} {
+			if !slices.Contains(got, want) {
+				t.Fatalf("want %q in %q", want, got)
+			}
+		}
+	})
+	t.Run("live tail emits no checkout for a publish that never checked out", func(t *testing.T) {
+		row := newRow()
+		row.Status, row.FinishedAt = deployStatusBuildInProgress, time.Time{}
+		svc := newService(nil, sampleApp("site"))
+		svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+			return []DeployProgress{row}, nil
+		}
+		follower := svc.newProgressFollower(LogQuery{App: "site", Types: []string{LogTypeBuild}}, "site", progressContext{serviceType: appv1alpha1.TypeStaticSite})
+		var emitted []string
+		emit := func(e LogEntry) error { emitted = append(emitted, e.Message); return nil }
+		tick := func() {
+			t.Helper()
+			if err := follower.emitReached(t.Context(), emit); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tick()
+		tick()
+		row.Status, row.FinishedAt = "update_failed", base.Add(20*time.Second)
+		tick()
+		tick()
+		if slices.Contains(emitted, checkout) || slices.Contains(emitted, empty) {
+			t.Fatalf("live tail must not narrate a checkout that never ran: %q", emitted)
+		}
+		if n := slices.Index(emitted, cloning); n < 0 || slices.Index(emitted[n+1:], cloning) >= 0 {
+			t.Fatalf("live tail emits Cloning from once, want exactly one: %q", emitted)
+		}
+	})
+}
