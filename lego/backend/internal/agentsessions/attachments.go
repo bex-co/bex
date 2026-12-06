@@ -409,6 +409,9 @@ func (s *Service) ListAttachments(ctx context.Context, sessionID string, q Attac
 	if q.Cursor != "" && !isAttachmentID(q.Cursor) {
 		return nil, core.NewBadRequestError("AGENT_ATTACHMENT_INVALID", "cursor must be an attachment id", map[string]any{"field": "cursor"})
 	}
+	if q.Limit < 0 {
+		return nil, core.ErrLimitNotPositive
+	}
 	rows, err := s.AttachmentRows.ListAgentSessionAttachments(ctx, sessionID, store.AgentAttachmentListQuery{
 		Direction: q.Direction, Turn: turn, Cursor: q.Cursor, Limit: q.Limit,
 	})

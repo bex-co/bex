@@ -1240,6 +1240,19 @@ func normalizeLimit(limit, def, max int) (int, error) {
 	return limit, nil
 }
 
+// normalizePageLimit applies the REJECT-policy page bounds for lists whose
+// omitted limit (0) takes def, negative is core.ErrLimitNotPositive (matching
+// REST core.QueryLimit and GraphQL), and oversized clamps to max.
+func normalizePageLimit(limit, def, max int) (int, error) {
+	if limit < 0 {
+		return 0, core.ErrLimitNotPositive
+	}
+	if limit == 0 {
+		return def, nil
+	}
+	return min(limit, max), nil
+}
+
 // maxCreatedByFilter caps the createdBy list filter (Devin v3 user_ids).
 const maxCreatedByFilter = 20
 

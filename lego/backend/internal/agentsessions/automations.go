@@ -275,10 +275,10 @@ func (s *Service) AgentAutomations(ctx context.Context, ownerID string, mine boo
 	if s.Automations == nil {
 		return AgentAutomationList{}, errAutomationsUnavailable()
 	}
-	if limit <= 0 {
-		limit = defaultAutomationPageSize
+	limit, err = normalizePageLimit(limit, defaultAutomationPageSize, 200)
+	if err != nil {
+		return AgentAutomationList{}, err
 	}
-	limit = min(limit, 200)
 	createdBy := ""
 	if mine {
 		if createdBy = core.SubjectFrom(ctx); createdBy == "" {

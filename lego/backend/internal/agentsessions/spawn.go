@@ -249,7 +249,12 @@ func (s *Service) WaitChildSessions(ctx context.Context, envelope agentsession.S
 	if err != nil {
 		return agentsession.SpawnWaitResponse{}, err
 	}
-	result, err := s.Wait(creatorCtx, WaitRequest{IDs: envelope.Wait.ChildIDs, TimeoutSeconds: envelope.Wait.TimeoutSeconds}, nil)
+	var timeout *int
+	if envelope.Wait.TimeoutSeconds != 0 {
+		t := envelope.Wait.TimeoutSeconds
+		timeout = &t
+	}
+	result, err := s.Wait(creatorCtx, WaitRequest{IDs: envelope.Wait.ChildIDs, TimeoutSeconds: timeout}, nil)
 	if err != nil {
 		return agentsession.SpawnWaitResponse{}, childRefusal(parent.ID, "waited on", err)
 	}

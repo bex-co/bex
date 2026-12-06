@@ -53,12 +53,14 @@ func TestWaitReturnsAtOnceWhenEverythingIsSettled(t *testing.T) {
 	}
 }
 
+func intPtr(n int) *int { return &n }
+
 func TestWaitWakesOnAPhaseChangeNotification(t *testing.T) {
 	svc, st, ids := waitFixture(t, PhaseRunning)
 	var mu sync.Mutex
 	done := make(chan WaitResult, 1)
 	go func() {
-		res, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, TimeoutSeconds: 20}, nil)
+		res, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, TimeoutSeconds: intPtr(20)}, nil)
 		if err != nil {
 			t.Error(err)
 		}
@@ -96,7 +98,7 @@ func TestWaitRecoversAMissedNotificationOnTheSlowTimer(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		setPhase(st, &mu, ids[0], PhaseFailed) // no notification sent
 	}()
-	res, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, TimeoutSeconds: 10}, nil)
+	res, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, TimeoutSeconds: intPtr(10)}, nil)
 	if err != nil || res.TimedOut || res.Sessions[0].State != StateFailed {
 		t.Fatalf("wait = %+v err=%v, want failed via re-read", res, err)
 	}
@@ -109,7 +111,7 @@ func TestWaitAnyVersusAll(t *testing.T) {
 	if err != nil || any.TimedOut || len(any.Settled) != 1 || any.Settled[0] != ids[0] {
 		t.Fatalf("until=any = %+v err=%v, want only %s settled, no timeout", any, err, ids[0])
 	}
-	all, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, Until: "all", TimeoutSeconds: 1}, nil)
+	all, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, Until: "all", TimeoutSeconds: intPtr(1)}, nil)
 	if err != nil || !all.TimedOut || len(all.Settled) != 1 {
 		t.Fatalf("until=all with one still working = %+v err=%v, want timedOut", all, err)
 	}
@@ -127,7 +129,7 @@ func TestWaitReportsProgressOnEachChange(t *testing.T) {
 		setPhase(st, &mu, ids[0], PhaseCompleted)
 	}()
 	var lines []string
-	if _, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, TimeoutSeconds: 10}, func(l string) { lines = append(lines, l) }); err != nil {
+	if _, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, TimeoutSeconds: intPtr(10)}, func(l string) { lines = append(lines, l) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(lines) != 2 || lines[0] != "0 of 1 agent sessions settled" || lines[1] != "1 of 1 agent sessions settled" {
@@ -146,8 +148,9 @@ func TestWaitRefusesBadInputAndForeignSessions(t *testing.T) {
 		"too many ids":  {IDs: make([]string, 21)},
 		"malformed id":  {IDs: []string{"srv-nope"}},
 		"bad until":     {IDs: []string{own}, Until: "some"},
-		"timeout zero+": {IDs: []string{own}, TimeoutSeconds: 26},
-		"timeout neg":   {IDs: []string{own}, TimeoutSeconds: -1},
+		"timeout zero":  {IDs: []string{own}, TimeoutSeconds: intPtr(0)},
+		"timeout zero+": {IDs: []string{own}, TimeoutSeconds: intPtr(26)},
+		"timeout neg":   {IDs: []string{own}, TimeoutSeconds: intPtr(-1)},
 	} {
 		if name == "too many ids" {
 			for i := range req.IDs {

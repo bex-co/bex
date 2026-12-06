@@ -130,6 +130,9 @@ func (f *fakeAttachmentRows) ListAgentSessionAttachments(_ context.Context, sess
 		}
 	}
 	slices.SortFunc(out, func(a, b store.AgentAttachment) int { return strings.Compare(a.ID, b.ID) })
+	if q.Limit > 0 && len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
 	return out, nil
 }
 func (f *fakeAttachmentRows) ListAgentSessionInputs(ctx context.Context, sessionID string) ([]store.AgentAttachment, error) {

@@ -497,7 +497,7 @@ func TestResultReadsTheSameOnEverySurface(t *testing.T) {
 	if got := mustJSON(res.StructuredContent.(map[string]any)["outcome"].(map[string]any)["result"]); got != want {
 		t.Fatalf("MCP outcome.result = %s, want %s", got, want)
 	}
-	waited, err := svc.Wait(ctx, WaitRequest{IDs: []string{id}, TimeoutSeconds: 1}, nil)
+	waited, err := svc.Wait(ctx, WaitRequest{IDs: []string{id}, TimeoutSeconds: intPtr(1)}, nil)
 	if err != nil || mustJSON(waited.Sessions[0].Outcome.Result) != want {
 		t.Fatalf("wait outcome = %+v err=%v", waited.Sessions, err)
 	}

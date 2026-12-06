@@ -113,10 +113,10 @@ func (s *Service) AgentAutomationRuns(ctx context.Context, ownerID, ref, cursor 
 			return AgentAutomationRunList{}, automationInvalid("cursor", "cursor must be a value returned as nextCursor (RFC 3339 time)")
 		}
 	}
-	if limit <= 0 {
-		limit = defaultAutomationPageSize
+	limit, err = normalizePageLimit(limit, defaultAutomationPageSize, 200)
+	if err != nil {
+		return AgentAutomationRunList{}, err
 	}
-	limit = min(limit, 200)
 	rows, err := s.Automations.ListRuns(ctx, row.ID, after, limit+1)
 	if err != nil {
 		return AgentAutomationRunList{}, err

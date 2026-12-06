@@ -21,7 +21,7 @@ func TestManyHeldWaitsShareOneListenerAndAllWake(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, TimeoutSeconds: 20}, nil)
+			res, err := svc.Wait(caller("alice"), WaitRequest{IDs: ids, TimeoutSeconds: intPtr(20)}, nil)
 			if err != nil {
 				t.Error(err)
 				return

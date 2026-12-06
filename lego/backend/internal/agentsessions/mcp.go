@@ -78,7 +78,21 @@ type listArgs struct {
 	CreatedBefore   string   `json:"createdBefore,omitempty"`
 	CreatedAfter    string   `json:"createdAfter,omitempty"`
 	Cursor          string   `json:"cursor,omitempty"`
-	Limit           int      `json:"limit,omitempty"`
+	Limit           *int     `json:"limit,omitempty"`
+}
+
+// positiveMCPLimit validates an optional MCP limit argument: omitted (nil)
+// returns 0 so the service applies its default page size, while an explicit
+// non-positive value returns core.ErrLimitNotPositive (matching REST
+// core.QueryLimit and GraphQL gqlutil.PositiveLimit).
+func positiveMCPLimit(limit *int) (int, error) {
+	if limit == nil {
+		return 0, nil
+	}
+	if *limit < 1 {
+		return 0, core.ErrLimitNotPositive
+	}
+	return *limit, nil
 }
 
 type capabilitiesArgs struct {
@@ -124,7 +138,7 @@ type setTagsArgs struct {
 type transcriptArgs struct {
 	ID       string `json:"id"`
 	AfterSeq *int64 `json:"afterSeq,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	Limit    *int   `json:"limit,omitempty"`
 }
 
 type toolOutputArgs struct {
@@ -193,7 +207,7 @@ type listAgentSkillVersionsArgs struct {
 	OwnerID string `json:"ownerId,omitempty"`
 	Skill   string `json:"skill" jsonschema:"the skill's skl- id or its name"`
 	Cursor  string `json:"cursor,omitempty" jsonschema:"the previous page's nextCursor"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"versions per page, default 50, at most 200"`
+	Limit   *int   `json:"limit,omitempty" jsonschema:"versions per page, default 50, at most 200"`
 }
 
 type getAgentSkillVersionArgs struct {
@@ -224,7 +238,7 @@ type listAttachmentsArgs struct {
 	Direction string `json:"direction,omitempty" jsonschema:"input (uploaded by users) or output (shared by the agent); omit for both"`
 	Turn      *int   `json:"turn,omitempty" jsonschema:"only the files of this turn"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"the previous page's last attachment id"`
-	Limit     int    `json:"limit,omitempty"`
+	Limit     *int   `json:"limit,omitempty"`
 }
 
 type listAttachmentsResult struct {
@@ -249,7 +263,11 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_session", Description: "Start a cloud coding-agent session on a repository. Returns the new session in phase creating; it does not return an attach ticket (call attach_agent_session for one). Pass outputSchema (a JSON Schema) to get a machine-readable result: the agent submits one that validates against it and outcome.result carries it, or the turn fails with failureReasonCode STRUCTURED_OUTPUT_MISSING. Pass secretNames (workspace agent secrets) and secrets (inline, this session only) to give the agent API keys as env vars; values are redacted from the transcript. Pass skills to make the turn follow workspace skills (list_agent_skills). agentConfig.model picks the model: on the platform model route one of the agent's models in get_agent_session_capabilities (else AGENT_SESSION_MODEL_NOT_OFFERED); omitted runs the agent's model there. agentConfig.template picks the sandbox's size: one of the capabilities' templates (else AGENT_SESSION_INPUT_INVALID); omitted runs the workspace's defaultTemplate, and the session's agentConfig.template reports the one it runs on. agentConfig.githubCli binds this session's gh: omitted inherits the workspace's GitHub CLI setting, false turns gh off for it, true (workspace admins only, never under a mandatory off: AGENT_SESSION_GITHUB_CLI_LOCKED) turns it on."}, createSession)
 	mcputil.AddTool(server, &mcp.Tool{Name: "spawn_agent_session", Description: "Alias of create_agent_session. Start a cloud coding-agent session on a repository; it does not return an attach ticket (call attach_agent_session for one)."}, createSession)
 	s.registerWaitMCP(server)
-	mcputil.AddTool(server, &mcp.Tool{Name: "list_agent_sessions", Description: "List cloud coding-agent sessions in a workspace: one filtered page, newest first. Defaults to the unarchived working set; archived selects false|true|all; cursor is the prior page's last session id (a shorter/empty page is the end)."},
+	mcputil.AddTool(server, &mcp.Tool{
+		Name:        "list_agent_sessions",
+		Description: "List cloud coding-agent sessions in a workspace: one filtered page, newest first. Defaults to the unarchived working set; archived selects false|true|all; cursor is the prior page's last session id (a shorter/empty page is the end).",
+		InputSchema: mcputil.InputSchema[listArgs](mcputil.NonNullProps("limit")),
+	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listArgs) (*mcp.CallToolResult, listResult, error) {
 			before, err := core.ParseTime("createdBefore", in.CreatedBefore)
 			if err != nil {
@@ -259,11 +277,15 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listResult{}, err
 			}
+			limit, err := positiveMCPLimit(in.Limit)
+			if err != nil {
+				return nil, listResult{}, err
+			}
 			out, err := s.List(ctx, ListRequest{
 				OwnerID: in.OwnerID, Archived: in.Archived, Phases: in.Phases, States: in.States, Tag: in.Tag,
 				Repo: in.Repo, AutomationID: in.AutomationID, ParentSessionID: in.ParentSessionID, Mine: in.Mine, CreatedBy: in.CreatedBy, PRStates: in.PRStates,
 				CreatedBefore: before, CreatedAfter: after,
-				Cursor: in.Cursor, Limit: in.Limit,
+				Cursor: in.Cursor, Limit: limit,
 			})
 			return nil, listResult{AgentSessions: out}, err
 		})
@@ -300,13 +322,21 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			out, err := s.UpdateEnvironment(ctx, in.OwnerID, in.EnvironmentInput)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session_transcript", Description: "Read one page of a cloud coding-agent session's durable conversation transcript, seq-ordered: each part is a completed item (a UIMessage text, reasoning or dynamic-tool part; a data snapshot; or a start/finish chunk), partial when the live stream ended inside it (a later page may carry its complete copy under a new seq with the same turn and partIndex, which supersedes it; render parts in turn, partIndex order). Works for live, completed, and archived sessions; page by echoing nextAfterSeq as afterSeq until parts is empty. Each turn in turns carries interrupted (a person stopped it) and what became of its undelivered work. retention: " + retentionDescription + " retainedUntil: " + retainedUntilDescription + " retentionLostReason: " + retentionLostReasonDescription + " retentionCause: " + retentionCauseDescription + " unpushedCommits: " + unpushedCommitsDescription + " uncommittedChanges: " + uncommittedChangesDescription + " Each of these but retention is absent when it does not apply or is unknown. startNote: " + startNoteDescription},
+	mcputil.AddTool(server, &mcp.Tool{
+		Name:        "get_agent_session_transcript",
+		Description: "Read one page of a cloud coding-agent session's durable conversation transcript, seq-ordered: each part is a completed item (a UIMessage text, reasoning or dynamic-tool part; a data snapshot; or a start/finish chunk), partial when the live stream ended inside it (a later page may carry its complete copy under a new seq with the same turn and partIndex, which supersedes it; render parts in turn, partIndex order). Works for live, completed, and archived sessions; page by echoing nextAfterSeq as afterSeq until parts is empty. Each turn in turns carries interrupted (a person stopped it) and what became of its undelivered work. retention: " + retentionDescription + " retainedUntil: " + retainedUntilDescription + " retentionLostReason: " + retentionLostReasonDescription + " retentionCause: " + retentionCauseDescription + " unpushedCommits: " + unpushedCommitsDescription + " uncommittedChanges: " + uncommittedChangesDescription + " Each of these but retention is absent when it does not apply or is unknown. startNote: " + startNoteDescription,
+		InputSchema: mcputil.InputSchema[transcriptArgs](mcputil.NonNullProps("limit")),
+	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in transcriptArgs) (*mcp.CallToolResult, TranscriptPage, error) {
 			afterSeq := int64(-1)
 			if in.AfterSeq != nil {
 				afterSeq = *in.AfterSeq
 			}
-			out, err := s.Transcript(ctx, in.ID, afterSeq, in.Limit)
+			limit, err := positiveMCPLimit(in.Limit)
+			if err != nil {
+				return nil, TranscriptPage{}, err
+			}
+			out, err := s.Transcript(ctx, in.ID, afterSeq, limit)
 			return nil, out, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session_tool_output", Description: "Read the complete output of one tool call in a cloud coding-agent session. A transcript tool part flagged fullOutput: true stores only the head and tail of a long output inline (around a [bex: N chars clipped] marker); this returns the full text by field (output, errorText, terminal:<terminalId>), each capped at 1 MiB. Pass the session id, the part's turn and its toolCallId. Not found when no full copy was kept."},
@@ -391,9 +421,17 @@ func (s *Service) registerSkillMCP(server *mcp.Server) {
 			out, err := s.AgentSkill(ctx, in.OwnerID, in.Skill)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "list_agent_skill_versions", Description: "List a workspace skill's saved versions, newest first: version, short id, message, author, time and which one is current. Every save of the skill keeps a version (at most the newest 200). Read one with get_agent_skill_version; page with cursor (the previous nextCursor)."},
+	mcputil.AddTool(server, &mcp.Tool{
+		Name:        "list_agent_skill_versions",
+		Description: "List a workspace skill's saved versions, newest first: version, short id, message, author, time and which one is current. Every save of the skill keeps a version (at most the newest 200). Read one with get_agent_skill_version; page with cursor (the previous nextCursor).",
+		InputSchema: mcputil.InputSchema[listAgentSkillVersionsArgs](mcputil.NonNullProps("limit")),
+	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listAgentSkillVersionsArgs) (*mcp.CallToolResult, AgentSkillVersionList, error) {
-			out, err := s.AgentSkillVersions(ctx, in.OwnerID, in.Skill, in.Cursor, in.Limit)
+			limit, err := positiveMCPLimit(in.Limit)
+			if err != nil {
+				return nil, AgentSkillVersionList{}, err
+			}
+			out, err := s.AgentSkillVersions(ctx, in.OwnerID, in.Skill, in.Cursor, limit)
 			return nil, out, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_skill_version", Description: "Read one saved version of a workspace skill: its whole SKILL.md (content) and a unified line diff against the previous version. To restore a version, pass its content to update_agent_skill with ifVersion set to the skill's current version; that writes a new version."},
@@ -507,8 +545,13 @@ func (s *Service) registerAttachmentMCP(server *mcp.Server) {
 	mcputil.AddTool(server, &mcp.Tool{
 		Name:        "list_agent_session_attachments",
 		Description: "List a cloud coding-agent session's files, oldest first: inputs the users attached and outputs the agent shared, each with a downloadUrl valid for 15 minutes. Filter by direction (input or output) and turn; page with cursor (the previous page's last id) until a shorter page.",
+		InputSchema: mcputil.InputSchema[listAttachmentsArgs](mcputil.NonNullProps("limit")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listAttachmentsArgs) (*mcp.CallToolResult, listAttachmentsResult, error) {
-		list, err := s.ListAttachments(ctx, in.ID, AttachmentListQuery{Direction: in.Direction, Turn: in.Turn, Cursor: in.Cursor, Limit: in.Limit})
+		limit, err := positiveMCPLimit(in.Limit)
+		if err != nil {
+			return nil, listAttachmentsResult{}, err
+		}
+		list, err := s.ListAttachments(ctx, in.ID, AttachmentListQuery{Direction: in.Direction, Turn: in.Turn, Cursor: in.Cursor, Limit: limit})
 		return nil, listAttachmentsResult{Attachments: list}, err
 	})
 	mcputil.AddTool(server, &mcp.Tool{

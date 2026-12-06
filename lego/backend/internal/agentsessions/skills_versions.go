@@ -111,10 +111,10 @@ func (s *Service) AgentSkillVersions(ctx context.Context, ownerID, ref, cursor s
 			return AgentSkillVersionList{}, skillInvalid("cursor", "cursor must be a value returned as nextCursor")
 		}
 	}
-	if limit <= 0 {
-		limit = defaultSkillVersionPage
+	limit, err = normalizePageLimit(limit, defaultSkillVersionPage, maxSkillVersionPage)
+	if err != nil {
+		return AgentSkillVersionList{}, err
 	}
-	limit = min(limit, maxSkillVersionPage)
 	rows, err := s.Skills.ListAgentSkillVersions(ctx, row.ID, before, limit+1)
 	if err != nil {
 		return AgentSkillVersionList{}, err

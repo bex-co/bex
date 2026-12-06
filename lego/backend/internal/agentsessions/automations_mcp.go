@@ -28,7 +28,7 @@ type listAutomationsArgs struct {
 	OwnerID string `json:"ownerId,omitempty"`
 	Mine    bool   `json:"mine,omitempty" jsonschema:"only the automations you created"`
 	Cursor  string `json:"cursor,omitempty" jsonschema:"the previous page's nextCursor"`
-	Limit   int    `json:"limit,omitempty"`
+	Limit   *int   `json:"limit,omitempty"`
 }
 
 type automationToolArgs struct {
@@ -51,14 +51,22 @@ type listAutomationRunsArgs struct {
 	OwnerID    string `json:"ownerId,omitempty"`
 	Automation string `json:"automation" jsonschema:"the automation's aut- id or its name"`
 	Cursor     string `json:"cursor,omitempty" jsonschema:"the previous page's nextCursor"`
-	Limit      int    `json:"limit,omitempty"`
+	Limit      *int   `json:"limit,omitempty"`
 }
 
 // registerAutomationMCP adds the ADR101 D8 agent automation tools.
 func (s *Service) registerAutomationMCP(server *mcp.Server) {
-	mcputil.AddTool(server, &mcp.Tool{Name: "list_agent_automations", Description: "List a workspace's agent automations, newest first: a schedule plus a session template that starts a cloud agent session on each fire, as the member who created it. mine=true keeps only yours. Page with cursor (the previous nextCursor)."},
+	mcputil.AddTool(server, &mcp.Tool{
+		Name:        "list_agent_automations",
+		Description: "List a workspace's agent automations, newest first: a schedule plus a session template that starts a cloud agent session on each fire, as the member who created it. mine=true keeps only yours. Page with cursor (the previous nextCursor).",
+		InputSchema: mcputil.InputSchema[listAutomationsArgs](mcputil.NonNullProps("limit")),
+	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listAutomationsArgs) (*mcp.CallToolResult, AgentAutomationList, error) {
-			out, err := s.AgentAutomations(ctx, in.OwnerID, in.Mine, in.Cursor, in.Limit)
+			limit, err := positiveMCPLimit(in.Limit)
+			if err != nil {
+				return nil, AgentAutomationList{}, err
+			}
+			out, err := s.AgentAutomations(ctx, in.OwnerID, in.Mine, in.Cursor, limit)
 			return nil, out, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_automation", Description: "Read one agent automation by aut- id or name: its triggers, template, next and last fire, and pause reason."},
@@ -103,9 +111,17 @@ func (s *Service) registerAutomationMCP(server *mcp.Server) {
 			out, err := s.TakeOverAgentAutomation(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "list_agent_automation_runs", Description: "List an agent automation's runs, newest first: fire time, outcome, the session it started and any missed ticks. Page with cursor (the previous nextCursor)."},
+	mcputil.AddTool(server, &mcp.Tool{
+		Name:        "list_agent_automation_runs",
+		Description: "List an agent automation's runs, newest first: fire time, outcome, the session it started and any missed ticks. Page with cursor (the previous nextCursor).",
+		InputSchema: mcputil.InputSchema[listAutomationRunsArgs](mcputil.NonNullProps("limit")),
+	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listAutomationRunsArgs) (*mcp.CallToolResult, AgentAutomationRunList, error) {
-			out, err := s.AgentAutomationRuns(ctx, in.OwnerID, in.Automation, in.Cursor, in.Limit)
+			limit, err := positiveMCPLimit(in.Limit)
+			if err != nil {
+				return nil, AgentAutomationRunList{}, err
+			}
+			out, err := s.AgentAutomationRuns(ctx, in.OwnerID, in.Automation, in.Cursor, limit)
 			return nil, out, err
 		})
 }
