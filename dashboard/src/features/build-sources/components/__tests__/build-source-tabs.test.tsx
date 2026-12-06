@@ -19,6 +19,7 @@ import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-
 import { FAKE } from "@/features/services/lib/__tests__/oidc-fakes";
 import { BuildSourceSettingsTab } from "../build-source-settings-tab";
 import { BuildSourceEnvironmentTabSkeleton } from "../build-source-skeletons";
+import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
 
 const capabilitiesState = vi.hoisted(() => ({
   canCreate: true,
@@ -653,6 +654,39 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(
       screen.getByRole("button", { name: /Unlink shared-build/i }),
     ).toBeDisabled();
+  });
+
+  // The tab's frame draws the editor's cards as the tab lays them out, with
+  // the build source's own lists once an earlier visit cached them (w1/211).
+  it("draws the build source's own cards and lists in its tab frame", async () => {
+    const { unmount } = renderTab(<BuildSourceEnvironmentTab />);
+    await screen.findByText("API_TOKEN");
+    const region = document.querySelector('[data-region="build-environment"]')!;
+    const ready = {
+      note: region.querySelector("p")!.textContent,
+      descriptions: [
+        ...region.querySelectorAll('[data-slot="card-description"]'),
+      ]
+        .slice(0, 2)
+        .map((description) => description.textContent),
+    };
+    unmount();
+
+    vi.mocked(useCachedEnvironmentFrame).mockReturnValue({ env: 1, files: 0 });
+    const frame = render(<BuildSourceEnvironmentTabSkeleton />).container;
+    const cards = [...frame.querySelectorAll("[data-env-card-skeleton]")];
+    expect({
+      note: frame.querySelector("p")!.textContent,
+      descriptions: cards.map(
+        (card) =>
+          card.querySelector('[data-slot="card-description"]')!.textContent,
+      ),
+    }).toEqual(ready);
+    expect(cards[0].querySelectorAll("[data-env-row-skeleton]")).toHaveLength(
+      1,
+    );
+    expect(cards[1].querySelector("[data-env-empty-skeleton]")).not.toBeNull();
+    expect(cards[1].querySelector('[data-slot="card-action"]')).toBeNull();
   });
 
   // While the workspace's groups load, the Build-time card draws the tab

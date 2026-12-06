@@ -18,7 +18,10 @@ import { cn } from "@/common/lib/utils/utils";
 import {
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
+  EnvironmentCardsSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
+import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
+import { SECRET_FILES_DESCRIPTION } from "@/features/services/lib/service-type";
 import { EnvGroupsListSkeleton } from "@/features/services/components/env-groups-skeleton";
 import {
   Table,
@@ -438,30 +441,29 @@ export function BuildSourceServicesTabSkeleton({
 
 export function BuildSourceEnvironmentTabSkeleton() {
   const { t } = useTranslations();
+  const counts = useCachedEnvironmentFrame("buildSourceId");
   return (
     <div
       data-skeleton-region="build-environment"
       className="space-y-6"
       aria-hidden="true"
     >
-      <Skeleton className="h-4 w-80 max-w-full" />
-      {[0, 1].map((idx) => (
-        <Card key={idx} className="py-5">
-          <CardContent className="space-y-4 px-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1.5">
-                <Skeleton className="h-5 w-44" />
-                <Skeleton className="h-4 w-72 max-w-full" />
-              </div>
-              <Skeleton className="h-9 w-24 rounded-md" />
-            </div>
-            <div className="space-y-2.5">
-              <Skeleton className="h-10 w-full rounded-md" />
-              <Skeleton className="h-10 w-full rounded-md" />
-            </div>
-          </CardContent>
-        </Card>
-      ))}
+      {/* The note on when a change applies, laid out in this language. */}
+      <p className="text-muted-foreground relative w-fit text-sm">
+        <ReservedText>{t("buildSources.envSaveNote")}</ReservedText>
+      </p>
+      {/* The editor's Variables and Secret Files cards, as a service's
+          frame draws them: the build source's own rows when an earlier
+          visit left them in the cache (w1/211). */}
+      <div className="space-y-6">
+        <EnvironmentCardsSkeleton
+          counts={counts}
+          envDescription={t("buildSources.envVarsDescription")}
+          secretFilesDescription={t(
+            SECRET_FILES_DESCRIPTION["build-time-only"],
+          )}
+        />
+      </div>
       {/* The Build-time Environment Group card: its header's copy laid out
           in this language, then the lists the card draws while its groups
           load (w1/210). */}

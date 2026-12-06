@@ -9,7 +9,9 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
 import {
   deriveServiceType,
   isCronType,
+  secretFilesAccess,
   supportsScalingType,
+  type SecretFilesAccess,
 } from "@/features/services/lib/service-type";
 import { latestDeployVariables } from "@/features/deploys/lib/deploy-notices";
 import {
@@ -129,6 +131,23 @@ export function useCachedFreeMetricsCard(serviceId: string): boolean {
  */
 export function useCachedUpgradeDialog(serviceId: string): boolean {
   return opensUpgradeDialog(useCachedService(serviceId));
+}
+
+/**
+ * Which Secret Files card the service's Environment page draws, from the
+ * cache, so the page's frame lays out that card's description (w1/211). Null
+ * while no cached read has named the service's runtime.
+ */
+export function useCachedSecretFilesAccess(
+  serviceId: string,
+): SecretFilesAccess | null {
+  const service = useCachedService(serviceId);
+  if (!service?.type || service.runtime === undefined) return null;
+  return secretFilesAccess({
+    type: service.type,
+    runtime: service.runtime,
+    buildSourceId: service.buildSourceId,
+  });
 }
 
 /**

@@ -57,16 +57,25 @@ import {
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
   ENV_LIST_CLASS,
+  ENV_EMPTY_ACTION_CLASS,
+  ENV_EMPTY_BODY_CLASS,
+  ENV_EMPTY_CLASS,
+  ENV_EMPTY_TITLE_CLASS,
   ENV_LIST_FULL_ROW_CLASS,
   ENV_LIST_ROWS_CAPPED_CLASS,
   ENV_LIST_ROWS_CLASS,
+  ENV_LIST_TOGGLE_CLASS,
   ENV_ROW_ACTIONS_CLASS,
   ENV_ROW_CLASS,
   ENV_ROW_NAME_CLASS,
   ENV_ROW_VALUE_CLASS,
   EnvListHead,
-  EnvRowsSkeleton,
+  EnvListSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
+import {
+  ENV_EMPTY_ACTIONS,
+  REPRESENTATIVE_ENV_ROWS,
+} from "@/features/services/lib/env-lists";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   hasGraphQLErrorCode,
@@ -88,6 +97,7 @@ import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environme
 import {
   useCompactEnvLists,
   type CompactEnvList,
+  type EnvListKind,
 } from "@/features/services/hooks/use-compact-env-lists";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import {
@@ -615,6 +625,20 @@ export function EnvironmentEditor({
     env: envRowCount,
     files: fileRowCount,
   });
+  // Each list's rows as its card draws them out of Edit, loading or ready: a
+  // list read draws its own count, from Apollo's cache too after an earlier
+  // visit, so the card keeps its height when the page is ready; a list not
+  // read yet draws the representative count (w1/211).
+  const readRows = {
+    env:
+      loading && envKeys.length === 0
+        ? REPRESENTATIVE_ENV_ROWS.env
+        : envKeys.length,
+    files:
+      loading && secretFileNames.length === 0
+        ? REPRESENTATIVE_ENV_ROWS.files
+        : secretFileNames.length,
+  };
 
   const validation = useMemo(
     () => (draft ? validateEnvironmentDraft(draft) : { env: {}, files: {} }),
@@ -1152,6 +1176,7 @@ export function EnvironmentEditor({
 
       <EnvironmentSection
         headingLevel={headingLevel}
+        skeletonRows={readRows.env}
         title={envTitle}
         description={envDescription}
         empty={{
@@ -1159,20 +1184,17 @@ export function EnvironmentEditor({
           body: envEmptyBody,
           // Read mode's way in, as the Secret Files card's empty state has:
           // Edit with one blank row already added.
-          action: !draft ? (
-            <PermissionTooltip reason={createReason}>
-              <Button
-                size="sm"
-                disabled={editUnavailable}
-                onClick={() => {
+          action: !draft
+            ? {
+                list: "env",
+                reason: createReason,
+                disabled: editUnavailable,
+                onClick: () => {
                   beginEdit();
                   addVariable(false, true);
-                }}
-              >
-                <Plus /> {t("services.envAddVariable")}
-              </Button>
-            </PermissionTooltip>
-          ) : undefined,
+                },
+              }
+            : undefined,
         }}
         error={
           errorKind
@@ -1303,7 +1325,7 @@ export function EnvironmentEditor({
 
       <EnvironmentSection
         headingLevel={headingLevel}
-        skeletonRows={1}
+        skeletonRows={readRows.files}
         title={secretFilesTitle}
         description={secretFilesDescription}
         empty={{
@@ -1312,21 +1334,17 @@ export function EnvironmentEditor({
           // In read mode the panel's only enabling control (Edit) lives under
           // the Environment Variables header — so the empty state carries its
           // own affordance that enters the draft with a blank file row (w6/057).
-          action: !draft ? (
-            <PermissionTooltip reason={createReason}>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={editUnavailable}
-                onClick={() => {
+          action: !draft
+            ? {
+                list: "files",
+                reason: createReason,
+                disabled: editUnavailable,
+                onClick: () => {
                   beginEdit();
                   addSecretFile();
-                }}
-              >
-                <FilePlus2 /> {t("services.secretFileAdd")}
-              </Button>
-            </PermissionTooltip>
-          ) : undefined,
+                },
+              }
+            : undefined,
         }}
         error={
           errorKind
@@ -1363,8 +1381,9 @@ export function EnvironmentEditor({
           // Read mode: the card names its own way to add a file, as Render's
           // does, instead of leaving it behind the Variables card's Edit. An
           // empty list's state carries the same control, so it shows here
-          // only beside existing files.
-          !draft && (loading || secretFileNames.length > 0) && !errorKind ? (
+          // only beside existing files, or the rows the card draws while
+          // they load.
+          !draft && readRows.files > 0 && !errorKind ? (
             <PermissionTooltip reason={createReason}>
               <Button
                 size="sm"
@@ -1633,7 +1652,7 @@ export function EnvironmentEditor({
  */
 function EnvironmentSection({
   headingLevel,
-  skeletonRows = 2,
+  skeletonRows,
   title,
   description,
   action,
@@ -1648,8 +1667,11 @@ function EnvironmentSection({
   children,
 }: {
   headingLevel: "h2" | "h3";
-  /** Rows the loading frame draws: the ready list's usual length. */
-  skeletonRows?: number;
+  /**
+   * Rows the loading state draws: the list's own count when known, else the
+   * representative count (w1/211). With none it draws the empty state.
+   */
+  skeletonRows: number;
   title: string;
   description: string;
   action?: React.ReactNode;
@@ -1670,7 +1692,7 @@ function EnvironmentSection({
   /** The column labels, shown over the rows on a wide page. */
   head: { name: string; value: string };
   isEmpty: boolean;
-  empty: { title: string; body: string; action?: React.ReactNode };
+  empty: { title: string; body: string; action?: EmptyAction };
   /** Render's compact list: its height, Show more / Show less, its top. */
   list: CompactEnvList;
   /** Under the list, as Render's OIDC recommendation sits under its rows. */
@@ -1703,7 +1725,14 @@ function EnvironmentSection({
           </div>
         ) : null}
         {loading ? (
-          <EnvRowsSkeleton rows={skeletonRows} />
+          <EnvListSkeleton
+            rows={skeletonRows}
+            empty={{
+              title: empty.title,
+              body: empty.body,
+              action: empty.action?.list,
+            }}
+          />
         ) : error && isEmpty && !error.compact ? (
           // Nothing loaded: the card says what failed in place of a list,
           // never "No environment variables".
@@ -1761,7 +1790,7 @@ function EnvironmentSection({
               <Button
                 size="sm"
                 variant="outline"
-                className="mt-4"
+                className={ENV_LIST_TOGGLE_CLASS}
                 aria-controls={rowsID}
                 aria-expanded={!list.capped}
                 onClick={list.toggle}
@@ -2401,6 +2430,14 @@ function AddVariableMenu({
   );
 }
 
+/** An empty list's way in: its face is ENV_EMPTY_ACTIONS[list]. */
+interface EmptyAction {
+  list: EnvListKind;
+  reason?: string;
+  disabled: boolean;
+  onClick: () => void;
+}
+
 function EmptyCopy({
   title,
   body,
@@ -2408,15 +2445,28 @@ function EmptyCopy({
 }: {
   title: string;
   body: string;
-  action?: React.ReactNode;
+  action?: EmptyAction;
 }) {
+  const { t } = useTranslations();
+  const face = action && ENV_EMPTY_ACTIONS[action.list];
   return (
-    <div className={cn("py-6 text-center", ENV_LIST_FULL_ROW_CLASS)}>
-      <p className="font-medium">{title}</p>
-      <p className="text-muted-foreground mt-1 text-sm text-pretty max-md:text-base">
-        {body}
-      </p>
-      {action ? <div className="mt-3 flex justify-center">{action}</div> : null}
+    <div className={ENV_EMPTY_CLASS}>
+      <p className={ENV_EMPTY_TITLE_CLASS}>{title}</p>
+      <p className={ENV_EMPTY_BODY_CLASS}>{body}</p>
+      {action && face ? (
+        <div className={ENV_EMPTY_ACTION_CLASS}>
+          <PermissionTooltip reason={action.reason}>
+            <Button
+              size="sm"
+              variant={face.variant}
+              disabled={action.disabled}
+              onClick={action.onClick}
+            >
+              <face.Icon /> {t(face.label)}
+            </Button>
+          </PermissionTooltip>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -209,15 +209,14 @@ import {
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
   EnvRowsSkeleton,
+  EnvironmentCardsSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
 import { EnvGroupsListSkeleton } from "@/features/services/components/env-groups-skeleton";
+import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
 import { SourcePickerFrame } from "@/features/services/components/source-picker-frame";
 import { serviceCreateSourceTabs } from "@/features/services/lib/source-tabs";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
-import {
-  SERVICE_TAB_DESCRIPTION_CLASS,
-  SERVICE_TAB_DESCRIPTION_OFFSET,
-} from "@/features/services/components/service-tab-description";
+import { SERVICE_TAB_DESCRIPTION_CLASS } from "@/features/services/components/service-tab-description";
 import type { ShellAccess } from "@/features/services/lib/ssh-remedy";
 import { AgentEnvironmentCardSkeleton } from "@/features/agent-environment/components/agent-environment-card-skeleton";
 import { AgentSecretsCardSkeleton } from "@/features/agent-environment/components/agent-secrets-card-skeleton";
@@ -300,6 +299,7 @@ import {
   isCronType,
   isStaticSiteType,
   publiclyRoutable,
+  SECRET_FILES_DESCRIPTION,
   supportsScalingType,
 } from "@/features/services/lib/service-type";
 import { serviceSettingsSections } from "@/features/services/lib/settings-sections";
@@ -1745,7 +1745,7 @@ export function EnvGroupDetailContentSkeleton() {
             </CardAction>
           </CardHeader>
           <CardContent>
-            <EnvRowsSkeleton rows={1} touch={false} />
+            <EnvRowsSkeleton rows={1} />
           </CardContent>
         </Card>
       </Region>
@@ -3838,49 +3838,29 @@ export function ServiceMetricsSkeleton({
 
 export function ServiceEnvironmentSkeleton() {
   const { t } = useTranslations();
+  const cached = useCachedEnvironmentFrame("serviceId");
   return (
     <PendingFrame route="service-environment" className="space-y-6">
-      {/* The tab's name is the layout's heading; this is its description
-          (two lines at a phone's 16px). */}
+      {/* The tab's name is the layout's heading; this is its description,
+          laid out invisibly so it wraps where the ready one does (w1/211). */}
       <Region
         name="page-header"
-        className={cn("space-y-1", SERVICE_TAB_DESCRIPTION_OFFSET)}
+        className={cn("relative", SERVICE_TAB_DESCRIPTION_CLASS)}
       >
-        <Skeleton className="h-4 w-96 max-w-full max-md:h-5" />
-        <Skeleton className="h-5 w-3/4 md:hidden" />
+        <ReservedText>{t("services.environmentPageDescription")}</ReservedText>
       </Region>
       <Region name="environment-editor" className="space-y-6">
-        {/* Variables (Export and Edit, two rows), then Secret Files (Add
-            secret file, one row), on the loaded cards' geometry: the actions
-            beside the title on a wide page and under it before that, and
-            the rows' table with its column labels. */}
-        {[
-          { rows: 2, actions: ["w-24", "w-16"] },
-          { rows: 1, actions: ["w-36"] },
-        ].map(({ rows, actions }, index) => (
-          <Card key={index}>
-            <CardHeader className={ENV_CARD_HEADER_CLASS}>
-              <div className="space-y-2">
-                <Skeleton className="h-5 w-40" />
-                <div className="space-y-1">
-                  <Skeleton className="h-4 w-72 max-w-full max-md:h-5" />
-                  <Skeleton className="h-4 w-2/3 max-md:h-5 @2xl/page:hidden" />
-                </div>
-              </div>
-              <div className={cn(ENV_CARD_ACTION_CLASS, "flex gap-2")}>
-                {actions.map((width) => (
-                  <Skeleton
-                    key={width}
-                    className={cn("h-8 max-lg:h-11 pointer-coarse:h-11", width)}
-                  />
-                ))}
-              </div>
-            </CardHeader>
-            <CardContent>
-              <EnvRowsSkeleton rows={rows} />
-            </CardContent>
-          </Card>
-        ))}
+        {/* Variables, then Secret Files, as the loaded cards lay them out,
+            each with the service's own rows when an earlier visit left them
+            in the cache, and the Secret Files card this service has
+            (w1/211). */}
+        <EnvironmentCardsSkeleton
+          counts={cached}
+          envDescription={t("services.envDescription")}
+          secretFilesDescription={t(
+            SECRET_FILES_DESCRIPTION[cached.secretFilesAccess ?? "default"],
+          )}
+        />
       </Region>
       <Region name="environment-groups">
         <Card>

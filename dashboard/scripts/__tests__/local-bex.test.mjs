@@ -347,6 +347,7 @@ describe("local-bex.mjs service environment", () => {
           envVar: {
             id: "APP_MODE",
             key: "APP_MODE",
+            managedBy: "",
             __typename: "EnvVarListValue",
           },
           cursor: "APP_MODE",

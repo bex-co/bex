@@ -160,6 +160,22 @@ afterEach(() => {
   }
 });
 
+// The service and build source Environment frames count each list from the
+// cache (w1/211) through Apollo's useQuery and the route's params, so every
+// test that renders one would otherwise need an ApolloProvider and a router.
+// Default to "not read yet", which draws the representative counts and a
+// service's default Secret Files card; tests of the frames override per file
+// with vi.mocked(useCachedEnvironmentFrame).mockReturnValue, which the reset
+// below undoes after each test, and the hook's own test unmocks it.
+vi.mock("@/features/services/hooks/use-cached-environment-frame", () => ({
+  useCachedEnvironmentFrame: vi.fn(() => ({})),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useCachedEnvironmentFrame)) {
+    vi.mocked(useCachedEnvironmentFrame).mockReset();
+  }
+});
+
 // The signed-in shell binds the account's theme (w3/m531) through Apollo's
 // useQuery, so every test that renders the root shell would otherwise need an
 // ApolloProvider. Default to "no account bound"; the hook's own test unmocks
@@ -245,6 +261,7 @@ import {
   useCachedKeyValuePlans,
 } from "@/common/hooks/use-cached-datastore-plans";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
+import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";

@@ -54,9 +54,27 @@ function uniqueKeys(keys: EnvVarKey[]): EnvVarKey[] {
   return [...new Map(keys.map((key) => [key.id, key])).values()];
 }
 
+/**
+ * The keys' first page, the read the Environment page makes: its loading frame
+ * looks for the same read in Apollo's cache (w1/211).
+ */
+export function envVarKeysFirstPage(serviceId: string) {
+  return { serviceId, limit: PAGE_SIZE };
+}
+
+/** How many keys a page of the list holds, as useEnvVarKeys counts them. */
+export function envVarKeyCount(raw: Array<RawPageItem> | null | undefined) {
+  return mapPage(raw).keys.length;
+}
 
 export interface UseEnvVarKeysResult {
   keys: EnvVarKey[];
+  /**
+   * No list read yet, or its later pages still being read. A list Apollo's
+   * cache already holds (an earlier visit) is not loading while
+   * cache-and-network refreshes it: the page draws it, an empty one as its
+   * empty state (default-options.ts, w1/211).
+   */
   loading: boolean;
   error: Error | undefined;
   /** Re-run the keys query, resolving to the fresh (key-sorted) list. */
@@ -70,7 +88,7 @@ export interface UseEnvVarKeysResult {
 export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
   const client = useApolloClient();
   const { data, loading, error, refetch } = useQuery(EnvVarKeysDocument, {
-    variables: { serviceId, limit: PAGE_SIZE },
+    variables: envVarKeysFirstPage(serviceId),
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
@@ -128,9 +146,8 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
 
   const refetchKeys = useCallback(async () => {
     const res = await refetch({
-      serviceId,
+      ...envVarKeysFirstPage(serviceId),
       cursor: undefined,
-      limit: PAGE_SIZE,
     });
     const fresh = mapPage(res.data?.envVars);
     const keys = await fetchTail(fresh.items);
@@ -143,7 +160,7 @@ export function useEnvVarKeys(serviceId: string): UseEnvVarKeysResult {
 
   return {
     keys: uniqueKeys([...first.keys, ...(currentTail?.keys ?? [])]),
-    loading: loading || paging,
+    loading: (loading && data === undefined) || paging,
     error: error ?? currentTail?.error,
     refetch: refetchKeys,
   };

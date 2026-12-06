@@ -1,9 +1,34 @@
-import { Skeleton } from "@/common/components/ui/skeleton";
 import {
-  TOUCH_TARGET_HEIGHT,
-  TOUCH_TARGET_SIZE,
-} from "@/common/lib/touch-target";
+  ChevronDown,
+  Download,
+  FilePlus2,
+  Pencil,
+  UnfoldVertical,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  ReservedButton,
+  ReservedText,
+} from "@/common/components/reserved-skeleton";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/common/components/ui/card";
+import { Skeleton } from "@/common/components/ui/skeleton";
+import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
+import {
+  COMPACT_LIST_MIN_ROWS,
+  type EnvListKind,
+} from "@/features/services/hooks/use-compact-env-lists";
+import {
+  ENV_EMPTY_ACTIONS,
+  REPRESENTATIVE_ENV_ROWS,
+} from "@/features/services/lib/env-lists";
 
 /**
  * The environment lists' geometry, read from the page's width rather than the
@@ -72,6 +97,19 @@ export const ENV_ROW_VALUE_CLASS =
 export const ENV_ROW_ACTIONS_CLASS =
   "col-start-2 row-start-2 flex flex-wrap justify-end gap-1 @2xl/page:col-start-auto @2xl/page:row-start-auto";
 
+/**
+ * An empty list's state, in the ready card and in its loading frame alike:
+ * its title and line, then the list's own way in.
+ */
+export const ENV_EMPTY_CLASS = `py-6 text-center ${ENV_LIST_FULL_ROW_CLASS}`;
+export const ENV_EMPTY_TITLE_CLASS = "font-medium";
+export const ENV_EMPTY_BODY_CLASS =
+  "text-muted-foreground mt-1 text-sm text-pretty max-md:text-base";
+export const ENV_EMPTY_ACTION_CLASS = "mt-3 flex justify-center";
+
+/** Show more / Show less, under a compact list (w1/178). */
+export const ENV_LIST_TOGGLE_CLASS = "mt-4";
+
 /** The column labels over a list, for the read rows and their drafts alike. */
 export function EnvListHead({ name, value }: { name: string; value: string }) {
   return (
@@ -82,13 +120,18 @@ export function EnvListHead({ name, value }: { name: string; value: string }) {
   );
 }
 
-/** Read rows while a list loads; `touch` matches controls inside a touch region. */
+/**
+ * Read rows while a list loads. Each control's bar is a `data-touch-spacer`,
+ * so it grows to 44 px inside a touch region as the ready control does, and
+ * keeps its 32 px on a page that has none (a build source's, a group's).
+ */
 export function EnvRowsSkeleton({
-  rows = 2,
-  touch = true,
+  rows,
+  capped = false,
 }: {
-  rows?: number;
-  touch?: boolean;
+  rows: number;
+  /** In Render's compact box, as a long list is (w1/178). */
+  capped?: boolean;
 }) {
   return (
     <div className={ENV_LIST_CLASS} aria-hidden="true">
@@ -96,20 +139,193 @@ export function EnvRowsSkeleton({
         <Skeleton className="h-4 w-10" />
         <Skeleton className="h-4 w-12" />
       </div>
-      <div className={ENV_LIST_ROWS_CLASS}>
+      <div
+        className={cn(
+          ENV_LIST_ROWS_CLASS,
+          capped && ENV_LIST_ROWS_CAPPED_CLASS,
+        )}
+      >
         {Array.from({ length: rows }, (_, index) => (
-          <div key={index} className={ENV_ROW_CLASS}>
+          <div key={index} data-env-row-skeleton="" className={ENV_ROW_CLASS}>
             <Skeleton className={`h-5 w-32 ${ENV_ROW_NAME_CLASS}`} />
             <Skeleton className="h-9 w-full" />
             <div className={ENV_ROW_ACTIONS_CLASS}>
-              <Skeleton
-                className={cn("h-8 w-20", touch && TOUCH_TARGET_HEIGHT)}
-              />
-              <Skeleton className={cn("size-8", touch && TOUCH_TARGET_SIZE)} />
+              <Skeleton data-touch-spacer="" className="h-8 w-20" />
+              <Skeleton data-touch-spacer="" className="size-8" />
             </div>
           </div>
         ))}
       </div>
     </div>
+  );
+}
+
+interface EnvEmptyCopy {
+  title: string;
+  body: string;
+  /** The list's way in, when its empty state offers one. */
+  action?: EnvListKind;
+}
+
+/**
+ * An empty list's state while it loads: its title, line and way in laid out
+ * invisibly in this language, so they wrap as the ready ones will.
+ */
+function EnvEmptySkeleton({ title, body, action }: EnvEmptyCopy) {
+  const { t } = useTranslations();
+  const face = action ? ENV_EMPTY_ACTIONS[action] : null;
+  return (
+    <div
+      data-env-empty-skeleton=""
+      className={ENV_LIST_CLASS}
+      aria-hidden="true"
+    >
+      <div className={ENV_EMPTY_CLASS}>
+        <p className={cn(ENV_EMPTY_TITLE_CLASS, "relative mx-auto w-fit")}>
+          <ReservedText>{title}</ReservedText>
+        </p>
+        <p className={cn(ENV_EMPTY_BODY_CLASS, "relative mx-auto w-fit")}>
+          <ReservedText>{body}</ReservedText>
+        </p>
+        {face ? (
+          <div className={ENV_EMPTY_ACTION_CLASS}>
+            <ReservedButton
+              variant={face.variant}
+              size="sm"
+              data-touch-spacer=""
+            >
+              <face.Icon />
+              {t(face.label)}
+            </ReservedButton>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A card's list while it loads, in the shape the ready list will take: its
+ * `rows` read rows; from `COMPACT_LIST_MIN_ROWS`, Render's compact box with
+ * Show more under it (w1/178); with none, the empty state (w1/211). The route
+ * frames and the cards' own loading state both draw it.
+ */
+export function EnvListSkeleton({
+  rows,
+  empty,
+}: {
+  rows: number;
+  empty: EnvEmptyCopy;
+}) {
+  const { t } = useTranslations();
+  if (rows === 0) return <EnvEmptySkeleton {...empty} />;
+  if (rows < COMPACT_LIST_MIN_ROWS) return <EnvRowsSkeleton rows={rows} />;
+  return (
+    <>
+      <EnvRowsSkeleton rows={COMPACT_LIST_MIN_ROWS} capped />
+      <span
+        className={cn(ENV_LIST_TOGGLE_CLASS, "inline-flex")}
+        aria-hidden="true"
+      >
+        <ReservedButton variant="outline" size="sm" data-touch-spacer="">
+          <UnfoldVertical />
+          {t("services.envShowMore")}
+        </ReservedButton>
+      </span>
+    </>
+  );
+}
+
+/**
+ * The Environment Variables and Secret Files cards in a service's or build
+ * source's Environment route frame (w1/211): each header as the ready card
+ * lays it out in this language (its title, its description and its actions:
+ * Export and Edit; Add secret file beside files), then each list as
+ * EnvListSkeleton draws it, from the list's own count when Apollo's cache
+ * holds it (an earlier visit) and the representative count when not.
+ */
+export function EnvironmentCardsSkeleton({
+  counts,
+  envDescription,
+  secretFilesDescription,
+}: {
+  counts: { env?: number; files?: number };
+  envDescription: string;
+  secretFilesDescription: string;
+}) {
+  const { t } = useTranslations();
+  const envRows = counts.env ?? REPRESENTATIVE_ENV_ROWS.env;
+  const fileRows = counts.files ?? REPRESENTATIVE_ENV_ROWS.files;
+  const action = (Icon: LucideIcon, label: string, menu = false) => (
+    <ReservedButton
+      key={label}
+      variant="outline"
+      size="sm"
+      data-touch-spacer=""
+    >
+      <Icon />
+      {label}
+      {menu ? <ChevronDown /> : null}
+    </ReservedButton>
+  );
+  return (
+    <>
+      {[
+        {
+          list: "env" as const,
+          rows: envRows,
+          title: t("services.envTitle"),
+          description: envDescription,
+          actions: [
+            action(Download, t("services.envExport"), true),
+            action(Pencil, t("services.environmentEdit")),
+          ],
+          empty: {
+            title: t("services.envEmptyTitle"),
+            body: t("services.envEmptyBody"),
+          },
+        },
+        {
+          list: "files" as const,
+          rows: fileRows,
+          title: t("services.secretFilesTitle"),
+          description: secretFilesDescription,
+          // An empty list's way in is its empty state's, not the header's.
+          actions:
+            fileRows > 0
+              ? [action(FilePlus2, t("services.secretFileAdd"))]
+              : [],
+          empty: {
+            title: t("services.secretFilesEmptyTitle"),
+            body: t("services.secretFilesEmptyBody"),
+          },
+        },
+      ].map(({ list, rows, title, description, actions, empty }) => (
+        <Card key={list} data-env-card-skeleton={list}>
+          <CardHeader className={ENV_CARD_HEADER_CLASS}>
+            <div>
+              <CardTitle as="h3" className="relative w-fit max-w-full">
+                <ReservedText>{title}</ReservedText>
+              </CardTitle>
+              <CardDescription
+                className={cn(ENV_CARD_DESCRIPTION_CLASS, "relative w-fit")}
+              >
+                <ReservedText>{description}</ReservedText>
+              </CardDescription>
+            </div>
+            {actions.length > 0 ? (
+              <CardAction className={ENV_CARD_ACTION_CLASS}>
+                <div className="flex flex-wrap gap-2 @2xl/page:justify-end">
+                  {actions}
+                </div>
+              </CardAction>
+            ) : null}
+          </CardHeader>
+          <CardContent>
+            <EnvListSkeleton rows={rows} empty={{ ...empty, action: list }} />
+          </CardContent>
+        </Card>
+      ))}
+    </>
   );
 }

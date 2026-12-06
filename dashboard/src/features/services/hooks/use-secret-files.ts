@@ -42,9 +42,24 @@ function uniqueNames(names: SecretFileName[]): SecretFileName[] {
   return [...new Map(names.map((name) => [name.id, name])).values()];
 }
 
+/**
+ * The names' first page, the read the Environment page makes: its loading
+ * frame looks for the same read in Apollo's cache (w1/211).
+ */
+export function secretFileNamesFirstPage(serviceId: string) {
+  return { serviceId, limit: PAGE_SIZE };
+}
+
+/** How many names a page of the list holds, as useSecretFileNames counts them. */
+export function secretFileNameCount(
+  raw: Array<RawPageItem> | null | undefined,
+) {
+  return mapPage(raw).names.length;
+}
 
 export interface UseSecretFileNamesResult {
   names: SecretFileName[];
+  /** No list read yet, or its later pages still being read (useEnvVarKeys). */
   loading: boolean;
   error: Error | undefined;
   /** Re-run the names query, resolving to the fresh (name-sorted) list. */
@@ -62,7 +77,7 @@ export function useSecretFileNames(
 ): UseSecretFileNamesResult {
   const client = useApolloClient();
   const { data, loading, error, refetch } = useQuery(SecretFileNamesDocument, {
-    variables: { serviceId, limit: PAGE_SIZE },
+    variables: secretFileNamesFirstPage(serviceId),
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
@@ -120,9 +135,8 @@ export function useSecretFileNames(
 
   const refetchNames = useCallback(async () => {
     const res = await refetch({
-      serviceId,
+      ...secretFileNamesFirstPage(serviceId),
       cursor: undefined,
-      limit: PAGE_SIZE,
     });
     const fresh = mapPage(res.data?.secretFiles);
     const names = await fetchTail(fresh.items);
@@ -135,7 +149,7 @@ export function useSecretFileNames(
 
   return {
     names: uniqueNames([...first.names, ...(currentTail?.names ?? [])]),
-    loading: loading || paging,
+    loading: (loading && data === undefined) || paging,
     error: error ?? currentTail?.error,
     refetch: refetchNames,
   };

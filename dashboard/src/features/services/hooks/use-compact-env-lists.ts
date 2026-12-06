@@ -11,7 +11,7 @@ import { pageScroller } from "@/common/lib/page-layout";
  */
 
 /** Render's `gr`: from this many rows a list starts compact. */
-const COMPACT_LIST_MIN_ROWS = 10;
+export const COMPACT_LIST_MIN_ROWS = 10;
 /**
  * Render's `_r`: Show less and leaving Edit put the list's top this far below
  * the top of what scrolls (here the page's scroller, there the window).

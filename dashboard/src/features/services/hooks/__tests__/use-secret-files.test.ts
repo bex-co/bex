@@ -88,6 +88,30 @@ describe("useSecretFileNames", () => {
     expect(result.current.names).toEqual([]);
   });
 
+  // A list Apollo's cache holds (an earlier visit) is drawn while
+  // cache-and-network refreshes it: an empty one as its empty state, never
+  // the loading rows (w1/211).
+  it("is loading only until a first page is in hand, even an empty one", () => {
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      loading: true,
+      error: undefined,
+      refetch: vi.fn(),
+    });
+    const { result, rerender } = renderHook(() => useSecretFileNames("web"));
+    expect(result.current.loading).toBe(true);
+
+    mockUseQuery.mockReturnValue({
+      data: { secretFiles: [] },
+      loading: true,
+      error: undefined,
+      refetch: vi.fn(),
+    });
+    rerender();
+    expect(result.current.names).toEqual([]);
+    expect(result.current.loading).toBe(false);
+  });
+
   it("walks every cursor page and appends each name once", async () => {
     const first = Array.from({ length: 100 }, (_, i) => {
       const name = `file_${String(i).padStart(3, "0")}`;

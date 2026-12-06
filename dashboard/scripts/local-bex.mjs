@@ -2898,7 +2898,14 @@ function resolveGraphQL({ operationName, variables = {} }) {
           .sort()
           .map((key) => ({
             __typename: "EnvVarWithCursor",
-            envVar: { __typename: "EnvVarListValue", id: key, key },
+            // bex-api always answers managedBy ("" for a variable the store
+            // owns); without it Apollo's cache never holds the read whole.
+            envVar: {
+              __typename: "EnvVarListValue",
+              id: key,
+              key,
+              managedBy: "",
+            },
             cursor: key,
           })),
       };
