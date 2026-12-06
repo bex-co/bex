@@ -113,7 +113,7 @@ jobs:
       # The repository of its own w4/787 asks for, as `go run ./hack/plugins
       # -claude-code-marketplace` writes it in both of w4/785's layouts: the
       # same validator over each, then a pinned Claude Code with a config of
-      # its own installs bex from the per-client one and finds its 20 skills
+      # its own installs bex from the per-client one and finds its 21 skills
       # and the MCP server bex.
       - name: install the Claude Code plugin from a repository of its own
         env:
@@ -132,7 +132,7 @@ jobs:
           claude plugin marketplace add "$own"
           claude plugin install bex@bex-plugins
           claude plugin list --json | jq -e '[.[] | select(.id == "bex@bex-plugins" and .enabled and .mcpServers.bex.url == "https://api.bex.co/mcp")] | length == 1'
-          test "$(ls "$CLAUDE_CONFIG_DIR"/plugins/cache/bex-plugins/bex/*/skills/*/SKILL.md | wc -l)" -eq 20
+          test "$(ls "$CLAUDE_CONFIG_DIR"/plugins/cache/bex-plugins/bex/*/skills/*/SKILL.md | wc -l)" -eq 21
       # The Codex plugin installs from the checkout's marketplace into a
       # pinned Codex with a home of its own, which then lists the plugin, its
       # skills and the MCP server bex (w4/m745 t001).
@@ -157,7 +157,7 @@ jobs:
           node "$validator"
       # bex's OpenCode plugin (w4/789): the installer's and the plugin's
       # tests, then real OpenCode, pinned, installing it with install.sh into
-      # a config of its own, loading its 20 skills, both commands, the bex
+      # a config of its own, loading its 21 skills, both commands, the bex
       # agent, the validation tool and the MCP config, and running the hook
       # against a scripted local model and a fake bex CLI.
       - name: test the OpenCode plugin

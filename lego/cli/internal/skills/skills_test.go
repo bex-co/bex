@@ -33,7 +33,12 @@ import (
 // userDirecting matches a reference that would send an agent to operate
 // Render instead of bex (w8/m143 definition of done). Render's docs stay
 // linked as the behavior reference, so render.com/docs itself is allowed.
-var userDirecting = regexp.MustCompile(`mcp\.render\.com|dashboard\.render\.com|api\.render\.com|onrender\.com|render\.com/(pricing|contact)|status\.render\.com|renderdns\.com|render\.com/docs/(cli|cli-reference|mcp-server)\b|RENDER_API_KEY|~/\.render/|brew install render\b|(^|[\s\x60$(|;&"'/])render (blueprints|deploys|docs|ea|environments|help|jobs|keyvalues|kv-cli|login|logout|logs|pgcli|postgres|projects|psql|restart|resume|services|skills|ssh|suspend|whoami|workspaces?|workflows|sandboxes|--version)\b|\brender-[a-z]+|bex-oss`)
+var userDirecting = regexp.MustCompile(`mcp\.render\.com|dashboard\.render\.com|api\.render\.com|onrender\.com|render\.com/(pricing|contact)|status\.render\.com|renderdns\.com|render\.com/docs/(cli|cli-reference|mcp-server)\b|RENDER_API_KEY|~/\.render/|brew install render\b|(^|[\s\x60$(|;&"'/])render (blueprints|deploys|docs|ea|environments|help|jobs|keyvalues|kv-cli|login|logout|logs|pgcli|postgres|projects|psql|restart|resume|services|skills|ssh|suspend|whoami|workspaces?|workflows|sandbox-groups|sandboxes|--version)\b|\brender-[a-z]+|bex-oss`)
+
+// renderSDKSource is Render's SDK repository, whose source the sandboxes
+// skill cites: bex serves those SDKs unchanged (w4/791), so it is the
+// client's reference, not a Render platform to operate.
+var renderSDKSource = regexp.MustCompile(`render-oss/(skills|sdk)\b`)
 
 // renderVersionFloor is the pinned Render CLI's version line (v2.x), which
 // reads as "your bex v0.x is too old" to an agent (w8/233).
@@ -64,7 +69,7 @@ func TestPackOperatesBexOnly(t *testing.T) {
 			return err
 		}
 		for n, line := range strings.Split(string(data), "\n") {
-			if m := userDirecting.FindString(strings.ReplaceAll(line, "render-oss/skills", "")); m != "" {
+			if m := userDirecting.FindString(renderSDKSource.ReplaceAllString(line, "")); m != "" {
 				t.Errorf("%s:%d: user-directing Render reference %q", rel, n+1, m)
 			}
 			if m := renderVersionFloor.FindString(line); m != "" {
@@ -88,13 +93,11 @@ func TestPackOperatesBexOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if skills != 20 {
-		t.Errorf("pack has %d skills, want 20 (render-oss/skills minus workflows and sandboxes)", skills)
+	if skills != 21 {
+		t.Errorf("pack has %d skills, want 21 (render-oss/skills minus workflows)", skills)
 	}
-	for _, dropped := range []string{"bex-workflows", "bex-sandboxes"} {
-		if _, err := fs.Stat(pack, "pack/skills/"+dropped); err == nil {
-			t.Errorf("%s ships, but it is a bex non-goal", dropped)
-		}
+	if _, err := fs.Stat(pack, "pack/skills/bex-workflows"); err == nil {
+		t.Error("bex-workflows ships, but Render Workflows are a bex non-goal")
 	}
 	mcp, err := pack.ReadFile("pack/skills/bex-mcp/SKILL.md")
 	if err != nil || !strings.Contains(string(mcp), "https://api.bex.co/mcp") {
@@ -110,6 +113,51 @@ func TestPackOperatesBexOnly(t *testing.T) {
 	}
 	if license, err := pack.ReadFile("pack/LICENSE"); err != nil || !strings.Contains(string(license), "Copyright (c) 2026 Render") {
 		t.Errorf("pack LICENSE lacks Render's MIT attribution: %v", err)
+	}
+}
+
+// w4/791: bex-sandboxes runs Render's SDKs and the CLI's sandbox commands
+// against bex. The SDKs call api.render.com unless told otherwise, so every
+// client the skill constructs names bex's API and key; the rewrite must not
+// rename the SDK's Render class; and no capture asks for a runtime snapshot,
+// which bex refuses until w2/m322.
+func TestSandboxesSkillRunsAgainstBex(t *testing.T) {
+	sdkClient := regexp.MustCompile(`RenderAsync\(|new Render\(`)
+	bexClient := regexp.MustCompile(`RenderAsync\(base_url="https://api\.bex\.co", token=os\.environ\["BEX_API_KEY"\]\)|` +
+		`new Render\(\{ baseUrl: "https://api\.bex\.co", token: process\.env\.BEX_API_KEY \}\)`)
+	renamedClass := regexp.MustCompile(`new bex\(|import \{ bex \}|bexAsync\(`)
+	runtimeCapture := regexp.MustCompile(`kind="runtime"|kind: "runtime"|--kind runtime`)
+	// A regexp replacement reads "$GROUP_ID" as a group and drops it.
+	lostVariable := regexp.MustCompile("bex sandbox[^`\n]*\"\"")
+	clients := 0
+	err := fs.WalkDir(pack, "pack/skills/bex-sandboxes", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := pack.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for n, line := range strings.Split(string(data), "\n") {
+			if found, bex := len(sdkClient.FindAllString(line, -1)), len(bexClient.FindAllString(line, -1)); found != bex {
+				t.Errorf("%s:%d: an SDK client without bex's base URL and BEX_API_KEY: %s", path, n+1, line)
+			} else {
+				clients += found
+			}
+			for _, re := range []*regexp.Regexp{renamedClass, runtimeCapture, lostVariable} {
+				if m := re.FindString(line); m != "" {
+					t.Errorf("%s:%d: %q", path, n+1, m)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// SKILL.md's example and prose, and sdk-patterns.md's two examples.
+	if clients < 5 {
+		t.Errorf("bex-sandboxes constructs %d SDK clients, want at least 5", clients)
 	}
 }
 
@@ -167,10 +215,10 @@ func TestLifecycleLeavesRenderSkillsAlone(t *testing.T) {
 	}
 
 	result, err := install(user, tools, nil, false)
-	if err != nil || len(result.Skills) != 20 {
+	if err != nil || len(result.Skills) != 21 {
 		t.Fatalf("install = %d skills, %v", len(result.Skills), err)
 	}
-	if got := installedSkills(t, home); len(got) != 21 || !slices.Contains(got, "render-deploy") {
+	if got := installedSkills(t, home); len(got) != 22 || !slices.Contains(got, "render-deploy") {
 		t.Fatalf("after install: %v", got)
 	}
 

@@ -35,9 +35,8 @@ import (
 // UpstreamCommit is the render-oss/skills commit the pack is derived from.
 const UpstreamCommit = "841f4e3"
 
-// droppedSkills are bex non-goals: Render Workflows, and sandbox groups and
-// the Render sandbox SDK (bex offers only the `sandboxes` subset).
-var droppedSkills = map[string]bool{"render-workflows": true, "render-sandboxes": true}
+// droppedSkills are bex non-goals: Render Workflows (.pm/DO_NOT_DO.md).
+var droppedSkills = map[string]bool{"render-workflows": true}
 
 //go:embed overrides
 var overrides embed.FS
@@ -97,9 +96,15 @@ var filePatches = map[string][]rule{
 		// runs in it, on Render and on bex alike (w6/m558).
 		r(`(?m)^Fetch the current disk documentation`, disksRootDirectory+"\n\nFetch the current disk documentation"),
 	},
-	"render-deploy/references/blueprints.md":              approvalSyncID,
-	"render-blueprints/references/blueprints.md":          approvalSyncID,
-	"render-migrate-from-heroku/references/blueprints.md": approvalSyncID,
+	"render-sandboxes/SKILL.md":                             sandboxesSkill,
+	"render-sandboxes/references/sdk-patterns.md":           sandboxesSDKPatterns,
+	"render-sandboxes/references/cli.md":                    sandboxesCLI,
+	"render-sandboxes/references/troubleshooting.md":        sandboxesTroubleshooting,
+	"render-sandboxes/references/snapshots.md":              sandboxesSnapshots,
+	"render-sandboxes/references/environment-and-access.md": sandboxesEnvironment,
+	"render-deploy/references/blueprints.md":                approvalSyncID,
+	"render-blueprints/references/blueprints.md":            approvalSyncID,
+	"render-migrate-from-heroku/references/blueprints.md":   approvalSyncID,
 	"render-migrate-from-heroku/references/service-mapping.md": {
 		r(`- \*\*Heroku Pipelines\*\* → [^\n]*`, "- **Heroku Pipelines** → separate bex services or projects per stage, promoted manually (bex has no preview environments)"),
 		r(`- \*\*Review Apps\*\* → [^\n]*`, "- **Review Apps** → no bex equivalent (bex has no pull request previews)"),
@@ -138,7 +143,7 @@ const disksRootDirectory = "A service with a root directory (`rootDir`) runs fro
 
 // cliCommands are the CLI's top-level commands a skill names; only these turn
 // `render <command>` into `bex <command>`, so prose ("render the page") stays.
-const cliCommands = `blueprints|deploys|docs|ea|environments|help|jobs|keyvalues|kv-cli|login|logout|logs|pgcli|postgres|projects|psql|restart|resume|services|skills|ssh|suspend|whoami|workspace|workspaces`
+const cliCommands = `blueprints|deploys|docs|ea|environments|help|jobs|keyvalues|kv-cli|login|logout|logs|pgcli|postgres|projects|psql|restart|resume|sandbox-groups|sandboxes|services|skills|ssh|suspend|whoami|workspace|workspaces`
 
 type rule struct {
 	re   *regexp.Regexp

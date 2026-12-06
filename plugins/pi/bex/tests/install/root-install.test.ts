@@ -34,7 +34,7 @@ describe("pi install of the repository", () => {
 
     const loaded = await piCommands(pi, agentDir, env);
     const skills = loaded.filter((c) => c.source === "skill").map((c) => c.name);
-    expect(skills.filter((name) => name.startsWith("skill:bex-"))).toHaveLength(20);
+    expect(skills.filter((name) => name.startsWith("skill:bex-"))).toHaveLength(21);
     expect(skills).toContain("skill:bex-deploy");
 
     // The adapter's sign-in command, from this package's extension.

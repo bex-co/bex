@@ -226,14 +226,14 @@ func versions(t *testing.T, manifest string) (before, after string) {
 	return before, m.Version
 }
 
-// The Claude Code plugin carries the pack's 20 skills, bex's agent and
+// The Claude Code plugin carries the pack's 21 skills, bex's agent and
 // commands, the MCP server with Render's client id `claude`, and a version
 // that follows its contents.
 func TestClaudeCodePluginContents(t *testing.T) {
 	root := generate(t, "../pack")
 	plugin := filepath.Join(root, ClaudeCodeDir)
-	if n := skillCount(t, plugin); n != 20 {
-		t.Errorf("plugin has %d skills, want the pack's 20", n)
+	if n := skillCount(t, plugin); n != 21 {
+		t.Errorf("plugin has %d skills, want the pack's 21", n)
 	}
 	for _, file := range []string{"agents/bex-assistant.md", "commands/deploy-to-bex.md", "commands/check-bex-status.md", "hooks/hooks.json", "README.md"} {
 		if _, err := os.Stat(filepath.Join(plugin, file)); err != nil {
@@ -285,8 +285,8 @@ func TestClaudeCodePluginHasDirectoryIcon(t *testing.T) {
 func TestCodexPluginContents(t *testing.T) {
 	root := generate(t, "../pack")
 	plugin := filepath.Join(root, CodexDir)
-	if n := skillCount(t, plugin); n != 20 {
-		t.Errorf("plugin has %d skills, want the pack's 20", n)
+	if n := skillCount(t, plugin); n != 21 {
+		t.Errorf("plugin has %d skills, want the pack's 21", n)
 	}
 	server := mcpServer(t, plugin)
 	if oauth, _ := server["oauth"].(map[string]any); server["type"] != "http" || len(oauth) != 1 || oauth["client_id"] != "codex" {
@@ -364,8 +364,8 @@ func frontmatter(t *testing.T, file string) map[string]string {
 func TestCursorPluginContents(t *testing.T) {
 	root := generate(t, "../pack")
 	plugin := filepath.Join(root, CursorDir)
-	if n := skillCount(t, plugin); n != 20 {
-		t.Errorf("plugin has %d skills, want the pack's 20", n)
+	if n := skillCount(t, plugin); n != 21 {
+		t.Errorf("plugin has %d skills, want the pack's 21", n)
 	}
 	server := mcpServer(t, plugin)
 	if auth, _ := server["auth"].(map[string]any); len(server) != 2 || len(auth) != 1 || auth["CLIENT_ID"] != "cursor" {
@@ -430,8 +430,8 @@ func TestCursorPluginContents(t *testing.T) {
 // LICENSE are generated beside Pi's own sources, which stay untouched.
 func TestPiPackage(t *testing.T) {
 	root := generate(t, "../pack")
-	if n := skillCount(t, filepath.Join(root, PiDir)); n != 20 {
-		t.Errorf("Pi package has %d skills, want the pack's 20", n)
+	if n := skillCount(t, filepath.Join(root, PiDir)); n != 21 {
+		t.Errorf("Pi package has %d skills, want the pack's 21", n)
 	}
 	var pkg, rootPkg map[string]any
 	readJSON(t, filepath.Join(repoRoot, PiDir, "package.json"), &pkg)
@@ -477,7 +477,7 @@ func TestPiPackage(t *testing.T) {
 }
 
 // OpenCode's installer copies the skills from assets/opencode/skills into
-// OpenCode's config directory, so the pack's 20 skills are generated there,
+// OpenCode's config directory, so the pack's 21 skills are generated there,
 // with Render's attribution in LICENSE; regeneration replaces them and
 // leaves the installer, plugin and tests alone (w4/789).
 func TestOpenCodePlugin(t *testing.T) {
@@ -493,8 +493,8 @@ func TestOpenCodePlugin(t *testing.T) {
 	if err := GeneratePlugins("../pack", root); err != nil {
 		t.Fatal(err)
 	}
-	if n := skillCount(t, filepath.Join(root, OpenCodeDir, "assets", "opencode")); n != 20 {
-		t.Errorf("OpenCode plugin has %d skills, want the pack's 20", n)
+	if n := skillCount(t, filepath.Join(root, OpenCodeDir, "assets", "opencode")); n != 21 {
+		t.Errorf("OpenCode plugin has %d skills, want the pack's 21", n)
 	}
 	if n := skillCount(t, filepath.Join(root, OpenCodeDir)); n != 0 {
 		t.Errorf("OpenCode plugin has %d skills outside assets/opencode, which the installer never copies", n)

@@ -2,7 +2,7 @@
 
 Deploy, debug, and monitor applications on [bex](https://bex.co) from Codex, as Render's plugin does for Render. Installing it gives Codex:
 
-- the 20 `bex-*` skills (`bex-deploy`, `bex-debug`, `bex-monitor`, …), the same ones `bex skills install` installs;
+- the 21 `bex-*` skills (`bex-deploy`, `bex-debug`, `bex-monitor`, …), the same ones `bex skills install` installs;
 - bex's MCP server `bex` at `https://api.bex.co/mcp`, which Codex signs in to over OAuth with the public client ID `codex`, as Render's plugin does: no API key and no `codex mcp add`, and bex's consent page asks you to approve Codex;
 - `scripts/validate-render-yaml.sh`, a helper that runs `bex blueprints validate`.
 

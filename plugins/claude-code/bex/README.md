@@ -2,7 +2,7 @@
 
 Deploy, debug, and monitor applications on [bex](https://bex.co) from Claude Code, as Render's plugin does for Render. Installing it gives Claude Code:
 
-- the 20 `bex-*` skills (`bex:bex-deploy`, `bex:bex-debug`, `bex:bex-monitor`, …), the same ones `bex skills install` installs;
+- the 21 `bex-*` skills (`bex:bex-deploy`, `bex:bex-debug`, `bex:bex-monitor`, …), the same ones `bex skills install` installs;
 - the `bex-assistant` agent;
 - the `/deploy-to-bex` and `/check-bex-status` commands;
 - a hook that, after Claude edits a `render.yaml`, suggests validating it with `bex blueprints validate` (it never runs the CLI itself);

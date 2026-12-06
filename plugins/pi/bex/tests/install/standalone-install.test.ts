@@ -56,7 +56,7 @@ describe("pi install of a package of its own", () => {
 
     const loaded = await piCommands(pi, work, env);
     const skills = loaded.filter((c) => c.source === "skill").map((c) => c.name);
-    expect(skills.filter((name) => name.startsWith("skill:bex-"))).toHaveLength(20);
+    expect(skills.filter((name) => name.startsWith("skill:bex-"))).toHaveLength(21);
     // The extension and its adapter load from the package, outside this checkout.
     expect(loaded.find((c) => c.name === "mcp-auth")?.sourceInfo?.path).toBe(
       join(tree, "src/index.ts"),

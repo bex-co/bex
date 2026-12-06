@@ -45,7 +45,7 @@ const userConfig = {
 async function expectInstalled(target: string) {
   const skills = (await readdir(join(target, "skills"))).sort()
   expect(skills).toEqual((await readdir(join(plugin, "assets", "opencode", "skills"))).sort())
-  expect(skills.filter((name) => name.startsWith("bex-"))).toHaveLength(20)
+  expect(skills.filter((name) => name.startsWith("bex-"))).toHaveLength(21)
   expect((await files(join(target, "skills"))).sort()).toEqual((await files(join(plugin, "assets", "opencode", "skills"))).sort())
   expect(await readFile(join(target, "plugins", "bex.ts"), "utf8")).toBe(
     await readFile(join(plugin, "assets", "opencode", "plugins", "bex.ts"), "utf8"),

@@ -44,7 +44,7 @@ describe("bex skills", () => {
     const complaints = loaded.diagnostics.map((d) => `${d.type}: ${d.message} (${d.path ?? "?"})`);
     expect(complaints).toEqual([]);
     expect(loaded.skills.length).toBe(skillDirs().length);
-    expect(loaded.skills.length).toBe(20);
+    expect(loaded.skills.length).toBe(21);
   });
 
   it("ships the core skills", () => {

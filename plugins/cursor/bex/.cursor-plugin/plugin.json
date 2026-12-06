@@ -1,7 +1,7 @@
 {
   "name": "bex",
   "displayName": "bex",
-  "version": "1.0.0+98fbcea89b66",
+  "version": "1.0.0+047e2cac57fe",
   "description": "Deploy, debug, and monitor applications on bex. Includes skills, rules, commands, an agent, MCP config, and hooks for the full bex workflow.",
   "author": {
     "name": "bex",

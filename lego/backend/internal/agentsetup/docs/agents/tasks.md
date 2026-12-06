@@ -58,9 +58,9 @@ Docs: https://bex.co/docs/platform/scaling.md
 ## Run untrusted code in a sandbox
 
 Triggers: "run this code in isolation", "execute user-submitted code", "give my agent a place to run code".
-Skill: none. bex's skills do not cover sandboxes yet.
-MCP: `spawn_sandbox`, then `sandbox_exec` to run each command, `list_sandboxes` to find running ones, and `stop_sandbox` when done.
-Docs: bex follows Render's sandbox behavior: https://render.com/docs/sandboxes.md, https://render.com/docs/sandboxes-executing.md
+Skill: `bex-sandboxes`.
+MCP: `spawn_sandbox`, then `sandbox_exec` to run each command, `list_sandboxes` to find running ones, and `stop_sandbox` when done. Or create sandboxes and run commands with Render's SDK pointed at bex, or the bex CLI, as the skill describes.
+Docs: bex follows Render's sandbox behavior: https://render.com/docs/sandboxes.md, https://render.com/docs/sandboxes-creating.md, https://render.com/docs/sandboxes-executing.md, https://render.com/docs/sandboxes-files.md
 
 ## Logs, metrics, and alerts
 

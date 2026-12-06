@@ -1,5 +1,5 @@
 // Install the plugin with install.sh into an isolated OpenCode, start real
-// OpenCode on it, and check what it loaded: the 20 bex skills, both commands,
+// OpenCode on it, and check what it loaded: the 21 bex skills, both commands,
 // the bex agent, the bex_validate_blueprint tool and the bex MCP server's
 // config. A scripted local model then drives skills, the validation tool and
 // the hook, against a fake bex CLI, with no model charges and no bex account.
@@ -213,7 +213,7 @@ async function exercise(modelPort) {
 
     const skills = await api("/skill")
     const names = await readdir(join(plugin, "assets", "opencode", "skills"))
-    assert.equal(names.length, 20)
+    assert.equal(names.length, 21)
     assert.deepEqual(
       skills
         .filter((s) => s.name.startsWith("bex-"))
@@ -229,7 +229,7 @@ async function exercise(modelPort) {
     assert.equal(resolved.mcp?.bex?.url, mcp.url, "OpenCode's resolved config carries the bex MCP server")
     // OpenCode fills {env:BEX_API_KEY} from the environment it started in.
     assert.deepEqual(resolved.mcp.bex.headers, { Authorization: "Bearer bex-integration-test-key" })
-    console.log("OpenCode loaded 20 bex skills, both commands, the bex agent, bex_validate_blueprint and the bex MCP config")
+    console.log("OpenCode loaded 21 bex skills, both commands, the bex agent, bex_validate_blueprint and the bex MCP config")
 
     async function test(name, script, expectedPaths, modelID = "review-model", verify = () => {}) {
       const before = (await calls(log)).length

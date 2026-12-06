@@ -14,7 +14,7 @@ Pi clones `bex-co/bex` and reads the repository's root `package.json`, which poi
 
 ## What you get
 
-- **Skills**: the 20 `bex-*` skills, the same ones `bex skills install` installs, loaded by the model and invocable as `/skill:bex-*`.
+- **Skills**: the 21 `bex-*` skills, the same ones `bex skills install` installs, loaded by the model and invocable as `/skill:bex-*`.
 - **bex MCP access** via `pi-mcp-adapter`, at `https://api.bex.co/mcp`: OAuth with Render's public client ID `pi` by default, or `BEX_API_KEY` for CI.
 
 MCP is lazy and proxy-only. On a clean first run, the adapter makes one best-effort connection to cache the server's tool list, but it does not open an OAuth flow, so the first session reports once that the bex server requires authentication (an HTTP 401). That is expected: Pi and the skills load normally. Run `/mcp-auth bex` when you want the bex tools.

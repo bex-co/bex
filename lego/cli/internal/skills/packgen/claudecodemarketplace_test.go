@@ -104,8 +104,8 @@ func TestClaudeCodeMarketplaceOfItsOwn(t *testing.T) {
 					t.Errorf("%s is not in %s", name, ClaudeCodeDir)
 				}
 			}
-			if n := skillCount(t, plugin); n != 20 {
-				t.Errorf("plugin has %d skills, want the pack's 20", n)
+			if n := skillCount(t, plugin); n != 21 {
+				t.Errorf("plugin has %d skills, want the pack's 21", n)
 			}
 			if info, err := os.Stat(filepath.Join(plugin, "scripts", "validate-render-yaml-hook.sh")); err != nil || info.Mode()&0o111 == 0 {
 				t.Errorf("the hook script is missing or not executable: %v", err)

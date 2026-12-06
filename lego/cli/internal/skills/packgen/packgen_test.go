@@ -42,6 +42,10 @@ func TestRewrite(t *testing.T) {
 		{"https://raw.githubusercontent.com/render-oss/cli/refs/heads/main/bin/install.sh", "https://raw.githubusercontent.com/bex-co/bex/main/scripts/install-bex.sh"},
 		{"see github.com/render-oss/cli", "see github.com/render-oss/cli"},
 		{"export RENDER_API_KEY; RENDER_EXTERNAL_HOSTNAME", "export BEX_API_KEY; RENDER_EXTERNAL_HOSTNAME"},
+		// The sandboxes skill's commands (w4/791); the SDK reads its own
+		// RENDER_WORKSPACE_ID.
+		{"`render sandbox-groups list` and `render sandboxes exec`; the SDK's `RENDER_WORKSPACE_ID`",
+			"`bex sandbox-groups list` and `bex sandboxes exec`; the SDK's `RENDER_WORKSPACE_ID`"},
 		// The Render CLI's version floors are not bex's (w8/233).
 		{"compatibility: Render CLI v2.7.0+ (Homebrew, Linux/macOS)", "compatibility: bex CLI (Homebrew, Linux/macOS)"},
 		{"Blueprint sync. Render CLI\n  v2.7.0+ recommended for `render blueprints validate`.", "Blueprint sync. bex CLI\n  recommended for `bex blueprints validate`."},
@@ -66,6 +70,10 @@ func TestRewrite(t *testing.T) {
 func TestRewriteDropsNonGoalsAndRenamesPaths(t *testing.T) {
 	if _, _, keep, _ := Rewrite("render-workflows/SKILL.md", nil); keep {
 		t.Error("render-workflows kept")
+	}
+	// bex serves Render's sandbox API, groups and snapshots (w4/791).
+	if path, _, keep, err := Rewrite("render-sandboxes/references/creation-options.md", []byte("x\n")); err != nil || !keep || path != "bex-sandboxes/references/creation-options.md" {
+		t.Errorf("Rewrite(render-sandboxes) = %q, %v, %v", path, keep, err)
 	}
 	path, out, keep, err := Rewrite("render-cli/references/render-access.md", []byte("x\n<!-- shared:render-access -->\nold\n<!-- /shared:render-access -->\n"))
 	if err != nil || !keep || path != "bex-cli/references/bex-access.md" {

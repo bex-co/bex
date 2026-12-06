@@ -6,7 +6,7 @@ Use bex from OpenCode to deploy apps, validate Blueprints, debug failed deploys,
 
 - An OpenCode plugin with a `bex_validate_blueprint` tool
 - Automatic validation when an agent edits `render.yaml`, `render.yml` or bex's legacy `bex.yml`
-- The 20 bundled `bex-*` skills for deploys, debugging, monitoring, migrations, and service configuration, the same ones `bex skills install` installs
+- The 21 bundled `bex-*` skills for deploys, debugging, monitoring, migrations, sandboxes, and service configuration, the same ones `bex skills install` installs
 - OpenCode commands for `/deploy-to-bex` and `/check-bex-status`
 - A bex-focused `@bex` subagent
 - Optional bex MCP server configuration

@@ -73,14 +73,13 @@ check "no commit after the pin passes" 0 "no commit after the pin $pin changes a
   run_with "$(pinned_at "$pin")"
 
 # Commits that change nothing packgen reads: a dropped skill (read from the
-# committed droppedSkills, so both must stay skipped), the plugin manifest,
+# committed droppedSkills, so it must stay skipped), the plugin manifest,
 # hooks and CI.
 commit skills/render-workflows/SKILL.md "Workflows sleep guidance" >/dev/null
-commit skills/render-sandboxes/SKILL.md "Sandboxes skill" >/dev/null
 commit .claude-plugin/plugin.json "Plugin version" >/dev/null
 commit hooks/approve.sh "Hook tweak" >/dev/null
 head="$(commit .github/workflows/catalog.yml "Catalog refresh")"
-check "dropped skills, plugin, hooks and CI changes pass" 0 "upstream head $head; skipped: render-workflows render-sandboxes" \
+check "dropped skills, plugin, hooks and CI changes pass" 0 "upstream head $head; skipped: render-workflows" \
   run_with "$(pinned_at "$pin")"
 
 deploy="$(commit skills/render-deploy/SKILL.md "Deploy Blueprints through MCP and CLI")"

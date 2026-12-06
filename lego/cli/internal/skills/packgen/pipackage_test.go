@@ -76,8 +76,8 @@ func TestPiPackageOfItsOwn(t *testing.T) {
 			t.Errorf("%s differs from %s/%s", p, PiDir, p)
 		}
 	}
-	if n := skillCount(t, out); n != 20 {
-		t.Errorf("package has %d skills, want the pack's 20", n)
+	if n := skillCount(t, out); n != 21 {
+		t.Errorf("package has %d skills, want the pack's 21", n)
 	}
 
 	raw, err := os.ReadFile(filepath.Join(out, "package.json"))

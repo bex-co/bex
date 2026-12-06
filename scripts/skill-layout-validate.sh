@@ -3,7 +3,7 @@
 # the same skill set to Codex through relative symlinks.
 #
 # The repository is also an `npx skills add bex-co/bex` source (w4/729), which
-# must offer only the 20 bex-* product skills (plugins/claude-code/bex/skills,
+# must offer only the 21 bex-* product skills (plugins/claude-code/bex/skills,
 # found through .claude-plugin/marketplace.json). So every canonical skill is
 # either vendored (a skills-lock.json key, which the skills CLI already hides)
 # or declares `metadata: internal: "true"`, which hides it unless

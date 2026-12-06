@@ -3,7 +3,7 @@
 Deploy, debug, and monitor applications on [bex](https://bex.co) from Cursor, as Render's plugin does for Render. Installing it gives Cursor:
 
 - `rules/`: bex's platform constraints and a `render.yaml` checklist;
-- `skills/`: the 20 `bex-*` skills, the same ones `bex skills install` installs;
+- `skills/`: the 21 `bex-*` skills, the same ones `bex skills install` installs;
 - `agents/`: the `bex-assistant` agent;
 - `commands/`: `deploy-to-bex` and `check-bex-status`;
 - `hooks/`: after the agent edits a `render.yaml`, a suggestion to validate it with `bex blueprints validate` (it never runs the CLI itself);
