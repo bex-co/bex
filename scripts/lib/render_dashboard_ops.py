@@ -25,7 +25,10 @@ and follows every static import, dynamic import and preload reference to
 another chunk, recursively: a feature two dynamic imports deep (the rollback
 dialog) is missed by a one-level read. Chunk file names carry content hashes
 that change on every Render deploy, so everything is keyed by operation or
-flag name, and chunks only by family (the name without its hash).
+flag name, and chunks only by family (the name without its hash). The chunks
+import each other by names the page's `<script type="importmap">` points at
+the files Render serves (w1/256), so each name is fetched through that map,
+and fetched as is when the map lacks it.
 
 A flag gate is a call to one of the hooks a flag chunk exports, under
 whatever local name the caller imports it, with a string literal first
@@ -79,6 +82,7 @@ MAX_BYTES = 32 * 1024 * 1024
 CHUNK = r"[A-Za-z0-9_$.-]+-[A-Za-z0-9_-]{8}\.js"
 CHUNK_REF = re.compile(r"[\"'`](?:\./|/?assets/)(" + CHUNK + r")[\"'`]")
 ENTRY_SCRIPT = re.compile(r"<script\b[^>]*\bsrc=[\"']([^\"']*?assets/index-[A-Za-z0-9_-]{8}\.js)[\"']")
+IMPORT_MAP = re.compile(r"<script\b[^>]*\btype=[\"']importmap[\"'][^>]*>(.*?)</script>", re.S)
 # The name must be followed by its variables, directives, or selection set,
 # so prose such as "a `next` query param" is not an operation.
 OPERATION = re.compile(r"(?<![\w$.])(query|mutation|subscription)\s+([A-Za-z_]\w*)\s*(?=[(@{])")
@@ -144,8 +148,25 @@ def fetch(url: str) -> str:
     raise BundleError("Render dashboard unreachable", f"could not fetch {url} ({error})")
 
 
+def import_map(page: str, page_url: str) -> dict[str, str]:
+    """The page's `<script type="importmap">` imports as {URL: URL}, each
+    resolved against the page as a browser does; {} when it has none."""
+    match = IMPORT_MAP.search(page)
+    if not match:
+        return {}
+    try:
+        imports = json.loads(match.group(1))["imports"]
+        return {urllib.parse.urljoin(page_url, k): urllib.parse.urljoin(page_url, v) for k, v in imports.items()}
+    except (ValueError, TypeError, KeyError, AttributeError) as err:
+        raise BundleError(
+            "Render dashboard import map unreadable",
+            f"the import map on {page_url} is not JSON with an imports object of URLs ({err!r}); update import_map",
+        ) from None
+
+
 def crawl(page_url: str) -> tuple[str, dict[str, str]]:
-    """Return the entry chunk's name and every chunk reachable from it."""
+    """Return the entry chunk's file name and every chunk reachable from it,
+    each keyed by the name the chunks import it by."""
     page = fetch(page_url)
     match = ENTRY_SCRIPT.search(page)
     if not match:
@@ -153,15 +174,19 @@ def crawl(page_url: str) -> tuple[str, dict[str, str]]:
             "Render dashboard entry chunk not found",
             f"no <script src=…assets/index-*.js> on {page_url}; the page changed, so update ENTRY_SCRIPT",
         )
+    mapped = import_map(page, page_url)
     entry_url = urllib.parse.urljoin(page_url, match.group(1))
     base = entry_url.rsplit("/", 1)[0] + "/"
-    entry = entry_url.rsplit("/", 1)[1]
+    entry = entry_url[len(base) :]
+    # A chunk that imports the entry names the map key pointing at its file,
+    # so the crawl starts from that key and reads the entry once.
+    start = next((k[len(base) :] for k, v in mapped.items() if v == entry_url and k.startswith(base)), entry)
     chunks: dict[str, str] = {}
-    wave = {entry}
+    wave = {start}
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         while wave:
             names = sorted(wave)
-            for name, text in zip(names, pool.map(lambda n: fetch(base + n), names)):
+            for name, text in zip(names, pool.map(lambda n: fetch(mapped.get(base + n, base + n)), names)):
                 chunks[name] = text
             wave = {ref for name in names for ref in CHUNK_REF.findall(chunks[name])} - chunks.keys()
     return entry, chunks

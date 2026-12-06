@@ -2,9 +2,10 @@
 # Unit tests for render-dashboard-ops.sh (w1/m645, w3/m704). Network-free: the
 # dashboard page is a file:// URL to a synthetic bundle shaped like Render's
 # (scripts/fixtures/render-dashboard-ops/), so what is under test is the
-# script's own logic: the crawl, the operation, flag and URL parsers, the
-# ledgers' rules, and that a bundle it cannot read fails with a message instead
-# of passing. The last checks run the committed ledgers through the same rules.
+# script's own logic: the crawl through the page's import map, the operation,
+# flag and URL parsers, the ledgers' rules, and that a bundle it cannot read
+# fails with a message instead of passing. The last checks run the committed
+# ledgers through the same rules.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -76,6 +77,17 @@ check "the fixture bundle matches its ledgers" 0 \
 inventory="$(run "$page" "$ledger" list 2>&1)" || true
 check "a chunk two dynamic imports deep is crawled" 0 '"name": "rollbackComparison"' echo "$inventory"
 check "a chunk named only in a preload list is crawled" 0 '"name": "addPromotion"' echo "$inventory"
+# Render's page maps the names its chunks import by to the files it serves
+# (w1/256): the fixture's import map renames Rollback, git and the entry, which
+# Billing imports by its mapped name, and the other chunks are fetched by the
+# name they are imported by. The first check's "9 chunks (entry
+# index-Ent1y-_A.js)" is the entry read once and reported by the file the page
+# loads, and the rollbackComparison check above is a renamed chunk crawled.
+check "a page without its import map fails on the first renamed chunk" 1 \
+  "could not fetch file://$sandbox/no-map/assets/git-G1tEnum0.js" \
+  run "$(bundle_with no-map index.html '/<script type="importmap">/,/<\/script>/d')" "$ledger"
+check "an import map with no imports object fails closed" 1 "is not JSON with an imports object" \
+  run "$(bundle_with bad-map index.html 's#"imports"#"scopes"#')" "$ledger"
 # Root fields: an alias names its field, a fragment spread and the arguments'
 # braces are skipped, an inline fragment's fields count, and a selection built
 # at run time is marked.
