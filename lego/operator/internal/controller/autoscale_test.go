@@ -290,12 +290,155 @@ func TestAutoscaleDesiredBothMetrics(t *testing.T) {
 	}
 }
 
+// w10/062: autoscaleDesired applies HPA's 10% relative target tolerance
+// deadband (|avg/target - 1.0| <= 0.10) per enabled criterion so utilization
+// jitter around the target does not flap replicas, while scaling normally
+// outside the band and always honoring [minR, maxR] clamping.
+func TestAutoscaleDesiredToleranceDeadband(t *testing.T) {
+	// standard tier: 1.0 CPU, 2 GiB memory.
+	const memLimit = 2.0 * 1024 * 1024 * 1024
+	usageAt := func(n int32, cpuPct, memPct float64) []PodUsage {
+		out := make([]PodUsage, n)
+		for i := range n {
+			out[i] = PodUsage{
+				Pod:         "p" + strconv.Itoa(int(i)),
+				CPUCores:    cpuPct / 100.0,
+				MemoryBytes: memPct / 100.0 * memLimit,
+			}
+		}
+		return out
+	}
+
+	cases := []struct {
+		name    string
+		as      *appv1alpha1.AutoscalingSpec
+		current int32
+		cpuPct  float64
+		memPct  float64
+		want    int32
+	}{
+		{
+			name: "cpu slightly above target holds (60.5% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetCPUPercent: new(int32(60)),
+			},
+			current: 2, cpuPct: 60.5, want: 2,
+		},
+		{
+			name: "cpu at exact upper tolerance boundary holds (66% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetCPUPercent: new(int32(60)),
+			},
+			current: 2, cpuPct: 66.0, want: 2,
+		},
+		{
+			name: "cpu slightly below target holds (55% on 60% would scale 12->11 without tolerance)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetCPUPercent: new(int32(60)),
+			},
+			current: 12, cpuPct: 55.0, want: 12,
+		},
+		{
+			name: "cpu at exact lower tolerance boundary holds (54% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetCPUPercent: new(int32(60)),
+			},
+			current: 12, cpuPct: 54.0, want: 12,
+		},
+		{
+			name: "cpu above tolerance band scales up (67% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetCPUPercent: new(int32(60)),
+			},
+			current: 2, cpuPct: 67.0, want: 3,
+		},
+		{
+			name: "cpu below tolerance band scales down (53% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetCPUPercent: new(int32(60)),
+			},
+			current: 12, cpuPct: 53.0, want: 11,
+		},
+		{
+			name: "memory inside tolerance band holds above target (65% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetMemoryPercent: new(int32(60)),
+			},
+			current: 2, memPct: 65.0, want: 2,
+		},
+		{
+			name: "memory inside tolerance band holds below target (55% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetMemoryPercent: new(int32(60)),
+			},
+			current: 12, memPct: 55.0, want: 12,
+		},
+		{
+			name: "memory above tolerance band scales up (67% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetMemoryPercent: new(int32(60)),
+			},
+			current: 2, memPct: 67.0, want: 3,
+		},
+		{
+			name: "memory below tolerance band scales down (53% on 60%)",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20, TargetMemoryPercent: new(int32(60)),
+			},
+			current: 12, memPct: 53.0, want: 11,
+		},
+		{
+			name: "dual-metric: cpu inside band, memory above band scales up to memory vote",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20,
+				TargetCPUPercent: new(int32(60)), TargetMemoryPercent: new(int32(60)),
+			},
+			current: 2, cpuPct: 62.0, memPct: 90.0, want: 3,
+		},
+		{
+			name: "dual-metric: cpu inside band, memory well below band holds at current",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 20,
+				TargetCPUPercent: new(int32(60)), TargetMemoryPercent: new(int32(60)),
+			},
+			current: 12, cpuPct: 55.0, memPct: 10.0, want: 12,
+		},
+		{
+			name: "current below minR clamps up to minR even inside tolerance band",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 4, MaxReplicas: 10, TargetCPUPercent: new(int32(60)),
+			},
+			current: 2, cpuPct: 60.0, want: 4,
+		},
+		{
+			name: "current above maxR clamps down to maxR even inside tolerance band",
+			as: &appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 3, TargetCPUPercent: new(int32(60)),
+			},
+			current: 5, cpuPct: 60.0, want: 3,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, skip := autoscaleDesired(tc.as, usageAt(tc.current, tc.cpuPct, tc.memPct), tc.current, "standard")
+			if skip {
+				t.Fatal("should not skip")
+			}
+			if got != tc.want {
+				t.Errorf("autoscaleDesired = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // Turning on edge caching never scales a service out (w3/m487). The edge-cache
 // sidecar shares the service's pods, but Render's cache runs on its CDN,
 // outside the instance, so the autoscaler must reach the same count from
 // metrics-server's payload with the sidecar as from the app container alone.
-// Here the sidecar's 150Mi would lift each instance from 300Mi to 450Mi, past
-// starter's 80% memory target (409.6Mi), and buy a third instance.
+// Here the sidecar's 200Mi would lift each instance from 300Mi to 500Mi, well
+// past starter's 80% memory target (409.6Mi) and its 10% tolerance band, and
+// buy a third instance.
 func TestAutoscalingLeavesTheEdgeCacheSidecarOut(t *testing.T) {
 	as := &appv1alpha1.AutoscalingSpec{
 		Enabled:             true,
@@ -326,7 +469,7 @@ func TestAutoscalingLeavesTheEdgeCacheSidecarOut(t *testing.T) {
 	if alone != 2 {
 		t.Fatalf("app container alone: desired = %d, want 2", alone)
 	}
-	if got := desired(payload(`,{"name":"edge-cache","usage":{"cpu":"80m","memory":"150Mi"}}`)); got != alone {
+	if got := desired(payload(`,{"name":"edge-cache","usage":{"cpu":"80m","memory":"200Mi"}}`)); got != alone {
 		t.Errorf("with the edge-cache sidecar: desired = %d, want %d, the same as the app container alone", got, alone)
 	}
 }

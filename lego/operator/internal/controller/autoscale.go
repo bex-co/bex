@@ -63,6 +63,18 @@ const scaleDownStabilizationWindow = 5 * time.Minute
 // autoscaling permanently (w6/m794).
 const autoscaleTransitionTimeout = 10 * time.Minute
 
+// autoscaleTolerance is the relative deadband around each utilization target
+// within which a criterion votes to hold the current replica count (Kubernetes
+// HPA's canonical 10% tolerance, w10/062). Render's pinned OpenAPI spec
+// triggers scaling when average utilization is "significantly above/below the
+// target" without publishing an internal constant.
+const autoscaleTolerance = 0.10
+
+// autoscaleToleranceEpsilon absorbs IEEE-754 float64 rounding at the exact
+// ±autoscaleTolerance boundary (e.g. 66%/60% yields 1.1 - 1.0 > 0.10 by
+// ~8.3e-17).
+const autoscaleToleranceEpsilon = 1e-12
+
 // annotAutoscaleScaleDown records the RFC3339 timestamp when the reconciler
 // first decided to scale down; the decision is only committed after the
 // stabilization window has passed.
@@ -263,16 +275,31 @@ func promInstantQuery(ctx context.Context, hc *http.Client, base, query string) 
 	return out, nil
 }
 
+// metricDesiredReplicas computes one criterion's replica vote from average pod
+// usage against its target usage. When |avg/target - 1.0| <= autoscaleTolerance
+// (within float64 rounding), the criterion holds at current to prevent
+// target-boundary flapping; otherwise it returns ceil(current * avg/target).
+func metricDesiredReplicas(current int32, avg, target float64) int32 {
+	ratio := avg / target
+	if math.Abs(ratio-1.0) <= autoscaleTolerance+autoscaleToleranceEpsilon {
+		return current
+	}
+	return int32(math.Ceil(float64(current) * ratio))
+}
+
 // autoscaleDesired computes the desired replica count for an App based on
 // current pod utilization vs the declared targets. Returns (desired, skip):
 //   - desired is the clamped replica count [min, max]
 //   - skip is true when metrics are unavailable, partial (fewer samples than
 //     current), or no target can be evaluated, so no action should be taken
 //
-// The algorithm mirrors HPA: for each enabled metric, desired = ceil(current *
-// (avg / target)), using the active serving replica count (current) rather than
-// raw len(usage). The maximum across all enabled metrics is used so the replica
-// count satisfies all constraints simultaneously.
+// The algorithm mirrors HPA: for each enabled metric, utilization within
+// ±autoscaleTolerance (10%) of the target votes for current to avoid
+// target-boundary flapping; outside the band, desired = ceil(current * (avg /
+// target)), using the active serving replica count (current) rather than raw
+// len(usage). The maximum across all enabled metrics is used so the replica
+// count satisfies all constraints simultaneously, and [min, max] clamping
+// always applies.
 func autoscaleDesired(as *appv1alpha1.AutoscalingSpec, usage []PodUsage, current int32, tier string) (int32, bool) {
 	if as == nil || !as.Enabled || current <= 0 || len(usage) < int(current) {
 		return current, true // no metrics, partial sample coverage, or not enabled — skip
@@ -297,17 +324,17 @@ func autoscaleDesired(as *appv1alpha1.AutoscalingSpec, usage []PodUsage, current
 	// best-effort-tier "no limits → hold steady" path.
 	desired := int32(0)
 	anyEvaluated := false
-	if as.TargetCPUPercent != nil && cpuLimit > 0 {
+	if as.TargetCPUPercent != nil && *as.TargetCPUPercent > 0 && cpuLimit > 0 {
 		targetCPU := float64(*as.TargetCPUPercent) / 100.0 * cpuLimit
-		cpuDesired := int32(math.Ceil(float64(current) * (avgCPU / targetCPU)))
+		cpuDesired := metricDesiredReplicas(current, avgCPU, targetCPU)
 		if cpuDesired > desired {
 			desired = cpuDesired
 		}
 		anyEvaluated = true
 	}
-	if as.TargetMemoryPercent != nil && memLimit > 0 {
+	if as.TargetMemoryPercent != nil && *as.TargetMemoryPercent > 0 && memLimit > 0 {
 		targetMem := float64(*as.TargetMemoryPercent) / 100.0 * memLimit
-		memDesired := int32(math.Ceil(float64(current) * (avgMem / targetMem)))
+		memDesired := metricDesiredReplicas(current, avgMem, targetMem)
 		if memDesired > desired {
 			desired = memDesired
 		}
