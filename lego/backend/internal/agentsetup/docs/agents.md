@@ -107,7 +107,6 @@ Report:
 ## If something fails
 
 - The bex MCP tools do not appear: reload the plugin or restart the agent if the Setup contract says a restart is required. Do not add a duplicate manual MCP entry until the preferred integration has reloaded and still does not provide one.
-- The server connects but its tool list times out: bex's tool list is large and can take several seconds. In Claude Code, start it with `MCP_TIMEOUT=120000` in the environment, then start a new session.
 - A 401 on a connection that worked before: the OAuth authorization has expired or was revoked. This is the most common cause, and it is not a misconfiguration — do not rewrite the MCP configuration or switch the user to an API key to work around it. Ask the human to reconnect the bex MCP server in their tool and approve the browser flow again, then call `list_workspaces` to confirm. Only a human can complete this step.
 - A 401 on a connection that has never worked: re-check the authentication mode from Step 2. Confirm OAuth is supported for your agent, or confirm `BEX_API_KEY` is set in the environment the agent reads and that the key has not been revoked.
 - The tool says the server does not support dynamic client registration: the server was added without the OAuth client ID. bex accepts only the registered client IDs the Setup contracts name. Remove the entry and add it again with the contract's **Manual OAuth command**.

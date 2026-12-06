@@ -59,8 +59,6 @@ The plugin configures `https://api.bex.co/mcp` with the public OAuth client ID `
 claude mcp add --transport http bex https://api.bex.co/mcp --header "Authorization: Bearer $BEX_API_KEY"
 ```
 
-bex's tool list is large. If `claude mcp list` reports that the tools fetch timed out, start Claude Code with `MCP_TIMEOUT=120000`.
-
 See the [MCP setup reference](https://raw.githubusercontent.com/bex-co/bex/main/docs/ADR025-connect-an-agent.md) for the full authentication and troubleshooting reference, and the [bex plugin](https://github.com/bex-co/bex/tree/main/plugins/claude-code/bex) for what it bundles.
 
 ## Example prompts
