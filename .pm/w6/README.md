@@ -203,7 +203,25 @@ These come from `/pm-brainstorm one aspect of render parity for w6` 2026-12-04, 
 4. **[219](done/219.md)** — a missing root directory fails in Render's sentence (~45m); shipped in `6eada5d8c0`, done 2026-12-05 on production pin `5d12d65a8c7e`.
 5. **[220](done/220.md)** — a Node release past end-of-life logs Render's three end-of-life lines (~1h); shipped in `5d12d65a8c`, done 2026-12-05 on production pin `5d12d65a8c7e`.
 
+## Approved queue (priority order, 2026-12-05, service scaling and autoscaling)
+
+Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (Service Scaling & Autoscaling, re-verified against `origin/main` at `5a1dcf0bd9`), filed by `/pmx to w6`. Scheduled items for worker6, not a workstream specialty.
+
+- **Recommendations, not user decisions** (ADR008 Render parity first): m794 sets a bounded operator stall timeout for `AutoscalingTransitionStarted` (Render publishes no internal transition timeout); m796 matches `refuseAutoscalingType`'s named-type 400 shape for scaling non-scalable service types (Render's exact 400 wording is unverified); 232 draws `cpu_target`/`memory_target` reference lines on the Compute page's Recent Metrics charts matching bex's Metrics tab (Render's own Compute-page chart overlay is unverified without a live Pro capture).
+- **Not filed:** `PUT …/autoscaling` with `enabled: false` body persistence (already tracked in `w4/blocked/598.md`), >8 CPU / >32 GB 5-instance ceiling (no active tier >8c/32g; blocked on Hetzner capacity in `w6/blocked/m332`/`w6/blocked/114`), and preview-environment scaling suppression (PR previews not yet implemented).
+
+1. **[m793](m793/README.md)** — Autoscaling pod sampling & rollout-safe evaluation (7 tasks, ~4h45m).
+2. **[m794](m794/README.md)** — Autoscaling bounds enforcement & stuck-transition recovery (7 tasks, ~4h45m).
+3. **[m795](m795/README.md)** — Save-only compute plan parity for scaling, instance caps, and Free downgrades (7 tasks, ~4h15m).
+4. **[m796](m796/README.md)** — Refuse manual scale and `numInstances` on non-scalable service types (6 tasks, ~3h45m).
+5. **[232](232.md)** — Render autoscaling target lines on the Compute page's Recent Metrics charts (~45m).
+
 ## Milestones
+
+- [ ] **m793** — [Autoscaling pod sampling & rollout-safe evaluation](m793/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 1
+- [ ] **m794** — [Autoscaling bounds enforcement & stuck-transition recovery](m794/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 2
+- [ ] **m795** — [Save-only compute plan parity for scaling, instance caps, and Free downgrades](m795/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 3
+- [ ] **m796** — [Refuse manual scale and `numInstances` on non-scalable service types](m796/README.md) (6 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 4
 
 - [x] **m563** — [An agent session's sandbox closes 5 minutes after its turn, as Devin's session sleeps; an automation's closes at once](done/m563/README.md) (8 tasks) ← from `/pm-brainstorm for w6` 2026-11-22; user decision 2026-11-22 (align with Devin) — done 2026-11-24: on production from the roll of `1a5a8e872398` (2026-11-23 04:31Z), read against each sandbox's pin, a person's median idle tail is 5 min 6 s (5 min 1 s since `2d68de52fc`) and an automation's 0.86 s, where November's was 120 minutes; the first day's 14 automation sandboxes billed $1.48, $0.0016 of it idle. A QA session's idle close kept its untracked file's disk 5 minutes after the turn, and the next message's checkout read the file
 - [x] **m564** — [Opening a closed agent session in Zed starts its sandbox again](done/m564/README.md) (9 tasks) ← from `/pm-brainstorm for w6` 2026-11-22 — done 2026-11-23: on production pin `9fdf7e0a1171`, a session closed at its 5-minute idle timeout started again from Connect → Start the sandbox in 9 s with no agent turn, `ssh ags-…@ssh.bex.co` found its kept disk's untracked file in `/workspace`, and with the session page left open the sandbox closed 5 minutes after the SSH disconnect while the page's stream was still attached (t009). Follow-ups w6/168, w6/169, w6/171
@@ -456,6 +474,8 @@ The shared deploy precondition is satisfied: `71fe9660` pins production to `0ca1
 These five are correctly filed and correctly blocked — they are not stale and should not be deleted, but none of them can advance from a keyboard alone.
 
 ## Inbox
+
+- [ ] **232** — [Render autoscaling target lines on the Compute page's Recent Metrics charts](232.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 5
 
 - [x] **157** — [ADR018 and ADR082 still call disk growth a restart-bound divergence, though production grew a LUKS disk online](done/157.md) (~45m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-11-20 — done 2026-11-21: four production grows were online with one pod, but `df` showed them 7.5, 46.5 and 63.7 s after the request (14.5 s with the pod nudged), so ADR018 and ADR082 record an open gap and m557 fixes it
 - [x] **158** — [A native service with a root directory runs from `/opt/render/project/src`, not Render's `/opt/render/project/src/<rootDir>`](done/158.md) ← filed by w6/m546 t001, 2026-11-21 — promoted to m558 2026-11-21
