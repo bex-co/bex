@@ -301,21 +301,96 @@ func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, 
 // checkBlueprintServicePlanGates runs the plan admission a Blueprint's service
 // write meets on every create and update, in the plan, validate
 // (validateBlueprintService) and the apply (applyStackService) alike: the
-// Scale-workspace inbound-rules gate, the Pro-workspace autoscaling gate, and
-// the Free instance hours a new Free web service needs (w4/m725). Each
-// degrades open where its input is missing, exactly as the write path does,
-// so the verdicts agree there too. current is the existing App, nil on
-// create: a re-sent rule, an unchanged policy or a service already on Free
-// stays allowed.
-func (s *Service) checkBlueprintServicePlanGates(ctx context.Context, want appv1alpha1.AppSpec, current *appv1alpha1.App) error {
+// Scale-workspace inbound-rules gate, the running-plan instance-count gate
+// below, the Pro-workspace autoscaling gate, and the Free instance hours a
+// new Free web service needs (w4/m725). Each degrades open where its input
+// is missing, exactly as the write path does, so the verdicts agree there
+// too. current is the existing App, nil on create: a re-sent rule, an
+// unchanged policy or a service already on Free stays allowed. fields is the
+// file's declared service fields, so the count gate judges the merged outcome
+// (a field the file omits keeps the live value) rather than the
+// create-equivalent want alone.
+func (s *Service) checkBlueprintServicePlanGates(ctx context.Context, want appv1alpha1.AppSpec, current *appv1alpha1.App, fields map[string]BlueprintField) error {
 	tenantID := s.resolveTenantID(ctx)
 	if err := s.requireServiceInboundRules(ctx, tenantID, want, current); err != nil {
+		return err
+	}
+	if err := checkBlueprintRunningPlanGate(want, current, fields); err != nil {
 		return err
 	}
 	if err := s.requireAutoscalingPlan(ctx, tenantID, want.Autoscaling, current, "scaling"); err != nil {
 		return err
 	}
 	return s.requireFreeHoursLeft(ctx, tenantID, want, current)
+}
+
+// checkBlueprintRunningPlanGate judges the instance count and the scaling
+// block a Blueprint sync leaves against the plans they run on (w6/m795): the
+// saved plan — the file's declared plan, or the service's current tier when
+// the file omits it — and the running plan (status.servedTier via
+// App.RunningTier) while a save-only plan change waits for deploy. Scale
+// judges the same end state through checkAppInstanceCap and SetAutoscaling
+// through checkAutoscaling, so the sync refuses what they refuse: a count
+// above the running plan's cap, or autoscaling enabled while the running plan
+// is free, needs the saved paid plan deployed first.
+//
+// The create-equivalent want alone cannot judge an update: an omitted plan
+// reads as the paid default there, so a file that only scales a free service
+// would meet the paid default's no-cap while the service still runs free.
+// Judging the merged outcome — a declared field takes the file's value, an
+// omitted one the live value — keeps an unrelated sync from reporting a
+// change the file never asks for, and a create (current nil, judged by
+// specFromCreate already) skips this gate. Only the count/scaling fields arm
+// it: a sync that declares neither leaves both as they are.
+func checkBlueprintRunningPlanGate(want appv1alpha1.AppSpec, current *appv1alpha1.App, fields map[string]BlueprintField) error {
+	if current == nil {
+		return nil
+	}
+	declared := func(name string) bool {
+		_, ok := fields[name]
+		return ok
+	}
+	if !declared("numInstances") && !declared("scaling") {
+		return nil
+	}
+	tier := current.Spec.Tier
+	if declared("plan") {
+		tier = want.Tier
+	}
+	replicas := current.Spec.Replicas
+	if declared("numInstances") {
+		replicas = want.Replicas
+	}
+	autoscaling := current.Spec.Autoscaling
+	if declared("scaling") {
+		autoscaling = want.Autoscaling
+	}
+	// The saved plan's own cap, as the create-equivalent judges it — except
+	// the create-equivalent reads an omitted plan as the paid default, so a
+	// file that only scales a free service must meet the free cap here.
+	if declared("numInstances") {
+		if err := checkInstanceCap(tier, replicas); err != nil {
+			return err
+		}
+	}
+	if declared("scaling") && autoscalingOn(autoscaling) && !core.PaidPlan(tier) {
+		return fmt.Errorf("%w: autoscaling requires a paid compute plan", core.ErrBadRequest)
+	}
+	// The running plan's cap while a save-only plan change waits for deploy:
+	// checkAppInstanceCap's second half and checkAutoscaling's deploy-first
+	// refusal, on the same end state they judge.
+	if running := current.RunningTier(); running != tier {
+		if declared("numInstances") {
+			if err := checkInstanceCap(running, replicas); err != nil {
+				return fmt.Errorf("%w; deploy the saved %s plan first", err, planLabel(tier))
+			}
+		}
+		if declared("scaling") && autoscalingOn(autoscaling) && !core.PaidPlan(running) {
+			return fmt.Errorf("%w: autoscaling requires a paid compute plan; deploy the saved %s plan first",
+				core.ErrBadRequest, planLabel(tier))
+		}
+	}
+	return nil
 }
 
 func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, resource BlueprintResourceIR, current BlueprintCurrentResource, exists bool) (BlueprintPlanAction, error) {
@@ -374,7 +449,7 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			if svc, ok := parsedBlueprintService(r.parsed, resource.Name); ok {
 				if r.service != nil {
 					if want, err := blueprintReadSpec(ctx, svc.req); err == nil {
-						if err := r.service.checkBlueprintServicePlanGates(ctx, want, nil); err != nil {
+						if err := r.service.checkBlueprintServicePlanGates(ctx, want, nil, nil); err != nil {
 							return BlueprintPlanAction{}, blueprintServiceResourceError(resource, err)
 						}
 					}
@@ -417,7 +492,7 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 		// applyStackService run the same gates on the same spec): a plan
 		// that promised the change would approve what the apply refuses.
 		if r.service != nil {
-			if err := r.service.checkBlueprintServicePlanGates(ctx, want, r.services[resource.Name]); err != nil {
+			if err := r.service.checkBlueprintServicePlanGates(ctx, want, r.services[resource.Name], svc.fields); err != nil {
 				return BlueprintPlanAction{}, blueprintServiceResourceError(resource, err)
 			}
 		}
