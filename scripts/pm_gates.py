@@ -60,8 +60,10 @@ DATE_MENTION = re.compile(r"date gate|on or after \d{4}-\d{2}-\d{2}", re.IGNOREC
 # The production pin, as deploy.yml writes it back to main.
 PIN_SUBJECT = re.compile(r"chore\(deploy\): pin platform images to ([0-9a-f]{7,40})\b")
 PIN_GREP = r"^chore\(deploy\): pin platform images to "
-# A parked item's line links to it first: `](blocked/m489/README.md)`, `](blocked/075.md)`.
+# A `blocked/` link on a workstream line: `](blocked/m489/README.md)`, `](blocked/075.md)`.
 PARKED_LINK = re.compile(r"\]\((?:\./)?blocked/([^/)#\s]+)")
+# Leading bold item id on an unchecked list line: `- [ ] **m699**`, `- [ ] **154**`.
+LEADING_ID = re.compile(r"^- \[ \]\s+\*\*([^*\s]+)\*\*")
 OPEN_PAREN, CLOSE_PAREN = "(（", ")）"
 
 
@@ -139,14 +141,26 @@ def problems(text: str) -> list[str]:
 def parked_lines(readme: str) -> dict[str, str]:
     """Each parked item's line in a workstream README, by its name under `blocked/`.
 
-    An item's line is the first unchecked list line whose first `blocked/`
-    link names it; a later link on another item's line is a cross-reference.
+    A line belongs to the item its leading `**<id>**` names when one of its
+    `blocked/` links names that item (`m699`, or `154` matching `154.md`).
+    Otherwise it falls back to the line's first `blocked/` link, never
+    overriding an item's own `**<id>**` line.
     """
-    lines: dict[str, str] = {}
+    owned: dict[str, str] = {}
+    fallback: dict[str, str] = {}
     for line in readme.splitlines():
-        if not line.lstrip().startswith("- [ ]"):
+        stripped = line.strip()
+        if not stripped.startswith("- [ ]"):
             continue
-        found = PARKED_LINK.search(line)
-        if found:
-            lines.setdefault(found.group(1), line.strip())
-    return lines
+        links = PARKED_LINK.findall(stripped)
+        if not links:
+            continue
+        lead = LEADING_ID.match(stripped)
+        if lead:
+            want = (lead.group(1), f"{lead.group(1)}.md")
+            matched = next((link for link in links if link in want), None)
+            if matched is not None:
+                owned.setdefault(matched, stripped)
+                continue
+        fallback.setdefault(links[0], stripped)
+    return {**fallback, **owned}

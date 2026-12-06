@@ -36,6 +36,8 @@ import time
 import unittest
 
 GUARD = pathlib.Path(__file__).resolve().parent / "loopx-guard.py"
+sys.path.insert(0, str(GUARD.parent))
+import pm_gates  # noqa: E402
 A, B = "session-a", "session-b"
 
 
@@ -1536,6 +1538,66 @@ class GateTest(RemoteFixture):
         self.assertEqual(facts["next"], "w2/m3")
         self.assertNotIn("m3", facts["blocked"]["review"])
         self.assertEqual(facts["ready"], ["m4"])
+
+    def test_a_cross_reference_before_an_items_own_link_does_not_steal_its_gate(self) -> None:
+        self.write(".pm/w2/blocked/213.md", "parked 213\n")
+        self.write(".pm/w2/blocked/215.md", "parked 215\n")
+        self.write(".pm/w2/blocked/127.md", "parked 127\n")
+        self.write(".pm/w2/blocked/m9/README.md", "parked m9\n")
+        self.write(".pm/w2/blocked/m10/README.md", "parked m10\n")
+        self.write(".pm/w2/blocked/m11/README.md", "parked m11\n")
+        self.write(".pm/w2/236.md", "open 236\n")
+        readme = self.other / ".pm" / "w2" / "README.md"
+        extra = [
+            f"- [ ] **213** — **BLOCKED (pin must carry `{self.fix[:9]}`)** (follow-up filed as [215](blocked/215.md)) [note 213](blocked/213.md)",
+            f"- [ ] **215** — **BLOCKED (pin must carry `{self.other_fix[:9]}`)** [note 215](blocked/215.md)",
+            f"- [ ] **m9** — **BLOCKED (pin must carry `{self.fix[:9]}`)** (split into [m10](blocked/m10/README.md)) [milestone m9](blocked/m9/README.md)",
+            f"- [ ] **m10** — **BLOCKED (pin must carry `{self.other_fix[:9]}`)** [milestone m10](blocked/m10/README.md)",
+            "- [ ] **236** — [open note](236.md) (cross-links [m11](blocked/m11/README.md))",
+            f"- [ ] **m11** — **BLOCKED (pin must carry `{self.fix[:9]}`)** [milestone m11](blocked/m11/README.md)",
+            f"- [ ] [127](blocked/127.md) — **BLOCKED (pin must carry `{self.fix[:9]}`)**",
+        ]
+        readme.write_text(readme.read_text() + "\n".join(extra) + "\n")
+        self.push("park cross-linked items")
+        self.pull()
+
+        self.pin(self.before)
+        self.assertEqual(self.board()["blocked"]["ready"], [])
+
+        # Pin carries self.fix only: 213, m9, m11 and 127 are ready; 215 and m10 are not.
+        self.pin(self.fix)
+        ready = self.board()["blocked"]["ready"]
+        self.assertEqual(ready, ["m3", "m9", "m11", "127.md", "213.md"])
+        self.assertNotIn("215.md", ready)
+        self.assertNotIn("m10", ready)
+
+        # hand_over remembers 213's own line without touching 215.
+        self.run_guard("start", "w2", session=A)
+        self.run_guard("dispatch", "w2/213.md", session=A)
+        self.assertEqual(self.board()["blocked"]["ready"], ["m3", "m9", "m11", "127.md"])
+
+        # Pin carries self.other_fix too: 215 and m10 now clear on their own commits.
+        self.pin(self.other_fix)
+        self.assertEqual(self.board()["blocked"]["ready"], ["m3", "m9", "m10", "m11", "127.md", "215.md"])
+
+    def test_parked_lines_prefers_leading_id_and_falls_back_to_first_link(self) -> None:
+        line_154 = "- [ ] **154** — **BLOCKED (decision; moved to [m699](blocked/m699/README.md))** — [154](blocked/154.md)"
+        line_m699 = "- [ ] **m699** — **BLOCKED (decision)** — [m699](blocked/m699/README.md) (from [154](blocked/154.md))"
+        line_213 = "- [ ] **213** — **BLOCKED (pin must carry `8320065303`)** (filed [215](blocked/215.md)) [213](blocked/213.md)"
+        line_215 = "- [ ] **215** — **BLOCKED (pin must carry `9e32ea39f9`)** (filed [216](blocked/216.md)) [215](blocked/215.md)"
+        line_216 = "- [ ] **216** — **BLOCKED (pin must carry `fcfcffbf12`)** [216](blocked/216.md)"
+        line_236 = "- [ ] **236** — [open](236.md) (see [m764](blocked/m764/README.md))"
+        line_m764 = "- [ ] **m764** — **BLOCKED (pin must carry `96aa1cc6b8`)** — [m764](blocked/m764/README.md)"
+        line_127 = "- [ ] [127](blocked/127.md) — **BLOCKED (pin must carry `a0242b149e`)**"
+        readme = "\n".join([line_154, line_m699, line_213, line_215, line_216, line_236, line_m764, line_127])
+        got = pm_gates.parked_lines(readme)
+        self.assertEqual(got["154.md"], line_154)
+        self.assertEqual(got["m699"], line_m699)
+        self.assertEqual(got["213.md"], line_213)
+        self.assertEqual(got["215.md"], line_215)
+        self.assertEqual(got["216.md"], line_216)
+        self.assertEqual(got["m764"], line_m764)
+        self.assertEqual(got["127.md"], line_127)
 
     def test_every_named_commit_must_be_carried(self) -> None:
         self.park("115.md", f"pin must carry `{self.fix[:9]}`, `{self.other_fix[:9]}` and then a QA walk")
