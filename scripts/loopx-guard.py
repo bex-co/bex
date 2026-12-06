@@ -130,10 +130,13 @@ Modes:
                                 blocks the stop while this session's loop has work
     loopx-guard.py forget       SessionEnd hook: drop the ending session's mark
 
-Outside Claude Code there is no session id and no Stop hook (Codex has
-neither), so `start` arms nothing and says so; `board`, `outcome`, `wait` and
-the routine modes work the same everywhere, and the skill's exit rules still
-apply.
+Outside Claude Code there is no Stop hook, so without a session id `start` arms
+nothing and says so; `board`, `outcome`, `wait` and the routine modes work the
+same everywhere, and the skill's exit rules still apply. Non-Claude harnesses
+(such as Antigravity or Codex) can still pass `--session <id>` (before the
+subcommand) or set `LOOPX_SESSION_ID` so `start`, `dispatch`, `outcome`,
+`settle` and `end` track pre-dispatch dirty baselines, hand-overs and
+multi-session collisions in `.git/loopx/`.
 """
 
 from __future__ import annotations
@@ -266,8 +269,22 @@ def ci_state_path(workstream: str) -> pathlib.Path:
     return state_dir() / f"ci-{workstream}.state"
 
 
+_SESSION_OVERRIDE: str | None = None
+
+
+def calling_session_info() -> tuple[pathlib.Path | None, bool]:
+    """The calling session's mark path and whether it is a Claude Code Stop-hook session."""
+    if _SESSION_OVERRIDE is not None:
+        return mark_path(_SESSION_OVERRIDE), False
+    if claude := os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return mark_path(claude), True
+    if explicit := os.environ.get("LOOPX_SESSION_ID"):
+        return mark_path(explicit), False
+    return None, False
+
+
 def calling_session() -> pathlib.Path | None:
-    return mark_path(os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    return calling_session_info()[0]
 
 
 def read_json(path: pathlib.Path) -> dict:
@@ -1096,11 +1113,12 @@ def cmd_start(workstream: str, listen: bool) -> None:
             stale.unlink()
         except OSError:
             pass
-    path = calling_session()
+    path, has_stop_hook = calling_session_info()
     if path is None:
         print(
-            "loopx guard not armed: no Claude Code session id here, so no Stop hook "
-            "can hold this loop. Follow the skill's exit rules."
+            "loopx guard not armed: no Claude Code session id here (set LOOPX_SESSION_ID "
+            "or pass --session <id> to track dispatch baselines without a Stop hook). "
+            "Follow the skill's exit rules."
         )
         return
     others = [
@@ -1125,7 +1143,13 @@ def cmd_start(workstream: str, listen: bool) -> None:
         },
     )
     mode = "listens when drained" if listen else "ends when drained (--no-listen)"
-    print(f"loopx guard armed for {workstream} in this session only; it {mode}")
+    if has_stop_hook:
+        print(f"loopx guard armed for {workstream} in this session only; it {mode}")
+    else:
+        print(
+            f"loopx guard armed for {workstream} (session {path.stem}; {mode}; "
+            "no Stop hook outside Claude Code — follow the skill's exit rules)"
+        )
 
 
 def cmd_end() -> None:
@@ -1612,7 +1636,14 @@ def usage() -> None:
 
 
 def main() -> None:
+    global _SESSION_OVERRIDE
     args = sys.argv[1:]
+    if args and args[0] == "--session":
+        if len(args) < 2 or not SESSION_ID.fullmatch(args[1]):
+            print("loopx guard: --session requires a safe session id ([A-Za-z0-9._-]+)", file=sys.stderr)
+            sys.exit(2)
+        _SESSION_OVERRIDE = args[1]
+        args = args[2:]
     if not args:
         cmd_hook()
     elif args[0] == "start" and len(args) == 2:

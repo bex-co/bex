@@ -6,6 +6,8 @@ projects-to-deploy/
 node_modules/
 .tmp/
 external/
+.claude/worktrees/
+.internal/
 
 # the PM board: public like the rest of the repository (.pm/AGENTS.md), but
 # working notes, not formatted docs

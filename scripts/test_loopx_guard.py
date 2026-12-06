@@ -73,7 +73,7 @@ class GuardFixture(unittest.TestCase):
             (root / name).write_text("note\n")
 
     def run_guard(self, *args: str, session: str | None = None, payload: dict | None = None):
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "LOOPX_SESSION_ID")}
         env["CLAUDE_PROJECT_DIR"] = str(self.repo)
         if session is not None:
             env["CLAUDE_CODE_SESSION_ID"] = session
@@ -461,7 +461,7 @@ class RemoteFixture(unittest.TestCase):
         self.git(self.other, "push", "-q", "origin", "HEAD:main")
 
     def guard_env(self, session: str | None = None) -> dict:
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_SESSION_ID"}
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "LOOPX_SESSION_ID")}
         env.update(GIT_ENV, CLAUDE_PROJECT_DIR=str(self.repo))
         env.update(getattr(self, "extra_env", {}))
         if session is not None:
@@ -896,6 +896,33 @@ class SharedTreeTest(RemoteFixture):
         self.assertFalse(result["clean"])
         self.assertEqual(result["leftover"], [".pm/w2/020.md", "teammate.txt"])
         self.assertFalse(self.outcome("001")["clean"])  # a baseline belongs to the item it was taken for
+
+    def test_non_claude_harness_tracks_baseline_via_session_flag_and_env(self) -> None:
+        # --session <id> lets non-Claude harnesses track pre-dispatch dirty files
+        # without requiring CLAUDE_CODE_SESSION_ID or a Stop hook.
+        started = self.run_guard("--session", "agy-run-1", "start", "w2", session=None)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertIn("no Stop hook outside Claude Code", started.stdout)
+        self.assertEqual(self.run_guard("--session", "agy-run-1", "dispatch", "w2/007.md", session=None).returncode, 0)
+        self.ship_007()
+        out = self.run_guard("--session", "agy-run-1", "outcome", "w2", "007", session=None)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        verified = json.loads(out.stdout)
+        self.assertEqual((verified["ok"], verified["clean"], verified["leftover"], verified["settled"]), (True, True, [], True))
+        ended = self.run_guard("--session", "agy-run-1", "end", session=None)
+        self.assertIn("cleared", ended.stdout)
+
+        # LOOPX_SESSION_ID works the same way when set in the environment.
+        self.extra_env = {"LOOPX_SESSION_ID": "agy-env-2"}
+        self.addCleanup(lambda: delattr(self, "extra_env"))
+        self.assertIn("no Stop hook outside Claude Code", self.run_guard("start", "w2", session=None).stdout)
+        self.assertEqual(self.run_guard("dispatch", "w2/001", session=None).returncode, 0)
+        self.assertEqual(self.outcome("001", session=None)["leftover"], [])
+        self.assertIn("cleared", self.run_guard("end", session=None).stdout)
+
+        # Unsafe --session values are rejected before touching state.
+        bad = self.run_guard("--session", "../escape", "start", "w2", session=None)
+        self.assertEqual(bad.returncode, 2)
 
     def test_an_item_that_exists_only_in_this_checkout_is_still_open(self) -> None:
         # Filed here by a teammate and never committed: origin/main has no trace of it.

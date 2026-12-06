@@ -274,6 +274,44 @@ class BoardValidateTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn(".pm/w2/README.md:3: the BLOCKED summary waits for a production pin", out)
 
+    def test_open_milestone_readme_relative_links_are_checked(self):
+        board = self.board(
+            {
+                "docs/ADR018/services-lifecycle.md": "# Services\n",
+                ".pm/w1/m5/README.md": (
+                    "# m5\n\n"
+                    "- [t001](t001.md)\n"
+                    "- [ADR018](../../../docs/ADR018/services-lifecycle.md#edge)\n"
+                    "- [external](https://render.com/docs/web-service-caching)\n"
+                    "- `[inline](no-such.md)`\n\n"
+                    "```md\n"
+                    "[fenced](also-missing.md)\n"
+                    "```\n"
+                ),
+                # History under done/ and blocked/ is not checked.
+                ".pm/w1/done/m3/README.md": "# done\n\n[purged](evidence/gone.log)\n",
+                ".pm/w2/blocked/m7/README.md": "# blocked\n\n[old](../../docs/missing.md)\n",
+            }
+        )
+        self.assertGreen(board)
+        code, out = board.run(head="HEAD")
+        self.assertEqual(code, 0, out)
+
+        # Off-by-one ../ depth in an open milestone README fails in both modes.
+        board.write(
+            {
+                ".pm/w1/m5/README.md": "# m5\n\nSee [ADR018](../../docs/ADR018/services-lifecycle.md).\n",
+            }
+        )
+        self.assertRed(board, ".pm/w1/m5/README.md:3 -> ../../docs/ADR018/services-lifecycle.md")
+        code, out = board.run(head="HEAD")
+        self.assertEqual(code, 0, out)  # uncommitted change does not affect --head HEAD
+        board.git("add", "-A")
+        board.git("commit", "-q", "-m", "bad milestone link")
+        code, out = board.run(head="HEAD")
+        self.assertEqual(code, 1, out)
+        self.assertIn(".pm/w1/m5/README.md:3 -> ../../docs/ADR018/services-lifecycle.md", out)
+
     def test_the_repositorys_own_board_passes(self):
         done = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(REPO), "--head", "HEAD"],

@@ -3,6 +3,18 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 
+// Cap local worker concurrency so parallel agent sessions on one host do not
+// oversubscribe CPU and trigger unrelated RTL timeouts (CI runs alone on a
+// dedicated runner; override explicitly with BEX_VITEST_MAX_WORKERS).
+const maxWorkers = (() => {
+  const raw = process.env.BEX_VITEST_MAX_WORKERS?.trim();
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return process.env.CI ? undefined : 4;
+})();
+
 export default defineConfig({
   plugins: [
     tanstackRouter({
@@ -31,6 +43,7 @@ export default defineConfig({
     // test that only passes in the author's zone (w21/m337) fails there. The
     // hydration probe switches zones itself (src/test/hydration.ts).
     env: { TZ: "UTC" },
+    ...(maxWorkers !== undefined ? { maxWorkers } : {}),
     testTimeout: 10000,
     // The sweep hydration-probes every page-level test's first render
     // (src/test/route-hydration-sweep.ts, w21/m337).

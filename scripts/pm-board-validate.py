@@ -35,6 +35,9 @@ matches their path after re-homings. Repairing that history is churn, and the
      ``pin must carry `<sha>`[, `<sha>`…]``, each a commit in this repository,
      and one that names a date gate says `date gate: YYYY-MM-DD[THH:MMZ]`
      (scripts/pm_gates.py; `loopx-guard.py board` reads both forms).
+  4. An open milestone's `README.md` (`.pm/wN/mN/README.md`, outside `done/`
+     and `blocked/`) has no broken relative Markdown links, catching off-by-one
+     `../` paths when milestones are filed.
 
   python3 scripts/pm-board-validate.py [--root DIR] [--base REV] [--head REV]
 
@@ -55,17 +58,26 @@ from __future__ import annotations
 
 import argparse
 import os
+import posixpath
 import re
 import subprocess
 import sys
+import urllib.parse
 
 import pm_gates
 
 MILESTONE_DIR = re.compile(r"^\.pm/(w\d+)/(?:(?:done|blocked)/)?(m\d+)/")
 # An open or blocked task: directly under wN/mN/ or wN/blocked/mN/, never under done/.
 OPEN_TASK = re.compile(r"^\.pm/(w\d+)/(?:blocked/)?(m\d+)/(t\d+)\.md$")
+OPEN_MILESTONE_README = re.compile(r"^\.pm/w\d+/m\d+/README\.md$")
 ID_LINE = re.compile(r"""^id:\s*["']?([^\s"'#]+)["']?\s*(?:#.*)?$""")
 WORKSTREAM_README = re.compile(r"^\.pm/w\d+/README\.md$")
+FENCE_OPEN = re.compile(r"^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$")
+FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,}) *$")
+INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)*?\1")
+INLINE_LINK = re.compile(r"\]\(\s*(<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)")
+REF_DEF = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]+\]:\s*(<[^>\n]*>|\S+)")
+SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 Milestone = tuple[str, str, str]  # (number, workstream, directory)
 
@@ -250,6 +262,94 @@ def check_gates(root: str, tree: list[str], head: str | None = None) -> list[str
     return problems
 
 
+def iter_relative_links(text: str) -> list[tuple[int, str]]:
+    """Return (1-based line, raw target) for relative Markdown links outside code."""
+    found: list[tuple[int, str]] = []
+    fence_char = ""
+    fence_len = 0
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if fence_char:
+            close = FENCE_CLOSE.match(line)
+            if close and close.group(1)[0] == fence_char and len(close.group(1)) >= fence_len:
+                fence_char, fence_len = "", 0
+            continue
+        opened = FENCE_OPEN.match(line)
+        if opened:
+            marker = opened.group(1) or opened.group(2)
+            fence_char, fence_len = marker[0], len(marker)
+            continue
+        cleaned = INLINE_CODE.sub("", line)
+        targets = [m.group(1) for m in INLINE_LINK.finditer(cleaned)]
+        ref = REF_DEF.match(cleaned)
+        if ref:
+            targets.append(ref.group(1))
+        for raw in targets:
+            target = raw[1:-1] if raw.startswith("<") and raw.endswith(">") else raw
+            target = target.strip()
+            if not target or target.startswith(("#", "/")) or SCHEME.match(target):
+                continue
+            found.append((lineno, target))
+    return found
+
+
+def missing_tree_paths(root: str, head: str, paths: set[str]) -> set[str]:
+    """Paths in PATHS that exist as neither a file nor a directory in HEAD."""
+    if not paths:
+        return set()
+    ordered = sorted(paths)
+    done = subprocess.run(
+        ["git", "-C", root, "cat-file", "--batch-check"],
+        input="".join(f"{head}:{p}\n" for p in ordered),
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"git cat-file --batch-check: {done.stderr.strip()}")
+    answers = done.stdout.splitlines()
+    return {p for p, ans in zip(ordered, answers) if ans.split()[1:2] not in (["blob"], ["tree"])}
+
+
+def check_open_milestone_links(root: str, tree: list[str], head: str | None = None) -> list[str]:
+    readmes = [path for path in tree if OPEN_MILESTONE_README.match(path)]
+    if not readmes:
+        return []
+    if head:
+        texts = git_read_blobs(root, head, readmes)
+    else:
+        texts = {}
+        for path in readmes:
+            with open(os.path.join(root, path), encoding="utf-8-sig") as handle:
+                texts[path] = handle.read()
+
+    problems: list[str] = []
+    pending: list[tuple[str, int, str, str]] = []
+    for path in readmes:
+        base_dir = posixpath.dirname(path)
+        for lineno, raw in iter_relative_links(texts[path]):
+            without_frag = raw.split("#", 1)[0].split("?", 1)[0]
+            decoded = urllib.parse.unquote(without_frag).rstrip("/")
+            if not decoded:
+                continue
+            resolved = posixpath.normpath(posixpath.join(base_dir, decoded))
+            if resolved == ".." or resolved.startswith("../"):
+                problems.append(f"{path}:{lineno} -> {raw} (escapes repository root)")
+                continue
+            if resolved == ".":
+                continue
+            pending.append((path, lineno, raw, resolved))
+
+    if head:
+        missing = missing_tree_paths(root, head, {resolved for _, _, _, resolved in pending})
+        for path, lineno, raw, resolved in pending:
+            if resolved in missing:
+                problems.append(f"{path}:{lineno} -> {raw} (missing target {resolved})")
+    else:
+        for path, lineno, raw, resolved in pending:
+            if not os.path.exists(os.path.join(root, resolved)):
+                problems.append(f"{path}:{lineno} -> {raw} (missing target {resolved})")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -278,10 +378,11 @@ def main() -> int:
         duplicates, notes = check_duplicates(root, args.base, tree, head=args.head)
         task_problems = check_task_ids(root, tree, head=args.head)
         gate_problems = check_gates(root, tree, head=args.head)
+        link_problems = check_open_milestone_links(root, tree, head=args.head)
     except RuntimeError as err:
         print(f"pm-board-validate: {err}", file=sys.stderr)
         return 2
-    problems = duplicates + task_problems + gate_problems
+    problems = duplicates + task_problems + gate_problems + link_problems
     for note in notes:
         print(f"note: {note}", file=sys.stderr)
     for problem in problems:
