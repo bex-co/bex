@@ -1,6 +1,6 @@
 # w3 · m806 — `pg_similarity` on PostgreSQL 16–19, as Render's extension table now lists it
 
-**Worker:** worker3 **Goal:** managed PostgreSQL 16, 17, 18 and 19 carry `pg_similarity` in their bex operand images and admit it for the database owner, `pg_similarity` no longer blocks in-place upgrades to 16–18, and every document and Render parity ledger reflects the actual supported majors. **Status:** todo (t001–t003 done)
+**Worker:** worker3 **Goal:** managed PostgreSQL 16, 17, 18 and 19 carry `pg_similarity` in their bex operand images and admit it for the database owner, `pg_similarity` no longer blocks in-place upgrades to 16–18, and every document and Render parity ledger reflects the actual supported majors. **Status:** blocked (t001–t003 done; t004 waits for production pin carrying `90fdfd3006`)
 
 ## Tasks (in order)
 
@@ -40,8 +40,8 @@ Total: **8 tasks, ~4h45m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3/183](../done/183.md), filed by w3/m746 t006 on 2026-12-03 from `render.com/docs/postgresql-extensions` (hash `28ce94ebbf39`) and promoted 2026-12-06 by `/loopx w3`.
-- **Goal linkage:** managed Postgres is item 4 of the V0 roadmap (`.pm/GOAL.md`) and a core Render parity surface ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR018 § Managed Postgres](../../../docs/ADR018/managed-postgres.md), [ADR092](../../../docs/ADR092-postgres-extension-supply.md)).
+- **Source:** inbox note [w3/183](../../done/183.md), filed by w3/m746 t006 on 2026-12-03 from `render.com/docs/postgresql-extensions` (hash `28ce94ebbf39`) and promoted 2026-12-06 by `/loopx w3`.
+- **Goal linkage:** managed Postgres is item 4 of the V0 roadmap (`.pm/GOAL.md`) and a core Render parity surface ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR018 § Managed Postgres](../../../../docs/ADR018/managed-postgres.md), [ADR092](../../../../docs/ADR092-postgres-extension-supply.md)).
 - **Expected outcome:** owners on PostgreSQL 16–19 can `CREATE EXTENSION pg_similarity` and run similarity queries as on Render, and databases on 13–15 with `pg_similarity` installed can upgrade in place to 18 without dropping the extension first.
 - **Why now:** Render removed the "not available for PostgreSQL 16 or later" note on 2026-12-03, PGDG already provides `postgresql-{16,17,18}-similarity` for both architectures, and upstream has merged PG 19 compatibility — closing this gap removes both the extension divergence and an unnecessary upgrade blocker.
 - **Render parity task included:** tenant-visible across SQL/native clients, GraphQL `databaseExtensions.blocksUpgradeDatabase`, REST/GraphQL/MCP version upgrades, and Blueprints.
