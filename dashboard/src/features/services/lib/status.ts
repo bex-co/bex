@@ -190,6 +190,8 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     region: "region" in s ? s.region || null : null,
     sshAddress: "sshAddress" in s ? (s.sshAddress ?? null) : null,
     replicas: s.replicas ?? null,
+    runningInstances:
+      "runningInstances" in s ? (s.runningInstances ?? null) : null,
     revision: s.revision ?? null,
     plan: s.plan ?? null,
     runningPlan: "runningPlan" in s ? s.runningPlan || null : null,

@@ -930,6 +930,16 @@ const deServices: Record<string, TranslationEntry> = {
       "bex skaliert die Anzahl der Instanzen für diesen Service innerhalb des Bereichs, den du angibst.",
     description: "Autoscaling instances range-slider section description",
   },
+  "services.scalingRunningInstances_one": {
+    message: "Aktuell aktiv: {count} Instanz",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
+  "services.scalingRunningInstances_other": {
+    message: "Aktuell aktiv: {count} Instanzen",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
   "services.scalingCPUTitle": {
     message: "Ziel-CPU-Auslastung",
     description: "Autoscaling CPU metric section heading",

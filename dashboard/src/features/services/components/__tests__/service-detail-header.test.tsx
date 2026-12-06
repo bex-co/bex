@@ -786,18 +786,31 @@ describe("ServiceDetailHeader", () => {
   // when no release has gone live (a failed first build).
   it.each([
     ["running", {}, "2"],
+    // w10/m802: live autoscaled service shows runningInstances (4) rather than manual replicas (1).
+    ["autoscaled running", { replicas: 1, runningInstances: 4 }, "4"],
+    // Live service with 0 ready pods reports 0 rather than falling back to manual replicas.
+    ["running with 0 ready pods", { replicas: 2, runningInstances: 0 }, "0"],
     [
       "suspended",
-      { suspended: true, phase: "Hibernated" },
+      { suspended: true, phase: "Hibernated", runningInstances: 0 },
       "0 (2 when resumed)",
     ],
-    ["sleeping", { phase: "Hibernated", plan: "free" }, "0 (2 when awake)"],
+    [
+      "sleeping",
+      { phase: "Hibernated", plan: "free", runningInstances: 0 },
+      "0 (2 when awake)",
+    ],
     // A paid service never sleeps, so no wake is promised.
-    ["parked paid", { phase: "Hibernated" }, "0"],
-    ["never-live", { phase: "Failed", revision: "" }, "0"],
+    ["parked paid", { phase: "Hibernated", runningInstances: 0 }, "0"],
+    ["never-live", { phase: "Failed", revision: "", runningInstances: 0 }, "0"],
     [
       "never-live suspended",
-      { suspended: true, phase: "Hibernated", revision: "" },
+      {
+        suspended: true,
+        phase: "Hibernated",
+        revision: "",
+        runningInstances: 0,
+      },
       "0",
     ],
   ] as const)(

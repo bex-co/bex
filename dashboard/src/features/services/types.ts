@@ -104,6 +104,13 @@ export interface ServiceView {
   /** Copy-ready Render-compatible raw OpenSSH target, or null when unavailable. */
   sshAddress: string | null;
   replicas: number | null;
+  /**
+   * Live ready instance count for Deployment-backed services (includes
+   * autoscaled pods; 0 when suspended/sleeping/unserved; null for static_site
+   * and cron_job or when unselected on list rows). Distinct from manual
+   * `replicas` (`spec.replicas`, w10/m802).
+   */
+  runningInstances?: number | null;
   revision: string | null;
   /** Render's plan spelling (e.g. "pro_plus"), or null for an untiered App. */
   plan: string | null;

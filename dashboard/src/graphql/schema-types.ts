@@ -7184,6 +7184,7 @@ export type Service = {
   revision: Maybe<Scalars['String']['output']>;
   rootDir: Maybe<Scalars['String']['output']>;
   routes: Maybe<Array<Maybe<StaticRoute>>>;
+  runningInstances: Maybe<Scalars['Int']['output']>;
   runningPlan: Maybe<Scalars['String']['output']>;
   runs: Maybe<Array<Maybe<CronRun>>>;
   runtime: Maybe<Scalars['String']['output']>;

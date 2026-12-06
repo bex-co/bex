@@ -99,6 +99,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
               <AutoscalingSection
                 autoscaling={autoscaling}
                 instances={service.replicas ?? 1}
+                runningInstances={service.runningInstances ?? null}
                 plan={service.plan}
                 runningPlan={service.runningPlan}
                 workspacePlan={currentWorkspace?.plan}

@@ -925,6 +925,21 @@ const ptServices: Record<string, TranslationEntry> = {
       "O bex ajusta o número de instâncias deste serviço dentro do intervalo que você especificar.",
     description: "Autoscaling instances range-slider section description",
   },
+  "services.scalingRunningInstances_one": {
+    message: "Em execução: {count} instância",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
+  "services.scalingRunningInstances_many": {
+    message: "Em execução: {count} de instâncias",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
+  "services.scalingRunningInstances_other": {
+    message: "Em execução: {count} instâncias",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
   "services.scalingCPUTitle": {
     message: "Utilização de CPU alvo",
     description: "Autoscaling CPU metric section heading",

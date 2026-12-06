@@ -38,6 +38,7 @@ function service(undeployedChanges: boolean): ServerQuery["server"] {
     sshAddress: null,
     phase: "Running",
     replicas: 1,
+    runningInstances: 1,
     revision: "live-v1",
     plan: null,
     runningPlan: null,

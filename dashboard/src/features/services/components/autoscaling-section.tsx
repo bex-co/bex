@@ -206,13 +206,16 @@ function RangeSliderInput({
 export function AutoscalingSection({
   autoscaling: as,
   instances = 1,
+  runningInstances = null,
   plan,
   runningPlan,
   workspacePlan,
 }: {
   autoscaling: UseAutoscalingResult;
-  /** The service's instance count: a first enable scales from it. */
+  /** The service's manual instance count: a first enable scales from it. */
   instances?: number;
+  /** Live ready instance count reported by the operator while autoscaling runs (w10/m802). */
+  runningInstances?: number | null;
   /** Saved compute plan (`spec.tier`); Render offers autoscaling on paid plans only. */
   plan?: string | null;
   /** Running compute plan (`App.RunningTier`), distinct during a save-only plan change. */
@@ -458,13 +461,25 @@ export function AutoscalingSection({
           <div className="space-y-8">
             {/* Number of Instances */}
             <div className="space-y-3">
-              <div>
-                <p className="text-sm font-medium">
-                  {t("services.scalingInstancesTitle")}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {t("services.scalingInstancesHint")}
-                </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <p className="text-sm font-medium">
+                    {t("services.scalingInstancesTitle")}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {t("services.scalingInstancesHint")}
+                  </p>
+                </div>
+                {runningInstances != null && (
+                  <span
+                    data-testid="autoscaling-running-instances"
+                    className="text-xs font-medium tabular-nums text-muted-foreground"
+                  >
+                    {t("services.scalingRunningInstances", {
+                      count: runningInstances,
+                    })}
+                  </span>
+                )}
               </div>
               <RangeSliderInput
                 min={INSTANCE_MIN}

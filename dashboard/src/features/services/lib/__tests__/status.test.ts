@@ -131,6 +131,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     sshAddress: null,
     phase: "Running",
     replicas: 1,
+    runningInstances: null,
     revision: null,
     plan: null,
     runningPlan: null,
@@ -329,6 +330,7 @@ describe("toServiceView", () => {
       undeployedChangesReason: undefined,
       servingImage: null,
       replicas: 1,
+      runningInstances: null,
       revision: "abc123",
       plan: null,
       runningPlan: null,
@@ -387,6 +389,21 @@ describe("toServiceView", () => {
 
   it("carries the plan through when the wire Service has one", () => {
     expect(toServiceView(node({ plan: "pro_plus" })).plan).toBe("pro_plus");
+  });
+
+  it("carries runningInstances through from server(id), including 0 (w10/m802)", () => {
+    expect(
+      toServiceView(server({ replicas: 1, runningInstances: 4 }))
+        .runningInstances,
+    ).toBe(4);
+    expect(
+      toServiceView(server({ replicas: 2, runningInstances: 0 }))
+        .runningInstances,
+    ).toBe(0);
+    expect(
+      toServiceView(server({ replicas: 1, runningInstances: null }))
+        .runningInstances,
+    ).toBeNull();
   });
 
   it("keeps server runtime/region/update facts and normalizes an omitted region", () => {

@@ -896,6 +896,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "bex 将在你指定的范围内自动调整此服务的实例数量。",
     description: "Autoscaling instances range-slider section description",
   },
+  "services.scalingRunningInstances_other": {
+    message: "当前运行：{count} 个实例",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
   "services.scalingCPUTitle": {
     message: "CPU 使用率目标",
     description: "Autoscaling CPU metric section heading",

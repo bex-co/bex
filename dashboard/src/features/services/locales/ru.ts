@@ -924,6 +924,26 @@ const ruServices: Record<string, TranslationEntry> = {
       "bex масштабирует количество инстансов этого сервиса в заданном вами диапазоне.",
     description: "Autoscaling instances range-slider section description",
   },
+  "services.scalingRunningInstances_one": {
+    message: "Сейчас запущен: {count} инстанс",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
+  "services.scalingRunningInstances_few": {
+    message: "Сейчас запущено: {count} инстанса",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
+  "services.scalingRunningInstances_many": {
+    message: "Сейчас запущено: {count} инстансов",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
+  "services.scalingRunningInstances_other": {
+    message: "Сейчас запущено: {count} инстанса",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
   "services.scalingCPUTitle": {
     message: "Целевая загрузка CPU",
     description: "Autoscaling CPU metric section heading",

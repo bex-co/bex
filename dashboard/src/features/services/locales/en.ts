@@ -920,6 +920,16 @@ const enServices: Record<string, TranslationEntry> = {
       "bex scales the number of instances for this service within the range you specify.",
     description: "Autoscaling instances range-slider section description",
   },
+  "services.scalingRunningInstances_one": {
+    message: "Currently running: {count} instance",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
+  "services.scalingRunningInstances_other": {
+    message: "Currently running: {count} instances",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
   "services.scalingCPUTitle": {
     message: "Target CPU Utilization",
     description: "Autoscaling CPU metric section heading",

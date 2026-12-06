@@ -430,4 +430,72 @@ describe("AutoscalingSection's confirmations (w4/m696)", () => {
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
     expect(as.save).not.toHaveBeenCalled();
   });
+
+  // w10/m802: surface live running instance count beside the configured min–max
+  // range while keeping first-enable seeding on manual `instances`.
+  it("shows live runningInstances beside the min–max controls when autoscaling is enabled", () => {
+    const as = running({ minInstances: 1, maxInstances: 6 });
+    const { rerender } = render(
+      <AutoscalingSection
+        autoscaling={as}
+        instances={1}
+        runningInstances={4}
+        plan="starter"
+      />,
+    );
+    expect(
+      screen.getByTestId("autoscaling-running-instances"),
+    ).toHaveTextContent("Currently running: 4 instances");
+
+    rerender(
+      <AutoscalingSection
+        autoscaling={as}
+        instances={1}
+        runningInstances={1}
+        plan="starter"
+      />,
+    );
+    expect(
+      screen.getByTestId("autoscaling-running-instances"),
+    ).toHaveTextContent("Currently running: 1 instance");
+
+    rerender(
+      <AutoscalingSection
+        autoscaling={as}
+        instances={1}
+        runningInstances={null}
+        plan="starter"
+      />,
+    );
+    expect(
+      screen.queryByTestId("autoscaling-running-instances"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("seeds first-enable min/max from manual instances rather than runningInstances", async () => {
+    const as = neverConfigured();
+    render(
+      <AutoscalingSection
+        autoscaling={as}
+        instances={2}
+        runningInstances={5}
+        plan="starter"
+      />,
+    );
+    expect(
+      screen.queryByTestId("autoscaling-running-instances"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Autoscaling off" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Enable Autoscaling?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enable" }));
+    expect(as.save).toHaveBeenCalledWith({
+      minInstances: 2,
+      maxInstances: 4,
+      targetCPUPercent: 60,
+      targetMemoryPercent: 60,
+    });
+  });
 });

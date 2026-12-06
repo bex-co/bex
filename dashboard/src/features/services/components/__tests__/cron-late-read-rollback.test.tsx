@@ -157,6 +157,7 @@ const link = new ApolloLink(
               sshAddress: "",
               phase: "Running",
               replicas: 1,
+              runningInstances: null,
               revision: "rev-1",
               plan: "free",
               runningPlan: "free",

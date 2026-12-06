@@ -921,6 +921,11 @@ const koServices: Record<string, TranslationEntry> = {
     message: "bex는 지정한 범위 안에서 이 서비스의 인스턴스 수를 조정합니다.",
     description: "Autoscaling instances range-slider section description",
   },
+  "services.scalingRunningInstances_other": {
+    message: "현재 실행 중: 인스턴스 {count}개",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
   "services.scalingCPUTitle": {
     message: "목표 CPU 사용률",
     description: "Autoscaling CPU metric section heading",

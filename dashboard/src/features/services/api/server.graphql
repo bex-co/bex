@@ -63,6 +63,10 @@ query Server($id: String!) {
     sshAddress
     phase
     replicas
+    # runningInstances is the live ready instance count for Deployment-backed
+    # services (autoscaled count included; 0 when suspended/sleeping/unserved;
+    # null for static_site/cron_job). Distinct from manual `replicas` (w10/m802).
+    runningInstances
     revision
     plan
     # runningPlan is Render's plan spelling for the tier the instances currently

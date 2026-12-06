@@ -923,6 +923,11 @@ const jaServices: Record<string, TranslationEntry> = {
       "bex は、指定した範囲内でこのサービスのインスタンス数を調整します。",
     description: "Autoscaling instances range-slider section description",
   },
+  "services.scalingRunningInstances_other": {
+    message: "現在実行中: {count} 個のインスタンス",
+    description:
+      "Autoscaling card indicator showing the live running instance count (w10/m802)",
+  },
   "services.scalingCPUTitle": {
     message: "目標 CPU 使用率",
     description: "Autoscaling CPU metric section heading",

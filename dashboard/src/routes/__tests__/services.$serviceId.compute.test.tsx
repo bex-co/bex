@@ -915,7 +915,9 @@ describe("ServiceComputePage disk-backed service (w4/753)", () => {
     });
     renderCompute();
 
-    expect(await screen.findByTestId("scaling-disk-notice")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("scaling-disk-notice"),
+    ).toBeInTheDocument();
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
     ).toEqual(["Compute"]);
@@ -1053,5 +1055,28 @@ describe("ServiceComputePage save-only runningPlan parity (w6/m795)", () => {
     expect(manualLoading).toHaveTextContent(
       "This service is still running a single Free instance. Deploy the saved compute plan to scale to multiple instances.",
     );
+  });
+});
+
+// w10/m802: ServiceComputePage threads service.runningInstances into AutoscalingSection
+// so an autoscaled service shows its live pod count beside the min–max range.
+describe("ServiceComputePage live autoscaled runningInstances (w10/m802)", () => {
+  it("displays runningInstances (4) in AutoscalingSection while manual replicas is 1", async () => {
+    serverState.service = svc({
+      id: "srv-auto",
+      type: "web_service",
+      plan: "starter",
+      replicas: 1,
+      runningInstances: 4,
+    });
+    autoscalingState.enabled = true;
+    autoscalingState.minInstances = 1;
+    autoscalingState.maxInstances = 6;
+    autoscalingState.targetCPUPercent = 60;
+    renderCompute("srv-auto");
+
+    expect(
+      await screen.findByTestId("autoscaling-running-instances"),
+    ).toHaveTextContent("Currently running: 4 instances");
   });
 });

@@ -1069,12 +1069,16 @@ function ConnectCodeRow({
 /**
  * What runs now, as the instances API and Metrics count it: none before a
  * first release goes live, and none while suspended or asleep, with the count
- * it returns to (w4/547).
+ * it returns to (w4/547). While live, prefer the operator-reported running
+ * instance count so autoscaled services show their real pod count rather than
+ * the stale manual `spec.replicas` (w10/m802).
  */
 function instancesFact(service: ServiceView, t: Translate): string {
   if (service.replicas == null) return "—";
   if (!hasServed(service)) return "0";
-  if (runsInstances(service)) return String(service.replicas);
+  if (runsInstances(service)) {
+    return String(service.runningInstances ?? service.replicas);
+  }
   const n = String(service.replicas);
   if (service.suspended) return t("services.instancesSuspended", { n });
   return isSleeping(service) ? t("services.instancesSleeping", { n }) : "0";
