@@ -22,12 +22,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -199,14 +202,39 @@ func (r *RegistryConfig) listTags(ctx context.Context, escapedRepo, repo string)
 // still uploading, w3/m807).
 var errSnapshotNotReady = errors.New("registry: no snapshot image yet")
 
-// isSnapshotPending reports whether err indicates the sandbox's snapshot image
-// has not landed in the registry yet (404 repository or missing snap-gen tag).
+// isSnapshotPending reports whether err keeps a freeze-first snapshot wait
+// polling (w3/m807): the snapshot image has not landed in the registry yet,
+// or the registry could not answer whether it has. A 404 repository, a
+// repository with no snap-gen<N> tag yet, a throttled registry (429), a
+// failing one (5xx) and a transport-level failure all may clear while the
+// commit Job is still pushing, so the wait rides them out within its bound,
+// as the sibling registry reads do. Definitive refusals (any other 4xx, bad
+// credentials, malformed answers, a listed tag whose manifest is gone) fail
+// fast instead.
 func isSnapshotPending(err error) bool {
 	if errors.Is(err, errSnapshotNotReady) {
 		return true
 	}
 	var re *registryError
-	return errors.As(err, &re) && re.status == http.StatusNotFound
+	if errors.As(err, &re) {
+		return re.status == http.StatusNotFound ||
+			re.status == http.StatusTooManyRequests ||
+			re.status >= 500
+	}
+	// Past the tag listing the snapshot is read through go-containerregistry:
+	// a throttled or failing manifest read waits like a throttled or failing
+	// listing, while a manifest missing under its listed tag is an
+	// inconsistency that fails fast.
+	var terr *transport.Error
+	if errors.As(err, &terr) {
+		return terr.StatusCode == http.StatusTooManyRequests || terr.StatusCode >= 500
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr)
 }
 
 // newestSnapshot is the repository of the sandbox whose substrate id is ref

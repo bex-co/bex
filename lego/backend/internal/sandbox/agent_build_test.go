@@ -530,3 +530,108 @@ func TestCommitAgentBuildFailsFastWhenFreezeFirstPushFails(t *testing.T) {
 		t.Fatalf("expected ErrAgentSandboxPaused naming errored sandbox, got %v", err)
 	}
 }
+
+// A throttled or failing registry (429/5xx) or a dropped connection while a
+// freeze-first commit Job is still pushing must not fail the build commit: the
+// wait rides it out within agentBuildCommitTimeout, as a 404 does, and fails
+// fast only on a definitive refusal. The first two tag polls answer 503
+// before the delayed push lands.
+func TestCommitAgentBuildWaitsOutATransientRegistry(t *testing.T) {
+	prevPoll, prevStart := agentBuildCommitPoll, agentBuildPauseStart
+	agentBuildCommitPoll, agentBuildPauseStart = time.Millisecond, time.Minute
+	t.Cleanup(func() { agentBuildCommitPoll, agentBuildPauseStart = prevPoll, prevStart })
+
+	regHandler := registry.New()
+	var tagReads, throttled int
+	var mu sync.Mutex
+	img, err := random.Image(512, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDigest, err := img.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var sink *httptest.Server
+	sink = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/tags/list") {
+			mu.Lock()
+			tagReads++
+			read := tagReads
+			mu.Unlock()
+			if read <= 2 {
+				mu.Lock()
+				throttled++
+				mu.Unlock()
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if read == 3 {
+				host := strings.TrimPrefix(sink.URL, "http://")
+				ref, err := name.ParseReference(host + "/snapshots/tea-a-sandbox/builder-ff-transient-sandbox:snap-gen2")
+				if err != nil {
+					t.Errorf("parse ref: %v", err)
+				} else if err := remote.Write(ref, img); err != nil {
+					t.Errorf("write delayed snapshot: %v", err)
+				}
+			}
+		}
+		regHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(sink.Close)
+
+	buildID := ids.New(ids.AgentRepoEnvironmentBuild)
+	state := "Running"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes/builder-ff-transient":
+			sb := osSandbox{ID: "builder-ff-transient", Metadata: map[string]string{
+				metadataOwner: "system", metadataWorkspace: "tea-a", metadataRegime: metadataSandboxRegime,
+				metadataNetworkPolicy: string(NetworkPolicyDenyAll), agentsession.LabelSession: buildID,
+			}}
+			sb.Status.State = state
+			_ = json.NewEncoder(w).Encode(sb)
+		case r.Method == http.MethodPost && r.URL.Path == "/sandboxes/builder-ff-transient/pause":
+			state = "Paused"
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	secret := []byte("exec-secret")
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "event: exit\ndata: {\"exit_code\":0}\n\n")
+	}))
+	t.Cleanup(gateway.Close)
+
+	config := RegistryConfig{BaseURL: sink.URL, Prefix: DefaultSnapshotRepoPrefix}
+	svc := &Service{
+		Base:          &core.Base{},
+		Client:        NewClient(upstream.URL),
+		Exec:          &ExecConfig{Secret: secret, GatewayURL: gateway.URL, Client: gateway.Client()},
+		Images:        &Images{Registry: config, Reaper: &RegistryReaper{RegistryConfig: config}},
+		SessionEgress: &fakeSessionEgress{},
+	}
+	got, err := NewAgentSessionLifecycle(svc).CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff-transient")
+	if err != nil {
+		t.Fatalf("CommitAgentBuildSandbox failed on a transient registry: %v", err)
+	}
+	if got.Digest != wantDigest.String() {
+		t.Fatalf("digest = %q, want %q", got.Digest, wantDigest.String())
+	}
+	mu.Lock()
+	reads, blocks := tagReads, throttled
+	mu.Unlock()
+	if blocks != 2 {
+		t.Fatalf("expected exactly 2 throttled tag polls, got %d", blocks)
+	}
+	if reads < 3 {
+		t.Fatalf("expected the wait to poll past the throttled reads, got %d tag reads", reads)
+	}
+}
