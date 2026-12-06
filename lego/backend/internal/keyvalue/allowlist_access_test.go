@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -311,4 +312,217 @@ func cidrsOf(t *testing.T, list any, field string) []string {
 		out = append(out, item.(string))
 	}
 	return out
+}
+
+// TestCreateExposureMatrixAcrossSurfaces pins w9/m798 (w31/013): REST
+// POST /v1/key-value, GraphQL createKeyValue, and MCP create_key_value all
+// resolve omitted public through CreateExposure so a non-empty allowlist
+// enables external access with its rules preserved, omitted/empty stays
+// private, explicit public:false forces private, and explicit public:true with
+// [] creates an unrestricted public store.
+func TestCreateExposureMatrixAcrossSurfaces(t *testing.T) {
+	on, off := true, false
+	rule := core.IPAllowListEntry{CIDRBlock: "203.0.113.7/32", Description: "office"}
+	unrestricted := []string{"0.0.0.0/0", "::/0"}
+
+	type matrixCase struct {
+		name       string
+		public     *bool
+		setAllow   bool
+		entries    []core.IPAllowListEntry
+		wantPublic bool
+		wantCIDRs  []string
+		wantDesc   string // expected description on entry 0 when entries-carrying surface is used
+	}
+	cases := []matrixCase{
+		{"omitted public + omitted allowlist", nil, false, nil, false, []string{}, ""},
+		{"omitted public + empty allowlist", nil, true, []core.IPAllowListEntry{}, false, []string{}, ""},
+		{"omitted public + nonempty allowlist", nil, true, []core.IPAllowListEntry{rule}, true, []string{rule.CIDRBlock}, rule.Description},
+		{"explicit false + nonempty allowlist", &off, true, []core.IPAllowListEntry{rule}, false, []string{}, ""},
+		{"explicit true + empty allowlist", &on, true, []core.IPAllowListEntry{}, true, unrestricted, ""},
+	}
+
+	adapters := []struct {
+		name      string
+		keepsDesc bool
+		run       func(t *testing.T, svc *Service, schema graphql.Schema, call func(string, map[string]any) map[string]any, tc matrixCase, dryRun bool) (id string, gotPublic bool, gotCIDRs []string, gotDesc string)
+	}{
+		{
+			name:      "REST",
+			keepsDesc: true,
+			run: func(t *testing.T, svc *Service, _ graphql.Schema, _ func(string, map[string]any) map[string]any, tc matrixCase, dryRun bool) (string, bool, []string, string) {
+				body := map[string]any{"name": "kv-rest", "plan": "free", "dryRun": dryRun}
+				if tc.public != nil {
+					body["public"] = *tc.public
+				}
+				if tc.setAllow {
+					body["ipAllowList"] = tc.entries
+				}
+				payload, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w := serveREST(svc, http.MethodPost, "/v1/key-value", string(payload))
+				wantStatus := http.StatusCreated
+				if dryRun {
+					wantStatus = http.StatusOK
+				}
+				if w.Code != wantStatus {
+					t.Fatalf("POST /v1/key-value = %d: %s", w.Code, w.Body.String())
+				}
+				var got renderKeyValue
+				if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+					t.Fatal(err)
+				}
+				var desc string
+				if len(got.IPAllowList) > 0 {
+					desc = got.IPAllowList[0].Description
+				}
+				return got.ID, len(got.IPAllowList) > 0, core.AllowListCIDRs(got.IPAllowList), desc
+			},
+		},
+		{
+			name:      "GraphQL ipAllowList",
+			keepsDesc: false,
+			run: func(t *testing.T, _ *Service, schema graphql.Schema, _ func(string, map[string]any) map[string]any, tc matrixCase, dryRun bool) (string, bool, []string, string) {
+				vars := map[string]any{"dryRun": dryRun}
+				var decls, args []string
+				decls = append(decls, "$dryRun: Boolean")
+				args = append(args, `name: "kv-gql"`, `plan: "free"`, `dryRun: $dryRun`)
+				if tc.public != nil {
+					decls = append(decls, "$public: Boolean")
+					args = append(args, "public: $public")
+					vars["public"] = *tc.public
+				}
+				if tc.setAllow {
+					decls = append(decls, "$allow: [String]")
+					args = append(args, "ipAllowList: $allow")
+					vars["allow"] = core.AllowListCIDRs(tc.entries)
+				}
+				q := fmt.Sprintf("mutation(%s) { createKeyValue(%s) { id public ipAllowListEntries { cidrBlock description } } }",
+					strings.Join(decls, ", "), strings.Join(args, ", "))
+				res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: q, VariableValues: vars})
+				if len(res.Errors) > 0 {
+					t.Fatalf("GraphQL createKeyValue errors: %v", res.Errors)
+				}
+				got := res.Data.(map[string]any)["createKeyValue"].(map[string]any)
+				return got["id"].(string), got["public"].(bool), cidrsOf(t, got["ipAllowListEntries"], "cidrBlock"), ""
+			},
+		},
+		{
+			name:      "GraphQL ipAllowListEntries",
+			keepsDesc: true,
+			run: func(t *testing.T, _ *Service, schema graphql.Schema, _ func(string, map[string]any) map[string]any, tc matrixCase, dryRun bool) (string, bool, []string, string) {
+				vars := map[string]any{"dryRun": dryRun}
+				var decls, args []string
+				decls = append(decls, "$dryRun: Boolean")
+				args = append(args, `name: "kv-gqle"`, `plan: "free"`, `dryRun: $dryRun`)
+				if tc.public != nil {
+					decls = append(decls, "$public: Boolean")
+					args = append(args, "public: $public")
+					vars["public"] = *tc.public
+				}
+				if tc.setAllow {
+					decls = append(decls, "$entries: [IPAllowListEntryInput!]")
+					args = append(args, "ipAllowListEntries: $entries")
+					rawEntries := make([]map[string]any, len(tc.entries))
+					for i, e := range tc.entries {
+						rawEntries[i] = map[string]any{"cidrBlock": e.CIDRBlock, "description": e.Description}
+					}
+					vars["entries"] = rawEntries
+				}
+				q := fmt.Sprintf("mutation(%s) { createKeyValue(%s) { id public ipAllowListEntries { cidrBlock description } } }",
+					strings.Join(decls, ", "), strings.Join(args, ", "))
+				res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: q, VariableValues: vars})
+				if len(res.Errors) > 0 {
+					t.Fatalf("GraphQL createKeyValue errors: %v", res.Errors)
+				}
+				got := res.Data.(map[string]any)["createKeyValue"].(map[string]any)
+				var desc string
+				if entries, _ := got["ipAllowListEntries"].([]any); len(entries) > 0 {
+					desc, _ = entries[0].(map[string]any)["description"].(string)
+				}
+				return got["id"].(string), got["public"].(bool), cidrsOf(t, got["ipAllowListEntries"], "cidrBlock"), desc
+			},
+		},
+		{
+			name:      "MCP ipAllowList",
+			keepsDesc: false,
+			run: func(t *testing.T, _ *Service, _ graphql.Schema, call func(string, map[string]any) map[string]any, tc matrixCase, dryRun bool) (string, bool, []string, string) {
+				args := map[string]any{"name": "kv-mcp", "plan": "free", "dryRun": dryRun}
+				if tc.public != nil {
+					args["public"] = *tc.public
+				}
+				if tc.setAllow {
+					args["ipAllowList"] = core.AllowListCIDRs(tc.entries)
+				}
+				got := call("create_key_value", args)
+				cidrs := cidrsOf(t, got["ipAllowList"], "cidrBlock")
+				return got["id"].(string), len(cidrs) > 0, cidrs, ""
+			},
+		},
+		{
+			name:      "MCP ipAllowListEntries",
+			keepsDesc: true,
+			run: func(t *testing.T, _ *Service, _ graphql.Schema, call func(string, map[string]any) map[string]any, tc matrixCase, dryRun bool) (string, bool, []string, string) {
+				args := map[string]any{"name": "kv-mcpe", "plan": "free", "dryRun": dryRun}
+				if tc.public != nil {
+					args["public"] = *tc.public
+				}
+				if tc.setAllow {
+					args["ipAllowListEntries"] = tc.entries
+				}
+				got := call("create_key_value", args)
+				cidrs := cidrsOf(t, got["ipAllowList"], "cidrBlock")
+				var desc string
+				if entries, _ := got["ipAllowList"].([]any); len(entries) > 0 {
+					desc, _ = entries[0].(map[string]any)["description"].(string)
+				}
+				return got["id"].(string), len(cidrs) > 0, cidrs, desc
+			},
+		},
+	}
+
+	for _, ad := range adapters {
+		for _, tc := range cases {
+			for _, dryRun := range []bool{true, false} {
+				mode := "real"
+				if dryRun {
+					mode = "dryRun"
+				}
+				t.Run(ad.name+"/"+tc.name+"/"+mode, func(t *testing.T) {
+					svc, cl := newService()
+					schema, err := kvGQLSchema(svc)
+					if err != nil {
+						t.Fatal(err)
+					}
+					call, cleanup := kvMCPClient(t, svc)
+					defer cleanup()
+
+					createdID, gotPublic, gotCIDRs, gotDesc := ad.run(t, svc, schema, call, tc, dryRun)
+					if gotPublic != tc.wantPublic {
+						t.Errorf("public = %v, want %v", gotPublic, tc.wantPublic)
+					}
+					if !reflect.DeepEqual(gotCIDRs, tc.wantCIDRs) {
+						t.Errorf("ipAllowList = %#v, want %#v", gotCIDRs, tc.wantCIDRs)
+					}
+					if ad.keepsDesc && tc.wantDesc != "" && gotDesc != tc.wantDesc {
+						t.Errorf("description = %q, want %q", gotDesc, tc.wantDesc)
+					}
+					if !dryRun {
+						var stored appv1alpha1.KeyValue
+						if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: createdID}, &stored); err != nil {
+							t.Fatalf("get stored CR %s: %v", createdID, err)
+						}
+						if stored.Spec.Public != tc.wantPublic {
+							t.Errorf("stored Spec.Public = %v, want %v", stored.Spec.Public, tc.wantPublic)
+						}
+						if len(stored.Spec.IPAllowList) != len(tc.entries) {
+							t.Errorf("stored Spec.IPAllowList = %+v, want %d entries", stored.Spec.IPAllowList, len(tc.entries))
+						}
+					}
+				})
+			}
+		}
+	}
 }

@@ -18,9 +18,16 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/types/tiers"
@@ -127,4 +134,234 @@ func TestGenerateBlueprintRefusesALegacyFreeCron(t *testing.T) {
 		!strings.Contains(err.Error(), `service "nightly": a cron_job requires a paid plan`) {
 		t.Fatalf("GenerateBlueprint(legacy free cron) = %v, want the named paid-plan refusal", err)
 	}
+}
+
+// w9/m798 (w31/518): MCP create_web_service matches pinned render-mcp-server
+// (pkg/service/tools.go:206-210,300-310) by defaulting an omitted plan to
+// "free" for web_service (omitted or explicit type), without tripping the
+// paid-plan payment-method gate. Paid-only bex extensions (private_service,
+// background_worker), explicit plan:"starter", MCP create_cron_job, REST
+// POST /v1/services, and GraphQL createService keep defaulting to "starter".
+func TestMCPCreateWebServiceDefaultsOmittedPlanToFree(t *testing.T) {
+	newMCPClient := func(t *testing.T, svc *Service) (*mcp.ClientSession, func()) {
+		t.Helper()
+		srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+		svc.RegisterMCP(srv)
+		serverT, clientT := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(context.Background(), serverT, nil); err != nil {
+			t.Fatalf("server connect: %v", err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(context.Background(), clientT, nil)
+		if err != nil {
+			t.Fatalf("client connect: %v", err)
+		}
+		return cs, func() { _ = cs.Close() }
+	}
+
+	callTool := func(t *testing.T, cs *mcp.ClientSession, ctx context.Context, tool string, args map[string]any) (string, bool, string) {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s(%v): transport err: %v", tool, args, err)
+		}
+		var text string
+		if len(res.Content) > 0 {
+			if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+				text = tc.Text
+			}
+		}
+		if res.IsError {
+			return "", true, text
+		}
+		var out struct {
+			Service struct {
+				ServiceDetails struct {
+					Plan string `json:"plan"`
+				} `json:"serviceDetails"`
+			} `json:"service"`
+		}
+		raw, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatalf("%s: marshal structured content: %v", tool, err)
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%s: unmarshal structured content: %v", tool, err)
+		}
+		return out.Service.ServiceDetails.Plan, false, text
+	}
+
+	// Free-default cases on create_web_service (both dryRun:true and real create)
+	// resolve "free" and do NOT trip the paid-plan payment-method gate.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{
+			name: "omitted type docker",
+			args: map[string]any{"name": "w-docker", "repo": "https://github.com/acme/app", "runtime": "docker"},
+		},
+		{
+			name: "omitted type image",
+			args: map[string]any{"name": "w-image", "image": "nginx:1", "runtime": "image"},
+		},
+		{
+			name: "explicit web_service",
+			args: map[string]any{"name": "w-explicit", "type": "web_service", "image": "nginx:1", "runtime": "image"},
+		},
+		{
+			name: "whitespace padded web_service and blank plan",
+			args: map[string]any{"name": "w-pad", "type": "web_service", "plan": "   ", "image": "nginx:1", "runtime": "image"},
+		},
+	} {
+		for _, dryRun := range []bool{true, false} {
+			mode := "real"
+			if dryRun {
+				mode = "dryRun"
+			}
+			t.Run("free/"+tc.name+"/"+mode, func(t *testing.T) {
+				svc, _ := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
+				gate := &rejectingPaymentGate{}
+				svc.Payment = gate
+				cs, cleanup := newMCPClient(t, svc)
+				defer cleanup()
+
+				args := maps.Clone(tc.args)
+				args["dryRun"] = dryRun
+
+				// Call through the MCP server directly with a tenant identity so
+				// the payment-method gate would fire if the plan resolved paid.
+				req, err := (createWebServiceArgs{
+					Name:    strArg(args["name"]),
+					Type:    strArg(args["type"]),
+					Repo:    strArg(args["repo"]),
+					Image:   strArg(args["image"]),
+					Runtime: strArg(args["runtime"]),
+					Plan:    strArg(args["plan"]),
+					DryRun:  dryRun,
+				}).createRequest(paidGateContext())
+				if err != nil {
+					t.Fatalf("createRequest: %v", err)
+				}
+				v, err := svc.Create(paidGateContext(), req)
+				if err != nil {
+					t.Fatalf("svc.Create(%s): unexpected err=%v (gate calls=%v)", tc.name, err, gate.calls)
+				}
+				if v.Plan != "free" {
+					t.Fatalf("svc.Create(%s) plan = %q, want free", tc.name, v.Plan)
+				}
+				if len(gate.calls) != 0 {
+					t.Fatalf("svc.Create(%s) tripped payment gate: %v", tc.name, gate.calls)
+				}
+
+				// Also exercise the live MCP tool wire path for non-padded args
+				// (schema enum rejects whitespace-padded plan).
+				if strArg(args["plan"]) == "" {
+					if !dryRun {
+						args["name"] = strArg(args["name"]) + "-mcp"
+					}
+					plan, isErr, errText := callTool(t, cs, context.Background(), "create_web_service", args)
+					if isErr {
+						t.Fatalf("MCP create_web_service failed: %s", errText)
+					}
+					if plan != "free" {
+						t.Fatalf("MCP create_web_service plan = %q, want free", plan)
+					}
+				}
+			})
+		}
+	}
+
+	// Paid-default / explicit-starter controls across MCP create_web_service
+	// extensions, MCP create_cron_job, REST POST /v1/services, and GraphQL
+	// createService: all resolve "starter" and trip the payment gate.
+	for _, tc := range []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{
+			name: "MCP explicit starter",
+			tool: "create_web_service",
+			args: map[string]any{"name": "p-starter", "image": "nginx:1", "runtime": "image", "plan": "starter", "dryRun": true},
+		},
+		{
+			name: "MCP private_service omitted plan",
+			tool: "create_web_service",
+			args: map[string]any{"name": "p-pserv", "type": "private_service", "image": "nginx:1", "runtime": "image", "dryRun": true},
+		},
+		{
+			name: "MCP background_worker omitted plan",
+			tool: "create_web_service",
+			args: map[string]any{"name": "p-worker", "type": "background_worker", "image": "nginx:1", "runtime": "image", "dryRun": true},
+		},
+		{
+			name: "MCP create_cron_job omitted plan",
+			tool: "create_cron_job",
+			args: map[string]any{"name": "p-cron", "schedule": "0 * * * *", "image": "nginx:1", "runtime": "image", "dryRun": true},
+		},
+	} {
+		t.Run("starter/"+tc.name, func(t *testing.T) {
+			svc, _ := newService(nil)
+			cs, cleanup := newMCPClient(t, svc)
+			defer cleanup()
+			plan, isErr, errText := callTool(t, cs, context.Background(), tc.tool, tc.args)
+			if isErr {
+				t.Fatalf("%s failed: %s", tc.tool, errText)
+			}
+			if plan != "starter" {
+				t.Fatalf("%s plan = %q, want starter", tc.tool, plan)
+			}
+		})
+	}
+
+	t.Run("starter/REST POST /v1/services omitted plan", func(t *testing.T) {
+		svc, _ := newService(nil)
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		req := httptest.NewRequest(http.MethodPost, "/v1/services?dryRun=true", strings.NewReader(`{"name":"rest-web","type":"web_service","image":{"imagePath":"nginx:1"}}`))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /v1/services = %d: %s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			ServiceDetails struct {
+				Plan string `json:"plan"`
+			} `json:"serviceDetails"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.ServiceDetails.Plan != "starter" {
+			t.Fatalf("REST plan = %q, want starter", out.ServiceDetails.Plan)
+		}
+	})
+
+	t.Run("starter/GraphQL createService omitted plan", func(t *testing.T) {
+		svc, _ := newService(nil)
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: graphql.Fields{"ok": &graphql.Field{Type: graphql.Boolean}}}),
+			Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       context.Background(),
+			RequestString: `mutation { createService(name: "gql-web", image: "nginx:1", dryRun: true) { plan } }`,
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL createService errors: %v", res.Errors)
+		}
+		got := res.Data.(map[string]any)["createService"].(map[string]any)["plan"]
+		if got != "starter" {
+			t.Fatalf("GraphQL createService plan = %v, want starter", got)
+		}
+	})
+}
+
+func strArg(v any) string {
+	s, _ := v.(string)
+	return s
 }

@@ -1,17 +1,17 @@
 # w9 · m798 — MCP service & datastore creation contract parity
 
-**Worker:** worker9 **Goal:** restore Render MCP's `"free"` plan default on `create_web_service`, restore Render's `"required parameter not present: runtime"` refusal on `create_web_service` and `create_cron_job`, and unify Key Value `ipAllowList` external-exposure resolution across REST, MCP `create_key_value`, and GraphQL `createKeyValue`. **Status:** todo
+**Worker:** worker9 **Goal:** restore Render MCP's `"free"` plan default on `create_web_service`, restore Render's `"required parameter not present: runtime"` refusal on `create_web_service` and `create_cron_job`, and unify Key Value `ipAllowList` external-exposure resolution across REST, MCP `create_key_value`, and GraphQL `createKeyValue`. **Status:** todo (t001–t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Default omitted `plan` on MCP `create_web_service` (`web_service` only) to `"free"` matching Render MCP, and amend `ADR030 §8` + `ADR018` (`w31/518`) | 30m | — |
-| [t002](t002.md) | Restore Render's `"required parameter not present: runtime"` guard on MCP `create_web_service` and `create_cron_job` when no bex stand-in is present (`w31/525`) | 35m | — |
-| [t003](t003.md) | Unify `keyvalue.CreateExposure` across REST, MCP `create_key_value`, and GraphQL `createKeyValue` so non-empty `ipAllowList` enables external access when `public` is omitted, and amend `ADR021` (`w31/013`) | 40m | — |
-| [t004](t004.md) | Render parity | 25m | t001, t002, t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004 |
+| [t001](done/t001.md) | Default omitted `plan` on MCP `create_web_service` (`web_service` only) to `"free"` matching Render MCP, and amend `ADR030 §8` + `ADR018` (`w31/518`) — **DONE** | 30m | — |
+| [t002](done/t002.md) | Restore Render's `"required parameter not present: runtime"` guard on MCP `create_web_service` and `create_cron_job` when no bex stand-in is present (`w31/525`) — **DONE** | 35m | — |
+| [t003](done/t003.md) | Unify `keyvalue.CreateExposure` across REST, MCP `create_key_value`, and GraphQL `createKeyValue` so non-empty `ipAllowList` enables external access when `public` is omitted, and amend `ADR021` (`w31/013`) — **DONE** | 40m | — |
+| [t004](done/t004.md) | Render parity — **DONE** | 25m | t001, t002, t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004 |
 | [t007](t007.md) | Closeout | 10m | t005, t006 |
 
 Total: **7 tasks, about 3h05m**.

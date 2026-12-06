@@ -224,6 +224,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"dryRun": gqlutil.Arg(graphql.Boolean),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				allowList := core.AllowListOrCIDRs(
+					gqlutil.AllowList(p.Args["ipAllowListEntries"]), gqlutil.StringList(p.Args["ipAllowList"]))
 				return s.CreateKeyValue(p.Context, CreateKeyValueRequest{
 					Name:            p.Args["name"].(string),
 					OwnerID:         gqlutil.Str(p.Args, "ownerId"),
@@ -231,12 +233,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					Plan:            gqlutil.Str(p.Args, "plan"),
 					Region:          gqlutil.Str(p.Args, "region"),
 					StorageGB:       int32(gqlutil.Int(p.Args, "storageGB")),
-					Public:          gqlutil.Bool(p.Args, "public"),
+					Public:          CreateExposure(gqlutil.BoolPtr(p.Args, "public"), allowList),
 					MaxmemoryPolicy: gqlutil.Str(p.Args, "maxmemoryPolicy"),
 					PersistenceMode: gqlutil.Str(p.Args, "persistenceMode"),
-					IPAllowList: core.AllowListOrCIDRs(
-						gqlutil.AllowList(p.Args["ipAllowListEntries"]), gqlutil.StringList(p.Args["ipAllowList"])),
-					DryRun: gqlutil.Bool(p.Args, "dryRun"),
+					IPAllowList:     allowList,
+					DryRun:          gqlutil.Bool(p.Args, "dryRun"),
 				})
 			},
 		},

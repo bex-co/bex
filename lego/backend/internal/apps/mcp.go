@@ -254,7 +254,7 @@ type createWebServiceArgs struct {
 	DockerCommand           string                  `json:"dockerCommand,omitempty" jsonschema:"overrides the image's startup command; omitted or empty uses the image's ENTRYPOINT and CMD. Applies to a Dockerfile build or a prebuilt image, not to a native runtime or buildpacks; do not combine with startCommand"`
 	Builder                 string                  `json:"builder,omitempty" jsonschema:"repo build strategy: auto (default), buildpack, or dockerfile"`
 	Region                  string                  `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to oregon, as on Render. The service reads back the region it was created in and reaches, over the private network, only resources of that region. Any other value is refused"`
-	Plan                    string                  `json:"plan,omitempty" jsonschema:"instance plan, e.g. free, starter, standard, pro, pro_plus, pro_max (pro_ultra is temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE; default starter, Render's 0.5c-512mb; a background_worker or private_service is paid-only, so free is rejected)"`
+	Plan                    string                  `json:"plan,omitempty" jsonschema:"instance plan, e.g. free, starter, standard, pro, pro_plus, pro_max (pro_ultra is temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE; defaults to free for web_service matching Render's MCP tool; a background_worker or private_service is paid-only, defaults to starter, and rejects free)"`
 	EnvVars                 []envVarInput           `json:"envVars,omitempty" jsonschema:"literal (non-secret) environment variables to set on the service"`
 	SecretFiles             []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files mounted under /etc/secrets from first boot"`
 	AutoDeploy              string                  `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
@@ -324,11 +324,26 @@ type listCronJobRunsResult struct {
 	Cursor      string             `json:"cursor"`
 }
 
+// errNoRuntime is Render's refusal when create_web_service or create_cron_job
+// omits runtime and sends no bex stand-in (buildSourceId, image, builder),
+// matching render-oss/render-mcp-server pkg/service/tools.go (w9/m798 / w31/525).
+var errNoRuntime = core.BadRequestSentence("required parameter not present: runtime")
+
+func hasRuntimeOrStandIn(runtime, buildSourceID, image, builder string) bool {
+	return strings.TrimSpace(runtime) != "" ||
+		strings.TrimSpace(buildSourceID) != "" ||
+		strings.TrimSpace(image) != "" ||
+		strings.TrimSpace(builder) != ""
+}
+
 // createRequest is create_web_service's whole wire-to-request step: the
 // tool's refusals, then toCreateRequest with the call's workspace, the
 // resolved allowlist and the checked instance count
 // (TestCreateWireFieldsReachTheRequest drives it).
 func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest, error) {
+	if !hasRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder) {
+		return CreateRequest{}, errNoRuntime
+	}
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
 		return CreateRequest{}, err
 	}
@@ -365,6 +380,16 @@ func (a createWebServiceArgs) dockerDetails() dockerDetails {
 func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 	docker := a.dockerDetails()
 	startCommand, _, dockerContext := docker.resolve()
+	plan := a.Plan
+	// Pinned render-oss/render-mcp-server (pkg/service/tools.go:206-210,300-310)
+	// defaults create_web_service's omitted plan to "free". Paid-only bex
+	// extensions (background_worker, private_service) leave Plan empty so
+	// resolveTierForType keeps defaulting them to "starter" (w9/m798 / w31/518).
+	if strings.TrimSpace(plan) == "" {
+		if t := strings.ToLower(strings.TrimSpace(a.Type)); t == "" || t == appv1alpha1.TypeWebService {
+			plan = core.FreePlanID
+		}
+	}
 	return CreateRequest{
 		BuildSourceID:           a.BuildSourceID,
 		EnvironmentID:           a.EnvironmentID,
@@ -382,7 +407,7 @@ func (a createWebServiceArgs) toCreateRequest() CreateRequest {
 		DockerfilePath:          docker.dockerfileOnly(a.DockerfilePath),
 		DockerContext:           dockerContext,
 		Builder:                 a.Builder,
-		Plan:                    a.Plan,
+		Plan:                    plan,
 		Region:                  a.Region,
 		SecretFiles:             toSecretFiles(a.SecretFiles),
 		AutoDeploy:              parseYesNo(a.AutoDeploy),
@@ -432,6 +457,9 @@ type createCronJobArgs struct {
 
 // createRequest is create_cron_job's whole wire-to-request step.
 func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, error) {
+	if !hasRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder) {
+		return CreateRequest{}, errNoRuntime
+	}
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
 		return CreateRequest{}, err
 	}

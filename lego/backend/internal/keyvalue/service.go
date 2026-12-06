@@ -704,6 +704,18 @@ func rollbackSecondFreeKeyValueFor(ctx context.Context, b *core.Base, tenantID s
 	return core.FreeInstanceLimitError("Key Value store", keeper.DisplayName, keeper.Terminating)
 }
 
+// CreateExposure resolves a Key Value create's external access consistently
+// across REST, GraphQL and MCP (w9/m798 / w31/013): Render Key Value is
+// private until an inbound IP rule enables external access, so an omitted
+// public flag enables external access if and only if the caller supplied a
+// non-empty IP allowlist. An explicit public value always wins.
+func CreateExposure(public *bool, allowList []core.IPAllowListEntry) bool {
+	if public != nil {
+		return *public
+	}
+	return len(allowList) > 0
+}
+
 // CreateKeyValue provisions a managed key-value store (a KeyValue CR the operator
 // projects to a single-instance Valkey StatefulSet + Service + Secret).
 func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest) (KeyValueView, error) {

@@ -134,6 +134,22 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"label values forwarded label", "list_log_label_values", map[string]any{"label": "region"}, "required parameter not present: resource"},
 		{"label values nothing", "list_log_label_values", map[string]any{}, "required parameter not present: label"},
 		{"label values mistyped label", "list_log_label_values", map[string]any{"label": 1}, "parameter label is not of expected type: string"},
+		// Render reads runtime first on create_web_service and create_cron_job
+		// (pkg/service/tools.go:276-280,667-671); bex relaxes runtime in the
+		// schema only for its buildSourceId/image/builder stand-ins (w9/m798 / w31/525).
+		{"web no runtime bare repo", "create_web_service", map[string]any{"name": "w", "repo": repo}, "required parameter not present: runtime"},
+		{"web no runtime nothing", "create_web_service", map[string]any{}, "required parameter not present: runtime"},
+		{"web no runtime bad plan", "create_web_service", map[string]any{"name": "w", "repo": repo, "plan": "huge"}, "required parameter not present: runtime"},
+		{"web no runtime dockerfilePath", "create_web_service", map[string]any{"name": "w", "repo": repo, "dockerfilePath": "Dockerfile"}, "required parameter not present: runtime"},
+		{"web no runtime blank buildSourceId", "create_web_service", map[string]any{"name": "w", "repo": repo, "buildSourceId": "   "}, "required parameter not present: runtime"},
+		{"cron no runtime bare repo", "create_cron_job", map[string]any{"name": "c", "schedule": "0 * * * *", "repo": repo}, "required parameter not present: runtime"},
+		{"cron no runtime nothing", "create_cron_job", map[string]any{}, "required parameter not present: runtime"},
+		{"cron no runtime missing schedule", "create_cron_job", map[string]any{"name": "c", "repo": repo}, "required parameter not present: runtime"},
+		{"cron no runtime bad plan", "create_cron_job", map[string]any{"name": "c", "schedule": "0 * * * *", "repo": repo, "plan": "huge"}, "required parameter not present: runtime"},
+		{"cron no runtime dockerfilePath", "create_cron_job", map[string]any{"name": "c", "schedule": "0 * * * *", "repo": repo, "dockerfilePath": "Dockerfile"}, "required parameter not present: runtime"},
+		{"cron no runtime blank image", "create_cron_job", map[string]any{"name": "c", "schedule": "0 * * * *", "image": "  "}, "required parameter not present: runtime"},
+		{"web image stand-in bad plan", "create_web_service", map[string]any{"name": "w", "image": "nginx:1", "plan": "huge"}, "invalid service plan: huge"},
+		{"cron image stand-in missing schedule", "create_cron_job", map[string]any{"name": "c", "image": "nginx:1"}, "required parameter not present: schedule"},
 		// Render resolves workspaceId through pkg/validate before the tool
 		// runs.
 		{"workspaceId number", "list_services", map[string]any{"workspaceId": 1}, "parameter workspaceId is not of expected type: string"},
@@ -304,5 +320,139 @@ func TestMCPListServicesEmptyModeDefaultsToFull(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("list_services missing from tools/list")
+	}
+}
+
+// TestMCPCreateRuntimeStandInsSucceed verifies w9/m798 (w31/525) positive
+// controls: omitting runtime on create_web_service and create_cron_job still
+// works when a bex stand-in (image, builder, or buildSourceId) is provided.
+func TestMCPCreateRuntimeStandInsSucceed(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
+	cs := mcpSessionAs(t, srv, "user-1")
+	repo := "https://github.com/acme/app"
+
+	for _, tc := range []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{"web image", "create_web_service", map[string]any{"name": "w-img", "image": "nginx:1", "dryRun": true}},
+		{"web buildpack", "create_web_service", map[string]any{"name": "w-bp", "repo": repo, "builder": "buildpack", "dryRun": true}},
+		{"cron image", "create_cron_job", map[string]any{"name": "c-img", "schedule": "0 * * * *", "image": "busybox:1.36", "dryRun": true}},
+		{"cron buildpack", "create_cron_job", map[string]any{"name": "c-bp", "schedule": "0 * * * *", "repo": repo, "builder": "buildpack", "dryRun": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("%s: protocol error: %v", tc.tool, err)
+			}
+			if res.IsError {
+				t.Fatalf("%s(%v) unexpectedly errored: %+v", tc.tool, tc.args, res.Content)
+			}
+		})
+	}
+
+	// buildSourceId passes the runtime guard and reaches build-source resolution
+	// (no store configured here => build-source lookup refusal, never errNoRuntime).
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_web_service", map[string]any{"name": "w-bds", "buildSourceId": "bds-123", "dryRun": true}},
+		{"create_cron_job", map[string]any{"name": "c-bds", "schedule": "0 * * * *", "buildSourceId": "bds-123", "dryRun": true}},
+	} {
+		t.Run(tc.tool+" buildSourceId", func(t *testing.T) {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("%s: protocol error: %v", tc.tool, err)
+			}
+			if len(res.Content) > 0 {
+				if text, ok := res.Content[0].(*mcp.TextContent); ok && strings.Contains(text.Text, "required parameter not present: runtime") {
+					t.Fatalf("%s with buildSourceId hit runtime guard: %q", tc.tool, text.Text)
+				}
+			}
+		})
+	}
+}
+
+// TestMCPRelaxedUpstreamRequiredArgsAreGuarded is w9/m798's parity guard:
+// every shared Render MCP tool that relaxes an upstream-required argument in
+// its JSON Schema must either be registered in renderReadsFirst AND enforce
+// Render's exact missing-argument refusal in its handler, or record a
+// documented exception here (which fails if it ever goes stale).
+func TestMCPRelaxedUpstreamRequiredArgsAreGuarded(t *testing.T) {
+	pin, err := renderMCPPin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Documented exceptions where relaxing an upstream-required argument is
+	// intentionally not refused by the handler.
+	relaxedExceptions := map[string]string{
+		"create_static_site.buildCommand": "pre-built static sites need no build command (w2/m91)",
+	}
+	// Minimal valid arguments satisfying every OTHER bex-required property on
+	// each renderReadsFirst tool, so schema validation passes and the tool's
+	// own handler must return Render's missing-argument sentence.
+	handlerProbes := map[string]map[string]any{
+		"create_web_service":    {"name": "probe", "repo": "https://github.com/acme/app"},
+		"create_cron_job":       {"name": "probe", "schedule": "0 * * * *", "repo": "https://github.com/acme/app"},
+		"get_metrics":           {"metricTypes": []string{"cpu_usage"}},
+		"list_logs":             {},
+		"list_log_label_values": {"label": "level"},
+	}
+
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
+	cs := mcpSessionAs(t, srv, "user-1")
+
+	seenRelaxed := map[string]bool{}
+	for _, bt := range enumerateBexTools(t) {
+		up, ok := pin.Tool(bt.Name)
+		if !ok {
+			continue
+		}
+		for _, req := range up.Required {
+			if slices.Contains(bt.Required, req) {
+				continue
+			}
+			key := bt.Name + "." + req
+			seenRelaxed[key] = true
+			if _, ok := relaxedExceptions[key]; ok {
+				continue
+			}
+			names, ok := renderReadsFirst[bt.Name]
+			if !ok || len(names) == 0 || names[0] != req {
+				t.Errorf("%s relaxes upstream-required %q without registering it first in renderReadsFirst (or documenting an exception)", bt.Name, req)
+				continue
+			}
+			for _, standIn := range names[1:] {
+				if !slices.Contains(bt.Args, standIn) {
+					t.Errorf("renderReadsFirst[%s] names unknown stand-in %q", bt.Name, standIn)
+				}
+			}
+			probe, ok := handlerProbes[bt.Name]
+			if !ok {
+				t.Errorf("renderReadsFirst[%s] has no handler probe in TestMCPRelaxedUpstreamRequiredArgsAreGuarded", bt.Name)
+				continue
+			}
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: bt.Name, Arguments: probe})
+			if err != nil {
+				t.Fatalf("%s(%v): protocol error: %v", bt.Name, probe, err)
+			}
+			want := renderMissingArgument(bt.Name, req)
+			var got string
+			if len(res.Content) > 0 {
+				if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+					got = tc.Text
+				}
+			}
+			if !res.IsError || got != want {
+				t.Errorf("%s handler probe %v => isError=%v text=%q, want %q", bt.Name, probe, res.IsError, got, want)
+			}
+		}
+	}
+	for key := range relaxedExceptions {
+		if !seenRelaxed[key] {
+			t.Errorf("relaxedExceptions[%q] is stale (no longer relaxed vs pin); remove it", key)
+		}
 	}
 }

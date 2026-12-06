@@ -662,6 +662,15 @@ func mcpCreateTransport[A interface {
 	var mine []createShape
 	for _, shape := range shapes {
 		if takes(shape) {
+			// MCP create_web_service and create_cron_job enforce Render's
+			// required runtime unless a bex stand-in (buildSourceId, image,
+			// builder) is supplied (w9/m798 / w31/525). Keep REST and GraphQL
+			// testing omitted-builder "auto", while MCP passes builder:"auto".
+			if shape.build == "auto" && !shape.static {
+				in := cloneWire(shape.in)
+				in["builder"] = "auto"
+				shape.in = in
+			}
 			mine = append(mine, shape)
 		}
 	}

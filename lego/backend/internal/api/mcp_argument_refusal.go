@@ -118,12 +118,16 @@ var renderNonIntegerRefusals = map[string]func(float64) string{
 
 // renderReadsFirst names, per tool, an argument upstream requires and its
 // handler reads before the others, followed by the bex arguments that stand in
-// for it, which is why bex's schema leaves it optional: get_metrics' resourceId
-// (the legacy resource array, the project scope) and the logs tools' resource
-// (the project scope). A call that sends none of them answers that argument's
-// refusal whatever else the schema refused, as Render's handler would; with
-// nothing else wrong, bex's handler answers the same sentence (w5/209).
+// for it, which is why bex's schema leaves it optional: create_web_service and
+// create_cron_job's runtime (buildSourceId, image, builder — w9/m798 / w31/525),
+// get_metrics' resourceId (the legacy resource array, the project scope), and
+// the logs tools' resource (the project scope). A call that sends none of them
+// answers that argument's refusal whatever else the schema refused, as Render's
+// handler would; with nothing else wrong, bex's handler answers the same
+// sentence (w5/209).
 var renderReadsFirst = map[string][]string{
+	"create_web_service":    {"runtime", "buildSourceId", "image", "builder"},
+	"create_cron_job":       {"runtime", "buildSourceId", "image", "builder"},
 	"get_metrics":           {"resourceId", "resource", "project", "environment", "region"},
 	"list_logs":             {"resource", "project", "environment", "region"},
 	"list_log_label_values": {"resource", "project", "environment", "region"},

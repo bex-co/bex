@@ -87,8 +87,8 @@ type createKeyValueArgs struct {
 	Plan          string   `json:"plan,omitempty" jsonschema:"the instance plan, e.g. free, starter, standard, 3g, pro, pro_plus, pro_max (Render's size ids 256mb, 1g, 5g, 10g, 20g also work; pro_ultra/40g and 50g are temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE)"`
 	Region        string   `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to oregon, as on Render. The resource reads back the region it was created in and is reachable over the private network only from resources of that region. Any other value is refused"`
 	StorageGB     int32    `json:"storageGB,omitempty" jsonschema:"disk size in GB (omit for the plan default); a paid plan only, since a free store has no disk"`
-	Public        bool     `json:"public,omitempty" jsonschema:"expose an external TLS endpoint; defaults to false on this create tool, independently of the allowlist"`
-	IPAllowList   []string `json:"ipAllowList,omitempty" jsonschema:"CIDR restriction for the external endpoint when public:true; empty or omitted adds no resource-level IP restriction, and the create default remains private"`
+	Public        *bool    `json:"public,omitempty" jsonschema:"expose an external TLS endpoint; omitted, a non-empty ipAllowList/ipAllowListEntries enables external access while an omitted or empty allowlist stays private; an explicit public value always wins"`
+	IPAllowList   []string `json:"ipAllowList,omitempty" jsonschema:"CIDR restriction for the external endpoint; a non-empty list enables external access when public is omitted; empty or omitted stays private unless public:true"`
 	// IPAllowListEntries is the description-carrying form (w4/m24); when
 	// present it wins over ipAllowList.
 	IPAllowListEntries []core.IPAllowListEntry `json:"ipAllowListEntries,omitempty" jsonschema:"allowlist entries as {cidrBlock, description} objects; use instead of ipAllowList to keep per-entry descriptions"`
@@ -174,7 +174,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			Plan:            in.Plan,
 			Region:          in.Region,
 			StorageGB:       in.StorageGB,
-			Public:          in.Public,
+			Public:          CreateExposure(in.Public, allowList),
 			IPAllowList:     allowList,
 			MaxmemoryPolicy: in.MaxmemoryPolicy,
 			PersistenceMode: in.PersistenceMode,
