@@ -2875,8 +2875,15 @@ controller_ha="$(for kind in Deployment PodDisruptionBudget; do
 done | paste -sd, -)"
 [ "$controller_ha" = "2,1" ] && grep -qFx -- '--leader-elect' <<<"$controller_args" \
   || { echo "FAIL: production OpenSandbox controller is not 2 leader-elected replicas with a maxUnavailable 1 budget (replicas,maxUnavailable = '$controller_ha')" >&2; fail=1; }
+# w3/m807: deploy.yml rebuilds and digest-pins bex's freeze-first
+# image-committer on every rollout alongside the patched controller, so validate
+# the trusted repository/tag and immutable digest shape.
+if ! grep -Eq '^--image-committer-image=ghcr\.io/bex-co/opensandbox-controller:image-committer-v0\.1\.0-bex-freezefirst@sha256:[0-9a-f]{64}$' \
+    <<<"$controller_args"; then
+  echo "FAIL: production OpenSandbox controller image-committer arg is missing or untrusted" >&2
+  fail=1
+fi
 for required in \
-  '--image-committer-image=sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/image-committer:v0.1.0@sha256:d72cce22ff1ea248e86620e945b7cf12615db74c8a8402fcc01dbfa4a09e7442' \
   '--snapshot-job-namespace=opensandbox-snapshot' \
   '--snapshot-registry=zot.bex-registry.svc:5000/snapshots' \
   '--snapshot-registry-insecure=true' \
