@@ -17,14 +17,17 @@ limitations under the License.
 package logs
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
@@ -57,7 +60,7 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 	row := func(writer, status, reason, sha string) DeployProgress {
 		d := DeployProgress{ID: "dep-1", Status: status, Built: true, Repo: repo, Branch: "main", Commit: sha,
 			CreatedAt: base, StartedAt: base.Add(2 * time.Second), CloneLines: writer, FailureReason: reason}
-		if status != deployStatusBuildInProgress {
+		if status != deployStatusBuildInProgress && status != "update_in_progress" {
 			d.FinishedAt = base.Add(30 * time.Second)
 		}
 		return d
@@ -90,8 +93,12 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 			row(appv1alpha1.CloneLinesNarration, "deactivated", "", commit), []string{cloning, checkout, empty}},
 		"a direct publish that could not fetch": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, "build_failed", `could not fetch "nope" from this service's repository`, commit), []string{cloning}},
+		// w6/229: a direct publish still cloning may hand its release over to a
+		// native build (w6/m786), so narration waits until the clone has settled.
 		"a direct publish still cloning": {appv1alpha1.TypeStaticSite,
-			row(appv1alpha1.CloneLinesNarration, deployStatusBuildInProgress, "", commit), []string{cloning}},
+			row(appv1alpha1.CloneLinesNarration, deployStatusBuildInProgress, "", commit), nil},
+		"a direct publish uploading after checkout": {appv1alpha1.TypeStaticSite,
+			row(appv1alpha1.CloneLinesNarration, "update_in_progress", "", commit), []string{cloning, checkout, empty}},
 		"a direct publish canceled": {appv1alpha1.TypeStaticSite,
 			row(appv1alpha1.CloneLinesNarration, deployStatusCanceled, "", commit), []string{cloning}},
 		"a direct publish of an unresolved tip": {appv1alpha1.TypeStaticSite,
@@ -105,7 +112,9 @@ func TestProgressLinesFollowHowTheReleaseWasCloned(t *testing.T) {
 		"a direct publish with lost access that could not fetch": {appv1alpha1.TypeStaticSite,
 			lost(row(appv1alpha1.CloneLinesNarration, "build_failed", `could not fetch "main" from this service's repository`, commit)), []string{notice, cloning}},
 		"a direct publish with lost access still cloning": {appv1alpha1.TypeStaticSite,
-			lost(row(appv1alpha1.CloneLinesNarration, deployStatusBuildInProgress, "", commit)), []string{notice, cloning}},
+			lost(row(appv1alpha1.CloneLinesNarration, deployStatusBuildInProgress, "", commit)), nil},
+		"a direct publish with lost access uploading after checkout": {appv1alpha1.TypeStaticSite,
+			lost(row(appv1alpha1.CloneLinesNarration, "update_in_progress", "", commit)), []string{notice, cloning, checkout, empty}},
 		// w6/m786: a direct publish whose root directory holds a dependency
 		// manifest hands its release to the native build, and its row is
 		// restamped build: the build's log writes the clone lines, the
@@ -490,13 +499,17 @@ func TestDirectPublishStampsCloneLinesAtCloneStartAndCheckoutMoments(t *testing.
 			}
 		}
 
-		// Tick 1: pod placed, CloneStartedAt not yet observed -> emits notice + Cloning from at d.StartedAt.
+		// Tick 1: clone still running -> holds clone narration until the hand-over check settles (w6/229).
 		tick()
-		// Tick 2: CloneStartedAt arrives while still cloning -> must NOT re-emit notice or Cloning from.
-		row.CloneStartedAt = cloneStart
-		tick()
-		// Tick 3: clone finishes -> emits Checking out commit + Empty build command at cloneCheckout.
+		if slices.ContainsFunc(emitted, func(e LogEntry) bool { return e.Message == notice || e.Message == cloning }) {
+			t.Fatalf("clone still running emitted clone lines: %+v", emitted)
+		}
+		// Tick 2: clone finishes before CloneStartedAt is stamped -> emits notice + Cloning from at d.StartedAt,
+		// and Checking out commit + Empty build command at cloneCheckout.
 		row.Status, row.CloneCheckedOutAt = "update_in_progress", cloneCheckout
+		tick()
+		// Tick 3: CloneStartedAt arrives while uploading -> idStamp keeps notice and Cloning from from re-emitting.
+		row.CloneStartedAt = cloneStart
 		tick()
 		// Tick 4: live close -> emits live line, no duplicates.
 		row.Status, row.FinishedAt = "live", base.Add(15*time.Second)
@@ -606,6 +619,223 @@ func TestUpdateFailedWithoutACheckoutNarratesNoCheckout(t *testing.T) {
 		}
 		if n := slices.Index(emitted, cloning); n < 0 || slices.Index(emitted[n+1:], cloning) >= 0 {
 			t.Fatalf("live tail emits Cloning from once, want exactly one: %q", emitted)
+		}
+	})
+}
+
+// w6/229: a live tail (WebSocket followBuilds or SSE followBuildLogs) connected
+// before the clone of a handed-over static site release reads `==> Cloning
+// from` (and any lost-access notice) once — from the native build's clone step,
+// never narrated ahead of it during the direct publish's clone. A direct
+// publish that does not hand over still streams its narrated clone and
+// empty-build lines once the clone has settled (publishing, live, failed or
+// canceled).
+func TestLiveTailOfHandedOverAndDirectStaticPublishCloneLines(t *testing.T) {
+	const (
+		repo   = "https://github.com/bex-co/site"
+		commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
+	)
+	notice := renderlog.Plain.Line(renderlog.LostRepoAccess)
+	cloning := renderlog.BuildShell.Line(renderlog.CloningFrom(repo))
+	checkout := renderlog.BuildShell.Line(renderlog.CheckingOutCommit(commit, "main"))
+	installing := "==> Installing dependencies with npm..."
+	empty := renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)
+	liveLine := "==> Your site is live 🎉"
+
+	// Place timestamps slightly ahead of wall clock (and past buildQueuedCutoff)
+	// so WebSocket followBuilds' q.Since = time.Now() keeps every line emitted
+	// after subscribe.
+	base := time.Now().UTC().Add(time.Minute)
+	if base.Before(buildQueuedCutoff) {
+		base = buildQueuedCutoff.Add(time.Hour)
+	}
+
+	readSSE := func(t *testing.T, url string) []string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("SSE: %v", err)
+		}
+		defer resp.Body.Close()
+		var msgs []string
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			line, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var item renderLog
+			if err := json.Unmarshal([]byte(line), &item); err == nil && item.ID != "" {
+				msgs = append(msgs, item.Message)
+			}
+		}
+		return msgs
+	}
+
+	readWS := func(t *testing.T, httpURL string, wantCount int) []string {
+		t.Helper()
+		wsURL := "ws" + strings.TrimPrefix(httpURL, "http")
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatalf("WS dial: %v", err)
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var msgs []string
+		for len(msgs) < wantCount {
+			_, payload, err := conn.ReadMessage()
+			if err != nil {
+				t.Fatalf("WS read after %q: %v", msgs, err)
+			}
+			var item renderLog
+			if err := json.Unmarshal(payload, &item); err != nil {
+				t.Fatalf("WS frame %s: %v", payload, err)
+			}
+			msgs = append(msgs, item.Message)
+		}
+		return msgs
+	}
+
+	t.Run("handed-over release reads Cloning from and lost-access notice once on SSE and WebSocket", func(t *testing.T) {
+		for _, transport := range []string{"SSE", "WebSocket"} {
+			t.Run(transport, func(t *testing.T) {
+				podName := appv1alpha1.BuildJobName("site", appv1alpha1.BuildRevision(1)) + "-aaaaa"
+				buildLines := []string{
+					base.Add(6*time.Second).Format(time.RFC3339Nano) + " " + notice,
+					base.Add(6*time.Second+time.Millisecond).Format(time.RFC3339Nano) + " " + cloning,
+					base.Add(7*time.Second).Format(time.RFC3339Nano) + " " + checkout,
+					base.Add(8*time.Second).Format(time.RFC3339Nano) + " " + installing,
+					base.Add(9*time.Second).Format(time.RFC3339Nano) + " " + empty,
+				}
+				app := sampleApp("site")
+				app.Spec.Type, app.Spec.Repo, app.Spec.Branch, app.Spec.Image = appv1alpha1.TypeStaticSite, repo, "main", ""
+				svc := newService(map[string][]string{podName: buildLines}, app)
+				svc.BuildNamespace = "builds"
+				svc.BuildPodWaitInterval = 10 * time.Millisecond
+				svc.BuildCloseWait = 500 * time.Millisecond
+
+				var mu sync.Mutex
+				polls := 0
+				podCreated := false
+				row := DeployProgress{
+					ID: "dep-handover", Generation: 1, Status: deployStatusQueued, Built: true,
+					Repo: repo, Branch: "main", Commit: commit, CreatedAt: base,
+				}
+				svc.DeployProgress = func(ctx context.Context, _ string, _ time.Time) ([]DeployProgress, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					polls++
+					switch {
+					case polls == 1:
+						// Connected before the clone starts.
+					case polls <= 3:
+						// Direct publish clone is running; row is stamped narration.
+						row.Status = deployStatusBuildInProgress
+						row.StartedAt = base.Add(2 * time.Second)
+						row.CloneLines = appv1alpha1.CloneLinesNarration
+						row.CloneAccessLost = true
+						row.CloneStartedAt = base.Add(3 * time.Second)
+					case polls <= 5:
+						// Hand-over: native build dispatched and pod starts; row restamped build.
+						row.CloneLines = appv1alpha1.CloneLinesBuild
+						row.CloneAccessLost = false
+						row.CloneStartedAt = time.Time{}
+						if !podCreated {
+							podCreated = true
+							if err := svc.Client.Create(ctx, buildPodFor("site", podName, "builds", "clone", base.Add(5*time.Second))); err != nil {
+								return nil, err
+							}
+						}
+					default:
+						// Build finished and published live.
+						row.Status = "live"
+						row.FinishedAt = base.Add(15 * time.Second)
+					}
+					return []DeployProgress{row}, nil
+				}
+
+				httpSrv := revalidationTestServer(svc)
+				defer httpSrv.Close()
+				url := httpSrv.URL + "/v1/logs/subscribe?resource=site&type=build"
+				want := []string{notice, cloning, checkout, installing, empty, liveLine}
+
+				var got []string
+				if transport == "SSE" {
+					got = readSSE(t, url)
+				} else {
+					got = readWS(t, url, len(want))
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("%s = %q, want %q", transport, got, want)
+				}
+			})
+		}
+	})
+
+	t.Run("direct publish that does not hand over streams its narrated clone and empty-build lines on SSE and WebSocket", func(t *testing.T) {
+		for _, transport := range []string{"SSE", "WebSocket"} {
+			t.Run(transport, func(t *testing.T) {
+				app := sampleApp("site")
+				app.Spec.Type, app.Spec.Repo, app.Spec.Branch, app.Spec.Image = appv1alpha1.TypeStaticSite, repo, "main", ""
+				svc := newService(nil, app)
+				svc.BuildNamespace = "builds"
+				svc.BuildPodWaitInterval = 10 * time.Millisecond
+				svc.BuildCloseWait = 500 * time.Millisecond
+
+				var mu sync.Mutex
+				polls := 0
+				row := DeployProgress{
+					ID: "dep-direct", Generation: 1, Status: deployStatusQueued, Built: true,
+					Repo: repo, Branch: "main", Commit: commit, CreatedAt: base,
+				}
+				svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					polls++
+					switch {
+					case polls == 1:
+						// Connected before the clone starts.
+					case polls <= 3:
+						// Direct publish clone running.
+						row.Status = deployStatusBuildInProgress
+						row.StartedAt = base.Add(2 * time.Second)
+						row.CloneLines = appv1alpha1.CloneLinesNarration
+						row.CloneStartedAt = base.Add(3 * time.Second)
+					case polls <= 5:
+						// Clone exited 0 without handing over; upload running.
+						row.Status = "update_in_progress"
+						row.CloneCheckedOutAt = base.Add(6 * time.Second)
+					default:
+						// Upload finished; site is live.
+						row.Status = "live"
+						row.FinishedAt = base.Add(12 * time.Second)
+					}
+					return []DeployProgress{row}, nil
+				}
+
+				httpSrv := revalidationTestServer(svc)
+				defer httpSrv.Close()
+				url := httpSrv.URL + "/v1/logs/subscribe?resource=site&type=build"
+
+				if transport == "SSE" {
+					// SSE followBuildLogs stops once the row leaves build_in_progress,
+					// having emitted the clone and empty-build lines on that transition.
+					want := []string{cloning, checkout, empty}
+					if got := readSSE(t, url); !slices.Equal(got, want) {
+						t.Fatalf("SSE = %q, want %q", got, want)
+					}
+				} else {
+					want := []string{cloning, checkout, empty, liveLine}
+					if got := readWS(t, url, len(want)); !slices.Equal(got, want) {
+						t.Fatalf("WebSocket = %q, want %q", got, want)
+					}
+				}
+			})
 		}
 	})
 }

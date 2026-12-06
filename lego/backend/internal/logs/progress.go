@@ -603,16 +603,25 @@ func sourceEntries(buildID string, d DeployProgress, repo, branch string) []LogE
 // unless the checkout had no root directory. Cloning from and Checking out
 // commit carry Render's BuildShell form, as the build's clone writes them.
 //
+// Nothing is narrated until the clone has settled (directCloneSettled, w6/229):
+// while the deploy is still in build_in_progress, a root directory holding a
+// dependency manifest may hand the release over to a native build (w6/m786),
+// whose own clone step writes the lost-access notice and Cloning from. Holding
+// narration until the clone exits keeps a live tail connected before the clone
+// from reading those lines twice.
+//
 // When the operator recorded CloneStartedAt / CloneCheckedOutAt (w6/225),
 // Cloning from (and any lost-access notice) is stamped at CloneStartedAt and
 // Checking out commit (and Empty build command) at CloneCheckedOutAt, clamped
 // to [d.CreatedAt+1ms, d.FinishedAt] so whole-second kubelet timestamps never
 // sort ahead of the deploy's start window (or a pre-cutoff `==> Build queued`)
 // or after the close. Cloning from (and the lost-access notice) keeps
-// d.StartedAt as its idStamp when moved, so a live tail that emitted it while
-// the clone container was still starting does not emit it again once
-// CloneStartedAt arrives.
+// d.StartedAt as its idStamp when moved, so a live tail that emitted it before
+// CloneStartedAt arrived or was clamped does not emit it again.
 func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string) []LogEntry {
+	if !directCloneSettled(d) {
+		return nil
+	}
 	cloningAt := d.StartedAt
 	if !d.CloneStartedAt.IsZero() {
 		cloningAt = d.CloneStartedAt
@@ -654,6 +663,18 @@ func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string)
 		}
 	}
 	return out
+}
+
+// directCloneSettled reports whether a direct publish's clone has exited and
+// will not hand its release over to a native build (w6/229). While the deploy
+// is created, queued or build_in_progress, the clone has not cleared the
+// hand-over check (w6/m786).
+func directCloneSettled(d DeployProgress) bool {
+	switch d.Status {
+	case deployStatusCreated, deployStatusQueued, deployStatusBuildInProgress:
+		return false
+	}
+	return true
 }
 
 // cloneCheckedOut reports whether a direct publish's row shows its clone
