@@ -228,8 +228,22 @@ Materialized from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06
 3. **[238](238.md)** — a deploy that goes live sends no email, as on Render, and the parity ledger says what bex does (~1h).
 4. **[m809](m809/README.md)** — a Key Value's internal URL accepts any password until internal authentication is required, as on Render (5 tasks, ~3h30m).
 
+## Approved queue (priority order, 2026-12-06, roles and protected environments)
+
+Materialized from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06 (six areas researched; each item then re-verified by an independent agent against `origin/main` at `64c78f4830`), filed by `/pm`. Scheduled items for worker6, not a workstream specialty.
+
+- **Recommendation, not a user decision** (ADR008 Render parity first): 241's option (a), Render's rule for unprotected environments' IP rules, which needs the user to revise w4/355 D1; it is parked for that choice.
+- **Narrowed at verification:** 240 dropped a fourth claim (the ledger's language-range clause is right for Ruby).
+- **Not filed:** a regional SSH host (`ssh.<region>.…`, the same open question as w22/038), Blueprint validate's 512 KiB manifest cap against Render's 10 MB (rare; a sign-off question), Ruby/Python minimum versions (Render's own legacy Ruby default is below its stated minimum). The REST API conventions and the rest of logs, SSH, roles and language versions matched.
+
+1. **[m815](m815/README.md)** — in a protected environment only an Admin changes a service's inbound IP rules or the environment itself, as on Render (6 tasks, ~3h15m).
+2. **[239](239.md)** — a request-log path search without a leading slash matches, so Render's documented example finds its lines (~45m).
+3. **[240](240.md)** — the parity ledger and ADRs state what the code does: SSH's relation, the Blueprint validate limit, Node before 14 (~30m).
+4. **[241](blocked/241.md)** — parked on the user's decision: a Developer sets an unprotected environment's inbound IP rules, as on Render, or the difference is signed off.
+
 ## Milestones
 
+- [ ] **m815** — [In a protected environment only an Admin changes a service's inbound IP rules or the environment itself, as on Render](m815/README.md) (6 tasks, ~3h15m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06 (roles and protected environments)
 - [ ] **m809** — [A Key Value's internal URL accepts any password until internal authentication is required, as on Render](m809/README.md) (5 tasks, ~3h30m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06 (Key Value research)
 - [x] **m793** — [Autoscaling pod sampling & rollout-safe evaluation](done/m793/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 1 — **done 2026-12-06:** `NewMetricsServerReader` selects `app=<name>,app.bex.co/app-id`, `applyAutoscaling` filters samples to Ready, non-terminating current-revision serving pods and holds `current` during `!deploymentRolloutReady` or `PlatformRedeployStateStarted` without reading metrics or advancing a scale-down window, and `autoscaleDesired` scales from the active serving count while holding steady on partial samples; `make lint` and `make test` pass, all four revert checks fail as expected, and ADR018 (`services-lifecycle.md`) records it
 - [x] **m794** — [Autoscaling bounds enforcement & stuck-transition recovery](done/m794/README.md) (7 tasks) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 2 — **done 2026-12-06:** `applyAutoscaling` enforces `effectiveAutoscaleBounds` immediately (bypassing the 5-minute scale-down stabilization window, clearing pending scale-down stamps, working through metrics outages, and superseding out-of-bounds `Started` transitions while preserving in-bounds ones), and `autoscaleTransitionTimeout` (10m) ends stalled `Started` transitions cleanly (falling back a stalled scale-up to ready/available replicas so Kubernetes reaps unready excess pods and scale-down resumes); `make lint` and `make test` pass, revert checks fail all new behavioral tests, and ADR018 (`services-lifecycle.md`) records it
@@ -488,6 +502,9 @@ These five are correctly filed and correctly blocked — they are not stale and 
 
 ## Inbox
 
+- [ ] **239** — [A request-log path search without a leading slash matches, so Render's documented example finds its lines](239.md) (~45m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06: `path:api/resource/*/subresource` becomes `^(api/resource/.*/subresource)$`, which no `/`-prefixed request path matches
+- [ ] **240** — [The parity ledger and ADRs state what the code does: SSH's relation, the Blueprint validate limit, Node before 14](240.md) (~30m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06: ADR035/ADR018 say `can_operate` where the code checks `can_view_sensitive`; ADR049 says 2 MiB where the code allows 4 MiB; ADR018 still lists Node before 14 as refused
+- [ ] **241** — [A Developer sets an unprotected environment's inbound IP rules, as on Render, or the difference is signed off](blocked/241.md) (~3h for (a), ~20m for (b)) **BLOCKED (your decision, `/unblock w6`: (a) take the IP list out of w4/355 D1's Admin-managed test and let Developers change an unprotected environment's IP rules, as on Render, or (b) keep bex's Admin-only rule and sign the divergence off in ADR018)** ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06
 - [ ] **236** — [Native runtimes ship `redis-cli`, as Render's Shell offers it for Key Value](236.md) (~30m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06: `deploy/native-base/install.sh` installs `psql` and `magic-wormhole` but no Redis client
 - [ ] **237** — [Custom-domain DNS instructions tell the user to remove AAAA records, as Render's do](237.md) (~45m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06: Render's three DNS pages say so; the dashboard's `DnsRecordFields` never mentions AAAA
 - [ ] **238** — [A deploy that goes live sends no email, as on Render, and the parity ledger says what bex does](238.md) (~1h) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06: bex emails opted-in members at `all`; Render's table says Email ❌; ADR018 says bex does not email it
