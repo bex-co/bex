@@ -28,6 +28,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	"github.com/graphql-go/graphql"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // The w6/m118 policy: the free plan runs at most one instance (its compute rate
@@ -448,6 +449,154 @@ func TestSaveOnlyPlanScalingAndAutoscalingRespectRunningTier(t *testing.T) {
 		}
 		if _, err := svc.SetAutoscaling(context.Background(), "web", autoscaleReq); err != nil {
 			t.Fatalf("SetAutoscaling after deploy = %v, want nil", err)
+		}
+	})
+}
+
+// TestBlueprintSyncJudgesCountsOnTheMergedPlan pins that a Blueprint update
+// judges declared numInstances and scaling against the merged target plan
+// (the file's declared plan, or the existing service's spec.tier when plan is
+// omitted) rather than specFromCreate's paid default — while still allowing a
+// single Blueprint sync that upgrades a free service to a paid plan together
+// with numInstances > 1 or autoscaling, since a Blueprint sync deploys the new
+// release immediately (unlike save-only PATCH/Scale/SetAutoscaling under
+// w6/m795). Validate and sync must agree.
+func TestBlueprintSyncJudgesCountsOnTheMergedPlan(t *testing.T) {
+	const webBase = `services:
+  - type: web
+    name: web
+    runtime: node
+    repo: https://github.com/acme/api
+    buildCommand: npm install
+    startCommand: npm start
+`
+	const scalingBlock = "    scaling:\n      minInstances: 1\n      maxInstances: 3\n      targetCPUPercent: 70\n"
+
+	seedSync := func(t *testing.T, tier, servedTier string) (*Service, client.Client) {
+		t.Helper()
+		svc, cl := newService(&recordingStore{})
+		if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: webBase + "    plan: free\n"}); err != nil {
+			t.Fatalf("seed sync: %v", err)
+		}
+		app := getApp(t, cl, "web")
+		app.Spec.Tier = tier
+		app.Status.ServedTier = servedTier
+		svc.Client = fakeClient(serializedBlueprintApp(t, app))
+		return svc, svc.Client
+	}
+
+	// syncRefused runs the manifest through validate and sync, requiring both
+	// to refuse with the same sentence and the App to be untouched.
+	syncRefused := func(t *testing.T, svc *Service, cl client.Client, manifest, want string) {
+		t.Helper()
+		before := getApp(t, cl, "web").DeepCopy()
+		validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+		if err != nil {
+			t.Fatalf("validate answered %v (status %d), want the refusal as a finding", err, core.ErrorStatus(err))
+		}
+		if validation.Valid {
+			t.Fatalf("validate = valid, want refusal containing %q", want)
+		}
+		found := false
+		for _, e := range validation.Errors {
+			if strings.Contains(e.Error, `service "web"`) && strings.Contains(e.Error, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("validation errors = %+v, want one naming the service with %q", validation.Errors, want)
+		}
+		_, err = svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest})
+		if core.ErrorStatus(err) != http.StatusBadRequest || !strings.Contains(err.Error(), `service "web"`) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("sync = %v (status %d), want a 400 naming the service with %q", err, core.ErrorStatus(err), want)
+		}
+		if after := getApp(t, cl, "web"); !reflect.DeepEqual(before, after) {
+			t.Fatalf("refused sync mutated the App: %+v -> %+v", before.Spec, after.Spec)
+		}
+	}
+
+	t.Run("free service refuses numInstances above its own cap with no plan declared", func(t *testing.T) {
+		svc, cl := seedSync(t, "free", "free")
+		syncRefused(t, svc, cl, webBase+"    numInstances: 3\n", "the free plan is limited to 1")
+		if got := getApp(t, cl, "web").Spec.Replicas; got != 1 {
+			t.Fatalf("refused sync changed spec.replicas to %d, want 1", got)
+		}
+	})
+
+	t.Run("free service refuses enabling autoscaling with no plan declared", func(t *testing.T) {
+		svc, cl := seedSync(t, "free", "free")
+		syncRefused(t, svc, cl, webBase+scalingBlock, "autoscaling requires a paid compute plan")
+		if got := getApp(t, cl, "web").Spec.Autoscaling; got != nil {
+			t.Fatalf("refused sync stored autoscaling %+v, want nil", got)
+		}
+	})
+
+	t.Run("at-cap numInstances still syncs on a free service", func(t *testing.T) {
+		svc, cl := seedSync(t, "free", "free")
+		manifest := webBase + "    numInstances: 1\n"
+		validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+		if err != nil || !validation.Valid {
+			t.Fatalf("validate at-cap = valid %v, errors %+v, err %v", validation.Valid, validation.Errors, err)
+		}
+		if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("at-cap sync = %v, want nil", err)
+		}
+		if got := getApp(t, cl, "web").Spec.Replicas; got != 1 {
+			t.Fatalf("at-cap sync left replicas=%d, want 1", got)
+		}
+	})
+
+	t.Run("single-commit upgrade from free to paid with numInstances deploys cleanly", func(t *testing.T) {
+		svc, cl := seedSync(t, "free", "free")
+		manifest := webBase + "    plan: starter\n    numInstances: 3\n"
+		validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+		if err != nil || !validation.Valid {
+			t.Fatalf("validate free->starter+scale = valid %v, errors %+v, err %v", validation.Valid, validation.Errors, err)
+		}
+		if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("sync free->starter+scale = %v, want nil", err)
+		}
+		got := getApp(t, cl, "web")
+		if got.Spec.Tier != "starter" || got.Spec.Replicas != 3 {
+			t.Fatalf("upgraded App = tier:%q replicas:%d, want starter / 3", got.Spec.Tier, got.Spec.Replicas)
+		}
+		if got.Annotations[appv1alpha1.AnnotationReleaseGeneration] == "" {
+			t.Fatalf("Blueprint upgrade sync did not stamp release generation for deploy")
+		}
+	})
+
+	t.Run("single-commit upgrade from free to paid with autoscaling deploys cleanly", func(t *testing.T) {
+		svc, cl := seedSync(t, "free", "free")
+		manifest := webBase + "    plan: starter\n" + scalingBlock
+		validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+		if err != nil || !validation.Valid {
+			t.Fatalf("validate free->starter+scaling = valid %v, errors %+v, err %v", validation.Valid, validation.Errors, err)
+		}
+		if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("sync free->starter+scaling = %v, want nil", err)
+		}
+		got := getApp(t, cl, "web")
+		if got.Spec.Tier != "starter" || !autoscalingOn(got.Spec.Autoscaling) {
+			t.Fatalf("upgraded App = tier:%q autoscaling:%+v, want starter with autoscaling on", got.Spec.Tier, got.Spec.Autoscaling)
+		}
+		if got.Annotations[appv1alpha1.AnnotationReleaseGeneration] == "" {
+			t.Fatalf("Blueprint upgrade sync did not stamp release generation for deploy")
+		}
+	})
+
+	t.Run("free-running with saved starter syncs numInstances by deploying the saved plan", func(t *testing.T) {
+		svc, cl := seedSync(t, "starter", "free")
+		manifest := webBase + "    numInstances: 3\n"
+		validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+		if err != nil || !validation.Valid {
+			t.Fatalf("validate saved starter+scale = valid %v, errors %+v, err %v", validation.Valid, validation.Errors, err)
+		}
+		if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("sync saved starter+scale = %v, want nil", err)
+		}
+		got := getApp(t, cl, "web")
+		if got.Spec.Replicas != 3 || got.Annotations[appv1alpha1.AnnotationReleaseGeneration] == "" {
+			t.Fatalf("sync left replicas=%d releaseGen=%q, want 3 with release stamped", got.Spec.Replicas, got.Annotations[appv1alpha1.AnnotationReleaseGeneration])
 		}
 	})
 }
