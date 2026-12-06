@@ -366,18 +366,22 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 		cloneSecret.Data = map[string][]byte{"token": []byte("ghs_restored")}
 		Expect(k8sClient.Update(ctx, cloneSecret)).To(Succeed())
 		firstJob := job(site)
-		endClone(placePod(firstJob), 0, "", metav1.Now(), metav1.Now())
+		cloneStarted := metav1.NewTime(time.Date(2026, 12, 5, 9, 55, 1, 0, time.UTC))
+		cloneCheckedOut := metav1.NewTime(time.Date(2026, 12, 5, 9, 55, 6, 0, time.UTC))
+		endClone(placePod(firstJob), 0, "", cloneStarted, cloneCheckedOut)
 		reconcileN(site)
-		Expect(envtestApp(site).Status.CloneLines).To(Equal(&appv1alpha1.CloneLinesStatus{
-			Generation: firstGen,
-			Writer:     appv1alpha1.CloneLinesNarration,
-			AccessLost: true,
-		}))
+		got := envtestApp(site).Status.CloneLines
+		Expect(got).NotTo(BeNil())
+		Expect(got.Generation).To(Equal(firstGen))
+		Expect(got.Writer).To(Equal(appv1alpha1.CloneLinesNarration))
+		Expect(got.AccessLost).To(BeTrue())
+		Expect(got.StartedAt.Equal(&cloneStarted)).To(BeTrue(), "startedAt=%v want %v", got.StartedAt, cloneStarted)
+		Expect(got.CheckedOutAt.Equal(&cloneCheckedOut)).To(BeTrue(), "checkedOutAt=%v want %v", got.CheckedOutAt, cloneCheckedOut)
 		completeEnvtestJob(firstJob, metav1.Now())
 		reconcileN(site)
 		Expect(envtestApp(site).Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
 
-		By("clearing AccessLost on the next release after the grant returned")
+		By("clearing AccessLost and prior clone times on the next release after the grant returned")
 		secondGen := deploy(site, commitB, "2026-12-05T10:00:00Z", nil)
 		reconcileN(site)
 		Expect(envtestApp(site).Status.CloneLines).To(Equal(&appv1alpha1.CloneLinesStatus{
@@ -385,5 +389,64 @@ var _ = Describe("a direct static publish (w32/028)", func() {
 			Writer:     appv1alpha1.CloneLinesNarration,
 			AccessLost: false,
 		}))
+	})
+
+	// w6/225: a direct publish stamps StartedAt when the clone container starts
+	// and CheckedOutAt when it checks out, preserves them if the pod is later
+	// swept, stamps CheckedOutAt on a post-checkout missing-directory failure,
+	// and leaves CheckedOutAt unset on a fetch failure.
+	It("records clone start and checkout moments on status.cloneLines across direct publish outcomes", func() {
+		expectCloneLines := func(nn types.NamespacedName, gen int64, started, checkedOut *metav1.Time) {
+			GinkgoHelper()
+			got := envtestApp(nn).Status.CloneLines
+			Expect(got).NotTo(BeNil())
+			Expect(got.Generation).To(Equal(gen))
+			Expect(got.Writer).To(Equal(appv1alpha1.CloneLinesNarration))
+			Expect(got.AccessLost).To(BeFalse())
+			Expect(got.StartedAt.Equal(started)).To(BeTrue(), "startedAt=%v want %v", got.StartedAt, started)
+			Expect(got.CheckedOutAt.Equal(checkedOut)).To(BeTrue(), "checkedOutAt=%v want %v", got.CheckedOutAt, checkedOut)
+		}
+		site := types.NamespacedName{Name: "site-direct-clone-times", Namespace: ns}
+		createSite(site, "main")
+
+		reconcileN(site)
+		firstGen := releaseGeneration(envtestApp(site))
+		firstJob := job(site)
+		pod := placePod(firstJob)
+
+		By("stamping StartedAt while the clone container is running")
+		started := metav1.NewTime(time.Date(2026, 12, 5, 10, 0, 4, 0, time.UTC))
+		pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+			Name:  "clone",
+			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}},
+		}}
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		reconcileN(site)
+		expectCloneLines(site, firstGen, &started, nil)
+
+		By("stamping CheckedOutAt when clone exits 0 and keeping both if the pod is swept before completion")
+		checkedOut := metav1.NewTime(time.Date(2026, 12, 5, 10, 0, 9, 0, time.UTC))
+		endClone(pod, 0, "", started, checkedOut)
+		reconcileN(site)
+		expectCloneLines(site, firstGen, &started, &checkedOut)
+		Expect(k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0))).To(Succeed())
+		Eventually(func() bool {
+			return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(pod), &corev1.Pod{}))
+		}, "10s", "100ms").Should(BeTrue())
+		completeEnvtestJob(firstJob, metav1.Now())
+		reconcileN(site)
+		Expect(envtestApp(site).Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+		expectCloneLines(site, firstGen, &started, &checkedOut)
+
+		By("stamping StartedAt only when a replacement release fails to fetch")
+		secondGen := deploy(site, commitB, "2026-12-05T10:05:00Z", nil)
+		reconcileN(site)
+		secondJob := job(site)
+		fetchStarted := metav1.NewTime(time.Date(2026, 12, 5, 10, 5, 3, 0, time.UTC))
+		fetchFailed := metav1.NewTime(time.Date(2026, 12, 5, 10, 5, 7, 0, time.UTC))
+		endClone(placePod(secondJob), 66, said+"\n", fetchStarted, fetchFailed)
+		failEnvtestJob(secondJob, "BackoffLimitExceeded", "")
+		reconcileN(site)
+		expectCloneLines(site, secondGen, &fetchStarted, nil)
 	})
 })

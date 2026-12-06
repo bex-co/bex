@@ -521,6 +521,11 @@ type Deploy struct {
 	// CloneLines. A direct publish's deploy log then writes Render's plain
 	// lost-access notice before `==> Cloning from`; not a Render deploy field.
 	CloneAccessLost bool `json:"-"`
+	// CloneStartedAt and CloneCheckedOutAt are when a direct static publish's
+	// clone step started and checked out its commit (status.cloneLines,
+	// w6/225), stamped beside CloneLines. Not Render deploy fields.
+	CloneStartedAt    *time.Time `json:"-"`
+	CloneCheckedOutAt *time.Time `json:"-"`
 	// LiveURLs are the URLs a web service's deploy went live at, primary
 	// first, recorded once by its live close (w32/m567); nil is no record.
 	// The deploy log closes with Render's primary URL block from them, so the
@@ -934,9 +939,11 @@ type Store interface {
 	// appv1alpha1.MaxReleaseRolloutAppStarts. Ignored once the row is terminal.
 	SetDeployRollout(ctx context.Context, id string, rollout DeployRollout) error
 	// SetDeployCloneLines copies how the operator cloned an OPEN deploy's
-	// release onto its row (w6/m771, w6/223), once, or a build's over a
-	// narration (cloneLinesTakes, w6/m786). Ignored once the row is terminal.
-	SetDeployCloneLines(ctx context.Context, id, writer string, accessLost bool) error
+	// release onto its row (w6/m771, w6/223, w6/225): the writer and accessLost
+	// verdict once (or a build's over a narration, w6/m786), plus a direct
+	// publish's clone start and checkout moments as they arrive. Ignored once
+	// the row is terminal.
+	SetDeployCloneLines(ctx context.Context, id string, rec DeployCloneLines) error
 	// SetDeployPreDeployRun copies the operator's record of an OPEN deploy's
 	// pre-deploy step onto its row (w32/m572): the start, command and launch
 	// once, then the container's start, and the end with its exit status
@@ -3763,29 +3770,67 @@ func (s *PGStore) SetDeployRollout(ctx context.Context, id string, rollout Deplo
 	return classify("deploy rollout", err)
 }
 
+// DeployCloneLines is the operator's record of how one deploy's release was
+// cloned (appv1alpha1.CloneLinesStatus, w6/m771, w6/223, w6/225).
+type DeployCloneLines struct {
+	Writer       string
+	AccessLost   bool
+	StartedAt    *time.Time
+	CheckedOutAt *time.Time
+}
+
 // SetDeployCloneLines stamps an open row with how the operator cloned its
-// release (appv1alpha1.CloneLinesStatus, w6/m771, w6/223): the first record
-// stands, like the rollout's start, except that a direct publish's narration
-// gives way to the build it handed its release to (cloneLinesTakes, w6/m786).
-// Like SetDeployRollout it leaves updated_at alone and skips a terminal row.
-func (s *PGStore) SetDeployCloneLines(ctx context.Context, id, writer string, accessLost bool) error {
-	if writer == "" {
+// release (appv1alpha1.CloneLinesStatus, w6/m771, w6/223, w6/225): the first
+// record stands, like the rollout's start, except that a direct publish's
+// narration gives way to the build it handed its release to (w6/m786), and a
+// direct publish's clone start and checkout moments fill in once each as they
+// arrive without rewriting clone_access_lost. Like SetDeployRollout it leaves
+// updated_at alone and skips a terminal row.
+func (s *PGStore) SetDeployCloneLines(ctx context.Context, id string, rec DeployCloneLines) error {
+	if rec.Writer == "" {
 		return nil
 	}
+	startedAt, checkedOutAt := rec.StartedAt, rec.CheckedOutAt
+	if rec.Writer != appv1alpha1.CloneLinesNarration {
+		startedAt, checkedOutAt = nil, nil
+	}
+	replaced := cloneLinesReplaced(rec.Writer)
 	_, err := s.Pool.Exec(ctx,
-		`UPDATE deploys SET clone_lines = $2, clone_access_lost = $3 WHERE id = $1 AND finished_at IS NULL AND (clone_lines IS NULL OR clone_lines = $4)`,
-		id, writer, accessLost, cloneLinesReplaced(writer))
+		`UPDATE deploys SET
+		     clone_lines = $2,
+		     clone_access_lost = CASE WHEN clone_lines IS NULL OR clone_lines = $6 THEN $3 ELSE clone_access_lost END,
+		     clone_started_at = CASE WHEN clone_lines IS NULL OR clone_lines = $6 THEN $4 ELSE COALESCE(clone_started_at, $4) END,
+		     clone_checked_out_at = CASE WHEN clone_lines IS NULL OR clone_lines = $6 THEN $5 ELSE COALESCE(clone_checked_out_at, $5) END
+		 WHERE id = $1
+		   AND finished_at IS NULL
+		   AND (
+		     clone_lines IS NULL
+		     OR clone_lines = $6
+		     OR (clone_lines = $2 AND $2 = $7 AND (
+		       (clone_started_at IS NULL AND $4::timestamptz IS NOT NULL)
+		       OR (clone_checked_out_at IS NULL AND $5::timestamptz IS NOT NULL)
+		     ))
+		   )`,
+		id, rec.Writer, rec.AccessLost, startedAt, checkedOutAt, replaced, appv1alpha1.CloneLinesNarration)
 	return classify("deploy clone lines", err)
 }
 
-// cloneLinesTakes reports whether a deploy row whose clone lines record is
-// have takes writer's (w6/m771): its first record, or a build's over a direct
-// publish's narration. The direct publish of a static site whose root
-// directory holds a dependency manifest hands its release to the native
-// build, whose clone writes Render's clone lines itself (w6/m786), so the
-// row's log stops narrating them. Nothing else rewrites a record.
-func cloneLinesTakes(have, writer string) bool {
-	return writer != "" && (have == "" || have == cloneLinesReplaced(writer))
+// cloneLinesNeedsUpdate reports whether an open deploy row would take any field
+// from rec (w6/m771, w6/m786, w6/225): its first record, a build's over a
+// direct publish's narration, or a direct publish's not-yet-recorded clone
+// start or checkout moment.
+func cloneLinesNeedsUpdate(open Deploy, rec DeployCloneLines) bool {
+	if rec.Writer == "" {
+		return false
+	}
+	if open.CloneLines == "" || open.CloneLines == cloneLinesReplaced(rec.Writer) {
+		return true
+	}
+	if open.CloneLines == rec.Writer && rec.Writer == appv1alpha1.CloneLinesNarration {
+		return (open.CloneStartedAt == nil && rec.StartedAt != nil) ||
+			(open.CloneCheckedOutAt == nil && rec.CheckedOutAt != nil)
+	}
+	return false
 }
 
 // cloneLinesReplaced is the record writer's record replaces on a row, ""
@@ -3866,7 +3911,7 @@ func pageKeyset(query string, args []any, table, sortCol, cursor string, limit i
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost`
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at`
 
 // scanDeploy scans deployColumns, then any extra columns a query appends.
 func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
@@ -3876,7 +3921,7 @@ func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds, &d.End.EvictionReason,
 		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &restartedAt, &restartInstances, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
-		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost}, extra...)...)
+		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt}, extra...)...)
 	for i := range min(len(restartedAt), len(restartInstances)) {
 		d.Rollout.AppRestarts = append(d.Rollout.AppRestarts, AppRestart{At: restartedAt[i], Instance: restartInstances[i]})
 	}

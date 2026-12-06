@@ -2531,22 +2531,55 @@ func deployBranch(spec appv1alpha1.AppSpec) string {
 // reports whether either changed.
 func recordBuildDispatch(app *appv1alpha1.App, obs build.Observation, now time.Time) bool {
 	holdEnded := endBuildHold(app, now)
-	cloneStamped := obs.CloneLines && stampCloneLines(app, appv1alpha1.CloneLinesBuild, false)
+	cloneStamped := obs.CloneLines && stampCloneLines(app, appv1alpha1.CloneLinesBuild, false, time.Time{}, time.Time{})
 	return holdEnded || cloneStamped
 }
 
 // stampCloneLines records how the current release's source is cloned
-// (status.cloneLines, w6/m771, w6/223) and reports whether that changed the
-// status. bex-api copies it onto the release's deploy row, whose log then
-// writes no `==> Building from`, and for a direct publish writes Render's
-// lost-access notice when accessLost holds.
-func stampCloneLines(app *appv1alpha1.App, writer string, accessLost bool) bool {
-	next := appv1alpha1.CloneLinesStatus{Generation: releaseGeneration(app), Writer: writer, AccessLost: accessLost}
-	if app.Status.CloneLines != nil && *app.Status.CloneLines == next {
+// (status.cloneLines, w6/m771, w6/223, w6/225) and reports whether that
+// changed the status. bex-api copies it onto the release's deploy row, whose
+// log then writes no `==> Building from`, and for a direct publish writes
+// Render's lost-access notice when accessLost holds and stamps Cloning from
+// and Checking out commit at startedAt and checkedOutAt. Within one release
+// and writer, already-recorded moments stand so a later pass whose pod was
+// swept never erases them.
+func stampCloneLines(app *appv1alpha1.App, writer string, accessLost bool, startedAt, checkedOutAt time.Time) bool {
+	gen := releaseGeneration(app)
+	next := appv1alpha1.CloneLinesStatus{Generation: gen, Writer: writer, AccessLost: accessLost}
+	if rec := app.Status.CloneLines; rec != nil && rec.Generation == gen && rec.Writer == writer {
+		next.StartedAt = rec.StartedAt.DeepCopy()
+		next.CheckedOutAt = rec.CheckedOutAt.DeepCopy()
+	}
+	if writer == appv1alpha1.CloneLinesNarration {
+		if next.StartedAt == nil && !startedAt.IsZero() {
+			t := metav1.NewTime(startedAt)
+			next.StartedAt = &t
+		}
+		if next.CheckedOutAt == nil && !checkedOutAt.IsZero() {
+			t := metav1.NewTime(checkedOutAt)
+			next.CheckedOutAt = &t
+		}
+	}
+	if sameCloneLinesStatus(app.Status.CloneLines, &next) {
 		return false
 	}
 	app.Status.CloneLines = &next
 	return true
+}
+
+func sameCloneLinesStatus(a, b *appv1alpha1.CloneLinesStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Generation == b.Generation && a.Writer == b.Writer && a.AccessLost == b.AccessLost &&
+		sameMetaTime(a.StartedAt, b.StartedAt) && sameMetaTime(a.CheckedOutAt, b.CheckedOutAt)
+}
+
+func sameMetaTime(a, b *metav1.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Time.Equal(b.Time)
 }
 
 // directPublishAccessLost reports whether app's clone Secret carries
@@ -5466,7 +5499,7 @@ func (r *AppReconciler) publishStaticRevision(ctx context.Context, app *appv1alp
 			return ctrl.Result{}, err
 		}
 	}
-	cloneStamped := direct && stampCloneLines(app, appv1alpha1.CloneLinesNarration, accessLost)
+	cloneStamped := direct && stampCloneLines(app, appv1alpha1.CloneLinesNarration, accessLost, obs.StartedAt, obs.CheckedOutAt)
 	switch obs.Phase {
 	case publish.PhaseSucceeded:
 		return ctrl.Result{}, nil

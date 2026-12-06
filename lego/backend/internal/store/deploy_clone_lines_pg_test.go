@@ -69,43 +69,61 @@ func TestPGDeployCloneLinesStampsAnOpenRowOnce(t *testing.T) {
 		}
 		return d
 	}
-	set := func(writer string, accessLost bool) {
+	set := func(rec DeployCloneLines) {
 		t.Helper()
-		if err := st.SetDeployCloneLines(ctx, app.FirstDeployID, writer, accessLost); err != nil {
+		if err := st.SetDeployCloneLines(ctx, app.FirstDeployID, rec); err != nil {
 			t.Fatal(err)
 		}
 	}
 	before := read()
-	if before.CloneLines != "" || before.CloneAccessLost {
-		t.Fatalf("a row with no record reads (%q, accessLost=%v)", before.CloneLines, before.CloneAccessLost)
+	if before.CloneLines != "" || before.CloneAccessLost || before.CloneStartedAt != nil || before.CloneCheckedOutAt != nil {
+		t.Fatalf("a row with no record reads (%q, accessLost=%v, started=%v, checkedOut=%v)", before.CloneLines, before.CloneAccessLost, before.CloneStartedAt, before.CloneCheckedOutAt)
 	}
 
-	set(appv1alpha1.CloneLinesNarration, true)
-	if got := read(); got.CloneLines != appv1alpha1.CloneLinesNarration || !got.CloneAccessLost {
-		t.Fatalf("clone lines = (%q, accessLost=%v), want the first record (%q, true)", got.CloneLines, got.CloneAccessLost, appv1alpha1.CloneLinesNarration)
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: true})
+	if got := read(); got.CloneLines != appv1alpha1.CloneLinesNarration || !got.CloneAccessLost || got.CloneStartedAt != nil || got.CloneCheckedOutAt != nil {
+		t.Fatalf("clone lines = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, true, nil, nil)", got.CloneLines, got.CloneAccessLost, got.CloneStartedAt, got.CloneCheckedOutAt, appv1alpha1.CloneLinesNarration)
 	}
-	// A second narration stamp does not overwrite the first.
-	set(appv1alpha1.CloneLinesNarration, false)
+	// A second narration stamp without new moments does not overwrite AccessLost.
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: false})
 	if got := read(); got.CloneLines != appv1alpha1.CloneLinesNarration || !got.CloneAccessLost {
 		t.Fatalf("a later narration stamp rewrote (%q, accessLost=%v)", got.CloneLines, got.CloneAccessLost)
 	}
+	// w6/225: clone start and checkout moments fill in once each without moving
+	// AccessLost or rewriting an already-recorded moment.
+	cloneStart := time.Date(2026, 12, 5, 10, 0, 4, 0, time.UTC)
+	cloneLater := time.Date(2026, 12, 5, 10, 0, 6, 0, time.UTC)
+	cloneCheckout := time.Date(2026, 12, 5, 10, 0, 9, 0, time.UTC)
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: false, StartedAt: &cloneStart})
+	if got := read(); !got.CloneAccessLost || got.CloneStartedAt == nil || !got.CloneStartedAt.Equal(cloneStart) || got.CloneCheckedOutAt != nil {
+		t.Fatalf("after start = (accessLost=%v, started=%v, checkedOut=%v), want (true, %v, nil)", got.CloneAccessLost, got.CloneStartedAt, got.CloneCheckedOutAt, cloneStart)
+	}
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: false, StartedAt: &cloneLater, CheckedOutAt: &cloneCheckout})
+	if got := read(); !got.CloneAccessLost || got.CloneStartedAt == nil || !got.CloneStartedAt.Equal(cloneStart) || got.CloneCheckedOutAt == nil || !got.CloneCheckedOutAt.Equal(cloneCheckout) {
+		t.Fatalf("after checkout = (accessLost=%v, started=%v, checkedOut=%v), want (true, %v, %v)", got.CloneAccessLost, got.CloneStartedAt, got.CloneCheckedOutAt, cloneStart, cloneCheckout)
+	}
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, StartedAt: &cloneLater, CheckedOutAt: &cloneLater})
+	if got := read(); !got.CloneStartedAt.Equal(cloneStart) || !got.CloneCheckedOutAt.Equal(cloneCheckout) {
+		t.Fatalf("a later stamp moved recorded clone moments: started=%v checkedOut=%v", got.CloneStartedAt, got.CloneCheckedOutAt)
+	}
 	// w6/m786: a direct publish that handed its release to the native build
-	// gives way to the build's record, which then stands.
-	set(appv1alpha1.CloneLinesBuild, false)
-	set(appv1alpha1.CloneLinesNarration, true)
+	// gives way to the build's record, clearing AccessLost and clone moments,
+	// and the build's record then stands.
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesBuild})
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: true, StartedAt: &cloneStart, CheckedOutAt: &cloneCheckout})
 	d := read()
-	if d.CloneLines != appv1alpha1.CloneLinesBuild || d.CloneAccessLost {
-		t.Fatalf("clone lines = (%q, accessLost=%v), want the build's (%q, false) over the narration", d.CloneLines, d.CloneAccessLost, appv1alpha1.CloneLinesBuild)
+	if d.CloneLines != appv1alpha1.CloneLinesBuild || d.CloneAccessLost || d.CloneStartedAt != nil || d.CloneCheckedOutAt != nil {
+		t.Fatalf("clone lines = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, false, nil, nil)", d.CloneLines, d.CloneAccessLost, d.CloneStartedAt, d.CloneCheckedOutAt, appv1alpha1.CloneLinesBuild)
 	}
 	if !d.UpdatedAt.Equal(before.UpdatedAt) {
 		t.Errorf("the record moved updated_at from %v to %v", before.UpdatedAt, d.UpdatedAt)
 	}
 
-	if _, err := pool.Exec(ctx, `UPDATE deploys SET clone_lines = NULL, clone_access_lost = false, status = 'live', finished_at = now() WHERE id = $1`, app.FirstDeployID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE deploys SET clone_lines = NULL, clone_access_lost = false, clone_started_at = NULL, clone_checked_out_at = NULL, status = 'live', finished_at = now() WHERE id = $1`, app.FirstDeployID); err != nil {
 		t.Fatal(err)
 	}
-	set(appv1alpha1.CloneLinesBuild, true)
-	if got := read(); got.CloneLines != "" || got.CloneAccessLost {
-		t.Fatalf("a terminal row took a record: (%q, accessLost=%v)", got.CloneLines, got.CloneAccessLost)
+	set(DeployCloneLines{Writer: appv1alpha1.CloneLinesNarration, AccessLost: true, StartedAt: &cloneStart, CheckedOutAt: &cloneCheckout})
+	if got := read(); got.CloneLines != "" || got.CloneAccessLost || got.CloneStartedAt != nil || got.CloneCheckedOutAt != nil {
+		t.Fatalf("a terminal row took a record: (%q, accessLost=%v, started=%v, checkedOut=%v)", got.CloneLines, got.CloneAccessLost, got.CloneStartedAt, got.CloneCheckedOutAt)
 	}
 }

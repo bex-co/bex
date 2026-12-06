@@ -1083,18 +1083,43 @@ func (m *memStore) SetDeployRollout(_ context.Context, id string, rollout Deploy
 }
 
 // SetDeployCloneLines mirrors PGStore: open rows only, the first record or
-// a build's over a narration.
-func (m *memStore) SetDeployCloneLines(_ context.Context, id, writer string, accessLost bool) error {
+// a build's over a narration, plus a direct publish's clone start and checkout
+// moments once each as they arrive.
+func (m *memStore) SetDeployCloneLines(_ context.Context, id string, rec DeployCloneLines) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, ok := m.deploys[id]
-	if !ok || d.FinishedAt != nil || !cloneLinesTakes(d.CloneLines, writer) {
+	if !ok || d.FinishedAt != nil || !cloneLinesNeedsUpdate(d, rec) {
 		return nil
 	}
-	d.CloneLines = writer
-	d.CloneAccessLost = accessLost
+	if d.CloneLines == "" || d.CloneLines == cloneLinesReplaced(rec.Writer) {
+		d.CloneLines = rec.Writer
+		d.CloneAccessLost = rec.AccessLost
+		if rec.Writer == appv1alpha1.CloneLinesNarration {
+			d.CloneStartedAt = cloneTimePtr(rec.StartedAt)
+			d.CloneCheckedOutAt = cloneTimePtr(rec.CheckedOutAt)
+		} else {
+			d.CloneStartedAt = nil
+			d.CloneCheckedOutAt = nil
+		}
+	} else {
+		if d.CloneStartedAt == nil && rec.StartedAt != nil {
+			d.CloneStartedAt = cloneTimePtr(rec.StartedAt)
+		}
+		if d.CloneCheckedOutAt == nil && rec.CheckedOutAt != nil {
+			d.CloneCheckedOutAt = cloneTimePtr(rec.CheckedOutAt)
+		}
+	}
 	m.deploys[id] = d
 	return nil
+}
+
+func cloneTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := *t
+	return &v
 }
 
 // SetDeployPreDeployRun mirrors PGStore: open rows only, each part once,

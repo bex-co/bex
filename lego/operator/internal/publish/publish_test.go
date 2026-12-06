@@ -1009,3 +1009,106 @@ func TestExtractStepFailsAUserErrorForAMissingPublishDirectory(t *testing.T) {
 		}
 	}
 }
+
+// w6/225: Ensure reports a direct publish's clone start and checkout moments
+// across cloning, publishing, completion, and post-checkout vs fetch failures.
+func TestDirectPublishEnsureReportsCloneStartAndCheckoutTimes(t *testing.T) {
+	ctx := context.Background()
+	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	at := func(sec int) metav1.Time { return metav1.NewTime(base.Add(time.Duration(sec) * time.Second)) }
+	newDirect := func() (Options, client.Client, *batchv1.Job) {
+		t.Helper()
+		cl := fake.NewClientBuilder().Build()
+		o := testOptions()
+		o.Image, o.Repo = "", "https://github.com/bex-co/site"
+		o.Client = cl
+		if _, err := Ensure(ctx, o); err != nil {
+			t.Fatalf("dispatch Job: %v", err)
+		}
+		job := &batchv1.Job{}
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(PublishJob(o)), job); err != nil {
+			t.Fatalf("get Job: %v", err)
+		}
+		return o, cl, job
+	}
+
+	t.Run("cloning, publishing, and fast completion", func(t *testing.T) {
+		o, cl, job := newDirect()
+		// Running clone reports StartedAt only.
+		addJobPod(t, cl, job, "run", "node-1", &corev1.ContainerStatus{
+			Name:  cloneStep,
+			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: at(4)}},
+		})
+		obs, err := Ensure(ctx, o)
+		if err != nil || obs.Phase != PhaseCloning || !obs.StartedAt.Equal(at(4).Time) || !obs.CheckedOutAt.IsZero() {
+			t.Fatalf("running clone = %+v, %v; want PhaseCloning started=%v checkedOut=0", obs, err, at(4).Time)
+		}
+
+		// Exited 0 reports both StartedAt and CheckedOutAt while uploading.
+		pod := &corev1.Pod{}
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: "run"}, pod); err != nil {
+			t.Fatal(err)
+		}
+		pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+			Name: cloneStep,
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				ExitCode: 0, StartedAt: at(4), FinishedAt: at(9),
+			}},
+		}}
+		if err := cl.Status().Update(ctx, pod); err != nil {
+			t.Fatal(err)
+		}
+		obs, err = Ensure(ctx, o)
+		if err != nil || obs.Phase != PhasePublishing || !obs.StartedAt.Equal(at(4).Time) || !obs.CheckedOutAt.Equal(at(9).Time) {
+			t.Fatalf("publishing = %+v, %v; want PhasePublishing started=%v checkedOut=%v", obs, err, at(4).Time, at(9).Time)
+		}
+
+		// Completed Job still reports both moments even if observed directly at completion.
+		job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+		if err := cl.Status().Update(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		obs, err = Ensure(ctx, o)
+		if err != nil || obs.Phase != PhaseSucceeded || !obs.StartedAt.Equal(at(4).Time) || !obs.CheckedOutAt.Equal(at(9).Time) {
+			t.Fatalf("succeeded = %+v, %v; want PhaseSucceeded started=%v checkedOut=%v", obs, err, at(4).Time, at(9).Time)
+		}
+	})
+
+	t.Run("missing directory after checkout reports CheckedOutAt", func(t *testing.T) {
+		o, cl, job := newDirect()
+		addJobPod(t, cl, job, "missing-dir", "node-1", &corev1.ContainerStatus{
+			Name: cloneStep,
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				ExitCode: missingDirectoryExit, Message: "Publish directory dist does not exist!",
+				StartedAt: at(3), FinishedAt: at(7),
+			}},
+		})
+		job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}}
+		if err := cl.Status().Update(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		obs, err := Ensure(ctx, o)
+		if err != nil || obs.Phase != PhaseFailed || !obs.UserError || !obs.StartedAt.Equal(at(3).Time) || !obs.CheckedOutAt.Equal(at(7).Time) {
+			t.Fatalf("missing dir = %+v, %v; want PhaseFailed started=%v checkedOut=%v", obs, err, at(3).Time, at(7).Time)
+		}
+	})
+
+	t.Run("fetch failure reports StartedAt only", func(t *testing.T) {
+		o, cl, job := newDirect()
+		addJobPod(t, cl, job, "bad-ref", "node-1", &corev1.ContainerStatus{
+			Name: cloneStep,
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+				ExitCode: userSourceExit, Message: `could not fetch "nope"`,
+				StartedAt: at(2), FinishedAt: at(6),
+			}},
+		})
+		job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}}
+		if err := cl.Status().Update(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		obs, err := Ensure(ctx, o)
+		if err != nil || obs.Phase != PhaseFailed || !obs.UserError || !obs.StartedAt.Equal(at(2).Time) || !obs.CheckedOutAt.IsZero() {
+			t.Fatalf("fetch failure = %+v, %v; want PhaseFailed started=%v checkedOut=0", obs, err, at(2).Time)
+		}
+	})
+}

@@ -314,3 +314,210 @@ func TestDirectPublishLostAccessNoticeReadsTheSameOnRESTGraphQLAndMCP(t *testing
 		})
 	}
 }
+
+// w6/225: a direct static publish stamps `Cloning from` (and any lost-access
+// notice) at CloneStartedAt and `Checking out commit` (and `Empty build
+// command; skipping build`) at CloneCheckedOutAt on REST, GraphQL and MCP,
+// clamps whole-second kubelet timestamps within [CreatedAt+1ms, FinishedAt],
+// keeps d.StartedAt for a row an older operator wrote, and never re-emits
+// `Cloning from` on a live tail when CloneStartedAt arrives after StartedAt.
+func TestDirectPublishStampsCloneLinesAtCloneStartAndCheckoutMoments(t *testing.T) {
+	const (
+		repo   = "https://github.com/bex-co/site"
+		commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
+	)
+	base := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	notice := renderlog.Plain.Line(renderlog.LostRepoAccess)
+	cloning := renderlog.BuildShell.Line(renderlog.CloningFrom(repo))
+	checkout := renderlog.BuildShell.Line(renderlog.CheckingOutCommit(commit, "main"))
+	empty := renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)
+	fmtTime := func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+	stampOf := func(t *testing.T, entries []LogEntry, msg string) string {
+		t.Helper()
+		for _, e := range entries {
+			if e.Message == msg {
+				return e.Timestamp
+			}
+		}
+		t.Fatalf("missing %q in %q", msg, entries)
+		return ""
+	}
+
+	t.Run("recorded moments across REST, GraphQL and MCP", func(t *testing.T) {
+		cloneStart := base.Add(4 * time.Second)
+		cloneCheckout := base.Add(11 * time.Second)
+		d := DeployProgress{
+			ID: "dep-site", Status: "live", Built: true, Repo: repo, Branch: "main", Commit: commit,
+			CreatedAt: base, StartedAt: base.Add(2 * time.Second), FinishedAt: base.Add(18 * time.Second),
+			CloneLines: appv1alpha1.CloneLinesNarration, CloneAccessLost: true,
+			CloneStartedAt: cloneStart, CloneCheckedOutAt: cloneCheckout,
+		}
+		app := sampleApp("site")
+		app.Spec.Type, app.Spec.Image, app.Spec.Repo = appv1alpha1.TypeStaticSite, "", repo
+		svc := newService(nil, app)
+		svc.PodLogs, svc.PodLogsFollow = nil, nil
+		svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+		svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{d}, nil }
+
+		start, end := base.Add(-time.Second).Format(time.RFC3339), base.Add(time.Minute).Format(time.RFC3339)
+		check := func(surface string, entries []LogEntry) {
+			t.Helper()
+			if got := stampOf(t, entries, notice); got != fmtTime(cloneStart) {
+				t.Errorf("%s lost-access timestamp = %s, want %s", surface, got, fmtTime(cloneStart))
+			}
+			if got := stampOf(t, entries, cloning); got != fmtTime(cloneStart) {
+				t.Errorf("%s Cloning from timestamp = %s, want %s", surface, got, fmtTime(cloneStart))
+			}
+			if got := stampOf(t, entries, checkout); got != fmtTime(cloneCheckout) {
+				t.Errorf("%s Checking out commit timestamp = %s, want %s", surface, got, fmtTime(cloneCheckout))
+			}
+			if got := stampOf(t, entries, empty); got != fmtTime(cloneCheckout) {
+				t.Errorf("%s Empty build command timestamp = %s, want %s", surface, got, fmtTime(cloneCheckout))
+			}
+		}
+
+		// REST (also `bex logs`)
+		rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=site&type=build&direction=forward&startTime="+start+"&endTime="+end)
+		var restEnv renderLogList
+		if err := json.Unmarshal(rec.Body.Bytes(), &restEnv); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		var restEntries []LogEntry
+		for _, l := range restEnv.Logs {
+			restEntries = append(restEntries, LogEntry{Timestamp: l.Timestamp, Message: l.Message})
+		}
+		check("REST", restEntries)
+
+		// GraphQL (also the dashboard)
+		schema, err := gqlSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := runQuery(t, schema, `{ logs(resource:"site", type:"build", direction:"forward", startTime:"`+start+`", endTime:"`+end+`") { logs { timestamp message } } }`)
+		var gqlEntries []LogEntry
+		for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
+			m := row.(map[string]any)
+			gqlEntries = append(gqlEntries, LogEntry{Timestamp: m["timestamp"].(string), Message: m["message"].(string)})
+		}
+		check("GraphQL", gqlEntries)
+		if !slices.EqualFunc(gqlEntries, restEntries, func(a, b LogEntry) bool { return a.Timestamp == b.Timestamp && a.Message == b.Message }) {
+			t.Fatalf("GraphQL %+v != REST %+v", gqlEntries, restEntries)
+		}
+
+		// MCP
+		srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+		svc.RegisterMCP(srv)
+		serverT, clientT := mcp.NewInMemoryTransports()
+		ctx := context.Background()
+		if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+			t.Fatal(err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+			"resource": []string{"site"}, "type": []string{LogTypeBuild}, "direction": "forward", "startTime": start, "endTime": end,
+		}})
+		if err != nil || res.IsError {
+			t.Fatalf("list_logs: %v %+v", err, res)
+		}
+		var mcpEnv renderLogList
+		rendertest.DecodeMCPText(t, res, &mcpEnv)
+		var mcpEntries []LogEntry
+		for _, l := range mcpEnv.Logs {
+			mcpEntries = append(mcpEntries, LogEntry{Timestamp: l.Timestamp, Message: l.Message})
+		}
+		check("MCP", mcpEntries)
+		if !slices.EqualFunc(mcpEntries, restEntries, func(a, b LogEntry) bool { return a.Timestamp == b.Timestamp && a.Message == b.Message }) {
+			t.Fatalf("MCP %+v != REST %+v", mcpEntries, restEntries)
+		}
+	})
+
+	t.Run("older operator row keeps d.StartedAt", func(t *testing.T) {
+		d := DeployProgress{
+			ID: "dep-old", Status: "live", Built: true, Repo: repo, Branch: "main", Commit: commit,
+			CreatedAt: base, StartedAt: base.Add(2 * time.Second), FinishedAt: base.Add(18 * time.Second),
+			CloneLines: appv1alpha1.CloneLinesNarration,
+		}
+		lines := progressLines(d, progressContext{serviceType: appv1alpha1.TypeStaticSite})
+		want := fmtTime(d.StartedAt)
+		if got := stampOf(t, lines, cloning); got != want {
+			t.Errorf("older Cloning from = %s, want %s", got, want)
+		}
+		if got := stampOf(t, lines, checkout); got != want {
+			t.Errorf("older Checking out commit = %s, want %s", got, want)
+		}
+	})
+
+	t.Run("clamping whole-second truncation and clock skew", func(t *testing.T) {
+		created := base.Add(500 * time.Millisecond)
+		finished := base.Add(10*time.Second + 200*time.Millisecond)
+		d := DeployProgress{
+			ID: "dep-clamp", Status: "live", Built: true, Repo: repo, Branch: "main", Commit: commit,
+			CreatedAt: created, StartedAt: base.Add(600 * time.Millisecond), FinishedAt: finished,
+			CloneLines: appv1alpha1.CloneLinesNarration,
+			// Truncated to whole second before CreatedAt; checkout skewed past FinishedAt.
+			CloneStartedAt: base, CloneCheckedOutAt: base.Add(11 * time.Second),
+		}
+		lines := progressLines(d, progressContext{serviceType: appv1alpha1.TypeStaticSite})
+		if got, want := stampOf(t, lines, cloning), fmtTime(created.Add(rolloutLineStep)); got != want {
+			t.Errorf("clamped Cloning from = %s, want %s", got, want)
+		}
+		if got, want := stampOf(t, lines, checkout), fmtTime(finished); got != want {
+			t.Errorf("clamped Checking out commit = %s, want %s", got, want)
+		}
+	})
+
+	t.Run("live tail does not duplicate Cloning from when CloneStartedAt arrives later", func(t *testing.T) {
+		cloneStart := base.Add(4 * time.Second)
+		cloneCheckout := base.Add(9 * time.Second)
+		row := DeployProgress{
+			ID: "dep-tail", Status: deployStatusBuildInProgress, Built: true, Repo: repo, Branch: "main", Commit: commit,
+			CreatedAt: base, StartedAt: base.Add(2 * time.Second),
+			CloneLines: appv1alpha1.CloneLinesNarration, CloneAccessLost: true,
+		}
+		svc := newService(nil, sampleApp("site"))
+		svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{row}, nil }
+		follower := svc.newProgressFollower(LogQuery{App: "site", Types: []string{LogTypeBuild}}, "site", progressContext{serviceType: appv1alpha1.TypeStaticSite})
+		var emitted []LogEntry
+		emit := func(e LogEntry) error { emitted = append(emitted, e); return nil }
+		tick := func() {
+			t.Helper()
+			if err := follower.emitReached(t.Context(), emit); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Tick 1: pod placed, CloneStartedAt not yet observed -> emits notice + Cloning from at d.StartedAt.
+		tick()
+		// Tick 2: CloneStartedAt arrives while still cloning -> must NOT re-emit notice or Cloning from.
+		row.CloneStartedAt = cloneStart
+		tick()
+		// Tick 3: clone finishes -> emits Checking out commit + Empty build command at cloneCheckout.
+		row.Status, row.CloneCheckedOutAt = "update_in_progress", cloneCheckout
+		tick()
+		// Tick 4: live close -> emits live line, no duplicates.
+		row.Status, row.FinishedAt = "live", base.Add(15*time.Second)
+		tick()
+
+		count := func(msg string) int {
+			n := 0
+			for _, e := range emitted {
+				if e.Message == msg {
+					n++
+				}
+			}
+			return n
+		}
+		for _, msg := range []string{notice, cloning, checkout, empty} {
+			if n := count(msg); n != 1 {
+				t.Errorf("live tail emitted %q %d times, want 1: %+v", msg, n, emitted)
+			}
+		}
+		if got := stampOf(t, emitted, checkout); got != fmtTime(cloneCheckout) {
+			t.Errorf("live tail Checking out commit = %s, want %s", got, fmtTime(cloneCheckout))
+		}
+	})
+}

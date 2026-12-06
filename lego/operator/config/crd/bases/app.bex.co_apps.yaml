@@ -1317,11 +1317,30 @@ spec:
                       publish's deploy log then writes Render's lost-access notice before
                       `==> Cloning from`.
                     type: boolean
+                  checkedOutAt:
+                    description: |-
+                      CheckedOutAt is when a direct static publish's clone step checked out
+                      the commit, in whole seconds as the kubelet reports it (w6/225). Unset
+                      until the clone checked the commit out (exited 0 or reached a post-
+                      checkout directory check), and unset for builds. The deploy log stamps
+                      `==> Checking out commit` (and `==> Empty build command; skipping
+                      build`) at this moment.
+                    format: date-time
+                    type: string
                   generation:
                     description: Generation is the release generation the record belongs
                       to.
                     format: int64
                     type: integer
+                  startedAt:
+                    description: |-
+                      StartedAt is when a direct static publish's clone step started, in whole
+                      seconds as the kubelet reports it (w6/225). Unset until the publish
+                      Job's clone container has started, and unset for builds whose own clone
+                      step writes the lines. The deploy log stamps `==> Cloning from` (and any
+                      lost-access notice before it) at this moment.
+                    format: date-time
+                    type: string
                   writer:
                     description: Writer is CloneLinesBuild or CloneLinesNarration.
                     enum:

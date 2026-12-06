@@ -1208,13 +1208,15 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			}
 		}
 	}
-	// w6/m771: how the operator cloned this row's own release. Stamped before
-	// the transition below can record the row's start, so the log of a row
-	// whose clone writes Render's clone lines never shows `==> Building from`
-	// beside them, not even for a pass. A direct publish that handed its
+	// w6/m771, w6/223, w6/225: how the operator cloned this row's own release,
+	// and for a direct static publish when its clone started and checked out.
+	// Stamped before the transition below can record the row's start or close,
+	// so the log of a row whose clone writes Render's clone lines never shows
+	// `==> Building from` beside them, and a direct publish carries its clone
+	// moments as soon as they are observed. A direct publish that handed its
 	// release to the build restamps the row build (w6/m786).
-	if writer, accessLost := cloneLinesFor(cur, open.Generation); cloneLinesTakes(open.CloneLines, writer) {
-		if err := r.Store.SetDeployCloneLines(ctx, open.ID, writer, accessLost); err != nil {
+	if rec := cloneLinesFor(cur, open.Generation); cloneLinesNeedsUpdate(open, rec) {
+		if err := r.Store.SetDeployCloneLines(ctx, open.ID, rec); err != nil {
 			log.Printf("controlplane: set deploy clone lines %s: %v", open.ID, err)
 		}
 	}
@@ -1410,15 +1412,28 @@ func deployCloseFailureReason(cur *appv1alpha1.App, open Deploy, status string, 
 }
 
 // cloneLinesFor is how the operator cloned one deploy row's release
-// (status.cloneLines, w6/m771, w6/223): appv1alpha1.CloneLinesBuild or
-// CloneLinesNarration and whether the clone Secret carried CloneAccessLost,
-// or ("", false) when the record is another release's or there is none.
-func cloneLinesFor(app *appv1alpha1.App, generation int64) (writer string, accessLost bool) {
+// (status.cloneLines, w6/m771, w6/223, w6/225): appv1alpha1.CloneLinesBuild or
+// CloneLinesNarration, whether the clone Secret carried CloneAccessLost, and
+// for a direct static publish when the clone started and checked out, or the
+// zero value when the record is another release's or there is none.
+func cloneLinesFor(app *appv1alpha1.App, generation int64) DeployCloneLines {
 	rec := app.Status.CloneLines
 	if rec == nil || generation <= 0 || rec.Generation != generation {
-		return "", false
+		return DeployCloneLines{}
 	}
-	return rec.Writer, rec.AccessLost
+	moment := func(t *metav1.Time) *time.Time {
+		if t == nil || t.IsZero() {
+			return nil
+		}
+		v := t.Time
+		return &v
+	}
+	return DeployCloneLines{
+		Writer:       rec.Writer,
+		AccessLost:   rec.AccessLost,
+		StartedAt:    moment(rec.StartedAt),
+		CheckedOutAt: moment(rec.CheckedOutAt),
+	}
 }
 
 // releaseRolloutFor is the operator's record of one deploy row's release

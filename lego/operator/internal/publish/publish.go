@@ -296,9 +296,16 @@ type Observation struct {
 	// StartedAt/FinishedAt are a failed direct publish's clone window (see
 	// cloneWindow), the build bex-api reports when it never saw the clone
 	// running (w32/034). Zero when no pod recorded a finished clone step. A
-	// hand-over (PhaseHandedOver) carries its clone's start alone.
+	// hand-over (PhaseHandedOver) carries its clone's start alone. For an
+	// in-flight or succeeded direct publish (PhaseCloning, PhasePublishing,
+	// PhaseSucceeded), StartedAt is when the clone step started (w6/225).
 	StartedAt  time.Time
 	FinishedAt time.Time
+	// CheckedOutAt is when a direct publish's clone step checked out the
+	// commit (w6/225): FinishedAt of a clone init container that exited 0 or
+	// missingDirectoryExit (reached a post-checkout directory check). Zero
+	// while still cloning or when the fetch/checkout itself failed.
+	CheckedOutAt time.Time
 }
 
 // Ensure dispatches the publish Job if absent and returns its CURRENT state
@@ -334,7 +341,13 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 	}
 	switch {
 	case execution.JobHasCondition(cur, batchv1.JobComplete):
-		return Observation{Phase: PhaseSucceeded}, nil
+		obs := Observation{Phase: PhaseSucceeded}
+		if o.Repo != "" {
+			if pods, err := jobPods(ctx, o.Client, cur); err == nil {
+				obs.StartedAt, obs.CheckedOutAt = cloneRunTimes(pods)
+			}
+		}
+		return obs, nil
 	case execution.JobHasCondition(cur, batchv1.JobFailed):
 		// Best effort: a listing error or a pod already swept leaves the
 		// Job-level reason and no clone window.
@@ -351,6 +364,11 @@ func Ensure(ctx context.Context, o Options) (Observation, error) {
 		obs := Observation{Phase: PhaseFailed, Message: msg, UserError: userErr}
 		if o.Repo != "" {
 			obs.StartedAt, obs.FinishedAt = cloneWindow(pods)
+			started, checkedOut := cloneRunTimes(pods)
+			if obs.StartedAt.IsZero() {
+				obs.StartedAt = started
+			}
+			obs.CheckedOutAt = checkedOut
 		}
 		return obs, nil
 	}
@@ -381,15 +399,49 @@ func cloneProgress(ctx context.Context, cl client.Client, job *batchv1.Job) Obse
 	for i := range pods {
 		for _, cs := range pods[i].Status.InitContainerStatuses {
 			if cs.Name == cloneStep && cs.State.Terminated != nil && cs.State.Terminated.ExitCode == 0 {
-				return Observation{Phase: PhasePublishing}
+				return Observation{
+					Phase:        PhasePublishing,
+					StartedAt:    cs.State.Terminated.StartedAt.Time,
+					CheckedOutAt: cs.State.Terminated.FinishedAt.Time,
+				}
 			}
 		}
 		placed = placed || pods[i].Spec.NodeName != ""
 	}
 	if placed {
-		return Observation{Phase: PhaseCloning}
+		started, _ := cloneRunTimes(pods)
+		return Observation{Phase: PhaseCloning, StartedAt: started}
 	}
 	return Observation{Phase: PhaseWaiting, Message: appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedCapacityNoNode)}
+}
+
+// cloneRunTimes extracts when a direct publish's clone step started and
+// checked out (w6/225), read off the pods' own container statuses. A clone
+// container that exited 0 or reached a post-checkout directory check
+// (missingDirectoryExit) provides both moments; an active or fetch-failed
+// clone provides only its start.
+func cloneRunTimes(pods []corev1.Pod) (started, checkedOut time.Time) {
+	for i := range pods {
+		for _, cs := range pods[i].Status.InitContainerStatuses {
+			if cs.Name != cloneStep {
+				continue
+			}
+			if term := cs.State.Terminated; term != nil {
+				if term.ExitCode == 0 || term.ExitCode == missingDirectoryExit {
+					return term.StartedAt.Time, term.FinishedAt.Time
+				}
+				if !term.StartedAt.IsZero() && (started.IsZero() || term.StartedAt.Time.Before(started)) {
+					started = term.StartedAt.Time
+				}
+			}
+			if run := cs.State.Running; run != nil && !run.StartedAt.IsZero() {
+				if started.IsZero() || run.StartedAt.Time.Before(started) {
+					started = run.StartedAt.Time
+				}
+			}
+		}
+	}
+	return started, time.Time{}
 }
 
 // handedOver reports whether a pod's clone step exited with

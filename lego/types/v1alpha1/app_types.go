@@ -2186,6 +2186,23 @@ type CloneLinesStatus struct {
 	// `==> Cloning from`.
 	// +optional
 	AccessLost bool `json:"accessLost,omitempty"`
+
+	// StartedAt is when a direct static publish's clone step started, in whole
+	// seconds as the kubelet reports it (w6/225). Unset until the publish
+	// Job's clone container has started, and unset for builds whose own clone
+	// step writes the lines. The deploy log stamps `==> Cloning from` (and any
+	// lost-access notice before it) at this moment.
+	// +optional
+	StartedAt *metav1.Time `json:"startedAt,omitempty"`
+
+	// CheckedOutAt is when a direct static publish's clone step checked out
+	// the commit, in whole seconds as the kubelet reports it (w6/225). Unset
+	// until the clone checked the commit out (exited 0 or reached a post-
+	// checkout directory check), and unset for builds. The deploy log stamps
+	// `==> Checking out commit` (and `==> Empty build command; skipping
+	// build`) at this moment.
+	// +optional
+	CheckedOutAt *metav1.Time `json:"checkedOutAt,omitempty"`
 }
 
 // InstallHandoverStatus records a release whose static site the direct

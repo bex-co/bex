@@ -149,6 +149,12 @@ type DeployProgress struct {
 	// publish narrates Render's plain lost-access notice before `==> Cloning
 	// from`.
 	CloneAccessLost bool
+	// CloneStartedAt and CloneCheckedOutAt are when a direct static publish's
+	// clone step started and checked out its commit (status.cloneLines,
+	// w6/225). Zero for builds and for rows an older operator wrote, which
+	// keep d.StartedAt.
+	CloneStartedAt    time.Time
+	CloneCheckedOutAt time.Time
 	// PreDeploy is the deploy's pre-deploy step as its row recorded it
 	// (w32/m572); the zero value is no step, or one an older operator ran.
 	PreDeploy PreDeployRun
@@ -555,46 +561,86 @@ func deploySource(d DeployProgress, pc progressContext) (repo, branch string) {
 	return pc.repo, pc.branch
 }
 
-// sourceLines are the lines a deploy that built from repo writes when it
+// sourceEntries are the lines a deploy that built from repo writes when it
 // starts, by how its release was cloned (DeployProgress.CloneLines, w6/m771).
 // A build whose clone step writes Render's `==> Cloning from` and
 // `==> Checking out commit` gets none here. A static site's direct publish
 // gets the same two lines from its row, since its clone's output reaches no
-// build log (narratedCloneLines), then Render's `==> Empty build command;
-// skipping build` once the clone checked out: a direct publish is a site with
-// no build command, and runs none (w6/m782). A root directory the checkout
-// did not hold stops Render's build before that line (w6/219). A row an older
-// operator built keeps bex's own `==> Building from`.
-func sourceLines(d DeployProgress, repo, branch string) []string {
+// build log (narratedCloneEntries), stamped at the clone's own start and
+// checkout moments when recorded (w6/225; rows an older operator wrote keep
+// d.StartedAt), then Render's `==> Empty build command; skipping build` once
+// the clone checked out: a direct publish is a site with no build command, and
+// runs none (w6/m782). A root directory the checkout did not hold stops
+// Render's build before that line (w6/219). A row an older operator built keeps
+// bex's own `==> Building from`.
+func sourceEntries(buildID string, d DeployProgress, repo, branch string) []LogEntry {
 	switch d.CloneLines {
 	case appv1alpha1.CloneLinesBuild:
 		return nil
 	case appv1alpha1.CloneLinesNarration:
-		lines := narratedCloneLines(d, repo, branch)
-		if cloneCheckedOut(d) && !missingRootDirectory(d) {
-			lines = append(lines, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand))
-		}
-		return lines
+		return narratedCloneEntries(buildID, d, repo, branch)
 	}
-	return []string{buildingFromLine(repo, branch, d.Commit)}
+	return []LogEntry{progressEntry(buildID, d.StartedAt, buildingFromLine(repo, branch, d.Commit))}
 }
 
-// narratedCloneLines are Render's clone lines for a direct publish: Render's
-// plain lost-access notice when the installation no longer grants the
-// repository (w6/223), the repository it cloned, then the commit it checked
-// out once its row shows the clone got past the checkout (cloneCheckedOut)
-// and records the full commit. Cloning from and Checking out commit carry
-// Render's BuildShell form, as the build's clone writes them.
-func narratedCloneLines(d DeployProgress, repo, branch string) []string {
-	var lines []string
+// narratedCloneEntries are Render's clone lines (and empty-build line) for a
+// direct publish: Render's plain lost-access notice when the installation no
+// longer grants the repository (w6/223), the repository it cloned, then the
+// commit it checked out once its row shows the clone got past the checkout
+// (cloneCheckedOut) and records the full commit, and Render's empty-build line
+// unless the checkout had no root directory. Cloning from and Checking out
+// commit carry Render's BuildShell form, as the build's clone writes them.
+//
+// When the operator recorded CloneStartedAt / CloneCheckedOutAt (w6/225),
+// Cloning from (and any lost-access notice) is stamped at CloneStartedAt and
+// Checking out commit (and Empty build command) at CloneCheckedOutAt, clamped
+// to [d.CreatedAt+1ms, d.FinishedAt] so whole-second kubelet timestamps never
+// sort ahead of `==> Build queued` or after the close. Cloning from (and the
+// lost-access notice) keeps d.StartedAt as its idStamp when moved, so a live
+// tail that emitted it while the clone container was still starting does not
+// emit it again once CloneStartedAt arrives.
+func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string) []LogEntry {
+	cloningAt := d.StartedAt
+	if !d.CloneStartedAt.IsZero() {
+		cloningAt = d.CloneStartedAt
+		if !d.CreatedAt.IsZero() && !cloningAt.After(d.CreatedAt) {
+			cloningAt = d.CreatedAt.Add(rolloutLineStep)
+		}
+		if !d.FinishedAt.IsZero() && cloningAt.After(d.FinishedAt) {
+			cloningAt = d.FinishedAt
+		}
+	}
+	checkedOutAt := cloningAt
+	if !d.CloneCheckedOutAt.IsZero() {
+		checkedOutAt = d.CloneCheckedOutAt
+		if checkedOutAt.Before(cloningAt) {
+			checkedOutAt = cloningAt
+		}
+		if !d.FinishedAt.IsZero() && checkedOutAt.After(d.FinishedAt) {
+			checkedOutAt = d.FinishedAt
+		}
+	}
+	cloningEntry := func(msg string) LogEntry {
+		e := progressEntry(buildID, cloningAt, msg)
+		if !cloningAt.Equal(d.StartedAt) {
+			e.idStamp = d.StartedAt.UTC().Format(time.RFC3339Nano)
+		}
+		return e
+	}
+	var out []LogEntry
 	if d.CloneAccessLost {
-		lines = append(lines, renderlog.Plain.Line(renderlog.LostRepoAccess))
+		out = append(out, cloningEntry(renderlog.Plain.Line(renderlog.LostRepoAccess)))
 	}
-	lines = append(lines, renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(repo))))
-	if core.ValidCommitSHA(d.Commit) && cloneCheckedOut(d) {
-		lines = append(lines, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch))))
+	out = append(out, cloningEntry(renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(repo)))))
+	if cloneCheckedOut(d) {
+		if core.ValidCommitSHA(d.Commit) {
+			out = append(out, progressEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch)))))
+		}
+		if !missingRootDirectory(d) {
+			out = append(out, progressEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)))
+		}
 	}
-	return lines
+	return out
 }
 
 // cloneCheckedOut reports whether a direct publish's row shows its clone
@@ -656,9 +702,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 			}
 		}
 		if !d.StartedAt.IsZero() {
-			for _, line := range sourceLines(d, repo, branch) {
-				add(d.StartedAt, line)
-			}
+			out = append(out, sourceEntries(buildID, d, repo, branch)...)
 		}
 		// Build Source carriers never run pre-deploy, rollout, port scans,
 		// live URLs, or Managed OIDC (ADR097 §Decision 1, ADR116 D12).
@@ -705,9 +749,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	if !d.StartedAt.IsZero() {
 		switch {
 		case built:
-			for _, line := range sourceLines(d, repo, branch) {
-				add(d.StartedAt, line)
-			}
+			out = append(out, sourceEntries(buildID, d, repo, branch)...)
 		case d.PlatformImage:
 			// A Git-backed service's restart, rollback or config-change
 			// deploy reruns bex's own build, a registry path the user never

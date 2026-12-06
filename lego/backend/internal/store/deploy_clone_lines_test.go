@@ -68,28 +68,42 @@ func TestReconcilerCopiesTheReleasesCloneLinesOntoItsOwnRow(t *testing.T) {
 		t.Fatalf("a later record rewrote the row's to %q", got)
 	}
 
-	// w6/m786 + w6/223: a direct publish records AccessLost beside narration;
+	// w6/m786 + w6/223 + w6/225: a direct publish records AccessLost beside
+	// narration, then its clone start and checkout moments as they arrive;
 	// handing the release over to the native build restamps it build with
-	// AccessLost cleared, so the log reads the build's own clone lines alone.
+	// AccessLost and clone moments cleared, so the log reads the build's own
+	// clone lines alone.
 	app.Status.CloneLines = &appv1alpha1.CloneLinesStatus{Generation: 3, Writer: appv1alpha1.CloneLinesNarration, AccessLost: true}
 	app.Generation, app.Status.ReleaseGeneration = 3, 3
 	app.Status.Conditions[0].ObservedGeneration = 3
 	got3 := pass("dep-3")
-	if got3.CloneLines != appv1alpha1.CloneLinesNarration || !got3.CloneAccessLost {
-		t.Fatalf("the direct publish's row = (%q, accessLost=%v), want (%q, true)", got3.CloneLines, got3.CloneAccessLost, appv1alpha1.CloneLinesNarration)
+	if got3.CloneLines != appv1alpha1.CloneLinesNarration || !got3.CloneAccessLost || got3.CloneStartedAt != nil || got3.CloneCheckedOutAt != nil {
+		t.Fatalf("the direct publish's row = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, true, nil, nil)", got3.CloneLines, got3.CloneAccessLost, got3.CloneStartedAt, got3.CloneCheckedOutAt, appv1alpha1.CloneLinesNarration)
 	}
-	app.Status.CloneLines.Writer, app.Status.CloneLines.AccessLost = appv1alpha1.CloneLinesBuild, false
+	cloneStart := metav1.NewTime(time.Date(2026, 12, 5, 10, 0, 4, 0, time.UTC))
+	cloneCheckout := metav1.NewTime(time.Date(2026, 12, 5, 10, 0, 9, 0, time.UTC))
+	app.Status.CloneLines.StartedAt = &cloneStart
 	got3 = pass("dep-3")
-	if got3.CloneLines != appv1alpha1.CloneLinesBuild || got3.CloneAccessLost {
-		t.Fatalf("the handed-over row = (%q, accessLost=%v), want (%q, false)", got3.CloneLines, got3.CloneAccessLost, appv1alpha1.CloneLinesBuild)
+	if !got3.CloneAccessLost || got3.CloneStartedAt == nil || !got3.CloneStartedAt.Equal(cloneStart.Time) || got3.CloneCheckedOutAt != nil {
+		t.Fatalf("after clone start = (accessLost=%v, started=%v, checkedOut=%v), want (true, %v, nil)", got3.CloneAccessLost, got3.CloneStartedAt, got3.CloneCheckedOutAt, cloneStart.Time)
+	}
+	app.Status.CloneLines.CheckedOutAt = &cloneCheckout
+	got3 = pass("dep-3")
+	if !got3.CloneAccessLost || got3.CloneStartedAt == nil || !got3.CloneStartedAt.Equal(cloneStart.Time) || got3.CloneCheckedOutAt == nil || !got3.CloneCheckedOutAt.Equal(cloneCheckout.Time) {
+		t.Fatalf("after checkout = (accessLost=%v, started=%v, checkedOut=%v), want (true, %v, %v)", got3.CloneAccessLost, got3.CloneStartedAt, got3.CloneCheckedOutAt, cloneStart.Time, cloneCheckout.Time)
+	}
+	app.Status.CloneLines = &appv1alpha1.CloneLinesStatus{Generation: 3, Writer: appv1alpha1.CloneLinesBuild}
+	got3 = pass("dep-3")
+	if got3.CloneLines != appv1alpha1.CloneLinesBuild || got3.CloneAccessLost || got3.CloneStartedAt != nil || got3.CloneCheckedOutAt != nil {
+		t.Fatalf("the handed-over row = (%q, accessLost=%v, started=%v, checkedOut=%v), want (%q, false, nil, nil)", got3.CloneLines, got3.CloneAccessLost, got3.CloneStartedAt, got3.CloneCheckedOutAt, appv1alpha1.CloneLinesBuild)
 	}
 
 	closed := time.Now()
 	m.deploys["dep-4"] = Deploy{ID: "dep-4", Generation: 4, Status: DeployLive, CreatedAt: closed, FinishedAt: &closed}
-	if err := m.SetDeployCloneLines(ctx, "dep-4", appv1alpha1.CloneLinesBuild, true); err != nil {
+	if err := m.SetDeployCloneLines(ctx, "dep-4", DeployCloneLines{Writer: appv1alpha1.CloneLinesBuild, AccessLost: true, StartedAt: &cloneStart.Time, CheckedOutAt: &cloneCheckout.Time}); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.deploys["dep-4"]; got.CloneLines != "" || got.CloneAccessLost {
-		t.Fatalf("a closed row took a record: %q accessLost=%v", got.CloneLines, got.CloneAccessLost)
+	if got := m.deploys["dep-4"]; got.CloneLines != "" || got.CloneAccessLost || got.CloneStartedAt != nil || got.CloneCheckedOutAt != nil {
+		t.Fatalf("a closed row took a record: %q accessLost=%v started=%v checkedOut=%v", got.CloneLines, got.CloneAccessLost, got.CloneStartedAt, got.CloneCheckedOutAt)
 	}
 }

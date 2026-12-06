@@ -277,9 +277,12 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 	built := row("dep-built", 30, appv1alpha1.CloneLinesBuild, false)
 	published := row("dep-published", 60, appv1alpha1.CloneLinesNarration, false)
 	lostAccess := row("dep-lost", 90, appv1alpha1.CloneLinesNarration, true)
+	timed := row("dep-timed", 120, appv1alpha1.CloneLinesNarration, false)
+	timed.CloneStartedAt = at(125)
+	timed.CloneCheckedOutAt = at(131)
 	ds := &builtConformDeployStore{
-		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{"web": {lostAccess, published, built, older}}},
-		built:              map[string]bool{older.ID: true, built.ID: true, published.ID: true, lostAccess.ID: true},
+		conformDeployStore: conformDeployStore{byApp: map[string][]store.Deploy{"web": {timed, lostAccess, published, built, older}}},
+		built:              map[string]bool{older.ID: true, built.ID: true, published.ID: true, lostAccess.ID: true, timed.ID: true},
 	}
 	app := sampleApp("web")
 	app.Spec.Image, app.Spec.Repo = "", repo
@@ -294,11 +297,15 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := map[string][]string{}
+	timedStamps := map[string]string{}
 	for _, e := range entries {
 		for _, d := range []store.Deploy{older, built, published, lostAccess} {
 			if e.Labels[logs.LabelBuild] == d.ID && e.Timestamp == d.StartedAt.UTC().Format(time.RFC3339Nano) {
 				started[d.ID] = append(started[d.ID], e.Message)
 			}
+		}
+		if e.Labels[logs.LabelBuild] == timed.ID {
+			timedStamps[e.Message] = e.Timestamp
 		}
 	}
 	want := map[string][]string{
@@ -315,5 +322,15 @@ func TestDeployProgressReadsEachDeploysCloneRecord(t *testing.T) {
 		if !slices.Equal(started[id], want[id]) {
 			t.Errorf("%s's lines at its start = %q, want %q", id, started[id], want[id])
 		}
+	}
+	// w6/225: recorded clone start and checkout moments reach the deploy log.
+	if got, want := timedStamps[renderlog.BuildShell.Line("Cloning from "+repo)], timed.CloneStartedAt.UTC().Format(time.RFC3339Nano); got != want {
+		t.Errorf("dep-timed Cloning from timestamp = %q, want %q", got, want)
+	}
+	if got, want := timedStamps[renderlog.BuildShell.Line("Checking out commit "+commit+" in branch main")], timed.CloneCheckedOutAt.UTC().Format(time.RFC3339Nano); got != want {
+		t.Errorf("dep-timed Checking out commit timestamp = %q, want %q", got, want)
+	}
+	if got, want := timedStamps[renderlog.BuildShell.Line("Empty build command; skipping build")], timed.CloneCheckedOutAt.UTC().Format(time.RFC3339Nano); got != want {
+		t.Errorf("dep-timed Empty build command timestamp = %q, want %q", got, want)
 	}
 }
