@@ -205,6 +205,129 @@ check "a malformed row fails check too" 1 "1 malformed rows" \
 
 check "an unknown mode is refused" 2 "usage:" "$script" list
 
+# Artifact restore path (w3/184): the job restores the newest non-expired
+# `render-docs` artifact from `main` via `scripts/render-docs-drift.sh restore`
+# (using `gh api` + `gh run download`) instead of actions/cache.
+fake_bin="$sandbox/bin"
+mkdir -p "$fake_bin"
+cat >"$fake_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "api" ]]; then
+  if [[ -n "${FAKE_GH_API_FAIL:-}" ]]; then
+    echo "gh: HTTP 503" >&2
+    exit 1
+  fi
+  cat "$FAKE_GH_API_BODY"
+  exit 0
+fi
+if [[ "${1:-}" == "run" && "${2:-}" == "download" ]]; then
+  run_id="$3"
+  shift 3
+  repo="" name="" dir=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --repo) repo="$2"; shift 2 ;;
+      --name) name="$2"; shift 2 ;;
+      --dir) dir="$2"; shift 2 ;;
+      *) echo "unexpected gh run download arg: $1" >&2; exit 2 ;;
+    esac
+  done
+  printf '%s|%s|%s\n' "$run_id" "$repo" "$name" >"$FAKE_GH_LOG"
+  if [[ -n "${FAKE_GH_DL_PARTIAL:-}" ]]; then
+    echo "partial" >"$dir/partial.md"
+  fi
+  if [[ -n "${FAKE_GH_DL_FAIL:-}" ]]; then
+    echo "gh: download failed" >&2
+    exit 1
+  fi
+  if [[ -n "${FAKE_GH_SRC:-}" ]]; then
+    cp -R "$FAKE_GH_SRC"/. "$dir/"
+  fi
+  exit 0
+fi
+echo "unexpected gh command: $*" >&2
+exit 2
+EOF
+chmod +x "$fake_bin/gh"
+
+artifact_src="$sandbox/artifact-src"
+mkdir -p "$artifact_src"
+cp "$cache/$(hash_of alpha).md" "$cache/$(hash_of beta).md" "$cache/$(hash_of nested/v0).md" "$artifact_src/"
+
+api_body="$sandbox/artifacts.json"
+cat >"$api_body" <<'EOF'
+{
+  "total_count": 6,
+  "artifacts": [
+    {"id": 60, "name": "render-docs", "expired": true,  "created_at": "2026-12-06T12:00:00Z", "workflow_run": {"id": 600, "head_branch": "main"}},
+    {"id": 50, "name": "render-docs", "expired": false, "created_at": "2026-12-06T11:00:00Z", "workflow_run": {"id": 500, "head_branch": "feature/branch"}},
+    {"id": 40, "name": "other-name",  "expired": false, "created_at": "2026-12-06T10:30:00Z", "workflow_run": {"id": 400, "head_branch": "main"}},
+    {"id": 35, "name": "render-docs", "expired": false, "created_at": "2026-12-06T10:00:00Z", "workflow_run": {"id": 999, "head_branch": "main"}},
+    {"id": 20, "name": "render-docs", "expired": false, "created_at": "2026-11-29T06:17:00Z", "workflow_run": {"id": 200, "head_branch": "main"}},
+    {"id": 30, "name": "render-docs", "expired": false, "created_at": "2026-12-03T06:17:00Z", "workflow_run": {"id": 300, "head_branch": "main"}}
+  ]
+}
+EOF
+gh_log="$sandbox/gh.log"
+restored="$sandbox/restored"
+check "restore picks the newest non-expired main artifact, skipping expired, other-branch, other-name and current run" 0 \
+  "restored 3 page(s) from main run 300 (artifact 'render-docs')" \
+  env PATH="$fake_bin:$PATH" GITHUB_REPOSITORY="bex-co/bex" GITHUB_RUN_ID="999" \
+    FAKE_GH_API_BODY="$api_body" FAKE_GH_SRC="$artifact_src" FAKE_GH_LOG="$gh_log" \
+    "$script" restore "$restored"
+check "restore called gh run download with run 300 and repo bex-co/bex" 0 "" \
+  test "$(cat "$gh_log")" = "300|bex-co/bex|render-docs"
+check "a changed page quotes the old paragraph from the restored artifact" 1 "    - Beta keeps logs for 7 days." \
+  env RENDER_DOCS_CACHE="$restored" RENDER_DOCS_URL="file://$changed" RENDER_DOCS_LEDGER="$ledger" "$script"
+check "a changed page quotes the new paragraph from the restored artifact" 1 "    + Beta keeps logs for 30 days." \
+  env RENDER_DOCS_CACHE="$restored" RENDER_DOCS_URL="file://$changed" RENDER_DOCS_LEDGER="$ledger" "$script"
+
+empty_api="$sandbox/artifacts-empty.json"
+cat >"$empty_api" <<'EOF'
+{"total_count": 1, "artifacts": [{"id": 10, "name": "render-docs", "expired": true, "created_at": "2026-09-01T00:00:00Z", "workflow_run": {"id": 100, "head_branch": "main"}}]}
+EOF
+empty_dest="$sandbox/restored-empty"
+check "restore starts clean when no non-expired main artifact exists" 0 \
+  "no non-expired 'render-docs' artifact on main; starting with an empty cache" \
+  env PATH="$fake_bin:$PATH" GITHUB_REPOSITORY="bex-co/bex" FAKE_GH_API_BODY="$empty_api" \
+    "$script" restore "$empty_dest"
+check "empty restore still creates the cache directory" 0 "" test -d "$empty_dest"
+
+api_fail_dest="$sandbox/restored-api-fail"
+check "restore warns and exits 1 when gh api fails" 1 \
+  "::warning title=Render docs artifact restore failed::could not list 'render-docs' artifacts" \
+  env PATH="$fake_bin:$PATH" GITHUB_REPOSITORY="bex-co/bex" FAKE_GH_API_FAIL="1" \
+    "$script" restore "$api_fail_dest"
+
+bad_json="$sandbox/bad.json"
+echo "not-json" >"$bad_json"
+check "restore warns and exits 1 on malformed artifacts JSON" 1 \
+  "::warning title=Render docs artifact restore failed::could not parse 'render-docs' artifacts response" \
+  env PATH="$fake_bin:$PATH" GITHUB_REPOSITORY="bex-co/bex" FAKE_GH_API_BODY="$bad_json" \
+    "$script" restore "$sandbox/restored-bad-json"
+
+dl_fail_dest="$sandbox/restored-dl-fail"
+check "restore warns and exits 1 when gh run download fails" 1 \
+  "::warning title=Render docs artifact restore failed::could not download 'render-docs' from run 300" \
+  env PATH="$fake_bin:$PATH" GITHUB_REPOSITORY="bex-co/bex" GITHUB_RUN_ID="999" \
+    FAKE_GH_API_BODY="$api_body" FAKE_GH_DL_FAIL="1" FAKE_GH_DL_PARTIAL="1" FAKE_GH_LOG="$gh_log" \
+    "$script" restore "$dl_fail_dest"
+check "failed download leaves the destination directory clean" 1 "" test -e "$dl_fail_dest/partial.md"
+
+empty_artifact_src="$sandbox/empty-artifact-src"
+mkdir -p "$empty_artifact_src"
+check "restore warns and exits 1 when the downloaded artifact has no .md files" 1 \
+  "contained no .md files" \
+  env PATH="$fake_bin:$PATH" GITHUB_REPOSITORY="bex-co/bex" GITHUB_RUN_ID="999" \
+    FAKE_GH_API_BODY="$api_body" FAKE_GH_SRC="$empty_artifact_src" FAKE_GH_LOG="$gh_log" \
+    "$script" restore "$sandbox/restored-no-md"
+
+check "restore requires a destination directory" 2 "usage:" \
+  env GITHUB_REPOSITORY="bex-co/bex" "$script" restore
+check "restore requires GITHUB_REPOSITORY" 2 "GITHUB_REPOSITORY is required" \
+  env -u GITHUB_REPOSITORY "$script" restore "$sandbox/restored-no-repo"
+
 # The committed ledger follows the same rules; the weekly job compares it with
 # the live pages.
 check "the committed ledger is well formed" 0 "rows well formed" \

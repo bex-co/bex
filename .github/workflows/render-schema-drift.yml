@@ -93,13 +93,19 @@ jobs:
   # behaviours on its docs pages and rewrites them without a changelog entry,
   # so every page llms.txt lists needs a row in
   # docs/render-artifacts/docs-pages.md with the hash of the text it was read
-  # at. Fails on a new, gone or rewritten page, naming its row's pointer. The
-  # cache keeps each page's text under its hash (never in git), so a rewritten
-  # page's failure quotes the paragraphs that changed since its row was read; a
-  # green run saves the cache, so it always holds the rows' versions.
+  # at. Fails on a new, gone or rewritten page, naming its row's pointer. Each
+  # run on main keeps the normalized page texts in a 90-day workflow artifact
+  # (`render-docs`, never in git) instead of actions/cache, which the repo's Go
+  # and CodeQL caches evict within a day (w3/184): a run restores the newest
+  # main artifact so a rewritten page's failure quotes the paragraphs that
+  # changed since its row was read, and uploads the updated set whenever it is
+  # complete.
   render-docs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,15 +115,36 @@ jobs:
           sparse-checkout: |
             /*
             !/.pm/
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/render-docs
-          key: render-docs-${{ github.run_id }}
-          restore-keys: render-docs-
+      - name: Restore earlier docs pages from the newest main artifact
+        id: restore
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: scripts/render-docs-drift.sh restore "$RUNNER_TEMP/render-docs"
       - name: Every Render docs page has a row, and none changed since it was read
+        id: check
         env:
           RENDER_DOCS_CACHE: ${{ runner.temp }}/render-docs
         run: scripts/render-docs-drift.sh
+      - name: Save fetched docs pages as a workflow artifact
+        # Only main publishes the baseline artifact, and only when the cache
+        # holds every ledger hash we could know: a green run always holds all
+        # of them; a failing run holds both the restored ledger hashes and the
+        # freshly fetched pages as long as restore succeeded.
+        if: >-
+          always() && !cancelled() && github.ref == 'refs/heads/main' &&
+          (steps.check.outcome == 'success' ||
+            (steps.restore.outcome == 'success' && steps.check.outcome == 'failure'))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: render-docs
+          path: ${{ runner.temp }}/render-docs
+          if-no-files-found: warn
+          retention-days: 90
+          overwrite: true
+          include-hidden-files: false
 
   # Render's pricing pages (w4/m690). bex's prices are Render's less 30% and its
   # plan limits follow Render's plan tables, both held to fixtures captured by

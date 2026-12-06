@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Hash every page in Render's docs index and compare with the ledger (w4/m688).
 
-    render_docs_pages.py check    <docs base URL> <ledger> [cache dir]
-    render_docs_pages.py hashes   <docs base URL> [page ...]
-    render_docs_pages.py validate <ledger>
+    render_docs_pages.py check         <docs base URL> <ledger> [cache dir]
+    render_docs_pages.py hashes        <docs base URL> [page ...]
+    render_docs_pages.py validate      <ledger>
+    render_docs_pages.py pick-artifact <name> <branch> [current run id]
 
 Render lists its documentation in <base>/llms.txt, one markdown link per page,
 and serves a markdown copy of each page at <base>/<page>.md. `check` reads the
@@ -34,6 +35,7 @@ import concurrent.futures
 import dataclasses
 import difflib
 import hashlib
+import json
 import os
 import re
 import sys
@@ -321,6 +323,54 @@ def validate(ledger: str) -> int:
     return 0
 
 
+def select_artifact_run(
+    payload: str,
+    artifact_name: str,
+    branch: str,
+    current_run_id: str | None = None,
+) -> str | None:
+    """Return workflow_run.id for the newest non-expired matching artifact."""
+    data = json.loads(payload)
+    if not isinstance(data, dict) or not isinstance(data.get("artifacts"), list):
+        raise ValueError("artifacts response missing 'artifacts' list")
+    best: tuple[str, int, str] | None = None
+    for item in data["artifacts"]:
+        if not isinstance(item, dict):
+            continue
+        if item.get("expired", True) is not False:
+            continue
+        if item.get("name") != artifact_name:
+            continue
+        run = item.get("workflow_run")
+        if not isinstance(run, dict) or run.get("head_branch") != branch:
+            continue
+        run_id = run.get("id")
+        if not isinstance(run_id, int) or isinstance(run_id, bool):
+            continue
+        run_id_str = str(run_id)
+        if current_run_id and run_id_str == current_run_id:
+            continue
+        created_at = item.get("created_at")
+        artifact_id = item.get("id")
+        if not isinstance(created_at, str) or not isinstance(artifact_id, int) or isinstance(artifact_id, bool):
+            continue
+        candidate = (created_at, artifact_id, run_id_str)
+        if best is None or candidate[:2] > best[:2]:
+            best = candidate
+    return best[2] if best else None
+
+
+def pick_artifact(artifact_name: str, branch: str, current_run_id: str | None) -> int:
+    try:
+        run_id = select_artifact_run(sys.stdin.read(), artifact_name, branch, current_run_id)
+    except (ValueError, json.JSONDecodeError) as err:
+        print(f"invalid artifacts JSON: {err}", file=sys.stderr)
+        return 1
+    if run_id is not None:
+        print(run_id)
+    return 0
+
+
 def main() -> int:
     args = sys.argv[1:]
     if len(args) in (3, 4) and args[0] == "check":
@@ -329,10 +379,13 @@ def main() -> int:
         return print_hashes(args[1], args[2:])
     if len(args) == 2 and args[0] == "validate":
         return validate(args[1])
+    if len(args) in (3, 4) and args[0] == "pick-artifact":
+        return pick_artifact(args[1], args[2], args[3] if len(args) == 4 else None)
     print(
         "usage: render_docs_pages.py check <docs base URL> <ledger> [cache dir]\n"
         "       render_docs_pages.py hashes <docs base URL> [page ...]\n"
-        "       render_docs_pages.py validate <ledger>",
+        "       render_docs_pages.py validate <ledger>\n"
+        "       render_docs_pages.py pick-artifact <name> <branch> [current run id]",
         file=sys.stderr,
     )
     return 2
