@@ -224,3 +224,33 @@ func TestLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 		}
 	}
 }
+
+// TestMCPBlankResourceEntriesRefusedAsMissing pins w9/m801 (w31/510): blank or
+// whitespace-only entries in list_logs / list_log_label_values resource arrays
+// (or whitespace-only project/environment/region) return Render's exact
+// required-resource sentence rather than falling through to NOT_FOUND.
+func TestMCPBlankResourceEntriesRefusedAsMissing(t *testing.T) {
+	svc := newService(nil, sampleApp("web"))
+	cs := mcpLogsClient(t, svc)
+	const want = "required parameter not present: resource"
+
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_logs", map[string]any{"resource": []string{"   "}}},
+		{"list_logs", map[string]any{"resource": []string{"", "\t"}}},
+		{"list_logs", map[string]any{"resource": []string{"   "}, "project": "   ", "environment": " ", "region": "  "}},
+		{"list_log_label_values", map[string]any{"label": "level", "resource": []string{"   "}}},
+		{"list_log_label_values", map[string]any{"label": "level", "resource": []string{""}, "project": "  "}},
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if err != nil {
+			t.Fatalf("%s(%v): %v", tc.tool, tc.args, err)
+		}
+		got := res.Content[0].(*mcp.TextContent).Text
+		if !res.IsError || got != want {
+			t.Errorf("%s(%v) = isError=%v %q, want %q", tc.tool, tc.args, res.IsError, got, want)
+		}
+	}
+}

@@ -264,12 +264,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
 		var explicit []string
-		if in.ResourceID != "" {
-			explicit = []string{in.ResourceID}
+		if id := strings.TrimSpace(in.ResourceID); id != "" {
+			explicit = []string{id}
 		} else {
 			explicit = nonBlankStrings(in.Resource)
 		}
-		byScope := in.Project != "" || in.Environment != "" || in.Region != ""
+		byScope := strings.TrimSpace(in.Project) != "" || strings.TrimSpace(in.Environment) != "" || strings.TrimSpace(in.Region) != ""
 		if len(explicit) == 0 && !byScope {
 			return nil, nil, errNoResourceID
 		}

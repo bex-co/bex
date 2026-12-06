@@ -83,9 +83,9 @@ func TestMCPRenderToolsIgnoreAnUndeclaredArgument(t *testing.T) {
 		}
 	})
 
-	t.Run("a bex-only tool still refuses an undeclared argument", func(t *testing.T) {
+	t.Run("a bex-only tool still refuses an undeclared argument without echoing its name", func(t *testing.T) {
 		res, text := call(t, "scale_service", map[string]any{"serviceId": "web", "numInstances": 2, "bogus": 1})
-		if want := `validating "arguments": validating root: unexpected additional properties ["bogus"]`; !res.IsError || text != want {
+		if want := `validating "arguments": validating root: unexpected additional properties`; !res.IsError || text != want || strings.Contains(text, "bogus") {
 			t.Fatalf("scale_service with bogus => isError=%v %q, want %q", res.IsError, text, want)
 		}
 	})
@@ -254,11 +254,11 @@ func TestMCPRenderEnvVarEntriesIgnoreAnUndeclaredKey(t *testing.T) {
 		}
 	})
 
-	t.Run("a bex-only tool still refuses the extra key", func(t *testing.T) {
+	t.Run("a bex-only tool still refuses the extra key without echoing its name", func(t *testing.T) {
 		isError, text := answer(t, "update_env_vars", map[string]any{"serviceId": "web", "envVars": []any{
 			map[string]any{"key": "A", "value": "1", "secret": true},
 		}})
-		if want := `validating "arguments": validating root: validating /properties/envVars: validating /properties/envVars/items: unexpected additional properties ["secret"]`; !isError || text != want {
+		if want := `validating "arguments": validating root: validating /properties/envVars: validating /properties/envVars/items: unexpected additional properties`; !isError || text != want || strings.Contains(text, "secret") {
 			t.Errorf("update_env_vars {key, value, secret} => isError=%v %q, want %q", isError, text, want)
 		}
 	})

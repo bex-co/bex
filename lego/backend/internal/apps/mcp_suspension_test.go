@@ -17,11 +17,14 @@ limitations under the License.
 package apps
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -121,6 +124,11 @@ func TestMCPSuspensionRefusesWhatRendersRefuses(t *testing.T) {
 		{"blank", "  ", "serviceId is empty. Pass the ID of the service; list_services returns it"},
 		{"postgres", postgres, notAService(postgres, "a Postgres database")},
 		{"key value", keyValue, notAService(keyValue, "a Key Value instance")},
+		// Render-format datastore IDs with w-z characters or short suffixes (w9/m801, w31/510).
+		{"render postgres", "dpg-c185th5c2rvvnhbfilwz", notAService("dpg-c185th5c2rvvnhbfilwz", "a Postgres database")},
+		{"render key value", "red-c185th5c2rvvnhbfilwz", notAService("red-c185th5c2rvvnhbfilwz", "a Key Value instance")},
+		{"short postgres", "dpg-short", notAService("dpg-short", "a Postgres database")},
+		{"short key value", "red-short", notAService("red-short", "a Key Value instance")},
 	} {
 		for _, tool := range []string{"suspend_service", "resume_service"} {
 			t.Run(tc.name+"/"+tool, func(t *testing.T) {
@@ -262,7 +270,7 @@ func TestMCPRunCronJobOnASuspendedCronJobNamesResumeService(t *testing.T) {
 	svc, _ := newService(nil, app)
 
 	got := callAppsMCPError(t, svc, "run_cron_job", map[string]any{"serviceId": "nightly"})
-	want := CronErrorSuspended + ": cron job nightly is suspended and cannot run. Resume it first: with resume_service if " +
+	want := "cron job nightly is suspended and cannot run. Resume it first: with resume_service if " +
 		"this server offers that tool, otherwise in the bex Dashboard"
 	if got != want {
 		t.Errorf("run_cron_job = %q, want %q", got, want)
@@ -270,4 +278,111 @@ func TestMCPRunCronJobOnASuspendedCronJobNamesResumeService(t *testing.T) {
 	if _, _, err := svc.TriggerCronRun(t.Context(), "nightly", false); err == nil || strings.Contains(err.Error(), "resume_service") {
 		t.Errorf("TriggerCronRun = %v, want the shared refusal without resume_service", err)
 	}
+}
+
+// TestMCPSuspensionAuthorizesOperateFirstAndSkipsGitHub pins w9/m801 (w31/485):
+// suspend_service and resume_service enforce RelCanOperate before inspecting
+// suspension state or returning bad-ID refusals, record a denied audit row for
+// Viewers in every state, and never trigger GitHub pushDeliveryMethod lookups.
+func TestMCPSuspensionAuthorizesOperateFirstAndSkipsGitHub(t *testing.T) {
+	newRepoApp := func(name, id string, suspended bool, ann map[string]string) *appv1alpha1.App {
+		a := managedApp(name, id)
+		a.Spec.Repo = "https://github.com/acme/web"
+		a.Spec.Suspended = suspended
+		a.Annotations = ann
+		return a
+	}
+
+	callAs := func(t *testing.T, svc *Service, ctx context.Context, tool, id string) *mcp.CallToolResult {
+		t.Helper()
+		server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+		svc.RegisterMCP(server)
+		a, b := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(ctx, a, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"serviceId": id}})
+		if err != nil {
+			t.Fatalf("%s(%q): %v", tool, id, err)
+		}
+		return res
+	}
+
+	t.Run("viewer receives 403 with denied audit row in every state", func(t *testing.T) {
+		gh := &fakeCloneTokens{ok: true}
+		sink := &captureAuditSink{}
+		running := newRepoApp("run", "srv-run", false, nil)
+		userSusp := newRepoApp("user", "srv-user", true, map[string]string{core.AnnotUserSuspended: "2026-12-05T00:00:00Z"})
+		billSusp := newRepoApp("bill", "srv-bill", true, map[string]string{core.AnnotFreeHoursSuspended: "2026-12"})
+		svc, _ := newService(&recordingStore{}, running, userSusp, billSusp)
+		svc.Authz = &relationChecker{allow: map[string]bool{core.RelCanView: true}}
+		svc.Audit = sink
+		svc.GitHub = gh
+		ctx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "viewer-1", Method: "session"}), "tea-a")
+
+		for _, tc := range []struct {
+			tool, id, wantVerb string
+		}{
+			{"suspend_service", "srv-run", core.AuditVerbSuspend},
+			{"suspend_service", "srv-user", core.AuditVerbSuspend},
+			{"suspend_service", "srv-bill", core.AuditVerbSuspend},
+			{"suspend_service", "", core.AuditVerbSuspend},
+			{"suspend_service", "dpg-c185th5c2rvvnhbfilwz", core.AuditVerbSuspend},
+			{"resume_service", "srv-run", core.AuditVerbResume},
+			{"resume_service", "srv-user", core.AuditVerbResume},
+			{"resume_service", "srv-bill", core.AuditVerbResume},
+			{"resume_service", "  ", core.AuditVerbResume},
+			{"resume_service", "red-short", core.AuditVerbResume},
+		} {
+			before := len(sink.events)
+			res := callAs(t, svc, ctx, tc.tool, tc.id)
+			text := mcpResultText(res)
+			if !res.IsError || !strings.Contains(text, "FORBIDDEN") {
+				t.Errorf("%s(%q) = isError=%v %q, want FORBIDDEN", tc.tool, tc.id, res.IsError, text)
+			}
+			if len(sink.events) <= before {
+				t.Errorf("%s(%q) emitted no denied audit row", tc.tool, tc.id)
+				continue
+			}
+			last := sink.events[len(sink.events)-1]
+			if last.Outcome != core.AuditDenied || last.Verb != tc.wantVerb {
+				t.Errorf("%s(%q) audit = {outcome:%q verb:%q}, want denied %q", tc.tool, tc.id, last.Outcome, last.Verb, tc.wantVerb)
+			}
+		}
+		if gh.calls+gh.grantCalls+gh.validateCalls != 0 {
+			t.Errorf("GitHub calls = %d/%d/%d, want 0", gh.calls, gh.grantCalls, gh.validateCalls)
+		}
+	})
+
+	t.Run("authorized suspend and resume skip GitHub pushDeliveryMethod", func(t *testing.T) {
+		gh := &fakeCloneTokens{ok: true}
+		svc, _ := newService(&recordingStore{}, newRepoApp("web", "srv-web", false, nil))
+		svc.Authz = &relationChecker{allow: map[string]bool{core.RelCanOperate: true}}
+		svc.GitHub = gh
+		ctx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "op-1", Method: "session"}), "tea-a")
+
+		for _, call := range []struct{ tool, wantStatus string }{
+			{"suspend_service", suspensionSuspended},
+			{"suspend_service", suspensionAlreadySuspended},
+			{"resume_service", suspensionResumeStarted},
+			{"resume_service", suspensionNotSuspended},
+		} {
+			res := callAs(t, svc, ctx, call.tool, "srv-web")
+			if res.IsError {
+				t.Fatalf("%s: unexpected error %q", call.tool, mcpResultText(res))
+			}
+			var got suspensionResult
+			if err := json.Unmarshal([]byte(mcpResultText(res)), &got); err != nil || got.Status != call.wantStatus {
+				t.Fatalf("%s = %s (%v), want status %q", call.tool, mcpResultText(res), err, call.wantStatus)
+			}
+		}
+		if gh.calls+gh.grantCalls+gh.validateCalls != 0 {
+			t.Errorf("GitHub calls = %d/%d/%d, want 0", gh.calls, gh.grantCalls, gh.validateCalls)
+		}
+	})
 }

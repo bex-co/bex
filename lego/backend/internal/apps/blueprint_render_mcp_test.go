@@ -25,6 +25,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -334,6 +335,170 @@ func TestMCPListBlueprintsPagesApprovedBlueprints(t *testing.T) {
 		// Upstream's sentence alone, with no "bad request: " (w5/207).
 		if err != nil || !res.IsError || res.Content[0].(*mcp.TextContent).Text != "limit must be an integer from 1 to 100" {
 			t.Errorf("limit %d = %+v, %v; want Render's limit refusal", limit, res, err)
+		}
+	}
+}
+
+// TestMCPListBlueprintsAuthorizesBeforeLimit pins w9/m801 (w31/485): an
+// unauthorized caller sending limit=0 or limit=101 receives 403 FORBIDDEN
+// (with a denied audit row) rather than 400 bad request ahead of authz.
+func TestMCPListBlueprintsAuthorizesBeforeLimit(t *testing.T) {
+	svc, _, ctx := newOnboardingService(t, onboardingManifest)
+	sink := &captureAuditSink{}
+	svc.Audit = sink
+	svc.Authz = &relationChecker{allow: map[string]bool{}}
+	server := mcp.NewServer(&mcp.Implementation{Name: "m801", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "m801", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	for _, limit := range []int{0, 101} {
+		before := len(sink.events)
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprints", Arguments: map[string]any{"limit": limit}})
+		if err != nil {
+			t.Fatalf("list_blueprints(%d): %v", limit, err)
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+		if !res.IsError || !strings.Contains(text, "FORBIDDEN") {
+			t.Errorf("list_blueprints(limit=%d) unauthorized = isError=%v %q, want FORBIDDEN", limit, res.IsError, text)
+		}
+		if len(sink.events) <= before || sink.events[len(sink.events)-1].Outcome != core.AuditDenied {
+			t.Errorf("list_blueprints(limit=%d) unauthorized recorded no denied audit row", limit)
+		}
+	}
+}
+
+// TestMCPBlueprintByIDTrimsAndValidatesPrefix pins w9/m801 (w31/516): all four
+// Blueprint by-ID tools trim whitespace-padded exs-/blp- IDs, refuse non-exs-
+// IDs (exe-..., "", "   ", srv-...) with Render's exact bare sentence, keep
+// NOT_FOUND for nonexistent exs-... IDs, and enforce authz ahead of bad-ID
+// refusals.
+func TestMCPBlueprintByIDTrimsAndValidatesPrefix(t *testing.T) {
+	svc, _, ctx := newOnboardingService(t, onboardingManifest)
+	server := mcp.NewServer(&mcp.Implementation{Name: "m801-bp", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "m801-bp", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	call := func(tool string, args map[string]any) (*mcp.CallToolResult, string) {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s(%v): %v", tool, args, err)
+		}
+		return res, res.Content[0].(*mcp.TextContent).Text
+	}
+
+	// Create one Blueprint to exercise padded exs- and legacy blp- on all four tools.
+	createdRes, createdText := call("create_blueprint", map[string]any{"repoUrl": "https://github.com/a/app"})
+	if createdRes.IsError {
+		t.Fatalf("create_blueprint: %s", createdText)
+	}
+	var created map[string]any
+	if err := json.Unmarshal([]byte(createdText), &created); err != nil {
+		t.Fatal(err)
+	}
+	exsID := created["blueprint"].(map[string]any)["id"].(string)
+	blpID := ids.BlueprintStorageID(exsID)
+	required := created["sync"].(map[string]any)["requiredManualEnvVars"].([]any)[0].(map[string]any)
+
+	// 1. Padded exs- and padded legacy blp- trim and succeed on all four tools.
+	for _, padded := range []string{" " + exsID + " ", "\t" + blpID + "\n"} {
+		if res, text := call("get_blueprint", map[string]any{"blueprintId": padded}); res.IsError {
+			t.Errorf("get_blueprint(%q) failed: %s", padded, text)
+		}
+		if res, text := call("plan_blueprint", map[string]any{"blueprintId": padded}); res.IsError {
+			t.Errorf("plan_blueprint(%q) failed: %s", padded, text)
+		}
+		if res, text := call("update_blueprint", map[string]any{"blueprintId": padded, "name": "app"}); res.IsError {
+			t.Errorf("update_blueprint(%q) failed: %s", padded, text)
+		}
+	}
+	// approve_blueprint with padded exs- succeeds.
+	if res, text := call("approve_blueprint", map[string]any{
+		"blueprintId": " " + exsID + " ",
+		"manualEnvVars": []any{map[string]any{
+			"serviceType": required["serviceType"],
+			"serviceName": required["serviceName"],
+			"key":         "API_TOKEN",
+			"value":       "s3cret",
+		}},
+	}); res.IsError {
+		t.Fatalf("approve_blueprint(padded exs-) failed: %s", text)
+	}
+	// update_blueprint with padded blp- and a branch change exercises UpdateBlueprint + PlanBlueprint paths.
+	if res, text := call("update_blueprint", map[string]any{"blueprintId": " " + blpID + " ", "branch": "dev"}); res.IsError {
+		t.Fatalf("update_blueprint(padded blp-, branch change) failed: %s", text)
+	}
+
+	// 2. Non-exs- / blank IDs return Render's exact bare sentence on all four tools.
+	const wantPrefix = "blueprintId must be a Blueprint ID starting with exs-"
+	for _, badID := range []string{"exe-00000000000000000000", "", "   ", "srv-00000000000000000000"} {
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"get_blueprint", map[string]any{"blueprintId": badID}},
+			{"plan_blueprint", map[string]any{"blueprintId": badID}},
+			{"approve_blueprint", map[string]any{"blueprintId": badID}},
+			{"update_blueprint", map[string]any{"blueprintId": badID, "name": "x"}},
+		} {
+			if res, text := call(tc.tool, tc.args); !res.IsError || text != wantPrefix {
+				t.Errorf("%s(%q) = isError=%v %q, want %q", tc.tool, badID, res.IsError, text, wantPrefix)
+			}
+		}
+	}
+
+	// 3. Nonexistent well-formed exs-... still returns NOT_FOUND.
+	const missingExs = "exs-00000000000000000000"
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"get_blueprint", map[string]any{"blueprintId": missingExs}},
+		{"plan_blueprint", map[string]any{"blueprintId": missingExs}},
+		{"approve_blueprint", map[string]any{"blueprintId": missingExs}},
+		{"update_blueprint", map[string]any{"blueprintId": missingExs, "name": "x"}},
+	} {
+		if res, text := call(tc.tool, tc.args); !res.IsError || !strings.Contains(text, "NOT_FOUND") {
+			t.Errorf("%s(%q) = isError=%v %q, want NOT_FOUND", tc.tool, missingExs, res.IsError, text)
+		}
+	}
+
+	// 4. Unauthorized caller with bad ID receives 403 FORBIDDEN (with denied audit row), not 400.
+	sink := &captureAuditSink{}
+	svc.Audit = sink
+	svc.Authz = &relationChecker{allow: map[string]bool{}}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"get_blueprint", map[string]any{"blueprintId": "exe-00000000000000000000"}},
+		{"plan_blueprint", map[string]any{"blueprintId": "exe-00000000000000000000"}},
+		{"approve_blueprint", map[string]any{"blueprintId": "exe-00000000000000000000"}},
+		{"update_blueprint", map[string]any{"blueprintId": "exe-00000000000000000000", "name": "x"}},
+	} {
+		before := len(sink.events)
+		res, text := call(tc.tool, tc.args)
+		if !res.IsError || !strings.Contains(text, "FORBIDDEN") {
+			t.Errorf("unauthorized %s(exe-) = isError=%v %q, want FORBIDDEN", tc.tool, res.IsError, text)
+		}
+		if len(sink.events) <= before || sink.events[len(sink.events)-1].Outcome != core.AuditDenied {
+			t.Errorf("unauthorized %s(exe-) emitted no denied audit row", tc.tool)
 		}
 	}
 }

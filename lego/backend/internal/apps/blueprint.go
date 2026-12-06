@@ -1782,6 +1782,10 @@ func (s *Service) ListBlueprints(ctx context.Context, ownerID string) ([]Bluepri
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return nil, err
 	}
+	return s.listBlueprintsAuthorized(ctx)
+}
+
+func (s *Service) listBlueprintsAuthorized(ctx context.Context) ([]BlueprintView, error) {
 	if s.Blueprints == nil {
 		return nil, ErrBlueprintsUnavailable
 	}
@@ -1821,18 +1825,27 @@ func (s *Service) listApprovedBlueprintViews(ctx context.Context, ownerID string
 
 // listApprovedBlueprints is MCP list_blueprints' page (render-mcp-server
 // #245): REST's approved Blueprints as Render's blueprint objects, at most
-// limit (1-100, default 20) after cursor.
+// limit (1-100, default 20) after cursor. Authorizes workspace view before
+// validating limit so unauthorized callers receive 403 instead of 400
+// (w9/m801, w31/485).
 func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsArgs) ([]renderBlueprint, error) {
+	if ownerID := core.NamedWorkspace(ctx); ownerID != "" {
+		ctx = core.WithWorkspace(ctx, ownerID)
+	}
+	if err := s.AuthorizeAs(ctx, "apps.ListBlueprints", core.RelCanView); err != nil {
+		return nil, err
+	}
 	limit := core.DefaultPageLimit
 	if in.Limit != nil {
 		if limit = *in.Limit; limit < 1 || limit > core.MaxPageLimit {
 			return nil, core.BadRequestSentence("limit must be an integer from 1 to 100") // upstream's sentence alone (w5/207)
 		}
 	}
-	approved, err := s.listApprovedBlueprintViews(ctx, core.NamedWorkspace(ctx))
+	views, err := s.listBlueprintsAuthorized(ctx)
 	if err != nil {
 		return nil, err
 	}
+	approved := slices.DeleteFunc(views, func(v BlueprintView) bool { return v.Status == store.BlueprintStatusCreated })
 	page := core.StablePage(approved, ids.BlueprintPublicID(in.Cursor), limit, true,
 		func(v BlueprintView) string { return v.ID })
 	out := make([]renderBlueprint, len(page))

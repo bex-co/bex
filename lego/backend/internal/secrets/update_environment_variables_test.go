@@ -214,3 +214,35 @@ func TestUpdateEnvironmentVariablesDeployFalseSavesOnly(t *testing.T) {
 		t.Fatalf("deploy:true = %q (err %v), %d deploys; want one deploy", toolText(res), err, r.rebuilds)
 	}
 }
+
+// TestUpdateEnvironmentVariablesTrimsDuplicateKeys pins w9/m801 (w31/398):
+// lastWins trims whitespace around v.Key so padded duplicates collapse cleanly
+// instead of failing ApplyEnvVarPatch with 400 duplicate key, while blank keys
+// still flow to CheckEnvKey and fail with bad request.
+func TestUpdateEnvironmentVariablesTrimsDuplicateKeys(t *testing.T) {
+	r := newRenderEnvService(t, map[string]string{"KEEP": "k"}, nil)
+	res, err := r.call(t, map[string]any{
+		"serviceId": "web",
+		"deploy":    false,
+		"envVars":   vars(" FOO ", "1", "FOO", "2"),
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("padded duplicate keys: err=%v result=%q", err, toolText(res))
+	}
+	if got := r.store.m[envPath("web")]; !maps.Equal(got, map[string]string{"KEEP": "k", "FOO": "2"}) {
+		t.Fatalf("stored env = %v, want KEEP=k FOO=2", got)
+	}
+
+	// Blank key must still be refused by CheckEnvKey.
+	res, err = r.call(t, map[string]any{
+		"serviceId": "web",
+		"deploy":    false,
+		"envVars":   vars("   ", "1"),
+	})
+	if err != nil {
+		t.Fatalf("blank key protocol error: %v", err)
+	}
+	if !res.IsError || !strings.Contains(toolText(res), "ENVIRONMENT_VARIABLE_INVALID") {
+		t.Fatalf("blank key = isError=%v %q, want ENVIRONMENT_VARIABLE_INVALID", res.IsError, toolText(res))
+	}
+}

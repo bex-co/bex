@@ -266,13 +266,28 @@ func TestMCPGetMetricsUnscopedDedupeAndCap(t *testing.T) {
 		t.Errorf("51 resources executed %d backend reads, want 0", reads)
 	}
 
-	// Missing resourceId and missing metricTypes keep Render's exact ordering and wording.
+	// Missing or whitespace-only resourceId and missing metricTypes keep Render's exact ordering and wording (w9/m801, w31/510).
+	for _, args := range []map[string]any{
+		{"metricTypes": []string{"cpu_usage"}},
+		{"resourceId": "   ", "metricTypes": []string{"cpu_usage"}},
+		{"resource": []string{"   "}, "metricTypes": []string{"cpu_usage"}},
+		{"resourceId": "   ", "project": "   ", "metricTypes": []string{"cpu_usage"}},
+	} {
+		res, err = cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "get_metrics",
+			Arguments: args,
+		})
+		if err != nil || !res.IsError || rendertest.MCPText(t, res) != "resourceId parameter error: required parameter not present: resourceId" {
+			t.Errorf("missing/blank resourceId(%v) = %v %q", args, err, rendertest.MCPText(t, res))
+		}
+	}
+	// Padded valid resourceId trims cleanly and succeeds.
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "get_metrics",
-		Arguments: map[string]any{"metricTypes": []string{"cpu_usage"}},
+		Arguments: map[string]any{"resourceId": " web ", "metricTypes": []string{"cpu_usage"}},
 	})
-	if err != nil || !res.IsError || rendertest.MCPText(t, res) != "resourceId parameter error: required parameter not present: resourceId" {
-		t.Errorf("missing resourceId = %v %q", err, rendertest.MCPText(t, res))
+	if err != nil || res.IsError {
+		t.Errorf("padded resourceId = err %v text %q, want success", err, rendertest.MCPText(t, res))
 	}
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "get_metrics",

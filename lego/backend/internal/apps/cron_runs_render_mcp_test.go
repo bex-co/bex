@@ -17,12 +17,17 @@ limitations under the License.
 package apps
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -152,6 +157,136 @@ func TestRenderMCPCancelCronJobRunCancelsTheRunInProgress(t *testing.T) {
 		validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/v1/cron-jobs/nightly/runs", nil))
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("REST cancel with no run in progress status=%d, want 409", rec.Code)
+		}
+	})
+}
+
+// TestRenderMCPCronJobNonCronAndSuspendedRefusals pins w9/m801 (w31/519):
+// both run_cron_job and cancel_cron_job_run (with and without runId) answer
+// pinned render-mcp-server's exact bare getCronJob guidance sentences on
+// non-cron services and suspended cron jobs post-authz, while nonexistent and
+// unauthorized IDs return NOT_FOUND / FORBIDDEN and REST/GraphQL stay intact.
+func TestRenderMCPCronJobNonCronAndSuspendedRefusals(t *testing.T) {
+	t.Run("non-cron service types return bare Render guidance on both tools", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, id, specType, wantType string
+		}{
+			{"web", "srv-web", appv1alpha1.TypeWebService, "web_service"},
+			{"static", "srv-static", appv1alpha1.TypeStaticSite, "static_site"},
+			{"private", "srv-priv", appv1alpha1.TypePrivateService, "private_service"},
+			{"worker", "srv-work", appv1alpha1.TypeBackgroundWorker, "background_worker"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := managedApp(tc.name, tc.id)
+				app.Spec.Type = tc.specType
+				svc, _ := newService(nil, app)
+				want := "service " + tc.id + " is a " + tc.wantType + ", not a cron job. Cron job runs only apply to cron jobs; use trigger_deploy to redeploy other service types"
+				for _, call := range []struct {
+					tool string
+					args map[string]any
+				}{
+					{"run_cron_job", map[string]any{"serviceId": tc.id}},
+					{"cancel_cron_job_run", map[string]any{"serviceId": tc.id}},
+					{"cancel_cron_job_run", map[string]any{"serviceId": tc.id, "runId": "crr-00000000000000000000"}},
+				} {
+					got := callAppsMCPError(t, svc, call.tool, call.args)
+					if got != want {
+						t.Errorf("%s(%v) = %q, want %q", call.tool, call.args, got, want)
+					}
+				}
+				// REST and GraphQL controls stay unchanged.
+				mux := http.NewServeMux()
+				svc.RegisterREST(mux)
+				rec := httptest.NewRecorder()
+				validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/v1/cron-jobs/"+tc.id+"/runs", nil))
+				if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "trigger_deploy") {
+					t.Errorf("REST DELETE = %d %s, want 404 without MCP guidance", rec.Code, rec.Body.String())
+				}
+				rec = httptest.NewRecorder()
+				validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/cron-jobs/"+tc.id+"/runs", nil))
+				if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "trigger_deploy") {
+					t.Errorf("REST POST = %d %s, want 400 without MCP guidance", rec.Code, rec.Body.String())
+				}
+				schema, err := graphql.NewSchema(graphql.SchemaConfig{
+					Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+					Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				gqlRes := graphql.Do(graphql.Params{
+					Schema:        schema,
+					Context:       context.Background(),
+					RequestString: `mutation { runCronJob(id:"` + tc.id + `") { id } }`,
+				})
+				if len(gqlRes.Errors) != 1 || strings.Contains(gqlRes.Errors[0].Message, "trigger_deploy") {
+					t.Errorf("GraphQL runCronJob = %v, want non-cron error without MCP guidance", gqlRes.Errors)
+				}
+			})
+		}
+	})
+
+	t.Run("suspended cron job returns bare Render guidance on both tools", func(t *testing.T) {
+		app := cronWithRuns("nightly")
+		app.Labels = map[string]string{core.LabelAppID: "srv-nightly"}
+		app.Spec.Suspended = true
+		svc, _ := newService(nil, app)
+		want := "cron job srv-nightly is suspended and cannot run. Resume it first: with resume_service if this server offers that tool, otherwise in the bex Dashboard"
+		for _, call := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"run_cron_job", map[string]any{"serviceId": "srv-nightly"}},
+			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-nightly"}},
+			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-nightly", "runId": "crr-00000000000000000000"}},
+		} {
+			got := callAppsMCPError(t, svc, call.tool, call.args)
+			if got != want {
+				t.Errorf("%s(%v) = %q, want %q", call.tool, call.args, got, want)
+			}
+		}
+	})
+
+	t.Run("nonexistent and unauthorized services never leak type or suspension state", func(t *testing.T) {
+		web := managedApp("web", "srv-web")
+		svc, _ := newService(nil, web)
+		for _, call := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"run_cron_job", map[string]any{"serviceId": "srv-missing"}},
+			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-missing"}},
+			{"cancel_cron_job_run", map[string]any{"serviceId": "srv-missing", "runId": "crr-00000000000000000000"}},
+		} {
+			got := callAppsMCPError(t, svc, call.tool, call.args)
+			if got != "NOT_FOUND: not found" {
+				t.Errorf("%s(missing) = %q, want NOT_FOUND: not found", call.tool, got)
+			}
+		}
+
+		// Denied caller targeting an existing web service gets FORBIDDEN, not type guidance.
+		svc.Authz = &relationChecker{allow: map[string]bool{core.RelCanView: true}}
+		ctx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "viewer", Method: "session"}), "tea-a")
+		server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+		svc.RegisterMCP(server)
+		a, b := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(ctx, a, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		for _, tool := range []string{"run_cron_job", "cancel_cron_job_run"} {
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"serviceId": "srv-web"}})
+			if err != nil {
+				t.Fatalf("%s: %v", tool, err)
+			}
+			text := mcpResultText(res)
+			if !res.IsError || !strings.Contains(text, "FORBIDDEN") || strings.Contains(text, "web_service") {
+				t.Errorf("%s(viewer on web) = isError=%v %q, want FORBIDDEN without leaking type", tool, res.IsError, text)
+			}
 		}
 	})
 }

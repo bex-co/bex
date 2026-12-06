@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -660,11 +661,81 @@ func TestMCPListEnvironmentVariables(t *testing.T) {
 		"   ":                      "serviceId is empty. Pass the ID of the service; list_services returns it",
 		"dpg-d0000000000000000000": "dpg-d0000000000000000000 is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services",
 		"red-d0000000000000000000": "red-d0000000000000000000 is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services",
+		// Render-format datastore IDs with w-z characters or short suffixes (w9/m801, w31/510).
+		"dpg-c185th5c2rvvnhbfilwz": "dpg-c185th5c2rvvnhbfilwz is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services",
+		"red-c185th5c2rvvnhbfilwz": "red-c185th5c2rvvnhbfilwz is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services",
+		"dpg-short":                "dpg-short is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services",
+		"red-short":                "red-short is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services",
 	} {
 		if res, text := call(map[string]any{"serviceId": id}); !res.IsError || text != want {
 			t.Errorf("list_environment_variables(%q) = isError %v %q, want %q", id, res.IsError, text, want)
 		}
 	}
+}
+
+// TestMCPListEnvironmentVariablesAuthzAndBuildSourceIsolation pins w9/m801
+// (w31/499): list_environment_variables refuses bds-... build source IDs
+// without resolving them through s.envScope, and authorizes
+// RelCanViewSensitive before bad-ID refusals so callers without sensitive
+// read access receive 403 FORBIDDEN with a denied audit row instead of 400.
+func TestMCPListEnvironmentVariablesAuthzAndBuildSourceIsolation(t *testing.T) {
+	bdsID := ids.New(ids.BuildSource)
+	st := newFakeSecretStore()
+	st.m[envPath(bdsID)] = map[string]string{"BDS_SECRET_NAME": "super-secret"}
+
+	t.Run("refuses bds- build sources even when carrier and env vars exist", func(t *testing.T) {
+		svc := newService(st, gitBuildSource(bdsID))
+		cs := mcpSession(t, svc)
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "list_environment_variables",
+			Arguments: map[string]any{"serviceId": bdsID},
+		})
+		if err != nil {
+			t.Fatalf("list_environment_variables(%s): %v", bdsID, err)
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+		if !res.IsError || !strings.Contains(text, "list_env_vars") || strings.Contains(text, "BDS_SECRET_NAME") {
+			t.Fatalf("list_environment_variables(%s) = isError=%v %q, want bds refusal without leaking keys", bdsID, res.IsError, text)
+		}
+	})
+
+	t.Run("unauthorized caller gets 403 with denied audit row before bad-ID refusal", func(t *testing.T) {
+		sink := &recordingAuditSink{}
+		svc := newService(st, gitBuildSource(bdsID))
+		svc.Authz = denyingChecker{deny: core.RelCanViewSensitive}
+		svc.Audit = sink
+
+		ctx := auditCtx()
+		srv := mcp.NewServer(&mcp.Implementation{Name: "bex", Version: "0"}, nil)
+		svc.RegisterMCP(srv)
+		serverT, clientT := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+			t.Fatal(err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+
+		for _, id := range []string{"", "   ", "dpg-c185th5c2rvvnhbfilwz", "red-short", bdsID} {
+			before := len(sink.events)
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "list_environment_variables",
+				Arguments: map[string]any{"serviceId": id},
+			})
+			if err != nil {
+				t.Fatalf("list_environment_variables(%q): %v", id, err)
+			}
+			text := res.Content[0].(*mcp.TextContent).Text
+			if !res.IsError || !strings.Contains(text, "FORBIDDEN") {
+				t.Errorf("unauthorized list_environment_variables(%q) = isError=%v %q, want FORBIDDEN", id, res.IsError, text)
+			}
+			if len(sink.events) <= before || sink.events[len(sink.events)-1].Outcome != core.AuditDenied {
+				t.Errorf("unauthorized list_environment_variables(%q) recorded no denied audit row", id)
+			}
+		}
+	})
 }
 
 func TestMCP_SecretFiles(t *testing.T) {

@@ -451,15 +451,16 @@ func TestCronActionErrorCodesMatchRESTGraphQLAndMCP(t *testing.T) {
 	unknownRunID := "crr-00000000000000000000"
 	terminalRunID := ids.Derive(ids.CronRun, "nightly-run-ok")
 	tests := []struct {
-		name       string
-		service    func() *Service
-		restMethod string
-		restPath   string
-		gql        string
-		mcpTool    string
-		mcpArgs    map[string]any
-		wantStatus int
-		wantCode   string
+		name        string
+		service     func() *Service
+		restMethod  string
+		restPath    string
+		gql         string
+		mcpTool     string
+		mcpArgs     map[string]any
+		wantStatus  int
+		wantCode    string
+		wantMCPText string
 	}{
 		{
 			name: "suspended",
@@ -469,13 +470,14 @@ func TestCronActionErrorCodesMatchRESTGraphQLAndMCP(t *testing.T) {
 				svc, _ := newService(nil, app)
 				return svc
 			},
-			restMethod: http.MethodPost,
-			restPath:   "/v1/cron-jobs/nightly/runs",
-			gql:        `mutation { runCronJob(id:"nightly") { id } }`,
-			mcpTool:    "run_cron_job",
-			mcpArgs:    map[string]any{"serviceId": "nightly"},
-			wantStatus: http.StatusConflict,
-			wantCode:   CronErrorSuspended,
+			restMethod:  http.MethodPost,
+			restPath:    "/v1/cron-jobs/nightly/runs",
+			gql:         `mutation { runCronJob(id:"nightly") { id } }`,
+			mcpTool:     "run_cron_job",
+			mcpArgs:     map[string]any{"serviceId": "nightly"},
+			wantStatus:  http.StatusConflict,
+			wantCode:    CronErrorSuspended,
+			wantMCPText: "cron job nightly is suspended and cannot run. Resume it first: with resume_service if this server offers that tool, otherwise in the bex Dashboard",
 		},
 		{
 			name: "run not found",
@@ -560,6 +562,12 @@ func TestCronActionErrorCodesMatchRESTGraphQLAndMCP(t *testing.T) {
 
 		t.Run(tt.name+" MCP", func(t *testing.T) {
 			text := callAppsMCPError(t, tt.service(), tt.mcpTool, tt.mcpArgs)
+			if tt.wantMCPText != "" {
+				if text != tt.wantMCPText {
+					t.Fatalf("MCP error=%q, want %q", text, tt.wantMCPText)
+				}
+				return
+			}
 			if !strings.Contains(text, tt.wantCode) {
 				t.Fatalf("MCP error=%q, want code %s", text, tt.wantCode)
 			}

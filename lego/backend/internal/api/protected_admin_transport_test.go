@@ -230,6 +230,7 @@ func TestProtectedLifecycleVerbsRefuseADeveloperWithTheCode(t *testing.T) {
 			args map[string]any
 		}{
 			{"suspend_service", map[string]any{"serviceId": service}},
+			{"resume_service", map[string]any{"serviceId": service}},
 			{"delete_service", map[string]any{"serviceId": service}},
 			{"update_service", map[string]any{"serviceId": service, "maintenanceMode": map[string]any{"enabled": true}}},
 			{"suspend_postgres", map[string]any{"postgresId": db}},
@@ -239,17 +240,26 @@ func TestProtectedLifecycleVerbsRefuseADeveloperWithTheCode(t *testing.T) {
 		} {
 			refused(call.tool, call.args)
 		}
-		// resume_service answers a running service not_suspended without a
-		// write, as Render's does (w5/m774), so it is refused once a user has
-		// suspended the service.
+		// Both suspend_service and resume_service enforce protected-environment
+		// Admin checks in suspended states too (user-suspended and billing-held),
+		// matching GraphQL and REST (w9/m801, w31/485).
 		var web appv1alpha1.App
 		if err := srv.Apps.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, &web); err != nil {
 			t.Fatal(err)
 		}
 		web.Spec.Suspended = true
+		web.Annotations = map[string]string{core.AnnotUserSuspended: "2026-12-05T00:00:00Z"}
 		if err := srv.Apps.Client.Update(context.Background(), &web); err != nil {
 			t.Fatal(err)
 		}
+		refused("suspend_service", map[string]any{"serviceId": service})
+		refused("resume_service", map[string]any{"serviceId": service})
+
+		web.Annotations = map[string]string{core.AnnotFreeHoursSuspended: "2026-12"}
+		if err := srv.Apps.Client.Update(context.Background(), &web); err != nil {
+			t.Fatal(err)
+		}
+		refused("suspend_service", map[string]any{"serviceId": service})
 		refused("resume_service", map[string]any{"serviceId": service})
 	})
 }

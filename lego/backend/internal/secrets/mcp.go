@@ -19,6 +19,7 @@ package secrets
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/utils/ptr"
@@ -134,16 +135,25 @@ type patchEnvironmentArgs struct {
 }
 
 // envVarKeysServiceID trims raw and refuses, before the lookup, a blank id and
-// a Postgres or Key Value id with Render's sentences alone, as its
-// list_environment_variables does (pkg/service/repo.go ListEnvVarKeys).
+// a Postgres or Key Value id (matching Render's dpg-/red- prefix check,
+// including Render-format IDs with w-z or short suffixes, w9/m801 / w31/510)
+// with Render's sentences alone, as its list_environment_variables does
+// (pkg/service/repo.go ListEnvVarKeys).
 func envVarKeysServiceID(raw string) (string, error) {
 	id, err := mcputil.ServiceID(raw)
 	if err != nil {
 		return "", err
 	}
-	if kind, _ := ids.KindOf(id); kind == ids.Postgres || kind == ids.KeyValue {
+	if strings.HasPrefix(id, "dpg-") || strings.HasPrefix(id, "red-") {
 		return "", core.BadRequestSentence(id + " is a Postgres database or Key Value instance, not a service. " +
 			"Pass the ID of a service from list_services")
+	}
+	// Render's tool lists a service's env var names only, matching REST
+	// GET /v1/services/{id}/env-vars and update_environment_variables; a
+	// build source's variables must not be resolved via s.envScope under
+	// KeyServicesEnv (w9/m801, w31/499).
+	if strings.HasPrefix(id, "bds-") {
+		return "", fmt.Errorf("%w: list_environment_variables lists a service's variables; list a build source's variables with list_env_vars", core.ErrBadRequest)
 	}
 	return id, nil
 }
@@ -186,9 +196,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvironmentVariablesArgs) (*mcp.CallToolResult, envVarKeysResult, error) {
 		id, err := envVarKeysServiceID(in.ServiceID)
 		if err != nil {
-			return nil, envVarKeysResult{}, err
-		}
-		if ctx, err = s.envScope(ctx, id); err != nil {
+			if authErr := s.AuthorizeAs(ctx, "secrets.ListEnvVarNames", core.RelCanViewSensitive); authErr != nil {
+				return nil, envVarKeysResult{}, authErr
+			}
 			return nil, envVarKeysResult{}, err
 		}
 		// Names only: no value is read, so no value view is recorded.
@@ -335,12 +345,13 @@ func lastWins(vars []renderEnvVarInputArg) []core.EnvVarPatch {
 	at := make(map[string]int, len(vars))
 	ops := make([]core.EnvVarPatch, 0, len(vars))
 	for _, v := range vars {
-		if i, seen := at[v.Key]; seen {
+		key := strings.TrimSpace(v.Key)
+		if i, seen := at[key]; seen {
 			ops[i].Value = v.Value
 			continue
 		}
-		at[v.Key] = len(ops)
-		ops = append(ops, core.EnvVarPatch{Key: v.Key, Value: v.Value, ValueSet: true})
+		at[key] = len(ops)
+		ops = append(ops, core.EnvVarPatch{Key: key, Value: v.Value, ValueSet: true})
 	}
 	return ops
 }

@@ -1346,6 +1346,9 @@ func NewServer(base *core.Base, d Deps) *Server {
 		if err != nil {
 			return "", nil, err
 		}
+		if d.Status == store.DeployQueued {
+			return d.ID, nil, nil
+		}
 		deploy, err := deploys.RenderJSON(d)
 		return d.ID, deploy, err
 	}
@@ -2728,19 +2731,22 @@ func mcpArgumentRefusal(dashboardURL string) mcp.Middleware {
 }
 
 // argumentValueKeyword matches the first jsonschema keyword whose message
-// prints the instance; argumentTypeTail keeps a type refusal's expectation.
+// prints the instance; argumentTypeTail keeps a type refusal's expectation;
+// argumentAdditionalPropsPat strips caller-supplied unknown property names.
 var (
-	argumentValueKeyword = regexp.MustCompile(`(?s)\b(type|enum|const|multipleOf|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern|contains): .*$`)
-	argumentTypeTail     = regexp.MustCompile(`(?s) (has type "[^"]*", want [^\n]*)$`)
+	argumentValueKeyword       = regexp.MustCompile(`(?s)\b(type|enum|const|multipleOf|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern|contains): .*$`)
+	argumentTypeTail           = regexp.MustCompile(`(?s) (has type "[^"]*", want [^\n]*)$`)
+	argumentAdditionalPropsPat = regexp.MustCompile(`(?s)unexpected additional properties \[.*\]`)
 )
 
 // redactArgumentValue rewrites an SDK argument-validation message so it keeps
-// the path and the keyword but never the value; any other text is returned
-// as is.
+// the path and the keyword but never the value or unknown property names; any
+// other text is returned as is.
 func redactArgumentValue(text string) string {
 	if !strings.HasPrefix(text, `validating "arguments": `) {
 		return text
 	}
+	text = argumentAdditionalPropsPat.ReplaceAllString(text, "unexpected additional properties")
 	return argumentValueKeyword.ReplaceAllStringFunc(text, func(tail string) string {
 		keyword, _, _ := strings.Cut(tail, ":")
 		if m := argumentTypeTail.FindStringSubmatch(tail); keyword == "type" && m != nil {

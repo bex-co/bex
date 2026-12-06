@@ -923,9 +923,9 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			"A cron job runs one run at a time and starting a new run cancels the one in progress, so this tool refuses while a run is in progress unless cancelActiveRun is true. " +
 			"Returns {run, canceledRun?}: the new pending run and, if one was canceled, the run it replaced. Follow the run with get_cron_job_run or list_logs. Tracks Render's MCP tool.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in runCronJobArgs) (*mcp.CallToolResult, runCronJobResult, error) {
-		run, canceled, err := s.TriggerCronRun(ctx, in.ServiceID, in.CancelActiveRun)
+		run, canceled, err := s.TriggerCronRun(withMCPCronRules(ctx), in.ServiceID, in.CancelActiveRun)
 		if err != nil {
-			return nil, runCronJobResult{}, cronSuspendedMCP(err)
+			return nil, runCronJobResult{}, err
 		}
 		out := runCronJobResult{Run: toRenderCronJobRun(run)}
 		if canceled != nil {
@@ -974,9 +974,9 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		var run CronRunView
 		var err error
 		if in.RunID == "" {
-			run, err = s.CancelCurrentCronRun(ctx, in.ServiceID)
+			run, err = s.CancelCurrentCronRun(withMCPCronRules(ctx), in.ServiceID)
 		} else {
-			run, err = s.CancelCronRun(ctx, in.ServiceID, in.RunID)
+			run, err = s.CancelCronRun(withMCPCronRules(ctx), in.ServiceID, in.RunID)
 		}
 		if err != nil {
 			return nil, cancelCronJobRunResult{}, err

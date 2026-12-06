@@ -1048,7 +1048,31 @@ func (s *Service) createBlueprintTool(ctx context.Context, in createBlueprintArg
 // Blueprint already has.
 const blueprintUpdateNoOpNotice = "The Blueprint already has the supplied settings. No update was needed, and planning was skipped."
 
+// parseMCPBlueprintID trims raw and enforces Render's exs- prefix (accepting
+// bex's legacy blp- alias) before any Blueprint lookup, matching pinned
+// render-oss/render-mcp-server pkg/blueprint/id.go (w9/m801, w31/516). When the
+// ID is invalid, workspace authorization for relation runs first so an
+// unauthorized caller receives 403 FORBIDDEN (with a denied audit row) rather
+// than a 400 ahead of authorization.
+func (s *Service) parseMCPBlueprintID(ctx context.Context, verb, relation, raw string) (string, error) {
+	bpID := strings.TrimSpace(raw)
+	if strings.HasPrefix(bpID, "exs-") || strings.HasPrefix(bpID, "blp-") {
+		return bpID, nil
+	}
+	if owner := core.NamedWorkspace(ctx); owner != "" {
+		ctx = core.WithWorkspace(ctx, owner)
+	}
+	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), verb, relation); err != nil {
+		return "", err
+	}
+	return "", core.BadRequestSentence("blueprintId must be a Blueprint ID starting with exs-")
+}
+
 func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArgs) (*mcp.CallToolResult, updateBlueprintResult, error) {
+	bpID, err := s.parseMCPBlueprintID(ctx, AuditVerbUpdateBlueprint, core.RelCanCreate, in.BlueprintID)
+	if err != nil {
+		return nil, updateBlueprintResult{}, err
+	}
 	for _, c := range []struct {
 		field string
 		v     *string
@@ -1072,11 +1096,11 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	owner := core.NamedWorkspace(ctx)
 	// Named, not derived: the tool's closure is the caller, and its name
 	// ("apps.registerOnboardingMCP.func5") would be the verb recorded.
-	scoped, bpID, err := s.blueprintScopeAs(ctx, AuditVerbUpdateBlueprint, core.RelCanCreate, in.BlueprintID, owner)
+	scoped, storageID, err := s.blueprintScopeAs(ctx, AuditVerbUpdateBlueprint, core.RelCanCreate, bpID, owner)
 	if err != nil {
 		return nil, updateBlueprintResult{}, err
 	}
-	stored, err := s.Blueprints.GetBlueprint(scoped, bpID, s.resolveTenantID(scoped))
+	stored, err := s.Blueprints.GetBlueprint(scoped, storageID, s.resolveTenantID(scoped))
 	if err != nil {
 		return nil, updateBlueprintResult{}, store.MapError(err)
 	}
@@ -1089,14 +1113,14 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	if !changed {
 		return mcputil.WithWarning(out, blueprintUpdateNoOpNotice), out, nil
 	}
-	updated, err := s.UpdateBlueprint(ctx, in.BlueprintID, owner, UpdateBlueprintRequest{
+	updated, err := s.UpdateBlueprint(ctx, bpID, owner, UpdateBlueprintRequest{
 		Name: in.Name, AutoSync: in.AutoSync, Path: in.Path, Branch: in.Branch})
 	if err != nil {
 		return nil, updateBlueprintResult{}, err
 	}
 	out.Blueprint = toRenderBlueprint(updated)
 	if branchChanged || pathChanged {
-		plan, err := s.PlanBlueprint(ctx, in.BlueprintID, owner)
+		plan, err := s.PlanBlueprint(ctx, bpID, owner)
 		if err != nil {
 			out.Error = &updateBlueprintFailed{Stage: "planning", Message: fmt.Sprintf(
 				"The Blueprint was updated, but no planning result is available: %v. Review the error before calling plan_blueprint again. Do not approve changes based on this response.", core.MCPError(err))}
@@ -1127,7 +1151,11 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		Name:        "get_blueprint",
 		Description: "Retrieve a Blueprint's settings and status, with the IDs of the resources it manages (the REST GET /v1/blueprints/{blueprintId} object). The status stays \"created\" until the first sync is approved. Do not use the status alone to judge service health or whether infrastructure matches the file; use plan_blueprint for that. This tool creates no plan and applies nothing.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in blueprintIDArgs) (*mcp.CallToolResult, blueprintDetail, error) {
-		v, err := s.GetBlueprintByID(ctx, in.BlueprintID, core.NamedWorkspace(ctx))
+		bpID, err := s.parseMCPBlueprintID(ctx, "apps.GetBlueprintByID", core.RelCanView, in.BlueprintID)
+		if err != nil {
+			return nil, blueprintDetail{}, err
+		}
+		v, err := s.GetBlueprintByID(ctx, bpID, core.NamedWorkspace(ctx))
 		if err != nil {
 			return nil, blueprintDetail{}, err
 		}
@@ -1138,7 +1166,11 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		Description: "Preview infrastructure changes for an existing Blueprint using its configured branch and Blueprint file path; push local changes first. Planning applies nothing: review the plan with the user before calling approve_blueprint, even when auto-sync is enabled. Returns {planningOutcome, sync, notices}. " + planningGuidance,
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in blueprintIDArgs) (*mcp.CallToolResult, BlueprintPlanResult, error) {
-		res, err := s.PlanBlueprint(ctx, in.BlueprintID, core.NamedWorkspace(ctx))
+		bpID, err := s.parseMCPBlueprintID(ctx, "apps.PlanBlueprint", core.RelCanCreate, in.BlueprintID)
+		if err != nil {
+			return nil, BlueprintPlanResult{}, err
+		}
+		res, err := s.PlanBlueprint(ctx, bpID, core.NamedWorkspace(ctx))
 		return nil, res, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1149,6 +1181,10 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 			mcputil.PropItemEnum("manualEnvVars", "serviceType", ManualEnvVarServiceTypes...),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in approveBlueprintArgs) (*mcp.CallToolResult, ApprovedSync, error) {
+		bpID, err := s.parseMCPBlueprintID(ctx, "apps.ApproveBlueprint", core.RelCanCreate, in.BlueprintID)
+		if err != nil {
+			return nil, ApprovedSync{}, err
+		}
 		var supplied []ManualEnvVar
 		if len(in.ManualEnvVars) > 0 {
 			supplied = make([]ManualEnvVar, len(in.ManualEnvVars))
@@ -1162,7 +1198,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 				}
 			}
 		}
-		res, err := s.ApproveBlueprint(ctx, in.BlueprintID, core.NamedWorkspace(ctx), in.SyncID, supplied)
+		res, err := s.ApproveBlueprint(ctx, bpID, core.NamedWorkspace(ctx), in.SyncID, supplied)
 		return nil, res, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

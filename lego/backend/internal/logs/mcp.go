@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -125,10 +126,18 @@ var mcpLogDirections = []string{DirectionBackward, DirectionForward}
 // scope.
 var errNoLogResource = core.BadRequestSentence("required parameter not present: resource")
 
-// namesNoResource reports a call that names neither a resource nor the
-// project scope bex reads in its place.
+// namesNoResource reports a call that names neither a non-blank resource nor
+// the project scope bex reads in its place.
 func (f logFilters) namesNoResource() bool {
-	return len(f.Resource) == 0 && f.Project == "" && f.Environment == "" && f.Region == ""
+	if strings.TrimSpace(f.Project) != "" || strings.TrimSpace(f.Environment) != "" || strings.TrimSpace(f.Region) != "" {
+		return false
+	}
+	for _, r := range f.Resource {
+		if strings.TrimSpace(r) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // RegisterMCP adds the list_logs + list_log_label_values tools to the shared MCP server.

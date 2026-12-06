@@ -4946,6 +4946,11 @@ func (s *Service) TriggerCronRun(ctx context.Context, name string, cancelActive 
 	if err != nil {
 		return CronRunView{}, nil, err
 	}
+	if isMCPCronRules(ctx) {
+		if err := mcpCronJobRefusal(a); err != nil {
+			return CronRunView{}, nil, err
+		}
+	}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
 		return CronRunView{}, nil, fmt.Errorf("%w: service %q is not a cron_job", core.ErrBadRequest, name)
 	}
@@ -5120,6 +5125,11 @@ func (s *Service) CancelCronRun(ctx context.Context, name, runID string) (CronRu
 	if err != nil {
 		return CronRunView{}, err
 	}
+	if isMCPCronRules(ctx) {
+		if err := mcpCronJobRefusal(a); err != nil {
+			return CronRunView{}, err
+		}
+	}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
 		return CronRunView{}, cronRunNotFound(runID)
 	}
@@ -5140,6 +5150,11 @@ func (s *Service) CancelCurrentCronRun(ctx context.Context, name string) (CronRu
 	a, err := s.AuthorizeApp(ctx, core.RelCanOperate, name)
 	if err != nil {
 		return CronRunView{}, err
+	}
+	if isMCPCronRules(ctx) {
+		if err := mcpCronJobRefusal(a); err != nil {
+			return CronRunView{}, err
+		}
 	}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
 		return CronRunView{}, core.ErrNotFound
@@ -5237,7 +5252,7 @@ func cronRunNotFound(runID string) error {
 // changed anything: Render's API answers 200 instead of 202 when a user
 // already held the suspension and nothing was done (#291).
 func (s *Service) Suspend(ctx context.Context, name string) (AppView, error) {
-	view, changed, err := s.suspend(ctx, name)
+	view, changed, err := s.suspend(ctx, name, false)
 	if rules := apiRulesFrom(ctx); rules != nil {
 		rules.changed = changed
 	}
@@ -5257,7 +5272,12 @@ func (s *Service) Suspend(ctx context.Context, name string) (AppView, error) {
 // saying what lifts it. Under Render's API rules (withAPIRules, REST's) it
 // answers as Render's API does instead (resumeService).
 func (s *Service) Resume(ctx context.Context, name string) (AppView, error) {
-	return s.resumeService(ctx, name, apiRulesFrom(ctx) != nil)
+	mode := resumeDefault
+	if apiRulesFrom(ctx) != nil {
+		mode = resumeREST
+	}
+	view, _, err := s.resumeService(ctx, name, mode)
+	return view, err
 }
 
 // apiRules marks a Suspend or Resume made through Render's REST API (w5/m776)
@@ -6682,17 +6702,20 @@ const (
 // suspend adds its owner's hold to name's suspension, with the row as the
 // single writer of intent. changed is false when the owner already held it:
 // nothing is written, which Render's API answers 200 instead of 202 (#291,
-// w5/m776). On a service the platform suspended, it adds the owner's hold
-// beside the platform's, as Render's API does, so the service stays down once
-// the platform lifts its own. Suspending a member App of a
+// w5/m776). When anySuspendedNoOp is true (MCP suspend_service), any existing
+// suspension (including billing/crash-loop) is also a no-op with changed=false
+// so the caller gets already_suspended without modifying holds. Otherwise on a
+// service the platform suspended, it adds the owner's hold beside the
+// platform's, as Render's API does, so the service stays down once the
+// platform lifts its own. Suspending a member App of a
 // protectedStatus=protected Environment is guarded (w6/m19,
 // requireUnprotected).
-func (s *Service) suspend(ctx context.Context, name string) (view AppView, changed bool, err error) {
+func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp bool) (view AppView, changed bool, err error) {
 	// Deferred audit (w4/m122): the guard below runs AFTER authorization and
 	// refuses in ordinary use (suspending a member of a protected environment
 	// without confirmation), which used to put "Service suspended" in the feed
 	// for a service whose state never moved.
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
+	a, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbSuspend, core.RelCanOperate, name)
 	if err != nil {
 		return AppView{}, false, err
 	}
@@ -6705,7 +6728,7 @@ func (s *Service) suspend(ctx context.Context, name string) (view AppView, chang
 	if err := s.requireUnprotected(ctx, a, "suspend"); err != nil {
 		return AppView{}, false, err
 	}
-	// Already the owner's: a repeated suspend changes nothing, so it writes
+	// Already suspended: a repeated suspend changes nothing, so it writes
 	// nothing, logs no suspension event and emits no audit/activity-feed
 	// entry, matching Scale and setMaintenanceMode (no-op writes must not
 	// amplify events or webhooks). The sibling Postgres and KeyValue verbs
@@ -6714,7 +6737,7 @@ func (s *Service) suspend(ctx context.Context, name string) (view AppView, chang
 	// dropping its mark, which ends the deploy as a suspend ends any rollout
 	// and parks the service again.
 	endsResume := a.ResumeRolling()
-	if a.UserSuspended() && !endsResume {
+	if !endsResume && (a.UserSuspended() || (anySuspendedNoOp && a.Spec.Suspended)) {
 		return s.view(a), false, nil
 	}
 	wasSuspended := a.Spec.Suspended
@@ -6747,52 +6770,71 @@ func (s *Service) suspend(ctx context.Context, name string) (view AppView, chang
 	return view, true, nil
 }
 
+type resumeMode int
+
+const (
+	resumeDefault resumeMode = iota
+	resumeREST
+	resumeMCP
+)
+
 // resumeService lifts the holds a resume lifts from name's suspension: its
 // owner's and a crash loop's, as Render's resume does, and a spent
 // allowance's or an unpaid invoice's once it no longer applies (the month
 // ended, the service runs a paid plan, the workspace can pay). Once no hold
 // remains the service comes back (resume).
 //
-// api selects Render's API rules (#291, w5/m776), REST's: a service that is
-// not suspended, or whose owner holds no suspension (a crash loop or a billing
-// hold alone), is refused 400, and a billing hold that still applies stays,
-// so the call is accepted and the service stays suspended by it. Otherwise
-// (GraphQL, MCP, the dashboard) a running service is answered as it is, a
-// crash loop alone is resumed as Render's dashboard resumes it, and a billing
-// hold that still applies refuses the resume with what lifts it.
-func (s *Service) resumeService(ctx context.Context, name string, api bool) (AppView, error) {
+// mode selects surface rules: resumeREST selects Render's API rules (#291,
+// w5/m776) where a service that is not suspended or whose owner holds no
+// suspension is refused 400 and a billing hold that still applies stays;
+// resumeMCP selects Render's MCP rules (w5/m774, w9/m801) where a running
+// service returns resumed=false without a write and a non-user or billing hold
+// refuses 409 via resumeBlocked, strictly after RelCanOperate and
+// requireUnprotected; resumeDefault (GraphQL, the dashboard) answers a running
+// service as it is, lifts a crash loop alone, and refuses an active billing
+// hold with what lifts it.
+func (s *Service) resumeService(ctx context.Context, name string, mode resumeMode) (AppView, bool, error) {
 	// Deferred audit (w4/m122): the guards below run AFTER authorization, and
 	// refuse in ordinary use (resuming into a delinquent workspace), which
 	// used to put "Service resumed" in the feed for a service whose state
 	// never moved.
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
+	a, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbResume, core.RelCanOperate, name)
 	if err != nil {
-		return AppView{}, err
+		return AppView{}, false, err
 	}
 	// Settle the limiter's spelling spend onto the service's canonical bucket
 	// (core.SettleDeployRowSpend): a name-spelled resume shares the ten a
 	// minute with every other spelling and surface.
 	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), name, core.AppPublicID(a)); err != nil {
-		return AppView{}, err
+		return AppView{}, false, err
 	}
 	if err := s.requireUnprotected(ctx, a, "resume"); err != nil {
-		return AppView{}, err
+		return AppView{}, false, err
 	}
-	if api {
+	switch mode {
+	case resumeREST:
 		if err := apiResumeRefusal(a); err != nil {
-			return AppView{}, err
+			return AppView{}, false, err
+		}
+	case resumeMCP:
+		if !a.Spec.Suspended {
+			return s.view(a), false, nil
+		}
+		v := s.view(a)
+		if err := resumeBlocked(v, v.Suspenders()); err != nil {
+			return AppView{}, false, err
 		}
 	}
-	lifted, err := s.resumeLifts(ctx, a, api)
+	lifted, err := s.resumeLifts(ctx, a, mode == resumeREST)
 	if err != nil {
-		return AppView{}, err
+		return AppView{}, false, err
 	}
 	// Already running: a resume changes nothing, so it writes nothing, opens
 	// no deploy, and logs no event. The projection disables it
 	// (PrecondNotSuspended). In particular it must not open a service_resumed
 	// deploy for a service that never stopped.
 	if !a.Spec.Suspended {
-		return s.view(a), nil
+		return s.view(a), false, nil
 	}
 	if a.SuspensionHeldWithout(lifted...) {
 		// A billing hold that still applies keeps the service down: the
@@ -6800,21 +6842,21 @@ func (s *Service) resumeService(ctx context.Context, name string, api bool) (App
 		// comes back.
 		view, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) { a.LiftSuspension(lifted...) })
 		if err != nil {
-			return AppView{}, err
+			return AppView{}, false, err
 		}
 		s.RecordAppConfigChanged(ctx, a, core.AuditVerbResume)
 		if s.Kick != nil {
 			s.Kick()
 		}
-		return view, nil
+		return view, true, nil
 	}
 	view, outcome, err := s.resume(ctx, name, a, lifted)
 	if err != nil {
-		return AppView{}, err
+		return AppView{}, false, err
 	}
 	// A Resume repeated while its deploy is in flight changes nothing.
 	if outcome == resumePending {
-		return view, nil
+		return view, true, nil
 	}
 	s.RecordAppConfigChanged(ctx, a, core.AuditVerbResume)
 	// Logged after the audit row, so the feed reads "Resumed by" before
@@ -6828,7 +6870,7 @@ func (s *Service) resumeService(ctx context.Context, name string, api bool) (App
 	if s.Kick != nil {
 		s.Kick()
 	}
-	return view, nil
+	return view, true, nil
 }
 
 // apiResumeRefusal is Render's API's 400 for a resume of a: one that is not

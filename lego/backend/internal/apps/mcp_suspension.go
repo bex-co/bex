@@ -18,14 +18,13 @@ package apps
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // mcp_suspension.go is Render's suspend_service and resume_service
@@ -59,27 +58,35 @@ func newSuspensionResult(v AppView, status, message string) suspensionResult {
 	return suspensionResult{ServiceID: svc.ID, Name: svc.Name, Type: svc.Type, Status: status, Message: message}
 }
 
+func (s *Service) parseSuspensionServiceID(ctx context.Context, verb, raw string) (string, error) {
+	id, err := suspensionServiceID(raw)
+	if err != nil {
+		if authErr := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), verb, core.RelCanOperate); authErr != nil {
+			return "", authErr
+		}
+		return "", err
+	}
+	return id, nil
+}
+
 // suspendServiceMCP suspends a service that is running. One already suspended
 // is reported with its suspenders and not written to, which includes one bex
 // suspended for billing: suspending it would change nothing a caller can see.
 // A service whose Resume deploy is rolling reads suspended but is coming back,
 // so it is suspended, which ends that resume as a Suspend does on every
-// surface.
+// surface. Authorization (RelCanOperate + requireUnprotected) always runs
+// first in the single-fetch suspend path (w9/m801, w31/485).
 func (s *Service) suspendServiceMCP(ctx context.Context, in serviceConfirmArgs) (suspensionResult, error) {
-	id, err := suspensionServiceID(in.ServiceID)
+	id, err := s.parseSuspensionServiceID(ctx, core.AuditVerbSuspend, in.ServiceID)
 	if err != nil {
 		return suspensionResult{}, err
 	}
-	v, err := s.Get(ctx, id)
+	v, changed, err := s.suspend(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), id, true)
 	if err != nil {
 		return suspensionResult{}, err
 	}
-	if v.Suspended && !v.ResumeRolling {
+	if !changed {
 		return alreadySuspendedResult(v), nil
-	}
-	v, err = s.Suspend(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), id)
-	if err != nil {
-		return suspensionResult{}, err
 	}
 	return newSuspensionResult(v, suspensionSuspended,
 		"The service is suspended and no longer runs or serves traffic. The service, its settings, "+
@@ -88,26 +95,22 @@ func (s *Service) suspendServiceMCP(ctx context.Context, in serviceConfirmArgs) 
 
 // resumeServiceMCP resumes a service a user suspended. One that is not
 // suspended is reported as such, and one a resume would not bring back is
-// refused with what lifts each hold, both without a write.
+// refused with what lifts each hold, both without a write. Authorization
+// (RelCanOperate + requireUnprotected) always runs first in the single-fetch
+// resumeService path (w9/m801, w31/485).
 func (s *Service) resumeServiceMCP(ctx context.Context, in serviceArgs) (suspensionResult, error) {
-	id, err := suspensionServiceID(in.ServiceID)
+	id, err := s.parseSuspensionServiceID(ctx, core.AuditVerbResume, in.ServiceID)
 	if err != nil {
 		return suspensionResult{}, err
 	}
-	v, err := s.Get(ctx, id)
+	v, resumed, err := s.resumeService(core.WithSettleDeployRow(ctx), id, resumeMCP)
 	if err != nil {
 		return suspensionResult{}, err
 	}
-	if !v.Suspended {
+	if !resumed {
 		return newSuspensionResult(v, suspensionNotSuspended,
 			"The service is not suspended, so there was nothing to resume and nothing was changed. "+
 				"If it is not working, check list_deploys and list_logs."), nil
-	}
-	if err := resumeBlocked(v, v.Suspenders()); err != nil {
-		return suspensionResult{}, err
-	}
-	if v, err = s.Resume(core.WithSettleDeployRow(ctx), id); err != nil {
-		return suspensionResult{}, err
 	}
 	return newSuspensionResult(v, suspensionResumeStarted,
 		"bex accepted the resume. Most services come back through a new deploy, which for a service "+
@@ -118,18 +121,20 @@ func (s *Service) resumeServiceMCP(ctx context.Context, in serviceArgs) (suspens
 }
 
 // suspensionServiceID trims raw and refuses, before the lookup, a blank id and
-// a Postgres or Key Value id, as Render's tools do: a 400 that reads as
-// Render's sentence alone, with no "bad request: " lead (w5/204).
+// a Postgres or Key Value id (matching Render's dpg-/red- prefix check,
+// including Render-format IDs with w-z or short suffixes, w9/m801 / w31/510),
+// as Render's tools do: a 400 that reads as Render's sentence alone, with no
+// "bad request: " lead (w5/204).
 func suspensionServiceID(raw string) (string, error) {
 	id, err := mcputil.ServiceID(raw)
 	if err != nil {
 		return "", err
 	}
 	var datastore string
-	switch kind, _ := ids.KindOf(id); kind {
-	case ids.Postgres:
+	switch {
+	case strings.HasPrefix(id, "dpg-"):
 		datastore = "a Postgres database"
-	case ids.KeyValue:
+	case strings.HasPrefix(id, "red-"):
 		datastore = "a Key Value instance"
 	default:
 		return id, nil
@@ -220,15 +225,35 @@ func explainSuspender(v AppView, suspender string) string {
 	return "this server does not know this kind of suspension. Check the service in the bex Dashboard."
 }
 
-// cronSuspendedMCP words run_cron_job's refusal of a suspended cron job as
-// Render's MCP server does since #291, naming resume_service. REST and
-// GraphQL keep the shared CRON_SUSPENDED text, which names no tool.
-func cronSuspendedMCP(err error) error {
-	var coded *core.CodedError
-	if !errors.As(err, &coded) || coded.Code != CronErrorSuspended {
-		return err
+type mcpCronRulesKey struct{}
+
+// withMCPCronRules marks a TriggerCronRun, CancelCronRun, or
+// CancelCurrentCronRun call coming from MCP run_cron_job or
+// cancel_cron_job_run so post-authz non-cron and suspended refusals use
+// pinned render-mcp-server's exact bare guidance sentences while REST and
+// GraphQL keep their existing errors unchanged (w9/m801, w31/519).
+func withMCPCronRules(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mcpCronRulesKey{}, true)
+}
+
+func isMCPCronRules(ctx context.Context) bool {
+	v, _ := ctx.Value(mcpCronRulesKey{}).(bool)
+	return v
+}
+
+// mcpCronJobRefusal enforces pinned render-oss/render-mcp-server@b9c331b
+// pkg/service/repo.go's getCronJob refusals on an already-authorized App for
+// both run_cron_job and cancel_cron_job_run.
+func mcpCronJobRefusal(a *appv1alpha1.App) error {
+	if a.Spec.Type != appv1alpha1.TypeCronJob {
+		return core.BadRequestSentence(fmt.Sprintf(
+			"service %s is a %s, not a cron job. Cron job runs only apply to cron jobs; use trigger_deploy to redeploy other service types",
+			publicID(a), effectiveType(a.Spec.Type)))
 	}
-	return core.NewConflictError(CronErrorSuspended,
-		fmt.Sprintf("cron job %v is suspended and cannot run. Resume it first: with resume_service if this "+
-			"server offers that tool, otherwise in the bex Dashboard", coded.Params["serviceId"]), coded.Params)
+	if a.Spec.Suspended {
+		return core.ConflictSentence(fmt.Sprintf(
+			"cron job %s is suspended and cannot run. Resume it first: with resume_service if this server offers that tool, otherwise in the bex Dashboard",
+			publicID(a)))
+	}
+	return nil
 }
