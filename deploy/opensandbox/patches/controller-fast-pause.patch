@@ -21,10 +21,12 @@
 #      records annotation `sandbox.opensandbox.io/container-frozen=true` and
 #      BatchSandbox transitions monotonically to Paused while keeping the frozen
 #      source Pod until commit+push succeeds (then deleting it) or fails
-#      (deleting it and transitioning monotonically to Failed). If Resume
-#      arrives while commit+push is still in flight, `continueResume` waits in
-#      Resuming until Succeed, deletes the frozen source Pod first, and then
-#      rewrites `spec.template` to the committed snapshot image.
+#      (creating a `stop` Job to unpause+SIGKILL the frozen container so gVisor
+#      kubelet can delete the Pod, deleting it, and transitioning monotonically
+#      to Failed). If Resume arrives while commit+push is still in flight,
+#      `continueResume` waits in Resuming until Succeed, deletes the frozen
+#      source Pod first, and then rewrites `spec.template` to the committed
+#      snapshot image.
 # Tracking: .pm/w3/m807 (docs/ADR042-sandbox-cluster-substrate.md § D5).
 #
 # git apply runs from the upstream repo root (paths are kubernetes/...).
@@ -75,10 +77,10 @@ index faea7ac..ce9bfec 100644
  // +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch;create;update;patch;delete
 diff --git a/kubernetes/internal/controller/batchsandbox_fast_pause_test.go b/kubernetes/internal/controller/batchsandbox_fast_pause_test.go
 new file mode 100644
-index 0000000..4445805
+index 0000000..a547234
 --- /dev/null
 +++ b/kubernetes/internal/controller/batchsandbox_fast_pause_test.go
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,390 @@
 +// Copyright 2025 Alibaba Group Holding Ltd.
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -261,7 +263,7 @@ index 0000000..4445805
 +	assert.Empty(t, snapshotRequestFromLabels(context.Background(), unrelated))
 +}
 +
-+func TestHandleCommittingMarksFrozenWhenCommitPodReadyAndSkipsUnpauseOnFailure(t *testing.T) {
++func TestHandleCommittingMarksFrozenWhenCommitPodReadyAndCreatesStopJobOnFailure(t *testing.T) {
 +	bs := fastPauseTestBatchSandbox("sbx-1", "tenant-a")
 +	snap := internalPauseTestSnapshot(bs)
 +	snap.Status.Phase = sandboxv1alpha1.SandboxSnapshotPhaseCommitting
@@ -301,7 +303,9 @@ index 0000000..4445805
 +	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: "tenant-a", Name: snap.Name}, updated))
 +	assert.True(t, isSnapshotContainerFrozen(updated), "snapshot must be marked ContainerFrozen once commit pod is Ready")
 +
-+	// When the commit Job fails under freeze-first pause, no unpause Job may be created.
++	// When the commit Job fails under freeze-first pause, create a "stop" Job
++	// (unpause + SIGKILL) in opensandbox-snapshot so gVisor kubelet can delete
++	// the source Pod without reviving user processes.
 +	job.Status.Conditions = []batchv1.JobCondition{{
 +		Type:    batchv1.JobFailed,
 +		Status:  corev1.ConditionTrue,
@@ -314,8 +318,16 @@ index 0000000..4445805
 +
 +	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: "tenant-a", Name: snap.Name}, updated))
 +	assert.Equal(t, sandboxv1alpha1.SandboxSnapshotPhaseFailed, updated.Status.Phase)
-+	unpauseErr := r.Get(context.Background(), types.NamespacedName{Namespace: "opensandbox-snapshot", Name: r.getUnpauseJobName(snap)}, &batchv1.Job{})
-+	assert.True(t, apierrors.IsNotFound(unpauseErr), "freeze-first pause failure must not create an unpause Job")
++	stopJob := &batchv1.Job{}
++	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: "opensandbox-snapshot", Name: r.getUnpauseJobName(snap)}, stopJob))
++	require.Len(t, stopJob.Spec.Template.Spec.Containers, 1)
++	assert.Equal(t, []string{"stop", snap.Status.SourcePodName, snap.Namespace, "sandbox"}, stopJob.Spec.Template.Spec.Containers[0].Args)
++
++	// Live snapshots keep the upstream "unpause" cleanup verb on failure.
++	liveSnap := jobNamespaceTestSnapshot("live-fail", "tenant-a")
++	liveJob, err := r.buildUnpauseJob(liveSnap)
++	require.NoError(t, err)
++	assert.Equal(t, "unpause", liveJob.Spec.Template.Spec.Containers[0].Args[0])
 +}
 +
 +func TestFreezeFirstPauseReportsPausedOnFrozenAndDeletesPodAfterSucceed(t *testing.T) {
@@ -858,22 +870,20 @@ index 4eac5b5..cb7dce5 100644
  		Complete(r)
  }
 diff --git a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
-index 027678f..80e4a05 100644
+index 027678f..dd1b95a 100644
 --- a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
 +++ b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
-@@ -153,14 +153,32 @@ func (r *SandboxSnapshotReconciler) handleCommitting(ctx context.Context, snapsh
+@@ -153,14 +153,31 @@ func (r *SandboxSnapshotReconciler) handleCommitting(ctx context.Context, snapsh
  			message = failedCond.Message
  		}
  		log.Info("Commit job failed", "job", jobName, "message", message)
--		if err := r.ensureUnpauseJob(ctx, snapshot); err != nil {
++		// For freeze-first pause snapshots, buildUnpauseJob emits the "stop"
++		// subcommand (unpause + SIGKILL) instead of "unpause" so the frozen
++		// container never revives user processes while still allowing gVisor
++		// kubelet to terminate the source Pod.
+ 		if err := r.ensureUnpauseJob(ctx, snapshot); err != nil {
 -			log.Error(err, "Failed to create best-effort unpause job")
-+		// Under freeze-first pause the BatchSandbox may already have reported
-+		// Paused to the caller, so unpausing on failure would revive user
-+		// processes in a suspended sandbox.
-+		if !r.isFreezeFirstPauseSnapshot(snapshot) {
-+			if err := r.ensureUnpauseJob(ctx, snapshot); err != nil {
-+				log.Error(err, "Failed to create best-effort unpause job")
-+			}
++			log.Error(err, "Failed to create best-effort unpause/stop job")
  		}
  		r.Recorder.Eventf(snapshot, corev1.EventTypeWarning, "JobFailed", "Commit job failed")
  		_ = r.updateSnapshotStatus(ctx, snapshot, sandboxv1alpha1.SandboxSnapshotPhaseFailed, "CommitJobFailed", message)
@@ -896,7 +906,7 @@ index 027678f..80e4a05 100644
  	log.Info("Commit job still running", "job", jobName)
  	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
  }
-@@ -397,22 +415,47 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
+@@ -397,22 +414,47 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
  	if r.SnapshotRegistryInsecure {
  		env = append(env, corev1.EnvVar{Name: "SNAPSHOT_REGISTRY_INSECURE", Value: "true"})
  	}
@@ -949,7 +959,7 @@ index 027678f..80e4a05 100644
  				Spec: corev1.PodSpec{
  					RestartPolicy:    corev1.RestartPolicyNever,
  					ImagePullSecrets: r.imageCommitterPullSecrets(),
-@@ -425,6 +468,7 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
+@@ -425,6 +467,7 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
  							Args:            args,
  							VolumeMounts:    volumeMounts,
  							Env:             env,
@@ -957,7 +967,20 @@ index 027678f..80e4a05 100644
  							SecurityContext: commitJobSecurityContext(),
  						},
  					},
-@@ -582,6 +626,28 @@ func (r *SandboxSnapshotReconciler) updateSnapshotStatusFromSucceededCommitJob(c
+@@ -481,7 +524,11 @@ func (r *SandboxSnapshotReconciler) buildUnpauseJob(snapshot *sandboxv1alpha1.Sa
+ 	for _, cs := range snapshot.Status.Containers {
+ 		containerNames = append(containerNames, cs.ContainerName)
+ 	}
+-	args := append([]string{"unpause", snapshot.Status.SourcePodName, snapshot.Namespace}, containerNames...)
++	verb := "unpause"
++	if r.isFreezeFirstPauseSnapshot(snapshot) {
++		verb = "stop"
++	}
++	args := append([]string{verb, snapshot.Status.SourcePodName, snapshot.Namespace}, containerNames...)
+ 
+ 	job := &batchv1.Job{
+ 		ObjectMeta: metav1.ObjectMeta{
+@@ -582,6 +629,28 @@ func (r *SandboxSnapshotReconciler) updateSnapshotStatusFromSucceededCommitJob(c
  	})
  }
  
