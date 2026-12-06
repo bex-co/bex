@@ -13,7 +13,10 @@ import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
-import { autoscalingLock } from "@/features/services/lib/autoscaling-lock";
+import {
+  autoscalingLock,
+  scalingPlanState,
+} from "@/features/services/lib/autoscaling-lock";
 
 // The Compute page's scaling cards' frames — headers, the plan notice and the
 // loading cards — in a module light enough for the route skeletons' entry
@@ -42,7 +45,15 @@ export function AutoscalingHeader({ control }: { control: ReactNode }) {
 }
 
 /** Why the switch is held off; both plans are known before the read settles. */
-export function AutoscalingLockedNotice({ planGated }: { planGated: boolean }) {
+export function AutoscalingLockedNotice({
+  planGated,
+  pendingPaidDeploy = false,
+  pendingFreeDeploy = false,
+}: {
+  planGated: boolean;
+  pendingPaidDeploy?: boolean;
+  pendingFreeDeploy?: boolean;
+}) {
   const { t } = useTranslations();
   return (
     <p className="text-sm text-muted-foreground">
@@ -50,6 +61,10 @@ export function AutoscalingLockedNotice({ planGated }: { planGated: boolean }) {
         <>
           {t("services.scalingProPlanOnly")} <PlanBillingLink />
         </>
+      ) : pendingPaidDeploy ? (
+        t("services.scalingPendingPaidDeploy")
+      ) : pendingFreeDeploy ? (
+        t("services.scalingPendingFreeDeploy")
       ) : (
         t("services.scalingPaidOnly")
       )}
@@ -67,13 +82,16 @@ export function AutoscalingLockedNotice({ planGated }: { planGated: boolean }) {
  */
 export function AutoscalingLoadingCard({
   plan,
+  runningPlan,
   workspacePlan,
 }: {
   plan: string | null | undefined;
+  runningPlan?: string | null;
   workspacePlan: string | null | undefined;
 }) {
   const { t } = useTranslations();
-  const { locked, planGated } = autoscalingLock(plan, workspacePlan);
+  const { locked, planGated, pendingPaidDeploy, pendingFreeDeploy } =
+    autoscalingLock(plan, workspacePlan, runningPlan);
   return (
     <Card data-testid="autoscaling-loading">
       <AutoscalingHeader
@@ -93,7 +111,11 @@ export function AutoscalingLoadingCard({
       />
       {locked && (
         <CardContent>
-          <AutoscalingLockedNotice planGated={planGated} />
+          <AutoscalingLockedNotice
+            planGated={planGated}
+            pendingPaidDeploy={pendingPaidDeploy}
+            pendingFreeDeploy={pendingFreeDeploy}
+          />
         </CardContent>
       )}
     </Card>
@@ -101,16 +123,27 @@ export function AutoscalingLoadingCard({
 }
 
 /** The Manual Scaling card's header; a free plan's copy names its one instance. */
-export function ManualScalingHeader({ isFree }: { isFree: boolean }) {
+export function ManualScalingHeader({
+  isFree,
+  pendingPaidDeploy = false,
+  pendingFreeDeploy = false,
+}: {
+  isFree: boolean;
+  pendingPaidDeploy?: boolean;
+  pendingFreeDeploy?: boolean;
+}) {
   const { t } = useTranslations();
+  const description = pendingPaidDeploy
+    ? t("services.scalingManualPendingPaidDeploy")
+    : pendingFreeDeploy
+      ? t("services.scalingManualPendingFreeDeploy")
+      : isFree
+        ? t("services.scalingManualDescriptionFree")
+        : t("services.scalingManualDescription");
   return (
     <CardHeader>
       <CardTitle>{t("services.scalingManualTitle")}</CardTitle>
-      <CardDescription className="mt-1">
-        {isFree
-          ? t("services.scalingManualDescriptionFree")
-          : t("services.scalingManualDescription")}
-      </CardDescription>
+      <CardDescription className="mt-1">{description}</CardDescription>
     </CardHeader>
   );
 }
@@ -122,12 +155,26 @@ export function ManualScalingHeader({ isFree }: { isFree: boolean }) {
  * the same header and Instances label, the field row (the capped numeric input
  * alone on free, the slider row otherwise; both 32 px) and the Save button.
  */
-export function ManualScalingSkeleton({ plan }: { plan?: string | null }) {
+export function ManualScalingSkeleton({
+  plan,
+  runningPlan,
+}: {
+  plan?: string | null;
+  runningPlan?: string | null;
+}) {
   const { t } = useTranslations();
-  const isFree = plan === "free";
+  const { canScale, pendingPaidDeploy, pendingFreeDeploy } = scalingPlanState(
+    plan,
+    runningPlan,
+  );
+  const isFree = !canScale;
   return (
     <Card data-testid="manual-scaling-loading">
-      <ManualScalingHeader isFree={isFree} />
+      <ManualScalingHeader
+        isFree={isFree}
+        pendingPaidDeploy={pendingPaidDeploy}
+        pendingFreeDeploy={pendingFreeDeploy}
+      />
       <CardContent>
         <div className="max-w-xl space-y-3">
           <p className="text-sm font-medium">

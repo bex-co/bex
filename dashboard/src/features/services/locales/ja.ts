@@ -850,6 +850,36 @@ const jaServices: Record<string, TranslationEntry> = {
       "オートスケーリングは有料プランで利用できます。有効にするにはアップグレードしてください。",
     description: "Autoscaling card explanation for a free service",
   },
+  "services.computePlanPendingDeploy": {
+    message:
+      "現在 {runningPlan} で稼働中です。{savedPlan} は次回のデプロイで適用されます。",
+    description:
+      "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
+  },
+  "services.scalingPendingPaidDeploy": {
+    message:
+      "このサービスは現在 Free プランで稼働しています。オートスケーリングを有効にするには、保存済みのコンピュートプランをデプロイしてください。",
+    description:
+      "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingPendingFreeDeploy": {
+    message:
+      "次回のデプロイで Free プランへダウングレードされる予定です。Free プランではオートスケーリングは利用できません。",
+    description:
+      "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingPaidDeploy": {
+    message:
+      "このサービスは現在 Free インスタンス 1 台で稼働しています。複数インスタンスへスケールするには、保存済みのコンピュートプランをデプロイしてください。",
+    description:
+      "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingFreeDeploy": {
+    message:
+      "次回のデプロイで Free プランへダウングレードされる予定です。Free へのダウングレードが保留中の間は 2 インスタンス以上へスケールできません。",
+    description:
+      "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
   "services.scalingPaidOnlyInactive": {
     message:
       "オートスケーリングの設定は保存されていますが、Free プランでは無効です。このサービスが有料プランに移行すると有効になります。保存した設定を削除するには、オートスケーリングをオフにしてください。",

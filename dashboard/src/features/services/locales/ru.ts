@@ -852,6 +852,36 @@ const ruServices: Record<string, TranslationEntry> = {
       "Автомасштабирование доступно на платных тарифах. Перейдите на платный тариф, чтобы включить его.",
     description: "Autoscaling card explanation for a free service",
   },
+  "services.computePlanPendingDeploy": {
+    message:
+      "Сейчас работает тариф {runningPlan}. Тариф {savedPlan} вступит в силу при следующем деплое.",
+    description:
+      "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
+  },
+  "services.scalingPendingPaidDeploy": {
+    message:
+      "Этот сервис всё ещё работает на тарифе Free. Выполните деплой сохранённого вычислительного тарифа, чтобы включить автомасштабирование.",
+    description:
+      "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingPendingFreeDeploy": {
+    message:
+      "Понижение до тарифа Free сохранено для следующего деплоя. Автомасштабирование недоступно на тарифе Free.",
+    description:
+      "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingPaidDeploy": {
+    message:
+      "Этот сервис всё ещё работает на одном инстансе Free. Выполните деплой сохранённого вычислительного тарифа, чтобы масштабировать сервис до нескольких инстансов.",
+    description:
+      "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingFreeDeploy": {
+    message:
+      "Понижение до тарифа Free сохранено для следующего деплоя. Масштабирование более чем до одного инстанса недоступно, пока ожидается переход на Free.",
+    description:
+      "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
   "services.scalingPaidOnlyInactive": {
     message:
       "Настройки автомасштабирования сохранены, но на бесплатном тарифе не действуют. Они вступят в силу, когда сервис перейдёт на платный тариф. Выключите автомасштабирование, чтобы удалить сохранённые настройки.",

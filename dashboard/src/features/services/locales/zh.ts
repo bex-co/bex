@@ -830,6 +830,31 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "自动伸缩仅适用于付费套餐。升级后即可启用。",
     description: "Autoscaling card explanation for a free service",
   },
+  "services.computePlanPendingDeploy": {
+    message: "当前运行 {runningPlan}。{savedPlan} 将在下次部署时生效。",
+    description:
+      "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
+  },
+  "services.scalingPendingPaidDeploy": {
+    message: "此服务当前仍运行在免费套餐上。请部署已保存的计算套餐后再启用自动伸缩。",
+    description:
+      "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingPendingFreeDeploy": {
+    message: "已保存降级到免费套餐（将在下次部署时生效）。免费套餐不支持自动伸缩。",
+    description:
+      "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingPaidDeploy": {
+    message: "此服务当前仍仅运行单个免费实例。请部署已保存的计算套餐后再扩展至多个实例。",
+    description:
+      "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingFreeDeploy": {
+    message: "已保存降级到免费套餐（将在下次部署时生效）。待生效期间无法扩展超过一个实例。",
+    description:
+      "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
   "services.scalingPaidOnlyInactive": {
     message:
       "自动伸缩设置已保存，但在免费套餐下未生效。服务升级到付费套餐后将自动生效。关闭自动伸缩可删除已保存的设置。",

@@ -854,6 +854,36 @@ const esServices: Record<string, TranslationEntry> = {
       "El escalado automático está disponible en los planes de pago. Mejora tu plan para activarlo.",
     description: "Autoscaling card explanation for a free service",
   },
+  "services.computePlanPendingDeploy": {
+    message:
+      "Actualmente en ejecución en {runningPlan}. {savedPlan} entrará en vigor en el próximo despliegue.",
+    description:
+      "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
+  },
+  "services.scalingPendingPaidDeploy": {
+    message:
+      "Este servicio sigue ejecutándose en el plan Free. Despliega el plan de cómputo guardado para activar el escalado automático.",
+    description:
+      "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingPendingFreeDeploy": {
+    message:
+      "Hay una bajada al plan Free guardada para el próximo despliegue. El escalado automático no está disponible en el plan Free.",
+    description:
+      "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingPaidDeploy": {
+    message:
+      "Este servicio sigue ejecutando una sola instancia Free. Despliega el plan de cómputo guardado para escalar a varias instancias.",
+    description:
+      "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingFreeDeploy": {
+    message:
+      "Hay una bajada al plan Free guardada para el próximo despliegue. No se puede escalar a más de una instancia mientras esté pendiente.",
+    description:
+      "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
   "services.scalingPaidOnlyInactive": {
     message:
       "La configuración de escalado automático está guardada pero inactiva en el plan Free. Se aplicará cuando este servicio pase a un plan de pago. Desactiva el escalado automático para quitar la configuración guardada.",

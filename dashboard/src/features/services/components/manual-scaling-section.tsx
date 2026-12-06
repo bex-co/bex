@@ -7,6 +7,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { useScaleService } from "@/features/services/hooks/use-scale-service";
+import { scalingPlanState } from "@/features/services/lib/autoscaling-lock";
 import {
   INSTANCE_MAX,
   INSTANCE_MIN,
@@ -17,8 +18,10 @@ export interface ManualScalingSectionProps {
   serviceId: string;
   /** Current spec.replicas — the parent mounts this card only once loaded. */
   replicas: number;
-  /** Render plan spelling — "free" caps the service at a single instance. */
+  /** Saved Render plan spelling (`spec.tier`) — "free" caps at one instance. */
   plan?: string | null;
+  /** Running Render plan spelling (`App.RunningTier`), distinct during a save-only plan change. */
+  runningPlan?: string | null;
 }
 
 /**
@@ -34,14 +37,19 @@ export function ManualScalingSection({
   serviceId,
   replicas,
   plan,
+  runningPlan,
 }: ManualScalingSectionProps) {
   const { t } = useTranslations();
   const { scaleService, busy } = useScaleService();
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
-  // Render offers no free horizontal scaling: the free plan caps at a single
-  // running instance, so the copy and the slider ceiling both narrow (w6/m118).
-  const isFree = plan === "free";
+  // Render offers no free horizontal scaling: both the running and saved plans
+  // must be paid to scale past 1 instance (w6/m118, w6/m795).
+  const { canScale, pendingPaidDeploy, pendingFreeDeploy } = scalingPlanState(
+    plan,
+    runningPlan,
+  );
+  const isFree = !canScale;
   const maxInstances = isFree ? 1 : INSTANCE_MAX;
   // null = no local edit; fall through to the live count (the same null-draft
   // idiom as the autoscaling card), so an external replica change — another
@@ -62,7 +70,11 @@ export function ManualScalingSection({
 
   return (
     <Card>
-      <ManualScalingHeader isFree={isFree} />
+      <ManualScalingHeader
+        isFree={isFree}
+        pendingPaidDeploy={pendingPaidDeploy}
+        pendingFreeDeploy={pendingFreeDeploy}
+      />
       <CardContent>
         {/* The count control keeps a control's measure on a wide screen:
             stretched across the card, the slider ran ~1000px and put the

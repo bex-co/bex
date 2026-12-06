@@ -852,6 +852,36 @@ const ptServices: Record<string, TranslationEntry> = {
       "O escalonamento automático está disponível em planos pagos. Faça upgrade para ativá-lo.",
     description: "Autoscaling card explanation for a free service",
   },
+  "services.computePlanPendingDeploy": {
+    message:
+      "Atualmente em execução em {runningPlan}. {savedPlan} entra em vigor no próximo deploy.",
+    description:
+      "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
+  },
+  "services.scalingPendingPaidDeploy": {
+    message:
+      "Este serviço ainda está rodando no plano Free. Faça o deploy do plano de computação salvo para ativar o escalonamento automático.",
+    description:
+      "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingPendingFreeDeploy": {
+    message:
+      "Um downgrade para o plano Free está salvo para o próximo deploy. O escalonamento automático não está disponível no plano Free.",
+    description:
+      "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingPaidDeploy": {
+    message:
+      "Este serviço ainda está executando uma única instância Free. Faça o deploy do plano de computação salvo para escalar para várias instâncias.",
+    description:
+      "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingFreeDeploy": {
+    message:
+      "Um downgrade para o plano Free está salvo para o próximo deploy. Escalar além de uma instância fica indisponível enquanto o downgrade para Free estiver pendente.",
+    description:
+      "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
   "services.scalingPaidOnlyInactive": {
     message:
       "As configurações de escalonamento automático estão salvas, mas inativas no plano Free. Elas passam a valer quando este serviço migrar para um plano pago. Desative o escalonamento automático para remover as configurações salvas.",

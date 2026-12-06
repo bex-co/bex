@@ -10,12 +10,15 @@ import {
   ComputePlanSectionFrame,
 } from "@/features/services/components/compute-plan-frames";
 import { ComputePlanSummary } from "@/features/services/components/instance-type-row";
+import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { legacyFreeNotice } from "@/features/services/lib/instance-type";
 
 export interface ComputePlanSectionProps {
   serviceId: string;
-  /** The App's current plan (Render spelling), or null if untiered. */
+  /** The App's saved plan (Render spelling), or null if untiered. */
   currentPlan: string | null;
+  /** The App's currently running plan (`App.RunningTier`), distinct while a save-only plan waits for deploy. */
+  runningPlan?: string | null;
   /** The service's type — a paid-only type is never offered Free. */
   serviceType: string | null;
   /** Current manual instance count; > 1 without autoscaling adds Additional instances to the review (w3/132). */
@@ -37,14 +40,18 @@ export interface ComputePlanSectionProps {
 export function ComputePlanSection({
   serviceId,
   currentPlan,
+  runningPlan = null,
   serviceType,
   instances = 1,
   autoscalingEnabled = false,
   preDeployCommand = null,
 }: ComputePlanSectionProps) {
+  const { t } = useTranslations();
+  const { byID } = useInstanceTypes();
   const [editing, setEditing] = useState(false);
   const noticeId = useId();
   const hasNotice = legacyFreeNotice(serviceType, currentPlan) !== null;
+  const planLabel = (plan: string) => byID(plan)?.name ?? plan;
 
   return (
     <ComputePlanSectionFrame
@@ -69,6 +76,17 @@ export function ComputePlanSection({
           onEdit={() => setEditing(true)}
         />
       )}
+      {runningPlan && currentPlan && runningPlan !== currentPlan ? (
+        <p
+          data-testid="compute-plan-pending-deploy"
+          className="text-sm text-muted-foreground"
+        >
+          {t("services.computePlanPendingDeploy", {
+            runningPlan: planLabel(runningPlan),
+            savedPlan: planLabel(currentPlan),
+          })}
+        </p>
+      ) : null}
     </ComputePlanSectionFrame>
   );
 }

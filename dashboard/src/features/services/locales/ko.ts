@@ -850,6 +850,36 @@ const koServices: Record<string, TranslationEntry> = {
       "자동 확장은 유료 요금제에서 사용할 수 있습니다. 활성화하려면 업그레이드하세요.",
     description: "Autoscaling card explanation for a free service",
   },
+  "services.computePlanPendingDeploy": {
+    message:
+      "현재 {runningPlan} 요금제로 실행 중입니다. {savedPlan} 요금제는 다음 배포 시 적용됩니다.",
+    description:
+      "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
+  },
+  "services.scalingPendingPaidDeploy": {
+    message:
+      "이 서비스는 아직 Free 요금제로 실행 중입니다. 자동 확장을 활성화하려면 저장된 컴퓨팅 요금제를 배포하세요.",
+    description:
+      "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingPendingFreeDeploy": {
+    message:
+      "다음 배포에서 Free 요금제로 다운그레이드되도록 저장되었습니다. Free 요금제에서는 자동 확장을 사용할 수 없습니다.",
+    description:
+      "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingPaidDeploy": {
+    message:
+      "이 서비스는 아직 단일 Free 인스턴스로 실행 중입니다. 여러 인스턴스로 확장하려면 저장된 컴퓨팅 요금제를 배포하세요.",
+    description:
+      "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingFreeDeploy": {
+    message:
+      "다음 배포에서 Free 요금제로 다운그레이드되도록 저장되었습니다. Free 다운그레이드가 대기 중인 동안에는 1개를 초과하는 인스턴스로 확장할 수 없습니다.",
+    description:
+      "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
   "services.scalingPaidOnlyInactive": {
     message:
       "자동 확장 설정은 저장되어 있지만 Free 요금제에서는 적용되지 않습니다. 이 서비스가 유료 요금제로 이동하면 적용됩니다. 저장된 설정을 제거하려면 자동 확장을 끄세요.",

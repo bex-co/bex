@@ -857,6 +857,36 @@ const deServices: Record<string, TranslationEntry> = {
       "Autoscaling ist in kostenpflichtigen Tarifen verfügbar. Upgrade deinen Tarif, um es zu aktivieren.",
     description: "Autoscaling card explanation for a free service",
   },
+  "services.computePlanPendingDeploy": {
+    message:
+      "Derzeit läuft {runningPlan}. {savedPlan} wird beim nächsten Deployment wirksam.",
+    description:
+      "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
+  },
+  "services.scalingPendingPaidDeploy": {
+    message:
+      "Dieser Dienst läuft noch im Free-Tarif. Stelle den gespeicherten Compute-Tarif bereit, um Autoscaling zu aktivieren.",
+    description:
+      "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingPendingFreeDeploy": {
+    message:
+      "Ein Downgrade auf den Free-Tarif ist für das nächste Deployment gespeichert. Autoscaling ist im Free-Tarif nicht verfügbar.",
+    description:
+      "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingPaidDeploy": {
+    message:
+      "Dieser Dienst läuft noch mit einer einzelnen Free-Instanz. Stelle den gespeicherten Compute-Tarif bereit, um auf mehrere Instanzen zu skalieren.",
+    description:
+      "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
+  },
+  "services.scalingManualPendingFreeDeploy": {
+    message:
+      "Ein Downgrade auf den Free-Tarif ist für das nächste Deployment gespeichert. Das Skalieren über eine Instanz hinaus ist während eines ausstehenden Free-Downgrades nicht verfügbar.",
+    description:
+      "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
+  },
   "services.scalingPaidOnlyInactive": {
     message:
       "Autoscaling-Einstellungen sind gespeichert, im Free-Tarif aber inaktiv. Sie greifen, sobald dieser Service in einen kostenpflichtigen Tarif wechselt. Schalte Autoscaling aus, um die gespeicherten Einstellungen zu entfernen.",

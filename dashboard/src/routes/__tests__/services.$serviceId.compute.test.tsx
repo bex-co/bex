@@ -922,3 +922,136 @@ describe("ServiceComputePage disk-backed service (w4/753)", () => {
     expect(metricReads).not.toHaveBeenCalled();
   });
 });
+
+// w6/m795: save-only compute plan changes (w6/m609) leave runningPlan distinct
+// from saved plan until the next deploy. The Compute page surfaces that gap
+// and honors runningPlan in both Autoscaling and Manual Scaling.
+describe("ServiceComputePage save-only runningPlan parity (w6/m795)", () => {
+  it("locks autoscaling and manual scaling at 1 while Free runs with a saved Starter upgrade", async () => {
+    serverState.service = svc({
+      plan: "starter",
+      runningPlan: "free",
+      replicas: 1,
+    });
+    renderCompute();
+
+    const pending = await screen.findByTestId("compute-plan-pending-deploy");
+    expect(pending).toHaveTextContent(
+      "Currently running free. Starter takes effect on the next deploy.",
+    );
+
+    // Autoscaling is locked off with the pending-deploy notice.
+    const autoscaleCard = screen
+      .getByRole("heading", { name: "Autoscaling" })
+      .closest('[data-slot="card"]') as HTMLElement;
+    expect(within(autoscaleCard).getByRole("switch")).toBeDisabled();
+    expect(autoscaleCard).toHaveTextContent(
+      "This service is still running on the Free plan. Deploy the saved compute plan to enable autoscaling.",
+    );
+
+    // Manual Scaling stays capped at 1 (disabled numeric input, no slider).
+    const manualCard = screen
+      .getByRole("heading", { name: "Manual Scaling" })
+      .closest('[data-slot="card"]') as HTMLElement;
+    expect(manualCard).toHaveTextContent(
+      "This service is still running a single Free instance. Deploy the saved compute plan to scale to multiple instances.",
+    );
+    expect(within(manualCard).queryByRole("slider")).toBeNull();
+    const input = within(manualCard).getByRole("spinbutton", {
+      name: "Instances",
+    });
+    expect(input).toBeDisabled();
+    expect(input).toHaveAttribute("max", "1");
+  });
+
+  it("locks autoscaling and manual scaling while Starter runs with a saved Free downgrade", async () => {
+    serverState.service = svc({
+      plan: "free",
+      runningPlan: "starter",
+      replicas: 1,
+    });
+    renderCompute();
+
+    const pending = await screen.findByTestId("compute-plan-pending-deploy");
+    expect(pending).toHaveTextContent(
+      "Currently running Starter. free takes effect on the next deploy.",
+    );
+
+    const autoscaleCard = screen
+      .getByRole("heading", { name: "Autoscaling" })
+      .closest('[data-slot="card"]') as HTMLElement;
+    expect(within(autoscaleCard).getByRole("switch")).toBeDisabled();
+    expect(autoscaleCard).toHaveTextContent(
+      "A downgrade to the Free plan is saved for the next deploy. Autoscaling is unavailable on the Free plan.",
+    );
+
+    const manualCard = screen
+      .getByRole("heading", { name: "Manual Scaling" })
+      .closest('[data-slot="card"]') as HTMLElement;
+    expect(manualCard).toHaveTextContent(
+      "A downgrade to the Free plan is saved for the next deploy. Scaling past one instance is unavailable while a Free downgrade is pending.",
+    );
+    expect(within(manualCard).queryByRole("slider")).toBeNull();
+    expect(
+      within(manualCard).getByRole("spinbutton", { name: "Instances" }),
+    ).toBeDisabled();
+  });
+
+  it("keeps scaling enabled during a paid-to-paid save-only change while noting the pending deploy", async () => {
+    serverState.service = svc({
+      plan: "standard",
+      runningPlan: "starter",
+      replicas: 2,
+    });
+    renderCompute();
+
+    const pending = await screen.findByTestId("compute-plan-pending-deploy");
+    expect(pending).toHaveTextContent(
+      "Currently running Starter. Standard takes effect on the next deploy.",
+    );
+
+    const autoscaleCard = screen
+      .getByRole("heading", { name: "Autoscaling" })
+      .closest('[data-slot="card"]') as HTMLElement;
+    expect(within(autoscaleCard).getByRole("switch")).not.toBeDisabled();
+
+    const manualCard = screen
+      .getByRole("heading", { name: "Manual Scaling" })
+      .closest('[data-slot="card"]') as HTMLElement;
+    expect(within(manualCard).getByRole("slider")).toBeInTheDocument();
+    expect(
+      within(manualCard).getByRole("spinbutton", { name: "Instances" }),
+    ).not.toBeDisabled();
+  });
+
+  it("omits the pending-deploy notice when plan and runningPlan match", async () => {
+    serverState.service = svc({
+      plan: "starter",
+      runningPlan: "starter",
+      replicas: 1,
+    });
+    renderCompute();
+
+    await screen.findByText("Manual Scaling");
+    expect(screen.queryByTestId("compute-plan-pending-deploy")).toBeNull();
+  });
+
+  it("matches pending-deploy notices in loading cards while autoscaling read is in flight", async () => {
+    serverState.service = svc({
+      plan: "starter",
+      runningPlan: "free",
+      replicas: 1,
+    });
+    autoscalingState.loading = true;
+    renderCompute();
+
+    const autoscaleLoading = await screen.findByTestId("autoscaling-loading");
+    expect(autoscaleLoading).toHaveTextContent(
+      "This service is still running on the Free plan. Deploy the saved compute plan to enable autoscaling.",
+    );
+    const manualLoading = screen.getByTestId("manual-scaling-loading");
+    expect(manualLoading).toHaveTextContent(
+      "This service is still running a single Free instance. Deploy the saved compute plan to scale to multiple instances.",
+    );
+  });
+});

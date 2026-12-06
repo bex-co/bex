@@ -15,6 +15,7 @@ import { useServer } from "@/features/services/hooks/use-server";
 import { useWorkspace } from "@/features/workspaces/context";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
+import { scalingPlanState } from "@/features/services/lib/autoscaling-lock";
 import { supportsScaling } from "@/features/services/lib/service-type";
 import { runsInstances } from "@/features/services/lib/status";
 import { MANUAL_SCALING_ANCHOR } from "@/features/services/lib/compute-page";
@@ -56,6 +57,8 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
   });
   const { currentWorkspace } = useWorkspace();
 
+  const { canScale } = scalingPlanState(service?.plan, service?.runningPlan);
+
   if (!service && loading) {
     return <CachedServiceComputeSkeleton serviceId={serviceId} />;
   }
@@ -65,6 +68,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
       <ComputePlanSection
         serviceId={serviceId}
         currentPlan={service?.plan ?? null}
+        runningPlan={service?.runningPlan ?? null}
         serviceType={service?.type ?? null}
         instances={service?.replicas ?? 1}
         autoscalingEnabled={autoscaling.enabled}
@@ -96,6 +100,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
                 autoscaling={autoscaling}
                 instances={service.replicas ?? 1}
                 plan={service.plan}
+                runningPlan={service.runningPlan}
                 workspacePlan={currentWorkspace?.plan}
               />
               <ManualScalingSlot>
@@ -103,12 +108,16 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
                     autoscaling state resolves, so nothing shifts when it
                     settles (w9/m63 t003, w4/688). */}
                 {autoscaling.loading ? (
-                  <ManualScalingSkeleton plan={service.plan} />
-                ) : !autoscaling.enabled || service.plan === "free" ? (
+                  <ManualScalingSkeleton
+                    plan={service.plan}
+                    runningPlan={service.runningPlan}
+                  />
+                ) : !autoscaling.enabled || !canScale ? (
                   <ManualScalingSection
                     serviceId={serviceId}
                     replicas={service.replicas ?? 1}
                     plan={service.plan}
+                    runningPlan={service.runningPlan}
                   />
                 ) : null}
               </ManualScalingSlot>

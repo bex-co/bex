@@ -207,13 +207,16 @@ export function AutoscalingSection({
   autoscaling: as,
   instances = 1,
   plan,
+  runningPlan,
   workspacePlan,
 }: {
   autoscaling: UseAutoscalingResult;
   /** The service's instance count: a first enable scales from it. */
   instances?: number;
-  /** Render offers autoscaling on paid plans only; free caps at one instance. */
+  /** Saved compute plan (`spec.tier`); Render offers autoscaling on paid plans only. */
   plan?: string | null;
+  /** Running compute plan (`App.RunningTier`), distinct during a save-only plan change. */
+  runningPlan?: string | null;
   /**
    * The workspace plan: Render offers autoscaling on Pro workspaces and
    * higher (w7/m429). Unknown (still loading) reads as included; the API
@@ -277,7 +280,8 @@ export function AutoscalingSection({
   // higher), so the switch is held off with the plan notice and a Billing
   // link. A policy it already runs keeps running: it reads as on, with its
   // settings, and the switch can only turn it off.
-  const { eligible, planGated, locked } = autoscalingLock(plan, workspacePlan);
+  const { eligible, planGated, locked, pendingPaidDeploy, pendingFreeDeploy } =
+    autoscalingLock(plan, workspacePlan, runningPlan);
   const storedLocked = locked && as.enabled;
   const enabled = !locked && as.enabled;
   const form = draft ?? serverForm;
@@ -378,7 +382,13 @@ export function AutoscalingSection({
   // (scaling-frames.tsx), so the two cannot drift apart (w4/688): only the
   // switch slot differs.
   if (as.loading) {
-    return <AutoscalingLoadingCard plan={plan} workspacePlan={workspacePlan} />;
+    return (
+      <AutoscalingLoadingCard
+        plan={plan}
+        runningPlan={runningPlan}
+        workspacePlan={workspacePlan}
+      />
+    );
   }
 
   return (
@@ -418,7 +428,11 @@ export function AutoscalingSection({
               {storedSummary}
             </div>
           ) : (
-            <AutoscalingLockedNotice planGated={planGated} />
+            <AutoscalingLockedNotice
+              planGated={planGated}
+              pendingPaidDeploy={pendingPaidDeploy}
+              pendingFreeDeploy={pendingFreeDeploy}
+            />
           )}
         </CardContent>
       )}

@@ -1,15 +1,60 @@
 import { proFeaturesPlan } from "@/features/workspaces/types";
 
+export interface ScalingPlanState {
+  /** True only when both saved and running plans are paid (w6/m795). */
+  canScale: boolean;
+  /** Free-running service with a saved paid compute plan awaiting deploy. */
+  pendingPaidDeploy: boolean;
+  /** Paid-running service with a saved Free downgrade awaiting deploy. */
+  pendingFreeDeploy: boolean;
+}
+
+/**
+ * Derives scaling and autoscaling eligibility from a service's saved `plan`
+ * (`spec.tier`) and `runningPlan` (`App.RunningTier`, w6/m609 / w6/m795),
+ * mirroring `edgeCachePlanState`: both the running and saved plans must be
+ * paid before manual scaling past 1 instance or autoscaling can be enabled.
+ */
+export function scalingPlanState(
+  plan: string | null | undefined,
+  runningPlan?: string | null,
+): ScalingPlanState {
+  const savedPaid = plan !== "free";
+  const runningPaid = (runningPlan ?? plan) !== "free";
+  return {
+    canScale: savedPaid && runningPaid,
+    pendingPaidDeploy: savedPaid && !runningPaid,
+    pendingFreeDeploy: !savedPaid && runningPaid,
+  };
+}
+
 /**
  * Whether autoscaling is held off for a service's plan, and why: it is
- * paid-only (w4/365), and a Hobby workspace cannot turn it on (w7/m429;
- * Render: Pro and higher).
+ * paid-only (w4/365, judged on both saved and running plan per w6/m795), and a
+ * Hobby workspace cannot turn it on (w7/m429; Render: Pro and higher).
  */
 export function autoscalingLock(
   plan: string | null | undefined,
   workspacePlan: string | null | undefined,
-): { eligible: boolean; planGated: boolean; locked: boolean } {
-  const eligible = plan !== "free";
+  runningPlan?: string | null,
+): {
+  eligible: boolean;
+  planGated: boolean;
+  locked: boolean;
+  pendingPaidDeploy: boolean;
+  pendingFreeDeploy: boolean;
+} {
+  const {
+    canScale: eligible,
+    pendingPaidDeploy,
+    pendingFreeDeploy,
+  } = scalingPlanState(plan, runningPlan);
   const planGated = eligible && !proFeaturesPlan(workspacePlan);
-  return { eligible, planGated, locked: !eligible || planGated };
+  return {
+    eligible,
+    planGated,
+    locked: !eligible || planGated,
+    pendingPaidDeploy,
+    pendingFreeDeploy,
+  };
 }
