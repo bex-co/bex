@@ -58,6 +58,33 @@ func (r notOfferedRequest) send(t *testing.T, handler http.Handler, path, token 
 	return do(t, handler, r.Request.Method, path, token, body)
 }
 
+// notOfferedServer is bex-api's composed server (auth gate, scope gate, Render
+// request validator, strict decoding) over a sandbox runtime that fails the
+// test when a request reaches it: a refusal by name reads no sandbox.
+func notOfferedServer(t *testing.T) http.Handler {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a refused request reached the sandbox runtime: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(upstream.Close)
+	srv := NewServer(&core.Base{
+		Client: fakeClient(sampleApp("web")), Namespace: "default",
+		Workspace: fakeWorkspace{"client-1": "tea-bex"}, Authz: &fakeChecker{allow: true},
+	}, Deps{
+		SandboxClient:          sandbox.NewClient(upstream.URL),
+		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},
+		SandboxDefaultTemplate: "base",
+		SandboxDefaultPlan:     sandbox.PlanStarter,
+	})
+	srv.HydraAdminURL = fakeHydraURL(t)
+	handler, err := srv.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
+}
+
 // w3/m747 t004, t005: the requests Render CLI v2.40.0 sends for sandbox ports
 // at a public URL and for shared filesystems, both early access on Render and
 // not offered by bex, go through the composed server (auth gate, scope gate,
@@ -92,26 +119,7 @@ func TestPinnedCLIPortsAndSharedFilesystemsAreRefusedByName(t *testing.T) {
 	if want := len(sandbox.NotOfferedRoutes) + 2; len(requests) != want {
 		t.Fatalf("the contract has %d requests, want %d: one per not-offered route and one per refused create field", len(requests), want)
 	}
-
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("a refused request reached the sandbox runtime: %s %s", r.Method, r.URL.Path)
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(upstream.Close)
-	srv := NewServer(&core.Base{
-		Client: fakeClient(sampleApp("web")), Namespace: "default",
-		Workspace: fakeWorkspace{"client-1": "tea-bex"}, Authz: &fakeChecker{allow: true},
-	}, Deps{
-		SandboxClient:          sandbox.NewClient(upstream.URL),
-		SandboxTemplates:       map[string]sandbox.Template{"base": {Image: "alpine:3", CPU: "500m", Memory: "512Mi"}},
-		SandboxDefaultTemplate: "base",
-		SandboxDefaultPlan:     sandbox.PlanStarter,
-	})
-	srv.HydraAdminURL = fakeHydraURL(t)
-	handler, err := srv.Handler()
-	if err != nil {
-		t.Fatal(err)
-	}
+	handler := notOfferedServer(t)
 
 	otherSandbox := "sbx-" + strings.Repeat("z", 20)
 	for name, tc := range requests {

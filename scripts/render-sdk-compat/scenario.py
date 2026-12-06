@@ -3,7 +3,7 @@
 Walks every sandbox method of the sync client, the async client's core path,
 the generated execution, image-list and credential calls, and every typed
 error a situation on bex can raise (the `codes` of
-lego/backend/internal/sandbox/testdata/sdk-v1.10.0-contract.json; w22/033).
+lego/backend/internal/sandbox/testdata/sdk-v1.13.0-contract.json; w22/033).
 Each step prints `PASS <step>` or `FAIL <step>: <error>`; the exit status is
 the number of failed steps. Every sandbox, group, image and project it creates
 is removed at the end.

@@ -1,7 +1,7 @@
 // Drive bex sandboxes with the unmodified Render TypeScript SDK (w32/m284).
 // Walks every sandbox method of the client and every typed error a situation
 // on bex can raise (the `codes` of
-// lego/backend/internal/sandbox/testdata/sdk-v1.10.0-contract.json; w22/033).
+// lego/backend/internal/sandbox/testdata/sdk-v1.13.0-contract.json; w22/033).
 // Prints `PASS <step>` / `FAIL <step>: <error>`; exits with the failure count.
 // Every sandbox, group, image and project it creates is removed at the end.
 // Reads RENDER_API_KEY,

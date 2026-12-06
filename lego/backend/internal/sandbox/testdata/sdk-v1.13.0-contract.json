@@ -1,0 +1,453 @@
+{
+  "_comment": "Render's Python and TypeScript SDK v1.13.0 sandbox contract (w3/182; w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.13.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, and the alpha calls bex refuses by name. Read from the SDKs' source at the commit below on 2026-12-04 (re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, an image, the reference an import names and an environment. The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source.",
+  "sdks": {
+    "typescript": {
+      "package": "@renderinc/sdk",
+      "tag": "typescript/v1.13.0",
+      "commit": "0f8ea614e7b83db9b1db929fc2fff72a261f4462",
+      "released": "2026-12-03T20:52:35Z",
+      "source": [
+        "typescript/src/errors.ts",
+        "typescript/src/utils/http.ts: getApiError, clientErrorForCode",
+        "typescript/src/utils/poll-until.ts: pollUntil (fixedPeriodMs)",
+        "typescript/src/sandboxes/index.ts: explainEndedSandbox, getTypedApiError, sandboxNotFound, snapshotNotFound, credentialNotFound, getPortApiError, SandboxImagesClient, SandboxSnapshotsClient.create, SandboxPortsClient, SandboxesClient.create, get, terminate, suspend, waitUntilRunning, exec, copyTo, copyFrom, toSandboxExecution, iterExecEvents, parseSseStream",
+        "typescript/src/sharedFilesystems/index.ts: SharedFilesystemsClient"
+      ]
+    },
+    "python": {
+      "package": "render-sdk",
+      "tag": "python/v1.13.0",
+      "commit": "0f8ea614e7b83db9b1db929fc2fff72a261f4462",
+      "released": "2026-12-03T20:52:39Z",
+      "module": "render.sandbox (render.experimental.sandbox still imports, deprecated)",
+      "source": [
+        "python/render/sandbox/errors.py",
+        "python/render/sandbox/api.py: _CLIENT_ERRORS_BY_CODE, _raise_for_error_code, _handle_snapshot_api_error, _handle_image_api_error, _handle_credential_api_error, _handle_port_api_error, _raise_connect_token_error, _sandbox_ended_error, _raise_sandbox_http_error, SandboxApi.create, suspend, exec_stream, _iter_sse_events",
+        "python/render/sandbox/client.py: SandboxClient.create (the wait's CancelledError branch), suspend, wait_until_running",
+        "python/render/sandbox/_wait.py: _Schedule, apoll_until, poll_until",
+        "python/render/shared_filesystem/api.py: SharedFilesystemApi",
+        "python/render/public_api/api/sandboxes/suspend_sandbox.py, python/render/public_api/api/shared_filesystems/create_shared_filesystem.py: _parse_response",
+        "python/render/public_api/models/sandbox_detail_response.py: SandboxDetailResponse.from_dict",
+        "python/render/client/errors.py: ClientError, RateLimitError, ServerError"
+      ]
+    }
+  },
+  "sinceV1_9_0": "No error class or code changed: typescript/src/errors.ts and typescript/src/utils/http.ts are byte-identical at typescript/v1.9.0 (12fb684bb0ad4fc88ba81f39893975f6a4dfdf01), and python/render/sandbox/errors.py equals v1.9.0's python/render/experimental/sandbox/errors.py, with the same _CLIENT_ERRORS_BY_CODE. v1.10.0 moved the Python module and TypeScript sources out of experimental, added the group environment calls and Python's terminate of a canceled create.",
+  "sinceV1_10_0": "No code or class v1.10.0 mapped changed: every row of codes reads the same at the v1.13.0 commit, and so do ended, image and the requests v1.10.0 had. v1.11.0 (0823216c23483031380e505374b0669b972c87f0, 2026-11-24) added suspend() to both SDKs and TypeScript's exec().result(). v1.12.0 (1468eaef4aaeabd90ba81c947b35087d44ec75d0, 2026-12-01) added TypeScript's SandboxNotFoundError for a 404 from get, terminate and suspend, made create and get parse Render's sandboxDetailResponse (the sandbox schema's required fields, with optional exposedPorts and sharedFilesystems), and added the private-alpha ports calls with the codes port_not_exposed and port_limit_exceeded. v1.13.0 (this commit, 2026-12-03) added the alpha shared filesystem calls, made a sandbox wait read every 100 ms for its first 2 seconds (the first delay was 250 ms and doubled at once), and made Python read an exec stream to its end before it yields the exit and reuse its connections.",
+  "codes": [
+    {
+      "code": "snapshot_creating",
+      "status": 409,
+      "typescript": "SandboxSnapshotNotReadyError",
+      "python": "SnapshotNotReadyError",
+      "when": "snapshots.delete of a snapshot whose capture is still running"
+    },
+    {
+      "code": "snapshot_not_available",
+      "status": 409,
+      "typescript": "SandboxSnapshotNotReadyError",
+      "python": "SnapshotNotReadyError",
+      "when": "create from a snapshot (by id or name) that is not available"
+    },
+    {
+      "code": "snapshot_plan_mismatch",
+      "status": 409,
+      "typescript": "SandboxSnapshotPlanMismatchError",
+      "python": "SnapshotPlanMismatchError",
+      "when": "create from a runtime snapshot on a plan other than its source sandbox's"
+    },
+    {
+      "code": "snapshot_not_found",
+      "status": 404,
+      "typescript": "SandboxSnapshotNotFoundError",
+      "python": "SnapshotNotFoundError",
+      "when": "create naming a snapshot the group does not have",
+      "differences": "TypeScript maps the code on any status; Python only on a 404"
+    },
+    {
+      "code": "default_sandbox_group_not_deletable",
+      "status": 409,
+      "typescript": "SandboxGroupDefaultNotDeletableError",
+      "python": "SandboxGroupDefaultNotDeletableError",
+      "when": "deleteGroup of the workspace's default group"
+    },
+    {
+      "code": "sandbox_group_suspended",
+      "status": 409,
+      "typescript": "SandboxGroupSuspendedError",
+      "python": "SandboxGroupSuspendedError",
+      "when": "create, snapshots.create, images.import, deleteGroup, setDefaultGroup, and the connect-token mint of exec, upload and download, in a suspended group"
+    },
+    {
+      "code": "build_not_succeeded",
+      "status": 409,
+      "typescript": "SandboxImageNotReadyError",
+      "python": "ImageNotReadyError",
+      "when": "create naming an image (by id or name) that has not succeeded"
+    },
+    {
+      "code": "build_not_found",
+      "status": 404,
+      "typescript": "SandboxImageNotFoundError",
+      "python": "ImageNotFoundError",
+      "when": "create naming an image the group does not have; images.get and images.delete of one",
+      "differences": "TypeScript maps the code on any status; Python only on a 404"
+    },
+    {
+      "code": "image_in_use",
+      "status": 409,
+      "typescript": "SandboxImageInUseError",
+      "python": "ImageInUseError",
+      "when": "images.delete of an image that sandboxes or snapshots still use; the message names them"
+    },
+    {
+      "code": "sandbox_not_running",
+      "status": 409,
+      "typescript": "SandboxEndedError",
+      "python": "SandboxEndedError",
+      "when": "the connect-token mint of exec, upload, download, copyTo or copyFrom for a sandbox that has ended; only when the client's follow-up read (see ended) finds it terminated or errored, else ClientError",
+      "differences": "TypeScript also explains a 404 from the mint the same way. suspend's 409 with this code is not explained: it stays a ClientError in both SDKs (requests.suspend)"
+    },
+    {
+      "code": "file_not_found",
+      "status": 404,
+      "typescript": null,
+      "python": "SandboxFileNotFoundError",
+      "when": "upload or download naming a remote path the sandbox does not have, answered by the file gateway at the token's uri",
+      "answeredBy": "file-gateway",
+      "differences": "Python only; TypeScript reads the gateway's errors without their code (ClientError)"
+    }
+  ],
+  "statuses": [
+    {
+      "id": "snapshotPath404",
+      "status": 404,
+      "on": "a snapshot path: snapshots.get, snapshots.delete",
+      "typescript": "SandboxSnapshotNotFoundError",
+      "python": "SnapshotNotFoundError",
+      "note": "whatever the code"
+    },
+    {
+      "id": "credentialPath404",
+      "status": 404,
+      "on": "a credential path: credentials.get, update, delete, listVersions, restore",
+      "typescript": "SandboxCredentialNotFoundError",
+      "python": "CredentialNotFoundError",
+      "note": "Render sends this 404 without a code"
+    },
+    {
+      "id": "sandboxPath404",
+      "status": 404,
+      "on": "a sandbox path: get, terminate and suspend in both SDKs; Python also on snapshots.create and a connect-token mint",
+      "typescript": "SandboxNotFoundError",
+      "python": "SandboxNotFoundError",
+      "note": "TypeScript since v1.12.0, a plain ClientError before; whatever the code. terminate of an already terminated sandbox answers 204, not this. Python parses the 404's body as JSON before it raises",
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/sandboxes/$SANDBOX?ownerId=$OWNER",
+          "calls": "get, from_id"
+        },
+        {
+          "method": "POST",
+          "path": "/sandboxes/$SANDBOX/terminate?ownerId=$OWNER",
+          "calls": "terminate"
+        },
+        {
+          "method": "POST",
+          "path": "/sandboxes/$SANDBOX/suspend?ownerId=$OWNER",
+          "calls": "suspend"
+        }
+      ]
+    }
+  ],
+  "generic": "Any other 4xx is ClientError (statusCode, code) in both SDKs, a 429 on a connect-token mint, exec stream or file transfer is Python's RateLimitError, and a 5xx is ServerError; these come from render.client.errors and typescript/src/errors.ts, not the sandbox classes.",
+  "ended": {
+    "mints": [
+      {
+        "method": "POST",
+        "path": "/sandboxes/$SANDBOX/runs/stream/token?ownerId=$OWNER",
+        "calls": "exec"
+      },
+      {
+        "method": "POST",
+        "path": "/sandboxes/$SANDBOX/files/upload/token?ownerId=$OWNER&path=/root/a.txt",
+        "calls": "upload, copyTo"
+      },
+      {
+        "method": "POST",
+        "path": "/sandboxes/$SANDBOX/files/download/token?ownerId=$OWNER&path=/root/a.txt",
+        "calls": "download, copyFrom"
+      }
+    ],
+    "refusal": { "status": 409, "code": "sandbox_not_running" },
+    "read": {
+      "method": "GET",
+      "path": "/sandboxes/$SANDBOX?ownerId=$OWNER",
+      "success": [200],
+      "endedStatuses": ["terminated", "errored"],
+      "endedAtField": "terminatedAt"
+    },
+    "reports": {
+      "typescript": "SandboxEndedError(statusCode, sandboxStatus, code): \"<context>: sandbox <id> was terminated at <terminatedAt>\", or \"errored\"; \" at <terminatedAt>\" only when terminatedAt is set",
+      "python": "SandboxEndedError(sandbox_status, code=sandbox_not_running, status_code=409): \"<action> failed: sandbox <id> was terminated at <terminatedAt>\", or \"errored\"; the time in the API's own Z format"
+    }
+  },
+  "image": {
+    "failureCode": {
+      "field": "failureCode",
+      "readBy": "TypeScript SandboxImage = components.schemas.sandboxBuild; Python's generated SandboxBuild.failure_code",
+      "rule": "a nullable string, null unless status is failed; an unrecognized code reads as internal_error",
+      "values": [
+        "deadline_exceeded",
+        "image_access_denied",
+        "image_not_found",
+        "image_pull_failed",
+        "internal_error",
+        "invalid_image",
+        "missing_boot_tools",
+        "unsupported_platform"
+      ],
+      "valuesSource": "go/pkg/render/internal/client/sandboxes/sandboxes_gen.go SandboxBuildFailureCode at the same commit; the TypeScript and Python schemas name no enum"
+    },
+    "failureReason": "SandboxImageFailedError.failureReason / ImageFailedError.failure_reason, raised by images.waitUntilReady on a failed import"
+  },
+  "requests": {
+    "images.import": {
+      "method": "POST",
+      "path": "/sandbox-groups/$GROUP/builds",
+      "body": { "name": "app", "sourceImage": "$SOURCE" },
+      "success": [201],
+      "reads": "the image (sandboxBuild): id, status, sourceDigest",
+      "note": "TypeScript images.import / Python images.import_ (import_image); registryCredential only when one is given. Read 2026-12-05 for w22/m785: typescript/src/sandboxes/index.ts SandboxImagesClient.import, python/render/sandbox/api.py import_image"
+    },
+    "images.waitUntilReady": {
+      "method": "GET",
+      "path": "/sandbox-groups/$GROUP/builds/$IMAGE",
+      "success": [200],
+      "reads": "status: succeeded returns the image; failed raises SandboxImageFailedError (TypeScript readyImage) / ImageFailedError (Python _wait.ready_image) with failureReason; any other status polls again",
+      "note": "Read 2026-12-05 for w22/m785: typescript/src/sandboxes/index.ts waitUntilReady, readyImage; python/render/sandbox/client.py wait_until_ready"
+    },
+    "images.list": {
+      "method": "GET",
+      "path": "/sandbox-groups/$GROUP/builds",
+      "query": ["name", "status (repeated)", "cursor", "limit (1 to 100)"],
+      "success": [200],
+      "reads": "[{build, cursor}], newest first; Python's next page starts at the last item's cursor"
+    },
+    "images.delete": {
+      "method": "DELETE",
+      "path": "/sandbox-groups/$GROUP/builds/$IMAGE",
+      "success": [204],
+      "reads": "nothing; deleting an image that was already deleted succeeds",
+      "refusals": ["404 build_not_found", "409 image_in_use"]
+    },
+    "snapshots.create": {
+      "method": "POST",
+      "path": "/sandboxes/$SANDBOX/snapshots?ownerId=$OWNER",
+      "body": { "kind": "filesystem", "name": "base", "ttlSeconds": 600 },
+      "success": [202],
+      "reads": "id, sandboxGroupId, status, ttlSeconds",
+      "note": "every field is optional; TypeScript sends no body when none is given, Python sends {}; the API defaults kind to runtime; ttlSeconds 0 keeps the snapshot (expiresAt is no longer sent)"
+    },
+    "copyTo": {
+      "method": "POST",
+      "path": "/sandboxes/$SANDBOX/files/upload/token?ownerId=$OWNER&path=<remote>",
+      "success": [201],
+      "then": "the token's method (PUT) to its uri, Authorization: Bearer <token>, Content-Type: application/octet-stream, Content-Length: the file's size; any 2xx",
+      "note": "TypeScript only; the same mint as upload"
+    },
+    "copyFrom": {
+      "method": "POST",
+      "path": "/sandboxes/$SANDBOX/files/download/token?ownerId=$OWNER&path=<remote>",
+      "success": [201],
+      "then": "the token's method (GET) to its uri, Authorization: Bearer <token>; the body is written to the local path",
+      "note": "TypeScript only; the same mint as download"
+    },
+    "create(wait) canceled": {
+      "sdk": "python",
+      "when": "sandboxes.create(wait=True) is canceled (asyncio.CancelledError) after the create returned and before the sandbox is running",
+      "method": "POST",
+      "path": "/sandboxes/$SANDBOX/terminate?ownerId=$OWNER",
+      "success": [204],
+      "note": "errors are suppressed; the TypeScript create raises SandboxCreateWaitError with the id and terminates nothing"
+    },
+    "suspend": {
+      "method": "POST",
+      "path": "/sandboxes/$SANDBOX/suspend?ownerId=$OWNER",
+      "success": [202],
+      "reads": "nothing: both SDKs return once the API accepts the suspend, for a running sandbox and for one already suspending or suspended, and neither waits for suspended (the caller reads the sandbox until it is)",
+      "refusals": ["409 sandbox_not_running", "404"],
+      "cases": [
+        {
+          "before": "running",
+          "status": 202,
+          "reads": ["suspending", "suspended"]
+        },
+        {
+          "before": "suspending",
+          "status": 202,
+          "reads": ["suspending", "suspended"]
+        },
+        { "before": "suspended", "status": 202, "reads": ["suspended"] },
+        {
+          "before": "terminated",
+          "status": 409,
+          "code": "sandbox_not_running",
+          "typescript": "ClientError",
+          "python": "ClientError"
+        },
+        {
+          "before": "",
+          "status": 404,
+          "typescript": "SandboxNotFoundError",
+          "python": "SandboxNotFoundError"
+        }
+      ],
+      "note": "since v1.11.0. before is the sandbox's status when the suspend arrives (\"\" is a sandbox that never existed) and reads are the statuses the caller's reads of ended.read then find. Python parses a 404 and a 409 body as JSON (Error.from_dict) before it raises"
+    },
+    "exec.result": {
+      "sdk": "typescript",
+      "mint": {
+        "method": "POST",
+        "path": "/sandboxes/$SANDBOX/runs/stream/token?ownerId=$OWNER",
+        "success": [201]
+      },
+      "stream": {
+        "headers": {
+          "Accept": "text/event-stream",
+          "Content-Type": "application/json",
+          "Authorization": "Bearer <token>"
+        },
+        "body": { "command": "<command>" },
+        "success": [200],
+        "events": {
+          "output": ["stream", "data"],
+          "exit": ["exit_code"],
+          "error": ["status", "message"]
+        },
+        "terminal": ["exit", "error"]
+      },
+      "result": "stdout is the data of every output event whose stream is not stderr, in order; stderr the data of those whose stream is stderr; exitCode is the exit event's exit_code. A non-zero exit code is returned, not thrown",
+      "throws": "an event under any other name (RenderError), an error event (SandboxExecStreamError), and a stream that ends with no exit or error event (RenderError)",
+      "note": "since v1.11.0: exec() returns a SandboxExecPromise, and result() reads the same stream an iteration does, to its end. The request is the token's method (POST) to its uri. A line starting with ':' is a comment both parsers skip (bex's keep-alive). Python has no result(); since v1.13.0 its exec reads the body to its end before it yields the exit, so the body must end at the exit event or the command never returns"
+    },
+    "waitUntilRunning": {
+      "method": "GET",
+      "path": "/sandboxes/$SANDBOX?ownerId=$OWNER",
+      "success": [200],
+      "schedule": {
+        "intervalMs": 100,
+        "fixedPeriodMs": 2000,
+        "maxIntervalMs": 2000,
+        "timeoutMs": 60000
+      },
+      "reads": "status: running ends the wait; errored, terminated, suspending and suspended end it with SandboxNotRunningError",
+      "note": "the read create({wait: true}) / create(wait=True) and waitUntilRunning / wait_until_running repeat. Since v1.13.0 the delay after a read is intervalMs until fixedPeriodMs have passed since the wait began, then doubles after each read up to maxIntervalMs, and the wait gives up after timeoutMs. v1.12.0 began at 250 ms and doubled at once. A refused read ends the wait: TypeScript throws SandboxCreateWaitError with the refusal as its cause, and a 429 is Python's RateLimitError"
+    },
+    "groupEnvironment": "group-environment-contract.json"
+  },
+  "notOffered": {
+    "_comment": "Calls Render labels private alpha (ports, v1.12.0) or alpha (shared filesystems, v1.13.0), which bex does not offer (ADR104 § Out of scope). None is in Render's public OpenAPI. bex-api refuses each by name, never with the router's bare answer: a route with 404 and bex's code, the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). Both SDKs raise a ClientError that carries the message. $PORT stands for a port number.",
+    "requests": {
+      "ports.expose": {
+        "method": "PUT",
+        "path": "/sandboxes/$SANDBOX/ports/$PORT?ownerId=$OWNER",
+        "refusal": {
+          "status": 404,
+          "code": "SANDBOX_PORTS_UNSUPPORTED",
+          "message": "sandbox ports at a public URL are not available on bex yet"
+        }
+      },
+      "ports.hide": {
+        "method": "DELETE",
+        "path": "/sandboxes/$SANDBOX/ports/$PORT?ownerId=$OWNER",
+        "refusal": {
+          "status": 404,
+          "code": "SANDBOX_PORTS_UNSUPPORTED",
+          "message": "sandbox ports at a public URL are not available on bex yet"
+        }
+      },
+      "ports.get": {
+        "method": "GET",
+        "path": "/sandboxes/$SANDBOX/ports/$PORT?ownerId=$OWNER",
+        "refusal": {
+          "status": 404,
+          "code": "SANDBOX_PORTS_UNSUPPORTED",
+          "message": "sandbox ports at a public URL are not available on bex yet"
+        }
+      },
+      "ports.list": {
+        "method": "GET",
+        "path": "/sandboxes/$SANDBOX/ports?ownerId=$OWNER",
+        "refusal": {
+          "status": 404,
+          "code": "SANDBOX_PORTS_UNSUPPORTED",
+          "message": "sandbox ports at a public URL are not available on bex yet"
+        }
+      },
+      "create(exposePorts)": {
+        "method": "POST",
+        "path": "/sandboxes",
+        "body": {
+          "ownerId": "$OWNER",
+          "exposedPorts": [{ "protocol": "tcp", "port": 8080 }]
+        },
+        "refusal": {
+          "status": 400,
+          "message": "sandbox ports at a public URL are not available on bex yet: create the sandbox without exposedPorts (--expose-ports)"
+        }
+      },
+      "sharedFilesystems.list": {
+        "method": "GET",
+        "path": "/shared-filesystems?ownerId=$OWNER",
+        "refusal": {
+          "status": 404,
+          "code": "SHARED_FILESYSTEMS_UNSUPPORTED",
+          "message": "shared filesystems are not available on bex yet"
+        }
+      },
+      "sharedFilesystems.create": {
+        "method": "POST",
+        "path": "/shared-filesystems",
+        "body": { "ownerId": "$OWNER", "name": "data" },
+        "refusal": {
+          "status": 404,
+          "code": "SHARED_FILESYSTEMS_UNSUPPORTED",
+          "message": "shared filesystems are not available on bex yet"
+        }
+      },
+      "create(sharedFilesystems)": {
+        "method": "POST",
+        "path": "/sandboxes",
+        "body": {
+          "ownerId": "$OWNER",
+          "sharedFilesystems": [{ "name": "data", "mountPath": "/data" }]
+        },
+        "refusal": {
+          "status": 400,
+          "message": "shared filesystems are not available on bex yet: create the sandbox without sharedFilesystems (--shared-filesystem)"
+        }
+      }
+    },
+    "codes": [
+      {
+        "code": "port_not_exposed",
+        "typescript": "SandboxPortNotExposedError",
+        "python": "PortNotExposedError",
+        "on": "any call"
+      },
+      {
+        "code": "port_limit_exceeded",
+        "typescript": "SandboxPortLimitExceededError",
+        "python": "PortLimitExceededError",
+        "on": "the ports calls; the error carries limit and usage"
+      }
+    ],
+    "codesNote": "bex answers neither code: every ports call is refused before a sandbox is read, so these classes are never raised against bex."
+  },
+  "cannotOccurOnBex": {
+    "snapshot_plan_mismatch": "bex captures filesystem snapshots only (a runtime capture is refused with SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED, ADR104 D4), and only a runtime snapshot is tied to a plan; runtime snapshots wait on w2/m322",
+    "sandbox_group_suspended": "bex has no suspended sandbox group: no path suspends one (ADR104 § Groups, docs/render-artifacts/sandbox-groups.md), and Render documents neither what suspends a group nor what lifts it"
+  }
+}

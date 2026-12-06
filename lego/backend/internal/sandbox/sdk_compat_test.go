@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -298,12 +299,18 @@ func TestSandboxNames(t *testing.T) {
 	}
 }
 
-// ---- SDK v1.10.0's sandbox contract (w22/m445) ----
+// ---- The SDKs' sandbox contract (w22/m445 froze v1.10.0, w3/182 v1.13.0) ----
 
-// sdkContract is testdata/sdk-v1.10.0-contract.json: what Render's Python and
-// TypeScript SDK v1.10.0 turn into a named error class, how they read an ended
-// sandbox, and the requests of the calls v1.9.0 and v1.10.0 added, read from
-// their source.
+// sdkContractVersion is the release of Render's Python and TypeScript SDK the
+// contract was read from. A newer release is re-read into a fixture under its
+// own name, so no test can pass against a version it was not written for.
+const sdkContractVersion = "v1.13.0"
+
+// sdkContract is testdata/sdk-<version>-contract.json: what the SDKs turn
+// into a named error class, how they read a sandbox that never existed and
+// one that has ended, the requests of the calls v1.9.0 to v1.13.0 added, how
+// exec's result() reads a stream and how often a wait reads the sandbox, read
+// from their source.
 type sdkContract struct {
 	SDKs map[string]struct {
 		Tag    string `json:"tag"`
@@ -319,6 +326,9 @@ type sdkContract struct {
 	Statuses []struct {
 		ID     string `json:"id"`
 		Status int    `json:"status"`
+		// Requests are the calls that read the status as the class, where
+		// the contract lists them.
+		Requests []sdkRequest `json:"requests"`
 	} `json:"statuses"`
 	Ended struct {
 		Mints   []sdkRequest `json:"mints"`
@@ -352,7 +362,7 @@ type sdkRequest struct {
 
 func loadSDKContract(t *testing.T) sdkContract {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "sdk-v1.10.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("testdata", "sdk-"+sdkContractVersion+"-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,11 +371,23 @@ func loadSDKContract(t *testing.T) sdkContract {
 		t.Fatal(err)
 	}
 	for _, sdk := range []string{"typescript", "python"} {
-		if got := c.SDKs[sdk]; !strings.HasSuffix(got.Tag, "/v1.10.0") || len(got.Commit) != 40 {
-			t.Fatalf("the contract's %s source is %+v, want the v1.10.0 tag and its commit", sdk, got)
+		if got := c.SDKs[sdk]; got.Tag != sdk+"/"+sdkContractVersion || len(got.Commit) != 40 {
+			t.Fatalf("the contract's %s source is %+v, want the %s tag and its commit", sdk, got, sdkContractVersion)
 		}
 	}
 	return c
+}
+
+// decodeRequest reads one of the contract's named requests into out, for a
+// request that carries more than a method, a path and a body.
+func (c sdkContract) decodeRequest(t *testing.T, name string, out any) {
+	t.Helper()
+	if len(c.Requests[name]) == 0 {
+		t.Fatalf("the contract has no %q request", name)
+	}
+	if err := json.Unmarshal(c.Requests[name], out); err != nil {
+		t.Fatalf("the contract's %q request: %v", name, err)
+	}
 }
 
 // request is one of the contract's named requests.
@@ -931,5 +953,381 @@ func TestTheSDKCodesAgreeOnGraphQLAndMCP(t *testing.T) {
 		if out := tc.mcp(); out.Code != tc.code {
 			t.Errorf("MCP answers %+v where REST answers %s", out, tc.code)
 		}
+	}
+}
+
+// ---- What SDK v1.11.0 to v1.13.0 added (w3/182) ----
+
+// SandboxNotFoundError, which TypeScript raises since v1.12.0 and Python did
+// before: get, terminate and suspend of a sandbox that never existed each
+// answer the contract's 404, with the JSON error body Python parses before it
+// raises and both SDKs take the message from.
+func TestTheSDKsReadASandboxThatNeverExistedAsNotFound(t *testing.T) {
+	c := loadSDKContract(t)
+	f := recordsFixture(t)
+	vars := map[string]string{"$SANDBOX": ids.Sandbox.Prefix() + "-" + strings.Repeat("c", 20), "$OWNER": f.ws}
+	replayed := 0
+	for _, row := range c.Statuses {
+		if row.ID != "sandboxPath404" {
+			continue
+		}
+		for _, req := range row.Requests {
+			replayed++
+			code, body := f.do(t, req.Method, bindSDK(req.Path, vars), "")
+			var refusal struct {
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal([]byte(body), &refusal); code != row.Status || err != nil || refusal.Message == "" {
+				t.Errorf("%s %s of a sandbox that never existed = %d %q (%v), want %d and a JSON error with a message", req.Method, req.Path, code, body, err, row.Status)
+			}
+		}
+	}
+	if replayed != 3 {
+		t.Errorf("replayed %d requests, want the contract's get, terminate and suspend", replayed)
+	}
+}
+
+// suspend(), which both SDKs gained in v1.11.0. They return on the 202 and do
+// not wait, so the API alone decides what the caller sees: a running sandbox
+// starts suspending and reads suspended once it has, one already suspending
+// or suspended is accepted again and left alone, a terminated one is the 409
+// both SDKs raise as a ClientError with code sandbox_not_running, and one
+// that never existed is the 404 they raise as SandboxNotFoundError.
+func TestTheSDKSuspendRequest(t *testing.T) {
+	c := loadSDKContract(t)
+	var req struct {
+		sdkRequest
+		Cases []struct {
+			Before string   `json:"before"`
+			Status int      `json:"status"`
+			Code   string   `json:"code"`
+			Reads  []string `json:"reads"`
+		} `json:"cases"`
+	}
+	c.decodeRequest(t, "suspend", &req)
+	// How the fixture puts a sandbox it created in each status the contract
+	// starts from; "" is a sandbox that never existed.
+	arrange := map[string]func(t *testing.T, f *groupFixture, sb Sandbox){
+		"running": func(*testing.T, *groupFixture, Sandbox) {},
+		"suspending": func(_ *testing.T, f *groupFixture, sb Sandbox) {
+			f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.state = "Pausing" })
+		},
+		"suspended": func(_ *testing.T, f *groupFixture, sb Sandbox) {
+			f.os.set(f.os.idOf(sb.ID), func(b *fakeBox) { b.state = "Paused" })
+		},
+		"terminated": func(t *testing.T, f *groupFixture, sb Sandbox) { f.terminate(t, sb.ID) },
+	}
+	seen := map[string]bool{}
+	for _, tc := range req.Cases {
+		name := tc.Before
+		if name == "" {
+			name = "never existed"
+		}
+		seen[tc.Before] = true
+		t.Run(name, func(t *testing.T) {
+			f := recordsFixture(t)
+			id := ids.Sandbox.Prefix() + "-" + strings.Repeat("d", 20)
+			if tc.Before != "" {
+				put, ok := arrange[tc.Before]
+				if !ok {
+					t.Fatalf("the contract starts from %q, which this test cannot put a sandbox in", tc.Before)
+				}
+				sb := f.mustCreate(t, "")
+				put(t, f, sb)
+				id = sb.ID
+			}
+			paused := len(f.os.lifecycleCalls())
+
+			code, body := f.do(t, req.Method, bindSDK(req.Path, map[string]string{"$SANDBOX": id, "$OWNER": f.ws}), "")
+			if code != tc.Status {
+				t.Fatalf("suspend = %d %s, want %d", code, body, tc.Status)
+			}
+			if !slices.Contains(req.Success, code) {
+				var refusal struct {
+					Message string `json:"message"`
+				}
+				// A code is Render's only where the contract names one: on
+				// REST bex-api drops its own from a Render operation (w8/411).
+				if err := json.Unmarshal([]byte(body), &refusal); err != nil || refusal.Message == "" || (tc.Code != "" && errCode(body) != tc.Code) {
+					t.Errorf("refusal = %q (%v), want a JSON error with a message and code %q", body, err, tc.Code)
+				}
+				if got := f.os.lifecycleCalls()[paused:]; len(got) != 0 {
+					t.Errorf("a refused suspend reached the runtime: %v", got)
+				}
+				return
+			}
+			if body != "" {
+				t.Errorf("the 202 carries %q, want no body", body)
+			}
+			// Only a running sandbox is paused; one already on its way is
+			// left to finish.
+			calls := f.os.lifecycleCalls()[paused:]
+			if want := tc.Before == "running"; slices.Contains(calls, "pause "+f.os.idOf(id)) != want {
+				t.Errorf("runtime calls after the suspend = %v, want a pause: %v", calls, want)
+			}
+			// The runtime finishes a pause it has begun between the caller's
+			// first read and the next.
+			f.os.set(f.os.idOf(id), func(b *fakeBox) { b.stuck = true })
+			for i, want := range tc.Reads {
+				if i > 0 {
+					f.os.set(f.os.idOf(id), func(b *fakeBox) { b.state = "Paused" })
+				}
+				if code, got, body := f.getSandbox(t, "id-a", id); code != http.StatusOK || string(got.Status) != want {
+					t.Errorf("read %d after the suspend = %d %s, want status %s", i+1, code, body, want)
+				}
+			}
+		})
+	}
+	for _, before := range []string{"running", "suspending", "terminated", ""} {
+		if !seen[before] {
+			t.Errorf("the contract has no suspend case starting from %q", before)
+		}
+	}
+}
+
+// sdkExecEvent is one event of an exec stream as the SDKs' parsers yield it.
+type sdkExecEvent struct{ name, data string }
+
+// sdkExecEvents parses an exec stream as TypeScript's parseSseStream and
+// Python's _iter_sse_events both do: `event:` names the event, `data:` lines
+// are its data, a blank line ends it, and any other line, a `:` comment
+// included, is skipped.
+func sdkExecEvents(stream string) []sdkExecEvent {
+	var events []sdkExecEvent
+	var name string
+	var data []string
+	end := func() {
+		if name != "" || len(data) > 0 {
+			events = append(events, sdkExecEvent{name, strings.Join(data, "\n")})
+		}
+		name, data = "", nil
+	}
+	for _, line := range strings.Split(stream, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		switch {
+		case line == "":
+			end()
+		case strings.HasPrefix(line, "event:"):
+			name = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		case strings.HasPrefix(line, "data:"):
+			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+		}
+	}
+	end()
+	return events
+}
+
+// exec().result(), which TypeScript gained in v1.11.0: the SDK mints a run
+// token, sends the command to the token's uri and reads the stream to its
+// end. Replayed through the real mint, redeem and gateway, the stream holds
+// only the contract's events with the fields the SDK reads, result() collects
+// the command's stdout, stderr and exit code from it, and the exit is the last
+// thing in the body: Python v1.13.0 reads to the end of the body before it
+// yields the exit, so a stream left open after it would never return.
+func TestTheSDKExecResultReadsTheWholeStream(t *testing.T) {
+	c := loadSDKContract(t)
+	var req struct {
+		Mint   sdkRequest `json:"mint"`
+		Stream struct {
+			Headers  map[string]string   `json:"headers"`
+			Body     map[string]string   `json:"body"`
+			Success  []int               `json:"success"`
+			Events   map[string][]string `json:"events"`
+			Terminal []string            `json:"terminal"`
+		} `json:"stream"`
+	}
+	c.decodeRequest(t, "exec.result", &req)
+	f := newConnectFixture(t, "id-a", nil)
+	client := &http.Client{Timeout: 30 * time.Second}
+
+	// The mint carries no body: the command travels with the stream request.
+	mint, err := http.NewRequest(req.Mint.Method, f.api.URL+bindSDK(req.Mint.Path, map[string]string{"$SANDBOX": "os-1", "$OWNER": "tea-a"}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(mint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var token struct{ Method, URI, Token string }
+	err = json.NewDecoder(resp.Body).Decode(&token)
+	resp.Body.Close()
+	if !slices.Contains(req.Mint.Success, resp.StatusCode) || err != nil || token.URI == "" || token.Token == "" {
+		t.Fatalf("the mint = %d %+v (%v), want %v with a method, a uri and a token", resp.StatusCode, token, err, req.Mint.Success)
+	}
+
+	const command = "echo out; echo err >&2; exit 7"
+	body, _ := json.Marshal(map[string]string{"command": bindVars(req.Stream.Body["command"], map[string]string{"<command>": command})})
+	stream, err := http.NewRequest(token.Method, token.URI, strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range req.Stream.Headers {
+		stream.Header.Set(name, bindVars(value, map[string]string{"<token>": token.Token}))
+	}
+	resp, err = client.Do(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The whole body, as result() and Python's exec read it: this returns only
+	// because the gateway ends the response at the terminal event.
+	raw, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !slices.Contains(req.Stream.Success, resp.StatusCode) || err != nil {
+		t.Fatalf("the stream = %d %q (%v), want %v read to its end", resp.StatusCode, raw, err, req.Stream.Success)
+	}
+	if argv, _ := f.executor.lastArgv.Load().([]string); len(argv) == 0 || argv[len(argv)-1] != command {
+		t.Errorf("the sandbox ran %q, want the stream request's command %q as its last argument", argv, command)
+	}
+
+	var stdout, stderr strings.Builder
+	exitCode, exits := 0, 0
+	events := sdkExecEvents(string(raw))
+	for i, event := range events {
+		fields, known := req.Stream.Events[event.name]
+		if !known {
+			t.Fatalf("event %d is %q, which the SDK throws on: it knows %v", i+1, event.name, req.Stream.Events)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(event.data), &payload); err != nil {
+			t.Fatalf("event %d (%s) data %q is not the JSON the SDK parses: %v", i+1, event.name, event.data, err)
+		}
+		for _, field := range fields {
+			if _, ok := payload[field]; !ok {
+				t.Errorf("event %d (%s) = %s, want the field %q the SDK reads", i+1, event.name, event.data, field)
+			}
+		}
+		if slices.Contains(req.Stream.Terminal, event.name) && i != len(events)-1 {
+			t.Errorf("event %d (%s) ends the stream for the SDK, and %d more follow it", i+1, event.name, len(events)-1-i)
+		}
+		switch event.name {
+		case "output":
+			text, _ := payload["data"].(string)
+			if payload["stream"] == "stderr" {
+				stderr.WriteString(text)
+			} else {
+				stdout.WriteString(text)
+			}
+		case "exit":
+			code, _ := payload["exit_code"].(float64)
+			exitCode, exits = int(code), exits+1
+		default:
+			t.Errorf("event %d is %s %s, want output and exit only for a command that ran", i+1, event.name, event.data)
+		}
+	}
+	if exits != 1 || stdout.String() != "out\n" || stderr.String() != "err\n" || exitCode != 7 {
+		t.Errorf("result() = {stdout: %q, stderr: %q, exitCode: %d} from %d exit events, want {\"out\\n\", \"err\\n\", 7} from one: %q",
+			stdout.String(), stderr.String(), exitCode, exits, raw)
+	}
+}
+
+// Both parsers skip a comment line, so the keep-alive bex writes into a quiet
+// stream (w32/m284) is not an event, and an event is its name and its data
+// whatever line ending the server uses.
+func TestTheSDKExecParserSkipsKeepAlives(t *testing.T) {
+	got := sdkExecEvents(": keep-alive\n\nevent: output\ndata: {\"stream\":\"stdout\",\"data\":\"a\"}\n\n: keep-alive\n\nevent: exit\r\ndata: {\"exit_code\":0}\r\n\r\n")
+	want := []sdkExecEvent{{"output", `{"stream":"stdout","data":"a"}`}, {"exit", `{"exit_code":0}`}}
+	if !slices.Equal(got, want) {
+		t.Errorf("events = %q, want %q", got, want)
+	}
+}
+
+// sdkWaitSchedule is how an SDK wait reads a sandbox (requests.waitUntilRunning).
+type sdkWaitSchedule struct {
+	IntervalMs    int `json:"intervalMs"`
+	FixedPeriodMs int `json:"fixedPeriodMs"`
+	MaxIntervalMs int `json:"maxIntervalMs"`
+	TimeoutMs     int `json:"timeoutMs"`
+}
+
+// reads is when a wait that began at 0 reads the sandbox, the last read being
+// the first at or after runningAfter: pollUntil's and _Schedule's loop, with
+// reads that take no time, which is the most reads a wait can send.
+func (s sdkWaitSchedule) reads(runningAfter time.Duration) []time.Duration {
+	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
+	var reads []time.Duration
+	interval := ms(s.IntervalMs)
+	for at := time.Duration(0); at < ms(s.TimeoutMs); {
+		reads = append(reads, at)
+		if at >= runningAfter {
+			break
+		}
+		backingOff := at >= ms(s.FixedPeriodMs)
+		at += interval
+		if backingOff {
+			interval = min(interval*2, ms(s.MaxIntervalMs))
+		}
+	}
+	return reads
+}
+
+// A sandbox wait of SDK v1.13.0 reads the sandbox every 100 ms for its first
+// 2 seconds, where v1.12.0 began at 250 ms and doubled at once, and each read
+// spends the read class (Render's 400 a minute a user). The numbers ADR104
+// § API rate limits records: a wait spends 21 reads by the time a sandbox runs
+// at 2 seconds and 53 if it waits out its 60 seconds, so one wait never
+// exhausts the class, 19 waits that start together are all served, and a user
+// can keep starting 19 waited creates a minute, a fifth of what the create
+// class admits; past that a wait's read is refused, which ends the wait.
+func TestAnSDKWaitsReadsAgainstTheReadClass(t *testing.T) {
+	c := loadSDKContract(t)
+	var req struct {
+		sdkRequest
+		Schedule sdkWaitSchedule `json:"schedule"`
+	}
+	c.decodeRequest(t, "waitUntilRunning", &req)
+	if req.Method != http.MethodGet || rateClasses["REST "+req.Method+" /v1/sandboxes/{id}"] != RateClassRead {
+		t.Fatalf("the wait's read is %s %s, want the sandbox read the read class counts", req.Method, req.Path)
+	}
+	const runsAfter = 2 * time.Second
+	one, whole := req.Schedule.reads(runsAfter), req.Schedule.reads(time.Hour)
+	if len(one) != 21 || len(whole) != 53 {
+		t.Fatalf("a wait spends %d reads until a sandbox runs at %s and %d over its whole timeout, want 21 and 53 (ADR104 § API rate limits)", len(one), runsAfter, len(whole))
+	}
+
+	// refused spends the reads of waits that begin at the given times, in
+	// time order, from one user's read class, and counts the refusals.
+	refused := func(starts []time.Duration, each []time.Duration) int {
+		limits, now := frozenLimits(nil)
+		began := *now
+		var at []time.Duration
+		for _, start := range starts {
+			for _, read := range each {
+				at = append(at, start+read)
+			}
+		}
+		slices.Sort(at)
+		n := 0
+		for _, read := range at {
+			*now = began.Add(read)
+			if limits.charge(asUser("identity-1"), RateClassRead, mcpRateLimitedCode, false) != nil {
+				n++
+			}
+		}
+		return n
+	}
+	every := func(period time.Duration, count int) []time.Duration {
+		starts := make([]time.Duration, count)
+		for i := range starts {
+			starts[i] = time.Duration(i) * period
+		}
+		return starts
+	}
+	if n := refused(every(0, 1), whole); n != 0 {
+		t.Errorf("one wait that never sees its sandbox run had %d of its %d reads refused, want none", n, len(whole))
+	}
+	if n := refused(every(0, 19), one); n != 0 {
+		t.Errorf("19 waits starting together had %d reads refused, want none", n)
+	}
+	if n := refused(every(0, 20), one); n == 0 {
+		t.Error("20 waits starting together were all served, want a refused read: they spend 420 reads in 2 seconds")
+	}
+	// An hour at each pace: 19 a minute spends 399 reads a minute, inside the
+	// class's refill; 30 a minute spends 630 and runs the bucket dry.
+	if n := refused(every(time.Minute/19, 19*60), one); n != 0 {
+		t.Errorf("19 waited creates a minute for an hour had %d reads refused, want none", n)
+	}
+	if n := refused(every(time.Minute/30, 30*60), one); n == 0 {
+		t.Error("30 waited creates a minute for an hour were all served, want refused reads")
 	}
 }

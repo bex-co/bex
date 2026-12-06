@@ -1198,11 +1198,11 @@ func TestPlatformCopiesAreLimitedPerSession(t *testing.T) {
 // A missing remote path is Render's `file_not_found` 404, in a JSON body: the
 // Render SDK raises SandboxFileNotFoundError on that code and otherwise reads a
 // 404 as the sandbox being gone (w32/m284). The code and status are the ones
-// the SDK v1.10.0 contract marks as the file gateway's (w22/m445), and every
-// such code has its executor exit here.
+// the SDK v1.13.0 contract marks as the file gateway's (w22/m445, re-read by
+// w3/182), and every such code has its executor exit here.
 func TestAMissingPathIsAFileNotFoundCode(t *testing.T) {
 	exits := map[string]int{"file_not_found": 66}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "sandbox", "testdata", "sdk-v1.10.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "sandbox", "testdata", "sdk-v1.13.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
