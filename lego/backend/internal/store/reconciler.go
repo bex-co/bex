@@ -1452,7 +1452,11 @@ func releaseRolloutFor(app *appv1alpha1.App, appID string, generation int64) (De
 		out.AppStarts = append(out.AppStarts, t.Time)
 	}
 	for _, r := range rec.AppRestarts {
-		out.AppRestarts = append(out.AppRestarts, AppRestart{At: r.StartedAt.Time, Instance: ids.ServiceInstanceID(appID, r.Instance)})
+		var observed time.Time
+		if r.ObservedAt != nil && !r.ObservedAt.IsZero() {
+			observed = r.ObservedAt.Time
+		}
+		out.AppRestarts = append(out.AppRestarts, AppRestart{At: r.StartedAt.Time, ObservedAt: observed, Instance: ids.ServiceInstanceID(appID, r.Instance)})
 	}
 	if rec.FirstExit != nil && !rec.FirstExit.FinishedAt.IsZero() {
 		finished := rec.FirstExit.FinishedAt.Time
@@ -1481,18 +1485,35 @@ func (r DeployRollout) holds(rec DeployRollout) bool {
 			}
 		}
 	}
-	if len(r.AppRestarts) < appv1alpha1.MaxReleaseRolloutAppStarts {
-		for _, x := range rec.AppRestarts {
-			if !slices.ContainsFunc(r.AppRestarts, x.equal) {
+	for _, x := range rec.AppRestarts {
+		idx := slices.IndexFunc(r.AppRestarts, func(k AppRestart) bool {
+			return k.Instance == x.Instance && k.At.Equal(x.At)
+		})
+		if idx >= 0 {
+			if !r.AppRestarts[idx].holds(x) {
 				return false
 			}
+			continue
+		}
+		if len(r.AppRestarts) < appv1alpha1.MaxReleaseRolloutAppStarts {
+			return false
 		}
 	}
 	return true
 }
 
 func (x AppRestart) equal(y AppRestart) bool {
-	return x.Instance == y.Instance && x.At.Equal(y.At)
+	return x.Instance == y.Instance && x.At.Equal(y.At) && x.ObservedAt.Equal(y.ObservedAt)
+}
+
+func (x AppRestart) holds(y AppRestart) bool {
+	if x.Instance != y.Instance || !x.At.Equal(y.At) {
+		return false
+	}
+	if y.ObservedAt.IsZero() {
+		return true
+	}
+	return !x.ObservedAt.IsZero() && !y.ObservedAt.Before(x.ObservedAt)
 }
 
 // preDeployRunFor is the operator's record of one deploy row's pre-deploy

@@ -1063,14 +1063,24 @@ func (m *memStore) SetDeployRollout(_ context.Context, id string, rollout Deploy
 	slices.SortFunc(starts, time.Time.Compare)
 	starts = slices.CompactFunc(starts, time.Time.Equal)
 	d.Rollout.AppStarts = starts[:min(len(starts), appv1alpha1.MaxReleaseRolloutAppStarts)]
-	restarts := slices.Concat(d.Rollout.AppRestarts, rollout.AppRestarts)
+	var restarts []AppRestart
+	for _, r := range slices.Concat(d.Rollout.AppRestarts, rollout.AppRestarts) {
+		if idx := slices.IndexFunc(restarts, func(x AppRestart) bool {
+			return x.Instance == r.Instance && x.At.Equal(r.At)
+		}); idx >= 0 {
+			if !r.ObservedAt.IsZero() && (restarts[idx].ObservedAt.IsZero() || r.ObservedAt.Before(restarts[idx].ObservedAt)) {
+				restarts[idx].ObservedAt = r.ObservedAt
+			}
+			continue
+		}
+		restarts = append(restarts, r)
+	}
 	slices.SortFunc(restarts, func(a, b AppRestart) int {
 		if c := a.At.Compare(b.At); c != 0 {
 			return c
 		}
 		return strings.Compare(a.Instance, b.Instance)
 	})
-	restarts = slices.CompactFunc(restarts, AppRestart.equal)
 	d.Rollout.AppRestarts = restarts[:min(len(restarts), appv1alpha1.MaxReleaseRolloutAppStarts)]
 	if rollout.FirstExitAt != nil && rollout.FirstExitCode != nil &&
 		(d.Rollout.FirstExitAt == nil || rollout.FirstExitAt.Before(*d.Rollout.FirstExitAt)) {

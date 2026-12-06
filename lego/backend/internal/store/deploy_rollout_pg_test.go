@@ -392,12 +392,33 @@ func TestPGDeployRolloutMergesTheRestartsWithTheirInstances(t *testing.T) {
 	if got, want := read().Rollout.AppRestarts, []AppRestart{{At: at(0), Instance: a}, {At: at(20), Instance: a}}; !slices.EqualFunc(got, want, AppRestart.equal) {
 		t.Fatalf("restarts = %+v, want %+v oldest first", got, want)
 	}
-	// Read again with another instance's restart in the same second: each is
-	// kept once, ordered by moment, then instance.
-	set(DeployRollout{StartedAt: &started, AppRestarts: []AppRestart{{At: at(20), Instance: a}, {At: at(0), Instance: b}, {At: at(0), Instance: a}}})
-	want := []AppRestart{{At: at(0), Instance: b}, {At: at(0), Instance: a}, {At: at(20), Instance: a}} // "-7gvr2" < "-mk74w"
+	// Read again with another instance's restart in the same second and
+	// sub-second ObservedAt stamps (w6/227): each is kept once, ordered by
+	// start moment then instance, preserving microsecond ObservedAt and keeping
+	// NULL (zero) for any restart written without one.
+	obsA0 := at(0).Add(412345 * time.Microsecond)
+	obsB0 := at(0).Add(605120 * time.Microsecond)
+	set(DeployRollout{StartedAt: &started, AppRestarts: []AppRestart{
+		{At: at(20), Instance: a},
+		{At: at(0), ObservedAt: obsB0, Instance: b},
+		{At: at(0), ObservedAt: obsA0, Instance: a},
+	}})
+	want := []AppRestart{
+		{At: at(0), ObservedAt: obsB0, Instance: b},
+		{At: at(0), ObservedAt: obsA0, Instance: a},
+		{At: at(20), Instance: a},
+	} // "-7gvr2" < "-mk74w"
 	if got := read().Rollout.AppRestarts; !slices.EqualFunc(got, want, AppRestart.equal) {
 		t.Fatalf("restarts = %+v, want %+v", got, want)
+	}
+	// A later pass with a later ObservedAt or without one keeps the earliest
+	// ObservedAt already stored.
+	set(DeployRollout{StartedAt: &started, AppRestarts: []AppRestart{
+		{At: at(0), ObservedAt: obsB0.Add(time.Second), Instance: b},
+		{At: at(0), Instance: a},
+	}})
+	if got := read().Rollout.AppRestarts; !slices.EqualFunc(got, want, AppRestart.equal) {
+		t.Fatalf("restarts after later/missing ObservedAt = %+v, want unchanged %+v", got, want)
 	}
 	var many []AppRestart
 	for i := range 2 * appv1alpha1.MaxReleaseRolloutAppStarts {

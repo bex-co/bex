@@ -2297,7 +2297,8 @@ type ReleaseRolloutStatus struct {
 }
 
 // ReleaseRolloutRestart is one restart of a release's app container while its
-// rollout ran (w6/m772): the run's start and the pod it restarted on.
+// rollout ran (w6/m772): the run's start, the pod it restarted on, and when
+// the operator first observed that restart (w6/227).
 type ReleaseRolloutRestart struct {
 	// StartedAt is when the restarted run started, in whole seconds as the
 	// kubelet reports it; the same moment AppStarts records.
@@ -2307,6 +2308,15 @@ type ReleaseRolloutRestart struct {
 	// the pod's public instance id.
 	// +kubebuilder:validation:MaxLength=253
 	Instance string `json:"instance"`
+
+	// ObservedAt is when the operator first saw this restart, in microseconds
+	// (w6/227). Render stamps `==> Instance <id> restarted` when its platform
+	// notices the restart, up to half a second after the run starts, so the
+	// deploy log stamps the line at ObservedAt when set rather than at
+	// kubelet's whole-second StartedAt. Unset on a record an older operator
+	// wrote, which keeps StartedAt.
+	// +optional
+	ObservedAt *metav1.MicroTime `json:"observedAt,omitempty"`
 }
 
 // ReleaseRolloutExitStatus is the first non-OOM exit of a release's app

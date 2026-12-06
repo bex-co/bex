@@ -174,22 +174,29 @@ func TestRolloutRunningLineReadsEachDeploysOwnRecord(t *testing.T) {
 	}
 }
 
-// w6/m772: the composition root hands the narration each deploy row's
-// recorded restarts, so a deploy's log names the instance at each restart of
-// its own, and a row with none writes no such line.
+// w6/m772, w6/227: the composition root hands the narration each deploy row's
+// recorded restarts, including their sub-second ObservedAt stamp when set and
+// keeping the whole-second start for a row an older control plane wrote; a row
+// with none writes no such line.
 func TestRestartLineReadsEachDeploysOwnRestarts(t *testing.T) {
 	at := time.Date(2026, 12, 4, 21, 9, 0, 0, time.UTC)
 	started, restart := at.Add(-40*time.Second), at.Add(-20*time.Second)
+	observed := restart.Add(605123 * time.Microsecond)
 	end := at
 	latest := store.Deploy{ID: "dep-new", Status: store.DeployLive, CreatedAt: at.Add(-90 * time.Second), FinishedAt: &end,
 		Rollout: store.DeployRollout{StartedAt: &started, AppStarts: []time.Time{at.Add(-30 * time.Second), restart},
-			AppRestarts: []store.AppRestart{{At: restart, Instance: "srv-d4restart0000000000-mk74w"}}}}
+			AppRestarts: []store.AppRestart{{At: restart, ObservedAt: observed, Instance: "srv-d4restart0000000000-mk74w"}}}}
+	legacyEnd := at.Add(-30 * time.Second)
+	legacyStarted, legacyRestart := at.Add(-75*time.Second), at.Add(-55*time.Second)
+	legacy := store.Deploy{ID: "dep-legacy", Status: store.DeployLive, CreatedAt: at.Add(-100 * time.Second), FinishedAt: &legacyEnd,
+		Rollout: store.DeployRollout{StartedAt: &legacyStarted, AppStarts: []time.Time{at.Add(-65 * time.Second), legacyRestart},
+			AppRestarts: []store.AppRestart{{At: legacyRestart, Instance: "srv-d4restart0000000000-7gvr2"}}}}
 	oldEnd := at.Add(-time.Minute)
 	oldStarted := at.Add(-2 * time.Minute)
 	old := store.Deploy{ID: "dep-old", Status: store.DeployDeactivated, CreatedAt: at.Add(-3 * time.Minute), FinishedAt: &oldEnd,
 		Rollout: store.DeployRollout{StartedAt: &oldStarted, AppStarts: []time.Time{oldStarted.Add(5 * time.Second), oldStarted.Add(9 * time.Second)}}}
 	server := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{
-		DeployStore: &conformDeployStore{byApp: map[string][]store.Deploy{"web": {latest, old}}},
+		DeployStore: &conformDeployStore{byApp: map[string][]store.Deploy{"web": {latest, legacy, old}}},
 		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 	})
 	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeBuild}, Since: at.Add(-4 * time.Minute), End: at.Add(time.Minute)})
@@ -202,8 +209,9 @@ func TestRestartLineReadsEachDeploysOwnRestarts(t *testing.T) {
 			restarted[e.Labels[logs.LabelBuild]] = append(restarted[e.Labels[logs.LabelBuild]], e.Message+" @ "+e.Timestamp)
 		}
 	}
-	want := []string{"==> Instance srv-d4restart0000000000-mk74w restarted @ " + restart.Format(time.RFC3339Nano)}
-	if len(restarted) != 1 || !slices.Equal(restarted["dep-new"], want) {
-		t.Fatalf("restart lines by deploy = %q, want only dep-new's %q", restarted, want)
+	wantNew := []string{"==> Instance srv-d4restart0000000000-mk74w restarted @ " + observed.Format(time.RFC3339Nano)}
+	wantLegacy := []string{"==> Instance srv-d4restart0000000000-7gvr2 restarted @ " + legacyRestart.Format(time.RFC3339Nano)}
+	if len(restarted) != 2 || !slices.Equal(restarted["dep-new"], wantNew) || !slices.Equal(restarted["dep-legacy"], wantLegacy) {
+		t.Fatalf("restart lines by deploy = %q, want dep-new=%q dep-legacy=%q", restarted, wantNew, wantLegacy)
 	}
 }

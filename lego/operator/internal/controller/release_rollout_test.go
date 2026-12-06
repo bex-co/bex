@@ -223,7 +223,12 @@ func TestWithAppRestartsRecordsEachRestartWithItsInstance(t *testing.T) {
 		// restart whichever way the kubelet counts it.
 		restarted(appPod("web-backoff", "rev-4", waiting, exitedRun(at(0), at(1))), 1),
 	}
-	if got := withAppRestarts(nil, ignored, "rev-4"); len(got) != 0 {
+	obs := func(t time.Time) *metav1.MicroTime {
+		mt := metav1.NewMicroTime(t)
+		return &mt
+	}
+	seenAt := at(12).Add(415230 * time.Microsecond)
+	if got := withAppRestarts(nil, ignored, "rev-4", seenAt); len(got) != 0 {
 		t.Fatalf("restarts = %+v, want none: no pod of the release restarted its app container", got)
 	}
 
@@ -231,17 +236,40 @@ func TestWithAppRestartsRecordsEachRestartWithItsInstance(t *testing.T) {
 		restarted(appPod("web-a", "rev-4", runningSince(at(12)), exitedRun(at(5), at(10))), 2),
 		restarted(appPod("web-b", "rev-4", runningSince(at(6)), exitedRun(at(0), at(1))), 1),
 	}
-	got := withAppRestarts(nil, pods, "rev-4")
+	got := withAppRestarts(nil, pods, "rev-4", seenAt)
 	want := []appv1alpha1.ReleaseRolloutRestart{
-		{StartedAt: metav1.NewTime(at(5)), Instance: "web-a"},
-		{StartedAt: metav1.NewTime(at(6)), Instance: "web-b"},
-		{StartedAt: metav1.NewTime(at(12)), Instance: "web-a"},
+		{StartedAt: metav1.NewTime(at(5)), Instance: "web-a", ObservedAt: obs(seenAt)},
+		{StartedAt: metav1.NewTime(at(6)), Instance: "web-b", ObservedAt: obs(seenAt)},
+		{StartedAt: metav1.NewTime(at(12)), Instance: "web-a", ObservedAt: obs(seenAt)},
 	}
 	if !equalRestarts(got, want) {
-		t.Fatalf("restarts = %+v, want %+v: each restart once with its pod, oldest first", got, want)
+		t.Fatalf("restarts = %+v, want %+v: each restart once with its pod and observed moment, oldest first", got, want)
 	}
-	if again := withAppRestarts(got, pods, "rev-4"); &again[0] != &got[0] || len(again) != len(got) {
-		t.Fatalf("an unchanged reading must return the record itself, got %+v", again)
+	laterPass := seenAt.Add(3 * time.Second)
+	if again := withAppRestarts(got, pods, "rev-4", laterPass); &again[0] != &got[0] || len(again) != len(got) {
+		t.Fatalf("an unchanged reading must return the record itself without moving ObservedAt, got %+v", again)
+	}
+
+	// w6/227: two pods restarting in the same whole second observed on
+	// different passes keep their own distinct microsecond ObservedAt stamps,
+	// and a pass clock slightly behind kubelet's StartedAt clamps to StartedAt.
+	obsA := at(20).Add(180500 * time.Microsecond)
+	obsB := at(20).Add(620750 * time.Microsecond)
+	two := withAppRestarts(nil, []corev1.Pod{restarted(appPod("web-a", "rev-4", runningSince(at(20)), none), 1)}, "rev-4", obsA)
+	two = withAppRestarts(two, []corev1.Pod{
+		restarted(appPod("web-a", "rev-4", runningSince(at(20)), none), 1),
+		restarted(appPod("web-b", "rev-4", runningSince(at(20)), none), 1),
+	}, "rev-4", obsB)
+	wantTwo := []appv1alpha1.ReleaseRolloutRestart{
+		{StartedAt: metav1.NewTime(at(20)), Instance: "web-a", ObservedAt: obs(obsA)},
+		{StartedAt: metav1.NewTime(at(20)), Instance: "web-b", ObservedAt: obs(obsB)},
+	}
+	if !equalRestarts(two, wantTwo) {
+		t.Fatalf("same-second restarts = %+v, want %+v with distinct ObservedAt", two, wantTwo)
+	}
+	skewed := withAppRestarts(nil, []corev1.Pod{restarted(appPod("web-c", "rev-4", runningSince(at(25)), none), 1)}, "rev-4", at(25).Add(-200*time.Millisecond))
+	if wantSkew := []appv1alpha1.ReleaseRolloutRestart{{StartedAt: metav1.NewTime(at(25)), Instance: "web-c", ObservedAt: obs(at(25))}}; !equalRestarts(skewed, wantSkew) {
+		t.Fatalf("clock-skewed restart = %+v, want ObservedAt clamped to StartedAt %+v", skewed, wantSkew)
 	}
 
 	// The record is bounded like the starts, keeping the oldest.
@@ -249,14 +277,20 @@ func TestWithAppRestartsRecordsEachRestartWithItsInstance(t *testing.T) {
 	for i := range appv1alpha1.MaxReleaseRolloutAppStarts {
 		full = append(full, appv1alpha1.ReleaseRolloutRestart{StartedAt: metav1.NewTime(at(100 + i)), Instance: "web-a"})
 	}
-	if again := withAppRestarts(full, []corev1.Pod{restarted(appPod("web-a", "rev-4", runningSince(at(50)), none), 9)}, "rev-4"); len(again) != len(full) {
+	if again := withAppRestarts(full, []corev1.Pod{restarted(appPod("web-a", "rev-4", runningSince(at(50)), none), 9)}, "rev-4", laterPass); len(again) != len(full) {
 		t.Fatalf("a full record must not grow: %+v", again)
 	}
 }
 
 func equalRestarts(a, b []appv1alpha1.ReleaseRolloutRestart) bool {
 	return slices.EqualFunc(a, b, func(x, y appv1alpha1.ReleaseRolloutRestart) bool {
-		return x.Instance == y.Instance && x.StartedAt.Time.Equal(y.StartedAt.Time)
+		if x.Instance != y.Instance || !x.StartedAt.Time.Equal(y.StartedAt.Time) {
+			return false
+		}
+		if (x.ObservedAt == nil) != (y.ObservedAt == nil) {
+			return false
+		}
+		return x.ObservedAt == nil || x.ObservedAt.Time.Equal(y.ObservedAt.Time)
 	})
 }
 
@@ -471,13 +505,21 @@ var _ = Describe("The operator records each release's rollout (w32/m560)", func(
 		Expect(starts(nn)).To(Equal([]int64{t0.Unix()}))
 		Expect(rollout(nn).AppRestarts).To(BeEmpty(), "a first run is no restart")
 		restarted := t0.Add(20 * time.Second)
+		beforeRestart := time.Now().Truncate(time.Microsecond)
 		appPodOf(nn, "rollout-web-a", true, 1, runningSince(restarted), exitedRun(t0, t0.Add(4*time.Second)))
 		reconcileToFixedPoint(run)
+		afterRestart := time.Now()
 		Expect(starts(nn)).To(Equal([]int64{t0.Unix(), restarted.Unix()}), "the restart adds its start")
 		restarts := rollout(nn).AppRestarts
 		Expect(restarts).To(HaveLen(1), "the restart is recorded with its instance (w6/m772)")
 		Expect(restarts[0].StartedAt.Unix()).To(Equal(restarted.Unix()))
 		Expect(restarts[0].Instance).To(Equal("rollout-web-a"))
+		Expect(restarts[0].ObservedAt).NotTo(BeNil(), "the operator stamps when it noticed the restart (w6/227)")
+		Expect(restarts[0].ObservedAt.Time.Before(beforeRestart)).To(BeFalse())
+		Expect(restarts[0].ObservedAt.Time.After(afterRestart)).To(BeFalse())
+		observed := *restarts[0].ObservedAt
+		reconcileToFixedPoint(run)
+		Expect(rollout(nn).AppRestarts[0].ObservedAt.Equal(&observed)).To(BeTrue(), "a resync keeps ObservedAt")
 
 		By("once the release serves, a restart is the service's own")
 		serveEnvtestRelease(nn, func() { reconcileToFixedPoint(run) })

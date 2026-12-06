@@ -62,7 +62,7 @@ func (r *AppReconciler) recordReleaseRollout(ctx context.Context, app *appv1alph
 	rec := app.Status.ReleaseRollout
 	rev := releaseRevision(app)
 	rec.AppStarts = withAppStarts(rec.AppStarts, pods.Items, rev)
-	rec.AppRestarts = withAppRestarts(rec.AppRestarts, pods.Items, rev)
+	rec.AppRestarts = withAppRestarts(rec.AppRestarts, pods.Items, rev, time.Now())
 	rec.FirstExit = withFirstAppExit(rec.FirstExit, pods.Items, rev)
 }
 
@@ -155,23 +155,33 @@ func withAppStarts(recorded []metav1.Time, pods []corev1.Pod, revision string) [
 }
 
 // withAppRestarts adds the restarts of revision's app container its pods show
-// to recorded, each with its pod, oldest first, keeping the oldest
-// appv1alpha1.MaxReleaseRolloutAppStarts (w6/m772): Render's deploy log
-// names the instance at each restart. The kubelet numbers a container's runs
-// by its restart count: the current run (running, or exited and not yet
-// waiting to restart) is run RestartCount, so a restart when that is at least
-// 1, and the run before it a restart when it is at least 2. A container
-// waiting out a crash loop's back-off may count its exited run either way, so
-// its run before is taken as a restart only at 2 or more as well: the run that
-// read 1 was a running one first. It returns recorded itself when the pods
-// show nothing new, so an unchanged status is not rewritten.
-func withAppRestarts(recorded []appv1alpha1.ReleaseRolloutRestart, pods []corev1.Pod, revision string) []appv1alpha1.ReleaseRolloutRestart {
+// to recorded, each with its pod and the microsecond moment now when the
+// operator first noticed it (w6/m772, w6/227): Render's deploy log names the
+// instance at each restart when its platform observes it. The kubelet numbers
+// a container's runs by its restart count: the current run (running, or exited
+// and not yet waiting to restart) is run RestartCount, so a restart when that
+// is at least 1, and the run before it a restart when it is at least 2. A
+// container waiting out a crash loop's back-off may count its exited run
+// either way, so its run before is taken as a restart only at 2 or more as
+// well: the run that read 1 was a running one first. It returns recorded
+// itself when the pods show nothing new, so an unchanged status is not
+// rewritten and an observed moment never moves on a resync.
+func withAppRestarts(recorded []appv1alpha1.ReleaseRolloutRestart, pods []corev1.Pod, revision string, now time.Time) []appv1alpha1.ReleaseRolloutRestart {
 	if len(recorded) >= appv1alpha1.MaxReleaseRolloutAppStarts {
 		return recorded
 	}
 	var found []appv1alpha1.ReleaseRolloutRestart
 	add := func(pod string, t metav1.Time) {
-		r := appv1alpha1.ReleaseRolloutRestart{StartedAt: t, Instance: pod}
+		var observed *metav1.MicroTime
+		if !now.IsZero() {
+			obs := now
+			if obs.Before(t.Time) {
+				obs = t.Time
+			}
+			mt := metav1.NewMicroTime(obs)
+			observed = &mt
+		}
+		r := appv1alpha1.ReleaseRolloutRestart{StartedAt: t, Instance: pod, ObservedAt: observed}
 		same := func(k appv1alpha1.ReleaseRolloutRestart) bool {
 			return k.Instance == r.Instance && k.StartedAt.Time.Equal(r.StartedAt.Time)
 		}

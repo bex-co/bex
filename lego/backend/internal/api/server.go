@@ -974,11 +974,11 @@ func hostOf(rawURL string) string {
 }
 
 // instanceRestarts is a deploy row's recorded restarts as the deploy log
-// narrates them (w6/m772).
+// narrates them (w6/m772, w6/227).
 func instanceRestarts(restarts []store.AppRestart) []logs.InstanceRestart {
 	var out []logs.InstanceRestart
 	for _, r := range restarts {
-		out = append(out, logs.InstanceRestart{At: r.At, Instance: r.Instance})
+		out = append(out, logs.InstanceRestart{At: r.At, ObservedAt: r.ObservedAt, Instance: r.Instance})
 	}
 	return out
 }

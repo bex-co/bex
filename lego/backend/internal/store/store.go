@@ -3700,11 +3700,14 @@ type DeployRollout struct {
 }
 
 // AppRestart is one restart of a deploy's app container while its rollout ran
-// (appv1alpha1.ReleaseRolloutRestart, w6/m772): the restarted run's start and
-// the public instance id of the pod it restarted on.
+// (appv1alpha1.ReleaseRolloutRestart, w6/m772, w6/227): the restarted run's
+// start, when the operator first observed the restart (zero for rows an older
+// control plane or operator recorded), and the public instance id of the pod
+// it restarted on.
 type AppRestart struct {
-	At       time.Time
-	Instance string
+	At         time.Time
+	ObservedAt time.Time
+	Instance   string
 }
 
 // SetDeployRollout stamps an open row with its release's rollout record. The
@@ -3729,22 +3732,33 @@ func (s *PGStore) SetDeployRollout(ctx context.Context, id string, rollout Deplo
 	}
 	restartedAt := make([]time.Time, 0, len(rollout.AppRestarts))
 	restartInstances := make([]string, 0, len(rollout.AppRestarts))
+	restartObservedAt := make([]*time.Time, 0, len(rollout.AppRestarts))
 	for _, r := range rollout.AppRestarts {
-		restartedAt, restartInstances = append(restartedAt, r.At), append(restartInstances, r.Instance)
+		var observed *time.Time
+		if !r.ObservedAt.IsZero() {
+			t := r.ObservedAt
+			observed = &t
+		}
+		restartedAt = append(restartedAt, r.At)
+		restartInstances = append(restartInstances, r.Instance)
+		restartObservedAt = append(restartObservedAt, observed)
 	}
 	_, err := s.Pool.Exec(ctx,
 		`WITH merged AS (
 		   SELECT d.id, (SELECT array_agg(t ORDER BY t) FROM (
 		       SELECT DISTINCT t FROM unnest(COALESCE(d.app_started_at, '{}') || $5::timestamptz[]) AS u(t) ORDER BY t LIMIT $6
 		     ) s) AS starts,
-		     r.restarted_at, r.restart_instances
+		     r.restarted_at, r.restart_instances, r.restart_observed_at
 		   FROM deploys d
 		   CROSS JOIN LATERAL (
-		     SELECT array_agg(t ORDER BY t, i) AS restarted_at, array_agg(i ORDER BY t, i) AS restart_instances FROM (
-		       SELECT DISTINCT t, i FROM (
-		         SELECT * FROM unnest(COALESCE(d.app_restarted_at, '{}'), COALESCE(d.app_restart_instances, '{}'))
-		         UNION ALL SELECT * FROM unnest($10::timestamptz[], $11::text[])
-		       ) AS u(t, i) ORDER BY t, i LIMIT $6
+		     SELECT array_agg(t ORDER BY t, i) AS restarted_at,
+		            array_agg(i ORDER BY t, i) AS restart_instances,
+		            CASE WHEN count(o) > 0 THEN array_agg(o ORDER BY t, i) END AS restart_observed_at
+		     FROM (
+		       SELECT t, i, MIN(o) AS o FROM (
+		         SELECT * FROM unnest(COALESCE(d.app_restarted_at, '{}'), COALESCE(d.app_restart_instances, '{}'), COALESCE(d.app_restart_observed_at, '{}'))
+		         UNION ALL SELECT * FROM unnest($10::timestamptz[], $11::text[], $12::timestamptz[])
+		       ) AS u(t, i, o) GROUP BY t, i ORDER BY t, i LIMIT $6
 		     ) s
 		   ) r
 		   WHERE d.id = $1 AND d.finished_at IS NULL
@@ -3757,6 +3771,7 @@ func (s *PGStore) SetDeployRollout(ctx context.Context, id string, rollout Deplo
 		     app_started_at = merged.starts,
 		     app_restarted_at = merged.restarted_at,
 		     app_restart_instances = merged.restart_instances,
+		     app_restart_observed_at = merged.restart_observed_at,
 		     rollout_first_exit_at = CASE WHEN $8::timestamptz IS NOT NULL AND (deploys.rollout_first_exit_at IS NULL OR $8::timestamptz < deploys.rollout_first_exit_at) THEN $8::timestamptz ELSE deploys.rollout_first_exit_at END,
 		     rollout_first_exit_code = CASE WHEN $8::timestamptz IS NOT NULL AND (deploys.rollout_first_exit_at IS NULL OR $8::timestamptz < deploys.rollout_first_exit_at) THEN $9::integer ELSE deploys.rollout_first_exit_code END
 		 FROM merged
@@ -3765,8 +3780,9 @@ func (s *PGStore) SetDeployRollout(ctx context.Context, id string, rollout Deplo
 		     OR deploys.app_started_at IS DISTINCT FROM merged.starts
 		     OR deploys.app_restarted_at IS DISTINCT FROM merged.restarted_at
 		     OR deploys.app_restart_instances IS DISTINCT FROM merged.restart_instances
+		     OR deploys.app_restart_observed_at IS DISTINCT FROM merged.restart_observed_at
 		     OR ($8::timestamptz IS NOT NULL AND (deploys.rollout_first_exit_at IS NULL OR $8::timestamptz < deploys.rollout_first_exit_at)))`,
-		id, *rollout.StartedAt, rollout.Command, rollout.WebConcurrency, rollout.AppStarts, appv1alpha1.MaxReleaseRolloutAppStarts, rollout.InstanceAnnounces, firstExitAt, firstExitCode, restartedAt, restartInstances)
+		id, *rollout.StartedAt, rollout.Command, rollout.WebConcurrency, rollout.AppStarts, appv1alpha1.MaxReleaseRolloutAppStarts, rollout.InstanceAnnounces, firstExitAt, firstExitCode, restartedAt, restartInstances, restartObservedAt)
 	return classify("deploy rollout", err)
 }
 
@@ -3911,19 +3927,24 @@ func pageKeyset(query string, args []any, table, sortCol, cursor string, limit i
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at`
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at`
 
 // scanDeploy scans deployColumns, then any extra columns a query appends.
 func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	var d Deploy
 	var restartedAt []time.Time
 	var restartInstances []string
+	var restartObservedAt []*time.Time
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds, &d.End.EvictionReason,
-		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &restartedAt, &restartInstances, &d.LiveURLs,
+		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &restartedAt, &restartInstances, &restartObservedAt, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
 		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt}, extra...)...)
 	for i := range min(len(restartedAt), len(restartInstances)) {
-		d.Rollout.AppRestarts = append(d.Rollout.AppRestarts, AppRestart{At: restartedAt[i], Instance: restartInstances[i]})
+		var observed time.Time
+		if i < len(restartObservedAt) && restartObservedAt[i] != nil {
+			observed = *restartObservedAt[i]
+		}
+		d.Rollout.AppRestarts = append(d.Rollout.AppRestarts, AppRestart{At: restartedAt[i], ObservedAt: observed, Instance: restartInstances[i]})
 	}
 	return d, err
 }

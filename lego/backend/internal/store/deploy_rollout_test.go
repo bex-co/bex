@@ -191,6 +191,7 @@ func TestReconcilerCopiesEachRestartWithItsPublicInstanceID(t *testing.T) {
 	r := &Reconciler{Store: m, DeployGateTimeout: deploybudgets.DeployGateTimeout}
 	started := time.Date(2026, 12, 4, 21, 9, 17, 97000000, time.UTC)
 	first, again := metav1.NewTime(started.Add(4*time.Second).Truncate(time.Second)), metav1.NewTime(started.Add(5*time.Second).Truncate(time.Second))
+	observed := metav1.NewMicroTime(again.Add(415230 * time.Microsecond))
 	app := &appv1alpha1.App{}
 	app.Generation = 2
 	app.Status.ReleaseGeneration = 2
@@ -198,12 +199,12 @@ func TestReconcilerCopiesEachRestartWithItsPublicInstanceID(t *testing.T) {
 	app.Status.ReleaseRollout = &appv1alpha1.ReleaseRolloutStatus{
 		Generation: 2, StartedAt: metav1.NewMicroTime(started),
 		AppStarts:   []metav1.Time{first, again},
-		AppRestarts: []appv1alpha1.ReleaseRolloutRestart{{StartedAt: again, Instance: "web-7d9c5-x2x7q"}},
+		AppRestarts: []appv1alpha1.ReleaseRolloutRestart{{StartedAt: again, Instance: "web-7d9c5-x2x7q", ObservedAt: &observed}},
 	}
 	r.recordDeploy(ctx, DesiredApp{}, m.deploys["dep-2"], app)
-	want := []AppRestart{{At: again.Time, Instance: ids.ServiceInstanceID("srv-d4restart0000000000", "web-7d9c5-x2x7q")}}
+	want := []AppRestart{{At: again.Time, ObservedAt: observed.Time, Instance: ids.ServiceInstanceID("srv-d4restart0000000000", "web-7d9c5-x2x7q")}}
 	if got := m.deploys["dep-2"].Rollout.AppRestarts; !slices.EqualFunc(got, want, AppRestart.equal) {
-		t.Fatalf("restarts = %+v, want %+v: the restart with the pod's public instance id", got, want)
+		t.Fatalf("restarts = %+v, want %+v: the restart with the pod's public instance id and observed moment", got, want)
 	}
 	if !strings.HasPrefix(want[0].Instance, "srv-d4restart0000000000-") || len(want[0].Instance) != len("srv-d4restart0000000000-")+ids.InstanceSlugLen {
 		t.Fatalf("instance id %q is not the service's public instance id", want[0].Instance)
@@ -213,6 +214,15 @@ func TestReconcilerCopiesEachRestartWithItsPublicInstanceID(t *testing.T) {
 	rec, ok := releaseRolloutFor(app, "srv-d4restart0000000000", 2)
 	if !ok || !row.holds(rec) {
 		t.Fatalf("a row holding the record must not be written again: holds(%+v) on %+v", rec, row)
+	}
+	// A row missing ObservedAt must take one when it arrives; an older record
+	// without ObservedAt must not trigger a write once ObservedAt is recorded.
+	withoutObs := DeployRollout{StartedAt: row.StartedAt, AppRestarts: []AppRestart{{At: again.Time, Instance: want[0].Instance}}}
+	if withoutObs.holds(rec) {
+		t.Fatal("a row without ObservedAt must be updated when ObservedAt arrives")
+	}
+	if !row.holds(withoutObs) {
+		t.Fatal("a row holding ObservedAt must ignore a record without it")
 	}
 	later := metav1.NewTime(again.Add(20 * time.Second))
 	app.Status.ReleaseRollout.AppRestarts = append(app.Status.ReleaseRollout.AppRestarts, appv1alpha1.ReleaseRolloutRestart{StartedAt: later, Instance: "web-7d9c5-x2x7q"})
