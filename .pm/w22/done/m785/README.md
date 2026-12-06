@@ -1,6 +1,6 @@
 # w22 · m785 — A sandbox image import that Render fails with `unsupported_platform`, `missing_boot_tools` or `invalid_image` answers 201 and then fails with that code, as on Render
 
-**Worker:** worker22 **Goal:** an import of an image that cannot run as a sandbox answers as Render's does. The import is accepted (201, `pending`), and the build then reads `failed` with Render's `failureCode` (`unsupported_platform`, `missing_boot_tools` or `invalid_image`) and a `failureReason` that names the problem. Render's SDK `waitUntilReady()` then raises `SandboxImageFailedError` / `ImageFailedError`, where today bex refuses an image with no linux/amd64 variant with a 400 (a plain `ClientError` at `import()`), and imports an image with no `/bin/sh` as `succeeded` so that it fails only when a sandbox starts from it. **Status:** blocked (t001–t003 and t005–t007 done, shipped in `6123a49016`; t009 done, shipped in `d454ce6413`; t004 seen on production except `python:3.13`, which waits for a pin carrying `d454ce6413`; then t008)
+**Worker:** worker22 **Goal:** an import of an image that cannot run as a sandbox answers as Render's does. The import is accepted (201, `pending`), and the build then reads `failed` with Render's `failureCode` (`unsupported_platform`, `missing_boot_tools` or `invalid_image`) and a `failureReason` that names the problem. Render's SDK `waitUntilReady()` then raises `SandboxImageFailedError` / `ImageFailedError`, where today bex refuses an image with no linux/amd64 variant with a 400 (a plain `ClientError` at `import()`), and imports an image with no `/bin/sh` as `succeeded` so that it fails only when a sandbox starts from it. **Status:** done (t001–t003 and t005–t007 shipped in `6123a49016`, t009 in `d454ce6413`; t004 seen on production pins `4216b9728a2c` and `03b4d9db9a16`; closed 2026-12-06)
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | An image without Render's six boot tools fails with `missing_boot_tools`, and one whose layers or config cannot be read fails with `invalid_image` — **DONE** | 2h | t001 |
 | [t003](done/t003.md) | ADR104 § Images, the sandbox-images artifact, ADR018, the SDK checklist and the MCP tool's description say what ships — **DONE** | 30m | t001, t002 |
 | [t009](done/t009.md) | The check reads a large layer to its end across the sandbox registry's 60 s write timeout — **DONE** | 1h | t007 |
-| [t004](t004.md) | On production: an arm64-only image and a distroless image fail with their codes through the pinned CLI and both SDKs | 40m | t003, t009 |
+| [t004](done/t004.md) | On production: an arm64-only image and a distroless image fail with their codes through the pinned CLI and both SDKs — **DONE** | 40m | t003, t009 |
 | [t005](done/t005.md) | Render parity — **DONE** | 25m | t003 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 40m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t004, t007, t009 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t004, t007, t009 |
 
 Total: **9 tasks, about 6h45m**.
 
@@ -89,6 +89,29 @@ Run on production pin `4216b9728a2c` from 17:49 to 18:06 UTC, as the QA user in 
 ## Parked again (2026-12-05, `/loopx w22`)
 
 t009 shipped in `d454ce6413`. What remains of t004 is the `python:3.13` imports, which need production to run the check's resume. So the milestone waits for a pin that carries `d454ce6413`. Then t004 imports `python:3.13` through the CLI with `--wait` at least three times, sees `succeeded` each time, starts a sandbox from one and deletes everything, and t008 closes the milestone. A layer too large for the copy itself is w22/047, not this milestone.
+
+## Unblocked again (2026-12-06, `/loopx w22`)
+
+- **IDs:** w22/m785 t004 (its `python:3.13` leg) and t008.
+- **Source:** verified evidence. Production's pin `03b4d9db9a16` (`e95d07769d`, `chore(deploy): pin platform images to 03b4d9db9a16`, 2026-12-06 00:20 UTC) carries `d454ce6413`: `git merge-base --is-ancestor d454ce6413 03b4d9db9a16` succeeds. bex-api on production runs `bex-operator@sha256:ffd48441…`, the digest that pin names, and its rollout is complete (two pods, 12 to 13 minutes old at 00:38 UTC).
+- **Gate:** none left. The parked gate, ``pin must carry `d454ce6413` ``, holds.
+- **Next:** import `python:3.13` through the pinned CLI with `--wait` at least three times as the QA user in `bex-canary`, see `succeeded` each time and Zot's log for a second GET wherever a layer read was cut, start a sandbox from one, delete everything; then t008. The anaconda3 walk is w22/047's, not this milestone's.
+
+## Production walk, `python:3.13` (t004, 2026-12-06, `/loopx w22`)
+
+Run on production pin `03b4d9db9a16` from 00:40 to 00:47 UTC, as the QA user in `bex-canary`'s Default group (`sbg-dbpugr7bq3ic73c0acmg`), with a run-minted API key (revoked afterwards). The client was the pinned Render CLI (`render-oss/cli` `3b196c743abf`) through a checkout build of `bex`. Every import resolved `python:3.13` to `sha256:def32d6e9780…`, whose largest layer (`54a0408b6d3e…`) is 242,937,372 bytes.
+
+| Import (`--wait`) | Exit | Wall time | Build reads | The check's read of the 243 MB layer (Zot's log) |
+| --- | --- | --- | --- | --- |
+| 1 | 0 | 79 s | `succeeded` | one `GET`, `200`, 36 s, whole |
+| 2 | 0 | 138 s | `succeeded` | `GET` `200` cut at `1m0s` after 227,840,673 bytes, then `GET` `Range: bytes=227840673-242937371` → `206`, 15,096,699 bytes in 5 s |
+| 3 | 0 | 81 s | `succeeded` | one `GET`, `200`, 36 s, whole |
+
+- **t009 seen working.** Import 2 met exactly the cut that failed an import on pin `4216b9728a2c` (Zot's 60 s `writeTimeout`), and the check resumed it from the byte it had reached instead of failing `internal_error`. Every other blob was read once, whole.
+- **A sandbox starts.** `bex sandboxes create --image <import 2's build> --plan 1c-2g --network-policy deny-all` answered `running` in 7 s; `python3 --version` printed `Python 3.13.18`, and `command -v` found `/usr/bin/sh`, `cat`, `mkdir`, `mount` and `umount` under `/usr/bin` and `pivot_root` under `/usr/sbin`.
+- **Cleanup.** The sandbox was stopped and reads `terminated`; the three builds were deleted and each reads `404`. The group lists the same four builds it had before the run, and `sandboxes list` is empty. The key was revoked and the session logged out.
+
+With this, DoD line 2 holds for `python:3.13` on production and line 8 holds as recorded in **Production walk** above.
 
 ## Coordination
 
