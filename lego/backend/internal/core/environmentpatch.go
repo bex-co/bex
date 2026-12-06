@@ -78,6 +78,15 @@ func InvalidEnvVarValueInput(key string) error {
 	)
 }
 
+// InvalidSecretFileContentInput is the refusal shared by every secret-file
+// item write that carries no content: Render's update-secret-files-for-service
+// and servicePOST schemas require [name, content] on each item (w33/m803), so
+// a missing or null content is a 400, never an empty file. Deliberately
+// codeless, as Render's REST answers the same 400 without an errorCode.
+func InvalidSecretFileContentInput(name string) error {
+	return fmt.Errorf("%w: secret file %q needs content", ErrBadRequest, name)
+}
+
 type SecretFilePatch struct {
 	Name     string `json:"name"`
 	FromName string `json:"fromName,omitempty"`

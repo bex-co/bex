@@ -345,7 +345,7 @@ func TestREST_CreateEnvGroupAcceptsInitialContentsAndLinks(t *testing.T) {
 	if !slices.Equal(g.ServiceLinks, []serviceLink{{ID: "web", Name: "web", Type: "web"}}) ||
 		len(g.EnvVars) != 2 || g.EnvVars[0].Key != "GENERATED" || len(g.EnvVars[0].Value) != 44 ||
 		g.EnvVars[1] != (EnvVarView{Key: "LITERAL", Value: "rest", ValueSet: true}) ||
-		!slices.Equal(g.SecretFiles, []SecretFileView{{Name: "rest.txt", Content: "body"}}) {
+		!slices.Equal(g.SecretFiles, []SecretFileView{{Name: "rest.txt", Content: "body", ContentSet: true}}) {
 		t.Fatalf("populated create response: %+v", g)
 	}
 	if got, err := svc.GetEnvGroupVar(testCtx(), g.ID, "LITERAL"); err != nil || got.Value != "rest" {

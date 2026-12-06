@@ -369,6 +369,14 @@ func TestCreateEnvGroupInvalidContentsLeaveZeroSideEffects(t *testing.T) {
 				Name: "shared", EnvVars: []CreateEnvVarInput{{Key: "TOKEN", Value: "secret", GenerateValue: true}},
 			},
 		},
+		{
+			// Render's schema requires content on each item: a missing one is
+			// refused, never stored as an empty file.
+			name: "secret file without content",
+			req: CreateEnvGroupRequest{
+				Name: "shared", SecretFiles: []SecretFileView{{Name: "ca.pem"}},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -390,6 +398,29 @@ func TestCreateEnvGroupInvalidContentsLeaveZeroSideEffects(t *testing.T) {
 				t.Fatalf("invalid contents left projection Secrets: %+v", secrets.Items)
 			}
 		})
+	}
+}
+
+// TestCreateEnvGroupKeepsAnExplicitEmptyFile: an explicit "" is a real empty
+// file on create, and it survives a clone — clone carries presence so the
+// create validation keeps it instead of refusing it as content-less.
+func TestCreateEnvGroupKeepsAnExplicitEmptyFile(t *testing.T) {
+	svc := newService(newFakeStore())
+	source, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{
+		Name: "source", SecretFiles: []SecretFileView{{Name: "empty.txt", ContentSet: true}},
+	})
+	if err != nil {
+		t.Fatalf("create with an explicit empty file: %v", err)
+	}
+	if got, err := svc.GetEnvGroupFile(testCtx(), source.ID, "empty.txt"); err != nil || got.Content != "" {
+		t.Fatalf("created file = %+v, %v; want a stored empty file", got, err)
+	}
+	clone, err := svc.CloneEnvGroup(testCtx(), source.ID, CloneEnvGroupRequest{Name: "copy"})
+	if err != nil {
+		t.Fatalf("clone of a group with an empty file: %v", err)
+	}
+	if got, err := svc.GetEnvGroupFile(testCtx(), clone.ID, "empty.txt"); err != nil || got.Content != "" {
+		t.Fatalf("cloned file = %+v, %v; want the empty file kept", got, err)
 	}
 }
 

@@ -87,7 +87,9 @@ func (s *Service) CloneEnvGroup(ctx context.Context, sourceID string, req CloneE
 		create.EnvVars = append(create.EnvVars, CreateEnvVarInput{Key: key, Value: env[key], ValueSet: true})
 	}
 	for _, name := range core.SortedKeys(files) {
-		create.SecretFiles = append(create.SecretFiles, SecretFileView{Name: name, Content: files[name]})
+		// A stored empty file is a real empty file: it carries presence so the
+		// create validation keeps it instead of refusing it as content-less.
+		create.SecretFiles = append(create.SecretFiles, SecretFileView{Name: name, Content: files[name], ContentSet: true})
 	}
 	return s.createEnvGroupRecorded(targetCtx, "envgroups.CloneEnvGroup", create)
 }

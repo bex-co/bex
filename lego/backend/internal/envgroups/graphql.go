@@ -204,7 +204,12 @@ func createFilesFromArgs(raw any) []SecretFileView {
 		if !ok {
 			continue
 		}
-		files = append(files, SecretFileView{Name: gqlutil.Str(m, "name"), Content: gqlutil.Str(m, "content")})
+		// Presence is tracked, as filePatchesFromArgs does: an explicit "" is
+		// a real empty file, while a missing content is refused by the create
+		// validation. The GraphQL input type already requires content, so this
+		// only states the contract the service enforces.
+		content, contentSet := m["content"].(string)
+		files = append(files, SecretFileView{Name: gqlutil.Str(m, "name"), Content: content, ContentSet: contentSet})
 	}
 	return files
 }
