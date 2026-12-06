@@ -4137,6 +4137,10 @@ func validateTypeSpecificCreate(svcType string, req CreateRequest) error {
 	// The update checks' applicability rules (settings_check.go), so create
 	// refuses — by type, before any unrelated guard — what update refuses.
 	switch {
+	case req.Replicas != 0 && req.buildSource != nil:
+		return refuseScaleType(appv1alpha1.TypeBuildSource)
+	case req.Replicas != 0 && !autoscalingEligible(svcType):
+		return refuseScaleType(svcType)
 	case strings.TrimSpace(req.HealthCheckPath) != "" && !appv1alpha1.TypeHasHTTPHealthCheck(svcType):
 		return errHealthCheckPathNotApplicable(svcType)
 	case strings.TrimSpace(req.PreDeployCommand) != "" && !preDeployCommandApplies(svcType):
@@ -5503,6 +5507,9 @@ func (s *Service) Scale(ctx context.Context, name string, replicas int32) (AppVi
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
+	}
+	if !autoscalingEligible(a.Spec.Type) {
+		return AppView{}, refuseScaleType(a.Spec.Type)
 	}
 	if a.Spec.Disk != nil && replicas > 1 {
 		return AppView{}, fmt.Errorf("%w: a service with a disk cannot run more than one instance; detach the disk first", core.ErrBadRequest)
@@ -7628,6 +7635,13 @@ func refuseAutoscalingType(serviceType string) error {
 	}
 	return fmt.Errorf("%w: a %s cannot use autoscaling; autoscaling is supported on web services, private services and background workers",
 		core.ErrBadRequest, serviceType)
+}
+
+const scaleTypeRefusal = "cannot be scaled"
+
+func refuseScaleType(serviceType string) error {
+	return fmt.Errorf("%w: a %s %s; manual scaling is supported on web services, private services and background workers",
+		core.ErrBadRequest, effectiveType(serviceType), scaleTypeRefusal)
 }
 
 // autoscalingSpec validates a SetAutoscalingRequest and returns the
