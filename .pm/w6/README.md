@@ -214,7 +214,7 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 
 2. **[m794](done/m794/README.md)** — **done 2026-12-06** — Autoscaling bounds enforcement & stuck-transition recovery (7 tasks, ~4h45m).
 3. **[m795](done/m795/README.md)** — **done 2026-12-06** — Save-only compute plan parity for scaling, instance caps, and Free downgrades (7 tasks, ~4h15m).
 4. **[m796](done/m796/README.md)** — **done 2026-12-06** — Refuse manual scale and `numInstances` on non-scalable service types (6 tasks, ~3h45m).
-5. **[232](232.md)** — Render autoscaling target lines on the Compute page's Recent Metrics charts (~45m).
+5. **[232](done/232.md)** — **done 2026-12-06** — Render autoscaling target lines on the Compute page's Recent Metrics charts (~45m).
 
 ## Milestones
 
@@ -475,7 +475,7 @@ These five are correctly filed and correctly blocked — they are not stale and 
 
 ## Inbox
 
-- [ ] **232** — [Render autoscaling target lines on the Compute page's Recent Metrics charts](232.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 5
+- [x] **232** — [Render autoscaling target lines on the Compute page's Recent Metrics charts](done/232.md) (~45m) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-05 (service scaling & autoscaling), filed by `/pmx to w6`, item 5 — **done 2026-12-06:** `ScalingRecentMetrics` queries `memory_target`/`cpu_target` over the shared 48h window, passes `referenceValue` to `SvgLineChart`, and shows `Target N%` beside `Across all instances` when configured; `useAutoscaling` refreshes active target metric reads on save/disable; `scaling-recent-metrics.test.tsx` and `use-autoscaling.test.ts` (revert-verified) plus `cd dashboard && yarn lint && yarn test` pass
 
 - [x] **157** — [ADR018 and ADR082 still call disk growth a restart-bound divergence, though production grew a LUKS disk online](done/157.md) (~45m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-11-20 — done 2026-11-21: four production grows were online with one pod, but `df` showed them 7.5, 46.5 and 63.7 s after the request (14.5 s with the pod nudged), so ADR018 and ADR082 record an open gap and m557 fixes it
 - [x] **158** — [A native service with a root directory runs from `/opt/render/project/src`, not Render's `/opt/render/project/src/<rootDir>`](done/158.md) ← filed by w6/m546 t001, 2026-11-21 — promoted to m558 2026-11-21

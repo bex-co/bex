@@ -19,7 +19,8 @@ import {
   summarizeLimits,
   type LimitSummary,
 } from "@/features/metrics/lib/limit-summary";
-import { hasPoints } from "@/features/metrics/lib/series";
+import { formatMetricValue } from "@/features/metrics/lib/format";
+import { hasPoints, latestValue } from "@/features/metrics/lib/series";
 import { utilizationEmptyReason } from "@/features/metrics/lib/utilization";
 import type { ChartPoint, ChartSeries } from "@/features/metrics/types";
 import type { RangeWindow } from "@/features/metrics/lib/range";
@@ -76,6 +77,11 @@ export function ScalingRecentMetrics({
     ...window,
     skip: !runsInstances,
   });
+  // Autoscale targets (w3/m10, w6/232): a single current-value point, omitted
+  // server-side when autoscaling or that criterion is disabled — latestValue
+  // resolves to null and the target line/label stay hidden.
+  const memoryTarget = useMetrics(serviceId, "memory_target", window);
+  const cpuTarget = useMetrics(serviceId, "cpu_target", window);
   const instances = useMetrics(serviceId, "instance_count", window);
 
   const instancePoints = instances.series[0]?.points ?? [];
@@ -99,6 +105,7 @@ export function ScalingRecentMetrics({
           usage={memory}
           percentage={memoryPercentage}
           limit={summarizeLimits(memoryLimit.series)}
+          target={latestValue(memoryTarget.series)}
           runsInstances={runsInstances}
         />
         <AvgUtilizationSection
@@ -106,6 +113,7 @@ export function ScalingRecentMetrics({
           usage={cpu}
           percentage={cpuPercentage}
           limit={summarizeLimits(cpuLimit.series)}
+          target={latestValue(cpuTarget.series)}
           runsInstances={runsInstances}
         />
         <MetricSection title={t("metrics.totalInstances")} result={instances}>
@@ -155,15 +163,18 @@ function AvgUtilizationSection({
   usage,
   percentage,
   limit,
+  target,
   runsInstances,
 }: {
   title: string;
   usage: UseMetricsResult;
   percentage: UseMetricsResult;
   limit: LimitSummary;
+  target: number | null;
   runsInstances: boolean;
 }) {
   const { t } = useTranslations();
+  const hasTarget = target != null;
   const reason = utilizationEmptyReason({
     percentage: hasPoints(percentage.series),
     usage: hasPoints(usage.series),
@@ -190,15 +201,28 @@ function AvgUtilizationSection({
       title={title}
       result={percentage}
       headerExtra={
-        <span className="text-xs text-muted-foreground">
-          {t("services.scalingMetricsAcross")}
-        </span>
+        <div className="flex items-baseline gap-2">
+          <span className="text-xs text-muted-foreground">
+            {t("services.scalingMetricsAcross")}
+          </span>
+          {hasTarget && (
+            <span className="text-xs text-muted-foreground">
+              {t("metrics.targetLabel", {
+                value: formatMetricValue("percentage", target, t),
+              })}
+            </span>
+          )}
+        </div>
       }
     >
       {loading ? (
         <Skeleton className="h-40 w-full" />
       ) : reason === null ? (
-        <SvgLineChart unit="percentage" series={series} />
+        <SvgLineChart
+          unit="percentage"
+          series={series}
+          referenceValue={target ?? undefined}
+        />
       ) : reason === "no-usage" ? (
         <EmptyChart message={t("services.scalingMetricsEmpty")} />
       ) : reason === "no-limit" ? (

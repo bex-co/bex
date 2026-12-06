@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import {
   RouterProvider,
   createRouter,
@@ -211,5 +211,134 @@ describe("ScalingRecentMetrics utilization empty states", () => {
         "Percentages unavailable — no trustworthy limit for this window",
       ),
     ).toHaveLength(2);
+  });
+});
+
+// w6/232: Recent Metrics on the Compute page overlays configured CPU/memory
+// autoscaling targets onto the 48h utilization charts, matching the Metrics
+// tab's dashed reference line and Target label.
+describe("ScalingRecentMetrics autoscaling target overlays (w6/232)", () => {
+  const EXPECTED_WINDOW = {
+    startTime: "2026-08-21T00:00:00.000Z",
+    endTime: "2026-08-23T00:00:00.000Z",
+    resolutionSeconds: 24 * 60,
+    pollIntervalMs: 0,
+  };
+
+  function sectionFor(title: string): HTMLElement {
+    const heading = screen.getByText(title);
+    return heading.parentElement!.parentElement!;
+  }
+
+  function dashedReferenceLines(container: HTMLElement) {
+    return container.querySelectorAll('svg line[stroke-dasharray="4 3"]');
+  }
+
+  it("queries cpu_target and memory_target over the shared 48h window", async () => {
+    renderPanel(() => emptyResult());
+
+    await screen.findByText("Average Memory Utilization");
+
+    expect(mockUseMetrics).toHaveBeenCalledWith(
+      "app",
+      "memory_target",
+      EXPECTED_WINDOW,
+    );
+    expect(mockUseMetrics).toHaveBeenCalledWith(
+      "app",
+      "cpu_target",
+      EXPECTED_WINDOW,
+    );
+  });
+
+  it("renders dashed target reference lines and Target labels when both criteria are enabled", async () => {
+    renderPanel((metric, percentage) => {
+      if (metric === "memory" && percentage) return withSeries(45, 55);
+      if (metric === "memory") return withSeries(200_000_000, 250_000_000);
+      if (metric === "memory_limit") return withSeries(536_870_912);
+      if (metric === "memory_target") return withSeries(80);
+      if (metric === "cpu" && percentage) return withSeries(35, 50);
+      if (metric === "cpu") return withSeries(0.2, 0.3);
+      if (metric === "cpu_limit") return withSeries(0.5);
+      if (metric === "cpu_target") return withSeries(75);
+      return emptyResult();
+    });
+
+    expect(await screen.findByText("Target 80.0%")).toBeInTheDocument();
+    expect(screen.getByText("Target 75.0%")).toBeInTheDocument();
+
+    const memorySection = sectionFor("Average Memory Utilization");
+    expect(within(memorySection).getByText("Target 80.0%")).toBeInTheDocument();
+    expect(
+      within(memorySection).getByText("Across all instances"),
+    ).toBeInTheDocument();
+    expect(dashedReferenceLines(memorySection)).toHaveLength(1);
+
+    const cpuSection = sectionFor("Average CPU Utilization");
+    expect(within(cpuSection).getByText("Target 75.0%")).toBeInTheDocument();
+    expect(
+      within(cpuSection).getByText("Across all instances"),
+    ).toBeInTheDocument();
+    expect(dashedReferenceLines(cpuSection)).toHaveLength(1);
+  });
+
+  it("renders a target line and label only for the enabled criterion when the other is disabled", async () => {
+    renderPanel((metric, percentage) => {
+      if (metric === "memory" && percentage) return withSeries(45, 55);
+      if (metric === "memory") return withSeries(200_000_000, 250_000_000);
+      if (metric === "memory_limit") return withSeries(536_870_912);
+      if (metric === "cpu" && percentage) return withSeries(40, 50);
+      if (metric === "cpu") return withSeries(0.2, 0.3);
+      if (metric === "cpu_limit") return withSeries(0.5);
+      if (metric === "cpu_target") return withSeries(70);
+      return emptyResult(); // memory_target omitted when memory criterion is disabled
+    });
+
+    expect(await screen.findByText("Target 70.0%")).toBeInTheDocument();
+
+    const cpuSection = sectionFor("Average CPU Utilization");
+    expect(within(cpuSection).getByText("Target 70.0%")).toBeInTheDocument();
+    expect(dashedReferenceLines(cpuSection)).toHaveLength(1);
+
+    const memorySection = sectionFor("Average Memory Utilization");
+    expect(within(memorySection).queryByText(/^Target/)).toBeNull();
+    expect(dashedReferenceLines(memorySection)).toHaveLength(0);
+  });
+
+  it("renders no target line or target label when autoscaling is off", async () => {
+    renderPanel((metric, percentage) => {
+      if (metric === "memory" && percentage) return withSeries(45, 55);
+      if (metric === "memory") return withSeries(200_000_000, 250_000_000);
+      if (metric === "memory_limit") return withSeries(536_870_912);
+      if (metric === "cpu" && percentage) return withSeries(40, 50);
+      if (metric === "cpu") return withSeries(0.2, 0.3);
+      if (metric === "cpu_limit") return withSeries(0.5);
+      return emptyResult(); // cpu_target and memory_target both omitted
+    });
+
+    expect(await screen.findAllByRole("img")).toHaveLength(2);
+    expect(screen.queryByText(/^Target/)).toBeNull();
+    expect(
+      dashedReferenceLines(sectionFor("Average Memory Utilization")),
+    ).toHaveLength(0);
+    expect(
+      dashedReferenceLines(sectionFor("Average CPU Utilization")),
+    ).toHaveLength(0);
+  });
+
+  it("still renders target lines over 48h history when instances are not running", async () => {
+    renderPanel(
+      (metric, percentage) => {
+        if (metric === "cpu" && percentage) return withSeries(40, 60);
+        if (metric === "cpu") return withSeries(0.2, 0.3);
+        if (metric === "cpu_target") return withSeries(70);
+        return emptyResult();
+      },
+      { runsInstances: false },
+    );
+
+    expect(await screen.findByText("Target 70.0%")).toBeInTheDocument();
+    const cpuSection = sectionFor("Average CPU Utilization");
+    expect(dashedReferenceLines(cpuSection)).toHaveLength(1);
   });
 });

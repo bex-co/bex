@@ -1,13 +1,43 @@
 import { useCallback, useState } from "react";
-import { useQuery, useMutation } from "@apollo/client/react";
+import type { ApolloClient } from "@apollo/client";
+import { useApolloClient, useQuery, useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import {
   AutoscalingConfigDocument,
+  MetricsDocument,
   SetAutoscalingDocument,
   DisableAutoscalingDocument,
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
+
+// Refreshes active CPU_TARGET / MEMORY_TARGET reads for this service so the
+// Compute page's Recent Metrics target lines update right after save/disable
+// without waiting for the 24-minute live-range tick (w6/232).
+function refreshAutoscaleTargets(client: ApolloClient, serviceId: string) {
+  const reads = client.refetchQueries({
+    include: [MetricsDocument],
+    onQueryUpdated: (query) => {
+      const q = (
+        query.variables as {
+          query?: {
+            name?: string;
+            filters?: Array<{ field?: string; values?: string[] }>;
+          };
+        }
+      )?.query;
+      return (
+        (q?.name === "CPU_TARGET" || q?.name === "MEMORY_TARGET") &&
+        Boolean(
+          q.filters?.some(
+            (f) => f.field === "RESOURCE" && f.values?.includes(serviceId),
+          ),
+        )
+      );
+    },
+  });
+  void reads.catch(() => undefined);
+}
 
 export interface AutoscalingFormValues {
   minInstances: number;
@@ -36,6 +66,7 @@ export function useAutoscaling(
   { skip = false }: { skip?: boolean } = {},
 ): UseAutoscalingResult {
   const { t } = useTranslations();
+  const client = useApolloClient();
   const [saving, setSaving] = useState(false);
 
   const { data, loading } = useQuery(AutoscalingConfigDocument, {
@@ -64,6 +95,7 @@ export function useAutoscaling(
             { query: AutoscalingConfigDocument, variables: { id: serviceId } },
           ],
         });
+        refreshAutoscaleTargets(client, serviceId);
         toast.success(t("services.scalingSaved"));
         return true;
       } catch (err) {
@@ -73,7 +105,7 @@ export function useAutoscaling(
         setSaving(false);
       }
     },
-    [mutateSet, serviceId, t],
+    [client, mutateSet, serviceId, t],
   );
 
   const disable = useCallback(async () => {
@@ -85,6 +117,7 @@ export function useAutoscaling(
           { query: AutoscalingConfigDocument, variables: { id: serviceId } },
         ],
       });
+      refreshAutoscaleTargets(client, serviceId);
       toast.success(t("services.scalingDisabled"));
       return true;
     } catch (err) {
@@ -93,7 +126,7 @@ export function useAutoscaling(
     } finally {
       setSaving(false);
     }
-  }, [mutateDisable, serviceId, t]);
+  }, [client, mutateDisable, serviceId, t]);
 
   return {
     enabled: cfg?.enabled ?? false,
