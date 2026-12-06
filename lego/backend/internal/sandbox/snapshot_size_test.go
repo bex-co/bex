@@ -22,10 +22,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
@@ -251,5 +253,52 @@ func TestRegistryConfigUsesItsCredentialsProviderPerCall(t *testing.T) {
 	fail = true
 	if _, err := sizer.SnapshotBytes(context.Background(), "tea-a", "os-1"); err == nil || len(seen) != before {
 		t.Errorf("a failing provider must stop the call before it is sent: err %v, %d new requests", err, len(seen)-before)
+	}
+}
+
+// isSnapshotPending is the freeze-first wait's classifier (w3/m807): every
+// registry answer a still-pushing commit job can produce or cure keeps the
+// wait polling, and only a definitive refusal fails it fast. Each cell is a
+// distinct branch of the classifier.
+func TestIsSnapshotPendingClassifiesEveryRegistryAnswer(t *testing.T) {
+	cases := []struct {
+		name  string
+		err   error
+		pause bool
+	}{
+		{"missing tag keeps waiting", fmt.Errorf("x: %w in x", errSnapshotNotReady), true},
+		{"wrapped not-ready keeps waiting", fmt.Errorf("find the builder's snapshot: %w", fmt.Errorf("y: %w in y", errSnapshotNotReady)), true},
+		{"missing repository keeps waiting", &registryError{path: "/v2/x/tags/list", status: http.StatusNotFound}, true},
+		{"wrapped 404 keeps waiting", fmt.Errorf("find the builder's snapshot: %w", &registryError{path: "/v2/x/tags/list", status: http.StatusNotFound}), true},
+		{"throttled registry keeps waiting", &registryError{path: "/v2/x/tags/list", status: http.StatusTooManyRequests}, true},
+		{"failing registry keeps waiting", &registryError{path: "/v2/x/tags/list", status: http.StatusBadGateway}, true},
+		{"unavailable registry keeps waiting", &registryError{path: "/v2/x/tags/list", status: http.StatusServiceUnavailable}, true},
+		{"dropped connection keeps waiting", &url.Error{Op: "Get", URL: "http://zot:5000/v2/x/tags/list", Err: errors.New("connection reset by peer")}, true},
+		{"wrapped transport keeps waiting", fmt.Errorf("registry /v2/x/tags/list: %w", &url.Error{Op: "Get", URL: "http://zot:5000/v2/x/tags/list", Err: errors.New("connection refused")}), true},
+		{"throttled manifest read keeps waiting", &transport.Error{StatusCode: http.StatusTooManyRequests}, true},
+		{"failing manifest read keeps waiting", &transport.Error{StatusCode: http.StatusInternalServerError}, true},
+		{"refused credentials fail fast", errors.New("registry credentials: secret not readable"), false},
+		{"denied repository fails fast", &registryError{path: "/v2/x/tags/list", status: http.StatusForbidden}, false},
+		{"unauthorized registry fails fast", &registryError{path: "/v2/x/tags/list", status: http.StatusUnauthorized}, false},
+		{"rejected request fails fast", &registryError{path: "/v2/x/tags/list", status: http.StatusBadRequest}, false},
+		{"missing manifest after its tag fails fast", &transport.Error{StatusCode: http.StatusNotFound}, false},
+		{"denied manifest fails fast", &transport.Error{StatusCode: http.StatusForbidden}, false},
+		{"malformed tags fail fast", errors.New("registry tags of x: bad response"), false},
+	}
+	waits, refusals := 0, 0
+	for _, tc := range cases {
+		if got := isSnapshotPending(tc.err); got != tc.pause {
+			t.Errorf("%s: isSnapshotPending = %v, want %v", tc.name, got, tc.pause)
+		} else if tc.pause {
+			waits++
+		} else {
+			refusals++
+		}
+	}
+	if waits != 11 {
+		t.Fatalf("only %d of 11 waiting branches were hit", waits)
+	}
+	if refusals != 7 {
+		t.Fatalf("only %d of 7 refusal branches were hit", refusals)
 	}
 }
