@@ -119,14 +119,19 @@ func statusFailure(what string, status int, header http.Header) error {
 	if status != http.StatusTooManyRequests && status < 500 {
 		return &RefusedError{Status: status, err: err}
 	}
-	retryAfter := time.Duration(0)
+	return &TransientError{Status: status, RetryAfter: retryAfter(header), err: err}
+}
+
+// retryAfter is the registry's Retry-After answer in seconds, as an HTTP
+// date, or zero when it named none.
+func retryAfter(header http.Header) time.Duration {
 	value := strings.TrimSpace(header.Get("Retry-After"))
 	if seconds, perr := strconv.Atoi(value); perr == nil && seconds > 0 {
-		retryAfter = time.Duration(seconds) * time.Second
+		return time.Duration(seconds) * time.Second
 	} else if at, perr := http.ParseTime(value); perr == nil {
-		retryAfter = max(time.Until(at), 0)
+		return max(time.Until(at), 0)
 	}
-	return &TransientError{Status: status, RetryAfter: retryAfter, err: err}
+	return time.Duration(0)
 }
 
 var imageDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)

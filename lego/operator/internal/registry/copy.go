@@ -120,5 +120,5 @@ func (m *manifestRequester) mountBlob(srcRepo, dstRepo, digest string) error {
 	if location := resp.header.Get("Location"); resp.status == http.StatusAccepted && strings.HasPrefix(location, "/v2/") {
 		_, _ = m.do(http.MethodDelete, location, "", nil)
 	}
-	return fmt.Errorf("mount blob %s from %s into %s: status %d: %s", digest, srcRepo, dstRepo, resp.status, resp.body)
+	return copyStatusError(resp.status, resp.header, fmt.Errorf("mount blob %s from %s into %s: status %d: %s", digest, srcRepo, dstRepo, resp.status, resp.body))
 }
