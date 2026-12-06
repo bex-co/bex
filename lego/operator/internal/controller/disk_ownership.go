@@ -244,7 +244,7 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 			return authErr
 		}
 		if !ready {
-			return registry.NewTransientError(errors.New("image registry credential is not active yet"), 0)
+			return errRegistryCredentialPending
 		}
 		user, err = registry.ReadImageUser(ctx, r.HTTPClient, r.Registry, appIdentity(app).Repo(), reference, authorization)
 	} else if credentials, external, extErr := r.externalImageCredentials(ctx, app, image); extErr != nil {

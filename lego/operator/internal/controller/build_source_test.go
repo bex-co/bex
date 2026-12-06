@@ -18,23 +18,30 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/bex-co/bex/lego/operator/internal/registry"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -122,35 +129,11 @@ func TestLinkedServiceRunsAnExternalImage(t *testing.T) {
 // under the same digest, and the service runs that copy; selecting another
 // build is a new release.
 func TestLinkedServiceDeploysACopyOfThePlatformBuild(t *testing.T) {
-	var mu sync.Mutex
-	manifests := map[string]string{
+	reg := &linkRegistry{manifests: map[string]string{
 		appIdentity(carrierApp("")).Repo() + "@" + digestA: `{"config":{"digest":"` + digestCfg + `"},"layers":[]}`,
 		appIdentity(carrierApp("")).Repo() + "@" + digestB: `{"config":{"digest":"` + digestCfg + `"},"layers":[]}`,
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		path := strings.TrimPrefix(req.URL.Path, "/v2/")
-		switch {
-		case strings.HasSuffix(path, "/blobs/uploads/"):
-			w.WriteHeader(http.StatusCreated)
-		case strings.Contains(path, "/manifests/") && req.Method == http.MethodGet:
-			repo, ref, _ := strings.Cut(path, "/manifests/")
-			body, ok := manifests[repo+"@"+ref]
-			if !ok {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			_, _ = io.WriteString(w, body)
-		case strings.Contains(path, "/manifests/") && req.Method == http.MethodPut:
-			repo, ref, _ := strings.Cut(path, "/manifests/")
-			body, _ := io.ReadAll(req.Body)
-			manifests[repo+"@"+ref] = string(body)
-			w.WriteHeader(http.StatusCreated)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
+	}}
+	srv := httptest.NewServer(reg)
 	defer srv.Close()
 	host := strings.TrimPrefix(srv.URL, "http://")
 
@@ -164,10 +147,7 @@ func TestLinkedServiceDeploysACopyOfThePlatformBuild(t *testing.T) {
 	if got, want := deploymentImage(t, cl, nn), host+"/"+own+"@"+digestA; got != want {
 		t.Fatalf("Deployment image = %q, want the copy %q", got, want)
 	}
-	mu.Lock()
-	_, copied := manifests[own+"@"+digestA]
-	_, tagged := manifests[own+"@"+linkedBuildTagPrefix+strings.Repeat("a", 12)]
-	mu.Unlock()
+	copied, tagged := reg.holds(own+"@"+digestA), reg.holds(own+"@"+linkedBuildTagPrefix+strings.Repeat("a", 12))
 	if !copied || !tagged {
 		t.Fatalf("the build was not copied (%v) and tagged (%v) into %s", copied, tagged, own)
 	}
@@ -184,6 +164,47 @@ func TestLinkedServiceDeploysACopyOfThePlatformBuild(t *testing.T) {
 }
 
 var digestCfg = "sha256:" + strings.Repeat("c", 64)
+
+// linkRegistry is a registry a linked service's build is copied through: it
+// serves manifests ("<repo>@<ref>") and blobs ("<repo>/blobs/<digest>"),
+// accepts blob mounts and manifest pushes, and answers 401 to what deny names.
+type linkRegistry struct {
+	mu        sync.Mutex
+	manifests map[string]string
+	blobs     map[string]string
+	deny      func(*http.Request) bool
+}
+
+func (g *linkRegistry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	path := strings.TrimPrefix(req.URL.Path, "/v2/")
+	repo, ref, manifest := strings.Cut(path, "/manifests/")
+	blob, isBlob := g.blobs[path]
+	switch {
+	case g.deny != nil && g.deny(req):
+		w.WriteHeader(http.StatusUnauthorized)
+	case strings.HasSuffix(path, "/blobs/uploads/"):
+		w.WriteHeader(http.StatusCreated)
+	case isBlob:
+		_, _ = io.WriteString(w, blob)
+	case manifest && req.Method == http.MethodPut:
+		body, _ := io.ReadAll(req.Body)
+		g.manifests[repo+"@"+ref] = string(body)
+		w.WriteHeader(http.StatusCreated)
+	case manifest && g.manifests[repo+"@"+ref] != "":
+		_, _ = io.WriteString(w, g.manifests[repo+"@"+ref])
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (g *linkRegistry) holds(key string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.manifests[key]
+	return ok
+}
 
 // A link is checked against its carrier before anything is copied with the
 // builder's credential: an image outside the carrier's repository (another
@@ -447,5 +468,75 @@ func TestLinkedSourcePullSecretSkipsPlatformBuildsAndMissingSources(t *testing.T
 	base := []corev1.LocalObjectReference{{Name: "own"}}
 	if got := r.withLinkedSourcePullSecret(t.Context(), orphan, "ghcr.io/acme/private:1", base); !localObjectReferencesEqual(got, base) {
 		t.Fatalf("a missing source changed the pull secrets: %v", got)
+	}
+}
+
+// w1/215: a web service linked to a git build source reads its image's port
+// from its own repository in the pass that mints its per-App registry
+// credential. While the registry has not loaded that credential, the first
+// deploy waits and re-probes it shortly, instead of failing with "image
+// registry credential is not active yet"; once it is active, the deploy goes
+// live.
+func TestLinkedServiceFirstDeployWaitsForItsRegistryCredential(t *testing.T) {
+	config := `{"architecture":"amd64","os":"linux","config":{"ExposedPorts":{"3000/tcp":{}}}}`
+	configDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(config)))
+	manifest := fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"digest":%q},"layers":[]}`, configDigest)
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(manifest)))
+
+	carrier := carrierApp("")
+	app := activeApp("tea-bsrc")
+	app.Spec.Image = ""
+	app.Spec.PortMode = appv1alpha1.PortModeWebImageConfiguredV1
+	src, own, user := appIdentity(carrier).Repo(), appIdentity(app).Repo(), appIdentity(app).ZotUsername()
+
+	var active atomic.Bool
+	srv := httptest.NewServer(&linkRegistry{
+		manifests: map[string]string{src + "@" + digest: manifest},
+		blobs:     map[string]string{own + "/blobs/" + configDigest: config},
+		deny: func(req *http.Request) bool { // zot has not loaded the credential yet
+			name, _, ok := req.BasicAuth()
+			return ok && name == user && !active.Load()
+		},
+	})
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	app.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "src", Image: host + "/" + src + ":gen-1@" + digest}
+
+	htpasswd := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "zot-htpasswd", Namespace: "zot"}, Data: map[string][]byte{"htpasswd": {}}}
+	r, cl, nn := buildSourceReconciler(t, app, carrier, htpasswd)
+	r.Registry, r.HTTPClient = host, srv.Client()
+	r.PerAppRegistry = &registry.Creds{
+		Client: cl, ZotNamespace: "zot", HTPasswdName: "zot-htpasswd", ConfigName: "zot-config",
+		Registry: host, HTTPClient: srv.Client(), ActivationGrace: time.Hour,
+	}
+
+	var res reconcile.Result
+	for range 3 {
+		var err error
+		if res, err = r.Reconcile(t.Context(), reconcile.Request{NamespacedName: nn}); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+	}
+	waiting := liveApp(t, cl, nn)
+	if waiting.Status.Phase != appv1alpha1.PhaseDeploying || waiting.Status.RegistryWait == nil {
+		t.Fatalf("phase %q registryWait %+v (Ready %+v), want a bounded Deploying wait for the credential",
+			waiting.Status.Phase, waiting.Status.RegistryWait, meta.FindStatusCondition(waiting.Status.Conditions, appv1alpha1.ConditionReady))
+	}
+	if res.RequeueAfter <= 0 || res.RequeueAfter > registryCredsPendingRequeue {
+		t.Fatalf("requeue %v, want the credential re-probed within %v", res.RequeueAfter, registryCredsPendingRequeue)
+	}
+	if err := cl.Get(t.Context(), nn, &appsv1.Deployment{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("a Deployment rolled before the credential was active (err %v)", err)
+	}
+
+	active.Store(true)
+	reconcileTwice(t, r, nn)
+	if got, want := deploymentImage(t, cl, nn), host+"/"+own+"@"+digest; got != want {
+		t.Fatalf("Deployment image = %q, want the copy %q", got, want)
+	}
+	setDeploymentStatus(t, cl, nn, statusRolledOut)
+	reconcileTwice(t, r, nn)
+	if live := liveApp(t, cl, nn); live.Status.Phase != appv1alpha1.PhaseRunning || live.Status.ActiveRevision == "" || live.Status.RegistryWait != nil {
+		t.Fatalf("phase %q activeRevision %q registryWait %+v, want the first deploy live", live.Status.Phase, live.Status.ActiveRevision, live.Status.RegistryWait)
 	}
 }

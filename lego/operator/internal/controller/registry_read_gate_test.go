@@ -419,6 +419,7 @@ func TestRegistryWaitExpiresAtTheRolloutBudget(t *testing.T) {
 		{"a failed read within the budget", app(3), transient, budget - time.Second, false},
 		{"a failed read at the budget", app(3), transient, budget, true},
 		{"a turned-away read past the budget", app(3), busy, budget + time.Minute, true},
+		{"a credential not active yet at the budget", app(3), errRegistryCredentialPending, budget, true},
 		{"a refusal past the budget", app(3), &registry.RefusedError{Status: http.StatusNotFound}, 2 * budget, false},
 		{"a success past the budget", app(3), nil, 2 * budget, false},
 		{"another release's wait", app(2), transient, 2 * budget, false},

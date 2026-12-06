@@ -126,12 +126,9 @@ func (r *AppReconciler) verifiedLinkedImage(ctx context.Context, app *appv1alpha
 // copy is also tagged, so registry retention (which reaps untagged manifests)
 // keeps it while the release has not served yet.
 func (r *AppReconciler) copyLinkedBuild(ctx context.Context, app *appv1alpha1.App, image linkedImage) error {
-	authHdr, ready, err := r.builderAuthHeader(ctx, app)
+	authHdr, err := r.builderAuthHeader(ctx, app)
 	if err != nil {
 		return err
-	}
-	if !ready {
-		return fmt.Errorf("the registry credential is not active yet")
 	}
 	tag := linkedBuildTagPrefix + strings.TrimPrefix(image.digest, "sha256:")[:12]
 	return registry.CopyManifest(ctx, r.HTTPClient, r.Registry, image.copyFrom, appIdentity(app).Repo(), image.digest, tag, authHdr)

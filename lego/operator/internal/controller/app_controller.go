@@ -9912,26 +9912,28 @@ func (r *AppReconciler) registryAuthHeader(ctx context.Context, app *appv1alpha1
 		return header, true, nil
 	}
 
-	return r.builderAuthHeader(ctx, app)
+	header, err := r.builderAuthHeader(ctx, app)
+	return header, err == nil, err
 }
 
 // builderAuthHeader is the platform builder's credential — the shared push
 // Secret in app's build namespace — or anonymous when none is configured.
-func (r *AppReconciler) builderAuthHeader(ctx context.Context, app *appv1alpha1.App) (string, bool, error) {
+// Unlike a per-App credential, it is never pending activation.
+func (r *AppReconciler) builderAuthHeader(ctx context.Context, app *appv1alpha1.App) (string, error) {
 	if r.RegistryPushSecret == "" {
-		return "", true, nil
+		return "", nil
 	}
 	ns := r.buildNamespace(app.Namespace)
 	cl := r.buildPlaneClient()
 	var sec corev1.Secret
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: r.RegistryPushSecret}, &sec); err != nil {
-		return "", false, fmt.Errorf("read configured push Secret %s/%s: %w", ns, r.RegistryPushSecret, err)
+		return "", fmt.Errorf("read configured push Secret %s/%s: %w", ns, r.RegistryPushSecret, err)
 	}
 	header, err := dockerConfigAuthHeader(sec.Data, r.Registry)
 	if err != nil {
-		return "", false, fmt.Errorf("push Secret %s/%s: %w", ns, r.RegistryPushSecret, err)
+		return "", fmt.Errorf("push Secret %s/%s: %w", ns, r.RegistryPushSecret, err)
 	}
-	return header, true, nil
+	return header, nil
 }
 
 func dockerConfigAuthHeader(secretData map[string][]byte, registryHost string) (string, error) {

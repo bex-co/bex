@@ -294,7 +294,7 @@ func (r *AppReconciler) resolveImageNetworkWithUser(ctx context.Context, app *ap
 			return "", 0, "", false, err
 		}
 		if !ready {
-			return "", 0, "", false, fmt.Errorf("image registry credential is not active yet")
+			return "", 0, "", false, errRegistryCredentialPending
 		}
 		var err2 error
 		metadata, err2 = registry.ReadImageConfig(ctx, r.HTTPClient, r.Registry, appIdentity(app).Repo(), reference, authorization)
@@ -781,6 +781,12 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 		reason, msg = reasonImageRegistryRateLimited, imageRegistryRateLimitedMessage
 	}
 	r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reason, msg, startRegistryWait(app, now))
+	// A credential the registry has not loaded yet is no failure of the
+	// registry's: it is re-probed as often as the pull-credential gate does
+	// (awaitRegistryCredActive), as its activation takes seconds.
+	if errors.Is(err, errRegistryCredentialPending) {
+		return ctrl.Result{RequeueAfter: min(registryCredsPendingRequeue, registryWaitLeft(app, now))}, true
+	}
 	// Consecutive failures of one App back off, 30 s doubling to 5 minutes,
 	// whatever the registry's own Retry-After asks for within that range.
 	failures := r.registryReads().appFailed(app.Namespace + "/" + app.Name)
@@ -790,6 +796,14 @@ func (r *AppReconciler) imageRegistryWait(ctx context.Context, app *appv1alpha1.
 // registryWaitBound is how long a release waits on a registry that fails or
 // turns away its image metadata read: the deploy's rollout budget.
 const registryWaitBound = time.Duration(rolloutBudgetSeconds) * time.Second
+
+// errRegistryCredentialPending is a read of the App's own repository that
+// cannot start yet: the per-App credential is minted but the registry has not
+// loaded it (registryAuthHeader's ready=false). A service linked to a build
+// source reads its image in the pass that mints that credential, so its first
+// deploy meets this; it waits like any transient read (imageRegistryWait),
+// failing only once registryWaitBound passes (w1/215).
+var errRegistryCredentialPending = registry.NewTransientError(errors.New("image registry credential is not active yet"), 0)
 
 // startRegistryWait records when the current release's registry wait began,
 // and reports whether status changed. It is the wait's own start, not the

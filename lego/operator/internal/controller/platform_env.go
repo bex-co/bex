@@ -18,7 +18,6 @@ package controller
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -129,7 +128,7 @@ func (r *AppReconciler) readImageLabels(ctx context.Context, app *appv1alpha1.Ap
 		return nil, err
 	}
 	if !ready {
-		return nil, fmt.Errorf("image registry credential is not active yet")
+		return nil, errRegistryCredentialPending
 	}
 	return registry.ReadImageLabels(ctx, r.HTTPClient, r.Registry, appIdentity(app).Repo(), reference, authorization)
 }
