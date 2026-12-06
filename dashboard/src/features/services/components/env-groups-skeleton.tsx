@@ -4,13 +4,24 @@ import {
   ReservedButton,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
-import { Skeleton } from "@/common/components/ui/skeleton";
+import { buttonVariants } from "@/common/components/ui/button";
+import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
+import {
+  TOUCH_TARGET_HEIGHT,
+  TOUCH_TARGET_MIN_HEIGHT,
+} from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
+import {
+  LINK_CHOICE_FACE_CLASS,
+  LINK_CHOICE_FACE_SIZE_CLASS,
+  LINK_CHOICE_LABEL_CLASS,
+  LINK_CHOICE_TRIGGER_CLASS,
+} from "@/features/env-groups/lib/link-choice-classes";
 import {
   defaultDeployChoice,
   deployChoices,
+  type DeployChoiceTarget,
 } from "@/features/services/lib/deploy-choices";
 
 /**
@@ -21,9 +32,13 @@ import {
 export const ENV_GROUPS_LISTS_CLASS = "space-y-6";
 export const ENV_GROUPS_SECTION_CLASS = "space-y-2";
 export const ENV_GROUP_LIST_CLASS = "divide-y rounded-md border px-4";
-/** A group's row: its name beside its Link or Unlink, its keys under both. */
+/**
+ * A group's row: its name beside its Link or Unlink, its keys under both. The
+ * control takes at most two thirds of the row, so on a phone a long Link face
+ * wraps beside the name instead of pushing the page sideways (w1/213).
+ */
 export const ENV_GROUP_ROW_CLASS =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 py-4";
+  "grid grid-cols-[minmax(0,1fr)_fit-content(66%)] items-start gap-x-3 gap-y-2 py-4";
 /** A service's row: the name and its Linked badge, wrapping before the
  *  control does. */
 export const ENV_GROUP_NAME_CLASS =
@@ -58,6 +73,65 @@ function LinkedBadge() {
 }
 
 /**
+ * The service a loading row's Link control is drawn for: one built from its
+ * own repository with Auto-Deploy on, Render's default for a Git-backed
+ * service, whose Link starts on "Link, rebuild, and deploy" (w4/m740).
+ */
+const REPRESENTATIVE_SERVICE: DeployChoiceTarget = {
+  kind: "service",
+  type: "web_service",
+  repo: "repository",
+  autoDeploy: true,
+};
+
+/**
+ * A group's Link control as it loads: the split button's face, with the words
+ * target's Link starts on laid out invisibly in the ready face's classes, so
+ * they wrap where the ready ones do (w1/213), and its menu button. A
+ * service's rows add the touch rule's floor, which its ready buttons take.
+ */
+function ReservedLinkControl({
+  target,
+  touch = false,
+}: {
+  target: DeployChoiceTarget;
+  touch?: boolean;
+}) {
+  const { t } = useTranslations();
+  const choices = deployChoices(target, "link");
+  const faceKey =
+    choices.find((choice) => choice.id === defaultDeployChoice(target, choices))
+      ?.labelKey ?? "services.envGroupLink";
+  const floor = touch ? TOUCH_TARGET_MIN_HEIGHT : undefined;
+  return (
+    <div className="flex">
+      <span className="relative flex min-w-0 flex-1">
+        <span
+          className={cn(
+            buttonVariants({ variant: "outline", size: "sm" }),
+            LINK_CHOICE_FACE_CLASS,
+            LINK_CHOICE_FACE_SIZE_CLASS.sm,
+            floor,
+            "invisible",
+          )}
+        >
+          <Link2 />
+          <span className={LINK_CHOICE_LABEL_CLASS}>{t(faceKey)}</span>
+        </span>
+        <SkeletonSpan />
+      </span>
+      <ReservedButton
+        variant="outline"
+        size="sm"
+        className={cn(LINK_CHOICE_TRIGGER_CLASS, "border-l-0", floor)}
+      >
+        <ChevronDown />
+      </ReservedButton>
+    </div>
+  );
+}
+
+/**
  * One group's row as it loads, in the ready row's geometry: a service's
  * `EnvGroupItem` or a build source's `BuildSourceEnvGroupRow`, linked (with
  * its badge and Unlink) or to link.
@@ -75,8 +149,13 @@ function EnvGroupRowSkeleton({
       <div data-env-group-row-skeleton="" className={ENV_GROUP_ROW_CLASS}>
         <div className={ENV_GROUP_NAME_CLASS}>
           {/* The name's link: 24 px, and a 44 px target by the touch rule. */}
-          <span className="flex min-h-6 min-w-0 items-center max-lg:min-h-11 pointer-coarse:min-h-11">
-            <span className="relative text-sm font-medium whitespace-nowrap">
+          <span
+            className={cn(
+              "flex min-h-6 min-w-0 items-center",
+              TOUCH_TARGET_MIN_HEIGHT,
+            )}
+          >
+            <span className="relative text-sm font-medium break-all">
               <ReservedText>{REPRESENTATIVE_GROUP_NAME}</ReservedText>
             </span>
           </span>
@@ -93,21 +172,13 @@ function EnvGroupRowSkeleton({
               {t("services.envGroupUnlink")}
             </ReservedButton>
           ) : (
-            // The Link control's face depends on the service; the row keeps
-            // one line whatever its width.
-            <Skeleton className={cn("h-8 w-24", TOUCH_TARGET_HEIGHT)} />
+            <ReservedLinkControl target={REPRESENTATIVE_SERVICE} touch />
           )}
         </div>
         <Skeleton className={cn("col-span-2", KEYS_BAR_CLASS)} />
       </div>
     );
   }
-  // A build source's Link control starts on "Link only" (w4/m740).
-  const target = { kind: "buildSource" } as const;
-  const choices = deployChoices(target, "link");
-  const faceKey =
-    choices.find((choice) => choice.id === defaultDeployChoice(target, choices))
-      ?.labelKey ?? "services.envGroupLink";
   return (
     <div data-env-group-row-skeleton="" className={ENV_GROUP_ROW_CLASS}>
       <div className={BUILD_SOURCE_GROUP_DETAILS_CLASS}>
@@ -125,19 +196,8 @@ function EnvGroupRowSkeleton({
           {t("services.envGroupUnlink")}
         </ReservedButton>
       ) : (
-        <div className="flex">
-          <ReservedButton variant="outline" size="sm">
-            <Link2 />
-            {t(faceKey)}
-          </ReservedButton>
-          <ReservedButton
-            variant="outline"
-            size="sm"
-            className="border-l-0 px-2"
-          >
-            <ChevronDown />
-          </ReservedButton>
-        </div>
+        // A build source's Link control starts on "Link only" (w4/m740).
+        <ReservedLinkControl target={{ kind: "buildSource" }} />
       )}
     </div>
   );

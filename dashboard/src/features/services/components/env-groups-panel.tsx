@@ -628,10 +628,11 @@ function EnvGroupItem({
     <li className={ENV_GROUP_ROW_CLASS}>
       <div className="contents">
         <div className={ENV_GROUP_NAME_CLASS}>
+          {/* A long name breaks inside its column, beside the control. */}
           <Button
             asChild
             variant="link"
-            className="h-auto min-h-6 min-w-0 justify-start p-0 font-medium"
+            className="h-auto min-h-6 min-w-0 shrink justify-start p-0 font-medium whitespace-normal"
           >
             <a href={`/env-groups/${group.id}`}>
               <span className="break-all">{group.name}</span>

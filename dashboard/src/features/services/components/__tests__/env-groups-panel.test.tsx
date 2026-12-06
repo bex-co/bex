@@ -387,6 +387,37 @@ describe("EnvGroupsPanel", () => {
       ]);
     });
 
+    // A phone leaves the row less than a long choice needs ("Vincular,
+    // refazer o build e fazer deploy"), so the face's words wrap inside it,
+    // as the Environment save button's do (w1/m700), instead of pushing the
+    // page sideways (w1/213).
+    it("wraps a long choice inside its face, beside its menu button", () => {
+      serviceKind.autoDeploy = true;
+      oneGroup();
+      render(<EnvGroupsPanel serviceId="web" />);
+
+      const face = screen.getByRole("button", {
+        name: "Link, rebuild, and deploy: shared",
+      });
+      expect(face).toHaveClass("h-auto", "min-w-0", "whitespace-normal");
+      expect(face).not.toHaveClass("whitespace-nowrap");
+      // The menu button sits beside the face and grows with it.
+      const menu = screen.getByRole("button", {
+        name: "More ways to link shared",
+      });
+      expect(menu.parentElement).toBe(face.parentElement);
+      expect(menu).toHaveClass("h-auto");
+      // The control takes at most two thirds of the row, and the group's
+      // name breaks in the rest.
+      expect(face.closest("li")).toHaveClass(
+        "grid-cols-[minmax(0,1fr)_fit-content(66%)]",
+      );
+      expect(screen.getByRole("link", { name: "shared" })).toHaveClass(
+        "shrink",
+        "whitespace-normal",
+      );
+    });
+
     it("gives a suspended service one plain Link, which links only", async () => {
       serviceKind.suspended = true;
       serviceKind.autoDeploy = true;
@@ -636,6 +667,31 @@ describe("EnvGroupsPanel loading lists (w1/210)", () => {
       names: rows.map((row) => row.children[0].children[0].className),
       actions: rows.map((row) => row.children[1].className),
     }).toEqual(loading);
+  });
+
+  // The row to link reserves the face of a repository-built service with
+  // Auto-Deploy on, in the ready face's classes, so its words wrap on a phone
+  // where the ready ones do (w1/213).
+  it("reserves the Link face in the ready face's classes", () => {
+    const { lists, unmount } = loadingLists();
+    const toLink = lists!.querySelectorAll<HTMLElement>(
+      "[data-env-group-row-skeleton]",
+    )[1];
+    const label = within(toLink).getByText("Link, rebuild, and deploy");
+    const reserved = {
+      label: label.className,
+      face: [...label.parentElement!.classList],
+    };
+    unmount();
+
+    serviceKind.autoDeploy = true;
+    mockUseEnvGroups.mockReturnValue(groupsResult([group("available", [])]));
+    render(<EnvGroupsPanel serviceId="web" />);
+    const face = screen.getByRole("button", {
+      name: "Link, rebuild, and deploy: available",
+    });
+    expect(reserved.label).toBe(face.querySelector("span")!.className);
+    expect(reserved.face).toEqual(expect.arrayContaining([...face.classList]));
   });
 
   it("reserves the badge and Unlink in the page's language", async () => {

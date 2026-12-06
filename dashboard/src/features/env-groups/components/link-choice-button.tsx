@@ -18,6 +18,12 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import type { LinkChoice } from "@/features/env-groups/hooks/use-env-groups";
+import {
+  LINK_CHOICE_FACE_CLASS,
+  LINK_CHOICE_FACE_SIZE_CLASS,
+  LINK_CHOICE_LABEL_CLASS,
+  LINK_CHOICE_TRIGGER_CLASS,
+} from "@/features/env-groups/lib/link-choice-classes";
 import { DeployChoiceIcon } from "@/features/services/components/deploy-choice-icon";
 import {
   defaultDeployChoice,
@@ -88,7 +94,11 @@ export function LinkChoiceButton({
         choice: face,
         name: groupName,
       })}
-      className={choices.length === 0 ? className : "flex-1 rounded-r-none"}
+      className={
+        choices.length === 0
+          ? className
+          : cn(LINK_CHOICE_FACE_CLASS, LINK_CHOICE_FACE_SIZE_CLASS[size])
+      }
       onClick={() => pick(current)}
     >
       {busy ? (
@@ -98,7 +108,7 @@ export function LinkChoiceButton({
       ) : (
         <Link2Off aria-hidden="true" />
       )}
-      {face}
+      <span className={LINK_CHOICE_LABEL_CLASS}>{face}</span>
     </Button>
   );
   if (choices.length === 0) return faceButton;
@@ -119,7 +129,7 @@ export function LinkChoiceButton({
               { name: groupName },
             )}
             className={cn(
-              "rounded-l-none px-2",
+              LINK_CHOICE_TRIGGER_CLASS,
               variant === "outline" ? "border-l-0" : "border-l border-white/30",
             )}
           >

@@ -5,4 +5,8 @@
  * for one carries these classes, so the swap to the ready control holds.
  */
 export const TOUCH_TARGET_HEIGHT = "max-lg:h-11 pointer-coarse:h-11";
+/** The same floor for a bar whose ready control may grow past it, such as a
+ *  button whose words wrap. */
+export const TOUCH_TARGET_MIN_HEIGHT =
+  "max-lg:min-h-11 pointer-coarse:min-h-11";
 export const TOUCH_TARGET_SIZE = "max-lg:size-11 pointer-coarse:size-11";
