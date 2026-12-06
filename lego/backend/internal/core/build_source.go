@@ -37,6 +37,17 @@ func IsBuildSource(app *appv1alpha1.App) bool {
 	return app.Spec.Type == appv1alpha1.TypeBuildSource
 }
 
+// IsRegionlessApp reports whether a is a global resource with no Render region:
+// a static site (served from the global CDN) or an image-backed Build Source
+// (region-independent per ADR097 §7). Git-backed Build Sources and all regional
+// service types return false.
+func IsRegionlessApp(a *appv1alpha1.App) bool {
+	if a == nil {
+		return false
+	}
+	return a.Spec.Type == appv1alpha1.TypeStaticSite || (IsBuildSource(a) && a.Spec.Repo == "")
+}
+
 // ServiceApps drops build source carriers from items, in place.
 func ServiceApps(items []appv1alpha1.App) []appv1alpha1.App {
 	out := items[:0]

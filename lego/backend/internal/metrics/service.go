@@ -1796,9 +1796,12 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 		seen[key] = struct{}{}
 		targets = append(targets, t)
 	}
-	regions := make([]string, len(targets))
-	for i, t := range targets {
-		regions[i] = t.region
+	regions := make([]string, 0, len(targets))
+	for _, t := range targets {
+		if core.IsRegionlessApp(t.app) {
+			continue
+		}
+		regions = append(regions, t.region)
 	}
 	if err := savedsearch.SameRegion(regions); err != nil {
 		return nil, err
@@ -2061,9 +2064,12 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 		seenApp[key] = struct{}{}
 		resolved = append(resolved, app)
 	}
-	regions := make([]string, len(resolved))
-	for i, app := range resolved {
-		regions[i] = resourcemeta.ResourceRegion(app)
+	regions := make([]string, 0, len(resolved))
+	for _, app := range resolved {
+		if core.IsRegionlessApp(app) {
+			continue
+		}
+		regions = append(regions, resourcemeta.ResourceRegion(app))
 	}
 	if err := savedsearch.SameRegion(regions); err != nil {
 		return nil, err

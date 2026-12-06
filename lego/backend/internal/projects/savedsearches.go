@@ -29,6 +29,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // savedSearchStore is the optional store capability behind a project's
@@ -455,10 +456,10 @@ func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environm
 // their views. Without ServiceRegions every service reads as the region an
 // unstamped resource is in.
 func (s *Service) stampServiceRegions(ctx context.Context, tenantID string, resources []savedsearch.Resource) error {
-	isService := func(r savedsearch.Resource) bool {
-		return r.Type != savedsearch.KindPostgres && r.Type != savedsearch.KindKeyValue
+	isRegionalService := func(r savedsearch.Resource) bool {
+		return r.Type != savedsearch.KindPostgres && r.Type != savedsearch.KindKeyValue && r.Type != appv1alpha1.TypeStaticSite
 	}
-	if s.ServiceRegions == nil || !slices.ContainsFunc(resources, isService) {
+	if s.ServiceRegions == nil || !slices.ContainsFunc(resources, isRegionalService) {
 		return nil
 	}
 	regions, err := s.ServiceRegions.ServiceRegions(ctx, tenantID)
@@ -466,7 +467,7 @@ func (s *Service) stampServiceRegions(ctx context.Context, tenantID string, reso
 		return err
 	}
 	for i := range resources {
-		if isService(resources[i]) {
+		if isRegionalService(resources[i]) {
 			resources[i].Region = regions[resources[i].ID]
 		}
 	}

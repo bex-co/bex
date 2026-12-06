@@ -17,6 +17,7 @@ limitations under the License.
 package metrics
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -91,6 +92,38 @@ func keepActiveConnectionsResource(r savedsearch.Resource) bool {
 	return r.Type == savedsearch.KindPostgres || r.Type == savedsearch.KindKeyValue
 }
 
+// metricResourcePredicate reports whether a resource in a project or
+// environment scope applies to metricType (Render MCP or internal spelling).
+func metricResourcePredicate(metricType string) func(savedsearch.Resource) bool {
+	if metricType == renderActiveConnections {
+		return keepActiveConnectionsResource
+	}
+	return keepMetricResource(metricIDFor(metricType))
+}
+
+func isMCPMetricType(metricType string) bool {
+	return metricType == renderActiveConnections || isAppMetric(metricIDFor(metricType))
+}
+
+// unionMetricResourcePredicate retains a project/environment resource if any
+// known metricType in metricTypes applies to it.
+func unionMetricResourcePredicate(metricTypes []string) func(savedsearch.Resource) bool {
+	preds := make([]func(savedsearch.Resource) bool, 0, len(metricTypes))
+	for _, mt := range metricTypes {
+		if isMCPMetricType(mt) {
+			preds = append(preds, metricResourcePredicate(mt))
+		}
+	}
+	return func(r savedsearch.Resource) bool {
+		for _, p := range preds {
+			if p(r) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func keepFilterResource(httpOnly bool) func(savedsearch.Resource) bool {
 	if httpOnly {
 		return func(r savedsearch.Resource) bool {
@@ -143,7 +176,7 @@ func (s *Service) readableMetricResourceIDs(ctx context.Context, resources []sav
 	g.SetLimit(maxConcurrentProjectReads)
 	for i, r := range resources {
 		g.Go(func() error {
-			_, verdicts[i] = s.authorizeProjectResource(ctx, r)
+			_, _, verdicts[i] = s.authorizeProjectResource(ctx, r)
 			return nil
 		})
 	}
@@ -406,7 +439,7 @@ type projectRead struct {
 func (s *Service) readProjectResource(ctx context.Context, q MetricQuery, r savedsearch.Resource) projectRead {
 	out := projectRead{id: r.ID, charted: chartsResource(q.Metric, r)}
 	if !out.charted {
-		_, out.err = s.authorizeProjectResource(ctx, r)
+		_, _, out.err = s.authorizeProjectResource(ctx, r)
 		return out
 	}
 	q.App = r.ID
@@ -423,27 +456,31 @@ func (s *Service) readProjectResource(ctx context.Context, q MetricQuery, r save
 }
 
 // authorizeProjectResource is the view check a read of r would make, and
-// answers the region r reads back.
-func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) (string, error) {
+// answers the region r reads back plus regional=false for regionless apps
+// (global static sites, image-backed Build Sources).
+func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) (string, bool, error) {
 	switch r.Type {
 	case savedsearch.KindPostgres:
 		db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		return resourcemeta.ResourceRegion(db), core.NotFoundIfDeleting(db)
+		return resourcemeta.ResourceRegion(db), true, core.NotFoundIfDeleting(db)
 	case savedsearch.KindKeyValue:
 		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		return resourcemeta.ResourceRegion(kv), core.NotFoundIfDeleting(kv)
+		return resourcemeta.ResourceRegion(kv), true, core.NotFoundIfDeleting(kv)
 	default:
 		app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		return resourcemeta.ResourceRegion(app), nil
+		if core.IsRegionlessApp(app) {
+			return "", false, nil
+		}
+		return resourcemeta.ResourceRegion(app), true, nil
 	}
 }
 
@@ -451,7 +488,7 @@ func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Re
 // no project or environment (a scope is checked as it resolves) that are in
 // more than one region (w8/428). The window comes first, as each resource's
 // read checks it before naming the resource; then each is authorized as its
-// read authorizes it before its region is read (savedsearch.CheckRegions).
+// read authorizes it before its region is read (savedsearch.CheckResourceRegions).
 func (s *Service) checkNamedRegions(ctx context.Context, resolved savedsearch.ResolvedScope, start, end time.Time) error {
 	if resolved.Scoped || len(resolved.IDs) < 2 {
 		return nil
@@ -460,7 +497,7 @@ func (s *Service) checkNamedRegions(ctx context.Context, resolved savedsearch.Re
 		return err
 	}
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
-	return savedsearch.CheckRegions(ctx, resolved.IDs, func(ctx context.Context, id string) (string, error) {
+	return savedsearch.CheckResourceRegions(ctx, resolved.IDs, func(ctx context.Context, id string) (string, bool, error) {
 		r := savedsearch.Resource{ID: id}
 		switch kind, _ := ids.KindOf(id); kind {
 		case ids.Postgres:
@@ -469,6 +506,39 @@ func (s *Service) checkNamedRegions(ctx context.Context, resolved savedsearch.Re
 			r.Type = savedsearch.KindKeyValue
 		}
 		return s.authorizeProjectResource(ctx, r)
+	})
+}
+
+// checkNamedDatastoreRegions is checkNamedRegions for serveDatastoreResources
+// (w9/m800/t004): each named resource resolves its kind via cmp.Or(baseKind,
+// datastoreKindFor(id)), authorizes under that kind, and validates metricFor
+// and unknown kind before comparing regions so bare CR names work and
+// mismatched/invalid kinds or active-connections on services return their own
+// refusal rather than multiple_regions.
+func (s *Service) checkNamedDatastoreRegions(ctx context.Context, resolved savedsearch.ResolvedScope, baseKind string, start, end time.Time, metricFor func(kind, resource string) (string, error)) error {
+	if resolved.Scoped || len(resolved.IDs) < 2 {
+		return nil
+	}
+	if err := s.checkWindow(start, end); err != nil {
+		return err
+	}
+	return savedsearch.CheckResourceRegions(ctx, resolved.IDs, func(ctx context.Context, id string) (string, bool, error) {
+		kind := cmp.Or(baseKind, datastoreKindFor(id))
+		region, regional, err := s.authorizeDatastoreResourceRegion(ctx, kind, id)
+		if err != nil {
+			return "", false, err
+		}
+		if metricFor != nil {
+			if _, err := metricFor(kind, id); err != nil {
+				return "", false, err
+			}
+		}
+		switch kind {
+		case DatastoreDatabase, DatastoreKeyValue, DatastoreService:
+			return region, regional, nil
+		default:
+			return "", false, fmt.Errorf("%w: unknown datastore kind %q", core.ErrBadRequest, kind)
+		}
 	})
 }
 

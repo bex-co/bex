@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -532,5 +533,299 @@ func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
 		if res := mcpRead(tool.name, tool.args(), oregonID, oregon2ID); res.IsError {
 			t.Fatalf("MCP %s over one region: %s", tool.name, mcpText(res))
 		}
+	}
+}
+
+// TestRegionlessStaticSiteAndImageBuildSourceNeverTriggerMultipleRegions pins
+// w9/m800/t003 (w31/494, w31/501): pairing a global static_site or image-backed
+// Build Source (bds-...) with a frankfurt service succeeds across REST, GraphQL
+// and MCP for both project-scoped and named-resource queries, while git-backed
+// oregon Build Sources and genuine multi-region mixes still return
+// multiple_regions.
+func TestRegionlessStaticSiteAndImageBuildSourceNeverTriggerMultipleRegions(t *testing.T) {
+	const ws = "tea-region800"
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-time.Hour).Format(time.RFC3339)
+	end := now.Format(time.RFC3339)
+	prjID := ids.New(ids.Project)
+	frankfurtID := ids.New(ids.Service)
+	oregonID := ids.New(ids.Service)
+	staticID := ids.New(ids.Service)
+	imageBDSID := ids.New(ids.BuildSource)
+	gitBDSID := ids.New(ids.BuildSource)
+
+	frankfurtApp := conformApp("fra-web", frankfurtID)
+	frankfurtApp.Namespace = ws
+	frankfurtApp.Labels[core.LabelTenant] = ws
+	frankfurtApp.Spec.Type = appv1alpha1.TypeWebService
+	frankfurtApp.Spec.Tier = "starter"
+	frankfurtApp.Annotations = map[string]string{appv1alpha1.AnnotationRegion: "frankfurt"}
+
+	oregonApp := conformApp("ore-web", oregonID)
+	oregonApp.Namespace = ws
+	oregonApp.Labels[core.LabelTenant] = ws
+	oregonApp.Spec.Type = appv1alpha1.TypeWebService
+	oregonApp.Spec.Tier = "starter"
+	oregonApp.Annotations = map[string]string{appv1alpha1.AnnotationRegion: "oregon"}
+
+	staticApp := conformApp("global-site", staticID)
+	staticApp.Namespace = ws
+	staticApp.Labels[core.LabelTenant] = ws
+	staticApp.Spec.Type = appv1alpha1.TypeStaticSite
+	staticApp.Spec.PublishPath = "dist"
+
+	imageBDS := conformApp(ws+"-"+imageBDSID, imageBDSID)
+	imageBDS.Namespace = ws
+	imageBDS.Labels[core.LabelTenant] = ws
+	imageBDS.Spec.Type = appv1alpha1.TypeBuildSource
+	imageBDS.Spec.Image = "docker.io/library/nginx:latest"
+	imageBDS.Spec.Repo = ""
+
+	gitBDS := conformApp(ws+"-"+gitBDSID, gitBDSID)
+	gitBDS.Namespace = ws
+	gitBDS.Labels[core.LabelTenant] = ws
+	gitBDS.Spec.Type = appv1alpha1.TypeBuildSource
+	gitBDS.Spec.Repo = "https://github.com/bex-co/example"
+	gitBDS.Annotations = map[string]string{appv1alpha1.AnnotationRegion: "oregon"}
+
+	h, srv := serverWith(t,
+		&core.Base{
+			Client:    fakeClient(frankfurtApp, oregonApp, staticApp, imageBDS, gitBDS),
+			Namespace: "default",
+			Workspace: fakeWorkspace{"client-1": ws},
+			Clock:     func() time.Time { return now },
+			Plans:     proPlan(),
+		},
+		Deps{
+			ProjectsStore: regionScopeProjects{
+				project: store.Project{ID: prjID, TenantID: ws, Name: "fra-and-static"},
+				services: []store.ProjectService{
+					{ID: staticID, Name: staticApp.Name, Type: appv1alpha1.TypeStaticSite},
+					{ID: frankfurtID, Name: frankfurtApp.Name, Type: appv1alpha1.TypeWebService},
+				},
+			},
+			LogHistory: func(_ context.Context, _ string, q logs.LogQuery) ([]logs.LogEntry, error) {
+				return []logs.LogEntry{{
+					Timestamp: now.Add(-10 * time.Minute).Format(time.RFC3339),
+					Message:   "hello from " + q.App,
+					Labels:    map[string]string{"service": q.App, "type": "app", "level": "info", "instance": q.App + "-1"},
+				}}, nil
+			},
+			LogLabelValues: func(_ context.Context, _, _ string, q logs.LogQuery) ([]string, error) {
+				return []string{q.App + "-1"}, nil
+			},
+			ResourceMetricsRange: func(_ context.Context, req metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
+				return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.App + "-1"}, Unit: "cpu", Points: []metrics.MetricPoint{{Timestamp: end, Value: 0.2}}}}, nil
+			},
+			RequestMetrics: func(_ context.Context, req metrics.RequestMetricsRequest) ([]metrics.MetricSeries, error) {
+				return []metrics.MetricSeries{{Labels: map[string]string{"resource": req.App}, Unit: "requests", Points: []metrics.MetricPoint{{Timestamp: end, Value: 1}}}}, nil
+			},
+			InstanceFilterValues: func(context.Context, metrics.InstanceFilterValuesRequest) ([]string, error) {
+				return []string{"web-1"}, nil
+			},
+			PathFilterSuggestions: func(context.Context, metrics.PathFilterSuggestionsRequest) ([]string, error) {
+				return []string{"/"}, nil
+			},
+			Region:       "fsn1",
+			DashboardURL: "https://dashboard.bex.co",
+		},
+	)
+
+	window := "&startTime=" + start + "&endTime=" + end
+	named := func(resources ...string) string {
+		return "resource=" + strings.Join(resources, "&resource=") + window
+	}
+
+	// Project scope combining static_site + frankfurt web succeeds with no region and with region=frankfurt.
+	for _, path := range []string{
+		"/v1/logs?project=" + prjID + window,
+		"/v1/metrics/http-requests?project=" + prjID + window,
+		"/v1/metrics/http-requests?project=" + prjID + "&region=frankfurt" + window,
+		"/v1/metrics/http-requests?project=" + prjID + "&region=frankfurt&resource=" + staticID + window,
+		"/v1/metrics/filters/path?project=" + prjID + window,
+	} {
+		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
+	}
+
+	// Named multi-resource REST: [static_site, frankfurt] and [image_bds, frankfurt] succeed.
+	for _, path := range []string{
+		"/v1/logs?" + named(staticID, frankfurtID),
+		"/v1/logs/values?label=instance&" + named(staticID, frankfurtID),
+		"/v1/metrics/http-requests?" + named(staticID, frankfurtID),
+		"/v1/metrics/disk-usage?" + named(staticID, frankfurtID),
+		"/v1/metrics/filters/application?" + named(staticID, frankfurtID),
+		"/v1/metrics/filters/path?" + named(staticID, frankfurtID),
+		"/v1/logs?" + named(imageBDSID, frankfurtID),
+		"/v1/logs/values?label=instance&" + named(imageBDSID, frankfurtID),
+	} {
+		conformDo(t, h, http.MethodGet, path, "", http.StatusOK)
+	}
+
+	// Controls: git-backed oregon Build Source + frankfurt web, and static_site + oregon + frankfurt fail multiple_regions.
+	for _, path := range []string{
+		"/v1/logs?" + named(gitBDSID, frankfurtID),
+		"/v1/logs/values?label=instance&" + named(gitBDSID, frankfurtID),
+		"/v1/logs?" + named(staticID, oregonID, frankfurtID),
+		"/v1/metrics/http-requests?" + named(staticID, oregonID, frankfurtID),
+	} {
+		w := conformDo(t, h, http.MethodGet, path, "", http.StatusBadRequest)
+		if !strings.Contains(w.Body.String(), "multiple_regions") || !strings.Contains(w.Body.String(), "frankfurt, oregon") {
+			t.Fatalf("GET %s = %s, want multiple_regions (frankfurt, oregon)", path, w.Body.String())
+		}
+	}
+
+	// GraphQL: projectRegions lists only frankfurt; project and named queries with static_site + frankfurt succeed.
+	gql := func(query string) string {
+		t.Helper()
+		rec := do(t, h, http.MethodPost, "/graphql", testToken, query)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GraphQL %s = %d %s", query, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	if body := gql(`{"query":"{ projectRegions(projectId:\"` + prjID + `\") }"}`); !strings.Contains(body, `"projectRegions":["frankfurt"]`) {
+		t.Fatalf("projectRegions(static_site + frankfurt) = %s, want [frankfurt]", body)
+	}
+	for _, query := range []string{
+		`{"query":"{ logs(project:\"` + prjID + `\", startTime:\"` + start + `\", endTime:\"` + end + `\"){ logs { resource } } }"}`,
+		`{"query":"{ metrics(query:{name:\"HTTP_REQUESTS\", start:\"` + start + `\", end:\"` + end + `\", filters:[{field:\"PROJECT\", values:[\"` + prjID + `\"]}]}) { unit } }"}`,
+		`{"query":"{ metrics(query:{name:\"HTTP_REQUESTS\", start:\"` + start + `\", end:\"` + end + `\", filters:[{field:\"RESOURCE\", values:[\"` + staticID + `\", \"` + frankfurtID + `\"]}]}) { unit } }"}`,
+		`{"query":"{ metricsFilters(query:{start:\"` + start + `\", end:\"` + end + `\", filters:[{field:\"RESOURCE\", values:[\"` + staticID + `\", \"` + frankfurtID + `\"]}], outputFilters:[\"INSTANCE\"]}) { values { field } } }"}`,
+		`{"query":"{ metricsPathFilterSuggestions(query:{serviceIDs:[\"` + staticID + `\", \"` + frankfurtID + `\"]}) { paths } }"}`,
+	} {
+		if body := gql(query); strings.Contains(body, `"errors"`) {
+			t.Fatalf("GraphQL %s = %s", query, body)
+		}
+	}
+
+	// MCP: project-scoped and named-resource calls with static_site / image_bds succeed; git_oregon_bds + frankfurt fails.
+	caller := core.Identity{Subject: "client-1", Method: "api_key"}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_logs", map[string]any{"project": prjID, "startTime": start, "endTime": end}},
+		{"get_metrics", map[string]any{"project": prjID, "metricTypes": []string{"cpu_usage", "http_request_count"}, "startTime": start, "endTime": end}},
+		{"list_logs", map[string]any{"resource": []string{staticID, frankfurtID}, "startTime": start, "endTime": end}},
+		{"list_logs", map[string]any{"resource": []string{imageBDSID, frankfurtID}, "startTime": start, "endTime": end}},
+		{"get_metrics", map[string]any{"resource": []string{staticID, frankfurtID}, "metricTypes": []string{"http_request_count"}, "startTime": start, "endTime": end}},
+	} {
+		if res := mcpCall(t, srv, caller, tc.tool, tc.args); res.IsError {
+			t.Fatalf("MCP %s(%v) = %s", tc.tool, tc.args, mcpText(res))
+		}
+	}
+	if res := mcpCall(t, srv, caller, "list_logs", map[string]any{"resource": []string{gitBDSID, frankfurtID}, "startTime": start, "endTime": end}); !res.IsError || !strings.Contains(mcpText(res), "more than one region (frankfurt, oregon)") {
+		t.Fatalf("MCP list_logs(git_oregon_bds, frankfurt) = %s, want multiple_regions", mcpText(res))
+	}
+}
+
+// TestDatastoreNamedRegionChecksRespectKindAndBareNames pins w9/m800/t004
+// (w31/500): serveDatastoreResources resolves each named resource's kind via
+// cmp.Or(base.Kind, datastoreKindFor(id)) before checking regions so bare
+// Postgres/KeyValue CR names succeed in the same region (and return
+// multiple_regions across regions) rather than 404, while mismatched kind,
+// invalid kind, and active-connections on services return their own refusal
+// rather than multiple_regions.
+func TestDatastoreNamedRegionChecksRespectKindAndBareNames(t *testing.T) {
+	const ws = "tea-region500"
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-time.Hour).Format(time.RFC3339)
+	end := now.Format(time.RFC3339)
+	window := "&startTime=" + start + "&endTime=" + end
+
+	dbObj := func(name, region string) *appv1alpha1.Database {
+		return &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        name,
+				Namespace:   ws,
+				Labels:      map[string]string{core.LabelTenant: ws},
+				Annotations: map[string]string{appv1alpha1.AnnotationRegion: region},
+			},
+			Spec: appv1alpha1.DatabaseSpec{Plan: "basic-256mb", StorageGB: 5},
+		}
+	}
+	kvObj := func(name, region string) *appv1alpha1.KeyValue {
+		return &appv1alpha1.KeyValue{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:        name,
+				Namespace:   ws,
+				Labels:      map[string]string{core.LabelTenant: ws},
+				Annotations: map[string]string{appv1alpha1.AnnotationRegion: region},
+			},
+			Spec: appv1alpha1.KeyValueSpec{Plan: "starter", StorageGB: 1},
+		}
+	}
+	srvOreID := ids.New(ids.Service)
+	srvFraID := ids.New(ids.Service)
+	srvOre := conformApp("ore-svc", srvOreID)
+	srvOre.Namespace = ws
+	srvOre.Labels[core.LabelTenant] = ws
+	srvOre.Spec.Type = appv1alpha1.TypeWebService
+	srvOre.Spec.Tier = "starter"
+	srvOre.Annotations = map[string]string{appv1alpha1.AnnotationRegion: "oregon"}
+
+	srvFra := conformApp("fra-svc", srvFraID)
+	srvFra.Namespace = ws
+	srvFra.Labels[core.LabelTenant] = ws
+	srvFra.Spec.Type = appv1alpha1.TypeWebService
+	srvFra.Spec.Tier = "starter"
+	srvFra.Annotations = map[string]string{appv1alpha1.AnnotationRegion: "frankfurt"}
+
+	h, _ := serverWith(t,
+		&core.Base{
+			Client: fakeClient(
+				dbObj("bare-pg-fra1", "frankfurt"),
+				dbObj("bare-pg-fra2", "frankfurt"),
+				dbObj("bare-pg-ore", "oregon"),
+				kvObj("bare-kv-fra1", "frankfurt"),
+				kvObj("bare-kv-fra2", "frankfurt"),
+				kvObj("bare-kv-ore", "oregon"),
+				srvOre,
+				srvFra,
+			),
+			Namespace: "default",
+			Workspace: fakeWorkspace{"client-1": ws},
+			Clock:     func() time.Time { return now },
+			Plans:     proPlan(),
+		},
+		Deps{
+			DiskUsage: func(_ context.Context, req metrics.DiskUsageRequest) ([]metrics.MetricSeries, error) {
+				return []metrics.MetricSeries{{Labels: map[string]string{"resource": req.Resource}, Unit: "bytes", Points: []metrics.MetricPoint{{Timestamp: end, Value: 1024}}}}, nil
+			},
+			Region:       "fsn1",
+			DashboardURL: "https://dashboard.bex.co",
+		},
+	)
+
+	// Bare Postgres CR names: same region => 200; different regions => 400 multiple_regions.
+	conformDo(t, h, http.MethodGet, "/v1/metrics/disk-usage?resource=bare-pg-fra1&resource=bare-pg-fra2"+window, "", http.StatusOK)
+	w := conformDo(t, h, http.MethodGet, "/v1/metrics/disk-usage?resource=bare-pg-fra1&resource=bare-pg-ore"+window, "", http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "multiple_regions") || !strings.Contains(w.Body.String(), "frankfurt, oregon") {
+		t.Fatalf("bare Postgres cross-region = %s, want multiple_regions", w.Body.String())
+	}
+
+	// Bare Key Value CR names with kind=keyvalue: same region => 200; different regions => 400 multiple_regions.
+	conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=keyvalue&resource=bare-kv-fra1&resource=bare-kv-fra2"+window, "", http.StatusOK)
+	w = conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=keyvalue&resource=bare-kv-fra1&resource=bare-kv-ore"+window, "", http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "multiple_regions") || !strings.Contains(w.Body.String(), "frankfurt, oregon") {
+		t.Fatalf("bare KeyValue cross-region = %s, want multiple_regions", w.Body.String())
+	}
+
+	// Mismatched kind=database with two cross-region services => 404 (not multiple_regions).
+	w = conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=database&resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusNotFound)
+	if strings.Contains(w.Body.String(), "multiple_regions") {
+		t.Fatalf("kind=database on services = %s, want 404", w.Body.String())
+	}
+
+	// Invalid kind=bogus with two cross-region services => 400 unknown datastore kind (not multiple_regions).
+	w = conformDo(t, h, http.MethodGet, "/v1/metrics/disk?kind=bogus&resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "unknown datastore kind") || !strings.Contains(w.Body.String(), "bogus") || strings.Contains(w.Body.String(), "multiple_regions") {
+		t.Fatalf("kind=bogus on services = %s, want unknown datastore kind", w.Body.String())
+	}
+
+	// active-connections with two cross-region services => 400 active connections refusal (not multiple_regions).
+	w = conformDo(t, h, http.MethodGet, "/v1/metrics/active-connections?resource="+srvOreID+"&resource="+srvFraID+window, "", http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "active connections need a Postgres (dpg-) or Key Value (red-) resource") || strings.Contains(w.Body.String(), "multiple_regions") {
+		t.Fatalf("active-connections on services = %s, want active connections refusal", w.Body.String())
 	}
 }

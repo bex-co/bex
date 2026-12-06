@@ -544,6 +544,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
+				resolved, err := s.resolveMetricScope(p.Context, savedsearch.ScopeRequest{Resources: q.Apps}, maxMetricResources, nil)
+				if err != nil {
+					return nil, err
+				}
+				q.Apps = resolved.IDs
 				paths, err := s.PathFilterSuggestions(p.Context, q)
 				if err != nil {
 					return nil, err

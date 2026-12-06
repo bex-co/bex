@@ -369,3 +369,80 @@ func TestCheckRegions(t *testing.T) {
 		t.Errorf("SameRegion(ohio, frankfurt) = %v, want %s", err, MultipleRegionsCode)
 	}
 }
+
+// TestRegionlessStaticSiteScopeAndRegions pins w9/m800/t003 (w31/494, w31/501):
+// unstamped global static sites never trigger multiple_regions or synthesize an
+// oregon region in Regions(), stay in scope when narrowing a project by region,
+// and CheckResourceRegions ignores regional=false entries while preserving
+// authorization error ordering and genuine multi-region refusals.
+func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
+	lister := stubScopeLister{
+		workspace: "tea-global",
+		resources: []Resource{
+			{ID: "srv-site", Type: "static_site"},
+			{ID: "srv-fra", Type: "web_service", Region: "frankfurt"},
+		},
+	}
+	res, err := ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1"}, ScopePolicy{MaxResources: 50})
+	if err != nil {
+		t.Fatalf("ResolveScope(static_site + frankfurt, no region) = %v, want nil", err)
+	}
+	if !slices.Equal(res.IDs, []string{"srv-site", "srv-fra"}) {
+		t.Errorf("IDs = %v, want [srv-site srv-fra]", res.IDs)
+	}
+
+	// Narrowing by region=frankfurt keeps the global static site alongside frankfurt.
+	res, err = ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Region: "frankfurt"}, ScopePolicy{MaxResources: 50})
+	if err != nil || !slices.Equal(res.IDs, []string{"srv-site", "srv-fra"}) {
+		t.Fatalf("ResolveScope(region=frankfurt) = %v, %v; want [srv-site srv-fra]", res.IDs, err)
+	}
+	res, err = ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Region: "frankfurt", Resources: []string{"srv-site"}}, ScopePolicy{MaxResources: 50})
+	if err != nil || !slices.Equal(res.IDs, []string{"srv-site"}) {
+		t.Fatalf("ResolveScope(region=frankfurt, resource=srv-site) = %v, %v; want [srv-site]", res.IDs, err)
+	}
+
+	// Regions() omits unstamped static sites so no phantom oregon appears.
+	if got := Regions(lister.resources); !slices.Equal(got, []string{"frankfurt"}) {
+		t.Errorf("Regions(static_site + frankfurt) = %v, want [frankfurt]", got)
+	}
+
+	// Static site + two regional services still fails multiple_regions naming only those two regions.
+	multi := stubScopeLister{
+		workspace: "tea-global",
+		resources: []Resource{
+			{ID: "srv-site", Type: "static_site"},
+			{ID: "srv-ore", Type: "web_service", Region: "oregon"},
+			{ID: "srv-fra", Type: "web_service", Region: "frankfurt"},
+		},
+	}
+	var coded *core.CodedError
+	if _, err := ResolveScope(context.Background(), multi, ScopeRequest{Project: "prj-1"}, ScopePolicy{MaxResources: 50}); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !slices.Equal(coded.Params["regions"].([]string), []string{"frankfurt", "oregon"}) {
+		t.Errorf("ResolveScope(static_site + oregon + frankfurt) = %v, want %s(frankfurt, oregon)", err, MultipleRegionsCode)
+	}
+
+	// CheckResourceRegions: regionless + frankfurt succeeds; regionless + oregon + frankfurt fails; authz error wins.
+	lookup := func(_ context.Context, id string) (string, bool, error) {
+		switch id {
+		case "srv-site", "bds-img":
+			return "", false, nil
+		case "srv-fra":
+			return "frankfurt", true, nil
+		case "srv-ore":
+			return "oregon", true, nil
+		default:
+			return "", false, core.ErrForbidden
+		}
+	}
+	if err := CheckResourceRegions(context.Background(), []string{"srv-site", "srv-fra"}, lookup); err != nil {
+		t.Errorf("CheckResourceRegions(site, fra) = %v, want nil", err)
+	}
+	if err := CheckResourceRegions(context.Background(), []string{"bds-img", "srv-fra"}, lookup); err != nil {
+		t.Errorf("CheckResourceRegions(bds-img, fra) = %v, want nil", err)
+	}
+	if err := CheckResourceRegions(context.Background(), []string{"srv-site", "srv-ore", "srv-fra"}, lookup); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode {
+		t.Errorf("CheckResourceRegions(site, ore, fra) = %v, want %s", err, MultipleRegionsCode)
+	}
+	if err := CheckResourceRegions(context.Background(), []string{"srv-site", "srv-forbidden"}, lookup); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("CheckResourceRegions(site, forbidden) = %v, want ErrForbidden", err)
+	}
+}

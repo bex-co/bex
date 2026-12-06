@@ -477,7 +477,7 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
 		return
 	}
-	if err := s.checkNamedRegions(r.Context(), resolved, base.Start, base.End); err != nil {
+	if err := s.checkNamedDatastoreRegions(r.Context(), resolved, base.Kind, base.Start, base.End, metricFor); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

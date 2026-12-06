@@ -28,6 +28,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
 
 // codex r7 #13 / w4/029 #14 — MaxQueryHours is enforced in the SHARED
@@ -142,18 +143,18 @@ func TestQueryWindowEnforcedAcrossAllAdapters(t *testing.T) {
 func TestMetricsFanOutBudget(t *testing.T) {
 	svc := budgetService(t)
 
-	// REST: 101 resources in one request.
+	// REST: > 50 resources hits Render's too_many_resources cap (50).
 	v := url.Values{}
-	for i := 0; i < maxMetricsFanOut+1; i++ {
+	for i := 0; i < maxMetricResources+1; i++ {
 		v.Add("resource", "web")
 	}
 	rec := serveREST(svc, "/v1/metrics/cpu?"+v.Encode())
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "limit") {
-		t.Errorf("REST fan-out = %d %q, want 400", rec.Code, rec.Body.String())
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), TooManyResourcesCode) {
+		t.Errorf("REST >50 resources = %d %q, want 400 %s", rec.Code, rec.Body.String(), TooManyResourcesCode)
 	}
 
-	// REST: the latency-percentile multiplier counts toward the same product
-	// (11 resources × 10 quantiles = 110 reads > 100).
+	// REST: the latency-percentile multiplier counts toward the fan-out budget
+	// within the 50-resource cap (11 resources × 10 quantiles = 110 reads > 100).
 	v = url.Values{}
 	for i := 0; i < 11; i++ {
 		v.Add("resource", "web")
@@ -166,25 +167,43 @@ func TestMetricsFanOutBudget(t *testing.T) {
 		t.Errorf("REST latency-quantile fan-out = %d %q, want 400", rec.Code, rec.Body.String())
 	}
 
-	// GraphQL: same budget on the RESOURCE filter array.
+	// GraphQL: > 50 resources hits too_many_resources; 11 resources × 10 quantiles hits fan-out.
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	values := strings.Repeat(`"web",`, maxMetricsFanOut) + `"web"`
+	overCapValues := strings.Repeat(`"web",`, maxMetricResources) + `"web"`
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + values + `]}], name: "CPU"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + overCapValues + `]}], name: "CPU"}) { unit } }`})
+	if len(res.Errors) == 0 || res.Errors[0].Extensions["code"] != TooManyResourcesCode {
+		t.Errorf("GraphQL >50 resources errors = %v (ext %v), want %s", res.Errors, res.Errors[0].Extensions, TooManyResourcesCode)
+	}
+	elevenValues := strings.Repeat(`"web",`, 10) + `"web"`
+	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + elevenValues + `]}], name: "HTTP_LATENCY", parameters: [{quantile:0.1},{quantile:0.2},{quantile:0.3},{quantile:0.4},{quantile:0.5},{quantile:0.6},{quantile:0.7},{quantile:0.8},{quantile:0.9},{quantile:0.99}]}) { unit } }`})
 	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit") {
-		t.Errorf("GraphQL fan-out errors = %v, want a budget refusal", res.Errors)
+		t.Errorf("GraphQL latency-quantile fan-out errors = %v, want a budget refusal", res.Errors)
 	}
 
-	// MCP: the resources × metricTypes product is what is bounded.
+	// MCP: > 50 resources hits too_many_resources; 11 resources × 10 metricTypes hits fan-out.
 	cs := mcpSession(t, svc)
+	overCap := make([]string, maxMetricResources+1)
+	for i := range overCap {
+		overCap[i] = "web"
+	}
+	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+		"resource":    overCap,
+		"metricTypes": []string{MetricCPU},
+	}})
+	if err != nil || !result.IsError || !strings.Contains(rendertest.MCPText(t, result), TooManyResourcesCode) {
+		t.Errorf("MCP >50 resources = err %v result %+v, want %s", err, result, TooManyResourcesCode)
+	}
+
 	resources := make([]string, 11)
 	for i := range resources {
 		resources[i] = "web"
 	}
-	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+	result, err = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
 		"resource":    resources,
 		"metricTypes": []string{MetricCPU, MetricMemory, MetricInstanceCount, MetricHTTPRequests, MetricHTTPLatency, MetricBandwidth, MetricCPUTarget, MetricMemoryTarget, MetricCPULimit, MetricMemoryLimit},
 	}})

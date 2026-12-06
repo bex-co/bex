@@ -27,6 +27,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TooManyResourcesCode is Render's structured 400 error code when a logs or
@@ -198,14 +199,25 @@ func tooManyResourcesError(count, limit int) error {
 	)
 }
 
+// isRegionlessResource reports whether r is a global resource that has no
+// Render region (an unstamped static site). A fixture that explicitly sets
+// r.Region on a static site keeps that region.
+func isRegionlessResource(r Resource) bool {
+	return r.Type == appv1alpha1.TypeStaticSite && r.Region == ""
+}
+
 // inRegion keeps the resources in region, the region each reads back
-// (resourcemeta.EffectiveRegion, so an unstamped one is in oregon), in their
-// order; "" keeps every one (w8/426).
+// (resourcemeta.EffectiveRegion, so an unstamped regional one is in oregon),
+// plus regionless resources (global static sites), in their order; "" keeps
+// every one (w8/426, w9/m800).
 func inRegion(resources []Resource, region string) []Resource {
 	if region == "" {
 		return resources
 	}
 	return slices.DeleteFunc(slices.Clone(resources), func(r Resource) bool {
+		if isRegionlessResource(r) {
+			return false
+		}
 		return resourcemeta.EffectiveRegion(r.Region) != region
 	})
 }
@@ -234,23 +246,45 @@ const maxConcurrentRegionReads = 8
 // names the region of a resource the caller may not read. Fewer than two ids
 // read nothing.
 func CheckRegions(ctx context.Context, ids []string, regionOf func(context.Context, string) (string, error)) error {
+	return CheckResourceRegions(ctx, ids, func(ctx context.Context, id string) (string, bool, error) {
+		r, err := regionOf(ctx, id)
+		return r, true, err
+	})
+}
+
+// CheckResourceRegions is CheckRegions for callers whose named resources may
+// include regionless ones (global static sites, image-backed Build Sources).
+// regionOf authorizes each resource and returns regional=false for regionless
+// resources so they never contribute a synthetic default region to
+// multiple_regions, while preserving empty-string unstamped regional semantics
+// in CheckRegions and SameRegion (w9/m800).
+func CheckResourceRegions(ctx context.Context, ids []string, regionOf func(context.Context, string) (region string, regional bool, err error)) error {
 	if len(ids) < 2 {
 		return nil
 	}
-	regions := make([]string, len(ids))
-	errs := make([]error, len(ids))
+	type result struct {
+		region   string
+		regional bool
+		err      error
+	}
+	results := make([]result, len(ids))
 	var g errgroup.Group
 	g.SetLimit(maxConcurrentRegionReads)
 	for i, id := range ids {
 		g.Go(func() error {
-			regions[i], errs[i] = regionOf(ctx, id)
+			r, ok, err := regionOf(ctx, id)
+			results[i] = result{region: r, regional: ok, err: err}
 			return nil
 		})
 	}
 	_ = g.Wait() // each resource keeps its own error
-	for _, err := range errs {
-		if err != nil {
-			return err
+	regions := make([]string, 0, len(ids))
+	for _, res := range results {
+		if res.err != nil {
+			return res.err
+		}
+		if res.regional {
+			regions = append(regions, res.region)
 		}
 	}
 	return SameRegion(regions)
@@ -264,11 +298,15 @@ func SameRegion(regions []string) error {
 
 // checkOneRegion is Render's 400 `multiple_regions` for a scope whose
 // resources are in more than one region and that names no region to read
-// (w8/426).
+// (w8/426). Regionless resources (global static sites) do not contribute a
+// region (w9/m800).
 func checkOneRegion(resources []Resource) error {
-	regions := make([]string, len(resources))
-	for i, r := range resources {
-		regions[i] = r.Region
+	regions := make([]string, 0, len(resources))
+	for _, r := range resources {
+		if isRegionlessResource(r) {
+			continue
+		}
+		regions = append(regions, r.Region)
 	}
 	return oneRegion(regions, "provide region to query one")
 }
@@ -312,6 +350,9 @@ func Regions(resources []Resource) []string {
 	var tallies []*tally
 	byRegion := map[string]*tally{}
 	for _, r := range resources {
+		if isRegionlessResource(r) {
+			continue
+		}
 		region := resourcemeta.EffectiveRegion(r.Region)
 		t := byRegion[region]
 		if t == nil {

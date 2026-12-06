@@ -276,28 +276,27 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if len(in.MetricTypes) == 0 {
 			return nil, nil, errNoMetricTypes
 		}
-		resources := explicit
-		var scoped bool
-		if byScope {
-			var keep func(savedsearch.Resource) bool
-			if len(in.MetricTypes) == 1 {
-				if in.MetricTypes[0] == renderActiveConnections {
-					keep = keepActiveConnectionsResource
-				} else {
-					keep = keepMetricResource(metricIDFor(in.MetricTypes[0]))
+		var keep func(savedsearch.Resource) bool
+		if byScope && len(explicit) == 0 {
+			keep = unionMetricResourcePredicate(in.MetricTypes)
+		}
+		resolved, err := s.resolveMetricScope(ctx, savedsearch.ScopeRequest{
+			Project:     in.Project,
+			Environment: in.Environment,
+			Region:      in.Region,
+			Resources:   explicit,
+		}, maxMetricResources, keep)
+		if err != nil {
+			return nil, nil, err
+		}
+		resources := resolved.IDs
+		scoped := resolved.Scoped
+		if scoped && len(explicit) == 0 {
+			for _, mt := range in.MetricTypes {
+				if !isMCPMetricType(mt) {
+					return nil, nil, mcpMetricsError(unknownMetricError{metric: metricIDFor(mt)}, mt)
 				}
 			}
-			resolved, err := s.resolveMetricScope(ctx, savedsearch.ScopeRequest{
-				Project:     in.Project,
-				Environment: in.Environment,
-				Region:      in.Region,
-				Resources:   explicit,
-			}, maxMetricResources, keep)
-			if err != nil {
-				return nil, nil, err
-			}
-			resources = resolved.IDs
-			scoped = resolved.Scoped
 		}
 		cpuAgg, err := parseCPUAggregation("cpuUsageAggregationMethod", in.CPUUsageAggregationMethod)
 		if err != nil {
@@ -346,15 +345,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				quantileFan = fan
 			}
 		}
-		if err := checkFanOut(len(resources), len(in.MetricTypes), quantileFan); err != nil {
+		if err := checkFanOut(max(len(explicit), len(resources)), len(in.MetricTypes), quantileFan); err != nil {
 			return nil, nil, err
 		}
-		if err := s.checkNamedRegions(ctx, savedsearch.ResolvedScope{IDs: resources, Scoped: scoped}, q.Start, q.End); err != nil {
+		if err := s.checkNamedRegions(ctx, resolved, q.Start, q.End); err != nil {
 			return nil, nil, err
 		}
 		skipUnreadable := scoped && len(explicit) == 0
 		responses := make([]renderMetricsResponse, 0, len(resources))
-		for _, id := range resources {
+		for i, id := range resources {
 			resp := renderMetricsResponse{
 				ResourceID: id,
 				TimeRange:  renderTimeRange{Start: renderTimeBound(q.Start), End: renderTimeBound(q.End)},
@@ -362,6 +361,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			}
 			skipped := false
 			for _, metricType := range in.MetricTypes {
+				if skipUnreadable && !metricResourcePredicate(metricType)(resolved.Resources[i]) {
+					continue
+				}
 				var series []MetricSeries
 				read := scope.forMetric(q, metricIDFor(metricType))
 				if metricType == renderActiveConnections {

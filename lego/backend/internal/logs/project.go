@@ -344,12 +344,15 @@ func (s *Service) checkNamedRegions(ctx context.Context, resources []string, q L
 	if core.CurrentVerb(ctx) == "" {
 		ctx = core.WithAuditVerb(ctx, AuditVerbQueryLogs)
 	}
-	return savedsearch.CheckRegions(ctx, resources, func(ctx context.Context, id string) (string, error) {
+	return savedsearch.CheckResourceRegions(ctx, resources, func(ctx context.Context, id string) (string, bool, error) {
 		owner, err := s.authorizeLogOwner(ctx, id)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		return resourcemeta.ResourceRegion(owner), nil
+		if app, ok := owner.(*appv1alpha1.App); ok && core.IsRegionlessApp(app) {
+			return "", false, nil
+		}
+		return resourcemeta.ResourceRegion(owner), true, nil
 	})
 }
 

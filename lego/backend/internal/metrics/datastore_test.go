@@ -563,17 +563,18 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 		t.Errorf("empty replication-lag = %d %q, want 200 []", rec.Code, rec.Body.String())
 	}
 
-	// Over-budget resource array fails with 400 (checkFanOut).
+	// Over-cap resource array (> 50) fails with 400 too_many_resources.
 	var over strings.Builder
-	for i := 0; i <= maxMetricsFanOut; i++ {
+	for i := 0; i <= maxMetricResources; i++ {
 		if i > 0 {
 			over.WriteByte('&')
 		}
 		over.WriteString("resource=" + pgA)
 	}
 	for _, path := range []string{"disk-usage", "disk-capacity", "active-connections", "replication-lag"} {
-		if rec := serveREST(svc, "/v1/metrics/"+path+"?"+over.String()); rec.Code != http.StatusBadRequest {
-			t.Errorf("over-budget %s = %d %s, want 400", path, rec.Code, rec.Body)
+		rec := serveREST(svc, "/v1/metrics/"+path+"?"+over.String())
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), TooManyResourcesCode) {
+			t.Errorf("over-cap %s = %d %s, want 400 %s", path, rec.Code, rec.Body, TooManyResourcesCode)
 		}
 	}
 

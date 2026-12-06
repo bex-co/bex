@@ -24,6 +24,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -324,31 +325,50 @@ const AuditVerbDatastoreMetrics = "metrics.DatastoreMetrics"
 // authorizeDatastoreResource authorizes the datastore (or service-disk)
 // resource without reading any metric series, so datastoreAppMetric can judge
 // authorization before filter validation like metricsInWindow judges the App
-// before judging its filters. It mirrors DatastoreMetrics' authorization
-// switch exactly (including the service branch answering against the App with
-// no deleting check, and the unknown-kind bare-authorize fallback), naming
-// AuditVerbDatastoreMetrics through the ...As entry points so the recorded
-// verb matches the one DatastoreMetrics derives; DatastoreMetrics keeps its
-// own switch because it also resolves the operational identities it measures.
+// before judging its filters.
 func (s *Service) authorizeDatastoreResource(ctx context.Context, kind, resource string) error {
+	_, _, err := s.authorizeDatastoreResourceRegion(ctx, kind, resource)
+	return err
+}
+
+// authorizeDatastoreResourceRegion mirrors DatastoreMetrics' authorization
+// switch (including the service branch answering against the App with no
+// deleting check, and the unknown-kind bare-authorize fallback) and returns
+// the resource's Render region plus regional=false for regionless apps
+// (global static sites, image-backed Build Sources). It names
+// AuditVerbDatastoreMetrics through the ...As entry points so the recorded
+// verb matches DatastoreMetrics.
+func (s *Service) authorizeDatastoreResourceRegion(ctx context.Context, kind, resource string) (string, bool, error) {
 	switch kind {
 	case DatastoreDatabase:
 		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
 		if err != nil {
-			return err
+			return "", false, err
 		}
-		return core.NotFoundIfDeleting(db)
+		if err := core.NotFoundIfDeleting(db); err != nil {
+			return "", false, err
+		}
+		return resourcemeta.ResourceRegion(db), true, nil
 	case DatastoreKeyValue:
 		kv, err := s.AuthorizeKeyValueAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
 		if err != nil {
-			return err
+			return "", false, err
 		}
-		return core.NotFoundIfDeleting(kv)
+		if err := core.NotFoundIfDeleting(kv); err != nil {
+			return "", false, err
+		}
+		return resourcemeta.ResourceRegion(kv), true, nil
 	case DatastoreService:
-		_, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
-		return err
+		app, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
+		if err != nil {
+			return "", false, err
+		}
+		if core.IsRegionlessApp(app) {
+			return "", false, nil
+		}
+		return resourcemeta.ResourceRegion(app), true, nil
 	default:
-		return s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity)
+		return "", false, s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity)
 	}
 }
 

@@ -1,18 +1,18 @@
 # w9 · m800 — MCP & cross-surface observability scoping parity
 
-**Worker:** worker9 **Goal:** enforce Render's 50-resource `too_many_resources` cap and deduplication on unscoped MCP `get_metrics` and GraphQL `metricsPathFilterSuggestions`, fix multi-metric scoped MCP `get_metrics` on mixed-kind projects, treat global `static_site` services and image-backed Build Sources (`bds-…`) as regionless across project and named-resource queries, and respect `base.Kind` / `datastoreKindFor` in `serveDatastoreResources`' named-region checks. **Status:** todo
+**Worker:** worker9 **Goal:** enforce Render's 50-resource `too_many_resources` cap and deduplication on unscoped MCP `get_metrics` and GraphQL `metricsPathFilterSuggestions`, fix multi-metric scoped MCP `get_metrics` on mixed-kind projects, treat global `static_site` services and image-backed Build Sources (`bds-…`) as regionless across project and named-resource queries, and respect `base.Kind` / `datastoreKindFor` in `serveDatastoreResources`' named-region checks. **Status:** todo (t001–t007 done; t008 waiting on production deploy for live `bex-canary` verification)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Route unscoped MCP `get_metrics` and GraphQL `metricsPathFilterSuggestions` through `resolveMetricScope` for `too_many_resources` (50) and deduplication (`w31/521`) | 30m | — |
-| [t002](t002.md) | Compute a union resource-type `keep` predicate for multi-metric scoped MCP `get_metrics` and skip inapplicable `(resource, metricType)` pairs (`w31/425`) | 30m | t001 |
-| [t003](t003.md) | Treat global `static_site` services and image-backed Build Sources (`bds-…`) as regionless without overloading `""` in `savedsearch` (`w31/494`, `w31/501`) | 35m | — |
-| [t004](t004.md) | Respect `base.Kind` and `datastoreKindFor` in `serveDatastoreResources`' named-region checks (`w31/500`) | 30m | t003 |
-| [t005](t005.md) | Render parity | 25m | t002, t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t001](done/t001.md) | Route unscoped MCP `get_metrics` and GraphQL `metricsPathFilterSuggestions` through `resolveMetricScope` for `too_many_resources` (50) and deduplication (`w31/521`) — **DONE** | 30m | — |
+| [t002](done/t002.md) | Compute a union resource-type `keep` predicate for multi-metric scoped MCP `get_metrics` and skip inapplicable `(resource, metricType)` pairs (`w31/425`) — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | Treat global `static_site` services and image-backed Build Sources (`bds-…`) as regionless without overloading `""` in `savedsearch` (`w31/494`, `w31/501`) — **DONE** | 35m | — |
+| [t004](done/t004.md) | Respect `base.Kind` and `datastoreKindFor` in `serveDatastoreResources`' named-region checks (`w31/500`) — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 25m | t002, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Total: **8 tasks, about 3h25m**.

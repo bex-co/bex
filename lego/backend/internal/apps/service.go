@@ -1782,6 +1782,9 @@ func (s *Service) ServiceRegions(ctx context.Context, tenantID string) (map[stri
 	services := core.ServiceApps(list.Items)
 	regions := make(map[string]string, len(services))
 	for i := range services {
+		if core.IsRegionlessApp(&services[i]) {
+			continue
+		}
 		regions[core.AppPublicID(&services[i])] = resourcemeta.ResourceRegion(&services[i])
 	}
 	return regions, nil

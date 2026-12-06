@@ -648,3 +648,47 @@ func TestWildcardPathCrossSurfaceParity(t *testing.T) {
 		t.Errorf("over-limit wildcard pattern reached Loki source %d times", len(*badGot))
 	}
 }
+
+// TestGraphQLMetricsPathFilterSuggestionsResourceCap pins w9/m800/t001
+// (w31/521): GraphQL metricsPathFilterSuggestions enforces the same 50-resource
+// too_many_resources cap and deduplication as REST GET /v1/metrics/filters/path.
+func TestGraphQLMetricsPathFilterSuggestionsResourceCap(t *testing.T) {
+	var reads int
+	svc := newService(nil, nil, sampleApp("web"))
+	svc.PathFilterSuggestionsSource = func(_ context.Context, _ PathFilterSuggestionsRequest) ([]string, error) {
+		reads++
+		return []string{"/healthz"}, nil
+	}
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+
+	// Duplicate serviceIDs deduplicate to a single Loki read.
+	res := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       context.Background(),
+		RequestString: `{ metricsPathFilterSuggestions(query: {serviceIDs: ["web", "web"]}) { paths } }`,
+	})
+	if len(res.Errors) > 0 {
+		t.Fatalf("duplicate serviceIDs errors = %v", res.Errors)
+	}
+	if reads != 1 {
+		t.Errorf("duplicate serviceIDs executed %d reads, want 1", reads)
+	}
+
+	// 51 serviceIDs fail with too_many_resources and zero Loki reads.
+	reads = 0
+	over := strings.Repeat(`"web",`, maxMetricResources) + `"web"`
+	res = graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       context.Background(),
+		RequestString: `{ metricsPathFilterSuggestions(query: {serviceIDs: [` + over + `]}) { paths } }`,
+	})
+	if len(res.Errors) == 0 || res.Errors[0].Extensions["code"] != TooManyResourcesCode {
+		t.Fatalf("51 serviceIDs errors = %v, want %s", res.Errors, TooManyResourcesCode)
+	}
+	if reads != 0 {
+		t.Errorf("51 serviceIDs executed %d reads, want 0", reads)
+	}
+}

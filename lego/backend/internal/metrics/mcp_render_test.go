@@ -28,6 +28,8 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // decodeGetMetrics reads get_metrics' Render text: one MetricsResponse.
@@ -488,4 +490,181 @@ func TestMCPGetMetricsRenderRefusalSentences(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "quantile must be a number between 0 and 1") {
 		t.Errorf("REST quantile=1.5 = %d %s, want REST 400 text", rec.Code, rec.Body)
 	}
+}
+
+// TestMCPGetMetricsMultiMetricMixedProject pins w9/m800/t002 (w31/425):
+// project/environment-scoped multi-metric get_metrics computes a union
+// resource-type predicate and skips inapplicable (resource, metricType) pairs
+// on a mixed-kind project while still refusing unknown metricTypes (after
+// scope authorization) and explicit incompatible resourceId calls.
+func TestMCPGetMetricsMultiMetricMixedProject(t *testing.T) {
+	const (
+		ws      = "tea-mixed"
+		prjID   = "prj-mixed"
+		webID   = "srv-web11111111111111111"
+		siteID  = "srv-site1111111111111111"
+		pgID    = "dpg-pg111111111111111111"
+		kvID    = "red-kv111111111111111111"
+		webName = "mixed-web"
+	)
+	web := sampleApp(webName)
+	web.Namespace = ws
+	web.Labels = map[string]string{core.LabelTenant: ws, core.LabelAppID: webID}
+	web.Spec.Type = appv1alpha1.TypeWebService
+
+	site := sampleApp("mixed-site")
+	site.Namespace = ws
+	site.Labels = map[string]string{core.LabelTenant: ws, core.LabelAppID: siteID}
+	site.Spec.Type = appv1alpha1.TypeStaticSite
+
+	pg := sampleDatabase(pgID, false)
+	pg.Namespace = ws
+	pg.Labels = map[string]string{core.LabelTenant: ws}
+
+	kv := sampleKeyValue(kvID)
+	kv.Namespace = ws
+	kv.Labels = map[string]string{core.LabelTenant: ws}
+
+	resourceSrc := func(_ context.Context, _, app string) ([]PodResourceUsage, error) {
+		return []PodResourceUsage{{Pod: app + "-0", CPUCores: 0.25, MemoryBytes: 128 << 20}}, nil
+	}
+	requestSrc := func(_ context.Context, _ RequestMetricsRequest) ([]MetricSeries, error) {
+		return []MetricSeries{{Unit: "requests", Points: []MetricPoint{{Value: 5}}}}, nil
+	}
+	svc := newService(resourceSrc, requestSrc, web, site, pg, kv)
+	svc.Workspace = multiWorkspaceResolver{defaultTenant: ws, members: map[string]bool{ws: true}}
+	svc.DatastoreResource = func(_ context.Context, _ DatastoreResourceRequest) ([]MetricSeries, error) {
+		return []MetricSeries{{Unit: "cpu", Points: []MetricPoint{{Value: 0.1}}}}, nil
+	}
+	svc.DBConnections = func(_ context.Context, _ DBConnectionsRequest) ([]MetricSeries, error) {
+		return []MetricSeries{{Unit: "connections", Points: []MetricPoint{{Value: 3}}}}, nil
+	}
+	svc.KeyValueStats = func(_ context.Context, _ KeyValueStatsRequest) ([]MetricSeries, error) {
+		return []MetricSeries{{Unit: "connections", Points: []MetricPoint{{Value: 2}}}}, nil
+	}
+	svc.Projects = fakeProjects{
+		workspace: ws,
+		resources: []savedsearch.Resource{
+			{ID: webID, Name: webName, Type: appv1alpha1.TypeWebService, Region: "frankfurt"},
+			{ID: siteID, Name: "mixed-site", Type: appv1alpha1.TypeStaticSite},
+			{ID: pgID, Name: pgID, Type: savedsearch.KindPostgres, Region: "frankfurt"},
+			{ID: kvID, Name: kvID, Type: savedsearch.KindKeyValue, Region: "frankfurt"},
+		},
+	}
+
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: "session"})
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	callScoped := func(t *testing.T, metricTypes []string) map[string][]string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "get_metrics",
+			Arguments: map[string]any{
+				"project":     prjID,
+				"metricTypes": metricTypes,
+			},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("get_metrics(%v) = err %v text %q", metricTypes, err, rendertest.MCPText(t, res))
+		}
+		var list []renderMetricsResponse
+		rendertest.DecodeMCPText(t, res, &list)
+		got := make(map[string][]string, len(list))
+		for _, item := range list {
+			types := make([]string, len(item.Metrics))
+			for i, m := range item.Metrics {
+				types[i] = m.Type
+			}
+			got[item.ResourceID] = types
+		}
+		return got
+	}
+
+	t.Run("cpu_usage + http_request_count", func(t *testing.T) {
+		got := callScoped(t, []string{"cpu_usage", "http_request_count"})
+		want := map[string][]string{
+			webID:  {"cpu_usage", "http_request_count"},
+			siteID: {"http_request_count"},
+			pgID:   {"cpu_usage"},
+			kvID:   {"cpu_usage"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("cpu_usage + active_connections", func(t *testing.T) {
+		got := callScoped(t, []string{"cpu_usage", "active_connections"})
+		want := map[string][]string{
+			webID: {"cpu_usage"},
+			pgID:  {"cpu_usage", "active_connections"},
+			kvID:  {"cpu_usage", "active_connections"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("cpu_usage + memory_usage omits static_site", func(t *testing.T) {
+		got := callScoped(t, []string{"cpu_usage", "memory_usage"})
+		want := map[string][]string{
+			webID: {"cpu_usage", "memory_usage"},
+			pgID:  {"cpu_usage", "memory_usage"},
+			kvID:  {"cpu_usage", "memory_usage"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("unknown metricType refused after project authz", func(t *testing.T) {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "get_metrics",
+			Arguments: map[string]any{
+				"project":     prjID,
+				"metricTypes": []string{"cpu_usage", "bogus"},
+			},
+		})
+		if err != nil || !res.IsError {
+			t.Fatalf("bogus metricType succeeded: %v %+v", err, res)
+		}
+		want := "invalid metric type: bogus. Must be one of: " + renderMCPMetricTypesList
+		if got := rendertest.MCPText(t, res); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+
+		// Unknown project fails on scope authorization/lookup before metricType validation.
+		res, err = cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "get_metrics",
+			Arguments: map[string]any{
+				"project":     "prj-missing",
+				"metricTypes": []string{"cpu_usage", "bogus"},
+			},
+		})
+		if err != nil || !res.IsError || strings.Contains(rendertest.MCPText(t, res), "invalid metric type") {
+			t.Errorf("missing project leaked metric validation: %v %q", err, rendertest.MCPText(t, res))
+		}
+	})
+
+	t.Run("explicit resourceId still refuses incompatible metricType", func(t *testing.T) {
+		for _, args := range []map[string]any{
+			{"resourceId": pgID, "metricTypes": []string{"cpu_usage", "http_request_count"}},
+			{"project": prjID, "resource": []string{pgID}, "metricTypes": []string{"cpu_usage", "http_request_count"}},
+		} {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: args})
+			if err != nil || !res.IsError {
+				t.Errorf("explicit %v succeeded, want 400 refusal", args)
+			}
+		}
+	})
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
 
 func TestGetMetricsArgsAliasPolicy(t *testing.T) {
@@ -207,5 +208,77 @@ func TestMCPGetMetricsRenderSpellings(t *testing.T) {
 	}
 	if gotGroupBy != groupByHost {
 		t.Errorf("host breakdown reached the source as GroupBy=%q, want %q", gotGroupBy, groupByHost)
+	}
+}
+
+// TestMCPGetMetricsUnscopedDedupeAndCap pins w9/m800/t001 (w31/521): unscoped
+// MCP get_metrics routes through resolveMetricScope so duplicate resource ids
+// execute one read and return one object, > 50 resources return
+// too_many_resources with zero backend reads, and missing resourceId /
+// metricTypes refusals still fire first with Render's exact sentences.
+func TestMCPGetMetricsUnscopedDedupeAndCap(t *testing.T) {
+	var reads int
+	resourceSrc := func(_ context.Context, _, app string) ([]PodResourceUsage, error) {
+		reads++
+		return []PodResourceUsage{{Pod: app + "-0", CPUCores: 0.2, MemoryBytes: 1024}}, nil
+	}
+	svc := newService(resourceSrc, nil, sampleApp("web"))
+	cs := mcpSession(t, svc)
+	ctx := context.Background()
+
+	// Duplicate resource ids deduplicate to one response object and one read.
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_metrics",
+		Arguments: map[string]any{
+			"resource":    []string{"web", "web"},
+			"metricTypes": []string{"cpu_usage"},
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("duplicate resource get_metrics = err %v result %+v", err, res)
+	}
+	if reads != 1 {
+		t.Errorf("duplicate [web, web] executed %d backend reads, want 1", reads)
+	}
+	var one renderMetricsResponse
+	rendertest.DecodeMCPText(t, res, &one)
+	if one.ResourceID != "web" || len(one.Metrics) != 1 || one.Metrics[0].Type != "cpu_usage" {
+		t.Errorf("duplicate [web, web] decoded = %+v, want single web cpu_usage response", one)
+	}
+
+	// 51 resources refuse with too_many_resources before any backend read.
+	reads = 0
+	over := make([]string, maxMetricResources+1)
+	for i := range over {
+		over[i] = "web"
+	}
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_metrics",
+		Arguments: map[string]any{
+			"resource":    over,
+			"metricTypes": []string{"cpu_usage"},
+		},
+	})
+	if err != nil || !res.IsError || !strings.Contains(rendertest.MCPText(t, res), TooManyResourcesCode) {
+		t.Fatalf("51 resources get_metrics = err %v text %q, want %s", err, rendertest.MCPText(t, res), TooManyResourcesCode)
+	}
+	if reads != 0 {
+		t.Errorf("51 resources executed %d backend reads, want 0", reads)
+	}
+
+	// Missing resourceId and missing metricTypes keep Render's exact ordering and wording.
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_metrics",
+		Arguments: map[string]any{"metricTypes": []string{"cpu_usage"}},
+	})
+	if err != nil || !res.IsError || rendertest.MCPText(t, res) != "resourceId parameter error: required parameter not present: resourceId" {
+		t.Errorf("missing resourceId = %v %q", err, rendertest.MCPText(t, res))
+	}
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_metrics",
+		Arguments: map[string]any{"resourceId": "web", "metricTypes": []string{}},
+	})
+	if err != nil || !res.IsError || rendertest.MCPText(t, res) != "at least one metric type must be specified" {
+		t.Errorf("empty metricTypes = %v %q", err, rendertest.MCPText(t, res))
 	}
 }
