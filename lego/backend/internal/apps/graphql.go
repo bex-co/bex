@@ -389,7 +389,17 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// is routed or is not the kind that carries a public URL.
 		"publicRoutingNotice": gqlutil.StrField(func(a AppView) any { return a.PublicRoutingNotice }),
 		"replicas":            gqlutil.IntField(func(a AppView) any { return a.Replicas }),
-		"revision":            gqlutil.StrField(func(a AppView) any { return a.Revision }),
+		// runningInstances is the live ready instance count for Deployment-backed
+		// services (autoscaled count included; 0 when suspended/sleeping/unserved;
+		// null for static_site/cron_job/build_source). REST serviceDetails.numInstances
+		// stays spec.replicas per Render's OpenAPI contract (w10/m802).
+		"runningInstances": gqlutil.IntField(func(a AppView) any {
+			if a.RunningInstances == nil {
+				return nil
+			}
+			return int(*a.RunningInstances)
+		}),
+		"revision": gqlutil.StrField(func(a AppView) any { return a.Revision }),
 		// idleTTLSeconds is the free-tier auto-sleep window (bex extension, no
 		// Render counterpart); the Settings tab reads it and setIdleTimeout writes it.
 		"idleTTLSeconds": gqlutil.IntField(func(a AppView) any { return a.IdleTTLSeconds }),

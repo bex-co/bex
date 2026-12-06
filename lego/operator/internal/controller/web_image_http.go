@@ -284,6 +284,7 @@ func (r *AppReconciler) reportWebHTTPSelection(ctx context.Context, app *appv1al
 	}
 	app.Status.Image = image
 	app.Status.Phase = appv1alpha1.PhaseDeploying
+	setRunningReplicas(app, dep.Status.ReadyReplicas)
 	r.observeServingRevision(ctx, app, dep, specReplicas(dep))
 	reason := appv1alpha1.ReasonHTTPPortDiscovery
 	// A pod the workspace quota refuses never exists, so port discovery would

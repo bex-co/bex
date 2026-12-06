@@ -294,6 +294,7 @@ func TestStatusFingerprintNamesEveryStatusField(t *testing.T) {
 		"UndeployedChangesApplying":  "read by service views, not recorded",
 		"UndeployedChangesReason":    "read by service views, not recorded",
 		"ServedTier":                 "read by the hourly meter, the Free hours sweep and the edge-cache verbs, not recorded",
+		"RunningReplicas":            "read by service views, not recorded; autoscaling transitions arrive through Autoscaling",
 		"PendingReleaseGeneration":   "the pending release's verdict arrives through the phase and conditions",
 		"SelectedReleaseGeneration":  "the selected release's verdict arrives through the phase and conditions",
 		"LastSuccessfulRunAt":        "moves when a run in Runs succeeds, which already kicks; read by service views",

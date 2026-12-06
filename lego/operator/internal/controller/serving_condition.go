@@ -82,9 +82,10 @@ func (r *AppReconciler) refreshServingWhileBuilding(ctx context.Context, app *ap
 	if before != nil {
 		was = *before
 	}
+	runningChanged := setRunningReplicas(app, dep.Status.ReadyReplicas)
 	r.observeServingRevision(ctx, app, &dep, specReplicas(&dep))
 	now := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionServing)
-	return before == nil || now.Status != was.Status || now.Reason != was.Reason || now.ObservedGeneration != was.ObservedGeneration
+	return runningChanged || before == nil || now.Status != was.Status || now.Reason != was.Reason || now.ObservedGeneration != was.ObservedGeneration
 }
 
 // specReplicas is the Deployment's desired replica count, defaulted to 1 as

@@ -266,6 +266,11 @@ func (in *AppStatus) DeepCopyInto(out *AppStatus) {
 		*out = new(AutoscalingStatus)
 		**out = **in
 	}
+	if in.RunningReplicas != nil {
+		in, out := &in.RunningReplicas, &out.RunningReplicas
+		*out = new(int32)
+		**out = **in
+	}
 	if in.PlatformRedeploy != nil {
 		in, out := &in.PlatformRedeploy, &out.PlatformRedeploy
 		*out = new(PlatformRedeployStatus)

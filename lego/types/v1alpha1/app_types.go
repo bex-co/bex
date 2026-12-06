@@ -299,6 +299,11 @@ const ConditionAutoscalingMetricsAvailable = "AutoscalingMetricsAvailable"
 // only reason.
 const AutoscalingMetricsUnavailableReason = "MetricsUnavailable"
 
+// AnnotationAutoscaleReplicas persists the autoscaler's last decided replica
+// count across reconciles and serves as the pre-rollout fallback when
+// status.runningReplicas is not yet stamped (w4/m364, w10/m802).
+const AnnotationAutoscaleReplicas = "app.bex.co/autoscale-replicas"
+
 // ConditionWALArchiving mirrors CNPG's ContinuousArchiving on a backup-enabled
 // Database: True while WAL reaches the object store, False (with CNPG's reason
 // and message) when archiving fails — which silently stops point-in-time
@@ -2671,6 +2676,16 @@ type AppStatus struct {
 	// Scale changes never populate it.
 	// +optional
 	Autoscaling *AutoscalingStatus `json:"autoscaling,omitempty"`
+
+	// RunningReplicas is the active Deployment's live ready replica count for
+	// instance-bearing services (web_service, private_service, background_worker):
+	// 0 when parked/suspended/hibernated or before a release has served, the
+	// Deployment's live ready count while serving (including autoscaled pods),
+	// and nil for types without long-running replicas (static_site, cron_job,
+	// build_source) or pre-rollout CRs (w10/m802).
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	RunningReplicas *int32 `json:"runningReplicas,omitempty"`
 
 	// PlatformRedeploy is the latest drain-guard handover transition, mirrored
 	// by the backend into zero_downtime_redeploy_started/_ended event facts

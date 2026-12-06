@@ -3545,6 +3545,7 @@ type Service {
   revision: String
   rootDir: String
   routes: [StaticRoute]
+  runningInstances: Int
   runningPlan: String
   runs: [CronRun]
   runtime: String

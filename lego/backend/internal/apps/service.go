@@ -630,9 +630,18 @@ type AppView struct {
 	// Builder selects the internal repo build strategy (auto | buildpack |
 	// dockerfile | native). Render-facing clients normally use Runtime instead.
 	// Empty only occurs on legacy Apps created before the CRD default existed.
-	Builder   string `json:"builder,omitempty"`
-	Replicas  int32  `json:"replicas"`
-	Suspended bool   `json:"suspended"`
+	Builder  string `json:"builder,omitempty"`
+	Replicas int32  `json:"replicas"`
+	// RunningInstances is the live ready instance count for Deployment-backed
+	// services (web_service, private_service, background_worker): 0 when
+	// deleting, suspended, hibernated, or never served; status.runningReplicas
+	// when stamped by the operator, with pre-rollout fallback to the
+	// autoscale-replicas annotation (when autoscaling is enabled) or
+	// spec.replicas; nil for static_site, cron_job, and build_source. Exposed
+	// on GraphQL only so REST serviceDetails.numInstances stays equal to
+	// spec.replicas per Render's pinned OpenAPI contract (w10/m802).
+	RunningInstances *int32 `json:"-"`
+	Suspended        bool   `json:"suspended"`
 	// BillingSuspension names the cause of the service's "billing" suspender,
 	// as REST and MCP report it: BillingSuspensionFreeHours for the
 	// workspace's Free instance hours (w8/m139), BillingSuspensionBandwidth
@@ -1370,6 +1379,7 @@ func view(a *appv1alpha1.App) AppView {
 		StartCommand:         a.Spec.StartCommand,
 		Builder:              builder,
 		Replicas:             a.Spec.Replicas,
+		RunningInstances:     runningInstances(a, svcType),
 		Suspended:            a.Spec.Suspended,
 		BillingSuspension:    billingSuspension(a),
 		BillingEnforced:      a.Annotations[core.AnnotBillingEnforcement] != "",
@@ -7579,6 +7589,37 @@ func autoscalingEligible(serviceType string) bool {
 	default:
 		return false
 	}
+}
+
+// runningInstances projects the live running instance count for GraphQL
+// Service.runningInstances (w10/m802). Non-instance service types return nil;
+// deleting, suspended, hibernated, or never-served services return 0; live
+// services prefer operator-stamped status.runningReplicas and fall back on
+// pre-rollout CRs to the positive autoscale-replicas annotation (when
+// autoscaling is enabled) or spec.replicas.
+func runningInstances(a *appv1alpha1.App, svcType string) *int32 {
+	if !autoscalingEligible(svcType) {
+		return nil
+	}
+	if !a.DeletionTimestamp.IsZero() || a.Spec.Suspended ||
+		a.Status.Phase == appv1alpha1.PhaseHibernated || a.Status.ActiveRevision == "" {
+		return new(int32(0))
+	}
+	if a.Status.RunningReplicas != nil {
+		n := *a.Status.RunningReplicas
+		if n < 0 {
+			n = 0
+		}
+		return new(n)
+	}
+	if a.Spec.Autoscaling != nil && a.Spec.Autoscaling.Enabled {
+		if raw := a.Annotations[appv1alpha1.AnnotationAutoscaleReplicas]; raw != "" {
+			if n, err := strconv.ParseInt(raw, 10, 32); err == nil && n > 0 {
+				return new(int32(n))
+			}
+		}
+	}
+	return new(a.Spec.Replicas)
 }
 
 func refuseAutoscalingType(serviceType string) error {

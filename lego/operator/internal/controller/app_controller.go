@@ -4121,6 +4121,26 @@ func (r *AppReconciler) runningRequeue(ctx context.Context, app *appv1alpha1.App
 	return ctrl.Result{RequeueAfter: childHealthRequeue}, nil
 }
 
+// setRunningReplicas stamps status.runningReplicas for Deployment-backed Apps
+// (web_service, private_service, background_worker) and clears it to nil for
+// types without long-running replicas (static_site, cron_job, build_source).
+// Reports whether the field changed.
+func setRunningReplicas(app *appv1alpha1.App, count int32) bool {
+	if !app.RollsDeployment() {
+		changed := app.Status.RunningReplicas != nil
+		app.Status.RunningReplicas = nil
+		return changed
+	}
+	if count < 0 {
+		count = 0
+	}
+	if app.Status.RunningReplicas != nil && *app.Status.RunningReplicas == count {
+		return false
+	}
+	app.Status.RunningReplicas = new(count)
+	return true
+}
+
 // hibernated reports an App parked at 0 replicas with its Service, Ingress and
 // certificates intact (a held background worker has none of them). Manual suspension and idle auto-hibernation reach the
 // same resting state and differ only in why, so they share one terminal status
@@ -4128,6 +4148,7 @@ func (r *AppReconciler) runningRequeue(ctx context.Context, app *appv1alpha1.App
 func (r *AppReconciler) hibernated(ctx context.Context, app *appv1alpha1.App, image string, hosts []string, reason, message string) (ctrl.Result, error) {
 	app.Status.Phase = appv1alpha1.PhaseHibernated
 	app.Status.Image = image
+	setRunningReplicas(app, 0)
 	// A parked App's spec can still change, and the activator routes by status
 	// as well as by spec, so a host the owner dropped must leave status now,
 	// not at the next Running pass (w21/m394 t011).
@@ -4166,9 +4187,12 @@ func (r *AppReconciler) settleReady(ctx context.Context, app *appv1alpha1.App, d
 	app.Status.Phase = appv1alpha1.PhaseRunning
 	app.Status.ActiveRevision = releaseRevision(app)
 	if dep != nil {
+		setRunningReplicas(app, dep.Status.ReadyReplicas)
 		// Running settles Serving too, so a release that never paused in a
 		// rollout pass still reports its own pods serving (w2/078).
 		r.observeServingRevision(ctx, app, dep, specReplicas(dep))
+	} else {
+		setRunningReplicas(app, 0)
 	}
 	r.recordImageDigest(ctx, app, dep)
 	r.recordInstanceExits(ctx, app, dep)
@@ -4403,6 +4427,7 @@ func (r *AppReconciler) reconcileWorkerStatus(ctx context.Context, app *appv1alp
 
 	if parkedBySuspend(app) {
 		app.Status.Phase = appv1alpha1.PhaseHibernated
+		setRunningReplicas(app, 0)
 		meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
 			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reasonSuspended,
 			Message: workerSuspendedMessage, ObservedGeneration: app.Generation,
@@ -4511,6 +4536,7 @@ func (r *AppReconciler) reportRolloutProgress(ctx context.Context, app *appv1alp
 		stampNotReadyCondition(app, appv1alpha1.ReasonNodeLost, msg)
 	}
 	keepHealthCheckFailureWithReady(app)
+	setRunningReplicas(app, dep.Status.ReadyReplicas)
 	r.observeServingRevision(ctx, app, dep, replicas)
 	// Best-effort progress stamp: the 5s requeue below re-writes it if lost.
 	err := updateStatusIfChanged(ctx, r.Client, app)
@@ -4622,6 +4648,7 @@ func scaledUpPastDeadline(app *appv1alpha1.App, dep *appsv1.Deployment) *appsv1.
 // release, a suspend or a resume each change the App and wake the pass.
 func (r *AppReconciler) holdFailedFirstRelease(ctx context.Context, app *appv1alpha1.App) (ctrl.Result, error) {
 	app.Status.Phase = appv1alpha1.PhaseFailed
+	setRunningReplicas(app, 0)
 	if verdict := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionRollout); verdict != nil {
 		meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
 			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: verdict.Reason,
@@ -4739,7 +4766,11 @@ func (r *AppReconciler) settleFailedRolloutMessage(ctx context.Context, app *app
 			if err := r.restoreServedRouting(ctx, app); err != nil {
 				return ctrl.Result{}, err
 			}
-			r.settlePriorRelease(ctx, app, failedRolloutSummary(msg), dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0)
+			parked := dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0
+			if !parked {
+				setRunningReplicas(app, dep.Status.ReadyReplicas)
+			}
+			r.settlePriorRelease(ctx, app, failedRolloutSummary(msg), parked)
 			// Come back for the failed-rollout hold (actHoldVerdict) to converge the
 			// served release's
 			// routing and its idle requeue.
@@ -4747,6 +4778,7 @@ func (r *AppReconciler) settleFailedRolloutMessage(ctx context.Context, app *app
 		}
 	}
 	app.Status.Phase = appv1alpha1.PhaseFailed
+	setRunningReplicas(app, 0)
 	meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
 		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason,
 		Message: msg, ObservedGeneration: app.Generation,
@@ -5706,6 +5738,7 @@ func (r *AppReconciler) reconcileStaticSite(ctx context.Context, app *appv1alpha
 
 	app.Status.Phase = appv1alpha1.PhaseRunning
 	app.Status.Image = image
+	app.Status.RunningReplicas = nil
 	recordStaticRevision(app, rev, published)
 	app.Status.ObservedGeneration = app.Generation
 	setStatusURLs(app, hosts)
@@ -6046,6 +6079,7 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 			Message: "cron scheduled: " + app.Spec.Schedule, ObservedGeneration: app.Generation,
 		})
 	}
+	app.Status.RunningReplicas = nil
 	if err := updateStatusIfChanged(ctx, r.Client, app); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -8131,6 +8165,11 @@ func (r *AppReconciler) fail(ctx context.Context, app *appv1alpha1.App, reason s
 		}
 	}
 	app.Status.Phase = appv1alpha1.PhaseFailed
+	if !releaseHasServed(app) {
+		setRunningReplicas(app, 0)
+	} else if !app.RollsDeployment() {
+		app.Status.RunningReplicas = nil
+	}
 	setNotReadyCondition(ctx, r.Client, app, &app.Status.Conditions, reason, errors.New(shown))
 	return ctrl.Result{}, err
 }
@@ -8206,9 +8245,12 @@ func (r *AppReconciler) settleFailureOverPriorRelease(ctx context.Context, app *
 	// and likewise reports the serving default.
 	if r.Mode == ModeKubernetes {
 		var dep appsv1.Deployment
-		if getErr := r.Get(ctx, client.ObjectKey{Name: app.Name, Namespace: app.Namespace}, &dep); getErr == nil &&
-			dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 {
-			parked = true
+		if getErr := r.Get(ctx, client.ObjectKey{Name: app.Name, Namespace: app.Namespace}, &dep); getErr == nil {
+			if dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 {
+				parked = true
+			} else {
+				setRunningReplicas(app, dep.Status.ReadyReplicas)
+			}
 		}
 	}
 	// A static site has no Deployment to read, but a user suspend parks it all
@@ -8230,6 +8272,7 @@ func (r *AppReconciler) settlePriorRelease(ctx context.Context, app *appv1alpha1
 		ObservedGeneration: app.Generation,
 	}
 	if parked {
+		setRunningReplicas(app, 0)
 		phase = appv1alpha1.PhaseHibernated
 		condition.Status = metav1.ConditionFalse
 		condition.Reason = reasonAutoHibernated
@@ -8237,6 +8280,8 @@ func (r *AppReconciler) settlePriorRelease(ctx context.Context, app *appv1alpha1
 		if app.Spec.Suspended {
 			condition.Reason = reasonSuspended
 		}
+	} else if !app.RollsDeployment() {
+		app.Status.RunningReplicas = nil
 	}
 	app.Status.Phase = phase
 	meta.SetStatusCondition(&app.Status.Conditions, condition)
@@ -8894,6 +8939,7 @@ func (r *AppReconciler) convergeServingRuntime(ctx context.Context, app *appv1al
 	if plan.parked {
 		return r.parkKubernetes(ctx, app, app.Status.Image, hosts, plan.autoHibernating, plan.hibernateHold)
 	}
+	setRunningReplicas(app, plan.prior.dep.Status.ReadyReplicas)
 	completeAutoscalingTransition(app, plan.prior.dep.Status.Replicas, plan.prior.dep.Status.ReadyReplicas, time.Now())
 	res, err := r.runningRequeue(ctx, app, plan.autoscaleRequeue)
 	if err != nil {

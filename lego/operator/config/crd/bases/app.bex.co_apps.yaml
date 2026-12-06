@@ -2429,6 +2429,17 @@ spec:
                 required:
                 - generation
                 type: object
+              runningReplicas:
+                description: |-
+                  RunningReplicas is the active Deployment's live ready replica count for
+                  instance-bearing services (web_service, private_service, background_worker):
+                  0 when parked/suspended/hibernated or before a release has served, the
+                  Deployment's live ready count while serving (including autoscaled pods),
+                  and nil for types without long-running replicas (static_site, cron_job,
+                  build_source) or pre-rollout CRs (w10/m802).
+                format: int32
+                minimum: 0
+                type: integer
               runs:
                 description: |-
                   Runs is the recent run history of a cron_job (newest first), populated from

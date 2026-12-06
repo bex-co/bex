@@ -80,7 +80,7 @@ const annotAutoscaleScaleDownTo = "app.bex.co/autoscale-scale-down-to"
 // causes the reconciler to treat git-backed Apps as needing a rebuild even
 // though only the replica count changed. This was the root cause of the
 // 51-generation / 9.7 Gi registry incident (eden-cms-v2-git, 2026-07-12).
-const annotAutoscaleReplicas = "app.bex.co/autoscale-replicas"
+const annotAutoscaleReplicas = appv1alpha1.AnnotationAutoscaleReplicas
 
 // metricsFailureLogInterval is how often a still-failing metrics read is logged
 // again for one App after its first failure is logged (w4/m364).

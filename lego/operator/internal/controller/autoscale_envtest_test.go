@@ -440,4 +440,120 @@ var _ = Describe("Autoscaling with a refused metrics read (w4/m364)", func() {
 		Expect(app.Status.Autoscaling.FromReplicas).To(Equal(int32(4)))
 		Expect(app.Status.Autoscaling.ToReplicas).To(Equal(int32(1)))
 	})
+
+	// w10/m802 through the real CRD and reconcile loop: App.status.runningReplicas
+	// tracks the active Deployment's live ready pods (4 while spec.replicas = 1),
+	// drops to 0 when suspended, and stays nil for cron_job Apps.
+	It("records live ready replicas on App.status.runningReplicas for autoscaled services (w10/m802)", func() {
+		limit, _ := tierLimits("starter")
+		var spike atomic.Bool
+		reader := func(context.Context, string, string) ([]PodUsage, error) {
+			if spike.Load() {
+				// 1 pod at 4x the 50% target (200% of limit) scales 1 -> 4.
+				return []PodUsage{{Pod: "rr-web-1", CPUCores: limit * 2}}, nil
+			}
+			return []PodUsage{{Pod: "rr-web-1", CPUCores: limit * 0.25}}, nil
+		}
+		r := &AppReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, MetricsReader: reader,
+		}
+
+		nn := types.NamespacedName{Name: "running-replicas-web", Namespace: "default"}
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace},
+			Spec: appv1alpha1.AppSpec{
+				Type: appv1alpha1.TypeWebService, Image: "nginx:1", Port: 3000, Replicas: 1, Tier: "starter",
+				Autoscaling: &appv1alpha1.AutoscalingSpec{
+					Enabled: true, MinReplicas: 1, MaxReplicas: 6, TargetCPUPercent: new(int32(50)),
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), app) })
+
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+
+		dep := &appsv1.Deployment{}
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		rev := dep.Spec.Template.Labels[labelRevision]
+		servingLabels := map[string]string{labelApp: nn.Name, labelAppID: appIDOrName(app), labelRevision: rev}
+		createReadyPod := func(name string) {
+			p := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: nn.Namespace, Labels: servingLabels},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "nginx:1"}}},
+			}
+			Expect(k8sClient.Create(ctx, p)).To(Succeed())
+			p.Status = corev1.PodStatus{
+				Phase:      corev1.PodRunning,
+				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+			}
+			Expect(k8sClient.Status().Update(ctx, p)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), p) })
+		}
+
+		createReadyPod("rr-web-1")
+		dep.Status = appsv1.DeploymentStatus{
+			ObservedGeneration: dep.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1,
+		}
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+
+		current := &appv1alpha1.App{}
+		Expect(k8sClient.Get(ctx, nn, current)).To(Succeed())
+		Expect(current.Status.RunningReplicas).NotTo(BeNil())
+		Expect(*current.Status.RunningReplicas).To(Equal(int32(1)))
+
+		By("autoscaling scales Deployment to 4 and stamps status.runningReplicas = 4 while spec.replicas stays 1")
+		spike.Store(true)
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(4)))
+
+		createReadyPod("rr-web-2")
+		createReadyPod("rr-web-3")
+		createReadyPod("rr-web-4")
+		dep.Status = appsv1.DeploymentStatus{
+			ObservedGeneration: dep.Generation, Replicas: 4, UpdatedReplicas: 4, ReadyReplicas: 4, AvailableReplicas: 4,
+		}
+		Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(k8sClient.Get(ctx, nn, current)).To(Succeed())
+		Expect(current.Spec.Replicas).To(Equal(int32(1)))
+		Expect(current.Status.RunningReplicas).NotTo(BeNil())
+		Expect(*current.Status.RunningReplicas).To(Equal(int32(4)))
+
+		By("suspending the service sets status.runningReplicas to 0")
+		current.Spec.Suspended = true
+		Expect(k8sClient.Update(ctx, current)).To(Succeed())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, nn, current)).To(Succeed())
+		Expect(current.Status.RunningReplicas).NotTo(BeNil())
+		Expect(*current.Status.RunningReplicas).To(Equal(int32(0)))
+
+		By("a cron_job leaves status.runningReplicas nil")
+		cronNN := types.NamespacedName{Name: "running-replicas-cron", Namespace: "default"}
+		cron := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: cronNN.Name, Namespace: cronNN.Namespace},
+			Spec: appv1alpha1.AppSpec{
+				Type: appv1alpha1.TypeCronJob, Image: "busybox:1", Schedule: "0 * * * *", Command: "echo ok",
+			},
+		}
+		Expect(k8sClient.Create(ctx, cron)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), cron) })
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: cronNN})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: cronNN})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, cronNN, cron)).To(Succeed())
+		Expect(cron.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+		Expect(cron.Status.RunningReplicas).To(BeNil())
+	})
 })
