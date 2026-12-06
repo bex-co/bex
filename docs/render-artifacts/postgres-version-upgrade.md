@@ -43,7 +43,7 @@ Read 2026-11-26 from Render's public dashboard bundle, without signing in: `inde
 **Where bex's parts come from (w3/m676 t001):**
 
 - **The attempt record** lives on the Database, in annotations bex-api writes when it accepts an upgrade (run id, source, target, start) and when a member acknowledges one; its state is read from the operator's report of the upgrade (ADR009 § Major-version upgrades). Nothing in the operator or bex-api's store changes.
-- **Blocking extensions** are those some bex operand carries that the target's does not (`deploy/pg-operand/matrix.json`): `pg_similarity` (16 and later), `adminpack` and `old_snapshot` (17 and later). bex-api reads the installed ones over the database's read-only SQL path.
+- **Blocking extensions** are those some bex operand carries that the target's does not (`deploy/pg-operand/matrix.json`): `adminpack` and `old_snapshot` (17 and later; `pg_similarity` stopped blocking 16–18 once `w3/m806` carried it on 16–18). bex-api reads the installed ones over the database's read-only SQL path.
 - **The upgrade's log.** CNPG runs the upgrade in a `<cluster>-<n>-major-upgrade` Job whose pod carries the database's labels (`app.bex.co/component=database`, `cnpg.io/cluster`), with init containers `bootstrap-controller` and `prepare` and the `major-upgrade` container, CNPG's instance manager writing JSON lines (`logger` `initdb` and `pg_upgrade`, observed on the local cluster 2026-11-26). The shipper kept only the `postgres` container, so those lines never reached the logs; it now keeps them.
 - **The clone banner's source** is client-side on Render (`ES({cloneId})` reads `localStorage`), so bex keeps it in the browser too, with no server field.
 

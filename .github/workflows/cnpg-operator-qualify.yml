@@ -15,13 +15,13 @@ name: CloudNativePG operator qualification (kind)
 # original migration and the partitions it makes and maintains (w8/m104), and
 # pg_duckdb, its original command and grouped totals DuckDB itself computes,
 # with no file or network access (w8/m109), and pg_ivm, its original command
-# and an IMMV that follows insert, update and delete (w8/m110), and, on 13-15,
+# and an IMMV that follows insert, update and delete (w8/m110), and, on 13-18,
 # pg_similarity, its original command and the distances and operators an
-# independent model computes (w8/m111). Then
+# independent model computes (w8/m111, w3/m806). Then
 # TestMajorUpgradeUpdatesExtensionsOnCNPG: an in-place 16 -> 18 upgrade, after
 # which the primary has updated every installed extension (patch 0002,
-# w3/m724) and the owner's pg_ivm views follow their tables again (patch 0003,
-# w8/m110). A CloudNativePG bump that loses one of bex's patches fails here
+# w3/m724), the owner's pg_ivm views follow their tables again (patch 0003,
+# w8/m110), and pg_similarity survives with its GIN index (w3/m806). A CloudNativePG bump that loses one of bex's patches fails here
 # before it reaches production. Both architectures: production's nodes are amd64, local
 # clusters arm64.
 #
@@ -30,8 +30,8 @@ name: CloudNativePG operator qualification (kind)
 # operator=candidate with image=<a build cnpg-operator-image.yml published>
 # qualifies that build before the commit that pins it; tests narrows or widens
 # the tests run (scripts/cnpg-operator-qualify.sh BEX_CNPG_QUALIFY_TEST); major
-# picks the operand they run on (BEX_CNPG_MAJORS, 18 on a push), so a
-# pg_similarity check, which needs 13-15, runs on a dispatch with major 15.
+# picks the operand they run on (BEX_CNPG_MAJORS, 18 on a push, which also
+# exercises pg_similarity since w3/m806; 19 omits pg_similarity and pg_duckdb).
 
 on:
   pull_request:
@@ -91,7 +91,7 @@ on:
         type: string
         default: ""
       major:
-        description: "the PostgreSQL major whose pinned operand the tests run on (pg_similarity needs 13, 14 or 15)"
+        description: "the PostgreSQL major whose pinned operand the tests run on (13-18 carry pg_similarity; 19 omits pg_similarity and pg_duckdb)"
         type: choice
         options: ["18", "13", "14", "15", "16", "17", "19"]
         default: "18"

@@ -634,23 +634,22 @@ func jsonLinesIn[T any](t *testing.T, out string) []T {
 }
 
 // verifySimilarity: the pg_similarity the upstream image could not supply
-// (w8/m111), in the same database, on 13-15, the majors whose operand carries
-// it (ADR092 D1; w3/183 owns Render's table no longer bounding it). The
-// finding's original command and Levenshtein cases
-// (testdata/similarity-levenshtein.sql) run twice and roll back, and each run
-// must print exactly what similarityCases computes on its own: raw and
-// normalized distances, and the ~== operator at its default threshold and a
-// lowered one. Then sessions that never ran CREATE EXTENSION call lev() and
-// query a committed table through the extension's GIN operator class. The
-// owner's plain DROP EXTENSION is refused while that index needs it, and
-// CASCADE drops the index and keeps the rows, which is what an in-place
-// upgrade to 16 or later asks of the owner first (w3/m676); the owner then
-// creates it again. Nothing preloads it.
+// (w8/m111, w3/m806), in the same database, on 13-18, the majors whose operand
+// carries it (ADR092 D1; 19 stays without it until PGDG ships a PG19 package
+// and eulerto/pg_similarity#47 is fixed). The finding's original command and
+// Levenshtein cases (testdata/similarity-levenshtein.sql) run twice and roll
+// back, and each run must print exactly what similarityCases computes on its
+// own: raw and normalized distances, and the ~== operator at its default
+// threshold and a lowered one. Then sessions that never ran CREATE EXTENSION
+// call lev() and query a committed table through the extension's GIN operator
+// class. The owner's plain DROP EXTENSION is refused while that index needs
+// it, and CASCADE drops the index and keeps the rows; the owner then creates
+// it again. Nothing preloads it.
 func (m *operandMove) verifySimilarity(cases string) {
 	t := m.t
-	if major, _ := strconv.Atoi(m.major); major >= 16 {
+	if m.major == "19" {
 		if out, err := m.asOwner("CREATE EXTENSION pg_similarity"); !missingFromImage("pg_similarity", out, err) {
-			t.Fatalf("on %s the owner's CREATE EXTENSION pg_similarity = %v %q, want it missing from the operand, which carries it on 13-15", m.major, err, out)
+			t.Fatalf("on %s the owner's CREATE EXTENSION pg_similarity = %v %q, want it missing from the operand, which carries it on 13-18", m.major, err, out)
 		}
 		return
 	}
@@ -900,6 +899,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 		t.Fatalf("seed PG 16 database: %v %s", err, out)
 	}
 	seedIMMVsBeforeUpgrade(t, asOwner)
+	seedSimilarityBeforeUpgrade(t, asOwner)
 	for _, db := range databases {
 		ver, err := execCNPGSuperuserSQL(kubeconfig, ns, db, "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_stat_statements'")
 		if err != nil || ver != "1.10" {
@@ -910,6 +910,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	upgradeLogs := runCNPGMajorUpgrade16To18(t, ctx, cl, kubeconfig, ns, dbname, owner)
 	verifyPostUpgradeExtensionsOnCNPG(t, kubeconfig, ns, databases, asOwner, upgradeLogs)
 	verifyIMMVsAfterUpgrade(t, kubeconfig, ns, dbname, asOwner, upgradeLogs)
+	verifySimilarityAfterUpgrade(t, asOwner)
 	verifyPostUpgradeExtensionFailureOnCNPG(t, ctx, cl, kubeconfig, ns)
 }
 
@@ -1089,6 +1090,32 @@ func verifyIMMVsAfterUpgrade(t *testing.T, kubeconfig, ns, dbname string, asOwne
 		if want := fmt.Sprintf("Restored the incremental maintenance of pg_ivm view %s in database %q", view, dbname); !slices.Contains(info, want) {
 			t.Fatalf("primary extension-upgrade info logs missing %q; got %v", want, info)
 		}
+	}
+}
+
+// seedSimilarityBeforeUpgrade installs pg_similarity with a GIN-indexed table
+// on the PG 16 source so TestMajorUpgradeUpdatesExtensionsOnCNPG proves it
+// survives the in-place upgrade to PG 18 without being dropped (w3/m806).
+func seedSimilarityBeforeUpgrade(t *testing.T, asOwner func(string) (string, error)) {
+	t.Helper()
+	seed := `CREATE EXTENSION IF NOT EXISTS pg_similarity;
+		CREATE TABLE similarity_probe (w text NOT NULL);
+		INSERT INTO similarity_probe VALUES ('kitten sat'), ('kitten sitting'), ('unrelated');
+		CREATE INDEX similarity_probe_gin ON similarity_probe USING gin (w gin_similarity_ops);`
+	if out, err := asOwner(seed); err != nil {
+		t.Fatalf("seed pg_similarity on PG 16: %v %s", err, out)
+	}
+}
+
+// verifySimilarityAfterUpgrade confirms pg_similarity, its rows and its
+// gin_similarity_ops index survive the in-place upgrade onto PG 18 (w3/m806).
+func verifySimilarityAfterUpgrade(t *testing.T, asOwner func(string) (string, error)) {
+	t.Helper()
+	if got := mustOwner(t, asOwner, `SELECT extversion FROM pg_extension WHERE extname = 'pg_similarity'`); got != "1.0" {
+		t.Fatalf("after upgrade: pg_similarity version = %q, want 1.0", got)
+	}
+	if got := mustOwner(t, asOwner, `SELECT round(lev('kitten', 'sitting')::numeric, 2) || '|' || (SELECT string_agg(w, ',' ORDER BY w) FROM similarity_probe WHERE w ~?? 'kitten sitting')`); got != "0.57|kitten sitting" {
+		t.Fatalf("after upgrade: pg_similarity query = %q, want 0.57|kitten sitting", got)
 	}
 }
 

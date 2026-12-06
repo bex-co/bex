@@ -1,14 +1,14 @@
 # w3 · m806 — `pg_similarity` on PostgreSQL 16–19, as Render's extension table now lists it
 
-**Worker:** worker3 **Goal:** managed PostgreSQL 16, 17, 18 and 19 carry `pg_similarity` in their bex operand images and admit it for the database owner, `pg_similarity` no longer blocks in-place upgrades to 16–18, and every document and Render parity ledger reflects the actual supported majors. **Status:** todo (t001 done)
+**Worker:** worker3 **Goal:** managed PostgreSQL 16, 17, 18 and 19 carry `pg_similarity` in their bex operand images and admit it for the database owner, `pg_similarity` no longer blocks in-place upgrades to 16–18, and every document and Render parity ledger reflects the actual supported majors. **Status:** todo (t001–t003 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Operand recipe, PG 19 source-build verification, allowlist and upgrade-blocker alignment (Ship 1) — **DONE** | 60m | — |
-| [t002](t002.md) | Adopt published 16–19 operand digests and qualify on CloudNativePG (Ship 2) | 60m | t001 |
-| [t003](t003.md) | Update ADR092, ADR009, ADR018 and docs-pages ledgers | 30m | t002 |
+| [t002](done/t002.md) | Adopt published 16–19 operand digests and qualify on CloudNativePG (Ship 2) — **DONE** | 60m | t001 |
+| [t003](done/t003.md) | Update ADR092, ADR009, ADR018 and docs-pages ledgers — **DONE** | 30m | t002 |
 | [t004](t004.md) | Production rollout health and live acceptance on PostgreSQL 16–19 | 45m | t002 |
 | [t005](t005.md) | Render parity — extensions catalog, upgrade surfaces and native clients | 25m | t003, t004 |
 | [t006](t006.md) | Simplify | 20m | t005 |
