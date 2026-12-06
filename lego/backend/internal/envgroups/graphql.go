@@ -237,9 +237,10 @@ func filePatchesFromArgs(raw any) []SecretFilePatch {
 			continue
 		}
 		remove, _ := m["delete"].(bool)
+		content, contentSet := m["content"].(string)
 		out = append(out, SecretFilePatch{
 			Name: gqlutil.Str(m, "name"), FromName: gqlutil.Str(m, "fromName"),
-			Content: gqlutil.Str(m, "content"), Delete: remove,
+			Content: content, ContentSet: contentSet, Delete: remove,
 		})
 	}
 	return out

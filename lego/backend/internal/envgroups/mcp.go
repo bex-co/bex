@@ -143,6 +143,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_env_group",
 		Description: "Create an environment group, optionally with initial variables, secret files, and service links in one atomic operation.",
+		InputSchema: mcputil.InputSchema[createEnvGroupArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
 		g, err := s.committed(ctx)(s.CreateEnvGroup(ctx, CreateEnvGroupRequest{
 			Name: in.Name, OwnerID: core.NamedWorkspace(ctx),
@@ -195,6 +196,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_env_group_vars",
 		Description: "Replace an environment group's whole env-var set (replace semantics); every linked service rolls when the set changes, and a set the group already holds rolls none.",
+		InputSchema: mcputil.InputSchema[setEnvGroupVarsArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupVarsArgs) (*mcp.CallToolResult, okResult, error) {
 		_, err := s.SetEnvGroupVars(ctx, in.ID, in.EnvVars)
 		return nil, okResult{OK: err == nil}, err
@@ -203,6 +205,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "patch_env_group_environment",
 		Description: "Apply one revision-aware sparse patch to an environment group's variables and files, then optionally deploy or rebuild each linked service once. A repo-backed service with Auto-Deploy off, a suspended service and a build source take the change at their next deploy instead, listed in pendingServiceIds.",
+		InputSchema: mcputil.InputSchema[patchEnvGroupEnvironmentArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in patchEnvGroupEnvironmentArgs) (*mcp.CallToolResult, EnvironmentPatchResult, error) {
 		result, err := s.PatchEnvironment(ctx, in.ID, EnvironmentPatch{
 			EnvVars: in.EnvVars, SecretFiles: in.SecretFiles, SaveMode: in.SaveMode, ExpectedRevision: in.ExpectedRevision,

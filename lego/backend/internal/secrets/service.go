@@ -56,15 +56,19 @@ import (
 // every sensitive REST/MCP read so those adapters can use the same optional CAS
 // patch as GraphQL. Legacy stores omit it.
 //
-// Generate is Render's generateValue (w8/m10): when true and Value is empty, the
-// write verb mints a cryptographically random value server-side (core.GenerateValue,
-// base64 256-bit) and stores it like any other value; the minted value comes back
-// in the write response so the caller can read what was generated. Value + Generate
-// together is rejected (Render leaves the combination undocumented — an explicit
-// value and "please generate one" are contradictory intent).
+// Generate is Render's generateValue (w8/m10): when true and no value is sent,
+// the write verb mints a cryptographically random value server-side
+// (core.GenerateValue, base64 256-bit) and stores it like any other value; the
+// minted value comes back in the write response so the caller can read what was
+// generated. A write carries exactly one of a value ("" included) or Generate,
+// as Render's update-env-vars-for-service says generateValue "Cannot be
+// combined with value" (w33/m803).
 type EnvVarView struct {
-	Key      string `json:"key"`
-	Value    string `json:"value"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	// ValueSet records that a write sent a value, "" included; a JSON null
+	// is not one (core.UnmarshalPresence).
+	ValueSet bool   `json:"-"`
 	Generate bool   `json:"generateValue,omitempty"`
 	Revision string `json:"revision,omitempty"`
 	// ManagedBy is core.ManagedByBlueprint for a variable the service's
@@ -74,11 +78,38 @@ type EnvVarView struct {
 	ManagedBy string `json:"managedBy,omitempty"`
 }
 
+func (v *EnvVarView) UnmarshalJSON(data []byte) error {
+	type wire EnvVarView
+	var decoded wire
+	set, err := core.UnmarshalPresence(data, &decoded, "value")
+	if err != nil {
+		return err
+	}
+	*v = EnvVarView(decoded)
+	v.ValueSet = set
+	return nil
+}
+
 // EnvVarWrite is the mutually exclusive value-or-generate input accepted by a
-// single-key env-var write on every adapter.
+// single-key env-var write on every adapter (Render's addUpdateEnvVarInput).
 type EnvVarWrite struct {
-	Value         string
-	GenerateValue bool
+	Value string `json:"value"`
+	// ValueSet records that the write sent a value, "" included; a JSON null
+	// is not one. A non-empty Value counts as sent without it.
+	ValueSet      bool `json:"-"`
+	GenerateValue bool `json:"generateValue"`
+}
+
+func (w *EnvVarWrite) UnmarshalJSON(data []byte) error {
+	type wire EnvVarWrite
+	var decoded wire
+	set, err := core.UnmarshalPresence(data, &decoded, "value")
+	if err != nil {
+		return err
+	}
+	*w = EnvVarWrite(decoded)
+	w.ValueSet = set
+	return nil
 }
 
 // Service reads/writes tenant env vars + secret files over the injected
@@ -673,7 +704,7 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 			// Names only in the error — never the value (docs/ADR013-secrets.md, t005).
 			return nil, err
 		}
-		value, err := resolveValue(key, v.Value, v.Generate)
+		value, err := resolveValue(key, EnvVarWrite{Value: v.Value, ValueSet: v.ValueSet, GenerateValue: v.Generate})
 		if err != nil {
 			return nil, err
 		}
@@ -733,18 +764,19 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	return envVarViews(env, "", declaredByBlueprint(a)), nil
 }
 
-// resolveValue applies Render's generateValue semantics to one env-var write:
-// generate=true with no explicit value mints a random secret (core.GenerateValue);
-// generate=true WITH a value is a contradiction and rejected; otherwise the value
-// passes through unchanged. Shared by every write path so the rule lives once.
-func resolveValue(key, value string, generate bool) (string, error) {
-	if !generate {
-		return value, core.CheckEnvValue(key, value)
+// resolveValue applies Render's value-or-generateValue oneOf to one env-var
+// write: a value ("" included) is stored as given, generateValue mints a random
+// secret (core.GenerateValue), and neither or both is ENVIRONMENT_VALUE_INPUT_INVALID,
+// as on every patch and create surface. Shared by every write path so the rule
+// lives once.
+func resolveValue(key string, write EnvVarWrite) (string, error) {
+	if write.GenerateValue == (write.ValueSet || write.Value != "") {
+		return "", core.InvalidEnvVarValueInput(key)
 	}
-	if value != "" {
-		return "", fmt.Errorf("%w: env var %q sets both value and generateValue — pick one", core.ErrBadRequest, key)
+	if write.GenerateValue {
+		return core.GenerateValue()
 	}
-	return core.GenerateValue()
+	return write.Value, core.CheckEnvValue(key, write.Value)
 }
 
 // SetEnvVar adds or updates one variable (Render's PUT .../env-vars/{key}, body
@@ -759,7 +791,7 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 	if err := core.CheckEnvKey(key); err != nil {
 		return EnvVarView{}, err
 	}
-	value, err := resolveValue(key, write.Value, write.GenerateValue)
+	value, err := resolveValue(key, write)
 	if err != nil {
 		return EnvVarView{}, err
 	}
@@ -878,7 +910,7 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 	changed := false
 	env, envWrite, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
 		changed, seedErr, quota = false, nil, nil
-		seed := func(key, value string, generate bool) error {
+		seed := func(key string, write EnvVarWrite) error {
 			key = strings.TrimSpace(key)
 			if err := core.CheckEnvKey(key); err != nil {
 				return err
@@ -886,7 +918,7 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 			if _, ok := current[key]; ok {
 				return nil // seed-once: an already-set key keeps its live value
 			}
-			v, err := resolveValue(key, value, generate)
+			v, err := resolveValue(key, write)
 			if err != nil {
 				return err
 			}
@@ -896,12 +928,12 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 		}
 		// Sort keys so a rand.Read failure (or a bad name) is deterministic across runs.
 		for _, key := range core.SortedKeys(literals) {
-			if seedErr = seed(key, literals[key], false); seedErr != nil {
+			if seedErr = seed(key, EnvVarWrite{Value: literals[key], ValueSet: true}); seedErr != nil {
 				return false
 			}
 		}
 		for _, key := range generates {
-			if seedErr = seed(key, "", true); seedErr != nil {
+			if seedErr = seed(key, EnvVarWrite{GenerateValue: true}); seedErr != nil {
 				return false
 			}
 		}

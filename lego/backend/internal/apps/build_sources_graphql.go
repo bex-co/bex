@@ -373,6 +373,7 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_build_source",
 		Description: "Create a git- or image-backed build source (exactly one of git or image), optionally seeding its build-time envVars, secretFiles and envGroupIds (git sources only) and linking serviceIds, as Render's create does. Change the environment later with the env-var tools, passing the build source id as serviceId; link more services by creating or updating them with buildSourceId. bex extension over Render's MCP.",
+		InputSchema: mcputil.InputSchema[createBuildSourceArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createBuildSourceArgs) (*mcp.CallToolResult, BuildSourceView, error) {
 		v, err := s.CreateBuildSource(ctx, CreateBuildSourceRequest{
 			OwnerID: core.NamedWorkspace(ctx), Name: in.Name, ProjectID: in.ProjectID,

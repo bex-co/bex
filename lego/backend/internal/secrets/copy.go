@@ -84,7 +84,7 @@ func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[str
 		case err != nil:
 			return err
 		case current.Value != value:
-			if _, err := c.service.SetEnvVar(ctx, to, key, EnvVarWrite{Value: value}); err != nil {
+			if _, err := c.service.SetEnvVar(ctx, to, key, EnvVarWrite{Value: value, ValueSet: true}); err != nil {
 				return err
 			}
 		}

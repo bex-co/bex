@@ -179,7 +179,7 @@ func TestPatchEnvironmentWriteRefillsARenamedAwayName(t *testing.T) {
 		SecretFiles: []SecretFilePatch{
 			{Name: "qa-a49-renamed.txt", FromName: "qa-a49-original.txt"},
 			{Name: "qa-a49-original.txt", Content: want["qa-a49-original.txt"]},
-			{Name: "qa-a49-empty.txt", Content: ""},
+			{Name: "qa-a49-empty.txt", Content: "", ContentSet: true},
 			{Name: "qa-a49-unicode.txt", Content: want["qa-a49-unicode.txt"]},
 		},
 	})

@@ -17,6 +17,7 @@ limitations under the License.
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -40,16 +41,31 @@ type EnvVarPatch struct {
 func (p *EnvVarPatch) UnmarshalJSON(data []byte) error {
 	type wire EnvVarPatch
 	var decoded wire
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	set, err := UnmarshalPresence(data, &decoded, "value")
+	if err != nil {
 		return err
 	}
 	*p = EnvVarPatch(decoded)
-	_, p.ValueSet = fields["value"]
+	p.ValueSet = set
 	return nil
+}
+
+// UnmarshalPresence decodes data into v, which must not be a type whose own
+// UnmarshalJSON calls this, and reports whether data carries field with a
+// value. An omitted field and a JSON null are both "not sent": Render types an
+// env var's value and a secret file's content as strings that are never null,
+// so a typed client's null means it had none, and reading it as "" wiped a
+// stored value (w33/m803).
+func UnmarshalPresence(data []byte, v any, field string) (bool, error) {
+	if err := json.Unmarshal(data, v); err != nil {
+		return false, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return false, err
+	}
+	raw, ok := fields[field]
+	return ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")), nil
 }
 
 // InvalidEnvVarValueInput is the stable literal-or-generate validation error
@@ -66,7 +82,22 @@ type SecretFilePatch struct {
 	Name     string `json:"name"`
 	FromName string `json:"fromName,omitempty"`
 	Content  string `json:"content,omitempty"`
-	Delete   bool   `json:"delete,omitempty"`
+	// ContentSet distinguishes an explicit empty file from an omitted content,
+	// as EnvVarPatch.ValueSet does for a value.
+	ContentSet bool `json:"-"`
+	Delete     bool `json:"delete,omitempty"`
+}
+
+func (p *SecretFilePatch) UnmarshalJSON(data []byte) error {
+	type wire SecretFilePatch
+	var decoded wire
+	set, err := UnmarshalPresence(data, &decoded, "content")
+	if err != nil {
+		return err
+	}
+	*p = SecretFilePatch(decoded)
+	p.ContentSet = set
+	return nil
 }
 
 // ApplyEnvVarPatch applies validated sparse operations to env in request
@@ -100,17 +131,24 @@ func ApplyEnvVarPatch(env map[string]string, writes []EnvVarPatch) error {
 	})
 }
 
-// ApplySecretFilePatch is ApplyEnvVarPatch's secret-file counterpart.
+// ApplySecretFilePatch is ApplyEnvVarPatch's secret-file counterpart. A write
+// carries its content, "" included, as each item of Render's secret-file
+// replace-all does: a patch that names a file and sends no content is refused,
+// never stored as an empty file (w33/m803).
 func ApplySecretFilePatch(files map[string]string, writes []SecretFilePatch) error {
 	ops := make([]mapPatchOp, len(writes))
 	for i, write := range writes {
 		write := write
+		hasContent := write.ContentSet || write.Content != ""
 		ops[i] = mapPatchOp{
 			key:        write.Name,
 			fromKey:    write.FromName,
 			remove:     write.Delete,
-			hasPayload: write.Content != "",
-			value: func(string) (string, error) {
+			hasPayload: hasContent,
+			value: func(name string) (string, error) {
+				if !hasContent {
+					return "", fmt.Errorf("%w: secret file %q needs content, a delete, or a fromName", ErrBadRequest, name)
+				}
 				return write.Content, nil
 			},
 		}

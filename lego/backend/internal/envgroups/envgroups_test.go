@@ -506,6 +506,37 @@ func TestEnvGroup_SetAndDeleteOneVarPreservesSiblings(t *testing.T) {
 	}
 }
 
+// w33/m803 (w31/359): a JSON null value is not sent, as an omitted one is.
+func TestEnvGroupDecodersReadNullAsNotSent(t *testing.T) {
+	for body, want := range map[string]bool{`{"key":"K","value":null}`: false, `{"key":"K","value":""}`: true, `{"key":"K"}`: false} {
+		var view EnvVarView
+		if err := json.Unmarshal([]byte(body), &view); err != nil || view.ValueSet != want {
+			t.Errorf("EnvVarView %s: ValueSet = %v (%v), want %v", body, view.ValueSet, err, want)
+		}
+		var create CreateEnvVarInput
+		if err := json.Unmarshal([]byte(body), &create); err != nil || create.ValueSet != want {
+			t.Errorf("CreateEnvVarInput %s: ValueSet = %v (%v), want %v", body, create.ValueSet, err, want)
+		}
+	}
+}
+
+// The single-file write sends its content, so an empty file stays writable
+// now that a sparse patch without content is refused (w33/m803).
+func TestSetEnvGroupFileStoresAnEmptyFile(t *testing.T) {
+	svc := newService(newFakeStore())
+	ctx := testCtx()
+	g, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared", SecretFiles: []SecretFileView{{Name: "a.txt", Content: "secret"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetEnvGroupFile(ctx, g.ID, "a.txt", ""); err != nil {
+		t.Fatalf("SetEnvGroupFile with empty content: %v", err)
+	}
+	if f, err := svc.GetEnvGroupFile(ctx, g.ID, "a.txt"); err != nil || f.Content != "" {
+		t.Fatalf("a.txt = %+v %v, want an empty file", f, err)
+	}
+}
+
 func TestEnvGroup_GeneratedWritesStoreNonEmptyValuesWithoutEchoingThem(t *testing.T) {
 	svc := newService(newFakeStore())
 	ctx := testCtx()

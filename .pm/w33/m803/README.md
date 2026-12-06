@@ -1,18 +1,18 @@
 # w33 · m803 — An env-var or secret-file write follows Render's value contract: it never wipes or invents a value it wasn't given
 
-**Worker:** worker33 **Goal:** every env-var and secret-file write on REST, GraphQL and MCP accepts exactly Render's input shapes: one of a string `value` or `generateValue: true` for a variable, and `content` for a secret file. A JSON `null`, an omitted field or a contradictory pair is refused with the stored value untouched, never written as `""` or replaced by a generated secret. **Status:** todo
+**Worker:** worker33 **Goal:** every env-var and secret-file write on REST, GraphQL and MCP accepts exactly Render's input shapes: one of a string `value` or `generateValue: true` for a variable, and `content` for a secret file. A JSON `null`, an omitted field or a contradictory pair is refused with the stored value untouched, never written as `""` or replaced by a generated secret. **Status:** todo (t001–t007 done; t008 waits for the `bex-canary` replay)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The four env-var JSON decoders read `"value": null` as no value (`w31/359`) | 35m | — |
-| [t002](t002.md) | A secret-file patch records whether `content` was sent and refuses an omitted one or a `delete`/`fromName` that carries one (`w31/358`) | 35m | — |
-| [t003](t003.md) | Single-key and whole-set env-var writes on MCP and GraphQL enforce `value` XOR `generateValue` with `ENVIRONMENT_VALUE_INPUT_INVALID` (`w31/031`) | 35m | t001 |
-| [t004](t004.md) | GraphQL `createService(envVars:)` goes through `apps.toEnvVars`, the one create-time check (`w31/513`) | 25m | t001 |
-| [t005](t005.md) | Render parity | 30m | t001, t002, t003, t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t001](done/t001.md) | The four env-var JSON decoders read `"value": null` as no value (`w31/359`) — **DONE** | 35m | — |
+| [t002](done/t002.md) | A secret-file patch records whether `content` was sent and refuses an omitted one or a `delete`/`fromName` that carries one (`w31/358`) — **DONE** | 35m | — |
+| [t003](done/t003.md) | Single-key and whole-set env-var writes on MCP and GraphQL enforce `value` XOR `generateValue` with `ENVIRONMENT_VALUE_INPUT_INVALID` (`w31/031`) — **DONE** | 35m | t001 |
+| [t004](done/t004.md) | GraphQL `createService(envVars:)` goes through `apps.toEnvVars`, the one create-time check (`w31/513`) — **DONE** | 25m | t001 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t001, t002, t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Total: **8 tasks, about 3h35m**.

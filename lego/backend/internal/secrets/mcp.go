@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -52,9 +53,9 @@ type setEnvVarsArgs struct {
 }
 
 type envVarWriteArg struct {
-	Key           string `json:"key" jsonschema:"the environment variable name"`
-	Value         string `json:"value,omitempty" jsonschema:"the value to set; omit when generateValue is true"`
-	GenerateValue bool   `json:"generateValue,omitempty" jsonschema:"mint a base64-encoded 256-bit value server-side; cannot be combined with value"`
+	Key           string  `json:"key" jsonschema:"the environment variable name"`
+	Value         *string `json:"value,omitempty" jsonschema:"the value to set, empty included; omit when generateValue is true"`
+	GenerateValue bool    `json:"generateValue,omitempty" jsonschema:"mint a base64-encoded 256-bit value server-side; cannot be combined with value"`
 }
 
 // updateEnvironmentVariablesArgs is Render's update_environment_variables input:
@@ -89,10 +90,10 @@ type renderEnvVarInputArg struct {
 }
 
 type setEnvVarArgs struct {
-	ServiceID     string `json:"serviceId" jsonschema:"the service id (bex App name)"`
-	Key           string `json:"key" jsonschema:"the environment variable name"`
-	Value         string `json:"value,omitempty" jsonschema:"the value to set; omit when generateValue is true"`
-	GenerateValue bool   `json:"generateValue,omitempty" jsonschema:"mint a base64-encoded 256-bit value server-side; cannot be combined with value"`
+	ServiceID     string  `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	Key           string  `json:"key" jsonschema:"the environment variable name"`
+	Value         *string `json:"value,omitempty" jsonschema:"the value to set, empty included; omit when generateValue is true"`
+	GenerateValue bool    `json:"generateValue,omitempty" jsonschema:"mint a base64-encoded 256-bit value server-side; cannot be combined with value"`
 }
 
 type envVarsResult struct {
@@ -155,6 +156,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "patch_service_environment",
 		Description: "Apply one sparse env-var and secret-file patch without returning secret material; save_only causes no rollout, deploy rolls the service once, and rebuild saves and rebuilds it once (on a build source, starts one build). The result names the deploy (deployId) or build (buildId) the save started.",
+		InputSchema: mcputil.InputSchema[patchEnvironmentArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, mcputil.Scoped(s.envScope, func(in patchEnvironmentArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in patchEnvironmentArgs) (*mcp.CallToolResult, EnvironmentPatchResult, error) {
 		result, err := s.PatchEnvironment(ctx, in.ServiceID, EnvironmentPatch{EnvVars: in.EnvVars, SecretFiles: in.SecretFiles, SaveMode: in.SaveMode, ExpectedEnvRevision: in.ExpectedEnvRevision})
 		return nil, result, err
@@ -211,7 +213,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, mcputil.Scoped(s.envScope, func(in setEnvVarsArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvVarsArgs) (*mcp.CallToolResult, envVarsResult, error) {
 		writes := make([]EnvVarView, 0, len(in.EnvVars))
 		for _, v := range in.EnvVars {
-			writes = append(writes, EnvVarView{Key: v.Key, Value: v.Value, Generate: v.GenerateValue})
+			writes = append(writes, EnvVarView{Key: v.Key, Value: ptr.Deref(v.Value, ""), ValueSet: v.Value != nil, Generate: v.GenerateValue})
 		}
 		vars, err := s.SetEnvVars(ctx, in.ServiceID, writes)
 		return nil, envVarsResult{EnvVars: vars}, err
@@ -277,7 +279,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "set_env_var",
 		Description: "Add or update one environment variable of a service (merged into the existing set, not a replace); the service's pods roll to pick up the change.",
 	}, mcputil.Scoped(s.envScope, func(in setEnvVarArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvVarArgs) (*mcp.CallToolResult, EnvVarView, error) {
-		v, err := s.SetEnvVar(ctx, in.ServiceID, in.Key, EnvVarWrite{Value: in.Value, GenerateValue: in.GenerateValue})
+		v, err := s.SetEnvVar(ctx, in.ServiceID, in.Key, EnvVarWrite{Value: ptr.Deref(in.Value, ""), ValueSet: in.Value != nil, GenerateValue: in.GenerateValue})
 		return nil, v, err
 	}))
 

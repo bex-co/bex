@@ -178,6 +178,25 @@ func PropTypes(name string, types ...string) SchemaOption {
 	}
 }
 
+// NullableEnvVarValue lets each item of the env-var list property also send
+// `"value": null`, which the entry decoders read as no value
+// (core.UnmarshalPresence): `{value: null, generateValue: true}` generates and
+// `{value: null, delete: true}` deletes, as on REST and GraphQL, while a null
+// value alone is still ENVIRONMENT_VALUE_INPUT_INVALID (w33/m803).
+func NullableEnvVarValue(list string) SchemaOption {
+	return func(s *jsonschema.Schema) {
+		items := mustProperty(s, list).Items
+		if items == nil {
+			panic(fmt.Sprintf("mcputil.NullableEnvVarValue(%q): not a list of objects", list))
+		}
+		value := mustProperty(items, "value")
+		if value.Type != "string" {
+			panic(fmt.Sprintf("mcputil.NullableEnvVarValue(%q): value is not a string", list))
+		}
+		value.Type, value.Types = "", []string{"null", "string"}
+	}
+}
+
 // MergeEnums merges one or more string slices into a sorted, deduplicated slice.
 func MergeEnums(sets ...[]string) []string {
 	var merged []string

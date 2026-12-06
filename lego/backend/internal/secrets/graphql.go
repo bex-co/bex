@@ -43,12 +43,8 @@ func envVarsFromArgs(raw []any) []EnvVarView {
 		if k, ok := m["key"].(string); ok {
 			ev.Key = k
 		}
-		if v, ok := m["value"].(string); ok {
-			ev.Value = v
-		}
-		if generate, ok := m["generateValue"].(bool); ok {
-			ev.Generate = generate
-		}
+		ev.Value, ev.ValueSet = m["value"].(string)
+		ev.Generate, _ = m["generateValue"].(bool)
 		vars = append(vars, ev)
 	}
 	return vars
@@ -148,7 +144,7 @@ func environmentPatchFromArgs(p graphql.ResolveParams) EnvironmentPatch {
 			write := SecretFilePatch{}
 			write.Name, _ = m["name"].(string)
 			write.FromName, _ = m["fromName"].(string)
-			write.Content, _ = m["content"].(string)
+			write.Content, write.ContentSet = m["content"].(string)
 			write.Delete, _ = m["delete"].(bool)
 			patch.SecretFiles = append(patch.SecretFiles, write)
 		}
@@ -260,9 +256,11 @@ func (s *Service) graphQLMutation() graphql.Fields {
 				"generateValue": gqlutil.Arg(graphql.Boolean),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				value := gqlutil.Str(p.Args, "value")
+				// graphql-go leaves a null argument out of Args, so a null value
+				// is not sent, as on every other surface.
+				value, valueSet := p.Args["value"].(string)
 				generate := gqlutil.Bool(p.Args, "generateValue")
-				_, err := s.SetEnvVar(p.Context, p.Args["serviceId"].(string), p.Args["key"].(string), EnvVarWrite{Value: value, GenerateValue: generate})
+				_, err := s.SetEnvVar(p.Context, p.Args["serviceId"].(string), p.Args["key"].(string), EnvVarWrite{Value: value, ValueSet: valueSet, GenerateValue: generate})
 				return err == nil, err
 			},
 		},

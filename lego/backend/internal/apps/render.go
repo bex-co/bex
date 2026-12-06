@@ -19,7 +19,6 @@ package apps
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -44,19 +43,16 @@ type envVarInput struct {
 
 // UnmarshalJSON records value presence: the oneOf value/generateValue
 // validation needs it, and encoding/json cannot otherwise tell an explicit
-// "" from an omitted field.
+// "" from an omitted field. A null value is not sent (w33/m803).
 func (e *envVarInput) UnmarshalJSON(data []byte) error {
 	type wire envVarInput
 	var decoded wire
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	set, err := core.UnmarshalPresence(data, &decoded, "value")
+	if err != nil {
 		return err
 	}
 	*e = envVarInput(decoded)
-	_, e.ValueSet = fields["value"]
+	e.ValueSet = set
 	return nil
 }
 

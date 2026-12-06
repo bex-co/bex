@@ -153,14 +153,11 @@ func (s *Service) registerEnvRoutes(mux *http.ServeMux, p envRoutes) {
 		return s.GetEnvVar(r.Context(), p.id(r), r.PathValue(p.keyParam))
 	})))
 	mux.HandleFunc("PUT "+base+"/{"+p.idParam+"}/env-vars/{"+p.keyParam+"}", p.scoped(core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
-		req, err := core.DecodeBody[struct {
-			Value         string `json:"value"`
-			GenerateValue bool   `json:"generateValue"`
-		}](r)
+		write, err := core.DecodeBody[EnvVarWrite](r)
 		if err != nil {
 			return nil, err
 		}
-		return s.SetEnvVar(WithStagedWrite(r.Context()), p.id(r), r.PathValue(p.keyParam), EnvVarWrite{Value: req.Value, GenerateValue: req.GenerateValue})
+		return s.SetEnvVar(WithStagedWrite(r.Context()), p.id(r), r.PathValue(p.keyParam), write)
 	})))
 	// Render: delete => 204.
 	mux.HandleFunc("DELETE "+base+"/{"+p.idParam+"}/env-vars/{"+p.keyParam+"}", p.scoped(core.HandleNoBody(http.StatusNoContent, func(r *http.Request) error {

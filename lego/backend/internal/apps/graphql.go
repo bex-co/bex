@@ -287,33 +287,25 @@ func gqlSecretFileInputs(args map[string]any, key string) []core.SecretFile {
 	return out
 }
 
+// gqlEnvVarInputs resolves through toEnvVars, the one create-time check REST,
+// MCP and createBuildSource share (w33/m803). graphql-go leaves a null field out
+// of the element map, so a null value is not sent, as on every other surface.
 func gqlEnvVarInputs(args map[string]any, key string) ([]appv1alpha1.EnvVar, error) {
 	raw, ok := args[key].([]any)
 	if !ok {
 		return nil, nil
 	}
-	out := make([]appv1alpha1.EnvVar, 0, len(raw))
+	in := make([]envVarInput, 0, len(raw))
 	for _, e := range raw {
 		m, ok := e.(map[string]any)
 		if !ok {
 			continue
 		}
-		name := gqlutil.Str(m, "key")
-		value := gqlutil.Str(m, "value")
+		value, valueSet := m["value"].(string)
 		generate, _ := m["generateValue"].(bool)
-		if generate && value != "" {
-			return nil, fmt.Errorf("%w: env var %q sets both value and generateValue — pick one", core.ErrBadRequest, name)
-		}
-		if generate {
-			var err error
-			value, err = core.GenerateValue()
-			if err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, appv1alpha1.EnvVar{Name: name, Value: value})
+		in = append(in, envVarInput{Key: gqlutil.Str(m, "key"), Value: value, ValueSet: valueSet, GenerateValue: generate})
 	}
-	return out, nil
+	return toEnvVars(in)
 }
 
 var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{

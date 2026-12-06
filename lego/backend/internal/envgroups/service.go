@@ -146,15 +146,12 @@ func (v EnvVarView) MarshalJSON() ([]byte, error) {
 func (v *EnvVarView) UnmarshalJSON(data []byte) error {
 	type wire EnvVarView
 	var decoded wire
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	set, err := core.UnmarshalPresence(data, &decoded, "value")
+	if err != nil {
 		return err
 	}
 	*v = EnvVarView(decoded)
-	_, v.ValueSet = fields["value"]
+	v.ValueSet = set
 	return nil
 }
 
@@ -198,15 +195,12 @@ type CreateEnvVarInput struct {
 func (v *CreateEnvVarInput) UnmarshalJSON(data []byte) error {
 	type wire CreateEnvVarInput
 	var decoded wire
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	set, err := core.UnmarshalPresence(data, &decoded, "value")
+	if err != nil {
 		return err
 	}
 	*v = CreateEnvVarInput(decoded)
-	_, v.ValueSet = fields["value"]
+	v.ValueSet = set
 	return nil
 }
 
@@ -1137,7 +1131,7 @@ func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string
 		return SecretFileView{}, err
 	}
 	err = s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
-		SecretFiles: []SecretFilePatch{{Name: name, Content: content}}, SaveMode: SaveModeDeploy,
+		SecretFiles: []SecretFilePatch{{Name: name, Content: content, ContentSet: true}}, SaveMode: SaveModeDeploy,
 	})
 	if err != nil {
 		return SecretFileView{}, err

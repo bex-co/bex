@@ -55,6 +55,7 @@ var (
 		mcputil.PropEnum("plan", mcpComputePlans...),
 		mcputil.PropEnum("region", resourcemeta.RenderRegions...),
 		mcputil.PropEnum("runtime", mcpCreateRuntimes...),
+		mcputil.NullableEnvVarValue("envVars"),
 	}
 )
 
@@ -878,6 +879,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 		Description: "Create a static site: build a repo and serve its publishPath output from the object-store origin (no running container). Redirects/rewrites (routes) and custom response headers apply at the edge. A name already used in the target workspace is rejected (name already in use) rather than republished — use restart_service to republish an existing one. Tracks Render's MCP tool.",
 		InputSchema: mcputil.InputSchema[createStaticSiteArgs](
 			mcputil.PropEnum("autoDeploy", mcpAutoDeployValues...),
+			mcputil.NullableEnvVarValue("envVars"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createStaticSiteArgs) (*mcp.CallToolResult, serviceAndDeploy, error) {
 		req, err := in.createRequest(ctx)

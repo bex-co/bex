@@ -21,6 +21,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,6 +39,59 @@ func TestApplyEnvVarPatchDistinguishesEmptyLiteralFromOmittedValue(t *testing.T)
 	}
 	if value, exists := env["EMPTY"]; !exists || value != "" {
 		t.Fatalf("empty literal was not stored: %#v", env)
+	}
+}
+
+// w33/m803: a JSON null value or content is not sent, as an omitted one is;
+// only a string, "" included, is.
+func TestPatchDecodersReadNullAsNotSent(t *testing.T) {
+	var vars []EnvVarPatch
+	if err := json.Unmarshal([]byte(`[{"key":"A","value":null},{"key":"B","value":""},{"key":"C"},{"key":"D","value" : null }]`), &vars); err != nil {
+		t.Fatal(err)
+	}
+	if got := []bool{vars[0].ValueSet, vars[1].ValueSet, vars[2].ValueSet, vars[3].ValueSet}; !slices.Equal(got, []bool{false, true, false, false}) {
+		t.Fatalf("ValueSet = %v, want only the empty string sent", got)
+	}
+	var files []SecretFilePatch
+	if err := json.Unmarshal([]byte(`[{"name":"a","content":null},{"name":"b","content":""},{"name":"c"}]`), &files); err != nil {
+		t.Fatal(err)
+	}
+	if got := []bool{files[0].ContentSet, files[1].ContentSet, files[2].ContentSet}; !slices.Equal(got, []bool{false, true, false}) {
+		t.Fatalf("ContentSet = %v, want only the empty string sent", got)
+	}
+}
+
+// w33/m803 (w31/358): a sparse write of a file carries its content, as each
+// item of Render's secret-file replace-all does, and a delete or a rename
+// carries none. Each refusal leaves the files as they were.
+func TestSecretFileWriteCarriesItsContent(t *testing.T) {
+	for _, tc := range []struct {
+		patch string
+		want  map[string]string // nil: refused
+	}{
+		{patch: `{"name":"a.txt"}`},
+		{patch: `{"name":"a.txt","content":null}`},
+		{patch: `{"name":"new.txt"}`},
+		{patch: `{"name":"a.txt","delete":true,"content":""}`},
+		{patch: `{"name":"b.txt","fromName":"a.txt","content":""}`},
+		{patch: `{"name":"a.txt","content":""}`, want: map[string]string{"a.txt": ""}},
+		{patch: `{"name":"a.txt","delete":true,"content":null}`, want: map[string]string{}},
+		{patch: `{"name":"b.txt","fromName":"a.txt","content":null}`, want: map[string]string{"b.txt": "secret"}},
+	} {
+		var write SecretFilePatch
+		if err := json.Unmarshal([]byte(tc.patch), &write); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{"a.txt": "secret"}
+		err := ApplySecretFilePatch(files, []SecretFilePatch{write})
+		switch {
+		case tc.want == nil && !errors.Is(err, ErrBadRequest):
+			t.Errorf("%s = %v, want a 400", tc.patch, err)
+		case tc.want == nil && !maps.Equal(files, map[string]string{"a.txt": "secret"}):
+			t.Errorf("%s refused but left %v", tc.patch, files)
+		case tc.want != nil && (err != nil || !maps.Equal(files, tc.want)):
+			t.Errorf("%s = %v %v, want %v", tc.patch, err, files, tc.want)
+		}
 	}
 }
 
@@ -286,7 +340,7 @@ func TestValueWriteRefillsARenamedAwayName(t *testing.T) {
 	err := ApplySecretFilePatch(files, []SecretFilePatch{
 		{Name: "qa-a49-renamed.txt", FromName: "qa-a49-original.txt"},
 		{Name: "qa-a49-original.txt", Content: replacement},
-		{Name: "qa-a49-empty.txt", Content: ""},
+		{Name: "qa-a49-empty.txt", Content: "", ContentSet: true},
 		{Name: "qa-a49-unicode.txt", Content: unicode},
 	})
 	if err != nil {
@@ -398,7 +452,7 @@ func TestDeleteThenReAddSendsOneReplacingWrite(t *testing.T) {
 
 	for _, content := range []string{"", "qa-a165-file-v2\nnew β\n"} {
 		files := map[string]string{"qa-a165-renamed.txt": "qa-a165-file-v1\nβ sample\n", "keep.txt": "k"}
-		if err := ApplySecretFilePatch(files, []SecretFilePatch{{Name: "qa-a165-renamed.txt", Content: content}}); err != nil {
+		if err := ApplySecretFilePatch(files, []SecretFilePatch{{Name: "qa-a165-renamed.txt", Content: content, ContentSet: true}}); err != nil {
 			t.Fatalf("file replacement %q = %v", content, err)
 		}
 		if want := map[string]string{"qa-a165-renamed.txt": content, "keep.txt": "k"}; !maps.Equal(files, want) {

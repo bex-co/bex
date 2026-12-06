@@ -190,7 +190,7 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 	}
 	setOwn := func(t *testing.T, svc *Service, ctx context.Context, key, value string) {
 		t.Helper()
-		if _, err := svc.EnvSeeder.(*secrets.Service).SetEnvVar(ctx, "source", key, secrets.EnvVarWrite{Value: value}); err != nil {
+		if _, err := svc.EnvSeeder.(*secrets.Service).SetEnvVar(ctx, "source", key, secrets.EnvVarWrite{Value: value, ValueSet: true}); err != nil {
 			t.Fatalf("set the source's %s: %v", key, err)
 		}
 	}
