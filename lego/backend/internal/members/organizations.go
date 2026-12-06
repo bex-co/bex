@@ -809,14 +809,10 @@ type LoginStatusReader interface {
 	LoginStatus(ctx context.Context, subject string) (status core.LoginStatus, human bool, err error)
 }
 
-// Login method names as Render's orgUserAuthStatus spells them, in the order
-// Render's dashboard lists its login methods. bex offers these three: no
-// SAML (.pm/DO_NOT_DO.md), GitLab or Bitbucket login.
-const (
-	LoginMethodPassword = "pwd"
-	LoginMethodGoogle   = "google"
-	LoginMethodGitHub   = "github"
-)
+// loginMethodGitHub is Render's orgUserAuthStatus name for GitHub sign-in,
+// beside core's "pwd" and "google". bex offers these three: no SAML
+// (.pm/DO_NOT_DO.md), GitLab or Bitbucket login.
+const loginMethodGitHub = "github"
 
 // LoginMethodStatus is one login method and whether the member has signed in
 // with it: the account holds that credential (a password set, the provider
@@ -867,9 +863,9 @@ func (s *Service) OrgUserAuthStatus(ctx context.Context, userID, orgID string) (
 	}
 	return OrgUserAuthStatusView{
 		LoginMethodStatuses: []LoginMethodStatus{
-			{Method: LoginMethodPassword, SignedIn: status.Password},
-			{Method: LoginMethodGoogle, SignedIn: status.Google},
-			{Method: LoginMethodGitHub, SignedIn: status.GitHub},
+			{Method: core.LoginMethodNamePassword, SignedIn: status.Password},
+			{Method: core.LoginMethodNameGoogle, SignedIn: status.Google},
+			{Method: loginMethodGitHub, SignedIn: status.GitHub},
 		},
 		Is2FAEnabled: status.TwoFactor,
 	}, nil

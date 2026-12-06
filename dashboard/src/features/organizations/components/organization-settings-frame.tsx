@@ -1,5 +1,11 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Info, LockOpen, Pencil, ShieldCheck } from "lucide-react";
+import {
+  Info,
+  LockOpen,
+  Pencil,
+  ShieldCheck,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
   CardDescription,
@@ -30,9 +36,11 @@ import {
   LOGIN_METHOD_OPTIONS,
   methodsOf,
   selectionOf,
+  TWO_FACTOR_OPTIONS,
   type LoginMethodSelection,
   type TwoFactorChoice,
 } from "@/features/organizations/lib/organization-login-methods";
+import type { SecuritySettingSection } from "@/features/organizations/hooks/use-security-setting-draft";
 
 /** The org name card's static header. */
 export function OrganizationNameCardHeader() {
@@ -73,30 +81,82 @@ export function OrganizationSecurityCardHeader() {
   );
 }
 
+/** Render's two Security settings, by their `data-security-setting`. */
+const SECURITY_SETTINGS = {
+  "login-method": {
+    titleKey: "organizations.loginMethodTitle",
+    descriptionKey: "organizations.loginMethodDescription",
+  },
+  "two-factor": {
+    titleKey: "organizations.twoFactorTitle",
+    descriptionKey: "organizations.twoFactorDescription",
+  },
+} as const satisfies Record<
+  string,
+  { titleKey: keyof typeof en; descriptionKey: keyof typeof en }
+>;
+
+export type SecuritySettingName = keyof typeof SECURITY_SETTINGS;
+
 /**
  * One Security setting as Render lays it out (w1/m792): a three-column row,
  * the heading and description in one column and the control in two, stacked
  * below `md`. The card and its skeleton both draw it.
  */
 export function OrganizationSecuritySetting({
-  titleKey,
-  descriptionKey,
+  setting,
   children,
-  ...props
 }: {
-  titleKey: keyof typeof en;
-  descriptionKey: keyof typeof en;
+  setting: SecuritySettingName;
   children: ReactNode;
-} & ComponentProps<"section">) {
+}) {
   const { t } = useTranslations();
+  const { titleKey, descriptionKey } = SECURITY_SETTINGS[setting];
   return (
-    <section className="grid gap-4 md:grid-cols-3" {...props}>
+    <section
+      className="grid gap-4 md:grid-cols-3"
+      data-security-setting={setting}
+    >
       <div className="min-w-0 space-y-1 md:col-span-1">
         <h3 className="text-sm font-medium">{t(titleKey)}</h3>
         <p className="text-muted-foreground text-sm">{t(descriptionKey)}</p>
       </div>
       <div className="min-w-0 space-y-2 md:col-span-2">{children}</div>
     </section>
+  );
+}
+
+/** A setting with its control (`children`), its buttons and its failure
+ *  line, submitted by Save as Render's form is. */
+export function SecuritySettingForm({
+  setting,
+  section,
+  children,
+}: {
+  setting: SecuritySettingName;
+  section: SecuritySettingSection;
+  children: ReactNode;
+}) {
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        section.save();
+      }}
+    >
+      <OrganizationSecuritySetting setting={setting}>
+        {children}
+        <SecuritySettingButtons
+          editing={section.state !== "idle"}
+          canSave={section.canSave}
+          saving={section.submitting}
+          onEdit={section.edit}
+          onCancel={section.cancel}
+          error={section.error}
+        />
+      </OrganizationSecuritySetting>
+    </form>
   );
 }
 
@@ -173,21 +233,40 @@ export function TwoFactorSelect({
         className="w-full sm:w-72"
         aria-label={t("organizations.twoFactorSelectLabel")}
       >
+        {/* The value is drawn here, not only by Radix after hydration, so a
+            direct load's server frame shows it too. */}
         <SelectValue
           placeholder={t("organizations.twoFactorSelectPlaceholder")}
-        />
+        >
+          {choice ? <TwoFactorChoiceLabel choice={choice} /> : undefined}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="none">
-          <LockOpen aria-hidden="true" />
-          {t("organizations.twoFactorChoiceNone")}
-        </SelectItem>
-        <SelectItem value="everyone">
-          <ShieldCheck aria-hidden="true" />
-          {t("organizations.twoFactorChoiceEveryone")}
-        </SelectItem>
+        {TWO_FACTOR_OPTIONS.map(({ value }) => (
+          <SelectItem key={value} value={value}>
+            <TwoFactorChoiceLabel choice={value} />
+          </SelectItem>
+        ))}
       </SelectContent>
     </Select>
+  );
+}
+
+const TWO_FACTOR_ICONS: Readonly<Record<TwoFactorChoice, LucideIcon>> = {
+  none: LockOpen,
+  everyone: ShieldCheck,
+};
+
+/** A 2FA choice with its icon: an open lock, or a shield. */
+function TwoFactorChoiceLabel({ choice }: { choice: TwoFactorChoice }) {
+  const { t } = useTranslations();
+  const Icon = TWO_FACTOR_ICONS[choice];
+  const option = TWO_FACTOR_OPTIONS.find(({ value }) => value === choice)!;
+  return (
+    <>
+      <Icon aria-hidden="true" />
+      {t(option.labelKey)}
+    </>
   );
 }
 
@@ -198,16 +277,16 @@ export function TwoFactorSelect({
  * under them.
  */
 export function SecuritySettingButtons({
-  editing,
-  canSave,
-  saving,
+  editing = false,
+  canSave = false,
+  saving = false,
   onEdit,
   onCancel,
   error,
 }: {
-  editing: boolean;
-  canSave: boolean;
-  saving: boolean;
+  editing?: boolean;
+  canSave?: boolean;
+  saving?: boolean;
   onEdit?: () => void;
   onCancel?: () => void;
   error?: string | null;
@@ -215,16 +294,16 @@ export function SecuritySettingButtons({
   const { t } = useTranslations();
   return (
     <>
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-2">
         {editing ? (
-          <div className="flex items-center gap-2">
+          <>
             <Button type="button" variant="outline" onClick={onCancel}>
               {t("organizations.cancel")}
             </Button>
             <Button type="submit" disabled={!canSave || saving}>
               {t("organizations.securitySave")}
             </Button>
-          </div>
+          </>
         ) : (
           <Button type="button" variant="ghost" onClick={onEdit}>
             <Pencil aria-hidden="true" />

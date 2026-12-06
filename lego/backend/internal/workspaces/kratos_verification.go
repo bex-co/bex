@@ -73,11 +73,16 @@ func (k *KratosIdentities) LoginStatus(ctx context.Context, subject string) (sta
 	}
 	attrs := id.attrs()
 	return core.LoginStatus{
-		Password:  len(id.Credentials["password"].Identifiers) > 0,
+		Password:  id.hasPassword(),
 		Google:    id.oidcLinked(googleOIDCProvider),
 		GitHub:    attrs.GitHubUserID != "",
 		TwoFactor: attrs.MFAEnabled,
 	}, true, nil
+}
+
+// hasPassword reports whether the identity holds a password credential.
+func (id kratosIdentity) hasPassword() bool {
+	return len(id.Credentials["password"].Identifiers) > 0
 }
 
 // oidcLinked reports whether the identity has linked provider: an oidc
@@ -113,7 +118,7 @@ func (k *KratosIdentities) GoogleAccountMatches(ctx context.Context, subject str
 // identity" (human=false) apart from "Kratos could not answer" (an error).
 func (k *KratosIdentities) HasPassword(ctx context.Context, subject string) (has, human bool, err error) {
 	id, human, err := k.humanIdentity(ctx, subject, "")
-	return human && len(id.Credentials["password"].Identifiers) > 0, human, err
+	return human && id.hasPassword(), human, err
 }
 
 // SettingsFacts is what the Kratos settings guard (internal/settingsguard,

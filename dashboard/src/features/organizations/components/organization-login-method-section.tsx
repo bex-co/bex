@@ -36,8 +36,7 @@ import {
 } from "@/features/organizations/lib/organization-login-methods";
 import {
   LoginMethodCheckboxes,
-  OrganizationSecuritySetting,
-  SecuritySettingButtons,
+  SecuritySettingForm,
 } from "@/features/organizations/components/organization-settings-frame";
 import type { Organization } from "@/features/organizations/types";
 
@@ -55,41 +54,20 @@ export function OrganizationLoginMethodSection({
 }) {
   const { t } = useTranslations();
   const section = useOrganizationLoginMethods(organization);
-  const editing = section.state !== "idle";
   const google = t(SELECTION_LABEL_KEYS["google-sso"]);
   return (
     <>
-      <form
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          section.save();
-        }}
-      >
-        <OrganizationSecuritySetting
-          titleKey="organizations.loginMethodTitle"
-          descriptionKey="organizations.loginMethodDescription"
-          data-security-setting="login-method"
-        >
-          <LoginMethodCheckboxes
-            selection={section.selection}
-            disabled={!editing}
-            onChange={section.select}
-          />
-          <SecuritySettingButtons
-            editing={editing}
-            canSave={section.selection !== section.saved}
-            saving={section.submitting}
-            onEdit={section.edit}
-            onCancel={section.cancel}
-            error={section.error}
-          />
-        </OrganizationSecuritySetting>
-      </form>
+      <SecuritySettingForm setting="login-method" section={section}>
+        <LoginMethodCheckboxes
+          selection={section.value}
+          disabled={section.state === "idle"}
+          onChange={section.change}
+        />
+      </SecuritySettingForm>
       <RequireLoginMethodDialog
         open={section.state === "requiring"}
         organizationId={organization.id}
-        selection={section.selection}
+        selection={section.value}
         submitting={section.submitting}
         error={section.error}
         onClose={section.cancel}
@@ -120,14 +98,14 @@ export function OrganizationLoginMethodSection({
 
 /**
  * Render's type-to-confirm dialog: the sudo phrase over a hidden "Sudo
- * Command" input and the write's failure line, Close, and the critical
- * confirm, pending while the write runs and kept open when it fails.
+ * Command" input and the write's failure line, Close (usable throughout),
+ * and the critical confirm, pending while the write runs and kept open when
+ * it fails.
  */
 function SudoConfirmDialog({
   open,
   title,
   description,
-  confirmLabel,
   phrase,
   submitting,
   error,
@@ -138,7 +116,6 @@ function SudoConfirmDialog({
   open: boolean;
   title: string;
   description: ReactNode;
-  confirmLabel: string;
   phrase: string;
   submitting: boolean;
   error: string | null;
@@ -163,12 +140,11 @@ function SudoConfirmDialog({
       confirmLabel={
         <>
           {submitting ? <Loader2 className="animate-spin" /> : null}
-          {confirmLabel}
+          {title}
         </>
       }
       cancelLabel={t("common.close")}
-      pending={submitting}
-      confirmDisabled={!sudoCommandMatches(typed, phrase)}
+      confirmDisabled={submitting || !sudoCommandMatches(typed, phrase)}
       closeOnConfirm={false}
       onCancel={close}
       onConfirm={onConfirm}
@@ -215,7 +191,6 @@ function RequireLoginMethodDialog({
       {...dialog}
       open={open}
       title={t("organizations.loginMethodRequireTitle", { label })}
-      confirmLabel={t("organizations.loginMethodRequireTitle", { label })}
       phrase={requirePhrase(selection)}
       description={
         impact ? (
@@ -254,7 +229,6 @@ function AllowAnyLoginMethodDialog({
     <SudoConfirmDialog
       {...dialog}
       title={t("organizations.loginMethodAllowAnyTitle")}
-      confirmLabel={t("organizations.loginMethodAllowAnyTitle")}
       phrase={ALLOW_ANY_PHRASE}
       description={t("organizations.loginMethodAllowAnyBody", {
         label: t(SELECTION_LABEL_KEYS[previous]),
@@ -291,26 +265,29 @@ function LoginMethodImpact({
   );
   return (
     <Tabs defaultValue="summary" className="min-w-0">
-      <TabsList className="max-w-full overflow-x-auto">
-        <TabsTrigger value="summary">
+      {/* The tabs wrap where they do not fit in one row (a 390 px
+          screen, in German), rather than scroll out of view; each keeps
+          its own height, since the list's grows with the rows. */}
+      <TabsList className="h-auto max-w-full flex-wrap">
+        <TabsTrigger value="summary" className={IMPACT_TAB}>
           {t("organizations.loginMethodImpactSummary")}
         </TabsTrigger>
         {check.usersToReauth.length > 0 ? (
-          <TabsTrigger value="members">
+          <TabsTrigger value="members" className={IMPACT_TAB}>
             {t("organizations.loginMethodImpactMembersTab", {
               total: check.usersToReauth.length,
             })}
           </TabsTrigger>
         ) : null}
         {check.disabledApiTokens.length > 0 ? (
-          <TabsTrigger value="api-keys">
+          <TabsTrigger value="api-keys" className={IMPACT_TAB}>
             {t("organizations.loginMethodImpactApiKeysTab", {
               total: check.disabledApiTokens.length,
             })}
           </TabsTrigger>
         ) : null}
         {check.disabledSshKeys.length > 0 ? (
-          <TabsTrigger value="ssh-keys">
+          <TabsTrigger value="ssh-keys" className={IMPACT_TAB}>
             {t("organizations.loginMethodImpactSshKeysTab", {
               total: check.disabledSshKeys.length,
             })}
@@ -360,7 +337,7 @@ function LoginMethodImpact({
                 .sort((a, b) => a.email.localeCompare(b.email))
                 .map((user) => (
                   <TableRow key={user.id}>
-                    <TableCell>
+                    <TableCell className={OWNER_CELL}>
                       <LoginRequirementMember member={user} size="medium" />
                     </TableCell>
                   </TableRow>
@@ -388,15 +365,7 @@ function LoginMethodImpact({
             <TableBody>
               {check.disabledApiTokens.map((key) => (
                 <TableRow key={key.id}>
-                  <TableCell>
-                    <LoginRequirementMember
-                      member={{
-                        email: key.ownerEmail,
-                        avatarDownload: avatars.get(key.ownerEmail) ?? null,
-                      }}
-                      size="medium"
-                    />
-                  </TableCell>
+                  <KeyOwnerCell email={key.ownerEmail} avatars={avatars} />
                   <TableCell>
                     {key.lastUsed ? <RelativeAge value={key.lastUsed} /> : null}
                   </TableCell>
@@ -426,15 +395,7 @@ function LoginMethodImpact({
             <TableBody>
               {check.disabledSshKeys.map((key) => (
                 <TableRow key={key.id}>
-                  <TableCell>
-                    <LoginRequirementMember
-                      member={{
-                        email: key.ownerEmail,
-                        avatarDownload: avatars.get(key.ownerEmail) ?? null,
-                      }}
-                      size="medium"
-                    />
-                  </TableCell>
+                  <KeyOwnerCell email={key.ownerEmail} avatars={avatars} />
                   <TableCell className="max-w-40 truncate">
                     {key.name}
                   </TableCell>
@@ -445,6 +406,30 @@ function LoginMethodImpact({
         </div>
       </TabsContent>
     </Tabs>
+  );
+}
+
+const IMPACT_TAB = "h-8";
+
+/** An owner's cell takes what the table's other column leaves and its email
+ *  truncates, so "Last used" and the key's name stay in view at 390 px. */
+const OWNER_CELL = "w-full max-w-0";
+
+/** A key's owner, with their avatar when the members tab lists them too. */
+function KeyOwnerCell({
+  email,
+  avatars,
+}: {
+  email: string;
+  avatars: ReadonlyMap<string, { url: string } | null>;
+}) {
+  return (
+    <TableCell className={OWNER_CELL}>
+      <LoginRequirementMember
+        member={{ email, avatarDownload: avatars.get(email) ?? null }}
+        size="medium"
+      />
+    </TableCell>
   );
 }
 

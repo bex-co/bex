@@ -1,4 +1,3 @@
-import { useCallback, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { toast } from "sonner";
 import { UpdateOrgAllowedLoginMethodsDocument } from "@/graphql/definitions";
@@ -12,6 +11,11 @@ import {
 } from "@/common/lib/graphql-error";
 import { useOwnLoginRequirement } from "@/features/workspaces/hooks/use-own-login-requirement";
 import {
+  useSecuritySettingDraft,
+  type SecuritySettingSection,
+  type SecuritySettingState,
+} from "@/features/organizations/hooks/use-security-setting-draft";
+import {
   dialogOnSave,
   methodsOf,
   selectionOf,
@@ -21,23 +25,14 @@ import {
 } from "@/features/organizations/lib/organization-login-methods";
 import type { Organization } from "@/features/organizations/types";
 
-export type LoginMethodsState = "idle" | "editing" | LoginMethodsDialog;
-
-export interface OrganizationLoginMethods {
-  state: LoginMethodsState;
+export interface OrganizationLoginMethods extends SecuritySettingSection {
+  state: SecuritySettingState<LoginMethodsDialog>;
   /** The selection the checkboxes show: the saved one while idle. */
-  selection: LoginMethodSelection;
+  value: LoginMethodSelection;
   /** The org's saved selection. */
   saved: LoginMethodSelection;
-  submitting: boolean;
-  /** The failure line, in the open dialog and under the section. */
-  error: string | null;
-  edit: () => void;
-  select: (selection: LoginMethodSelection) => void;
-  save: () => void;
+  change: (selection: LoginMethodSelection) => void;
   confirm: () => void;
-  /** Cancel and Close: the saved selection back, and idle. */
-  cancel: () => void;
 }
 
 /**
@@ -54,10 +49,11 @@ export function useOrganizationLoginMethods(
   organization: Pick<Organization, "id" | "allowedLoginMethods">,
 ): OrganizationLoginMethods {
   const { t } = useTranslations();
-  const saved = selectionOf(organization.allowedLoginMethods);
-  const [state, setState] = useState<LoginMethodsState>("idle");
-  const [draft, setDraft] = useState<LoginMethodSelection>(saved);
-  const [error, setError] = useState<string | null>(null);
+  const setting = useSecuritySettingDraft<
+    LoginMethodSelection,
+    LoginMethodsDialog
+  >(selectionOf(organization.allowedLoginMethods));
+  const { state, setState, draft, saved, setError } = setting;
   // Only Google alone asks it, and only while it is not already saved.
   const hasGoogleLogin = useOwnLoginRequirement(
     "googleLogin",
@@ -66,15 +62,9 @@ export function useOrganizationLoginMethods(
   const [mutate, { loading }] = useMutation(
     UpdateOrgAllowedLoginMethodsDocument,
   );
-  const selection = state === "idle" ? saved : draft;
   const { id } = organization;
 
-  const cancel = useCallback(() => {
-    setState("idle");
-    setError(null);
-  }, []);
-
-  const confirm = useCallback(() => {
+  const confirm = () => {
     const requiring = state === "requiring";
     setError(null);
     void mutate({
@@ -116,27 +106,24 @@ export function useOrganizationLoginMethods(
         setError(loginMethodsErrorText(graphQLErrorCodes(err), draft, t));
       },
     );
-  }, [saved, state, mutate, draft, id, t]);
+  };
 
   return {
     state,
-    selection,
+    value: setting.value,
     saved,
+    canSave: setting.canSave,
+    error: setting.error,
     submitting: loading,
-    error,
-    edit: () => {
-      setDraft(saved);
-      setError(null);
-      setState("editing");
-    },
-    select: setDraft,
+    change: setting.change,
+    edit: setting.edit,
+    cancel: setting.cancel,
     save: () => {
-      if (draft === saved || loading) return;
+      if (!setting.canSave || loading) return;
       setError(null);
       setState(dialogOnSave(draft, hasGoogleLogin));
     },
     confirm,
-    cancel,
   };
 }
 

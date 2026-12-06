@@ -69,12 +69,13 @@ vi.mock(
         const saved = selectionOf(org.allowedLoginMethods);
         return {
           state: "idle",
-          selection: saved,
+          value: saved,
           saved,
+          canSave: false,
           submitting: false,
           error: null,
           edit: vi.fn(),
-          select: vi.fn(),
+          change: vi.fn(),
           save: vi.fn(),
           confirm: vi.fn(),
           cancel: vi.fn(),
@@ -91,12 +92,12 @@ vi.mock("@/features/organizations/hooks/use-organization-two-factor", () => ({
     const saved = org.is2FARequired ? "everyone" : "none";
     return {
       state: "idle",
-      choice: saved,
-      saved,
+      value: saved,
+      canSave: false,
       submitting: false,
       error: null,
       edit: vi.fn(),
-      choose: vi.fn(),
+      change: vi.fn(),
       save: vi.fn(),
       confirm: vi.fn(),
       cancel: vi.fn(),

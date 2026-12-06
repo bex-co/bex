@@ -108,6 +108,14 @@ export interface ConfirmDialogProps {
   returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
+/**
+ * Below `sm` the footer stacks its buttons at the dialog's width, so a long
+ * label (a translated "Require email and password", say) wraps onto a second
+ * line there instead of widening the dialog past the screen.
+ */
+const FOOTER_BUTTON_WRAPS =
+  "max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal";
+
 export function ConfirmDialog({
   trigger,
   open,
@@ -198,12 +206,17 @@ export function ConfirmDialog({
         </div>
       ) : null}
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={pending} onClick={onCancel}>
+        <AlertDialogCancel
+          disabled={pending}
+          onClick={onCancel}
+          className={FOOTER_BUTTON_WRAPS}
+        >
           {cancelLabel ?? t("common.cancel")}
         </AlertDialogCancel>
         <AlertDialogAction
           disabled={pending || confirmDisabled || !gateOpen}
           className={cn(
+            FOOTER_BUTTON_WRAPS,
             destructive &&
               "bg-destructive text-white hover:bg-destructive/90 focus-visible:outline-destructive",
           )}

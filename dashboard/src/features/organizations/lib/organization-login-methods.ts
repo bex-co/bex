@@ -1,5 +1,6 @@
 import type { en } from "@/i18n";
 import { LoginType } from "@/graphql/definitions";
+import type { LoginMethod } from "@/features/workspaces/lib/required-login-methods";
 
 /**
  * Org Settings -> Security -> Enforce Login Method (w1/m792,
@@ -19,7 +20,10 @@ export type LoginMethodSelection =
 export const LOGIN_METHOD_OPTIONS = [
   { value: "pwd", labelKey: "organizations.loginMethodOptionPassword" },
   { value: "google", labelKey: "organizations.loginMethodOptionGoogle" },
-] as const satisfies readonly { value: string; labelKey: keyof typeof en }[];
+] as const satisfies readonly {
+  value: LoginMethod;
+  labelKey: keyof typeof en;
+}[];
 
 /** A set of methods as Render names it (its `et`). */
 export function selectionOf(methods: readonly string[]): LoginMethodSelection {
@@ -32,7 +36,7 @@ export function selectionOf(methods: readonly string[]): LoginMethodSelection {
 }
 
 /** A selection's methods, in the order Render's write sends them (its `$`). */
-export function methodsOf(selection: LoginMethodSelection): string[] {
+export function methodsOf(selection: LoginMethodSelection): LoginMethod[] {
   switch (selection) {
     case "pwd":
       return ["pwd"];
@@ -100,8 +104,13 @@ export function dialogOnSave(
   }
 }
 
-/** Render's two 2FA choices, the dropdown's values. */
-export type TwoFactorChoice = "none" | "everyone";
+/** Render's two 2FA choices, in its dropdown's order. */
+export const TWO_FACTOR_OPTIONS = [
+  { value: "none", labelKey: "organizations.twoFactorChoiceNone" },
+  { value: "everyone", labelKey: "organizations.twoFactorChoiceEveryone" },
+] as const satisfies readonly { value: string; labelKey: keyof typeof en }[];
+
+export type TwoFactorChoice = (typeof TWO_FACTOR_OPTIONS)[number]["value"];
 
 /** The dropdown's value for the org's `is2FARequired`. */
 export function twoFactorChoiceOf(is2FARequired: boolean): TwoFactorChoice {

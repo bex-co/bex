@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ApolloLink } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
+import { Observable } from "rxjs";
 import { toast } from "sonner";
 import { OrganizationSecurityCard } from "@/features/organizations/components/organization-security-card";
 import { useOrganization } from "@/features/organizations/hooks/use-organization";
@@ -57,20 +59,24 @@ async function renderCard(
   role: OrganizationRole,
   settings: Partial<Organization> = {},
   answers: Record<string, () => Answer> = {},
+  before: ApolloLink[] = [],
 ) {
-  const script = scriptedClient({
-    Organization: () => ({
-      organization: { ...organization(role), ...settings },
-    }),
-    SessionHasGoogleLogin: () => ({
-      session: { __typename: "Session", hasGoogleLogin: false },
-    }),
-    UserOtpEnabled: () => ({
-      user: { __typename: "User", id: "usr-1", otpEnabled: false },
-    }),
-    EnforcedLoginCheck: () => ({ enforcedLoginCheck: NOBODY }),
-    ...answers,
-  });
+  const script = scriptedClient(
+    {
+      Organization: () => ({
+        organization: { ...organization(role), ...settings },
+      }),
+      SessionHasGoogleLogin: () => ({
+        session: { __typename: "Session", hasGoogleLogin: false },
+      }),
+      UserOtpEnabled: () => ({
+        user: { __typename: "User", id: "usr-1", otpEnabled: false },
+      }),
+      EnforcedLoginCheck: () => ({ enforcedLoginCheck: NOBODY }),
+      ...answers,
+    },
+    before,
+  );
   renderAtOrgRoute(
     "settings",
     <ApolloProvider client={script.client}>
@@ -84,6 +90,29 @@ async function renderCard(
 /** bex-api's answer to an accepted change: the whole org, as written. */
 function accepted(field: string, settings: Partial<Organization>) {
   return () => ({ [field]: { ...organization("OWNER"), ...settings } });
+}
+
+/** A link that holds operation `name` until `release()`, so a test acts
+ *  while that write is in flight; everything else passes. */
+function holdUntilReleased(name: string) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const held: unknown[] = [];
+  const link = new ApolloLink(
+    (operation, forward) =>
+      new Observable((observer) => {
+        let inner: { unsubscribe: () => void } | undefined;
+        const go = () => {
+          inner = forward(operation).subscribe(observer);
+        };
+        if (operation.operationName === name) {
+          held.push(operation.variables);
+          void gate.then(go);
+        } else go();
+        return () => inner?.unsubscribe();
+      }),
+  );
+  return { link, release, held };
 }
 
 function sentVariables(
@@ -333,6 +362,53 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  // Render's Close stays usable while the write runs; the confirm shows
+  // its loading state.
+  it("keeps Close usable while the write is in flight", async () => {
+    const held = holdUntilReleased("UpdateOrgAllowedLoginMethods");
+    const { user, sent } = await renderCard(
+      "OWNER",
+      {},
+      {
+        UpdateOrgAllowedLoginMethods: accepted("updateOrgAllowedLoginMethods", {
+          allowedLoginMethods: ["pwd"],
+        }),
+      },
+      [held.link],
+    );
+    await editLoginMethods(user);
+    await user.click(checkbox("Email and password"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Require email and password",
+    });
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "sudo require email and password",
+    );
+    const confirm = within(dialog).getByRole("button", {
+      name: "Require email and password",
+    });
+    await user.click(confirm);
+    await waitFor(() => expect(held.held).toHaveLength(1));
+    expect(confirm).toBeDisabled();
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    expect(close).toBeEnabled();
+    await user.click(close);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    held.release();
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "email and password is now required.",
+      ),
+    );
+    expect(sentVariables(sent, "UpdateOrgAllowedLoginMethods")).toEqual([
+      { loginMethods: ["pwd"], orgId: "org-1" },
+    ]);
+    expect(checkbox("Email and password")).toBeChecked();
+  });
+
   it("opens Sign in with Google when the server's lock-out guard refuses Google alone", async () => {
     const { user } = await renderCard(
       "OWNER",
@@ -483,6 +559,56 @@ describe("OrganizationSecurityCard: Enforce Two-Factor Authentication (w1/m792)"
     expect(
       within(twoFactorSection()).getByRole("button", { name: "Cancel" }),
     ).toBeInTheDocument();
+  });
+
+  // Render's 2FA confirmation has no loading state: both buttons stay as
+  // they are while the write runs.
+  it("keeps both buttons as they are while enforcing is in flight", async () => {
+    const held = holdUntilReleased("UpdateIs2FARequiredForOrg");
+    const { user, sent } = await renderCard(
+      "OWNER",
+      {},
+      {
+        UserOtpEnabled: () => ({
+          user: { __typename: "User", id: "usr-1", otpEnabled: true },
+        }),
+        UpdateIs2FARequiredForOrg: accepted("updateIs2FARequiredForOrg", {
+          is2FARequired: true,
+        }),
+      },
+      [held.link],
+    );
+    await editTwoFactor(user, "Enforce 2FA for all users");
+    await waitFor(() =>
+      expect(sentVariables(sent, "UserOtpEnabled")).toHaveLength(1),
+    );
+    await user.click(
+      within(twoFactorSection()).getByRole("button", { name: "Save" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Enforce two-factor authentication",
+    });
+    const enforce = within(dialog).getByRole("button", {
+      name: "Enforce two-factor authentication",
+    });
+    await user.click(enforce);
+    await waitFor(() => expect(held.held).toHaveLength(1));
+    expect(enforce).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
+    // A second press while the write runs sends nothing more.
+    await user.click(enforce);
+    expect(held.held).toHaveLength(1);
+
+    held.release();
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Enforcing two-factor authentication.",
+      ),
+    );
+    expect(sentVariables(sent, "UpdateIs2FARequiredForOrg")).toEqual([
+      { enable: true, orgId: "org-1" },
+    ]);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
   it("opens the precondition when the server's lock-out guard refuses", async () => {

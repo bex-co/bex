@@ -321,28 +321,16 @@ export function OrganizationSettingsSkeleton({
               <OrganizationSecurityOwnerOnly />
             ) : (
               <div inert className="space-y-8">
-                <OrganizationSecuritySetting
-                  titleKey="organizations.loginMethodTitle"
-                  descriptionKey="organizations.loginMethodDescription"
-                  data-security-setting="login-method"
-                >
+                <OrganizationSecuritySetting setting="login-method">
                   <LoginMethodCheckboxes
                     selection={selectionOf(
                       organization?.allowedLoginMethods ?? [],
                     )}
                     disabled
                   />
-                  <SecuritySettingButtons
-                    editing={false}
-                    canSave={false}
-                    saving={false}
-                  />
+                  <SecuritySettingButtons />
                 </OrganizationSecuritySetting>
-                <OrganizationSecuritySetting
-                  titleKey="organizations.twoFactorTitle"
-                  descriptionKey="organizations.twoFactorDescription"
-                  data-security-setting="two-factor"
-                >
+                <OrganizationSecuritySetting setting="two-factor">
                   <TwoFactorSelect
                     choice={
                       organization
@@ -351,11 +339,7 @@ export function OrganizationSettingsSkeleton({
                     }
                     readOnly
                   />
-                  <SecuritySettingButtons
-                    editing={false}
-                    canSave={false}
-                    saving={false}
-                  />
+                  <SecuritySettingButtons />
                 </OrganizationSecuritySetting>
               </div>
             )}

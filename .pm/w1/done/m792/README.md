@@ -1,6 +1,6 @@
 # w1 · m792 — Org Settings' Security section requires a login method and 2FA through Render's Edit and Save controls
 
-**Worker:** worker1 **Goal:** an Org Owner sets the org's login requirements as on Render. "Enforce Login Method" offers Email and password and Sign in with Google, alone or together. "Enforce Two-Factor Authentication (2FA)" offers Do not enforce 2FA and Enforce 2FA for all users. Each sits behind Edit and Save, with Render's check of the Owner before saving, its dialogs, its toasts and its failure lines. bex-api serves Render's `allowedLoginMethods`, `is2FARequired`, `updateOrgAllowedLoginMethods`, `updateIs2FARequiredForOrg` and `enforcedLoginCheck`, and enforces a password requirement the way it enforces Google login. **Status:** blocked (t001–t007 done; pin must carry `1995e08029`, then t008–t012)
+**Worker:** worker1 **Goal:** an Org Owner sets the org's login requirements as on Render. "Enforce Login Method" offers Email and password and Sign in with Google, alone or together. "Enforce Two-Factor Authentication (2FA)" offers Do not enforce 2FA and Enforce 2FA for all users. Each sits behind Edit and Save, with Render's check of the Owner before saving, its dialogs, its toasts and its failure lines. bex-api serves Render's `allowedLoginMethods`, `is2FARequired`, `updateOrgAllowedLoginMethods`, `updateIs2FARequiredForOrg` and `enforcedLoginCheck`, and enforces a password requirement the way it enforces Google login. **Status:** done
 
 ## Tasks (in order)
 
@@ -13,11 +13,11 @@
 | [t005](done/t005.md) | Dashboard: Render's "Enforce Two-Factor Authentication (2FA)" section, its two dialogs and its toasts — **DONE** | 1h15m | t003 |
 | [t006](done/t006.md) | Dashboard: the Security section for a Member or Guest, a member the org's login methods refuse, and a workspace's card under an org login method — **DONE** | 1h15m | t002, t003 |
 | [t007](done/t007.md) | Docs: ADR012 §9c, ADR018's org row, ADR115 D10, login-settings.md § Organizations and the ledger rows — **DONE** | 45m | t004, t005, t006 |
-| [t008](t008.md) | Verify: every state locally in eight languages, and on production in `bex-canary`'s org only as far as Cancel | 1h30m | t007 |
-| [t009](t009.md) | Render parity | 30m | t008 |
-| [t010](t010.md) | Simplify | 15m | t009 |
-| [t011](t011.md) | Test coverage | 45m | t009 |
-| [t012](t012.md) | Closeout | 10m | t010, t011 |
+| [t008](done/t008.md) | Verify: every state locally in eight languages, and on production in `bex-canary`'s org only as far as Cancel — **DONE** | 1h30m | t007 |
+| [t009](done/t009.md) | Render parity — **DONE** | 30m | t008 |
+| [t010](done/t010.md) | Simplify — **DONE** | 15m | t009 |
+| [t011](done/t011.md) | Test coverage — **DONE** | 45m | t009 |
+| [t012](done/t012.md) | Closeout — **DONE** | 10m | t010, t011 |
 
 Total: **12 tasks, about 13h55m**.
 
@@ -129,7 +129,7 @@ Verified 2026-12-06 on main `2ffdf22e2c`.
 - **Password is enforced, not only offered.** An org can require email and password, or password or Google, as on Render. Under those sets, members who sign in with GitHub, GitLab or Bitbucket lose access until they sign in another way. Alternative: offer only "Sign in with Google" and record the missing Password choice in ADR018 with the user's sign-off.
 - **The org 2FA confirmation has no list**, because Render's org 2FA dialog has none. This drops w7/m471's list from the org 2FA flow, while the workspace cards keep theirs. Alternative: keep bex's list under Render's words, recorded in ADR018.
 - **The login-method dialog lists through Render's tabs and words**, "re-authenticate with SSO" included. bex adds an SSH keys tab, because its gate blocks SSH keys too. Alternative: leave SSH keys out, as Render does.
-- **Members and Guests see no state**, as on Render. Render's line is the server's permission message, which the bundle does not hold, so bex keeps "Only Owners can change these settings." unless t009 finds Render's text. Alternative: keep bex's read-only state for them.
+- **Members and Guests see no state**, as on Render. Render's line is the server's permission message, which the bundle does not hold, so bex keeps "Only Owners can change these settings." unless t009 finds Render's text. Alternative: keep bex's read-only state for them. t009 (2026-12-06) did not find it: Render's Security section passes the server's message with no fallback of its own.
 - **"Sign in with Google" in the `sign-in-needed` dialog** signs this session in with Google and comes back, as Workspace Settings' precondition dialog does (w1/m755). Render's button signs out instead.
 - **The type-to-confirm phrases stay Render's English** (`sudo require Google`) in every language, as bex's other sudo phrases do.
 - **bex's own setters** (`setOrganizationRequireGoogleLogin`, `setOrganizationRequireTwoFactor`) are either kept as aliases or retired once the dashboard calls Render's. t001 and t003 decide, and the result reports which.
@@ -143,3 +143,10 @@ Verified 2026-12-06 on main `2ffdf22e2c`.
 - **Why now:** w1/m755 matched the workspace flow, and w1/216–217 matched its toasts and avatars. The org card is the last login-requirement surface still in bex's own words and controls, and Render's bundle now answers every question §9c had to infer.
 - **Render parity task included:** the milestone changes GraphQL, MCP's org read and the dashboard.
 - **Not duplicated (checked 2026-12-06 across every workstream, open, blocked and done):** [w1/219](../../done/219.md) compares Render's "Sign in with … to access this team" dialog and `session.loginMethods`. t006 builds the blocked state the new refusal needs and leaves the words of Render's dialog to w1/219. [w7/m465](../../../w7/blocked/m465/README.md) is the workspace Google login's production walk.
+
+## Unblocked (2026-12-06)
+
+- **Affected:** t008–t012. **Source:** verified evidence, by `/loopx w1`.
+- **Finding:** the gate cleared by itself. The newest pin on `origin/main` is `db5646ab09` (`chore(deploy): pin platform images to 915739057174`), and `git merge-base --is-ancestor 1995e08029 915739057174` holds. The pin also carries [w1/219](../../done/219.md)'s `c12509c4d7`.
+- **What changed since t001–t007 shipped:** w1/219 replaced t006's blocked page with Render's "Sign in with {methods} to access this team" dialog (`login-method-required-dialog.tsx`, `workspace-login-gate.tsx`), as the decision above records. t008 walks the dialog as it is on main.
+- **Remaining gates:** none. **Next:** t008's local walk of every state in eight languages at 1440 and 390 px with the frame checks, then the Cancel-only production walk in `bex-canary`'s org (never Save, Require, Allow or Enforce), then t009–t012.

@@ -216,8 +216,8 @@ export function LoginMethodsNoteText({
   pending?: boolean;
 }) {
   const { t } = useTranslations();
+  if (!methods.includes("pwd")) return null;
   const selection = selectionOf(methods);
-  if (selection === "none" || selection === "google-sso") return null;
   return (
     <OrganizationNote
       organization={organization}
