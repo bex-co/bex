@@ -140,22 +140,51 @@ if command -v bash >/dev/null 2>&1; then shell=bash; fi
 // exec'ing it, through commandStart ($2), and records it there (commands.go),
 // so bex can tell the command still runs after its stream ends (w32/m381).
 // The child is a foreground one, so the command keeps SIGINT and SIGQUIT and
-// the wrapper exits with its exit code. It also copies the command's output
-// to the sandbox's log ($3, logCopy). Without a path, or where the registry
-// cannot be made, it runs as execShell does.
+// the wrapper exits with its exit code. setsid gives the command a session
+// and process group of its own, which a stop signals (commandStop). It also
+// copies the command's output to the sandbox's log ($3, logCopy). Without a
+// path, or where the registry cannot be made, it runs as execShell does.
+//
+// A pod created since w22/m790 runs the same steps in the exec helper
+// instead (execDispatch); this is what every other pod runs.
 const homeExecScript = sandboxdir.Resolve + `start_dir "$4"
 cd -- "${start:-/}" 2>/dev/null || cd /
 ` + pickShell + `reg=$1
-if [ -z "$reg" ] || ! mkdir -p "${reg%/*}" 2>/dev/null; then exec "$shell" -c "$5"; fi
+if [ -z "$reg" ] || { [ ! -d "${reg%/*}" ] && ! mkdir -p "${reg%/*}" 2>/dev/null; }; then exec "$shell" -c "$5"; fi
 ` + logCopyStart + `if [ -n "$copy" ]; then
-  /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$5" >"$reg.o" 2>"$reg.e"
+  /bin/sh -c "$2" bex-exec "$reg" $ss "$shell" -c "$5" >"$reg.o" 2>"$reg.e"
 else
-  /bin/sh -c "$2" bex-exec "$reg" "$shell" -c "$5"
+  /bin/sh -c "$2" bex-exec "$reg" $ss "$shell" -c "$5"
 fi
 rc=$?
 ` + commandEnd + `
 ` + logCopyEnd + `
 exit "$rc"`
+
+// execDispatch is the script an ordinary sandbox's exec runs. Where the pod
+// has the exec helper ($1, execHelper), it hands the command to it: one
+// static Go process that does what homeExecScript does without starting a
+// process for each step, so a command costs the sandbox about a quarter of
+// the CPU under gVisor (w22/m790, ADR104 D7). Everywhere else it runs
+// homeExecScript ($2) on the arguments after it.
+//
+// The helper gets homeExecScript too. One that does not know the contract
+// named here hands back to it before the command starts, so a pod keeps the
+// helper it was created with while bex-api moves to a later contract, and
+// every contract keeps those first two arguments (cmd/bex-exec).
+const execDispatch = `h=$1 w=$2
+shift 2
+[ -x "$h" ] && exec "$h" ` + execHelperContract + ` "$w" "$@"
+eval "$w"`
+
+// execHelperContract names the helper's argument layout: under v1, the
+// arguments homeExecScript takes, after it.
+const execHelperContract = "v1"
+
+// execHelper is where the execd-installer init container puts the helper in
+// every sandbox pod (deploy/opensandbox). A variable so this package's tests
+// can point it at a binary they build, or at none.
+var execHelper = "/opt/opensandbox/bex-exec"
 
 // startDirRecord is where the wrapper reads the sandbox's starting directory.
 // A variable so this package's tests can point it at a file.
@@ -185,25 +214,32 @@ var logCopyTarget = "/proc/1/fd/1"
 // several arguments wrote them one by one, and two copiers' lines mixed.
 //
 // The four copiers ignore SIGPIPE: when the client goes, tee keeps feeding
-// the log and drops only the exec stream. They run in sessions of their
-// own, so stopping a command (commandStop signals its process group) never
-// cuts its copy short. The wrapper waits for them, so nothing outlives it to
+// the log and drops only the exec stream. The command restores it before it
+// starts, so the command keeps the default. The copiers stay in the
+// wrapper's process group and the command runs in a session of its own
+// (setsid), so stopping a command (commandStop signals its group) never cuts
+// its copy short. The wrapper waits for them, so nothing outlives it to
 // become a zombie of a PID 1 that never reaps. Where the log cannot be
 // opened or a tool is missing (a slim image), the command runs uncopied.
-const logCopyStart = `copy=
-if ( : >>"$3" ) 2>/dev/null && command -v tee >/dev/null 2>&1 && command -v awk >/dev/null 2>&1 &&
-  command -v setsid >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1 &&
-  rm -f "$reg.o" "$reg.e" "$reg.lo" "$reg.le" 2>/dev/null &&
+//
+// Each step here starts as few processes as the shell allows: the log is
+// tested with a builtin, mawk is found without running awk, and setsid runs
+// once, on the command (w22/m790).
+const logCopyStart = `copy= ss=
+command -v setsid >/dev/null 2>&1 && ss=setsid
+if [ -n "$ss" ] && { true >>"$3"; } 2>/dev/null && command -v tee >/dev/null 2>&1 &&
+  command -v awk >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1 &&
   mkfifo -m 600 "$reg.o" "$reg.e" "$reg.lo" "$reg.le" 2>/dev/null; then
   copy=1
   aw=awk
-  case $(awk -W version 2>&1) in *mawk*) aw="awk -W interactive" ;; esac
+  if command -v mawk >/dev/null 2>&1; then aw="mawk -W interactive"; fi
+  trap '' PIPE
   for s in o e; do
-    (trap '' PIPE; LC_ALL=C; export LC_ALL
-      exec setsid $aw -v m="$s" '{ n = length($0); i = 1; do { l = "\036" m substr($0, i, ` + logLinePiece + `) "\n"; printf "%s", l; fflush(); i += ` + logLinePiece + ` } while (i <= n) }' <"$reg.l$s" >>"$3") &
+    LC_ALL=C $aw -v m="$s" '{ n = length($0); i = 1; do { l = "\036" m substr($0, i, ` + logLinePiece + `) "\n"; printf "%s", l; fflush(); i += ` + logLinePiece + ` } while (i <= n) }' <"$reg.l$s" >>"$3" &
   done
-  (trap '' PIPE; exec setsid tee "$reg.lo" <"$reg.o") &
-  (trap '' PIPE; exec setsid tee "$reg.le" <"$reg.e" >&2) &
+  tee "$reg.lo" <"$reg.o" &
+  tee "$reg.le" <"$reg.e" >&2 &
+  trap - PIPE
 fi
 `
 
@@ -223,7 +259,7 @@ const logLinePiece = "4000"
 // registry path or empty. The command stays one positional argument, never
 // interpolated into the wrapper's source, and the last one.
 func execArgv(command, registry string) []string {
-	return []string{"/bin/sh", "-c", homeExecScript, "bex-exec", registry, commandStart, logCopyTarget, startDirRecord, command}
+	return []string{"/bin/sh", "-c", execDispatch, "bex-exec", execHelper, homeExecScript, registry, commandStart, logCopyTarget, startDirRecord, command}
 }
 
 // agentExecArgv is an agent-session sandbox's: its command keeps the image's

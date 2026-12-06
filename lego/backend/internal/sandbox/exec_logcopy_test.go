@@ -67,6 +67,9 @@ func copiedLines(t *testing.T, target string) []string {
 }
 
 func TestTheWrapperCopiesACommandsOutputToTheSandboxLog(t *testing.T) {
+	onBothPaths(t, testTheWrapperCopiesACommandsOutputToTheSandboxLog)
+}
+func testTheWrapperCopiesACommandsOutputToTheSandboxLog(t *testing.T) {
 	target := copyingTo(t)
 	dir := t.TempDir()
 	long := strings.Repeat("a", 9000)
@@ -96,6 +99,9 @@ func TestTheWrapperCopiesACommandsOutputToTheSandboxLog(t *testing.T) {
 // Render: "Disconnecting your client does not stop an executing command";
 // what the command writes after its client left still reaches its log.
 func TestTheCopyKeepsWhatACommandWritesAfterItsClientLeft(t *testing.T) {
+	onBothPaths(t, testTheCopyKeepsWhatACommandWritesAfterItsClientLeft)
+}
+func testTheCopyKeepsWhatACommandWritesAfterItsClientLeft(t *testing.T) {
 	target := copyingTo(t)
 	dir := t.TempDir()
 	cmd, _, errOut := registeredCommand(t, filepath.Join(dir, "exe-c2"),
@@ -133,7 +139,8 @@ func TestTheCopyKeepsWhatACommandWritesAfterItsClientLeft(t *testing.T) {
 // Stopping a command (Render's stop-sandbox-execution) signals its process
 // group; the copiers are not in it, so what the command writes as it ends
 // still reaches its log and its stream.
-func TestStoppingACommandKeepsItsCopy(t *testing.T) {
+func TestStoppingACommandKeepsItsCopy(t *testing.T) { onBothPaths(t, testStoppingACommandKeepsItsCopy) }
+func testStoppingACommandKeepsItsCopy(t *testing.T) {
 	target := copyingTo(t)
 	dir := t.TempDir()
 	cmd := sessionCommand(t, filepath.Join(dir, "exe-c3"), `trap 'echo stopping; exit 143' TERM; echo running; while :; do sleep 0.05; done`)
@@ -158,23 +165,59 @@ func TestStoppingACommandKeepsItsCopy(t *testing.T) {
 	}
 }
 
-// Without the tools the copy needs, or a log it can open, the command runs
-// as before, uncopied.
-func TestAnImageWithoutTheCopyToolsRunsTheCommandUncopied(t *testing.T) {
+// A command that ignores SIGTERM is killed after the grace, and what it wrote
+// before is in the log whole: the copy is not in the command's group.
+func TestAKilledCommandKeepsItsCopy(t *testing.T) { onBothPaths(t, testAKilledCommandKeepsItsCopy) }
+func testAKilledCommandKeepsItsCopy(t *testing.T) {
 	target := copyingTo(t)
 	dir := t.TempDir()
-	// Every tool of this host but setsid.
-	noSetsid := t.TempDir()
+	cmd := sessionCommand(t, filepath.Join(dir, "exe-c6"), `trap '' TERM; echo running; echo also >&2; while :; do sleep 0.05; done`)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForContent(t, filepath.Join(dir, "exe-c6.run"))
+	want := []string{"\x1eealso", "\x1eorunning"}
+	for deadline := time.Now().Add(5 * time.Second); !slices.Equal(copiedLines(t, target), want); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the log holds %q, want %q", copiedLines(t, target), want)
+		}
+	}
+	if got := stopRegistry(t, dir, 1, "exe-c6"); !strings.HasPrefix(got, "exited exe-c6 137 ") {
+		t.Fatalf("stop = %q, want exe-c6 exited 137 (SIGKILL)", got)
+	}
+	if code := commandExitCode(t, cmd.Wait()); code != 137 {
+		t.Fatalf("the wrapper exited %d, want 137", code)
+	}
+	// bash may also report its killed sleep on stderr ("Killed").
+	if got := copiedLines(t, target); !slices.Contains(got, "\x1eorunning") || !slices.Contains(got, "\x1eealso") {
+		t.Fatalf("the log holds %q after the kill, want what the command wrote", got)
+	}
+}
+
+// pathWithout is a directory linking every tool of this host but tool.
+func pathWithout(t *testing.T, tool string) string {
+	t.Helper()
+	dir := t.TempDir()
 	for _, bin := range []string{"/usr/bin", "/bin"} {
 		entries, _ := os.ReadDir(bin)
 		for _, e := range entries {
-			if e.Name() != "setsid" {
-				_ = os.Symlink(filepath.Join(bin, e.Name()), filepath.Join(noSetsid, e.Name()))
+			if e.Name() != tool {
+				_ = os.Symlink(filepath.Join(bin, e.Name()), filepath.Join(dir, e.Name()))
 			}
 		}
 	}
+	return dir
+}
+
+// Without the tools the copy needs, or a log it can open, the shell wrapper
+// runs the command as before, uncopied. (The helper needs none of them:
+// TestTheHelperCopiesWhereTheImageLacksTheShellsTools.)
+func TestAnImageWithoutTheCopyToolsRunsTheCommandUncopied(t *testing.T) {
+	useExecHelper(t, filepath.Join(t.TempDir(), "bex-exec"))
+	target := copyingTo(t)
+	dir := t.TempDir()
 	cmd, out, errOut := registeredCommand(t, filepath.Join(dir, "exe-c4"), `echo out; echo err >&2; exit 2`)
-	cmd.Env[1] = "PATH=" + pathWithBash(t) + ":" + noSetsid
+	cmd.Env[1] = "PATH=" + pathWithBash(t) + ":" + pathWithout(t, "setsid")
 	if code := commandExitCode(t, cmd.Run()); code != 2 || out.String() != "out\n" || errOut.String() != "err\n" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}

@@ -121,6 +121,9 @@ func killLater(t *testing.T, pid string) {
 // A stop ends the command and every process it started, the wrapper logs the
 // status the command reported, and the stop reports it as the probe would.
 func TestStopEndsTheCommandAndEveryProcessItStarted(t *testing.T) {
+	onBothPaths(t, testStopEndsTheCommandAndEveryProcessItStarted)
+}
+func testStopEndsTheCommandAndEveryProcessItStarted(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	pids := filepath.Join(dir, "pids")
@@ -148,6 +151,9 @@ func TestStopEndsTheCommandAndEveryProcessItStarted(t *testing.T) {
 // A command that handles SIGTERM ends on its own terms: it is signalled once
 // and the record reads the status it chose.
 func TestStopLetsACommandHandleSIGTERMOnce(t *testing.T) {
+	onBothPaths(t, testStopLetsACommandHandleSIGTERMOnce)
+}
+func testStopLetsACommandHandleSIGTERMOnce(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
@@ -169,6 +175,9 @@ func TestStopLetsACommandHandleSIGTERMOnce(t *testing.T) {
 
 // A command that ignores SIGTERM gets SIGKILL once the grace has passed.
 func TestStopKillsACommandThatIgnoresSIGTERM(t *testing.T) {
+	onBothPaths(t, testStopKillsACommandThatIgnoresSIGTERM)
+}
+func testStopKillsACommandThatIgnoresSIGTERM(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
@@ -193,6 +202,9 @@ func TestStopKillsACommandThatIgnoresSIGTERM(t *testing.T) {
 // in the background is not the command (it keeps nothing awake either), and
 // an execution the registry never held reports nothing.
 func TestStopOfAFinishedCommandSignalsNothing(t *testing.T) {
+	onBothPaths(t, testStopOfAFinishedCommandSignalsNothing)
+}
+func testStopOfAFinishedCommandSignalsNothing(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	left := filepath.Join(dir, "left")
@@ -215,6 +227,9 @@ func TestStopOfAFinishedCommandSignalsNothing(t *testing.T) {
 
 // One command's stop reaches no other command's processes.
 func TestStopLeavesOtherCommandsRunning(t *testing.T) {
+	onBothPaths(t, testStopLeavesOtherCommandsRunning)
+}
+func testStopLeavesOtherCommandsRunning(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	stopped := sessionCommand(t, filepath.Join(dir, "exe-5"), `sleep 300`)
@@ -236,14 +251,17 @@ func TestStopLeavesOtherCommandsRunning(t *testing.T) {
 	}
 }
 
-// In a process group bex did not start (a runtime that gives an exec no
-// session of its own), only the command itself is signalled: never the group,
-// which here is this test's own.
+// A command the wrapper could not give a session of its own (an image
+// without setsid, or a wrapper from before w22/m790), in a process group bex
+// did not start (a runtime that gives an exec no session of its own), is
+// signalled alone: never the group, which here is this test's own.
 func TestStopInASharedProcessGroupSignalsTheCommandAlone(t *testing.T) {
 	needProc(t)
+	useExecHelper(t, filepath.Join(t.TempDir(), "bex-exec"))
 	dir := t.TempDir()
 	child := filepath.Join(dir, "child")
 	cmd, _, _ := registeredCommand(t, filepath.Join(dir, "exe-7"), `sleep 300 >/dev/null 2>&1 & echo $! > `+child+`; wait`)
+	cmd.Env[1] = "PATH=" + pathWithBash(t) + ":" + pathWithout(t, "setsid")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -258,6 +276,41 @@ func TestStopInASharedProcessGroupSignalsTheCommandAlone(t *testing.T) {
 	}
 	if !processRuns(pid) {
 		t.Fatal("the stop reached past the command in a group it does not own")
+	}
+}
+
+// The wrapper gives the command a session of its own (w22/m790), so where
+// the runtime shares one process group among execs, a stop ends the command
+// and the children in its group and still never signals the runtime's group,
+// here this test's own, where another exec's process runs.
+func TestStopNeverSignalsAGroupTheRuntimeShares(t *testing.T) {
+	onBothPaths(t, testStopNeverSignalsAGroupTheRuntimeShares)
+}
+func testStopNeverSignalsAGroupTheRuntimeShares(t *testing.T) {
+	needProc(t)
+	other := exec.Command("sleep", "300")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	dir := t.TempDir()
+	child := filepath.Join(dir, "child")
+	cmd, _, _ := registeredCommand(t, filepath.Join(dir, "exe-10"), `sleep 300 >/dev/null 2>&1 & echo $! > `+child+`; wait`)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForContent(t, filepath.Join(dir, "exe-10.run"))
+	pid := strings.TrimSpace(waitForContent(t, child))
+	killLater(t, pid)
+	if got := stopRegistry(t, dir, 5, "exe-10"); !strings.HasPrefix(got, "exited exe-10 143 ") {
+		t.Fatalf("stop = %q, want exe-10 exited 143", got)
+	}
+	if code := commandExitCode(t, cmd.Wait()); code != 143 {
+		t.Fatalf("the wrapper exited %d, want 143", code)
+	}
+	waitGone(t, "the command's child", pid)
+	if !processRuns(strconv.Itoa(other.Process.Pid)) {
+		t.Fatal("the stop signalled the group the runtime shares")
 	}
 }
 

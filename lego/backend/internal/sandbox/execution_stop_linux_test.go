@@ -39,7 +39,8 @@ const prSetChildSubreaper = 36
 // subshell exits at once), so the command's shell never reaps one: with the
 // children its own, the shell could reap one between the stop's signals,
 // which failed about one run in six.
-func TestStopDoesNotWaitOnZombies(t *testing.T) {
+func TestStopDoesNotWaitOnZombies(t *testing.T) { onBothPaths(t, testStopDoesNotWaitOnZombies) }
+func testStopDoesNotWaitOnZombies(t *testing.T) {
 	needProc(t)
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0); errno != 0 {
 		t.Skipf("cannot adopt orphans here: %v", errno)

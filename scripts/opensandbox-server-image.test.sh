@@ -17,8 +17,9 @@ trap 'rm -rf "$TMP"' EXIT
 STUBS="$TMP/bin"
 LOG="$TMP/calls.log"
 CONTEXT="$TMP/context"
-mkdir -p "$STUBS" "$CONTEXT"
+mkdir -p "$STUBS" "$CONTEXT/patches"
 cp deploy/opensandbox/server.Dockerfile deploy/opensandbox/requirements.lock "$CONTEXT/"
+cp deploy/opensandbox/patches/server-* "$CONTEXT/patches/"
 
 # docker: answers `buildx imagetools inspect` with the shape buildx prints for
 # an image index (the top-level digest, then the per-platform manifests).
@@ -146,6 +147,28 @@ echo "extra==1.0" >>"$CONTEXT/requirements.lock"
 decide
 [ "$(tag_of)" != "$tag" ] && ok "a changed dependency lock gives a new tag" || bad "the lock is not in the key"
 cp deploy/opensandbox/requirements.lock "$CONTEXT/requirements.lock"
+
+# bex's carried server patches are build inputs too (w22/m790): the image
+# COPYs them, so a changed or an added one gives a new tag, and copying one
+# is not an uncovered input.
+decide STUB_PUBLISHED="$DIGEST"
+grep -qF "copies files the reuse key does not cover" <<<"$err" \
+  && bad "copying a carried server patch made the build skip reuse" \
+  || ok "the carried server patches the Dockerfile copies are covered by the key"
+patch="$(ls "$CONTEXT"/patches/server-* | head -1)"
+[ -n "$patch" ] && grep -qF "COPY patches/${patch##*/} " deploy/opensandbox/server.Dockerfile \
+  && ok "server.Dockerfile copies the carried patch (${patch##*/})" \
+  || bad "no carried server patch is copied by server.Dockerfile"
+echo "# changed" >>"$patch"
+decide
+[ "$(tag_of)" != "$tag" ] && ok "a changed server patch gives a new tag" || bad "the server patch is not in the key"
+cp "deploy/opensandbox/patches/${patch##*/}" "$patch"
+echo "print()" >"$CONTEXT/patches/server-another.py"
+decide
+[ "$(tag_of)" != "$tag" ] && ok "an added server patch gives a new tag" || bad "an added server patch is not in the key"
+rm "$CONTEXT/patches/server-another.py"
+decide
+[ "$(tag_of)" = "$tag" ] && ok "the patches back as they were give the same tag" || bad "the key does not follow the patches back"
 
 # Without the override the refresh stamp is the current ISO week (UTC). Take
 # the week on both sides of the run so a test at the turn of a week holds.

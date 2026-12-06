@@ -81,7 +81,7 @@ func TestASandboxKeepsItsImageWhenTheDefaultChanges(t *testing.T) {
 	f.mu.Lock()
 	argv := slices.Clone(f.gwArgv)
 	f.mu.Unlock()
-	if len(argv) != 1 || len(argv[0]) < 3 || !slices.Equal(argv[0][:3], []string{"/bin/sh", "-c", homeExecScript}) || argv[0][len(argv[0])-1] != "echo resumed" {
+	if len(argv) != 1 || len(argv[0]) < 3 || !slices.Equal(argv[0][:3], []string{"/bin/sh", "-c", execDispatch}) || !slices.Contains(argv[0], homeExecScript) || argv[0][len(argv[0])-1] != "echo resumed" {
 		t.Fatalf("exec after resume ran %q, want the home wrapper with the command last", argv)
 	}
 

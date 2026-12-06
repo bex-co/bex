@@ -101,6 +101,9 @@ func waitForContent(t *testing.T, path string) string {
 // The registry changes nothing the command sees: bash in the home directory,
 // the stdout/stderr split and the exit code are as w32/m348 pinned them.
 func TestARegisteredCommandRunsAsBeforeAndRecordsItsExit(t *testing.T) {
+	onBothPaths(t, testARegisteredCommandRunsAsBeforeAndRecordsItsExit)
+}
+func testARegisteredCommandRunsAsBeforeAndRecordsItsExit(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	cmd, out, errOut := registeredCommand(t, filepath.Join(dir, "exe-1"), `pwd; echo out; echo err >&2; arr=(a b); echo ${arr[1]}; exit 7`)
@@ -120,6 +123,9 @@ func TestARegisteredCommandRunsAsBeforeAndRecordsItsExit(t *testing.T) {
 }
 
 func TestARunningCommandIsInTheRegistryUntilItEnds(t *testing.T) {
+	onBothPaths(t, testARunningCommandIsInTheRegistryUntilItEnds)
+}
+func testARunningCommandIsInTheRegistryUntilItEnds(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	cmd, _, _ := registeredCommand(t, filepath.Join(dir, "exe-2"), `sleep 1; exit 3`)
@@ -163,6 +169,9 @@ func TestAStaleRegistryEntryIsNotRunning(t *testing.T) {
 // command to say its trap is set: sent sooner, it ends the command before the
 // trap exists (exit 130), as it would in any shell.
 func TestARegisteredCommandKeepsSIGINT(t *testing.T) {
+	onBothPaths(t, testARegisteredCommandKeepsSIGINT)
+}
+func testARegisteredCommandKeepsSIGINT(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	cmd, out, _ := registeredCommand(t, filepath.Join(dir, "exe-4"), `trap 'echo got-int; exit 5' INT; echo set >trap-set; while :; do sleep 0.05; done`)
@@ -187,6 +196,9 @@ func TestARegisteredCommandKeepsSIGINT(t *testing.T) {
 // Render: "Background processes do not keep a sandbox active after the
 // command that started them finishes".
 func TestABackgroundProcessOfAFinishedCommandIsNotRunning(t *testing.T) {
+	onBothPaths(t, testABackgroundProcessOfAFinishedCommandIsNotRunning)
+}
+func testABackgroundProcessOfAFinishedCommandIsNotRunning(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	cmd, _, _ := registeredCommand(t, filepath.Join(dir, "exe-5"), `sleep 3 >/dev/null 2>&1 & echo started`)
@@ -200,6 +212,9 @@ func TestABackgroundProcessOfAFinishedCommandIsNotRunning(t *testing.T) {
 
 // A root filesystem where the registry cannot be made still runs the command.
 func TestARegistryThatCannotBeMadeStillRunsTheCommand(t *testing.T) {
+	onBothPaths(t, testARegistryThatCannotBeMadeStillRunsTheCommand)
+}
+func testARegistryThatCannotBeMadeStillRunsTheCommand(t *testing.T) {
 	needProc(t)
 	blocker := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
@@ -214,6 +229,9 @@ func TestARegistryThatCannotBeMadeStillRunsTheCommand(t *testing.T) {
 // The exit log stays bounded: past 1 MiB it moves aside, and the probe reads
 // both halves.
 func TestTheExitLogRotatesAndBothHalvesAreRead(t *testing.T) {
+	onBothPaths(t, testTheExitLogRotatesAndBothHalvesAreRead)
+}
+func testTheExitLogRotatesAndBothHalvesAreRead(t *testing.T) {
 	needProc(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "exits"), bytes.Repeat([]byte("exe-old 0 1\n"), 1<<20/12+1), 0o600); err != nil {

@@ -1,15 +1,15 @@
 # w22 · m790 — A sandbox exec costs its sandbox at most half of today's CPU: one static helper runs the command, and the shell wrapper stays for pods without it
 
-**Worker:** worker22 **Goal:** a command run through the exec API costs its sandbox at most half of the CPU it costs today, before the command's own work: 40 ms or less on a throwaway gVisor node (77–84 ms today) and 0.084 s or less on production (0.168 s in rate leg run 47569980105). Today bex's exec wrapper (`homeExecScript`, `lego/backend/internal/sandbox/exec.go`) starts about 14 processes for one command, so a `1c-2g` sandbox runs about 355 short commands a minute and the user pays for the wrapper's CPU (ADR104 D7 § What one command costs the sandbox, D8). **Status:** todo
+**Worker:** worker22 **Goal:** a command run through the exec API costs its sandbox at most half of the CPU it costs today, before the command's own work: 40 ms or less on a throwaway gVisor node (77–84 ms today) and 0.084 s or less on production (0.168 s in rate leg run 47569980105). Today bex's exec wrapper (`homeExecScript`, `lego/backend/internal/sandbox/exec.go`) starts about 14 processes for one command, so a `1c-2g` sandbox runs about 355 short commands a minute and the user pays for the wrapper's CPU (ADR104 D7 § What one command costs the sandbox, D8). **Status:** todo (t001, t002 and t004 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The shell wrapper starts fewer processes, with the same streams, registry and log copy | 1h15m | — |
-| [t002](t002.md) | `bex-exec`: a static helper that runs one command as the wrapper does, in one process | 2h30m | — |
+| [t001](done/t001.md) | The shell wrapper starts fewer processes, with the same streams, registry and log copy — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | `bex-exec`: a static helper that runs one command as the wrapper does, in one process — **DONE** | 2h30m | — |
 | [t003](t003.md) | Every new sandbox pod gets the helper beside OpenSandbox's execd, whatever its image | 2h | t002 |
-| [t004](t004.md) | The wrapper hands the command to the helper when the pod has it, and the wrapper tests run on both paths | 1h | t001, t002 |
+| [t004](done/t004.md) | The wrapper hands the command to the helper when the pod has it, and the wrapper tests run on both paths — **DONE** | 1h | t001, t002 |
 | [t005](t005.md) | Measured on a throwaway gVisor node: 40 ms or less an exec, and ADR104 D7 and D8 say what a command costs now | 1h | t003, t004 |
 | [t006](t006.md) | Production: the one-sandbox rate leg reads 0.084 s or less an exec | 30m | t005 |
 | [t007](t007.md) | Render parity | 30m | t006 |

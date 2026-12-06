@@ -88,6 +88,9 @@ func useStartDirRecord(t *testing.T, content *string) string {
 // (/home/render): its commands still start there, so a relative upload runs
 // by its relative path.
 func TestExecRunsTheCommandUnderBashInTheHomeDirectory(t *testing.T) {
+	onBothPaths(t, testExecRunsTheCommandUnderBashInTheHomeDirectory)
+}
+func testExecRunsTheCommandUnderBashInTheHomeDirectory(t *testing.T) {
 	useStartDirRecord(t, nil)
 	home := fileRoundtripTempDir(t)
 	if err := os.WriteFile(filepath.Join(home, "run.sh"), []byte("echo from-script\n"), 0o600); err != nil {
@@ -121,6 +124,9 @@ func TestExecRunsTheCommandUnderBashInTheHomeDirectory(t *testing.T) {
 // A home directory that does not exist, or no HOME at all, starts the command
 // in / rather than failing it.
 func TestExecFallsBackToTheRootDirectoryWithoutAUsableHome(t *testing.T) {
+	onBothPaths(t, testExecFallsBackToTheRootDirectoryWithoutAUsableHome)
+}
+func testExecFallsBackToTheRootDirectoryWithoutAUsableHome(t *testing.T) {
 	useStartDirRecord(t, nil)
 	path := "PATH=" + pathWithBash(t)
 	for name, env := range map[string][]string{
@@ -136,6 +142,9 @@ func TestExecFallsBackToTheRootDirectoryWithoutAUsableHome(t *testing.T) {
 // A root filesystem with no bash (a sandbox suspended from the Alpine base
 // before w32/m348) still runs the command, through /bin/sh in $HOME.
 func TestExecFallsBackToShWhenTheRootFilesystemHasNoBash(t *testing.T) {
+	onBothPaths(t, testExecFallsBackToShWhenTheRootFilesystemHasNoBash)
+}
+func testExecFallsBackToShWhenTheRootFilesystemHasNoBash(t *testing.T) {
 	useStartDirRecord(t, nil)
 	home := fileRoundtripTempDir(t)
 	env := []string{"HOME=" + home, "PATH=" + t.TempDir()}
@@ -151,6 +160,9 @@ func TestExecFallsBackToShWhenTheRootFilesystemHasNoBash(t *testing.T) {
 // HOME at create still sets `~` and nothing else. A relative upload, which
 // the file gateway resolves from the same record, runs by its relative path.
 func TestExecStartsInTheRecordedDirectory(t *testing.T) {
+	onBothPaths(t, testExecStartsInTheRecordedDirectory)
+}
+func testExecStartsInTheRecordedDirectory(t *testing.T) {
 	home, workdir := fileRoundtripTempDir(t), filepath.Join(fileRoundtripTempDir(t), "my app")
 	if err := os.Mkdir(workdir, 0o700); err != nil {
 		t.Fatal(err)
@@ -183,6 +195,9 @@ func TestExecStartsInTheRecordedDirectory(t *testing.T) {
 // name none, starts the command in /root, Render's fallback, and in / where
 // the root filesystem has no /root either. It never falls back to HOME.
 func TestExecFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
+	onBothPaths(t, testExecFallsBackToRootWhenTheRecordedDirectoryIsGone)
+}
+func testExecFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
 	home := fileRoundtripTempDir(t)
 	want := "/\n"
 	if err := exec.Command("/bin/sh", "-c", "cd /root").Run(); err == nil {

@@ -62,6 +62,8 @@ const f20 = `f20() { f=; [ $# -ge 20 ] && shift 19 && f=$1; }
 
 // commandStart is the wrapper's child, passed to it as its own argument: it
 // records itself and its parent, then becomes the command, keeping its PID.
+// The wrapper names setsid first where the image has it; it does not fork
+// here, since this child never leads a process group.
 const commandStart = `r=$1
 shift
 ` + f20 + `line=
@@ -117,16 +119,20 @@ shift
 // reaches, so both are bex's: SIGTERM to the command's process group, then
 // SIGKILL after $2 seconds to whatever is left of it.
 //
-// The container runtime starts each exec in a session of its own, so the
-// wrapper leads the process group its command and that command's children
-// run in. Every live member but the wrapper is signalled: the wrapper then
-// sees the command end, logs its exit status and ends the stream itself, so
-// the record and the client both read the status the command reported (143
-// for SIGTERM, 137 for SIGKILL, or its own when it handled the signal). A
-// command that made itself a group leader takes its own group, and one in a
-// group bex did not start (a runtime that shares one) is signalled alone. A
-// process that left the group (setsid, a job-control shell's jobs) is not
-// reached, and one a finished command left behind is not the command.
+// The wrapper starts the command in a session of its own (setsid, or the
+// exec helper's; w22/m790), so the command leads the process group it and its
+// children run in, and every live member of that group is signalled. The
+// wrapper is not in it: it sees the command end, logs its exit status and
+// ends the stream itself, so the record and the client both read the status
+// the command reported (143 for SIGTERM, 137 for SIGKILL, or its own when it
+// handled the signal). A command started without setsid (a slim image, or a
+// wrapper from before w22/m790) shares its wrapper's group: where the
+// container runtime gave the exec a session of its own, the wrapper leads
+// that group and every live member but the wrapper is signalled, and in a
+// group bex did not start (a runtime that shares one) the command is
+// signalled alone. A process that left the group (setsid, a job-control
+// shell's jobs) is not reached, and one a finished command left behind is
+// not the command.
 //
 // SIGTERM is sent once, since a second one makes many programs skip their
 // cleanup. The grace is counted in whole seconds of the sandbox's clock, so

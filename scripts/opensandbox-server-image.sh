@@ -14,10 +14,11 @@
 # every time, with nothing in the image changed.
 #
 # The key covers what the image is built from: the Dockerfile (which pins the
-# base image by digest), the dependency lock, the server version, the platform
-# and the ISO week. The week keeps Debian's security upgrades arriving: the
-# first deploy of a week builds, the later ones reuse. A Dockerfile that copies
-# anything but the lock has an input the key does not cover, so it always
+# base image by digest), the dependency lock, bex's carried server patches
+# (patches/server-*, w22/m790), the server version, the platform and the ISO
+# week. The week keeps Debian's security upgrades arriving: the first deploy of
+# a week builds, the later ones reuse. A Dockerfile that copies anything but
+# the lock and those patches has an input the key does not cover, so it always
 # builds.
 #
 # An image is reused only when this workflow's own run on main signed it (the
@@ -48,12 +49,18 @@ done
 key="$({
   sha256sum <"$context/server.Dockerfile"
   sha256sum <"$context/requirements.lock"
+  for patch in "$context"/patches/server-*; do
+    [ -f "$patch" ] || continue
+    printf '%s ' "${patch##*/}"
+    sha256sum <"$patch"
+  done
   printf 'version=%s\nplatform=%s\nrefresh=%s\n' "$version" "$platform" "$stamp"
 } | sha256sum | cut -c1-16)"
 tag="inputs-$key"
 echo "tag=$tag"
 
-if grep -Ei '^[[:space:]]*(COPY|ADD)[[:space:]]' "$context/server.Dockerfile" | grep -qv 'requirements\.lock'; then
+if grep -Ei '^[[:space:]]*(COPY|ADD)[[:space:]]' "$context/server.Dockerfile" |
+  grep -Eqv '^[[:space:]]*COPY[[:space:]]+(requirements\.lock|patches/server-[A-Za-z0-9._-]+)[[:space:]]'; then
   echo "::warning::server.Dockerfile copies files the reuse key does not cover; building" >&2
   echo "digest="
   exit 0
