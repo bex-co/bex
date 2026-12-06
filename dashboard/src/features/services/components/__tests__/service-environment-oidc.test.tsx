@@ -9,7 +9,10 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { mockCapabilities } from "@/test/mocks/capabilities";
+import {
+  mockCapabilities,
+  viewerCapabilities,
+} from "@/test/mocks/capabilities";
 import { memoryStorage } from "@/test/mocks/storage";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import type { OidcProvider } from "@/features/services/lib/oidc-recommendation";
@@ -166,31 +169,49 @@ describe("ServiceEnvironmentEditor: the OIDC recommendation", () => {
     expect(screen.queryByText(TITLE)).toBeNull();
   });
 
-  it("never shows on a static site, or before the service's kind is known", async () => {
+  it("never shows before the service's kind is known", async () => {
     enable(["openai", "anthropic", "aws", "gcp"]);
-    const { unmount } = renderEditor(STATIC);
-    await card("Environment Variables");
-    expect(screen.queryByText(TITLE)).toBeNull();
-    unmount();
-
     renderEditor(null);
     await card("Environment Variables");
+    expect(screen.getByText("OPENAI_API_KEY")).toBeInTheDocument();
     expect(screen.queryByText(TITLE)).toBeNull();
   });
 
-  // A known static site can never show the banner, so it reads nothing:
-  // no request, and the cards do not wait for one.
-  it("never reads the enabled list on a static site", async () => {
+  // Render turns it off on a static site's editable cards alone: its
+  // read-only cards, for a member who may not change the values, show it
+  // (w1/212).
+  it("on a static site, shows only for a member who may not change the values", async () => {
     enable(["openai", "anthropic", "aws", "gcp"]);
+    const { unmount } = renderEditor(STATIC);
+    await card("Environment Variables");
+    expect(screen.getByText("OPENAI_API_KEY")).toBeInTheDocument();
+    expect(screen.queryByText(TITLE)).toBeNull();
+    unmount();
+
+    vi.mocked(useCapabilities).mockReturnValue(viewerCapabilities());
+    renderEditor(STATIC);
+    const variables = await card("Environment Variables");
+    expect(
+      within(variables).getByText(/long-lived OpenAI API keys\./),
+    ).toBeVisible();
+    expect(within(await card("Secret Files")).queryByText(TITLE)).toBeNull();
+    // A static site's cards read the list, so they wait for it.
+    for (const args of vi.mocked(useOidcRecommendedProviders).mock.calls) {
+      expect(args).toEqual([false]);
+    }
+  });
+
+  // A role still being checked is not a denial: the banner waits for the
+  // answer rather than showing and going.
+  it("on a static site, shows none while the role is being checked", async () => {
+    enable(["openai"]);
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ canCreate: false, loaded: false, loading: true }),
+    );
     renderEditor(STATIC);
     await card("Environment Variables");
-
-    expect(
-      vi.mocked(useOidcRecommendedProviders).mock.calls.length,
-    ).toBeGreaterThan(0);
-    for (const args of vi.mocked(useOidcRecommendedProviders).mock.calls) {
-      expect(args).toEqual([true]);
-    }
+    expect(screen.getByText("OPENAI_API_KEY")).toBeInTheDocument();
+    expect(screen.queryByText(TITLE)).toBeNull();
   });
 
   // Before the service's kind is known the editor reads the providers

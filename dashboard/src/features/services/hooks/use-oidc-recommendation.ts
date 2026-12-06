@@ -10,11 +10,11 @@ import {
 /**
  * The providers bex may recommend Managed OIDC for (w1/m701): none on an
  * install without the issuer, and only those whose delivery passed live.
- * Asked once per editor, whatever its cards hold, so the request says
- * nothing about them; a failed read recommends nothing. `loading` holds the
- * editor's cards in their frame until it answers, so the banner never pushes
- * the page down after the rows have drawn. It rides the same batched request
- * as the cards' own reads.
+ * Asked once per editor or linked-groups card (w1/212), whatever they hold,
+ * so the request says nothing about them; a failed read recommends nothing.
+ * `loading` holds the cards in their frame until it answers, so the banner
+ * never pushes the page down after the rows have drawn. It rides the same
+ * batched request as the cards' own reads.
  */
 export function useOidcRecommendedProviders(skip: boolean): {
   providers: readonly OidcProvider[];

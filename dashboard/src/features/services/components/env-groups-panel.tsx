@@ -67,6 +67,12 @@ import {
 } from "@/features/services/components/env-groups-skeleton";
 import { cn } from "@/common/lib/utils/utils";
 import { SectionErrorNotice } from "@/features/services/components/section-error-notice";
+import { OidcRecommendation } from "@/features/services/components/oidc-recommendation";
+import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
+import {
+  detectOidcProviders,
+  type OidcProvider,
+} from "@/features/services/lib/oidc-recommendation";
 
 /**
  * The service Environment tab's Environment Groups section (Render dashboard
@@ -231,8 +237,14 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
     }
   }
 
+  // Render's Managed OIDC recommendation under each linked group, whatever
+  // the service's kind (w1/212). The list waits for the enabled providers
+  // with the groups, so a banner never pushes the card down after it drew;
+  // the editor above asks the same, so it is one read.
+  const oidc = useOidcRecommendedProviders(false);
   const errorKind = classifySecretStoreError(error);
-  const initialLoading = loading && groups.length === 0 && !error;
+  const initialLoading =
+    (loading && groups.length === 0 && !error) || oidc.loading;
   const gated = errorKind === "unavailable" || errorKind === "forbidden";
   // The button waits for the lists it copies, as the cards above do.
   const createDisabled =
@@ -443,6 +455,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
                       shadowedKeys={shadowed.get(group.id)?.keys}
                       shadowedFiles={shadowed.get(group.id)?.files}
                       outOfScopeNotice={outOfScopeNotice(group)}
+                      oidcProviders={oidc.providers}
                       linkTarget={linkTarget}
                       onLink={linkGroup}
                       onUnlink={unlinkGroup}
@@ -514,6 +527,9 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
   );
 }
 
+/** The banner spans the row under the group's badges, at the row's gap. */
+const OIDC_IN_ROW_CLASS = "col-span-2 mt-0";
+
 /** One env-group list item: name, contents preview, and service-local link state. */
 function EnvGroupItem({
   group,
@@ -523,6 +539,7 @@ function EnvGroupItem({
   shadowedKeys,
   shadowedFiles,
   outOfScopeNotice,
+  oidcProviders = [],
   linkTarget,
   onLink,
   onUnlink,
@@ -545,6 +562,9 @@ function EnvGroupItem({
    *  service; rendered next to Unlink. Undefined while the scope read is
    *  pending and for in-scope links. */
   outOfScopeNotice?: string;
+  /** The providers bex-api enables Managed OIDC's recommendation for, on a
+   *  linked row (w1/212). */
+  oidcProviders?: readonly OidcProvider[];
   /** The service the Link and Unlink choices are built for. */
   linkTarget: DeployChoiceTarget;
   onLink: (
@@ -578,6 +598,19 @@ function EnvGroupItem({
       ? t("services.envGroupKeyShadowedByGroup", { key, group: winner })
       : null;
   };
+  // Render draws a linked group's variables and secret files as two
+  // read-only tables, each judged by its names alone under its own banner
+  // (w1/212); bex's badges are both tables, so both banners follow them.
+  // No value is loaded here.
+  const oidcFound = (names: readonly string[], isFile: boolean) =>
+    linked && oidcProviders.length > 0
+      ? detectOidcProviders(
+          names.map((key) => ({ key, value: null })),
+          { isFile },
+        ).filter((provider) => oidcProviders.includes(provider))
+      : [];
+  const envOidc = oidcFound(group.envVarKeys, false);
+  const filesOidc = oidcFound(group.secretFileNames, true);
   const fileShadow = (name: string): string | null => {
     if (!linked) return null;
     if (serviceFiles.has(name))
@@ -669,6 +702,18 @@ function EnvGroupItem({
               <p className="text-muted-foreground col-span-2 text-sm text-pretty max-md:text-base">
                 {t("services.envGroupOverriddenNote")}
               </p>
+            )}
+            {envOidc.length > 0 && (
+              <OidcRecommendation
+                providers={envOidc}
+                className={OIDC_IN_ROW_CLASS}
+              />
+            )}
+            {filesOidc.length > 0 && (
+              <OidcRecommendation
+                providers={filesOidc}
+                className={OIDC_IN_ROW_CLASS}
+              />
             )}
           </>
         )}

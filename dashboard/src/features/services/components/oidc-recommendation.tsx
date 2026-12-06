@@ -2,6 +2,7 @@ import { KeyRound, X } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { conjunctionList } from "@/common/lib/format/language";
+import { cn } from "@/common/lib/utils/utils";
 import { useOidcDismissals } from "@/features/services/hooks/use-oidc-recommendation";
 import type { OidcProvider } from "@/features/services/lib/oidc-recommendation";
 
@@ -31,9 +32,12 @@ const PROVIDERS: Record<OidcProvider, { name: string; anchor: string }> = {
  */
 export function OidcRecommendation({
   providers,
+  className,
 }: {
   /** The providers found in the card that bex may recommend, in order. */
   providers: readonly OidcProvider[];
+  /** Placement where it sits in something other than a card's list. */
+  className?: string;
 }) {
   const { t, i18n } = useTranslations();
   const { dismissed, dismiss } = useOidcDismissals();
@@ -51,7 +55,10 @@ export function OidcRecommendation({
   return (
     <div
       role="status"
-      className="mt-6 flex items-start gap-3 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm"
+      className={cn(
+        "mt-6 flex items-start gap-3 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm",
+        className,
+      )}
     >
       <KeyRound
         aria-hidden="true"

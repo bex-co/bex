@@ -230,8 +230,9 @@ afterEach(() => {
 });
 
 // The Managed OIDC providers bex may recommend (w1/m701) are read through
-// Apollo's useQuery from every Environment editor, so every test that renders
-// one would otherwise need an ApolloProvider. Default to "none enabled", which
+// Apollo's useQuery from every Environment editor and a service's linked
+// groups card (w1/212), so every test that renders one would otherwise need
+// an ApolloProvider. Default to "none enabled", which
 // draws no recommendation; the recommendation's tests override per file with
 // vi.mocked(useOidcRecommendedProviders).mockReturnValue, which the reset below
 // undoes after each test, and the hook's own test unmocks it.

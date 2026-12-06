@@ -277,12 +277,14 @@ export function ServiceEnvironmentEditor({
       // The tab's name is the layout's h2; its cards sit under it.
       headingLevel="h3"
       externalUrlScope={externalUrlScope}
-      // Render's recommendation shows on a service's cards but never on a
-      // static site's (w1/m701), which reads nothing. Until the service's
-      // kind is known the editor reads the providers ahead ("hide"), so the
-      // cards wait for the same read whatever the editor later shows.
+      // Render's recommendation shows on a service's cards, and on a static
+      // site's only for a member who may not change them: Render turns it
+      // off on a static site's editable cards alone (w1/m701, w1/212).
+      // Until the service's kind is known the editor reads the providers
+      // ahead ("hide"), so the cards wait for the same read whatever the
+      // editor later shows.
       oidcRecommendation={
-        !service ? "hide" : isStaticSiteType(service.type) ? undefined : "show"
+        !service ? "hide" : isStaticSiteType(service.type) ? "readOnly" : "show"
       }
       resourceId={serviceId}
       resourceName={serviceName}
@@ -462,13 +464,14 @@ export interface EnvironmentEditorProps {
    * Render's Managed OIDC recommendation under a card whose rows hold
    * long-lived OpenAI, Anthropic, AWS or Google Cloud credentials (w1/m701),
    * for the providers bex-api enables. "show" draws it (a service that is not
-   * a static site, an environment group); "hide" still reads the providers
-   * while the service's kind is not known yet, so the cards wait for the
-   * same read whatever the editor later shows. Left unset (a known static
-   * site, which never shows it, or a build source, which Managed OIDC does
-   * not reach) reads nothing.
+   * a static site, an environment group); "readOnly" draws it only for a
+   * member whose role may not change the values, as Render's read-only cards
+   * do on a static site, whose editable cards leave it off (w1/212); "hide"
+   * still reads the providers while the service's kind is not known yet, so
+   * the cards wait for the same read whatever the editor later shows. Left
+   * unset (a build source, which Managed OIDC does not reach) reads nothing.
    */
-  oidcRecommendation?: "show" | "hide";
+  oidcRecommendation?: "show" | "readOnly" | "hide";
 }
 
 /**
@@ -658,7 +661,10 @@ export function EnvironmentEditor({
   const oidc = useOidcRecommendedProviders(oidcRecommendation === undefined);
   const cardsLoading = loading || oidc.loading;
   const recommendOidc =
-    oidcRecommendation === "show" && oidc.providers.length > 0;
+    (oidcRecommendation === "show" ||
+      (oidcRecommendation === "readOnly" &&
+        capabilities.denied("can_create"))) &&
+    oidc.providers.length > 0;
   const oidcFound = (rows: readonly OidcRow[], isFile: boolean) =>
     detectOidcProviders(rows, { isFile }).filter((provider) =>
       oidc.providers.includes(provider),
