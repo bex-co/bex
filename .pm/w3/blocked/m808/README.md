@@ -1,6 +1,6 @@
 # w3 · m808 — After `CREATE EXTENSION pg_duckdb`, the rest of the transaction keeps its own `search_path`
 
-**Worker:** worker3 **Goal:** on PostgreSQL 16, 17 and 18, `CREATE EXTENSION pg_duckdb; CREATE TABLE t (x int);` in one transaction succeeds for the database's own user with `t` landing in `public` (and any custom session `search_path` preserved across the transaction), gated on both architectures and accepted on production. **Status:** todo (t001–t002 done)
+**Worker:** worker3 **Goal:** on PostgreSQL 16, 17 and 18, `CREATE EXTENSION pg_duckdb; CREATE TABLE t (x int);` in one transaction succeeds for the database's own user with `t` landing in `public` (and any custom session `search_path` preserved across the transaction), gated on both architectures and accepted on production. **Status:** blocked (t001–t002 done; t003 waiting for production pin carrying `34b1483449`)
 
 ## Tasks (in order)
 
@@ -38,8 +38,8 @@ Total: **6 tasks, ~3h00m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3/188](../done/188.md), filed by w3/m748 on 2026-12-03 and promoted 2026-12-06 by `/loopx w3`.
-- **Goal linkage:** managed Postgres is item 4 of the V0 roadmap (`.pm/GOAL.md`) and a core Render parity surface ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR092](../../../docs/ADR092-postgres-extension-supply.md)).
+- **Source:** inbox note [w3/188](../../done/188.md), filed by w3/m748 on 2026-12-03 and promoted 2026-12-06 by `/loopx w3`.
+- **Goal linkage:** managed Postgres is item 4 of the V0 roadmap (`.pm/GOAL.md`) and a core Render parity surface ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR092](../../../../docs/ADR092-postgres-extension-supply.md)).
 - **Expected outcome:** migrations that run `CREATE EXTENSION pg_duckdb` and create tables in the same transaction succeed on PostgreSQL 16, 17 and 18 with tables landing in the caller's active `search_path` instead of failing with `permission denied for schema pg_catalog`.
 - **Why now:** the bug hits any single-transaction migration enabling `pg_duckdb` on every major that offers it, the root cause is a 3-line SQL patch in `deploy/pg-operand/Dockerfile` requiring no from-source build, and gating it now protects future `pg_duckdb` bumps (including `w3/187` on PG 19).
 - **Render parity task omitted:** this milestone changes no REST, GraphQL, MCP or dashboard UI surface (Render has no API or UI operation for `CREATE EXTENSION`); SQL and native-client (`bex psql` / `render psql`) parity are verified directly in t001–t003.
