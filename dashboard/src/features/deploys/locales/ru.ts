@@ -187,6 +187,16 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       'Deploy row: how long ago a build/pre-deploy/update failure landed — {timestamp} is elapsed text like "3 days ago" (its finish time; createdAt fallback)',
   },
+  "deploys.listTriggeredBy": {
+    message: "пользователем {user}",
+    description:
+      "Deploys list row: after the row's time, the email of the person who triggered the deploy, with their avatar (Render's \"by <user>\", w1/220)",
+  },
+  "deploys.listTriggeredByYou": {
+    message: "вами",
+    description:
+      "Deploys list row: after the row's time, when the viewer triggered the deploy (Render's \"by you\", w1/220)",
+  },
   "deploys.notYet": {
     message: "—",
     description:

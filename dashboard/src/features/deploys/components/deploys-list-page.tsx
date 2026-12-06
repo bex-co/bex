@@ -61,6 +61,8 @@ import {
   deploySubject,
 } from "../lib/deploy-presentation";
 import { DeployActions } from "./deploy-actions";
+import { DeployRowTriggeredBy } from "./deploy-trigger";
+import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { ManualBuildButton } from "./manual-build-button";
 import { isCron } from "@/features/services/lib/service-type";
 import { DeployFailureReason } from "./deploy-failure-reason";
@@ -132,6 +134,8 @@ export function DeploysListPage({
   // where the viewer-local reading is deferred to (w6/m107).
   const now = useNow();
   const justNow = t("common.justNow");
+  // A row the viewer triggered reads "by you" (w1/220).
+  const viewerEmail = useViewerEmail();
   // The service's repo turns each row's commit SHA into a link to its diff —
   // a secondary, non-polling read of the document the layout already owns.
   const { service } = useServer(serviceId, { poll: false });
@@ -263,6 +267,8 @@ export function DeploysListPage({
               language: i18n.language,
               justNow,
             });
+            // Who triggered it reads on from the time, as on Render (w1/220).
+            const triggeredBy = rowStamp.iso && ago ? d.triggerUser : null;
             const commitUrl =
               repo && d.commitId ? repoCommitUrl(repo, d.commitId) : null;
             const triggerLabel = deployTriggerLabel(d.trigger, d.rollbackOf, t);
@@ -359,7 +365,10 @@ export function DeploysListPage({
                   <div className="col-start-2 flex min-w-0 flex-col gap-y-1 @2xl/deploys:flex-row @2xl/deploys:items-center @2xl/deploys:gap-x-1.5">
                     <SeparatedMeta
                       className={cn(
-                        "text-xs text-muted-foreground @2xl/deploys:shrink-0",
+                        "text-xs text-muted-foreground",
+                        // One line from 2xl: whole, or with a byline whose
+                        // email truncates when the line runs out.
+                        !triggeredBy && "@2xl/deploys:shrink-0",
                         actionReachesAbove && ACTION_CLEARANCE.meta,
                       )}
                     >
@@ -401,6 +410,12 @@ export function DeploysListPage({
                             timestamp: ago,
                           })}
                         </InstantTooltip>
+                      ) : null}
+                      {triggeredBy ? (
+                        <DeployRowTriggeredBy
+                          user={triggeredBy}
+                          viewerEmail={viewerEmail}
+                        />
                       ) : null}
                       {preDeploy ? (
                         // The meta line's longest item in some languages

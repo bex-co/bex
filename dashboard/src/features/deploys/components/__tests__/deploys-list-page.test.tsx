@@ -22,6 +22,14 @@ import { hydrateAcrossBoundary, serverRendered } from "@/test/hydration";
 import { mockAllowedResourceActions } from "@/test/mocks/resource-actions";
 import type { DeployRow, UseDeploysResult } from "../../hooks/use-deploys";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
+import { stubGravatar } from "@/test/gravatar";
+
+vi.mock("@/config/config", async (importOriginal) => ({
+  config: {
+    ...(await importOriginal<typeof import("@/config/config")>()).config,
+    apiBaseUrl: "https://api.bex.test",
+  },
+}));
 
 const state: UseDeploysResult = {
   deploys: [],
@@ -112,9 +120,13 @@ function row(overrides: Partial<DeployRow> = {}): DeployRow {
     failureReasonTemplate: null,
     stallReasonTemplate: null,
     cancelReasonTemplate: null,
+    triggerUser: null,
     ...overrides,
   };
 }
+
+// The signed-in viewer (w1/220): a row they triggered reads "by you".
+const VIEWER = "me@example.com";
 
 function pageRouter() {
   const root = createRootRoute();
@@ -133,7 +145,10 @@ function pageRouter() {
     history: createMemoryHistory({
       initialEntries: ["/services/web/deploys"],
     }),
-    context: { client: {} as never, session: null },
+    context: {
+      client: {} as never,
+      session: { identity: { traits: { email: VIEWER } } } as never,
+    },
   });
   return router;
 }
@@ -399,6 +414,117 @@ describe("DeploysListPage", () => {
 
   // Render's time card is the one behind its "Deployed … ago" too (w4/716):
   // under vitest the viewer's zone is UTC, so there is no second UTC row.
+  // w1/220: Render's row reads "Deployed <time> by <avatar email>", or "by
+  // you" for the viewer; a deploy no person triggered names nobody.
+  describe("who triggered each deploy", () => {
+    const gravatar = stubGravatar();
+
+    function byline(deployId: string) {
+      const tr = screen.getByTitle(deployId).closest("tr")!;
+      return tr.querySelector<HTMLElement>('[data-testid="deploy-row-by"]');
+    }
+
+    it("names the person after the row's time, with their avatar, or says by you", async () => {
+      state.deploys = [
+        row({
+          id: "dep-bob",
+          triggerUser: {
+            email: "bob@example.com",
+            avatarURL: "/v1/avatars/b1",
+          },
+        }),
+        row({
+          id: "dep-carol",
+          status: "build_failed",
+          triggerUser: { email: "carol@example.com", avatarURL: null },
+        }),
+        row({
+          id: "dep-mine",
+          trigger: "manual",
+          triggerUser: { email: "Me@Example.com", avatarURL: null },
+        }),
+        row({ id: "dep-auto", trigger: "new_commit" }),
+      ];
+
+      renderPage();
+      await screen.findByTitle("dep-bob");
+
+      // Someone else: "by", their upload, and their email, right after the
+      // time on the meta line, with no separator between.
+      const bob = byline("dep-bob")!;
+      expect(bob).toHaveTextContent("by bob@example.com");
+      expect(bob.previousElementSibling).toHaveTextContent(
+        /^Deployed 3 hours ago$/,
+      );
+      expect(
+        within(bob).getByRole("img", {
+          name: "User-uploaded Avatar for bob@example.com",
+        }),
+      ).toHaveAttribute("src", "https://api.bex.test/v1/avatars/b1");
+      expect(bob).toHaveClass("before:content-none!");
+
+      // No upload: the monogram until a Gravatar answers; any verb.
+      const carol = byline("dep-carol")!;
+      expect(carol.querySelector('[data-slot="monogram"]')).toHaveTextContent(
+        "C",
+      );
+      expect(carol.lastElementChild).toHaveTextContent(/^carol@example\.com$/);
+      expect(screen.getByTitle("dep-carol").closest("tr")!).toHaveTextContent(
+        "Failed 3 hours ago",
+      );
+
+      // The viewer, whatever the case of the address: "by you", no avatar.
+      const mine = byline("dep-mine")!;
+      expect(mine).toHaveTextContent(/^by you$/);
+      expect(mine.querySelector("img, [data-slot='monogram']")).toBeNull();
+
+      // Nobody: no byline, and no Gravatar asked about anyone else.
+      expect(byline("dep-auto")).toBeNull();
+      expect(gravatar.probes).toHaveLength(1);
+      expect(gravatar.probes[0]).toContain("s=20");
+    });
+
+    it("keeps the row's lines: the byline never wraps the meta line, and gives way whole", async () => {
+      state.deploys = [
+        row({
+          id: "dep-bob",
+          triggerUser: { email: "bob@example.com", avatarURL: null },
+        }),
+        row({ id: "dep-auto", trigger: "new_commit" }),
+      ];
+
+      renderPage();
+      await screen.findByTitle("dep-bob");
+
+      const bob = byline("dep-bob")!;
+      // Its width never counts where the meta line wraps; it takes what the
+      // time leaves, up to its own width, on the 16 px line.
+      expect(bob).toHaveClass(
+        "basis-0",
+        "grow",
+        "min-w-0",
+        "max-w-max",
+        "-my-0.5",
+        "h-5",
+      );
+      // What does not fit wraps below the first line, which is all it shows.
+      expect(bob).toHaveClass("flex-wrap", "overflow-hidden");
+      const [first, lead, email] = [...bob.children] as HTMLElement[];
+      expect(first).toHaveClass("h-5", "w-0");
+      expect(lead.firstChild?.textContent).toBe("by ");
+      expect(lead.querySelector('[data-slot="monogram"]')).not.toBeNull();
+      expect(email).toHaveTextContent("bob@example.com");
+      expect(email).toHaveClass("basis-0", "grow", "min-w-0", "truncate");
+
+      // From 2xl the meta line is one line: a byline's email truncates in
+      // it, where a line without one keeps its full width.
+      const meta = (deployId: string) =>
+        screen.getByTitle(deployId).nextElementSibling!.children[0];
+      expect(meta("dep-bob")).not.toHaveClass("@2xl/deploys:shrink-0");
+      expect(meta("dep-auto")).toHaveClass("@2xl/deploys:shrink-0");
+    });
+  });
+
   it("reveals Render's time card on hover, each value with its copy button", async () => {
     state.deploys = [row({ id: "dep-shipped", status: "live" })];
     const user = userEvent.setup();
@@ -519,6 +645,27 @@ describe("DeploysListPage", () => {
     await user.clear(search);
     await user.type(search, "def5678");
     expect(screen.getByText("dep-live")).toBeInTheDocument();
+  });
+
+  it("finds a deploy by the email of the person who triggered it (w1/220)", async () => {
+    state.deploys = [
+      row({ triggerUser: { email: "Carol@Example.com", avatarURL: null } }),
+      row({ id: "dep-auto", trigger: "new_commit" }),
+    ];
+    const user = userEvent.setup();
+
+    renderPage();
+    await user.type(
+      await screen.findByRole("textbox", {
+        name: "Search loaded deploys and commits",
+      }),
+      "carol@example",
+    );
+
+    // Render's __search__triggerUserEmail, case-insensitive like the rest.
+    expect(screen.getByText("1 of 2 loaded deploys match")).toBeInTheDocument();
+    expect(screen.getByText("dep-live")).toBeInTheDocument();
+    expect(screen.queryByText("dep-auto")).not.toBeInTheDocument();
   });
 
   it("offers a way out of a search with no match", async () => {

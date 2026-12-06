@@ -98,11 +98,29 @@ describe("deploy presentation", () => {
       id: "dep-D9CP31A",
       commitId: "ABC1234DEF5678",
       commitMessage: "Fix: Broken startup",
+      triggerUser: null,
     };
 
     expect(deployMatchesSearch(deploy, "d9cp")).toBe(true);
     expect(deployMatchesSearch(deploy, "def5678")).toBe(true);
     expect(deployMatchesSearch(deploy, "broken STARTUP")).toBe(true);
     expect(deployMatchesSearch(deploy, "unrelated")).toBe(false);
+  });
+
+  // w1/220: Render's list search also reads __search__triggerUserEmail.
+  it("searches the email of the person who triggered the deploy", () => {
+    const deploy = {
+      id: "dep-1",
+      commitId: "",
+      commitMessage: "",
+      triggerUser: { email: "Carol@Example.com" },
+    };
+
+    expect(deployMatchesSearch(deploy, "carol@")).toBe(true);
+    expect(deployMatchesSearch(deploy, "EXAMPLE.COM")).toBe(true);
+    expect(deployMatchesSearch(deploy, "bob@")).toBe(false);
+    expect(deployMatchesSearch({ ...deploy, triggerUser: null }, "carol")).toBe(
+      false,
+    );
   });
 });

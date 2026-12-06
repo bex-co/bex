@@ -185,6 +185,7 @@ describe("resource action projection freshness", () => {
       failureReasonTemplate: null,
       stallReasonTemplate: null,
       cancelReasonTemplate: null,
+      triggerUser: null,
     }));
     const root = createRootRoute();
     const route = createRoute({

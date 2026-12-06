@@ -39,6 +39,7 @@ function deploy(n: number) {
     failureReasonTemplate: null,
     stallReasonTemplate: null,
     cancelReasonTemplate: null,
+    triggerDetails: { __typename: "DeployTriggerDetails" as const, user: null },
   };
 }
 

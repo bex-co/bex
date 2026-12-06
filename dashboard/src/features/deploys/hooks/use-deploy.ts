@@ -239,7 +239,9 @@ function toDeployView(
   };
 }
 
-function toDeployUser(
+/** A person a deploy read names (`triggerDetails.user`, `canceledBy`), or
+ *  null when it names none or has no email. */
+export function toDeployUser(
   user:
     | {
         email: string | null;

@@ -48,6 +48,18 @@ query Deploys(
     failureReason
     cancelReason
     stallReason
+    # Who triggered the deploy (w1/m756), as on the deploy page: each row
+    # reads "Deployed … by <avatar email>" or "by you", and the search finds
+    # their email (w1/220). Null when no person did; one lookup per page.
+    triggerDetails {
+      user {
+        id
+        email
+        avatarDownload {
+          url
+        }
+      }
+    }
     # The three sentences by code, worded in the dashboard's language
     # (w4/566, w4/591), a hint's or cause's sentences as parts
     # (w5/m356).

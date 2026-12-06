@@ -35,6 +35,7 @@ function row(partial: Partial<DeployRow> & { id: string }): DeployRow {
     failureReasonTemplate: null,
     stallReasonTemplate: null,
     cancelReasonTemplate: null,
+    triggerUser: null,
     ...partial,
   };
 }
@@ -80,6 +81,51 @@ describe("useDeploys", () => {
     );
     expect(result.current.deploys).toEqual([
       expect.objectContaining({ id: "dep-a", status: "live" }),
+    ]);
+  });
+
+  // w1/220: the row names who triggered it (triggerDetails.user).
+  it("maps who triggered each deploy, and nobody to null", () => {
+    useQuery.mockReturnValue({
+      data: {
+        deploys: [
+          {
+            id: "dep-a",
+            status: "live",
+            triggerDetails: {
+              user: {
+                id: "usr-b",
+                email: "bob@example.com",
+                avatarDownload: { url: "/v1/avatars/b1" },
+              },
+            },
+          },
+          {
+            id: "dep-b",
+            status: "live",
+            triggerDetails: {
+              user: {
+                id: "usr-c",
+                email: "carol@example.com",
+                avatarDownload: null,
+              },
+            },
+          },
+          { id: "dep-c", status: "live", triggerDetails: { user: null } },
+        ],
+      },
+      loading: false,
+      error: undefined,
+      startPolling,
+      stopPolling,
+    });
+
+    const { result } = renderHook(() => useDeploys("srv-1", []));
+
+    expect(result.current.deploys.map((d) => d.triggerUser)).toEqual([
+      { email: "bob@example.com", avatarURL: "/v1/avatars/b1" },
+      { email: "carol@example.com", avatarURL: null },
+      null,
     ]);
   });
 

@@ -10,6 +10,10 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { skipPollWhenHidden, useConvergingPoll } from "@/common/lib/polling";
 import { isTerminalDeployStatus } from "@/features/deploys/lib/deploy-status";
 import {
+  toDeployUser,
+  type DeployUser,
+} from "@/features/deploys/hooks/use-deploy";
+import {
   NO_APPENDED,
   appendPage,
   joinAppendedPages,
@@ -54,6 +58,12 @@ export interface DeployRow {
   failureReasonTemplate: DeployReasonTemplate | null;
   stallReasonTemplate: DeployReasonTemplate | null;
   cancelReasonTemplate: DeployReasonTemplate | null;
+  /**
+   * Who triggered it (Render's triggerDetails.user, w1/m756): the row reads
+   * "Deployed … by <avatar email>" or "by you", and the search finds their
+   * email (w1/220). Null when no person did.
+   */
+  triggerUser: DeployUser | null;
 }
 
 type RawDeploy = NonNullable<DeploysQuery["deploys"]>[number];
@@ -83,6 +93,7 @@ function toRows(raw: DeploysQuery["deploys"] | undefined): DeployRow[] {
       failureReasonTemplate: toDeployReasonTemplate(d.failureReasonTemplate),
       stallReasonTemplate: toDeployReasonTemplate(d.stallReasonTemplate),
       cancelReasonTemplate: toDeployReasonTemplate(d.cancelReasonTemplate),
+      triggerUser: toDeployUser(d.triggerDetails?.user),
     }));
 }
 

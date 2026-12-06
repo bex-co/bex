@@ -100,15 +100,26 @@ export function deploySubject(
   return (commitMessage ?? "").split("\n")[0].trim();
 }
 
+/** Whether a Deploys list row matches the search: its id, commit, commit
+ *  message, or the email of the person who triggered it (Render's
+ *  `__search__triggerUserEmail`, w1/220). */
 export function deployMatchesSearch(
-  deploy: { id: string; commitId: string; commitMessage: string },
+  deploy: {
+    id: string;
+    commitId: string;
+    commitMessage: string;
+    triggerUser: { email: string } | null;
+  },
   search: string,
 ): boolean {
   const needle = search.trim().toLocaleLowerCase();
   if (!needle) return true;
-  return [deploy.id, deploy.commitId, deploy.commitMessage].some((value) =>
-    value.toLocaleLowerCase().includes(needle),
-  );
+  return [
+    deploy.id,
+    deploy.commitId,
+    deploy.commitMessage,
+    deploy.triggerUser?.email ?? "",
+  ].some((value) => value.toLocaleLowerCase().includes(needle));
 }
 
 function parseTimestamp(iso: string | null): number | null {
