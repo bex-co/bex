@@ -385,7 +385,7 @@ func TestDatabaseExtensionsNamesTheOnesThatBlockTheLatestMajor(t *testing.T) {
 		ext := e.(map[string]any)
 		blocked[ext["name"].(string)] = ext["blocksUpgradeDatabase"].(bool)
 	}
-	want := map[string]bool{"adminpack": true, "pg_similarity": true, "pg_stat_statements": false, "plpgsql": false, "vector": false}
+	want := map[string]bool{"adminpack": true, "pg_similarity": false, "pg_stat_statements": false, "plpgsql": false, "vector": false}
 	if len(blocked) != len(want) {
 		t.Fatalf("extensions = %v, want %v", blocked, want)
 	}
@@ -427,6 +427,15 @@ func TestUpgradeRefusedWhileABlockingExtensionIsInstalled(t *testing.T) {
 		rec := serveREST(svc, "PATCH", "/v1/postgres/ext-db", `{"version":"18"}`)
 		if rec.Code != 409 || !strings.Contains(rec.Body.String(), PostgresUpgradeExtensionsBlockedCode) {
 			t.Errorf("REST PATCH = %d %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("pg_similarity to 18, which now carries it", func(t *testing.T) {
+		svc, cl := extensionsService(t, versionDatabase("ext-db", "free", "15", false), []string{"pg_similarity", "plpgsql"})
+		if _, err := svc.SetVersion(ctx, "ext-db", "18"); err != nil {
+			t.Fatal(err)
+		}
+		if got := storedDatabase(t, cl, "ext-db").Spec.Version; got != "18" {
+			t.Errorf("spec.version = %q", got)
 		}
 	})
 	t.Run("adminpack to 16, which still carries it", func(t *testing.T) {

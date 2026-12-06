@@ -226,10 +226,6 @@ func upgradeBlockingExtensions(target int) []string {
 		// PostgreSQL 17 removed both from contrib.
 		blocked = append(blocked, "adminpack", "old_snapshot")
 	}
-	if target >= 16 {
-		// pg_similarity does not build against PostgreSQL 16 or later.
-		blocked = append(blocked, "pg_similarity")
-	}
 	slices.Sort(blocked)
 	return blocked
 }

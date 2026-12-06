@@ -82,12 +82,11 @@ func TestPGExtensionAllowlistMatchesTheImageGate(t *testing.T) {
 // gate proves a different allowlist than production runs.
 // TestAllowlistIsRendersUntrustedListPerMajor: the owner may create exactly
 // the untrusted extensions Render lists, on exactly the majors it lists them
-// for (render.com/docs/postgresql-extensions, read 2026-11-23 and, for 19,
-// 2026-12-03; PostgreSQL 17 removed adminpack and old_snapshot, and
+// for (render.com/docs/postgresql-extensions, read 2026-11-23, 2026-12-03 and
+// 2026-12-06; PostgreSQL 17 removed adminpack and old_snapshot, and
 // TimescaleDB is "Currently not available for PostgreSQL 19"), less
 // TimescaleDB, whose own gate fails (ADR092 D1, D3 property 1), and less
-// pg_duckdb on 19, where its only build breaks pg_stat_statements for the
-// whole database (ADR092 D1 § PostgreSQL 19). pgvector (`vector`, PostgreSQL 13+) is among
+// pg_duckdb and pg_similarity on 19 (ADR092 D1 § PostgreSQL 19). pgvector (`vector`, PostgreSQL 13+) is among
 // them since a new database no longer gets it preinstalled (w21/m586), and
 // so is pg_stat_statements, which CloudNativePG still creates in every
 // database: without the allowlist the owner's restore of its own export stops
@@ -97,7 +96,7 @@ func TestAllowlistIsRendersUntrustedListPerMajor(t *testing.T) {
 	all := [2]int{13, 19}
 	render := map[string][2]int{
 		"postgis": all, "postgis_raster": all, "postgis_topology": all, "postgis_tiger_geocoder": all,
-		"pg_partman": {14, 19}, "pg_ivm": all, "pg_similarity": {13, 15}, "pg_duckdb": {16, 19}, "pg_repack": {16, 19},
+		"pg_partman": {14, 19}, "pg_ivm": all, "pg_similarity": all, "pg_duckdb": {16, 19}, "pg_repack": {16, 19},
 		"amcheck": all, "autoinc": all, "bloom": all, "dblink": all, "dict_xsyn": all, "earthdistance": all,
 		"file_fdw": all, "insert_username": all, "intagg": all, "moddatetime": all, "pageinspect": all,
 		"pg_buffercache": all, "pg_freespacemap": all, "pg_prewarm": all, "pg_stat_statements": all, "pg_surgery": {14, 19}, "pg_visibility": all,
@@ -109,8 +108,8 @@ func TestAllowlistIsRendersUntrustedListPerMajor(t *testing.T) {
 		list := pgExtensionAllowlist[version]
 		for name, majors := range render {
 			// TimescaleDB is on Render's list, but its own owner restore fails;
-			// so is pg_duckdb on 19, which bex holds out there.
-			heldOut := name == "timescaledb" || (name == "pg_duckdb" && major == 19)
+			// pg_duckdb and pg_similarity on 19 are held out there (ADR092 D1 § PostgreSQL 19).
+			heldOut := name == "timescaledb" || ((name == "pg_duckdb" || name == "pg_similarity") && major == 19)
 			want := majors[0] <= major && major <= majors[1] && !heldOut
 			if slices.Contains(list, name) != want {
 				t.Errorf("PG%s: %s admitted = %t, want %t (Render lists it on %d-%d)", version, name, !want, want, majors[0], majors[1])
@@ -296,7 +295,7 @@ func TestClusterSpecProjectsTheAllowlistOnlyWithABexOperand(t *testing.T) {
 	}
 	want := map[string]any{
 		"local_preload_libraries": "pgextwlist",
-		"extwlist.extensions": "postgis,postgis_raster,postgis_topology,postgis_tiger_geocoder,pg_partman,pg_ivm,pg_duckdb,pg_repack,vector," +
+		"extwlist.extensions": "postgis,postgis_raster,postgis_topology,postgis_tiger_geocoder,pg_partman,pg_ivm,pg_similarity,pg_duckdb,pg_repack,vector," +
 			"amcheck,autoinc,bloom,dblink,dict_xsyn,earthdistance,file_fdw,insert_username,intagg,moddatetime,pageinspect," +
 			"pg_buffercache,pg_freespacemap,pg_prewarm,pg_stat_statements,pg_surgery,pg_visibility,pgaudit,pgrowlocks,pgstattuple,refint,sslinfo,xml2," +
 			"adminpack,old_snapshot",

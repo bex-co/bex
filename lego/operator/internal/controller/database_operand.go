@@ -185,7 +185,10 @@ func admittedExtensions(major int) []string {
 		list = append(list, "pg_partman")
 	}
 	list = append(list, "pg_ivm")
-	if major < 16 {
+	// PGDG publishes postgresql-{13..18}-similarity; 19 has no PGDG package yet
+	// (eulerto/pg_similarity#44) and upstream master fails its test5 regression
+	// suite (eulerto/pg_similarity#47), so 19 stays out until fixed (ADR092 D1).
+	if major <= 18 {
 		list = append(list, "pg_similarity")
 	}
 	if carriesPgDuckdb(strconv.Itoa(major)) {

@@ -7,7 +7,7 @@
 | PostGIS, with `postgis_raster`, `postgis_topology`, `postgis_tiger_geocoder` | 13–19 | PGDG |
 | pg_partman (background worker off) | 14–19 | PGDG |
 | pg_ivm | 13–19 | PGDG |
-| pg_similarity (not on 16+) | 13–15 | PGDG |
+| pg_similarity | 13–18 | PGDG (`postgresql-<major>-similarity` `1.0-9.pgdg12+2`). Not on 19: PGDG publishes no `postgresql-19-similarity` yet (`eulerto/pg_similarity#44`), and upstream `master` (`3a3ac5f5aa`) fails its own `test5` regression suite on PG 19 due to an open heap out-of-bounds read in `tokenizeByGram()` on empty strings (`eulerto/pg_similarity#47`) |
 | TimescaleDB (Apache features only; Render: not available for PostgreSQL 19) | 13–18 | PGDG (14+, Apache-only `+dfsg` build); Timescale's repository for 13 (2.15.3, its last PG13 line) with the TSL module deleted. PGDG builds none for 19, so that image carries and preloads none |
 | pg_duckdb (Render: 16 or later) | 16–18 | `pgduckdb/pgduckdb` v1.1.1 (PGDG-on-bookworm), shared objects copied as built; owner role with bounded resources, external access disabled. Not on 19: upstream's only build for it, v1.2.2, leaves `pg_stat_statements` unreadable after a DuckDB query under `pg_stat_statements.track = all` ([ADR092](../../docs/ADR092-postgres-extension-supply.md) D1 § PostgreSQL 19) |
 | pg_repack (Render: 16 or later) | 16–19 | PGDG |
