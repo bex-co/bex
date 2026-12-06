@@ -123,6 +123,9 @@ type EnvGroupIndex interface {
 	// none) to environmentID; one another request has moved since is refused,
 	// as the datastore indexes' SetEnvironmentID refuses it.
 	SetEnvironmentID(ctx context.Context, id, expectedEnvironmentID, environmentID string) error
+	// PreflightEnvironmentMove validates moving a group without mutating
+	// metadata or emitting allowed-write audit rows (w31/498).
+	PreflightEnvironmentMove(ctx context.Context, id, expectedEnvironmentID, environmentID string) error
 	// DetachEnvironment unscopes a group still in expectedEnvironmentID during
 	// that environment's teardown (w4/m187).
 	DetachEnvironment(ctx context.Context, id, expectedEnvironmentID string) error
@@ -505,6 +508,24 @@ func (g envGroupResources) list(ctx context.Context, workspaceID string) ([]envi
 		out[i] = environmentResource{id: group.ID, environmentID: group.EnvironmentID}
 	}
 	return out, nil
+}
+
+// movePreflighter is an optional resourceIndex capability for member kinds
+// with per-member move guards (env groups' w1/191 linked-service rules) that
+// must fail before any member in a batch mutates (w31/498).
+type movePreflighter interface {
+	preflightMove(ctx context.Context, id, expectedEnvironmentID, targetEnvironmentID string) error
+}
+
+// servicePreflighter is the optional EnvironmentStore capability that validates
+// service membership writes read-only ahead of multi-kind or multi-field
+// mutations (w31/360, w31/086, w31/303). *store.PGStore satisfies it.
+type servicePreflighter interface {
+	PreflightEnvironmentServices(ctx context.Context, environmentID, projectID, tenantID string, serviceIDs []string, replace, add bool, exit core.EnvironmentExitGuard) error
+}
+
+func (g envGroupResources) preflightMove(ctx context.Context, id, expectedEnvironmentID, targetEnvironmentID string) error {
+	return g.PreflightEnvironmentMove(ctx, id, expectedEnvironmentID, targetEnvironmentID)
 }
 
 // join moves the group out of the environment the caller observed it in,
@@ -1605,12 +1626,12 @@ func (s *Service) syncServiceLayers(ctx context.Context, e store.Environment, le
 // the project too and is ungrouped, as SetEnvironmentServices drops a
 // service (w1/m764).
 func (s *Service) SetDatabases(ctx context.Context, id string, databaseIDs []string) (EnvironmentView, error) {
-	return s.setResourceMembers(ctx, s.databases(), id, databaseIDs)
+	return s.setResourceMembers(ctx, "environments.SetDatabases", s.databases(), id, databaseIDs)
 }
 
 // SetKeyValues is SetDatabases' KeyValue-CR counterpart.
 func (s *Service) SetKeyValues(ctx context.Context, id string, keyValueIDs []string) (EnvironmentView, error) {
-	return s.setResourceMembers(ctx, s.keyValues(), id, keyValueIDs)
+	return s.setResourceMembers(ctx, "environments.SetKeyValues", s.keyValues(), id, keyValueIDs)
 }
 
 // SetEnvGroups replaces the full list of environment groups assigned to an
@@ -1619,19 +1640,20 @@ func (s *Service) SetKeyValues(ctx context.Context, id string, keyValueIDs []str
 // Groups already assigned to another Environment in the same workspace move in
 // one update, while groups omitted from this Environment are unassigned.
 func (s *Service) SetEnvGroups(ctx context.Context, id string, envGroupIDs []string) (EnvironmentView, error) {
-	return s.setResourceMembers(ctx, s.envGroups(), id, envGroupIDs)
+	return s.setResourceMembers(ctx, "environments.SetEnvGroups", s.envGroups(), id, envGroupIDs)
 }
 
 // setResourceMembers replaces the full membership of one member kind in an
 // environment. Every requested id must be in the environment's workspace
 // before any membership changes; unknown and foreign ids receive the same
 // refusal. The diff then re-stamps only members that actually changed.
-func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id string, wantIDs []string) (EnvironmentView, error) {
-	ctx, e, changed, failed, err := s.changeMembers(ctx, idx, id, wantIDs, replaceMembers)
+func (s *Service) setResourceMembers(ctx context.Context, verb string, idx resourceIndex, id string, wantIDs []string) (EnvironmentView, error) {
+	writeCtx, e, changed, failed, err := s.changeMembers(ctx, idx, id, wantIDs, replaceMembers)
 	if err != nil {
 		return EnvironmentView{}, membershipInterrupted(e.ID, changedIDs(changed), failed, err)
 	}
-	return s.toFullView(ctx, e)
+	s.RecordAllowedWrite(ctx, verb, core.RelCanCreate, e.TenantID, environmentTarget(e), e.Name)
+	return s.toFullView(writeCtx, e)
 }
 
 // membershipMode is what a membership write does with the ids it names.
@@ -1648,14 +1670,15 @@ const (
 	removeMembers
 )
 
-// membershipTarget authorizes a membership write on environment id's idx
-// members and returns the environment, with the context bound to its own
-// workspace.
-func (s *Service) membershipTarget(ctx context.Context, idx resourceIndex, id string) (context.Context, store.Environment, error) {
+// authorizeMembershipWrite scopes environment id, authorizes RelCanCreate and
+// authorizeMembershipChange under deferred allowed-write auditing, and binds
+// the environment's own workspace onto the returned context (w31/360).
+func (s *Service) authorizeMembershipWrite(ctx context.Context, id string) (context.Context, store.Environment, error) {
 	ctx, err := s.scopeEnvironment(ctx, id)
 	if err != nil {
 		return ctx, store.Environment{}, err
 	}
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeTarget(ctx, core.RelCanCreate, core.EnvironmentTarget(ids.EnvironmentPublicID(id))); err != nil {
 		return ctx, store.Environment{}, err
 	}
@@ -1663,17 +1686,104 @@ func (s *Service) membershipTarget(ctx context.Context, idx resourceIndex, id st
 	if err != nil {
 		return ctx, store.Environment{}, err
 	}
-	if idx == nil {
-		return ctx, e, ErrEnvironmentsUnavailable
-	}
 	if err := s.authorizeMembershipChange(ctx, e); err != nil {
 		return ctx, e, err
 	}
-	// Act inside the environment's OWN workspace: env group writes authorize
-	// against the context workspace, while the Database/KeyValue seams resolve
-	// it from the resource's own labels and are unaffected — binding it here
-	// puts all three kinds on the same resource-scoped rule.
 	return core.WithWorkspace(ctx, e.TenantID), e, nil
+}
+
+// membershipTarget authorizes a membership write on environment id's idx
+// members and returns the environment, with the context bound to its own
+// workspace and deferred allowed-write auditing.
+func (s *Service) membershipTarget(ctx context.Context, idx resourceIndex, id string) (context.Context, store.Environment, error) {
+	ctx, e, err := s.authorizeMembershipWrite(ctx, id)
+	if err != nil {
+		return ctx, e, err
+	}
+	if idx == nil {
+		return ctx, e, ErrEnvironmentsUnavailable
+	}
+	return ctx, e, nil
+}
+
+func memberJoins(r environmentResource, envID string, named map[string]bool, mode membershipMode) bool {
+	return mode != removeMembers && named[r.id] && r.environmentID != envID
+}
+
+func memberLeaves(r environmentResource, envID string, named map[string]bool, mode membershipMode) bool {
+	if r.environmentID != envID {
+		return false
+	}
+	return mode == removeMembers && named[r.id] || mode == replaceMembers && !named[r.id]
+}
+
+// preflightServices runs read-only workspace-membership, exit-guard, and
+// linked-env-group checks for a service placement write before multi-kind or
+// multi-field mutations begin.
+func (s *Service) preflightServices(ctx context.Context, e store.Environment, serviceIDs []string, mode membershipMode, exit core.EnvironmentExitGuard) error {
+	pf, ok := s.Store.(servicePreflighter)
+	if !ok {
+		return nil
+	}
+	return store.MapError(pf.PreflightEnvironmentServices(ctx, e.ID, e.ProjectID, e.TenantID, serviceIDs, mode == replaceMembers, mode == addMembers, exit))
+}
+
+// preflightMembers validates workspace ownership, protected-environment exit
+// guards, and per-member move guards (such as env groups' w1/191 linked-service
+// rules) across every planned leave/join in memberIDs without mutating state.
+func (s *Service) preflightMembers(ctx context.Context, idx resourceIndex, e store.Environment, memberIDs []string, mode membershipMode, exit core.EnvironmentExitGuard) ([]environmentResource, map[string]bool, error) {
+	if idx == nil {
+		return nil, nil, ErrEnvironmentsUnavailable
+	}
+	existing, err := idx.list(ctx, e.TenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	known := make(map[string]bool, len(existing))
+	for _, r := range existing {
+		known[r.id] = true
+	}
+	named := make(map[string]bool, len(memberIDs))
+	for i, mid := range memberIDs {
+		// Removing what is not a member changes nothing, so it refuses nothing.
+		if !known[mid] && mode != removeMembers {
+			return nil, nil, core.WorkspaceMemberForbidden(i, e.TenantID)
+		}
+		named[mid] = true
+	}
+	// A member pulled in from another environment leaves it. Authorize every
+	// such source before the first change, so a refusal changes nothing; each
+	// join then refuses a resource that moved since it was listed (w4/m232).
+	var sources []string
+	for _, r := range existing {
+		if memberJoins(r, e.ID, named, mode) && r.environmentID != "" {
+			sources = append(sources, r.environmentID)
+		}
+	}
+	if exit == nil {
+		exit, err = s.loadExitGuard(ctx, e.TenantID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := exit(sources...); err != nil {
+		return nil, nil, err
+	}
+	if pf, ok := idx.(movePreflighter); ok {
+		for _, r := range existing {
+			switch {
+			case memberLeaves(r, e.ID, named, mode):
+				if err := pf.preflightMove(ctx, r.id, e.ID, ""); err != nil {
+					return nil, nil, err
+				}
+			case memberJoins(r, e.ID, named, mode):
+				if err := pf.preflightMove(ctx, r.id, r.environmentID, e.ID); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+	}
+	return existing, named, nil
 }
 
 // changeMembers applies one membership write to environment id's idx members.
@@ -1686,58 +1796,21 @@ func (s *Service) changeMembers(ctx context.Context, idx resourceIndex, id strin
 	if err != nil {
 		return ctx, e, nil, "", err
 	}
-	existing, err := idx.list(ctx, e.TenantID)
+	existing, named, err := s.preflightMembers(ctx, idx, e, memberIDs, mode, nil)
 	if err != nil {
-		return ctx, e, nil, "", err
-	}
-	known := make(map[string]bool, len(existing))
-	for _, r := range existing {
-		known[r.id] = true
-	}
-	named := make(map[string]bool, len(memberIDs))
-	for _, mid := range memberIDs {
-		// Removing what is not a member changes nothing, so it refuses nothing.
-		if !known[mid] && mode != removeMembers {
-			return ctx, e, nil, "", fmt.Errorf("%w: %q does not belong to workspace %q", core.ErrForbidden, mid, e.TenantID)
-		}
-		named[mid] = true
-	}
-	joins := func(r environmentResource) bool {
-		return mode != removeMembers && named[r.id] && r.environmentID != e.ID
-	}
-	leaves := func(r environmentResource) bool {
-		if r.environmentID != e.ID {
-			return false
-		}
-		return mode == removeMembers && named[r.id] || mode == replaceMembers && !named[r.id]
-	}
-	// A member pulled in from another environment leaves it. Authorize every
-	// such source before the first change, so a refusal changes nothing; each
-	// join then refuses a resource that moved since it was listed (w4/m232).
-	var sources []string
-	for _, r := range existing {
-		if joins(r) && r.environmentID != "" {
-			sources = append(sources, r.environmentID)
-		}
-	}
-	exit, err := s.loadExitGuard(ctx, e.TenantID)
-	if err != nil {
-		return ctx, e, nil, "", err
-	}
-	if err := exit(sources...); err != nil {
 		return ctx, e, nil, "", err
 	}
 	var changed []memberChange
 	for _, r := range existing {
 		var err error
 		switch {
-		case leaves(r):
+		case memberLeaves(r, e.ID, named, mode):
 			// What a removal or a full replacement drops leaves the project
 			// with the environment and is ungrouped, as Render's removal is
 			// (w4/714, w1/m764): a resource is in a project only through one
 			// of its environments.
 			err = idx.ungroup(ctx, r.id, e.ID)
-		case joins(r):
+		case memberJoins(r, e.ID, named, mode):
 			err = idx.join(ctx, e, r.id, r.environmentID)
 		default:
 			continue

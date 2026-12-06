@@ -838,3 +838,12 @@ func ContainsDefaultSandboxGroup(kind, id string) error {
 		fmt.Sprintf("This %s contains the default sandbox group. Make another group the default first.", kind),
 		map[string]any{"id": id})
 }
+
+// WorkspaceMemberForbidden refuses a project or environment membership write
+// that names a resource ID not belonging to workspaceID. It identifies the
+// offending slice index without reflecting arbitrary untrusted caller input
+// verbatim (w31/482) and returns the same refusal for nonexistent, carrier,
+// and foreign-workspace IDs.
+func WorkspaceMemberForbidden(index int, workspaceID string) error {
+	return fmt.Errorf("%w: requested resource at index %d does not belong to workspace %q", ErrForbidden, index, workspaceID)
+}

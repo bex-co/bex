@@ -18,9 +18,11 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
@@ -75,9 +77,10 @@ func TestPGCarrierBuildsAreNotServiceDeployWebhookEvents(t *testing.T) {
 	}
 }
 
-// w9/m180: a carrier is never a project or environment member (ADR097; its
-// project scope is scope_project_id). Naming one in a project's service list,
-// by id or by name, must leave it untouched while the named service moves.
+// w9/m180 + w31/039: a carrier is never a project or environment member
+// (ADR097; its project scope is scope_project_id). Naming one in a project's
+// service list, by id or by name, is refused with core.ErrForbidden before any
+// row updates, leaving both the carrier and existing members untouched.
 func TestPGProjectServicesNeverMoveACarrier(t *testing.T) {
 	s, _, tenant := agentSessionPGStore(t, "carrier-placement")
 	ctx := context.Background()
@@ -98,12 +101,12 @@ func TestPGProjectServicesNeverMoveACarrier(t *testing.T) {
 		t.Fatal(err)
 	}
 	// web joins through the environment (w1/m764); the project's list then
-	// keeps it while naming the carrier.
+	// refuses naming the carrier and leaves both web and the carrier untouched.
 	if _, err := s.SetEnvironmentServices(ctx, environment.ID, project.ID, tenant.ID, []string{web.ID}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetProjectServices(ctx, project.ID, tenant.ID, []string{carrierID, web.ID}, nil); err != nil {
-		t.Fatal(err)
+	if _, err := s.SetProjectServices(ctx, project.ID, tenant.ID, []string{carrierID, web.ID}, nil); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("SetProjectServices with carrier = %v, want ErrForbidden", err)
 	}
 	carrier, err := s.GetApp(ctx, carrierID)
 	if err != nil {
@@ -116,7 +119,7 @@ func TestPGProjectServicesNeverMoveACarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if moved.ProjectID != project.ID {
-		t.Fatalf("service project = %q, want %q", moved.ProjectID, project.ID)
+	if moved.ProjectID != project.ID || moved.EnvironmentID != environment.ID {
+		t.Fatalf("service placement = (%q, %q), want (%q, %q)", moved.ProjectID, moved.EnvironmentID, project.ID, environment.ID)
 	}
 }

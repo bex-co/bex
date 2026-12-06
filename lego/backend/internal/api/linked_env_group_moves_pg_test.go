@@ -169,3 +169,151 @@ func TestLinkedServiceAndEnvGroupStayInTheirEnvironmentPG(t *testing.T) {
 	}
 	placed(productionID, productionID)
 }
+
+// w31/498: multi-group SetEnvGroups and ChangeResources preflight w1/191
+// linked-service move guards across all groups before mutating any group, so an
+// unlinked env group alongside a linked env group is never detached/moved and
+// ENV_GROUP_MOVE_LINKED_SERVICES / ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES is
+// never swallowed behind 409 ENVIRONMENT_MEMBERSHIP_PARTIAL across REST,
+// GraphQL, and MCP.
+func TestSetEnvGroupsAndChangeResourcesPreflightLinkedGroupMovesPG(t *testing.T) {
+	const groupWords = "cannot move env group out of environment with linked services"
+	ctx, _, st := ownerGuardPG(t)
+	owner, err := st.CreateWorkspace(ctx, "preflight-eg-"+ids.New(ids.Workspace), store.PlanHobby, "client-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), owner.ID) })
+	project, err := st.CreateProject(ctx, owner.ID, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging, err := st.CreateEnvironment(ctx, project.ID, owner.ID, "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	production, err := st.CreateEnvironment(ctx, project.ID, owner.ID, "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.CreateApp(ctx, store.App{TenantID: owner.ID, Name: "web", Image: "nginx:1", Type: "web_service", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	freeRow, err := st.CreateApp(ctx, store.App{TenantID: owner.ID, Name: "worker", Image: "nginx:1", Type: "web_service", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ChangeEnvironmentServices(ctx, staging.ID, project.ID, owner.ID, []string{row.ID}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	web, _, _ := metadataResources(owner.ID)
+	web.Name = row.ID
+	web.Labels[store.LabelManagedBy], web.Labels[core.LabelAppID] = store.ManagedByValue, row.ID
+	web.Labels[core.LabelServiceName] = "web"
+	web.Labels[core.LabelProject], web.Labels[core.LabelEnvironment] = project.ID, staging.ID
+	worker, _, _ := metadataResources(owner.ID)
+	worker.Name = freeRow.ID
+	worker.Labels[store.LabelManagedBy], worker.Labels[core.LabelAppID] = store.ManagedByValue, freeRow.ID
+	worker.Labels[core.LabelServiceName] = "worker"
+
+	baseTime := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	evgA, err := st.InsertEnvGroup(ctx, store.EnvGroup{ID: ids.New(ids.EnvGroup), TenantID: owner.ID, Name: "aaa-unlinked",
+		EnvironmentID: staging.ID, CreatedAt: baseTime, UpdatedAt: baseTime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evgB, err := st.InsertEnvGroup(ctx, store.EnvGroup{ID: ids.New(ids.EnvGroup), TenantID: owner.ID, Name: "bbb-linked",
+		EnvironmentID: staging.ID, ServiceLinks: []string{row.ID}, CreatedAt: baseTime, UpdatedAt: baseTime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evgWSFree, err := st.InsertEnvGroup(ctx, store.EnvGroup{ID: ids.New(ids.EnvGroup), TenantID: owner.ID, Name: "ccc-ws-free",
+		CreatedAt: baseTime, UpdatedAt: baseTime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evgWSLinkedToStaging, err := st.InsertEnvGroup(ctx, store.EnvGroup{ID: ids.New(ids.EnvGroup), TenantID: owner.ID, Name: "ddd-ws-linked",
+		ServiceLinks: []string{row.ID}, CreatedAt: baseTime, UpdatedAt: baseTime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evgWSLinkedToWorker, err := st.InsertEnvGroup(ctx, store.EnvGroup{ID: ids.New(ids.EnvGroup), TenantID: owner.ID, Name: "eee-ws-worker",
+		ServiceLinks: []string{freeRow.ID}, CreatedAt: baseTime, UpdatedAt: baseTime})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := serverBase(t, st)
+	base.Client = fakeClient(web, worker)
+	base.Authz = &fakeMembershipChecker{memberOf: map[string]string{owner.ID: "user:client-1"}}
+	handler, srv := serverWith(t, base, Deps{WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st,
+		AppPlacements: st, EnvGroupsStore: st, Secrets: newMemSecretStore()})
+	session := mcpSessionAs(t, srv, "client-1")
+	stagingID, productionID := ids.EnvironmentPublicID(staging.ID), ids.EnvironmentPublicID(production.ID)
+
+	assertUnchanged := func(label string, g store.EnvGroup) {
+		t.Helper()
+		cur, err := st.GetEnvGroup(ctx, g.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cur.EnvironmentID != g.EnvironmentID || !cur.UpdatedAt.Equal(g.UpdatedAt) {
+			t.Fatalf("%s mutated %s: env %q -> %q, updatedAt %v -> %v", label, g.Name, g.EnvironmentID, cur.EnvironmentID, g.UpdatedAt, cur.UpdatedAt)
+		}
+	}
+
+	// 1. Removal direction (envGroupIds: []) across REST, GraphQL, MCP:
+	//    must return ENV_GROUP_MOVE_LINKED_SERVICES (never 409 ENVIRONMENT_MEMBERSHIP_PARTIAL)
+	//    and leave evgA untouched in staging with unchanged updatedAt.
+	if rec := do(t, handler, http.MethodPut, "/v1/environments/"+stagingID+"/env-group-links", testToken, `{"envGroupIds":[]}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), groupWords) {
+		t.Fatalf("REST PUT env-group-links [] = %d %s, want 400 %q", rec.Code, rec.Body.String(), groupWords)
+	}
+	assertUnchanged("REST PUT env-group-links []", evgA)
+
+	gqlBody, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(`mutation { setEnvironmentEnvGroups(id: %q, envGroupIds: []) { id envGroupIds } }`, stagingID)})
+	if rec := do(t, handler, http.MethodPost, "/graphql", testToken, string(gqlBody)); !strings.Contains(rec.Body.String(), core.CodeEnvGroupMoveLinkedServices) || strings.Contains(rec.Body.String(), "ENVIRONMENT_MEMBERSHIP_PARTIAL") {
+		t.Fatalf("GraphQL setEnvironmentEnvGroups [] = %s, want %s", rec.Body.String(), core.CodeEnvGroupMoveLinkedServices)
+	}
+	assertUnchanged("GraphQL setEnvironmentEnvGroups []", evgA)
+
+	if res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "update_environment", Arguments: map[string]any{"id": stagingID, "envGroupIds": []string{}},
+	}); err != nil || !res.IsError {
+		t.Fatalf("MCP update_environment [] = %+v, %v; want error", res, err)
+	} else if txt, _ := res.Content[0].(*mcp.TextContent); txt == nil || !strings.HasPrefix(txt.Text, core.CodeEnvGroupMoveLinkedServices+": ") {
+		t.Fatalf("MCP update_environment [] = %+v, want %s", res.Content[0], core.CodeEnvGroupMoveLinkedServices)
+	}
+	assertUnchanged("MCP update_environment []", evgA)
+
+	// 2. Move direction ([evgA, evgB] into production) via MCP and REST POST /resources:
+	if res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "update_environment", Arguments: map[string]any{"id": productionID, "envGroupIds": []string{evgA.ID, evgB.ID}},
+	}); err != nil || !res.IsError {
+		t.Fatalf("MCP update_environment move = %+v, %v; want error", res, err)
+	} else if txt, _ := res.Content[0].(*mcp.TextContent); txt == nil || !strings.HasPrefix(txt.Text, core.CodeEnvGroupMoveLinkedServices+": ") {
+		t.Fatalf("MCP update_environment move = %+v, want %s", res.Content[0], core.CodeEnvGroupMoveLinkedServices)
+	}
+	assertUnchanged("MCP update_environment move", evgA)
+
+	if rec := do(t, handler, http.MethodPost, "/v1/environments/"+productionID+"/resources", testToken,
+		fmt.Sprintf(`{"resourceIds":[%q,%q]}`, evgA.ID, evgB.ID)); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), groupWords) {
+		t.Fatalf("REST POST /resources [evgA, evgB] = %d %s, want 400 %q", rec.Code, rec.Body.String(), groupWords)
+	}
+	assertUnchanged("REST POST /resources [evgA, evgB]", evgA)
+
+	// 3. ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES direction: workspace-scoped free group
+	//    plus workspace-scoped group linked to a service in staging moved into production.
+	if rec := do(t, handler, http.MethodPut, "/v1/environments/"+productionID+"/env-group-links", testToken,
+		fmt.Sprintf(`{"envGroupIds":[%q,%q]}`, evgWSFree.ID, evgWSLinkedToStaging.ID)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES") {
+		t.Fatalf("REST PUT incompatible = %d %s, want 409 ENV_GROUP_MOVE_INCOMPATIBLE_SERVICES", rec.Code, rec.Body.String())
+	}
+	assertUnchanged("REST PUT incompatible", evgWSFree)
+
+	// 4. Positive control: moving a workspace-scoped service and its workspace-scoped
+	//    linked env group into production together succeeds.
+	if rec := do(t, handler, http.MethodPost, "/v1/environments/"+productionID+"/resources", testToken,
+		fmt.Sprintf(`{"resourceIds":[%q,%q]}`, freeRow.ID, evgWSLinkedToWorker.ID)); rec.Code != http.StatusCreated {
+		t.Fatalf("moving workspace-scoped linked pair into production = %d %s", rec.Code, rec.Body.String())
+	}
+}

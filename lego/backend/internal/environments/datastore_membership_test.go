@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -62,8 +63,17 @@ func TestDatastoreMembershipRejectsInvalidReplacementBeforeWrites(t *testing.T) 
 					_, err := set(ctxAs("user-a"), "evm-delete", wanted)
 					if !errors.Is(err, core.ErrForbidden) {
 						t.Errorf("invalid replacement error=%v, want forbidden", err)
-					} else if want := fmt.Sprintf("%v: %q does not belong to workspace %q", core.ErrForbidden, invalid, "tea-a"); err.Error() != want {
-						t.Errorf("error=%q, want non-disclosing refusal %q", err, want)
+					} else {
+						wantIdx := 0
+						if mixed {
+							wantIdx = 1
+						}
+						if want := core.WorkspaceMemberForbidden(wantIdx, "tea-a").Error(); err.Error() != want {
+							t.Errorf("error=%q, want non-disclosing refusal %q", err, want)
+						}
+						if invalid != "" && strings.Contains(err.Error(), invalid) {
+							t.Errorf("error=%q echoed untrusted id %q", err, invalid)
+						}
 					}
 					if got := snapshotMembershipResources(t, cl); !reflect.DeepEqual(got, before) {
 						t.Error("invalid replacement changed existing datastore labels, rules, or metadata")

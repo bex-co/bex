@@ -22,8 +22,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // mcp.go is the environments MCP fragment, mirroring internal/projects/
@@ -142,11 +144,123 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 }
 
+// preflightEnvironmentPatch validates authorization, name/ACL/plan rules, and
+// every requested membership list read-only before applyEnvironmentPatch runs
+// its first write op (w31/086, w31/303). An empty patch still enforces write
+// authorization (RelCanCreate) before falling through to PatchOps's read-only
+// no-op return.
+func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnvironmentArgs, patch EnvironmentPatch) error {
+	authCtx, err := s.scopeEnvironment(ctx, in.ID)
+	if err != nil {
+		return err
+	}
+	authCtx = core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(authCtx), "environments.Update")
+	if err := s.Authorize(authCtx, core.RelCanCreate); err != nil {
+		return err
+	}
+	e, err := s.requireEnvironment(authCtx, core.RelCanCreate, in.ID)
+	if err != nil {
+		return err
+	}
+	hasUpdate := patch.Name != nil || patch.hasACL()
+	hasMembers := in.ServiceIDs != nil || in.DatabaseIDs != nil || in.KeyValueIDs != nil || in.EnvGroupIDs != nil
+	if !hasUpdate && !hasMembers {
+		return nil
+	}
+	proposed := e
+	if hasUpdate {
+		if patch.Name != nil {
+			trimmed, err := validateEnvironmentName(*patch.Name)
+			if err != nil {
+				return err
+			}
+			if trimmed != e.Name {
+				existing, err := s.Store.ListEnvironments(authCtx, e.ProjectID)
+				if err != nil {
+					return store.MapError(err)
+				}
+				for _, other := range existing {
+					if other.ID != e.ID && other.Name == trimmed {
+						return conflictOrMapError(store.ErrConflict, trimmed)
+					}
+				}
+			}
+		}
+		status, isolated, allowList := mergeACL(e, patch)
+		if patch.hasACL() {
+			if aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList) {
+				if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
+					return err
+				}
+			}
+			if err := validateACL(status, allowList); err != nil {
+				return err
+			}
+		}
+		if patch.IPAllowList != nil {
+			if err := s.RequireInboundIPRules(authCtx, e.TenantID, *patch.IPAllowList, e.IPAllowList); err != nil {
+				return err
+			}
+		}
+		if patch.NetworkIsolationEnabled != nil {
+			if err := s.RequireNetworkIsolation(authCtx, e.TenantID, *patch.NetworkIsolationEnabled, e.NetworkIsolationEnabled); err != nil {
+				return err
+			}
+		}
+		proposed.ProtectedStatus = status
+		proposed.NetworkIsolationEnabled = isolated
+		proposed.IPAllowList = allowList
+	}
+	if !hasMembers {
+		return nil
+	}
+	if err := s.authorizeMembershipChange(authCtx, e); err != nil {
+		return err
+	}
+	if aclBearing(proposed) && !aclBearing(e) {
+		if err := s.authorizeMembershipChange(authCtx, proposed); err != nil {
+			return err
+		}
+	}
+	writeCtx := core.WithWorkspace(authCtx, e.TenantID)
+	exit, err := s.loadExitGuard(writeCtx, e.TenantID)
+	if err != nil {
+		return err
+	}
+	preflightCtx := writeCtx
+	if in.ServiceIDs != nil {
+		sids := core.IDList(in.ServiceIDs)
+		if err := s.preflightServices(writeCtx, e, sids, replaceMembers, exit); err != nil {
+			return err
+		}
+		if len(sids) > 0 {
+			preflightCtx = envgroups.WithPlannedServicesInEnvironment(writeCtx, e.ID, sids)
+		}
+	}
+	if in.DatabaseIDs != nil {
+		if _, _, err := s.preflightMembers(preflightCtx, s.databases(), e, core.IDList(in.DatabaseIDs), replaceMembers, exit); err != nil {
+			return err
+		}
+	}
+	if in.KeyValueIDs != nil {
+		if _, _, err := s.preflightMembers(preflightCtx, s.keyValues(), e, core.IDList(in.KeyValueIDs), replaceMembers, exit); err != nil {
+			return err
+		}
+	}
+	if in.EnvGroupIDs != nil {
+		if _, _, err := s.preflightMembers(preflightCtx, s.envGroups(), e, core.IDList(in.EnvGroupIDs), replaceMembers, exit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyEnvironmentPatch runs update_environment's present arguments as the same
 // Service verbs the retired setters called: one Update for the environment's own
-// fields, then each membership list that was actually passed. Absent arguments
-// produce no call at all, so a name change never touches membership and a
-// membership change never rewrites the ACL.
+// fields, then each membership list that was actually passed, after preflighting
+// every requested field so a later refusal commits no earlier write (w31/086,
+// w31/303). Absent arguments produce no call at all, so a name change never
+// touches membership and a membership change never rewrites the ACL.
 func (s *Service) applyEnvironmentPatch(ctx context.Context, in updateEnvironmentArgs) (EnvironmentView, error) {
 	allowList, err := core.ResolveAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
 	if err != nil {
@@ -157,6 +271,9 @@ func (s *Service) applyEnvironmentPatch(ctx context.Context, in updateEnvironmen
 		ProtectedStatus:         in.ProtectedStatus,
 		NetworkIsolationEnabled: in.NetworkIsolationEnabled,
 		IPAllowList:             allowList,
+	}
+	if err := s.preflightEnvironmentPatch(ctx, in, patch); err != nil {
+		return EnvironmentView{}, err
 	}
 
 	var ops core.PatchOps[EnvironmentView]

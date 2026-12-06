@@ -89,6 +89,7 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 		// SetProjectID siblings were: postgres/keyvalue have no events feed
 		// integration at all yet.
 		"postgres.SetEnvironmentID":   "mirrors postgres.SetProjectID; postgres has no events feed integration yet",
+		"postgres.RepairProjectID":    "conditional grouping repair mirrors SetProjectID; workspace audit records the targeted write",
 		"postgres.ClearProjectID":     "conditional grouping cleanup mirrors SetProjectID; workspace audit records the targeted write",
 		"postgres.ClearEnvironmentID": "conditional grouping cleanup mirrors SetEnvironmentID; workspace audit records the targeted write",
 		"postgres.Ungroup":            "Render's remove-from-environment (w4/714), a conditional grouping clear like ClearEnvironmentID; workspace audit records the targeted write",
@@ -97,6 +98,7 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 		"postgres.UpdatePostgres":     "REST's general PATCH handler (rename-rejection/disk/HA/ip-allow-list/version, supersedes dedicated setters for that surface); postgres has no events feed integration yet",
 		"postgres.SetVersion":         "managed Postgres has no events feed integration yet; the workspace audit log still records the targeted write",
 		"keyvalue.SetEnvironmentID":   "mirrors keyvalue.SetProjectID; keyvalue has no events feed integration yet",
+		"keyvalue.RepairProjectID":    "conditional grouping repair mirrors SetProjectID; workspace audit records the targeted write",
 		"keyvalue.ClearProjectID":     "conditional grouping cleanup mirrors SetProjectID; workspace audit records the targeted write",
 		"keyvalue.ClearEnvironmentID": "conditional grouping cleanup mirrors SetEnvironmentID; workspace audit records the targeted write",
 		"keyvalue.Ungroup":            "Render's remove-from-environment (w4/714), a conditional grouping clear like ClearEnvironmentID; workspace audit records the targeted write",

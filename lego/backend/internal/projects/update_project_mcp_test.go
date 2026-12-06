@@ -80,7 +80,7 @@ func updateProjectFixture(t *testing.T) (*Service, func(map[string]any) ProjectV
 }
 
 func TestUpdateProjectFoldsMembershipSetters(t *testing.T) {
-	_, call := updateProjectFixture(t)
+	svc, call := updateProjectFixture(t)
 
 	got := call(map[string]any{"id": "prj-1", "serviceIds": []string{"worker"}})
 	if !slices.Equal(got.ServiceIDs, []string{"worker"}) {
@@ -100,6 +100,16 @@ func TestUpdateProjectFoldsMembershipSetters(t *testing.T) {
 	}
 	if !slices.Equal(got.ServiceIDs, []string{"worker"}) {
 		t.Fatalf("service membership changed while setting datastores: %v", got.ServiceIDs)
+	}
+	// w31/481: admitting dpg-two (already in prj-1's env-1) must keep env-1.
+	dbs, err := svc.Databases.ListPostgres(context.Background(), "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range dbs {
+		if db.ID == "dpg-two" && db.EnvironmentID != "env-1" {
+			t.Fatalf("dpg-two lost its environment after SetDatabases: got %q, want env-1", db.EnvironmentID)
+		}
 	}
 }
 
@@ -138,4 +148,58 @@ func TestUpdateProjectWithNoFieldsIsAReadOnlyNoOp(t *testing.T) {
 		!slices.Equal(got.DatabaseIDs, []string{"dpg-one"}) || !slices.Equal(got.KeyValueIDs, []string{"red-one"}) {
 		t.Fatalf("empty update_project changed state: %+v", got)
 	}
+}
+
+// w31/086 + w31/303: multi-field update_project preflights every requested
+// field so a failing later membership field leaves name, updatedAt, and earlier
+// memberships completely unchanged.
+func TestUpdateProjectPreflightPreventsPartialWrites(t *testing.T) {
+	svc, call := updateProjectFixture(t)
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
+	before := call(map[string]any{"id": "prj-1"})
+
+	// Valid name + valid serviceIds + unknown databaseId -> zero mutations.
+	newName := "should-not-stick"
+	svcIDs := []string{"worker"}
+	badDBs := []string{"dpg-nonexistent00000000"}
+	if _, err := svc.applyProjectPatch(ctx, updateProjectArgs{
+		ID:          "prj-1",
+		Name:        &newName,
+		ServiceIDs:  &svcIDs,
+		DatabaseIDs: &badDBs,
+	}); err == nil {
+		t.Fatal("expected error for unknown databaseId")
+	}
+	after := call(map[string]any{"id": "prj-1"})
+	if after.Name != before.Name || !after.UpdatedAt.Equal(before.UpdatedAt) || !slices.Equal(after.ServiceIDs, before.ServiceIDs) || !slices.Equal(after.DatabaseIDs, before.DatabaseIDs) {
+		t.Fatalf("failed multi-field update_project persisted partial writes: before=%+v after=%+v", before, after)
+	}
+
+	// Valid name + valid databaseIds + unknown keyValueId -> zero mutations.
+	goodDBs := []string{"dpg-two"}
+	badKVs := []string{"red-nonexistent00000000"}
+	if _, err := svc.applyProjectPatch(ctx, updateProjectArgs{
+		ID:          "prj-1",
+		Name:        &newName,
+		DatabaseIDs: &goodDBs,
+		KeyValueIDs: &badKVs,
+	}); err == nil {
+		t.Fatal("expected error for unknown keyValueId")
+	}
+	after = call(map[string]any{"id": "prj-1"})
+	if after.Name != before.Name || !slices.Equal(after.DatabaseIDs, before.DatabaseIDs) || !slices.Equal(after.KeyValueIDs, before.KeyValueIDs) {
+		t.Fatalf("failed multi-field update_project with bad keyValueIds mutated state: before=%+v after=%+v", before, after)
+	}
+
+	// Empty update_project enforces write authorization (RelCanCreate): a Viewer is refused.
+	svc.Authz = viewerOnlyChecker{}
+	if _, err := svc.applyProjectPatch(ctx, updateProjectArgs{ID: "prj-1"}); err == nil {
+		t.Fatal("empty update_project allowed Viewer without RelCanCreate")
+	}
+}
+
+type viewerOnlyChecker struct{}
+
+func (viewerOnlyChecker) Check(_ context.Context, _, relation, _ string) (bool, error) {
+	return relation == core.RelCanView, nil
 }

@@ -19,11 +19,13 @@ package environments
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -174,5 +176,64 @@ func TestUpdateEnvironmentWithNoFieldsIsAReadOnlyNoOp(t *testing.T) {
 	got := call(map[string]any{"id": id})
 	if got.Name != "production" || !slices.Equal(got.ServiceIDs, []string{"web"}) {
 		t.Fatalf("empty update_environment changed state: %+v", got)
+	}
+}
+
+// w31/086 + w31/303: multi-field update_environment preflights name, ACL, and
+// every membership list before running PatchOps, so a failing later membership
+// field leaves name, protectedStatus, networkIsolationEnabled, ipAllowList, and
+// earlier memberships untouched and emits zero AuditAllowed rows. An empty
+// update_environment still requires RelCanCreate (refusing Viewers).
+func TestUpdateEnvironmentPreflightPreventsPartialWrites(t *testing.T) {
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	svc, _ := newServiceWithClient(st, sampleApp("web"), sampleApp("worker"))
+	svc.Databases = newDatabaseIndex()
+	svc.KeyValues = newKeyValueIndex()
+	svc.EnvGroups = &fakeEnvGroupIndex{}
+	e, err := svc.Create(ctxAs("user-a"), "prj-1", "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetServices(ctxAs("user-a"), e.ID, []string{"web"}); err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	svc.Audit = sink
+
+	newName := "should-not-stick"
+	protected := ProtectedStatusProtected
+	isolated := true
+	cidrs := []string{"10.0.0.0/8"}
+	newServices := []string{"worker"}
+	badDBs := []string{"dpg-00000000000000000000"}
+	if _, err := svc.applyEnvironmentPatch(ctxAs("user-a"), updateEnvironmentArgs{
+		ID:                      e.ID,
+		Name:                    &newName,
+		ProtectedStatus:         &protected,
+		NetworkIsolationEnabled: &isolated,
+		IPAllowListCidrs:        &cidrs,
+		ServiceIDs:              &newServices,
+		DatabaseIDs:             &badDBs,
+	}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("multi-field update_environment with unknown databaseId = %v, want ErrForbidden", err)
+	}
+	got, err := svc.Get(ctxAs("user-a"), e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "production" || got.ProtectedStatus != ProtectedStatusUnprotected || got.NetworkIsolationEnabled || !slices.Equal(got.ServiceIDs, []string{"web"}) {
+		t.Fatalf("failed multi-field update_environment persisted partial writes: %+v", got)
+	}
+	for _, ev := range sink.events {
+		if ev.Outcome == core.AuditAllowed {
+			t.Fatalf("failed multi-field update_environment emitted AuditAllowed row: %+v", ev)
+		}
+	}
+
+	// Empty update_environment enforces RelCanCreate (refusing a Viewer).
+	svc.Authz = roleChecker{allow: map[string]bool{core.RelCanView: true}}
+	if _, err := svc.applyEnvironmentPatch(ctxAs("user-a"), updateEnvironmentArgs{ID: e.ID}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("empty update_environment as Viewer = %v, want ErrForbidden", err)
 	}
 }

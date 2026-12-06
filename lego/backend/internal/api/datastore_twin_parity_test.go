@@ -85,6 +85,11 @@ func TestDatastoreTwinsShareWriteMechanics(t *testing.T) {
 			kv:   func(s *keyvalue.Service) error { return s.SetProjectID(t.Context(), name, "evm-existing", "") },
 		},
 		{
+			verb: "RepairProjectID",
+			pg:   func(s *postgres.Service) error { return s.RepairProjectID(t.Context(), name, "evm-existing", "prj-1") },
+			kv:   func(s *keyvalue.Service) error { return s.RepairProjectID(t.Context(), name, "evm-existing", "prj-1") },
+		},
+		{
 			verb: "SetEnvironmentID",
 			pg:   func(s *postgres.Service) error { return s.SetEnvironmentID(t.Context(), name, "evm-existing", "evm-1") },
 			kv:   func(s *keyvalue.Service) error { return s.SetEnvironmentID(t.Context(), name, "evm-existing", "evm-1") },

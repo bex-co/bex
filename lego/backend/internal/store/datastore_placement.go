@@ -158,14 +158,14 @@ func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object
 	}
 	labels := obj.GetLabels()
 	projectID, environmentID := labels[core.LabelProject], labels[core.LabelEnvironment]
-	if projectID == "" && environmentID == "" && len(*layer) == 0 {
+	if projectID == "" && environmentID == "" && len(*layer) == 0 && !core.HasNetworkIsolation(labels) {
 		return nil
 	}
 	workspace, err := p.owned(ctx, obj)
 	if err != nil {
 		return err
 	}
-	clearProject, clearEnvironment := false, environmentID == "" && len(*layer) > 0
+	clearProject, clearEnvironment := false, environmentID == "" && (len(*layer) > 0 || core.HasNetworkIsolation(labels))
 	if projectID != "" {
 		project, err := p.project(ctx, projectID)
 		switch {
@@ -216,6 +216,7 @@ func (p *datastorePlacementRepair) repair(ctx context.Context, obj client.Object
 	}
 	if clearEnvironment {
 		delete(labels, core.LabelEnvironment)
+		delete(labels, core.LabelNetworkIsolation)
 		*layer = nil
 	}
 	// Comparing resourceVersion makes a concurrent valid reassignment win.

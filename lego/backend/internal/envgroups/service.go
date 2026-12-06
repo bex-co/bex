@@ -763,6 +763,40 @@ func (s *Service) SetEnvironmentID(ctx context.Context, gid, expectedEnvironment
 	return err
 }
 
+// PreflightEnvironmentMove validates moving group gid from
+// expectedEnvironmentID to environmentID ("" for workspace scope on either
+// side) without mutating metadata or recording an allowed-write audit row
+// (w31/498). moveGroup still runs the same checks under the metadata CAS for
+// concurrency safety.
+func (s *Service) PreflightEnvironmentMove(ctx context.Context, gid, expectedEnvironmentID, environmentID string) error {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	expected := id.EnvironmentStorageID(expectedEnvironmentID)
+	environmentID = id.EnvironmentStorageID(environmentID)
+	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	if err != nil {
+		return err
+	}
+	if g.EnvironmentID == environmentID {
+		return nil
+	}
+	if err := core.PlacementChanged(g.EnvironmentID, expected); err != nil {
+		return err
+	}
+	if err := s.validateEnvironment(ctx, environmentID, g.TenantID); err != nil {
+		return err
+	}
+	if g.EnvironmentID != "" {
+		exit, err := s.ExitGuards.Load(ctx, g.TenantID)
+		if err != nil {
+			return err
+		}
+		if err := exit(g.EnvironmentID); err != nil {
+			return err
+		}
+	}
+	return s.validateLinkedServiceEnvironments(ctx, g.ServiceLinks, g.EnvironmentID, environmentID)
+}
+
 // MoveEnvGroup is the REST/GraphQL/MCP move workflow, from wherever the group
 // is. The group id stays pinned throughout and the metadata write happens only
 // after every linked service has been validated against the *current* link set
@@ -1658,6 +1692,33 @@ func (s *Service) StoredServiceEnvironment(ctx context.Context, a *appv1alpha1.A
 	return s.serviceEnvironment(ctx, a)
 }
 
+type plannedServiceEnvKey struct{}
+
+type plannedServiceEnv struct {
+	environmentID string
+	services      map[string]bool
+}
+
+// WithPlannedServicesInEnvironment annotates a read-only preflight context
+// with services that the same multi-kind request will place in environmentID
+// before moving workspace-scoped env groups into that environment. It never
+// overrides w1/191's holding check when a group is leaving an existing
+// environment.
+func WithPlannedServicesInEnvironment(ctx context.Context, environmentID string, serviceIDs []string) context.Context {
+	environmentID = id.EnvironmentStorageID(environmentID)
+	if environmentID == "" || len(serviceIDs) == 0 {
+		return ctx
+	}
+	m := make(map[string]bool, len(serviceIDs))
+	for _, sid := range serviceIDs {
+		m[sid] = true
+	}
+	return context.WithValue(ctx, plannedServiceEnvKey{}, plannedServiceEnv{
+		environmentID: environmentID,
+		services:      m,
+	})
+}
+
 // validateLinkedServiceEnvironments refuses a group's move from environment
 // from to environmentID ("" for workspace scope on either side). A group
 // linked to a service in its environment does not leave it, wherever it is
@@ -1670,6 +1731,7 @@ func (s *Service) validateLinkedServiceEnvironments(ctx context.Context, links [
 	if from == "" && environmentID == "" {
 		return nil
 	}
+	planned, _ := ctx.Value(plannedServiceEnvKey{}).(plannedServiceEnv)
 	var holding, incompatible []string
 	for _, serviceID := range links {
 		// Linked build sources (w2/m254) count too: one has no environment,
@@ -1688,7 +1750,12 @@ func (s *Service) validateLinkedServiceEnvironments(ctx context.Context, links [
 		if from != "" && env == from {
 			holding = append(holding, serviceID)
 		}
-		if environmentID != "" && env != environmentID {
+		effectiveEnv := env
+		if from == "" && environmentID != "" && planned.environmentID == environmentID &&
+			(planned.services[serviceID] || planned.services[a.Name] || planned.services[a.Labels[core.LabelAppID]]) {
+			effectiveEnv = environmentID
+		}
+		if environmentID != "" && effectiveEnv != environmentID {
 			incompatible = append(incompatible, serviceID)
 		}
 	}

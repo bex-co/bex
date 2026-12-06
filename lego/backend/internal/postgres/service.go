@@ -2485,6 +2485,34 @@ func (s *Service) SetProjectID(ctx context.Context, name, expectedEnvironmentID,
 	return s.setProjectID(ctx, d, projectID)
 }
 
+// RepairProjectID stamps core.LabelProject on a Database already in
+// expectedEnvironmentID (one of projectID's own environments) without stripping
+// LabelEnvironment, LabelNetworkIsolation, or Spec.EnvironmentIPAllowList
+// (w31/481). A concurrent move out of expectedEnvironmentID is refused with
+// RESOURCE_PLACEMENT_CHANGED.
+func (s *Service) RepairProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error {
+	d, err := s.fetchDatabase(ctx, core.RelCanCreate, name)
+	if err != nil {
+		return err
+	}
+	if expectedEnvironmentID == "" || projectID == "" {
+		return fmt.Errorf("%w: project and environment are required", core.ErrBadRequest)
+	}
+	if err := core.PlacementChanged(d.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
+		return err
+	}
+	if d.Labels[core.LabelProject] == projectID {
+		return nil
+	}
+	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	if d.Labels == nil {
+		d.Labels = map[string]string{}
+	}
+	d.Labels[core.LabelProject] = projectID
+	resourcemeta.Touch(d, s.Now())
+	return s.Client.Patch(ctx, d, patch)
+}
+
 // ClearProjectID removes only the placement observed by the caller. A
 // reassignment since the caller listed the resource is left intact.
 func (s *Service) ClearProjectID(ctx context.Context, name, expectedProjectID string) error {

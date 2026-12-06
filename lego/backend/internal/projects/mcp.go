@@ -26,6 +26,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // mcp.go is the projects MCP fragment. Agents can group services into projects
@@ -214,10 +215,79 @@ func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (st
 	return text, nil
 }
 
+// preflightProjectPatch validates write authorization, name validity/uniqueness,
+// and every supplied membership list read-only before applyProjectPatch commits
+// its first write (w31/086, w31/303).
+func (s *Service) preflightProjectPatch(ctx context.Context, in updateProjectArgs) error {
+	if s.Store == nil {
+		return ErrProjectsUnavailable
+	}
+	authCtx := core.WithAuditVerb(core.WithDeferredAllowedWriteAudit(ctx), "projects.Update")
+	p, err := s.authorizedProject(authCtx, core.RelCanCreate, in.ID)
+	if err != nil {
+		return err
+	}
+	if in.Name == nil && in.ServiceIDs == nil && in.DatabaseIDs == nil && in.KeyValueIDs == nil {
+		return nil
+	}
+	if in.Name != nil {
+		name, err := requiredName(*in.Name)
+		if err != nil {
+			return err
+		}
+		if name != p.Name {
+			existing, err := s.Store.ListProjects(authCtx, p.TenantID)
+			if err != nil {
+				return store.MapError(err)
+			}
+			for _, other := range existing {
+				if other.ID != p.ID && other.Name == name {
+					return conflictOrMapError(store.ErrConflict, name)
+				}
+			}
+		}
+	}
+	if in.ServiceIDs == nil && in.DatabaseIDs == nil && in.KeyValueIDs == nil {
+		return nil
+	}
+	exit, err := s.ExitGuards.Load(authCtx, p.TenantID)
+	if err != nil {
+		return err
+	}
+	if in.ServiceIDs != nil {
+		if pf, ok := s.Store.(servicePreflighter); ok {
+			err := pf.PreflightProjectServices(authCtx, p.ID, p.TenantID, core.IDList(in.ServiceIDs), exit)
+			var outside *store.ProjectMemberNeedsEnvironmentError
+			if errors.As(err, &outside) {
+				return memberNeedsEnvironment("Service", outside.IDs, addToEnvironmentRoute)
+			}
+			if err != nil {
+				return store.MapError(err)
+			}
+		}
+	}
+	if in.DatabaseIDs != nil {
+		if _, _, err := s.preflightResourceMembers(authCtx, s.databases(), p, core.IDList(in.DatabaseIDs), exit); err != nil {
+			return err
+		}
+	}
+	if in.KeyValueIDs != nil {
+		if _, _, err := s.preflightResourceMembers(authCtx, s.keyValues(), p, core.IDList(in.KeyValueIDs), exit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyProjectPatch runs update_project's present arguments as the same Service
-// verbs the retired setters called, in argument order. Absent arguments produce
-// no call at all, so a rename never rewrites membership and vice versa.
+// verbs the retired setters called, in argument order, after preflighting every
+// requested field so a later refusal commits no earlier write (w31/086,
+// w31/303). Absent arguments produce no call at all, so a rename never rewrites
+// membership and vice versa.
 func (s *Service) applyProjectPatch(ctx context.Context, in updateProjectArgs) (ProjectView, error) {
+	if err := s.preflightProjectPatch(ctx, in); err != nil {
+		return ProjectView{}, withMCPEnvironmentWrite(err)
+	}
 	var ops core.PatchOps[ProjectView]
 	ops.Add(in.Name != nil, func() (ProjectView, error) { return s.Rename(ctx, in.ID, *in.Name) })
 	ops.Add(in.ServiceIDs != nil, func() (ProjectView, error) {

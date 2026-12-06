@@ -121,6 +121,23 @@ func (f *fakeResourceIndex) SetProjectID(_ context.Context, name, expectedEnviro
 	return nil
 }
 
+func (f *fakeResourceIndex) RepairProjectID(_ context.Context, name, expectedEnvironmentID, projectID string) error {
+	for ws := range f.byWorkspace {
+		for i := range f.byWorkspace[ws] {
+			r := &f.byWorkspace[ws][i]
+			if r.id != name {
+				continue
+			}
+			if err := core.PlacementChanged(r.environmentID, expectedEnvironmentID); err != nil {
+				return err
+			}
+			r.projectID = projectID
+		}
+	}
+	f.relabels = append(f.relabels, relabel{id: name, projectID: projectID})
+	return nil
+}
+
 func (f *fakeResourceIndex) ClearProjectID(ctx context.Context, name, expectedProjectID string) error {
 	if f.clearErr != nil {
 		return f.clearErr

@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,8 +114,16 @@ type servicePlacement struct {
 	environmentID *string
 }
 
-func queryServicePlacements(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]servicePlacement, error) {
-	rows, err := tx.Query(ctx, query, args...)
+type placementQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func queryServicePlacements(ctx context.Context, q placementQuerier, query string, args ...any) ([]servicePlacement, error) {
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +137,27 @@ func queryServicePlacements(ctx context.Context, tx pgx.Tx, query string, args .
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// checkAllServicesMatched verifies that every caller-supplied service id or
+// legacy name resolved to a non-build-source apps row in tenantID (w31/039).
+// Failing before mutate runs leaves existing project/environment members
+// untouched and avoids reflecting untrusted IDs verbatim (w31/482).
+func checkAllServicesMatched(before []servicePlacement, serviceIDs []string, tenantID string) error {
+	if len(serviceIDs) == 0 {
+		return nil
+	}
+	matched := make(map[string]bool, len(before)*2)
+	for _, p := range before {
+		matched[p.id] = true
+		matched[p.name] = true
+	}
+	for i, sid := range serviceIDs {
+		if !matched[sid] {
+			return core.WorkspaceMemberForbidden(i, tenantID)
+		}
+	}
+	return nil
 }
 
 // placementChanges diffs the candidate rows' before/after snapshots (matched
@@ -173,18 +203,40 @@ func placementChanges(before, after []servicePlacement) []core.ServicePlacementC
 // environments the diff leaves before commit; a refusal rolls it all back
 // (w4/m232). So does a service the diff takes out of an environment whose env
 // group links it (w1/191).
-func placementDiffAround(ctx context.Context, tx pgx.Tx, pivotColumn, pivotID, tenantID string, serviceIDs []string, mutate func(locked []string) error, exit core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error) {
-	before, err := queryServicePlacements(ctx, tx,
-		// A build source carrier is never a project or environment member
-		// (ADR097): a caller naming one by id or name must not move it, and
-		// every UPDATE below is limited to the rows locked here.
+// queryCandidatePlacements fetches the candidate apps rows (current members of
+// pivotColumn=pivotID plus any row named by id or legacy name in serviceIDs),
+// always excluding build-source carriers (ADR097).
+func queryCandidatePlacements(ctx context.Context, q placementQuerier, pivotColumn, pivotID, tenantID string, serviceIDs []string, forUpdate bool) ([]servicePlacement, error) {
+	lock := ""
+	if forUpdate {
+		lock = " FOR UPDATE"
+	}
+	return queryServicePlacements(ctx, q,
 		`SELECT id, name, project_id, environment_id FROM apps
 		 WHERE tenant_id = $1 AND (`+pivotColumn+` = $2 OR id = ANY($3) OR name = ANY($3))
 		   AND type <> '`+TypeBuildSource+`'
-		 ORDER BY name FOR UPDATE`,
+		 ORDER BY name`+lock,
 		tenantID, pivotID, serviceIDs)
+}
+
+func verifyPlacementChanges(ctx context.Context, q rowQuerier, changes []core.ServicePlacementChange, exit core.EnvironmentExitGuard) error {
+	if exit != nil {
+		if err := exit(core.LeftEnvironments(changes)...); err != nil {
+			return err
+		}
+	}
+	return refuseLinkedEnvGroupExits(ctx, q, changes)
+}
+
+func placementDiffAround(ctx context.Context, tx pgx.Tx, pivotColumn, pivotID, tenantID string, serviceIDs []string, requireAllMatched bool, mutate func(locked []string) error, exit core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error) {
+	before, err := queryCandidatePlacements(ctx, tx, pivotColumn, pivotID, tenantID, serviceIDs, true)
 	if err != nil {
 		return nil, err
+	}
+	if requireAllMatched {
+		if err := checkAllServicesMatched(before, serviceIDs, tenantID); err != nil {
+			return nil, err
+		}
 	}
 	locked := make([]string, len(before))
 	for i, p := range before {
@@ -202,12 +254,7 @@ func placementDiffAround(ctx context.Context, tx pgx.Tx, pivotColumn, pivotID, t
 		return nil, err
 	}
 	changes := placementChanges(before, after)
-	if exit != nil {
-		if err := exit(core.LeftEnvironments(changes)...); err != nil {
-			return nil, err
-		}
-	}
-	if err := refuseLinkedEnvGroupExits(ctx, tx, changes); err != nil {
+	if err := verifyPlacementChanges(ctx, tx, changes, exit); err != nil {
 		return nil, err
 	}
 	return changes, nil
@@ -219,7 +266,7 @@ func placementDiffAround(ctx context.Context, tx pgx.Tx, pivotColumn, pivotID, t
 // service would run another environment's configuration. A workspace group
 // links any service, so it never holds one. A link names the service's srv- id,
 // or its name for a link older than stable ids.
-func refuseLinkedEnvGroupExits(ctx context.Context, tx pgx.Tx, changes []core.ServicePlacementChange) error {
+func refuseLinkedEnvGroupExits(ctx context.Context, q rowQuerier, changes []core.ServicePlacementChange) error {
 	var ids, names, environments []string
 	for _, c := range changes {
 		if c.EnvironmentFrom == nil || *c.EnvironmentFrom == "" || equalStringPtrs(c.EnvironmentFrom, c.EnvironmentTo) {
@@ -233,7 +280,7 @@ func refuseLinkedEnvGroupExits(ctx context.Context, tx pgx.Tx, changes []core.Se
 		return nil
 	}
 	var services, groups []string
-	err := tx.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT COALESCE(array_agg(DISTINCT c.id ORDER BY c.id), '{}'), COALESCE(array_agg(DISTINCT g.id ORDER BY g.id), '{}')
 		 FROM unnest($1::text[], $2::text[], $3::text[]) AS c(id, name, environment_id)
 		 JOIN env_groups g ON g.environment_id = c.environment_id
@@ -243,6 +290,69 @@ func refuseLinkedEnvGroupExits(ctx context.Context, tx pgx.Tx, changes []core.Se
 		return err
 	}
 	return core.NewServiceMoveLinkedEnvGroupsError(services, groups)
+}
+
+// PreflightProjectServices runs SetProjectServices' deterministic membership,
+// project-environment, exit-guard, and linked-env-group checks read-only before
+// any multi-field patch begins mutating (w31/086, w31/303).
+func (s *PGStore) PreflightProjectServices(ctx context.Context, projectID, tenantID string, serviceIDs []string, exit core.EnvironmentExitGuard) error {
+	if serviceIDs == nil {
+		serviceIDs = []string{}
+	}
+	before, err := queryCandidatePlacements(ctx, s.Pool, "project_id", projectID, tenantID, serviceIDs, false)
+	if err != nil {
+		return err
+	}
+	if err := checkAllServicesMatched(before, serviceIDs, tenantID); err != nil {
+		return err
+	}
+	envRows, err := s.Pool.Query(ctx, `SELECT id FROM environments WHERE project_id = $1`, projectID)
+	if err != nil {
+		return err
+	}
+	defer envRows.Close()
+	projectEnvs := map[string]bool{}
+	for envRows.Next() {
+		var eid string
+		if err := envRows.Scan(&eid); err != nil {
+			return err
+		}
+		projectEnvs[eid] = true
+	}
+	if err := envRows.Err(); err != nil {
+		return err
+	}
+	want := make(map[string]bool, len(serviceIDs))
+	for _, sid := range serviceIDs {
+		want[sid] = true
+	}
+	var outside []string
+	after := make([]servicePlacement, len(before))
+	for i, b := range before {
+		a := b
+		named := want[b.id] || want[b.name]
+		if named {
+			inProjectEnv := b.environmentID != nil && projectEnvs[*b.environmentID]
+			alreadyProjectOnly := b.projectID != nil && *b.projectID == projectID && b.environmentID == nil
+			if !inProjectEnv && !alreadyProjectOnly {
+				outside = append(outside, b.id)
+			}
+			pid := projectID
+			a.projectID = &pid
+			if !inProjectEnv {
+				a.environmentID = nil
+			}
+		} else if b.projectID != nil && *b.projectID == projectID {
+			a.projectID = nil
+			a.environmentID = nil
+		}
+		after[i] = a
+	}
+	if len(outside) > 0 {
+		slices.Sort(outside)
+		return &ProjectMemberNeedsEnvironmentError{IDs: outside}
+	}
+	return verifyPlacementChanges(ctx, s.Pool, placementChanges(before, after), exit)
 }
 
 // SetProjectServices replaces the full list of services in a project
@@ -263,9 +373,10 @@ func refuseLinkedEnvGroupExits(ctx context.Context, tx pgx.Tx, changes []core.Se
 // per-service placement diff (w6/m134): the service layer records move events
 // from it and derives the environment-layer clear list (rows whose environment
 // this transaction NULLed are exactly the changes with EnvironmentFrom set and
-// EnvironmentTo nil, since nothing here ever sets environment_id). Service
-// ids/names not found in tenantID are silently skipped (the UPDATE affects 0
-// rows for them).
+// EnvironmentTo nil, since nothing here ever sets environment_id). Every
+// requested id/name must resolve to a non-build-source service in tenantID;
+// any unknown, carrier, or foreign-workspace entry aborts the transaction
+// before any UPDATE with core.ErrForbidden (w31/039).
 func (s *PGStore) SetProjectServices(ctx context.Context, projectID, tenantID string, serviceIDs []string, exit core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error) {
 	if serviceIDs == nil {
 		serviceIDs = []string{}
@@ -273,7 +384,7 @@ func (s *PGStore) SetProjectServices(ctx context.Context, projectID, tenantID st
 	var changes []core.ServicePlacementChange
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var err error
-		changes, err = placementDiffAround(ctx, tx, "project_id", projectID, tenantID, serviceIDs, func(locked []string) error {
+		changes, err = placementDiffAround(ctx, tx, "project_id", projectID, tenantID, serviceIDs, true, func(locked []string) error {
 			if err := refuseServicesOutsideProjectEnvironments(ctx, tx, projectID, serviceIDs, locked); err != nil {
 				return err
 			}

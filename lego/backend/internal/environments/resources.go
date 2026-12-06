@@ -23,6 +23,7 @@ import (
 	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
@@ -132,12 +133,15 @@ func (s *Service) requireSandboxGroups(ctx context.Context, workspaceID string, 
 // a reversal fails too, the answer is ENVIRONMENT_MEMBERSHIP_PARTIAL naming
 // the members that may still be changed.
 func (s *Service) ChangeResources(ctx context.Context, id string, resourceIDs []string, add bool) (EnvironmentView, error) {
-	// Authorization and existence first: a caller who may not touch the
-	// environment learns nothing about its id format rules.
-	viewCtx, e, err := s.viewableEnvironment(ctx, id)
+	// Write authorization and existence first (w31/360): a Viewer or non-Admin
+	// Developer on an ACL-bearing environment learns nothing about id format
+	// rules or sandbox group existence, and deferred allowed-write auditing
+	// keeps 400/403/404 refusals from emitting "status": "success" audit rows.
+	writeCtx, e, err := s.authorizeMembershipWrite(ctx, id)
 	if err != nil {
 		return EnvironmentView{}, err
 	}
+
 	if len(resourceIDs) == 0 {
 		return EnvironmentView{}, fmt.Errorf("%w: resourceIds is required", core.ErrBadRequest)
 	}
@@ -145,7 +149,7 @@ func (s *Service) ChangeResources(ctx context.Context, id string, resourceIDs []
 	if err != nil {
 		return EnvironmentView{}, err
 	}
-	if err := s.requireSandboxGroups(viewCtx, e.TenantID, want.sandboxGroups); err != nil {
+	if err := s.requireSandboxGroups(writeCtx, e.TenantID, want.sandboxGroups); err != nil {
 		return EnvironmentView{}, err
 	}
 	// Sandbox groups go first, so that a protected environment a group would
@@ -157,25 +161,64 @@ func (s *Service) ChangeResources(ctx context.Context, id string, resourceIDs []
 		{requested: want.keyValues, idx: s.keyValues()},
 		{requested: want.envGroups, idx: s.envGroups()},
 	}
+	// Cross-kind preflight (w31/360, w31/498): validate every requested kind's
+	// wiring, workspace ownership, protected-source exit guards, and w1/191
+	// linked-group guards before mutating any kind, so a deterministic refusal
+	// never patches CRs or emits bogus forward+reverse service_moved events.
+	for _, k := range kinds {
+		if len(k.requested) > 0 && !k.services && k.idx == nil {
+			return EnvironmentView{}, ErrEnvironmentsUnavailable
+		}
+	}
+	exit, err := s.loadExitGuard(writeCtx, e.TenantID)
+	if err != nil {
+		return EnvironmentView{}, err
+	}
+	mode := removeMembers
+	if add {
+		mode = addMembers
+	}
+	preflightCtx := writeCtx
+	if add && len(want.services) > 0 {
+		preflightCtx = envgroups.WithPlannedServicesInEnvironment(writeCtx, e.ID, want.services)
+	}
+	for _, k := range kinds {
+		if len(k.requested) == 0 {
+			continue
+		}
+		if k.services {
+			if err := s.preflightServices(preflightCtx, e, k.requested, mode, exit); err != nil {
+				return EnvironmentView{}, err
+			}
+			continue
+		}
+		if _, _, err := s.preflightMembers(preflightCtx, k.idx, e, k.requested, mode, exit); err != nil {
+			return EnvironmentView{}, err
+		}
+	}
+
 	var done []memberKind
 	for _, k := range kinds {
 		if len(k.requested) == 0 {
 			continue
 		}
 		var failed string
-		k.changed, failed, err = s.changeKind(ctx, k, id, k.requested, add)
+		k.changed, failed, err = s.changeKind(writeCtx, k, id, k.requested, add)
 		done = append(done, k)
 		if err != nil {
 			// Reverse only the members this request changed: the others may
 			// have been placed by a concurrent request since.
 			var kept []string
 			for _, d := range slices.Backward(done) {
-				kept = append(kept, s.reverseKind(ctx, d, e.ID)...)
+				kept = append(kept, s.reverseKind(writeCtx, d, e.ID)...)
 			}
 			return EnvironmentView{}, membershipInterrupted(e.ID, kept, failed, err)
 		}
 	}
-	return s.toFullView(viewCtx, e)
+	if len(want.sandboxGroups)+len(want.databases)+len(want.keyValues)+len(want.envGroups) > 0 {
+		s.RecordAllowedWrite(ctx, "environments.ChangeResources", core.RelCanCreate, e.TenantID, environmentTarget(e), e.Name)
+	}
+	return s.toFullView(writeCtx, e)
 }
 
 // memberKind is one member kind of a ChangeResources request: the ids it names

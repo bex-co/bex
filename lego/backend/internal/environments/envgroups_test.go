@@ -36,7 +36,15 @@ import (
 )
 
 type fakeEnvGroupIndex struct {
-	groups []envgroups.EnvGroupView
+	groups       []envgroups.EnvGroupView
+	preflightErr func(id, expectedEnvironmentID, environmentID string) error
+}
+
+func (f *fakeEnvGroupIndex) PreflightEnvironmentMove(_ context.Context, id, expectedEnvironmentID, environmentID string) error {
+	if f.preflightErr != nil {
+		return f.preflightErr(id, expectedEnvironmentID, environmentID)
+	}
+	return nil
 }
 
 func (f *fakeEnvGroupIndex) ListEnvironmentMemberships(_ context.Context, ownerID string) ([]envgroups.EnvironmentMembership, error) {
@@ -212,4 +220,32 @@ func TestEnvGroupMembershipSurfaces(t *testing.T) {
 			t.Fatalf("MCP envGroupIds = %+v", got.EnvGroupIDs)
 		}
 	})
+}
+
+// w31/498: SetEnvGroups preflights w1/191 linked-service move guards across all
+// leaving and joining groups before mutating any group, so a refusal returns
+// ENV_GROUP_MOVE_LINKED_SERVICES directly (never ENVIRONMENT_MEMBERSHIP_PARTIAL)
+// and leaves earlier unlinked groups untouched.
+func TestSetEnvGroupsPreflightsLinkedServiceGuardsBeforeMutating(t *testing.T) {
+	svc, idx, e := envGroupFixture(t)
+	envID := id.EnvironmentStorageID(e.ID)
+	idx.groups[0].EnvironmentID = envID // evg-alpha (unlinked)
+	idx.groups[1].EnvironmentID = envID // evg-alpha-old (held by linked service)
+
+	heldErr := core.NewEnvGroupMoveLinkedServicesError(envID, []string{"srv-1"})
+	idx.preflightErr = func(gid, expected, target string) error {
+		if gid == "evg-alpha-old" && expected == envID && target == "" {
+			return heldErr
+		}
+		return nil
+	}
+
+	_, err := svc.SetEnvGroups(ctxAs("user-a"), e.ID, []string{})
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != core.CodeEnvGroupMoveLinkedServices {
+		t.Fatalf("SetEnvGroups err = %v, want %s (never ENVIRONMENT_MEMBERSHIP_PARTIAL)", err, core.CodeEnvGroupMoveLinkedServices)
+	}
+	if idx.groups[0].EnvironmentID != envID || idx.groups[1].EnvironmentID != envID {
+		t.Fatalf("earlier env group mutated despite preflight refusal: %+v", idx.groups[:2])
+	}
 }

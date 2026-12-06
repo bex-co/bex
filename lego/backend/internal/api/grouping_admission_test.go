@@ -233,7 +233,7 @@ func TestGroupingMembershipAdmissionAcrossSurfaces(t *testing.T) {
 							ids, wantError = []string{}, ""
 						}
 						if wantError != "" {
-							wantError = fmt.Sprintf("%v: %q does not belong to workspace %q", core.ErrForbidden, ids[len(ids)-1], f.groupings.projects[f.project].TenantID)
+							wantError = core.WorkspaceMemberForbidden(len(ids)-1, f.groupings.projects[f.project].TenantID).Error()
 						}
 						f.mutate(t, groupingAdmissionMutation{surface: surface, grouping: grouping, resource: resource, ids: ids}, wantError)
 						after, groupingAfter := f.snapshot(t)

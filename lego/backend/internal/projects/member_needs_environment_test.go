@@ -205,3 +205,25 @@ func TestProjectMembershipKeepsAProjectOnlyMemberAsItIs(t *testing.T) {
 		})
 	}
 }
+
+// w31/481: plural refusals for Postgres datastores print "Postgres databases",
+// never "Postgress".
+func TestMemberNeedsEnvironmentPluralWording(t *testing.T) {
+	pgErr := memberNeedsEnvironment("Postgres", []string{"dpg-1", "dpg-2"}, addToEnvironmentRoute)
+	if !strings.Contains(pgErr.Error(), "Postgres databases dpg-1, dpg-2 are") {
+		t.Fatalf("Postgres plural = %q, want 'Postgres databases dpg-1, dpg-2 are'", pgErr.Error())
+	}
+	if strings.Contains(pgErr.Error(), "Postgress") {
+		t.Fatalf("Postgres plural contains typo 'Postgress': %q", pgErr.Error())
+	}
+	mcpErr := withMCPEnvironmentWrite(pgErr)
+	if !strings.Contains(mcpErr.Error(), "Postgres databases dpg-1, dpg-2 are") || strings.Contains(mcpErr.Error(), "Postgress") {
+		t.Fatalf("MCP Postgres plural = %q", mcpErr.Error())
+	}
+	if kvErr := memberNeedsEnvironment("Key Value", []string{"red-1", "red-2"}, addToEnvironmentRoute); !strings.Contains(kvErr.Error(), "Key Values red-1, red-2 are") {
+		t.Fatalf("Key Value plural = %q", kvErr.Error())
+	}
+	if svcErr := memberNeedsEnvironment("Service", []string{"srv-1", "srv-2"}, addToEnvironmentRoute); !strings.Contains(svcErr.Error(), "Services srv-1, srv-2 are") {
+		t.Fatalf("Service plural = %q", svcErr.Error())
+	}
+}

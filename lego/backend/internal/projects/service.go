@@ -67,6 +67,7 @@ type ProjectStore interface {
 type DatabaseIndex interface {
 	ListPostgres(ctx context.Context, ownerID string) ([]postgres.PostgresView, error)
 	SetProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
+	RepairProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
 	ClearProjectID(ctx context.Context, name, expectedProjectID string) error
 }
 
@@ -75,6 +76,7 @@ type DatabaseIndex interface {
 type KeyValueIndex interface {
 	ListKeyValues(ctx context.Context, ownerID string) ([]keyvalue.KeyValueView, error)
 	SetProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
+	RepairProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
 	ClearProjectID(ctx context.Context, name, expectedProjectID string) error
 }
 
@@ -228,6 +230,7 @@ type resourceIndex interface {
 	kind() string
 	list(ctx context.Context, workspaceID string) ([]projectResource, error)
 	SetProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
+	RepairProjectID(ctx context.Context, name, expectedEnvironmentID, projectID string) error
 	ClearProjectID(ctx context.Context, name, expectedProjectID string) error
 }
 
@@ -769,13 +772,24 @@ const CodeProjectMemberNeedsEnvironment = "PROJECT_MEMBER_NEEDS_ENVIRONMENT"
 // environment. MCP names its update_environment tool instead (mcp.go).
 const addToEnvironmentRoute = "POST /v1/environments/{environmentId}/resources"
 
+func memberKindPlural(kind string) string {
+	switch kind {
+	case "Postgres":
+		return "Postgres databases"
+	case "Key Value":
+		return "Key Values"
+	default:
+		return kind + "s"
+	}
+}
+
 // memberNeedsEnvironment is the one refusal the three kinds' membership writes
 // share, naming each refused resource of kind and the write that adds one to
 // an environment.
 func memberNeedsEnvironment(kind string, refused []string, add string) *core.CodedError {
 	subject := kind + " " + refused[0] + " is"
 	if len(refused) > 1 {
-		subject = kind + "s " + strings.Join(refused, ", ") + " are"
+		subject = memberKindPlural(kind) + " " + strings.Join(refused, ", ") + " are"
 	}
 	return core.NewConflictError(CodeProjectMemberNeedsEnvironment,
 		fmt.Sprintf("%s in none of this project's environments. A resource joins a project through one of its environments: add it to one with %s. Nothing was changed.", subject, add),
@@ -860,6 +874,63 @@ func (s *Service) SetKeyValues(ctx context.Context, id string, keyValueIDs []str
 	return s.setResourceMembers(ctx, s.keyValues(), id, keyValueIDs)
 }
 
+// servicePreflighter is the optional ProjectStore capability that validates
+// service membership writes read-only ahead of multi-field MCP patches
+// (w31/086, w31/303). *store.PGStore satisfies it.
+type servicePreflighter interface {
+	PreflightProjectServices(ctx context.Context, projectID, tenantID string, serviceIDs []string, exit core.EnvironmentExitGuard) error
+}
+
+// preflightResourceMembers validates every requested label-backed member of
+// project p without mutating any CRs: workspace ownership, project-environment
+// admission (w1/m764), and protected-environment exit guards for departing
+// members. Shared by setResourceMembers and MCP applyProjectPatch preflight.
+func (s *Service) preflightResourceMembers(ctx context.Context, idx resourceIndex, p store.Project, wantIDs []string, exit core.EnvironmentExitGuard) ([]projectResource, map[string]bool, error) {
+	if s.Store == nil || idx == nil {
+		return nil, nil, ErrProjectsUnavailable
+	}
+	existing, err := idx.list(ctx, p.TenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	known := make(map[string]bool, len(existing))
+	for _, r := range existing {
+		known[r.id] = true
+	}
+	want := make(map[string]bool, len(wantIDs))
+	for i, wid := range wantIDs {
+		if !known[wid] {
+			return nil, nil, core.WorkspaceMemberForbidden(i, p.TenantID)
+		}
+		want[wid] = true
+	}
+	if err := s.refuseNewcomersOutsideEnvironments(ctx, idx, p.ID, existing, want); err != nil {
+		return nil, nil, err
+	}
+	// Only departing members leave their environment: every surviving newcomer
+	// is already in one of p.ID's own environments and stays there (w31/481).
+	// Authorize every environment that leaves before the first write, so a
+	// refusal changes nothing; each write then refuses a resource that moved
+	// since it was listed (w4/m232).
+	var sources []string
+	for _, r := range existing {
+		if r.projectID == p.ID && !want[r.id] && r.environmentID != "" {
+			sources = append(sources, r.environmentID)
+		}
+	}
+	if exit == nil {
+		var err error
+		exit, err = s.ExitGuards.Load(ctx, p.TenantID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := exit(sources...); err != nil {
+		return nil, nil, err
+	}
+	return existing, want, nil
+}
+
 // setResourceMembers replaces the full membership of one label-backed resource
 // kind in a project. It validates every requested id against the project's
 // workspace before changing any labels, refuses a newcomer in none of the
@@ -873,39 +944,8 @@ func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id 
 	if err != nil {
 		return ProjectView{}, err
 	}
-	existing, err := idx.list(ctx, p.TenantID)
+	existing, want, err := s.preflightResourceMembers(ctx, idx, p, wantIDs, nil)
 	if err != nil {
-		return ProjectView{}, err
-	}
-	known := make(map[string]bool, len(existing))
-	for _, r := range existing {
-		known[r.id] = true
-	}
-	want := make(map[string]bool, len(wantIDs))
-	for _, wid := range wantIDs {
-		if !known[wid] {
-			return ProjectView{}, fmt.Errorf("%w: %q does not belong to workspace %q", core.ErrForbidden, wid, p.TenantID)
-		}
-		want[wid] = true
-	}
-	if err := s.refuseNewcomersOutsideEnvironments(ctx, idx, p.ID, existing, want); err != nil {
-		return ProjectView{}, err
-	}
-	// Any project change drops the resource's environment. Authorize every
-	// environment that leaves before the first write, so a refusal changes
-	// nothing; each write then refuses a resource that moved since it was
-	// listed (w4/m232).
-	var sources []string
-	for _, r := range existing {
-		if (r.projectID == p.ID) != want[r.id] && r.environmentID != "" {
-			sources = append(sources, r.environmentID)
-		}
-	}
-	exit, err := s.ExitGuards.Load(ctx, p.TenantID)
-	if err != nil {
-		return ProjectView{}, err
-	}
-	if err := exit(sources...); err != nil {
 		return ProjectView{}, err
 	}
 	for _, r := range existing {
@@ -915,7 +955,10 @@ func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id 
 				return ProjectView{}, err
 			}
 		case r.projectID != p.ID && want[r.id]:
-			if err := idx.SetProjectID(ctx, r.id, r.environmentID, p.ID); err != nil {
+			// Admitted newcomers already belong to one of p.ID's environments;
+			// stamp LabelProject without stripping environment isolation or IP
+			// rules (w31/481).
+			if err := idx.RepairProjectID(ctx, r.id, r.environmentID, p.ID); err != nil {
 				return ProjectView{}, err
 			}
 		}

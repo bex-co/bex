@@ -254,6 +254,57 @@ func refuseDefaultSandboxGroup(ctx context.Context, tx pgx.Tx, exists string, ar
 	return nil
 }
 
+// PreflightEnvironmentServices runs SetEnvironmentServices' or
+// ChangeEnvironmentServices' deterministic workspace-membership, exit-guard,
+// and linked-env-group checks read-only before any multi-kind or multi-field
+// mutation begins (w31/360, w31/086, w31/303).
+func (s *PGStore) PreflightEnvironmentServices(ctx context.Context, environmentID, projectID, tenantID string, serviceIDs []string, replace, add bool, exit core.EnvironmentExitGuard) error {
+	if serviceIDs == nil {
+		serviceIDs = []string{}
+	}
+	if !replace && len(serviceIDs) == 0 {
+		return nil
+	}
+	before, err := queryCandidatePlacements(ctx, s.Pool, "environment_id", environmentID, tenantID, serviceIDs, false)
+	if err != nil {
+		return err
+	}
+	if replace || add {
+		if err := checkAllServicesMatched(before, serviceIDs, tenantID); err != nil {
+			return err
+		}
+	}
+	want := make(map[string]bool, len(serviceIDs))
+	for _, sid := range serviceIDs {
+		want[sid] = true
+	}
+	after := make([]servicePlacement, len(before))
+	for i, b := range before {
+		a := b
+		named := want[b.id] || want[b.name]
+		switch {
+		case replace:
+			if named {
+				eid, pid := environmentID, projectID
+				a.environmentID, a.projectID = &eid, &pid
+			} else if b.environmentID != nil && *b.environmentID == environmentID {
+				a.environmentID, a.projectID = nil, nil
+			}
+		case add:
+			if named {
+				eid, pid := environmentID, projectID
+				a.environmentID, a.projectID = &eid, &pid
+			}
+		default:
+			if named && b.environmentID != nil && *b.environmentID == environmentID {
+				a.environmentID, a.projectID = nil, nil
+			}
+		}
+		after[i] = a
+	}
+	return verifyPlacementChanges(ctx, s.Pool, placementChanges(before, after), exit)
+}
+
 // SetEnvironmentServices replaces the full list of services in an environment
 // (within tenantID): clears any apps currently assigned to it, then assigns
 // only the identified apps — mirroring SetProjectServices exactly. Public
@@ -265,8 +316,9 @@ func refuseDefaultSandboxGroup(ctx context.Context, tx pgx.Tx, exists string, ar
 // service the new list drops leaves the project with the environment and is
 // ungrouped, as ChangeEnvironmentServices' removal is: on Render a resource
 // belongs to a project only through one of its environments (w1/m764).
-// Service ids/names not found in tenantID are silently skipped (the UPDATE
-// affects 0 rows for them, the same convention SetProjectServices uses).
+// Every requested id/name must resolve to a non-build-source service in
+// tenantID; any unknown, carrier, or foreign-workspace entry aborts the
+// transaction before any UPDATE with core.ErrForbidden (w31/039).
 // Returns the per-service placement diff (w6/m134) the service layer records
 // move events from — empty for a no-op replacement.
 func (s *PGStore) SetEnvironmentServices(ctx context.Context, environmentID, projectID, tenantID string, serviceIDs []string, exit core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error) {
@@ -276,7 +328,7 @@ func (s *PGStore) SetEnvironmentServices(ctx context.Context, environmentID, pro
 	var changes []core.ServicePlacementChange
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var err error
-		changes, err = placementDiffAround(ctx, tx, "environment_id", environmentID, tenantID, serviceIDs, func(locked []string) error {
+		changes, err = placementDiffAround(ctx, tx, "environment_id", environmentID, tenantID, serviceIDs, true, func(locked []string) error {
 			// The named members are cleared too and stamped back below, so only
 			// the dropped ones end up out of the environment and the project.
 			if _, err := tx.Exec(ctx,
@@ -306,8 +358,9 @@ func (s *PGStore) SetEnvironmentServices(ctx context.Context, environmentID, pro
 // projectID too, as SetEnvironmentServices stamps it; a removed one leaves its
 // project with the environment and is ungrouped, as on Render, where a
 // resource belongs to a project only through one of its environments (w4/714).
-// Ids naming no service in tenantID, and removals of services outside the
-// environment, change nothing. Returns the per-service placement diff, which
+// On add, every id must resolve to a non-build-source service in tenantID
+// (core.ErrForbidden otherwise, w31/039); removals of services outside the
+// environment change nothing. Returns the per-service placement diff, which
 // exit vets before commit as SetEnvironmentServices' does.
 func (s *PGStore) ChangeEnvironmentServices(ctx context.Context, environmentID, projectID, tenantID string, serviceIDs []string, add bool, exit core.EnvironmentExitGuard) ([]core.ServicePlacementChange, error) {
 	if len(serviceIDs) == 0 {
@@ -316,7 +369,7 @@ func (s *PGStore) ChangeEnvironmentServices(ctx context.Context, environmentID, 
 	var changes []core.ServicePlacementChange
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var err error
-		changes, err = placementDiffAround(ctx, tx, "environment_id", environmentID, tenantID, serviceIDs, func(locked []string) error {
+		changes, err = placementDiffAround(ctx, tx, "environment_id", environmentID, tenantID, serviceIDs, add, func(locked []string) error {
 			if add {
 				_, err := tx.Exec(ctx,
 					`UPDATE apps SET environment_id = $1, project_id = $2, updated_at = now()
@@ -352,7 +405,7 @@ func (s *PGStore) ReturnEnvironmentServices(ctx context.Context, fromEnvironment
 	var changes []core.ServicePlacementChange
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var err error
-		changes, err = placementDiffAround(ctx, tx, "environment_id", fromEnvironmentID, tenantID, serviceIDs, func(locked []string) error {
+		changes, err = placementDiffAround(ctx, tx, "environment_id", fromEnvironmentID, tenantID, serviceIDs, false, func(locked []string) error {
 			_, err := tx.Exec(ctx,
 				`UPDATE apps SET environment_id = NULLIF($1::text, ''), project_id = NULLIF($2::text, ''), updated_at = now()
 				 WHERE environment_id IS NOT DISTINCT FROM NULLIF($3::text, '')

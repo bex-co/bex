@@ -16,10 +16,12 @@ limitations under the License.
 package projects
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -99,8 +101,17 @@ func TestDatastoreMembershipRejectsInvalidReplacementBeforeWrites(t *testing.T) 
 					_, err := set(ctxAs("user-a"), "prj-1", wanted)
 					if !errors.Is(err, core.ErrForbidden) {
 						t.Errorf("invalid replacement error=%v, want forbidden", err)
-					} else if want := fmt.Sprintf("%v: %q does not belong to workspace %q", core.ErrForbidden, invalid, "tea-a"); err.Error() != want {
-						t.Errorf("error=%q, want non-disclosing refusal %q", err, want)
+					} else {
+						wantIdx := 0
+						if mixed {
+							wantIdx = 1
+						}
+						if want := core.WorkspaceMemberForbidden(wantIdx, "tea-a").Error(); err.Error() != want {
+							t.Errorf("error=%q, want non-disclosing refusal %q", err, want)
+						}
+						if invalid != "" && strings.Contains(err.Error(), invalid) {
+							t.Errorf("error=%q echoed untrusted id %q", err, invalid)
+						}
 					}
 					if got := snapshotMembershipResources(t, cl); !reflect.DeepEqual(got, before) {
 						t.Error("invalid replacement changed existing datastore labels, rules, or metadata")
@@ -156,6 +167,102 @@ func TestDatastoreMembershipAuthorizedEmptyReplacementClears(t *testing.T) {
 				want.SetAnnotations(annotations)
 				if !reflect.DeepEqual(got[i], want) {
 					t.Errorf("empty replacement failed to clear membership while preserving own rules: got=%+v want=%+v", got[i], want)
+				}
+			}
+		})
+	}
+}
+
+// w31/481: admitting a Postgres or Key Value CR already in one of the project's
+// own environments (repairing missing/stale LabelProject) must NOT demand an
+// environment exit guard and must preserve LabelEnvironment,
+// LabelNetworkIsolation, and Spec.EnvironmentIPAllowList.
+func TestDatastoreMembershipAdmittedNewcomerPreservesEnvironmentSecurityControls(t *testing.T) {
+	for _, kind := range []string{"postgres", "keyvalue"} {
+		t.Run(kind, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			if err := appv1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			meta := metav1.ObjectMeta{Name: "drifted", Namespace: "default", Labels: map[string]string{
+				core.LabelTenant:           "tea-a",
+				core.LabelEnvironment:      "env-protected",
+				core.LabelNetworkIsolation: "env-protected",
+			}}
+			db := &appv1alpha1.Database{ObjectMeta: meta, Spec: appv1alpha1.DatabaseSpec{
+				IPAllowList:            []appv1alpha1.IPAllowEntry{{CIDR: "192.0.2.0/24", Description: "own"}},
+				EnvironmentIPAllowList: []string{"10.0.0.0/8"},
+			}}
+			kv := &appv1alpha1.KeyValue{ObjectMeta: *meta.DeepCopy(), Spec: appv1alpha1.KeyValueSpec{
+				IPAllowList:            []appv1alpha1.IPAllowEntry{{CIDR: "192.0.2.0/24", Description: "own"}},
+				EnvironmentIPAllowList: []string{"10.0.0.0/8"},
+			}}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, kv).Build()
+			base := &core.Base{Authz: allowChecker{}, Client: cl, Namespace: "default"}
+			st := withEnvironments(
+				newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a"}),
+				store.Environment{ID: "env-protected", ProjectID: "prj-1", TenantID: "tea-a", ProtectedStatus: core.ProtectedStatusProtected, NetworkIsolationEnabled: true},
+			)
+			exitCalledWith := []string{}
+			exitGuard := core.ExitGuardLoader(func(_ context.Context, _ string) (core.EnvironmentExitGuard, error) {
+				return func(envIDs ...string) error {
+					exitCalledWith = append(exitCalledWith, envIDs...)
+					if len(envIDs) > 0 {
+						return core.PlacementRefusal(envIDs[0], core.ErrForbidden)
+					}
+					return nil
+				}, nil
+			})
+			svc := &Service{
+				Base:       base,
+				Store:      st,
+				Databases:  &postgres.Service{Base: base},
+				KeyValues:  &keyvalue.Service{Base: base},
+				ExitGuards: exitGuard,
+			}
+
+			var err error
+			if kind == "postgres" {
+				_, err = svc.SetDatabases(ctxAs("user-a"), "prj-1", []string{"drifted"})
+			} else {
+				_, err = svc.SetKeyValues(ctxAs("user-a"), "prj-1", []string{"drifted"})
+			}
+			if err != nil {
+				t.Fatalf("admitting newcomer in own environment failed: %v (exit called with %v)", err, exitCalledWith)
+			}
+			if len(exitCalledWith) != 0 {
+				t.Fatalf("admitting newcomer already in project's environment invoked exit guard with %v", exitCalledWith)
+			}
+
+			if kind == "postgres" {
+				var got appv1alpha1.Database
+				if err := cl.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "drifted"}, &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.Labels[core.LabelProject] != "prj-1" || got.Labels[core.LabelEnvironment] != "env-protected" || got.Labels[core.LabelNetworkIsolation] != "env-protected" {
+					t.Fatalf("postgres labels = %v, want prj-1 + env-protected + isolation preserved", got.Labels)
+				}
+				if !reflect.DeepEqual(got.Spec.EnvironmentIPAllowList, []string{"10.0.0.0/8"}) {
+					t.Fatalf("postgres EnvironmentIPAllowList = %v, want [10.0.0.0/8]", got.Spec.EnvironmentIPAllowList)
+				}
+				// Dropping the member MUST still demand exit guard.
+				if _, err := svc.SetDatabases(ctxAs("user-a"), "prj-1", []string{}); !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("dropping member without exit Admin = %v, want ErrForbidden", err)
+				}
+			} else {
+				var got appv1alpha1.KeyValue
+				if err := cl.Get(t.Context(), client.ObjectKey{Namespace: "default", Name: "drifted"}, &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.Labels[core.LabelProject] != "prj-1" || got.Labels[core.LabelEnvironment] != "env-protected" || got.Labels[core.LabelNetworkIsolation] != "env-protected" {
+					t.Fatalf("keyvalue labels = %v, want prj-1 + env-protected + isolation preserved", got.Labels)
+				}
+				if !reflect.DeepEqual(got.Spec.EnvironmentIPAllowList, []string{"10.0.0.0/8"}) {
+					t.Fatalf("keyvalue EnvironmentIPAllowList = %v, want [10.0.0.0/8]", got.Spec.EnvironmentIPAllowList)
+				}
+				// Dropping the member MUST still demand exit guard.
+				if _, err := svc.SetKeyValues(ctxAs("user-a"), "prj-1", []string{}); !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("dropping member without exit Admin = %v, want ErrForbidden", err)
 				}
 			}
 		})

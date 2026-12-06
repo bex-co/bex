@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -471,5 +472,101 @@ func TestDeleteIfEmptyRefusesAnOccupiedEnvironment(t *testing.T) {
 	}
 	if err := svc.Delete(ctxAs("user-a"), e2.ID); err != nil {
 		t.Fatalf("Delete of an occupied environment: %v", err)
+	}
+}
+
+// w31/360: ChangeResources authorizes write access (RelCanCreate +
+// authorizeMembershipChange) BEFORE checking empty resourceIds, ID formats, or
+// sandbox-group existence, and emits zero "success" audit rows on refusals.
+func TestChangeResourcesWriteRoleFirstAuthorization(t *testing.T) {
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"})
+	sbg := &fakeSandboxGroupIndex{}
+	svc := newService(st)
+	svc.SandboxGroups = sbg
+	e, err := svc.Create(ctxAs("user-a"), "prj-1", "protected")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetEnvironmentACL(context.Background(), ids.EnvironmentStorageID(e.ID), ProtectedStatusProtected, false, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	inputs := map[string][]string{
+		"empty":       {},
+		"malformed":   {"not-a-resource-id"},
+		"missing sbg": {ids.New(ids.SandboxGroup)},
+	}
+	for role, checker := range map[string]core.Checker{
+		"viewer":    roleChecker{allow: map[string]bool{core.RelCanView: true}},
+		"developer": roleChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanCreate: true}},
+	} {
+		for name, resourceIDs := range inputs {
+			t.Run(role+"/"+name, func(t *testing.T) {
+				sink := &recordingSink{}
+				svc.Authz = checker
+				svc.Audit = sink
+				_, err := svc.ChangeResources(ctxAs("user-a"), e.ID, resourceIDs, true)
+				if !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("%s + %s = %v, want 403 ErrForbidden before validation", role, name, err)
+				}
+				for _, ev := range sink.events {
+					if ev.Outcome == core.AuditAllowed {
+						t.Errorf("refused ChangeResources emitted AuditAllowed row: %+v", ev)
+					}
+				}
+			})
+		}
+	}
+}
+
+type roleChecker struct{ allow map[string]bool }
+
+func (r roleChecker) Check(_ context.Context, _, relation, _ string) (bool, error) {
+	return r.allow[relation], nil
+}
+
+// w31/360: mixed-kind ChangeResources preflights every requested kind before
+// mutating any kind, so a valid srv- alongside an unknown dpg- performs zero
+// store writes, zero App CR patches, zero service_moved events, and zero
+// AuditAllowed rows.
+func TestChangeResourcesCrossKindPreflightPreventsTransientMutationsAndEvents(t *testing.T) {
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"})
+	web := ids.New(ids.Service)
+	unknownDB := ids.New(ids.Postgres)
+	app := sampleApp(web)
+	svc, cl := newServiceWithClient(st, app)
+	svc.Databases = newDatabaseIndex()
+	sink := &recordingSink{}
+	svc.Audit = sink
+	e, err := svc.Create(ctxAs("user-a"), "prj-1", "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reset sink after Create so only ChangeResources events are inspected.
+	sink.events = nil
+	beforeRV := getApp(t, cl, web).ResourceVersion
+
+	_, err = svc.ChangeResources(ctxAs("user-a"), e.ID, []string{web, unknownDB}, true)
+	if !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("mixed-kind ChangeResources = %v, want ErrForbidden", err)
+	}
+	if strings.Contains(err.Error(), unknownDB) {
+		t.Fatalf("error echoed untrusted id %q: %v", unknownDB, err)
+	}
+	if got, _ := svc.Get(ctxAs("user-a"), e.ID); len(got.ServiceIDs) != 0 {
+		t.Fatalf("staging services = %v, want empty", got.ServiceIDs)
+	}
+	if after := getApp(t, cl, web); after.ResourceVersion != beforeRV {
+		t.Fatalf("App CR was transiently patched during refused ChangeResources: rv %s -> %s", beforeRV, after.ResourceVersion)
+	}
+	if moves := sink.moveRows(core.AuditVerbEnvironmentServiceMoved); len(moves) != 0 {
+		t.Fatalf("refused ChangeResources emitted bogus service_moved events: %+v", moves)
+	}
+	for _, ev := range sink.events {
+		if ev.Outcome == core.AuditAllowed {
+			t.Fatalf("refused ChangeResources emitted bogus AuditAllowed row: %+v", ev)
+		}
 	}
 }

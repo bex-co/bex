@@ -277,3 +277,59 @@ func TestReconcilePlacementDoesNotClearConcurrentReassignment(t *testing.T) {
 		})
 	}
 }
+
+// w31/481: datastorePlacementRepair.repair clears core.LabelNetworkIsolation
+// alongside core.LabelEnvironment on orphaned datastores AND cleans up a stray
+// isolation label when LabelEnvironment is already empty.
+func TestReconcilePlacementClearsNetworkIsolation(t *testing.T) {
+	for _, kind := range []string{"postgres", "keyvalue"} {
+		for _, tc := range []struct {
+			name    string
+			project string
+			env     string
+		}{
+			{"deleted environment", "prj-a", "env-deleted"},
+			{"stray isolation without environment", "", ""},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				r, _, cl := placementReconciler(t)
+				obj := placementFixture(kind, "tea-a", tc.project, tc.env)
+				obj.GetLabels()[core.LabelNetworkIsolation] = "env-deleted"
+				if tc.env == "" {
+					switch res := obj.(type) {
+					case *appv1alpha1.Database:
+						res.Spec.EnvironmentIPAllowList = nil
+					case *appv1alpha1.KeyValue:
+						res.Spec.EnvironmentIPAllowList = nil
+					}
+				}
+				if err := cl.Create(t.Context(), obj); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.ReconcileOnce(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := cl.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {
+					t.Fatal(err)
+				}
+				if core.HasNetworkIsolation(obj.GetLabels()) {
+					t.Fatalf("LabelNetworkIsolation remained after repair: %v", obj.GetLabels())
+				}
+				if obj.GetLabels()[core.LabelEnvironment] != "" || obj.GetLabels()[core.LabelProject] != "" {
+					t.Fatalf("stale project/environment labels remained: %v", obj.GetLabels())
+				}
+				// Reconciling a second time is a no-op once isolation is gone.
+				rv := obj.GetResourceVersion()
+				if err := r.ReconcileOnce(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := cl.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {
+					t.Fatal(err)
+				}
+				if obj.GetResourceVersion() != rv {
+					t.Fatal("isolation repair was not idempotent")
+				}
+			})
+		}
+	}
+}

@@ -22,11 +22,14 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
@@ -303,5 +306,102 @@ func TestPGPlacementFunnelLocksItsRowsAgainstAConcurrentMove(t *testing.T) {
 	}
 	if project, environment := f.placement(t, newcomer.ID); project != f.proj.ID || environment != f.prod.ID {
 		t.Fatalf("newcomer = (%q, %q), want untouched in prod", project, environment)
+	}
+}
+
+// w31/039 + w31/482: SetProjectServices, SetEnvironmentServices, and
+// ChangeEnvironmentServices(add=true) reject unknown, foreign-workspace, and
+// build-source-carrier service IDs with core.ErrForbidden before clearing any
+// existing member, without echoing arbitrary caller strings verbatim. Explicit
+// empty lists still clear, legacy names still match, and ChangeEnvironmentServices(add=false)
+// stays idempotent for non-members.
+func TestPGServiceMembershipRejectsUnknownOrForeignBeforeClearing(t *testing.T) {
+	f := newGuardFixture(t)
+	ctx := context.Background()
+
+	otherTenant, err := f.s.CreateWorkspace(ctx, "foreign-placement-"+ids.New(ids.Workspace), PlanHobby, "owner-foreign")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.s.DeleteTenant(context.Background(), otherTenant.ID) })
+
+	member := f.app(t, "kept-web")
+	foreignApp, err := f.s.CreateApp(ctx, App{TenantID: otherTenant.ID, Name: "foreign-web", Image: "nginx:1", Branch: "main", Port: 80, Replicas: 1, Tier: "free"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SetEnvironmentServices(ctx, f.prod.ID, f.proj.ID, f.ten.ID, []string{member.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	assertUntouched := func(label string) {
+		t.Helper()
+		if p, e := f.placement(t, member.ID); p != f.proj.ID || e != f.prod.ID {
+			t.Fatalf("%s wiped existing member placement: got (%q, %q), want (%q, %q)", label, p, e, f.proj.ID, f.prod.ID)
+		}
+	}
+
+	canary := "SECRET_CANARY_SRV_ID"
+	for name, list := range map[string][]string{
+		"unknown alone":     {canary},
+		"unknown mixed":     {member.ID, canary},
+		"foreign alone":     {foreignApp.ID},
+		"foreign mixed":     {member.ID, foreignApp.ID},
+		"empty string item": {""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := f.s.SetProjectServices(ctx, f.proj.ID, f.ten.ID, list, nil); !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("SetProjectServices(%v) = %v, want ErrForbidden", list, err)
+			} else if strings.Contains(err.Error(), canary) || strings.Contains(err.Error(), foreignApp.ID) {
+				t.Fatalf("SetProjectServices echoed untrusted ID: %v", err)
+			}
+			assertUntouched("SetProjectServices/" + name)
+
+			if err := f.s.PreflightProjectServices(ctx, f.proj.ID, f.ten.ID, list, nil); !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("PreflightProjectServices(%v) = %v, want ErrForbidden", list, err)
+			}
+
+			if _, err := f.s.SetEnvironmentServices(ctx, f.prod.ID, f.proj.ID, f.ten.ID, list, nil); !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("SetEnvironmentServices(%v) = %v, want ErrForbidden", list, err)
+			} else if strings.Contains(err.Error(), canary) || strings.Contains(err.Error(), foreignApp.ID) {
+				t.Fatalf("SetEnvironmentServices echoed untrusted ID: %v", err)
+			}
+			assertUntouched("SetEnvironmentServices/" + name)
+
+			if err := f.s.PreflightEnvironmentServices(ctx, f.prod.ID, f.proj.ID, f.ten.ID, list, true, false, nil); !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("PreflightEnvironmentServices(replace, %v) = %v, want ErrForbidden", list, err)
+			}
+
+			if _, err := f.s.ChangeEnvironmentServices(ctx, f.prod.ID, f.proj.ID, f.ten.ID, list, true, nil); !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("ChangeEnvironmentServices(add, %v) = %v, want ErrForbidden", list, err)
+			}
+			assertUntouched("ChangeEnvironmentServices(add)/" + name)
+
+			if err := f.s.PreflightEnvironmentServices(ctx, f.prod.ID, f.proj.ID, f.ten.ID, list, false, true, nil); !errors.Is(err, core.ErrForbidden) {
+				t.Fatalf("PreflightEnvironmentServices(add, %v) = %v, want ErrForbidden", list, err)
+			}
+		})
+	}
+
+	// Removing a non-member stays an idempotent no-op.
+	if _, err := f.s.ChangeEnvironmentServices(ctx, f.prod.ID, f.proj.ID, f.ten.ID, []string{canary}, false, nil); err != nil {
+		t.Fatalf("ChangeEnvironmentServices(remove non-member) = %v, want nil", err)
+	}
+	assertUntouched("ChangeEnvironmentServices(remove non-member)")
+
+	// Legacy name matching continues to work.
+	if _, err := f.s.SetEnvironmentServices(ctx, f.staging.ID, f.proj.ID, f.ten.ID, []string{member.Name}, nil); err != nil {
+		t.Fatalf("SetEnvironmentServices by legacy name: %v", err)
+	}
+	if p, e := f.placement(t, member.ID); p != f.proj.ID || e != f.staging.ID {
+		t.Fatalf("legacy name placement = (%q, %q), want (%q, %q)", p, e, f.proj.ID, f.staging.ID)
+	}
+
+	// Explicit empty list still clears membership intentionally.
+	if _, err := f.s.SetEnvironmentServices(ctx, f.staging.ID, f.proj.ID, f.ten.ID, []string{}, nil); err != nil {
+		t.Fatalf("SetEnvironmentServices([]): %v", err)
+	}
+	if p, e := f.placement(t, member.ID); p != "" || e != "" {
+		t.Fatalf("after empty clear: (%q, %q), want empty", p, e)
 	}
 }
