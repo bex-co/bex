@@ -22,4 +22,4 @@ images:
   # checkout can never race Argo into pulling a mutable release tag.
   - name: opensandbox-server
     newName: ghcr.io/bex-co/opensandbox-server
-    digest: sha256:cffee418b75a23e8f355646e0a31bebf3a632eaa6f81557e7b68e792073fada9
+    digest: sha256:f25bbfab82baf3a364664ca8ee14ca28e6ed36d3d27149b4ddf6a3bcf6556688
