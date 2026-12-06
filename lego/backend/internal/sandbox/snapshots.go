@@ -395,6 +395,15 @@ func (s *Service) CreateSnapshot(ctx context.Context, sandboxID string, req Crea
 	ws := s.WorkspaceOrDefault(ctx)
 	raw, err := s.ownedSandbox(ctx, key, ws, sandboxID)
 	if err != nil {
+		// A create that answered but that OpenSandbox does not list yet
+		// reads creating: a capture needs a running sandbox, so it is
+		// refused as for any other sandbox that is not running (w22/m791).
+		if box, creating, cerr := s.creatingSandbox(ctx, ws, sandboxID, err); cerr != nil || creating {
+			if cerr != nil {
+				return Snapshot{}, cerr
+			}
+			return Snapshot{}, snapshotSourceNotRunning(box.ID, box.Status)
+		}
 		box, endedErr := s.orEnded(ctx, ws, sandboxID, err)
 		if endedErr != nil {
 			return Snapshot{}, endedErr
