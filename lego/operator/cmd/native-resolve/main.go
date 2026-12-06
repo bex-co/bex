@@ -31,7 +31,9 @@ limitations under the License.
 // /native-init there for the build (w8/m88). With BEX_NATIVE_CACHE_TRANSFER
 // naming a file cache-restore left, it leaves its narration in
 // /native/narration for the buildkit phase to print after the cache's line
-// (w8/429, build.SayNativeNarration).
+// (w8/429, build.SayNativeNarration). With BEX_NATIVE_QUIET_DEFAULT_NODE=1 it
+// omits the unpinned default Node.js version and docs lines, matching Render's
+// no-build static site logs (w6/231).
 package main
 
 import (
@@ -50,9 +52,10 @@ import (
 func main() {
 	created, _ := time.Parse(time.RFC3339, os.Getenv(build.NativeServiceCreatedEnv))
 	projectDir := cmp.Or(os.Getenv(build.NativeProjectDirEnv), build.NativeWorkdir)
+	quietDefaultNode := os.Getenv(build.NativeQuietDefaultNodeEnv) == "1"
 	var narration strings.Builder
 	code := run(created, time.Now(), os.Getenv("BEX_NATIVE_RUNTIME"), os.Getenv("BEX_NATIVE_SOURCE_DIR"), projectDir,
-		"/native/render-env", "/native/Dockerfile", &narration, os.Stderr)
+		"/native/render-env", "/native/Dockerfile", quietDefaultNode, &narration, os.Stderr)
 	var staged error
 	if dest := os.Getenv(build.NativeInitEnv); code == 0 && dest != "" {
 		if staged = build.StageNativeInit(build.NativeInitBinary, dest); staged != nil {
@@ -72,7 +75,7 @@ func main() {
 var exactImages build.ExactImageResolver = build.NewDockerHubResolver()
 
 func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerfile string,
-	stdout, stderr io.Writer) int {
+	quietDefaultNode bool, stdout, stderr io.Writer) int {
 	choices, err := build.ResolveNativeBuildExact(context.Background(), exactImages, created, runtime,
 		bundle, dockerfile, sourceDir)
 	var unsupported *build.UnsupportedVersionError
@@ -84,8 +87,6 @@ func run(created, now time.Time, runtime, sourceDir, projectDir, bundle, dockerf
 		_, _ = fmt.Fprintf(stderr, "native-resolve: %v\n", err)
 		return 1
 	}
-	for _, choice := range choices {
-		_, _ = fmt.Fprintln(stdout, choice.NarrationIn(projectDir, now))
-	}
+	_, _ = io.WriteString(stdout, build.NarrateNativeChoices(choices, projectDir, now, quietDefaultNode))
 	return 0
 }

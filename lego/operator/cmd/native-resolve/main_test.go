@@ -95,7 +95,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	write("3.11.9")
 	var out, errOut bytes.Buffer
 	if code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile,
-		&out, &errOut); code != 0 {
+		false, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const wantPython = "==> Using Python version 3.11.9 via environment variable PYTHON_VERSION\n" +
@@ -112,7 +112,7 @@ func TestRunNarratesOrRefusesAsTenantError(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	code := run(time.Time{}, time.Time{}, "python", dir, build.NativeWorkdir, bundle, dockerfile,
-		&out, &errOut)
+		false, &out, &errOut)
 	if code != build.ExitTenantError {
 		t.Fatalf("unsupported exit = %d, want ExitTenantError", code)
 	}
@@ -141,7 +141,7 @@ func TestRunNarratesAnOptedInBun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut)
+	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, false, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -169,7 +169,8 @@ func TestRunNamesAVersionFileUnderTheProjectDir(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	projectDir := build.NativeWorkdir + "/apps/web"
-	if code := run(time.Time{}, time.Time{}, "node", dir, projectDir, bundle, dockerfile, &out, &errOut); code != 0 {
+	if code := run(time.Time{}, time.Time{}, "node", dir, projectDir, bundle, dockerfile,
+		false, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	const want = rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/apps/web/.nvmrc" +
@@ -196,7 +197,7 @@ func TestRunEchoesANodeRangeBeforeItsVersion(t *testing.T) {
 		}
 	}
 	var out, errOut bytes.Buffer
-	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut)
+	code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile, false, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
@@ -248,11 +249,120 @@ func TestRunWarnsOfANodeReleasePastItsEndOfLife(t *testing.T) {
 				}
 			}
 			var out, errOut bytes.Buffer
-			if code := run(time.Time{}, built, "node", dir, build.NativeWorkdir, bundle, dockerfile, &out, &errOut); code != 0 {
+			if code := run(time.Time{}, built, "node", dir, build.NativeWorkdir, bundle, dockerfile,
+				false, &out, &errOut); code != 0 {
 				t.Fatalf("exit %d: %s", code, errOut.String())
 			}
 			if got := strings.TrimSpace(out.String()); got != tc.want {
 				t.Errorf("narration = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// w6/231: an unpinned no-build static site (BEX_NATIVE_QUIET_DEFAULT_NODE=1)
+// omits the default Node.js version and docs lines, matching Render's
+// Anaxagorius/S.I.R.E.#24 and Ali5829511/N-M#17/#19/#22, while preserving them
+// whenever Node is explicitly pinned (NODE_VERSION, .node-version, .nvmrc,
+// package.json engines.node) or quiet is off, and preserving companion lines.
+func TestRunOmitsDefaultNodeNarrationWhenQuiet(t *testing.T) {
+	base := "# syntax=docker/dockerfile:1.7\n" +
+		"FROM node:24-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623\n" +
+		"RUN true\n"
+	const docs = rendersOpen + "Docs on specifying a Node.js version: https://render.com/docs/node-version" + rendersClose
+
+	for _, tc := range []struct {
+		name      string
+		quiet     bool
+		env       map[string]string
+		files     map[string]string
+		wantExact string
+		wantHas   []string
+	}{
+		{
+			name:      "unpinned package.json with quiet suppresses default Node lines",
+			quiet:     true,
+			files:     map[string]string{"package.json": `{"name":"site","dependencies":{"react":"^19.0.0"}}`},
+			wantExact: "",
+		},
+		{
+			name:  "unpinned package.json without quiet keeps default Node lines",
+			quiet: false,
+			files: map[string]string{"package.json": `{"name":"site"}`},
+			wantExact: rendersOpen + "Using Node.js version 24.22.3 (default)" + rendersClose + "\n" +
+				docs + "\n",
+		},
+		{
+			name:  "NODE_VERSION pin stays narrated under quiet",
+			quiet: true,
+			env:   map[string]string{"NODE_VERSION": "22"},
+			files: map[string]string{"package.json": `{"name":"site"}`},
+			wantExact: rendersOpen +
+				"Using Node.js version 22.23.5 via environment variable NODE_VERSION" +
+				rendersClose + "\n" + docs + "\n",
+		},
+		{
+			name:  ".nvmrc pin stays narrated under quiet",
+			quiet: true,
+			files: map[string]string{"package.json": `{"name":"site"}`, ".nvmrc": "22\n"},
+			wantExact: rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/.nvmrc" + rendersClose + "\n" +
+				docs + "\n",
+		},
+		{
+			name:  "package.json engines.node stays narrated under quiet",
+			quiet: true,
+			files: map[string]string{"package.json": `{"engines":{"node":">=22.12.0 <23"}}`},
+			wantExact: "==> Requesting Node.js version >=22.12.0 <23\n" +
+				rendersOpen + "Using Node.js version 22.23.5 via /opt/render/project/src/package.json" + rendersClose + "\n" +
+				docs + "\n",
+		},
+		{
+			name:  "unpinned Node with bun.lock omits Node but keeps Bun narration",
+			quiet: true,
+			files: map[string]string{"package.json": `{"name":"site"}`, "bun.lock": "{}\n"},
+			wantHas: []string{
+				"==> Using Bun version ",
+				"==> Docs on specifying a Bun version: https://render.com/docs/bun-version",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dockerfile, bundle := filepath.Join(dir, "Dockerfile"), filepath.Join(dir, "render-env")
+			if err := os.WriteFile(dockerfile, []byte(base), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var envBuf strings.Builder
+			for k, v := range tc.env {
+				envBuf.WriteString(k + "=" + base64.StdEncoding.EncodeToString([]byte(v)) + "\n")
+			}
+			if err := os.WriteFile(bundle, []byte(envBuf.String()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for name, content := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out, errOut bytes.Buffer
+			if code := run(time.Time{}, time.Time{}, "node", dir, build.NativeWorkdir, bundle, dockerfile,
+				tc.quiet, &out, &errOut); code != 0 {
+				t.Fatalf("exit %d: %s", code, errOut.String())
+			}
+			if tc.wantHas != nil {
+				got := out.String()
+				if strings.Contains(got, "Node.js") {
+					t.Errorf("unexpected Node.js narration:\n%q", got)
+				}
+				for _, want := range tc.wantHas {
+					if !strings.Contains(got, want) {
+						t.Errorf("narration %q missing %q", got, want)
+					}
+				}
+				return
+			}
+			if got := out.String(); got != tc.wantExact {
+				t.Errorf("narration = %q, want %q", got, tc.wantExact)
 			}
 		})
 	}

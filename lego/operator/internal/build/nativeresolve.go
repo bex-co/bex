@@ -65,6 +65,15 @@ const (
 	// NativeNarrationFile is where the resolve phase leaves its narration
 	// for nativeLogDisplay to print after the cache's line.
 	NativeNarrationFile = "/native/narration"
+	// NativeQuietDefaultNodeEnv tells /native-resolve to omit the default
+	// Node.js version and docs lines when nothing explicitly pinned Node
+	// (w6/231): Render omits them on an unpinned no-build static site
+	// (Anaxagorius/S.I.R.E.#24, Ali5829511/N-M#17/#19/#22) while still
+	// printing them on static sites with a build command
+	// (Dmengine/multivendorBackendAPI#16, yashsaini0759/propertclinic#4/#5,
+	// dukens11-create/Flupflap#8/#9) and on non-static Node services with no
+	// build command (nickmora38-blip/My-CRM#24).
+	NativeQuietDefaultNodeEnv = "BEX_NATIVE_QUIET_DEFAULT_NODE"
 )
 
 // SayNativeNarration ends the resolve phase's narration: it prints it to
@@ -461,6 +470,14 @@ func rewriteNativeBase(dockerfile, defaultImage, image string) (string, error) {
 	return strings.Replace(dockerfile, "\n"+want, "\nFROM "+image+"\n", 1), nil
 }
 
+// quietDefaultNodeNarration reports whether o's resolve phase omits the
+// default Node.js version and docs lines when no explicit Node version signal
+// is present (w6/231): only a static site on the Node toolchain with no build
+// command.
+func quietDefaultNodeNarration(o Options) bool {
+	return o.StaticSite && nativeRuntime(o) == nativeNodeRuntime && strings.TrimSpace(o.BuildCommand) == ""
+}
+
 // nativeVersionResolver is the resolve phase's container: bex's own image,
 // the preparer's non-root identity (it rewrites the 0600 Dockerfile the
 // preparer wrote), the checkout read-only, no service account token. On a
@@ -477,6 +494,9 @@ func nativeVersionResolver(o Options) corev1.Container {
 	}
 	if nativeServingInit(o) {
 		env = append(env, corev1.EnvVar{Name: NativeInitEnv, Value: nativeInitDir + "/" + nativeInitFile})
+	}
+	if quietDefaultNodeNarration(o) {
+		env = append(env, corev1.EnvVar{Name: NativeQuietDefaultNodeEnv, Value: "1"})
 	}
 	mounts := []corev1.VolumeMount{
 		{Name: "native-build", MountPath: "/native"},

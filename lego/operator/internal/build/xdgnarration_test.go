@@ -332,3 +332,108 @@ func TestTheResolvePhaseSeesOnlyWhetherTheCacheWasRestored(t *testing.T) {
 		}
 	}
 }
+
+// w6/231: a handed-over static site with no build command and no explicit Node
+// version pin logs `==> Installing dependencies with npm...` directly after
+// `==> Checking out commit … in branch main` (or after `==> Downloaded …` when
+// cached), with no Node.js version or docs lines, matching Render's
+// Anaxagorius/S.I.R.E.#24 and Ali5829511/N-M#17/#19/#22. A static site with a
+// build command, or a no-build static site with an explicit Node pin, keeps
+// the Node.js version and docs lines.
+func TestNoBuildStaticSiteOmitsDefaultNodeLinesBetweenCheckoutAndInstall(t *testing.T) {
+	repo, head := cloneFixture(t)
+	install := []string{"==> Installing dependencies with npm...", "added 3 packages, and audited 4 packages in 1s"}
+
+	runCase := func(t *testing.T, o Options, env map[string]string, warm bool) []string {
+		t.Helper()
+		cache := newCacheScriptRig(t)
+		spec := s3Spec(o)
+		if warm {
+			cache.writeLayout(cache.out)
+			writeFile(t, filepath.Join(cache.xout, xdgCacheObject), "archive bytes")
+			if out, err := cache.run(cachePhaseIn(&spec, cacheSavePhase)); err != nil {
+				t.Fatalf("cache-save: %v\n%s", err, out)
+			}
+		}
+		choice, err := ResolveNativeVersion(nativeRuntime(o), env, func(string) ([]byte, bool) { return nil, false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolver := containerByName(spec.InitContainers, nativeResolveContainer)
+		quiet := envValue(resolver.Env, NativeQuietDefaultNodeEnv) == "1"
+		narration := NarrateNativeChoices([]NativeChoice{choice}, NativeWorkdir, time.Time{}, quiet)
+		var transcript string
+		if strings.TrimSpace(o.BuildCommand) == "" {
+			transcript = nativeRunTranscript(o, install, "DONE")
+		} else {
+			transcript = nativeRunTranscript(o, append(append([]string{}, install...), "built"), "DONE")
+		}
+		log, exit := nativePodLog(t, o, cache, narration, transcript)
+		if exit != 0 {
+			t.Fatalf("exit %d:\n%s", exit, log)
+		}
+		return arrowLines(log)
+	}
+
+	// Cold unpinned no-build static site: Cloning → Checking out → Installing → Empty build → Uploading.
+	noBuild := cachedNativeOptions(repo)
+	noBuild.StaticSite, noBuild.Runtime, noBuild.BuildCommand, noBuild.StartCommand, noBuild.StaticPublishPath = true, "", "", "", "dist"
+	wantCold := []string{
+		"==> Cloning from file://" + repo,
+		"==> Checking out commit " + head + " in branch main",
+		"==> Installing dependencies with npm...",
+		"==> Empty build command; skipping build",
+		"==> Uploading build...",
+	}
+	if got := runCase(t, noBuild, nil, false); !slices.Equal(got, wantCold) {
+		t.Fatalf("cold unpinned no-build static site:\n got: %q\nwant: %q", got, wantCold)
+	}
+
+	// Warm (cached) unpinned no-build static site: still no Node.js lines after Downloaded.
+	gotWarm := runCase(t, noBuild, nil, true)
+	if len(gotWarm) != 7 || gotWarm[0] != "==> Downloading cache..." ||
+		gotWarm[1] != "==> Cloning from file://"+repo ||
+		gotWarm[2] != "==> Checking out commit "+head+" in branch main" ||
+		!strings.HasPrefix(gotWarm[3], "==> Downloaded ") ||
+		gotWarm[4] != "==> Installing dependencies with npm..." ||
+		gotWarm[5] != "==> Empty build command; skipping build" ||
+		gotWarm[6] != "==> Uploading build..." {
+		t.Fatalf("warm unpinned no-build static site:\n got: %q", gotWarm)
+	}
+
+	// Explicit Node pin on a no-build static site keeps the version and docs lines.
+	nodeVersion := func(line string) string {
+		l, _ := nativeToolchains[nativeNodeRuntime].find(line)
+		return l.version
+	}
+	gotPinned := runCase(t, noBuild, map[string]string{"NODE_VERSION": "22"}, false)
+	wantPinned := []string{
+		"==> Cloning from file://" + repo,
+		"==> Checking out commit " + head + " in branch main",
+		"==> Using Node.js version " + nodeVersion("22") + " via environment variable NODE_VERSION",
+		"==> Docs on specifying a Node.js version: https://render.com/docs/node-version",
+		"==> Installing dependencies with npm...",
+		"==> Empty build command; skipping build",
+		"==> Uploading build...",
+	}
+	if !slices.Equal(gotPinned, wantPinned) {
+		t.Fatalf("pinned no-build static site:\n got: %q\nwant: %q", gotPinned, wantPinned)
+	}
+
+	// Static site WITH a build command keeps the default Node.js version and docs lines.
+	withBuild := noBuild
+	withBuild.BuildCommand = "npm run build"
+	gotWithBuild := runCase(t, withBuild, nil, false)
+	wantWithBuild := []string{
+		"==> Cloning from file://" + repo,
+		"==> Checking out commit " + head + " in branch main",
+		"==> Using Node.js version " + nodeVersion("24") + " (default)",
+		"==> Docs on specifying a Node.js version: https://render.com/docs/node-version",
+		"==> Running build command 'npm run build'...",
+		"==> Installing dependencies with npm...",
+		"==> Uploading build...",
+	}
+	if !slices.Equal(gotWithBuild, wantWithBuild) {
+		t.Fatalf("static site with build command:\n got: %q\nwant: %q", gotWithBuild, wantWithBuild)
+	}
+}

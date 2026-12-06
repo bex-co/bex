@@ -124,6 +124,30 @@ func (c NativeChoice) NarrationIn(dir string, now time.Time) string {
 	return strings.Join(lines, "\n")
 }
 
+// NarrateNativeChoices formats the resolved toolchain choices for the build
+// log, each terminated by a newline. When quietDefaultNode is true
+// (NativeQuietDefaultNodeEnv, w6/231), an unpinned default Node.js choice with
+// no build-time fallback note is omitted so a no-build static site logs
+// `==> Installing dependencies with npm...` directly after checkout, as
+// Render's does, while explicit Node pins, companions (Bun, Gemfile Ruby) and
+// fallback notes stay.
+func NarrateNativeChoices(choices []NativeChoice, dir string, now time.Time, quietDefaultNode bool) string {
+	var b strings.Builder
+	for _, choice := range choices {
+		if quietDefaultNode && choice.isUnpinnedDefaultNode() {
+			continue
+		}
+		b.WriteString(choice.NarrationIn(dir, now))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (c NativeChoice) isUnpinnedDefaultNode() bool {
+	return c.Label == nativeToolchains[nativeNodeRuntime].label &&
+		c.Source == "" && c.declined == "" && c.requested == "" && c.note == ""
+}
+
 // StartLines is the version line and its docs line, without any Node request
 // prefix, end-of-life lines or build-time resolution note: what a native Node
 // service's Bun companion writes at each instance start, before `==> Running

@@ -1448,3 +1448,81 @@ func TestElixirOTPTable(t *testing.T) {
 		}
 	}
 }
+
+// w6/231: Render omits the default Node.js version lines only on an unpinned
+// no-build static site (Anaxagorius/S.I.R.E.#24, Ali5829511/N-M#17/#19/#22),
+// while static sites with a build command (Flupflap#8/#9, propertclinic#4/#5,
+// multivendorBackendAPI#16) and non-static Node services with no build command
+// (My-CRM#24) keep them.
+func TestNativeResolverQuietDefaultNodeOnlyOnNoBuildNodeStaticSite(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		mutate    func(*Options)
+		wantQuiet bool
+	}{
+		{
+			name: "handed-over static site with no build command",
+			mutate: func(o *Options) {
+				o.StaticSite, o.Runtime, o.BuildCommand, o.StartCommand = true, "", "", ""
+			},
+			wantQuiet: true,
+		},
+		{
+			name: "static site with blank build command",
+			mutate: func(o *Options) {
+				o.StaticSite, o.Runtime, o.BuildCommand, o.StartCommand = true, "", "  \t\n", ""
+			},
+			wantQuiet: true,
+		},
+		{
+			name: "static site with explicit node runtime and no build command",
+			mutate: func(o *Options) {
+				o.StaticSite, o.Runtime, o.BuildCommand, o.StartCommand = true, nativeNodeRuntime, "", ""
+			},
+			wantQuiet: true,
+		},
+		{
+			name: "static site with build command keeps default Node lines",
+			mutate: func(o *Options) {
+				o.StaticSite, o.Runtime, o.BuildCommand, o.StartCommand = true, "", "npm run build", ""
+			},
+			wantQuiet: false,
+		},
+		{
+			name: "non-static Node service with empty build command keeps default Node lines",
+			mutate: func(o *Options) {
+				o.StaticSite, o.Runtime, o.BuildCommand = false, nativeNodeRuntime, ""
+			},
+			wantQuiet: false,
+		},
+		{
+			name: "static site with Python runtime and empty build command",
+			mutate: func(o *Options) {
+				o.StaticSite, o.Runtime, o.BuildCommand, o.StartCommand = true, nativePythonRuntime, "", ""
+			},
+			wantQuiet: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := nativeInitOptions()
+			tc.mutate(&o)
+			c := nativeVersionResolver(o)
+			got := envValue(c.Env, NativeQuietDefaultNodeEnv) == "1"
+			if got != tc.wantQuiet {
+				t.Errorf("%s=%q (quiet=%v), want quiet=%v", NativeQuietDefaultNodeEnv, envValue(c.Env, NativeQuietDefaultNodeEnv), got, tc.wantQuiet)
+			}
+		})
+	}
+
+	// A build-time fallback note on a default Node choice is never silently
+	// dropped even when quietDefaultNode is true.
+	fallback := NativeChoice{
+		Label:       "Node",
+		Line:        "24",
+		lineVersion: "24.22.3",
+		note:        "==> No official image node:24.22.1-bookworm; using the reviewed Node 24 image",
+	}
+	if got := NarrateNativeChoices([]NativeChoice{fallback}, NativeWorkdir, time.Time{}, true); !strings.Contains(got, fallback.note) {
+		t.Errorf("fallback note was dropped under quietDefaultNode: %q", got)
+	}
+}
