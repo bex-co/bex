@@ -1,6 +1,6 @@
 # w6 · m809 — A Key Value's internal URL accepts any password until internal authentication is required, as on Render
 
-**Worker:** worker6 **Goal:** a client that sends any password on a Key Value store's internal URL connects, as Render documents, until the store requires internal authentication, after which a wrong password is refused as before. **Status:** todo (t001, t003, t004 done; t002 ADR updates written, production check pending pin)
+**Worker:** worker6 **Goal:** a client that sends any password on a Key Value store's internal URL connects, as Render documents, until the store requires internal authentication, after which a wrong password is refused as before. **Status:** blocked (t001, t003, t004 done in `bca1a60faa`; t002 ADR updates written, production check waiting on pin must carry `bca1a60faa`)
 
 ## Tasks (in order)
 
@@ -30,7 +30,7 @@
   - **What the proxy does:** in `InjectAuth` mode (`lego/operator/internal/kvinternalauth/proxy.go:104`, the mode of every store without internal authentication), `connect` sends `AUTH default <pw>` upstream itself (`:438`). `proxy` (`:593`) then copies the client's bytes unchanged, so the client's own `AUTH` reaches Valkey.
   - **What Valkey answers:** Valkey refuses a wrong one. Checked 2026-12-06 against `valkey/valkey:8` with a password set: after a correct `AUTH default`, `AUTH wrongpw`, `AUTH default x` and `HELLO 3 AUTH default x` each answered `-WRONGPASS invalid username-password pair or user is disabled.`. Most client libraries treat that as a failed connection.
   - **What the records say:** ADR021:57 and the ADR018 row `docs/ADR018/other-datastores-storage.md:17` record this as "explicit wrong-password AUTH is still checked by Valkey" inside a ✅ row. That is not a signed-off divergence.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Applications carrying a placeholder or stale password in their Redis URL connect on Render's internal URL and fail on bex's.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Applications carrying a placeholder or stale password in their Redis URL connect on Render's internal URL and fail on bex's.
 - **Expected outcome:** such an application connects on bex as on Render, while a store whose owner enabled internal authentication keeps refusing wrong passwords.
 - **Why now:** the parity ledger marks Key Value ✅ while recording this difference as expected behaviour, so nothing would schedule it. The value is narrow (clients with the right password already connect), which is why the proxy change is scoped to a connection's opening commands.
 - **Render parity task omitted:** the change is in the connection proxy; no REST, GraphQL, MCP or dashboard surface changes.
