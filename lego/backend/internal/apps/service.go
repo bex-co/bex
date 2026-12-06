@@ -251,6 +251,13 @@ type Service struct {
 	// waits (w8/387, w8/390); true means it waits and the App is left alone.
 	// nil (tests, store off) => the push writes through.
 	DeferNewCommit func(ctx context.Context, a *appv1alpha1.App, commit store.CommitInfo) (bool, error)
+	// ServiceDeployRate is Render's deploy row, ten a minute per service,
+	// keyed by canonical service id. The composition root wires the same
+	// limiter deploys.Service spends (its ServiceDeployRate) and the deploy
+	// hook spends, so REST, MCP and the hook share one budget however the
+	// caller spells the service. Nil (tests, rate limiting off) settles
+	// nothing.
+	ServiceDeployRate *core.KeyedRateLimiter[string]
 	// Blueprints, when set (the control-plane store is wired), persists blueprint
 	// rows (w2/m15): auto-upserted on every repo-backed deploy, and queried by the
 	// list/sync verbs. nil => list/sync return ErrBlueprintsUnavailable; validate
@@ -6646,6 +6653,12 @@ func (s *Service) suspend(ctx context.Context, name string) (view AppView, chang
 	if err != nil {
 		return AppView{}, false, err
 	}
+	// Settle the limiter's spelling spend onto the service's canonical bucket
+	// (core.SettleDeployRowSpend): a name-spelled suspend shares the ten a
+	// minute with every other spelling and surface.
+	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), name, core.AppPublicID(a)); err != nil {
+		return AppView{}, false, err
+	}
 	if err := s.requireUnprotected(ctx, a, "suspend"); err != nil {
 		return AppView{}, false, err
 	}
@@ -6711,6 +6724,12 @@ func (s *Service) resumeService(ctx context.Context, name string, api bool) (App
 	// never moved.
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
 	if err != nil {
+		return AppView{}, err
+	}
+	// Settle the limiter's spelling spend onto the service's canonical bucket
+	// (core.SettleDeployRowSpend): a name-spelled resume shares the ten a
+	// minute with every other spelling and surface.
+	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), name, core.AppPublicID(a)); err != nil {
 		return AppView{}, err
 	}
 	if err := s.requireUnprotected(ctx, a, "resume"); err != nil {

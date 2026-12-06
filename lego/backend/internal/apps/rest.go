@@ -493,7 +493,7 @@ func (s *Service) linkBuildSourcePatch(w http.ResponseWriter, r *http.Request, r
 			return
 		}
 	}
-	app, err := s.LinkBuildSource(r.Context(), r.PathValue("id"), buildSourceID, startCommand, dryRun)
+	app, err := s.LinkBuildSource(core.WithSettleDeployRow(r.Context()), r.PathValue("id"), buildSourceID, startCommand, dryRun)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
@@ -1052,6 +1052,7 @@ func (s *Service) registerServiceRoutes(mux *http.ServeMux) {
 	// (Resume under Render's API rules, w5/m776).
 	mux.HandleFunc("POST "+servicesBase+"/{id}/resume", core.HandleNoBody(http.StatusAccepted, func(r *http.Request) error {
 		ctx, _ := withAPIRules(confirmed(r))
+		ctx = core.WithSettleDeployRow(ctx)
 		_, err := s.Resume(ctx, r.PathValue("id"))
 		return err
 	}))
@@ -1088,6 +1089,7 @@ func confirmed(r *http.Request) context.Context {
 // #291, w5/m776).
 func (s *Service) restSuspend(w http.ResponseWriter, r *http.Request) {
 	ctx, changed := withAPIRules(confirmed(r))
+	ctx = core.WithSettleDeployRow(ctx)
 	if _, err := s.Suspend(ctx, r.PathValue("id")); err != nil {
 		core.WriteErr(w, err)
 		return
@@ -1287,7 +1289,7 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 	// delete and suspend routes already take, and a harmless no-op for the
 	// rest of the table. A dry-run is the same patch stopped before its first
 	// write (w5/m116), so it meets the same guards.
-	ctx := core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))
+	ctx := core.WithSettleDeployRow(core.WithConfirm(r.Context(), r.URL.Query().Get("confirm")))
 	apply := s.ApplyServicePatch
 	if f.dryRun {
 		apply = s.ApplyServicePatchDryRun

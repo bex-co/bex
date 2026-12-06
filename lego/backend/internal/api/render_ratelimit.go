@@ -176,11 +176,11 @@ func (l *RenderRateLimits) ServiceDeploys() *core.KeyedRateLimiter[string] {
 	return l.rows[renderRowDeploy]
 }
 
-// renderLimited reports whether a caller's requests take Render's rows: every
-// authenticated caller but a Kratos session, the dashboard's browser.
+// renderLimited reports whether a caller's requests take Render's rows:
+// core.RenderLimitedCaller, shared with the verb settle so the middleware
+// classification and the settle can never disagree.
 func renderLimited(ctx context.Context) bool {
-	id, ok := core.IdentityFrom(ctx)
-	return ok && id.Subject != "" && id.Method != core.MethodSession
+	return core.RenderLimitedCaller(ctx)
 }
 
 // buckets are what one request of row spends: that row's bucket alone. The
@@ -259,6 +259,13 @@ func (s *Server) LimitRenderOperations() {
 	}
 	if s.Deploys != nil {
 		s.Deploys.ServiceDeployRate = s.RenderRateLimits.ServiceDeploys()
+	}
+	// The suspend, resume and update verbs settle name spellings onto the
+	// same per-service bucket the trigger verb and the deploy hook spend, so
+	// apps verbs share the limiter instance (w22/042 limits deploys per
+	// service, however the caller spells it).
+	if s.Apps != nil {
+		s.Apps.ServiceDeployRate = s.RenderRateLimits.ServiceDeploys()
 	}
 }
 

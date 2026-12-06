@@ -230,6 +230,128 @@ func TestADeployHookSharesItsServicesDeployRow(t *testing.T) {
 	}
 }
 
+// renderNamedWorkspaceRateServer is renderRateServer with the service in its
+// workspace's own namespace, as store-managed Apps are: MCP calls name their
+// workspace, and the named resolution path only looks in that namespace, so a
+// name-spelled MCP tool needs the production layout to resolve. REST resolves
+// the same App with or without a named workspace.
+func renderNamedWorkspaceRateServer(t *testing.T) (*Server, http.Handler) {
+	t.Helper()
+	app := sampleApp("web")
+	app.Namespace = "tea-a"
+	app.Labels = map[string]string{store.LabelAppID: "srv-web", core.LabelTenant: "tea-a"}
+	workspace := fakeWorkspace{"key-a": "tea-a", "key-b": "tea-a", "key-c": "tea-a", "identity-1": "tea-a"}
+	srv := NewServer(&core.Base{
+		Client: fakeClient(app), Namespace: "default", Workspace: workspace, Authz: &fakeChecker{allow: true},
+	}, Deps{DeployStore: deployHookStore{}})
+	srv.HydraAdminURL = rateKeysHydra(t)
+	srv.KratosURL = fakeKratos(t).URL
+	srv.RateLimiter = NewRateLimiter(500, 0)
+	srv.RateLimiter.Workspace = workspace
+	srv.LimitRenderOperations()
+	srv.RenderRateLimits.Keys = rateKeyCreators
+	return srv, buildHandler(t, srv)
+}
+
+// Render's deploy row is one bucket per service, not per spelling or surface:
+// bex addresses services by name as well as by srv- id (a bex extension;
+// Render takes ids only), so the row must settle every spelling onto the
+// service's canonical id. Otherwise the same service spends one ten-a-minute
+// bucket per spelling, and REST, MCP and the deploy hook disagree about when
+// the service is out of budget.
+func TestDeployRowSettlesEverySpellingOntoTheServicesBucket(t *testing.T) {
+	srv, h := renderNamedWorkspaceRateServer(t)
+	// Five deploys by id and five by name spend the service's ten; none is
+	// refused, whatever non-429 the trigger itself answers on the fixture.
+	if n := limited(t, h, 5, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`); n != 0 {
+		t.Fatalf("%d of 5 id-spelled deploys were rate limited", n)
+	}
+	if n := limited(t, h, 5, http.MethodPost, "/v1/services/web/deploys", "token-a", `{}`); n != 0 {
+		t.Fatalf("%d of 5 name-spelled deploys were rate limited", n)
+	}
+	// The eleventh, by name, is refused: its spelling's bucket still has
+	// room, the service's does not. Its refusal carries Retry-After, as the
+	// limiter's own 429s do.
+	rec := do(t, h, http.MethodPost, "/v1/services/web/deploys", "token-a", `{}`)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("11th deploy (name-spelled) = %d, want 429: the name spent its own bucket, not the service's", rec.Code)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("11th deploy (name-spelled) carries no Retry-After")
+	}
+	if !strings.Contains(rec.Body.String(), "rate limit exceeded") {
+		t.Fatalf("11th deploy (name-spelled) body = %q, want the rate-limit message", rec.Body.String())
+	}
+	// The id spelling is refused too, and so is the deploy hook: it spends
+	// the service's bucket directly.
+	if got := do(t, h, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`).Code; got != http.StatusTooManyRequests {
+		t.Fatalf("11th deploy (id-spelled) = %d, want 429", got)
+	}
+	owner := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-1", Method: core.MethodSession})
+	hook, err := srv.Deploys.GetDeployHook(owner, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := do(t, h, http.MethodPost, hook.URL, "", "").Code; got != http.StatusTooManyRequests {
+		t.Fatalf("deploy hook after 10 mixed-spelling REST deploys = %d, want the hook's 429 on the service's bucket", got)
+	}
+	// The MCP trigger spends the same bucket in both spellings: its row is
+	// the row of the REST request it maps to.
+	for _, serviceID := range []string{"web", "srv-web"} {
+		deploy := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"trigger_deploy","arguments":{"serviceId":%q,"workspaceId":"tea-a"}}}`, serviceID)
+		if body := mcpHTTPCall(t, h, "token-a", deploy).Body.String(); !strings.Contains(body, "rate_limited") {
+			t.Fatalf("MCP trigger_deploy %q of a service out of budget = %s, want a rate_limited tool error", serviceID, body)
+		}
+	}
+}
+
+// The same convergence holds for the suspend, resume and update rows and for
+// the MCP tools: every spelling and surface shares the service's bucket.
+func TestDeployRowSettlesSuspendResumeAndUpdateOntoTheServicesBucket(t *testing.T) {
+	_, h := renderNamedWorkspaceRateServer(t)
+	patch := `{"serviceDetails":{"plan":"free"}}`
+	// Five update-service dry-runs by id and five by name spend the ten. A
+	// dry-run writes nothing but meets the same guards, so it spends like the
+	// save it previews.
+	if n := limited(t, h, 5, http.MethodPatch, "/v1/services/srv-web?dryRun=true", "token-a", patch); n != 0 {
+		t.Fatalf("%d of 5 id-spelled dry-run patches were rate limited", n)
+	}
+	if n := limited(t, h, 5, http.MethodPatch, "/v1/services/web?dryRun=true", "token-a", patch); n != 0 {
+		t.Fatalf("%d of 5 name-spelled dry-run patches were rate limited", n)
+	}
+	if got := do(t, h, http.MethodPatch, "/v1/services/web?dryRun=true", "token-a", patch).Code; got != http.StatusTooManyRequests {
+		t.Fatalf("11th dry-run patch (name-spelled) = %d, want 429", got)
+	}
+	// A resume and a suspend by name are refused too: their spellings' buckets
+	// have room, the service's does not. The service still runs, so the resume
+	// would be a 400 (nothing to resume) and the suspend a 202, not a 429,
+	// while the service has budget left.
+	if got := do(t, h, http.MethodPost, "/v1/services/web/resume", "token-a", "").Code; got != http.StatusTooManyRequests {
+		t.Fatalf("name-spelled resume of a service out of budget = %d, want 429", got)
+	}
+	if got := do(t, h, http.MethodPost, "/v1/services/web/suspend", "token-a", "").Code; got != http.StatusTooManyRequests {
+		t.Fatalf("name-spelled suspend of a service out of budget = %d, want 429", got)
+	}
+	// The MCP suspend tool answers its rate_limited tool error, spending the
+	// same bucket its REST request spends.
+	if body := mcpHTTPCall(t, h, "token-a", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"suspend_service","arguments":{"serviceId":"web","workspaceId":"tea-a"}}}`).Body.String(); !strings.Contains(body, "rate_limited") {
+		t.Fatalf("name-spelled MCP suspend of a service out of budget = %s, want a rate_limited tool error", body)
+	}
+	// A dashboard session keeps the general budget even with a name spelling:
+	// the settle covers Render-surface callers (API keys) only, exactly the
+	// callers the limiter classifies into rows.
+	r := httptest.NewRequest(http.MethodPatch, "/v1/services/web?dryRun=true", strings.NewReader(patch))
+	r.Header.Set("Cookie", "ory_kratos_session=live")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code == http.StatusTooManyRequests {
+		t.Fatal("session name-spelled dry-run patch = 429, want the general budget: the settle is for Render-surface callers only")
+	}
+	if got := rec.Header().Get("RateLimit-Limit"); got != "500" {
+		t.Fatalf("session name-spelled dry-run patch RateLimit-Limit = %q, want the general 500", got)
+	}
+}
+
 // A dashboard session keeps the general budget on REST: Render's dashboard
 // does not use the public API, whose limits are for API keys.
 func TestADashboardSessionKeepsTheGeneralBudgetOnREST(t *testing.T) {

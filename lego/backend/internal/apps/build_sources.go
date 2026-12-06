@@ -359,6 +359,13 @@ func (s *Service) linkableService(ctx context.Context, name string) (*appv1alpha
 	if err != nil {
 		return nil, err
 	}
+	// Settle the limiter's spelling spend onto the service's canonical bucket
+	// (core.SettleDeployRowSpend): PATCH with a build source is the same
+	// update-service deploy row, so a name-spelled link shares the ten a
+	// minute with every other spelling and surface.
+	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), name, core.AppPublicID(a)); err != nil {
+		return nil, err
+	}
 	if err := s.requireUnprotected(ctx, a, "repoint"); err != nil {
 		return nil, err
 	}
