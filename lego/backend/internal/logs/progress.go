@@ -954,13 +954,14 @@ const (
 	deployingLine            = "==> Deploying..."
 	webConcurrencyLineFormat = "==> Setting WEB_CONCURRENCY=%d by default, based on available CPUs in the instance"
 	runningLineFormat        = "==> Running '%s'"
-	// w6/m772: Render's line at each restart of an instance during a deploy,
-	// after the exit's verdict and before the restarted run's `==> Running`
-	// (BirkeHealth/moc#15; aulak11238-eng/meovv#1, 0.5 s after the exit, a
-	// Dockerfile service with no `Running`; render-examples/
+	// w6/m772, w6/228: Render's line at each restart of an instance during a
+	// deploy, after the exit's verdict and before the restarted run's
+	// `==> Running` (BirkeHealth/moc#15; aulak11238-eng/meovv#1, 0.5 s after
+	// the exit, a Dockerfile service with no `Running`; render-examples/
 	// workflow-agents-workshop-ts#1). The id is the instance's public id,
-	// Render's `srv-…-<5 characters>`. No capture shows its colour codes, so
-	// it stays plain (w32/085).
+	// Render's `srv-…-<5 characters>`. Written in renderlog.PlatformWarning
+	// (yellow marker, bold text), as MichaelAbateTSU/TradeAgent's Render log
+	// API captures show.
 	instanceRestartedLineFormat = "==> Instance %s restarted"
 	// rolloutLineStep is how far a rollout line is held after the line before
 	// it when their moments do not order them.
@@ -1144,7 +1145,7 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 			}
 		}
 		if ev.isRestart {
-			add(ev.at, fmt.Sprintf(instanceRestartedLineFormat, ev.instance))
+			add(ev.at, styled(renderlog.PlatformWarning, fmt.Sprintf(instanceRestartedLineFormat, ev.instance)))
 		} else {
 			add(ev.at, runningLine(d.StartCommand))
 			startIdx++

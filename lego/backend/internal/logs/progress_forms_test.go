@@ -101,7 +101,12 @@ func formStory() []LogEntry {
 	envPort := scanning
 	envPort.ID, envPort.PortScanFound, envPort.PortScanFoundAt = "dep-envport", appv1alpha1.PortScanFoundEnvPort(8080), at(10)
 	exited := DeployProgress{ID: "dep-exited", Status: "update_failed", Image: "docker.io/library/node:22",
-		CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(30), ExitCode: code(1)}
+		CreatedAt: at(0), StartedAt: at(1), RolloutStartedAt: at(5),
+		AppStartedAt: []time.Time{at(6), at(12)},
+		AppRestarts:  []InstanceRestart{{At: at(12), Instance: restartInstance}},
+		FinishedAt:   at(30), ExitCode: code(1)}
+	exitedZero := DeployProgress{ID: "dep-exited0", Status: "update_failed", Image: "docker.io/library/node:22",
+		CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(30), ExitCode: code(0)}
 	stepExited := DeployProgress{ID: "dep-step", Status: deployStatusPreDeployFailed, Built: true,
 		CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(40),
 		PreDeploy: PreDeployRun{Status: "failed", StartedAt: at(20), FinishedAt: at(39), Command: "exit 3", ExitCode: code(3)}}
@@ -144,6 +149,7 @@ func formStory() []LogEntry {
 		{noHTTP, progressContext{}},
 		{envPort, progressContext{}},
 		{exited, progressContext{}},
+		{exitedZero, progressContext{}},
 		{stepExited, repo},
 		{stepTimedOut, repo},
 		{stepStartError, repo},
@@ -171,7 +177,7 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		shown string
 		form  renderlog.Form
 	}
-	step, success, failure, instance, shell, plain := renderlog.PlatformStep, renderlog.PlatformSuccess, renderlog.PlatformFailure, renderlog.Instance, renderlog.BuildShell, renderlog.Plain
+	step, success, warning, failure, instance, shell, plain := renderlog.PlatformStep, renderlog.PlatformSuccess, renderlog.PlatformWarning, renderlog.PlatformFailure, renderlog.Instance, renderlog.BuildShell, renderlog.Plain
 	want := []line{
 		{"==> Build queued", plain},
 		{"==> Deploy queued", plain},
@@ -200,6 +206,7 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		{"==> Setting WEB_CONCURRENCY=1 by default, based on available CPUs in the instance", step},
 		{"==> Running 'node main.js'", instance},
 		{"==> Running 'gunicorn app:app'", instance},
+		{"==> Instance " + restartInstance + " restarted", warning},
 		{portScanLine, plain},
 		{portScanLocalhostLine, plain},
 		{portScanNoHTTPLine, plain},
@@ -220,6 +227,7 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		{"==> Exited with status 1", failure},
 		{"==> Exited with status 3", failure},
 		{"==> Exited with status 128", failure},
+		{exitedEarlyLine, plain},
 		{timedOutLine, failure},
 		{buildFailedLine, plain},
 		{"==> Publish directory dist does not exist!", plain},
@@ -268,7 +276,7 @@ func TestRendersPlatformLinesByteForByte(t *testing.T) {
 	for _, capture := range []string{
 		rendersDeploying, rendersWebConc1, rendersLive, rendersURLBlank, rendersURLRule, rendersTimedOut,
 		rendersTroubleshoot, rendersPortTimeout, rendersPortDocs, rendersDetectedPort, rendersDetectedPortDocs,
-		rendersExited1, rendersRunningLine("node main.js"),
+		rendersExited1, restartedLine(restartInstance), rendersRunningLine("node main.js"),
 		rendersURLLine("https://hello.onbex.co + 1 more domain"),
 	} {
 		if !messages[capture] {

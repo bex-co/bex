@@ -642,6 +642,112 @@ func TestFirstExitVerdictReadsTheSameOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 }
 
+// w6/228: pins the exact Render log API bytes for `==> Instance <id>
+// restarted` (yellow marker, bold text, from MichaelAbateTSU/TradeAgent's
+// captures at 39b0a0d25d and b0c1f16ec8) across REST, GraphQL and MCP, while
+// `==> Application exited early` stays plain until a capture shows its codes.
+func TestRestartLineBytesMatchRendersCaptureOnRESTGraphQLAndMCP(t *testing.T) {
+	run1Start := firstAppStart
+	run1Exit := firstAppStart.Add(4 * time.Second)
+	run2Start := run1Exit.Add(2 * time.Second)
+	closedAt := run1Exit.Add(30 * time.Second)
+	code0 := int32(0)
+
+	const wantRestarted = "\x1b[0;33m\x1b[1m==> \x1b[0m\x1b[1mInstance " + restartInstance + " restarted\x1b[0m"
+	const wantExitedEarly = "==> Application exited early"
+
+	d := nativeRollout("update_failed")
+	d.FinishedAt = closedAt
+	d.InstanceAnnounces = true
+	d.AppStartedAt = []time.Time{run1Start, run2Start}
+	d.AppRestarts = []InstanceRestart{{At: run2Start, Instance: restartInstance}}
+	d.FirstExitAt, d.FirstExitCode = run1Exit, &code0
+	d.ExitCode = &code0
+
+	app := sampleApp("web")
+	app.Spec.Repo = rolloutRepo
+	svc := newService(nil, app, podFor("web", "web-1"))
+	svc.PodLogs, svc.PodLogsFollow = nil, nil
+	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{d}, nil }
+	start, end := rolloutCreated.Format(time.RFC3339), closedAt.Format(time.RFC3339)
+
+	type row struct{ id, ts, msg string }
+	extract := func(rows []row) []row {
+		var out []row
+		for _, r := range rows {
+			if r.msg == wantExitedEarly || r.msg == rendersTroubleshoot || r.msg == wantRestarted {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+
+	// REST
+	rec := serveREST(svc, http.MethodGet, "/v1/logs?resource=web&type=build&startTime="+start+"&endTime="+end)
+	var restEnv renderLogList
+	if err := json.Unmarshal(rec.Body.Bytes(), &restEnv); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	var restRows []row
+	for _, l := range restEnv.Logs {
+		restRows = append(restRows, row{l.ID, l.Timestamp, l.Message})
+	}
+	restGot := extract(restRows)
+	if len(restGot) != 3 ||
+		!slices.ContainsFunc(restGot, func(r row) bool { return r.msg == wantRestarted }) ||
+		!slices.ContainsFunc(restGot, func(r row) bool { return r.msg == wantExitedEarly }) {
+		t.Fatalf("REST lines = %+v, want literal %q and %q", restGot, wantRestarted, wantExitedEarly)
+	}
+	if got := displayText(wantRestarted); got != "==> Instance "+restartInstance+" restarted" {
+		t.Fatalf("displayText(%q) = %q", wantRestarted, got)
+	}
+
+	// GraphQL
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	data := runQuery(t, schema, `{ logs(resource:"web", type:"build", startTime:"`+start+`", endTime:"`+end+`") { logs { id timestamp message } } }`)
+	var gqlRows []row
+	for _, item := range data["logs"].(map[string]any)["logs"].([]any) {
+		m := item.(map[string]any)
+		gqlRows = append(gqlRows, row{m["id"].(string), m["timestamp"].(string), m["message"].(string)})
+	}
+	if gqlGot := extract(gqlRows); !slices.Equal(gqlGot, restGot) {
+		t.Fatalf("GraphQL lines %+v != REST %+v", gqlGot, restGot)
+	}
+
+	// MCP
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	serverT, clientT := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+		"resource": []string{"web"}, "type": []string{LogTypeBuild}, "startTime": start, "endTime": end,
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("list_logs: %v %+v", err, res)
+	}
+	var mcpEnv renderLogList
+	rendertest.DecodeMCPText(t, res, &mcpEnv)
+	var mcpRows []row
+	for _, l := range mcpEnv.Logs {
+		mcpRows = append(mcpRows, row{l.ID, l.Timestamp, l.Message})
+	}
+	if mcpGot := extract(mcpRows); !slices.Equal(mcpGot, restGot) {
+		t.Fatalf("MCP lines %+v != REST %+v", mcpGot, restGot)
+	}
+}
+
 // A first-exit verdict is the close's news: run 1 can exit long before a
 // crashlooping deploy settles, and a tail that attached after the exit (the
 // live tail opens at attach; a resume keeps its cursor) still shows the pair.

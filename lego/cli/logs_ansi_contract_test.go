@@ -31,14 +31,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// rendersForms are a `==>` line in each of the seven forms Render's log API
-// returns (w32/m576), byte for byte from public captures of it
+// rendersForms are a `==>` line in each of the eight captured forms Render's
+// log API returns (w32/m576, w6/228), byte for byte from public captures of it
 // (ivanseibel/tretta's `render logs -o json`, kush252/Sentry-AI's,
-// Ishan2036924/upmyrank-poc's). bex-api returns its own `==>` lines in the
-// same bytes; the CLI must show them as `render logs` does.
+// Ishan2036924/upmyrank-poc's, MichaelAbateTSU/TradeAgent's). bex-api returns
+// its own `==>` lines in the same bytes; the CLI must show them as `render
+// logs` does.
 var rendersForms = []string{
 	"\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1mDeploying...\x1b[0m",
 	"\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1mYour service is live 🎉\x1b[0m",
+	"\x1b[0;33m\x1b[1m==> \x1b[0m\x1b[1mInstance srv-dadn8son74is73apqcc0-l5w9b restarted\x1b[0m",
 	"\x1b[0;31m\x1b[1m==> Exited with status 1\x1b[0m",
 	"\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mDownloading cache...\x1b(B\x1b[m",
 	"\x1b[34;1m==>\x1b[0;22m \x1b[1mUploading build...\x1b[22m",

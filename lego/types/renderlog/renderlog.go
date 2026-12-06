@@ -17,13 +17,16 @@ limitations under the License.
 // Package renderlog holds the bytes Render's log writes its `==>` lines in
 // (w32/m576). Render's log API, its CLI's `-o json` and its MCP server's
 // list_logs return each of these lines with ANSI colour codes. Three Render
-// writers use eight forms between them: the platform's deploy narration, the
+// writers use nine forms between them: the platform's deploy narration, the
 // build's shell and runtime installer, and the native instance. Each form
 // but BuildRuntimeWarning is copied byte for byte from public captures of
 // Render's log API
 // (ivanseibel/tretta docs/work/reports/assets/T014-public/04b-render-logs.json
 // at b0f216c985, kush252/Sentry-AI investigation_data.jsonl at 13d4e291cc,
-// Ishan2036924/upmyrank-poc reports/smoke_v0207_1_r2_063029.json). bex's
+// Ishan2036924/upmyrank-poc reports/smoke_v0207_1_r2_063029.json,
+// MichaelAbateTSU/TradeAgent
+// research/results/render-incident-20260908-r5-recorder-startup-logs.json at
+// 39b0a0d25d and paper-sep11-event-startup-logs.json at b0c1f16ec8). bex's
 // control plane, build pod and native-init write the same bytes from here, so
 // they cannot drift apart.
 //
@@ -71,18 +74,20 @@ var (
 	// capture shows with their codes yet.
 	Plain = Form{Open: "==> "}
 
-	// The platform's deploy narration. A step and a success colour the marker
-	// and its space, reset, then bold the text: `==> Deploying...`, the
-	// WEB_CONCURRENCY line and the troubleshooting line are blue (tretta,
+	// The platform's deploy narration. A step, a success and a warning colour
+	// the marker and its space, reset, then bold the text: `==> Deploying...`,
+	// the WEB_CONCURRENCY line and the troubleshooting line are blue (tretta,
 	// Sentry-AI, upmyrank-poc); `==> Your service is live 🎉`, each line of
 	// the primary URL block, `==> Detected service running on port N` and its
 	// port docs line are green (tretta, Sentry-AI), the blank one
-	// `\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1m\x1b[0m`. A failure is the whole
-	// line in red and bold, no reset after the marker: `==> Exited with status
-	// 1`, the port scan's timeout and its docs line (Sentry-AI), `==> Timed
-	// Out` (upmyrank-poc).
+	// `\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1m\x1b[0m`; `==> Instance <id>
+	// restarted` is yellow (TradeAgent, w6/228). A failure is the whole line
+	// in red and bold, no reset after the marker: `==> Exited with status 1`,
+	// the port scan's timeout and its docs line (Sentry-AI), `==> Timed Out`
+	// (upmyrank-poc).
 	PlatformStep    = Form{Open: "\x1b[0;34m\x1b[1m==> \x1b[0m\x1b[1m", Close: "\x1b[0m"}
 	PlatformSuccess = Form{Open: "\x1b[0;32m\x1b[1m==> \x1b[0m\x1b[1m", Close: "\x1b[0m"}
+	PlatformWarning = Form{Open: "\x1b[0;33m\x1b[1m==> \x1b[0m\x1b[1m", Close: "\x1b[0m"}
 	PlatformFailure = Form{Open: "\x1b[0;31m\x1b[1m==> ", Close: "\x1b[0m"}
 
 	// The build's shell lines, as `tput setaf 4; tput bold` … `tput sgr0`

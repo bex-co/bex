@@ -209,8 +209,8 @@ func TestRestartLineReadsEachDeploysOwnRestarts(t *testing.T) {
 			restarted[e.Labels[logs.LabelBuild]] = append(restarted[e.Labels[logs.LabelBuild]], e.Message+" @ "+e.Timestamp)
 		}
 	}
-	wantNew := []string{"==> Instance srv-d4restart0000000000-mk74w restarted @ " + observed.Format(time.RFC3339Nano)}
-	wantLegacy := []string{"==> Instance srv-d4restart0000000000-7gvr2 restarted @ " + legacyRestart.Format(time.RFC3339Nano)}
+	wantNew := []string{renderlog.PlatformWarning.Line("Instance srv-d4restart0000000000-mk74w restarted") + " @ " + observed.Format(time.RFC3339Nano)}
+	wantLegacy := []string{renderlog.PlatformWarning.Line("Instance srv-d4restart0000000000-7gvr2 restarted") + " @ " + legacyRestart.Format(time.RFC3339Nano)}
 	if len(restarted) != 2 || !slices.Equal(restarted["dep-new"], wantNew) || !slices.Equal(restarted["dep-legacy"], wantLegacy) {
 		t.Fatalf("restart lines by deploy = %q, want dep-new=%q dep-legacy=%q", restarted, wantNew, wantLegacy)
 	}

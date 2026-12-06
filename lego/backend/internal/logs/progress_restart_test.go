@@ -34,10 +34,12 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
 
-// restartedLine is Render's line at a restart of instance (w6/m772), plain
-// until a capture of Render's log API shows its codes (w32/085).
+// restartedLine is Render's line at a restart of instance (w6/m772, w6/228),
+// copied byte for byte from MichaelAbateTSU/TradeAgent's Render log API
+// captures (render-incident-20260908-r5-recorder-startup-logs.json at
+// 39b0a0d25d, paper-sep11-event-startup-logs.json at b0c1f16ec8).
 func restartedLine(instance string) string {
-	return "==> Instance " + instance + " restarted"
+	return "\x1b[0;33m\x1b[1m==> \x1b[0m\x1b[1mInstance " + instance + " restarted\x1b[0m"
 }
 
 const restartInstance = "srv-d4restart0000000000-mk74w"
