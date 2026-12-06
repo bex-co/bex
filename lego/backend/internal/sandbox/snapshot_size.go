@@ -194,6 +194,21 @@ func (r *RegistryConfig) listTags(ctx context.Context, escapedRepo, repo string)
 	return tags.Tags, nil
 }
 
+// errSnapshotNotReady marks a snapshot repository that exists in the registry
+// with no snap-gen<N> tag yet (for example while a freeze-first commit/push is
+// still uploading, w3/m807).
+var errSnapshotNotReady = errors.New("registry: no snapshot image yet")
+
+// isSnapshotPending reports whether err indicates the sandbox's snapshot image
+// has not landed in the registry yet (404 repository or missing snap-gen tag).
+func isSnapshotPending(err error) bool {
+	if errors.Is(err, errSnapshotNotReady) {
+		return true
+	}
+	var re *registryError
+	return errors.As(err, &re) && re.status == http.StatusNotFound
+}
+
 // newestSnapshot is the repository of the sandbox whose substrate id is ref
 // and the tag of the newest image it committed.
 func (r *RegistryConfig) newestSnapshot(ctx context.Context, workspaceID, ref string) (string, string, error) {
@@ -207,7 +222,7 @@ func (r *RegistryConfig) newestSnapshot(ctx context.Context, workspaceID, ref st
 	}
 	tag, ok := newestSnapshotTag(tags)
 	if !ok {
-		return "", "", fmt.Errorf("registry: no snapshot image in %s yet", repo)
+		return "", "", fmt.Errorf("%w in %s", errSnapshotNotReady, repo)
 	}
 	return repo, tag, nil
 }

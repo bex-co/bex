@@ -126,6 +126,7 @@ generated = {
     ),
     "deploy/gitops/base/values/opensandbox-controller.values.yaml": (
         r"(?m)^(\s+tag: [^@\s]+@sha256:)[0-9a-f]{64}$",
+        r'(?m)^(\s+imageCommitterImage: "[^"@\s]+@sha256:)[0-9a-f]{64}"$',
     ),
     "lego/operator/config/api/deployment.yaml": (
         r"(?m)^(\s+value: ghcr.io/bex-co/bex-agent-sandbox)(?::[^@\s]+|@sha256:[0-9a-f]{64})$",

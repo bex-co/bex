@@ -313,7 +313,7 @@ func commandsFixture(t *testing.T) (*idleFixture, *fakeExecutions) {
 	f.os.add("os-1", "Running", f.now.Add(-time.Hour), "300", nil)
 	execs := &fakeExecutions{rows: []store.SandboxExecution{{
 		ID: "exe-1", WorkspaceID: "tea-a", SandboxID: "os-1", Type: ExecutionTypeRuns,
-		Operation: ConnectOperationStream, Command: "sleep 480", StartedAt: f.now.Add(-10 * time.Minute),
+		Operation: ConnectOperationStream, Command: "sleep 480", StartedAt: f.now.Add(-(executionStaleAfter + 5*time.Minute)),
 	}}}
 	f.svc.Executions = execs
 	return f, execs

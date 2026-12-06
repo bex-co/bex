@@ -55,6 +55,7 @@ env:
   OPENSANDBOX_IMAGE: ghcr.io/bex-co/opensandbox-server
   OPENSANDBOX_CONTROLLER_IMAGE: ghcr.io/bex-co/opensandbox-controller
   OPENSANDBOX_CONTROLLER_TAG: v0.2.0-bex-snapjobns-terminalpod
+  OPENSANDBOX_IMAGE_COMMITTER_TAG: image-committer-v0.1.0-bex-freezefirst
   AGENT_SANDBOX_IMAGE: ghcr.io/bex-co/bex-agent-sandbox
 
 jobs:
@@ -248,6 +249,7 @@ jobs:
       dashboard_digest: ${{ steps.build_dashboard.outputs.digest }}
       opensandbox_digest: ${{ steps.build_opensandbox.outputs.digest }}
       opensandbox_controller_digest: ${{ steps.build_opensandbox_controller.outputs.digest }}
+      opensandbox_image_committer_digest: ${{ steps.build_opensandbox_image_committer.outputs.digest }}
       agent_sandbox_digest: ${{ steps.build_agent_sandbox.outputs.digest }}
     steps:
       # Hosted runners ship ~25 GB of preinstalled toolchains this job never
@@ -461,6 +463,26 @@ jobs:
             ${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:${{ github.sha }}
             ${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:${{ env.OPENSANDBOX_CONTROLLER_TAG }}
 
+      # --- 1c''. build the freeze-first OpenSandbox image-committer (w3/m807) ---
+      # Cross-compiles the patched stdlib-only committer + verified nerdctl
+      # release onto pinned alpine:3.23 (multi-arch linux/amd64 + linux/arm64
+      # with no QEMU emulation). Published in the already-public
+      # opensandbox-controller package so sandbox nodes and dev-env pull it
+      # without credentials.
+      - id: build_opensandbox_image_committer
+        timeout-minutes: 30
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: deploy/opensandbox
+          file: deploy/opensandbox/image-committer.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          cache-from: type=registry,ref=${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:image-committer-buildcache
+          cache-to: type=registry,ref=${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:image-committer-buildcache,mode=max,ignore-error=true
+          tags: |
+            ${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:image-committer-${{ github.sha }}
+            ${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}:${{ env.OPENSANDBOX_IMAGE_COMMITTER_TAG }}
+
       # --- 1d. build the ADR047 agent sandbox template image (w3/m37) ---
       # The image carries a warm Go dependency cache for sessions that build
       # this repository (ADR105 § Until the AX42-1 arrives): the third-party
@@ -539,6 +561,7 @@ jobs:
             ${{ env.DASHBOARD_IMAGE }}@${{ steps.build_dashboard.outputs.digest }}
             ${{ env.OPENSANDBOX_IMAGE }}@${{ steps.build_opensandbox.outputs.digest }}
             ${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}@${{ steps.build_opensandbox_controller.outputs.digest }}
+            ${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}@${{ steps.build_opensandbox_image_committer.outputs.digest }}
             ${{ env.AGENT_SANDBOX_IMAGE }}@${{ steps.build_agent_sandbox.outputs.digest }}
           ATTESTER_IDENTITY: ^https://github\.com/${{ github.repository }}/\.github/workflows/deploy\.yml@
         run: |
@@ -710,6 +733,28 @@ jobs:
           severity: CRITICAL
 
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        name: CVE scan — OpenSandbox image-committer HIGH+CRITICAL (report)
+        with:
+          cache: false
+          skip-setup-trivy: true
+          image-ref: '${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}@${{ steps.build_opensandbox_image_committer.outputs.digest }}'
+          format: table
+          exit-code: '0'
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        name: CVE scan — OpenSandbox image-committer CRITICAL (gate)
+        with:
+          cache: false
+          skip-setup-trivy: true
+          image-ref: '${{ env.OPENSANDBOX_CONTROLLER_IMAGE }}@${{ steps.build_opensandbox_image_committer.outputs.digest }}'
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL
+
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         name: CVE scan — agent sandbox image HIGH+CRITICAL (report)
         with:
           cache: false
@@ -833,6 +878,7 @@ jobs:
           DASH_DIGEST: ${{ needs.build.outputs.dashboard_digest }}
           OPENSANDBOX_DIGEST: ${{ needs.build.outputs.opensandbox_digest }}
           CONTROLLER_DIGEST: ${{ needs.build.outputs.opensandbox_controller_digest }}
+          COMMITTER_DIGEST: ${{ needs.build.outputs.opensandbox_image_committer_digest }}
           AGENT_DIGEST: ${{ needs.build.outputs.agent_sandbox_digest }}
         run: |
           git config user.name  "github-actions[bot]"
@@ -888,6 +934,7 @@ jobs:
               ),
               "deploy/gitops/base/values/opensandbox-controller.values.yaml": (
                   r"(?m)^(\s+tag: [^@\s]+@sha256:)[0-9a-f]{64}$",
+                  r'(?m)^(\s+imageCommitterImage: "[^"@\s]+@sha256:)[0-9a-f]{64}"$',
               ),
               "lego/operator/config/api/deployment.yaml": (
                   r"(?m)^(\s+value: ghcr.io/bex-co/bex-agent-sandbox)(?::[^@\s]+|@sha256:[0-9a-f]{64})$",
@@ -912,7 +959,7 @@ jobs:
                   )
           PY
           git rebase origin/main
-          for digest in "$OP_DIGEST" "$DASH_DIGEST" "$OPENSANDBOX_DIGEST" "$CONTROLLER_DIGEST" "$AGENT_DIGEST"; do
+          for digest in "$OP_DIGEST" "$DASH_DIGEST" "$OPENSANDBOX_DIGEST" "$CONTROLLER_DIGEST" "$COMMITTER_DIGEST" "$AGENT_DIGEST"; do
             if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "build emitted an invalid image digest" >&2
               exit 1
@@ -938,7 +985,7 @@ jobs:
               raise SystemExit("expected exactly one opensandbox-server image override")
           path.write_text(rendered)
           PY
-          python3 - "${CONTROLLER_DIGEST}" "${OPENSANDBOX_CONTROLLER_TAG}" <<'PY'
+          python3 - "${CONTROLLER_DIGEST}" "${OPENSANDBOX_CONTROLLER_TAG}" "${OPENSANDBOX_CONTROLLER_IMAGE}:${OPENSANDBOX_IMAGE_COMMITTER_TAG}@${COMMITTER_DIGEST}" <<'PY'
           import re
           import sys
           from pathlib import Path
@@ -949,12 +996,17 @@ jobs:
           rendered, count = re.subn(pattern, rf"\g<1>{sys.argv[1]}", text)
           if count != 1:
               raise SystemExit("expected exactly one OpenSandbox controller digest")
+          committer_pattern = r'(?m)^(\s+imageCommitterImage: ")[^"@\s]+@sha256:[0-9a-f]{64}"$'
+          rendered, ccount = re.subn(committer_pattern, rf'\g<1>{sys.argv[3]}"', rendered)
+          if ccount != 1:
+              raise SystemExit("expected exactly one OpenSandbox imageCommitterImage digest")
           path.write_text(rendered)
           PY
           grep -qF "controller=${IMAGE}@${OP_DIGEST}" deploy/gitops/base/bex.yaml
           grep -qF "dashboard=${DASHBOARD_IMAGE}@${DASH_DIGEST}" deploy/gitops/base/dashboard.yaml
           grep -qF "digest: ${OPENSANDBOX_DIGEST}" deploy/opensandbox/kustomization.yaml
           grep -qF "tag: ${OPENSANDBOX_CONTROLLER_TAG}@${CONTROLLER_DIGEST}" deploy/gitops/base/values/opensandbox-controller.values.yaml
+          grep -qF "imageCommitterImage: \"${OPENSANDBOX_CONTROLLER_IMAGE}:${OPENSANDBOX_IMAGE_COMMITTER_TAG}@${COMMITTER_DIGEST}\"" deploy/gitops/base/values/opensandbox-controller.values.yaml
           grep -qF "value: ${AGENT_SANDBOX_IMAGE}@${AGENT_DIGEST}" lego/operator/config/api/deployment.yaml
           if git diff --quiet -- deploy/gitops/base/bex.yaml deploy/gitops/base/dashboard.yaml deploy/opensandbox/kustomization.yaml deploy/gitops/base/values/opensandbox-controller.values.yaml lego/operator/config/api/deployment.yaml; then
             echo "digests already pinned — nothing to write back"

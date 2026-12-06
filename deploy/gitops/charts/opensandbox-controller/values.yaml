@@ -81,6 +81,11 @@ controller:
     # /var/run/containerd/containerd.sock; k3s nodes need
     # /run/k3s/containerd/containerd.sock.
     containerdSocketPath: ""
+    # -- Transition BatchSandbox to Paused as soon as the pause commit Job
+    # freezes the source container, continuing rootfs commit/push in the
+    # background while holding any incoming resume until the snapshot finishes
+    # (bex carried patch controller-fast-pause.patch, w3/m807).
+    freezeFirstPause: false
 
   # -- Enable leader election for controller manager
   leaderElection:

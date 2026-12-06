@@ -74,10 +74,11 @@ const (
 	// connection. The REST exec and file routes extend their write deadline
 	// and wait LongResumeWait instead (allowLongResume).
 	defaultResumeWait = 20 * time.Second
-	// LongResumeWait is the REST routes' bound: a rootfs-snapshot resume pulls
-	// the snapshot image and schedules a new pod, which can take a minute or
-	// more on a cold node.
-	LongResumeWait = 3 * time.Minute
+	// LongResumeWait is the REST routes' bound: a rootfs-snapshot resume may
+	// wait for an in-flight freeze-first pause commit/push to finish (up to
+	// opensandbox-controller's 10m commit job timeout for a 10 GiB sandbox,
+	// w3/m807) and then pull the snapshot image and schedule a new pod.
+	LongResumeWait = 10 * time.Minute
 )
 
 // ActivityStore is the durable activity record behind idle suspension.

@@ -30,6 +30,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 )
 
 // Repository environment builds (ADR111): a builder is an agent template
@@ -196,7 +197,7 @@ func (s *Service) commitAgentSandbox(ctx context.Context, c agentCommit) (AgentI
 	if err := s.awaitSuspended(ctx, key, c.sandboxID); err != nil {
 		return AgentImageCommit{}, paused(err)
 	}
-	img, size, err := s.Images.snapshotImage(ctx, c.workspaceID, c.sandboxID)
+	img, size, err := s.awaitSnapshotImage(ctx, key, c.workspaceID, c.sandboxID)
 	if err != nil {
 		return AgentImageCommit{}, paused(err)
 	}
@@ -263,6 +264,38 @@ func (s *Service) awaitSuspended(ctx context.Context, key, sandboxID string) err
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("the builder's commit did not finish within %s", agentBuildCommitTimeout)
+		case <-tick.C:
+		}
+	}
+}
+
+// awaitSnapshotImage waits for a paused agent sandbox's committed image to
+// land in Zot. Under freeze-first pause (w3/m807) the sandbox reports Paused
+// as soon as its container is frozen while the commit Job still pushes in the
+// background; polling until the snapshot appears (or the sandbox errors) keeps
+// builder and retained-turn commits working without racing a 404.
+func (s *Service) awaitSnapshotImage(ctx context.Context, key, workspaceID, sandboxID string) (v1.Image, int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, agentBuildCommitTimeout)
+	defer cancel()
+	tick := time.NewTicker(agentBuildCommitPoll)
+	defer tick.Stop()
+	for {
+		img, size, err := s.Images.snapshotImage(ctx, workspaceID, sandboxID)
+		if err == nil {
+			return img, size, nil
+		}
+		if !isSnapshotPending(err) {
+			return nil, 0, err
+		}
+		raw, getErr := s.Client.Get(ctx, key, sandboxID)
+		if getErr == nil {
+			if status, _ := openSandboxStatus(raw.Status.State); status == StatusErrored || status == StatusTerminated {
+				return nil, 0, fmt.Errorf("the builder's pause ended %s", status)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, 0, fmt.Errorf("the builder's snapshot did not reach the registry within %s: %w", agentBuildCommitTimeout, err)
 		case <-tick.C:
 		}
 	}

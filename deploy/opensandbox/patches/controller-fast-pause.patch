@@ -1,0 +1,1032 @@
+# Carried patch: freeze-first pause and label-based Job/Pod watch (w3/m807).
+#
+# Upstream: https://github.com/alibaba/OpenSandbox
+# Base commit: e95681e791b33b3893033940cbeaa5ab192bf21b (main, 2026-08-02)
+# Applies after:
+#   - controller-snapshot-job-namespace.patch
+#   - controller-terminal-pod-status.patch
+# Why:
+#   1. In dedicated-job-namespace mode (`opensandbox-snapshot`), commit Jobs
+#      have no cross-namespace OwnerReference, so `Owns(&batchv1.Job{})` never
+#      wakes `SandboxSnapshotReconciler` and every snapshot waits on the 5 s
+#      poll. Watching Jobs and Pods via `LabelSandboxSnapshotName` +
+#      `LabelSandboxSnapshotNamespace` eliminates that idle lag.
+#   2. Committing + pushing a sandbox with up to 10 GiB written takes ~350 s
+#      (~20 s/GiB gzip commit + ~15 s/GiB Zot push over WireGuard/CSI), far
+#      beyond Render CLI's 60 s `sandboxes suspend --wait` timeout. Under
+#      `--freeze-first-pause`, internal pause commit Jobs set
+#      `SNAPSHOT_KEEP_PAUSED=true`, `SNAPSHOT_FROZEN_MARKER=/tmp/frozen`, and a
+#      1 s exec readinessProbe (`test -f /tmp/frozen`). Once the Job Pod reports
+#      Ready=True (container frozen on the node in ~2–4 s), SandboxSnapshot
+#      records annotation `sandbox.opensandbox.io/container-frozen=true` and
+#      BatchSandbox transitions monotonically to Paused while keeping the frozen
+#      source Pod until commit+push succeeds (then deleting it) or fails
+#      (deleting it and transitioning monotonically to Failed). If Resume
+#      arrives while commit+push is still in flight, `continueResume` waits in
+#      Resuming until Succeed, deletes the frozen source Pod first, and then
+#      rewrites `spec.template` to the committed snapshot image.
+# Tracking: .pm/w3/m807 (docs/ADR042-sandbox-cluster-substrate.md § D5).
+#
+# git apply runs from the upstream repo root (paths are kubernetes/...).
+diff --git a/kubernetes/cmd/controller/main.go b/kubernetes/cmd/controller/main.go
+index 038f2d7..a21c673 100644
+--- a/kubernetes/cmd/controller/main.go
++++ b/kubernetes/cmd/controller/main.go
+@@ -229,6 +229,9 @@ func main() {
+ 	var snapshotJobNamespace string
+ 	flag.StringVar(&snapshotJobNamespace, "snapshot-job-namespace", "", "Namespace to run snapshot commit/unpause Jobs in instead of each SandboxSnapshot's own namespace. The Jobs mount the containerd socket via hostPath, which PodSecurity baseline forbids; a dedicated privileged namespace keeps sandbox namespaces hardened. In this mode snapshot repositories are additionally nested under the sandbox's namespace (<registry>/<namespace>/<sandbox>-<container>) so registry ACLs can be scoped per tenant. Empty preserves the same-namespace behavior and flat repository layout.")
+ 
++	var freezeFirstPause bool
++	flag.BoolVar(&freezeFirstPause, "freeze-first-pause", false, "Transition BatchSandbox to Paused as soon as the pause commit Job freezes the container (Pod Ready), continuing rootfs commit and registry push in the background while holding any incoming resume until the snapshot finishes.")
++
+ 	opts := zap.Options{}
+ 	opts.BindFlags(flag.CommandLine)
+ 
+@@ -441,6 +444,7 @@ func main() {
+ 		Scheme:              mgr.GetScheme(),
+ 		Recorder:            mgr.GetEventRecorderFor("batchsandbox-controller"),
+ 		ResumePullSecret:    resumePullSecret,
++		FreezeFirstPause:    freezeFirstPause,
+ 		ProfileStore:        profileStore,
+ 		StatusRVExpectation: expectations.NewResourceVersionExpectation(),
+ 	}).SetupWithManager(mgr, batchSandboxConcurrency); err != nil {
+@@ -469,6 +473,7 @@ func main() {
+ 		SnapshotPushSecret:       snapshotPushSecret,
+ 		ImageCommitterPullSecret: imageCommitterPullSecret,
+ 		SnapshotJobNamespace:     snapshotJobNamespace,
++		FreezeFirstPause:         freezeFirstPause,
+ 	}).SetupWithManager(mgr); err != nil {
+ 		setupLog.Error(err, "unable to create controller", "controller", "SandboxSnapshot")
+ 		os.Exit(1)
+diff --git a/kubernetes/internal/controller/batchsandbox_controller.go b/kubernetes/internal/controller/batchsandbox_controller.go
+index faea7ac..ce9bfec 100644
+--- a/kubernetes/internal/controller/batchsandbox_controller.go
++++ b/kubernetes/internal/controller/batchsandbox_controller.go
+@@ -74,6 +74,10 @@ type BatchSandboxReconciler struct {
+ 	StatusRVExpectation expectations.ResourceVersionExpectation
+ 	// ResumePullSecret is the K8s Secret name for pulling snapshot images during resume.
+ 	ResumePullSecret string
++	// FreezeFirstPause reports Paused as soon as the pause commit Job freezes the
++	// source container, keeping the frozen Pod until the background commit/push
++	// completes and holding any incoming resume until the snapshot is ready.
++	FreezeFirstPause bool
+ }
+ 
+ // +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch;create;update;patch;delete
+diff --git a/kubernetes/internal/controller/batchsandbox_fast_pause_test.go b/kubernetes/internal/controller/batchsandbox_fast_pause_test.go
+new file mode 100644
+index 0000000..4445805
+--- /dev/null
++++ b/kubernetes/internal/controller/batchsandbox_fast_pause_test.go
+@@ -0,0 +1,380 @@
++// Copyright 2025 Alibaba Group Holding Ltd.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package controller
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	batchv1 "k8s.io/api/batch/v1"
++	corev1 "k8s.io/api/core/v1"
++	apierrors "k8s.io/apimachinery/pkg/api/errors"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/types"
++	"k8s.io/utils/ptr"
++	ctrl "sigs.k8s.io/controller-runtime"
++
++	sandboxv1alpha1 "github.com/alibaba/OpenSandbox/sandbox-k8s/apis/sandbox/v1alpha1"
++)
++
++func internalPauseTestSnapshot(bs *sandboxv1alpha1.BatchSandbox) *sandboxv1alpha1.SandboxSnapshot {
++	return &sandboxv1alpha1.SandboxSnapshot{
++		ObjectMeta: metav1.ObjectMeta{
++			Name:      internalPauseSnapshotName(bs.Name),
++			Namespace: bs.Namespace,
++			OwnerReferences: []metav1.OwnerReference{{
++				APIVersion: sandboxv1alpha1.GroupVersion.String(),
++				Kind:       "BatchSandbox",
++				Name:       bs.Name,
++				UID:        bs.UID,
++				Controller: ptr.To(true),
++			}},
++		},
++		Spec: sandboxv1alpha1.SandboxSnapshotSpec{
++			SandboxName: bs.Name,
++		},
++		Status: sandboxv1alpha1.SandboxSnapshotStatus{
++			SourcePodName:  bs.Name + "-0",
++			SourceNodeName: "node-1",
++			Containers: []sandboxv1alpha1.ContainerSnapshot{{
++				ContainerName: "sandbox",
++				ImageURI:      "zot.svc:5000/snapshots/" + bs.Namespace + "/" + bs.Name + "-sandbox:snap-gen5",
++			}},
++		},
++	}
++}
++
++func fastPauseTestBatchSandbox(name, ns string) *sandboxv1alpha1.BatchSandbox {
++	return &sandboxv1alpha1.BatchSandbox{
++		ObjectMeta: metav1.ObjectMeta{
++			Name:       name,
++			Namespace:  ns,
++			UID:        types.UID("uid-" + name),
++			Generation: 2,
++		},
++		Spec: sandboxv1alpha1.BatchSandboxSpec{
++			Replicas: ptr.To(int32(1)),
++			Pause:    ptr.To(true),
++			Template: &corev1.PodTemplateSpec{
++				Spec: corev1.PodSpec{
++					Containers: []corev1.Container{{
++						Name:  "sandbox",
++						Image: "ghcr.io/bex-co/base:v1",
++					}},
++				},
++			},
++		},
++		Status: sandboxv1alpha1.BatchSandboxStatus{
++			Phase:                   sandboxv1alpha1.BatchSandboxPhasePausing,
++			PauseObservedGeneration: 2,
++		},
++	}
++}
++
++func ownedRunningPod(bs *sandboxv1alpha1.BatchSandbox) *corev1.Pod {
++	return &corev1.Pod{
++		ObjectMeta: metav1.ObjectMeta{
++			Name:      bs.Name + "-0",
++			Namespace: bs.Namespace,
++			Labels: map[string]string{
++				LabelBatchSandboxNameKey:     bs.Name,
++				LabelBatchSandboxPodIndexKey: "0",
++			},
++			OwnerReferences: []metav1.OwnerReference{{
++				APIVersion: sandboxv1alpha1.GroupVersion.String(),
++				Kind:       "BatchSandbox",
++				Name:       bs.Name,
++				UID:        bs.UID,
++				Controller: ptr.To(true),
++			}},
++		},
++		Spec: corev1.PodSpec{
++			NodeName: "node-1",
++			Containers: []corev1.Container{{
++				Name:  "sandbox",
++				Image: "ghcr.io/bex-co/base:v1",
++			}},
++		},
++		Status: corev1.PodStatus{
++			Phase: corev1.PodRunning,
++			PodIP: "10.244.0.10",
++			Conditions: []corev1.PodCondition{{
++				Type:   corev1.PodReady,
++				Status: corev1.ConditionTrue,
++			}},
++		},
++	}
++}
++
++func hasEnvVar(envs []corev1.EnvVar, name, want string) bool {
++	for _, e := range envs {
++		if e.Name == name && e.Value == want {
++			return true
++		}
++	}
++	return false
++}
++
++func TestBuildCommitJobFreezeFirstOnlyForInternalPauseSnapshots(t *testing.T) {
++	bs := fastPauseTestBatchSandbox("sbx-1", "tenant-a")
++	internalSnap := internalPauseTestSnapshot(bs)
++	liveSnap := jobNamespaceTestSnapshot("live-snap", "tenant-a")
++
++	r := newTestSnapshotReconciler(internalSnap, liveSnap)
++	r.SnapshotJobNamespace = "opensandbox-snapshot"
++	r.FreezeFirstPause = true
++
++	pauseJob, err := r.buildCommitJob(internalSnap)
++	require.NoError(t, err)
++	assert.Equal(t, "opensandbox-snapshot", pauseJob.Namespace)
++	assert.Empty(t, pauseJob.OwnerReferences)
++	assert.Equal(t, internalSnap.Name, pauseJob.Spec.Template.Labels[LabelSandboxSnapshotName])
++	assert.Equal(t, internalSnap.Namespace, pauseJob.Spec.Template.Labels[LabelSandboxSnapshotNamespace])
++	c := pauseJob.Spec.Template.Spec.Containers[0]
++	assert.True(t, hasEnvVar(c.Env, "SNAPSHOT_KEEP_PAUSED", "true"))
++	assert.True(t, hasEnvVar(c.Env, "SNAPSHOT_FROZEN_MARKER", CommitJobFrozenMarkerPath))
++	require.NotNil(t, c.ReadinessProbe)
++	require.NotNil(t, c.ReadinessProbe.Exec)
++	assert.Equal(t, []string{"test", "-f", CommitJobFrozenMarkerPath}, c.ReadinessProbe.Exec.Command)
++
++	liveJob, err := r.buildCommitJob(liveSnap)
++	require.NoError(t, err)
++	assert.Equal(t, "opensandbox-snapshot", liveJob.Namespace)
++	assert.Equal(t, liveSnap.Name, liveJob.Spec.Template.Labels[LabelSandboxSnapshotName])
++	assert.Equal(t, liveSnap.Namespace, liveJob.Spec.Template.Labels[LabelSandboxSnapshotNamespace])
++	liveContainer := liveJob.Spec.Template.Spec.Containers[0]
++	assert.False(t, hasEnvVar(liveContainer.Env, "SNAPSHOT_KEEP_PAUSED", "true"))
++	assert.Nil(t, liveContainer.ReadinessProbe)
++}
++
++func TestSnapshotRequestFromLabelsMapsCrossNamespaceJobAndPod(t *testing.T) {
++	pod := &corev1.Pod{
++		ObjectMeta: metav1.ObjectMeta{
++			Name:      "commit-pod",
++			Namespace: "opensandbox-snapshot",
++			Labels: map[string]string{
++				LabelSandboxSnapshotName:      "sbx-1-pause",
++				LabelSandboxSnapshotNamespace: "tenant-a",
++			},
++		},
++	}
++	reqs := snapshotRequestFromLabels(context.Background(), pod)
++	require.Len(t, reqs, 1)
++	assert.Equal(t, types.NamespacedName{Namespace: "tenant-a", Name: "sbx-1-pause"}, reqs[0].NamespacedName)
++
++	unrelated := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "other", Namespace: "opensandbox-snapshot"}}
++	assert.Empty(t, snapshotRequestFromLabels(context.Background(), unrelated))
++}
++
++func TestHandleCommittingMarksFrozenWhenCommitPodReadyAndSkipsUnpauseOnFailure(t *testing.T) {
++	bs := fastPauseTestBatchSandbox("sbx-1", "tenant-a")
++	snap := internalPauseTestSnapshot(bs)
++	snap.Status.Phase = sandboxv1alpha1.SandboxSnapshotPhaseCommitting
++
++	r := newTestSnapshotReconciler(snap)
++	r.SnapshotJobNamespace = "opensandbox-snapshot"
++	r.FreezeFirstPause = true
++
++	jobName := r.getJobName(snap)
++	job := &batchv1.Job{
++		ObjectMeta: metav1.ObjectMeta{
++			Name:      jobName,
++			Namespace: "opensandbox-snapshot",
++		},
++	}
++	commitPod := &corev1.Pod{
++		ObjectMeta: metav1.ObjectMeta{
++			Name:      jobName + "-pod",
++			Namespace: "opensandbox-snapshot",
++			Labels:    map[string]string{"job-name": jobName},
++		},
++		Status: corev1.PodStatus{
++			Phase: corev1.PodRunning,
++			Conditions: []corev1.PodCondition{{
++				Type:   corev1.PodReady,
++				Status: corev1.ConditionTrue,
++			}},
++		},
++	}
++	require.NoError(t, r.Create(context.Background(), job))
++	require.NoError(t, r.Create(context.Background(), commitPod))
++
++	_, err := r.handleCommitting(context.Background(), snap)
++	require.NoError(t, err)
++
++	updated := &sandboxv1alpha1.SandboxSnapshot{}
++	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: "tenant-a", Name: snap.Name}, updated))
++	assert.True(t, isSnapshotContainerFrozen(updated), "snapshot must be marked ContainerFrozen once commit pod is Ready")
++
++	// When the commit Job fails under freeze-first pause, no unpause Job may be created.
++	job.Status.Conditions = []batchv1.JobCondition{{
++		Type:    batchv1.JobFailed,
++		Status:  corev1.ConditionTrue,
++		Message: "push failed",
++	}}
++	require.NoError(t, r.Status().Update(context.Background(), job))
++
++	_, err = r.handleCommitting(context.Background(), updated)
++	require.NoError(t, err)
++
++	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: "tenant-a", Name: snap.Name}, updated))
++	assert.Equal(t, sandboxv1alpha1.SandboxSnapshotPhaseFailed, updated.Status.Phase)
++	unpauseErr := r.Get(context.Background(), types.NamespacedName{Namespace: "opensandbox-snapshot", Name: r.getUnpauseJobName(snap)}, &batchv1.Job{})
++	assert.True(t, apierrors.IsNotFound(unpauseErr), "freeze-first pause failure must not create an unpause Job")
++}
++
++func TestFreezeFirstPauseReportsPausedOnFrozenAndDeletesPodAfterSucceed(t *testing.T) {
++	bs := fastPauseTestBatchSandbox("sbx-1", "tenant-a")
++	pod := ownedRunningPod(bs)
++	snap := internalPauseTestSnapshot(bs)
++	snap.Status.Phase = sandboxv1alpha1.SandboxSnapshotPhaseCommitting
++	snap.Annotations = map[string]string{AnnoSnapshotContainerFrozen: "true"}
++
++	r := newTestReconciler(bs, pod, snap)
++	r.FreezeFirstPause = true
++
++	// Pass 1: snapshot is Committing + ContainerFrozen -> BatchSandbox becomes Paused while keeping source Pod.
++	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}})
++	require.NoError(t, err)
++
++	got := &sandboxv1alpha1.BatchSandbox{}
++	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}, got))
++	assert.Equal(t, sandboxv1alpha1.BatchSandboxPhasePaused, got.Status.Phase)
++	assert.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: pod.Name}, &corev1.Pod{}),
++		"frozen source pod must stay until background commit/push finishes")
++
++	// Pass 2: while snapshot is still Committing, BatchSandbox stays Paused and keeps source Pod.
++	_, err = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}})
++	require.NoError(t, err)
++	assert.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: pod.Name}, &corev1.Pod{}))
++
++	// Pass 3: background commit/push succeeds -> frozen source Pod is deleted and phase stays Paused.
++	snap.Status.Phase = sandboxv1alpha1.SandboxSnapshotPhaseSucceed
++	applySnapshotPhaseConditions(&snap.Status, "", "")
++	require.NoError(t, r.Status().Update(context.Background(), snap))
++
++	_, err = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}})
++	require.NoError(t, err)
++
++	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}, got))
++	assert.Equal(t, sandboxv1alpha1.BatchSandboxPhasePaused, got.Status.Phase)
++	podErr := r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: pod.Name}, &corev1.Pod{})
++	assert.True(t, apierrors.IsNotFound(podErr), "source pod must be deleted once background snapshot succeeds")
++}
++
++func TestFreezeFirstPauseBackgroundFailureTransitionsMonotonicallyToFailed(t *testing.T) {
++	bs := fastPauseTestBatchSandbox("sbx-fail", "tenant-a")
++	bs.Status.Phase = sandboxv1alpha1.BatchSandboxPhasePaused
++	pod := ownedRunningPod(bs)
++	snap := internalPauseTestSnapshot(bs)
++	snap.Status.Phase = sandboxv1alpha1.SandboxSnapshotPhaseFailed
++	applySnapshotPhaseConditions(&snap.Status, "CommitJobFailed", "push to Zot timed out")
++
++	r := newTestReconciler(bs, pod, snap)
++	r.FreezeFirstPause = true
++
++	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}})
++	require.NoError(t, err)
++
++	got := &sandboxv1alpha1.BatchSandbox{}
++	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}, got))
++	assert.Equal(t, sandboxv1alpha1.BatchSandboxPhaseFailed, got.Status.Phase, "background failure must not bounce Paused back to Running")
++	podErr := r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: pod.Name}, &corev1.Pod{})
++	assert.True(t, apierrors.IsNotFound(podErr), "frozen source pod must be cleaned up on background failure")
++}
++
++func TestFreezeFirstResumeWaitsForInFlightCommitDeletesOldPodAndRewritesTemplate(t *testing.T) {
++	bs := fastPauseTestBatchSandbox("sbx-res", "tenant-a")
++	bs.Status.Phase = sandboxv1alpha1.BatchSandboxPhasePaused
++	bs.Spec.Pause = ptr.To(false)
++	bs.Generation = 3
++	bs.Status.PauseObservedGeneration = 2
++	pod := ownedRunningPod(bs)
++	snap := internalPauseTestSnapshot(bs)
++	snap.Status.Phase = sandboxv1alpha1.SandboxSnapshotPhaseCommitting
++	snap.Annotations = map[string]string{AnnoSnapshotContainerFrozen: "true"}
++
++	r := newTestReconciler(bs, pod, snap)
++	r.FreezeFirstPause = true
++	r.ResumePullSecret = "bex-snapshot-pull"
++	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}}
++
++	// Pass 1: handleResume moves Paused -> Resuming.
++	_, err := r.Reconcile(context.Background(), req)
++	require.NoError(t, err)
++	got := &sandboxv1alpha1.BatchSandbox{}
++	require.NoError(t, r.Get(context.Background(), req.NamespacedName, got))
++	assert.Equal(t, sandboxv1alpha1.BatchSandboxPhaseResuming, got.Status.Phase)
++
++	// Pass 2: snapshot still Committing -> stays Resuming (never mistakes old Ready pod for resumed, never rolls back to Paused).
++	res, err := r.Reconcile(context.Background(), req)
++	require.NoError(t, err)
++	assert.Greater(t, res.RequeueAfter, ctrl.Result{}.RequeueAfter)
++	require.NoError(t, r.Get(context.Background(), req.NamespacedName, got))
++	assert.Equal(t, sandboxv1alpha1.BatchSandboxPhaseResuming, got.Status.Phase)
++	assert.Equal(t, "ghcr.io/bex-co/base:v1", got.Spec.Template.Spec.Containers[0].Image)
++
++	// Pass 3: snapshot finishes Succeed -> deletes old frozen pod first, stays Resuming while waiting for pod removal.
++	snap.Status.Phase = sandboxv1alpha1.SandboxSnapshotPhaseSucceed
++	applySnapshotPhaseConditions(&snap.Status, "", "")
++	require.NoError(t, r.Status().Update(context.Background(), snap))
++
++	_, err = r.Reconcile(context.Background(), req)
++	require.NoError(t, err)
++	require.NoError(t, r.Get(context.Background(), req.NamespacedName, got))
++	assert.Equal(t, sandboxv1alpha1.BatchSandboxPhaseResuming, got.Status.Phase)
++	podErr := r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: pod.Name}, &corev1.Pod{})
++	assert.True(t, apierrors.IsNotFound(podErr), "old frozen pod must be deleted before creating resumed pod")
++
++	// Pass 4: old pod is gone -> rewrites template to snapshot image, adds pull secret, and creates new pod.
++	_, err = r.Reconcile(context.Background(), req)
++	require.NoError(t, err)
++	require.NoError(t, r.Get(context.Background(), req.NamespacedName, got))
++	wantImg := snap.Status.Containers[0].ImageURI
++	assert.Equal(t, wantImg, got.Spec.Template.Spec.Containers[0].Image)
++	require.Len(t, got.Spec.Template.Spec.ImagePullSecrets, 1)
++	assert.Equal(t, "bex-snapshot-pull", got.Spec.Template.Spec.ImagePullSecrets[0].Name)
++
++	newPod := &corev1.Pod{}
++	require.NoError(t, r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: pod.Name}, newPod))
++	assert.Equal(t, wantImg, newPod.Spec.Containers[0].Image)
++}
++
++func TestFreezeFirstResumeFailsCleanlyIfBackgroundCommitFails(t *testing.T) {
++	bs := fastPauseTestBatchSandbox("sbx-resfail", "tenant-a")
++	bs.Status.Phase = sandboxv1alpha1.BatchSandboxPhaseResuming
++	bs.Spec.Pause = ptr.To(false)
++	bs.Generation = 3
++	bs.Status.PauseObservedGeneration = 3
++	pod := ownedRunningPod(bs)
++	snap := internalPauseTestSnapshot(bs)
++	snap.Status.Phase = sandboxv1alpha1.SandboxSnapshotPhaseFailed
++	applySnapshotPhaseConditions(&snap.Status, "CommitJobFailed", "disk full")
++
++	r := newTestReconciler(bs, pod, snap)
++	r.FreezeFirstPause = true
++	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}}
++
++	_, err := r.Reconcile(context.Background(), req)
++	require.NoError(t, err)
++
++	got := &sandboxv1alpha1.BatchSandbox{}
++	require.NoError(t, r.Get(context.Background(), req.NamespacedName, got))
++	assert.Equal(t, sandboxv1alpha1.BatchSandboxPhaseFailed, got.Status.Phase)
++	podErr := r.Get(context.Background(), types.NamespacedName{Namespace: bs.Namespace, Name: pod.Name}, &corev1.Pod{})
++	assert.True(t, apierrors.IsNotFound(podErr))
++}
+diff --git a/kubernetes/internal/controller/batchsandbox_pause_resume.go b/kubernetes/internal/controller/batchsandbox_pause_resume.go
+index eb357a0..947f680 100644
+--- a/kubernetes/internal/controller/batchsandbox_pause_resume.go
++++ b/kubernetes/internal/controller/batchsandbox_pause_resume.go
+@@ -185,8 +185,8 @@ func (r *BatchSandboxReconciler) dispatchPauseResume(ctx context.Context, bs *sa
+ 	log.Info("Dispatch: checking phase", "currentPhase", bs.Status.Phase, "generation", generation, "pauseObservedGen", pauseObservedGen, "pause", pause)
+ 	if bs.Status.Phase == sandboxv1alpha1.BatchSandboxPhaseResuming {
+ 		log.Info("Dispatch: phase is Resuming, continuing resume")
+-		result, err := r.continueResume(ctx, bs)
+-		if err != nil {
++		result, waiting, err := r.continueResumeWithWait(ctx, bs)
++		if err != nil || waiting {
+ 			return result, true, err
+ 		}
+ 		// Return handled=false to let normal flow update phase from Resuming to Succeed.
+@@ -215,6 +215,10 @@ func (r *BatchSandboxReconciler) dispatchPauseResume(ctx context.Context, bs *sa
+ 		return ctrl.Result{}, false, nil
+ 	}
+ 
++	if r.FreezeFirstPause && bs.Status.Phase == sandboxv1alpha1.BatchSandboxPhasePaused {
++		return r.finalizeBackgroundPause(ctx, bs)
++	}
++
+ 	return ctrl.Result{}, false, nil
+ }
+ 
+@@ -407,6 +411,13 @@ func (r *BatchSandboxReconciler) syncPauseOrClear(ctx context.Context, bs *sandb
+ 		}
+ 		return ctrl.Result{}, nil
+ 	case sandboxv1alpha1.SandboxSnapshotPhasePending, sandboxv1alpha1.SandboxSnapshotPhaseCommitting:
++		if r.FreezeFirstPause && snapshot.Status.Phase == sandboxv1alpha1.SandboxSnapshotPhaseCommitting && isSnapshotContainerFrozen(snapshot) {
++			log.Info("SandboxSnapshot container frozen; reporting Paused while commit/push finishes in background")
++			if err := r.markPausedWhileCommitting(ctx, bs); err != nil {
++				return ctrl.Result{}, err
++			}
++			return ctrl.Result{RequeueAfter: time.Second}, nil
++		}
+ 		log.Info("SandboxSnapshot in progress", "phase", snapshot.Status.Phase)
+ 		return ctrl.Result{RequeueAfter: time.Second}, nil
+ 	default:
+@@ -501,13 +512,157 @@ func (r *BatchSandboxReconciler) completePause(ctx context.Context, bs *sandboxv
+ 	return nil
+ }
+ 
++// markPausedWhileCommitting transitions a freeze-first BatchSandbox to Paused
++// as soon as the source container is frozen, leaving the frozen source Pod on
++// the node until the background commit/push reaches Succeed.
++func (r *BatchSandboxReconciler) markPausedWhileCommitting(ctx context.Context, bs *sandboxv1alpha1.BatchSandbox) error {
++	r.deleteTaskScheduler(ctx, bs)
++
++	var latest *sandboxv1alpha1.BatchSandbox
++	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
++		latest = &sandboxv1alpha1.BatchSandbox{}
++		if err := r.Get(ctx, types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}, latest); err != nil {
++			return err
++		}
++		latest.Status.Phase = sandboxv1alpha1.BatchSandboxPhasePaused
++		if latest.Spec.Pause != nil && *latest.Spec.Pause {
++			latest.Status.PauseObservedGeneration = latest.Generation
++		}
++		applyBatchSandboxPhaseConditions(&latest.Status)
++		return r.Status().Update(ctx, latest)
++	}); err != nil {
++		return err
++	}
++	r.StatusRVExpectation.Expect(latest)
++	bs.Status.Phase = sandboxv1alpha1.BatchSandboxPhasePaused
++	if bs.Spec.Pause != nil && *bs.Spec.Pause {
++		bs.Status.PauseObservedGeneration = bs.Generation
++	}
++	applyBatchSandboxPhaseConditions(&bs.Status)
++	return nil
++}
++
++// finalizeBackgroundPause drives a freeze-first Paused BatchSandbox to steady
++// state once its background commit/push finishes (deleting the frozen source
++// Pod on Succeed, or marking Failed monotonically on snapshot failure).
++func (r *BatchSandboxReconciler) finalizeBackgroundPause(ctx context.Context, bs *sandboxv1alpha1.BatchSandbox) (ctrl.Result, bool, error) {
++	log := logf.FromContext(ctx)
++	snapshot := &sandboxv1alpha1.SandboxSnapshot{}
++	if err := r.Get(ctx, types.NamespacedName{Namespace: bs.Namespace, Name: internalPauseSnapshotName(bs.Name)}, snapshot); err != nil {
++		if errors.IsNotFound(err) {
++			return ctrl.Result{}, false, nil
++		}
++		return ctrl.Result{}, true, err
++	}
++
++	switch snapshot.Status.Phase {
++	case sandboxv1alpha1.SandboxSnapshotPhasePending, sandboxv1alpha1.SandboxSnapshotPhaseCommitting:
++		log.Info("Background pause SandboxSnapshot still in progress", "phase", snapshot.Status.Phase)
++		return ctrl.Result{RequeueAfter: 2 * time.Second}, true, nil
++	case sandboxv1alpha1.SandboxSnapshotPhaseSucceed:
++		poolStrategy := strategy.NewPoolStrategy(bs)
++		pods, err := r.listPods(ctx, poolStrategy, bs)
++		if err != nil {
++			return ctrl.Result{}, true, err
++		}
++		if poolStrategy.IsPooledMode() || len(pods) > 0 {
++			log.Info("Background pause SandboxSnapshot succeeded; releasing frozen source pod")
++			if err := r.completePause(ctx, bs); err != nil {
++				return ctrl.Result{}, true, err
++			}
++			return ctrl.Result{}, true, nil
++		}
++		return ctrl.Result{}, false, nil
++	case sandboxv1alpha1.SandboxSnapshotPhaseFailed:
++		msg := snapshotFailureMessage(snapshot)
++		log.Info("Background pause SandboxSnapshot failed; failing BatchSandbox", "message", msg)
++		if err := r.failBackgroundPause(ctx, bs, sandboxv1alpha1.BatchSandboxConditionPauseFailed, "SnapshotFailed", msg); err != nil {
++			return ctrl.Result{}, true, err
++		}
++		return ctrl.Result{}, true, nil
++	default:
++		return ctrl.Result{RequeueAfter: 2 * time.Second}, true, nil
++	}
++}
++
++// failBackgroundPause tears down any remaining frozen source Pod and marks the
++// BatchSandbox Failed so a sandbox that already reported Paused never bounces
++// back to Running after a background commit/push failure.
++func (r *BatchSandboxReconciler) failBackgroundPause(
++	ctx context.Context,
++	bs *sandboxv1alpha1.BatchSandbox,
++	condType sandboxv1alpha1.BatchSandboxConditionType,
++	reason string,
++	message string,
++) error {
++	log := logf.FromContext(ctx)
++	poolStrategy := strategy.NewPoolStrategy(bs)
++	if pods, err := r.listPods(ctx, poolStrategy, bs); err == nil {
++		controllerKey := controllerutils.GetControllerKey(bs)
++		BatchSandboxScaleExpectations.DeleteExpectations(controllerKey)
++		if poolStrategy.IsPooledMode() && len(pods) > 0 {
++			pooledTemplate := sourcePodTemplateForPause(pods[0])
++			_ = retry.RetryOnConflict(retry.DefaultBackoff, func() error {
++				latest := &sandboxv1alpha1.BatchSandbox{}
++				if err := r.Get(ctx, types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}, latest); err != nil {
++					return err
++				}
++				patch := client.MergeFrom(latest.DeepCopy())
++				latest.Spec.Template = pooledTemplate.DeepCopy()
++				latest.Spec.PoolRef = ""
++				controllerutil.RemoveFinalizer(latest, FinalizerPoolAllocation)
++				if latest.Annotations != nil {
++					delete(latest.Annotations, AnnoAllocReleaseKey)
++				}
++				return r.Patch(ctx, latest, patch)
++			})
++		} else if !poolStrategy.IsPooledMode() {
++			for _, pod := range pods {
++				if err := r.Delete(ctx, pod); err != nil && !errors.IsNotFound(err) {
++					log.Error(err, "Failed to delete frozen source pod after background snapshot failure", "pod", pod.Name)
++				}
++			}
++		}
++	}
++	r.deleteTaskScheduler(ctx, bs)
++	if err := r.ackPauseWithPhase(ctx, bs, sandboxv1alpha1.BatchSandboxPhaseFailed, ""); err != nil {
++		return err
++	}
++	return r.setCondition(ctx, bs, condType, sandboxv1alpha1.ConditionTrue, reason, message)
++}
++
++func templateHasSnapshotImages(bs *sandboxv1alpha1.BatchSandbox, imageMap map[string]string) bool {
++	if bs.Spec.Template == nil || len(imageMap) == 0 {
++		return false
++	}
++	matched := 0
++	for _, c := range bs.Spec.Template.Spec.Containers {
++		if want, ok := imageMap[c.Name]; ok {
++			if c.Image != want {
++				return false
++			}
++			matched++
++		}
++	}
++	return matched > 0
++}
++
+ // continueResume continues the resume flow:
+ //  1. Read SandboxSnapshot status for image URIs
+-//  2. Replace template container images
+-//  3. Pool mode: clear poolRef
++//  2. Under freeze-first pause, wait while an in-flight pause commit finishes
++//     and delete any remaining frozen source Pod before rewriting the template
++//  3. Replace template container images and clear poolRef
+ //  4. Leave spec.pause and spec.replicas untouched; normal reconciliation recreates
+ //     the single supported runtime replica from the rewritten template.
++//
++// Returns (result, waiting, error). When waiting=true, the caller must return
++// immediately without falling through to normal pod reconciliation.
+ func (r *BatchSandboxReconciler) continueResume(ctx context.Context, bs *sandboxv1alpha1.BatchSandbox) (ctrl.Result, error) {
++	result, _, err := r.continueResumeWithWait(ctx, bs)
++	return result, err
++}
++
++func (r *BatchSandboxReconciler) continueResumeWithWait(ctx context.Context, bs *sandboxv1alpha1.BatchSandbox) (ctrl.Result, bool, error) {
+ 	log := logf.FromContext(ctx)
+ 
+ 	snapshot := &sandboxv1alpha1.SandboxSnapshot{}
+@@ -515,29 +670,43 @@ func (r *BatchSandboxReconciler) continueResume(ctx context.Context, bs *sandbox
+ 		if errors.IsNotFound(err) {
+ 			readyPodExists, readyErr := r.hasReadyResumePod(ctx, bs)
+ 			if readyErr != nil {
+-				return ctrl.Result{}, readyErr
++				return ctrl.Result{}, true, readyErr
+ 			}
+ 			if readyPodExists {
+ 				log.Info("SandboxSnapshot missing for resume, but a ready pod already exists; treating resume as complete")
+ 				_ = r.ackPauseWithPhase(ctx, bs, sandboxv1alpha1.BatchSandboxPhaseSucceed, "")
+ 				_ = r.setCondition(ctx, bs, sandboxv1alpha1.BatchSandboxConditionResumeFailed, sandboxv1alpha1.ConditionFalse, "", "")
+ 				_ = r.setCondition(ctx, bs, sandboxv1alpha1.BatchSandboxConditionPodFailed, sandboxv1alpha1.ConditionFalse, "", "")
+-				return ctrl.Result{}, nil
++				return ctrl.Result{}, false, nil
+ 			}
+ 			log.Info("SandboxSnapshot not found for resume, rolling back to Paused")
+ 			_ = r.ackPauseWithPhase(ctx, bs, sandboxv1alpha1.BatchSandboxPhasePaused, "")
+ 			_ = r.setCondition(ctx, bs, sandboxv1alpha1.BatchSandboxConditionResumeFailed, sandboxv1alpha1.ConditionTrue, "SnapshotNotFound", "SandboxSnapshot not found")
+-			return ctrl.Result{}, nil
++			return ctrl.Result{}, false, nil
+ 		}
+-		return ctrl.Result{}, err
++		return ctrl.Result{}, true, err
+ 	}
+ 
+ 	if snapshot.Status.Phase != sandboxv1alpha1.SandboxSnapshotPhaseSucceed {
++		if r.FreezeFirstPause {
++			switch snapshot.Status.Phase {
++			case "", sandboxv1alpha1.SandboxSnapshotPhasePending, sandboxv1alpha1.SandboxSnapshotPhaseCommitting:
++				log.Info("Waiting for background pause SandboxSnapshot to finish before resuming", "phase", snapshot.Status.Phase)
++				return ctrl.Result{RequeueAfter: time.Second}, true, nil
++			case sandboxv1alpha1.SandboxSnapshotPhaseFailed:
++				msg := snapshotFailureMessage(snapshot)
++				log.Info("Background pause SandboxSnapshot failed during resume", "message", msg)
++				if err := r.failBackgroundPause(ctx, bs, sandboxv1alpha1.BatchSandboxConditionResumeFailed, "SnapshotFailed", msg); err != nil {
++					return ctrl.Result{}, true, err
++				}
++				return ctrl.Result{}, true, nil
++			}
++		}
+ 		msg := fmt.Sprintf("snapshot not ready: phase=%s", snapshot.Status.Phase)
+ 		log.Error(nil, msg)
+ 		_ = r.ackPauseWithPhase(ctx, bs, sandboxv1alpha1.BatchSandboxPhasePaused, "")
+ 		_ = r.setCondition(ctx, bs, sandboxv1alpha1.BatchSandboxConditionResumeFailed, sandboxv1alpha1.ConditionTrue, "SnapshotNotReady", msg)
+-		return ctrl.Result{}, nil
++		return ctrl.Result{}, false, nil
+ 	}
+ 
+ 	imageMap := make(map[string]string)
+@@ -545,6 +714,47 @@ func (r *BatchSandboxReconciler) continueResume(ctx context.Context, bs *sandbox
+ 		imageMap[c.ContainerName] = c.ImageURI
+ 	}
+ 
++	if r.FreezeFirstPause && !templateHasSnapshotImages(bs, imageMap) {
++		poolStrategy := strategy.NewPoolStrategy(bs)
++		pods, err := r.listPods(ctx, poolStrategy, bs)
++		if err != nil {
++			return ctrl.Result{}, true, err
++		}
++		if poolStrategy.IsPooledMode() && len(pods) > 0 {
++			pooledTemplate := sourcePodTemplateForPause(pods[0])
++			if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
++				latest := &sandboxv1alpha1.BatchSandbox{}
++				if err := r.Get(ctx, types.NamespacedName{Namespace: bs.Namespace, Name: bs.Name}, latest); err != nil {
++					return err
++				}
++				patch := client.MergeFrom(latest.DeepCopy())
++				latest.Spec.Template = pooledTemplate.DeepCopy()
++				latest.Spec.PoolRef = ""
++				controllerutil.RemoveFinalizer(latest, FinalizerPoolAllocation)
++				if latest.Annotations != nil {
++					delete(latest.Annotations, AnnoAllocReleaseKey)
++				}
++				return r.Patch(ctx, latest, patch)
++			}); err != nil {
++				return ctrl.Result{}, true, err
++			}
++			BatchSandboxScaleExpectations.DeleteExpectations(controllerutils.GetControllerKey(bs))
++			return ctrl.Result{RequeueAfter: time.Second}, true, nil
++		}
++		if !poolStrategy.IsPooledMode() && len(pods) > 0 {
++			BatchSandboxScaleExpectations.DeleteExpectations(controllerutils.GetControllerKey(bs))
++			for _, pod := range pods {
++				if pod.DeletionTimestamp == nil {
++					if err := r.Delete(ctx, pod); err != nil && !errors.IsNotFound(err) {
++						return ctrl.Result{}, true, err
++					}
++					log.Info("Deleted frozen source pod before creating resumed pod", "pod", pod.Name)
++				}
++			}
++			return ctrl.Result{RequeueAfter: time.Second}, true, nil
++		}
++	}
++
+ 	var patched *sandboxv1alpha1.BatchSandbox
+ 	if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+ 		latest := &sandboxv1alpha1.BatchSandbox{}
+@@ -573,7 +783,7 @@ func (r *BatchSandboxReconciler) continueResume(ctx context.Context, bs *sandbox
+ 		patched = latest.DeepCopy()
+ 		return nil
+ 	}); err != nil {
+-		return ctrl.Result{}, err
++		return ctrl.Result{}, true, err
+ 	}
+ 
+ 	if patched != nil {
+@@ -581,7 +791,7 @@ func (r *BatchSandboxReconciler) continueResume(ctx context.Context, bs *sandbox
+ 		bs.Spec = patched.Spec
+ 	}
+ 
+-	return ctrl.Result{RequeueAfter: time.Second}, nil
++	return ctrl.Result{RequeueAfter: time.Second}, false, nil
+ }
+ 
+ func (r *BatchSandboxReconciler) ackPauseGeneration(ctx context.Context, bs *sandboxv1alpha1.BatchSandbox) error {
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_controller.go b/kubernetes/internal/controller/sandboxsnapshot_controller.go
+index 4eac5b5..cb7dce5 100644
+--- a/kubernetes/internal/controller/sandboxsnapshot_controller.go
++++ b/kubernetes/internal/controller/sandboxsnapshot_controller.go
+@@ -19,13 +19,17 @@ import (
+ 	"time"
+ 
+ 	batchv1 "k8s.io/api/batch/v1"
++	corev1 "k8s.io/api/core/v1"
+ 	"k8s.io/apimachinery/pkg/api/errors"
+ 	"k8s.io/apimachinery/pkg/runtime"
++	"k8s.io/apimachinery/pkg/types"
+ 	"k8s.io/client-go/tools/record"
+ 	ctrl "sigs.k8s.io/controller-runtime"
+ 	"sigs.k8s.io/controller-runtime/pkg/client"
+ 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
++	"sigs.k8s.io/controller-runtime/pkg/handler"
+ 	logf "sigs.k8s.io/controller-runtime/pkg/log"
++	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+ 
+ 	sandboxv1alpha1 "github.com/alibaba/OpenSandbox/sandbox-k8s/apis/sandbox/v1alpha1"
+ 	"github.com/alibaba/OpenSandbox/sandbox-k8s/internal/utils"
+@@ -63,6 +67,16 @@ const (
+ 	// run in a dedicated namespace (SnapshotJobNamespace), where the Job cannot
+ 	// carry a cross-namespace owner reference back to its snapshot.
+ 	LabelSandboxSnapshotNamespace = "sandbox.opensandbox.io/sandbox-snapshot-namespace"
++
++	// AnnoSnapshotContainerFrozen is set to "true" on an internal pause
++	// SandboxSnapshot once its commit Job Pod reports Ready=True (container
++	// frozen via CommitJobFrozenMarkerPath). Using an annotation preserves the
++	// upstream SandboxSnapshot CRD condition enum without schema changes.
++	AnnoSnapshotContainerFrozen = "sandbox.opensandbox.io/container-frozen"
++
++	// CommitJobFrozenMarkerPath is written by image-committer after pausing
++	// the source container so the Job Pod's readinessProbe flips Ready=True.
++	CommitJobFrozenMarkerPath = "/tmp/frozen"
+ )
+ 
+ // SandboxSnapshotReconciler reconciles a SandboxSnapshot object.
+@@ -103,6 +117,11 @@ type SandboxSnapshotReconciler struct {
+ 	// namespace lets sandbox namespaces keep a hardened PodSecurity level.
+ 	// Empty preserves the historical same-namespace behavior.
+ 	SnapshotJobNamespace string
++
++	// FreezeFirstPause configures internal BatchSandbox pause commit Jobs to
++	// keep containers paused through push and signal freeze via a readiness
++	// probe on CommitJobFrozenMarkerPath.
++	FreezeFirstPause bool
+ }
+ 
+ // +kubebuilder:rbac:groups=sandbox.opensandbox.io,resources=sandboxsnapshots,verbs=get;list;watch;create;update;patch;delete
+@@ -173,11 +192,31 @@ func (r *SandboxSnapshotReconciler) Reconcile(ctx context.Context, req ctrl.Requ
+ 	}
+ }
+ 
++// snapshotRequestFromLabels maps a commit/unpause Job or its Pod back to the
++// SandboxSnapshot named by its labels. Cross-namespace Jobs cannot carry an
++// OwnerReference, so this watch wakes reconciliation as soon as a Job or Pod
++// transitions instead of waiting for the 5-second polling fallback.
++func snapshotRequestFromLabels(_ context.Context, obj client.Object) []reconcile.Request {
++	labels := obj.GetLabels()
++	name := labels[LabelSandboxSnapshotName]
++	if name == "" {
++		return nil
++	}
++	ns := labels[LabelSandboxSnapshotNamespace]
++	if ns == "" {
++		ns = obj.GetNamespace()
++	}
++	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: ns, Name: name}}}
++}
++
+ // SetupWithManager sets up the controller with the Manager.
+ func (r *SandboxSnapshotReconciler) SetupWithManager(mgr ctrl.Manager) error {
++	mapFn := handler.EnqueueRequestsFromMapFunc(snapshotRequestFromLabels)
+ 	return ctrl.NewControllerManagedBy(mgr).
+ 		For(&sandboxv1alpha1.SandboxSnapshot{}).
+ 		Owns(&batchv1.Job{}).
++		Watches(&batchv1.Job{}, mapFn).
++		Watches(&corev1.Pod{}, mapFn).
+ 		Named("sandboxsnapshot").
+ 		Complete(r)
+ }
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
+index 027678f..80e4a05 100644
+--- a/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
++++ b/kubernetes/internal/controller/sandboxsnapshot_lifecycle.go
+@@ -153,14 +153,32 @@ func (r *SandboxSnapshotReconciler) handleCommitting(ctx context.Context, snapsh
+ 			message = failedCond.Message
+ 		}
+ 		log.Info("Commit job failed", "job", jobName, "message", message)
+-		if err := r.ensureUnpauseJob(ctx, snapshot); err != nil {
+-			log.Error(err, "Failed to create best-effort unpause job")
++		// Under freeze-first pause the BatchSandbox may already have reported
++		// Paused to the caller, so unpausing on failure would revive user
++		// processes in a suspended sandbox.
++		if !r.isFreezeFirstPauseSnapshot(snapshot) {
++			if err := r.ensureUnpauseJob(ctx, snapshot); err != nil {
++				log.Error(err, "Failed to create best-effort unpause job")
++			}
+ 		}
+ 		r.Recorder.Eventf(snapshot, corev1.EventTypeWarning, "JobFailed", "Commit job failed")
+ 		_ = r.updateSnapshotStatus(ctx, snapshot, sandboxv1alpha1.SandboxSnapshotPhaseFailed, "CommitJobFailed", message)
+ 		return ctrl.Result{}, nil
+ 	}
+ 
++	if r.isFreezeFirstPauseSnapshot(snapshot) && !isSnapshotContainerFrozen(snapshot) {
++		ready, err := r.isCommitJobPodReady(ctx, r.jobNamespace(snapshot), jobName)
++		if err != nil {
++			return ctrl.Result{}, err
++		}
++		if ready {
++			log.Info("Commit job pod reported container frozen", "job", jobName)
++			if err := r.markSnapshotFrozen(ctx, snapshot); err != nil {
++				return ctrl.Result{}, err
++			}
++		}
++	}
++
+ 	log.Info("Commit job still running", "job", jobName)
+ 	return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+ }
+@@ -397,22 +415,47 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
+ 	if r.SnapshotRegistryInsecure {
+ 		env = append(env, corev1.EnvVar{Name: "SNAPSHOT_REGISTRY_INSECURE", Value: "true"})
+ 	}
++	var readinessProbe *corev1.Probe
++	if r.isFreezeFirstPauseSnapshot(snapshot) {
++		env = append(env,
++			corev1.EnvVar{Name: "SNAPSHOT_KEEP_PAUSED", Value: "true"},
++			corev1.EnvVar{Name: "SNAPSHOT_FROZEN_MARKER", Value: CommitJobFrozenMarkerPath},
++		)
++		readinessProbe = &corev1.Probe{
++			ProbeHandler: corev1.ProbeHandler{
++				Exec: &corev1.ExecAction{Command: []string{"test", "-f", CommitJobFrozenMarkerPath}},
++			},
++			InitialDelaySeconds: 0,
++			PeriodSeconds:       1,
++			TimeoutSeconds:      1,
++			SuccessThreshold:    1,
++			FailureThreshold:    600,
++		}
++	}
++
++	jobLabels := map[string]string{
++		LabelSandboxSnapshotName:      snapshot.Name,
++		LabelSandboxSnapshotNamespace: snapshot.Namespace,
++		LabelPrivilegedNodeAccess:     "true",
++	}
+ 
+ 	job := &batchv1.Job{
+ 		ObjectMeta: metav1.ObjectMeta{
+ 			Name:      jobName,
+ 			Namespace: r.jobNamespace(snapshot),
+-			Labels: map[string]string{
+-				LabelSandboxSnapshotName:      snapshot.Name,
+-				LabelSandboxSnapshotNamespace: snapshot.Namespace,
+-				LabelPrivilegedNodeAccess:     "true",
+-			},
++			Labels:    jobLabels,
+ 		},
+ 		Spec: batchv1.JobSpec{
+ 			BackoffLimit:            ptrToInt32(DefaultCommitJobBackoffLimit),
+ 			TTLSecondsAfterFinished: ptrToInt32(int32(DefaultTTLSecondsAfterFinished)),
+ 			ActiveDeadlineSeconds:   ptrToInt64(int64(r.getCommitJobTimeout().Seconds())),
+ 			Template: corev1.PodTemplateSpec{
++				ObjectMeta: metav1.ObjectMeta{
++					Labels: map[string]string{
++						LabelSandboxSnapshotName:      snapshot.Name,
++						LabelSandboxSnapshotNamespace: snapshot.Namespace,
++					},
++				},
+ 				Spec: corev1.PodSpec{
+ 					RestartPolicy:    corev1.RestartPolicyNever,
+ 					ImagePullSecrets: r.imageCommitterPullSecrets(),
+@@ -425,6 +468,7 @@ func (r *SandboxSnapshotReconciler) buildCommitJob(snapshot *sandboxv1alpha1.San
+ 							Args:            args,
+ 							VolumeMounts:    volumeMounts,
+ 							Env:             env,
++							ReadinessProbe:  readinessProbe,
+ 							SecurityContext: commitJobSecurityContext(),
+ 						},
+ 					},
+@@ -582,6 +626,28 @@ func (r *SandboxSnapshotReconciler) updateSnapshotStatusFromSucceededCommitJob(c
+ 	})
+ }
+ 
++func (r *SandboxSnapshotReconciler) isFreezeFirstPauseSnapshot(snapshot *sandboxv1alpha1.SandboxSnapshot) bool {
++	return r.FreezeFirstPause && hasBatchSandboxControllerOwner(snapshot)
++}
++
++func (r *SandboxSnapshotReconciler) isCommitJobPodReady(ctx context.Context, namespace, jobName string) (bool, error) {
++	for _, labelKey := range []string{"job-name", "batch.kubernetes.io/job-name"} {
++		podList := &corev1.PodList{}
++		if err := r.List(ctx, podList,
++			client.InNamespace(namespace),
++			client.MatchingLabels{labelKey: jobName},
++		); err != nil {
++			return false, err
++		}
++		for i := range podList.Items {
++			if utils.IsPodReady(&podList.Items[i]) {
++				return true, nil
++			}
++		}
++	}
++	return false, nil
++}
++
+ func (r *SandboxSnapshotReconciler) getCommitJobResult(ctx context.Context, namespace, jobName string) (*commitJobResult, bool, error) {
+ 	for _, labelKey := range []string{"job-name", "batch.kubernetes.io/job-name"} {
+ 		podList := &corev1.PodList{}
+diff --git a/kubernetes/internal/controller/sandboxsnapshot_status.go b/kubernetes/internal/controller/sandboxsnapshot_status.go
+index e367e78..a72bde9 100644
+--- a/kubernetes/internal/controller/sandboxsnapshot_status.go
++++ b/kubernetes/internal/controller/sandboxsnapshot_status.go
+@@ -21,6 +21,7 @@ import (
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/types"
+ 	"k8s.io/client-go/util/retry"
++	"sigs.k8s.io/controller-runtime/pkg/client"
+ 
+ 	sandboxv1alpha1 "github.com/alibaba/OpenSandbox/sandbox-k8s/apis/sandbox/v1alpha1"
+ )
+@@ -136,6 +137,31 @@ func (r *SandboxSnapshotReconciler) updateSnapshotStatus(
+ 	})
+ }
+ 
++func isSnapshotContainerFrozen(snapshot *sandboxv1alpha1.SandboxSnapshot) bool {
++	if snapshot == nil || snapshot.Annotations == nil {
++		return false
++	}
++	return snapshot.Annotations[AnnoSnapshotContainerFrozen] == "true"
++}
++
++func (r *SandboxSnapshotReconciler) markSnapshotFrozen(ctx context.Context, snapshot *sandboxv1alpha1.SandboxSnapshot) error {
++	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
++		latest := &sandboxv1alpha1.SandboxSnapshot{}
++		if err := r.Get(ctx, types.NamespacedName{Namespace: snapshot.Namespace, Name: snapshot.Name}, latest); err != nil {
++			return err
++		}
++		if latest.Status.Phase != sandboxv1alpha1.SandboxSnapshotPhaseCommitting || isSnapshotContainerFrozen(latest) {
++			return nil
++		}
++		patch := client.MergeFrom(latest.DeepCopy())
++		if latest.Annotations == nil {
++			latest.Annotations = map[string]string{}
++		}
++		latest.Annotations[AnnoSnapshotContainerFrozen] = "true"
++		return r.Patch(ctx, latest, patch)
++	})
++}
++
+ func ptrToInt64(v int64) *int64            { return &v }
+ func ptrToInt32(v int32) *int32            { return &v }
+ func ptrToBool(v bool) *bool               { return &v }

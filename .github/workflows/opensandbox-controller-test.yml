@@ -7,12 +7,14 @@ on:
   pull_request:
     paths:
       - "deploy/opensandbox/controller.Dockerfile"
+      - "deploy/opensandbox/image-committer.Dockerfile"
       - "deploy/opensandbox/patches/**"
       - ".github/workflows/opensandbox-controller-test.yml"
   push:
     branches: [main]
     paths:
       - "deploy/opensandbox/controller.Dockerfile"
+      - "deploy/opensandbox/image-committer.Dockerfile"
       - "deploy/opensandbox/patches/**"
       - ".github/workflows/opensandbox-controller-test.yml"
   workflow_call: {}
@@ -56,6 +58,8 @@ jobs:
           git -C "$upstream" checkout -q FETCH_HEAD
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-snapshot-job-namespace.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-terminal-pod-status.patch"
+          git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-fast-pause.patch"
+          git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/image-committer-freeze-first.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-pool-recycle-test-conflict.patch"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -91,6 +95,9 @@ jobs:
             sleep $((attempt * 15))
           done
           ln -sfn "$cache/k8s" bin/k8s
+      - name: Image committer unit tests
+        working-directory: ${{ steps.upstream.outputs.path }}/kubernetes
+        run: go test -v ./cmd/image-committer/...
       - name: Real-controller envtest suite
         working-directory: ${{ steps.upstream.outputs.path }}/kubernetes
         run: make test

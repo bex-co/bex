@@ -37,6 +37,11 @@ controller:
     # OCI registry prefix for rootfs snapshots. Use a cluster-reachable, pinned address.
     registry: "127.0.0.1:5050/snapshots"   # OrbStack-local; on Hetzner use the in-cluster Zot service + TLS
     registryInsecure: true                  # true only for the local insecure Zot; false in prod
+    # Freeze-first pause (w3/m807): transition BatchSandbox to Paused once the
+    # commit Job freezes the container, continuing commit+push in the background.
+    freezeFirstPause: true
+    # CI builds, signs, scans, and digest-pins bex's freeze-first image-committer
+    # alongside the controller image (deploy/opensandbox/image-committer.Dockerfile).
     imageCommitterImage: "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/image-committer:v0.1.0@sha256:d72cce22ff1ea248e86620e945b7cf12615db74c8a8402fcc01dbfa4a09e7442"
     # snapshotPushSecret / resumePullSecret stay empty in production while the
     # snapshot transport and patched controller activation remain disabled.

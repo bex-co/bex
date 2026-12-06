@@ -82,6 +82,9 @@ spec:
         {{- if .Values.controller.snapshot.containerdSocketPath }}
         - --containerd-socket-path={{ .Values.controller.snapshot.containerdSocketPath }}
         {{- end }}
+        {{- if .Values.controller.snapshot.freezeFirstPause }}
+        - --freeze-first-pause=true
+        {{- end }}
         ports:
         - name: health
           containerPort: 8081

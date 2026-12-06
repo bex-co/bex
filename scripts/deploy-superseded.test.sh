@@ -38,8 +38,12 @@ seed deploy/gitops/base/dashboard.yaml $'images:\n  - dashboard=ghcr.io/x@sha256
 seed deploy/opensandbox/kustomization.yaml \
   $'images:\n  - name: opensandbox-server\n    newName: ghcr.io/x\n    digest: sha256:'"$(printf 'a%.0s' {1..64})" \
   "base opensandbox kustomization"
+controller_values() {
+  printf 'controller:\n  image:\n    repository: ghcr.io/x/controller\n    tag: %s@sha256:%s\n  snapshot:\n    imageCommitterImage: "%s@sha256:%s"' \
+    "$1" "$(printf "$2%.0s" {1..64})" "$3" "$(printf "$4%.0s" {1..64})"
+}
 seed deploy/gitops/base/values/opensandbox-controller.values.yaml \
-  $'controller:\n  image:\n    repository: ghcr.io/x/controller\n    tag: v0.2.0-bex-snapjobns-terminalpod@sha256:'"$(printf 'a%.0s' {1..64})" \
+  "$(controller_values v0.2.0-bex-snapjobns-terminalpod a ghcr.io/x/controller:image-committer-v0.1.0-bex-freezefirst a)" \
   "base OpenSandbox controller values"
 seed lego/operator/config/api/deployment.yaml \
   "  value: ghcr.io/bex-co/bex-agent-sandbox@sha256:$(printf 'c%.0s' {1..64})" \
@@ -137,13 +141,16 @@ run_case "SNI pin moved to another image is a reshape" 0 advance deploy/gitops/b
 # Anything else in bex.yaml is an ordinary manifest change, pinned like one (w4/465).
 run_case "bex.yaml drift beyond its three digests" 4 advance deploy/gitops/base/bex.yaml \
   "$(bex_yaml b a a; printf '\nsyncPolicy: {}')"
-# the patched controller's generated digest write-back is excluded too
+# the patched controller's and image-committer's generated digest write-backs are excluded too
 run_case "generated controller digest only (excluded)" 1 advance \
   deploy/gitops/base/values/opensandbox-controller.values.yaml \
-  $'controller:\n  image:\n    repository: ghcr.io/x/controller\n    tag: v0.2.0-bex-snapjobns-terminalpod@sha256:'"$(printf 'b%.0s' {1..64})"
+  "$(controller_values v0.2.0-bex-snapjobns-terminalpod b ghcr.io/x/controller:image-committer-v0.1.0-bex-freezefirst b)"
 run_case "controller tag change is substantive" 0 advance \
   deploy/gitops/base/values/opensandbox-controller.values.yaml \
-  $'controller:\n  image:\n    repository: ghcr.io/x/controller\n    tag: v0.2.0-bex-next@sha256:'"$(printf 'b%.0s' {1..64})"
+  "$(controller_values v0.2.0-bex-next b ghcr.io/x/controller:image-committer-v0.1.0-bex-freezefirst a)"
+run_case "committer tag change is substantive" 0 advance \
+  deploy/gitops/base/values/opensandbox-controller.values.yaml \
+  "$(controller_values v0.2.0-bex-snapjobns-terminalpod a ghcr.io/x/controller:image-committer-next b)"
 run_case "generated agent digest only (excluded)" 1 advance lego/operator/config/api/deployment.yaml \
   "  value: ghcr.io/bex-co/bex-agent-sandbox@sha256:$(printf 'd%.0s' {1..64})"
 run_case "CLI plus generated agent digest only (excluded)" 1 advance_with_cli lego/operator/config/api/deployment.yaml \
