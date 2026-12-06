@@ -36,7 +36,7 @@
   - Disk autoscaling divides used bytes by the volume's capacity (`database_autoscale.go:72-77`), so a 5 GB database grows at ~9 GB used.
   - The dashboard's almost-full warning divides by the logical size (`lego/backend/internal/postgres/storage_usage.go:100`), so a small database can read more than 100% used while autoscaling has not acted.
   - Nothing else bounds a database's size.
-- **The mechanism exists:** service disks run on `hcloud-volumes-luks-bounded` (w8/m144): the bex hcloud-CSI derivative bounds ext4 at the `filesystemSizeBytes` in the claim's `<pvc>-luks` Secret (`disk.go:384`), grown online on production in ~4 s (ADR082, w6/m557 t003). The datastore Secret (`volume_key.go:82`) carries no size. w8/m144 stays blocked on disk lifecycle evidence, not on the CSI mechanism.
+- **The mechanism exists:** service disks run on `hcloud-volumes-luks-bounded` (w8-routine/m144): the bex hcloud-CSI derivative bounds ext4 at the `filesystemSizeBytes` in the claim's `<pvc>-luks` Secret (`disk.go:384`), grown online on production in ~4 s (ADR082, w6/m557 t003). The datastore Secret (`volume_key.go:82`) carries no size. w8-routine/m144 stays blocked on disk lifecycle evidence, not on the CSI mechanism.
 - **Recommendations, not user decisions** (ADR008 Render parity first):
   - Key Value keeps the whole-volume class: Render sells Key Value by memory, so nothing customer-facing changes.
   - Existing databases move only through [w4/m714](../../../w4/blocked/m714/README.md) t005's switchover, which still waits for the user's sign-off on the migration downtime. Until then a database created before this ships keeps its ~10 GB filesystem, and ADR018 records that residual.

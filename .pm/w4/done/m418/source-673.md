@@ -2,7 +2,7 @@
 
 Why: Render's "Save and deploy" "redeploys your service's _existing_ build with the new environment variables" ([render.com/docs/configure-environment-variables](https://render.com/docs/configure-environment-variables)). bex keeps that promise for a Git-backed service (w4/m180: "Save and deploy reuses the serving artifact"). For an image-backed service it reruns the saved image instead.
 
-Since w8/042 and w4/414, a per-deploy `imageUrl` / hook `imgURL` override leaves the saved image alone. So the image a "Save and deploy" reruns can be an older one than the image serving. The user saves one variable and silently ships the previous release.
+Since w8-routine/042 and w4/414, a per-deploy `imageUrl` / hook `imgURL` override leaves the saved image alone. So the image a "Save and deploy" reruns can be an older one than the image serving. The user saves one variable and silently ships the previous release.
 
 - **Source / severity / estimate:** live `/qa-find-bugs w4` loop round 399, 2026-11-15 07:23–07:31 UTC (`muse.env`, workspace `bex-canary`, pin `89ac87445bec`). **Major**: an environment save silently rolls the running release back. ~1h (~1h30m with round 400's env-group paths).
 - **Fixture:** Free web service `qa-20261115-r399-img` (`srv-dbslrt5dergc73ccgjgg`), image `docker.io/library/busybox:1.36`, `dockerCommand: sh -c 'mkdir -p /w; busybox | head -1 > /w/index.html; exec httpd -f -p 10000 -h /w'`, so the page names the running version. It was deleted afterwards (`GET` 404).

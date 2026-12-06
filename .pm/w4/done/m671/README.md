@@ -31,9 +31,9 @@ Total: **8 tasks, about 5h20m**.
 - **Render:** "Render periodically checks image availability for active services. If an image is unavailable, Render can notify you even if your running services are unaffected. However, any action that requires a fresh image pull might fail until the image is reachable again." The Image Pull Failed event's details require only `message` and `imageURL`, not a deploy (`lego/backend/internal/api/openapi/render-public-api-1.json`).
 - **bex today:**
   - Nothing checks a running service's external image; bex learns it is gone only when a pull fails.
-  - When a pull of the live release does fail with no deploy open, w8/m156 t005 already records `image_pull_failed` with no deploy (`buildServedReleasePullFact`, `lego/backend/internal/store/reconciler.go:1871-1891`). This milestone reuses that fact shape for a failure found before any pull.
+  - When a pull of the live release does fail with no deploy open, w8-routine/m156 t005 already records `image_pull_failed` with no deploy (`buildServedReleasePullFact`, `lego/backend/internal/store/reconciler.go:1871-1891`). This milestone reuses that fact shape for a failure found before any pull.
   - The email's lead says "could not pull its Docker image, so the new version did not start" (`lego/backend/internal/notifications/alert_email_worker.go:462-464`), which is wrong for a running service.
-  - w8/blocked/m156 keeps bex's own registry from deleting a served build; this milestone covers external registries, which bex does not control.
+  - w8-routine/blocked/m156 keeps bex's own registry from deleting a served build; this milestone covers external registries, which bex does not control.
 - **Recommendation, not a user decision:** the interval (proposed: every 6 hours) and the rule "two consecutive not-found or refused answers" are bex's choice, set in t001; Render does not publish its own.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), and reliability: a service should not learn at 3 a.m., on a node replacement, that its image was deleted weeks ago.
 - **Expected outcome:** a deleted image or an expired credential is reported while the service still runs, with time to fix it.

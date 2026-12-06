@@ -212,6 +212,10 @@ echo "==> the checked-in ports.env records agree with the derivation"
 # how the values files ended up documenting ports nothing listened on.
 for n in 1 2 3 4 5 6 7 8 9 10; do
   f=".pm/w$n/dev-$n/ports.env"
+  # A renamed workstream keeps its number as the prefix (w8 -> w8-routine).
+  for g in .pm/w"$n"-*/dev-"$n"/ports.env; do
+    if [ ! -f "$f" ] && [ -f "$g" ]; then f="$g"; fi
+  done
   [ -f "$f" ] || continue
   mismatch=0
   while IFS='=' read -r key want; do
@@ -226,6 +230,16 @@ for n in 1 2 3 4 5 6 7 8 9 10; do
     }
   done <"$f"
   assert "$f matches the derivation" "[ '$mismatch' -eq 0 ]"
+done
+
+echo "==> a renamed workstream keeps its dev-N directory (w8 -> w8-routine)"
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  for d in .pm/w"$n"/dev-"$n" .pm/w"$n"-*/dev-"$n"; do
+    if [ -d "$d" ]; then
+      assert "dev-$n's ENVDIR is $d" "[ \"$(value_of "$n" ENVDIR)\" = '$d' ]"
+      break
+    fi
+  done
 done
 
 echo "==> Kratos can return native OAuth login flows to dev-N Hydra"

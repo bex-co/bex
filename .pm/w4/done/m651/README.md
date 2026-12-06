@@ -32,7 +32,7 @@ On the create page, a web service's Advanced section has Health Check Path, and 
 - **Why now:** the backend already accepts both fields, so this is dashboard wiring: the cheapest of the three items with the widest reach. w4/m652 builds on the same Advanced section, so this milestone goes first.
 - **Render parity:** included: the dashboard changes, and REST, GraphQL and MCP must keep agreeing.
 - **Recorded recommendation, not a user decision:** t004 adds Build Filters or Docker Build Context Directory to the create form only if t001 shows Render's form has them, because Render documents both on Settings only. This follows ADR008's parity rule (match what Render offers).
-- **Coordination:** w8/m68 (blocked) owns whether command text is trimmed; t002 handles `preDeployCommand` as the builder handles build and start commands today.
+- **Coordination:** w8-routine/m68 (blocked) owns whether command text is trimmed; t002 handles `preDeployCommand` as the builder handles build and start commands today.
 
 ## Record — 2026-11-26
 

@@ -316,7 +316,7 @@ Complete relevant prior DoD disposition:
 | w9/done/m63 | ANSI-at-ingest and smooth busy tail remain; Metrics shimmer/timeline outside this fix; Logs/Scaling pending geometry must not change; follow/selection/instance behavior stays; full suite remains required |
 | w1/done/m146 | No reconnect loop/open SSE and NDJSON/next cron output guarantees are not alleged broken; web redeploy/new-instance delivery passed; idle cron and terminal deletion/refusal cases were not re-probed. Keep backend keepalive/relist/restart logic unchanged |
 | w6/done/m93 | Postgres connection-string control is unrelated/unprobed; cron duplicate count is not alleged and same-record dedupe remains; REST/GraphQL parity stays. Its investigated lower-bound resume fix is not client chronological merging or retention of rows already painted |
-| w8/done/044 | Parsed backend chronological comparator and whole-second/trailing-zero fixture must stay; API control above passed, wire/cursors unchanged; server tests/gates stay. This distinct client concatenation defect does not reopen that server fix |
+| w8-routine/done/044 | Parsed backend chronological comparator and whole-second/trailing-zero fixture must stay; API control above passed, wire/cursors unchanged; server tests/gates stay. This distinct client concatenation defect does not reopen that server fix |
 
 DO_NOT_DO has no conflict: this repairs existing hosting logs, with no new service product, transport, paid fixture or API feature.
 

@@ -33,7 +33,7 @@ Poll `GET /v1/services/{id}/instances` and `GET /v1/services/{id}/deploys?limit=
 - **Governing docs:**
   - [w2/078](../../w2/done/078.md) (done, 2026-11-09) made a first deploy roll once by forcing the HTTP probe only while an earlier release serves (`webImageHTTPSelectionGuardsServing`). Its dev-2 repro used `traefik/whoami` on its declared port 80, so the listener matched the declared port.
   - [w4/m320](../../done/m320/README.md) (done) covers a later deploy over a serving release.
-  - w8/m141 covers web-image HTTP port discovery.
+  - w8-routine/m141 covers web-image HTTP port discovery.
 - **Goal linkage:** Render parity for the first deploy of a prebuilt image (ADR018 "Create service"; Render documents a scan for the port a service binds to). This is also the zero-downtime deploy story's first step.
 - **Expected outcome:**
   - an image whose server listens on any port starts once;
@@ -110,7 +110,7 @@ While a first release's HTTP port is being discovered, the pod template carries 
   - Back to 1: the toast "Scaling to 1 instance…" appeared at once, and `instance_count_changed {"fromInstances":2,"toInstances":1}` was recorded.
 - **Zero downtime.** 396 requests across the scale-up, a manual deploy at 2 instances (two new pods rolled in, both old ones out by 16:45:17) and the scale-down, all 200.
 - **Seen, not filed:**
-  - The deploy read `update_in_progress` until 16:46:39, 80 s after traffic had moved, inside the 90 s discovery window (`webHTTPDiscoveryWindow`, w8/m141).
+  - The deploy read `update_in_progress` until 16:46:39, 80 s after traffic had moved, inside the 90 s discovery window (`webHTTPDiscoveryWindow`, w8-routine/m141).
   - The instance-count window's lag is recorded above.
 
 ## Unblock record and closing replay, 2026-11-16 21:59–22:06 UTC (`/loopx w4`)

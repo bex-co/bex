@@ -1,6 +1,6 @@
 # w3 · m304 — Security review of the static-site external-rewrite proxy
 
-**Worker:** worker3 **Goal:** the tenant-controlled outbound fetch that w8/184 shipped has a recorded review, its findings fixed, and a threat model that matches the code **Status:** done
+**Worker:** worker3 **Goal:** the tenant-controlled outbound fetch that w8-routine/184 shipped has a recorded review, its findings fixed, and a threat model that matches the code **Status:** done
 
 ## Tasks (in order)
 
@@ -24,7 +24,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for w3` 2026-11-09/10, item 3 (filed by `/pmx them all to w3`); `.pm/w8/done/184.md:58` ("a dedicated review sign-off is still owed"); `docs/ADR029-static-sites.md:54`
+- **Source:** `/pm-brainstorm for w3` 2026-11-09/10, item 3 (filed by `/pmx them all to w3`); `.pm/w8-routine/done/184.md:58` ("a dedicated review sign-off is still owed"); `docs/ADR029-static-sites.md:54`
 - **Goal linkage:** V0 roadmap item 7, security review; tenant isolation (ADR043)
 - **Expected outcome:** a tenant-chosen outbound fetch from the platform has reviewed, tested limits
 - **Why now:** it has been live since 2026-10-22 without its owed review, and open signup widens who can configure it

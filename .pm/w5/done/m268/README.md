@@ -26,10 +26,10 @@ Total: **9 tasks, about 6h45m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm w5` 2026-11-05 item 4; `.pm/w8/done/204.md:51` (toggle deferred as a follow-up); render.com/docs/key-value.
+- **Source:** `/pm-brainstorm w5` 2026-11-05 item 4; `.pm/w8-routine/done/204.md:51` (toggle deferred as a follow-up); render.com/docs/key-value.
 - **Goal linkage:** ADR021 managed Key Value; ADR043 tenant isolation; ADR008 parity first.
 - **Expected outcome:** customers who need authenticated private-network Key Value traffic can have it.
-- **Why now:** w8/204 changed every store in every workspace to auth-free internal access; customers with compliance needs currently have no way back.
+- **Why now:** w8-routine/204 changed every store in every workspace to auth-free internal access; customers with compliance needs currently have no way back.
 - **Render parity:** included.
 
 ## Progress (2026-11-05)
@@ -51,5 +51,5 @@ Production `cc3c51e12`. In the QA user's `tian-personal` workspace: a free Key V
 - `POST /v1/key-value/{id}/internal-auth`: **202** with `internalAuth: true`. The internal URL carries the password in the same second, before the operator had applied the change, as designed.
 - **After (within 60s):** the probe logs `-NOAUTH Authentication required.` on every attempt. The store stays `available`, and Valkey was not restarted.
 - The audit-log read could not be checked here: the Hobby workspace has no audit logs (Pro+, Render parity). The `EnableRedisInternalAuthEvent` mapping is covered by tests.
-- **Not walked live:** a client sending the password after the switch. Valkey has always required that password, and w8/204's tests cover clients that send `AUTH`.
+- **Not walked live:** a client sending the password after the switch. Valkey has always required that password, and w8-routine/204's tests cover clients that send `AUTH`.
 - Cleanup: the service and store are deleted (204, then 404), no leftovers remain, and the QA session is logged out.

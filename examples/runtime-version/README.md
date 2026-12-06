@@ -1,6 +1,6 @@
 # Runtime-version fixtures
 
-Native-runtime builds pick their toolchain from Render's documented signals: an env var, then a version file, then (Node only) `package.json` `engines.node`. These two services carry **only** a version file, set to a non-default line, so a build log proves the file was honored. See w8/m51 and `lego/operator/internal/build/nativeversion.go`.
+Native-runtime builds pick their toolchain from Render's documented signals: an env var, then a version file, then (Node only) `package.json` `engines.node`. These two services carry **only** a version file, set to a non-default line, so a build log proves the file was honored. See w8-routine/m51 and `lego/operator/internal/build/nativeversion.go`.
 
 | Directory | File | Expected build narration |
 | --- | --- | --- |

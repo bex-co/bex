@@ -35,7 +35,7 @@ Render counts every pipeline task against pipeline minutes: the build command, a
 
 Residuals: time that leaves no object behind bills nothing. A build canceled while running is deleted with its Job; a kpack Build goes with its Image when the next release's build is stored; and a finished Job lives an hour (its TTL), so a rollup that runs later than that misses it. A succeeded build's Job that finished before the operator metered it (an operator outage across the hour) and was billed in that gap bills to the Job's end, `cache-save` included.
 
-### Complete outbound-bandwidth contract (w8/m15)
+### Complete outbound-bandwidth contract (w8-routine/m15)
 
 `egress_bytes` is a composition, not a synonym for one edge metric. An App row sums every applicable App source; a public Database or Key Value row reads its metered public proxy. Private datastores have no public-egress source and persist a successful zero. The collector never returns a partial sum: required-source absence, health loss, or an ambiguous counter decrease leaves the hour absent and holds that meter's cursor for retry.
 
@@ -191,7 +191,7 @@ Sandbox compute is the non-Prometheus exception (migration `0059_sandbox_compute
 
 ### Which plan an hour bills at (w6/m609, 2026-11-23)
 
-An App's `instance_seconds` row carries the plan its instances run: the App CR's `status.servedTier`, which the operator records from the pod template it last rolled out (`usage.meteredTier`). A plan saved through REST `PATCH /v1/services/{id}` or MCP `update_service` waits for a deploy, as Render's "compute plan does not change until the first successful deploy after you update it" ([render.com/docs/compute-plans](https://render.com/docs/compute-plans)), so a service saved from Starter to Standard keeps billing `starter` until the deploy rolls Standard, and a saved downgrade keeps billing the larger plan the same way. The control-plane row's plan (`store.App.Tier`, the saved one) is the fallback when the CR cannot be read or no template has been rolled for it. A whole hour still bills at one plan, the one the CR names when the meter reads the window; prorating an hour a deploy splits is not attempted, before or after this change. The Free instance hours count these rows, so a service counts as Free exactly while it runs Free ([ADR030 §10](ADR030-pricing.md#10-free-web-services-share-750-instance-hours-per-workspace-per-month-w8m139)).
+An App's `instance_seconds` row carries the plan its instances run: the App CR's `status.servedTier`, which the operator records from the pod template it last rolled out (`usage.meteredTier`). A plan saved through REST `PATCH /v1/services/{id}` or MCP `update_service` waits for a deploy, as Render's "compute plan does not change until the first successful deploy after you update it" ([render.com/docs/compute-plans](https://render.com/docs/compute-plans)), so a service saved from Starter to Standard keeps billing `starter` until the deploy rolls Standard, and a saved downgrade keeps billing the larger plan the same way. The control-plane row's plan (`store.App.Tier`, the saved one) is the fallback when the CR cannot be read or no template has been rolled for it. A whole hour still bills at one plan, the one the CR names when the meter reads the window; prorating an hour a deploy splits is not attempted, before or after this change. The Free instance hours count these rows, so a service counts as Free exactly while it runs Free ([ADR030 §10](ADR030-pricing.md#10-free-web-services-share-750-instance-hours-per-workspace-per-month-w8-routinem139)).
 
 ### Successful zeroes and gap-free per-resource meter cursors
 
@@ -412,7 +412,7 @@ What a window changes, for every resource kind that meters egress (App, public P
 
 ## Retention: hourly detail compacts into monthly aggregates
 
-`usage_hourly` accrues one row per resource × meter kind × tier × hour forever, so the same loop bounds its growth (w8/m4): once a calendar month falls out of the **hot window**, a daily compaction pass folds its hourly rows into the `usage_monthly` table (migration `0007_usage_monthly.up.sql`) — one row per `(resource_kind, service_id, kind, tier, month)` — and purges the compacted hourly detail.
+`usage_hourly` accrues one row per resource × meter kind × tier × hour forever, so the same loop bounds its growth (w8-routine/m4): once a calendar month falls out of the **hot window**, a daily compaction pass folds its hourly rows into the `usage_monthly` table (migration `0007_usage_monthly.up.sql`) — one row per `(resource_kind, service_id, kind, tier, month)` — and purges the compacted hourly detail.
 
 `BEX_USAGE_RETENTION_MONTHS` sets the hot window: how many calendar months (current month included) keep full hourly detail. Default **3** (this month + the prior two — the common historical-comparison range), minimum 1; a very large value effectively disables compaction.
 

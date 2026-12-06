@@ -29,7 +29,7 @@
   - Native images are built by two factories: the shared Bookworm layer `deploy/native-common/Dockerfile` (installs packages through `sh /tmp/bex-native-install.sh <pkgs>` from `deploy/native-base/install.sh`; pinned as `nativeCommonBase` in `lego/operator/internal/build/nativebases.go:33`) and the per-toolchain bases of `deploy/native-base/Dockerfile` (Bullseye and other suites, pinned per toolchain image at `nativebases.go:42+`). Checks live in `deploy/native-base/check-tools.py`, qualification in `.github/workflows/native-common-image.yml` and `.github/scripts/native-common-qualify.py`.
 - **Goal linkage:** ADR008 § Render parity first. This is the one transfer path in Render's disk docs bex can offer without reopening ADR035's SCP/SFTP ban on `srv-` SSH, which `DO_NOT_DO.md` keeps.
 - **Expected outcome:** a tenant moving from Render imports or exports disk data exactly as Render's docs describe.
-- **Why now:** with SCP held by `DO_NOT_DO.md`, a disk service on bex has no documented way to move files at all; the native image pipelines (w8/m91–m107) are fresh, so adding one package costs the least now.
+- **Why now:** with SCP held by `DO_NOT_DO.md`, a disk service on bex has no documented way to move files at all; the native image pipelines (w8-routine/m91–m107) are fresh, so adding one package costs the least now.
 - **Render parity task omitted:** image contents only; Shell and SSH surfaces do not change.
 
 ## Unblock (2026-11-21)

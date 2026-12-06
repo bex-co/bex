@@ -43,6 +43,6 @@ Live in `bex-canary` after the release pin includes the fix, with an Admin sessi
 - **Goal linkage:**
   - Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first));
   - bex-api REST contract ([ADR006](../../../docs/ADR006-bex-api.md));
-  - env-group values on write responses (w8/182, [ADR018](../../../docs/ADR018-render-parity.md) "Environment groups" row).
+  - env-group values on write responses (w8-routine/182, [ADR018](../../../docs/ADR018-render-parity.md) "Environment groups" row).
 - **Expected outcome:** a Render-API client that creates a group, then reads `envVars[].value` from the response, gets the real values. A per-key PUT is decoded as the `envGroup` its generated client expects. A create-service manifest that asks Render to generate a secret works unchanged on bex.
-- **Why now:** w8/182 claimed the create response carries values, but on production it usually doesn't, and nothing reports it. The fallback body sends `""` for every value, which a client cannot tell from a real empty value. A script that captures the response would silently store empty secrets. The Render parity closing task applies: REST, GraphQL and MCP create inputs change.
+- **Why now:** w8-routine/182 claimed the create response carries values, but on production it usually doesn't, and nothing reports it. The fallback body sends `""` for every value, which a client cannot tell from a real empty value. A script that captures the response would silently store empty secrets. The Render parity closing task applies: REST, GraphQL and MCP create inputs change.

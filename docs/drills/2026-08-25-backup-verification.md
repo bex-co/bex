@@ -38,11 +38,11 @@ Every GitHub Actions job queued from ≥05:01Z (CI for the day's push, the dispa
 
 ## Follow-ups filed
 
-[`w8/m30`](../../.pm/w8/done/m30/README.md) (promoted from the initial `w5/049` inbox note by user handoff, 2026-08-25): ship the encrypt-mode fix + roll the operator, re-verify scheduled kvbak for all three instances, decide cutover-purge semantics (suspend purge on migration deletes and/or Object Lock per ADR050 follow-up), route `BackupCronJobStale` to a human-visible channel, complete the queued OpenBao drill (which also re-proves Tier A decrypt custody), and re-drill KeyValue restore. Restoring the runner fleet is the operator-side unblock for the ship.
+[`w8-routine/m30`](../../.pm/w8-routine/done/m30/README.md) (promoted from the initial `w5/049` inbox note by user handoff, 2026-08-25): ship the encrypt-mode fix + roll the operator, re-verify scheduled kvbak for all three instances, decide cutover-purge semantics (suspend purge on migration deletes and/or Object Lock per ADR050 follow-up), route `BackupCronJobStale` to a human-visible channel, complete the queued OpenBao drill (which also re-proves Tier A decrypt custody), and re-drill KeyValue restore. Restoring the runner fleet is the operator-side unblock for the ship.
 
 ## Follow-up resolution — 2026-08-26 to 2026-09-01
 
-**Outcome:** PASS. The nightly KeyValue pipeline, migration-delete protection, human-visible alert route, OpenBao restore, and post-fix KeyValue restore are all live and verified. The completed milestone record is [w8/m30](../../.pm/w8/done/m30/README.md).
+**Outcome:** PASS. The nightly KeyValue pipeline, migration-delete protection, human-visible alert route, OpenBao restore, and post-fix KeyValue restore are all live and verified. The completed milestone record is [w8-routine/m30](../../.pm/w8-routine/done/m30/README.md).
 
 - **Ship + rollout:** `4fa97ce0` shipped the `0644` ciphertext mode, `app.bex.co/preserve-backups-on-delete` guard and envtest, deliverable Alertmanager receiver, and OpenBao workflow decrypt-key wiring. Production later rolled a descendant operator image, and both surviving paid-KeyValue CronJobs reference a rolled descendant containing the `/backup-encrypt` fix.
 - **Scheduled protection:** both paid KeyValues still present had four consecutive CronJob-owned successes from 2026-08-29 through 2026-09-01. Each prefix held exactly seven encrypted objects after the 2026-09-01 run (oldest 2026-08-26, newest 2026-09-01), proving keep-7 pruning. `BackupCronJobStale` returned no active series. The third incident-era instance was normally deleted after observed successes on 2026-08-28 and 2026-08-29; its CronJob and prefix were correctly removed, so the live paid estate now contains two instances.

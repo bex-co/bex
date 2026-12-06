@@ -75,7 +75,7 @@ The simplify pass is folded into the shipped code rather than bolted on after: `
 3. ~~**t005 — a live browser run against production auth.**~~ **Cleared 2026-10-03, t005 done.** Live request-level evidence shows that the challenge-bound `createBrowserLoginFlow` **does** carry `ory_kratos_session`. Kratos v1.3.1 (`selfservice/flow/login/handler.go:526-530`) forces `refresh=true` whenever Hydra's login request has `skip=false`, which happens when this browser holds no remembered `ory_hydra_session`. So the second password is upstream-designed OAuth2 re-authentication, not a dropped cookie. With a remembered Hydra session, the same ceremony needs **zero** entries, and the hook's short-circuit fires. The unmodified helper completed `scripts/bex-cli-auth-e2e.sh` against production (login, refresh rotation, logout revocation). Details are in [done/t005.md](done/t005.md).
 4. **t010 — the live closeout.** Four of the six DoD bullets are shipped but **not one has been re-probed live**: no production access from this session. Bullets 1, 2 and 3's "or refused with a named error" half are ready for a QA pass the moment the fixes deploy. **Update 2026-10-03:** bullets 2, 4 (2026-09-26) and 5 (t005, 2026-10-03) hold live, and bullet 6 matches upstream. Two bullets are still open. Bullet 3: live `bex jobs create <own-fixture> --start-command 'echo …'` → exit 1, `503 service unavailable: job job-… could not be submitted — the platform is not permitted to create it: jobs.batch is forbidden …`. That is a named refusal, so the DoD's literal wording is met, but it is not yet t003's `410 ONE_OFF_JOBS_UNSUPPORTED`. The cause is that the production platform pin is still `8f6a69e9e`; deploy runs `37158726980` and `37171066455` were superseded, with images built but not pinned and the rollout skipped. Bullet 1: the stock `v0.2.1` still lacks `pgtrust` (`w9/066`). Re-run t010 once `chore(deploy): pin platform images to <sha ⊇ d51bfdc8a>` lands on main and a CLI release ships.
 
-## Live verification of DoD bullet 2 (2026-09-26, `/qa-find-bugs-cli` w8 sweep 36)
+## Live verification of DoD bullet 2 (2026-09-26, `/qa-find-bugs-cli` w8-routine sweep 36)
 
 Production `726042a28`, released `bex v0.2.1` (pin v2.27.0), human device login, workspace `bex-canary`. Fixture: free Key Value `red-das3qk1smc7s73cq5mig`, created private (deleted afterwards). **DoD bullet 2 holds live:**
 
@@ -86,7 +86,7 @@ Production `726042a28`, released `bex v0.2.1` (pin v2.27.0), human device login,
 
 The t002 half of the closeout (t010) is therefore satisfied. t003/t005 remain the blockers (both since done: t003 2026-10-02, t005 2026-10-03).
 
-## Live verification of DoD bullets 1 and 4 (2026-09-26, `/qa-find-bugs-cli` w8 sweep 37)
+## Live verification of DoD bullets 1 and 4 (2026-09-26, `/qa-find-bugs-cli` w8-routine sweep 37)
 
 Production `726042a28`, human device login, workspace `bex-canary`, no `~/.postgresql/root.crt`, no `PGSSLROOTCERT`. Fixture: free Postgres `dpg-das4du9smc7s73cq5mlg` (deleted).
 
@@ -107,7 +107,7 @@ Production was pinned by `157431c63 chore(deploy): pin platform images to 7bdb2b
 | 5 device login | holds | t005 (2026-10-03): the second entry is evidenced as Kratos's OAuth2 refresh. Today two more ceremonies used the unmodified helper; both printed `Login successful! CLI token saved.` |
 | 6 empty lists | holds (matches upstream) | t006 premise correction (above) |
 
-**Also verified live (w8/037 logout isolation, now deployed):** two device logins A and B both passed `whoami`. After `bex logout` on B, A still passed `whoami` immediately and again after 35 s. The 2026-10-03 run against the old `8f6a69e9e` pin had signed A out.
+**Also verified live (w8-routine/037 logout isolation, now deployed):** two device logins A and B both passed `whoami`. After `bex logout` on B, A still passed `whoami` immediately and again after 35 s. The 2026-10-03 run against the old `8f6a69e9e` pin had signed A out.
 
 Fixture deleted, `GET /v1/services/<srv>` → 404, workspace baseline (6 services) unchanged. Both CLI grants were ended with `bex logout` (bearer → 401), and both helper browser sessions were logged out (`204`).
 

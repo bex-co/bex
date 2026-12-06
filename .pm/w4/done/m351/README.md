@@ -111,7 +111,7 @@ The progress-deadline stop still works; it just comes 16 minutes after the failu
 
 - w1/m179 (done) implemented the stop at the deadline only, and its DoD names "not the early pull-failure settle".
 - w4/454 (done) added the crash settle without the stop; its acceptance didn't check the instance.
-- w8/039 (done) covers the deadline's stall diagnosis.
+- w8-routine/039 (done) covers the deadline's stall diagnosis.
 - `grep -rlE "keeps? (restarting|crash-?looping)" .pm` and `grep -rl "permanentRolloutCrash" .pm` find no open item.
 - Not deploy lag: `git log 77531cc764d3..origin/main -- lego/operator/internal/controller/app_controller.go lego/operator/internal/controller/release_plan.go` is empty.
 - w4/609 (open) is a separate finding, also seen here: "==> Deploying image" prints after the app's first lines.

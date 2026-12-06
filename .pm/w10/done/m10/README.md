@@ -18,7 +18,7 @@
 
 ## Definition of done
 
-Every open w5 milestone has exactly one unchecked `- [ ]` row in `w5/README.md` and a collision-free number whose task-file IDs match their path (the open "Key Value metrics: typed id + resolved CR name" milestone no longer shares `m71` with the done agent-session-persistence milestone in `w5/done/m71/`, and its promotion from note `w5/044` is recorded); `FUTURE-MAYBE.md`'s "durable/shared state for bex-api's replica-local buckets" entry sits under Done citing `w1/done/m58`; `docs/ADR018-render-parity.md:286` cites `.pm/w8/done/005.md` and `:306` describes `w3/m41` as code-complete with live-verify pending (not completed); `w5/m66`'s README marks t003 `— **DONE**`; `w1/README.md` lists open notes 049/050 and `w5/README.md` lists open notes 036–040 in their Inbox sections; `npx prettier@3.4.2 --write "**/*.md"` leaves no diff.
+Every open w5 milestone has exactly one unchecked `- [ ]` row in `w5/README.md` and a collision-free number whose task-file IDs match their path (the open "Key Value metrics: typed id + resolved CR name" milestone no longer shares `m71` with the done agent-session-persistence milestone in `w5/done/m71/`, and its promotion from note `w5/044` is recorded); `FUTURE-MAYBE.md`'s "durable/shared state for bex-api's replica-local buckets" entry sits under Done citing `w1/done/m58`; `docs/ADR018-render-parity.md:286` cites `.pm/w8-routine/done/005.md` and `:306` describes `w3/m41` as code-complete with live-verify pending (not completed); `w5/m66`'s README marks t003 `— **DONE**`; `w1/README.md` lists open notes 049/050 and `w5/README.md` lists open notes 036–040 in their Inbox sections; `npx prettier@3.4.2 --write "**/*.md"` leaves no diff.
 
 ## Source + Goal linkage
 

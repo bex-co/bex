@@ -37,5 +37,5 @@ Total: **8 tasks, about 4h45m**.
 - **Render parity (t005):** REST matches Render's two operations; Render's MCP and CLI have no member tools, and GraphQL/dashboard already mutate members through the same members verbs. Drift found and filed: Render's `userId` is `usr-…`, bex answers `own-…` (w5/179).
 - **Simplify (t006):** review applied — `can_manage` first, indexed reverse lookup instead of listing members (no Kratos lookups or own-id minting on the mutation path), one identity lookup for the PATCH body, role table inverted from the forward map, narrow adapter.
 - **Tests (t007):** workspaces service test (every Render role maps; lowercase role 400; unknown userId and raw subject 404; members refusals pass through), real-DB store test for `SubjectForOwnerID`, REST contract guards.
-- **ADR018:** the unsigned members omission row is replaced by evidence on the Workspace members row; the stale "Environment resource mutation paths" omission (shipped in w8/188) is removed.
+- **ADR018:** the unsigned members omission row is replaced by evidence on the Workspace members row; the stale "Environment resource mutation paths" omission (shipped in w8-routine/188) is removed.
 - **Not performed:** a production walk (it needs a second member in a QA workspace); the behavior is covered by the tests above and the members verbs' existing owner-safeguard tests.

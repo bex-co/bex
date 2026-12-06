@@ -33,7 +33,7 @@
   - ADR018 row 225 records the divergence without user sign-off.
 - **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)). Protected environments ([ADR032](../../../docs/ADR032-environments.md)).
 - **Expected outcome:** a Member can no longer place a resource into a protected environment, or take one out of it, which Render forbids.
-- **Why now:** this is an authorization-boundary gap that is documented but has no owner. Every other protected verb was aligned in w8/187 and w8/193, so placement is the last one.
+- **Why now:** this is an authorization-boundary gap that is documented but has no owner. Every other protected verb was aligned in w8-routine/187 and w8-routine/193, so placement is the last one.
 - **Render parity:** included. The change touches REST, GraphQL, MCP and dashboard authorization.
 
 ## Closed — 2026-11-08

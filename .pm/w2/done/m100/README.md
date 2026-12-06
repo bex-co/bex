@@ -68,7 +68,7 @@ Run each bullet against a composed bex-api server that mounts the strict Render 
 Production `api.bex.co`, signed-in QA session (`muse.env`), workspace `bex` (`tea-d98210cbbpdc73dcrkvg`), deployed `726042a28`. Read-only.
 
 - **The shadowed route answers.** `GET /v1/webhooks/event-types` → `200` with the vocabulary array (`["auto_deploy_disabled","auto_deploy_enabled","autoscaling_config_changed",…]`). Adding `?ownerId=tea-d98210cbbpdc73dcrkvg` → `200`, same array.
-- **Real intersections are still validated.** `GET /v1/webhooks/whk-doesnotexist00000000` (a well-formed 20-char id) → `404 {"error":"not found","id":"not_found"}`. The text is now `not found` rather than the bullet's `app not found`, because `w8/021` renamed the sentinel. `GET /v1/webhooks/not-an-id` → the validator's `400 invalid path parameter "webhookId"`.
+- **Real intersections are still validated.** `GET /v1/webhooks/whk-doesnotexist00000000` (a well-formed 20-char id) → `404 {"error":"not found","id":"not_found"}`. The text is now `not found` rather than the bullet's `app not found`, because `w8-routine/021` renamed the sentinel. `GET /v1/webhooks/not-an-id` → the validator's `400 invalid path parameter "webhookId"`.
 - **The overrides list is served.**
   - `GET /v1/notification-settings/overrides?ownerId=<tea>` → `200`, 5 entries of `{"override":{"type":"service","serviceId":…,"previewNotificationsEnabled":"default","notificationsToSend":"default"},"cursor":"srv-…"}`. The key is Render's own `notificationOverrideWithCursor` shape (`override` + `type`, `required: [override, cursor]` in the pinned spec). The bullet's `notificationOverride` wording was imprecise; the served shape is the Render one.
   - `?serviceId=<srv>` narrows to that one service, and `?limit=1` returns 1.

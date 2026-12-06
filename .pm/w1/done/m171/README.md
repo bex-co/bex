@@ -48,7 +48,7 @@ The fixture therefore used two sslip.io names:
 
 P exercises the deployed detector on real public DNS. It is not a real orange-cloud record, which would answer only Cloudflare addresses. The detector treats both alike because any one record in range suffices, and a real orange-cloud host is verified while it is DNS-only, before the proxy is switched on.
 
-**Plan gate.** The first fixture, in `bex-canary`, was refused with `ipAllowList: inbound IP rules for web services, static sites and environments require the Scale plan or higher`. That is the w8/m138 plan gate, shipped 2026-10-23, and correct, because `bex-canary` is on Hobby. The fixture was deleted (`204` → `404`) and recreated in the `bex` workspace (Scale) as project `prj-dbf9818kbcjs73a5r720` (environment `evm-dbf9818kbcjs73a5r72g`) with free image `web_service` `srv-dbf981910mgc73d98ptg`. Both domains were added (`201`) and verified (`202`, then `verified`).
+**Plan gate.** The first fixture, in `bex-canary`, was refused with `ipAllowList: inbound IP rules for web services, static sites and environments require the Scale plan or higher`. That is the w8-routine/m138 plan gate, shipped 2026-10-23, and correct, because `bex-canary` is on Hobby. The fixture was deleted (`204` → `404`) and recreated in the `bex` workspace (Scale) as project `prj-dbf9818kbcjs73a5r720` (environment `evm-dbf9818kbcjs73a5r72g`) with free image `web_service` `srv-dbf981910mgc73d98ptg`. Both domains were added (`201`) and verified (`202`, then `verified`).
 
 Results:
 

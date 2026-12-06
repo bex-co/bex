@@ -30,7 +30,7 @@
 - **Source:** item 4 of `/pm-brainstorm one aspect of render parity for w6` (the sixth run on 2026-11-26), re-verified against `origin/main` `68561888fd` before filing.
   - `dashboard/src/routes/deploy.tsx` redirects `/deploy?repo=` to the Blueprint page.
   - `dashboard/src/features/blueprints/pages/new-blueprint-page.tsx` builds one field per `plan.syncFalseVars` key (`promptKeys`, lines 259 and 571–598).
-  - The only live check of the button so far was [w8/163](../../../w8/done/163.md) with `express-hello-world`, which asks for nothing.
+  - The only live check of the button so far was [w8-routine/163](../../../w8-routine/done/163.md) with `express-hello-world`, which asks for nothing.
   - [w4/560](../../../w4/done/560.md) found a bug that only the button path had (Branch filled with a hard-coded `main`).
   - w6/m644, w6/m653 and w6/m654 all go through REST.
 - **Relation to w21/009:** that note checks that the link survives sign-up and the payment gate for a brand-new account, and it is blocked on a new identity. This milestone covers the signed-in path with real templates. It can take 009's bullet about a 15-variable `sync: false` form, which needs no new account. 009's sign-up steps stay with 009.

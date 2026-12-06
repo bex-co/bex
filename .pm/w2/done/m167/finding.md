@@ -59,7 +59,7 @@ Live observations cover stored App logs via CLI, REST and MCP. Live multi-term t
 
 ## Dedupe and boundaries
 
-Searched open/done `.pm` for `firstNonEmpty`, `Get("text")`, first/multiple text values, comma-separated filters, and ignored text terms. No matching repair was found. `git log -S` attributes both reductions to `d45919d47` (w3/m8), so this is an original compatibility gap rather than a regression of later work. Adjacent items: w8/024 fixed multiple **resources** in a tail; w8/031 fixed level vocabulary; w9/071 fixed logfmt classification; w4/m140 fixed broad-search timeouts. The latter three contracts remain relevant controls. This run's structured-level tail returned the named documented pod-tail limitation, which is not included in the finding. Full regex support and expanding supported tail filters remain outside scope.
+Searched open/done `.pm` for `firstNonEmpty`, `Get("text")`, first/multiple text values, comma-separated filters, and ignored text terms. No matching repair was found. `git log -S` attributes both reductions to `d45919d47` (w3/m8), so this is an original compatibility gap rather than a regression of later work. Adjacent items: w8-routine/024 fixed multiple **resources** in a tail; w8-routine/031 fixed level vocabulary; w9/071 fixed logfmt classification; w4/m140 fixed broad-search timeouts. The latter three contracts remain relevant controls. This run's structured-level tail returned the named documented pod-tail limitation, which is not included in the finding. Full regex support and expanding supported tail filters remain outside scope.
 
 ## Cleanup and evidence
 

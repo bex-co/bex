@@ -1,6 +1,6 @@
 # OpenAPI drift re-baseline round 9 (2026-11-23, w4/m596)
 
-Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/render-public-api-1.json`) against round 8 (`77508de0…`, 264 operations, `w8/m442`). The Blueprint schema (`6c6721a6…`), webhook enum (68 values), and MCP tools pin (`main@a18ef3ee`) are unchanged.
+Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/render-public-api-1.json`) against round 8 (`77508de0…`, 264 operations, `w8-routine/m442`). The Blueprint schema (`6c6721a6…`), webhook enum (68 values), and MCP tools pin (`main@a18ef3ee`) are unchanged.
 
 ## Pin summary
 
@@ -29,7 +29,7 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 ### 3. Project-scoped logs: `GET /v1/logs`, `GET /v1/logs/values`, `GET /v1/logs/subscribe`
 
 - **Parameters:** `project` makes `resource` optional and covers the project's services, cron jobs, Postgres, and Key Value instances (skipping static sites when `resource` is omitted). `environment` and `region` each require `project` (400 otherwise). Explicit `resource` narrows `project` and refuses any resource outside the scope (400).
-- **Region & `multiple_regions`:** `region` is validated against Render's five regions (`frankfurt`, `ohio`, `oregon`, `singapore`, `virginia`, per w8/415) and normalized to single-region `BEX_REGION`. Because bex runs one physical region, `multiple_regions` never fires and stays in `notApplicableRenderErrorCodes` with updated rationale.
+- **Region & `multiple_regions`:** `region` is validated against Render's five regions (`frankfurt`, `ohio`, `oregon`, `singapore`, `virginia`, per w8-routine/415) and normalized to single-region `BEX_REGION`. Because bex runs one physical region, `multiple_regions` never fires and stays in `notApplicableRenderErrorCodes` with updated rationale.
 - **Cap:** Exceeding 20 resources returns `400` with `"code": "too_many_resources"` (`savedsearch.TooManyResourcesCode`).
 - **Backwards compatibility:** Preserves w3/m505's dashboard project-view tail (`filterDocument` + `textMode`).
 - **GraphQL & MCP:** Mirrored on GraphQL `logs`/`logLabelValues` (`environment`, `region`, and `resource` narrowing `project` when `filterDocument` is omitted) and MCP `list_logs`/`list_log_label_values` (bex extensions over Render's pinned MCP tools).
@@ -37,7 +37,7 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 ### 4. Project-scoped metrics: all 18 served `GET /v1/metrics/*` operations
 
 - **Operations:** `active-connections`, `bandwidth`, `bandwidth-sources`, `cpu`, `cpu-limit`, `cpu-target`, `disk-capacity`, `disk-usage`, `filters/application`, `filters/http`, `filters/path`, `http-latency`, `http-requests`, `instance-count`, `memory`, `memory-limit`, `memory-target`, `replication-lag`.
-- **Parameters:** `project` and `environment` (allowed alone; must belong to `project` when both are provided, else 400) make `resource` optional; `region` requires `project` or `environment` and is validated per w8/415. Explicit `resource` narrows the scope and refuses outside resources (400). Unknown or cross-workspace `project` or `environment` answers `404`.
+- **Parameters:** `project` and `environment` (allowed alone; must belong to `project` when both are provided, else 400) make `resource` optional; `region` requires `project` or `environment` and is validated per w8-routine/415. Explicit `resource` narrows the scope and refuses outside resources (400). Unknown or cross-workspace `project` or `environment` answers `404`.
 - **Resource filtering & caps:** When `resource` is omitted, each operation selects only applicable resource kinds (e.g. Postgres only for `replication-lag`, Postgres + Key Value for `active-connections`, web/static for HTTP metrics & filters). Exceeding 50 resources (30 on `bandwidth-sources`) answers `400` with `"code": "too_many_resources"`.
 - **GraphQL & MCP:** Mirrored on GraphQL `metrics`/`metricsFilters` (`PROJECT`/`ENVIRONMENT`/`REGION` filter entries) and MCP `get_metrics` (bex extensions).
 

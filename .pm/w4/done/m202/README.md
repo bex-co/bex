@@ -29,4 +29,4 @@
 - **Why now:** a command-save release and a separate fresh manual retry both remain in a startup loop with HTTP 503, while a separately created Free image control with the identical command reaches Live/HTTP 200.
 - **Sizing:** 170m across command projection, selected launch-mode transport, shared consumers, parity, simplification, behavioral coverage and live closeout.
 - **Standing closing tasks:** Render parity, Simplify, Test coverage and Closeout are included because the operator's command behavior is visible through the dashboard and API-configured hosting journeys.
-- **Scope:** filing only. Preserve saved native settings, source-save semantics, existing runtime-read work in w8/088 and command clearing in w4/m194. No paid changes or product implementation in this hunt.
+- **Scope:** filing only. Preserve saved native settings, source-save semantics, existing runtime-read work in w8-routine/088 and command clearing in w4/m194. No paid changes or product implementation in this hunt.

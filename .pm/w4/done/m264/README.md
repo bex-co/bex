@@ -34,8 +34,8 @@ Seven tasks, 210m (3h30m). Two parity findings. This milestone schedules the wor
 - **Repro (same run):**
   - Project `qa-20261104-proj` → environment Production → More actions → Delete. The dialog reads: _"Its services, databases, and key-value stores stay in the project and keep running — they just lose this environment label."_ (Cancelled.)
   - `/project/<id>/settings` → Delete Project reads: _"Its environments and their configuration are deleted. Its services, databases, and key value stores become unassigned, not deleted."_ This was confirmed on an empty project; `GET` on the project and the environment both returned 404.
-- **Render:** [render.com/docs/projects](https://render.com/docs/projects): "Deleting a project deletes _all_ of its associated environments and services." "Deleting an environment deletes all of its associated services." Render's REST API instead refuses non-empty deletes with 409, which bex REST already matches (w8/188).
-- **Root cause:** ADR032 records the dashboard, GraphQL (`deleteEnvironment`, `deleteProject`) and MCP preserve-and-detach teardown (`docs/ADR032-environments.md:27`, `:35`). w8/188 (done) left it with "the bex dashboard may keep its own confirmed flow", and w8/188 itself notes ADR032 called these "explicit differences … with no user sign-off". There is no ADR018 entry signing the divergence off, so under ADR008 § Render parity first it does not stand.
+- **Render:** [render.com/docs/projects](https://render.com/docs/projects): "Deleting a project deletes _all_ of its associated environments and services." "Deleting an environment deletes all of its associated services." Render's REST API instead refuses non-empty deletes with 409, which bex REST already matches (w8-routine/188).
+- **Root cause:** ADR032 records the dashboard, GraphQL (`deleteEnvironment`, `deleteProject`) and MCP preserve-and-detach teardown (`docs/ADR032-environments.md:27`, `:35`). w8-routine/188 (done) left it with "the bex dashboard may keep its own confirmed flow", and w8-routine/188 itself notes ADR032 called these "explicit differences … with no user sign-off". There is no ADR018 entry signing the divergence off, so under ADR008 § Render parity first it does not stand.
 - **Blast radius:**
   - Dashboard environment delete (`environments-panel` More actions).
   - Dashboard project delete (`dashboard/src/routes/project.$projectId.settings.tsx`, `features/projects/hooks/use-delete-project.ts`).
@@ -58,7 +58,7 @@ Seven tasks, 210m (3h30m). Two parity findings. This milestone schedules the wor
 ### Dedupe
 
 - `grep -ril "first environment\|lose this environment label" .pm` returns no open item. w1/086, w4/266 and w4/231 are about the project page with or without environments, not about create or delete semantics.
-- w8/188 (done) fixed only REST and explicitly left the dashboard flow.
+- w8-routine/188 (done) fixed only REST and explicitly left the dashboard flow.
 - `git log -S"this dialog just collects a name"` → `1d00b77d2` (w1/m31) and `39ad1b170` (w5/m25), so nothing is pending deploy.
 - No `.pm/DO_NOT_DO.md` entry applies.
 

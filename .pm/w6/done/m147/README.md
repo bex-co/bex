@@ -18,13 +18,13 @@
 ## Definition of done
 
 - On a free web service with a live prior release and no traffic, setting the start command to a missing binary and deploying ends `update_failed` with a `failureReason` naming the crash (`… (last exit code 127)`), not `the deploy did not become healthy within the health-gate window; check the service logs` — on REST, GraphQL, MCP `get_deploy` and the dashboard deploy list/detail, including when `service_hibernated` fires before the 15-minute progress deadline.
-- The same with a failing health check (w8/m44 observation 2): the `failureReason` is the probe line (`… a TCP connect to port <n>`).
+- The same with a failing health check (w8-routine/m44 observation 2): the `failureReason` is the probe line (`… a TCP connect to port <n>`).
 - After that failure, the dashboard header phase badge and GraphQL `server(id).phase` agree on every sample over 5 minutes (no "Deploying" while the API reads `Hibernated`) — either the root cause is fixed, or the divergence is shown to be a real phase flap and t002 / w1/m172 removes the flap.
 
 ## Evidence
 
 - **w4/m142 live acceptance, 2026-10-02** (`.pm/w4/done/m142/README.md:43`): native service with a live prior release, start command `./qa-missing-binary`; `dep-db09vioehcmc739j12k0` closed `update_failed` with the generic health-gate line on REST/GraphQL/MCP/dashboard, though its open row had carried a stall reason with exit code 127. Afterwards the header badge read "Deploying" while GraphQL phase read `Hibernated`.
-- **w8/m44 live closeout, 2026-10-03** (`.pm/w8/done/m44/README.md`, adjacent observation 2): `dep-db0a302tm2ss7389qnmg` (no traffic) was preempted by `service_hibernated` at 06:45:36Z before the progress deadline and closed at the 18-minute backend gate with the generic line, though its open row carried the TCP-probe stall reason.
+- **w8-routine/m44 live closeout, 2026-10-03** (`.pm/w8-routine/done/m44/README.md`, adjacent observation 2): `dep-db0a302tm2ss7389qnmg` (no traffic) was preempted by `service_hibernated` at 06:45:36Z before the progress deadline and closed at the 18-minute backend gate with the generic line, though its open row carried the TCP-probe stall reason.
 
 ## Mechanism (current `main`)
 
@@ -39,7 +39,7 @@ A parallel t001–t003 implementation was made before upstream's (below) landed.
 
 ## Not fixed by
 
-- `72da96bc6` (w8/039): `lastStallDiagnosis` (`app_controller.go:2990-3024`) recovers the stall only when the Deployment reaches `ProgressDeadlineExceeded` and Ready still carries it; once parked, Ready reads `AutoHibernated` and settle never runs.
+- `72da96bc6` (w8-routine/039): `lastStallDiagnosis` (`app_controller.go:2990-3024`) recovers the stall only when the Deployment reaches `ProgressDeadlineExceeded` and Ready still carries it; once parked, Ready reads `AutoHibernated` and settle never runs.
 - `78e410542` (w4/m156): `started_at` stamping only.
 
 ## Implementation (2026-10-04)
@@ -68,8 +68,8 @@ Workspace `bex-canary`, three free image web services (`docker.io/mendhak/http-h
 
 ## Source + Goal linkage
 
-- **Source:** w4/m142 live acceptance (2026-10-02) and w8/m44 live closeout observation 2 (2026-10-03); filed 2026-10-03 from today's live QA triage.
-- **Goal linkage:** honest deploy failure reasons (w7/m79, w4/m103, w8/m44, w8/039 lineage); Render-compatible deploys and free-tier sleep (ADR006, ADR018).
+- **Source:** w4/m142 live acceptance (2026-10-02) and w8-routine/m44 live closeout observation 2 (2026-10-03); filed 2026-10-03 from today's live QA triage.
+- **Goal linkage:** honest deploy failure reasons (w7/m79, w4/m103, w8-routine/m44, w8-routine/039 lineage); Render-compatible deploys and free-tier sleep (ADR006, ADR018).
 - **Expected outcome:** free-tier users — the ones most likely to have no traffic during a deploy — see why their deploy failed instead of "check the service logs", and the header tells the same story as the API.
-- **Why now:** w8/039 closed the last non-hibernation path to the generic line; this reproduced twice on production in two days.
+- **Why now:** w8-routine/039 closed the last non-hibernation path to the generic line; this reproduced twice on production in two days.
 - **Render parity included:** it changes the deploy `failureReason` on REST/GraphQL/MCP and the dashboard header/deploy views.

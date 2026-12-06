@@ -34,7 +34,7 @@ Original:
 
 ## Source + Goal linkage
 
-- **Source:** third `/pm-brainstorm for w5` (2026-10-20), re-offered as the parity-only set and chosen by the user the same day. Of 170 `render.yaml` files from `render-examples`, 65 passed `ValidateBlueprint`; after the deliberate refusals, the main remaining class is inputs Render's published schema forbids but its templates use (13 repos use unquoted booleans). w8/m53 only fenced these off (`.pm/w8/done/m53/README.md:22`).
+- **Source:** third `/pm-brainstorm for w5` (2026-10-20), re-offered as the parity-only set and chosen by the user the same day. Of 170 `render.yaml` files from `render-examples`, 65 passed `ValidateBlueprint`; after the deliberate refusals, the main remaining class is inputs Render's published schema forbids but its templates use (13 repos use unquoted booleans). w8-routine/m53 only fenced these off (`.pm/w8-routine/done/m53/README.md:22`).
 - **Goal linkage:** ADR049 `render.yaml` parity; migrating from Render.
 - **Expected outcome:** templates people deploy with a Render button deploy on bex unchanged.
 - **Why now:** this is the most common migration path, and the corpus test catches the rest of the class.
@@ -42,7 +42,7 @@ Original:
 
 ## Progress (2026-10-20)
 
-- **Shipped.** `blueprintJSONScalar` gives an env value's boolean as its text, lowercases plan values on service/database `plan`, and reads a null `envVars` as an empty list. The mapping walk skips `displayName`/`description`/`sensitive`/`required` on an `envVars` entry, Render's template prompt metadata, which was added to this milestone as part of the same class (`apps/blueprint_compiler.go`). w8/m53's boolean fence (`TestBlueprintEnvValueStillRefusesBooleans`) became `…StillRefusesMappings`.
+- **Shipped.** `blueprintJSONScalar` gives an env value's boolean as its text, lowercases plan values on service/database `plan`, and reads a null `envVars` as an empty list. The mapping walk skips `displayName`/`description`/`sensitive`/`required` on an `envVars` entry, Render's template prompt metadata, which was added to this milestone as part of the same class (`apps/blueprint_compiler.go`). w8-routine/m53's boolean fence (`TestBlueprintEnvValueStillRefusesBooleans`) became `…StillRefusesMappings`.
 - **Corpus guard (t004).** The files are third-party, so they are fetched by `scripts/render-examples-corpus.sh` rather than vendored, and run by the opt-in `TestRenderExamplesCorpus`. Deliberate and Render-consistent refusals are listed, and filed gaps sit in `knownBlueprintGaps` (w5/169: free-form names, dotted env keys). All 170 files pass the rule; 67 are fully valid, most of the rest on deliberate region/preview refusals.
 - **t005 deviation.** It validated through dev-5's REST API (rebuilt bex-api, a throwaway verified Kratos user) instead of applying. An apply needs a git-connected Blueprint and pulls multi-GB images onto the shared local cluster; validate exercises the same compiler and transport. Result: `retool` and `redash` valid; `langfuse4-template`/`hasura-graphql`/`zulip` only the reserved `PORT`, `saleor` only a `RENDER_*` `fromService`.
 - **Render parity (t006).** The four inputs match Render's observable acceptance (its templates deploy). Free-form names and dotted keys are filed as w5/169, needing your naming decision with w5/m118.

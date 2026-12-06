@@ -49,7 +49,7 @@ All references are to the pinned source.
 | --- | --- | --- |
 | Launcher: destination | The bridge points the CLI at bex-api, so the unmodified sender posts to `POST /v1/cli-telemetry-events` on Bex. Nothing goes to Render | `lego/cli/internal/bridge/bridge.go` |
 | Launcher: consent | `BEX_CLI_DISABLE_ANALYTICS` is mapped onto `RENDER_CLI_DISABLE_ANALYTICS` unless the latter is already set. `DO_NOT_TRACK` is honored by upstream directly | `bridge.go:113-121` |
-| Launcher: state | Installation id, notice marker, event files and backoff live under `~/.bex/state` | `bridge.go` (`RENDER_CLI_CONFIG_DIR`, w8/018) |
+| Launcher: state | Installation id, notice marker, event files and backoff live under `~/.bex/state` | `bridge.go` (`RENDER_CLI_CONFIG_DIR`, w8-routine/018) |
 | Launcher: release identity | A transport wrapper adds `X-Bex-CLI-Version` to every request to the bex host, the send subprocess included. The body stays Render's, field for field | `bridge/transport.go`, `main.go:48` (w5/m94) |
 | Launcher: self-reports | Paths the upstream hook cannot see report through the same `Sender`: process-replacing launches (`bex code`, `glm`, `muse`, `kimi`, `deepseek`, `bex edit`, `bex agent open`, `bex agent ssh`) emit just before `exec`, and root `--version` emits with completion kind `version` | `lego/cli/internal/telemetry/telemetry.go`; call sites `code/code.go:58`, `desktop/desktop.go:119`, `agent/agent.go:1087`, `agent/ssh.go:61`, `main.go:93` |
 | Ingest: gate | Bearer auth (OAuth token or API key), write op class, identity rate limit, body cap. An unauthenticated post is refused | `lego/backend/internal/api/scope_matrix_ops.go:972`; w5/m92 t002 |

@@ -56,7 +56,7 @@ All API reads ran from the signed-in dashboard page with `fetch(…, {credential
 
 - **The native path runs BuildKit on a generated Dockerfile.** `nativeDockerfile` (`lego/operator/internal/build/native.go:310-345`) writes a multi-stage Dockerfile: the toolchain base, the static-ffmpeg and pnpm tool layers (`nativeMediaTools`, `nativeNodeTools`), `COPY . .`, the env-loader heredoc, and one `RUN --mount=type=secret,id=render-env,… <loader> + <buildCommand>`.
 - **Its full transcript is the log.** `buildctl-daemonless.sh` runs with no `--progress` flag (`lego/operator/internal/build/build.go:1063-1083`), so BuildKit prints `--progress=plain` for a non-tty. The build pod's stdout is shipped verbatim to the `build` log type (`deploy/gitops/base/log-shipper.yaml`, `build_pods` pipeline; ADR010 § build). Nothing filters it for native runtimes.
-- **The progress-line contract assumed the noise was useful.** `docs/render-artifacts/live-deploy-following.md` § Platform progress-line contract says clone and checkout "arrive as real BuildKit stdout once the pod runs" and that bex needs "a compatible _reading experience_". w8/052 explicitly skipped the optional `==> Running build command '<cmd>'…` narration.
+- **The progress-line contract assumed the noise was useful.** `docs/render-artifacts/live-deploy-following.md` § Platform progress-line contract says clone and checkout "arrive as real BuildKit stdout once the pod runs" and that bex needs "a compatible _reading experience_". w8-routine/052 explicitly skipped the optional `==> Running build command '<cmd>'…` narration.
 - **The failure summary keeps BuildKit's timestamps.** `buildkitFailureSummary` (`build.go:815-839`) keeps the `------` block's body lines verbatim, including each line's elapsed-seconds prefix. w4/485's expected shape was the command's output alone (`compiling`, not `0.087 compiling`).
 
 ### Fix (target behavior)
@@ -95,10 +95,10 @@ All API reads ran from the signed-in dashboard page with `fetch(…, {credential
 
 - **w4/485 (done)** trimmed the failure reason's BuildKit bookkeeping; t002 is its residual.
 - **w6/m123 (done)** made BuildKit's output reach the log at all.
-- **w8/052 (done)** rewrote the wrapper in failure summaries and skipped the narration.
-- **w8/069 (blocked)** covers the `==> Using <runtime>` line sometimes missing.
+- **w8-routine/052 (done)** rewrote the wrapper in failure summaries and skipped the narration.
+- **w8-routine/069 (blocked)** covers the `==> Using <runtime>` line sometimes missing.
 - `grep -rli "static-ffmpeg\|bex-init\|Running build command" .pm` finds no item about the native log's content.
-- **Not deploy lag:** `git log 348bd77a5..origin/main -- lego/operator/internal/build` shows only `b8e6c3c2c` (w8/m154, secret-file links), which does not touch progress output.
+- **Not deploy lag:** `git log 348bd77a5..origin/main -- lego/operator/internal/build` shows only `b8e6c3c2c` (w8-routine/m154, secret-file links), which does not touch progress output.
 
 ## Definition of done
 
@@ -154,6 +154,6 @@ Logs were read with paged `GET /v1/logs?…&type=build&direction=forward`.
 ## Unblock — 2026-11-16 (verified finding)
 
 - **Affected:** w4/m324 t009, t004, t008.
-- **Source:** verified evidence, no user decision needed. Production runs platform pin `7aaa8700befa` (verified live 2026-11-16 16:27Z). `git merge-base --is-ancestor <sha> 7aaa8700befa` holds for the milestone's fix `a9c016955`, `684391bc9`, the termination-message budget fix `be900d3f4` (w8/295, t009's traced cause) and the earlier pins `8330744bd643` and `ac206b76841b`.
+- **Source:** verified evidence, no user decision needed. Production runs platform pin `7aaa8700befa` (verified live 2026-11-16 16:27Z). `git merge-base --is-ancestor <sha> 7aaa8700befa` holds for the milestone's fix `a9c016955`, `684391bc9`, the termination-message budget fix `be900d3f4` (w8-routine/295, t009's traced cause) and the earlier pins `8330744bd643` and `ac206b76841b`.
 - **Release gate:** cleared. No other gate remains.
 - **Next:** replay the live DoD on production (t004) in `bex-canary` as the QA user, record it on t004, close t009 against its acceptance, then t008.

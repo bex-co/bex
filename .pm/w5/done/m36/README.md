@@ -23,7 +23,7 @@ Each of the six walk-documented divergences is closed and matches the captured R
 
 ## Source + Goal linkage
 
-- **Source:** inbox notes `w5/015`–`020`, all filed 2026-07-15 by w5/m32's authenticated live Render + mock-cluster bex page-by-page walk (evidence: `docs/render-artifacts/dashboard-walk/` + paired screenshots); bundled per the w8/m16 note-absorption precedent — individually sub-hour, together ~3.5h of one coherent theme.
+- **Source:** inbox notes `w5/015`–`020`, all filed 2026-07-15 by w5/m32's authenticated live Render + mock-cluster bex page-by-page walk (evidence: `docs/render-artifacts/dashboard-walk/` + paired screenshots); bundled per the w8-routine/m16 note-absorption precedent — individually sub-hour, together ~3.5h of one coherent theme.
 - **Goal linkage:** Render dashboard parity (docs/ADR018-render-parity.md UI column) — the walk is the evidence base; these are the only page-level affordance gaps it found in shipped page families.
 - **Expected outcome:** the service, team, and project pages match Render's navigation and discoverability affordances page-for-page; the walk's gap list reads zero open UI items.
 - **Why now:** the captures are fresh — evidence rots as both dashboards evolve; six loose notes are exactly the backlog-refill w5/m32 was run to produce; w5 has only three open milestones.

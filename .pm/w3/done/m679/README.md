@@ -37,9 +37,9 @@ Total: **9 tasks, about 4h35m**.
 
 Verified 2026-11-25 on main `c196617a8b`.
 
-- After w3/m677, Settings holds today's metadata card from `routes/blueprints.$blueprintId.tsx`: `InlineEdit` name and path (path checked by `validBlueprintPath`), repository, a read-only branch (`blueprints.metaBranch`, read-only since w8/m21 as "the identity key"), an auto-sync `Switch`, created and updated, and Disconnect with bex's own dialog (`blueprints.disconnect*` strings).
-- bex-api already changes a branch: REST `PATCH /v1/blueprints/{id}` and GraphQL `updateBlueprint(branch:)` check the file exists on the new branch (`lego/backend/internal/apps/blueprint.go` `UpdateBlueprint`, `discoverBlueprintFile`) and refuse a taken name (`errBlueprintNameTaken`, w8/250). No plan is opened, as Render's REST says.
-- A Blueprint is its id since w8/m153 ([ADR049 § A Blueprint is its id](../../../../docs/ADR049-render-yaml-parity.md#a-blueprint-is-its-id-several-may-track-one-file-w8m153-2026-11-11)), so the branch is no longer an identity key.
+- After w3/m677, Settings holds today's metadata card from `routes/blueprints.$blueprintId.tsx`: `InlineEdit` name and path (path checked by `validBlueprintPath`), repository, a read-only branch (`blueprints.metaBranch`, read-only since w8-routine/m21 as "the identity key"), an auto-sync `Switch`, created and updated, and Disconnect with bex's own dialog (`blueprints.disconnect*` strings).
+- bex-api already changes a branch: REST `PATCH /v1/blueprints/{id}` and GraphQL `updateBlueprint(branch:)` check the file exists on the new branch (`lego/backend/internal/apps/blueprint.go` `UpdateBlueprint`, `discoverBlueprintFile`) and refuse a taken name (`errBlueprintNameTaken`, w8-routine/250). No plan is opened, as Render's REST says.
+- A Blueprint is its id since w8-routine/m153 ([ADR049 § A Blueprint is its id](../../../../docs/ADR049-render-yaml-parity.md#a-blueprint-is-its-id-several-may-track-one-file-w8-routinem153-2026-11-11)), so the branch is no longer an identity key.
 - The branch picker exists: `features/services/hooks/use-repo-branches.ts` (GraphQL `repoBranches`), used by `features/blueprints/pages/new-blueprint-page.tsx` and `features/services/components/service-source-card.tsx`. `EditableFieldRow` (`features/services/components/editable-field-row.tsx`) is bex's `RowInput`.
 
 ## Definition of done
@@ -57,7 +57,7 @@ Verified 2026-11-25 on main `c196617a8b`.
 - **Source:** `/pm-brainstorm one aspect of render parity to w3` (2026-11-25), item 3, verified the same day against Render's bundle and its pinned OpenAPI.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Render documents Settings as where Auto Sync is turned off, and lets a Blueprint follow another branch there.
 - **Expected outcome:** someone who knows Render finds the same Settings card, can move a Blueprint to another branch without the API, and reads Render's words when something is wrong.
-- **Why now:** the API has changed branches since w8/m153 made a Blueprint its id, but the dashboard still withholds it for a reason that no longer holds; w3/m677 creates the Settings page this fills. It runs after w3/m678 so a save that opens a sync can go to its page.
+- **Why now:** the API has changed branches since w8-routine/m153 made a Blueprint its id, but the dashboard still withholds it for a reason that no longer holds; w3/m677 creates the Settings page this fills. It runs after w3/m678 so a save that opens a sync can go to its page.
 - **Render parity task:** included (t006): the dashboard changes; REST, GraphQL and MCP already accept `branch` and are checked, not changed.
 
 ## Local walk (2026-11-27)

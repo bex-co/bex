@@ -33,7 +33,7 @@ A Database deletion always reaches and completes finalization; Postgres plan dow
 
 ## Source + Goal linkage
 
-- **Source:** `docs/ADR039-operator-audit-and-platform-reuse.md` O-03 through O-06. This is a corrective follow-up to completed datastore/service milestones (`w1/m14`, `w1/m15`, `w8/m14`, `w7/m12`) based on newly demonstrated event/storage/transition gaps.
+- **Source:** `docs/ADR039-operator-audit-and-platform-reuse.md` O-03 through O-06. This is a corrective follow-up to completed datastore/service milestones (`w1/m14`, `w1/m15`, `w8-routine/m14`, `w7/m12`) based on newly demonstrated event/storage/transition gaps.
 - **Goal linkage:** ADR008 pillar 1's reliable self-service deployment and `GOAL.md` #1/#4/#7 (service lifecycle, PostgreSQL, security/correctness review).
 - **Expected outcome:** Kubernetes actual state, bex CR status, and Render-facing lifecycle responses converge after delete, resize, plan change, type update, crash, and rollout failure.
 - **Why now:** O-03–O-06 are High correctness blockers and form the lifecycle acceptance baseline any future, explicitly approved OpenChoreo/Korifi adapter must also pass. Render parity closing is included because plan/type/lifecycle errors and observed health are tenant-visible across REST, GraphQL, MCP, CLI, and dashboard paths.

@@ -19,7 +19,7 @@
 
 1. On production, as the QA user, on a disposable static site whose env var, secret file and linked environment group changed after a deploy: **Rollback** on that deploy opens a Confirm Rollback page that lists each change in Render's static wording (env var and secret file rows by name, and the Environment Group sentences "The rollback will not use environment group **X** which was added to the site after this build", "This build used **N** environment groups that have since been deleted. The rollback will use their original values", "The rollback will use the original values for environment groups used for this build.").
 2. No value appears in the page or in the GraphQL `rollbackComparison` response, only names, as for services.
-3. A static release built before t001 shipped still shows Render's "Unable to load configuration…" sentence, recorded as a known limit in ADR018's Rollback row. (Amended 2026-11-26: t001 found the record already kept by every static release since w8/m120, 2026-10-19, for a built site and w8/392, 2026-11-21, for a no-build one, so the boundary is those dates, not t001's ship.)
+3. A static release built before t001 shipped still shows Render's "Unable to load configuration…" sentence, recorded as a known limit in ADR018's Rollback row. (Amended 2026-11-26: t001 found the record already kept by every static release since w8-routine/m120, 2026-10-19, for a built site and w8-routine/392, 2026-11-21, for a no-build one, so the boundary is those dates, not t001's ship.)
 4. Every sentence reads in all eight locales.
 
 ## Source + Goal linkage

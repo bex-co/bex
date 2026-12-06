@@ -24,7 +24,7 @@ With `BEX_METRONOME_TOKEN` set, bex-api emits each **sealed** `usage_hourly` row
 ## Source + Goal linkage
 
 - **Source:** `docs/ADR040-billing-metronome.md` (§Decision 1–7); fires `.pm/FUTURE-MAYBE.md` "Subscription / invoices / payments" trigger (a hosted bex offering becomes roadmap-worthy).
-- **Goal linkage:** `GOAL.md` #5 (usage metering) → its deferred **billing half**; enables the hosted-offering economics in `docs/ADR008-vision.md`. Builds directly on w8/m7's price sheet (`internal/pricing`) and the m1–m15 metering pipeline (`usage_hourly`).
+- **Goal linkage:** `GOAL.md` #5 (usage metering) → its deferred **billing half**; enables the hosted-offering economics in `docs/ADR008-vision.md`. Builds directly on w8-routine/m7's price sheet (`internal/pricing`) and the m1–m15 metering pipeline (`usage_hourly`).
 - **Expected outcome:** real, reconciled usage lands in Metronome per workspace; the rating/invoicing engine is exercised end-to-end with no charging risk.
 - **Why now:** the FUTURE-MAYBE trigger fired (user request 2026-07-19); this is the lowest-risk first step (env-gated, no tenant-facing change) and the hard prerequisite for m48's billing surface — the event→metric→rate mapping must be validated before a cent is exposed.
 - **Render parity — OMITTED:** no REST/GraphQL/MCP/UI surface change. This is a pure internal export sidecar, and Render exposes no billing-export API to be consistent with. The user-facing billing surface is m48, where the parity task applies.

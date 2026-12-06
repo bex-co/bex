@@ -37,7 +37,7 @@ Absorbed notes `006`–`009` sit in `w9/done/`. DoD grep: the only bare-`{"error
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm` round 16, 2026-07-15 — absorbs open notes `w9/006` (workspace set), `w9/007` (psql friction), `w9/008` (revoke dialect), `w9/009` (login probe) plus the round-16 shipped-diff mine's one genuine m38 escapee: `lego/backend/internal/logs/rest.go:134` still emits bare `{"error":…}` on the SSE-connection-limit 429 (no `message`, no `id`). Grouped on the w8/m16 note-absorption precedent.
+- **Source:** `/pm-brainstorm` round 16, 2026-07-15 — absorbs open notes `w9/006` (workspace set), `w9/007` (psql friction), `w9/008` (revoke dialect), `w9/009` (login probe) plus the round-16 shipped-diff mine's one genuine m38 escapee: `lego/backend/internal/logs/rest.go:134` still emits bare `{"error":…}` on the SSE-connection-limit 429 (no `message`, no `id`). Grouped on the w8-routine/m16 note-absorption precedent.
 - **Goal linkage:** the fifth surface — Render's official CLI run unmodified against bex-api (`docs/cli-compatibility-checklist.md`, DO_NOT_DO: the CLI is a client to verify, never a product to build) — plus the one-error-dialect contract `w9/m38` shipped (`docs/ADR006-bex-api.md`).
 - **Expected outcome:** a Render client parsing any bex-api failure — including the `BEX_MAX_SSE_CONNS` 429 and logout failures — sees Render's shape; two more checklist rows are evidence-backed instead of assumed.
 - **Why now:** all five items are day-old residue stranded when m38 closed mid-round-15; the mine-while-fresh well decays as the code ages. Render parity task included: t001/t002 change the REST error surface.

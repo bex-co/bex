@@ -29,7 +29,7 @@
 - **Why now:** the current dashboard promises blank means image default, yet two successful, fully deployed clears execute an old 60-second Blueprint script. The wire conversion is already fixed; clearing only the displayed field leaves a functional hosting failure.
 - **Sizing:** 185m across coordinated writers, read projection/callers, live acceptance and regression work; this exceeds an inbox note. Native shell preservation and carrying-release selection are required boundaries.
 - **Standing closing tasks:** Render parity, Simplify, Test coverage and Closeout are included because this changes user-facing command reads/writes across API and dashboard surfaces.
-- **Scope limits:** no implementation in this filing; no CLI fork, paid changes or unrelated fixtures. The image CLI builder's upstream refusal remains w8/072.
+- **Scope limits:** no implementation in this filing; no CLI fork, paid changes or unrelated fixtures. The image CLI builder's upstream refusal remains w8-routine/072.
 
 ## Closeout
 

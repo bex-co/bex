@@ -10,7 +10,7 @@ Render's CLI and SDK are generated from a spec that runs ahead of its public Ope
 
 Path parameters are compared by position, not by name, so bex's `{id}` matches Render's `{postgresId}`.
 
-Read 2026-12-04: render-oss/cli v2.40.0 and render-oss/sdk v1.13.0 send 27 operations outside the pinned OpenAPI. Re-read 2026-12-05 at the v2.41.1 pin (w8/m783): the same 27, with `POST /shared-filesystems` now sent by the CLI too (`shared-filesystems create`); its other new operation, `stop-sandbox-execution`, is in the pinned OpenAPI.
+Read 2026-12-04: render-oss/cli v2.40.0 and render-oss/sdk v1.13.0 send 27 operations outside the pinned OpenAPI. Re-read 2026-12-05 at the v2.41.1 pin (w8-routine/m783): the same 27, with `POST /shared-filesystems` now sent by the CLI too (`shared-filesystems create`); its other new operation, `stop-sandbox-execution`, is in the pinned OpenAPI.
 
 ## Dispositions
 

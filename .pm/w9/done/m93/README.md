@@ -25,7 +25,7 @@
 
 - **Target:** isolated **dev-9** (`bex-api :54090`, Hydra public `:58090`), CAPD mock cluster recovered (missing `apiserver.crt` regenerated with service CIDR `10.128.0.0/12`).
 - **API:** local bex-api built from HEAD `9024a9672` (guards already on main via `d58245084`).
-- **CLI:** unmodified `render-oss/cli` at pin `fe8a6188119ee1a53dcf3e5c19f6a5302e840c3f` (v2.24.0) — coordinated with w8/m33; **did not** bump the pin.
+- **CLI:** unmodified `render-oss/cli` at pin `fe8a6188119ee1a53dcf3e5c19f6a5302e840c3f` (v2.24.0) — coordinated with w8-routine/m33; **did not** bump the pin.
 - **Legs:** `image-healthcheck` PASS (runtime-less image → derived `runtime`/`env` `image`; `--health-check-path /healthz` round-trips; deleted to GET 404). `web-builder-roundtrip` PASS (REST create with empty runtime → derived `docker`; CLI `--health-check-path` + `--pre-deploy-command` round-trips; deleted to GET 404).
 - **Verifier hygiene in the same pass:** out-of-band create puts `ownerId` in the body (query `ownerId` is 400); allowlist asserts use `serviceDetails.ipAllowList`; `cli-compat.sh` default `HYDRA_PUBLIC_URL` corrected to `:58090` (was Loki `:59090`).
 - **Residual (out of m93 DoD):** full baseline later fails `web update` when retargeting repo to `render-examples/go-echo.git` ("repository is not accessible…") — fixture/GitHub-access issue, not the round-trip class under test. Disposable Apps force-deleted from `tea-dafrjipjg4r1t78s0530`.

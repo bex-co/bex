@@ -24,7 +24,7 @@ Total: **7 tasks, about 3h 50m**.
 ## Source + Goal linkage
 
 - **Source:** third `/pm-brainstorm for w5` (2026-10-20), re-offered as the parity-only set and chosen by the user the same day. bex sets `WEB_CONCURRENCY` nowhere in `lego/`; Gunicorn, Uvicorn and Rails' generated `puma.rb` read it, and plans reach 8 CPU (`tiers.yaml:59-74`), so a migrated paid-plan app runs 1 worker where Render runs 2–8.
-- **Goal linkage:** ADR060 runtime defaults (the w8/111–117 lineage, w5/162); Render parity.
+- **Goal linkage:** ADR060 runtime defaults (the w8-routine/111–117 lineage, w5/162); Render parity.
 - **Expected outcome:** paid-plan apps use the CPU they pay for without a custom start command.
 - **Why now:** it finishes the runtime-defaults series w5/162 just extended; silent underuse of paid CPU is the worst way to find out.
 - **Render parity:** omitted: runtime environment only; Render does not show it in the env editor, and no REST/GraphQL/MCP/UI field changes.

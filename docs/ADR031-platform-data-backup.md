@@ -249,7 +249,7 @@ KeyValue backups are snapshots, not PITR. Valkey prefers an existing AOF over `d
 
 ## Drill records
 
-### Paid KeyValue protection restored — 2026-08-26 through 2026-09-01 (w8/m30, production)
+### Paid KeyValue protection restored — 2026-08-26 through 2026-09-01 (w8-routine/m30, production)
 
 The `0644` ciphertext fix, migration-delete backup-preservation annotation, deliverable Alertmanager receiver, and OpenBao workflow decrypt-key fix shipped in `4fa97ce0`. A later successful descendant deployment rolled the production operator; both surviving paid-KeyValue CronJobs reference a rolled descendant containing that encrypt-stage fix.
 
@@ -261,7 +261,7 @@ For the restore re-drill, a non-sensitive marker was written before the schedule
 
 ### Backup verification + KeyValue backup incident — 2026-08-25 (production)
 
-A full-estate verification (hermetic gates, freshness, `DRY_RUN=1` sweep, live `bex-db` + Kratos scripted restores with teardown) passed for the CNPG estate, etcd, and OpenBao backup freshness — and found **paid KeyValue protection broken**: the 2026-08-21/22 namespace cutover's CR deletes purged the shared per-id prefixes (destroying all pre-cutover recovery points), and w7/m85's `/backup-encrypt` wrote `0600` ciphertext the capability-dropped upload stage cannot read, failing every scheduled kvbak Job from 2026-08-23. `BackupCronJobStale` fired correctly but went unactioned for 2 days. Fresh recovery points were minted same-session for all three instances via corrected one-off Jobs; the completed follow-up is [w8/m30](../.pm/w8/done/m30/README.md). See [2026-08-25-backup-verification.md](drills/2026-08-25-backup-verification.md).
+A full-estate verification (hermetic gates, freshness, `DRY_RUN=1` sweep, live `bex-db` + Kratos scripted restores with teardown) passed for the CNPG estate, etcd, and OpenBao backup freshness — and found **paid KeyValue protection broken**: the 2026-08-21/22 namespace cutover's CR deletes purged the shared per-id prefixes (destroying all pre-cutover recovery points), and w7/m85's `/backup-encrypt` wrote `0600` ciphertext the capability-dropped upload stage cannot read, failing every scheduled kvbak Job from 2026-08-23. `BackupCronJobStale` fired correctly but went unactioned for 2 days. Fresh recovery points were minted same-session for all three instances via corrected one-off Jobs; the completed follow-up is [w8-routine/m30](../.pm/w8-routine/done/m30/README.md). See [2026-08-25-backup-verification.md](drills/2026-08-25-backup-verification.md).
 
 ### ADR050 Tier A encryption enable + restore — 2026-08-04 (w5/m63, production)
 

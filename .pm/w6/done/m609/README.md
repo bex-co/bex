@@ -21,14 +21,14 @@
 - On production, as the QA user in `bex-canary` with a disposable Starter web service: `PATCH /v1/services/{id}` `{"serviceDetails":{"plan":"standard"}}` answers 200 and opens no deploy. The service's pods keep Starter's resources, it reads `undeployedChanges: true`, and the hour's `instance_seconds` row is billed at `starter`. `POST /v1/services/{id}/deploys` then applies Standard in one deploy, and the following hour bills `standard`.
 - MCP `update_service` with `plan` does the same.
 - The dashboard's Compute page (GraphQL `updateServicePlan`) still opens one `settings_change` deploy that applies the plan at once.
-- ADR018 and ADR004 § Settings saves wait for a deploy describe the saved plan, and the w8/m135 plan tests assert it.
+- ADR018 and ADR004 § Settings saves wait for a deploy describe the saved plan, and the w8-routine/m135 plan tests assert it.
 
 ## Source + Goal linkage
 
 - **Source:** inbox note [w6/172](../../done/172.md), filed by w6/159's Render check on 2026-11-23 and promoted by `/loopx w6` the same day.
 - **Goal linkage:** Render parity ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). [render.com/docs/compute-plans](https://render.com/docs/compute-plans) § Changing a service's compute plan: "The Update service endpoint does not trigger a new deploy." "For Update service, follow up with a request to the Trigger deploy endpoint to apply the new compute plan." "Your service's compute plan does not change until the first successful deploy after you update it."
 - **Expected outcome:** a client that follows Render's documented "update, then deploy" sequence gets one deploy, not two, and a client that only saves gets no restart it did not ask for. The bill matches the plan the instances run.
-- **Why now:** w8/m135 made every other Update Service field save only and left plan out as an unverified exception. w6/159 read Render's page and found the exception is a divergence ADR018 never signed off. w6/159 (`f5c781bbc8`) and w6/163 (`14cf6f55fb`, `rollout.AwaitAdoptionBeforeHold`) have since settled what a save-only write and a plan release do around a deploy, so the plan row can join them.
+- **Why now:** w8-routine/m135 made every other Update Service field save only and left plan out as an unverified exception. w6/159 read Render's page and found the exception is a divergence ADR018 never signed off. w6/159 (`f5c781bbc8`) and w6/163 (`14cf6f55fb`, `rollout.AwaitAdoptionBeforeHold`) have since settled what a save-only write and a plan release do around a deploy, so the plan row can join them.
 - **Render parity task included:** the change is to REST, MCP and the dashboard's view of a saved plan.
 
 ## Triage findings (2026-11-23)

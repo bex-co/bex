@@ -35,7 +35,7 @@
 - **Source:** inbox note [w32/082](../082.md), filed 2026-11-22 from routine `cli-qa`'s follow-up (production pin `89642635b9ce`, released `bex` v0.9.0) and promoted the same day by `/loopx w32`.
 - **Goal linkage:** Render parity ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)) in the deploy log, the surface a user reads first when a deploy fails. Render's log names the deploy step and the start command it runs. bex's stays silent for up to a minute.
 - **Expected outcome:** a bex deploy log reads like Render's from the build's end to the verdict. The user sees which command ran and when the instance started, before a `==> Exited with status N`.
-- **Why now:** w8/393 gave bex Render's `==> Exited with status N` verdict, and w32/081 gave it Render's static-site verdict. The start command those verdicts refer to is still not in the log. The routine's own journey hit the gap on its first native service.
+- **Why now:** w8-routine/393 gave bex Render's `==> Exited with status N` verdict, and w32/081 gave it Render's static-site verdict. The start command those verdicts refer to is still not in the log. The routine's own journey hit the gap on its first native service.
 - **Render parity task included:** the lines are a tenant-facing surface (REST, SSE, GraphQL and MCP log reads, the CLI and the dashboard's deploy page).
 
 ## Render's lines (triage, 2026-11-22)
@@ -70,7 +70,7 @@ The triage read 30 public GitHub issues from 2025-12 to 2026-11 that quote Rende
 - The native build pod writes `==> Build successful 🎉` (`lego/operator/internal/build/build.go:314`). A Dockerfile build ends with BuildKit's own output. Nothing in `lego/` writes `==> Deploying...`, the `WEB_CONCURRENCY` line or `==> Running '…'`. The only copy is a CLI skill's sample log (`lego/cli/internal/skills/pack/skills/bex-debug/references/log-analysis.md:117`).
 - `progressLines` (`lego/backend/internal/logs/progress.go:353-431`) narrates only these moments:
   - the deploy row's created, started and finished stamps;
-  - the port scan (`port_scan_since` and the columns after it, w8/385);
+  - the port scan (`port_scan_since` and the columns after it, w8-routine/385);
   - the close.
 
   No recorded moment marks the rollout's start or an app container's start. `status.buildRun.finishedAt` is the build Job's end in whole seconds, which can sort before the pod's nanosecond-stamped `Build successful` line. `status.releaseStart` is the dispatch.

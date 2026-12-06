@@ -78,7 +78,7 @@ Adjacent initial forms are not presumed identical: `secrets/service.go:627,664â€
 Scanned 37 open/blocked milestone READMEs across the board, open/completed notes for fromGroup/initial-group/first-deploy/cancel terms, DO_NOT_DO, the latest 40 product commits and symbol history. No anti-goal applies.
 
 - w6/m46, commit `65b7cfbaa`: **regression of the observable first-deploy guarantee**, not a reverted annotation fix. The stamp still exists. w2/m94's gate (`0471fc791`) exposes the post-create case without a replacement row.
-- w8/blocked/m46 concerns two near-simultaneous user deploy triggers and row/image races. These probes issue exactly one create per service and no subsequent trigger. Its shared terminal/concurrency invariants must survive, but it does not cover initial group composition.
+- w8-routine/blocked/m46 concerns two near-simultaneous user deploy triggers and row/image races. These probes issue exactly one create per service and no subsequent trigger. Its shared terminal/concurrency invariants must survive, but it does not cover initial group composition.
 - w4/m146 concerns repeated apply of explicit empty env; this is first apply with a nonempty group. w4/m147 concerns stale Activity reads; both fresh pages and all APIs reproduce the persisted canceled result here.
 - w4/blocked/m110 â†’ w5/m105 concerns a Settings edit failing to rebuild. Here two genuine builds succeeded. w4/done/089's neutral cancel reason is appropriate for the untracked newer generation. w1/done/m164's never-served cancellation/legacy fallback is preserved, not reopened.
 

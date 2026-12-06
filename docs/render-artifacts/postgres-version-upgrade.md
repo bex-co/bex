@@ -1,6 +1,6 @@
 # Render Postgres major-version upgrades — verified contract
 
-Captured 2026-07-15 from Render's public documentation, public REST reference, and official MCP server. This is the parity reference for `w8/m12`.
+Captured 2026-07-15 from Render's public documentation, public REST reference, and official MCP server. This is the parity reference for `w8-routine/m12`.
 
 ## Render behavior
 

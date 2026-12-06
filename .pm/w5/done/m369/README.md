@@ -36,7 +36,7 @@ All on production, workspace `bex-canary`, with the QA account, after the deploy
 - **Also found at filing:** bex-api's Prometheus keep-list (`deploy/gitops/base/prometheus.yaml`, the `bex_(billing|agent_session|…|usage)_.*` regex) has no `controlplane`, so the existing `bex_controlplane_observed_state_rejections_total` (`store/reconciler_metrics.go:34`) is never stored. t001 adds the family.
 - **Goal linkage:** Render parity first (ADR008): on Render a failed build reads Failed as its error prints, and both lifecycle notifications of a quick suspend/resume go out (the rule w4/527 set). GOAL item 2, basic observability for operation.
 - **Expected outcome:** CI jobs polling a deploy, people watching it, webhooks, push and email learn its verdict ~40 s sooner, and no lifecycle notification is lost to sampling.
-- **Why now:** every deploy pays this latency, and the QA loops keep filing its symptoms one at a time (w4/604, w4/609, w4/624; w8/287 is a likely sibling).
+- **Why now:** every deploy pays this latency, and the QA loops keep filing its symptoms one at a time (w4/604, w4/609, w4/624; w8-routine/287 is a likely sibling).
 - **Render parity:** included. The rows feed REST, GraphQL, MCP, webhooks and the dashboard.
 
 ## Findings

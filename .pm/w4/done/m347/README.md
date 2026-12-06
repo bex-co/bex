@@ -112,7 +112,7 @@ Deploy rows (`GET /v1/services/{id}/deploys`) and the deploy page's log, in UTC:
 ### Dedupe
 
 - w9/m43 (done) introduced the bounce.
-- w8/m156 (open) restarts zot once to load a retention config; that is a different trigger.
+- w8-routine/m156 (open) restarts zot once to load a retention config; that is a different trigger.
 - `grep -rli "bounce\|htpasswd\|Preparing registry credentials" .pm` finds no open item about the activation wait.
 - Not deploy lag: nothing after `3d66946c9` touches `registry/verify.go` or `awaitRegistryCredActive`.
 
@@ -156,13 +156,13 @@ This answers part of t001's step 2 from the customer side. The platform side (wh
   - That a credential-activation bounce (`recordRejection`) caused this outage, rather than another restart. Other sessions were creating services in the same minutes (`qa-20261112-1cee-web` was live in `bex-canary`).
   - Whether pulls failed in the same window.
 - **For t002's guarantee:** a registry restart that any tenant's new service can trigger fails other tenants' in-flight pushes. Removing the bounce removes that failure class. Until then, the push's retry budget (3 attempts over 10 s) is shorter than a zot restart.
-- **Separate, not this milestone:** the raw skopeo records that name `zot.bex-registry.svc:5000` and `10.106.213.240` are w8/286 (`a177508f3`, on `main` after this pin). Deploys wait for the 6-hour pin age (`.github/workflows/deploy.yml:20-24`).
+- **Separate, not this milestone:** the raw skopeo records that name `zot.bex-registry.svc:5000` and `10.106.213.240` are w8-routine/286 (`a177508f3`, on `main` after this pin). Deploys wait for the 6-hour pin age (`.github/workflows/deploy.yml:20-24`).
 
 ## Evidence — QA loop round 201 (2026-11-12, pin `f018ce9455c8`)
 
 - **Another push met an unreachable registry.** A native Node build (`qa-20261112-r201-commit`, `dep-dbqt0t2mfp7s73dv7qb0`) began `==> Uploading build...` at 14:44:18. It logged `retrying (1 of 3)` at 14:44:19 and `(2 of 3)` at 14:44:21, then `Uploaded in 22s` at 14:44:40. The upload took 22 s, against round 190's 9–13 s.
 - **Unverified:** whether a credential-activation bounce caused it. Other sessions were creating services (`qa-20261112-6aa7-sd` was present), and this service's own first build at 14:38–14:42 had waited about a minute in `queued` before building.
-- **The narration is the tenant-facing text** since w8/286. The retry budget held this time, but the round 190 outage (at least 10 s) had exhausted it.
+- **The narration is the tenant-facing text** since w8-routine/286. The retry budget held this time, but the round 190 outage (at least 10 s) had exhausted it.
 - **Correction to round 201's entry:** the push retries at 14:44:19–21 happened while the platform rolled out pin `ca7fbbe606c8` (commit `8e18e630f` at 14:41:54), so a platform rollout is a candidate cause beside a credential-activation bounce. Neither was confirmed.
 
 ## Unblock — release gate clear (2026-11-16)

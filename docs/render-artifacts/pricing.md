@@ -110,7 +110,7 @@ $0.005 per build-minute above the plan's included build-minute allowance.
 
 ## Workspace plan comparison table (read 2026-11-16, w7/m429)
 
-Source: render.com/pricing, the workspace plan comparison table, read from the page's embedded table data on 2026-11-16: every row and every column as the page displays it ("✓" a tick, "—" a blank cell, a cell's footnote after it). The same rows are the fixture `lego/backend/internal/pricing/testdata/render-plan-table.tsv`, and `plan_table_test.go` fails while any row has no disposition in bex ([ADR030 §9](../ADR030-pricing.md#9-workspace-plans-gate-renders-plan-features-w8m137-w8m138)). One cell the page does not display: the Wildcard domains row's ticks carry the text "$0.25 per domain per month" on every plan in the data, so whether Render bills a wildcard domain outside the included count is unverified.
+Source: render.com/pricing, the workspace plan comparison table, read from the page's embedded table data on 2026-11-16: every row and every column as the page displays it ("✓" a tick, "—" a blank cell, a cell's footnote after it). The same rows are the fixture `lego/backend/internal/pricing/testdata/render-plan-table.tsv`, and `plan_table_test.go` fails while any row has no disposition in bex ([ADR030 §9](../ADR030-pricing.md#9-workspace-plans-gate-renders-plan-features-w8-routinem137-w8-routinem138)). One cell the page does not display: the Wildcard domains row's ticks carry the text "$0.25 per domain per month" on every plan in the data, so whether Render bills a wildcard domain outside the included count is unverified.
 
 | Section | Row | Hobby | Pro | Scale | Enterprise |
 | --- | --- | --- | --- | --- | --- |

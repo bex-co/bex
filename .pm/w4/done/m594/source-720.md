@@ -6,7 +6,7 @@ Why: Render's protected environments keep these to Admins, and on bex a Develope
   - modify access control IPs for any Postgres or Key Value instance;
   - view or modify env vars or secret files for any service or environment group;
   - view passwords or connection URLs for any Postgres or Key Value instance.
-- **bex** already gates a protected service's own env vars and secret files (`lego/backend/internal/secrets/service.go`, w8/193). It audits the datastore credential views (w4/m321). The rest has no protection check:
+- **bex** already gates a protected service's own env vars and secret files (`lego/backend/internal/secrets/service.go`, w8-routine/193). It audits the datastore credential views (w4/m321). The rest has no protection check:
   - `PostgresConnectionInfo` (`lego/backend/internal/postgres/service.go`) and `KeyValueConnectionInfo` (`lego/backend/internal/keyvalue/service.go`) check only `can_view_sensitive`, which a Developer holds (`deploy/gitops/authz/model.fga`).
   - Environment group reads and writes check `RelCanViewSensitive` and `RelCanCreate` (`lego/backend/internal/envgroups/service.go`).
   - `protectedDatabasePatchVerb` and `protectedKeyValuePatchVerb` (`postgres/protection.go`, `keyvalue/protection.go`) never cover `ipAllowList`.

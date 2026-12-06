@@ -1,6 +1,6 @@
 # w10 · m4 — Verification & evidence chores: cross-stream note burn-down round 1
 
-**Worker:** worker10 **Goal:** Four aging cross-stream verification/evidence notes land as one chores round (the w7/m37 / w8/m16 pattern, applied across workstreams — w10's spare-capacity charter): the `mfaEnabled` webauthn-stub false positive is fixed, the ADR018 stale-marker sweep runs, the w1/m36 prod ServiceAccount patch is verified/declared, and the orphaned confirmatory Render audit-log capture runs. Absorbs `w4/020`, `w5/013`, `w1/024`, `w4/024`. **Status:** done — 2026-07-15
+**Worker:** worker10 **Goal:** Four aging cross-stream verification/evidence notes land as one chores round (the w7/m37 / w8-routine/m16 pattern, applied across workstreams — w10's spare-capacity charter): the `mfaEnabled` webauthn-stub false positive is fixed, the ADR018 stale-marker sweep runs, the w1/m36 prod ServiceAccount patch is verified/declared, and the orphaned confirmatory Render audit-log capture runs. Absorbs `w4/020`, `w5/013`, `w1/024`, `w4/024`. **Status:** done — 2026-07-15
 
 **Resolution (2026-07-15):**
 

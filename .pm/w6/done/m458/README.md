@@ -30,7 +30,7 @@
 - **bex today:** `poolerSpec` (`lego/operator/internal/controller/database_controller.go:694`) sets one PgBouncer instance with `type: rw` and `poolMode: transaction`, and no other setting, so the pooler runs CNPG's or PgBouncer's defaults (PgBouncer's are `max_client_conn` 100 and `default_pool_size` 20; t001 reads what actually runs). Replica endpoints have no pooler.
 - **Goal linkage:** ADR008 § Render parity first.
 - **Expected outcome:** pooling does what tenants turn it on for, many clients on few server connections, with Render's numbers.
-- **Why now:** if t001 confirms the defaults, a pooled database refuses its 101st client where Render accepts 30,000, which is the case pooling exists for. w6/134 supplies the pool size's input. Free databases already cannot pool (w8/m50).
+- **Why now:** if t001 confirms the defaults, a pooled database refuses its 101st client where Render accepts 30,000, which is the case pooling exists for. w6/134 supplies the pool size's input. Free databases already cannot pool (w8-routine/m50).
 - **Render parity task:** included. t004 may add pooled replica strings to connection info on every surface.
 
 ## t001 — what the pooler ran (2026-11-17)

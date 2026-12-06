@@ -28,7 +28,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** Last-24h code review, 2026-10-05, of w8/045 (`10827a8cd`) and w8/046 (`abe8f0eb5`). Both fixed create dry-run drift by copying checks. The update side still drifts: `PATCH /v1/services/{id}?dryRun=true {"plan":"standard"}` answers 200 where the real call answers 402. The store-mode host preview also misses pending-verification domains (preview 200, real 409).
+- **Source:** Last-24h code review, 2026-10-05, of w8-routine/045 (`10827a8cd`) and w8-routine/046 (`abe8f0eb5`). Both fixed create dry-run drift by copying checks. The update side still drifts: `PATCH /v1/services/{id}?dryRun=true {"plan":"standard"}` answers 200 where the real call answers 402. The store-mode host preview also misses pending-verification domains (preview 200, real 409).
 - **Goal linkage:** ADR006/ADR018 Render-compatible `dryRun`; ADR046/ADR075 billing gates.
 - **Expected outcome:** A successful dry-run means the real call passes its checks.
 - **Why now:** The class recurred twice in a day, the update side is still open, and w5/m117 and w5/m118 build on the plan seam.

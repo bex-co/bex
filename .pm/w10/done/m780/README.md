@@ -26,7 +26,7 @@ Total: **8 tasks, about 6h**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for w10 for only one aspect of render parity (focus on the deep core values)` (2026-12-04, item 5), filed by `/pmx 1,2,5 to w10` after a re-verification on `origin/main` `e9f9c5a1fa`: `instance_exits.go:240-247` skips evicted pods; tenant containers carry an `ephemeral-storage` limit (`app_controller.go:2528`); `rest.go:233` maps only cron evictions; w8/m146 left `evictionReason` unmapped and no board item followed.
+- **Source:** `/pm-brainstorm for w10 for only one aspect of render parity (focus on the deep core values)` (2026-12-04, item 5), filed by `/pmx 1,2,5 to w10` after a re-verification on `origin/main` `e9f9c5a1fa`: `instance_exits.go:240-247` skips evicted pods; tenant containers carry an `ephemeral-storage` limit (`app_controller.go:2528`); `rest.go:233` maps only cron evictions; w8-routine/m146 left `evictionReason` unmapped and no board item followed.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): Render's events schema carries `evicted` and `evictionReason`, and its docs tell owners that "repeated instance evictions can indicate that your service is exceeding the storage limit of its ephemeral filesystem" ([troubleshooting-deploys](https://render.com/docs/troubleshooting-deploys)).
 - **Expected outcome:** An owner whose service fills its filesystem reads "evicted: exceeded its ephemeral filesystem limit" and fixes the writes, instead of debugging a healthy health-check endpoint or seeing nothing.
 - **Why now:** The current answer is wrong, not missing: the w1/m185 case shows an eviction surfacing as a failed health check, which sends owners down the wrong path.

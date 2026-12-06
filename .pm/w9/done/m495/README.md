@@ -1,6 +1,6 @@
 # w9 · m495 — Build-time private network reach to workspace web & private services (`fromService` `host`/`hostport`)
 
-**Worker:** worker9 **Goal:** a build in a workspace's canonical namespace can reach its own workspace's eligible `web_service` and `private_service` pods (honoring environment network isolation), closing the open gap recorded in ADR018 `Pre-Deploy Command` and w8/m129. **Status:** done (t001–t003, t005, t006 shipped in `6a8bc81a0`; t004 checked on production pin `c81d2d447bd8` on 2026-11-19; t007 closed it)
+**Worker:** worker9 **Goal:** a build in a workspace's canonical namespace can reach its own workspace's eligible `web_service` and `private_service` pods (honoring environment network isolation), closing the open gap recorded in ADR018 `Pre-Deploy Command` and w8-routine/m129. **Status:** done (t001–t003, t005, t006 shipped in `6a8bc81a0`; t004 checked on production pin `c81d2d447bd8` on 2026-11-19; t007 closed it)
 
 ## Tasks (in order)
 
@@ -22,15 +22,15 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for one aspect of render parity` (Build Caching & Build Environment Parity, 2026-11-18, item 4); [ADR018](../../../../docs/ADR018-render-parity.md) (`Pre-Deploy Command` open gap), [w8/done/m129/README.md](../../../w8/done/m129/README.md), `lego/operator/internal/controller/build_datastore_reach.go:132-139`.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) — closes an explicitly recorded, unsigned-off open gap from `w8/m129` so `fromService` (`host`/`hostport`) works during builds as well as pre-deploy and runtime.
+- **Source:** `/pm-brainstorm for one aspect of render parity` (Build Caching & Build Environment Parity, 2026-11-18, item 4); [ADR018](../../../../docs/ADR018-render-parity.md) (`Pre-Deploy Command` open gap), [w8-routine/done/m129/README.md](../../../w8-routine/done/m129/README.md), `lego/operator/internal/controller/build_datastore_reach.go:132-139`.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) — closes an explicitly recorded, unsigned-off open gap from `w8-routine/m129` so `fromService` (`host`/`hostport`) works during builds as well as pre-deploy and runtime.
 - **Expected outcome:** Blueprints and SSG/SSR services (e.g., Next.js, Astro, Gatsby) whose builds query a sibling internal CMS or private API via `fromService` succeed without public-internet workarounds.
-- **Why now:** Independent of the S3 cache milestones (w9/m492–m494) and directly closes a documented open follow-up from `w8/m129`.
+- **Why now:** Independent of the S3 cache milestones (w9/m492–m494) and directly closes a documented open follow-up from `w8-routine/m129`.
 - **Render parity:** omitted — pure operator NetworkPolicy/isolation mechanism with no REST, GraphQL, MCP, CLI, or dashboard schema/UI change; ADR018 and ADR022 updates are included in t004.
 
 ## Progress (2026-11-19, worker9): t001–t003, t005, t006 shipped in code; t004 needs production
 
-**Triage.** Work. `build_datastore_reach.go:130-139` still opened only 5432/6379/6380, and ADR018's Pre-Deploy row and ADR022's Residuals listed private-service build reach as an open gap. The 2026-10-29 unblock record of w8/m129 approved reach to the owning workspace's "databases and services". Render: the free-plan migrate-in-build recipe proves builds are on the private network, where services listen on "almost any port", and "Static sites are not on a private network" ([render.com/docs/private-network](https://render.com/docs/private-network)).
+**Triage.** Work. `build_datastore_reach.go:130-139` still opened only 5432/6379/6380, and ADR018's Pre-Deploy row and ADR022's Residuals listed private-service build reach as an open gap. The 2026-10-29 unblock record of w8-routine/m129 approved reach to the owning workspace's "databases and services". Render: the free-plan migrate-in-build recipe proves builds are on the private network, where services listen on "almost any port", and "Static sites are not on a private network" ([render.com/docs/private-network](https://render.com/docs/private-network)).
 
 **Second blocker found.** `fromService` `host`/`hostport` injects a bare `<slug>`. It resolves only through the App namespace's DNS search path (ADR041 D2), so from `bex-build` it did not resolve at all. A build Job outside its App namespace now gets `dnsConfig.searches: [<ns>.svc.cluster.local]`.
 

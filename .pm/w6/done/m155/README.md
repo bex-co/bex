@@ -27,7 +27,7 @@
 - **Source:** user decision D4 = "拆出 bex-build 池" (2026-11-01, w6 session), after w6/099's fix waited 11h17m to deploy (pin 21:19 → 08:36). All three `bex-production` runners were held by `native base images` (`max-parallel: 2`, 40 runs in 20 h, 1–3 h per image) and a `hcloud CSI` dispatch. 36 jobs share the pool. Image builds sit there only because the validator puts every write-token job on `bex-production` (rule 6).
 - **Goal linkage:** ADR008 reliable delivery. Deploy latency was w6/087's starvation class, kept closed with a 12 h reopen threshold.
 - **Expected outcome:** deploys and drills keep their pool. Long builds queue only behind each other.
-- **Why now:** 34 of the last 40 native runs were manual qualification dispatches for w1/m188 and w8/m91, and more are coming. D3 (amd64-only production qualification, same date) shrinks each build but not the contention.
+- **Why now:** 34 of the last 40 native runs were manual qualification dispatches for w1/m188 and w8-routine/m91, and more are coming. D3 (amd64-only production qualification, same date) shrinks each build but not the contention.
 - **Render parity:** omitted. CI infrastructure, no tenant-facing surface.
 - **Constraints:** `.pm/DO_NOT_DO.md` `#CI-RUNNERS` (no GitHub-hosted runners) and `#RUNNER-HOSTS` (the pools share the operator's host by user decision) still hold. Host capacity for two more runners (4 CPU / 8 GB burst each) must be checked in t001.
 

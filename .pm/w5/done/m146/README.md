@@ -25,7 +25,7 @@ Total: **8 tasks, about 5h 5m**.
 
 ## Source + Goal linkage
 
-- **Source:** third `/pm-brainstorm for w5` (2026-10-20), re-offered as the parity-only set and chosen by the user the same day. Of 208 Render operations, 152 are served, 54 deliberate non-goals and 1 owned; the remaining gaps are fields on served operations, confirmed against the composed server. Nothing tests Render-shaped bodies against the handlers (w8/136 only checked bex's own shape).
+- **Source:** third `/pm-brainstorm for w5` (2026-10-20), re-offered as the parity-only set and chosen by the user the same day. Of 208 Render operations, 152 are served, 54 deliberate non-goals and 1 owned; the remaining gaps are fields on served operations, confirmed against the composed server. Nothing tests Render-shaped bodies against the handlers (w8-routine/136 only checked bex's own shape).
 - **Goal linkage:** ADR006/ADR018 REST compatibility.
 - **Expected outcome:** REST clients, agents and Terraform-style tools sending Render's documented body shape get Render's result or a named reason.
 - **Why now:** this is the wrong-nesting family w1/m86, w6/m106 and w6/m130 each fixed one at a time; the guard closes the class.

@@ -24,10 +24,10 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for one aspect of render parity` (Build Caching & Build Environment Parity, 2026-11-18, item 3); `lego/operator/internal/build/native.go:161-168`, [ADR060 § D3](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3--per-app-remote-build-cache-in-zot-registry-backend-modemax), and [w8/blocked/m161](../../../w8/blocked/m161/README.md).
+- **Source:** `/pm-brainstorm for one aspect of render parity` (Build Caching & Build Environment Parity, 2026-11-18, item 3); `lego/operator/internal/build/native.go:161-168`, [ADR060 § D3](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d3--per-app-remote-build-cache-in-zot-registry-backend-modemax), and [w8-routine/blocked/m161](../../../w8-routine/blocked/m161/README.md).
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) — matches Render's persistent native runtime dependency caching (`render.com/docs/environment-variables`, `render.com/docs/deploys`).
 - **Expected outcome:** Native Ruby, Go, Rust, and Elixir rebuilds stop recompiling their entire dependency tree on every source commit, closing the largest remaining build-time gap vs Render.
-- **Why now:** Builds directly on w9/m492's S3 build-cache store and w9/m493's named-context archive handoff; leaves Node's `node_modules` + `NODE_MODULES_CACHE` owned by `w8/blocked/m161` (which can adopt the same S3 store once unblocked).
+- **Why now:** Builds directly on w9/m492's S3 build-cache store and w9/m493's named-context archive handoff; leaves Node's `node_modules` + `NODE_MODULES_CACHE` owned by `w8-routine/blocked/m161` (which can adopt the same S3 store once unblocked).
 - **Render parity:** included (t005). Matches Render's per-runtime persistent dependency cache semantics and updates ADR018 and ADR060.
 
 ## Unblock — 2026-11-19

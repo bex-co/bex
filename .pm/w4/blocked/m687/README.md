@@ -31,11 +31,11 @@ Total: **10 tasks, about 7h05m**.
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w6`, 2026-11-26 (the aspect: what Render publishes outside its API pins that bex's parity ledger never read — its docs pages, its pricing page, and the Cloudflare headers its docs tell apps to use), filed to w4 by `/pm them to w4 and ship`. Re-checked at `origin/main` `f32c8164fb` before filing: no open, blocked or done item on any workstream owns it. Item 1.
 - **Render:** every Render host sits behind Cloudflare, and Render's docs tell apps to use what it adds: [uptime-best-practices](https://render.com/docs/uptime-best-practices) ("Render includes this header in the request it sends along to your service", for `CF-Ray`) and the [PocketBase article](https://render.com/articles/host-pocketbase-on-render) (`trustedProxy.headers = ["CF-Connecting-IP"]`). Live captures from `httpbin.onrender.com` on 2026-11-27 are in t001.
-- **bex today:** `deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go`:88-95 removes every `CF-*` header from a non-Cloudflare peer (w8/m123's "absent"), so a Render-configured app reads no client address, no country and no ray. Tenant hosts are DNS-only, not behind Cloudflare ([w21/126](../../../w21/blocked/126.md)).
+- **bex today:** `deploy/gitops/charts/traefik-plugins/clientipheaders/clientipheaders.go`:88-95 removes every `CF-*` header from a non-Cloudflare peer (w8-routine/m123's "absent"), so a Render-configured app reads no client address, no country and no ray. Tenant hosts are DNS-only, not behind Cloudflare ([w21/126](../../../w21/blocked/126.md)).
 - **Relation to w21/126:** that note waits for the user's decision on putting tenant hosts behind Cloudflare. This milestone does not wait for it: the plugin's trusted-Cloudflare-peer branch keeps Cloudflare's own values if that decision lands, and the parity rule says parity work is never parked on an optional decision.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): an app moved from Render keeps its rate limits, audit logs and geo logic.
 - **Expected outcome:** a PocketBase (or any) app configured as Render's docs say sees each user's real address on bex, and a support request can quote a `cf-ray` both sides log.
-- **Why now:** Render's own articles now point apps at `CF-Connecting-IP`; w8/m123 chose "absent" without a live Render capture, which this milestone now has.
+- **Why now:** Render's own articles now point apps at `CF-Connecting-IP`; w8-routine/m123 chose "absent" without a live Render capture, which this milestone now has.
 - **Render parity:** included: the edge contract is tenant-facing, though REST, GraphQL and MCP do not change.
 
 ## Record — 2026-11-27

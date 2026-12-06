@@ -62,10 +62,10 @@ Every surface reads the same lines in the same order and bytes, as above, and th
 - **bex today:**
   - `exitedLineFormat = "==> Exited with status %d"` (`lego/backend/internal/logs/progress.go:1124`) is written for every first exit (860) and at the close (1221, 1231), status 0 included.
   - `ReleaseRolloutStatus.AppStarts` (`lego/types/v1alpha1/app_types.go:2032-2040`) records up to 10 starts, one per restart, but not which instance restarted; the narrator writes `==> Running '<cmd>'` for each (`progress.go:879`) and nothing for the restart itself.
-  - w8/383 shipped the structured `earlyExit` reason and w8/393 `Exited with status N`; neither wrote these two lines.
+  - w8-routine/383 shipped the structured `earlyExit` reason and w8-routine/393 `Exited with status N`; neither wrote these two lines.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); [ADR018 § Logs](../../../../docs/ADR018/logs.md) Build logs row.
 - **Expected outcome:** a person or agent who reads a bex deploy log with a start command that exits, or an instance that crash-loops, sees Render's words, so Render's troubleshooting docs and skills apply directly.
-- **Why now:** these are the two gaps left on the line w8/383, w8/393 and w32/m591 drew, and nothing on the board owns them.
+- **Why now:** these are the two gaps left on the line w8-routine/383, w8-routine/393 and w32/m591 drew, and nothing on the board owns them.
 - **Recommendation, not a user decision** (ADR008 Render parity first): status 0 replaces `Exited with status 0` rather than adding a line beside it, as Render's logs show one line, not two.
 - **Render parity task:** included (t007). The lines are tenant-facing on REST, GraphQL, MCP, the dashboard and the CLI.
 

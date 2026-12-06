@@ -15,7 +15,7 @@
 | [t007](done/t007.md) | Render parity — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 15m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
-| [t011](done/t011.md) | Regression of w8/m122: every image change on an image web service goes live without `image.sha`, because the row closes `live` before the operator records the digest — **DONE** | 40m | t004 |
+| [t011](done/t011.md) | Regression of w8-routine/m122: every image change on an image web service goes live without `image.sha`, because the row closes `live` before the operator records the digest — **DONE** | 40m | t004 |
 | [t012](done/t012.md) | Regression of w4/405: a second deploy that arrives after an image release already holds all traffic, but before its row reads `live`, closes that release `canceled`. This includes a first deploy, which leaves the service with no live row. After an image change it also puts an older release back and drops requests — **DONE** | 75m | t004 |
 | [t013](done/t013.md) | One instance per image change: a release over a serving one checks any open port while it discovers its port, so discovery never rolls a second ReplicaSet — **DONE** | 45m | t005 |
 | [t010](done/t010.md) | Closeout — **DONE** | 10m | t008, t009, t011, t012, t013 |
@@ -157,7 +157,7 @@ Live on production after the release pins this build, on an owned Free image web
 
 ## Dedupe
 
-- **[w8/m141](../../../w8/done/m141/README.md)** (done) built HTTP discovery and the 150 s hold. Its DoD says "Pending discovery cannot promote a binary TCP listener or drain the prior release". The second roll now drains the prior release before promotion, so the drain half of that guarantee regressed. Its other DoD bullets aren't touched: lowest HTTP port, no-EXPOSE fallback, per-digest reuse, narration, and the RabbitMQ/nginx hosted checks. t005 keeps their tests. Where traffic goes during discovery was never specified.
+- **[w8-routine/m141](../../../w8-routine/done/m141/README.md)** (done) built HTTP discovery and the 150 s hold. Its DoD says "Pending discovery cannot promote a binary TCP listener or drain the prior release". The second roll now drains the prior release before promotion, so the drain half of that guarantee regressed. Its other DoD bullets aren't touched: lowest HTTP port, no-EXPOSE fallback, per-digest reuse, narration, and the RabbitMQ/nginx hosted checks. t005 keeps their tests. Where traffic goes during discovery was never specified.
 - **[w2/078](../../../w2/done/078.md)** (done) removed the second ReplicaSet for a first deploy only.
 - **[w4/428](../../done/428.md)** (done) pinned routing for port-changing rollouts. That pin is the precedent for t001.
 - **[w4/405](../../done/405.md)** (done) stamps `activeRevision` early so a superseded row reads `live`. It accepted "serving before Live" as correct; t004 revisits that against Render's sequence.

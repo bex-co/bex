@@ -90,7 +90,7 @@ Results come from `GET /v1/logs?resource=<id>&text=reach`, split by each line's 
 
 - w4/m185 (done) introduced the label sync and measured enforcement, but not restarts or the same-environment gap.
 - w6/m19 (done) introduced the protected-environment policies.
-- w8/m136 introduced the datastore isolation.
+- w8-routine/m136 introduced the datastore isolation.
 - No open item covers this: `grep -rl -i isolation .pm --include='*.md'` finds no open item about restarts or rollouts.
 - Not deploy lag: the last commit to the isolation path is `f89e1617a` (w4/m185), and nothing after `3d66946c9` touches `environment_network_policy.go`, `namespaces.go` or `syncPolicyLabels`.
 

@@ -27,7 +27,7 @@
 
 - **Source:** promoted from [w3/131](../../done/131.md) on 2026-11-26 by `/loopx w3`. The note asked the user to choose between (a) keeping Render's exact rows unpatched and (b) flooring both defaults at 24.22.1, which would be a divergence needing sign-off. Triage found a third option that existing decisions already cover. It keeps Render's exact versions and backports the decoder fix into them:
   - [ADR060's D7 addendum](../../../../docs/ADR060-build-worker-reliability-and-performance.md), user decision D1=A (2026-10-29), "accepts platform maintenance of security patches for frozen native runtime images while preserving the user's selected language version".
-  - [w8/222](../../../w8/done/222.md), user decision D8 (2026-10-29), settled the same question for a dated default: Python 3.14.8 stayed Render's exact default and its Brotli was repaired on the shared base.
+  - [w8-routine/222](../../../w8-routine/done/222.md), user decision D8 (2026-10-29), settled the same question for a dated default: Python 3.14.8 stayed Render's exact default and its Brotli was repaired on the shared base.
   - The recipe exists. `deploy/native-base/node-brotli/patch.sh` already rebuilds Node 14/16/18/20 with the fix while keeping their versions, and `nativeRuntimeArtifacts` (`lego/operator/internal/build/nativebases.go`) serves those trees by exact upstream identity.
   - So no new user decision is needed, and neither (a) nor (b) ships.
 - **Evidence (2026-11-26):**
@@ -65,7 +65,7 @@
 - The build-phase probe passed by construction. The user-facing build log does not echo the recipe's own steps, and neither does the build pod's BuildKit log in Loki. `applyNativeCommonBase` (`nativebases.go`) writes the donor's copy of `/usr/share/bex-node-brotli` and `RUN --network=none /usr/local/bin/node /usr/share/bex-security/node-check.js` from the same `choice.primaryImage`, into the one final stage, ahead of the build command. The record is in the image, so the probe step was in the recipe. The build succeeded, so the probe passed. The disposable builds below print the probe's result in the build log itself.
 - It answers 200 on `/healthz`, on `/` and on its custom domain (m636's reading).
 
-**Disposable builds (DoD 1 and 2 on both releases and on a companion).** These ran as the QA user in `bex-canary`, from `examples/hello-node` and `examples/hello-python` at `76dfb1e`. Their build and start commands ran `node /usr/share/bex-security/node-check.js` and printed the source record, the way w8/222 ran its probe. `NODE_VERSION` reaches the same donor as the dated defaults, because `nativeRuntimeArtifacts` is keyed by the exact image identity. A backdated service cannot be created.
+**Disposable builds (DoD 1 and 2 on both releases and on a companion).** These ran as the QA user in `bex-canary`, from `examples/hello-node` and `examples/hello-python` at `76dfb1e`. Their build and start commands ran `node /usr/share/bex-security/node-check.js` and printed the source record, the way w8-routine/222 ran its probe. `NODE_VERSION` reaches the same donor as the dated defaults, because `nativeRuntimeArtifacts` is keyed by the exact image identity. A backdated service cannot be created.
 
 | service (disposable), deploy | build log | build-phase probe | runtime probe | `/` |
 | --- | --- | --- | --- | --- |

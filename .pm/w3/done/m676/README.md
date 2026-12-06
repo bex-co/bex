@@ -77,7 +77,7 @@ The page offers Render's single target, the latest supported major, as Render's 
 - **Goal linkage:**
   - [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first);
   - a managed database's data safety: Render recommends rehearsing the upgrade on a clone first, because some of its changes cannot be undone;
-  - [ADR009 § major-version upgrades](../../../../docs/ADR009-postgresql-management.md#major-version-upgrades-w8m12).
+  - [ADR009 § major-version upgrades](../../../../docs/ADR009-postgresql-management.md#major-version-upgrades-w8-routinem12).
 - **Expected outcome:** before up to an hour of downtime that cannot be undone, a user rehearses on a clone, sees what will change for good and what blocks the upgrade, watches it run, and finds the result afterwards, as on Render.
 - **Why now:** one confirmation in a dialog is all that stands before an upgrade of a production database today. w3/m641 gave the database Render's pages, and `/version-upgrade` is the one Render page bex still lands on Info.
 - **Render parity task:** included (t008). The dashboard and GraphQL change. REST and MCP keep their upgrade verb unchanged, and t008 confirms that and checks whether the attempt record should also show on them.

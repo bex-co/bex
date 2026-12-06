@@ -22,9 +22,9 @@
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm w6` 2026-11-07, proposal 1; check against `b09eaf24b`: 10 of 10 candidate evidence paths missing after `dcdc774c1`.
-- **Goal linkage:** ADR008 reliable delivery and w8/m91's native image custody chain.
+- **Goal linkage:** ADR008 reliable delivery and w8-routine/m91's native image custody chain.
 - **Expected outcome:** native image publication can qualify again instead of failing at the first evidence read.
-- **Why now:** it is already broken; the next native publish hits it. Touches w8's qualification code: coordinate with w8.
+- **Why now:** it is already broken; the next native publish hits it. Touches w8-routine's qualification code: coordinate with w8-routine.
 - **Render parity:** omitted — CI/infrastructure only, no REST/GraphQL/MCP/UI surface.
 
 ## BLOCKED — 2026-11-07: the evidence package must be public
@@ -32,15 +32,15 @@
 - **Done:** t001–t003 (`b62e7a8d3`); details in `done/`.
 - **Gate (user, GitHub UI):** `ghcr.io/bex-co/bex-evidence` was created `internal`; the plan/qualify jobs run on credential-free `bex-ci` runners and pull anonymously, as deploy does for `bex-charts` (public). GitHub has no API to change package visibility. **Action:** bex-co → Packages → `bex-evidence` → Package settings → Danger Zone → Change visibility → Public. The evidence was public in this public repository until 2026-11-04, so this restores, not widens, its exposure. **Done signal:** `curl -s "https://ghcr.io/token?scope=repository:bex-co/bex-evidence:pull"` returns a token.
 - **Then (worker):** dispatch `native-common-image.yml` with `source=reviewed-candidate` and confirm plan materializes and reads the evidence (t004).
-- **Expected, not this milestone:** `validate_test_candidate` reports "stale qualification source set/bytes/modes" — the qualification sources (`lego/operator/internal/build/**`, the native workflows and scripts) changed since the run-100 baseline. Recording a fresh utility baseline and rerunning the family cases is w8/m91's remaining work, now unblocked by this evidence store.
+- **Expected, not this milestone:** `validate_test_candidate` reports "stale qualification source set/bytes/modes" — the qualification sources (`lego/operator/internal/build/**`, the native workflows and scripts) changed since the run-100 baseline. Recording a fresh utility baseline and rerunning the family cases is w8-routine/m91's remaining work, now unblocked by this evidence store.
 
 ## Re-triage — 2026-11-12 (w6/119): the gate stands; one alternative recorded
 
 - **Hosted runners make an authenticated pull possible.** `ghcr.io/bex-co/bex-evidence` is `internal` and linked to `bex-co/bex` (`gh api orgs/bex-co/packages/container/bex-evidence`), so a job here could pull it with `GITHUB_TOKEN` and `permissions: packages: read`.
-- **That edit is not free.** The pull lives in `.github/workflows/native-common-image.yml` (the `plan`, `qualify` and `qualify-profile` jobs run `contents: read` and pull through oras without logging in). That file is one of the qualification `SOURCE_FILES` in `.github/scripts/native-common-qualify.py`, so editing it reopens the w8/m91 D3 baseline, the same custody gate as m163 and m291.
+- **That edit is not free.** The pull lives in `.github/workflows/native-common-image.yml` (the `plan`, `qualify` and `qualify-profile` jobs run `contents: read` and pull through oras without logging in). That file is one of the qualification `SOURCE_FILES` in `.github/scripts/native-common-qualify.py`, so editing it reopens the w8-routine/m91 D3 baseline, the same custody gate as m163 and m291.
 - **Unblock paths:**
   1. The user makes the package public in Package settings. This needs no code; GitHub has no API for it.
-  2. w8 accepts a requalification for an authenticated pull.
+  2. w8-routine accepts a requalification for an authenticated pull.
 - Path 1 stays the recommendation, and t004 is unchanged.
 
 ## Superseded — 2026-11-16 (w6/m422)

@@ -102,7 +102,7 @@ All API reads ran from the signed-in dashboard page with `fetch(…, {credential
 - **w4/m243/t010 (done)** fixed the same symptom for web services and deliberately left this predicate alone; the rule it relied on was later changed.
 - **w4/m243/t011 (done)** wrote the stall reason's configured-port branch.
 - **w6/m148 (done)** covers Git-built Docker private services, which are correct today.
-- **w8/202** owns native-runtime port detection, which is out of scope.
+- **w8-routine/202** owns native-runtime port detection, which is out of scope.
 - `grep -rl "imagePortShape\|remove it to use the image" .pm` finds only m243/t010.
 - **Not deploy lag:** `git log 348bd77a5..origin/main -- dashboard/src/features/services/lib/create-service-input.ts` is empty.
 

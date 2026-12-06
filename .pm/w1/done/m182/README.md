@@ -29,7 +29,7 @@
 - **Source:** user-approved brainstorm item 2, 2026-10-20, narrowed after explicit Render parity verification. `store/blueprint_auto_sync.go` uses an unordered UPDATE RETURNING batch; `apps/blueprint_auto_sync_worker.go` applies each accepted SHA without a source freshness fence. This is source-derived evidence, not a claimed production reproduction.
 - **Goal linkage:** ADR008 deterministic deployment and Git push to deploy; ADR049's immutable source and honest history contracts.
 - **Expected outcome:** retries and delivery order cannot silently revert a Blueprint to obsolete configuration.
-- **Why now:** durable intake already exists, but the source-ordering guarantee promised in shipped `w8/done/m38` is not established by its current worker; this is a scoped correction, not another auto-sync feature.
+- **Why now:** durable intake already exists, but the source-ordering guarantee promised in shipped `w8-routine/done/m38` is not established by its current worker; this is a scoped correction, not another auto-sync feature.
 - **Render parity included:** Render's [Blueprint documentation](https://render.com/docs/infrastructure-as-code) confirms automatic application of changed linked Blueprints. Ordering, crash recovery, fencing and force-push behavior here are **bex correctness requirements; Render's corresponding guarantees are undocumented and were not measured**. Preserve the ADR018 Blueprint row's existing partial markers.
 - **Boundaries:** reuse the existing worker/store/apply fence. No external queue service, new deployment product or automatic resource deletion.
 

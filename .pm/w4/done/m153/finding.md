@@ -89,7 +89,7 @@ The older **t002** also explicitly required documenting data consequences in eac
 
 **Distinct related work:**
 
-- w7/done/m68, w7/done/m69 t004 and w8/done/m30 t006 handle **throwaway backup restores**, including RDB→AOF conversion and marker verification. They are a working mechanism precedent; their backup/restore DoD is not re-run or declared regressed here.
+- w7/done/m68, w7/done/m69 t004 and w8-routine/done/m30 t006 handle **throwaway backup restores**, including RDB→AOF conversion and marker verification. They are a working mechanism precedent; their backup/restore DoD is not re-run or declared regressed here.
 - w4/blocked/m137 / w1/blocked/m166 cover lifecycle labels and available-but-unreachable windows. This hunt's client is reachable and authenticates **against the wrong old keyspace**. A stronger readiness PING cannot detect it.
 - w4/m149 owns leftover Key Value TLS Secrets. That known residue recurred during cleanup; no duplicate filing is created.
 

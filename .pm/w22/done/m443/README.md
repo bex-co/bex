@@ -82,7 +82,7 @@
 
 Each line of the definition of done, checked on `origin/main` `1fb4f59374`:
 
-- **101st create across two keys.** Run 47445723773: 400 creates in 5.6 s alternating between one user's two keys, 108 admitted (one bucket of 100 plus 5.6 s of refill at 100 a minute) and 292 refused with `rate_limited` (146 on each key). Production's replicas share the bucket (w8/m579), and the exact 101st is asserted by `TestSandboxCreateIsRefusedAtThe101stAcrossOneUsersAPIKeys`.
+- **101st create across two keys.** Run 47445723773: 400 creates in 5.6 s alternating between one user's two keys, 108 admitted (one bucket of 100 plus 5.6 s of refill at 100 a minute) and 292 refused with `rate_limited` (146 on each key). Production's replicas share the bucket (w8-routine/m579), and the exact 101st is asserted by `TestSandboxCreateIsRefusedAtThe101stAcrossOneUsersAPIKeys`.
 - **600 execs in a minute.** The same run: 600 in 32 s, every mint 201, every redeem 200 with exit code 0, none rate limited.
 - **One bucket per class, shared by the three surfaces.** `rateClasses` in `lego/backend/internal/sandbox/ratelimit.go` holds Render's seven rates; `TestEveryClassAdmitsRendersRateThenRefusesAndRefills`, `TestAClassSpendsOnlyItsOwnBucket` and `TestSandboxCreateSharesOneBucketAcrossRESTGraphQLAndMCP` pass.
 - **The general budget is separate both ways.** `TestSandboxClassesAndTheGeneralBudgetAreSeparate`, `TestASpentGeneralBudgetDoesNotRefuseSandboxCalls`, `TestGraphQLAndMCPSandboxRequestsLeaveTheGeneralBudget` and `TestRequestBucketsClassifiesOnlySandboxRoutes` pass.
@@ -96,7 +96,7 @@ Each line of the definition of done, checked on `origin/main` `1fb4f59374`:
 
 - **Creates: pass.**
   - 400 creates were sent in 12.7 s, alternating between the user's two keys. 120 were admitted by the rate limiter, then refused by the group's concurrency limit as the leg intends; none started a sandbox. 280 were refused with `rate_limited`: 141 on the first key and 139 on the second.
-  - The admitted 120 are one bucket of 100 plus 12.7 s of refill at 100 a minute (about 21). One bucket was spent across both keys and both bex-api replicas, which fits w8/m579's shared buckets that this pin also carries.
+  - The admitted 120 are one bucket of 100 plus 12.7 s of refill at 100 a minute (about 21). One bucket was spent across both keys and both bex-api replicas, which fits w8-routine/m579's shared buckets that this pin also carries.
   - The 429 carried `Retry-After: 1`. Every answer was the rate limiter's 429 or the group's, and the leg left no sandbox behind.
 - **Execs: the rate limiter passed; the leg failed.**
   - All 600 mints answered 201 and none was rate limited. All 600 redeems were answered too, none with 429, so the redeem route's former 60 a minute per address is gone.

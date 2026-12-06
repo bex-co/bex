@@ -29,7 +29,7 @@
 - **Goal linkage:** ADR008 reliable self-hosted Render-compatible hosting, deterministic lifecycle state and platform operability. Preserve structured log levels and every supported line format without expected parse mismatches flooding Alloy errors.
 - **Expected outcome:** Preserve structured log levels and every supported line format without expected parse mismatches flooding Alloy errors.
 - **Why now:** Thousands of expected format mismatches obscure genuine ingestion failures and consume log capacity.
-- **Existing work / deduplication:** Follow-up to w9/done/071.md, which shipped and live-verified logfmt severity extraction. Preserve that support and the warning vocabulary from w8/done/031.md rather than reopening them.
+- **Existing work / deduplication:** Follow-up to w9/done/071.md, which shipped and live-verified logfmt severity extraction. Preserve that support and the warning vocabulary from w8-routine/done/031.md rather than reopening them.
 - **Render parity:** Included: this fix affects tenant-facing cron lifecycle or log-level filtering; validate the corresponding ADR018 row and all exposed adapters.
 - **Scheduling:** approved priority 3 of five in w7. Infrastructure rollout verification follows m153's root-sync repair; isolated implementation can proceed independently. No dependency on blocked w7 datastore/sandbox walkthroughs is inferred.
 

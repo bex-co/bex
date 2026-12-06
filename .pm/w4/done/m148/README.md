@@ -37,7 +37,7 @@ Only native Go web creation was exercised live. Other service types, auto-deploy
 
 This is a regression of **w6/m46's first-deploy guarantee**, through Blueprint group initialization. Its release-generation stamp is present both in production and on main; the missing case is a later initial-spec patch after the operator has adopted generation 1. The finding walks every original DoD item.
 
-The 37 open/blocked milestone READMEs and open/completed notes were scanned. w8/m46 covers competing user deploy triggers; this has one create request and no replacement deploy row. w4/m146 covers repeated empty-env applies; these are first applies with a nonempty group. w4/m147 covers an open Events page's refresh; fresh pages and all three APIs reproduce this persisted result. w2/m94's intentional gate remains a regression constraint. No matching fix is waiting on deployment. This filing changes no product code.
+The 37 open/blocked milestone READMEs and open/completed notes were scanned. w8-routine/m46 covers competing user deploy triggers; this has one create request and no replacement deploy row. w4/m146 covers repeated empty-env applies; these are first applies with a nonempty group. w4/m147 covers an open Events page's refresh; fresh pages and all three APIs reproduce this persisted result. w2/m94's intentional gate remains a regression constraint. No matching fix is waiting on deployment. This filing changes no product code.
 
 ## Parked gate — 2026-10-02
 

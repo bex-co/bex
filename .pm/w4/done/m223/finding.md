@@ -69,9 +69,9 @@ The console path at [postgres/query.go:186–224](../../../lego/backend/internal
 
 ## Deduplication and original guarantees
 
-Searched 9,666 board Markdown files, indexed 91 open/blocked milestone READMEs, reviewed exact readiness/extension matches, anti-goals, recent 40 product commits and targeted controller/extension history. The latest relevant change is24f738603 (w8/m84); no later first-readiness repair is on the researched main.
+Searched 9,666 board Markdown files, indexed 91 open/blocked milestone READMEs, reviewed exact readiness/extension matches, anti-goals, recent 40 product commits and targeted controller/extension history. The latest relevant change is24f738603 (w8-routine/m84); no later first-readiness repair is on the researched main.
 
-[w8/m84](../../w8/blocked/m84/README.md) introduced installation and the correct capability verdict. Its implementation tasks are done; its remaining task is hosted pre-fix existing-parent backfill. This is a temporal residual in the first Core Ready consumer, not another request to install vector or a duplicate of that remaining backfill run. Keep the installer and later optional-serving behavior.
+[w8-routine/m84](../../w8-routine/blocked/m84/README.md) introduced installation and the correct capability verdict. Its implementation tasks are done; its remaining task is hosted pre-fix existing-parent backfill. This is a temporal residual in the first Core Ready consumer, not another request to install vector or a duplicate of that remaining backfill run. Keep the installer and later optional-serving behavior.
 
 Its original DoD walk is explicit:
 

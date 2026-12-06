@@ -95,7 +95,7 @@ Grouped by product area, then sorted by name.
 | `glob` | query | matched | ADR018 § Services & lifecycle: Build Filters (path-scoped auto-deploy); bex validates each pattern on save (`normalizeBuildFilter`) |
 | `headersForService` | query | matched | ADR018 § Deployment sources & IaC: Header rules · redirects / rewrites |
 | `isDeployableImage` | query | matched | ADR018 § Services & lifecycle: Create service (the image check before create, `w1/m673`) |
-| `isServiceNameAvailable` | query | matched | ADR018 § Services & lifecycle: Create service (name availability); service display-name validation (`w8/034`) |
+| `isServiceNameAvailable` | query | matched | ADR018 § Services & lifecycle: Create service (name availability); service display-name validation (`w8-routine/034`) |
 | `jobs` | query | non-goal | ADR018 § Services & lifecycle: One-off jobs (run a command) (—) |
 | `minimalResourcesForOwner` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
 | `minimalServer` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
@@ -150,7 +150,7 @@ Grouped by product area, then sorted by name.
 | `updateAutoscalingConfig` | mutation | matched | ADR018 § Services & lifecycle: Autoscaling config (min/max + CPU/mem target) |
 | `updateBuildFilter` | mutation | matched | ADR018 § Services & lifecycle: Build Filters (path-scoped auto-deploy); bex validates each pattern on save (`normalizeBuildFilter`) |
 | `updateDisk` | mutation | matched | ADR018 § Other datastores & storage: Persistent disks |
-| `updateServer` | mutation | matched | ADR018 § Services & lifecycle: Get service; service display-name validation (`w8/034`) |
+| `updateServer` | mutation | matched | ADR018 § Services & lifecycle: Get service; service display-name validation (`w8-routine/034`) |
 | `UpdateServerAuthConfig` | mutation | flagged | `oauth_proxy`: Render's per-service Authentication setting, behind a frontend flag and undocumented; when the gate goes, file the build from `w1/148`'s findings |
 | `updateServerAutoDeployTrigger` | mutation | matched | ADR018 § Deployment sources & IaC: Git connections (Auto-Deploy toggle); ADR018 § Services & lifecycle: CI-gated dispatch (`w1/m181`) |
 | `updateServerBaseDir` | mutation | matched | ADR018 § Services & lifecycle: Runtime, build strategy + Root Directory |
@@ -162,7 +162,7 @@ Grouped by product area, then sorted by name.
 | `updateServerHealthCheckPath` | mutation | matched | ADR018 § Services & lifecycle: Health checks (path → readiness gating) |
 | `updateServerInstanceCount` | mutation | matched | ADR018 § Services & lifecycle: Manual scale (instance count) |
 | `updateServerIpAllowList` | mutation | matched | ADR018 § Custom domains: Inbound IP allowlist (`ipAllowList`) for web services + static sites |
-| `updateServerName` | mutation | matched | ADR018 § Services & lifecycle: Get service; service display-name validation (`w8/034`) |
+| `updateServerName` | mutation | matched | ADR018 § Services & lifecycle: Get service; service display-name validation (`w8-routine/034`) |
 | `updateServerPlan` | mutation | matched | ADR018 § Services & lifecycle: Change instance plan / type |
 | `updateServerStartCommand` | mutation | matched | ADR018 § Services & lifecycle: Runtime, build strategy + Root Directory (start command) |
 | `updateServerStaticPublishPath` | mutation | matched | ADR018 § Services & lifecycle: Runtime, build strategy + Root Directory |

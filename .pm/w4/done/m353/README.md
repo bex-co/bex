@@ -21,12 +21,12 @@ All on production, on a Free web service from `POST /v1/services`: `docker.io/tr
 1. **The restart comes at Render's 60 s.**
    - After Live, `curl -X POST --data 500 https://<name>.onbex.co/health` (whoami's `/health` then answers 500).
    - `curl` `/` and `/health` every 2 s.
-   - `/` stops answering within about 15 s, as today (w8/189). `GET /v1/logs?…&type=app` shows the next `Starting up on port 10000` no later than 75 s after `Update health check status code [500]`. Round 229 measured 114 s.
+   - `/` stops answering within about 15 s, as today (w8-routine/189). `GET /v1/logs?…&type=app` shows the next `Starting up on port 10000` no later than 75 s after `Update health check status code [500]`. Round 229 measured 114 s.
    - `/` answers 200 again within about 15 s of that line. The Events tab shows exactly `server_failed` (`unhealthy`) and then `server_available`, with no `server_failed {nonZeroExit}` between them (t006).
 2. **The same holds without a Health Check Path.** A service checked by TCP whose listener stops accepting (a busybox `httpd` that is killed while the shell stays up) is restarted in time (amended by t007, 2026-11-16):
    - a process that exits on SIGTERM (the shell traps TERM and exits; round 398's fixture B) restarts no later than 75 s after its checks start failing;
    - one that ignores SIGTERM (`sh` as PID 1; round 398's fixture A) restarts no later than 60 s + `maxShutdownDelaySeconds` + 15 s, ≤ 105 s by default.
-3. **The drain still protects healthy instances (w8/180, w1/m154).** On a Starter web service with two instances, a 70-second request started just before a Manual Deploy completes with 200, as in w8/180's acceptance. The retired instance's last log line comes about 60 s after the new instance is Ready.
+3. **The drain still protects healthy instances (w8-routine/180, w1/m154).** On a Starter web service with two instances, a 70-second request started just before a Manual Deploy completes with 200, as in w8-routine/180's acceptance. The retired instance's last log line comes about 60 s after the new instance is Ready.
 4. **Fixtures.** Every fixture is deleted, and each GET answers 404.
 
 ## Source + Goal linkage
@@ -34,10 +34,10 @@ All on production, on a Free web service from `POST /v1/services`: `docker.io/tr
 - **Source:** live `/qa-find-bugs w4` loop, round 229, 2026-11-12 20:32–20:37 UTC (`muse.env`, workspace `bex-canary`; pin `33e1b1e6117c`). The probes are under § Finding.
 - **Governing docs:**
   - [ADR004](../../../docs/ADR004-app-deployment.md) § the health-check paragraph (line 96). It says a wedged instance "self-heals in about a minute" (w7/m81).
-  - § Rollout headroom (line 459), the 60 s `lifecycle.preStop.sleep` drain (w1/m154, raised from 10 s by w8/180).
+  - § Rollout headroom (line 459), the 60 s `lifecycle.preStop.sleep` drain (w1/m154, raised from 10 s by w8-routine/180).
   - w7/m81's DoD was proven by projection tests. Neither later drain change measured a liveness restart.
 - **Goal linkage:** Render parity on a documented timing. [Render's health checks](https://render.com/docs/health-checks): after "15 consecutive seconds of failures … Render temporarily stops routing traffic to it", and after "60 consecutive seconds of failures … Render automatically restarts the instance".
-- **Expected outcome:** for a one-instance service, an unhealthy instance's outage shrinks from about 112 s (round 229: 503 from 20:34:20 to 20:36:12) to about 60–65 s. Deploys and restarts keep the 60 s drain that w8/180 needed for long requests.
+- **Expected outcome:** for a one-instance service, an unhealthy instance's outage shrinks from about 112 s (round 229: 503 from 20:34:20 to 20:36:12) to about 60–65 s. Deploys and restarts keep the 60 s drain that w8-routine/180 needed for long requests.
 - **Why now:** major (availability). Every one-instance web or private service that wedges — the case w7/m81 exists for — is down twice as long as it should be. No instance can serve during the extra minute: readiness pulled it at 15 s, so the drain protects nothing.
 - **Render parity task omitted:** the change is operator-internal (the pod's preStop hook and the probe binary). No REST, GraphQL, MCP or dashboard shape changes; the events stay `server_failed` and `server_available`.
 
@@ -48,7 +48,7 @@ Fixture `qa-20261112-r229-hc` (`srv-dbr24ia585js73afgis0`), created at 20:32:10 
 - **Probe** (`curl` from outside every 2 s, `/` and `/health`):
   - 20:34:05: `curl -X POST --data 500 …/health` → 200. The app logs `Update health check status code [500]` at 20:34:06.318.
   - 20:34:07: `/` 200, `/health` 500.
-  - 20:34:20 (+14 s): `/` 503 `no available server`; then from 20:34:29, 503 `{"error":"service not ready","retryAfter":5}`. Removal at about 15 s matches Render (w8/189).
+  - 20:34:20 (+14 s): `/` 503 `no available server`; then from 20:34:29, 503 `{"error":"service not ready","retryAfter":5}`. Removal at about 15 s matches Render (w8-routine/189).
   - 20:36:00.200: the app logs `Starting up on port 10000`, +114 s after the flip. It is the same pod (Hostname still `…-nqpr2`), so the kubelet restarted the container.
   - 20:36:12: `/` 200 again, `/health` 200 (whoami's health state lives in memory).
   - Events: `server_failed {"reason":{"evicted":false,"unhealthy":"The instance failed its health check"}}` at 20:34:26, and `server_available` at 20:36:25.
@@ -76,7 +76,7 @@ Fixture `qa-20261112-r229-hc` (`srv-dbr24ia585js73afgis0`), created at 20:32:10 
 - **Affected:** w4/m353 t005, t006, t007.
 - **Source:** verified evidence, no user decision. The parked gate named the release of `5565407fa` (t001–t004). `git merge-base --is-ancestor 5565407fa 284b83e1f540` succeeds, and `284b83e1f540` is the production pin (w4/m350 and w4/m351 closed on it). The gate had cleared, so it was stale. What remained was implementable work, t006 and t007, which the round 394 and 398 replays had filed. Neither needs a user decision.
 - **Chosen behavior:** Render's documented restart: "after 60 consecutive seconds of failures … Render automatically restarts the instance", and SIGKILL `maxShutdownDelaySeconds` after SIGTERM. A health-check restart is one outage with one Instance Failed event, as before t001.
-  - t006: the operator remembers, for each pod run, when an instance that was still running stopped being ready (`unreadyRuns`, `instance_exits.go`). The exit that ends that run is marked `afterUnready` even when it is first read after the replacement process is ready again. A run that becomes ready again is forgotten, so a later crash of a recovered instance is still its own failure (w8/m158, w4/608). The memory is in-process: after an operator restart an exit falls back to the pod's Ready condition, as before.
+  - t006: the operator remembers, for each pod run, when an instance that was still running stopped being ready (`unreadyRuns`, `instance_exits.go`). The exit that ends that run is marked `afterUnready` even when it is first read after the replacement process is ready again. A run that becomes ready again is forgotten, so a later crash of a recovered instance is still its own failure (w8-routine/m158, w4/608). The memory is in-process: after an operator restart an exit falls back to the pod's Ready condition, as before.
   - t007: a pod with the health-checked drain carries `livenessProbe.terminationGracePeriodSeconds` = `maxShutdownDelaySeconds` (default 30) + 5 s (`livenessTerminationGracePeriodSeconds`, `deployment_projection.go`). The pod keeps drain + delay. Stored templates adopt it on their next roll, not on the operator upgrade. ADR004 § Rollout headroom records the trade-off.
 - **Remaining gate:** release. The first production deploy whose pin contains the commit that ships t006 and t007: `git log --grep 'w4/m353 t006, t007' origin/main`, then `git merge-base --is-ancestor <sha> <deployed sha>`. No owner action; production deploys run at 19:00, 00:00 and 05:00 UTC.
 - **Next steps (t005):** on that pin, replay DoD 1 (Events exactly `unhealthy` then `server_available`), DoD 2 with both fixtures (exits on SIGTERM ≤ 75 s; ignores SIGTERM ≤ 105 s), DoD 3 (a healthy two-instance Manual Deploy still drains for 60 s) and DoD 4. A template adopts the liveness grace only on its next roll, so create the fixtures fresh.

@@ -7,7 +7,7 @@
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | A new store's internal URL is credential-free from its first reconcile — **DONE** | 1h30m | — |
-| [t002](done/t002.md) | The external URL is answered from the create, and `externalCertificate` says whether it is open yet (amends w8/237) — **DONE** | 1h | — |
+| [t002](done/t002.md) | The external URL is answered from the create, and `externalCertificate` says whether it is open yet (amends w8-routine/237) — **DONE** | 1h | — |
 | [t003](done/t003.md) | The CLI command reads ` REDISCLI_AUTH=<password> valkey-cli --user … -h … -p … --tls`, and `bex kv-cli` still connects — **DONE** | 45m | t002 |
 | [t004](done/t004.md) | The credentialed strings name the store id as the user, with no running store restarted — **DONE** | 2h | t003 |
 | [t005](done/t005.md) | Recheck `keyvalue` and `redis` with the Terraform harness on dev-9 and grade class 10 — **DONE** | 1h | t001, t004 |
@@ -28,7 +28,7 @@ Total: **10 tasks, about 8h45m**.
 2. Each string connects once the store is available, on dev-9 and on production. The internal URL connects from a service in the same workspace and from no other workspace. The external URL and the CLI command, run verbatim, connect from an allowed source once the TLS listener opens. `bex kv-cli` (the unmodified Render CLI) connects too.
 3. No running store restarted for the route or the username change. A Persistence Off fixture keeps its keys, its `run_id` and its restart count.
 4. `TestAccKeyvalueDataSource` and `TestAccRedisDataSource` pass check 12 (internal). The [checklist](../../../../docs/terraform-compatibility-checklist.md) records that checks 11 and 13 fail only on `oregon-keyvalue\.`, Render's regional shared hostname, and that every other part of both regexes matches.
-5. [ADR021](../../../../docs/ADR021-keyvalue-management.md) (the Internal URL row, the w8/237 bullet and the `redis-cli --sni` paragraph) and the Key Value row of [ADR018](../../../../docs/ADR018-render-parity.md) describe the shipped strings. Any remaining difference is recorded there.
+5. [ADR021](../../../../docs/ADR021-keyvalue-management.md) (the Internal URL row, the w8-routine/237 bullet and the `redis-cli --sni` paragraph) and the Key Value row of [ADR018](../../../../docs/ADR018-render-parity.md) describe the shipped strings. Any remaining difference is recorded there.
 
 ## Source + Goal linkage
 
@@ -54,7 +54,7 @@ Total: **10 tasks, about 8h45m**.
   The resource tests' looser forms (`resource_test.go:68/76/84`) want a host ending in `com`. `oregon-keyvalue.` is Render's regional shared TLS endpoint, which routes by username, and port `6377` is Render's external port (the regexes admit `6379`). Those are Render's own infrastructure. bex routes each store by SNI at `<id>.<BEX_KV_DOMAIN>:6379` (ADR021). bex passwords are 32 URL-safe characters (`lego/types/credpw`), so `.{32}` matches.
 - **bex today:**
   - **Internal.** `KeyValueConnectionInfo` (`lego/backend/internal/keyvalue/service.go:1407`) drops the credentials only once `status.internalAuthOptional` holds (`service.go:1458`). The operator sets that flag only after the store's proxy is Ready and its stable Service has switched (`lego/operator/internal/controller/keyvalue_internal_proxy.go:318-331`). A read at create therefore answers `redis://default:<password>@<id>.<ns>.svc:6379`.
-  - **External.** The external string is blanked while `status.tlsListener` is false (w8/237, `service.go:1449-1456`).
+  - **External.** The external string is blanked while `status.tlsListener` is false (w8-routine/237, `service.go:1449-1456`).
   - **CLI.** The CLI command is `redis-cli -u …` or `redis-cli --sni <host> -u …` (`service.go:1465-1480`).
   - **User.** Every credentialed string and the compatibility Secret name the `default` user (`keyvalue_controller.go:301-315`). Valkey's tenant ACL is server args (`valkeyDefaultUserRule`, `keyvalue_controller.go:262`), so adding a user to the template restarts a store whose template is re-rendered.
 - **Internal authentication today.** Every store has an auth-injecting proxy: the manager always sets `InternalProxyImage` (`cmd/manager/main.go:701-713`), and readiness already waits for it (`updateKeyValueReadiness`). The proxy authenticates each upstream connection as the restricted `default` user. Valkey keeps its password and ACL. The NetworkPolicies admit the workspace (and environment) peers to the stable Service, and only the store's own proxy to its backend. Dropping the password from the string therefore turns no auth off and widens no reach. t001 records the security reasoning.

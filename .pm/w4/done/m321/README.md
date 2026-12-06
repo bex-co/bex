@@ -127,7 +127,7 @@ Signed in as the `bex-canary` admin on `dashboard.bex.co`, after the release pin
 ## Source + Goal linkage
 
 - **Source:** live `/qa-find-bugs w4` loop, round 57, 2026-11-11 (above). Render: [render.com/docs/audit-logs](https://render.com/docs/audit-logs) and the pinned OpenAPI enum.
-- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)), plus the audit/compliance promise of [ADR012](../../../../docs/ADR012-auth.md). Audit logs are a paid Pro+ feature (w8/m138).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)), plus the audit/compliance promise of [ADR012](../../../../docs/ADR012-auth.md). Audit logs are a paid Pro+ feature (w8-routine/m138).
 - **Expected outcome:**
   - An admin exporting the log for an audit sees who viewed which secret and which database password.
   - They no longer see hundreds of dashboard-generated billing reads.

@@ -63,6 +63,7 @@ import re
 import subprocess
 import sys
 import urllib.parse
+from collections import Counter
 
 import pm_gates
 
@@ -138,12 +139,17 @@ def check_duplicates(
     # it moves between live, blocked/ and done/: that is not an addition, even if a
     # historical duplicate of the number sits in another workstream.
     held = {(number, ws) for number, ws, _ in before}
+    # Nor is a milestone this change re-homes to another workstream, a renamed one
+    # included (w8 -> w8-routine): it removes as many copies of the number as it adds.
+    removed = Counter(number for number, _, _ in deleted)
+    added_count = Counter(number for number, _, _ in added)
+    rehomed = {number for number, count in added_count.items() if removed[number] >= count}
     # What the base branch holds now, less what this change moves or removes.
     taken = current | (milestone_dirs(tree_files(root, base)) - deleted)
     problems = []
     for number, ws, directory in sorted(added):
         elsewhere = sorted({other for n, other, _ in taken if n == number and other != ws})
-        if elsewhere and (number, ws) not in held:
+        if elsewhere and (number, ws) not in held and number not in rehomed:
             problems.append(
                 f"{directory} adds milestone {number}, already used by {', '.join(elsewhere)}; "
                 "take the next free number (git fetch origin main, then the highest in the tree and "

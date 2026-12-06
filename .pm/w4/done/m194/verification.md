@@ -8,7 +8,7 @@ Shipped fix: `4275834fa` (deploy.yml run 38112771557 succeeded: all test jobs, b
 - `cronCommand(spec)` feeds `view()`'s `Command`, so REST (`serviceDetails.command`, `envSpecificDetails.startCommand`/`dockerCommand`), GraphQL `command`, MCP (same render/get paths) and the dashboard show the configured fallback.
 - `setCronCommand(spec, cmd)` trims; an empty result also clears a non-native `startCommand`. Used by `SetCronJob` and the cron registry probe. `setStartCommand` folds the cron/non-cron branch shared by `SetCommands` and its probe (`setStartCommand` GraphQL alias, REST `envSpecificDetails.startCommand|dockerCommand`). Omitted/null keeps both slots, and a nonempty write leaves the fallback in place behind the winning Command.
 - Operator unchanged: `releaseRecordSpec` records both cleared slots, `projectRuntimeApp` applies them, `cronPodSpec` sets no container command. Blueprint `applyBlueprintCommand` is left as it is: on a Blueprint clear it clears both slots, as w4/174 intended.
-- ADR038 Command bullet records the fallback read and clear semantics. Render parity: blank Docker Command means the image default, the same as Render's cron Docker Command. No divergence remains. w8/072 (upstream CLI builder) stays separate.
+- ADR038 Command bullet records the fallback read and clear semantics. Render parity: blank Docker Command means the image default, the same as Render's cron Docker Command. No divergence remains. w8-routine/072 (upstream CLI builder) stays separate.
 
 ## Caller audit (t002)
 

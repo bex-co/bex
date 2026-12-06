@@ -34,6 +34,6 @@
 - **Source:** `/pm-brainstorm for w1` 2026-10-15, item 3 (approved by the user the same day); parity-ledger sweep, re-verified against the upstream repositories.
 - **Goal linkage:** the Render-alternative core (ADR008; ADR049 `render.yaml` parity): a Render Blueprint deploys on bex unchanged.
 - **Expected outcome:** the most common multi-service secret-sharing pattern in Render's own examples imports cleanly instead of refusing the whole file.
-- **Why now:** it is a hard refusal on Render's flagship examples, it is independent of ADR089's runtime work, and the compiler code it touches was just stabilized by w8/m64 (code shipped; only its closeout is pending).
+- **Why now:** it is a hard refusal on Render's flagship examples, it is independent of ADR089's runtime work, and the compiler code it touches was just stabilized by w8-routine/m64 (code shipped; only its closeout is pending).
 - **Render parity included:** this changes Blueprint validate/plan/apply on REST, GraphQL, MCP and the dashboard preview.
-- **Related, not taken over:** `w8/blocked/m64` (copy consistency across applies; explicitly excludes this) — rebase on its shipped code, do not reopen it. Running the MySQL/MinIO images live depends on ADR089 and is out of scope.
+- **Related, not taken over:** `w8-routine/blocked/m64` (copy consistency across applies; explicitly excludes this) — rebase on its shipped code, do not reopen it. Running the MySQL/MinIO images live depends on ADR089 and is out of scope.

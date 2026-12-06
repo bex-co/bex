@@ -87,7 +87,7 @@ All on production:
 
 ### Not this milestone
 
-- **The first cancel's health-check event.** In the same round, a cancel of a building deploy recorded `server_failed {"unhealthy":"The instance failed its health check"}` at 12:16:28 and `server_available` at 12:16:32, on an instance that was not replaced. It was during the platform rollout. A second cancel at 12:19:50, on the settled platform, recorded none, and 1 s polls of the URL answered 200 throughout (66/66). It is recorded on w8/m160, not filed.
+- **The first cancel's health-check event.** In the same round, a cancel of a building deploy recorded `server_failed {"unhealthy":"The instance failed its health check"}` at 12:16:28 and `server_available` at 12:16:32, on an instance that was not replaced. It was during the platform rollout. A second cancel at 12:19:50, on the settled platform, recorded none, and 1 s polls of the URL answered 200 throughout (66/66). It is recorded on w8-routine/m160, not filed.
 - **Unknown pages answer 200.** `/does-not-exist-page` answers `200` (`private, no-cache`) with the not-found page. That is a separate status question.
 
 ### Dedupe

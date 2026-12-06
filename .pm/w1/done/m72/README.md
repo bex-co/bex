@@ -43,11 +43,11 @@
 
 **One implementation.** `scripts/dev-env.sh <N> {up|down|status|clean|env}`, with the manifests templated under `scripts/dev-env/` (rbac, three CNPG Clusters, Mailpit, Kratos/Hydra/Loki/log-shipper values) and rendered at apply time. Each `.pm/wN/dev-N/` keeps only `ports.env`, `README.md`, `.gitignore` — plus `w9`'s `bootstrap-key.sh`, kept deliberately as a per-workstream extra (it mints a CLI-compat API key and is already parameterized by `BEX_DEV_ENV_DIR`; it is not part of up/down/status).
 
-**The union, not the intersection** ([`evidence/variants.md`](evidence/variants.md)). Every capability any variant had is in the shared script: `w5`'s preflight and self-installing CNPG, its Loki + log-shipper (default on, `DEV_ENV_OBSERVABILITY=0` opts out), `w3`'s CAPD kubeconfig handling and platform-node label, `w4`/`w9`'s loopback TLS fix, `w3`/`w9`'s hydra-public forward and OAuth bootstrap, `w1`'s Mailpit-SMTP + invite-mail wiring, `w8`'s throwaway GitHub-App identity, and `w5`'s pass/fail verification inventory in `status`.
+**The union, not the intersection** ([`evidence/variants.md`](evidence/variants.md)). Every capability any variant had is in the shared script: `w5`'s preflight and self-installing CNPG, its Loki + log-shipper (default on, `DEV_ENV_OBSERVABILITY=0` opts out), `w3`'s CAPD kubeconfig handling and platform-node label, `w4`/`w9`'s loopback TLS fix, `w3`/`w9`'s hydra-public forward and OAuth bootstrap, `w1`'s Mailpit-SMTP + invite-mail wiring, `w8-routine`'s throwaway GitHub-App identity, and `w5`'s pass/fail verification inventory in `status`.
 
 **Three defects the reconciliation surfaced** — the argument for doing this at all:
 
-1. **Five of the ten harnesses could not start `bex-api`.** It refuses to boot with `BEX_CP_DB_URI` set and `BEX_OPENFGA_URL` unset unless `BEX_ALLOW_INSECURE_AUTHZ=1` (w1/m65 F16). Only `w5`/`w8` set it; `w2`/`w4`/`w6`/`w7`/`w10` set neither it nor anything equivalent, so their `up.sh` would exhaust its five start attempts and exit 1.
+1. **Five of the ten harnesses could not start `bex-api`.** It refuses to boot with `BEX_CP_DB_URI` set and `BEX_OPENFGA_URL` unset unless `BEX_ALLOW_INSECURE_AUTHZ=1` (w1/m65 F16). Only `w5`/`w8-routine` set it; `w2`/`w4`/`w6`/`w7`/`w10` set neither it nor anything equivalent, so their `up.sh` would exhaust its five start attempts and exit 1.
 2. **The Hydra issuer pointed at a dead port in eight of ten** — `57000+N*10` is the Kratos-admin slot; only the two workstreams that actually forwarded `hydra-public` had it right.
 3. **Three settings claimed the same port family** (`58000+N*10`): `w5`'s Loki, `w3`/`w9`'s hydra-public, and `w1`'s hard-coded Mailpit-SMTP. The converged map separates them, and only `w5`'s Loki port moves.
 

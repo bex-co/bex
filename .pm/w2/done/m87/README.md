@@ -30,4 +30,4 @@
 - **Expected outcome:** the parity ledger's gap backlog becomes fully owned; wizard UX matches Render's language inference.
 - **Why now:** it is the final unowned parity-backlog item; w2's queue is empty and holds most of the parity-closure lineage.
 - **Render parity:** **included** (t006) — feature dev touching a backend query surface + dashboard UI; the parity pass compares Render's inference precedence/behavior and decides whether the probe stays deliberately dashboard-only (Render has no public REST for it) or warrants REST/MCP exposure.
-- **Coordination:** the wizard area neighbors `ServiceSourcePicker`, which open `w8/m31` (in progress, blocked on live verification) also edits — rebase over m31 if it lands first; the detection hook itself lives in the form layer (`use-new-service-form.ts`), not the picker.
+- **Coordination:** the wizard area neighbors `ServiceSourcePicker`, which open `w8-routine/m31` (in progress, blocked on live verification) also edits — rebase over m31 if it lands first; the detection hook itself lives in the form layer (`use-new-service-form.ts`), not the picker.

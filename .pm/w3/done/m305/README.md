@@ -28,7 +28,7 @@
 - **Source:** `/pm-brainstorm for w3` 2026-11-09/10, item 4 (filed by `/pmx them all to w3`); render.com/docs/audit-logs, render.com/docs/notifications, `docs/render-artifacts/workspace-lifecycle.md:16`; bex `features/audit/hooks/use-audit-log.ts:94-99`, `settings-page/index.tsx:92`, `workspace-notifications-card.tsx:188-213`
 - **Goal linkage:** Render parity first (ADR008) on the dashboard
 - **Expected outcome:** Pro-plan compliance export works as on Render, and workspace settings stop being split across the account page
-- **Why now:** audit logs are already a paid Pro feature (w8/m138) without the export Render's Pro includes; w3/m271 just shipped workspace notification policy, and the overrides list completes it
+- **Why now:** audit logs are already a paid Pro feature (w8-routine/m138) without the export Render's Pro includes; w3/m271 just shipped workspace notification policy, and the overrides list completes it
 - **Recommendation in place of an open decision:** the July dashboard walk classified bex's audit table as a deliberate superset; the proposal recommended amending that under ADR008's parity-first rule (keep the table, add Render's export and placement). The user has not been asked separately
 - **Render parity:** included — dashboard UI changes
 

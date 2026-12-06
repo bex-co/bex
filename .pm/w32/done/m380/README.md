@@ -72,7 +72,7 @@ Downloaded sbx-dbrh980k58is73auo4s0:up-plain to ./x
 
 Rechecked on pin `1c4d721bc8dc` (2026-11-13 16:45 UTC, `sbx-dbrjt7tgh3vs73b14cmg`): a symlink upload still answers the same `400`, and a symlink download answers `503 sandbox file gateway unavailable`.
 
-Rechecked on pin `3e30e291ed3c` (2026-11-13 23:15 UTC, `sbx-dbrpjtruoa8c73enef20`). That pin carries w8/313's change to the gateway's upload path. Both bugs are unchanged: a symlink upload answers the same `400`. A symlink download answers `409 file ticket already used` twice through the CLI, and once each over HTTP/2 and HTTP/1.1 through the single-request probe.
+Rechecked on pin `3e30e291ed3c` (2026-11-13 23:15 UTC, `sbx-dbrpjtruoa8c73enef20`). That pin carries w8-routine/313's change to the gateway's upload path. Both bugs are unchanged: a symlink upload answers the same `400`. A symlink download answers `409 file ticket already used` twice through the CLI, and once each over HTTP/2 and HTTP/1.1 through the single-request probe.
 
 One request per ticket, using a download ticket minted as the pinned client does. The probe was private and printed neither the token nor the URI query. curl made no retry:
 
@@ -83,7 +83,7 @@ GET  <uri>  (HTTP/1.1) → 503 {"error":"sandbox file gateway unavailable","id":
 GET  <uri for up-hardonly, no links> (HTTP/1.1) → 200 Content-Type: application/x-tar, Content-Encoding: gzip
 ```
 
-**Root cause (traced at `ae142a062`; line numbers rechecked at `7d19803fd`, after w8/313 changed the gateway):**
+**Root cause (traced at `ae142a062`; line numbers rechecked at `7d19803fd`, after w8-routine/313 changed the gateway):**
 
 - **Links are refused.** `copyArchive` (`lego/backend/internal/sshgateway/sandboxfiles/sandboxfiles.go:668`) vets every directory archive in both directions:
   - an upload before it reaches the sandbox's `tar -xf` (`upload`, `:458`; `stageScript`, `:336-354`);

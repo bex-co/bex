@@ -27,7 +27,7 @@ Total: **7 tasks, about 4h**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect other than postgresql to w4`, 2026-11-27 (the aspect: networking, as Render's Inbound IP rules, Outbound IP addresses, Private network and Regions docs describe), item 2. Before filing it was re-checked by hand at `origin/main` `d3ee03af17`, against Render's dashboard bundle (`index-D5V4ZgbE.js` and its `CronJob-DioyV2Vf.js` chunk), which was read the same day.
-  - No open, blocked or done item owns it. w8/010 built the Settings card on 2026-09-08 as "bex's equivalent" of Render's Connect panel, with no recorded sign-off for the placement.
+  - No open, blocked or done item owns it. w8-routine/010 built the Settings card on 2026-09-08 as "bex's equivalent" of Render's Connect panel, with no recorded sign-off for the placement.
   - w21/m616, blocked on the user, changes which addresses the list holds and, in its t005, the copy. This milestone only moves where the list appears. It keeps today's truthful "can change" sentence, under the same copy key, until m616 t005 replaces it.
 - **Render docs:** [render.com/docs/outbound-ip-addresses](https://render.com/docs/outbound-ip-addresses) says "Open the Connect dropdown in the upper right" and "Switch to the *Outbound* tab", and "static sites don't use outbound IP addresses, because they can't initiate outbound traffic".
 - **Render's dashboard bundle:**

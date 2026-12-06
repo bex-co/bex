@@ -174,6 +174,18 @@ class BoardValidateTest(unittest.TestCase):
         board.write({".pm/w2/m5/t001.md": task("w2/m5/t001")})
         self.assertGreen(board)
 
+    def test_renaming_a_workstream_keeps_the_numbers_it_shares_with_history(self):
+        board = self.board({".pm/w2/m5/README.md": "# m5 older duplicate\n"})
+        board.move(".pm/w1", ".pm/w1-routine")
+        board.write({".pm/w1-routine/m5/t001.md": task("w1-routine/m5/t001")})
+        self.assertGreen(board)
+
+    def test_re_homing_one_copy_does_not_let_a_second_new_copy_in(self):
+        board = self.board({".pm/w2/m5/README.md": "# m5 older duplicate\n"})
+        board.move(".pm/w1/m5", ".pm/w3/m5")
+        board.write({".pm/w3/m5/t001.md": task("w3/m5/t001"), ".pm/w4/m5/README.md": "# new m5\n"})
+        self.assertRed(board, ".pm/w4/m5 adds milestone m5, already used by")
+
     def test_ids_are_read_through_quotes_a_comment_and_a_byte_order_mark(self):
         board = self.board()
         board.write(

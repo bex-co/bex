@@ -71,11 +71,11 @@ All fields remain type- and constraint-checked when supplied. Only these officia
 | `create-env-group` | `envVars` | empty-group creation |
 | `create-project` | `environments` | empty project creation |
 | `create-webhook` | `ownerId`, `enabled`, `eventFilter` | the handler refuses each by name (`WEBHOOK_OWNER_REQUIRED`, …) |
-| `create-registry-credential` | `registry` | bex names a registry by `host` (w8/135) |
-| `update-registry-credential` | `name`, `registry`, `username`, `authToken` | per-field partial PATCH (w8/135) |
+| `create-registry-credential` | `registry` | bex names a registry by `host` (w8-routine/135) |
+| `update-registry-credential` | `name`, `registry`, `username`, `authToken` | per-field partial PATCH (w8-routine/135) |
 | `list-logs`, `list-logs-values`, `subscribe-logs` | query `ownerId` | selected/default workspace |
 
-No other create relaxes `ownerId` (w8/355). Every body that requires it also refuses a blank one (`minLength: 1`), because a generated Render client serializes the field even when the caller never set it. Either way the gate answers 400 `OWNER_REQUIRED` (`ownerId is required`, `params.field: ownerId`) before the handler runs. Until 2026-11-20 these creates landed in the caller's default workspace.
+No other create relaxes `ownerId` (w8-routine/355). Every body that requires it also refuses a blank one (`minLength: 1`), because a generated Render client serializes the field even when the caller never set it. Either way the gate answers 400 `OWNER_REQUIRED` (`ownerId is required`, `params.field: ownerId`) before the handler runs. Until 2026-11-20 these creates landed in the caller's default workspace.
 
 Render's overlapping `serviceDetails` request `oneOf` branches are evaluated as `anyOf` for service create/update; every branch constraint remains active. Bex's hyphenated Postgres plan IDs are added to only the create/update plan enums. A missing `Content-Type` on a request with a body is treated as JSON for compatibility with existing clients; an explicitly wrong media type is rejected.
 
@@ -109,7 +109,7 @@ Two OpenAPI-inventory-guarded tests prevent schema-vs-struct drift and validator
 
 ## Rejection and secrecy rules
 
-Kin validates declared path/query/body types, required fields, enums, formats, patterns, ranges, and media types with format validation enabled, default injection disabled, and fail-fast errors. Because kin's `explode=false` query decoder validates only the first repeated key, the gate precomputes every operation's `form`/`explode=false` array query parameters (excluding `name`, which preserves raw percent-encoded literal commas per `w8/m55`, and including `renderCommaListQueryCompatibility` rewrites) and joins repeated keys on the validation clone before calling kin so every repeated value is checked while the handler receives the unmodified request (w5/199). The wrapper separately rejects:
+Kin validates declared path/query/body types, required fields, enums, formats, patterns, ranges, and media types with format validation enabled, default injection disabled, and fail-fast errors. Because kin's `explode=false` query decoder validates only the first repeated key, the gate precomputes every operation's `form`/`explode=false` array query parameters (excluding `name`, which preserves raw percent-encoded literal commas per `w8-routine/m55`, and including `renderCommaListQueryCompatibility` rewrites) and joins repeated keys on the validation clone before calling kin so every repeated value is checked while the handler receives the unmodified request (w5/199). The wrapper separately rejects:
 
 - a body on an operation with no request body;
 - query names absent from the path/operation parameters and reviewed query-extension map;
@@ -127,13 +127,13 @@ Unknown-field rejection is a deliberate bex security extension. Render's public 
 | 2026-07-20 | `2d27d583…` | 207 | initial pin (w7/m49) |
 | 2026-09-11 | `c6851bc8…` | 208 | w6/073 — see below |
 | 2026-11-13 | `6229bc62…` | 263 | w3/m367 — round 7 ([ADR018](../ADR018-render-parity.md)) |
-| 2026-11-16 | `77508de0…` | 264 | w8/m442 — round 8 ([ADR018](../ADR018-render-parity.md)) |
+| 2026-11-16 | `77508de0…` | 264 | w8-routine/m442 — round 8 ([ADR018](../ADR018-render-parity.md)) |
 
 ### 2026-09-11 (w6/073)
 
 Live-vs-pin diff reviewed in full before the swap; no loader exception was broadened. One new operation: `GET /services/{serviceId}/outbound-ips` (`retrieve-service-outbound-ips`, new `outboundIps` component schema). bex has served that route since w2/023, so it moves from an ungated bex extension into the enforced intersection (119 → 120); `TestOutboundIPsThroughComposedServer` proves a valid read still reaches the handler with a schema-conformant body while an undeclared query is now a 400. No operation was removed or renamed. Other deltas, none of which change bex behavior beyond what the gate now admits:
 
-- Plan enums grew by pure addition — `plan`/`paidPlan` (+14 spec-based compute names such as `0.5c-512mb`), `keyValuePlan`/`redisPlan` (+6, e.g. `256mb`, `1g`), Postgres plan (+23, e.g. `0.1c-256mb`). No legacy name was dropped, so bex's own plan spellings still round-trip through response conformance. Consequence: the w8/011 input aliases, which the datastore handlers already accepted, now also clear the REST gate (`TestRenderRequestValidatorAdmitsRefreshedPlanSpellings`); every other spec-based name still fails bex's tier catalog with a named 400, as before.
+- Plan enums grew by pure addition — `plan`/`paidPlan` (+14 spec-based compute names such as `0.5c-512mb`), `keyValuePlan`/`redisPlan` (+6, e.g. `256mb`, `1g`), Postgres plan (+23, e.g. `0.1c-256mb`). No legacy name was dropped, so bex's own plan spellings still round-trip through response conformance. Consequence: the w8-routine/011 input aliases, which the datastore handlers already accepted, now also clear the REST gate (`TestRenderRequestValidatorAdmitsRefreshedPlanSpellings`); every other spec-based name still fails bex's tier catalog with a named 400, as before.
 - `$ref` targets were restructured upstream (autoscaling, secret files, Postgres plan, env vars now point at component schemas; several path refs use percent-encoded `%7B`/`%7D` braces). kin resolves both spellings. The non-extension `$ref` sibling set is still exactly three objects; only the `newTrigger` entry's pointer moved, and the guard test was updated to the new pointer.
 - Additive response/schema changes: `413RequestEntityTooLarge` on Blueprint validate, `errorCode` component + `error.code`, `user.id`, four new event types, two new audit-log events, one more log-stream label and Blueprint resource type, an extra `dedicated-ips` list parameter; the `secretFileInput` component was inlined; Workflows tags dropped their "(Beta)" suffix. Blueprint `blp-`/`exs-` widening and the five-parameter ID-pattern inventory from w6/m96 are unchanged and green.
 

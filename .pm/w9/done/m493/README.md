@@ -27,7 +27,7 @@
 - **Source:** `/pm-brainstorm for one aspect of render parity` (Build Caching & Build Environment Parity, 2026-11-18, item 2); code audit of `lego/operator/internal/build/native.go` and [default-env-live.md](../../../../docs/render-artifacts/default-env-live.md) vs Render's documented `$XDG_CACHE_HOME` persistence (`render.com/docs/deploy-nextjs-app`, `render.com/docs/deploy-gatsby`, `render.com/docs/deploys`).
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) — [ADR018](../../../../docs/ADR018-render-parity.md) rows `Runtime, build strategy + Root Directory` and `Default environment variables`.
 - **Expected outcome:** Standard Render Next.js/Gatsby/Astro/Python/Go build scripts that rely on `$XDG_CACHE_HOME` work unchanged on bex with real cross-deploy speedup.
-- **Why now:** Builds directly on w9/m492's off-Zot S3 build-cache store and gives all native runtimes cross-deploy framework and XDG tool caching (cleanly distinct from `w8/blocked/m161`, which owns Node's `node_modules` directory and `NODE_MODULES_CACHE=true`).
+- **Why now:** Builds directly on w9/m492's off-Zot S3 build-cache store and gives all native runtimes cross-deploy framework and XDG tool caching (cleanly distinct from `w8-routine/blocked/m161`, which owns Node's `node_modules` directory and `NODE_MODULES_CACHE=true`).
 - **Render parity:** included (t005). Adds a Render-documented build-time environment variable and persistent cache contract across native runtimes and updates ADR018 and `default-env-live.md`.
 
 ## Unblocked (2026-11-19, `/loopx w9` worker)

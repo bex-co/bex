@@ -12,7 +12,14 @@ if [[ ! "$DEV_NUMBER" =~ ^([1-9]|10)$ ]]; then
   exit 2
 fi
 
-ENV_DIR=".pm/w$DEV_NUMBER/dev-$DEV_NUMBER"
+# A renamed workstream keeps its number as the prefix (w8 -> w8-routine).
+WS_DIR=".pm/w$DEV_NUMBER"
+if [ ! -d "$WS_DIR" ]; then
+  for d in "$WS_DIR"-*; do
+    if [ -d "$d" ]; then WS_DIR="$d"; break; fi
+  done
+fi
+ENV_DIR="$WS_DIR/dev-$DEV_NUMBER"
 # shellcheck disable=SC1090
 source "$ENV_DIR/ports.env"
 KUBECONFIG_FILE="$PWD/$ENV_DIR/.kubeconfig"

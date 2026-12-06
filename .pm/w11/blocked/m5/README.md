@@ -4,7 +4,7 @@
 
 ## Gating
 
-Starts after `w11/m2/t009`; may run in parallel with m3/m4. Reuse the existing notifications membership/service policy and composed webhook event feed. Do not duplicate `w8/001`'s usage-threshold producer or build forbidden Slack delivery.
+Starts after `w11/m2/t009`; may run in parallel with m3/m4. Reuse the existing notifications membership/service policy and composed webhook event feed. Do not duplicate `w8-routine/001`'s usage-threshold producer or build forbidden Slack delivery.
 
 ## Tasks (in order)
 

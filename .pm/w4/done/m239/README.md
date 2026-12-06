@@ -60,5 +60,5 @@ t002 verifies the private, worker and cron services and the group-delete path as
 - **Why now:**
   - It is silent: a change goes live with no record, and no surface reports it.
   - It corrupts deploy history: a deploy whose output served is labeled `canceled`.
-  - It shares the stranded-row mechanism with `w8/m117` (blocked on its live repro), so fixing the trigger here also removes a second path into that state.
+  - It shares the stranded-row mechanism with `w8-routine/m117` (blocked on its live repro), so fixing the trigger here also removes a second path into that state.
 - **Render parity included:** REST/GraphQL/MCP env-group link writes and the dashboard's "pending" copy must keep agreeing with the new staging behavior.

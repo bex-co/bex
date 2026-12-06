@@ -31,7 +31,7 @@
 - **Source:** promoted from inbox note w4/673 ([source-673.md](source-673.md)), live `/qa-find-bugs w4` loop rounds 399, 400, 407 and 418, 2026-11-15 UTC (pin `89ac87445bec`; major).
 - **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)): Render's "Save and deploy" "redeploys your service's _existing_ build with the new environment variables".
 - **Expected outcome:** saving one variable or touching a linked group never silently ships the previous release of an image service.
-- **Why now:** w8/042 and w4/414 made per-deploy overrides leave the saved image alone, so every configuration-only release now rolls such a service back. Restart and Resume already keep the running image, so only these paths diverge.
+- **Why now:** w8-routine/042 and w4/414 made per-deploy overrides leave the saved image alone, so every configuration-only release now rolls such a service back. Restart and Resume already keep the running image, so only these paths diverge.
 - **Render parity task included:** the fix changes REST, GraphQL, MCP environment saves, env-group writes, and the Blueprint plan the dashboard shows.
 
 ## Triage notes (2026-11-15, loopx worker)

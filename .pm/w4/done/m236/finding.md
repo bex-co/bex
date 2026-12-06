@@ -46,7 +46,7 @@ Journeys exercised and passing: create web service from public Git (build → Li
 ## Dropped after triage (not bugs)
 
 - `GET /v1/services` without `ownerId` returns only the default workspace's services (5 of 17 across the QA user's 3 workspaces) — documented deterministic-default contract (`lego/backend/internal/apps/service.go:1353-1365`, ADR018 create/list rows; multi-value `ownerId` works per w1/m168).
-- First deploy's REST `trigger: "other"` — deliberate mapping onto Render's closed enum (`lego/backend/internal/deploys/rest.go:302-320`, w8/058).
+- First deploy's REST `trigger: "other"` — deliberate mapping onto Render's closed enum (`lego/backend/internal/deploys/rest.go:302-320`, w8-routine/058).
 - Custom-domain REST `id` equals the hostname, not `cdm-…` — deliberate per `docs/ADR020-identifiers.md:87`.
 - Two isolated `Failed to load resource: net::ERR_FAILED` + CORS console errors on `api.bex.co/graphql` during ~4 h of polling — `curl` probes with an `Origin` header show correct `Access-Control-Allow-Origin` on preflight and 401s; consistent with a transient edge response, not reproduced. Watch-list only.
 - Deploy-failure summary joins build-log lines with spaces (`…FETCH_HEAD the root directory…`) — cosmetic; the reason itself is precise. Not filed.

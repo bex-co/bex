@@ -49,4 +49,4 @@ Until a live `no-deploy` body capture is available, bex's activator answers ever
 - **`Cache-Control`:** `no-store`
 - **`Retry-After`:** absent
 
-This aligns status code, routing tag, and absence of `Retry-After` with Render's documented and observed `502` + `x-render-routing: no-deploy` contract, matching the plain-text structure of `writeUnknownHostResponse` (`404 Not Found\n`, `w8/320`).
+This aligns status code, routing tag, and absence of `Retry-After` with Render's documented and observed `502` + `x-render-routing: no-deploy` contract, matching the plain-text structure of `writeUnknownHostResponse` (`404 Not Found\n`, `w8-routine/320`).

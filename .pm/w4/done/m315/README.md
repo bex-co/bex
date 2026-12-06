@@ -105,7 +105,7 @@ Live on production after the release pins this build, with owned `qa-` fixtures 
 - w2/m166 (done) made clear mean disable.
 - w7/m5, w4/m116, w4/m233 and w4/222 are other allowlist facets: enforcement, publication, restarts and stale panels.
 - No open item covers a public store with no rules reading back as empty.
-- Not deploy lag: `git diff c12cd57facb1..origin/main` on `keyvalue/`, `postgres/`, `core/cidr.go` and `apps/blueprint_generate.go` changes no allowlist or `public` line (w8/237, w8/246 and w8/m149 touch other code).
+- Not deploy lag: `git diff c12cd57facb1..origin/main` on `keyvalue/`, `postgres/`, `core/cidr.go` and `apps/blueprint_generate.go` changes no allowlist or `public` line (w8-routine/237, w8-routine/246 and w8-routine/m149 touch other code).
 - No `.pm/DO_NOT_DO.md` entry applies.
 
 ## Source + Goal linkage

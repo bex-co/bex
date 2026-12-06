@@ -54,14 +54,14 @@
 
 These pins live in 8 files: `lego/operator/internal/build/native.go` (17), `nativepnpm.go` (3), `deploy/gitops/charts/kpack/platform.yaml` (3), `deploy/native-common/Dockerfile` (2), `deploy/native-base/Dockerfile`, `deploy/cnb-run/Dockerfile`, `lego/operator/cmd/manager/main.go` and `lego/operator/config/manager/manager.yaml`.
 
-## BLOCKED — 2026-11-08: the inventory and native inputs are custody-pinned by w8/m91
+## BLOCKED — 2026-11-08: the inventory and native inputs are custody-pinned by w8-routine/m91
 
-**Gate 1 (w8 / user), the same gate as `w6/blocked/m163`:**
+**Gate 1 (w8-routine / user), the same gate as `w6/blocked/m163`:**
 
 - `.github/scripts/native-common-qualify.py` lists `lego/operator/internal/build/toolchain-freshness.json` in `IMAGE_POLICY_FILES`, and `deploy/native-common/Dockerfile` plus the `native-base` inputs in `FACTORY_PATHS`.
 - `image_inputs_compatible` (`:181`) accepts the retained `bex-cnb-run@sha256:0941…` candidate only when every image input is byte-identical, with one exception: the recorded `D3_LEGACY_0941` workflow transition.
-- Every refresh must edit `toolchain-freshness.json`, because it carries the `committed` and `resolved_at` fields that `validate` requires. So even a CNB-only refresh invalidates the candidate w8 is transitioning.
-- **Release:** w8 re-pins or retires the 0941 transition (m163's gate), or approves a fresh native-common qualification.
+- Every refresh must edit `toolchain-freshness.json`, because it carries the `committed` and `resolved_at` fields that `validate` requires. So even a CNB-only refresh invalidates the candidate w8-routine is transitioning.
+- **Release:** w8-routine re-pins or retires the 0941 transition (m163's gate), or approves a fresh native-common qualification.
 
 **Gate 2 (user), the runner link:**
 
@@ -93,7 +93,7 @@ These pins live in 8 files: `lego/operator/internal/build/native.go` (17), `nati
 ## Re-triage — 2026-11-12 (w6/119)
 
 - **Gate 2, the runner host's link (#133), is gone.** bex CI runs on GitHub-hosted runners since the user's 2026-11-09 decision (DO_NOT_DO #CI-RUNNERS), so the native-common rebuild no longer waits on the Mac's link.
-- **Gate 1 stands.** `toolchain-freshness.json` and the native inputs are byte-pinned by w8/m91's D3 custody (`IMAGE_POLICY_FILES` in `.github/scripts/native-common-qualify.py`), so re-pinning them is w8's to accept.
+- **Gate 1 stands.** `toolchain-freshness.json` and the native inputs are byte-pinned by w8-routine/m91's D3 custody (`IMAGE_POLICY_FILES` in `.github/scripts/native-common-qualify.py`), so re-pinning them is w8-routine's to accept.
 
 ## Unblocked — 2026-11-16 (w6/m422)
 

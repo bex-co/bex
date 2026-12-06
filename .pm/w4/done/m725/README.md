@@ -40,7 +40,7 @@ Total: **8 tasks, about 4h45m**.
 bex-api rebuilt from the working tree and restarted with `BEX_FREE_INSTANCE_HOURS=0.01` (36 seconds) through `BEX_FREE_INSTANCE_HOURS=0.01 bash scripts/dev-env.sh 4 up`, in workspace `tea-dc757mhjg4r6q2ck20qg` (disposable), the workspace of a throwaway Kratos user registered and email-verified through dev-4's Mailpit.
 
 1. **Spent the budget for real:** a Free web service `spend` (`docker.io/traefik/whoami:latest`) ran from 04:58; after the 05:00 restart the usage meter's catch-up wrote 105 Free `instance_seconds` for the 04:00 hour, and the sweeper then suspended `spend` as before.
-2. **REST** `POST /v1/services` (Free web service): `400`, `"message": "free tier usage quota has been exhausted: this workspace has used its Free instance hours for this month; select a paid compute plan to continue"`, `"params": {"month": "2026-12"}`, no code (Render's operation, w8/411).
+2. **REST** `POST /v1/services` (Free web service): `400`, `"message": "free tier usage quota has been exhausted: this workspace has used its Free instance hours for this month; select a paid compute plan to continue"`, `"params": {"month": "2026-12"}`, no code (Render's operation, w8-routine/411).
 3. **GraphQL** `createService(plan: "free")`: the same message, `extensions: {code: FREE_INSTANCE_HOURS_EXHAUSTED, month: 2026-12}`.
 4. **MCP** `create_web_service` (`plan: free`): `isError`, `FREE_INSTANCE_HOURS_EXHAUSTED: free tier usage quota has been exhausted: …`.
 5. **Dashboard** `/web/new`, Existing Image, Free, Deploy web service: the form shows "You have reached your free instance usage limit for this month. Please select a paid compute plan to continue." above the action bar, no toast, the page stays on `/web/new`.

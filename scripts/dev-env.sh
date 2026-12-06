@@ -43,7 +43,8 @@ AGENT_TEMPLATES="scripts/dev-env/agent"
 usage() {
   cat >&2 <<'EOF'
 usage: bash scripts/dev-env.sh <N> {up|down|status|clean|env|agent-up|agent-down|agent-netpol|agent-stub|agent-stub-off|agent-openrouter|agent-openrouter-off}
-  N   workstream number 1-10 (dev-N under .pm/wN/dev-N)
+  N   workstream number 1-10 (dev-N under .pm/wN/dev-N, or .pm/wN-<name>/dev-N
+      once the workstream is renamed, as w8 became w8-routine)
 
 agent-up adds the ADR047 cloud coding-agent-session leg on top of `up`:
 OpenSandbox controller + lifecycle server, an in-cluster ssh-gateway, OpenFGA and
@@ -71,7 +72,14 @@ derive() {
     exit 2
   fi
   N="$n"
-  ENVDIR=".pm/w$N/dev-$N"
+  # A renamed workstream keeps its number as the prefix (w8 -> w8-routine).
+  local ws=".pm/w$N" d
+  if [ ! -d "$ws" ]; then
+    for d in "$ws"-*; do
+      if [ -d "$d" ]; then ws="$d"; break; fi
+    done
+  fi
+  ENVDIR="$ws/dev-$N"
   DEV_NS="dev-$N"
   DEV_AUTH_NS="dev-$N-auth"
   local off=$((N * 10))

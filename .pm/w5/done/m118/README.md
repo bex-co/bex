@@ -26,7 +26,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** Last-24h code review, 2026-10-05, of w4/m168 (`eb55d1e27`), w4/m170 (`faf2ca1f6`), w8/049 (`a4cecaf70`), w4/190 (`6f4ca308a`) and w4/197 (`299767929`). Only cron has a Go↔TS drift guard today, and it checks only valid/invalid. The TS cron copy already crashed the tab (w5/070).
+- **Source:** Last-24h code review, 2026-10-05, of w4/m168 (`eb55d1e27`), w4/m170 (`faf2ca1f6`), w8-routine/049 (`a4cecaf70`), w4/190 (`6f4ca308a`) and w4/197 (`299767929`). Only cron has a Go↔TS drift guard today, and it checks only valid/invalid. The TS cron copy already crashed the tab (w5/070).
 - **Goal linkage:** ADR006/ADR018 consistent API errors; ADR020 identifiers; ADR009/ADR021 datastore naming.
 - **Expected outcome:** A rule changed in one place can't drift from its twin, and clients branch on codes, not English.
 - **Why now:** Five rule fixes in 24 hours, each with Go/TS copies and magic numbers.
@@ -35,7 +35,7 @@
 
 ## Evidence — 2026-10-05
 
-**Blocked on one decision (t004 step 3).** Service names still accept resource-ID shapes such as `dpg-` plus 20 characters, while Postgres and Key Value names refuse them (`NAME_RESOURCE_ID_RESERVED`, w8/049) and `AuthorizeApp` resolves an id first. Refusing them for new services is a behavior change the task reserves for the user. Everything else is implemented and shipped.
+**Blocked on one decision (t004 step 3).** Service names still accept resource-ID shapes such as `dpg-` plus 20 characters, while Postgres and Key Value names refuse them (`NAME_RESOURCE_ID_RESERVED`, w8-routine/049) and `AuthorizeApp` resolves an id first. Refusing them for new services is a behavior change the task reserves for the user. Everything else is implemented and shipped.
 
 **Cron (t001).**
 
@@ -144,7 +144,7 @@ Owned Free `qa-20261006-l69-env` (`srv-db2a8rocm2ec73ab8uqg`; deleted afterwards
 - Blueprint `services: [{type: keyvalue, name: Cache_1, plan: free}]`: `validateBlueprint` → `valid: false` "key-value \"Cache_1\": name must use lowercase letters, digits, and hyphens, be at most 30 characters, and not start or end with a hyphen". `POST /v1/blueprints/deploy` → **400** with the same message, not a 500, and no Key Value created.
 - **Gap against the "remaining uncoded 400s carry codes" bullet:** that Blueprint deploy 400 body is `{"error":"key-value \"Cache_1\": bad request: …","id":"bad_request","message":…}` with **no `code`**, while the direct env/secret-file refusals carry one.
 
-**Closed 2026-10-24.** The user decided t004 step 3 for Render parity: ID-shaped names are accepted everywhere, and w8/049's refusal is withdrawn (see t004). The `Cache_1` line of the definition of done was superseded by w5/m153, which made datastore names free-form labels, so a Blueprint Key Value named `Cache_1` is now accepted. A padded name still gets a coded validation error, not a 500.
+**Closed 2026-10-24.** The user decided t004 step 3 for Render parity: ID-shaped names are accepted everywhere, and w8-routine/049's refusal is withdrawn (see t004). The `Cache_1` line of the definition of done was superseded by w5/m153, which made datastore names free-form labels, so a Blueprint Key Value named `Cache_1` is now accepted. A padded name still gets a coded validation error, not a 500.
 
 ## Partial live evidence (2026-10-25 11:40 UTC, platform pin `bd6423e5e46f`, bex v0.3.3, `bex-canary`, `/qa-find-bugs-cli` sweep b2c4)
 

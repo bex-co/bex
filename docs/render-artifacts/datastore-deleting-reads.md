@@ -1,6 +1,6 @@
 # Deleted datastore by-id reads (Render evidence, 2026-09-08)
 
-**Why:** pins the documented Render behavior that `w8/m35` folds Postgres/Key Value onto, with an explicit live-capture boundary.
+**Why:** pins the documented Render behavior that `w8-routine/m35` folds Postgres/Key Value onto, with an explicit live-capture boundary.
 
 ## Documented behavior
 

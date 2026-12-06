@@ -105,6 +105,6 @@ Group delete (`detach`) is therefore a third rowless writer. Private, worker and
 
 ## Related
 
-- `w8/m117` (blocked) is the same stranded-row mechanism (`supersededDeployStatus` behind-the-row), reached by canceling the newer of two deploys. This finding is a different trigger: a rowless release from a gated link.
+- `w8-routine/m117` (blocked) is the same stranded-row mechanism (`supersededDeployStatus` behind-the-row), reached by canceling the newer of two deploys. This finding is a different trigger: a rowless release from a gated link.
 - `w4/224` and `w4/m234` own the env-group "pending" reporting. They made the API say pending; this finding is that the operator does not honor it.
 - `w1/092` was the original "Auto-Deploy off still ships" fix for group writes (restartedAt). Link writes still change the release identity.

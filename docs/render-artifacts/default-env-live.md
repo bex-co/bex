@@ -16,7 +16,7 @@ All web fixtures are on the Free plan (0.1 CPU); the private service, worker and
 
 | Fixture | Service id | Source | Type | Result |
 | --- | --- | --- | --- | --- |
-| `node` | `srv-dbu1q1likg6s738laua0` | native Node 24 | web | live; listens only on 3000 (w8/202 below) |
+| `node` | `srv-dbu1q1likg6s738laua0` | native Node 24 | web | live; listens only on 3000 (w8-routine/202 below) |
 | `py` | `srv-dbu1q2dikg6s738lauc0` | native Python 3.13 | web | live |
 | `rb` | `srv-dbu1q2dikg6s738laue0` | native Ruby 3.4 | web | live |
 | `go` | `srv-dbu1q2mc1l2s739d46lg` | native Go | web | live |
@@ -78,16 +78,16 @@ Each runtime's web fixture. Every one of these names was unset on every other ru
 | Runtime | Variable | Render's value | Build | Runtime | Observed |
 | --- | --- | --- | --- | --- | --- |
 | Elixir | `MIX_ENV` | `prod` | ✅ | ✅ | `prod` |
-| Elixir | `RELEASE_DISTRIBUTION` | `name` | ✅ | ✅ | `name` (w8/272 below) |
+| Elixir | `RELEASE_DISTRIBUTION` | `name` | ✅ | ✅ | `name` (w8-routine/272 below) |
 | Go | `GO111MODULE` | `on` | ✅ | ✅ | `on` |
 | Go | `GOPATH` | `/opt/render/project/go` | ✅ | ✅ | same |
 | Node | `NODE_ENV` | `production`, runtime only | ✅ | ✅ | unset at build; `production` at runtime on all four Node services |
-| Node | `NODE_MODULES_CACHE` | `true` | ✖ w8/m161 | ✖ w8/m161 | unset: bex has no dependency cache for it to switch |
+| Node | `NODE_MODULES_CACHE` | `true` | ✖ w8-routine/m161 | ✖ w8-routine/m161 | unset: bex has no dependency cache for it to switch |
 | Python | `CI` | `true`, build only | ✅ | ✅ | `true` at build; unset at runtime |
 | Python | `FORWARDED_ALLOW_IPS` | `*` | ✅ | ✅ | `*` |
 | Python | `GUNICORN_CMD_ARGS` | `--preload --access-logfile - --bind=0.0.0.0:10000` | ✅ | ✅ | same, on pin `6984548a30f8`; `55c120858af0` read `--preload --access-logfile -`, without the `--bind` w32/m424 added |
 | Python | `PIPENV_YES` | `true` | ✅ | ✅ | `true` |
-| Python | `VENV_ROOT` | `/opt/render/project/src/.venv` | ✅ | ✅ | same; the virtualenv itself is w8/274's production check |
+| Python | `VENV_ROOT` | `/opt/render/project/src/.venv` | ✅ | ✅ | same; the virtualenv itself is w8-routine/274's production check |
 | Ruby | `BUNDLE_APP_CONFIG` | `/opt/render/project/.gems` | ✅ | ✅ | same |
 | Ruby | `BUNDLE_BIN` | `/opt/render/project/.gems/bin` | ✅ | ✅ | same |
 | Ruby | `BUNDLE_DEPLOYMENT` | `true` | ✅ | ✅ | `true` |
@@ -103,7 +103,7 @@ Each runtime's web fixture. Every one of these names was unset on every other ru
 | Ruby | `RAILS_LOG_TO_STDOUT` | `true` | ✅ | ✅ | `true` |
 | Rust | `CARGO_HOME` | `/opt/render/project/.cargo` | ✅ | ✅ | same |
 | Rust | `ROCKET_ENV` | `prod` | ✅ | ✅ | `prod` |
-| Rust | `ROCKET_PORT` | `10000`, runtime only | ✅ | ✅ | unset at build; `10000` at runtime; a service's own value wins (w8/273, sweep `81af`) |
+| Rust | `ROCKET_PORT` | `10000`, runtime only | ✅ | ✅ | unset at build; `10000` at runtime; a service's own value wins (w8-routine/273, sweep `81af`) |
 | Rust | `RUSTUP_HOME` | `/opt/render/project/.rustup` | ✅ | ✅ | same |
 
 `GUNICORN_CMD_ARGS`, `GEM_PATH` and `PASSENGER_PORT` were read on pin `6984548a30f8`, as the header says. There too, `py` read `PASSENGER_PORT` and `GEM_PATH` unset, and `rb` read `GUNICORN_CMD_ARGS` unset. No other fixture was re-read on that pin: `f1cdd052b` puts the three in the native Python and Ruby images only, and the operator sets its serving-port value of `GUNICORN_CMD_ARGS` only on native Python and of `PASSENGER_PORT` only on native Ruby (`NativeServingPortEnv`, `lego/operator/internal/build/native.go`), so none of them reaches the other fixtures.
@@ -121,9 +121,9 @@ Render's `XDG_CACHE_HOME` value comes from a Render staff answer on community.re
 
 ## Acceptance checks owed elsewhere
 
-- **w8/272 (Elixir long node name): passes.** With no clustering configuration, `bin/phoenix_hello rpc 'IO.puts(node())'` in the instance printed `phoenix_hello@srv-dbu1q3ec1l2s739d46tg-u39333opr9djbj8gvt12.nodes.tea-daif693dqjvc73e7as3g.svc.cluster.local`. After the service set `RELEASE_DISTRIBUTION=sname` and redeployed (`dep-dbu1vbec1l2s739d481g`, live 09:40:14), it printed `phoenix_hello@srv-dbu1q3ec1l2s739d46tg-miso1bl374a6oni9dpda`, and the node ran with `-sname phoenix_hello`.
+- **w8-routine/272 (Elixir long node name): passes.** With no clustering configuration, `bin/phoenix_hello rpc 'IO.puts(node())'` in the instance printed `phoenix_hello@srv-dbu1q3ec1l2s739d46tg-u39333opr9djbj8gvt12.nodes.tea-daif693dqjvc73e7as3g.svc.cluster.local`. After the service set `RELEASE_DISTRIBUTION=sname` and redeployed (`dep-dbu1vbec1l2s739d481g`, live 09:40:14), it printed `phoenix_hello@srv-dbu1q3ec1l2s739d46tg-miso1bl374a6oni9dpda`, and the node ran with `-sname phoenix_hello`.
 - **A separate defect on the same fixture:** the release's `epmd` (4369) opened about a minute before Phoenix bound `PORT` on the Free plan, and port detection adopted 4369 (`serviceDetails.port: 4369`). The deploy closed `live`, and the URL answered `502` while Phoenix served on 10000 inside the pod. Filed as w32/037.
-- **w8/202 (a detected port on the default `PORT`): passes again.** The `node` fixture's process listened only on 3000 and set no `PORT`. The deploy went live at 09:28:06, `serviceDetails.port` read `3000` with `openPorts: [3000]`, `GET /` answered `200 ok`, and the process still read `PORT=10000`, as on Render. The first walk passed on 2026-10-28 (Render's `hapi-quick-start`, pin `838feec85fdd`).
+- **w8-routine/202 (a detected port on the default `PORT`): passes again.** The `node` fixture's process listened only on 3000 and set no `PORT`. The deploy went live at 09:28:06, `serviceDetails.port` read `3000` with `openPorts: [3000]`, `GET /` answered `200 ok`, and the process still read `PORT=10000`, as on Render. The first walk passed on 2026-10-28 (Render's `hapi-quick-start`, pin `838feec85fdd`).
 
 ## Unverified on Render
 

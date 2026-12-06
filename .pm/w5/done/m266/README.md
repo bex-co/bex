@@ -98,7 +98,7 @@ Affects w5/m266 t001–t006. Source: **explicit user decisions** (D1=A, D2=A, D3
 
 ### t007 Render parity — 2026-11-06
 
-- **Plan input:** REST, GraphQL, MCP and Blueprints all resolve plans through `tiers.Valkey.CanonicalID`: bex ids, Render size ids (`5g`…`40g`) and, since this check, the Blueprint schema's spaced legacy names (`pro plus`, `pro max`, `pro ultra`). Responses answer bex's canonical id (`pro_plus`), the w8/011 precedent for `256mb`→`starter`.
+- **Plan input:** REST, GraphQL, MCP and Blueprints all resolve plans through `tiers.Valkey.CanonicalID`: bex ids, Render size ids (`5g`…`40g`) and, since this check, the Blueprint schema's spaced legacy names (`pro plus`, `pro max`, `pro ultra`). Responses answer bex's canonical id (`pro_plus`), the w8-routine/011 precedent for `256mb`→`starter`.
 - **Drift found and fixed in this task:** the Blueprint capability registry still classed `3g`…`50g` as unsupported (`plan names a Render compute plan size that bex does not offer`), and `pro plus` failed the plan lookup. Both are now translated (`schema/capabilities.json`, `aliases.go`), covered by `TestBlueprintKeyValueLargePlans`; ADR049 updated.
 - **Paused refusal:** one `keyvalue.ErrPausedPlan` serves the API and Blueprint paths with 400 `INSTANCE_TYPE_UNAVAILABLE` and the same message; GraphQL/REST/MCP `instanceTypes` list paused tiers with `available: false` and the reason, and the dashboard disables them.
 - **Divergences, both signed:** `pro_ultra`/`40g`/`50g` paused (D3); one Key Value invoice line (D5). Both recorded in ADR018.

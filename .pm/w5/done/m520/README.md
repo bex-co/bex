@@ -32,7 +32,7 @@ Total: **8 tasks, about 6h**.
 - **Goal linkage:** hosting observability on Render's API ([ADR018](../../../../docs/ADR018-render-parity.md) Logs rows, [ADR010](../../../../docs/ADR010-observability.md)): Render's `text` filter answers a search over the window the caller names.
 - **Expected outcome:** a search for a term over a day of a busy service comes back whole in a few seconds on REST, GraphQL, MCP, the CLI and the dashboard, instead of an 18 s partial page the caller has to page through.
 - **Why now:** it is the shape m503 left above 5 s, and m503's 24 h reading (t007) names it. Since w5/197 (`e0dc599d3`) a search with no `startTime` covers one hour (about 1 s), so the slow reads are the ones that name a day or more.
-- **Why the match stays in Go:** Loki's case-insensitive regexp simplifier is not a safe Unicode superset of the API's literal match (w4/m189, w8/m58), a request line's message is rendered from its stored JSON, and display mode matches text with ANSI escapes removed. A prefilter only drops lines that provably cannot match; Go's matcher still decides every line Loki returns.
+- **Why the match stays in Go:** Loki's case-insensitive regexp simplifier is not a safe Unicode superset of the API's literal match (w4/m189, w8-routine/m58), a request line's message is rendered from its stored JSON, and display mode matches text with ANSI escapes removed. A prefilter only drops lines that provably cannot match; Go's matcher still decides every line Loki returns.
 - **Render parity:** included (t005). `text` is a Render filter on REST, GraphQL and MCP, and the CLI and dashboard search through them.
 
 ## Findings

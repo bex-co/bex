@@ -25,7 +25,7 @@ Run on a disposable free image web service (`docker.io/mendhak/http-https-echo:3
 
 ## Evidence
 
-`.pm/w8/done/m44/README.md` § "Live closeout 2026-10-02/03", adjacent observation 1. Production pin `1263d12ae3fa`, `bex v0.2.1`, workspace `bex-canary`, fixture `srv-db09v90ehcmc739j12gg` (deleted). The service auto-hibernated at 06:45:36Z during an earlier rollout; the failing deploy `dep-db0acnqtm2ss7389qoc0` started while it was hibernated and closed at 07:08:31Z (`deploy_ended` + `service_woken`). Unverified at filing: the Deployment template and ReplicaSet state (no cluster access that run).
+`.pm/w8-routine/done/m44/README.md` § "Live closeout 2026-10-02/03", adjacent observation 1. Production pin `1263d12ae3fa`, `bex v0.2.1`, workspace `bex-canary`, fixture `srv-db09v90ehcmc739j12gg` (deleted). The service auto-hibernated at 06:45:36Z during an earlier rollout; the failing deploy `dep-db0acnqtm2ss7389qoc0` started while it was hibernated and closed at 07:08:31Z (`deploy_ended` + `service_woken`). Unverified at filing: the Deployment template and ReplicaSet state (no cluster access that run).
 
 ## Mechanism (current `main`)
 
@@ -80,8 +80,8 @@ Same fixtures, same GraphQL route. Both deleted afterwards (`service(id)` answer
 
 ## Source + Goal linkage
 
-- **Source:** w8/m44 live closeout (2026-10-02/03, `/qa-find-bugs-cli`), adjacent observation 1, filed 2026-10-03; sibling of w1/m156 (failed pre-deploy variant, fixed in `1cb1f2d27`) and w1/m157 (failed build variant).
+- **Source:** w8-routine/m44 live closeout (2026-10-02/03, `/qa-find-bugs-cli`), adjacent observation 1, filed 2026-10-03; sibling of w1/m156 (failed pre-deploy variant, fixed in `1cb1f2d27`) and w1/m157 (failed build variant).
 - **Goal linkage:** free-tier sleep/wake must be invisible to users (ADR008 dense free tier; w6/m116 made auto-hibernate the default); Render keeps running the most recent successful deploy after a failed deploy (ADR018, ADR004 § "A held release does not freeze the serving one").
 - **Expected outcome:** one bad deploy no longer takes a free service offline at its next sleep, and the API/dashboard stop saying Running for a URL that only returns 503.
-- **Why now:** every free web service with a failed rollout over a live release is down from its next wake until a new successful deploy; w8/042 per-deploy `imageUrl` makes bad-image rollouts a routine CI outcome. m156 and m157 closed the two sibling paths, leaving this one.
+- **Why now:** every free web service with a failed rollout over a live release is down from its next wake until a new successful deploy; w8-routine/042 per-deploy `imageUrl` makes bad-image rollouts a routine CI outcome. m156 and m157 closed the two sibling paths, leaving this one.
 - **Render parity included:** it changes the service phase on REST/GraphQL/MCP and the dashboard header.

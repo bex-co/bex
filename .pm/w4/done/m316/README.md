@@ -104,7 +104,7 @@ Live on production after the release pins this build, on an owned Free Key Value
   - w4/358: Blueprint `ipAllowList`.
 - w4/m153 (done) exercised a maxmemory restart only on Snapshot only, where the data was kept.
 - `grep -rliE "maxmemory.{0,80}(Persistence Off|data loss|deletes every key)" .pm` finds no open item.
-- Not deploy lag: `git log c12cd57facb1..origin/main` on `dashboard/src/features/keyvalue`, `lego/backend/internal/keyvalue` and `keyvalue_controller.go` changes no maxmemory or restart guard. The only commits are w8/237, w8/m149 and w2/m307.
+- Not deploy lag: `git log c12cd57facb1..origin/main` on `dashboard/src/features/keyvalue`, `lego/backend/internal/keyvalue` and `keyvalue_controller.go` changes no maxmemory or restart guard. The only commits are w8-routine/237, w8-routine/m149 and w2/m307.
 - No `.pm/DO_NOT_DO.md` entry applies.
 
 ## Source + Goal linkage

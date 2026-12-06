@@ -41,9 +41,9 @@
 - **Kept as it is:**
   - **A source outside the allowlist:** Render's refusal reads as a timeout or an EOF too ([community.render.com/t/postgresql-connection-issues/15304](https://community.render.com/t/postgresql-connection-issues/15304), [render-oss/render-mcp-server#6](https://github.com/render-oss/render-mcp-server/issues/6)).
   - **An unknown hostname:** answering it would tell anyone which names exist.
-  - **A legacy CancelRequest:** a user-signed difference ([ADR009 § TLS passthrough and query cancellation](../../../../docs/ADR009-postgresql-management.md#tls-passthrough-and-query-cancellation-w8m87-user-decision-2026-11-01), w8/m87).
+  - **A legacy CancelRequest:** a user-signed difference ([ADR009 § TLS passthrough and query cancellation](../../../../docs/ADR009-postgresql-management.md#tls-passthrough-and-query-cancellation-w8-routinem87-user-decision-2026-11-01), w8-routine/m87).
 - **Trust boundary:** the no-SNI reply terminates TLS only for a connection that names no database, with a certificate the process generates for itself at start. The proxy holds no tenant key and sees no tenant traffic, so ADR009's passthrough contract is unchanged.
-- **Precedent:** [w8/m562](../../../w8/done/m562/README.md) answers a refused Key Value client in Render's words after a TLS handshake.
+- **Precedent:** [w8-routine/m562](../../../w8-routine/done/m562/README.md) answers a refused Key Value client in Render's words after a TLS handshake.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR009 §3 and §7, which say the edge accepts nothing but TLS.
 - **Expected outcome:** a user who reads Render's troubleshooting page finds the cause from the message bex prints, instead of a generic EOF.
 - **Why now:**
@@ -63,7 +63,7 @@ A psql 18.6 client on a workstation outside the cluster connected to the edge `4
 | 2b | the edge IP, default `prefer` | the same EOF, then the plaintext retry's `server closed the connection unexpectedly` |
 | 3 | a raw GSSENCRequest (8 bytes, 80877104) | the connection closed after 0.17 s with no byte |
 | 3c | a raw SSLRequest (control) | `S` after 0.17 s |
-| 4 | a raw CancelRequest | the connection closed with no byte (stays so: w8/m87) |
+| 4 | a raw CancelRequest | the connection closed with no byte (stays so: w8-routine/m87) |
 
 ## UNBLOCKED — 2026-11-29: production pin `16206ec48ba7` carries `59ee54a668`
 

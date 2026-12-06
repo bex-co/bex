@@ -16,7 +16,7 @@
 | `cf-visitor` | `{"scheme":"https"}` | JSON, the scheme the client used |
 | `cdn-loop` | `cloudflare; loops=1` | RFC 8586; see "A caller's values" |
 | `true-client-ip` | `<client>` | as `cf-connecting-ip` |
-| `x-forwarded-for` | `<client>, <cloudflare edge>, <internal hop>` | a caller's list is kept in front ([ADR022](../ADR022-tenant-isolation.md), w8/402) |
+| `x-forwarded-for` | `<client>, <cloudflare edge>, <internal hop>` | a caller's list is kept in front ([ADR022](../ADR022-tenant-isolation.md), w8-routine/402) |
 | `x-forwarded-proto` | `https` |  |
 | `rndr-id` | `61017a39-c443-476f` | 8-4-4 lowercase hex, also on the answer |
 | `x-request-start` | `1795747220911324` | microseconds since the epoch |
@@ -56,12 +56,12 @@ The same request's answer carried `server: cloudflare`, `cf-ray: a60dc4825e08e9e
 | A file stored longer ago than its `s-maxage=300` (`/`, `/favicon.ico`, `/js/app.*.js`) | `EXPIRED` | then `HIT`, `age: 0`, with the stored answer's `rndr-id` |
 | `HEAD` of a stored file | `HIT` | with `age` |
 | A matching `If-None-Match`: `304` | `HIT` | with `age` |
-| A `Range` on an icon: `206`; on a script: `200` (the range ignored, w8/362) | `HIT` |  |
+| A `Range` on an icon: `206`; on a script: `200` (the range ignored, w8-routine/362) | `HIT` |  |
 | A path with a query, the path stored | `HIT` | the path's stored answer |
 | A missing file: bare `404` `Not Found` | `BYPASS` | a fresh `rndr-id` each time |
 | A missing file on a site with `404.html`: the page, `cache-control: public, max-age=0, s-maxage=300` | `BYPASS` | not stored despite its `s-maxage` |
 | A route redirect (`vue`'s `/* → /index.html`, `301`) | `BYPASS` | a fresh `rndr-id` each time |
-| `POST`, `PUT`, `DELETE` or `OPTIONS` (bare `200`, w8/319), on a file, a missing file or a route-redirect path | `DYNAMIC` |  |
+| `POST`, `PUT`, `DELETE` or `OPTIONS` (bare `200`, w8-routine/319), on a file, a missing file or a route-redirect path | `DYNAMIC` |  |
 | A suspended static site (`503`, `x-render-routing: suspend-by-user`) | `BYPASS` to `GET`/`HEAD` (with `vary: accept-encoding`), `DYNAMIC` to `POST` | no `rndr-id`, no `Retry-After`, no `Cache-Control`, 256-byte HTML page; `http://` redirect read `EXPIRED`/`HIT`; re-verified 2026-12-05 ([suspended-response.md](suspended-response.md)) |
 | A suspended web service (`503`) | `DYNAMIC` across `GET`/`HEAD`/`POST` (`suspend-by-user`, 256 B; `suspend`, 243 B) | re-checked 2026-12-05 across 13 owner-suspended and 2 platform-suspended web services: every one read `DYNAMIC` with no `rndr-id`, no `x-render-origin-server`, no `Retry-After`, and no `Cache-Control` ([suspended-response.md](suspended-response.md)); the lone 2026-11-27 owner-suspended web service that read `BYPASS` with `rndr-id` was an outlier |
 | A host no service owns over `https://`: `404` `Not Found`, `x-render-routing: no-server` | `DYNAMIC` | no `rndr-id` |
@@ -96,7 +96,7 @@ The same request's answer carried `server: cloudflare`, `cf-ray: a60dc4825e08e9e
 ## Left for later decisions
 
 - `server: cloudflare` names a vendor bex's edge is not. w4/m687 sends it, as the parity rule asks (ADR018, Services & lifecycle, "Edge headers a web service receives").
-- `accept-encoding` normalization: Render's app saw `gzip, br` for a client that sent none. On bex, Traefik's forwarder asks a web service for `gzip` itself when the client sent none, and the static-site route marks such a request for the static server (w8/363).
-- `alt-svc: h3` is a signed-off difference ([ADR018 deploys](../ADR018/deploys.md), w8/211).
+- `accept-encoding` normalization: Render's app saw `gzip, br` for a client that sent none. On bex, Traefik's forwarder asks a web service for `gzip` itself when the client sent none, and the static-site route marks such a request for the static server (w8-routine/363).
+- `alt-svc: h3` is a signed-off difference ([ADR018 deploys](../ADR018/deploys.md), w8-routine/211).
 - `render-proxy-ttl` is undocumented and not reproduced.
 - The answer's `cf-ray` ends in the client's data center and the app's in the origin's. bex has one data center, so both end in the same code.

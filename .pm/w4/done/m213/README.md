@@ -31,7 +31,7 @@ Total: **7 tasks, 150m**. Filing only; no product fix is implemented by this pro
 - **Expected outcome:** a native backend can run a JavaScript asset step without switching its primary runtime or manually installing the common tools.
 - **Why now:** two native failures per runtime and three Live primary-only controls isolate the shared exclusion. Elixir adds three primary lines and a different Debian base; this expands the original sub-hour note into a multi-task image/selector/regression repair. Promote the existing owner rather than create a duplicate.
 - **Render parity included:** the tenant-visible build/runtime tools change. [Render's native-runtime tools contract](https://render.com/docs/native-runtimes#tools-and-utilities) supplies the target. Existing reviewed pin/patch divergences remain explicit; exact Render tool versions and authenticated deployments were not compared.
-- **Dedupe:** 79 active/blocked milestone titles, whole-board matches, DO_NOT_DO, refreshed main and recent/targeted history. w8/m77 supplies Ruby/Python and explicitly excludes these three runtimes; w4/320 separately owns primary Node26 Yarn. This milestone replaces the open w4/321 scope. All three QA fixtures and their sessions are cleaned.
+- **Dedupe:** 79 active/blocked milestone titles, whole-board matches, DO_NOT_DO, refreshed main and recent/targeted history. w8-routine/m77 supplies Ruby/Python and explicitly excludes these three runtimes; w4/320 separately owns primary Node26 Yarn. This milestone replaces the open w4/321 scope. All three QA fixtures and their sessions are cleaned.
 
 ## Implementation record (2026-10-16)
 

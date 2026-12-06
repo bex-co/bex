@@ -51,7 +51,7 @@ The first post-rollout image delete found a second finalizer cycle: the App-owne
 | `--branch` | top-level `branch` | Exact. |
 | `--image` | `image.imagePath` plus generated `image.ownerId:""` | Exact in deterministic full-server regression and the final production v2.21.0 run. |
 | `--plan` | `serviceDetails.plan` | Exact. |
-| `--region` | `serviceDetails.region` | **Limited:** any Render region is accepted and read back (w9/105), and the service runs in the installation's one placement, `BEX_REGION`. An omitted region reads back Render's default, `oregon` (w8/m784; `BEX_REGION`'s Render name, `frankfurt`, under w8/218 before). Any other value, `fsn1` included, is a 400 with the pinned CLI's own `region must be one of: frankfurt, ohio, oregon, singapore, virginia` (w8/415). |
+| `--region` | `serviceDetails.region` | **Limited:** any Render region is accepted and read back (w9/105), and the service runs in the installation's one placement, `BEX_REGION`. An omitted region reads back Render's default, `oregon` (w8-routine/m784; `BEX_REGION`'s Render name, `frankfurt`, under w8-routine/218 before). Any other value, `fsn1` included, is a 400 with the pinned CLI's own `region must be one of: frankfurt, ohio, oregon, singapore, virginia` (w8-routine/415). |
 | `--num-instances` | `serviceDetails.numInstances` | Exact; service readback reports the requested replica count. |
 | `--build-command` | native `serviceDetails.envSpecificDetails.buildCommand`, static `serviceDetails.buildCommand` | Exact for web, cron, and static. |
 | `--start-command` | `serviceDetails.envSpecificDetails.startCommand` | Exact for native web. |

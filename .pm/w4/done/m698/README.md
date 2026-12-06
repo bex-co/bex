@@ -18,7 +18,7 @@ Total: **7 tasks, about 4h20m**.
 
 ## Definition of done
 
-- A rule source such as `/blog*`, `/*/feed` or `/*.html` matches the paths Render's rule says it matches, and `/x/*` still never matches the bare `/x` (w8/325). `:name` placeholders keep working, alone and next to a `*`.
+- A rule source such as `/blog*`, `/*/feed` or `/*.html` matches the paths Render's rule says it matches, and `/x/*` still never matches the bare `/x` (w8-routine/325). `:name` placeholders keep working, alone and next to a `*`.
 - A destination such as `/new-*` or `/*/index.html` expands the captured string where the `*` is; a trailing `/*` behaves as today.
 - Header path patterns keep Render's header rules exactly (`/*.css` matches `/tokens.css` but not `/assets/theme.css`; `/**/*.css` the reverse).
 - On a fixture static site in production, `/old-*` → `/new-*` and `/*/index.html` rules redirect and rewrite as Render's docs describe. ADR029 and the ADR018 static-site row state the wildcard rule.
@@ -51,6 +51,6 @@ Signed in as the QA user (`scripts/qa-login.sh`) in `bex-canary` (`tea-daif693dq
 | `/guides/static-site` | 200 `text/html`, 1548 bytes, byte-identical to `/static-site/index.html` and the repository's `examples/static-site/index.html` | rewrite |
 | `/guides/blueprint-refs/site` | 200, byte-identical to `/blueprint-refs/site/index.html` | rewrite, `*` spans a `/` |
 | `/old`, `/oldpage` | 404 | neither |
-| `/guides` | 404 | neither (`/x/*` never matches the bare `/x`, w8/325) |
+| `/guides` | 404 | neither (`/x/*` never matches the bare `/x`, w8-routine/325) |
 
 **Seen, not filed:** `/guides/` (an empty capture) answers 400 "invalid rewrite target". The expansion is `//index.html`, a protocol-relative URL, which `expandDestCaptures` (`lego/operator/internal/staticserver/staticserver.go`) refuses as non-local on purpose. Render's answer for this path is not captured (t004), and the DoD does not cover it. **Cleanup:** `PUT …/routes` with `[]` answered 200, `GET …/routes` read `[]`, and `/old-page` and `/guides/static-site` went back to 404. The fixture was then deleted (`DELETE` 204, then `GET` 404), and `bex-canary` lists only the 3 services it had before. This run's Kratos session was logged out (`qa-login.sh --logout` → `ok logged-out`) and its jar and scratch directory were removed.

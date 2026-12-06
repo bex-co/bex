@@ -1,6 +1,6 @@
 # w2 · m43 — Machine-surface list consistency: GraphQL/MCP pagination + service identity drift (verify-first)
 
-**Worker:** worker2 **Goal:** The cross-surface drift w8/m13 closed for datastores is closed for services and environments too: GraphQL list queries page like their REST siblings, the GraphQL `Service.id`-returns-the-App-name drift is resolved (aligned to `srv-…` or recorded as an ADR020 known deviation), GraphQL `Service` gains `updatedAt`, and MCP arg descriptions stop telling agents to pass names as ids. **Status:** DONE 2026-07-16
+**Worker:** worker2 **Goal:** The cross-surface drift w8-routine/m13 closed for datastores is closed for services and environments too: GraphQL list queries page like their REST siblings, the GraphQL `Service.id`-returns-the-App-name drift is resolved (aligned to `srv-…` or recorded as an ADR020 known deviation), GraphQL `Service` gains `updatedAt`, and MCP arg descriptions stop telling agents to pass names as ids. **Status:** DONE 2026-07-16
 
 ## Tasks (in order)
 

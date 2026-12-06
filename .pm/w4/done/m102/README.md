@@ -59,7 +59,7 @@ Each bullet is a request the next person can re-run against production and watch
 
 ## Dedupe
 
-- `w8/m19/t003` (done) made static **`buildCommand`** accepted and driving the build. Different property, different failure; it did not touch `plan`, branch selection, or the example manifest.
+- `w8-routine/m19/t003` (done) made static **`buildCommand`** accepted and driving the build. Different property, different failure; it did not touch `plan`, branch selection, or the example manifest.
 - `w7/m30` (done) built a small **OpenAPI** subset validator for a different surface; it is not this JSON-Schema path.
 - `w6/064` (done) was about a blueprint **apply result** omitting created env groups — a response-shape bug on the apply side, not validation.
 - Searched `.pm` open and `done/` for `staticPublishPath`, `anyOf`, and "closest alternative". `.pm/DO_NOT_DO.md` has no matching anti-goal.

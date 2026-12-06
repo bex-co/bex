@@ -49,14 +49,14 @@ Reproduced in a headed Playwright browser, signed in to `dashboard.bex.co` as `p
 1. **An already-installed account dead-ends through "Connect another account".**
    - GitHub's install page (`/apps/bex-co/installations/select_target`) shows **Configure** for `puncsky` (`/settings/installations/154851602`) and `bex-co`, and drops the signed `state`. This is the known GitHub behaviour recorded in [ADR078 §3a](../../../../docs/ADR078-github-workspace-connections.md).
    - Only "Claim installed account" completes for these accounts, and the source-picker Credentials menu (`dashboard/src/features/git/components/git-credentials-menu.tsx`) says nothing about it.
-   - The `git.claimHint` hint went only into the Settings card, in `43fa31f34` (w2/m162). The menu had existed since w8/m31.
+   - The `git.claimHint` hint went only into the Settings card, in `43fa31f34` (w2/m162). The menu had existed since w8-routine/m31.
    - The same dead end follows several common steps:
      - installing the App directly on github.com;
      - binding the account in another workspace;
      - disconnecting it in bex. `Disconnect` (`lego/backend/internal/github/service.go:756`) only deletes the bex row; the App stays installed.
 2. **Claim navigates a source-picker page away.**
    - `dashboard/src/features/git/hooks/use-claim-git.ts:44` sets `window.location.href`, and the callback always lands on `/settings`. A half-filled `/services/new` form is lost.
-   - w8/m31 made only connect open a new tab and deferred a same-tab `return_to`.
+   - w8-routine/m31 made only connect open a new tab and deferred a same-tab `return_to`.
 3. **The claim chooser stays after a successful choice.**
    - `dashboard/src/features/git/components/connect-github-card.tsx:127` only refetches, and `git_claim_selection` stays in the URL. Clicking again reports the choice expired.
    - The chooser also lists accounts already connected (`bex-co`) without marking them. ADR078 §3a keeps them as candidates so that a repeated claim is idempotent.
@@ -93,7 +93,7 @@ Production state at filing: the `bex` workspace is connected to `bex-co`, `puncs
 - **Why now:**
   - The w2/m162 N:N revision made already-installed accounts the common case (ADR078 §3a "The claim selector is not optional"), but every entry point still assumes a first install.
   - The dead end was hit live on production today by a real multi-account user.
-  - Prior work this builds on: w5/m74 (N connections), w5/m75 (claim flow), w8/m31 (Credentials menu), w2/m162 (N:N and the chooser).
+  - Prior work this builds on: w5/m74 (N connections), w5/m75 (claim flow), w8-routine/m31 (Credentials menu), w2/m162 (N:N and the chooser).
 - **Render parity task included:** the milestone changes REST/GraphQL (the claim start and the chooser candidates) and the dashboard. MCP stays without connect and claim verbs, since they are browser ceremonies (ADR078 §5).
 - **Deliberately left out:**
   - **"Configure in GitHub" stays the generic `github.com/apps/<slug>/installations/new` link.** It matches Render's deep link per ADR078.

@@ -19,7 +19,7 @@
 
 - `scripts (test)` passes on two consecutive push runs on main, with every step executed (none skipped by an earlier failure).
 - A locally clean `shellcheck` run means a clean CI run: both use the same version.
-- The next scheduled `ci-red-streak` run no longer lists `scripts (test)` or `.github/workflows/native-base-image.yml`. Issue #109 lists only reds that are tracked elsewhere (`postgres operand image` → `w8/blocked/m92` t008; the native-common hosted failure, recorded below).
+- The next scheduled `ci-red-streak` run no longer lists `scripts (test)` or `.github/workflows/native-base-image.yml`. Issue #109 lists only reds that are tracked elsewhere (`postgres operand image` → `w8-routine/blocked/m92` t008; the native-common hosted failure, recorded below).
 - The next `ci-schedule-drift` run no longer lists `alerting-heartbeat.yml`, `deploy-latency.yml`, `ssh-edge-liveness.yml` or `runner-link.yml` for gaps inside the measured hosted-cron spread. Issue #112 closes or lists only gaps beyond the new windows.
 - Red and green fixtures prove both detectors still catch a real streak and a real gap.
 
@@ -36,6 +36,6 @@
 - **Why now:** main has been red for 22 runs, so a genuine regression in `scripts/` would go unread. Three test steps have not executed on CI since 2026-11-08. The cause is this workstream's own commits (w2/m289, m294, m295). AGENTS.md says t001 ships alone as `fix(ci): …` with `--fixes-red-main`, before anything else.
 - **Render parity omitted:** CI and repository scripts only, with no REST/GraphQL/MCP/UI change.
 - **Out of scope:**
-  - `postgres operand image (build + verify)` fails on `ERROR: permission denied to set parameter "timescaledb.restoring"` (`deploy/pg-operand/check.sh:239`, run 42772567926). It is a deliberate strict check of a real gap owned by `w8/blocked/m92` t008. Do not weaken it here.
-  - `common Bookworm native image` amd64 qualify failures on its first hosted run (42772567795). The causes are `Syft source differs from actual generated Docker config` (`native-common-qualify.py:1188`; `ubuntu-latest` is now 26.04 with Docker 29.4.2 and the containerd image store) and a Ghostscript `Permission denied` on `qa-gs.pdf`. These native inputs sit under w8/m91's D3 custody. Record them in the closeout note for w8 and do not edit them here.
+  - `postgres operand image (build + verify)` fails on `ERROR: permission denied to set parameter "timescaledb.restoring"` (`deploy/pg-operand/check.sh:239`, run 42772567926). It is a deliberate strict check of a real gap owned by `w8-routine/blocked/m92` t008. Do not weaken it here.
+  - `common Bookworm native image` amd64 qualify failures on its first hosted run (42772567795). The causes are `Syft source differs from actual generated Docker config` (`native-common-qualify.py:1188`; `ubuntu-latest` is now 26.04 with Docker 29.4.2 and the containerd image store) and a Ghostscript `Permission denied` on `qa-gs.pdf`. These native inputs sit under w8-routine/m91's D3 custody. Record them in the closeout note for w8-routine and do not edit them here.
   - `Watchdog` goes to the `null` receiver and no external dead-man switch exists (ADR010 § Alerting heartbeat). A dropped hosted heartbeat can leave a total alerting failure unseen for about 11h. Fixing that needs a user decision and a third-party credential. Raise it in the closeout; do not build it here.

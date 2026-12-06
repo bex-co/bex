@@ -36,7 +36,7 @@
 
 ## CLI replay (2026-10-15 UTC)
 
-[sweep254 evidence in w8](../../w8/evidence/cron-history-sweep254/README.md) adds a native Go cron created and maintained through published Bex, with both pinned clients reading its service metadata and logs. Bodyless API triggers run one success, ten failures and recovery sequentially. After run11 all REST/GraphQL/MCP histories still put the oldest success first and displace a newer failure; recovery puts the old success second. Both clients retrieve exactly12 execution messages and the success timestamp advances correctly on recovery. All owned resources are cleaned, service/runs404 and quota6/terminating0.
+[sweep254 evidence in w8-routine](../../w8-routine/evidence/cron-history-sweep254/README.md) adds a native Go cron created and maintained through published Bex, with both pinned clients reading its service metadata and logs. Bodyless API triggers run one success, ten failures and recovery sequentially. After run11 all REST/GraphQL/MCP histories still put the oldest success first and displace a newer failure; recovery puts the old success second. Both clients retrieve exactly12 execution messages and the success timestamp advances correctly on recovery. All owned resources are cleaned, service/runs404 and quota6/terminating0.
 
 Current source6255ed8b2 contains f42f5d086 and all four focused new ordering tests pass. Deployed revision remains unknown, so this does not establish whether the source fix has reached the exercised controller or another case remains. t007 stays blocked; the original image/UI and broader DoD remain unverified by this CLI/manual-Go replay.
 

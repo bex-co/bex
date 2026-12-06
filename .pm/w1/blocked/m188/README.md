@@ -5,7 +5,7 @@
 
 ## 当前阻塞与用户最小动作 — 2026-11-01 19:38 UTC
 
-**需要帮助的是启动一次精确版本CI。** D1=A、统一Bookworm与D2=A均已执行，不需要重新决策，也不再只等w8。协作代码已发布 `1feba939b4697894e800ed0abb4f25a0bf415641`；完整operator与相关控制通过。当前worker的`gh api`失败于TLS `OSStatus -26276`，尚不能判断认证是否过期；SSH受UID服务故障影响，Chrome/native服务及内置浏览器不可用。连接器可发布Git和读取CI，但没有新`workflow_dispatch`工具；具体观察与去重见[本次证据](evidence/d2-ci-dispatch-gate-20261101/MANIFEST.json)。
+**需要帮助的是启动一次精确版本CI。** D1=A、统一Bookworm与D2=A均已执行，不需要重新决策，也不再只等w8-routine。协作代码已发布 `1feba939b4697894e800ed0abb4f25a0bf415641`；完整operator与相关控制通过。当前worker的`gh api`失败于TLS `OSStatus -26276`，尚不能判断认证是否过期；SSH受UID服务故障影响，Chrome/native服务及内置浏览器不可用。连接器可发布Git和读取CI，但没有新`workflow_dispatch`工具；具体观察与去重见[本次证据](evidence/d2-ci-dispatch-gate-20261101/MANIFEST.json)。
 
 用户可在自己已登录且可用的GitHub终端执行：
 
@@ -31,19 +31,19 @@ gh workflow run native-base-image.yml --repo bex-co/bex --ref main -f runtime=no
 
 ## 已确认的公共底决定及后续分工 — 2026-10-31
 
-- **依据：** 当前主线62a9c2500包含c5ee618ce公共底准备；[w8/m91记录的用户决定](../../../w8/done/m91/README.md)明确选择一个Bookworm公共底，覆盖较早worker推断的逐语言方案。已开始的逐语言发布允许收尾并保留证据，最终生产采用等待[公共底与生成镜像资格](../../../w8/done/m91/done/t007.md)。D1=A继续要求平台维护补丁、保持同版本；它没有授权临时绕过公共底。
+- **依据：** 当前主线62a9c2500包含c5ee618ce公共底准备；[w8-routine/m91记录的用户决定](../../../w8-routine/done/m91/README.md)明确选择一个Bookworm公共底，覆盖较早worker推断的逐语言方案。已开始的逐语言发布允许收尾并保留证据，最终生产采用等待[公共底与生成镜像资格](../../../w8-routine/done/m91/done/t007.md)。D1=A继续要求平台维护补丁、保持同版本；它没有授权临时绕过公共底。
 - **当前处理：** 完成11个旧版本的发布与独立证据，供安全审阅和后续候选runtime donor复用；不在公共底为空时将逐语言C镜像设为租户基础镜像。较早记录中的直接11-pin接入计划已被本段取代，原始证明与失败历史保留。
-- **尚需谁完成什么：** worker8在w8/done/m91/t007提供已审核的公共底固定digest，以及本项旧11条线的同版本运行时、库/头文件/扩展与companion的真实双架构兼容性证据。仅发布公共镜像、任务勾选或复制旧运行时目录不足以清除此条件。
+- **尚需谁完成什么：** worker8在w8-routine/done/m91/t007提供已审核的公共底固定digest，以及本项旧11条线的同版本运行时、库/头文件/扩展与companion的真实双架构兼容性证据。仅发布公共镜像、任务勾选或复制旧运行时目录不足以清除此条件。
 - **worker1下一步：** 独立发布、清理和[具体交接](common-integration-handoff.md)已完成；仅验证产物的工具已全局移除旧逐语言接入写入能力。合格集成后才执行六项真实build/HTTP、最终operator Ready及新鲜全量服务清单/明确目标重建。
-- **用户如何帮助：** 维护范围和公共底选型均已决定，无需再选择A/C或交付手动证书。需要调度实现时，先让`$loopx w8`推进m91/t007；上述证据可用后，`$loopx w1`继续生产接入与实际验收。当前门槛是尚未合格的公共底与旧版本集成，Node18 CI已完成。
+- **用户如何帮助：** 维护范围和公共底选型均已决定，无需再选择A/C或交付手动证书。需要调度实现时，先让`$loopx w8-routine`推进m91/t007；上述证据可用后，`$loopx w1`继续生产接入与实际验收。当前门槛是尚未合格的公共底与旧版本集成，Node18 CI已完成。
 
 
 ## 用户决定 — D2=A，2026-11-01（当前分工）
 
-- **来源：** 用户在本轮 `$unblock w1` 的D2分工题明确回复 `A`：让w1协同w8完成公共底发布与旧版本真实验证，减少跨队列等待。适用w1/m188/t003–t008及新增协作任务t009；w8/done/m91/t007继续是共享实现与证据入口，不另建公共底发布体系，也不修改w8的任务状态。
-- **当前复核：** 主线 `ac528319cbbd28e275c16068e894d32e43d9193a` 已有实际公共底产物审阅（w8/m91 evidence common-artifact-review-20261101，2026-11-04 已清除）。不可变测试候选 `ghcr.io/bex-co/bex-cnb-run@sha256:56c58abb41abd6becfa1810834c6cba46b742703e2beffdb3a88387772b3b986` 已通过发布、双架构runtime/scan/sign与独立审阅；producer/verifier为 `99cdc5c5a5b53629e2a98963d43d373511a91c1f`，不是当前主线的别名。portable记录的qualification-source与utility-baseline仍为空，不能直接用于全家族资格或生产采用。现有 `native-common-image.yml` 工作流可只读访问且为active；本轮未启动run。
-- **解除的限制：** w1不再只等另一个队列的任务关闭；已有共同候选、资格流水线和可访问入口，协作工作可执行。新增t009将尚未完成的技术资格列为w1可推进的实施内容；t003改为依赖t009，不以w8整个t007的完成标记代替实际资格检查。因调度阻塞解除，将本里程碑恢复为todo；这不是公共底兼容性或生产DoD通过。
-- **分工与第一步：** w1先读w8最新候选、receipt和活动run，避免对同一输入重复启动；按现有固定计划完成同一候选两架构的完整utility baseline，再与w8分担旧11条线、主运行时及companion的实际生成镜像资格。共享源修复和其余受支持版本资格继续沿用t007；正式填生产pin前，所有已要求的受支持选择资格必须齐全，不能只验旧11条线就采用。
+- **来源：** 用户在本轮 `$unblock w1` 的D2分工题明确回复 `A`：让w1协同w8-routine完成公共底发布与旧版本真实验证，减少跨队列等待。适用w1/m188/t003–t008及新增协作任务t009；w8-routine/done/m91/t007继续是共享实现与证据入口，不另建公共底发布体系，也不修改w8-routine的任务状态。
+- **当前复核：** 主线 `ac528319cbbd28e275c16068e894d32e43d9193a` 已有实际公共底产物审阅（w8-routine/m91 evidence common-artifact-review-20261101，2026-11-04 已清除）。不可变测试候选 `ghcr.io/bex-co/bex-cnb-run@sha256:56c58abb41abd6becfa1810834c6cba46b742703e2beffdb3a88387772b3b986` 已通过发布、双架构runtime/scan/sign与独立审阅；producer/verifier为 `99cdc5c5a5b53629e2a98963d43d373511a91c1f`，不是当前主线的别名。portable记录的qualification-source与utility-baseline仍为空，不能直接用于全家族资格或生产采用。现有 `native-common-image.yml` 工作流可只读访问且为active；本轮未启动run。
+- **解除的限制：** w1不再只等另一个队列的任务关闭；已有共同候选、资格流水线和可访问入口，协作工作可执行。新增t009将尚未完成的技术资格列为w1可推进的实施内容；t003改为依赖t009，不以w8-routine整个t007的完成标记代替实际资格检查。因调度阻塞解除，将本里程碑恢复为todo；这不是公共底兼容性或生产DoD通过。
+- **分工与第一步：** w1先读w8-routine最新候选、receipt和活动run，避免对同一输入重复启动；按现有固定计划完成同一候选两架构的完整utility baseline，再与w8-routine分担旧11条线、主运行时及companion的实际生成镜像资格。共享源修复和其余受支持版本资格继续沿用t007；正式填生产pin前，所有已要求的受支持选择资格必须齐全，不能只验旧11条线就采用。
 - **成本与边界：** 用户接受增加w1协作投入与共享实现协调；沿用D1=A的平台预制同版本补丁及统一Bookworm，保留库/头文件/native extension、私有Node、Poetry、精确版本/default/fallback和双架构验收。任何缺口仍是未完成工作；不启用逐租户Node安全补丁编译、不临时采用逐语言C基础镜像、不新增资源、不删原程序/命令或未满足DoD。
 - **对标依据：** 沿用2026-10-31核对的[Render原生环境](https://render.com/docs/native-runtimes)统一Bookworm、平台预装及维护工具的行为，与[版本选择](https://render.com/docs/node-version)的客户可见合同。D2只调整bex内部协作，不主张Render采用相同worker组织方式。
 - **解除信号与后续：** t009必须给出同一固定公共底的完整两架构utilities与实际运行时/companion资格、全部来源和原始发现；满足采用条件后才推进t003及六项真实build/HTTP、最终部署Ready、新鲜全量服务清单和必要重建。用户当前无需再提供资源或重选维护方式。实现交接 `$loopx w1`；本次仅记录决定和恢复队列，未运行loopx、构建、部署、commit或push。
@@ -127,7 +127,7 @@ Ship gate 指出的 [main 失败 run 40968544989](https://github.com/bex-co/bex/
 
 - Python3.7.17、Ruby3.0.7 的 arm64 候选使用当前原版 Dockerfile 和 check.Dockerfile，没有替换编译步骤；真实 PG18 archive、工具转换、系统/私有 Node 的 Brotli 探针均通过。Python 的离线 wheel/C-extension、metadata/pkg_resources/distutils 和 Ruby JSON/OpenSSL/Zlib 健康操作也通过。
 - 新增两个集成测试，复用已有 native resolver、Dockerfile、构建和 HTTP helper，在 build/start 两阶段执行安全探针，HTTP 返回必须与构建产物及所选语言版本一致。临时 overlay 使用上述本地候选，实际 Python3.7.17 和 Ruby3.0.7 均通过；生产 pin 未改变。
-- Python3.7 显式使用兼容的 Poetry1.5.1，fixture 无 uv.lock；不声称默认 Poetry2.1.3 能运行在 Python3.7。旧版本需匹配 companion tool 是既有要求（w8/done/173 与 [Render Poetry 版本文档](https://render.com/docs/poetry-version)），本项不修改用户所选版本。
+- Python3.7 显式使用兼容的 Poetry1.5.1，fixture 无 uv.lock；不声称默认 Poetry2.1.3 能运行在 Python3.7。旧版本需匹配 companion tool 是既有要求（w8-routine/done/173 与 [Render Poetry 版本文档](https://render.com/docs/poetry-version)），本项不修改用户所选版本。
 - 见 [Python 完整配方](evidence/python37-combined-proof.json)、[Ruby 完整配方](evidence/ruby30-combined-proof.json)、[真实 native 启动](evidence/local-python-ruby-native-start.json)。以上是本地兼容性证据，签名双架构发布、采用与线上验收仍待完成。
 
 ### 验收发现并修复 companion 可移植性缺口 — 2026-10-29（UTC 03:50Z）
@@ -292,11 +292,11 @@ Node18旧FD请求随后也已确认cancelled，原生job仍为runner0、零步�
 
 ### 同步完整镜像层扫描流程 — 2026-10-30（UTC 20:32Z）
 
-并行w8/m91发布的846a修复在扫描前用固定Trivy远程路径完整下载、校验镜像层，先完成两类数据库准备，再执行原有每架构20分钟、最多三次全扫描；保留Java、漏洞和secret覆盖、原始REF/platform、完整报告与签名门槛。新增并行度1、8GiB镜像/单文件限制、28GiB可用空间检查和仅清理自身临时目录。实际runner容量、完整报告与扫描成功仍需生产者重放，空间检查不是预留，也不据此宣称已修复历史EOF原因。
+并行w8-routine/m91发布的846a修复在扫描前用固定Trivy远程路径完整下载、校验镜像层，先完成两类数据库准备，再执行原有每架构20分钟、最多三次全扫描；保留Java、漏洞和secret覆盖、原始REF/platform、完整报告与签名门槛。新增并行度1、8GiB镜像/单文件限制、28GiB可用空间检查和仅清理自身临时目录。实际runner容量、完整报告与扫描成功仍需生产者重放，空间检查不是预留，也不据此宣称已修复历史EOF原因。
 
 根复核与独立复核确认配方、运行时、版本matrix和其他门槛未变；113项同伴归档的存储及原文哈希均核对通过。先前 [待准入审核](evidence/846a-source-policy/pending-review.json) 保留false，随后 [明确来源准入](evidence/846a-source-policy/root-admission.json) 与 [独立语义复核](evidence/846a-source-policy/semantic-review.json) 分开记录。守卫只改三个常量行，明确保留旧3990、FD、4462、6fd4等来源及49ee仅Node18限制；[策略切换](evidence/846a-source-policy/policy-activation.json) 只向来源集合加入实际846a SHA，八项验收原文与59项受保护哈希保持不变。[八项完整重放](evidence/846a-source-policy/eight-candidate-regressions.json) 通过，未满11项时仍实际拒绝采用；正式进度仍为8/11。
 
-共享恢复目录新增的Elixir1.18/1.19属于w8/m91，本次 [真实目录19项选择检查](evidence/846a-source-policy/current5-selector-controls.json) 保留全部五项授权。上节空目录对照是当时的收尾准备；现在关闭w1的条件明确为其11个旧版本授权均已移除，其他工作流未完成的授权继续保留，不要求整个共享目录为空。既有Node18/20、Ruby3.2定向请求继续，镜像接入、真实应用及线上验收保持开放。
+共享恢复目录新增的Elixir1.18/1.19属于w8-routine/m91，本次 [真实目录19项选择检查](evidence/846a-source-policy/current5-selector-controls.json) 保留全部五项授权。上节空目录对照是当时的收尾准备；现在关闭w1的条件明确为其11个旧版本授权均已移除，其他工作流未完成的授权继续保留，不要求整个共享目录为空。既有Node18/20、Ruby3.2定向请求继续，镜像接入、真实应用及线上验收保持开放。
 
 ### 旧排队任务切换到已修复流程 — 2026-10-30（UTC 21:13Z）
 
@@ -304,7 +304,7 @@ Node18旧FD请求随后也已确认cancelled，原生job仍为runner0、零步�
 
 十个替代请求均实际使用83c/main/attempt1，每项只POST一次；[21:13Z请求收据](evidence/modern-ci-rollforward-requests/request-heads.json) 如实记录当时尚未取消旧任务。后续每项须先确认正确替代原生job已存在，再新鲜核对旧job仍queued/runner0/零步骤，才请求取消旧项；任何已开始工作继续保留。原生绑定、取消请求及真实终态另行追加，不回写这份请求阶段快照。不保证GitHub队列优先顺序。
 
-这次CI交接保留w8/m91全部现代运行时义务，其独立镜像验收仍归该工作流；w1正式验收仍为8/11。较大API原文仅做无损压缩，[目录清单](evidence/modern-ci-rollforward-requests/MANIFEST.json) 同时记录存储与原文字节的SHA/大小；发布请求不计作镜像接入或应用验收。
+这次CI交接保留w8-routine/m91全部现代运行时义务，其独立镜像验收仍归该工作流；w1正式验收仍为8/11。较大API原文仅做无损压缩，[目录清单](evidence/modern-ci-rollforward-requests/MANIFEST.json) 同时记录存储与原文字节的SHA/大小；发布请求不计作镜像接入或应用验收。
 
 ### CI排队交接完成 — 2026-10-30（UTC 21:32Z）
 
@@ -312,19 +312,19 @@ Node18旧FD请求随后也已确认cancelled，原生job仍为runner0、零步�
 
 [根复核](evidence/modern-ci-rollforward-completed/root-audit.json) 再次读取十组原始run/jobs，核对源码、attempt、runtime、旧任务检查及最终零步骤状态。请求阶段三个执行helper已在原归档中保持原哈希；之后新增的终态读取helper随完成阶段单独归档。所有365项请求记录与156项完成记录保持各自观察时间，不回写21:13时的零取消快照。
 
-w8/m91的十项现代运行时工作全部保留并继续在修复流程上执行，镜像独立验收仍归该工作流。本项Node18/20、Ruby3.2三个请求保持原样；正式验收仍为8/11，继续等待其产物、接入及真实应用/线上验证。
+w8-routine/m91的十项现代运行时工作全部保留并继续在修复流程上执行，镜像独立验收仍归该工作流。本项Node18/20、Ruby3.2三个请求保持原样；正式验收仍为8/11，继续等待其产物、接入及真实应用/线上验证。
 
 ### Go运行门槛缺包修复与旧产物精确复核 — 2026-10-30（UTC 23:14Z）
 
 旧99f的Go1.27双架构构建完成，但ARM64实际工具验证因缺少`unzip`退出，AMD64兄弟检查随即取消；不把它归为模拟器故障或完整验收。`8af93065a`已单独修复统一安装列表的显式依赖，保留真实zip/unzip转换及其余全部门槛；语法、五项matrix测试和ship gates通过，新Go双架构运行/扫描/签名尚待实际完成。见[原始失败与修复/派发收据](evidence/go-unzip-ci-fix/MANIFEST.json)。
 
-本次push自动全量请求`41142599053`在新鲜确认尚无原生构建后只取消一次，最终completed/cancelled，没有中断已开始工作。随后只派发一次Go1.27正常新建，实际绑定8af/main/attempt1的run`41142870861`、job`124361678277`；旧不完整Go索引没有恢复授权。Node18、Ruby3.2已开始各自原有完整恢复，Node20原队列保留。现代Go镜像的独立采用仍归w8/m91，不增加本项计数。
+本次push自动全量请求`41142599053`在新鲜确认尚无原生构建后只取消一次，最终completed/cancelled，没有中断已开始工作。随后只派发一次Go1.27正常新建，实际绑定8af/main/attempt1的run`41142870861`、job`124361678277`；旧不完整Go索引没有恢复授权。Node18、Ruby3.2已开始各自原有完整恢复，Node20原队列保留。现代Go镜像的独立采用仍归w8-routine/m91，不增加本项计数。
 
 当前树只增加了这一个安装token；旧八项镜像实际已通过同一真实解压门槛，签名/配方原文仍保留。采用守卫只批准完整旧、新`install.sh`哈希之间的精确兼容，限定原18个已准入历史producer，其他配方、文件集合与producer到verifier的一致性仍严格；没有向本项来源集合加入83c或8af。见[明确批准、策略与八项完整重放](evidence/unzip-exact-recipe-compatibility/MANIFEST.json)。隔离正例及四项拒绝控制、实际未满11项的采用拒绝均通过，60个原文件哈希经根复核不变；context保持8/11。最初[批准消息捕获](evidence/unzip-initial-approval-capture.json)与随后根批准的追加关联均保留，不回写先前记录。实际pin接入、六项应用验收与生产rollout继续开放。
 
 ### 旧Elixir签名失败交接与接入准备回归 — 2026-10-30（UTC 23:33Z）
 
-旧99f的Elixir1.20完成构建、双架构运行验证及完整扫描，但ARM64 Syft读取层时收到HTTP/2 `PROTOCOL_ERROR`。日志只支持镜像签名、AMD SPDX/Trivy三个命令完成，不冒充五份密码学证明；其余两项与discovery未执行。当前流程已包含对应传输修复，但统一安装配方已增加显式unzip，因此没有为旧索引添加恢复授权。初次精确800派发在发现main更新时停止，实际POST为零；复核9cb仅增加PM记录、全部非PM字节与8af相同后，全来源排重并只派发一次正常新建，实际run`41144656779` / job`124367871533`绑定9cb/main/attempt1。见[原日志、完整排重、来源与原生绑定](evidence/elixir120-current-normal-build/MANIFEST.json)。现代Elixir验收仍归w8/m91，不增加本项计数；原始404观察与零POST预检均保留。
+旧99f的Elixir1.20完成构建、双架构运行验证及完整扫描，但ARM64 Syft读取层时收到HTTP/2 `PROTOCOL_ERROR`。日志只支持镜像签名、AMD SPDX/Trivy三个命令完成，不冒充五份密码学证明；其余两项与discovery未执行。当前流程已包含对应传输修复，但统一安装配方已增加显式unzip，因此没有为旧索引添加恢复授权。初次精确800派发在发现main更新时停止，实际POST为零；复核9cb仅增加PM记录、全部非PM字节与8af相同后，全来源排重并只派发一次正常新建，实际run`41144656779` / job`124367871533`绑定9cb/main/attempt1。见[原日志、完整排重、来源与原生绑定](evidence/elixir120-current-normal-build/MANIFEST.json)。现代Elixir验收仍归w8-routine/m91，不增加本项计数；原始404观察与零POST预检均保留。
 
 当前采用准备工具的完整生成路径还存在两个未定义的局部变量；未满11项时的既有拒绝发生在该路径之前，因此先前没有执行到。仅在同一候选完成验证后显式读取其digest和jobURL，验证函数及全部安全/来源规则保持原字节。[明确标注的合成writer回归](evidence/SYNTHETIC-writer-locals-regression/MANIFEST.json)用同一fixture实际复现旧版NameError、新版11行/55项及各行独立digest/来源正确；只mock候选验证函数，不构成真实镜像或签名验收。真实八项收据仍拒绝生成，61项原文件哈希经根复核不变；guard为3fe1b2bd，context仍8/11且未增加现代来源角色。
 
@@ -418,7 +418,7 @@ DA0请求41159591513的原生job124414471403于08:51:55Z被取消；runner为0�
 
 ### 本轮停放条件 — 2026-10-31
 
-[最新远端源码核对](evidence/common-integration-gate-at-parking.json)确认公共底pin仍为空、发行版一致性保护保留，w8/done/m91/t007的实际公共底/旧运行时资格仍未完成。发布、完整产物审阅、旧授权清理、验收前置保护与[交接](common-integration-handoff.md)均已落实，t001/t002完成；t003为外部依赖阻塞，其余任务等待实际集成后继续。按loopx将整个里程碑停放到blocked，不将未满足的公共底或线上DoD标为完成，也不把已成功的Node18任务当作阻塞。
+[最新远端源码核对](evidence/common-integration-gate-at-parking.json)确认公共底pin仍为空、发行版一致性保护保留，w8-routine/done/m91/t007的实际公共底/旧运行时资格仍未完成。发布、完整产物审阅、旧授权清理、验收前置保护与[交接](common-integration-handoff.md)均已落实，t001/t002完成；t003为外部依赖阻塞，其余任务等待实际集成后继续。按loopx将整个里程碑停放到blocked，不将未满足的公共底或线上DoD标为完成，也不把已成功的Node18任务当作阻塞。
 
 解除条件是worker8提供真实合格产物与生成镜像证据；届时`$loopx w1`继续实际接入和线上验收。`/unblock w1`可读取本记录解释下一步，无需重复询问已经明确的维护/公共底选择。
 
@@ -429,19 +429,19 @@ DA0请求41159591513的原生job124414471403于08:51:55Z被取消；runner为0�
 
 ### 精确旧版本机制合并后的交接补充 — 2026-10-31
 
-`37ec75d71` 已补充公共底保留精确旧版本的源码机制；合并后完整 build 包测试通过，见[源码核对与测试原文](evidence/common-integration-gate-after-37ec/MANIFEST.json)。公共底 pin、补丁 donor map 与真实双架构资格仍未就绪，w8/done/m91/t007 继续在进行中，本项保持 blocked。
+`37ec75d71` 已补充公共底保留精确旧版本的源码机制；合并后完整 build 包测试通过，见[源码核对与测试原文](evidence/common-integration-gate-after-37ec/MANIFEST.json)。公共底 pin、补丁 donor map 与真实双架构资格仍未就绪，w8-routine/done/m91/t007 继续在进行中，本项保持 blocked。
 
 依据 D1=A，Node 安全补丁必须在平台镜像发布阶段制作。新公共底路径在缺少 donor 时生成逐租户 `commonNodeBuildStage` 安全补丁编译阶段；该路径当前尚未启用，正式接入应提供审核后的固定补丁 donor，并以实际主运行时/companion 生成镜像证明不触发此后备路径。已将条件写入 t003；这延续用户的维护方式决定，不要求用户再次选择，也不把通用 OTP 版本兼容性编译误作同一问题。后续仍先完成 worker8 的真实资格，再由 worker1 接入并验证线上结果。
 
 ### unblock 复核与待讨论分工 D2 — 2026-10-31
 
-- **来源与范围：** 本轮 `$unblock w1` 的最新主线复核，commit `6179ea3fbfa49ec5d289fe62c73dc834323432b2`；这是复核事实及待讨论安排，尚未收到新的用户决定。仅涉及 w1/m188/t003–t008 与现有 w8/done/m91/t007 依赖，不新增重复里程碑。
+- **来源与范围：** 本轮 `$unblock w1` 的最新主线复核，commit `6179ea3fbfa49ec5d289fe62c73dc834323432b2`；这是复核事实及待讨论安排，尚未收到新的用户决定。仅涉及 w1/m188/t003–t008 与现有 w8-routine/done/m91/t007 依赖，不新增重复里程碑。
 - **客户场景：** 客户保持原选语言版本进行 native 部署时，本批旧版本补丁尚未进入正式构建与运行服务。11/11 补丁产物验收不能替代公共底兼容性、接入和服务重建；不能向客户宣称线上修复完成。
-- **当前事实：** 公共底 pin 和 runtime artifact map 仍为空（`lego/operator/internal/build/nativebases.go`），w8/done/m91/t007 仍在进行中。最新 w8 记录已准备更多语言、native-init 和双架构资格检查源码，实际完整 common/generated/hosted 资格仍开放；旧阻塞没有因源码合入消失。Node 安全补丁仍须按 D1=A 在平台发布阶段制作，实际接入验证主运行时和 companion 不走逐租户安全补丁编译。
+- **当前事实：** 公共底 pin 和 runtime artifact map 仍为空（`lego/operator/internal/build/nativebases.go`），w8-routine/done/m91/t007 仍在进行中。最新 w8-routine 记录已准备更多语言、native-init 和双架构资格检查源码，实际完整 common/generated/hosted 资格仍开放；旧阻塞没有因源码合入消失。Node 安全补丁仍须按 D1=A 在平台发布阶段制作，实际接入验证主运行时和 companion 不走逐租户安全补丁编译。
 - **已沿用决定及对标：** 平台集中修补和统一 Bookworm 的选择均不重问。Render 的[原生环境](https://render.com/docs/native-runtimes)采用共同 Debian 12 Bookworm、预装工具并定期更新；[Node 版本选择](https://render.com/docs/node-version)允许客户显式选版本。继续保留本项既定版本与公共底合同。worker 分工是 bex 内部调度，无 Render 内部组织安排的对标主张。
-- **用户可采取的行动（D2，待答）：** A（建议）让 w1 协同推进所需公共底发布和旧版本真实验证，减少跨队列等待；需在现有 w8/done/m91/t007 共享实现中协调工作，避免重复发布或独立重写。B 保持 w8 独立负责前置，w1 等真实交付后接入；本批修复进入服务的时间继续取决于 w8。两项均不放宽验收，不要求客户改语言版本、不新增资源。
+- **用户可采取的行动（D2，待答）：** A（建议）让 w1 协同推进所需公共底发布和旧版本真实验证，减少跨队列等待；需在现有 w8-routine/done/m91/t007 共享实现中协调工作，避免重复发布或独立重写。B 保持 w8-routine 独立负责前置，w1 等真实交付后接入；本批修复进入服务的时间继续取决于 w8-routine。两项均不放宽验收，不要求客户改语言版本、不新增资源。
 - **已消除的旧动作：** [w10/010](../../../w10/done/010.md)已由自动证书方案完成并归档；其18:47Z实际记录验证新证书到2027-01-29有效、预期404及旧PEM secret删除。修复两处人读历史链接；不再向用户索取证书，也不将该独立上线证明算成本项补丁 rollout。
-- **当前责任与解除信号：** 回答前保持现有 w8 责任、blocked 位置和任务状态。需要可追溯的公共底固定产物、相关旧11条线及 companion 的实际双架构生成镜像兼容性证明；目前不以“同意协作”代替任何技术条件已经满足。
+- **当前责任与解除信号：** 回答前保持现有 w8-routine 责任、blocked 位置和任务状态。需要可追溯的公共底固定产物、相关旧11条线及 companion 的实际双架构生成镜像兼容性证明；目前不以“同意协作”代替任何技术条件已经满足。
 - **答复后的交接：** 通过 pm 记录明确分工并据实际可执行性更新 t003/依赖和状态；复用既有 t007，不重复建任务。若选择协作，w1 的第一步是对接现有公共底候选/正在执行的验证，承担明确缺口后继续真实资格；资格到位后再接入并完成六项 build/HTTP、部署 Ready 和新鲜服务清单/必要重建。实施由后续明确启动的 `$loopx` 执行，本轮尚未启动 worker、构建或部署。
 
 
@@ -458,9 +458,9 @@ DA0请求41159591513的原生job124414471403于08:51:55Z被取消；runner为0�
 ## 用户决定 — D3（架构范围），2026-11-01
 
 - **来源：** 用户在 w6 会话中明确选择"生产只验 amd64"（推荐项）。核查依据：生产集群 13 个节点全部是 amd64（2026-11-01 `kubectl get nodes`）；arm64 只用于本地 Apple Silicon 开发集群；Render 的 native 环境也只提供 amd64。这些镜像是平台级通用镜像（operator 只接受 `ghcr.io/bex-co/bex-cnb-run@<digest>`，见 `lego/operator/internal/build/nativecommon.go:30`），成本按版本线计，与租户数量无关。
-- **适用范围：** w1/m188 与 w8/m91（t007 公共底及各运行时资格）。旧版本线的同版本补丁、各运行时与 companion 资格、完整 utilities、Trivy 扫描、SBOM、签名和生产采用，只要求 **linux/amd64**。
+- **适用范围：** w1/m188 与 w8-routine/m91（t007 公共底及各运行时资格）。旧版本线的同版本补丁、各运行时与 companion 资格、完整 utilities、Trivy 扫描、SBOM、签名和生产采用，只要求 **linux/amd64**。
 - **arm64 的保留部分：** 只保留在公共 Bookworm 底这一个镜像上，供本地开发使用，并只做轻量检查（能启动、核心工具可用）。不做逐运行时的 arm64 资格，不做 arm64 全量扫描或签名，不以 arm64 结果阻塞生产。逐运行时的旧版补丁镜像不再发布 arm64。
-- **对既有决定的影响：** D1=A（平台集中修补、同版本）与 D2=A（w1 协同 w8）不变。本决定只把原 DoD 和 D2 中"双架构验收"收窄为生产 amd64。用户已明确接受代价：在 Mac 本地运行旧版运行时，没有经过验证的 arm64 补丁版本。
+- **对既有决定的影响：** D1=A（平台集中修补、同版本）与 D2=A（w1 协同 w8-routine）不变。本决定只把原 DoD 和 D2 中"双架构验收"收窄为生产 amd64。用户已明确接受代价：在 Mac 本地运行旧版运行时，没有经过验证的 arm64 补丁版本。
 - **worker 下一步：**
   1. 调整 `native-base-image.yml` / `native-common-image.yml`：每个镜像的 `platforms` 和逐架构的检查、扫描、签名都改为 amd64。公共底额外出一个 arm64 变体，只做轻量检查。同步更新相关 `test_native_oci_*` 测试与 README。
   2. 已经在跑的双架构 run 可以收尾，不必为了改架构而取消；新的精确版本触发（例如 node-14.21.2）应在第 1 步合入后再启动，避免白跑 arm64。

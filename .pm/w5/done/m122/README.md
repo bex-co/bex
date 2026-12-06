@@ -6,7 +6,7 @@
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | Close w8/050's remaining gaps — **DONE** | 45m | — |
+| t001 | Close w8-routine/050's remaining gaps — **DONE** | 45m | — |
 | t002 | One fixture file for the shipper test and the Go tests — **DONE** | 45m | t001 |
 | t003 | Read tenant pod logs from files, as build logs already do — **DONE** | 1h30m | t002 |
 | t004 | CNPG: keep Postgres records, drop other JSON — **DONE** | 30m | t002 |
@@ -23,7 +23,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** Last-24h code review, 2026-10-05, of w8/050 (`9ccb92920`) and w8/047 (`c41d1aa91`). Both are deny-lists that grow one QA finding at a time, and the per-pipeline lists have already drifted: Postgres history lacks one kubelet drop, Key Value history lacks both, and Go direct reads lack the CNPG drop.
+- **Source:** Last-24h code review, 2026-10-05, of w8-routine/050 (`9ccb92920`) and w8-routine/047 (`c41d1aa91`). Both are deny-lists that grow one QA finding at a time, and the per-pipeline lists have already drifted: Postgres history lacks one kubelet drop, Key Value history lacks both, and Go direct reads lack the CNPG drop.
 - **Goal linkage:** ADR010 observability; ADR043 tenant isolation (no platform internals in tenant views).
 - **Expected outcome:** Tenant logs contain only tenant output.
 - **Why now:** Two deny-list fixes in one day, and the lists already disagree between pipelines.
@@ -32,7 +32,7 @@
 
 ## Evidence — 2026-10-06
 
-**w8/050's remaining gaps closed (t001).** The kubelet's "logs gone" answers and CNPG's `net/http` TLS-handshake lines no longer reach tenant reads in any pipeline:
+**w8-routine/050's remaining gaps closed (t001).** The kubelet's "logs gone" answers and CNPG's `net/http` TLS-handshake lines no longer reach tenant reads in any pipeline:
 
 - Postgres and Key Value history: both pipelines read the containers' files (t003), so the kubelet's answers never enter, and the CNPG allow-list (t004) drops the `net/http` JSON.
 - Postgres and Key Value direct reads, through the logs service and the adapters' own fallback alike, go through one `datastorelogs.ParseLine`: an untimestamped line is dropped as the kubelet's, and `CNPGLine` drops the `net/http` JSON (it used to keep logger-less JSON). The two paths used to differ: the logs service turned the kubelet's answer into a platform notice, and Key Value's own reader had no kubelet handling at all.

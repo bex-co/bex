@@ -45,7 +45,7 @@
   - The first pass and fail table for Render's guide-driven quickstarts.
   - One board item for each bex-side failure class.
 - **Why now:**
-  - These repositories have found bugs one at a time before: `elixir_cluster`'s long node names (w8/272), Rust's toolchain log line (w8/327), Phoenix's `epmd` port (w32/037) and Hugo's missing binary (w8/m106). No systematic pass has been made since.
+  - These repositories have found bugs one at a time before: `elixir_cluster`'s long node names (w8-routine/272), Rust's toolchain log line (w8-routine/327), Phoenix's `epmd` port (w32/037) and Hugo's missing binary (w8-routine/m106). No systematic pass has been made since.
   - The harness exists, so the remaining cost is mostly waiting on builds.
   - t003 waits on [w6/185](../185.md) for the same GitHub budget reason as w6/m653. If w6/185 is parked instead, t003 runs at no more than 18 creates an hour and says so.
 - **Render parity task omitted:** this milestone measures, extends a script and records. It changes no REST, GraphQL, MCP or dashboard surface. Each gap it finds is filed as its own item, which carries its own parity check.

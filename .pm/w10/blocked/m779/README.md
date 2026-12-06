@@ -41,7 +41,7 @@ Total: **10 tasks, about 10h**.
 
 ## Parked 2026-12-05
 
-`02c28c0e7d` shipped the fence's binary, policy, alerts, health-check split and drill, but not its Deployment: `config/prod` can include `../node-fence` only once a pin carries the binary (Argo applies a manifest before its image is pinned, w8/331). Until then the joined health checks have no labelled Machines and stay inert, and production keeps its 600 s checks. When the pin carries it, t007 steps 1–2 wire and verify the fence; step 3, the production node-loss drill on a disposable `bex-tenant-burst` node, needs the user's explicit go-ahead or their choice to skip it. t010 closes out after that.
+`02c28c0e7d` shipped the fence's binary, policy, alerts, health-check split and drill, but not its Deployment: `config/prod` can include `../node-fence` only once a pin carries the binary (Argo applies a manifest before its image is pinned, w8-routine/331). Until then the joined health checks have no labelled Machines and stay inert, and production keeps its 600 s checks. When the pin carries it, t007 steps 1–2 wire and verify the fence; step 3, the production node-loss drill on a disposable `bex-tenant-burst` node, needs the user's explicit go-ahead or their choice to skip it. t010 closes out after that.
 
 ## Unblocked, shipped and parked again 2026-12-05
 

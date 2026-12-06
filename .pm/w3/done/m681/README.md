@@ -34,7 +34,7 @@ Total: **9 tasks, about 4h45m**.
 
 Verified 2026-11-25 on main `c196617a8b`.
 
-- Generate Blueprint is a dialog on `/blueprints` (`features/blueprints/components/generate-blueprint-dialog.tsx`, w8/m22): resources are picked inside the dialog, then a YAML preview, copy and download. It is built on GraphQL `generateBlueprint` (REST `POST /v1/blueprints/generate`, MCP `generate_blueprint`, a labeled bex extension).
+- Generate Blueprint is a dialog on `/blueprints` (`features/blueprints/components/generate-blueprint-dialog.tsx`, w8-routine/m22): resources are picked inside the dialog, then a YAML preview, copy and download. It is built on GraphQL `generateBlueprint` (REST `POST /v1/blueprints/generate`, MCP `generate_blueprint`, a labeled bex extension).
 - `BulkResourceToolbar` (`features/projects/components/bulk-resource-toolbar.tsx`) offers Move, Resume and Suspend; the row menus (`features/services/components/service-row-actions.tsx`, `features/databases/components/database-row-actions*.tsx`, `features/keyvalue/components/key-value-row-actions*.tsx`) and the environment card's menu (`features/environments/components/environment-card.tsx`) have no Generate Blueprint. [service-list-bulk-actions.md](../../../../docs/render-artifacts/service-list-bulk-actions.md) records Render's action-bar entry; w4/m550 left it out.
 - `/blueprint/generate` is not a page; after w3/m677 it goes to `/`, as Render's does with nothing selected.
 
@@ -98,5 +98,5 @@ A Blueprint's Resources page (DoD 1) was walked on the same pin by w3/m680: its 
 - **Source:** `/pm-brainstorm one aspect of render parity to w3` (2026-11-25), item 5, verified the same day against Render's bundle and its `ExportBlueprint` and `IACSourcesForUser` chunks. The verification corrected the brainstorm: Render's list has no Generate button, so bex's list dialog is itself a difference.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). Render documents generating a Blueprint from existing services ([render.com/docs/infrastructure-as-code](https://render.com/docs/infrastructure-as-code), "Generating a Blueprint from existing services").
 - **Expected outcome:** someone who selects services the way Render teaches finds Generate Blueprint there, and lands on the page Render shows; the list page matches Render's.
-- **Why now:** the selection bar (w4/m550) and the API (w8/m22) both exist, so this is entry points and a page; w3/m680 puts the same bar on a Blueprint's Resources page.
+- **Why now:** the selection bar (w4/m550) and the API (w8-routine/m22) both exist, so this is entry points and a page; w3/m680 puts the same bar on a Blueprint's Resources page.
 - **Render parity task:** included (t006): the dashboard changes; REST, GraphQL and MCP `generateBlueprint` are reused, not changed.

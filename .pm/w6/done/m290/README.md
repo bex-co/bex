@@ -36,7 +36,7 @@ Probed on the maintainer's render.com workspace via the public API (Render CLI t
 
 **Verdict and revised scope:**
 
-1. **REST** already matches the Render API. `DeleteIfEmpty` (w8/188) returns 409 and deletes nothing (`environments/rest.go:222`, `projects/rest.go:208`). Render's 500 on the environment route is a Render bug, not behavior to copy. No REST change.
+1. **REST** already matches the Render API. `DeleteIfEmpty` (w8-routine/188) returns 409 and deletes nothing (`environments/rest.go:222`, `projects/rest.go:208`). Render's 500 on the environment route is a Render bug, not behavior to copy. No REST change.
 2. **Dashboard, GraphQL and MCP** use the cascading `Delete`, which mirrors Render's dashboard. Postgres and Key Value count as services in Render's own wording, so they are **deleted** with the environment or project, through their normal deletes (`DeletePostgres`/`DeleteKeyValue`: authorization, protected gate, fresh can_create).
 3. **Env groups** stay **detached**. Render lists them apart from services, and nothing says the dashboard deletes them. Detaching is the reversible choice.
 4. Evidence gap: the Render dashboard's own confirmation dialog was not seen. A maintainer with a browser session can confirm it, and that check would refine the env-group choice. It is not a gate.

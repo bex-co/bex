@@ -25,7 +25,7 @@
 ## Evidence (verified 2026-10-17 at `2c95fd35b`)
 
 - `lego/backend/internal/metrics/datastore.go:381-382` refuses every datastore pair but Key Value memory; `render_contract_test.go:212-219` pins that 400; `mcp.go:264` lists no cpu/memory; `datastore-metrics-panel.tsx:80-96` has no CPU/memory chart.
-- `docs/ADR018-render-parity.md:224`: "Datastore CPU and Postgres memory are not served (◐)" — no owner. w8/061 (done) only replaced the bare 404 with the coded 400 and said to "serve the series if bex has it" (`.pm/w8/done/061.md:38`).
+- `docs/ADR018-render-parity.md:224`: "Datastore CPU and Postgres memory are not served (◐)" — no owner. w8-routine/061 (done) only replaced the bare 404 with the coded 400 and said to "serve the series if bex has it" (`.pm/w8-routine/done/061.md:38`).
 - Render's pinned OpenAPI `resourceIdParam`: "IDs of resources (server, cron job, postgres, or redis)".
 
 ## Source + Goal linkage

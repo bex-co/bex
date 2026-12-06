@@ -39,4 +39,4 @@ On a live cluster, an induced managed-Postgres outage and recovery produce exact
 
 - An **email** channel for availability — stays behind the `w2/028` flap-digest trigger in FUTURE-MAYBE (email covers deploy events only, by design).
 - CNPG-event-level types with no cheap status source: `postgres_pitr_checkpoint_*`, `postgres_wal_archive_failed` (the platform alert `DatabaseNotArchivingWAL` covers the operator), `postgres_cluster_leader_changed`, `postgres_read_replica_stale`. Keep unsupported unless one falls out of t002 for free.
-- Datastore `DeletionStalled` — already `w8/012`. t002 adds fields to `Database.status`; coordinate with w8 if that note is picked up concurrently.
+- Datastore `DeletionStalled` — already `w8-routine/012`. t002 adds fields to `Database.status`; coordinate with w8-routine if that note is picked up concurrently.

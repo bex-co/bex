@@ -47,7 +47,7 @@
 
 ## Code comparison (t002, 2026-11-23)
 
-Every code SDK v1.10.0 maps (`lego/backend/internal/sandbox/testdata/sdk-v1.10.0-contract.json`, unchanged from v1.9.0), against what bex answers in the same situation. bex-api strips codes outside Render's pinned `errorCode` vocabulary from a Render operation's REST error (w8/411); every API code below is in it, which `TestEverySDKErrorCodeHasABexAnswer` checks.
+Every code SDK v1.10.0 maps (`lego/backend/internal/sandbox/testdata/sdk-v1.10.0-contract.json`, unchanged from v1.9.0), against what bex answers in the same situation. bex-api strips codes outside Render's pinned `errorCode` vocabulary from a Render operation's REST error (w8-routine/411); every API code below is in it, which `TestEverySDKErrorCodeHasABexAnswer` checks.
 
 | Code (status) | Situation | bex today | Verdict |
 | --- | --- | --- | --- |

@@ -35,7 +35,7 @@
 - **bex today:**
   - ADR018:81 says the retry window "is an open divergence awaiting sign-off". The repository rule is that a divergence stands only with the user's sign-off, and parity work is not parked on a decision (ADR008 Render parity first).
   - The App object name derives from the service name (`lego/backend/internal/apps/service.go:2157-2166`, `blueprintResourceSlug`). A terminating holder keeps that object name until its finalizer runs. That is why create answers 409 `SERVICE_NAME_STILL_DELETING` (`service.go:2363-2369`), tested in `apps/create_name_deleting_test.go`, `apps/create_name_deleting_pg_test.go` and `api/create_name_deleting_test.go`.
-  - Since w4/m19 the public host is already a slug with a random suffix, and since w8/m47 a service's shown name may differ from its creation name. The pieces needed to decouple the object name exist.
+  - Since w4/m19 the public host is already a slug with a random suffix, and since w8-routine/m47 a service's shown name may differ from its creation name. The pieces needed to decouple the object name exist.
 - **Goal linkage:** ADR008 Render parity first, on the create-service surface and Blueprints.
 - **Expected outcome:** delete-and-recreate scripts, IaC re-applies and Blueprint re-syncs need no retry loop.
 - **Why now:** w2/m256's Blueprint "re-create after delete" journey is where this surfaced. The unsigned divergence it left breaks the parity rule, and nothing on the board owns it.

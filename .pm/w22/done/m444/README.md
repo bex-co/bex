@@ -36,7 +36,7 @@
 - **Goal linkage:** ADR008 § Render parity first; `.pm/DO_NOT_DO.md` (no first-party CLI: Render's official CLI is the client to verify); ADR104 gaps 10 and 15.
 - **Expected outcome:** a user who installs the current `bex` gets the command surface of Render's current CLI.
 - **Why now:** the pin is one release behind, so the diff is at its smallest. The workflows changes do not concern bex (Render Workflows are a recorded omission) and can be graded in one line.
-- **Related items, not changed by this milestone:** `.pm/w3/blocked/m303` still owes its t005 production walk with v2.36.0. This milestone's t006 walks the same sandbox commands with v2.37.0; t006 records that in m303's terms so `/unblock w3` can decide whether it covers t005. `.pm/w8/m442` (contract round 8) changes sandbox build naming in the same package; t003 reads its state before editing `images.go`.
+- **Related items, not changed by this milestone:** `.pm/w3/blocked/m303` still owes its t005 production walk with v2.36.0. This milestone's t006 walks the same sandbox commands with v2.37.0; t006 records that in m303's terms so `/unblock w3` can decide whether it covers t005. `.pm/w8-routine/m442` (contract round 8) changes sandbox build naming in the same package; t003 reads its state before editing `images.go`.
 - **Render parity included:** the CLI is a customer-facing surface over REST, so t007 compares the served routes and errors with what the v2.37.0 client expects.
 
 ## Outcome (2026-11-21)

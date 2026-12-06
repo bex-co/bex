@@ -43,7 +43,7 @@ Fixture: Free web service `qa-20261111-lg89` (`srv-dbq2q382gues73d7nndg`, `docke
 
 - **The line is stored and served verbatim.** Request lines are Traefik's JSON access log, shipped as is into the `type=request` store (ADR010 § Request logs, `docs/ADR010-observability.md:76`). The read path only trims line terminators: `canonicalHistoryMessage` at `lego/backend/internal/logs/loki.go:765-771`. REST, GraphQL, MCP, live tail and the dashboard therefore all render the raw record.
 - **The divergence is recorded, but never signed off.** ADR018's "Request / HTTP logs" row (`docs/ADR018-render-parity.md:247`) lists "the request-log message is the raw JSON access line, not a rendered summary" under Divergences, and ADR010:193 does the same. Neither records a user sign-off.
-  - w8/176 (done) noted exactly that: "That divergence also has no sign-off; filing it needs a captured Render request-log line to state the target format."
+  - w8-routine/176 (done) noted exactly that: "That divergence also has no sign-off; filing it needs a captured Render request-log line to state the target format."
   - Earlier passes (w4/068, w4/126, w4/198) left it as a product decision. The 2026-10-17 parity rule (AGENTS.md, ADR008) says not to park it.
   - w5/m23 t004 ("method/status/path chips … JSON collapsed") is still `status: todo` inside the closed `w5/done/m23`. The chips shipped; the collapse did not.
 - **The stored JSON has to stay.** Several readers parse it:
@@ -56,7 +56,7 @@ Fixture: Free web service `qa-20261111-lg89` (`srv-dbq2q382gues73d7nndg`, `docke
 ### Fix (target behavior)
 
 - **t001 captures Render's line first.**
-  - What is known: Render's logging docs search example `/responseTimeMS=\d{3}\d+/` (cited in w8/176) shows the message is a `key=value` summary.
+  - What is known: Render's logging docs search example `/responseTimeMS=\d{3}\d+/` (cited in w8-routine/176) shows the message is a `key=value` summary.
   - Which fields: w5/099 trimmed bex to the fields Render documents (method, status code, host, path, response time) plus the request id.
   - Record the captured line and its source in ADR018 and ADR010, replacing the divergence.
 - **t002 projects at read time.** For `type=request` lines only, `canonicalHistoryMessage` (or its caller) renders the stored JSON as the captured summary. The response time is in milliseconds, from `Duration` in nanoseconds; `requestID` comes from `Rndr-Id`.
@@ -92,7 +92,7 @@ Fixture: Free web service `qa-20261111-lg89` (`srv-dbq2q382gues73d7nndg`, `docke
 
 - **w4/198 and w5/076 (done)** trimmed fields and kept the view unchanged.
 - **w5/099 (done)** trimmed the record to Render's documented fields.
-- **w8/176 (done)** explicitly left this divergence unfiled pending a capture.
+- **w8-routine/176 (done)** explicitly left this divergence unfiled pending a capture.
 - **w5/m23 t004** is the stale partial attempt.
 - No open item covers it: `grep -rln "rendered summary" .pm` finds only done items.
 - **Not deploy lag:** `git log 7ca0227aa..origin/main -- lego/backend/internal/logs dashboard/src/features/logs` shows `684391bc9` (w21/044, deploy-page filtering), which doesn't change request-line text.
@@ -114,7 +114,7 @@ Signed in to `bex-canary` after the release pins this build, on an owned Free we
   - [ADR010](../../../docs/ADR010-observability.md) (request logs) and [ADR018](../../../docs/ADR018-render-parity.md) (the "Request / HTTP logs" row).
   - [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first): a divergence stands only with the user's sign-off.
 - **Expected outcome:** a user reads their own traffic as Render shows it, and bex's ingress internals stay out of tenant logs.
-- **Why now:** every request line on every web service and static site is affected. The divergence has carried no sign-off since w8/176 flagged it on 2026-10-22.
+- **Why now:** every request line on every web service and static site is affected. The divergence has carried no sign-off since w8-routine/176 flagged it on 2026-10-22.
 - **Render parity included (t006):** REST, GraphQL, MCP and dashboard output changes.
 
 ## Post-release probe (QA loop round 159, 2026-11-12)

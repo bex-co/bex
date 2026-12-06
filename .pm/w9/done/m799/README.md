@@ -30,7 +30,7 @@ Total: **8 tasks, about 3h25m**.
 - **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-05), verified independently against `HEAD` `5a1dcf0bd9`, `render-oss/render-mcp-server@b9c331b4`, and `dashboard/src/features/metrics/lib/range.ts`; promotes and absorbs [w31/003](../../../w31/done/003.md), [w31/012](../../../w31/done/012.md), [w31/006](../../../w31/done/006.md), and [w31/517](../../../w31/done/517.md).
 - **Goal linkage:** ADR008 § Render parity first & observability stability ([docs/ADR018/logs.md](../../../../docs/ADR018/logs.md), [docs/ADR018/metrics.md](../../../../docs/ADR018/metrics.md), [docs/ADR018/surface-pins-and-corrections.md](../../../../docs/ADR018/surface-pins-and-corrections.md)).
 - **Expected outcome:** Agents querying `list_logs` and `get_metrics` get Render-accurate schemas, bounds, and actionable error messages instead of `"internal error"` retry loops or 1-second 3,600-sample Prometheus queries.
-- **Why now:** Logs and metrics are the highest-frequency post-deploy debugging tools; `w8/351` fixed REST resolution bounds and `w5/207`–`w5/209` fixed half of `get_metrics` refusals, leaving these four parameter-contract holes live in production.
+- **Why now:** Logs and metrics are the highest-frequency post-deploy debugging tools; `w8-routine/351` fixed REST resolution bounds and `w5/207`–`w5/209` fixed half of `get_metrics` refusals, leaving these four parameter-contract holes live in production.
 - **Render parity:** included — touches shared Render MCP `list_logs`, `list_log_label_values`, `get_metrics`, plus GraphQL siblings.
 
 ## Unblock & Live Verification (2026-12-06)

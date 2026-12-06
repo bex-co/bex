@@ -1,6 +1,6 @@
 # blueprint-refs — do Blueprint references reach a running process?
 
-The fixture for [w8/375](../../.pm/w8/done/375.md): a free-only [`render.yaml`](render.yaml) whose web service takes every kind of Blueprint reference a free service can, and reports at `GET /` what each one resolved to. `blueprints validate` proves a reference parses; this shows its value arriving.
+The fixture for [w8-routine/375](../../.pm/w8-routine/done/375.md): a free-only [`render.yaml`](render.yaml) whose web service takes every kind of Blueprint reference a free service can, and reports at `GET /` what each one resolved to. `blueprints validate` proves a reference parses; this shows its value arriving.
 
 | Reference | Declared on `blueprint-refs-app` | Expected line in the report |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ The fixture for [w8/375](../../.pm/w8/done/375.md): a free-only [`render.yaml`](
 
 - The two secrets are reported by length and shape only, never by value: Render documents `generateValue` as "a base64-encoded 256-bit value", which is 44 characters.
 - Both web services build [`app/`](app) (`rootDir`), a busybox image whose [`report.sh`](app/report.sh) writes the report at start and serves it. Their `buildFilter` includes `examples/blueprint-refs/app/**` and ignores Markdown in it, so a push elsewhere in the repository does not redeploy them. Build filter paths are relative to the repository root, not to `rootDir`.
-- Every web service is on plan `free`, and a static site takes no plan. Workers, private services and cron jobs are paid, and a `fromService` `host`, `port` or `hostport` naming a free web service is refused by design (w8/m130). So the web-to-web link is an `envVarKey` copy, and the `host` comes from the static site.
+- Every web service is on plan `free`, and a static site takes no plan. Workers, private services and cron jobs are paid, and a `fromService` `host`, `port` or `hostport` naming a free web service is refused by design (w8-routine/m130). So the web-to-web link is an `envVarKey` copy, and the `host` comes from the static site.
 
 ## Run it
 

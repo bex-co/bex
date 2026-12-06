@@ -24,24 +24,24 @@
 - **Source:** `/pm-brainstorm w6` 2026-11-06, proposal 5; the 2026-11-05 Syft diagnosis (Option B) and native-common run 42037362778.
 - **Goal linkage:** ADR008 reliable delivery: image publication should not fail on one dropped download.
 - **Expected outcome:** native and operand image builds survive transient GitHub download failures.
-- **Why now:** the host link is degraded now, and these single-attempt installers are the next reds. Touches w8-pinned files: coordinate in the commit and notify w8.
+- **Why now:** the host link is degraded now, and these single-attempt installers are the next reds. Touches w8-pinned files: coordinate in the commit and notify w8-routine.
 - **Render parity:** omitted — CI/infrastructure only, no REST/GraphQL/MCP/UI surface.
 
-## BLOCKED — 2026-11-06: native-base-image.yml is byte-pinned by w8/m91's D3 custody transition
+## BLOCKED — 2026-11-06: native-base-image.yml is byte-pinned by w8-routine/m91's D3 custody transition
 
 - **Done:** t001; t002 for pg-operand-image and native-common-image (`d1a92f759`).
-- **Gate (w8 / user):** `native-base-image.yml` is in `IMAGE_POLICY_FILES` and pinned byte-for-byte as `D3_LEGACY_0941["after"]` in `.github/scripts/native-common-qualify.py` (`test_d3_transition_pin_binds_the_actual_checked_out_publisher_policy`). Any edit — the Syft installer (rest of t002), the Trivy reuse (t003) — breaks that pin; re-pinning re-approves the legacy 0941 transition, which is w8's custody decision. The same pin already made w9/m173's timeout on its matrix job turn native-common red; `31c371e57` restored the pinned bytes and exempted the file from validator check 10.
-- **Release condition:** w8 decides to re-pin D3 (new `after` after the reviewed native-base change) or to retire the legacy 0941 transition. Then: install Syft 1.55.0 via `install-syft.py`, reuse one `setup-trivy` (`skip-setup-trivy`), drop `download-syft` from the validator inventory (t004), and remove native-base from check 10's exemption so its matrix job gets a timeout.
-- Related, outside this milestone: the second history rewrite removed `.pm` evidence directories that native-common qualification reads via `evidence_json`; w8 should confirm the candidate evidence it needs is still reachable.
+- **Gate (w8-routine / user):** `native-base-image.yml` is in `IMAGE_POLICY_FILES` and pinned byte-for-byte as `D3_LEGACY_0941["after"]` in `.github/scripts/native-common-qualify.py` (`test_d3_transition_pin_binds_the_actual_checked_out_publisher_policy`). Any edit — the Syft installer (rest of t002), the Trivy reuse (t003) — breaks that pin; re-pinning re-approves the legacy 0941 transition, which is w8-routine's custody decision. The same pin already made w9/m173's timeout on its matrix job turn native-common red; `31c371e57` restored the pinned bytes and exempted the file from validator check 10.
+- **Release condition:** w8-routine decides to re-pin D3 (new `after` after the reviewed native-base change) or to retire the legacy 0941 transition. Then: install Syft 1.55.0 via `install-syft.py`, reuse one `setup-trivy` (`skip-setup-trivy`), drop `download-syft` from the validator inventory (t004), and remove native-base from check 10's exemption so its matrix job gets a timeout.
+- Related, outside this milestone: the second history rewrite removed `.pm` evidence directories that native-common qualification reads via `evidence_json`; w8-routine should confirm the candidate evidence it needs is still reachable.
 
 ## Re-triage — 2026-11-12 (w6/119): unchanged
 
-The gate is that `native-base-image.yml` is byte-pinned by w8/m91's D3 custody (`IMAGE_POLICY_FILES` in `.github/scripts/native-common-qualify.py`). It does not depend on which runners bex uses, so the move to GitHub-hosted runners on 2026-11-09 leaves it in place.
+The gate is that `native-base-image.yml` is byte-pinned by w8-routine/m91's D3 custody (`IMAGE_POLICY_FILES` in `.github/scripts/native-common-qualify.py`). It does not depend on which runners bex uses, so the move to GitHub-hosted runners on 2026-11-09 leaves it in place.
 
 ## Unblocked — 2026-11-16 (w6/m422)
 
 - **Source:** verified finding. w6/m422 (`e9f27399b`) retired the reviewed-candidate path at the user's 2026-11-16 request. `D3_LEGACY_0941`, `IMAGE_POLICY_FILES` and every validator exemption for the native workflows are gone. Editing `native-base-image.yml` no longer reopens any pinned baseline: a push publishes and qualifies a fresh image, as run [43841677055](https://github.com/bex-co/bex/actions/runs/43841677055) did.
 - **Already done by m422:** the matrix job has its check-10 timeout and the file left check 10's exemption. `native-base-image.yml` uses the current setup-buildx and build-push refs.
-- **DoD amended:** w8's "125 custody tests" were deleted with the custody chain, so the check is now the native suites.
+- **DoD amended:** w8-routine's "125 custody tests" were deleted with the custody chain, so the check is now the native suites.
 - **Remaining gates:** none.
 - **Next steps:** t002 moves `native-base-image.yml` to `python3 scripts/install-syft.py 1.55.0`, then t003 (one `setup-trivy`, `skip-setup-trivy`) and t004 (drop `download-syft` from the inventory). Accept on the next native-common push run showing the retrying installers.

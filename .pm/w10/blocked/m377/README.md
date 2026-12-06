@@ -38,7 +38,7 @@ Total: **9 tasks, about 5h45m**.
 
 ## Findings
 
-**2026-11-14 (`/loopx w10`).** Only six of the 45 pinned list operations still returned more than Render's page unpaged; the rest already answered 20 (most since w8/191). DoD 2's `GET /v1/projects` was one of those, so it cannot show the change; the live check uses a switched list instead. Several ADR006/ADR018 lines had described the old default wrongly before this change (env vars, secret files and Postgres already answered 20; deploys answered 100, not the full history). The guard caught one list whose `limit` is defined inline (`list-sandbox-groups`), which a `$ref`-only check would have missed.
+**2026-11-14 (`/loopx w10`).** Only six of the 45 pinned list operations still returned more than Render's page unpaged; the rest already answered 20 (most since w8-routine/191). DoD 2's `GET /v1/projects` was one of those, so it cannot show the change; the live check uses a switched list instead. Several ADR006/ADR018 lines had described the old default wrongly before this change (env vars, secret files and Postgres already answered 20; deploys answered 100, not the full history). The guard caught one list whose `limit` is defined inline (`list-sandbox-groups`), which a `$ref`-only check would have missed.
 
 **2026-11-16 (`/pm unblock`, verified evidence).** The release gate is clear: production runs pin `284b83e1f540` (deploy.yml run 43957568703 on `284b83e1f` succeeded 2026-11-16T21:11Z; pin commit `02026e53f`), and `git merge-base --is-ancestor 464613a2f 284b83e1f540` holds (`464613a2f` is m377's last code commit). The later pin `938c5cb36b49` (`a24555d5c`) carries it too.
 
