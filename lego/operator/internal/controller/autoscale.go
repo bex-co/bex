@@ -56,6 +56,13 @@ const autoscaleInterval = 30 * time.Second
 // replica count. This prevents oscillation during brief load drops (HPA-style).
 const scaleDownStabilizationWindow = 5 * time.Minute
 
+// autoscaleTransitionTimeout is the maximum time an autoscaling transition may
+// stay Started waiting for the Deployment's Ready replicas to match ToReplicas.
+// Well above normal pod scheduling and node-autoscaler spin-up (~2-3 min), yet
+// bounded so a Pending/unschedulable or CrashLoopBackOff pod never deadlocks
+// autoscaling permanently (w6/m794).
+const autoscaleTransitionTimeout = 10 * time.Minute
+
 // annotAutoscaleScaleDown records the RFC3339 timestamp when the reconciler
 // first decided to scale down; the decision is only committed after the
 // stabilization window has passed.
@@ -347,6 +354,118 @@ func autoscaleBounds(as *appv1alpha1.AutoscalingSpec) (minR, maxR int32) {
 	return minR, maxR
 }
 
+// effectiveAutoscaleBounds is autoscaleBounds clamped by the plan's instance
+// cap (clampReplicas), so bounds enforcement never targets an unreachable
+// count.
+func effectiveAutoscaleBounds(app *appv1alpha1.App) (minR, maxR int32) {
+	minR, maxR = autoscaleBounds(app.Spec.Autoscaling)
+	return clampReplicas(app, minR), clampReplicas(app, maxR)
+}
+
+// clampToBounds clamps n into [minR, maxR].
+func clampToBounds(n, minR, maxR int32) int32 {
+	return min(max(n, minR), maxR)
+}
+
+// stalledScaleUpFallback computes a settled replica count when a scale-up
+// transition stalls past autoscaleTransitionTimeout because one or more added
+// replicas never became Ready/Available. Falling back to the Deployment's
+// ready/available count (clamped to [minR, maxR]) lets Kubernetes reap the
+// unschedulable or crash-looping replicas so deploymentRolloutReady and full
+// serving-pod metric coverage recover on subsequent passes. Returns (_, false)
+// when the transition is not a scale-up, no Deployment status is observed, a
+// rolling update is still turning over old pods, or Ready/Available already
+// satisfies current.
+func stalledScaleUpFallback(dep *appsv1.Deployment, transition *appv1alpha1.AutoscalingStatus, current, minR, maxR int32) (int32, bool) {
+	if dep == nil || transition.ToReplicas <= transition.FromReplicas {
+		return current, false
+	}
+	if dep.Status.ObservedGeneration < dep.Generation || dep.Status.Replicas <= 0 || dep.Status.UpdatedReplicas != dep.Status.Replicas {
+		return current, false
+	}
+	ready := min(dep.Status.ReadyReplicas, dep.Status.AvailableReplicas)
+	fallback := clampToBounds(ready, minR, maxR)
+	if fallback >= current {
+		return current, false
+	}
+	return fallback, true
+}
+
+// reconcileActiveAutoscalingTransition handles an in-flight Started transition
+// before metrics evaluation (w6/m794):
+//   - If bounds changed so transition.ToReplicas is out of [minR, maxR], settle
+//     the clamped count, end the superseded transition, and start a fresh one
+//     when the count changes.
+//   - If the transition is younger than autoscaleTransitionTimeout, keep
+//     holding transition.ToReplicas steady.
+//   - Otherwise (stalled past autoscaleTransitionTimeout or unreadable
+//     StartedAt), end the transition; for a stalled scale-up whose Deployment
+//     never brought all replicas Ready, fall back to the ready count so
+//     unschedulable/crashing pods are reaped and metrics evaluation recovers.
+//
+// Returns (desired, true) when this pass's replica decision is settled, or
+// (0, false) to continue into normal bounds and metrics evaluation.
+func (r *AppReconciler) reconcileActiveAutoscalingTransition(
+	ctx context.Context,
+	app *appv1alpha1.App,
+	current int32,
+	dep *appsv1.Deployment,
+	minR, maxR int32,
+	now time.Time,
+) (int32, bool) {
+	transition := app.Status.Autoscaling
+	if transition == nil || transition.State != appv1alpha1.AutoscalingTransitionStarted {
+		return 0, false
+	}
+	if clamped := clampToBounds(transition.ToReplicas, minR, maxR); clamped != transition.ToReplicas {
+		if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(clamped))); err != nil {
+			return current, true
+		}
+		from := current
+		if dep != nil && dep.Spec.Replicas != nil && *dep.Spec.Replicas > 0 {
+			from = *dep.Spec.Replicas
+		}
+		endAutoscalingTransition(app, now)
+		if clamped != from {
+			startAutoscalingTransition(app, from, clamped, now)
+		}
+		return clamped, true
+	}
+
+	startedAt, parseErr := time.Parse(time.RFC3339Nano, transition.StartedAt)
+	if parseErr == nil && now.Sub(startedAt) < autoscaleTransitionTimeout {
+		return transition.ToReplicas, true
+	}
+	elapsed := "unparseable"
+	if parseErr == nil {
+		elapsed = now.Sub(startedAt).String()
+	}
+
+	fallback, fallingBack := stalledScaleUpFallback(dep, transition, current, minR, maxR)
+	if fallingBack {
+		if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(fallback))); err != nil {
+			return current, true
+		}
+	}
+	logKVs := []any{
+		"app", app.Name,
+		"namespace", app.Namespace,
+		"transitionID", transition.TransitionID,
+		"from", transition.FromReplicas,
+		"to", transition.ToReplicas,
+		"elapsed", elapsed,
+	}
+	if fallingBack {
+		logKVs = append(logKVs, "fallbackReplicas", fallback)
+	}
+	logf.FromContext(ctx).Info("autoscaling transition stalled past deadline; ending transition", logKVs...)
+	endAutoscalingTransition(app, now)
+	if fallingBack {
+		return fallback, true
+	}
+	return 0, false
+}
+
 // applyAutoscaling runs the autoscaling decision and, if action is needed,
 // records the desired count in annotAutoscaleReplicas. It respects the
 // scale-down stabilization window: a first downward decision stamps
@@ -366,11 +485,22 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 	if _, recorded := recordedAutoscaleCount(app); !recorded {
 		current = r.seedAutoscaler(ctx, app, current)
 	}
-	// Hold one from/to edge stable until the Deployment reaches its recorded
-	// target. This prevents a metrics wobble from overwriting a Started status
-	// before the backend can persist its matching Ended fact.
-	if transition := app.Status.Autoscaling; transition != nil && transition.State == appv1alpha1.AutoscalingTransitionStarted {
-		return transition.ToReplicas, true
+	minR, maxR := effectiveAutoscaleBounds(app)
+	now := time.Now().UTC()
+
+	if target, handled := r.reconcileActiveAutoscalingTransition(ctx, app, current, dep, minR, maxR, now); handled {
+		return target, true
+	}
+
+	// Policy bounds (minInstances / maxInstances, capped by plan) take effect
+	// immediately — bypassing the utilization scale-down stabilization window
+	// and working even during a metrics outage or rollout (w6/m794).
+	if target := clampToBounds(current, minR, maxR); target != current {
+		if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(target))); err != nil {
+			return current, true
+		}
+		startAutoscalingTransition(app, current, target, now)
+		return target, true
 	}
 
 	// Hold utilization scaling while pods are turning over:
@@ -400,8 +530,7 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 	if skip {
 		return current, true
 	}
-
-	now := time.Now().UTC()
+	want = clampToBounds(want, minR, maxR)
 
 	if want < current {
 		// Scale-down: respect the stabilization window. It holds a dip for its
@@ -433,7 +562,6 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 		}
 		// The record predates any change to the bounds; this pass's reading
 		// already honors them, so only a lowered max can bind it.
-		_, maxR := autoscaleBounds(as)
 		want = min(ceiling, current, maxR)
 	}
 
@@ -503,8 +631,8 @@ func autoscaleStart(app *appv1alpha1.App, configured int32, dep *appsv1.Deployme
 // backend still has to see. A failed write records nothing; the next pass
 // seeds again from what then runs.
 func (r *AppReconciler) seedAutoscaler(ctx context.Context, app *appv1alpha1.App, running int32) int32 {
-	minR, maxR := autoscaleBounds(app.Spec.Autoscaling)
-	seed := clampReplicas(app, min(max(running, minR), maxR))
+	minR, maxR := effectiveAutoscaleBounds(app)
+	seed := clampToBounds(running, minR, maxR)
 	if err := r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
 		metav1.SetMetaDataAnnotation(meta, annotAutoscaleReplicas, strconv.Itoa(int(seed)))
 	}); err != nil {

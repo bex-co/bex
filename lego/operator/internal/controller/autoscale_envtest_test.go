@@ -281,4 +281,163 @@ var _ = Describe("Autoscaling with a refused metrics read (w4/m364)", func() {
 		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
 		Expect(*dep.Spec.Replicas).To(Equal(int32(4)))
 	})
+
+	// w6/m794 through the real reconcile loop: policy bounds take effect on the
+	// next reconcile (bypassing the scale-down window, metrics outages, and
+	// out-of-bounds active transitions), and an unschedulable scale-up past
+	// autoscaleTransitionTimeout ends and recovers so low load scales down.
+	It("enforces edited bounds immediately and recovers a stalled scale-up transition (w6/m794)", func() {
+		limit, _ := tierLimits("starter")
+		var metricsErr atomic.Bool
+		var lowLoad atomic.Bool
+		reader := func(context.Context, string, string) ([]PodUsage, error) {
+			if metricsErr.Load() {
+				return nil, errors.New("metrics-server unavailable")
+			}
+			cpu := limit * 0.25 // steady
+			if lowLoad.Load() {
+				cpu = limit * 0.05 // scale down to min
+			}
+			return []PodUsage{
+				{Pod: "bounds-p1", CPUCores: cpu},
+				{Pod: "bounds-p2", CPUCores: cpu},
+				{Pod: "bounds-p3", CPUCores: cpu},
+				{Pod: "bounds-p4", CPUCores: cpu},
+			}, nil
+		}
+
+		nn := types.NamespacedName{Name: "autoscale-bounds-recovery", Namespace: "default"}
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: nn.Name, Namespace: nn.Namespace,
+				Annotations: map[string]string{
+					annotAutoscaleReplicas:    "4",
+					annotAutoscaleScaleDown:   time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
+					annotAutoscaleScaleDownTo: "3",
+				},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Image: "nginx:1", Port: 3000, Replicas: 4, Tier: "starter",
+				Autoscaling: &appv1alpha1.AutoscalingSpec{
+					Enabled: true, MinReplicas: 1, MaxReplicas: 6, TargetCPUPercent: new(int32(50)),
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), app) })
+
+		r := &AppReconciler{
+			Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes, MetricsReader: reader,
+		}
+		reconcile := func() {
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		reconcile()
+		reconcile()
+
+		dep := &appsv1.Deployment{}
+		setDepStatus := func(replicas, updated, ready, avail int32) {
+			Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+			dep.Status = appsv1.DeploymentStatus{
+				ObservedGeneration: dep.Generation,
+				Replicas:           replicas,
+				UpdatedReplicas:    updated,
+				ReadyReplicas:      ready,
+				AvailableReplicas:  avail,
+			}
+			Expect(k8sClient.Status().Update(ctx, dep)).To(Succeed())
+		}
+		setDepStatus(4, 4, 4, 4)
+		reconcile()
+
+		By("lowering maxInstances below current scales down immediately despite an unelapsed window")
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		app.Spec.Autoscaling.MaxReplicas = 2
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		reconcile()
+
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(2)))
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(scaleDownPending(app)).To(BeFalse())
+		Expect(app.Status.Autoscaling).NotTo(BeNil())
+		Expect(app.Status.Autoscaling.State).To(Equal(appv1alpha1.AutoscalingTransitionStarted))
+		Expect(app.Status.Autoscaling.FromReplicas).To(Equal(int32(4)))
+		Expect(app.Status.Autoscaling.ToReplicas).To(Equal(int32(2)))
+
+		// Complete 4→2 transition.
+		setDepStatus(2, 2, 2, 2)
+		reconcile()
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(app.Status.Autoscaling.State).To(Equal(appv1alpha1.AutoscalingTransitionEnded))
+
+		By("raising minInstances above current scales up immediately even when metrics fail")
+		metricsErr.Store(true)
+		app.Spec.Autoscaling.MinReplicas = 4
+		app.Spec.Autoscaling.MaxReplicas = 6
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		reconcile()
+
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(4)))
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(app.Status.Autoscaling.State).To(Equal(appv1alpha1.AutoscalingTransitionStarted))
+		Expect(app.Status.Autoscaling.FromReplicas).To(Equal(int32(2)))
+		Expect(app.Status.Autoscaling.ToReplicas).To(Equal(int32(4)))
+
+		By("lowering maxInstances mid-transition supersedes the Started target immediately")
+		app.Spec.Autoscaling.MinReplicas = 1
+		app.Spec.Autoscaling.MaxReplicas = 3
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		reconcile()
+
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(3)))
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(app.Status.Autoscaling.State).To(Equal(appv1alpha1.AutoscalingTransitionStarted))
+		Expect(app.Status.Autoscaling.FromReplicas).To(Equal(int32(4)))
+		Expect(app.Status.Autoscaling.ToReplicas).To(Equal(int32(3)))
+
+		By("a stalled unschedulable scale-up past autoscaleTransitionTimeout ends, falls back to ready replicas, and scales down on low load")
+		metricsErr.Store(false)
+		lowLoad.Store(true)
+		app.Spec.Autoscaling.MinReplicas = 1
+		app.Spec.Autoscaling.MaxReplicas = 6
+		app.Annotations[annotAutoscaleReplicas] = "5"
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		app.Status.Autoscaling = &appv1alpha1.AutoscalingStatus{
+			TransitionID: "stalled-3-5", FromReplicas: 3, ToReplicas: 5,
+			State:     appv1alpha1.AutoscalingTransitionStarted,
+			StartedAt: time.Now().Add(-autoscaleTransitionTimeout - time.Minute).UTC().Format(time.RFC3339Nano),
+		}
+		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
+		// 4 pods Ready, 5th pod Pending/unschedulable.
+		setDepStatus(5, 5, 4, 4)
+
+		reconcile()
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(4)))
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(app.Status.Autoscaling.TransitionID).To(Equal("stalled-3-5"))
+		Expect(app.Status.Autoscaling.State).To(Equal(appv1alpha1.AutoscalingTransitionEnded))
+		Expect(app.Status.Autoscaling.FinishedAt).NotTo(BeEmpty())
+
+		// Deployment settles at 4 ready pods; next reconcile stamps scale-down window.
+		setDepStatus(4, 4, 4, 4)
+		reconcile()
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(scaleDownPending(app)).To(BeTrue())
+
+		// Fast-forward scale-down window; Deployment scales down to min=1.
+		app.Annotations[annotAutoscaleScaleDown] = time.Now().Add(-scaleDownStabilizationWindow - time.Minute).UTC().Format(time.RFC3339)
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		reconcile()
+		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(*dep.Spec.Replicas).To(Equal(int32(1)))
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(app.Status.Autoscaling.State).To(Equal(appv1alpha1.AutoscalingTransitionStarted))
+		Expect(app.Status.Autoscaling.FromReplicas).To(Equal(int32(4)))
+		Expect(app.Status.Autoscaling.ToReplicas).To(Equal(int32(1)))
+	})
 })
