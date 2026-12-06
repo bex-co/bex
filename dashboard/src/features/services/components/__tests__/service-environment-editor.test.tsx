@@ -1885,22 +1885,76 @@ describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
       },
     });
 
-    // A name the list holds is no reason to skip: as on Render, the file is
-    // added and marked as a repeat (w4/776).
+    // A name the list holds or the rule refuses is no reason to skip: as on
+    // Render, the file is added and its row marked (w4/776, w4/792).
     await waitFor(() =>
       expect(screen.getAllByDisplayValue("plain.txt")).toHaveLength(2),
     );
+    expect(screen.getByDisplayValue("my key.pem")).toBeInTheDocument();
     const notice = screen.getByText(/files were skipped/).parentElement!;
-    expect(notice).toHaveTextContent("3 files were skipped:");
-    expect(notice).toHaveTextContent(
-      "my key.pem: the name may use only letters",
-    );
+    expect(notice).toHaveTextContent("2 files were skipped:");
     expect(notice).toHaveTextContent("big.txt: it is larger than 1 MiB.");
     expect(notice).toHaveTextContent("bin.p12: it is not UTF-8 text.");
     expect(notice).not.toHaveTextContent("plain.txt");
+    expect(notice).not.toHaveTextContent("my key.pem");
     expect(
       screen.getByText('Duplicate key "plain.txt" is not allowed.'),
     ).toBeInTheDocument();
+  });
+});
+
+// w4/792: Render's Upload files adds a file whose name breaks the file-name
+// rule and lets the rule mark it, so it is renamed in place; w4/628 skipped it.
+describe("ServiceEnvironmentEditor upload of a name the rule refuses (w4/792)", () => {
+  const textFile = (name: string, text: string) => {
+    const file = new File([text], name, { type: "text/plain" });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: () =>
+        Promise.resolve(new TextEncoder().encode(text).buffer as ArrayBuffer),
+    });
+    return file;
+  };
+
+  it("adds it beside a valid file, marks it with Render's message and saves once renamed", async () => {
+    const user = userEvent.setup();
+    const { container } = renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(
+      container.querySelector<HTMLInputElement>(
+        'input[type="file"][multiple]',
+      )!,
+      {
+        target: {
+          files: [textFile("my key.pem", "key"), textFile("valid.pem", "cert")],
+        },
+      },
+    );
+
+    const bad = await screen.findByDisplayValue("my key.pem");
+    expect(bad).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByDisplayValue("valid.pem")).toHaveAttribute(
+      "aria-invalid",
+      "false",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "File names must consist of alphabetic characters, digits, '_', '-', or '.', and must start with a letter or '.'.",
+    );
+    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
+    const saveButton = screen.getByRole("button", { name: "Save and deploy" });
+    expect(saveButton).toBeDisabled();
+
+    await user.clear(bad);
+    await user.type(bad, "my-key.pem");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(saveButton).toBeEnabled();
+    await user.click(saveButton);
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][1].secretFiles).toEqual(
+      expect.arrayContaining([
+        { name: "my-key.pem", content: "key" },
+        { name: "valid.pem", content: "cert" },
+      ]),
+    );
   });
 });
 

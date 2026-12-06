@@ -6905,11 +6905,6 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Se omitieron {count} archivos:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedName": {
-    message:
-      "el nombre solo puede usar letras, dígitos, '.', '-' y '_' (hasta 253 caracteres).",
-    description: "Secret-file upload: why a file was skipped — its name",
-  },
   "services.secretFileSkippedSize": {
     message: "es mayor de 1 MiB.",
     description: "Secret-file upload: why a file was skipped — its size",

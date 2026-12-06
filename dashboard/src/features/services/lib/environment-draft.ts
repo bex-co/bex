@@ -643,11 +643,12 @@ export function environmentDraftPatch(
  * ends, so work begun in an earlier edit can tell it no longer applies.
  */
 /**
- * Why an upload left a selected file out (w4/628): a name outside the allowed
- * characters, a file over the 1 MiB limit, or content that is not UTF-8 text
- * (a NUL byte included).
+ * Why an upload left a selected file out (w4/628): a file over the 1 MiB
+ * limit, or content that is not UTF-8 text (a NUL byte included). A name the
+ * rules refuse is no reason: as on Render, the file is added and its row
+ * marked (w4/792).
  */
-export type UploadSkipReason = "name" | "size" | "encoding";
+export type UploadSkipReason = "size" | "encoding";
 
 export interface SkippedUpload {
   fileName: string;
@@ -689,11 +690,11 @@ export function editDraft(
 
 /**
  * Adds decoded uploads to the draft of the edit that started them, a name the
- * draft already holds included: as on Render, whose Upload files adds a row
- * for every file, the duplicate rule then marks the repeat until one is
- * renamed or removed (w4/776; w4/628 skipped it). Reads overlap, so each
- * selection lands when its reads finish, and one that finishes after its edit
- * ended is dropped (w4/m205).
+ * draft already holds or the name rule refuses included: as on Render, whose
+ * Upload files adds a row for every file, the rules then mark the row until it
+ * is renamed or removed (w4/776, w4/792; w4/628 skipped both). Reads overlap,
+ * so each selection lands when its reads finish, and one that finishes after
+ * its edit ended is dropped (w4/m205).
  */
 export function admitUploadedFiles(
   state: EnvironmentEditState,

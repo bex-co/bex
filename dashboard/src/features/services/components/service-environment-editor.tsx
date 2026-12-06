@@ -114,7 +114,6 @@ import {
   type DraftValidation,
   isEmptyNewRow,
   isNewDraftRow,
-  isValidSecretFileName,
   MASKED_VALUE,
   reidentifyDraft,
   validateEnvironmentDraft,
@@ -961,11 +960,10 @@ export function EnvironmentEditor({
     const decoded: SecretFileDraftRow[] = [];
     const skipped: SkippedUpload[] = [];
     for (const file of Array.from(selected)) {
-      const name = file.name.split(/[\\/]/).at(-1) ?? "";
-      if (!isValidSecretFileName(name)) {
-        skipped.push({ fileName: name || file.name, reason: "name" });
-        continue;
-      }
+      // Render's Upload files takes the file's name as it is: a name that
+      // breaks the rule becomes a row the rule marks, renamed in place before
+      // Save (w4/792; w4/628 skipped it).
+      const name = file.name;
       if (file.size > MAX_SECRET_FILE_BYTES) {
         skipped.push({ fileName: name, reason: "size" });
         continue;
@@ -2478,7 +2476,6 @@ function EmptyCopy({
 }
 
 const SKIP_REASON_KEYS = {
-  name: "services.secretFileSkippedName",
   size: "services.secretFileSkippedSize",
   encoding: "services.secretFileSkippedEncoding",
 } as const;

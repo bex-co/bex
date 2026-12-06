@@ -836,22 +836,26 @@ const zhServices: Record<string, TranslationEntry> = {
       "Notice in the Compute section when a save-only compute plan change awaits deploy (w6/m795)",
   },
   "services.scalingPendingPaidDeploy": {
-    message: "此服务当前仍运行在免费套餐上。请部署已保存的计算套餐后再启用自动伸缩。",
+    message:
+      "此服务当前仍运行在免费套餐上。请部署已保存的计算套餐后再启用自动伸缩。",
     description:
       "Autoscaling card explanation when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
   },
   "services.scalingPendingFreeDeploy": {
-    message: "已保存降级到免费套餐（将在下次部署时生效）。免费套餐不支持自动伸缩。",
+    message:
+      "已保存降级到免费套餐（将在下次部署时生效）。免费套餐不支持自动伸缩。",
     description:
       "Autoscaling card explanation when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
   },
   "services.scalingManualPendingPaidDeploy": {
-    message: "此服务当前仍仅运行单个免费实例。请部署已保存的计算套餐后再扩展至多个实例。",
+    message:
+      "此服务当前仍仅运行单个免费实例。请部署已保存的计算套餐后再扩展至多个实例。",
     description:
       "Manual Scaling card description when a Free-running service has a saved paid upgrade awaiting deploy (w6/m795)",
   },
   "services.scalingManualPendingFreeDeploy": {
-    message: "已保存降级到免费套餐（将在下次部署时生效）。待生效期间无法扩展超过一个实例。",
+    message:
+      "已保存降级到免费套餐（将在下次部署时生效）。待生效期间无法扩展超过一个实例。",
     description:
       "Manual Scaling card description when a paid-running service has a saved Free downgrade awaiting deploy (w6/m795)",
   },
@@ -6609,10 +6613,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.secretFileSkippedTitle_other": {
     message: "已跳过 {count} 个文件：",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
-  "services.secretFileSkippedName": {
-    message: "名称只能包含字母、数字、“.”、“-”和“_”（最多 253 个字符）。",
-    description: "Secret-file upload: why a file was skipped — its name",
   },
   "services.secretFileSkippedSize": {
     message: "文件超过 1 MiB。",

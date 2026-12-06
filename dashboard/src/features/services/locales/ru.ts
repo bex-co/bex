@@ -6911,11 +6911,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "{count} файла пропущено:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedName": {
-    message:
-      "имя может содержать только буквы, цифры, '.', '-' и '_' (до 253 символов).",
-    description: "Secret-file upload: why a file was skipped — its name",
-  },
   "services.secretFileSkippedSize": {
     message: "размер превышает 1 МиБ.",
     description: "Secret-file upload: why a file was skipped — its size",

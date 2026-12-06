@@ -6791,11 +6791,6 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "{count} 件のファイルをスキップしました:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedName": {
-    message:
-      "名前に使用できるのは英字、数字、'.'、'-'、'_' のみです（253 文字以内）。",
-    description: "Secret-file upload: why a file was skipped — its name",
-  },
   "services.secretFileSkippedSize": {
     message: "1 MiB を超えています。",
     description: "Secret-file upload: why a file was skipped — its size",

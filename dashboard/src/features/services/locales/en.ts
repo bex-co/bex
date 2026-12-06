@@ -6797,11 +6797,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "{count} files were skipped:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedName": {
-    message:
-      "the name may use only letters, digits, '.', '-' and '_' (up to 253 characters).",
-    description: "Secret-file upload: why a file was skipped — its name",
-  },
   "services.secretFileSkippedSize": {
     message: "it is larger than 1 MiB.",
     description: "Secret-file upload: why a file was skipped — its size",

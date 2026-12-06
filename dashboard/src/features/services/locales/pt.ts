@@ -6897,11 +6897,6 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "{count} arquivos foram ignorados:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedName": {
-    message:
-      "o nome só pode usar letras, dígitos, '.', '-' e '_' (até 253 caracteres).",
-    description: "Secret-file upload: why a file was skipped — its name",
-  },
   "services.secretFileSkippedSize": {
     message: "ele é maior que 1 MiB.",
     description: "Secret-file upload: why a file was skipped — its size",

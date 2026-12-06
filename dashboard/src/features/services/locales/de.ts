@@ -6884,11 +6884,6 @@ const deServices: Record<string, TranslationEntry> = {
     message: "{count} Dateien wurden übersprungen:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedName": {
-    message:
-      "der Name darf nur Buchstaben, Ziffern, '.', '-' und '_' enthalten (bis zu 253 Zeichen).",
-    description: "Secret-file upload: why a file was skipped — its name",
-  },
   "services.secretFileSkippedSize": {
     message: "sie ist größer als 1 MiB.",
     description: "Secret-file upload: why a file was skipped — its size",

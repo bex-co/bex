@@ -6753,11 +6753,6 @@ const koServices: Record<string, TranslationEntry> = {
     message: "파일 {count}개를 건너뛰었습니다.",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedName": {
-    message:
-      "이름에는 영문자, 숫자, '.', '-', '_'만 사용할 수 있습니다(최대 253자).",
-    description: "Secret-file upload: why a file was skipped — its name",
-  },
   "services.secretFileSkippedSize": {
     message: "1 MiB보다 큽니다.",
     description: "Secret-file upload: why a file was skipped — its size",
