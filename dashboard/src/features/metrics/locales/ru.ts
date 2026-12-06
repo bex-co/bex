@@ -195,6 +195,26 @@ const ruMetrics: Record<string, TranslationEntry> = {
     message: "Количество инстансов изменено",
     description: "Chart event-marker label: manual scaling changed the count",
   },
+  "metrics.eventAutoscalingStarted": {
+    message: "Автомасштабирование началось",
+    description:
+      "Chart event-marker label: autoscaling began (no instance counts)",
+  },
+  "metrics.eventAutoscalingStartedRange": {
+    message: "Автомасштабирование началось ({from} → {to})",
+    description:
+      "Chart event-marker label: autoscaling began, with from→to instance counts",
+  },
+  "metrics.eventAutoscalingEnded": {
+    message: "Автомасштабирование завершено",
+    description:
+      "Chart event-marker label: autoscaling finished (no instance counts)",
+  },
+  "metrics.eventAutoscalingEndedRange": {
+    message: "Автомасштабирование завершено ({from} → {to})",
+    description:
+      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+  },
   "metrics.eventAutoscalingChanged": {
     message: "Конфигурация автомасштабирования изменена",
     description: "Chart event-marker label: autoscaling settings changed",

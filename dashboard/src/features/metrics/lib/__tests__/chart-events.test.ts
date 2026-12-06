@@ -103,6 +103,87 @@ describe("toChartEventMarkers", () => {
     expect(marker.labelKey).toBe("metrics.eventServerRestarted");
   });
 
+  it("marks autoscaling_started as start and autoscaling_ended as success with from→to counts", () => {
+    const markers = toChartEventMarkers(
+      [
+        event({
+          id: "evt-scale-start",
+          type: "autoscaling_started",
+          timestamp: "2026-07-17T10:15:00Z",
+          details: {
+            fromCount: 1,
+            toCount: 3,
+          } as ServiceEventView["details"],
+        }),
+        event({
+          id: "evt-scale-end",
+          type: "autoscaling_ended",
+          timestamp: "2026-07-17T10:20:00Z",
+          details: {
+            fromCount: 1,
+            toCount: 3,
+          } as ServiceEventView["details"],
+        }),
+      ],
+      WINDOW_START,
+      WINDOW_END,
+    );
+    expect(markers).toHaveLength(2);
+    expect(markers[0].kind).toBe("start");
+    expect(markers[0].labelKey).toBe("metrics.eventAutoscalingStartedRange");
+    expect(markers[0].labelParams).toEqual({ from: "1", to: "3" });
+    expect(markers[0].typeLabelKey).toBeUndefined();
+    expect(markers[1].kind).toBe("success");
+    expect(markers[1].labelKey).toBe("metrics.eventAutoscalingEndedRange");
+    expect(markers[1].labelParams).toEqual({ from: "1", to: "3" });
+    expect(markers[1].typeLabelKey).toBeUndefined();
+  });
+
+  it("falls back to plain autoscaling labels when replica counts are absent or partial", () => {
+    const markers = toChartEventMarkers(
+      [
+        event({
+          id: "evt-start-plain",
+          type: "autoscaling_started",
+          timestamp: "2026-07-17T10:15:00Z",
+        }),
+        event({
+          id: "evt-end-partial",
+          type: "autoscaling_ended",
+          timestamp: "2026-07-17T10:20:00Z",
+          details: {
+            fromCount: 2,
+            toCount: null,
+          } as ServiceEventView["details"],
+        }),
+        event({
+          id: "evt-start-zero",
+          type: "autoscaling_started",
+          timestamp: "2026-07-17T10:25:00Z",
+          details: {
+            fromCount: 0,
+            toCount: 1,
+          } as ServiceEventView["details"],
+        }),
+      ],
+      WINDOW_START,
+      WINDOW_END,
+    );
+    expect(markers[0].kind).toBe("start");
+    expect(markers[0].labelKey).toBe("metrics.eventAutoscalingStarted");
+    expect(markers[0].labelParams).toBeUndefined();
+    expect(markers[0].typeLabelKey).toBeUndefined();
+
+    expect(markers[1].kind).toBe("success");
+    expect(markers[1].labelKey).toBe("metrics.eventAutoscalingEnded");
+    expect(markers[1].labelParams).toBeUndefined();
+    expect(markers[1].typeLabelKey).toBeUndefined();
+
+    expect(markers[2].kind).toBe("start");
+    expect(markers[2].labelKey).toBe("metrics.eventAutoscalingStartedRange");
+    expect(markers[2].labelParams).toEqual({ from: "0", to: "1" });
+  });
+
   it("falls back to a humanized type for unknown events", () => {
     const [marker] = toChartEventMarkers(
       [event({ type: "image_updated" })],

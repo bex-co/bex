@@ -180,6 +180,26 @@ const esMetrics: Record<string, TranslationEntry> = {
     message: "Número de instancias modificado",
     description: "Chart event-marker label: manual scaling changed the count",
   },
+  "metrics.eventAutoscalingStarted": {
+    message: "Escalado automático iniciado",
+    description:
+      "Chart event-marker label: autoscaling began (no instance counts)",
+  },
+  "metrics.eventAutoscalingStartedRange": {
+    message: "Escalado automático iniciado ({from} → {to})",
+    description:
+      "Chart event-marker label: autoscaling began, with from→to instance counts",
+  },
+  "metrics.eventAutoscalingEnded": {
+    message: "Escalado automático finalizado",
+    description:
+      "Chart event-marker label: autoscaling finished (no instance counts)",
+  },
+  "metrics.eventAutoscalingEndedRange": {
+    message: "Escalado automático finalizado ({from} → {to})",
+    description:
+      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+  },
   "metrics.eventAutoscalingChanged": {
     message: "Configuración de escalado automático modificada",
     description: "Chart event-marker label: autoscaling settings changed",

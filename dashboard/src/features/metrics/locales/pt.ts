@@ -180,6 +180,26 @@ const ptMetrics: Record<string, TranslationEntry> = {
     message: "Número de instâncias alterado",
     description: "Chart event-marker label: manual scaling changed the count",
   },
+  "metrics.eventAutoscalingStarted": {
+    message: "Escalonamento automático iniciado",
+    description:
+      "Chart event-marker label: autoscaling began (no instance counts)",
+  },
+  "metrics.eventAutoscalingStartedRange": {
+    message: "Escalonamento automático iniciado ({from} → {to})",
+    description:
+      "Chart event-marker label: autoscaling began, with from→to instance counts",
+  },
+  "metrics.eventAutoscalingEnded": {
+    message: "Escalonamento automático concluído",
+    description:
+      "Chart event-marker label: autoscaling finished (no instance counts)",
+  },
+  "metrics.eventAutoscalingEndedRange": {
+    message: "Escalonamento automático concluído ({from} → {to})",
+    description:
+      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+  },
   "metrics.eventAutoscalingChanged": {
     message: "Configuração de escalonamento automático alterada",
     description: "Chart event-marker label: autoscaling settings changed",

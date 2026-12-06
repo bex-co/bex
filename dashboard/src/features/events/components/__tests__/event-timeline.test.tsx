@@ -103,6 +103,8 @@ describe("filterTimelineEvents lifecycle category", () => {
     "server_restarted",
     "suspender_added",
     "suspender_removed",
+    "autoscaling_started",
+    "autoscaling_ended",
     "instance_count_changed",
     "autoscaling_config_changed",
     "plan_changed",

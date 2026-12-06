@@ -15,6 +15,8 @@ const DEPLOY_TYPES = new Set([
 const LIFECYCLE_TYPES = new Set([
   ...(SERVICE_EVENT_GROUPS.find((group) => group.key === "serviceStatus")
     ?.types ?? []),
+  "autoscaling_started",
+  "autoscaling_ended",
   "instance_count_changed",
   "autoscaling_config_changed",
   "plan_changed",

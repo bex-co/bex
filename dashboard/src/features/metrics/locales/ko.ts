@@ -150,6 +150,26 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "인스턴스 수 변경됨",
     description: "Chart event-marker label: manual scaling changed the count",
   },
+  "metrics.eventAutoscalingStarted": {
+    message: "자동 확장 시작됨",
+    description:
+      "Chart event-marker label: autoscaling began (no instance counts)",
+  },
+  "metrics.eventAutoscalingStartedRange": {
+    message: "자동 확장 시작됨 ({from} → {to})",
+    description:
+      "Chart event-marker label: autoscaling began, with from→to instance counts",
+  },
+  "metrics.eventAutoscalingEnded": {
+    message: "자동 확장 종료됨",
+    description:
+      "Chart event-marker label: autoscaling finished (no instance counts)",
+  },
+  "metrics.eventAutoscalingEndedRange": {
+    message: "자동 확장 종료됨 ({from} → {to})",
+    description:
+      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+  },
   "metrics.eventAutoscalingChanged": {
     message: "자동 확장 구성 변경됨",
     description: "Chart event-marker label: autoscaling settings changed",

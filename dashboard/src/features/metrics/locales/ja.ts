@@ -150,6 +150,26 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "インスタンス数を変更",
     description: "Chart event-marker label: manual scaling changed the count",
   },
+  "metrics.eventAutoscalingStarted": {
+    message: "オートスケーリング開始",
+    description:
+      "Chart event-marker label: autoscaling began (no instance counts)",
+  },
+  "metrics.eventAutoscalingStartedRange": {
+    message: "オートスケーリング開始（{from} → {to}）",
+    description:
+      "Chart event-marker label: autoscaling began, with from→to instance counts",
+  },
+  "metrics.eventAutoscalingEnded": {
+    message: "オートスケーリング終了",
+    description:
+      "Chart event-marker label: autoscaling finished (no instance counts)",
+  },
+  "metrics.eventAutoscalingEndedRange": {
+    message: "オートスケーリング終了（{from} → {to}）",
+    description:
+      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+  },
   "metrics.eventAutoscalingChanged": {
     message: "オートスケーリング設定を変更",
     description: "Chart event-marker label: autoscaling settings changed",

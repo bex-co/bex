@@ -31,6 +31,10 @@ export type ChartEventLabelKey =
   | "metrics.eventSuspended"
   | "metrics.eventResumed"
   | "metrics.eventInstanceCountChanged"
+  | "metrics.eventAutoscalingStarted"
+  | "metrics.eventAutoscalingStartedRange"
+  | "metrics.eventAutoscalingEnded"
+  | "metrics.eventAutoscalingEndedRange"
   | "metrics.eventAutoscalingChanged"
   | "metrics.eventPlanChanged"
   | "metrics.eventsChanged";
@@ -97,6 +101,16 @@ function lifecycleKind(status: string): ChartEventKind {
   if (status === "succeeded") return "success";
   if (status === "failed") return "failure";
   return "info"; // canceled / unknown
+}
+
+/** From→to replica counts on scaling events when both ends are recorded. */
+function replicaTransitionParams(
+  details: ServiceEventView["details"],
+): { from: string; to: string } | undefined {
+  const from = details?.fromCount ?? details?.instanceCountFrom;
+  const to = details?.toCount ?? details?.instanceCountTo;
+  if (from == null || to == null) return undefined;
+  return { from: String(from), to: String(to) };
 }
 
 /** The kind + label for one event — the timeline's taxonomy, Render's styling. */
@@ -177,6 +191,26 @@ function describeEvent(
       return { kind: "info", labelKey: "metrics.eventResumed" };
     case "instance_count_changed":
       return { kind: "info", labelKey: "metrics.eventInstanceCountChanged" };
+    case "autoscaling_started": {
+      const labelParams = replicaTransitionParams(event.details);
+      return labelParams
+        ? {
+            kind: "start",
+            labelKey: "metrics.eventAutoscalingStartedRange",
+            labelParams,
+          }
+        : { kind: "start", labelKey: "metrics.eventAutoscalingStarted" };
+    }
+    case "autoscaling_ended": {
+      const labelParams = replicaTransitionParams(event.details);
+      return labelParams
+        ? {
+            kind: "success",
+            labelKey: "metrics.eventAutoscalingEndedRange",
+            labelParams,
+          }
+        : { kind: "success", labelKey: "metrics.eventAutoscalingEnded" };
+    }
     case "autoscaling_config_changed":
       return { kind: "info", labelKey: "metrics.eventAutoscalingChanged" };
     case "plan_changed":

@@ -150,6 +150,26 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "实例数量已变更",
     description: "Chart event-marker label: manual scaling changed the count",
   },
+  "metrics.eventAutoscalingStarted": {
+    message: "自动扩缩已开始",
+    description:
+      "Chart event-marker label: autoscaling began (no instance counts)",
+  },
+  "metrics.eventAutoscalingStartedRange": {
+    message: "自动扩缩已开始（{from} → {to}）",
+    description:
+      "Chart event-marker label: autoscaling began, with from→to instance counts",
+  },
+  "metrics.eventAutoscalingEnded": {
+    message: "自动扩缩已结束",
+    description:
+      "Chart event-marker label: autoscaling finished (no instance counts)",
+  },
+  "metrics.eventAutoscalingEndedRange": {
+    message: "自动扩缩已结束（{from} → {to}）",
+    description:
+      "Chart event-marker label: autoscaling finished, with from→to instance counts",
+  },
   "metrics.eventAutoscalingChanged": {
     message: "自动扩缩配置已变更",
     description: "Chart event-marker label: autoscaling settings changed",
