@@ -103,6 +103,7 @@ func (f *groupPagesFixture) createNamed(t *testing.T, groupID, name string) stri
 	t.Helper()
 	data := f.mustQuery(t, `mutation($g: String, $n: String) { createSandbox(sandboxGroupId: $g, name: $n) { id } }`,
 		map[string]any{"g": groupID, "n": name})
+	f.settleCreates()
 	return data["createSandbox"].(map[string]any)["id"].(string)
 }
 

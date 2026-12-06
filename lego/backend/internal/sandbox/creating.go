@@ -1,0 +1,500 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package sandbox
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strconv"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// The create answers at once (w22/m791, ADR104 § The create answers at once).
+//
+// Render's create answers 201 with the sandbox `creating`, and its CLI's
+// --wait and its SDKs' waits poll the sandbox until it runs. OpenSandbox's
+// create answers only once the pod runs, which for a first pull of a large
+// image takes longer than a request may (core.RequestBudget). So a Render
+// create answers once everything that can refuse it has passed and its group
+// slot, name, allow-list policy and record are written; the OpenSandbox create
+// then goes on after the answer (finishCreate). The record answers reads until
+// OpenSandbox lists the sandbox, and exactly one of the replica that started
+// the create and every replica's sweep (settleCreates) settles or fails it:
+// SettleSandboxCreate and FailSandboxCreate claim the record. Agent-session
+// sandboxes keep their synchronous create (createResolved).
+
+// pendingCreate is a Render create every check has passed: its group slot,
+// its name and an allow-list sandbox's own policy are held.
+type pendingCreate struct {
+	createSpec
+	ws, id, groupID string
+	name            *string
+	policy          *NetworkPolicy
+	// creating is the sandbox's view while its create runs: the answer, and
+	// what its record holds.
+	creating Sandbox
+	restored *store.SandboxSnapshot
+	started  time.Time
+}
+
+// prepareCreate resolves a Render create and takes what it holds before
+// OpenSandbox is asked: the sandbox's name, written under the id about to be
+// created so a listed sandbox never appears without it, and an allow-list
+// sandbox's own policy, which exists before the Pod does so the Pod is never
+// selected by anything looser than its own rules. Nothing is held when it
+// fails, except the slot, which the caller gives back.
+func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publicID, groupID, template string, tmpl Template, plan Plan, timeout, idle int, policy *NetworkPolicy) (*pendingCreate, error) {
+	p := &pendingCreate{ws: ws, id: publicID, groupID: groupID, policy: policy}
+	allowList := policy.Default == NetworkPolicyAllowList
+	if allowList && s.SandboxEgress == nil {
+		return nil, fmt.Errorf("%w: sandbox allow-list network policies are not configured", core.ErrSandboxesUnavailable)
+	}
+	extra := map[string]string{
+		metadataPublicID:    publicID,
+		metadataIdleTimeout: strconv.Itoa(idle),
+		metadataEgress:      string(policy.Default),
+	}
+	if groupID != "" {
+		extra[metadataSandboxGroup] = groupID
+	}
+	var env map[string]string
+	tmpl.Entrypoint, env = s.Broker.Inject(ctx, policy, tmpl, req.Env)
+	spec, err := s.resolveCreate(ctx, ws, template, tmpl, plan, timeout, policy, env, extra)
+	if err != nil {
+		return nil, err
+	}
+	p.createSpec = spec
+	if req.Name != "" {
+		if err := s.Names.SetSandboxName(ctx, ws, publicID, req.Name); err != nil {
+			return nil, err
+		}
+		p.name = &req.Name
+	}
+	if allowList {
+		if err := s.SandboxEgress.Apply(ctx, store.SandboxNamespace(ws), publicID, ruleDomains(policy.Rules)); err != nil {
+			s.dropHolds(ctx, ws, Sandbox{ID: publicID, Name: p.name})
+			return nil, err
+		}
+	}
+	p.creating = s.createdView(p, spec.pending())
+	return p, nil
+}
+
+// createdView is the sandbox's public read shape from raw, with what its
+// create holds outside OpenSandbox: its group, its name and an allow-list's
+// rules.
+func (s *Service) createdView(p *pendingCreate, raw osSandbox) Sandbox {
+	box := s.sandboxView(raw, p.ws)
+	box.SandboxGroupID, box.Name = p.groupID, p.name
+	if p.policy.Default == NetworkPolicyAllowList {
+		box.NetworkPolicy = p.policy
+	}
+	return box
+}
+
+// createNow creates the sandbox within the request and answers it running.
+// It serves a deployment without the control-plane store (Records nil), which
+// has no record to answer for a sandbox OpenSandbox does not list yet, or to
+// keep a failure after the answer.
+func (s *Service) createNow(ctx context.Context, p *pendingCreate) (Sandbox, error) {
+	raw, err := s.startSandbox(ctx, p.ws, p.createSpec, nil)
+	if err != nil {
+		s.dropHolds(ctx, p.ws, p.creating)
+		s.releaseFailedCreate(ctx, p.ws, p.id, err)
+		return Sandbox{}, err
+	}
+	s.Metrics.observeCreate(nil, s.Now().Sub(p.started))
+	s.recordCreated(ctx, p.ws, p.creating)
+	s.settleCreated(ctx, p.ws, raw, lifecycleTrigger(ctx))
+	s.createUsed(ctx, p)
+	return s.createdView(p, raw), nil
+}
+
+// answerCreate records the sandbox creating, starts its create and answers
+// it.
+func (s *Service) answerCreate(ctx context.Context, p *pendingCreate) (Sandbox, error) {
+	if err := s.recordCreating(ctx, p.ws, p.creating); err != nil {
+		s.dropHolds(ctx, p.ws, p.creating)
+		s.releaseSlot(ctx, p.ws, p.id)
+		return Sandbox{}, err
+	}
+	s.recordCreated(ctx, p.ws, p.creating)
+	s.createUsed(ctx, p)
+	if s.pendingCreates != nil {
+		s.pendingCreates.Add(1)
+	}
+	go func() {
+		if s.pendingCreates != nil {
+			defer s.pendingCreates.Done()
+		}
+		s.finishCreate(context.WithoutCancel(ctx), p)
+	}()
+	return p.creating, nil
+}
+
+// createUsed records what a create used: the snapshot it restored, whose
+// lifetime restarts, and the product event.
+func (s *Service) createUsed(ctx context.Context, p *pendingCreate) {
+	s.snapshotUsed(ctx, p.restored)
+	s.ObserveProductActivity(ctx, core.ProductActivity{WorkspaceID: p.ws, ResourceID: p.id, ResourceType: "sandbox", EventType: "created"})
+}
+
+// finishCreate runs a create that has answered, after its request, and
+// settles it. It is measured here, so the create histogram keeps timing the
+// pod's start (Metrics.observeCreate).
+func (s *Service) finishCreate(ctx context.Context, p *pendingCreate) {
+	ctx, cancel := context.WithTimeout(ctx, createLease)
+	defer cancel()
+	raw, err := s.startSandbox(ctx, p.ws, p.createSpec, nil)
+	s.Metrics.observeCreate(err, s.Now().Sub(p.started))
+	if err == nil {
+		s.settleCreate(ctx, p.ws, p.key, raw, lifecycleTrigger(ctx))
+		return
+	}
+	// OpenSandbox may have made the sandbox all the same: a create the runtime
+	// did not serve (IsTransientCreateFailure) can still come up.
+	rows, listErr := s.Client.ListByMetadata(ctx, p.key, map[string]string{metadataPublicID: p.id})
+	if listErr != nil {
+		log.Printf("sandbox: create of %s failed (%v) and listing it failed (%v); the sweep settles it", p.id, err, listErr)
+		return
+	}
+	for _, row := range rows {
+		if row.Metadata[metadataPublicID] != p.id {
+			continue
+		}
+		switch mapOpenSandboxStatus(row.Status.State) {
+		case StatusRunning:
+			s.settleCreate(ctx, p.ws, p.key, row, lifecycleTrigger(ctx))
+			return
+		case StatusCreating:
+			log.Printf("sandbox: create of %s failed (%v) while OpenSandbox still starts it; the sweep settles it", p.id, err)
+			return
+		}
+	}
+	s.failCreate(ctx, p.ws, p.key, p.creating, err)
+}
+
+// settleCreate settles a create whose sandbox runs, once across replicas. When
+// a terminate ended the sandbox during its create, or the sweep failed it,
+// what the create made is removed instead.
+func (s *Service) settleCreate(ctx context.Context, ws, key string, raw osSandbox, trigger string) {
+	id := canonicalID(raw)
+	settled, err := s.Records.SettleSandboxCreate(ctx, ws, id)
+	if err != nil {
+		log.Printf("sandbox: settle the create of %s: %v; the sweep settles it", id, err)
+		return
+	}
+	if settled {
+		s.settleCreated(ctx, ws, raw, trigger)
+		return
+	}
+	r, err := s.Records.GetSandboxRecord(ctx, ws, id)
+	if err != nil {
+		log.Printf("sandbox: read the record of %s after its create: %v", id, err)
+		return
+	}
+	if r.TerminatedAt == nil {
+		return // another replica's sweep settled it
+	}
+	box, err := s.recordView(r)
+	if err != nil {
+		log.Printf("sandbox: %v", err)
+		return
+	}
+	s.endCreate(ctx, ws, key, box)
+}
+
+// settleCreated is what follows a create whose sandbox runs: its slot's lease
+// shortens to the list's lag, it is metered from now, and it records ready.
+func (s *Service) settleCreated(ctx context.Context, ws string, raw osSandbox, trigger string) {
+	id := canonicalID(raw)
+	s.settleSlot(ctx, ws, id)
+	s.Meter.Observe(ctx, raw)
+	s.Meter.Label(ctx, raw)
+	s.recordLifecycle(ctx, ws, id, LifecycleReady, trigger)
+}
+
+// failCreate ends a create that failed after its answer: whatever OpenSandbox
+// made of it is terminated, its record reads errored, and its slot, name and
+// policy are given back. Until what it made is gone the record stays creating,
+// so the sweep tries again.
+func (s *Service) failCreate(ctx context.Context, ws, key string, box Sandbox, cause error) {
+	if err := s.terminateCreated(ctx, key, box.ID); err != nil {
+		log.Printf("sandbox: create of %s failed (%v), and terminating what it made failed: %v", box.ID, cause, err)
+		return
+	}
+	failed, err := s.Records.FailSandboxCreate(ctx, ws, box.ID, s.Now().UTC())
+	if err != nil {
+		log.Printf("sandbox: record the failed create of %s (%v): %v", box.ID, cause, err)
+		return
+	}
+	s.dropHolds(ctx, ws, box)
+	s.releaseSlot(ctx, ws, box.ID)
+	if !failed {
+		s.clearCreate(ctx, ws, box.ID) // a terminate ended it during its create
+		return
+	}
+	log.Printf("sandbox: create of %s failed after its answer: %v", box.ID, cause)
+	s.recordLifecycle(ctx, ws, box.ID, LifecycleErrored, TriggerSystem)
+}
+
+// endCreate removes what the create of a sandbox a terminate ended during it
+// made, and then forgets the create.
+func (s *Service) endCreate(ctx context.Context, ws, key string, box Sandbox) {
+	if err := s.terminateCreated(ctx, key, box.ID); err != nil {
+		log.Printf("sandbox: terminate what the create of terminated %s made: %v", box.ID, err)
+		return
+	}
+	s.dropHolds(ctx, ws, box)
+	s.releaseSlot(ctx, ws, box.ID)
+	s.clearCreate(ctx, ws, box.ID)
+}
+
+func (s *Service) clearCreate(ctx context.Context, ws, id string) {
+	if err := s.Records.ClearSandboxCreate(ctx, ws, id); err != nil {
+		log.Printf("sandbox: clear the create of %s: %v", id, err)
+	}
+}
+
+// terminateCreated terminates every object OpenSandbox holds for the sandbox
+// id. A terminate that finds it gone succeeds.
+func (s *Service) terminateCreated(ctx context.Context, key, id string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), egressCleanupTimeout)
+	defer cancel()
+	rows, err := s.Client.ListByMetadata(ctx, key, map[string]string{metadataPublicID: id})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Metadata[metadataPublicID] != id {
+			continue
+		}
+		if err := s.Client.Terminate(ctx, key, row.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropHolds removes a create's name and an allow-list sandbox's own policy.
+// Each is best effort: a name the create left is pruned with its sandbox, and
+// a policy that selects nothing only takes room.
+func (s *Service) dropHolds(ctx context.Context, ws string, box Sandbox) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), egressCleanupTimeout)
+	defer cancel()
+	if box.Name != nil && s.Names != nil {
+		if err := s.Names.DeleteSandboxName(cleanupCtx, ws, box.ID); err != nil {
+			log.Printf("sandbox: remove name of failed create %s: %v", box.ID, err)
+		}
+	}
+	if box.NetworkPolicy != nil && box.NetworkPolicy.Default == NetworkPolicyAllowList && s.SandboxEgress != nil {
+		if err := s.SandboxEgress.Delete(cleanupCtx, store.SandboxNamespace(ws), box.ID); err != nil {
+			log.Printf("sandbox: remove allow-list policy of failed create %s: %v", box.ID, err)
+		}
+	}
+}
+
+// settleCreates settles the creates of one workspace no replica is waiting
+// for any more, as a bex-api restart leaves them, from the sweep's complete
+// list: a sandbox OpenSandbox lists running is settled, and one that is not
+// running by its record's deadline is failed. A sandbox a terminate ended
+// during its create is terminated once OpenSandbox lists it.
+func (s *Service) settleCreates(ctx context.Context, key store.SandboxTenantKey, rows []osSandbox) {
+	if s.Records == nil {
+		return
+	}
+	ws := key.WorkspaceID
+	records, err := s.Records.CreatingSandboxes(ctx, ws)
+	if err != nil {
+		log.Printf("sandbox: list creates in flight workspace=%s: %v", ws, err)
+		return
+	}
+	if len(records) == 0 {
+		return
+	}
+	listed := make(map[string]osSandbox, len(rows))
+	for _, raw := range rows {
+		if validOwnedSandbox(raw, ws) {
+			listed[canonicalID(raw)] = raw
+		}
+	}
+	now := s.Now()
+	for _, r := range records {
+		box, err := s.recordView(r)
+		if err != nil {
+			log.Printf("sandbox: %v", err)
+			continue
+		}
+		raw, ok := listed[r.SandboxID]
+		due := r.CreatingUntil != nil && !now.Before(*r.CreatingUntil)
+		switch {
+		case r.TerminatedAt != nil:
+			if ok || due {
+				s.endCreate(ctx, ws, key.APIKey, box)
+			}
+		case ok && mapOpenSandboxStatus(raw.Status.State) == StatusRunning:
+			s.settleCreate(ctx, ws, key.APIKey, raw, TriggerSystem)
+		case due:
+			s.failCreate(ctx, ws, key.APIKey, box, fmt.Errorf("not running at the create's deadline %s", r.CreatingUntil.UTC().Format(time.RFC3339)))
+		}
+	}
+}
+
+// creatingSandbox answers a by-id read whose live lookup failed with err for a
+// sandbox whose create answered and that OpenSandbox does not list yet: its
+// record's view, creating. ok is false for any other sandbox, which the
+// caller answers as before.
+func (s *Service) creatingSandbox(ctx context.Context, ws, id string, err error) (box Sandbox, ok bool, _ error) {
+	if s.Records == nil || !errors.Is(err, core.ErrNotFound) {
+		return Sandbox{}, false, nil
+	}
+	r, err := s.Records.GetSandboxRecord(ctx, ws, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return Sandbox{}, false, nil
+	}
+	if err != nil {
+		return Sandbox{}, false, err
+	}
+	if r.CreatingUntil == nil || r.TerminatedAt != nil {
+		return Sandbox{}, false, nil
+	}
+	allowed, err := s.ownerCheck(ctx, ws)(r.Owner)
+	if err != nil || !allowed {
+		return Sandbox{}, false, err
+	}
+	if box, err = s.recordView(r); err != nil {
+		return Sandbox{}, false, err
+	}
+	box.Status = StatusCreating
+	return box, true, nil
+}
+
+// withCreating adds to a list the sandboxes the caller may see whose create
+// answered and that OpenSandbox does not list yet.
+func (s *Service) withCreating(ctx context.Context, ws string, live []Sandbox) ([]Sandbox, error) {
+	if s.Records == nil {
+		return live, nil
+	}
+	records, err := s.Records.CreatingSandboxes(ctx, ws)
+	if err != nil || len(records) == 0 {
+		return live, err
+	}
+	listed := make(map[string]bool, len(live))
+	for _, box := range live {
+		listed[box.ID] = true
+	}
+	visible := s.ownerCheck(ctx, ws)
+	for _, r := range records {
+		if r.TerminatedAt != nil || listed[r.SandboxID] {
+			continue
+		}
+		if ok, err := visible(r.Owner); err != nil {
+			return nil, err
+		} else if !ok {
+			continue
+		}
+		box, err := s.recordView(r)
+		if err != nil {
+			return nil, err
+		}
+		box.Status = StatusCreating
+		live = append(live, box)
+	}
+	return live, nil
+}
+
+// creatingLifecycle is a lifecycle verb on a sandbox whose create answered and
+// that OpenSandbox does not list yet, as on one it lists creating: a
+// terminate ends it, and a suspend or a resume is refused.
+func (s *Service) creatingLifecycle(ctx context.Context, ws string, box Sandbox, phase Status) error {
+	switch phase {
+	case StatusTerminated:
+		at := s.Now().UTC()
+		// The record keeps its create's deadline, so whatever the create makes
+		// is terminated when it returns, or by the sweep (settleCreates).
+		s.writeRecord(ctx, ws, box, &at, nil)
+		s.releaseSlot(ctx, ws, box.ID)
+		s.dropHolds(ctx, ws, box)
+		s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, lifecycleTrigger(ctx))
+		return nil
+	case StatusSuspended:
+		return core.NewConflictError(CodeSandboxNotRunning,
+			fmt.Sprintf("sandbox %s is %s, not running", box.ID, StatusCreating),
+			map[string]any{"id": box.ID, "status": string(StatusCreating)})
+	default:
+		return core.NewConflictError("SANDBOX_LIFECYCLE_CONFLICT",
+			fmt.Sprintf("sandbox %s is %s; wait for it to settle and retry", box.ID, StatusCreating),
+			map[string]any{"id": box.ID, "status": string(StatusCreating)})
+	}
+}
+
+// terminateErrored ends an errored sandbox, one whose create failed after its
+// answer, as terminated: Render's terminate answers 204 from any status.
+func (s *Service) terminateErrored(ctx context.Context, ws string, box Sandbox) {
+	ended, err := s.Records.EndErroredSandbox(ctx, ws, box.ID, s.Now().UTC())
+	if err != nil {
+		log.Printf("sandbox: end errored %s: %v", box.ID, err)
+		return
+	}
+	if ended {
+		s.recordLifecycle(ctx, ws, box.ID, LifecycleTerminated, lifecycleTrigger(ctx))
+	}
+}
+
+// CodeSandboxCreating answers an exec, a file transfer or a connect-token mint
+// whose sandbox is still being created at the end of the request's wait. The
+// create goes on; a retry finds it running.
+const CodeSandboxCreating = "SANDBOX_CREATING"
+
+func sandboxCreatingError(id string, waited time.Duration) error {
+	return core.NewUnavailableError(CodeSandboxCreating,
+		fmt.Sprintf("sandbox %s is still being created after %ds; retry the command in a few seconds", id, int(waited.Seconds())),
+		map[string]any{"id": id, "status": string(StatusCreating)})
+}
+
+// awaitListed is ownedSandbox for a verb that uses the sandbox (an exec, a
+// file transfer, a connect-token mint): a sandbox whose create answered and
+// that OpenSandbox does not list yet is waited for, within the request's
+// resume wait, instead of being not found. A create that fails meanwhile
+// answers what its record says (the caller's endedConflict).
+func (s *Service) awaitListed(ctx context.Context, key, ws, id string) (osSandbox, error) {
+	raw, err := s.ownedSandbox(ctx, key, ws, id)
+	if _, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil || !creating {
+		return raw, cmp.Or(cerr, err)
+	}
+	budget := resumeWait(ctx)
+	poll := s.ResumePoll
+	if poll <= 0 {
+		poll = defaultResumePoll
+	}
+	for waited := time.Duration(0); waited < budget; waited += poll {
+		if err := sleepCtx(ctx, poll); err != nil {
+			return osSandbox{}, err
+		}
+		raw, err = s.ownedSandbox(ctx, key, ws, id)
+		if _, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil || !creating {
+			return raw, cmp.Or(cerr, err)
+		}
+	}
+	return osSandbox{}, sandboxCreatingError(id, budget)
+}

@@ -40,6 +40,15 @@ type SandboxRecord struct {
 	// ExpiresAt is the live sandbox's lifetime deadline (nil: none known),
 	// written at create; SetSandboxExpiry moves it on suspend and resume.
 	ExpiresAt *time.Time
+	// CreatingUntil is set while the sandbox's create is still in flight
+	// (w22/m791): the record answers reads as `creating` until OpenSandbox lists
+	// the sandbox, and a create nothing has settled by then is failed. A record
+	// a terminate ended during its create keeps it until the object that create
+	// may still make is gone.
+	CreatingUntil *time.Time
+	// Errored marks a record whose create failed after its answer: it reads
+	// `errored`, not `terminated`.
+	Errored bool
 }
 
 // RecordSandbox writes a sandbox's record: a live one at create, an ended one
@@ -50,10 +59,81 @@ type SandboxRecord struct {
 // becomes live again.
 func (s *PGStore) RecordSandbox(ctx context.Context, r SandboxRecord) error {
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO sandbox_records (workspace_id, sandbox_id, owner, view, terminated_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO sandbox_records (workspace_id, sandbox_id, owner, view, terminated_at, expires_at, creating_until) VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (workspace_id, sandbox_id) DO UPDATE SET terminated_at = EXCLUDED.terminated_at
-		WHERE sandbox_records.terminated_at IS NULL`, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt)
+		WHERE sandbox_records.terminated_at IS NULL`, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt, r.CreatingUntil)
 	return classify("sandbox record", err)
+}
+
+// SettleSandboxCreate marks a creating record's create as settled: its sandbox
+// runs. It reports whether this call settled it, so the replica that started
+// the create and every replica's sweep can race and only one of them runs
+// what follows a create (w22/m791). A record that is not creating, or that a
+// terminate ended, is unchanged.
+func (s *PGStore) SettleSandboxCreate(ctx context.Context, workspaceID, sandboxID string) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE sandbox_records SET creating_until = NULL
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND creating_until IS NOT NULL AND terminated_at IS NULL`, workspaceID, sandboxID)
+	if err != nil {
+		return false, classify("sandbox record", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// FailSandboxCreate ends a creating record at at as errored: its create failed
+// after its answer. It reports whether this call failed it, as
+// SettleSandboxCreate does.
+func (s *PGStore) FailSandboxCreate(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE sandbox_records SET creating_until = NULL, terminated_at = $3, errored = true
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND creating_until IS NOT NULL AND terminated_at IS NULL`, workspaceID, sandboxID, at)
+	if err != nil {
+		return false, classify("sandbox record", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// ClearSandboxCreate forgets the create of a record a terminate ended during
+// it, once the object that create made is gone or can no longer appear.
+func (s *PGStore) ClearSandboxCreate(ctx context.Context, workspaceID, sandboxID string) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE sandbox_records SET creating_until = NULL
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND creating_until IS NOT NULL AND terminated_at IS NOT NULL`, workspaceID, sandboxID)
+	return classify("sandbox record", err)
+}
+
+// EndErroredSandbox ends an errored record as terminated at at: a terminate of
+// a sandbox whose create failed. It reports whether the record was errored.
+func (s *PGStore) EndErroredSandbox(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE sandbox_records SET errored = false, terminated_at = $3
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND errored`, workspaceID, sandboxID, at)
+	if err != nil {
+		return false, classify("sandbox record", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// CreatingSandboxes are one workspace's records whose create is in flight,
+// those a terminate ended during their create included.
+func (s *PGStore) CreatingSandboxes(ctx context.Context, workspaceID string) ([]SandboxRecord, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT sandbox_id, owner, view, terminated_at, expires_at, creating_until FROM sandbox_records
+		WHERE workspace_id = $1 AND creating_until IS NOT NULL
+		ORDER BY sandbox_id`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SandboxRecord
+	for rows.Next() {
+		r := SandboxRecord{WorkspaceID: workspaceID}
+		if err := rows.Scan(&r.SandboxID, &r.Owner, &r.View, &r.TerminatedAt, &r.ExpiresAt, &r.CreatingUntil); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // SetSandboxExpiry moves a live record's lifetime deadline (nil: none), as a
@@ -69,14 +149,15 @@ func (s *PGStore) SetSandboxExpiry(ctx context.Context, workspaceID, sandboxID s
 // from a complete OpenSandbox list: ones OpenSandbox deleted itself, at their
 // expireTime. A record whose lifetime deadline has passed ended at that
 // deadline (w32/017). Any other is ended at at, but only once it is ten
-// minutes old, as for names: its create may not have reached the list yet.
+// minutes old, as for names: its create may not have reached the list yet. A
+// record whose create is still in flight is the create's to settle or fail.
 func (s *PGStore) EndAbsentSandboxes(ctx context.Context, workspaceID string, live []string, at time.Time) error {
 	if live == nil {
 		live = []string{}
 	}
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE sandbox_records SET terminated_at = LEAST(expires_at, $3)
-		WHERE workspace_id = $1 AND terminated_at IS NULL AND NOT (sandbox_id = ANY($2::text[]))
+		WHERE workspace_id = $1 AND terminated_at IS NULL AND creating_until IS NULL AND NOT (sandbox_id = ANY($2::text[]))
 		  AND (expires_at <= $3 OR created_at < now() - interval '10 minutes')`, workspaceID, live, at)
 	return err
 }
@@ -93,9 +174,9 @@ func (s *PGStore) ExpireSandboxRecords(ctx context.Context, now time.Time) error
 func (s *PGStore) GetSandboxRecord(ctx context.Context, workspaceID, sandboxID string) (SandboxRecord, error) {
 	r := SandboxRecord{WorkspaceID: workspaceID, SandboxID: sandboxID}
 	err := s.Pool.QueryRow(ctx, `
-		SELECT owner, view, terminated_at, expires_at FROM sandbox_records
+		SELECT owner, view, terminated_at, expires_at, creating_until, errored FROM sandbox_records
 		WHERE workspace_id = $1 AND sandbox_id = $2`, workspaceID, sandboxID).
-		Scan(&r.Owner, &r.View, &r.TerminatedAt, &r.ExpiresAt)
+		Scan(&r.Owner, &r.View, &r.TerminatedAt, &r.ExpiresAt, &r.CreatingUntil, &r.Errored)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxRecord{}, ErrNotFound
 	}
@@ -107,20 +188,28 @@ func (s *PGStore) GetSandboxRecord(ctx context.Context, workspaceID, sandboxID s
 func (s *PGStore) EndedSandbox(ctx context.Context, workspaceID, sandboxID string) (SandboxRecord, error) {
 	r := SandboxRecord{WorkspaceID: workspaceID, SandboxID: sandboxID}
 	err := s.Pool.QueryRow(ctx, `
-		SELECT owner, view, terminated_at FROM sandbox_records
+		SELECT owner, view, terminated_at, errored FROM sandbox_records
 		WHERE workspace_id = $1 AND sandbox_id = $2 AND terminated_at IS NOT NULL`, workspaceID, sandboxID).
-		Scan(&r.Owner, &r.View, &r.TerminatedAt)
+		Scan(&r.Owner, &r.View, &r.TerminatedAt, &r.Errored)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxRecord{}, ErrNotFound
 	}
 	return r, err
 }
 
-// EndedSandboxes are one workspace's ended records, most recently ended first.
-func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string) ([]SandboxRecord, error) {
+// EndedSandboxes are one workspace's ended records, most recently ended first;
+// with erroredOnly, only those whose create failed after its answer, which a
+// list shows unless its status filter leaves errored out (w22/m791).
+func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string, erroredOnly bool) ([]SandboxRecord, error) {
+	// Two statements, so the errored read the default list makes on every call
+	// stays on the small partial index sandbox_records_errored.
+	ended := `terminated_at IS NOT NULL`
+	if erroredOnly {
+		ended = `errored`
+	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT sandbox_id, owner, view, terminated_at FROM sandbox_records
-		WHERE workspace_id = $1 AND terminated_at IS NOT NULL
+		SELECT sandbox_id, owner, view, terminated_at, errored FROM sandbox_records
+		WHERE workspace_id = $1 AND `+ended+`
 		ORDER BY terminated_at DESC, sandbox_id`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -129,7 +218,7 @@ func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string) ([]San
 	var out []SandboxRecord
 	for rows.Next() {
 		r := SandboxRecord{WorkspaceID: workspaceID}
-		if err := rows.Scan(&r.SandboxID, &r.Owner, &r.View, &r.TerminatedAt); err != nil {
+		if err := rows.Scan(&r.SandboxID, &r.Owner, &r.View, &r.TerminatedAt, &r.Errored); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -137,12 +226,13 @@ func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string) ([]San
 	return out, rows.Err()
 }
 
-// EndedSandboxWorkspaces are the workspaces holding an ended record of
-// sandboxID: the routing read that lets a by-id verb find an ended sandbox's
-// workspace once OpenSandbox no longer answers for it.
-func (s *PGStore) EndedSandboxWorkspaces(ctx context.Context, sandboxID string) ([]string, error) {
+// RecordedSandboxWorkspaces are the workspaces holding an ended record of
+// sandboxID, or one whose create is still in flight: the routing read that
+// lets a by-id verb find the sandbox's workspace while OpenSandbox does not
+// answer for it, once it ended or before it lists it (w22/m791).
+func (s *PGStore) RecordedSandboxWorkspaces(ctx context.Context, sandboxID string) ([]string, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT workspace_id FROM sandbox_records WHERE sandbox_id = $1 AND terminated_at IS NOT NULL
+		SELECT workspace_id FROM sandbox_records WHERE sandbox_id = $1 AND (terminated_at IS NOT NULL OR creating_until IS NOT NULL)
 		ORDER BY workspace_id`, sandboxID)
 	if err != nil {
 		return nil, err

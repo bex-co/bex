@@ -1,15 +1,15 @@
 # w22 · m791 — A sandbox create answers 201 `creating` at once, as on Render, and the sandbox it started settles whatever the pull takes
 
-**Worker:** worker22 **Goal:** `POST /v1/sandboxes`, GraphQL's create and MCP's create tool answer `201` with the sandbox in `creating` as soon as nothing can refuse it any more, however long its image takes to pull. Today the create waits for the pod inside the 28 s request budget, so a first pull of a large image answers `503` while the sandbox goes on to run, unbound from its group, unnamed, unrecorded and without its own network policy, and a retry makes a second one. **Status:** todo
+**Worker:** worker22 **Goal:** `POST /v1/sandboxes`, GraphQL's create and MCP's create tool answer `201` with the sandbox in `creating` as soon as nothing can refuse it any more, however long its image takes to pull. Today the create waits for the pod inside the 28 s request budget, so a first pull of a large image answers `503` while the sandbox goes on to run, unbound from its group, unnamed, unrecorded and without its own network policy, and a retry makes a second one. **Status:** todo (t001–t004 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Pin what OpenSandbox shows while it creates, and write the asynchronous create into ADR104 and ADR042 D2 | 1h | — |
-| [t002](t002.md) | The create answers `creating` once nothing can refuse it, and a `creating` record answers reads until OpenSandbox lists the sandbox | 2h30m | t001 |
-| [t003](t003.md) | The create that goes on settles: running is bound, named, recorded and metered; a failure reads `errored`; a restart or a terminate mid-create is settled | 2h30m | t002 |
-| [t004](t004.md) | Exec, files and the connect tokens wait for a `creating` sandbox, and the CLI's `--wait` and the SDKs' wait read `running` | 1h30m | t003 |
+| [t001](done/t001.md) | Pin what OpenSandbox shows while it creates, and write the asynchronous create into ADR104 and ADR042 D2 — **DONE** | 1h | — |
+| [t002](done/t002.md) | The create answers `creating` once nothing can refuse it, and a `creating` record answers reads until OpenSandbox lists the sandbox — **DONE** | 2h30m | t001 |
+| [t003](done/t003.md) | The create that goes on settles: running is bound, named, recorded and metered; a failure reads `errored`; a restart or a terminate mid-create is settled — **DONE** | 2h30m | t002 |
+| [t004](done/t004.md) | Exec, files and the connect tokens wait for a `creating` sandbox, and the CLI's `--wait` and the SDKs' wait read `running` — **DONE** | 1h30m | t003 |
 | [t005](t005.md) | Production: a create from an image whose pull takes longer than 28 s answers `201 creating` on REST, GraphQL and MCP | 1h30m | t004 |
 | [t006](t006.md) | Render parity | 45m | t005 |
 | [t007](t007.md) | Simplify | 20m | t006 |
@@ -40,6 +40,15 @@ The note's premise holds.
 - **Reads already have a fallback to build on.** `Get` answers from the sandbox's record when OpenSandbox no longer lists it (`orEnded`, `records.go:155`), and `TestACanceledSDKCreateEndsTheCreatingSandbox` (`sdk_compat_test.go:840`) already terminates a sandbox OpenSandbox lists as `Pending`. What does not exist is a sandbox bex has answered for that OpenSandbox does not list yet.
 - **Exec does not wait for a creating sandbox.** `ensureRunning` (`idle.go:260`) waits for `suspending` and `resuming` (`:295`) but passes `creating` through (`default`), so an exec sent right after an at-once create would reach a pod that is not running. Today that cannot happen through the create, because it returns only once the pod runs.
 - **Agent-session sandboxes keep their synchronous create.** `createAgentSandbox` (`service.go:1280`) calls `createResolved` from the session's own dispatch, which already repeats a create the server did not serve (ADR042 D2, w3/m405). It is outside the request budget and outside this milestone.
+
+## Implementation (t001–t004, 2026-12-05)
+
+The design is [ADR104 § The create answers at once](../../../docs/ADR104-sandbox-render-parity.md#the-create-answers-at-once-w22m791-2026-12-05); ADR042 D2 is amended and ADR018 has a 🚧 row for the create's answer until t005.
+
+- **What OpenSandbox shows while it creates** (t001), read from `opensandbox_server` 0.2.2 and checked against w22/047's production run, not measured on a local stack (none runs a gVisor sandbox pool): the BatchSandbox exists, and is listed `Pending`, before the server starts waiting; the wait fails early only for an unschedulable pod; on its 300 s timeout the server deletes the workload and answers `504 KUBERNETES::POD_READY_TIMEOUT`; a create whose client left goes on.
+- **The create** (t002, t003): everything that can refuse it runs in the request, then the record (`sandbox_records.creating_until`, migration 0371) is written and the answer is `201 creating`. OpenSandbox's create runs on, detached; the record answers reads until OpenSandbox lists the sandbox. The replica that started it, or any replica's idle sweep after a restart, settles it once (`SettleSandboxCreate`): slot, meter from that moment, charge label, `ready`. A failure terminates what OpenSandbox holds, reads `errored` and gives back the slot, name and policy. A terminate during the create ends it, and what the create makes afterwards is terminated.
+- **Using it right away** (t004): exec, file transfers and the connect-token mints wait for a creating sandbox within the resume budget, then answer `503 SANDBOX_CREATING`, or `409 sandbox_not_running` when its create failed.
+- **Kept synchronous:** agent-session creates, and a deployment without sandbox records.
 
 ## Decisions this milestone makes (report each in the result block's `decisions:`)
 

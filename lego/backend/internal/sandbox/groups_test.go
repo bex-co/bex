@@ -195,6 +195,7 @@ func (f *groupFixture) create(t *testing.T, groupID string) (int, string) {
 	return f.do(t, http.MethodPost, "/v1/sandboxes", body)
 }
 
+// mustCreate creates a sandbox in groupID and waits for its create to settle.
 func (f *groupFixture) mustCreate(t *testing.T, groupID string) Sandbox {
 	t.Helper()
 	code, body := f.create(t, groupID)
@@ -202,6 +203,7 @@ func (f *groupFixture) mustCreate(t *testing.T, groupID string) Sandbox {
 	if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {
 		t.Fatalf("create in %q = %d %s", groupID, code, body)
 	}
+	f.settleCreates()
 	return sb
 }
 

@@ -79,6 +79,15 @@ type fakeOpenSandbox struct {
 	// createLost makes a create add its box and then end the connection
 	// before the answer, as replacing the server's pod does (w3/m405).
 	createLost bool
+	// createListed and createReady hold a create as the real server's
+	// synchronous create does while a large image pulls (w22/m791): until
+	// createListed closes OpenSandbox lists nothing, then the box is listed
+	// Pending until createReady closes. readyStatus/readyBody then fail it
+	// instead, deleting the box, as the server does on its pod-ready timeout;
+	// a box a terminate deleted meanwhile fails the same way.
+	createListed, createReady chan struct{}
+	readyStatus               int
+	readyBody                 string
 	// resumeStatus, when set, is what a resume answers instead of accepting it (a
 	// failing runtime).
 	resumeStatus int
@@ -184,9 +193,13 @@ func (f *fakeOpenSandbox) create(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.mu.Lock()
 	delay, status, failure := f.createDelay, f.createStatus, f.createBody
+	listed, ready := f.createListed, f.createReady
 	f.mu.Unlock()
 	if delay > 0 {
 		time.Sleep(delay)
+	}
+	if listed != nil {
+		<-listed
 	}
 	if status != 0 {
 		w.WriteHeader(status)
@@ -199,7 +212,30 @@ func (f *fakeOpenSandbox) create(w http.ResponseWriter, r *http.Request) {
 	f.boxes[id] = &fakeBox{state: "Running", metadata: maps.Clone(body.Metadata), created: time.Now(), image: body.Image.URI, env: maps.Clone(body.Env), entrypoint: slices.Clone(body.Entrypoint)}
 	f.calls = append(f.calls, "create "+id)
 	lost := f.createLost
+	if ready != nil {
+		f.boxes[id].state = "Pending"
+	}
 	f.mu.Unlock()
+	if ready != nil {
+		<-ready
+		f.mu.Lock()
+		box, alive := f.boxes[id]
+		status, failure = f.readyStatus, f.readyBody
+		switch {
+		case !alive:
+			status, failure = http.StatusGatewayTimeout, podReadyTimeoutCode
+		case status != 0:
+			delete(f.boxes, id)
+		default:
+			box.state = "Running"
+		}
+		f.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(failure))
+			return
+		}
+	}
 	if lost {
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err != nil {
@@ -603,9 +639,18 @@ func newIdleFixture(t *testing.T) *idleFixture {
 		Meter:      &Meter{Store: f.meter, Now: func() time.Time { return f.now }},
 		Activity:   f.activity,
 		ResumePoll: time.Millisecond,
+		// A create with a record answers before its pod runs (w22/m791);
+		// settleCreates waits for those.
+		pendingCreates: &sync.WaitGroup{},
 	}
 	f.sweeper = &IdleSuspender{Service: f.svc, Tenants: f.meter}
 	return f
+}
+
+// settleCreates waits for the creates that answered before their pod ran to
+// settle (finishCreate).
+func (f *idleFixture) settleCreates() {
+	f.svc.pendingCreates.Wait()
 }
 
 func (f *idleFixture) dialedStates() []string {

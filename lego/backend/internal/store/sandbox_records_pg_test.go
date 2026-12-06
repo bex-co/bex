@@ -79,7 +79,7 @@ func TestSandboxRecordsPG(t *testing.T) {
 	if err := st.EndAbsentSandboxes(ctx, ws, nil, swept); err != nil {
 		t.Fatal(err)
 	}
-	list, err := st.EndedSandboxes(ctx, ws)
+	list, err := st.EndedSandboxes(ctx, ws, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestSandboxRecordsPG(t *testing.T) {
 	if want := []string{absent, ended, legacy}; !slices.Equal(listed, want) {
 		t.Fatalf("ended records = %v, want %v newest first and not the fresh %s", listed, want, fresh)
 	}
-	if workspaces, err := st.EndedSandboxWorkspaces(ctx, absent); err != nil || !slices.Equal(workspaces, []string{ws}) {
+	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, absent); err != nil || !slices.Equal(workspaces, []string{ws}) {
 		t.Fatalf("ended workspaces of %s = %v (err %v), want [%s]", absent, workspaces, err, ws)
 	}
 
@@ -200,5 +200,117 @@ func TestEndAbsentSandboxesEndsAnExpiredRecordAtItsDeadline(t *testing.T) {
 	}
 	if _, err := st.GetSandboxRecord(ctx, ws, "sbx-nonexistent"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("GetSandboxRecord missing err = %v, want ErrNotFound", err)
+	}
+}
+
+// w22/m791: a record whose create is in flight. It is listed as creating and
+// routes a by-id verb; exactly one of the settle and the failure claims it;
+// the sweep of absent records leaves it alone; a failure reads errored, ended
+// at the failure, in the errored read; a terminate during the create keeps the
+// create until it is cleared; and a terminate of an errored record turns it
+// terminated.
+func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-creates").ID
+	stamp := time.Now().UnixNano()
+	settled, failed, ended := fmt.Sprintf("sbx-s%d", stamp), fmt.Sprintf("sbx-x%d", stamp), fmt.Sprintf("sbx-t%d", stamp)
+	until := time.Now().Add(7 * time.Minute).UTC().Truncate(time.Second)
+	for _, id := range []string{settled, failed, ended} {
+		if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: id, Owner: "usr-1", View: []byte(`{}`), CreatingUntil: &until}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	creating := func() []string {
+		t.Helper()
+		records, err := st.CreatingSandboxes(ctx, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range records {
+			out = append(out, r.SandboxID)
+		}
+		return out
+	}
+	if got, want := creating(), []string{ended, settled, failed}; !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
+		t.Fatalf("creates in flight = %v, want %v", got, want)
+	}
+	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, settled); err != nil || !slices.Equal(workspaces, []string{ws}) {
+		t.Fatalf("routing of a create in flight = %v (err %v), want [%s]", workspaces, err, ws)
+	}
+	// The sweep of absent records leaves a create in flight, however old.
+	if _, err := st.Pool.Exec(ctx, `UPDATE sandbox_records SET created_at = now() - interval '1 hour' WHERE workspace_id = $1`, ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EndAbsentSandboxes(ctx, ws, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.EndedSandbox(ctx, ws, settled); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the absent-record sweep ended a create in flight: %v", err)
+	}
+
+	if ok, err := st.SettleSandboxCreate(ctx, ws, settled); err != nil || !ok {
+		t.Fatalf("settle = %v (err %v), want it claimed", ok, err)
+	}
+	if ok, _ := st.SettleSandboxCreate(ctx, ws, settled); ok {
+		t.Fatal("a second settle claimed the create again")
+	}
+	if ok, _ := st.FailSandboxCreate(ctx, ws, settled, time.Now()); ok {
+		t.Fatal("a failure claimed a settled create")
+	}
+	if r, err := st.GetSandboxRecord(ctx, ws, settled); err != nil || r.CreatingUntil != nil || r.TerminatedAt != nil || r.Errored {
+		t.Fatalf("settled record = %+v (err %v), want live", r, err)
+	}
+
+	at := time.Now().UTC().Truncate(time.Second)
+	if ok, err := st.FailSandboxCreate(ctx, ws, failed, at); err != nil || !ok {
+		t.Fatalf("fail = %v (err %v), want it claimed", ok, err)
+	}
+	if ok, _ := st.SettleSandboxCreate(ctx, ws, failed); ok {
+		t.Fatal("a settle claimed a failed create")
+	}
+	if r, err := st.EndedSandbox(ctx, ws, failed); err != nil || !r.Errored || r.TerminatedAt == nil || !r.TerminatedAt.Equal(at) {
+		t.Fatalf("failed record = %+v (err %v), want errored, ended at %s", r, err, at)
+	}
+
+	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: ended, Owner: "usr-1", View: []byte(`{}`), TerminatedAt: &at}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := st.SettleSandboxCreate(ctx, ws, ended); ok {
+		t.Fatal("a settle claimed a create a terminate ended")
+	}
+	if ok, _ := st.FailSandboxCreate(ctx, ws, ended, at); ok {
+		t.Fatal("a failure claimed a create a terminate ended")
+	}
+	if got := creating(); !slices.Equal(got, []string{ended}) {
+		t.Fatalf("creates in flight = %v, want only the terminated %s until it is cleared", got, ended)
+	}
+	if err := st.ClearSandboxCreate(ctx, ws, ended); err != nil {
+		t.Fatal(err)
+	}
+	if got := creating(); len(got) != 0 {
+		t.Fatalf("creates in flight after the clear = %v", got)
+	}
+	if r, err := st.EndedSandbox(ctx, ws, ended); err != nil || r.Errored {
+		t.Fatalf("terminated record = %+v (err %v), want terminated, not errored", r, err)
+	}
+
+	errored, err := st.EndedSandboxes(ctx, ws, true)
+	if err != nil || len(errored) != 1 || errored[0].SandboxID != failed {
+		t.Fatalf("errored records = %+v (err %v), want only %s", errored, err, failed)
+	}
+	if all, err := st.EndedSandboxes(ctx, ws, false); err != nil || len(all) != 2 {
+		t.Fatalf("ended records = %+v (err %v), want the errored and the terminated", all, err)
+	}
+	later := at.Add(time.Minute)
+	if ok, err := st.EndErroredSandbox(ctx, ws, failed, later); err != nil || !ok {
+		t.Fatalf("terminate of the errored = %v (err %v)", ok, err)
+	}
+	if r, err := st.EndedSandbox(ctx, ws, failed); err != nil || r.Errored || !r.TerminatedAt.Equal(later) {
+		t.Fatalf("terminated errored record = %+v (err %v), want terminated at %s", r, err, later)
+	}
+	if ok, _ := st.EndErroredSandbox(ctx, ws, ended, later); ok {
+		t.Fatal("a terminated record ended again as errored")
 	}
 }

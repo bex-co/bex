@@ -594,10 +594,63 @@ func (s *conformSandboxStore) EndedSandbox(_ context.Context, ws, sandboxID stri
 	}
 	return store.SandboxRecord{}, store.ErrNotFound
 }
-func (s *conformSandboxStore) EndedSandboxes(context.Context, string) ([]store.SandboxRecord, error) {
+func (s *conformSandboxStore) EndedSandboxes(context.Context, string, bool) ([]store.SandboxRecord, error) {
 	return nil, nil
 }
-func (s *conformSandboxStore) EndedSandboxWorkspaces(context.Context, string) ([]string, error) {
+func (s *conformSandboxStore) GetSandboxRecord(_ context.Context, ws, sandboxID string) (store.SandboxRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.records[sandboxID]; ok && r.WorkspaceID == ws {
+		return r, nil
+	}
+	return store.SandboxRecord{}, store.ErrNotFound
+}
+func (s *conformSandboxStore) CreatingSandboxes(_ context.Context, ws string) ([]store.SandboxRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.SandboxRecord
+	for _, r := range s.records {
+		if r.WorkspaceID == ws && r.CreatingUntil != nil {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// settleCreate applies one of the create's claims: a record still creating
+// and not ended takes change and reports true.
+func (s *conformSandboxStore) settleCreate(ws, sandboxID string, change func(*store.SandboxRecord)) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[sandboxID]
+	if !ok || r.WorkspaceID != ws || r.CreatingUntil == nil || r.TerminatedAt != nil {
+		return false
+	}
+	change(&r)
+	s.records[sandboxID] = r
+	return true
+}
+func (s *conformSandboxStore) SettleSandboxCreate(_ context.Context, ws, sandboxID string) (bool, error) {
+	return s.settleCreate(ws, sandboxID, func(r *store.SandboxRecord) { r.CreatingUntil = nil }), nil
+}
+func (s *conformSandboxStore) FailSandboxCreate(_ context.Context, ws, sandboxID string, at time.Time) (bool, error) {
+	return s.settleCreate(ws, sandboxID, func(r *store.SandboxRecord) {
+		r.CreatingUntil, r.TerminatedAt, r.Errored = nil, &at, true
+	}), nil
+}
+func (s *conformSandboxStore) ClearSandboxCreate(_ context.Context, _, sandboxID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.records[sandboxID]; ok && r.TerminatedAt != nil {
+		r.CreatingUntil = nil
+		s.records[sandboxID] = r
+	}
+	return nil
+}
+func (s *conformSandboxStore) EndErroredSandbox(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+func (s *conformSandboxStore) RecordedSandboxWorkspaces(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 

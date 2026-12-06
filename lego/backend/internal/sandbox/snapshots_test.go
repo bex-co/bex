@@ -107,6 +107,7 @@ func (f *snapshotFixture) sandbox(t *testing.T, fields string) Sandbox {
 	if err := json.Unmarshal([]byte(out), &sb); code != http.StatusCreated || err != nil {
 		t.Fatalf("create %s = %d %s", body, code, out)
 	}
+	f.settleCreates()
 	return sb
 }
 

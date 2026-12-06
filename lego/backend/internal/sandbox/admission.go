@@ -37,8 +37,9 @@ import (
 
 const (
 	// createLease is how long the slot reserved before a create stays counted
-	// while the sandbox is not yet visible in OpenSandbox's list. It outlasts the
-	// synchronous create (NewClient's 330 s ceiling).
+	// while the sandbox is not yet visible in OpenSandbox's list, and how long a
+	// create that answered may run before the sweep fails it (settleCreates). It
+	// outlasts OpenSandbox's synchronous create (NewClient's 330 s ceiling).
 	createLease = 7 * time.Minute
 	// settleLease covers the lag between OpenSandbox accepting a create or a
 	// resume and its list showing the sandbox active. It only matters for a
@@ -323,9 +324,10 @@ func (s *Service) releaseSlot(ctx context.Context, workspace, sandboxID string) 
 	})
 }
 
-// releaseFailedCreate gives back the slot of a create that failed. A timeout
-// waiting for the pod leaves the slot (and its binding) alone: the sandbox may
-// still come up, and it must then count in the group it was created in.
+// releaseFailedCreate gives back the slot of a create that failed within its
+// request (createNow, a deployment without sandbox records). A timeout waiting
+// for the pod leaves the slot (and its binding) alone: the sandbox may still
+// come up, and it must then count in the group it was created in.
 func (s *Service) releaseFailedCreate(ctx context.Context, workspace, sandboxID string, err error) {
 	if IsCapacityLimit(err) || IsStartFailure(err) {
 		return

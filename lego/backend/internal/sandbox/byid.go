@@ -77,7 +77,7 @@ func (s *Service) endedSandboxOwner(ctx context.Context, id string, members []st
 	if s.Records == nil {
 		return nil, nil
 	}
-	holders, err := s.Records.EndedSandboxWorkspaces(ctx, id)
+	holders, err := s.Records.RecordedSandboxWorkspaces(ctx, id)
 	if err != nil {
 		return nil, err
 	}

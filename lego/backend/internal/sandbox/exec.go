@@ -390,7 +390,7 @@ func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID, c
 	if err != nil {
 		return "", osSandbox{}, err
 	}
-	raw, err := s.ownedSandbox(ctx, key, ws, sandboxID)
+	raw, err := s.awaitListed(ctx, key, ws, sandboxID)
 	if err != nil {
 		return "", osSandbox{}, s.endedConflict(ctx, ws, sandboxID, err)
 	}

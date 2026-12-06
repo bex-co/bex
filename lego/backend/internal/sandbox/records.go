@@ -38,9 +38,16 @@ type RecordStore interface {
 	SetSandboxExpiry(ctx context.Context, workspaceID, sandboxID string, expiresAt *time.Time) error
 	EndAbsentSandboxes(ctx context.Context, workspaceID string, live []string, at time.Time) error
 	ExpireSandboxRecords(ctx context.Context, now time.Time) error
+	GetSandboxRecord(ctx context.Context, workspaceID, sandboxID string) (store.SandboxRecord, error)
 	EndedSandbox(ctx context.Context, workspaceID, sandboxID string) (store.SandboxRecord, error)
-	EndedSandboxes(ctx context.Context, workspaceID string) ([]store.SandboxRecord, error)
-	EndedSandboxWorkspaces(ctx context.Context, sandboxID string) ([]string, error)
+	EndedSandboxes(ctx context.Context, workspaceID string, erroredOnly bool) ([]store.SandboxRecord, error)
+	RecordedSandboxWorkspaces(ctx context.Context, sandboxID string) ([]string, error)
+	// The asynchronous create (w22/m791, creating.go).
+	CreatingSandboxes(ctx context.Context, workspaceID string) ([]store.SandboxRecord, error)
+	SettleSandboxCreate(ctx context.Context, workspaceID, sandboxID string) (bool, error)
+	FailSandboxCreate(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error)
+	ClearSandboxCreate(ctx context.Context, workspaceID, sandboxID string) error
+	EndErroredSandbox(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error)
 }
 
 // CodeSandboxNotRunning is the 409 a connect-token mint (and the exec and file
@@ -74,17 +81,28 @@ func endedLive(raw osSandbox) bool {
 	return raw.Status.State != "" && (status == StatusTerminated || status == StatusErrored)
 }
 
-// recordLive writes a created sandbox's record with its lifetime deadline,
-// createdAt + timeoutSeconds (none for a sandbox without a timeout). Best
-// effort, like recordEnded: a failed write only means the sandbox reads
-// not-found once it ends.
-func (s *Service) recordLive(ctx context.Context, ws string, box Sandbox) {
+// recordCreating writes the record of a sandbox whose create answered before
+// its pod runs (w22/m791): its creating view, its lifetime deadline,
+// createdAt + timeoutSeconds (none for a sandbox without a timeout), and until
+// when its create may run. Unlike the other record writes it fails the
+// create: the record is what answers for the sandbox until OpenSandbox lists
+// it, and what settles it if this replica stops.
+func (s *Service) recordCreating(ctx context.Context, ws string, box Sandbox) error {
+	view, err := json.Marshal(box)
+	if err != nil {
+		return fmt.Errorf("encode sandbox record %s: %w", box.ID, err)
+	}
 	var expiresAt *time.Time
 	if box.CreatedAt != nil && box.TimeoutSeconds > 0 {
 		at := box.CreatedAt.Add(time.Duration(box.TimeoutSeconds) * time.Second).UTC()
 		expiresAt = &at
 	}
-	s.writeRecord(ctx, ws, box, nil, expiresAt)
+	until := s.Now().Add(createLease).UTC()
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordWriteTimeout)
+	defer cancel()
+	return s.Records.RecordSandbox(writeCtx, store.SandboxRecord{
+		WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, ExpiresAt: expiresAt, CreatingUntil: &until,
+	})
 }
 
 // recordExpiry moves a live sandbox's recorded lifetime deadline, as a suspend
@@ -174,12 +192,12 @@ func (s *Service) endedConflict(ctx context.Context, ws, id string, err error) e
 }
 
 // endedSandboxes are ws's ended sandboxes the caller may see, less any id the
-// live list still holds.
-func (s *Service) endedSandboxes(ctx context.Context, ws string, live []Sandbox) ([]Sandbox, error) {
+// live list still holds; with erroredOnly, only the errored ones.
+func (s *Service) endedSandboxes(ctx context.Context, ws string, live []Sandbox, erroredOnly bool) ([]Sandbox, error) {
 	if s.Records == nil {
 		return nil, nil
 	}
-	records, err := s.Records.EndedSandboxes(ctx, ws)
+	records, err := s.Records.EndedSandboxes(ctx, ws, erroredOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -207,19 +225,35 @@ func (s *Service) endedSandboxes(ctx context.Context, ws string, live []Sandbox)
 	return out, nil
 }
 
-// endedView is an ended record as Render reads it. Its region is the one a
-// live sandbox reads, not the one saved at create, so it agrees with its group.
+// endedView is an ended record as Render reads it: terminated with its
+// terminatedAt, or errored when its create failed after its answer (w22/m791).
+// Its region is the one a live sandbox reads, not the one saved at create, so
+// it agrees with its group.
 func (s *Service) endedView(r store.SandboxRecord) (Sandbox, error) {
-	var box Sandbox
-	if err := json.Unmarshal(r.View, &box); err != nil {
-		return Sandbox{}, fmt.Errorf("read sandbox record %s: %w", r.SandboxID, err)
+	box, err := s.recordView(r)
+	if err != nil {
+		return Sandbox{}, err
 	}
-	box.Status, box.Region = StatusTerminated, s.region()
+	if r.Errored {
+		box.Status = StatusErrored
+		return box, nil
+	}
+	box.Status = StatusTerminated
 	if r.TerminatedAt != nil {
 		// In UTC, as Render writes it ("…Z") and the SDKs' SandboxEndedError
 		// repeats it, whatever the host's zone the database read used.
 		at := r.TerminatedAt.UTC()
 		box.TerminatedAt = &at
 	}
+	return box, nil
+}
+
+// recordView is the view a record saved, in the region a live sandbox reads.
+func (s *Service) recordView(r store.SandboxRecord) (Sandbox, error) {
+	var box Sandbox
+	if err := json.Unmarshal(r.View, &box); err != nil {
+		return Sandbox{}, fmt.Errorf("read sandbox record %s: %w", r.SandboxID, err)
+	}
+	box.Region = s.region()
 	return box, nil
 }

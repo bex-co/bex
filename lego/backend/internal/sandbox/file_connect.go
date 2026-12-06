@@ -138,7 +138,7 @@ func (s *Service) authorizeFileTarget(ctx context.Context, verb string, req File
 	if err != nil {
 		return "", osSandbox{}, err
 	}
-	raw, err := s.ownedSandbox(ctx, key, ws, req.SandboxID)
+	raw, err := s.awaitListed(ctx, key, ws, req.SandboxID)
 	if err != nil {
 		return "", osSandbox{}, s.endedConflict(ctx, ws, req.SandboxID, err)
 	}

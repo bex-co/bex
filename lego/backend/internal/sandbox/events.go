@@ -121,8 +121,9 @@ func (s *Service) recordLifecycle(ctx context.Context, ws, sandboxID, lifecycleT
 	s.writeLifecycle(ctx, store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: sandboxID, LifecycleType: lifecycleType, Trigger: trigger, At: s.Now()})
 }
 
-// recordCreated records a created sandbox's first two events: created, with
-// who started it, and ready, since a create answers once the sandbox runs.
+// recordCreated records a created sandbox's created event, with who started
+// it, and its ready event when it already runs. A create that answers before
+// its sandbox runs records ready when it settles (settleCreated).
 func (s *Service) recordCreated(ctx context.Context, ws string, box Sandbox) {
 	created := store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: box.ID, LifecycleType: LifecycleCreated, Trigger: lifecycleTrigger(ctx), At: s.Now()}
 	if box.CreatedAt != nil {

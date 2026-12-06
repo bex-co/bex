@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -255,6 +256,9 @@ type Service struct {
 	MaxStorageBytes int64
 	// UserIDs shows an execution's caller as its Render usr- id.
 	UserIDs core.UserIDLookup
+	// pendingCreates, when set, counts the creates still running after their
+	// answer (finishCreate), so a test can wait for them; nil counts nothing.
+	pendingCreates *sync.WaitGroup
 	// ResumePoll and ActivityHeartbeat override the wake-on-exec poll interval
 	// and the open-stream activity heartbeat; zero uses the defaults.
 	ResumePoll        time.Duration
@@ -849,18 +853,24 @@ func sandboxFromOpenSandbox(raw osSandbox, workspace string) Sandbox {
 }
 
 // Create authorizes, resolves the template, and starts a sandbox scoped to the
-// caller's workspace.
+// caller's workspace. It answers the sandbox `creating` once nothing can refuse
+// it any more, as Render's create does, and the create goes on after the
+// answer (creating.go, w22/m791).
 func (s *Service) Create(ctx context.Context, req CreateRequest) (Sandbox, error) {
 	started := s.Now()
-	box, err := s.create(ctx, req)
+	box, err := s.create(ctx, req, started)
 	// Measured here rather than in createResolved so agent-session sandboxes,
 	// which enter through their own dispatch path, stay out of this surface's
-	// signal (see Metrics).
-	s.Metrics.observeCreate(err, s.Now().Sub(started))
+	// signal (see Metrics). A create that starts its sandbox is measured when
+	// the pod's start ends (createNow, finishCreate), however long after the
+	// answer that is.
+	if err != nil {
+		s.Metrics.observeCreate(err, s.Now().Sub(started))
+	}
 	return box, err
 }
 
-func (s *Service) create(ctx context.Context, req CreateRequest) (Sandbox, error) {
+func (s *Service) create(ctx context.Context, req CreateRequest, started time.Time) (Sandbox, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return Sandbox{}, err
@@ -948,77 +958,16 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (Sandbox, error
 	if err != nil {
 		return Sandbox{}, err
 	}
-	box, err := s.launch(ctx, req, ws, publicID, group.ID, name, tmpl, plan, timeout, idle, policy)
+	p, err := s.prepareCreate(ctx, req, ws, publicID, group.ID, name, tmpl, plan, timeout, idle, policy)
 	if err != nil {
-		s.releaseFailedCreate(ctx, ws, publicID, err)
+		s.releaseSlot(ctx, ws, publicID)
 		return Sandbox{}, err
 	}
-	s.settleSlot(ctx, ws, publicID)
-	box.SandboxGroupID = group.ID
-	s.recordLive(ctx, ws, box)
-	s.recordCreated(ctx, ws, box)
-	s.snapshotUsed(ctx, restored)
-	s.ObserveProductActivity(ctx, core.ProductActivity{WorkspaceID: ws, ResourceID: publicID, ResourceType: "sandbox", EventType: "created"})
-	return box, nil
-}
-
-// launch records the sandbox's name, then creates it under the public id.
-func (s *Service) launch(ctx context.Context, req CreateRequest, ws, publicID, groupID, name string, tmpl Template, plan Plan, timeout, idle int, policy *NetworkPolicy) (Sandbox, error) {
-	if req.Name != "" {
-		// Written first, under the id about to be created, so a listed sandbox
-		// never appears without its name; a failed create removes it.
-		if err := s.Names.SetSandboxName(ctx, ws, publicID, req.Name); err != nil {
-			return Sandbox{}, err
-		}
-		box, err := s.createWithID(ctx, ws, publicID, groupID, name, tmpl, plan, timeout, idle, policy, req.Env)
-		if err != nil {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), egressCleanupTimeout)
-			defer cancel()
-			if cleanupErr := s.Names.DeleteSandboxName(cleanupCtx, ws, publicID); cleanupErr != nil {
-				log.Printf("sandbox: remove name of failed create %s: %v", publicID, cleanupErr)
-			}
-			return Sandbox{}, err
-		}
-		box.Name = &req.Name
-		return box, nil
+	p.restored, p.started = restored, started
+	if s.Records == nil {
+		return s.createNow(ctx, p)
 	}
-	return s.createWithID(ctx, ws, publicID, groupID, name, tmpl, plan, timeout, idle, policy, req.Env)
-}
-
-// createWithID creates the sandbox under the public id bex minted for it.
-func (s *Service) createWithID(ctx context.Context, ws, publicID, groupID, name string, tmpl Template, plan Plan, timeout, idle int, policy *NetworkPolicy, env map[string]string) (Sandbox, error) {
-	extra := map[string]string{
-		metadataPublicID:    publicID,
-		metadataIdleTimeout: strconv.Itoa(idle),
-		metadataEgress:      string(policy.Default),
-	}
-	if groupID != "" {
-		extra[metadataSandboxGroup] = groupID
-	}
-	tmpl.Entrypoint, env = s.Broker.Inject(ctx, policy, tmpl, env)
-	if policy.Default != NetworkPolicyAllowList {
-		return s.createResolved(ctx, ws, name, tmpl, plan, timeout, policy, env, extra, nil)
-	}
-	// An allow-list's per-sandbox policy exists before the Pod does, so the Pod
-	// is never selected by anything looser than its own rules.
-	if s.SandboxEgress == nil {
-		return Sandbox{}, fmt.Errorf("%w: sandbox allow-list network policies are not configured", core.ErrSandboxesUnavailable)
-	}
-	namespace := store.SandboxNamespace(ws)
-	if err := s.SandboxEgress.Apply(ctx, namespace, publicID, ruleDomains(policy.Rules)); err != nil {
-		return Sandbox{}, err
-	}
-	box, err := s.createResolved(ctx, ws, name, tmpl, plan, timeout, policy, env, extra, nil)
-	if err != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), egressCleanupTimeout)
-		defer cancel()
-		if cleanupErr := s.SandboxEgress.Delete(cleanupCtx, namespace, publicID); cleanupErr != nil {
-			log.Printf("sandbox: remove allow-list policy of failed create %s: %v", publicID, cleanupErr)
-		}
-		return Sandbox{}, err
-	}
-	box.NetworkPolicy = policy
-	return box, nil
+	return s.answerCreate(ctx, p)
 }
 
 // maxConcurrentRuleReads bounds a list's parallel policy reads against the
@@ -1042,28 +991,58 @@ func (s *Service) withRules(ctx context.Context, workspace string, box Sandbox) 
 }
 
 // createResolved starts a sandbox whose timeout is already resolved in
-// Render's semantics (0 = no timeout; see resolveTimeout). poolFull, when set,
-// is called once while the create waits, as soon as its pod is seen waiting
-// for room on the sandbox pool.
+// Render's semantics (0 = no timeout; see resolveTimeout) and waits for its
+// pod: an agent session's sandbox, whose dispatch runs outside any request
+// budget and repeats a create the runtime did not serve (ADR042 D2). poolFull,
+// when set, is called once while the create waits, as soon as its pod is seen
+// waiting for room on the sandbox pool.
 func (s *Service) createResolved(ctx context.Context, workspace, template string, tmpl Template, plan Plan, timeout int, policy *NetworkPolicy, env, extraMetadata map[string]string, poolFull func()) (Sandbox, error) {
+	spec, err := s.resolveCreate(ctx, workspace, template, tmpl, plan, timeout, policy, env, extraMetadata)
+	if err != nil {
+		return Sandbox{}, err
+	}
+	raw, err := s.startSandbox(ctx, workspace, spec, poolFull)
+	if err != nil {
+		return Sandbox{}, err
+	}
+	s.Meter.Observe(ctx, raw)
+	s.Meter.Label(ctx, raw)
+	return s.sandboxView(raw, workspace), nil
+}
+
+// createSpec is a create every check has passed: what OpenSandbox is asked
+// for, under the workspace's tenant key.
+type createSpec struct {
+	key, image string
+	cpu, mem   string
+	entrypoint []string
+	limits     osResourceLimits
+	// timeout is the lifetime in Render's semantics (resolveTimeout).
+	timeout       int
+	env, metadata map[string]string
+}
+
+// resolveCreate applies the payment and billing gates and builds the create's
+// request. Its metadata carries the sandbox's creation time.
+func (s *Service) resolveCreate(ctx context.Context, workspace, template string, tmpl Template, plan Plan, timeout int, policy *NetworkPolicy, env, extraMetadata map[string]string) (createSpec, error) {
 	cpu, mem := tmpl.limits()
 	weight, err := computeWeightMilli(cpu, mem)
 	if err != nil {
-		return Sandbox{}, fmt.Errorf("sandbox template resources: %w", err)
+		return createSpec{}, fmt.Errorf("sandbox template resources: %w", err)
 	}
 	if err := s.RequirePaymentMethod(ctx, workspace); err != nil {
-		return Sandbox{}, err
+		return createSpec{}, err
 	}
 	// codex #6: enforce the billing lifecycle gate — a delinquent/enforced
 	// workspace must not start new sandbox compute, not just lack a payment method.
 	if err := s.RequireBillingMutation(ctx, workspace); err != nil {
-		return Sandbox{}, err
+		return createSpec{}, err
 	}
 	key := ""
 	if s.Keys != nil {
 		key, err = s.Keys.WorkspaceKey(ctx, workspace)
 		if err != nil {
-			return Sandbox{}, err
+			return createSpec{}, err
 		}
 	}
 	entry := tmpl.Entrypoint
@@ -1080,33 +1059,53 @@ func (s *Service) createResolved(ctx context.Context, workspace, template string
 		maps.Copy(merged, env)
 		env = merged
 	}
-	limits := osResourceLimits{CPU: cpu, Memory: mem, EphemeralStorage: tmpl.EphemeralStorage}
-	watch := s.watchStart(ctx, workspace, startSelector(metadata), poolFull)
-	raw, err := s.Client.Create(ctx, key, tmpl.Image, entry, limits, openSandboxTimeout(timeout), env, metadata)
+	return createSpec{
+		key: key, image: tmpl.Image, cpu: cpu, mem: mem, entrypoint: entry,
+		limits:  osResourceLimits{CPU: cpu, Memory: mem, EphemeralStorage: tmpl.EphemeralStorage},
+		timeout: timeout, env: env, metadata: metadata,
+	}, nil
+}
+
+// startSandbox sends the create to OpenSandbox, whose create answers once the
+// pod runs, and names the cause of a pod that did not become ready in time.
+func (s *Service) startSandbox(ctx context.Context, workspace string, spec createSpec, poolFull func()) (osSandbox, error) {
+	watch := s.watchStart(ctx, workspace, startSelector(spec.metadata), poolFull)
+	raw, err := s.Client.Create(ctx, spec.key, spec.image, spec.entrypoint, spec.limits, openSandboxTimeout(spec.timeout), spec.env, spec.metadata)
 	if err != nil {
 		if errors.Is(err, errPodReadyTimeout) {
-			return Sandbox{}, s.podReadyTimeoutError(ctx, key, workspace, cpu, mem, watch.cause(ctx))
+			return osSandbox{}, s.podReadyTimeoutError(ctx, spec.key, workspace, spec.cpu, spec.mem, watch.cause(ctx))
 		}
 		watch.end()
-		return Sandbox{}, err
+		return osSandbox{}, err
 	}
 	watch.end()
+	return spec.filled(raw), nil
+}
+
+// filled is raw, OpenSandbox's answer for the sandbox, with the values bex
+// sent. The create response is informational; use the exact server-bound
+// values even when an OpenSandbox version omits or partially echoes metadata.
+// Durable list/get authorization still reads the separately persisted
+// upstream copy.
+func (spec createSpec) filled(raw osSandbox) osSandbox {
 	if raw.Metadata == nil {
-		raw.Metadata = make(map[string]string, len(metadata))
+		raw.Metadata = make(map[string]string, len(spec.metadata))
 	}
-	// The create response is informational; use the exact server-bound values
-	// even when an OpenSandbox version omits or partially echoes metadata. Durable
-	// list/get authorization still reads the separately persisted upstream copy.
-	for key, value := range metadata {
+	for key, value := range spec.metadata {
 		raw.Metadata[key] = value
 	}
 	if raw.Image.URI == "" {
-		raw.Image.URI = tmpl.Image
+		raw.Image.URI = spec.image
 	}
-	raw.Created = metadataMicroTime(metadata[metadataCreatedAt])
-	s.Meter.Observe(ctx, raw)
-	s.Meter.Label(ctx, raw)
-	return s.sandboxView(raw, workspace), nil
+	raw.Created = metadataMicroTime(spec.metadata[metadataCreatedAt])
+	return raw
+}
+
+// pending is the sandbox as OpenSandbox lists it while its pod starts.
+func (spec createSpec) pending() osSandbox {
+	raw := spec.filled(osSandbox{})
+	raw.Status.State = "Pending"
+	return raw
 }
 
 // AgentSessionLifecycle is intentionally separate from Service's public API
@@ -1751,6 +1750,9 @@ func (s *Service) list(ctx context.Context, rules bool) ([]Sandbox, error) {
 			return nil, err
 		}
 	}
+	if out, err = s.withCreating(ctx, ws, out); err != nil {
+		return nil, err
+	}
 	named, err := s.withNames(ctx, ws, out)
 	if err != nil {
 		return nil, err
@@ -1868,8 +1870,11 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 	if err != nil {
 		return nil, err
 	}
-	if want[StatusTerminated] {
-		endedBoxes, err := s.endedSandboxes(ctx, s.WorkspaceOrDefault(ctx), out)
+	// A sandbox whose create failed after its answer reads errored from its
+	// record, in the default list as in status=errored (w22/m791); a terminated
+	// one only when the filter names it.
+	if want[StatusTerminated] || want[StatusErrored] || len(want) == 0 {
+		endedBoxes, err := s.endedSandboxes(ctx, s.WorkspaceOrDefault(ctx), out, !want[StatusTerminated])
 		if err != nil {
 			return nil, err
 		}
@@ -1929,6 +1934,9 @@ func (s *Service) Get(ctx context.Context, id string) (Sandbox, error) {
 	ws := s.WorkspaceOrDefault(ctx)
 	raw, err := s.ownedSandbox(ctx, key, ws, id)
 	if err != nil {
+		if box, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil || creating {
+			return box, cerr
+		}
 		return s.orEnded(ctx, ws, id, err)
 	}
 	box, err := s.withRules(ctx, ws, s.sandboxView(raw, ws))
@@ -2020,12 +2028,22 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 	ws := s.WorkspaceOrDefault(ctx)
 	raw, err := s.ownedSandbox(ctx, key, ws, id)
 	if err != nil {
+		if box, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil {
+			return cerr
+		} else if creating {
+			return s.creatingLifecycle(ctx, ws, box, phase)
+		}
 		box, endedErr := s.orEnded(ctx, ws, id, err)
 		switch {
 		case endedErr != nil:
 			return endedErr
 		case phase == StatusTerminated:
-			return nil // Render: terminate is idempotent, 204 from any state
+			// Render: terminate is idempotent, 204 from any state; an errored
+			// sandbox reads terminated from then on.
+			if box.Status == StatusErrored {
+				s.terminateErrored(ctx, ws, box)
+			}
+			return nil
 		default:
 			return sandboxEndedError(box)
 		}

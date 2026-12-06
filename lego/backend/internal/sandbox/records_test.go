@@ -35,7 +35,7 @@ import (
 
 // fakeRecords is an in-memory RecordStore holding the ended records the paths
 // under test write; the store's own semantics are pinned on Postgres
-// (TestSandboxRecordsPG).
+// (TestSandboxRecordsPG). It holds no create in flight.
 type fakeRecords struct {
 	mu    sync.Mutex
 	ended map[string]store.SandboxRecord
@@ -61,10 +61,26 @@ func (f *fakeRecords) ExpireSandboxRecords(context.Context, time.Time) error { r
 func (f *fakeRecords) EndedSandbox(context.Context, string, string) (store.SandboxRecord, error) {
 	return store.SandboxRecord{}, store.ErrNotFound
 }
-func (f *fakeRecords) EndedSandboxes(context.Context, string) ([]store.SandboxRecord, error) {
+func (f *fakeRecords) EndedSandboxes(context.Context, string, bool) ([]store.SandboxRecord, error) {
 	return nil, nil
 }
-func (f *fakeRecords) EndedSandboxWorkspaces(context.Context, string) ([]string, error) {
+func (f *fakeRecords) GetSandboxRecord(context.Context, string, string) (store.SandboxRecord, error) {
+	return store.SandboxRecord{}, store.ErrNotFound
+}
+func (f *fakeRecords) CreatingSandboxes(context.Context, string) ([]store.SandboxRecord, error) {
+	return nil, nil
+}
+func (f *fakeRecords) SettleSandboxCreate(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func (f *fakeRecords) FailSandboxCreate(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+func (f *fakeRecords) ClearSandboxCreate(context.Context, string, string) error { return nil }
+func (f *fakeRecords) EndErroredSandbox(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+func (f *fakeRecords) RecordedSandboxWorkspaces(context.Context, string) ([]string, error) {
 	return nil, nil
 }
 

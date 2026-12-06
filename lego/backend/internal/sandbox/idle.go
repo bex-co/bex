@@ -253,10 +253,13 @@ func (s *Service) holdActive(ctx context.Context, ws string, raw osSandbox) func
 // ensureRunning is wake-on-exec. It records the interaction, then makes sure
 // the sandbox is running before an exec or file transfer is served: a
 // suspended sandbox is resumed and the request blocks (within its resume
-// wait) until OpenSandbox reports it running. A sandbox the idle sweeper has
-// just claimed is waited for and resumed too, so a command never lands in a
-// sandbox that is being paused. Other states (creating, errored, terminated)
-// pass through unchanged for the gateway to answer as before.
+// wait) until OpenSandbox reports it running. A sandbox still being created,
+// as one is right after its create answers (w22/m791), is waited for the same
+// way, and one whose create fails meanwhile answers as an ended sandbox does.
+// A sandbox the idle sweeper has just claimed is waited for and resumed too,
+// so a command never lands in a sandbox that is being paused. Other states
+// (errored, terminated) pass through unchanged for the gateway to answer as
+// before.
 func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandbox) (osSandbox, error) {
 	if !idleTracked(raw) {
 		return raw, nil
@@ -271,7 +274,7 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 	noWait, _ := ctx.Value(noResumeWaitKey{}).(bool)
 	beat, _ := ctx.Value(resumeHeartbeatKey{}).(func())
 	var lastResume time.Time
-	resumed := false
+	resumed, creating := false, false
 	for {
 		now := s.Now()
 		switch mapOpenSandboxStatus(raw.Status.State) {
@@ -292,11 +295,16 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 				}
 				lastResume, resumed, claimed = now, true, nil
 			}
+		case StatusCreating:
+			creating = true
 		case StatusSuspending, StatusResuming:
 			// In flight; poll until it settles.
 		case StatusErrored:
 			if resumed {
 				return raw, sandboxResumeFailedError(canonicalID(raw))
+			}
+			if creating {
+				return raw, sandboxEndedError(s.sandboxView(raw, ws))
 			}
 			return raw, nil
 		default:
@@ -306,6 +314,9 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 			return raw, nil
 		}
 		if !now.Before(deadline) {
+			if creating {
+				return raw, sandboxCreatingError(canonicalID(raw), budget)
+			}
 			return raw, sandboxResumingError(canonicalID(raw), budget)
 		}
 		if beat != nil {
@@ -317,7 +328,13 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 		next, err := s.Client.Get(ctx, key, raw.ID)
 		if err != nil {
 			if errors.Is(err, errOpenSandboxNotFound) {
-				return raw, sandboxNotFound(canonicalID(raw))
+				// A create that failed meanwhile reads errored once its record
+				// says so.
+				id := canonicalID(raw)
+				if _, err := s.awaitListed(ctx, key, ws, id); err != nil {
+					return raw, s.endedConflict(ctx, ws, id, err)
+				}
+				return raw, sandboxNotFound(id)
 			}
 			return raw, err
 		}
@@ -473,6 +490,8 @@ func (w *IdleSuspender) sweepWorkspace(ctx context.Context, key store.SandboxTen
 	for _, raw := range rows {
 		public = append(public, canonicalID(raw))
 	}
+	// Creates no replica waits for any more (a bex-api restart) settle here.
+	s.settleCreates(ctx, key, rows)
 	if s.Records != nil {
 		// A recorded sandbox OpenSandbox stopped listing ended on its own, at
 		// its expireTime (w3/m318).
