@@ -648,6 +648,9 @@ func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string)
 // or publish directory the checkout did not hold (appv1alpha1.PublishOutput).
 // A clone still running, one that failed on the tenant's source (a branch or
 // commit it could not fetch among them) and a cancel say nothing about it.
+// An update failure before the clone checked out (infrastructure that killed
+// the publish first) recorded no checkout moment, and the log must not
+// narrate a checkout that never ran; a failure after it recorded when it did.
 func cloneCheckedOut(d DeployProgress) bool {
 	switch d.Status {
 	case deployStatusCreated, deployStatusQueued, deployStatusBuildInProgress, deployStatusCanceled:
@@ -655,6 +658,8 @@ func cloneCheckedOut(d DeployProgress) bool {
 	case "build_failed":
 		_, ok := appv1alpha1.PublishOutput(strings.TrimSpace(d.FailureReason))
 		return ok
+	case "update_failed":
+		return !d.CloneCheckedOutAt.IsZero()
 	}
 	return true
 }
