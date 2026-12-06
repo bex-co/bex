@@ -1,6 +1,6 @@
 # w9 · m799 — MCP `list_logs`, `list_log_label_values`, and `get_metrics` parameter & refusal parity
 
-**Worker:** worker9 **Goal:** eliminate `"internal error"` timestamp failures on `list_logs` / `list_log_label_values`, enforce explicit `limit` bounds (`1..100`) on MCP and GraphQL logs, enforce Render's float `resolution >= 30` and overflow clamping on MCP metrics (and `> 0` on GraphQL without breaking dashboard 15 s / custom-range presets), and emit Render's bare refusal sentences for unknown `metricTypes` and out-of-range `httpLatencyQuantile` on `get_metrics`. **Status:** todo (t001–t007 done; t008 waiting on live `bex-canary` verification)
+**Worker:** worker9 **Goal:** eliminate `"internal error"` timestamp failures on `list_logs` / `list_log_label_values`, enforce explicit `limit` bounds (`1..100`) on MCP and GraphQL logs, enforce Render's float `resolution >= 30` and overflow clamping on MCP metrics (and `> 0` on GraphQL without breaking dashboard 15 s / custom-range presets), and emit Render's bare refusal sentences for unknown `metricTypes` and out-of-range `httpLatencyQuantile` on `get_metrics`. **Status:** blocked (t001–t007 done in `dc6fb73c9a`; t008 waiting on production pin carrying `dc6fb73c9a` for live `bex-canary` verification)
 
 ## Tasks (in order)
 
@@ -27,8 +27,8 @@ Total: **8 tasks, about 3h25m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-05), verified independently against `HEAD` `5a1dcf0bd9`, `render-oss/render-mcp-server@b9c331b4`, and `dashboard/src/features/metrics/lib/range.ts`; promotes and absorbs [w31/003](../../w31/done/003.md), [w31/012](../../w31/done/012.md), [w31/006](../../w31/done/006.md), and [w31/517](../../w31/done/517.md).
-- **Goal linkage:** ADR008 § Render parity first & observability stability ([docs/ADR018/logs.md](../../../docs/ADR018/logs.md), [docs/ADR018/metrics.md](../../../docs/ADR018/metrics.md), [docs/ADR018/surface-pins-and-corrections.md](../../../docs/ADR018/surface-pins-and-corrections.md)).
+- **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-05), verified independently against `HEAD` `5a1dcf0bd9`, `render-oss/render-mcp-server@b9c331b4`, and `dashboard/src/features/metrics/lib/range.ts`; promotes and absorbs [w31/003](../../../w31/done/003.md), [w31/012](../../../w31/done/012.md), [w31/006](../../../w31/done/006.md), and [w31/517](../../../w31/done/517.md).
+- **Goal linkage:** ADR008 § Render parity first & observability stability ([docs/ADR018/logs.md](../../../../docs/ADR018/logs.md), [docs/ADR018/metrics.md](../../../../docs/ADR018/metrics.md), [docs/ADR018/surface-pins-and-corrections.md](../../../../docs/ADR018/surface-pins-and-corrections.md)).
 - **Expected outcome:** Agents querying `list_logs` and `get_metrics` get Render-accurate schemas, bounds, and actionable error messages instead of `"internal error"` retry loops or 1-second 3,600-sample Prometheus queries.
 - **Why now:** Logs and metrics are the highest-frequency post-deploy debugging tools; `w8/351` fixed REST resolution bounds and `w5/207`–`w5/209` fixed half of `get_metrics` refusals, leaving these four parameter-contract holes live in production.
 - **Render parity:** included — touches shared Render MCP `list_logs`, `list_log_label_values`, `get_metrics`, plus GraphQL siblings.
