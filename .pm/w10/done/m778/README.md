@@ -1,6 +1,6 @@
 # w10 · m778 — A control-plane restore or a wrong database never deletes a running service
 
-**Worker:** worker10 **Goal:** bex-api's projector and namespace pruner delete an App CR or a tenant namespace only when the control-plane database records that the service or workspace was deleted. Pointing bex-api at an empty, re-created, restored-to-an-earlier-time or foreign database deletes nothing: every tenant pod keeps running, the refusal is counted and alerts, and an ordinary delete still removes its App within one pass. **Status:** blocked (t001–t008 done; t009 waits for production, DoD 5)
+**Worker:** worker10 **Goal:** bex-api's projector and namespace pruner delete an App CR or a tenant namespace only when the control-plane database records that the service or workspace was deleted. Pointing bex-api at an empty, re-created, restored-to-an-earlier-time or foreign database deletes nothing: every tenant pod keeps running, the refusal is counted and alerts, and an ordinary delete still removes its App within one pass. **Status:** done
 
 ## Tasks (in order)
 
@@ -14,7 +14,7 @@
 | [t006](done/t006.md) | Drill on dev-10: an empty database and an earlier restore delete nothing; a real delete still does — **DONE** | 1h15m | t003, t004, t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006, t007 |
-| [t009](t009.md) | Closeout | 10m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t008 |
 
 Total: **9 tasks, about 6h25m**.
 
@@ -50,3 +50,20 @@ Definition of done: items 1 and 2 hold on dev-10 (steps 1 to 4); item 3 holds (`
 ## Parked 2026-12-04
 
 t001–t008 are done and on `main` (`4789412657`). DoD 1–4 hold (the drill record above, the suites, the runbook and `Delete=false`). DoD 5 needs production: the pin must carry `4789412657`, and `bex_controlplane_prune_refused_total` must stay 0 through 24 h of normal traffic after that rollout. When the gate clears: confirm the pin's `deploy.yml` run deployed bex-api, read `sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[24h]))` from production Prometheus for the 24 h after the rollout (`bash scripts/fetch-app-kubeconfig.sh`, then a port-forward to the `monitoring` Prometheus), and triage any non-zero value with [the runbook](../../../../docs/runbooks/control-plane-restore.md) before closing. A delete committed before migration 0364 left no tombstone, so an object still standing from one shows up as `no_tombstone` at the rollout. Also confirm `schema_migrations` reached 363 and the live `bex-db` Cluster carries `Delete=false`, then run t009.
+
+## Unblocked (2026-12-06)
+
+- **Affected:** w10/m778 t009.
+- **Source:** verified evidence. Both gates cleared: `git merge-base --is-ancestor 4789412657 4fe8b6138cc7` exits 0 (production first carried `4789412657` at pin `34931b9411e2`, `d5946b6034`, `2026-12-05T04:22:31Z`, `deploy.yml` run `47475877868`, and currently runs pin `4fe8b6138cc7`, `06af5b7515`, `2026-12-06T06:53:51Z`, `deploy.yml` run `47617736810`), and the date gate `2026-12-06T06:00Z` passed (checked `2026-12-06T08:40Z`, >28 h after rollout).
+- **Remaining gates:** none.
+- **Next:** read `bex_controlplane_prune_refused_total` over the 24 h+ window in production Prometheus, verify `schema_migrations` (past 0364) and the live `bex-db` Cluster's `Delete=false`, and close t009.
+
+## Closed (2026-12-06)
+
+DoD 5 verified in production at `2026-12-06T08:40Z` (>28 h after pin `34931b9411e2` rolled out `4789412657` on `2026-12-05T04:22Z`; live `bex-api` running 2/2 replicas on pin `4fe8b6138cc7`, `ghcr.io/bex-co/bex-operator@sha256:18224b67480b84f0d0949bdedbfa22c993bd205985b3e3a59676dc521de6af96`):
+
+- **Prometheus (`monitoring/prometheus-server`):** `sum by (kind, reason) (increase(bex_controlplane_prune_refused_total[24h]))`, `[30h]`, and `max_over_time(bex_controlplane_prune_refused_total[48h])` all returned empty (CounterVec never incremented: 0 refusals) while `job="bex-api"` stayed continuously scraped (2/2 replicas up, 11,690 `bex_controlplane_reconcile_pass_seconds_count` passes over 28 h). `BexControlPlanePruneRefused` alert rule is loaded (`health: ok`, `state: inactive`, 0 alerts). `bex-api` pod logs have zero `controlplane: keeping` lines.
+- **Database (`bex-system` CNPG `bex-db`, primary `bex-db-2`, healthy):** `schema_migrations` is at version `372` (`dirty = false`, past migration `0364_projection_tombstones`); both `AFTER DELETE` triggers (`apps_record_projection_tombstone` on `apps`, `tenants_record_projection_tombstone` on `tenants`) are active; `projection_tombstones` recorded 147 app deletes (`2026-12-05T04:52:26Z`..`2026-12-06T08:25:55Z`) and 18 workspace deletes (`2026-12-05T04:43:48Z`..`2026-12-05T21:19:49Z`) with zero prune refusals.
+- **Live Cluster protection:** `clusters.postgresql.cnpg.io/bex-db` carries annotation `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true,Delete=false`.
+
+DoD 1–5 all hold (DoD 1–4 verified on `4789412657` and `dev-10`). Closed and moved to `done/m778/`.
