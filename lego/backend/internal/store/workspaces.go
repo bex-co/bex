@@ -204,18 +204,19 @@ func (s *PGStore) setTenantLoginRequirement(ctx context.Context, update, id stri
 
 // LoginRequirements reads only the login settings — the enforcement point's
 // question, asked at most once a minute per workspace (internal/twofactor): the
-// workspace's own settings ORed with its organization's (w7/m466), naming the
-// org when it requires either. A workspace that does not exist requires
-// nothing: the zero value, no error.
+// workspace's own settings and its organization's (w7/m466; the org's allowed
+// login methods since w1/m792), naming the org when it requires anything. A
+// workspace that does not exist requires nothing: the zero value, no error.
 func (s *PGStore) LoginRequirements(ctx context.Context, id string) (core.LoginRequirements, error) {
 	var r core.LoginRequirements
 	var orgID, orgName *string
-	var orgTwoFactor, orgGoogle bool
+	var orgTwoFactor bool
+	var orgMethods []string
 	err := s.Pool.QueryRow(ctx, `SELECT t.require_two_factor, t.require_google_login,
-		o.id, o.name, COALESCE(o.require_two_factor, false), COALESCE(o.require_google_login, false)
+		o.id, o.name, COALESCE(o.require_two_factor, false), COALESCE(o.allowed_login_methods, '{}')
 		FROM tenants t LEFT JOIN organizations o ON o.id = t.organization_id
 		WHERE t.id = $1`, id).
-		Scan(&r.TwoFactor, &r.GoogleLogin, &orgID, &orgName, &orgTwoFactor, &orgGoogle)
+		Scan(&r.TwoFactor, &r.GoogleLogin, &orgID, &orgName, &orgTwoFactor, &orgMethods)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.LoginRequirements{}, nil
 	}
@@ -223,7 +224,7 @@ func (s *PGStore) LoginRequirements(ctx context.Context, id string) (core.LoginR
 		return core.LoginRequirements{}, classify("workspace", err)
 	}
 	if orgID != nil {
-		r = r.WithOrganization(*orgID, *orgName, orgTwoFactor, orgGoogle)
+		r = r.WithOrganization(*orgID, *orgName, orgTwoFactor, core.LoginMethodsFromStrings(orgMethods))
 	}
 	return r, nil
 }
@@ -231,16 +232,18 @@ func (s *PGStore) LoginRequirements(ctx context.Context, id string) (core.LoginR
 // GoogleLoginWorkspaces lists the workspaces subject belongs to that require
 // Google login, by name: the Kratos settings guard refuses an email change or
 // a Google unlink while it is non-empty, and names them so the member knows
-// which to leave (w7/m465). A workspace whose organization requires it
-// (w7/m466) is named "<org> / <workspace>", so the message names the org.
+// which to leave (w7/m465). A workspace whose organization allows Google
+// sign-ins alone (w7/m466, w1/m792) is named "<org> / <workspace>", so the
+// message names the org. An org that also allows email and password does not
+// count: its members can still sign in without Google.
 func (s *PGStore) GoogleLoginWorkspaces(ctx context.Context, subject string) ([]string, error) {
 	rows, err := s.Pool.Query(ctx,
-		`SELECT CASE WHEN COALESCE(o.require_google_login, false)
+		`SELECT CASE WHEN COALESCE(o.allowed_login_methods = '{google}', false)
 		            THEN o.name || ' / ' || COALESCE(NULLIF(t.display_name, ''), t.name)
 		            ELSE COALESCE(NULLIF(t.display_name, ''), t.name) END
 		 FROM tenants t JOIN tenant_members m ON m.tenant_id = t.id
 		 LEFT JOIN organizations o ON o.id = t.organization_id
-		 WHERE m.subject = $1 AND m.kind = 'user' AND (t.require_google_login OR COALESCE(o.require_google_login, false))
+		 WHERE m.subject = $1 AND m.kind = 'user' AND (t.require_google_login OR COALESCE(o.allowed_login_methods = '{google}', false))
 		 ORDER BY t.created_at, t.id`, subject)
 	if err != nil {
 		return nil, err

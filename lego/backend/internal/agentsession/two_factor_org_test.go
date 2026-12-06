@@ -33,7 +33,7 @@ func (s orgSettings) LoginRequirements(_ context.Context, workspaceID string) (c
 	if workspaceID != "tea-org" {
 		return core.LoginRequirements{}, nil
 	}
-	return core.LoginRequirements{}.WithOrganization(s.org.ID, s.org.Name, s.org.TwoFactor, s.org.GoogleLogin), nil
+	return core.LoginRequirements{}.WithOrganization(s.org.ID, s.org.Name, s.org.TwoFactor, s.org.LoginMethods), nil
 }
 
 func (s orgSettings) OrganizationLoginRequirements(context.Context, string) (core.LoginRequirements, error) {
@@ -63,6 +63,11 @@ func TestTwoFactorVerbAnswersAnOrganizationsRequirement(t *testing.T) {
 	acme := func(code string) core.LoginRefusal {
 		return core.LoginRefusal{Code: code, OrganizationID: "org-1", OrganizationName: "Acme"}
 	}
+	acmeMethods := func(methods core.LoginMethods) core.LoginRefusal {
+		r := acme(core.CodeWorkspaceLoginMethodRequired)
+		r.LoginMethods = methods
+		return r
+	}
 	for name, tc := range map[string]struct {
 		org         core.LoginOrganization
 		subject     string
@@ -71,8 +76,14 @@ func TestTwoFactorVerbAnswersAnOrganizationsRequirement(t *testing.T) {
 	}{
 		"org 2FA, unenrolled":         {org: core.LoginOrganization{ID: "org-1", Name: "Acme", TwoFactor: true}, subject: "unenrolled", wantRefusal: acme(core.CodeWorkspaceTwoFactorRequired)},
 		"org 2FA, enrolled":           {org: core.LoginOrganization{ID: "org-1", Name: "Acme", TwoFactor: true}, subject: "enrolled"},
-		"org Google, password key":    {org: core.LoginOrganization{ID: "org-1", Name: "Acme", GoogleLogin: true}, subject: "enrolled", signIn: core.SignInPassword, wantRefusal: acme(core.CodeWorkspaceGoogleLoginRequired)},
-		"org Google, Google-made key": {org: core.LoginOrganization{ID: "org-1", Name: "Acme", GoogleLogin: true}, subject: "enrolled", signIn: core.SignInGoogle},
+		"org Google, password key":    {org: core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodGoogle}, subject: "enrolled", signIn: core.SignInPassword, wantRefusal: acme(core.CodeWorkspaceGoogleLoginRequired)},
+		"org Google, Google-made key": {org: core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodGoogle}, subject: "enrolled", signIn: core.SignInGoogle},
+		// w1/m792: an org that allows email and password names its methods.
+		"org password, password key": {org: core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodPassword}, subject: "enrolled", signIn: core.SignInPassword},
+		"org password, Google-made key": {org: core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodPassword}, subject: "enrolled", signIn: core.SignInGoogle,
+			wantRefusal: acmeMethods(core.LoginMethodPassword)},
+		"org password or Google, GitHub-made key": {org: core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodPassword | core.LoginMethodGoogle}, subject: "enrolled", signIn: core.SignInGitHub,
+			wantRefusal: acmeMethods(core.LoginMethodPassword | core.LoginMethodGoogle)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			gate := twofactor.New(twofactor.Config{

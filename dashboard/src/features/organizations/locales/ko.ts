@@ -419,8 +419,7 @@ const koOrganizations: Record<string, TranslationEntry> = {
       "Org Settings page: title of the login requirements card (Render's section name, where it puts Require Login Method; w7/m466)",
   },
   "organizations.securityDescription": {
-    message:
-      "조직의 모든 워크스페이스와 조직 자체 페이지에서 멤버가 로그인해야 하는 방식입니다. 각 워크스페이스의 자체 설정에 더해 적용됩니다.",
+    message: "이 조직의 모든 멤버에 대한 추가 보안 조치를 구성합니다.",
     description: "Org Settings page: what the Security card's settings do",
   },
   "organizations.securityOwnerOnly": {
@@ -428,82 +427,287 @@ const koOrganizations: Record<string, TranslationEntry> = {
     description:
       "Org Settings page: why the Security settings are read-only for a Member or Guest",
   },
-  "organizations.requireTwoFactorLabel": {
+  "organizations.securityEdit": {
+    message: "편집",
+    description:
+      "Org Settings → Security: the ghost button with a pencil that starts editing a setting (Render's)",
+  },
+  "organizations.securitySave": {
+    message: "저장",
+    description:
+      "Org Settings → Security: the button that saves a setting being edited (Render's)",
+  },
+  "organizations.loginMethodTitle": {
+    message: "로그인 방법 강제",
+    description:
+      "Org Settings → Security: heading of the login-method setting (Render's)",
+  },
+  "organizations.loginMethodDescription": {
+    message: "멤버가 선택한 방법 중 하나로 로그인하도록 요구합니다.",
+    description:
+      "Org Settings → Security: what the login-method setting does (Render's)",
+  },
+  "organizations.loginMethodsLabel": {
+    message: "로그인 방법",
+    description:
+      "Org Settings → Security: the hidden label of the login-method checkboxes (Render's)",
+  },
+  "organizations.loginMethodOptionPassword": {
+    message: "이메일 및 비밀번호",
+    description:
+      "Org Settings → Security: the checkbox that allows email and password sign-ins (Render's)",
+  },
+  "organizations.loginMethodOptionGoogle": {
+    message: "Google로 로그인",
+    description:
+      "Org Settings → Security: the checkbox that allows Google sign-ins (Render's)",
+  },
+  "organizations.loginMethodLabelNone": {
+    message: "사용 설정된 모든 로그인 방법",
+    description:
+      "Org Settings → Security: the name of an empty login-method selection, used inside other sentences (Render's)",
+  },
+  "organizations.loginMethodLabelPassword": {
+    message: "이메일 및 비밀번호",
+    description:
+      "Org Settings → Security: the name of the email-and-password selection, used inside sentences such as 'Require {label}' and '{label} is now required.' (Render's, lowercase as Render writes it)",
+  },
+  "organizations.loginMethodLabelGoogle": {
+    message: "Google",
+    description:
+      "Org Settings → Security: the name of the Google-only selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodLabelPasswordGoogle": {
+    message: "비밀번호 또는 Google",
+    description:
+      "Org Settings → Security: the name of the email-and-password-or-Google selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodRequireTitle": {
+    message: "{label} 로그인 요구",
+    description:
+      "Title and confirm button of the dialog before an Owner requires a login method; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpact": {
+    message:
+      "{label} 로그인을 요구하면 일부 멤버가 조직에 대한 접근 권한을 잃게 됩니다.",
+    description:
+      "The require dialog's description when someone would lose access; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpactKeys": {
+    message:
+      "해당 멤버의 API 키도 비활성화되어, 이 키에 의존하는 서비스가 중단됩니다.",
+    description:
+      "Second sentence of the require dialog's description when API keys would stop working (Render's)",
+  },
+  "organizations.loginMethodRequireNoImpact": {
+    message: "조직의 멤버는 {label} 로그인을 사용해야 합니다.",
+    description:
+      "The require dialog's description when nobody would lose access, or while the check loads; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactSummary": {
+    message: "요약",
+    description:
+      "The require dialog: the first tab of who would be affected (Render's)",
+  },
+  "organizations.loginMethodImpactMembersTab": {
+    message: "멤버({total})",
+    description:
+      "The require dialog: the tab listing members who would need to sign in again (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactApiKeysTab": {
+    message: "API 키({total})",
+    description:
+      "The require dialog: the tab listing API keys that would stop working (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactSshKeysTab": {
+    message: "SSH 키({total})",
+    description:
+      "The require dialog: the tab listing SSH keys that would stop working (bex's, beside Render's API keys tab; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactHeading": {
+    message: "{label} 로그인 강제의 영향",
+    description:
+      "The require dialog's Summary tab: heading over the counts; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactReauth": {
+    message: "멤버는 SSO로 다시 인증해야 합니다",
+    description:
+      "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
+  },
+  "organizations.loginMethodImpactApiKeys": {
+    message: "API 키가 비활성화됩니다",
+    description:
+      "The Summary tab: the row counting API keys that would stop working (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeys": {
+    message: "SSH 키가 비활성화됩니다",
+    description:
+      "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
+  },
+  "organizations.loginMethodImpactKeysWarning": {
+    message: "이 API 키를 사용하는 API 호출은 키가 비활성화된 동안 실패합니다.",
+    description:
+      "The require dialog: the warning under the Summary and API keys tabs (Render's)",
+  },
+  "organizations.loginMethodImpactMembersIntro": {
+    message:
+      "이 멤버들은 조직과 그 리소스에 접근하려면 SSO로 다시 인증해야 합니다.",
+    description:
+      "The Members tab: the sentence over the table (Render's words, as Render writes them)",
+  },
+  "organizations.loginMethodImpactApiKeysIntro": {
+    message: "이 API 키는 소유자가 SSO로 다시 인증할 때까지 비활성화됩니다.",
+    description: "The API keys tab: the sentence over the table (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeysIntro": {
+    message:
+      "이 SSH 키는 소유자가 필수 방법으로 로그인한 후 다시 추가할 때까지 비활성화됩니다.",
+    description: "The SSH keys tab: the sentence over the table (bex's)",
+  },
+  "organizations.loginMethodImpactColEmail": {
+    message: "이메일",
+    description: "The Members tab: the table's column (Render's)",
+  },
+  "organizations.loginMethodImpactColApiKeyOwner": {
+    message: "API 키 소유자",
+    description:
+      "The API keys tab: the column naming who created each key (Render's)",
+  },
+  "organizations.loginMethodImpactColSshKeyOwner": {
+    message: "SSH 키 소유자",
+    description: "The SSH keys tab: the column naming whose key it is (bex's)",
+  },
+  "organizations.loginMethodImpactColLastUsed": {
+    message: "마지막 사용",
+    description:
+      "The API keys tab: the column of when each key was last used (Render's)",
+  },
+  "organizations.loginMethodImpactColKeyName": {
+    message: "이름",
+    description: "The SSH keys tab: the column of each key's name",
+  },
+  "organizations.sudoPrompt": {
+    message: "확인하려면 아래에 {phrase}을(를) 입력하세요.",
+    description:
+      "Org Settings → Security dialogs: the instruction over the type-to-confirm field; {phrase} is the English sudo phrase, shown in bold (Render's)",
+  },
+  "organizations.loginMethodAllowAnyTitle": {
+    message: "모든 로그인 방법 허용",
+    description:
+      "Title and confirm button of the dialog before an Owner stops requiring a login method (Render's)",
+  },
+  "organizations.loginMethodAllowAnyBody": {
+    message: "조직의 멤버는 더 이상 {label} 로그인을 사용하지 않아도 됩니다.",
+    description:
+      "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.loginMethodSignInTitle": {
+    message: "{label}로 로그인",
+    description:
+      "Title and button of the dialog when an Owner who is not signed in with Google tries to require it; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodSignInBody": {
+    message:
+      "{label}로 로그인하기 전에는 조직에 싱글 사인온을 요구할 수 없습니다.",
+    description:
+      "The sign-in dialog's description; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodRequiredToast": {
+    message: "이제 {label} 로그인이 필수입니다.",
+    description:
+      "Toast after an Owner requires a login method; {label} is the selection's name, lowercase as Render writes it (Render's)",
+  },
+  "organizations.loginMethodNoLongerRequiredToast": {
+    message: "{label} 로그인이 더 이상 필수가 아닙니다.",
+    description:
+      "Toast after an Owner allows any login method again; {label} is the previous selection's name (Render's)",
+  },
+  "organizations.loginMethodError": {
+    message:
+      "조직의 필수 인증 방법을 업데이트하지 못했습니다. 다시 시도하시겠습니까?",
+    description:
+      "The failure line of a login-method change, in the dialog and under the section (Render's)",
+  },
+  "organizations.loginMethodErrorOwnerNotSignedIn": {
+    message:
+      "이 조직에 {label} 로그인을 요구하기 전에 먼저 해당 방법으로 로그인하세요. 그렇지 않으면 본인도 접근할 수 없게 됩니다.",
+    description:
+      "Refusal for code WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN: the acting Owner's own sign-in is not one of the methods; {label} is the selection's name (bex's)",
+  },
+  "organizations.loginMethodErrorUnavailable": {
+    message:
+      "로그인 방법 강제를 사용할 수 없습니다. 이 설치에서는 멤버의 로그인 방식을 확인할 수 없습니다.",
+    description:
+      "Refusal for codes WORKSPACE_LOGIN_METHOD_UNAVAILABLE and WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE (bex's)",
+  },
+  "organizations.loginMethodErrorPlan": {
+    message: "조직의 요금제에 로그인 방법 강제가 포함되어 있지 않습니다.",
+    description:
+      "Refusal for code PLAN_FEATURE_REQUIRED on the login-method setting (bex's)",
+  },
+  "organizations.twoFactorTitle": {
+    message: "2단계 인증(2FA) 강제",
+    description:
+      "Org Settings → Security: heading of the 2FA setting (Render's)",
+  },
+  "organizations.twoFactorDescription": {
+    message: "멤버가 두 번째 인증 수단으로 로그인해야 하는지 선택합니다.",
+    description:
+      "Org Settings → Security: what the 2FA setting does (Render's)",
+  },
+  "organizations.twoFactorSelectLabel": {
     message: "2단계 인증 요구",
     description:
-      "Org Settings page: label of the switch that requires 2FA in every workspace of the org",
+      "Org Settings → Security: the hidden label of the 2FA dropdown (Render's)",
   },
-  "organizations.requireTwoFactorDescription": {
+  "organizations.twoFactorSelectPlaceholder": {
+    message: "옵션 선택",
+    description:
+      "Org Settings → Security: the 2FA dropdown with nothing chosen (Render's)",
+  },
+  "organizations.twoFactorChoiceNone": {
+    message: "2FA 강제 안 함",
+    description:
+      "Org Settings → Security: the 2FA dropdown's choice that does not require 2FA (Render's)",
+  },
+  "organizations.twoFactorChoiceEveryone": {
+    message: "모든 사용자에게 2FA 강제",
+    description:
+      "Org Settings → Security: the 2FA dropdown's choice that requires 2FA of everyone (Render's)",
+  },
+  "organizations.twoFactorEnforceTitle": {
+    message: "2단계 인증 강제",
+    description:
+      "Title and confirm button of the dialog before an Owner requires 2FA (Render's)",
+  },
+  "organizations.twoFactorEnforceBody": {
     message:
-      "2단계 인증(2FA)을 사용하지 않는 멤버는 2단계 인증을 켜기 전까지 조직과 조직의 워크스페이스에 접근할 수 없습니다. 그때까지 API 키와 SSH 키도 차단됩니다.",
-    description: "Org Settings page: what requiring 2FA does",
+      "멤버는 2단계 인증을 켤 때까지 조직과 그 리소스에 대한 접근 권한을 잃습니다.",
+    description: "The enforce-2FA dialog's description (Render's)",
   },
-  "organizations.requireGoogleLoginLabel": {
-    message: "Google 로그인 요구",
+  "organizations.twoFactorNeededTitle": {
+    message: "2단계 인증을 켜지 않았습니다",
     description:
-      "Org Settings page: label of the switch that requires signing in with Google in every workspace of the org",
+      "Title of the dialog when an Owner without 2FA tries to require it (Render's)",
   },
-  "organizations.requireGoogleLoginDescription": {
+  "organizations.twoFactorNeededBody": {
     message:
-      "bex 이메일 주소의 Google 계정으로 로그인하지 않은 멤버는 조직과 조직의 워크스페이스에 접근할 수 없습니다. 다른 방법으로 로그인한 상태에서 만든 API 키와 SSH 키도 차단됩니다.",
-    description: "Org Settings page: what requiring Google login does",
+      "직접 2단계 인증을 켜기 전에는 조직에 2단계 인증을 요구할 수 없습니다.",
+    description: "The 2FA-needed dialog's description (Render's)",
   },
-  "organizations.requireTwoFactorConfirmTitle": {
-    message: "{organization}에서 2단계 인증을 요구할까요?",
-    description:
-      "Title of the confirmation before an Owner requires 2FA in the org",
+  "organizations.twoFactorEnforcedToast": {
+    message: "이제 2단계 인증을 강제합니다.",
+    description: "Toast after an Owner requires 2FA (Render's)",
   },
-  "organizations.requireTwoFactorConfirm": {
+  "organizations.twoFactorAllowedToast": {
+    message: "이제 2단계 인증 없이 로그인할 수 있습니다.",
+    description: "Toast after an Owner stops requiring 2FA (Render's)",
+  },
+  "organizations.twoFactorError": {
     message:
-      "2단계 인증을 사용하지 않는 멤버는 2단계 인증을 켜기 전까지 조직과 모든 워크스페이스에 접근할 수 없게 되며, API 키와 SSH 키도 더 이상 작동하지 않습니다. 각 워크스페이스의 자체 설정은 그대로 유지됩니다.",
+      "조직의 2단계 인증 설정을 업데이트하지 못했습니다. 다시 시도하시겠습니까?",
     description:
-      "Body of the confirmation before an Owner requires 2FA in the org",
-  },
-  "organizations.requireGoogleLoginConfirmTitle": {
-    message: "{organization}에서 Google 로그인을 요구할까요?",
-    description:
-      "Title of the confirmation before an Owner requires Google login in the org",
-  },
-  "organizations.requireGoogleLoginConfirm": {
-    message:
-      "bex 이메일 주소의 Google 계정으로 로그인하지 않은 멤버는 그렇게 로그인하기 전까지 조직과 모든 워크스페이스에 접근할 수 없게 되며, 다른 방법으로 로그인한 상태에서 만든 API 키와 SSH 키도 더 이상 작동하지 않습니다. 각 워크스페이스의 자체 설정은 그대로 유지됩니다.",
-    description:
-      "Body of the confirmation before an Owner requires Google login in the org",
-  },
-  "organizations.requireConfirmAction": {
-    message: "요구",
-    description:
-      "Confirm button of the require-2FA and require-Google-login confirmations",
-  },
-  "organizations.requireTwoFactorEnabledToast": {
-    message: "이제 {name}의 모든 워크스페이스에서 2단계 인증이 필요합니다",
-    description: "Toast after an Owner turns the org's 2FA requirement on",
-  },
-  "organizations.requireTwoFactorDisabledToast": {
-    message: "{name}에서 더 이상 2단계 인증을 요구하지 않습니다",
-    description: "Toast after an Owner turns the org's 2FA requirement off",
-  },
-  "organizations.requireGoogleLoginEnabledToast": {
-    message: "이제 {name}의 모든 워크스페이스에서 Google 로그인이 필요합니다",
-    description:
-      "Toast after an Owner turns the org's Google login requirement on",
-  },
-  "organizations.requireGoogleLoginDisabledToast": {
-    message: "{name}에서 더 이상 Google 로그인을 요구하지 않습니다",
-    description:
-      "Toast after an Owner turns the org's Google login requirement off",
-  },
-  "organizations.requireTwoFactorErrorOwnerNotEnrolled": {
-    message:
-      "이 조직에서 2단계 인증을 요구하기 전에 먼저 본인 계정의 2단계 인증을 켜세요. 그렇지 않으면 본인이 접근할 수 없게 됩니다.",
-    description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED on the org setting: the acting Owner has no second factor",
-  },
-  "organizations.requireGoogleLoginErrorOwnerNotSignedIn": {
-    message:
-      "이 조직에서 Google 로그인을 요구하기 전에 먼저 bex 이메일 주소의 Google 계정으로 로그인하세요. 그렇지 않으면 본인이 접근할 수 없게 됩니다.",
-    description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN on the org setting: the acting Owner is not signed in with Google",
+      "The failure line of a 2FA change, under the section (Render's)",
   },
   "organizations.auditNoPermission": {
     message: "이 작업을 수행할 권한이 없습니다.",

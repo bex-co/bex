@@ -693,7 +693,8 @@ func TestAnOrgWorkspacesConfigurationAsksTheGateWhenItsOrgMayRequireALogin(t *te
 		blocked bool
 	}{
 		{"org requires 2FA", &store.Organization{RequireTwoFactor: true}, true},
-		{"org requires Google login", &store.Organization{RequireGoogleLogin: true}, true},
+		{"org requires Google login", &store.Organization{LoginMethods: core.LoginMethodGoogle}, true},
+		{"org requires email and password", &store.Organization{LoginMethods: core.LoginMethodPassword}, true},
 		{"org not read with the view", nil, true},
 		{"org requires nothing", &store.Organization{}, false},
 	} {

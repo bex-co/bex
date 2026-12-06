@@ -1089,6 +1089,35 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
+  "workspaces.loginMethodRequiredByOrganization": {
+    message:
+      "{organization} ではすべてのワークスペースで、ログイン方法として{methods}が必須です。",
+    description:
+      "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
+  },
+  "workspaces.loginMethodBlockedOrganizationTitle": {
+    message:
+      "{organization} ではすべてのワークスペースで、ログイン方法として{methods}が必須です",
+    description:
+      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+  },
+  "workspaces.loginMethodBlockedOrganizationBody": {
+    message:
+      "この組織のオーナーが、組織とそのすべてのワークスペースで、すべてのメンバーに組織のいずれかのログイン方法でのログインを求めています。その方法でログインするまで、これらにはアクセスできず、ほかの方法でログインしているときに作成した API キーと SSH キーも使用できません。",
+    description:
+      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+  },
+  "workspaces.loginMethodSignOut": {
+    message: "ログアウトしてメールアドレスとパスワードでログイン",
+    description:
+      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+  },
+  "workspaces.loginMethodSignOutHint": {
+    message:
+      "パスワードを設定したことがない場合は、ログインページの「パスワードを忘れた場合？」から設定してください。",
+    description:
+      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+  },
   "workspaces.updatePlanPageTitle": {
     message: "プランを変更",
     description: "Document title of the plan pages (w3/m708)",

@@ -37,13 +37,17 @@ import (
 // TwoFactor, for both requirements.
 
 // LoginRequirements is what a workspace requires of how its members sign in,
-// in any combination: its own settings ORed with its organization's (w7/m466,
+// in any combination: its own settings and its organization's (w7/m466,
 // §9c). For an org's own objects it is the org's settings alone.
 type LoginRequirements struct {
-	TwoFactor   bool
+	// TwoFactor is the workspace's own 2FA setting ORed with its org's.
+	TwoFactor bool
+	// GoogleLogin is the workspace's own Google login setting (§9b). The
+	// org's login methods are Organization.LoginMethods, enforced beside it
+	// (w1/m792).
 	GoogleLogin bool
-	// Organization names the org whose own setting requires TwoFactor,
-	// GoogleLogin or both; the zero value when no org requires anything.
+	// Organization names the org whose own setting requires 2FA, a login
+	// method or both; the zero value when no org requires anything.
 	Organization LoginOrganization
 }
 
@@ -51,25 +55,28 @@ type LoginRequirements struct {
 // sign in, and what: the refusal names it, so a blocked member knows that
 // the org, not the workspace, holds the requirement.
 type LoginOrganization struct {
-	ID          string
-	Name        string
-	TwoFactor   bool
-	GoogleLogin bool
+	ID        string
+	Name      string
+	TwoFactor bool
+	// LoginMethods is the org's allowed login methods (w1/m792): empty
+	// allows any. ["google"] is the org Google login requirement of w7/m466.
+	LoginMethods LoginMethods
 }
 
 // Any reports whether the workspace requires anything of how its members sign
 // in.
-func (r LoginRequirements) Any() bool { return r.TwoFactor || r.GoogleLogin }
+func (r LoginRequirements) Any() bool {
+	return r.TwoFactor || r.GoogleLogin || r.Organization.LoginMethods != 0
+}
 
-// WithOrganization ORs an org's own settings into r and names the org when it
-// requires either. An org that requires nothing leaves r as it was.
-func (r LoginRequirements) WithOrganization(id, name string, twoFactor, googleLogin bool) LoginRequirements {
-	if !twoFactor && !googleLogin {
+// WithOrganization adds an org's own settings to r and names the org when it
+// requires anything. An org that requires nothing leaves r as it was.
+func (r LoginRequirements) WithOrganization(id, name string, twoFactor bool, methods LoginMethods) LoginRequirements {
+	if !twoFactor && methods == 0 {
 		return r
 	}
 	r.TwoFactor = r.TwoFactor || twoFactor
-	r.GoogleLogin = r.GoogleLogin || googleLogin
-	r.Organization = LoginOrganization{ID: id, Name: name, TwoFactor: twoFactor, GoogleLogin: googleLogin}
+	r.Organization = LoginOrganization{ID: id, Name: name, TwoFactor: twoFactor, LoginMethods: methods}
 	return r
 }
 
@@ -245,13 +252,14 @@ func NewWorkspaceGoogleLoginKeyError(workspaceID string) *CodedError {
 // NewLoginGoogleLoginRequiredError is the Google-login refusal for what r
 // requires in workspaceID, for a member (key false) or for an API key or SSH
 // key not created in a Google sign-in (key true). When the workspace's org
-// requires it, it names the org, as NewLoginTwoFactorRequiredError does.
+// requires Google alone, it names the org, as NewLoginTwoFactorRequiredError
+// does.
 func NewLoginGoogleLoginRequiredError(workspaceID string, r LoginRequirements, key bool) *CodedError {
 	org := r.Organization
 	switch {
-	case !org.GoogleLogin && key:
+	case !org.LoginMethods.GoogleOnly() && key:
 		return NewWorkspaceGoogleLoginKeyError(workspaceID)
-	case !org.GoogleLogin:
+	case !org.LoginMethods.GoogleOnly():
 		return NewWorkspaceGoogleLoginRequiredError(workspaceID)
 	}
 	msg := "the organization " + org.Name + " requires signing in with Google in all of its workspaces, with the Google account of your bex email address; sign in with Google to regain access"
@@ -259,6 +267,58 @@ func NewLoginGoogleLoginRequiredError(workspaceID string, r LoginRequirements, k
 		msg = "the organization " + org.Name + " requires signing in with Google in all of its workspaces, and this key was not created while signed in with Google; sign in with Google and create a new key"
 	}
 	return NewForbiddenError(CodeWorkspaceGoogleLoginRequired, msg, organizationRefusalDetails(workspaceID, org))
+}
+
+// The login-method codes (w1/m792, docs/ADR012-auth.md §9c), bex-owned like
+// the Google ones, for an org whose allowed login methods hold "pwd": the 403
+// a principal whose sign-in is not one of them gets on every surface, and the
+// two 409s refusing the Owner's mutation. An org that allows Google alone
+// keeps the Google codes.
+const (
+	CodeWorkspaceLoginMethodRequired         = "WORKSPACE_LOGIN_METHOD_REQUIRED"
+	CodeWorkspaceLoginMethodAdminNotSignedIn = "WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN"
+	CodeWorkspaceLoginMethodUnavailable      = "WORKSPACE_LOGIN_METHOD_UNAVAILABLE"
+)
+
+// NewLoginMethodRequiredError is the refusal of a principal whose sign-in is
+// not one of r's org's allowed login methods, for a member (key false) or for
+// an API key or SSH key not created in such a sign-in (key true). An org that
+// allows Google alone answers the org Google refusal. Any other set answers
+// WORKSPACE_LOGIN_METHOD_REQUIRED, naming
+// the org and its methods (allowedLoginMethods, Render's names).
+func NewLoginMethodRequiredError(workspaceID string, r LoginRequirements, key bool) *CodedError {
+	org := r.Organization
+	if org.LoginMethods.GoogleOnly() {
+		return NewLoginGoogleLoginRequiredError(workspaceID, r, key)
+	}
+	methods := org.LoginMethods.Label()
+	msg := "the organization " + org.Name + " requires signing in with " + methods + " in all of its workspaces; sign in with " + methods + " to regain access"
+	if key {
+		msg = "the organization " + org.Name + " requires signing in with " + methods + " in all of its workspaces, and this key was not created in such a sign-in; sign in with " + methods + " and create a new key"
+	}
+	details := organizationRefusalDetails(workspaceID, org)
+	details["allowedLoginMethods"] = org.LoginMethods.Strings()
+	return NewForbiddenError(CodeWorkspaceLoginMethodRequired, msg, details)
+}
+
+// NewOrganizationLoginMethodOwnerNotSignedInError is the org login-method
+// setting's lock-out refusal: the acting Owner's own sign-in is not in the
+// set. Google alone keeps WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN.
+func NewOrganizationLoginMethodOwnerNotSignedInError(orgID string, methods LoginMethods) *CodedError {
+	if methods.GoogleOnly() {
+		return NewOrganizationGoogleLoginOwnerNotSignedInError(orgID)
+	}
+	return NewConflictError(CodeWorkspaceLoginMethodAdminNotSignedIn,
+		"sign in with "+methods.Label()+" before requiring it in this organization",
+		map[string]any{"organizationId": orgID, "allowedLoginMethods": methods.Strings()})
+}
+
+// NewLoginMethodUnavailableError refuses requiring a set with "pwd" when the
+// deployment cannot check how its members sign in (Google alone keeps
+// WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE).
+func NewLoginMethodUnavailableError() *CodedError {
+	return NewConflictError(CodeWorkspaceLoginMethodUnavailable,
+		"login method enforcement is unavailable: this deployment cannot look up how members sign in", nil)
 }
 
 // NewOrganizationTwoFactorOwnerNotEnrolledError is the org setting's lock-out
@@ -297,8 +357,8 @@ func NewWorkspaceGoogleLoginDefaultWorkspaceError() *CodedError {
 	return NewConflictError(CodeWorkspaceGoogleLoginUnavailable, "Google login enforcement is unavailable for the default workspace: it is the legacy workspace the requirement is never enforced in", nil)
 }
 
-// IsLoginRefusal reports whether err is the login gate's refusal, 2FA or
-// Google login. A verb that answers a forbidden org or workspace as not found
+// IsLoginRefusal reports whether err is the login gate's refusal: 2FA, Google
+// login or an org's login methods. A verb that answers a forbidden org or workspace as not found
 // lets it through: the gate runs only after a positive decision, so the
 // refusal reaches members alone and reveals nothing to anyone else.
 func IsLoginRefusal(err error) bool {
@@ -315,26 +375,42 @@ type LoginRefusal struct {
 	Code             string
 	OrganizationID   string
 	OrganizationName string
+	// LoginMethods is the org's allowed login methods a
+	// WORKSPACE_LOGIN_METHOD_REQUIRED refusal names (w1/m792); empty for the
+	// other codes.
+	LoginMethods LoginMethods
 }
 
 // LoginRefusalOf reads the login gate's refusal out of err, however it was
-// wrapped: its code and the org its details name. ok is false for any other
-// error.
+// wrapped: its code, the org its details name and, for an org's login
+// methods, the methods. ok is false for any other error.
 func LoginRefusalOf(err error) (r LoginRefusal, ok bool) {
 	var coded *CodedError
-	if !errors.As(err, &coded) || (coded.Code != CodeWorkspaceTwoFactorRequired && coded.Code != CodeWorkspaceGoogleLoginRequired) {
+	if !errors.As(err, &coded) || !isLoginRefusalCode(coded.Code) {
 		return LoginRefusal{}, false
 	}
 	r.Code = coded.Code
 	r.OrganizationID, _ = coded.Params["organizationId"].(string)
 	r.OrganizationName, _ = coded.Params["organizationName"].(string)
+	if names, ok := coded.Params["allowedLoginMethods"].([]string); ok {
+		r.LoginMethods = LoginMethodsFromStrings(names)
+	}
 	return r, true
 }
 
+// isLoginRefusalCode reports whether code is one of the login gate's 403s.
+func isLoginRefusalCode(code string) bool {
+	switch code {
+	case CodeWorkspaceTwoFactorRequired, CodeWorkspaceGoogleLoginRequired, CodeWorkspaceLoginMethodRequired:
+		return true
+	}
+	return false
+}
+
 // Err is the coded 403 r stands for in workspaceID, the one bex-api answers
-// (the member's form of the Google refusal): nil when r allows, the Google
-// refusal for its code, the 2FA refusal for any other. Each names the org
-// when r carries one.
+// (the member's form of the Google and login-method refusals): nil when r
+// allows, the Google or login-method refusal for its code, the 2FA refusal
+// for any other. Each names the org when r carries one.
 func (r LoginRefusal) Err(workspaceID string) error {
 	org := LoginOrganization{ID: r.OrganizationID, Name: r.OrganizationName}
 	byOrg := org.ID != "" && org.Name != ""
@@ -342,8 +418,13 @@ func (r LoginRefusal) Err(workspaceID string) error {
 	case "":
 		return nil
 	case CodeWorkspaceGoogleLoginRequired:
-		org.GoogleLogin = byOrg
+		if byOrg {
+			org.LoginMethods = LoginMethodGoogle
+		}
 		return NewLoginGoogleLoginRequiredError(workspaceID, LoginRequirements{GoogleLogin: true, Organization: org}, false)
+	case CodeWorkspaceLoginMethodRequired:
+		org.LoginMethods = r.LoginMethods
+		return NewLoginMethodRequiredError(workspaceID, LoginRequirements{Organization: org}, false)
 	}
 	org.TwoFactor = byOrg
 	return NewLoginTwoFactorRequiredError(workspaceID, LoginRequirements{TwoFactor: true, Organization: org})
@@ -453,12 +534,16 @@ func (b *Base) RecordOrganizationTwoFactorEnforcement(ctx context.Context, orgID
 	b.recordAudit(ctx, ev)
 }
 
-// RecordOrganizationGoogleLoginEnforcement is RecordOrganizationTwoFactorEnforcement
-// for the org's Google-login setting (ChangeOrgAllowedLoginMethodsEvent).
-func (b *Base) RecordOrganizationGoogleLoginEnforcement(ctx context.Context, orgID string, enabled bool) {
-	ev := b.verbAuditEvent(ctx, AuditVerbOrgSetRequireGoogleLogin, OrganizationObject(orgID), "")
+// RecordOrganizationLoginMethods records one successful change of an org's
+// allowed login methods in the org's own log (w1/m792, Render's
+// ChangeOrgAllowedLoginMethodsEvent), with the sets it changed from and to
+// (metadata.from and metadata.to, Render's names joined by commas). Paired
+// with WithDeferredAllowedWriteAudit, so a no-op records nothing.
+func (b *Base) RecordOrganizationLoginMethods(ctx context.Context, orgID string, from, to LoginMethods) {
+	ev := b.verbAuditEvent(ctx, AuditVerbOrgSetAllowedLoginMethods, OrganizationObject(orgID), "")
 	ev.Relation = RelCanManage
-	ev.GoogleLoginRequiredTo = &enabled
+	fromNames, toNames := strings.Join(from.Strings(), ","), strings.Join(to.Strings(), ",")
+	ev.LoginMethodsFrom, ev.LoginMethodsTo = &fromNames, &toNames
 	b.recordAudit(ctx, ev)
 }
 

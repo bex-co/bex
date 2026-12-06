@@ -1250,6 +1250,35 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
+  "workspaces.loginMethodRequiredByOrganization": {
+    message:
+      "{organization} требует использовать для входа «{methods}» во всех своих рабочих пространствах.",
+    description:
+      "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
+  },
+  "workspaces.loginMethodBlockedOrganizationTitle": {
+    message:
+      "{organization} требует использовать для входа «{methods}» во всех своих рабочих пространствах",
+    description:
+      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+  },
+  "workspaces.loginMethodBlockedOrganizationBody": {
+    message:
+      "Владелец этой организации требует, чтобы все участники входили одним из её способов входа в организации и во всех её рабочих пространствах. Пока вы не войдёте этим способом, вы не сможете получить к ним доступ, а API-ключи и SSH-ключи, созданные вами при входе другим способом, нельзя будет с ними использовать.",
+    description:
+      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+  },
+  "workspaces.loginMethodSignOut": {
+    message: "Выйти, чтобы войти с электронной почтой и паролем",
+    description:
+      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+  },
+  "workspaces.loginMethodSignOutHint": {
+    message:
+      "Если вы ещё не задавали пароль, задайте его через «Забыли пароль?» на странице входа.",
+    description:
+      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+  },
   "workspaces.updatePlanPageTitle": {
     message: "Изменить тариф",
     description: "Document title of the plan pages (w3/m708)",

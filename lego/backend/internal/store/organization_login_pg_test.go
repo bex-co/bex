@@ -64,7 +64,7 @@ func TestPGOrganizationLoginRequirements(t *testing.T) {
 	})
 	orgName := "Acme " + stamp
 
-	if org.RequireTwoFactor || org.RequireGoogleLogin {
+	if org.RequireTwoFactor || org.LoginMethods != 0 {
 		t.Fatalf("a new org requires something: %+v", org)
 	}
 	for _, id := range []string{primary.ID, secondary.ID, standalone.ID} {
@@ -98,7 +98,7 @@ func TestPGOrganizationLoginRequirements(t *testing.T) {
 		t.Fatalf("OrganizationLoginRequirements = (%+v, %v)", r, err)
 	}
 	// The org's reads carry it.
-	if o, err := st.GetOrganization(ctx, org.ID); err != nil || !o.RequireTwoFactor || o.RequireGoogleLogin {
+	if o, err := st.GetOrganization(ctx, org.ID); err != nil || !o.RequireTwoFactor || o.LoginMethods != 0 {
 		t.Fatalf("GetOrganization = (%+v, %v)", o, err)
 	}
 	if ms, err := st.ListOrganizationsForSubject(ctx, owner); err != nil || len(ms) != 1 || !ms[0].RequireTwoFactor {
@@ -121,11 +121,11 @@ func TestPGOrganizationLoginRequirements(t *testing.T) {
 	if names, err := st.GoogleLoginWorkspaces(ctx, owner); err != nil || len(names) != 0 {
 		t.Fatalf("GoogleLoginWorkspaces with org 2FA only = (%v, %v), want none", names, err)
 	}
-	if changed, err := st.SetOrganizationRequireGoogleLogin(ctx, org.ID, true); err != nil || !changed {
+	if changed, err := st.SetOrganizationLoginMethods(ctx, org.ID, core.LoginMethodGoogle); err != nil || !changed {
 		t.Fatalf("enable Google = (changed=%v, %v)", changed, err)
 	}
-	both := core.LoginOrganization{ID: org.ID, Name: orgName, TwoFactor: true, GoogleLogin: true}
-	if r, err := st.LoginRequirements(ctx, primary.ID); err != nil || r != (core.LoginRequirements{TwoFactor: true, GoogleLogin: true, Organization: both}) {
+	both := core.LoginOrganization{ID: org.ID, Name: orgName, TwoFactor: true, LoginMethods: core.LoginMethodGoogle}
+	if r, err := st.LoginRequirements(ctx, primary.ID); err != nil || r != (core.LoginRequirements{TwoFactor: true, Organization: both}) {
 		t.Fatalf("LoginRequirements with both org settings = (%+v, %v)", r, err)
 	}
 	names, err := st.GoogleLoginWorkspaces(ctx, owner)
@@ -142,7 +142,7 @@ func TestPGOrganizationLoginRequirements(t *testing.T) {
 	if changed, err := st.SetOrganizationRequireTwoFactor(ctx, org.ID, false); err != nil || !changed {
 		t.Fatalf("disable 2FA = (changed=%v, %v)", changed, err)
 	}
-	if changed, err := st.SetOrganizationRequireGoogleLogin(ctx, org.ID, false); err != nil || !changed {
+	if changed, err := st.SetOrganizationLoginMethods(ctx, org.ID, 0); err != nil || !changed {
 		t.Fatalf("disable Google = (changed=%v, %v)", changed, err)
 	}
 	if r, err := st.LoginRequirements(ctx, secondary.ID); err != nil || r != (core.LoginRequirements{TwoFactor: true}) {

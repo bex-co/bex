@@ -304,8 +304,9 @@ func (f *FakeTwoFactor) Fail(err error) {
 }
 
 // Ask answers like the verb: not required => (false, no refusal), else the
-// Google refusal first, then the subject's enrollment, each naming the org
-// when its setting requires what was refused.
+// org's login methods first (w1/m792), then the workspace's Google refusal,
+// then the subject's enrollment, each naming the org when its setting
+// requires what was refused.
 func (f *FakeTwoFactor) Ask(_ context.Context, workspaceID, subject, method string, signIn core.SignIn) (required bool, refusal core.LoginRefusal, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -316,7 +317,7 @@ func (f *FakeTwoFactor) Ask(_ context.Context, workspaceID, subject, method stri
 		return false, core.LoginRefusal{}, f.err
 	}
 	org := f.orgs[workspaceID]
-	twoFactor, google := f.required[workspaceID] || org.TwoFactor, f.google[workspaceID] || org.GoogleLogin
+	twoFactor, google, methods := f.required[workspaceID] || org.TwoFactor, f.google[workspaceID], org.LoginMethods
 	refuse := func(code string, byOrg bool) core.LoginRefusal {
 		if !byOrg {
 			return core.LoginRefusal{Code: code}
@@ -324,10 +325,16 @@ func (f *FakeTwoFactor) Ask(_ context.Context, workspaceID, subject, method stri
 		return core.LoginRefusal{Code: code, OrganizationID: org.ID, OrganizationName: org.Name}
 	}
 	switch {
-	case !twoFactor && !google:
+	case !twoFactor && !google && methods == 0:
 		return false, core.LoginRefusal{}, nil
+	case methods.GoogleOnly() && signIn != core.SignInGoogle:
+		return true, refuse(core.CodeWorkspaceGoogleLoginRequired, true), nil
+	case methods != 0 && !methods.Admits(signIn):
+		r := refuse(core.CodeWorkspaceLoginMethodRequired, true)
+		r.LoginMethods = methods
+		return true, r, nil
 	case google && signIn != core.SignInGoogle:
-		return true, refuse(core.CodeWorkspaceGoogleLoginRequired, org.GoogleLogin), nil
+		return true, refuse(core.CodeWorkspaceGoogleLoginRequired, false), nil
 	case twoFactor && !f.enrolled[subject]:
 		return true, refuse(core.CodeWorkspaceTwoFactorRequired, org.TwoFactor), nil
 	}

@@ -271,12 +271,16 @@ func TestOnlyTheLoginRequirementCodesGetTheirMessage(t *testing.T) {
 		"wrapped":                  {errors.Join(errors.New("resolve"), core.NewWorkspaceTwoFactorRequiredError("tea-x")), "this workspace requires two-factor authentication"},
 		"the coded Google refusal": {core.NewWorkspaceGoogleLoginKeyError("tea-x"), "this workspace requires signing in with Google"},
 		"the org's 2FA refusal": {
-			core.NewLoginTwoFactorRequiredError("tea-x", core.LoginRequirements{}.WithOrganization("org-1", "Acme", true, false)),
+			core.NewLoginTwoFactorRequiredError("tea-x", core.LoginRequirements{}.WithOrganization("org-1", "Acme", true, 0)),
 			"the organization Acme requires two-factor authentication in all of its workspaces",
 		},
 		"the org's Google refusal": {
-			core.NewLoginGoogleLoginRequiredError("tea-x", core.LoginRequirements{}.WithOrganization("org-1", "Acme", false, true), true),
+			core.NewLoginGoogleLoginRequiredError("tea-x", core.LoginRequirements{}.WithOrganization("org-1", "Acme", false, core.LoginMethodGoogle), true),
 			"the organization Acme requires signing in with Google in all of its workspaces",
+		},
+		"the org's login-method refusal": {
+			core.NewLoginMethodRequiredError("tea-x", core.LoginRequirements{}.WithOrganization("org-1", "Acme", false, core.LoginMethodPassword|core.LoginMethodGoogle), true),
+			"the organization Acme requires signing in with email and password or Google in all of its workspaces",
 		},
 		"plain forbidden":      {core.ErrForbidden, ""},
 		"another coded 403":    {core.NewEmailVerificationRequiredError(), ""},
@@ -346,6 +350,7 @@ func TestTheBannerNamesTheOrganizationWhoseSettingRefused(t *testing.T) {
 	for name, tc := range map[string]struct {
 		org        core.LoginOrganization
 		own        bool
+		stamp      core.SignIn // the key's; a password sign-in when unset
 		wantBanner string
 		wantMetric string
 	}{
@@ -355,9 +360,16 @@ func TestTheBannerNamesTheOrganizationWhoseSettingRefused(t *testing.T) {
 			wantMetric: "rejected_two_factor",
 		},
 		"org Google login": {
-			org:        core.LoginOrganization{ID: "org-1", Name: "Acme", GoogleLogin: true},
+			org:        core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodGoogle},
 			wantBanner: "bex: the organization Acme requires signing in with Google in all of its workspaces. Sign in to bex with Google, add this SSH key again, then connect again.\n",
 			wantMetric: "rejected_google_login",
+		},
+		// w1/m792: an org that allows email and password names its methods.
+		"org login methods": {
+			org:        core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodPassword | core.LoginMethodGoogle},
+			stamp:      core.SignInGitHub,
+			wantBanner: "bex: the organization Acme requires signing in with email and password or Google in all of its workspaces. Sign in to bex with email and password or Google, add this SSH key again, then connect again.\n",
+			wantMetric: "rejected_login_method",
 		},
 		"the workspace's own 2FA": {
 			own:        true,
@@ -369,6 +381,9 @@ func TestTheBannerNamesTheOrganizationWhoseSettingRefused(t *testing.T) {
 			h := startTwoFactorGateway(t, tc.own, false, nil)
 			h.asker.RequireByOrganization(twoFactorWorkspace, tc.org)
 			h.store.Key.CreatedSignIn = core.SignInPassword
+			if tc.stamp != "" {
+				h.store.Key.CreatedSignIn = tc.stamp
+			}
 			client, banner, err := dialWithBanner(h.addr, "srv-abcdeabcdeabcdeabcde", h.signer)
 			if err == nil {
 				client.Close()

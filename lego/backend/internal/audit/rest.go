@@ -156,6 +156,11 @@ func renderMetadata(e Event) map[string]string {
 	if e.GoogleLoginRequiredTo != nil {
 		md["to"] = strconv.FormatBool(*e.GoogleLoginRequiredTo)
 	}
+	// The allowed login methods an org's Owner changed (w1/m792): Render's
+	// names joined by commas, "" for any method.
+	if e.LoginMethodsFrom != nil && e.LoginMethodsTo != nil {
+		md["from"], md["to"] = *e.LoginMethodsFrom, *e.LoginMethodsTo
+	}
 	// The invited/changed role pair (w1/m33).
 	if e.RoleFrom != nil {
 		md["roleFrom"] = *e.RoleFrom

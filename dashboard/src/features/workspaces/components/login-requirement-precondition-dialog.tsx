@@ -20,10 +20,16 @@ export function LoginRequirementPreconditionDialog({
   requirement,
   open,
   onOpenChange,
+  title,
+  description,
 }: {
   requirement: WorkspaceLoginRequirement;
   open: boolean;
   onOpenChange: (next: boolean) => void;
+  /** The org Security section's words (w1/m792), in place of the
+   *  workspace's. */
+  title?: string;
+  description?: string;
 }) {
   const { t } = useTranslations();
   const setting = LOGIN_REQUIREMENT_SETTINGS[requirement];
@@ -32,8 +38,8 @@ export function LoginRequirementPreconditionDialog({
     <WarningNoticeDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={t(setting.preconditionTitleKey)}
-      description={t(setting.preconditionBodyKey)}
+      title={title ?? t(setting.preconditionTitleKey)}
+      description={description ?? t(setting.preconditionBodyKey)}
       footer={
         <>
           <Button

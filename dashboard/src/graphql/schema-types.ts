@@ -2001,6 +2001,41 @@ export type EdgeCacheTrigger = {
   user: Maybe<EventUser>;
 };
 
+/** Who requiring a set of login methods in an organization would affect (Render's enforcedLoginCheck), by the login gate's own assessment. */
+export type EnforcedLoginCheck = {
+  __typename: 'EnforcedLoginCheck';
+  disabledApiTokens: Array<EnforcedLoginCheckApiToken>;
+  disabledSshKeys: Array<EnforcedLoginCheckSshKey>;
+  usersToDowngrade: Array<EnforcedLoginCheckUser>;
+  usersToReauth: Array<EnforcedLoginCheckUser>;
+};
+
+export type EnforcedLoginCheckApiToken = {
+  __typename: 'EnforcedLoginCheckAPIToken';
+  id: Scalars['String']['output'];
+  lastUsed: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  ownerEmail: Scalars['String']['output'];
+};
+
+/** An SSH key that would stop working: bex's login gate holds SSH keys as it holds API keys (a bex extension). */
+export type EnforcedLoginCheckSshKey = {
+  __typename: 'EnforcedLoginCheckSSHKey';
+  fingerprint: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  ownerEmail: Scalars['String']['output'];
+};
+
+export type EnforcedLoginCheckUser = {
+  __typename: 'EnforcedLoginCheckUser';
+  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
+  avatarDownload: Maybe<PresignedDownload>;
+  email: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  role: Scalars['String']['output'];
+};
+
 export type EnvGroup = {
   __typename: 'EnvGroup';
   availability: Maybe<Scalars['String']['output']>;
@@ -2460,6 +2495,13 @@ export type LoginRequirementImpactSshKey = {
   name: Scalars['String']['output'];
 };
 
+/** A way to sign in, as Render's enforcedLoginCheck takes it. SAML is not offered on bex. */
+export enum LoginType {
+  Google = 'GOOGLE',
+  Password = 'PASSWORD',
+  Saml = 'SAML'
+}
+
 export type MaintenanceMode = {
   __typename: 'MaintenanceMode';
   enabled: Scalars['Boolean']['output'];
@@ -2868,9 +2910,13 @@ export type Mutation = {
   updateDatabaseVersion: Maybe<Database>;
   updateDisk: Maybe<Disk>;
   updateEnvironment: Maybe<Environment>;
+  /** Require two-factor authentication in every workspace of an organization, and on the org itself, or stop requiring it (Owner only; Render's ChangeOrg2FAEnforcementEvent). Turning it on is refused while the acting Owner has no second factor (WORKSPACE_2FA_ADMIN_NOT_ENROLLED). */
+  updateIs2FARequiredForOrg: Maybe<Organization>;
   /** Change the store's instance plan. The change restarts the store, which is unavailable for a minute or two, and it changes what the workspace is billed. A store with persistenceMode off loses every key in the restart; journal-snapshot and snapshot stores keep their persisted data. A Free store is in memory (inMemory): its upgrade deletes its data and gives it a disk with journal-snapshot persistence. */
   updateKeyValuePlan: Maybe<KeyValue>;
   updateNotificationSettings: Maybe<NotificationSettings>;
+  /** Set an organization's allowed login methods, pwd and google, or none for any method (Owner only; Render's ChangeOrgAllowedLoginMethodsEvent). A null list is none. Requiring methods the acting Owner is not signed in with is refused (WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN, WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN); saml-sso is not offered. */
+  updateOrgAllowedLoginMethods: Maybe<Organization>;
   updateOwnerNotificationSettings: OwnerNotificationSettings;
   updatePushNotificationSettings: Maybe<PushNotificationSettings>;
   updateRegistryCredential: Maybe<RegistryCredential>;
@@ -4672,6 +4718,12 @@ export type MutationUpdateEnvironmentArgs = {
 };
 
 
+export type MutationUpdateIs2FaRequiredForOrgArgs = {
+  enable: Scalars['Boolean']['input'];
+  orgId: Scalars['String']['input'];
+};
+
+
 export type MutationUpdateKeyValuePlanArgs = {
   confirm?: InputMaybe<Scalars['String']['input']>;
   dryRun?: InputMaybe<Scalars['Boolean']['input']>;
@@ -4685,6 +4737,12 @@ export type MutationUpdateNotificationSettingsArgs = {
   deployStarted: Scalars['Boolean']['input'];
   deploySucceeded: Scalars['Boolean']['input'];
   ownerId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationUpdateOrgAllowedLoginMethodsArgs = {
+  loginMethods?: InputMaybe<Array<Scalars['String']['input']>>;
+  orgId: Scalars['String']['input'];
 };
 
 
@@ -4875,8 +4933,10 @@ export type OrgUserAuthStatus = {
 /** A Render organization (ADR115): a Scale or Enterprise primary workspace and the workspaces it holds under its plan. */
 export type Organization = {
   __typename: 'Organization';
+  allowedLoginMethods: Array<Scalars['String']['output']>;
   createdAt: Scalars['String']['output'];
   id: Scalars['String']['output'];
+  is2FARequired: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
   /** The organization's audit-log API keys, oldest first (Org Owners). */
   organizationAPITokens: Array<ApiToken>;
@@ -4884,6 +4944,8 @@ export type Organization = {
   primaryWorkspaceId: Scalars['String']['output'];
   requireGoogleLogin: Scalars['Boolean']['output'];
   requireTwoFactor: Scalars['Boolean']['output'];
+  ssoEnabled: Scalars['Boolean']['output'];
+  ssoRequired: Scalars['Boolean']['output'];
   viewerRole: Scalars['String']['output'];
   workspaces: Array<OrganizationWorkspace>;
 };
@@ -5261,6 +5323,8 @@ export type Query = {
   diskSnapshotHealth: Maybe<DiskSnapshotHealth>;
   diskSnapshots: Maybe<Array<Maybe<DiskSnapshot>>>;
   disks: Maybe<Array<Maybe<Disk>>>;
+  /** Who requiring the given login methods in an organization would affect: people who would need to sign in again, API keys and SSH keys that would stop working (Owner only). usersToDowngrade is always empty: bex has no verified organization domains. */
+  enforcedLoginCheck: EnforcedLoginCheck;
   envGroup: Maybe<EnvGroup>;
   envGroupActions: Array<ActionDecision>;
   envGroupSecretFile: Maybe<EnvGroupSecretFile>;
@@ -5832,6 +5896,12 @@ export type QueryDiskSnapshotsArgs = {
 
 export type QueryDisksArgs = {
   serviceId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryEnforcedLoginCheckArgs = {
+  loginTypes: Array<LoginType>;
+  organizationId: Scalars['String']['input'];
 };
 
 
@@ -7588,6 +7658,7 @@ export type WorkspaceMember = {
 
 export type WorkspaceOrganization = {
   __typename: 'WorkspaceOrganization';
+  allowedLoginMethods: Array<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   name: Scalars['String']['output'];
   primaryWorkspaceId: Scalars['String']['output'];

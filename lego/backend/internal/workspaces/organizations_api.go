@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/graphql-go/graphql"
@@ -45,11 +46,16 @@ var organizationRefGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"primaryWorkspaceId": gqlutil.ReqStrField(func(o store.Organization) any { return o.PrimaryWorkspaceID }),
 		// The org's login settings (w7/m466): while one is on, the workspace
 		// enforces it whatever its own setting is, and its own switch shows as
-		// required by the org.
-		"requireTwoFactor":   gqlutil.ReqBoolField(func(o store.Organization) any { return o.RequireTwoFactor }),
-		"requireGoogleLogin": gqlutil.ReqBoolField(func(o store.Organization) any { return o.RequireGoogleLogin }),
+		// required by the org. allowedLoginMethods is the org's set (w1/m792),
+		// requireGoogleLogin true while it is exactly ["google"].
+		"requireTwoFactor":    gqlutil.ReqBoolField(func(o store.Organization) any { return o.RequireTwoFactor }),
+		"requireGoogleLogin":  gqlutil.ReqBoolField(func(o store.Organization) any { return o.RequireGoogleLogin() }),
+		"allowedLoginMethods": gqlutil.Typed(nonNullStrings, func(o store.Organization) any { return o.LoginMethods.Strings() }),
 	},
 })
+
+// nonNullStrings is [String!]!.
+var nonNullStrings = graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String)))
 
 var organizationWorkspaceGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "OrganizationWorkspace",
@@ -102,9 +108,16 @@ func (s *Service) organizationType() *graphql.Object {
 				"primaryWorkspaceId": gqlutil.ReqStrField(func(o OrganizationView) any { return o.PrimaryWorkspaceID }),
 				"viewerRole":         gqlutil.ReqStrField(func(o OrganizationView) any { return o.ViewerRole }),
 				"createdAt":          gqlutil.ReqStrField(func(o OrganizationView) any { return o.CreatedAt }),
-				// The org's login settings (w7/m466), every org member's to read.
-				"requireTwoFactor":   gqlutil.ReqBoolField(func(o OrganizationView) any { return o.RequireTwoFactor }),
-				"requireGoogleLogin": gqlutil.ReqBoolField(func(o OrganizationView) any { return o.RequireGoogleLogin }),
+				// The org's login settings (w7/m466), every org member's to read:
+				// Render's allowedLoginMethods and is2FARequired (w1/m792), and
+				// bex's names before them. ssoEnabled and ssoRequired are always
+				// false: bex offers no SAML SSO (.pm/DO_NOT_DO.md).
+				"requireTwoFactor":    gqlutil.ReqBoolField(func(o OrganizationView) any { return o.RequireTwoFactor }),
+				"requireGoogleLogin":  gqlutil.ReqBoolField(func(o OrganizationView) any { return o.RequireGoogleLogin }),
+				"allowedLoginMethods": gqlutil.Typed(nonNullStrings, func(o OrganizationView) any { return o.AllowedLoginMethods }),
+				"is2FARequired":       gqlutil.ReqBoolField(func(o OrganizationView) any { return o.RequireTwoFactor }),
+				"ssoEnabled":          gqlutil.ReqBoolField(func(OrganizationView) any { return false }),
+				"ssoRequired":         gqlutil.ReqBoolField(func(OrganizationView) any { return false }),
 				"workspaces": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(organizationWorkspaceGQLType))),
 					func(o OrganizationView) any { return o.Workspaces }),
 				// Render's organizationAPITokens (w1/m657): the org's
@@ -171,7 +184,7 @@ func (s *Service) withOrganizations(ctx context.Context, subject string, ws []Wo
 
 // organizationGraphQLQuery is the org reads GraphQLQuery contributes.
 func (s *Service) organizationGraphQLQuery() graphql.Fields {
-	return graphql.Fields{
+	fields := graphql.Fields{
 		"organizations": &graphql.Field{
 			Type:    graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(s.organizationType()))),
 			Resolve: func(p graphql.ResolveParams) (any, error) { return s.ListOrganizations(p.Context) },
@@ -202,12 +215,14 @@ func (s *Service) organizationGraphQLQuery() graphql.Fields {
 			"Who turning a login requirement on for an organization would block in any of its workspaces, with what the org already requires (Owner only).",
 			s.OrganizationLoginRequirementImpact),
 	}
+	maps.Copy(fields, s.organizationLoginMethodsQuery())
+	return fields
 }
 
 // organizationGraphQLMutation is the org workspace mutations GraphQLMutation
 // contributes.
 func (s *Service) organizationGraphQLMutation() graphql.Fields {
-	return graphql.Fields{
+	fields := graphql.Fields{
 		"createOrganizationWorkspace": &graphql.Field{
 			Type:        s.workspaceType(),
 			Description: "Create a workspace in an organization (Owner only): it takes the org's plan, with no plan fee or payment step. privacy is public or invite_only (the default).",
@@ -264,6 +279,8 @@ func (s *Service) organizationGraphQLMutation() graphql.Fields {
 			},
 		},
 	}
+	maps.Copy(fields, s.organizationLoginMethodsMutation())
+	return fields
 }
 
 type organizationArgs struct {
@@ -300,7 +317,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_organization",
-		Description: "Get one organization the caller belongs to: its plan, primary workspace, the caller's role, whether it requires two-factor authentication or Google login in all of its workspaces (requireTwoFactor, requireGoogleLogin), and the workspaces the caller may see. bex extension over Render's MCP.",
+		Description: "Get one organization the caller belongs to: its plan, primary workspace, the caller's role, whether it requires two-factor authentication in all of its workspaces (requireTwoFactor), the login methods it allows (allowedLoginMethods: pwd for email and password, google; empty for any method; requireGoogleLogin is true while it is exactly google), and the workspaces the caller may see. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in organizationArgs) (*mcp.CallToolResult, OrganizationView, error) {
 		o, err := s.GetOrganization(ctx, in.OrganizationID)
 		return nil, o, err

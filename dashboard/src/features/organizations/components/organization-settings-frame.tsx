@@ -1,9 +1,20 @@
 import type { ComponentProps, ReactNode } from "react";
+import { Info, LockOpen, Pencil, ShieldCheck } from "lucide-react";
+import { Button } from "@/common/components/ui/button";
 import {
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
+import { Checkbox } from "@/common/components/ui/checkbox";
+import { Label } from "@/common/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/common/components/ui/select";
 import {
   Table,
   TableBody,
@@ -11,13 +22,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/common/components/ui/table";
-import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
 import { ReservedText } from "@/common/components/reserved-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
+import type { en } from "@/i18n";
 import { MAX_EXPORT_DAYS } from "@/features/audit/lib/audit-csv";
-import { LoginRequirementRow } from "@/features/workspaces/components/login-requirement-row";
-import { LOGIN_REQUIREMENT_SETTINGS } from "@/features/workspaces/lib/login-requirements";
-import { ORGANIZATION_LOGIN_REQUIREMENT_SETTINGS } from "@/features/organizations/lib/organization-login-requirements";
+import {
+  LOGIN_METHOD_OPTIONS,
+  methodsOf,
+  selectionOf,
+  type LoginMethodSelection,
+  type TwoFactorChoice,
+} from "@/features/organizations/lib/organization-login-methods";
 
 /** The org name card's static header. */
 export function OrganizationNameCardHeader() {
@@ -43,8 +58,9 @@ export function OrganizationAuditLogsCardHeader() {
   );
 }
 
-/** Org Settings -> Security's static header (w7/m466; Render's section of
- *  the same name, where it puts "Require Login Method"). */
+/** Org Settings -> Security's static header: Render's "Security" and
+ *  "Configure additional security measures for all members in this
+ *  organization." (w1/m792). */
 export function OrganizationSecurityCardHeader() {
   const { t } = useTranslations();
   return (
@@ -58,43 +74,183 @@ export function OrganizationSecurityCardHeader() {
 }
 
 /**
- * One Security setting, in the card and in its skeleton alike: its row (the
- * label, then the switch, the state, or the switch's box: `row`'s `control`),
- * what it requires, then `children` (the refusal beside it).
+ * One Security setting as Render lays it out (w1/m792): a three-column row,
+ * the heading and description in one column and the control in two, stacked
+ * below `md`. The card and its skeleton both draw it.
  */
-export function OrganizationLoginRequirementSection({
-  requirement,
+export function OrganizationSecuritySetting({
+  titleKey,
+  descriptionKey,
   children,
-  ...row
+  ...props
 }: {
-  requirement: WorkspaceLoginRequirement;
-  children?: ReactNode;
-} & Pick<
-  ComponentProps<typeof LoginRequirementRow>,
-  "control" | "required" | "disabled" | "onCheckedChange"
->) {
+  titleKey: keyof typeof en;
+  descriptionKey: keyof typeof en;
+  children: ReactNode;
+} & ComponentProps<"section">) {
   const { t } = useTranslations();
-  const { section } = LOGIN_REQUIREMENT_SETTINGS[requirement];
-  const copy = ORGANIZATION_LOGIN_REQUIREMENT_SETTINGS[requirement];
   return (
-    <section className="space-y-2" data-login-requirement={section}>
-      <LoginRequirementRow
-        id={`organization-${section}`}
-        region={`organization-${section}`}
-        label={t(copy.labelKey)}
-        {...row}
-      />
-      <p className="text-muted-foreground text-xs">{t(copy.descriptionKey)}</p>
-      {children}
+    <section className="grid gap-4 md:grid-cols-3" {...props}>
+      <div className="min-w-0 space-y-1 md:col-span-1">
+        <h3 className="text-sm font-medium">{t(titleKey)}</h3>
+        <p className="text-muted-foreground text-sm">{t(descriptionKey)}</p>
+      </div>
+      <div className="min-w-0 space-y-2 md:col-span-2">{children}</div>
     </section>
   );
 }
 
-/** Why a Member or Guest reads the Security settings without a switch. */
+/**
+ * Enforce Login Method's checkboxes, "Email and password" and "Sign in with
+ * Google", under Render's hidden "Login methods" label: disabled until Edit.
+ */
+export function LoginMethodCheckboxes({
+  selection,
+  disabled,
+  onChange,
+}: {
+  selection: LoginMethodSelection;
+  disabled: boolean;
+  onChange?: (next: LoginMethodSelection) => void;
+}) {
+  const { t } = useTranslations();
+  const checked = methodsOf(selection);
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="sr-only">
+        {t("organizations.loginMethodsLabel")}
+      </legend>
+      {LOGIN_METHOD_OPTIONS.map((option) => {
+        const id = `organization-login-method-${option.value}`;
+        return (
+          <div key={option.value} className="flex items-center gap-2">
+            <Checkbox
+              id={id}
+              checked={checked.includes(option.value)}
+              disabled={disabled}
+              onCheckedChange={(next) => {
+                const others = checked.filter((m) => m !== option.value);
+                onChange?.(
+                  selectionOf(
+                    next === true ? [...others, option.value] : others,
+                  ),
+                );
+              }}
+            />
+            <Label htmlFor={id} className="font-normal">
+              {t(option.labelKey)}
+            </Label>
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/**
+ * Enforce Two-Factor Authentication's dropdown under Render's hidden
+ * "Require two-factor authentication" label: "Do not enforce 2FA" (an open
+ * lock) and "Enforce 2FA for all users" (a shield), "Select an option" with
+ * neither, read-only until Edit.
+ */
+export function TwoFactorSelect({
+  choice,
+  readOnly,
+  onChange,
+}: {
+  choice: TwoFactorChoice | null;
+  readOnly: boolean;
+  onChange?: (next: TwoFactorChoice) => void;
+}) {
+  const { t } = useTranslations();
+  return (
+    <Select
+      value={choice ?? ""}
+      disabled={readOnly}
+      onValueChange={(next) => onChange?.(next as TwoFactorChoice)}
+    >
+      <SelectTrigger
+        className="w-full sm:w-72"
+        aria-label={t("organizations.twoFactorSelectLabel")}
+      >
+        <SelectValue
+          placeholder={t("organizations.twoFactorSelectPlaceholder")}
+        />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="none">
+          <LockOpen aria-hidden="true" />
+          {t("organizations.twoFactorChoiceNone")}
+        </SelectItem>
+        <SelectItem value="everyone">
+          <ShieldCheck aria-hidden="true" />
+          {t("organizations.twoFactorChoiceEveryone")}
+        </SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+/**
+ * A setting's buttons under its control, right-aligned as Render's: a ghost
+ * "Edit" with a pencil while idle; "Cancel" and "Save" while editing, Save
+ * disabled while saving or while nothing changed. `error` is the failure line
+ * under them.
+ */
+export function SecuritySettingButtons({
+  editing,
+  canSave,
+  saving,
+  onEdit,
+  onCancel,
+  error,
+}: {
+  editing: boolean;
+  canSave: boolean;
+  saving: boolean;
+  onEdit?: () => void;
+  onCancel?: () => void;
+  error?: string | null;
+}) {
+  const { t } = useTranslations();
+  return (
+    <>
+      <div className="flex justify-end">
+        {editing ? (
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={onCancel}>
+              {t("organizations.cancel")}
+            </Button>
+            <Button type="submit" disabled={!canSave || saving}>
+              {t("organizations.securitySave")}
+            </Button>
+          </div>
+        ) : (
+          <Button type="button" variant="ghost" onClick={onEdit}>
+            <Pencil aria-hidden="true" />
+            {t("organizations.securityEdit")}
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** What a Member or Guest reads in the Security section, in place of both
+ *  settings: Render's informative inline notice. */
 export function OrganizationSecurityOwnerOnly() {
   const { t } = useTranslations();
   return (
-    <p className="text-muted-foreground text-xs">
+    <p
+      data-security-notice
+      className="bg-muted/40 text-muted-foreground flex items-start gap-2 rounded-lg border px-4 py-3 text-sm"
+    >
+      <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       {t("organizations.securityOwnerOnly")}
     </p>
   );

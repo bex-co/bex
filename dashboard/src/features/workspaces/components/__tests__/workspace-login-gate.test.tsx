@@ -727,3 +727,42 @@ describe("WorkspaceLoginGate — an organization's requirement (w7/m466)", () =>
     );
   });
 });
+
+describe("WorkspaceLoginGate — an org's login methods (w1/m792)", () => {
+  it.each([
+    [["pwd"], "email and password", false],
+    [["google", "pwd"], "password or Sign in with Google", true],
+  ] as const)(
+    "walls the workspace for %j, naming the org and its methods",
+    async (loginMethods, label, google) => {
+      await renderApp();
+      await screen.findByText("Services page");
+      act(() =>
+        reportLoginRefusal({
+          workspaceId: "tea-acme",
+          organization: { id: "org-1", name: "Acme Org" },
+          requirement: "googleLogin",
+          loginMethods,
+        }),
+      );
+      expect(
+        await screen.findByRole("heading", {
+          level: 1,
+          name: `Acme Org requires signing in with ${label} in all of its workspaces`,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId("workspace-login-method-blocked"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", {
+          name: "Sign out to sign in with email and password",
+        }),
+      ).toHaveAttribute("href", "/auth/logout");
+      expect(
+        screen.queryAllByRole("button", { name: "Sign in with Google" }),
+      ).toHaveLength(google ? 1 : 0);
+      expect(screen.queryByText("Services page")).not.toBeInTheDocument();
+    },
+  );
+});

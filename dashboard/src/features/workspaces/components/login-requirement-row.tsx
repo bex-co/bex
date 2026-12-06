@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { useQuery } from "@apollo/client/react";
+import { WorkspaceOrganizationLoginMethodsDocument } from "@/graphql/definitions";
 import { Badge } from "@/common/components/ui/badge";
 import { Label } from "@/common/components/ui/label";
 import { Skeleton } from "@/common/components/ui/skeleton";
@@ -9,6 +11,10 @@ import {
 } from "@/common/components/reserved-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useOrganizationRole } from "@/features/organizations/hooks/use-organization-role";
+import {
+  selectionOf,
+  SELECTION_LABEL_KEYS,
+} from "@/features/organizations/lib/organization-login-methods";
 import type { WorkspaceOrganizationRef } from "@/features/workspaces/types";
 
 /**
@@ -106,13 +112,40 @@ export function OrganizationRequirementNote({
   pending?: boolean;
 }) {
   const { t } = useTranslations();
+  return (
+    <OrganizationNote
+      organization={organization}
+      message={t("workspaces.loginRequirementRequiredByOrganization", {
+        organization: organization.name,
+      })}
+      pending={pending}
+      testId="organization-requirement-note"
+      region="organization-requirement-note"
+    />
+  );
+}
+
+/** A card's line naming the org whose setting holds the workspace, with the
+ *  way to the org's Settings for its Owners; `pending` reserves both. */
+function OrganizationNote({
+  organization,
+  message,
+  pending,
+  testId,
+  region,
+}: {
+  organization: Pick<WorkspaceOrganizationRef, "id">;
+  message: string;
+  pending: boolean;
+  testId: string;
+  region?: string;
+}) {
+  const { t } = useTranslations();
   const owner = useOrganizationRole(organization.id) === "OWNER";
   const settings = t("workspaces.loginRequirementOrganizationSettingsLink");
   const content = (
     <>
-      {t("workspaces.loginRequirementRequiredByOrganization", {
-        organization: organization.name,
-      })}
+      {message}
       {owner ? (
         <>
           {" "}
@@ -134,12 +167,66 @@ export function OrganizationRequirementNote({
   return (
     <p
       className={NOTE_CLASS}
-      data-skeleton-region={
-        pending ? "organization-requirement-note" : undefined
-      }
-      data-testid={pending ? undefined : "organization-requirement-note"}
+      data-skeleton-region={pending ? region : undefined}
+      data-testid={pending ? undefined : testId}
     >
       {pending ? <ReservedText>{content}</ReservedText> : content}
     </p>
+  );
+}
+
+/**
+ * A workspace's Google login card in an org that allows email and password
+ * (w1/m792): the org's own methods hold in the workspace beside its own
+ * setting, so the card names them and the org, with the way to the org's
+ * Settings for its Owners. The workspace's own switch stays usable: both
+ * apply. An org that allows Google alone locks the switch instead
+ * (`OrganizationRequirementNote`). Read through the card's own query, so the
+ * workspaces list carries no more than it did.
+ */
+export function OrganizationLoginMethodsNote({
+  workspaceId,
+  organization,
+}: {
+  workspaceId: string;
+  organization: Pick<WorkspaceOrganizationRef, "id" | "name"> | null;
+}) {
+  const { data } = useQuery(WorkspaceOrganizationLoginMethodsDocument, {
+    variables: { id: workspaceId },
+    skip: organization === null,
+    fetchPolicy: "cache-and-network",
+  });
+  return organization ? (
+    <LoginMethodsNoteText
+      organization={organization}
+      methods={data?.workspace?.organization?.allowedLoginMethods ?? []}
+    />
+  ) : null;
+}
+
+/** The note's line for `methods`: nothing unless they include a password;
+ *  `pending` reserves it, the Owner's link included, for the skeleton. */
+export function LoginMethodsNoteText({
+  organization,
+  methods,
+  pending = false,
+}: {
+  organization: Pick<WorkspaceOrganizationRef, "id" | "name">;
+  methods: readonly string[];
+  pending?: boolean;
+}) {
+  const { t } = useTranslations();
+  const selection = selectionOf(methods);
+  if (selection === "none" || selection === "google-sso") return null;
+  return (
+    <OrganizationNote
+      organization={organization}
+      message={t("workspaces.loginMethodRequiredByOrganization", {
+        organization: organization.name,
+        methods: t(SELECTION_LABEL_KEYS[selection]),
+      })}
+      pending={pending}
+      testId="organization-login-methods-note"
+    />
   );
 }

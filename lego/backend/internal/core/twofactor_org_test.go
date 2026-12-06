@@ -19,6 +19,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -36,7 +37,7 @@ type orgRecordingGate struct {
 func (g *orgRecordingGate) CheckOrganization(_ context.Context, orgID string, id Identity) error {
 	g.orgCalls = append(g.orgCalls, orgID+"|"+id.Subject)
 	if g.refuse {
-		return NewLoginTwoFactorRequiredError("", LoginRequirements{}.WithOrganization(orgID, "Acme", true, false))
+		return NewLoginTwoFactorRequiredError("", LoginRequirements{}.WithOrganization(orgID, "Acme", true, 0))
 	}
 	return nil
 }
@@ -75,10 +76,13 @@ func TestAnOrgObjectIsCheckedAgainstTheOrgsOwnRequirement(t *testing.T) {
 // what was refused.
 func TestTheLoginRefusalsNameTheOrgOnlyWhenItRequiresIt(t *testing.T) {
 	own := LoginRequirements{TwoFactor: true, GoogleLogin: true}
+	if p := NewLoginGoogleLoginRequiredError("tea-1", own, false).Params; p["organizationId"] != nil || p["workspaceId"] != "tea-1" {
+		t.Fatalf("a workspace's own Google login = %v", p)
+	}
 	if p := NewLoginTwoFactorRequiredError("tea-1", own).Params; p["organizationId"] != nil || p["workspaceId"] != "tea-1" {
 		t.Fatalf("a workspace's own 2FA = %v", p)
 	}
-	orgGoogle := LoginRequirements{TwoFactor: true}.WithOrganization("org-1", "Acme", false, true)
+	orgGoogle := LoginRequirements{TwoFactor: true}.WithOrganization("org-1", "Acme", false, LoginMethodGoogle)
 	if p := NewLoginTwoFactorRequiredError("tea-1", orgGoogle).Params; p["organizationId"] != nil {
 		t.Fatalf("2FA refused where the org requires only Google = %v, want the workspace alone", p)
 	}
@@ -88,7 +92,13 @@ func TestTheLoginRefusalsNameTheOrgOnlyWhenItRequiresIt(t *testing.T) {
 			t.Fatalf("Google refused (key=%v) where the org requires it = %v %v", key, err, err.Params)
 		}
 	}
-	if r := (LoginRequirements{TwoFactor: true}).WithOrganization("org-1", "Acme", false, false); r != (LoginRequirements{TwoFactor: true}) {
+	// An org that also allows email and password does not make the
+	// workspace's own Google refusal the org's.
+	orgEither := LoginRequirements{GoogleLogin: true}.WithOrganization("org-1", "Acme", false, LoginMethodGoogle|LoginMethodPassword)
+	if p := NewLoginGoogleLoginRequiredError("tea-1", orgEither, false).Params; p["organizationId"] != nil {
+		t.Fatalf("the workspace's own Google refusal under an org's pwd+google = %v, want the workspace alone", p)
+	}
+	if r := (LoginRequirements{TwoFactor: true}).WithOrganization("org-1", "Acme", false, 0); r != (LoginRequirements{TwoFactor: true}) {
 		t.Fatalf("an org requiring nothing changed the requirements: %+v", r)
 	}
 }
@@ -97,12 +107,17 @@ func TestTheLoginRefusalsNameTheOrgOnlyWhenItRequiresIt(t *testing.T) {
 // LoginRefusal. Read back into an error it is the refusal bex-api answered,
 // naming the org exactly when the original did; anything else is no refusal.
 func TestALoginRefusalRoundTripsThroughLoginRefusal(t *testing.T) {
-	org := LoginRequirements{}.WithOrganization("org-1", "Acme", true, true)
+	org := LoginRequirements{}.WithOrganization("org-1", "Acme", true, LoginMethodGoogle)
+	orgPassword := LoginRequirements{}.WithOrganization("org-1", "Acme", false, LoginMethodPassword)
+	orgEither := LoginRequirements{}.WithOrganization("org-1", "Acme", false, LoginMethodPassword|LoginMethodGoogle)
 	for name, original := range map[string]*CodedError{
-		"workspace 2FA":    NewWorkspaceTwoFactorRequiredError("tea-1"),
-		"workspace Google": NewWorkspaceGoogleLoginRequiredError("tea-1"),
-		"org 2FA":          NewLoginTwoFactorRequiredError("tea-1", org),
-		"org Google":       NewLoginGoogleLoginRequiredError("tea-1", org, false),
+		"workspace 2FA":          NewWorkspaceTwoFactorRequiredError("tea-1"),
+		"workspace Google":       NewWorkspaceGoogleLoginRequiredError("tea-1"),
+		"org 2FA":                NewLoginTwoFactorRequiredError("tea-1", org),
+		"org Google":             NewLoginGoogleLoginRequiredError("tea-1", org, false),
+		"org Google, as a set":   NewLoginMethodRequiredError("tea-1", org, false),
+		"org password":           NewLoginMethodRequiredError("tea-1", orgPassword, false),
+		"org password or Google": NewLoginMethodRequiredError("tea-1", orgEither, false),
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, ok := LoginRefusalOf(errors.Join(errors.New("resolve"), original))
@@ -115,7 +130,8 @@ func TestALoginRefusalRoundTripsThroughLoginRefusal(t *testing.T) {
 			}
 			if back.Code != original.Code || back.Error() != original.Error() ||
 				back.Params["organizationId"] != original.Params["organizationId"] || back.Params["organizationName"] != original.Params["organizationName"] ||
-				back.Params["workspaceId"] != "tea-1" {
+				back.Params["workspaceId"] != "tea-1" ||
+				fmt.Sprint(back.Params["allowedLoginMethods"]) != fmt.Sprint(original.Params["allowedLoginMethods"]) {
 				t.Fatalf("Err = %v %v, want %v %v", back, back.Params, original, original.Params)
 			}
 		})

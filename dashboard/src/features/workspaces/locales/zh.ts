@@ -1047,6 +1047,32 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
+  "workspaces.loginMethodRequiredByOrganization": {
+    message: "{organization} 要求在其所有工作区中以{methods}作为登录方式。",
+    description:
+      "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
+  },
+  "workspaces.loginMethodBlockedOrganizationTitle": {
+    message: "{organization} 要求在其所有工作区中以{methods}作为登录方式",
+    description:
+      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+  },
+  "workspaces.loginMethodBlockedOrganizationBody": {
+    message:
+      "此组织的所有者要求每位成员在组织及其所有工作区中使用组织的登录方式之一登录。在你以该方式登录之前，你无法访问它们，你以其他方式登录时创建的 API 密钥和 SSH 密钥也无法在其中使用。",
+    description:
+      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+  },
+  "workspaces.loginMethodSignOut": {
+    message: "退出登录，然后使用邮箱和密码登录",
+    description:
+      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+  },
+  "workspaces.loginMethodSignOutHint": {
+    message: "如果你从未设置过密码，请在登录页面使用“忘记密码？”来设置。",
+    description:
+      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+  },
   "workspaces.updatePlanPageTitle": {
     message: "更改套餐",
     description: "Document title of the plan pages (w3/m708)",

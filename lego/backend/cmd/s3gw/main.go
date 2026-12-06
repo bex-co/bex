@@ -136,13 +136,13 @@ func build(ctx context.Context, cfg *config, registry *prometheus.Registry) (*s3
 	}
 	base.Workspace = tenancy.NewTenantService(st, granter)
 
-	// The workspace's login requirements (two-factor, Google login) hold for an
-	// S3 key as they do for an SSH key. They need Kratos' admin API; without it a
-	// workspace that requires one fails closed.
+	// The workspace's login requirements (two-factor, Google login, an org's
+	// login methods) hold for an S3 key as they do for an SSH key. They need
+	// Kratos' admin API; without it a workspace that requires one fails closed.
 	tf := twofactor.Config{Settings: st, Sessions: st, Metrics: twofactor.NewMetrics(registry)}
 	if cfg.KratosAdminURL != "" {
 		ids := workspaces.NewKratosIdentities(cfg.KratosAdminURL)
-		tf.Enrollment, tf.Google = ids, ids
+		tf.Enrollment, tf.Google, tf.Passwords = ids, ids, ids
 	}
 	base.TwoFactor = twofactor.New(tf)
 

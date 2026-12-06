@@ -91,7 +91,7 @@ Every **organization** event [render.com/docs/audit-logs](https://render.com/doc
 | `RemoveOrgMemberEvent` | `members.RemoveFromOrganization` | recorded |
 | `JoinTeamEvent` | `members.JoinWorkspace`, `members.JoinWorkspaceAsAdmin` | recorded |
 | `ChangeOrgRoleEvent` | `members.ChangeOrganizationRole` | recorded |
-| `ChangeOrgAllowedLoginMethodsEvent` | `workspaces.SetOrganizationRequireGoogleLogin` | recorded (w7/m466: the org's Google-login requirement, `metadata.to`) |
+| `ChangeOrgAllowedLoginMethodsEvent` | `workspaces.SetOrganizationLoginMethods` (and `workspaces.SetOrganizationRequireGoogleLogin`'s earlier rows) | recorded (w1/m792: the org's allowed login methods, `metadata.from` and `metadata.to` as Render's names joined by commas; w7/m466's rows carry `metadata.to` true or false) |
 | `ChangeOrg2FAEnforcementEvent` | `workspaces.SetOrganizationRequireTwoFactor` | recorded (w7/m466: the org's 2FA requirement, `metadata.to`) |
 | `CreateWorkspaceEvent` | `workspaces.CreateOrganizationWorkspace` | recorded |
 | `DeleteWorkspaceEvent` | `workspaces.Delete` | recorded (an org workspace's delete, in the org's log) |

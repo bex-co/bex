@@ -86,6 +86,10 @@ const WORKSPACE_LOGIN_REFUSALS: Readonly<
 > = {
   WORKSPACE_2FA_REQUIRED: "twoFactor",
   WORKSPACE_GOOGLE_LOGIN_REQUIRED: "googleLogin",
+  // An org's allowed login methods that include email and password
+  // (w1/m792): a sign-in refusal like Google login's, naming the org and its
+  // methods (`allowedLoginMethods`).
+  WORKSPACE_LOGIN_METHOD_REQUIRED: "googleLogin",
 };
 
 /** The org whose own login setting refused the caller. */
@@ -100,6 +104,10 @@ export interface LoginRefusal {
   /** The org whose setting refused; null when the workspace's own did. */
   organization: LoginRefusalOrganization | null;
   requirement: WorkspaceLoginRequirement;
+  /** The org's allowed login methods ("pwd", "google") a
+   *  WORKSPACE_LOGIN_METHOD_REQUIRED refusal names (w1/m792); absent for
+   *  every other refusal. */
+  loginMethods?: readonly string[];
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -136,8 +144,20 @@ export function loginRefusals(result: {
     if (!requirement) return [];
     const workspaceId = nonEmptyString(extensions["workspaceId"]);
     const organization = refusingOrganization(extensions);
+    const methods = extensions["allowedLoginMethods"];
+    const loginMethods =
+      code === "WORKSPACE_LOGIN_METHOD_REQUIRED" && Array.isArray(methods)
+        ? methods.filter((m): m is string => typeof m === "string")
+        : undefined;
     return workspaceId !== null || organization !== null
-      ? [{ workspaceId, organization, requirement }]
+      ? [
+          {
+            workspaceId,
+            organization,
+            requirement,
+            ...(loginMethods ? { loginMethods } : {}),
+          },
+        ]
       : [];
   });
 }
@@ -163,7 +183,8 @@ export function loginRefusals(result: {
  * after it was memoized. As with 401, the error still surfaces.
  *
  * It also reports each login refusal (`WORKSPACE_2FA_REQUIRED`,
- * `WORKSPACE_GOOGLE_LOGIN_REQUIRED`) to `onLoginRequired`, with its
+ * `WORKSPACE_GOOGLE_LOGIN_REQUIRED`, `WORKSPACE_LOGIN_METHOD_REQUIRED`) to
+ * `onLoginRequired`, with its
  * requirement and the workspace or org it scopes to: the one place those
  * errors are read, so a page whose queries all fail the same way raises one
  * blocked page, not a toast per query. The error still surfaces, and other

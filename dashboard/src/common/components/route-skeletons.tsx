@@ -2625,6 +2625,7 @@ export function WorkspaceSettingsSkeletonSections({
           status={sections.loginRequirementStatus?.googleLogin}
           belowPro={sections.belowPro}
           organization={sections.organization}
+          organizationLoginMethods={sections.organizationLoginMethods}
           notice={sections.loginRequirementNotice.googleLogin}
         />
       </Region>

@@ -21,6 +21,7 @@ import { cn } from "@/common/lib/utils/utils";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   LoginRequirementRow,
+  OrganizationLoginMethodsNote,
   OrganizationRequirementNote,
 } from "@/features/workspaces/components/login-requirement-row";
 import { LoginRequirementCompliance } from "@/features/workspaces/components/login-requirement-compliance";
@@ -171,6 +172,11 @@ export function WorkspaceLoginRequirementCard({
         />
         {lockedBy ? (
           <OrganizationRequirementNote organization={lockedBy} />
+        ) : requirement === "googleLogin" ? (
+          <OrganizationLoginMethodsNote
+            workspaceId={workspace.id}
+            organization={workspace.organization}
+          />
         ) : null}
         {required && (isAdmin || roleLoading) ? (
           <LoginRequirementCompliance

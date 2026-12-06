@@ -1659,6 +1659,34 @@ type EdgeCacheTrigger {
   user: EventUser
 }
 
+type EnforcedLoginCheck {
+  disabledApiTokens: [EnforcedLoginCheckAPIToken!]!
+  disabledSshKeys: [EnforcedLoginCheckSSHKey!]!
+  usersToDowngrade: [EnforcedLoginCheckUser!]!
+  usersToReauth: [EnforcedLoginCheckUser!]!
+}
+
+type EnforcedLoginCheckAPIToken {
+  id: String!
+  lastUsed: String
+  name: String!
+  ownerEmail: String!
+}
+
+type EnforcedLoginCheckSSHKey {
+  fingerprint: String!
+  id: String!
+  name: String!
+  ownerEmail: String!
+}
+
+type EnforcedLoginCheckUser {
+  avatarDownload: PresignedDownload
+  email: String!
+  id: String!
+  role: String!
+}
+
 type EnvGroup {
   availability: String
   createdAt: String
@@ -2073,6 +2101,12 @@ type LoginRequirementImpactSshKey {
   name: String!
 }
 
+enum LoginType {
+  GOOGLE
+  PASSWORD
+  SAML
+}
+
 type MaintenanceMode {
   enabled: Boolean!
   uri: String!
@@ -2432,8 +2466,10 @@ type Mutation {
   updateDatabaseVersion(confirm: String, id: String!, version: String!): Database
   updateDisk(id: String!, mountPath: String, name: String, sizeGB: Int): Disk
   updateEnvironment(id: String!, ipAllowList: [String!], ipAllowListEntries: [IPAllowListEntryInput!], name: String, networkIsolationEnabled: Boolean, protectedStatus: String): Environment
+  updateIs2FARequiredForOrg(enable: Boolean!, orgId: String!): Organization
   updateKeyValuePlan(confirm: String, dryRun: Boolean, id: String!, plan: String!): KeyValue
   updateNotificationSettings(deployFailed: Boolean!, deployStarted: Boolean!, deploySucceeded: Boolean!, ownerId: String): NotificationSettings
+  updateOrgAllowedLoginMethods(loginMethods: [String!], orgId: String!): Organization
   updateOwnerNotificationSettings(input: OwnerNotificationSettingsInput!, ownerId: String): OwnerNotificationSettings!
   updatePushNotificationSettings(settings: PushNotificationSettingsInput!): PushNotificationSettings
   updateRegistryCredential(authToken: String, expiresAt: String, id: String!, name: String, ownerId: String, username: String): RegistryCredential
@@ -2523,14 +2559,18 @@ type OrgUserAuthStatus {
 }
 
 type Organization {
+  allowedLoginMethods: [String!]!
   createdAt: String!
   id: String!
+  is2FARequired: Boolean!
   name: String!
   organizationAPITokens: [APIToken!]!
   plan: String!
   primaryWorkspaceId: String!
   requireGoogleLogin: Boolean!
   requireTwoFactor: Boolean!
+  ssoEnabled: Boolean!
+  ssoRequired: Boolean!
   viewerRole: String!
   workspaces: [OrganizationWorkspace!]!
 }
@@ -2861,6 +2901,7 @@ type Query {
   diskSnapshotHealth(id: String!): DiskSnapshotHealth
   diskSnapshots(id: String!): [DiskSnapshot]
   disks(serviceId: String): [Disk]
+  enforcedLoginCheck(loginTypes: [LoginType!]!, organizationId: String!): EnforcedLoginCheck!
   envGroup(id: String!): EnvGroup
   envGroupActions(id: String!, ownerId: String): [ActionDecision!]!
   envGroupSecretFile(confirm: String, id: String!, name: String!): EnvGroupSecretFile
@@ -3932,6 +3973,7 @@ type WorkspaceMember {
 }
 
 type WorkspaceOrganization {
+  allowedLoginMethods: [String!]!
   id: String!
   name: String!
   primaryWorkspaceId: String!

@@ -1202,6 +1202,36 @@ const esWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
+  "workspaces.loginMethodRequiredByOrganization": {
+    message:
+      "{organization} requiere iniciar sesión con {methods} en todos sus espacios de trabajo.",
+    description:
+      "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
+  },
+  "workspaces.loginMethodBlockedOrganizationTitle": {
+    message:
+      "{organization} requiere iniciar sesión con {methods} en todos sus espacios de trabajo",
+    description:
+      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+  },
+  "workspaces.loginMethodBlockedOrganizationBody": {
+    message:
+      "Un propietario de esta organización exige que todos los miembros inicien sesión con uno de sus métodos de inicio de sesión, en la organización y en todos sus espacios de trabajo. Hasta que inicies sesión de esa forma, no puedes acceder a ellos, y las claves de API y claves SSH que creaste con otro inicio de sesión no se pueden usar con ellos.",
+    description:
+      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+  },
+  "workspaces.loginMethodSignOut": {
+    message:
+      "Cerrar sesión para iniciar sesión con correo electrónico y contraseña",
+    description:
+      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+  },
+  "workspaces.loginMethodSignOutHint": {
+    message:
+      "Si nunca has establecido una contraseña, usa “¿Olvidaste tu contraseña?” en la página de inicio de sesión para crear una.",
+    description:
+      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+  },
   "workspaces.updatePlanPageTitle": {
     message: "Cambiar plan",
     description: "Document title of the plan pages (w3/m708)",

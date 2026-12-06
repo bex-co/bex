@@ -1151,6 +1151,35 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
+  "workspaces.loginMethodRequiredByOrganization": {
+    message:
+      "{organization} erfordert die Anmeldung mit {methods} in allen Workspaces.",
+    description:
+      "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
+  },
+  "workspaces.loginMethodBlockedOrganizationTitle": {
+    message:
+      "{organization} erfordert die Anmeldung mit {methods} in allen Workspaces",
+    description:
+      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+  },
+  "workspaces.loginMethodBlockedOrganizationBody": {
+    message:
+      "Ein Inhaber dieser Organisation verlangt von jedem Mitglied die Anmeldung mit einer ihrer Anmeldemethoden, in der Organisation und allen ihren Workspaces. Bis du dich so anmeldest, kannst du nicht darauf zugreifen, und API-Schlüssel und SSH-Schlüssel, die du bei einer anderen Anmeldung erstellt hast, können dafür nicht verwendet werden.",
+    description:
+      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+  },
+  "workspaces.loginMethodSignOut": {
+    message: "Abmelden, um dich mit E-Mail und Passwort anzumelden",
+    description:
+      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+  },
+  "workspaces.loginMethodSignOutHint": {
+    message:
+      "Wenn du noch nie ein Passwort festgelegt hast, nutze „Passwort vergessen?“ auf der Anmeldeseite, um eins festzulegen.",
+    description:
+      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+  },
   "workspaces.updatePlanPageTitle": {
     message: "Plan ändern",
     description: "Document title of the plan pages (w3/m708)",

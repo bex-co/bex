@@ -767,7 +767,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `deleteOrgDomain` | mutation | non-goal | ADR018 § Identity, workspaces & account: SSO / SAML · SCIM (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `deleteSSOConnection` | mutation | non-goal | ADR018 § Identity, workspaces & account: SSO / SAML · SCIM (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `deleteTeam` | mutation | matched | ADR018 § Identity, workspaces & account: Workspace lifecycle (create · rename · delete · change plan) |
-| `enforcedLoginCheck` | query | matched | ADR018 § Identity, workspaces & account: Organization-enforced 2FA and Google login |
+| `enforcedLoginCheck` | query | matched | ADR018 § Identity, workspaces & account: Organization-enforced 2FA and login methods |
 | `grantPermissionsOrInvite` | mutation | flagged | `grandfather-owners-into-sharing` (and `share-postgres` for databases): Render's deprecated per-resource sharing, shown only to grandfathered owners; bex shares through workspace members |
 | `handlePersonalWorkspaces` | mutation | non-goal | ADR018 § Identity, workspaces & account: SSO / SAML · SCIM (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `inviteUser` | mutation | matched | ADR018 § Identity, workspaces & account: Workspace members & roles (list · invite · change role · remove) |
@@ -809,9 +809,9 @@ Render's External URL warning in the same editor ("This variable references an E
 | `teamsForUserWithRequirements` | query | matched | ADR018 § Identity, workspaces & account: Workspace lifecycle (create · rename · delete · change plan) |
 | `teamWithOrganization` | query | matched | ADR018 § Identity, workspaces & account: Workspace lifecycle (create · rename · delete · change plan) |
 | `updateAllowedLoginMethods` | mutation | matched | ADR018 § Identity, workspaces & account: Workspace-enforced 2FA; Workspace-enforced Google login |
-| `updateIs2FARequiredForOrg` | mutation | matched | ADR018 § Identity, workspaces & account: Organization-enforced 2FA and Google login |
+| `updateIs2FARequiredForOrg` | mutation | matched | ADR018 § Identity, workspaces & account: Organization-enforced 2FA and login methods |
 | `updateIs2FARequiredTeamMutation` | mutation | matched | ADR018 § Identity, workspaces & account: Workspace-enforced 2FA; Workspace-enforced Google login |
-| `updateOrgAllowedLoginMethods` | mutation | matched | ADR018 § Identity, workspaces & account: Organization-enforced 2FA and Google login |
+| `updateOrgAllowedLoginMethods` | mutation | matched | ADR018 § Identity, workspaces & account: Organization-enforced 2FA and login methods |
 | `updateOrganizationName` | mutation | matched | [ADR115](../ADR115-organizations.md): organizations; [organizations.md](organizations.md) |
 | `updateOrgUserRole` | mutation | matched | [ADR115](../ADR115-organizations.md) D2–D3: org members, invites and workspace privacy; ADR018 § Identity, workspaces & account: Workspace members & roles |
 | `updateOwnerIpAllowList` | mutation | matched | ADR018 § Identity, workspaces & account: Workspace inbound IP rules |

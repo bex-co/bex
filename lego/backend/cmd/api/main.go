@@ -1029,6 +1029,11 @@ func wireTwoFactor(deps *api.Deps, base *core.Base, st *store.PGStore, registere
 	if google, ok := deps.Identities.(twofactor.GoogleAccounts); ok {
 		cfg.Google = google
 	}
+	// An org that allows email and password (w1/m792) holds background work
+	// to the member's password credential, read the same way.
+	if passwords, ok := deps.Identities.(twofactor.Passwords); ok {
+		cfg.Passwords = passwords
+	}
 	if keys, ok := deps.APIKeys.(twofactor.KeyCreators); ok {
 		cfg.Keys = keys
 	} else if deps.APIKeys != nil {

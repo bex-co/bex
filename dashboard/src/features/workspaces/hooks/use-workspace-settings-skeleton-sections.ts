@@ -2,7 +2,10 @@ import { useContext } from "react";
 import type { ApolloClient } from "@apollo/client";
 import { getApolloContext } from "@apollo/client/react";
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
-import { WorkspaceNonCompliantMembersDocument } from "@/graphql/definitions";
+import {
+  WorkspaceNonCompliantMembersDocument,
+  WorkspaceOrganizationLoginMethodsDocument,
+} from "@/graphql/definitions";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { LOGIN_REQUIREMENT_ENUM } from "@/features/workspaces/hooks/use-login-requirement-impact";
@@ -42,6 +45,9 @@ export interface WorkspaceSettingsPendingSections {
   /** The workspace's org, once known: an org that requires 2FA or Google
    *  login gives that card its "required by" note (w7/m466). */
   organization: WorkspaceView["organization"];
+  /** The org's allowed login methods (w1/m792) as the cache last read them
+   *  for the workspace's Google login card; null when never read. */
+  organizationLoginMethods: readonly string[] | null;
   /** Whether the workspace requires 2FA and Google login, once the caller is
    *  known not to be an admin of a workspace already loaded: those cards then
    *  show the state as a badge, not a switch, so they hold the badge's box
@@ -123,6 +129,12 @@ export function useWorkspaceSettingsSkeletonSections(): WorkspaceSettingsPending
     canManage,
     billingDenied: capabilities.denied("can_view_billing"),
     organization: shape?.organization ?? null,
+    organizationLoginMethods: currentWorkspace
+      ? (client?.readQuery({
+          query: WorkspaceOrganizationLoginMethodsDocument,
+          variables: { id: currentWorkspace.id },
+        })?.workspace?.organization?.allowedLoginMethods ?? null)
+      : null,
     loginRequirementStatus:
       currentWorkspace && canManage === false
         ? {

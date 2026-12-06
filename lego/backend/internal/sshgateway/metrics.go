@@ -282,16 +282,18 @@ func (m *Metrics) Reauthorization(result string) {
 // The refusal results of the gateway's workspace login-requirements check, the
 // whole vocabulary of the two_factor_refusals_total result label.
 const (
-	twoFactorNotEnrolled = "not_enrolled"
-	twoFactorNotGoogle   = "not_google"
-	twoFactorUnavailable = "unavailable"
+	twoFactorNotEnrolled    = "not_enrolled"
+	twoFactorNotGoogle      = "not_google"
+	twoFactorNotLoginMethod = "not_login_method"
+	twoFactorUnavailable    = "unavailable"
 )
 
 // TwoFactorRefusal records one authorization the gateway refused because of a
 // workspace's login requirements: twoFactorNotEnrolled for a member with no
 // second factor, twoFactorNotGoogle for one not signed in with Google (or a
-// key not created so), twoFactorUnavailable when bex-api could not answer
-// (failed closed).
+// key not created so), twoFactorNotLoginMethod for one whose sign-in is not
+// one of an org's login methods that include email and password (w1/m792),
+// twoFactorUnavailable when bex-api could not answer (failed closed).
 func (m *Metrics) TwoFactorRefusal(result string) {
 	if m != nil {
 		m.twoFactor.WithLabelValues(result).Inc()

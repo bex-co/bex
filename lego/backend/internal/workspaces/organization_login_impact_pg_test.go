@@ -100,7 +100,7 @@ func TestOrganizationLoginRequirementImpact_AssessesWithTheOrgsOwnSettings(t *te
 	identities := f.svc.Identities.(fakeIdentities)
 	identities[f.member] = IdentityAttrs{MFAEnabled: true}
 	identities[f.guest] = IdentityAttrs{MFAEnabled: true}
-	if _, err := f.pg.SetOrganizationRequireGoogleLogin(t.Context(), f.org.ID, true); err != nil {
+	if _, err := f.pg.SetOrganizationLoginMethods(t.Context(), f.org.ID, core.LoginMethodGoogle); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.svc.OrganizationLoginRequirementImpact(ctxAs(f.owner), f.org.ID, LoginRequirementTwoFactor)

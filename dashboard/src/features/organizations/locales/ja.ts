@@ -423,7 +423,7 @@ const jaOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.securityDescription": {
     message:
-      "組織のすべてのワークスペースと組織自体のページで、メンバーに求めるログイン方法です。各ワークスペース自身の設定に加えて適用されます。",
+      "この組織のすべてのメンバーに対する追加のセキュリティ対策を設定します。",
     description: "Org Settings page: what the Security card's settings do",
   },
   "organizations.securityOwnerOnly": {
@@ -431,83 +431,292 @@ const jaOrganizations: Record<string, TranslationEntry> = {
     description:
       "Org Settings page: why the Security settings are read-only for a Member or Guest",
   },
-  "organizations.requireTwoFactorLabel": {
+  "organizations.securityEdit": {
+    message: "編集",
+    description:
+      "Org Settings → Security: the ghost button with a pencil that starts editing a setting (Render's)",
+  },
+  "organizations.securitySave": {
+    message: "保存",
+    description:
+      "Org Settings → Security: the button that saves a setting being edited (Render's)",
+  },
+  "organizations.loginMethodTitle": {
+    message: "ログイン方法の強制",
+    description:
+      "Org Settings → Security: heading of the login-method setting (Render's)",
+  },
+  "organizations.loginMethodDescription": {
+    message: "メンバーに、選択した方法のいずれかでログインするよう求めます。",
+    description:
+      "Org Settings → Security: what the login-method setting does (Render's)",
+  },
+  "organizations.loginMethodsLabel": {
+    message: "ログイン方法",
+    description:
+      "Org Settings → Security: the hidden label of the login-method checkboxes (Render's)",
+  },
+  "organizations.loginMethodOptionPassword": {
+    message: "メールアドレスとパスワード",
+    description:
+      "Org Settings → Security: the checkbox that allows email and password sign-ins (Render's)",
+  },
+  "organizations.loginMethodOptionGoogle": {
+    message: "Google でログイン",
+    description:
+      "Org Settings → Security: the checkbox that allows Google sign-ins (Render's)",
+  },
+  "organizations.loginMethodLabelNone": {
+    message: "有効ないずれかのログイン方法",
+    description:
+      "Org Settings → Security: the name of an empty login-method selection, used inside other sentences (Render's)",
+  },
+  "organizations.loginMethodLabelPassword": {
+    message: "メールアドレスとパスワード",
+    description:
+      "Org Settings → Security: the name of the email-and-password selection, used inside sentences such as 'Require {label}' and '{label} is now required.' (Render's, lowercase as Render writes it)",
+  },
+  "organizations.loginMethodLabelGoogle": {
+    message: "Google",
+    description:
+      "Org Settings → Security: the name of the Google-only selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodLabelPasswordGoogle": {
+    message: "パスワードまたは Google ログイン",
+    description:
+      "Org Settings → Security: the name of the email-and-password-or-Google selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodRequireTitle": {
+    message: "{label}を必須にする",
+    description:
+      "Title and confirm button of the dialog before an Owner requires a login method; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpact": {
+    message:
+      "{label}を必須にすると、一部のメンバーが組織にアクセスできなくなります。",
+    description:
+      "The require dialog's description when someone would lose access; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpactKeys": {
+    message:
+      "それらのメンバーの API キーも無効になり、そのキーを利用しているサービスに支障が生じます。",
+    description:
+      "Second sentence of the require dialog's description when API keys would stop working (Render's)",
+  },
+  "organizations.loginMethodRequireNoImpact": {
+    message:
+      "組織のメンバーは、ログイン方法として{label}を使用する必要があります。",
+    description:
+      "The require dialog's description when nobody would lose access, or while the check loads; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactSummary": {
+    message: "概要",
+    description:
+      "The require dialog: the first tab of who would be affected (Render's)",
+  },
+  "organizations.loginMethodImpactMembersTab": {
+    message: "メンバー（{total}）",
+    description:
+      "The require dialog: the tab listing members who would need to sign in again (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactApiKeysTab": {
+    message: "API キー（{total}）",
+    description:
+      "The require dialog: the tab listing API keys that would stop working (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactSshKeysTab": {
+    message: "SSH キー（{total}）",
+    description:
+      "The require dialog: the tab listing SSH keys that would stop working (bex's, beside Render's API keys tab; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactHeading": {
+    message: "{label}を強制した場合の影響",
+    description:
+      "The require dialog's Summary tab: heading over the counts; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactReauth": {
+    message: "メンバーは SSO で再認証する必要があります",
+    description:
+      "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
+  },
+  "organizations.loginMethodImpactApiKeys": {
+    message: "API キーが無効になります",
+    description:
+      "The Summary tab: the row counting API keys that would stop working (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeys": {
+    message: "SSH キーが無効になります",
+    description:
+      "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
+  },
+  "organizations.loginMethodImpactKeysWarning": {
+    message:
+      "これらの API キーを使用する API 呼び出しは、キーが無効になっている間は失敗します。",
+    description:
+      "The require dialog: the warning under the Summary and API keys tabs (Render's)",
+  },
+  "organizations.loginMethodImpactMembersIntro": {
+    message:
+      "これらのメンバーは、組織とそのリソースにアクセスするために SSO で再認証する必要があります。",
+    description:
+      "The Members tab: the sentence over the table (Render's words, as Render writes them)",
+  },
+  "organizations.loginMethodImpactApiKeysIntro": {
+    message:
+      "これらの API キーは、所有者が SSO で再認証するまで無効になります。",
+    description: "The API keys tab: the sentence over the table (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeysIntro": {
+    message:
+      "これらの SSH キーは、所有者が必須の方法でログインして再度追加するまで無効になります。",
+    description: "The SSH keys tab: the sentence over the table (bex's)",
+  },
+  "organizations.loginMethodImpactColEmail": {
+    message: "メール",
+    description: "The Members tab: the table's column (Render's)",
+  },
+  "organizations.loginMethodImpactColApiKeyOwner": {
+    message: "API キーの所有者",
+    description:
+      "The API keys tab: the column naming who created each key (Render's)",
+  },
+  "organizations.loginMethodImpactColSshKeyOwner": {
+    message: "SSH キーの所有者",
+    description: "The SSH keys tab: the column naming whose key it is (bex's)",
+  },
+  "organizations.loginMethodImpactColLastUsed": {
+    message: "最終使用",
+    description:
+      "The API keys tab: the column of when each key was last used (Render's)",
+  },
+  "organizations.loginMethodImpactColKeyName": {
+    message: "名前",
+    description: "The SSH keys tab: the column of each key's name",
+  },
+  "organizations.sudoPrompt": {
+    message: "確認のため、下に {phrase} と入力してください。",
+    description:
+      "Org Settings → Security dialogs: the instruction over the type-to-confirm field; {phrase} is the English sudo phrase, shown in bold (Render's)",
+  },
+  "organizations.loginMethodAllowAnyTitle": {
+    message: "任意のログイン方法を許可",
+    description:
+      "Title and confirm button of the dialog before an Owner stops requiring a login method (Render's)",
+  },
+  "organizations.loginMethodAllowAnyBody": {
+    message:
+      "組織のメンバーは、ログイン方法として{label}を使用する必要がなくなります。",
+    description:
+      "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.loginMethodSignInTitle": {
+    message: "{label} でログイン",
+    description:
+      "Title and button of the dialog when an Owner who is not signed in with Google tries to require it; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodSignInBody": {
+    message:
+      "{label} でログインするまで、組織にシングルサインオンを必須にすることはできません。",
+    description:
+      "The sign-in dialog's description; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodRequiredToast": {
+    message: "{label}が必須になりました。",
+    description:
+      "Toast after an Owner requires a login method; {label} is the selection's name, lowercase as Render writes it (Render's)",
+  },
+  "organizations.loginMethodNoLongerRequiredToast": {
+    message: "{label}は必須ではなくなりました。",
+    description:
+      "Toast after an Owner allows any login method again; {label} is the previous selection's name (Render's)",
+  },
+  "organizations.loginMethodError": {
+    message:
+      "組織の必須の認証方法を更新できませんでした。もう一度お試しください。",
+    description:
+      "The failure line of a login-method change, in the dialog and under the section (Render's)",
+  },
+  "organizations.loginMethodErrorOwnerNotSignedIn": {
+    message:
+      "この組織で{label}を必須にする前に、ご自身もその方法でログインしてください。そうしないと、自分自身がアクセスできなくなります。",
+    description:
+      "Refusal for code WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN: the acting Owner's own sign-in is not one of the methods; {label} is the selection's name (bex's)",
+  },
+  "organizations.loginMethodErrorUnavailable": {
+    message:
+      "ログイン方法の強制は利用できません。この環境ではメンバーのログイン方法を確認できません。",
+    description:
+      "Refusal for codes WORKSPACE_LOGIN_METHOD_UNAVAILABLE and WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE (bex's)",
+  },
+  "organizations.loginMethodErrorPlan": {
+    message: "組織のプランにはログイン方法の強制が含まれていません。",
+    description:
+      "Refusal for code PLAN_FEATURE_REQUIRED on the login-method setting (bex's)",
+  },
+  "organizations.twoFactorTitle": {
+    message: "二要素認証（2FA）の強制",
+    description:
+      "Org Settings → Security: heading of the 2FA setting (Render's)",
+  },
+  "organizations.twoFactorDescription": {
+    message:
+      "メンバーに 2 つ目の認証手段でのログインを求めるかどうかを選択します。",
+    description:
+      "Org Settings → Security: what the 2FA setting does (Render's)",
+  },
+  "organizations.twoFactorSelectLabel": {
     message: "二要素認証を必須にする",
     description:
-      "Org Settings page: label of the switch that requires 2FA in every workspace of the org",
+      "Org Settings → Security: the hidden label of the 2FA dropdown (Render's)",
   },
-  "organizations.requireTwoFactorDescription": {
+  "organizations.twoFactorSelectPlaceholder": {
+    message: "オプションを選択",
+    description:
+      "Org Settings → Security: the 2FA dropdown with nothing chosen (Render's)",
+  },
+  "organizations.twoFactorChoiceNone": {
+    message: "2FA を強制しない",
+    description:
+      "Org Settings → Security: the 2FA dropdown's choice that does not require 2FA (Render's)",
+  },
+  "organizations.twoFactorChoiceEveryone": {
+    message: "すべてのユーザーに 2FA を強制する",
+    description:
+      "Org Settings → Security: the 2FA dropdown's choice that requires 2FA of everyone (Render's)",
+  },
+  "organizations.twoFactorEnforceTitle": {
+    message: "二要素認証を強制",
+    description:
+      "Title and confirm button of the dialog before an Owner requires 2FA (Render's)",
+  },
+  "organizations.twoFactorEnforceBody": {
     message:
-      "二要素認証（2FA）を使用していないメンバーは、有効にするまで組織とそのワークスペースにアクセスできません。それまでは API キーと SSH キーもブロックされます。",
-    description: "Org Settings page: what requiring 2FA does",
+      "メンバーは、二要素認証を有効にするまで、組織とそのリソースにアクセスできなくなります。",
+    description: "The enforce-2FA dialog's description (Render's)",
   },
-  "organizations.requireGoogleLoginLabel": {
-    message: "Google ログインを必須にする",
+  "organizations.twoFactorNeededTitle": {
+    message: "二要素認証が有効になっていません",
     description:
-      "Org Settings page: label of the switch that requires signing in with Google in every workspace of the org",
+      "Title of the dialog when an Owner without 2FA tries to require it (Render's)",
   },
-  "organizations.requireGoogleLoginDescription": {
+  "organizations.twoFactorNeededBody": {
     message:
-      "bex のメールアドレスの Google アカウントでログインしていないメンバーは、組織とそのワークスペースにアクセスできません。ほかの方法でログインしているときに作成された API キーと SSH キーもブロックされます。",
-    description: "Org Settings page: what requiring Google login does",
+      "自分の二要素認証を有効にするまで、組織に二要素認証を必須にすることはできません。",
+    description: "The 2FA-needed dialog's description (Render's)",
   },
-  "organizations.requireTwoFactorConfirmTitle": {
-    message: "{organization} で二要素認証を必須にしますか？",
-    description:
-      "Title of the confirmation before an Owner requires 2FA in the org",
+  "organizations.twoFactorEnforcedToast": {
+    message: "二要素認証を必須にしました。",
+    description: "Toast after an Owner requires 2FA (Render's)",
   },
-  "organizations.requireTwoFactorConfirm": {
+  "organizations.twoFactorAllowedToast": {
+    message: "二要素認証なしでのログインを許可しました。",
+    description: "Toast after an Owner stops requiring 2FA (Render's)",
+  },
+  "organizations.twoFactorError": {
     message:
-      "二要素認証を使用していないメンバーは、有効にするまで組織とそのすべてのワークスペースにアクセスできなくなり、API キーと SSH キーも使用できなくなります。各ワークスペース自身の設定はそのまま残ります。",
+      "組織の二要素認証の設定を更新できませんでした。もう一度お試しください。",
     description:
-      "Body of the confirmation before an Owner requires 2FA in the org",
-  },
-  "organizations.requireGoogleLoginConfirmTitle": {
-    message: "{organization} で Google ログインを必須にしますか？",
-    description:
-      "Title of the confirmation before an Owner requires Google login in the org",
-  },
-  "organizations.requireGoogleLoginConfirm": {
-    message:
-      "bex のメールアドレスの Google アカウントでログインしていないメンバーは、その方法でログインするまで組織とそのすべてのワークスペースにアクセスできなくなり、ほかの方法でログインしているときに作成された API キーと SSH キーも使用できなくなります。各ワークスペース自身の設定はそのまま残ります。",
-    description:
-      "Body of the confirmation before an Owner requires Google login in the org",
-  },
-  "organizations.requireConfirmAction": {
-    message: "必須にする",
-    description:
-      "Confirm button of the require-2FA and require-Google-login confirmations",
-  },
-  "organizations.requireTwoFactorEnabledToast": {
-    message: "{name} のすべてのワークスペースで二要素認証が必須になりました",
-    description: "Toast after an Owner turns the org's 2FA requirement on",
-  },
-  "organizations.requireTwoFactorDisabledToast": {
-    message: "{name} で二要素認証が必須ではなくなりました",
-    description: "Toast after an Owner turns the org's 2FA requirement off",
-  },
-  "organizations.requireGoogleLoginEnabledToast": {
-    message:
-      "{name} のすべてのワークスペースで Google ログインが必須になりました",
-    description:
-      "Toast after an Owner turns the org's Google login requirement on",
-  },
-  "organizations.requireGoogleLoginDisabledToast": {
-    message: "{name} で Google ログインが必須ではなくなりました",
-    description:
-      "Toast after an Owner turns the org's Google login requirement off",
-  },
-  "organizations.requireTwoFactorErrorOwnerNotEnrolled": {
-    message:
-      "この組織で必須にする前に、ご自身のアカウントで二要素認証を有効にしてください。そうしないと、ご自身がアクセスできなくなります。",
-    description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED on the org setting: the acting Owner has no second factor",
-  },
-  "organizations.requireGoogleLoginErrorOwnerNotSignedIn": {
-    message:
-      "この組織で Google ログインを必須にする前に、bex のメールアドレスの Google アカウントでログインしてください。そうしないと、ご自身がアクセスできなくなります。",
-    description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN on the org setting: the acting Owner is not signed in with Google",
+      "The failure line of a 2FA change, under the section (Render's)",
   },
   "organizations.auditNoPermission": {
     message: "この操作を行う権限がありません。",

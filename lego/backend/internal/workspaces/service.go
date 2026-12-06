@@ -162,10 +162,11 @@ type Service struct {
 	// both settings as one. An org's change (w7/m466) tells it the org's object,
 	// core.OrganizationObject(orgID), and each org workspace.
 	TwoFactorChanged func(key string)
-	// GoogleLogin answers the Google-login setting's lock-out guard: would the
-	// acting admin meet the requirement right now (*twofactor.Gate). Nil when
-	// the deployment cannot look up Google accounts, which refuses turning the
-	// setting on (409 WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE).
+	// GoogleLogin answers the Google-login setting's lock-out guard, and the
+	// org login methods' (w1/m792): would the acting admin meet the
+	// requirement right now (*twofactor.Gate). Nil when the deployment cannot
+	// look up Google accounts, which refuses turning the setting on (409
+	// WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE, WORKSPACE_LOGIN_METHOD_UNAVAILABLE).
 	GoogleLogin GoogleLoginChecker
 	// LoginAssessor and LoginImpactKeys answer who turning a login
 	// requirement on would block (w7/m471): the gate's assessment of each
@@ -184,11 +185,12 @@ type Service struct {
 	DashboardURL string
 }
 
-// GoogleLoginChecker is the Google-login gate's own check for one caller,
-// run without a workspace (twofactor.Gate.SignedInWithGoogle). An error means
-// the answer could not be established.
+// GoogleLoginChecker is the login gate's own check of one caller's sign-in,
+// run without a workspace (twofactor.Gate.SignedInWith): whether it is one of
+// methods, Google with the Google account of their email included. An error
+// means the answer could not be established.
 type GoogleLoginChecker interface {
-	SignedInWithGoogle(ctx context.Context, id core.Identity) (bool, error)
+	SignedInWith(ctx context.Context, id core.Identity, methods core.LoginMethods) (bool, error)
 }
 
 // MemberMutator is the members service's role change and removal, keyed by
@@ -445,7 +447,7 @@ func (w WorkspaceView) requiresLogin() bool {
 	if w.OrganizationID == "" {
 		return false
 	}
-	return w.Organization == nil || w.Organization.RequireTwoFactor || w.Organization.RequireGoogleLogin
+	return w.Organization == nil || w.Organization.RequireTwoFactor || w.Organization.LoginMethods != 0
 }
 
 func view(t store.Tenant, role string) WorkspaceView {
@@ -1349,25 +1351,19 @@ func (s *Service) SetRequireGoogleLogin(ctx context.Context, id string, enabled 
 	return s.setLoginRequirement(ctx, id, enabled, googleLoginSetting)
 }
 
-// loginSetting is one login requirement as its mutations see it, on a
-// workspace and on an organization (w7/m466): the stored value, the plan
-// feature that gates turning it on, the refusals and lock-out guard of turning
-// it on, the write and the audit row.
+// loginSetting is one workspace login requirement as its mutations see it:
+// the stored value, the plan feature that gates turning it on, the refusals
+// and lock-out guard of turning it on, the write and the audit row.
 type loginSetting struct {
 	current          func(store.Tenant) bool
-	orgCurrent       func(store.Organization) bool
 	feature          core.PlanFeature
 	defaultWorkspace func() *core.CodedError
 	// actorMeets is the lock-out guard: whether the caller meets the
-	// requirement right now. adminNotMet and ownerNotMet are its refusal on a
-	// workspace and on an org.
+	// requirement right now; adminNotMet is its refusal.
 	actorMeets  func(*Service, context.Context) (bool, error)
 	adminNotMet func() *core.CodedError
-	ownerNotMet func(orgID string) *core.CodedError
 	write       func(WorkspaceStore, context.Context, string, bool) (store.Tenant, bool, error)
-	orgWrite    func(OrganizationStore, context.Context, string, bool) (bool, error)
 	record      func(*Service, context.Context, string, bool)
-	orgRecord   func(*Service, context.Context, string, bool)
 	// remindOnEnforce: turning it on in a workspace sends the day's
 	// reminders to the members who do not meet it (2FA only, as on Render,
 	// w1/m647).
@@ -1376,35 +1372,25 @@ type loginSetting struct {
 
 var twoFactorSetting = loginSetting{
 	current:          func(t store.Tenant) bool { return t.RequireTwoFactor },
-	orgCurrent:       func(o store.Organization) bool { return o.RequireTwoFactor },
 	feature:          core.FeatureTwoFactorEnforcement,
 	defaultWorkspace: core.NewWorkspaceTwoFactorDefaultWorkspaceError,
 	actorMeets:       (*Service).actorEnrolled,
 	adminNotMet:      core.NewWorkspaceTwoFactorAdminNotEnrolledError,
-	ownerNotMet:      core.NewOrganizationTwoFactorOwnerNotEnrolledError,
 	write:            WorkspaceStore.SetTenantRequireTwoFactor,
-	orgWrite:         OrganizationStore.SetOrganizationRequireTwoFactor,
 	record:           func(s *Service, ctx context.Context, id string, on bool) { s.RecordTwoFactorEnforcement(ctx, id, on) },
-	orgRecord: func(s *Service, ctx context.Context, orgID string, on bool) {
-		s.RecordOrganizationTwoFactorEnforcement(ctx, orgID, on)
-	},
-	remindOnEnforce: true,
+	remindOnEnforce:  true,
 }
 
+// googleLoginSetting is the workspace's own Google login setting. The org's
+// is its allowed login methods (SetOrganizationLoginMethods, w1/m792).
 var googleLoginSetting = loginSetting{
 	current:          func(t store.Tenant) bool { return t.RequireGoogleLogin },
-	orgCurrent:       func(o store.Organization) bool { return o.RequireGoogleLogin },
 	feature:          core.FeatureGoogleLoginEnforcement,
 	defaultWorkspace: core.NewWorkspaceGoogleLoginDefaultWorkspaceError,
 	actorMeets:       (*Service).actorSignedInWithGoogle,
 	adminNotMet:      core.NewWorkspaceGoogleLoginAdminNotSignedInError,
-	ownerNotMet:      core.NewOrganizationGoogleLoginOwnerNotSignedInError,
 	write:            WorkspaceStore.SetTenantRequireGoogleLogin,
-	orgWrite:         OrganizationStore.SetOrganizationRequireGoogleLogin,
 	record:           func(s *Service, ctx context.Context, id string, on bool) { s.RecordGoogleLoginEnforcement(ctx, id, on) },
-	orgRecord: func(s *Service, ctx context.Context, orgID string, on bool) {
-		s.RecordOrganizationGoogleLoginEnforcement(ctx, orgID, on)
-	},
 }
 
 // setLoginRequirement is the body both mutations share, once the caller is
@@ -1424,7 +1410,7 @@ func (s *Service) setLoginRequirement(ctx context.Context, id string, enabled bo
 		return view(t, "admin"), nil // already there — nothing to write
 	}
 	if enabled {
-		if err := s.guardLoginRequirement(ctx, t.Plan, setting, setting.adminNotMet()); err != nil {
+		if err := s.guardLoginRequirement(ctx, t.Plan, setting.feature, setting.actorMeets, setting.adminNotMet()); err != nil {
 			return WorkspaceView{}, err
 		}
 	}
@@ -1448,11 +1434,11 @@ func (s *Service) setLoginRequirement(ctx context.Context, id string, enabled bo
 // guardLoginRequirement is what turning a requirement on asks on a workspace
 // and on an org alike: the plan (Pro and higher, ADR030 §9), then the
 // lock-out guard, refused with notMet.
-func (s *Service) guardLoginRequirement(ctx context.Context, plan string, setting loginSetting, notMet *core.CodedError) error {
-	if !core.PlanAllows(plan, setting.feature) {
-		return core.NewPlanFeatureError("", plan, setting.feature)
+func (s *Service) guardLoginRequirement(ctx context.Context, plan string, feature core.PlanFeature, actorMeets func(*Service, context.Context) (bool, error), notMet *core.CodedError) error {
+	if !core.PlanAllows(plan, feature) {
+		return core.NewPlanFeatureError("", plan, feature)
 	}
-	met, err := setting.actorMeets(s, ctx)
+	met, err := actorMeets(s, ctx)
 	if err != nil {
 		return err
 	}
@@ -1504,16 +1490,28 @@ func (s *Service) actorEnrolled(ctx context.Context) (bool, error) {
 // admin or Owner turning it on must meet it right now, by the gate's own
 // check. A caller with no identity (a platform worker) never does.
 func (s *Service) actorSignedInWithGoogle(ctx context.Context) (bool, error) {
+	return s.actorSignedInWith(ctx, core.LoginMethodGoogle)
+}
+
+// actorSignedInWith is the login-method lock-out guard (w1/m792): whether the
+// caller's own sign-in is one of methods right now, by the gate's own check,
+// so an Owner cannot require a set that refuses them. A caller with no
+// identity (a platform worker) never is; a deployment with no gate cannot
+// tell, which refuses the change.
+func (s *Service) actorSignedInWith(ctx context.Context, methods core.LoginMethods) (bool, error) {
 	if s.GoogleLogin == nil {
-		return false, core.NewWorkspaceGoogleLoginUnavailableError()
+		if methods.GoogleOnly() {
+			return false, core.NewWorkspaceGoogleLoginUnavailableError()
+		}
+		return false, core.NewLoginMethodUnavailableError()
 	}
 	id, ok := core.IdentityFrom(ctx)
 	if !ok {
 		return false, nil
 	}
-	signedIn, err := s.GoogleLogin.SignedInWithGoogle(ctx, id)
+	signedIn, err := s.GoogleLogin.SignedInWith(ctx, id, methods)
 	if err != nil {
-		log.Printf("workspaces: Google-login guard could not check the acting admin: %v", err)
+		log.Printf("workspaces: login-method guard could not check the acting admin: %v", err)
 		return false, core.ErrAuthzUnavailable
 	}
 	return signedIn, nil

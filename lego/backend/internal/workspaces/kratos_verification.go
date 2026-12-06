@@ -106,6 +106,16 @@ func (k *KratosIdentities) GoogleAccountMatches(ctx context.Context, subject str
 	return human && id.googleAccountMatches(), human, err
 }
 
+// HasPassword answers the login gate's "pwd" question for background work
+// (w1/m792, docs/ADR012-auth.md §9c): does this Kratos identity hold a
+// password credential? The credential's identifiers are listed without
+// including its config. Like GoogleAccountMatches it keeps "not a Kratos
+// identity" (human=false) apart from "Kratos could not answer" (an error).
+func (k *KratosIdentities) HasPassword(ctx context.Context, subject string) (has, human bool, err error) {
+	id, human, err := k.humanIdentity(ctx, subject, "")
+	return human && len(id.Credentials["password"].Identifiers) > 0, human, err
+}
+
 // SettingsFacts is what the Kratos settings guard (internal/settingsguard,
 // w7/m465) compares a settings change against: the stored email trait, and
 // whether a Google account is linked. The oidc identifiers are listed without

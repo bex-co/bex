@@ -338,3 +338,16 @@ mutation SetWorkspaceOverlappingDeployPolicy($id: String!, $policy: String!) {
     overlappingDeployPolicy
   }
 }
+
+# The org's allowed login methods (w1/m792), for the Google login card of a
+# workspace in an org that allows email and password: normalized into the
+# workspace's WorkspaceOrganization, which the workspaces list reads without.
+query WorkspaceOrganizationLoginMethods($id: String!) {
+  workspace(id: $id) {
+    id
+    organization {
+      id
+      allowedLoginMethods
+    }
+  }
+}

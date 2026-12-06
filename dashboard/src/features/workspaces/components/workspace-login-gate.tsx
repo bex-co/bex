@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation } from "@tanstack/react-router";
 import { WorkspaceGoogleLoginBlockedPage } from "@/features/workspaces/components/workspace-google-login-blocked-page";
+import { WorkspaceLoginMethodBlockedPage } from "@/features/workspaces/components/workspace-login-method-blocked-page";
 import { WorkspaceTwoFactorBlockedPage } from "@/features/workspaces/components/workspace-two-factor-blocked-page";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useWorkspaceLoginBlock } from "@/features/workspaces/hooks/use-workspace-login-block";
@@ -12,8 +13,9 @@ import {
 /**
  * Walls the selected workspace behind ONE explanatory page when bex-api has
  * refused it for a login requirement: `WORKSPACE_2FA_REQUIRED` (w22/m402,
- * docs/ADR012-auth.md 9a) or `WORKSPACE_GOOGLE_LOGIN_REQUIRED` (w7/m465, 9b),
- * instead of every query on the page failing on its own. The refusal is read
+ * docs/ADR012-auth.md 9a), `WORKSPACE_GOOGLE_LOGIN_REQUIRED` (w7/m465, 9b) or
+ * an org's `WORKSPACE_LOGIN_METHOD_REQUIRED` (w1/m792, 9c), instead of every
+ * query on the page failing on its own. The refusal is read
  * in one place, the Apollo auth error link, which records the workspace and
  * the requirement in `workspace-login-block`; this gate compares that record
  * with the selection, so a refusal from another workspace walls nothing until
@@ -49,6 +51,15 @@ export function WorkspaceLoginGate({
 
   if (block === null || exempt || currentWorkspaceId === null) {
     return children;
+  }
+  if (block.loginMethods) {
+    return (
+      <WorkspaceLoginMethodBlockedPage
+        workspaceId={currentWorkspaceId}
+        organization={block.organization}
+        loginMethods={block.loginMethods}
+      />
+    );
   }
   return block.requirement === "googleLogin" ? (
     <WorkspaceGoogleLoginBlockedPage

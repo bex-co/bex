@@ -12,8 +12,10 @@ fragment OrganizationFields on Organization {
   primaryWorkspaceId
   viewerRole
   createdAt
-  requireTwoFactor
-  requireGoogleLogin
+  # The org's login settings (w1/m792): Render's allowed login methods
+  # ("pwd", "google"; [] allows any) and its 2FA requirement.
+  allowedLoginMethods
+  is2FARequired
   workspaces {
     id
     name
@@ -72,68 +74,59 @@ mutation RenameOrganization($organizationId: String!, $name: String!) {
   }
 }
 
-# Org Settings -> Security (w7/m466): Owner only. Turning one on is refused
-# while the Owner does not meet it (WORKSPACE_2FA_ADMIN_NOT_ENROLLED,
-# WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN) or the deployment cannot
-# enforce it (WORKSPACE_2FA_UNAVAILABLE, WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE).
-mutation SetOrganizationRequireTwoFactor(
-  $organizationId: String!
-  $enabled: Boolean!
+# Org Settings -> Security (w1/m792): Render's operations, Owner only.
+# Requiring methods is refused while the Owner's own sign-in is not one of
+# them (WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN for Google alone,
+# WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN otherwise) or the deployment
+# cannot enforce it; 2FA while the Owner has none (WORKSPACE_2FA_ADMIN_NOT_ENROLLED).
+# Each answers the whole org, which the cache merges into the page and the
+# switcher's entry for it (Render's selects { id } and refetches the org).
+mutation UpdateOrgAllowedLoginMethods(
+  $loginMethods: [String!]
+  $orgId: String!
 ) {
-  setOrganizationRequireTwoFactor(
-    organizationId: $organizationId
-    enabled: $enabled
-  ) {
+  updateOrgAllowedLoginMethods(loginMethods: $loginMethods, orgId: $orgId) {
     ...OrganizationFields
   }
 }
 
-mutation SetOrganizationRequireGoogleLogin(
-  $organizationId: String!
-  $enabled: Boolean!
-) {
-  setOrganizationRequireGoogleLogin(
-    organizationId: $organizationId
-    enabled: $enabled
-  ) {
+mutation UpdateIs2FARequiredForOrg($enable: Boolean!, $orgId: String!) {
+  updateIs2FARequiredForOrg(enable: $enable, orgId: $orgId) {
     ...OrganizationFields
   }
 }
 
-# The org Security card's confirmation (w7/m471): who an org-wide requirement
-# would block in any org workspace, each API key naming its workspace. Owner
-# only.
-query OrganizationLoginRequirementImpact(
-  $organizationId: String!
-  $requirement: LoginRequirement!
-) {
-  organizationLoginRequirementImpact(
-    organizationId: $organizationId
-    requirement: $requirement
-  ) {
-    members {
-      userId
+# Who requiring login methods would affect (Render's enforcedLoginCheck), read
+# by the "Require …" dialog; bex adds the SSH keys its gate holds too.
+query EnforcedLoginCheck($organizationId: String!, $loginTypes: [LoginType!]!) {
+  enforcedLoginCheck(organizationId: $organizationId, loginTypes: $loginTypes) {
+    usersToReauth {
+      id
       email
-      name
+      role
       avatarDownload {
         url
       }
-      losesAccess
-      apiKeys {
-        id
-        name
-        workspaceName
-      }
-      sshKeys {
-        id
-        name
-        fingerprint
+    }
+    usersToDowngrade {
+      id
+      email
+      role
+      avatarDownload {
+        url
       }
     }
-    unattributedApiKeys {
+    disabledApiTokens {
+      id
+      ownerEmail
+      lastUsed
+      name
+    }
+    disabledSshKeys {
       id
       name
-      workspaceName
+      fingerprint
+      ownerEmail
     }
   }
 }

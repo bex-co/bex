@@ -3,10 +3,6 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloProvider } from "@apollo/client/react";
 import { toast } from "sonner";
-import { ApolloLink } from "@apollo/client";
-import { GraphQLError } from "graphql";
-import { Observable } from "rxjs";
-import { WorkspacesDocument } from "@/graphql/definitions";
 import { OrganizationSecurityCard } from "@/features/organizations/components/organization-security-card";
 import { useOrganization } from "@/features/organizations/hooks/use-organization";
 import {
@@ -43,11 +39,19 @@ function SecurityCard() {
 
 type Answer = Record<string, unknown> | ReturnType<typeof refusal>;
 
+const NOBODY = {
+  __typename: "EnforcedLoginCheck",
+  usersToReauth: [],
+  usersToDowngrade: [],
+  disabledApiTokens: [],
+  disabledSshKeys: [],
+};
+
 /**
- * Org Settings -> Security against a client whose network answers the org
- * (as `role` sees it, with `settings`) and each mutation by `answers`. The
- * caller's workspace list is cached too, holding one of the org's workspaces,
- * so a test can read what the change does to it.
+ * Org Settings -> Security (w1/m792) against a client whose network answers
+ * the org (as `role` sees it, with `settings`), the Owner's own sign-in and
+ * 2FA, the impact read (nobody, unless a test says) and each mutation by
+ * `answers`.
  */
 async function renderCard(
   role: OrganizationRole,
@@ -58,44 +62,14 @@ async function renderCard(
     Organization: () => ({
       organization: { ...organization(role), ...settings },
     }),
-    // The confirmation's list (w7/m471): nobody, unless a test says.
-    OrganizationLoginRequirementImpact: () => ({
-      organizationLoginRequirementImpact: {
-        __typename: "LoginRequirementImpact",
-        members: [],
-        unattributedApiKeys: [],
-      },
+    SessionHasGoogleLogin: () => ({
+      session: { __typename: "Session", hasGoogleLogin: false },
     }),
+    UserOtpEnabled: () => ({
+      user: { __typename: "User", id: "usr-1", otpEnabled: false },
+    }),
+    EnforcedLoginCheck: () => ({ enforcedLoginCheck: NOBODY }),
     ...answers,
-  });
-  script.client.writeQuery({
-    query: WorkspacesDocument,
-    data: {
-      workspaces: [
-        {
-          __typename: "Workspace",
-          id: "tea-hq",
-          name: "acme-hq",
-          slug: "acme-hq",
-          plan: "scale",
-          role: "admin",
-          createdAt: null,
-          requireTwoFactor: false,
-          requireGoogleLogin: false,
-          organization: {
-            __typename: "WorkspaceOrganization",
-            id: "org-1",
-            name: "Acme",
-            primaryWorkspaceId: "tea-hq",
-            requireTwoFactor: false,
-            requireGoogleLogin: false,
-          },
-          primary: true,
-          privacy: "invite_only",
-          avatarDownload: null,
-        },
-      ],
-    },
   });
   renderAtOrgRoute(
     "settings",
@@ -119,346 +93,442 @@ function sentVariables(
   return sent.filter((op) => op.name === name).map((op) => op.variables);
 }
 
-describe("OrganizationSecurityCard — an Owner (w7/m466)", () => {
-  it("requires two-factor authentication after confirming, and every cached copy of the org follows", async () => {
-    const { user, sent, client } = await renderCard(
+const loginMethodSection = () =>
+  document.querySelector<HTMLElement>(
+    '[data-security-setting="login-method"]',
+  )!;
+const twoFactorSection = () =>
+  document.querySelector<HTMLElement>('[data-security-setting="two-factor"]')!;
+const checkbox = (name: string) =>
+  within(loginMethodSection()).getByRole("checkbox", { name });
+
+async function editLoginMethods(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(
+    within(loginMethodSection()).getByRole("button", { name: "Edit" }),
+  );
+}
+
+describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
+  it("is read-only until Edit, and Save waits for a change that Cancel undoes", async () => {
+    const { user, sent } = await renderCard("OWNER", {
+      allowedLoginMethods: ["pwd"],
+    });
+    expect(checkbox("Email and password")).toBeChecked();
+    expect(checkbox("Email and password")).toBeDisabled();
+    expect(checkbox("Sign in with Google")).not.toBeChecked();
+
+    await editLoginMethods(user);
+    const save = within(loginMethodSection()).getByRole("button", {
+      name: "Save",
+    });
+    expect(checkbox("Sign in with Google")).toBeEnabled();
+    expect(save).toBeDisabled();
+    await user.click(checkbox("Sign in with Google"));
+    expect(save).toBeEnabled();
+    await user.click(checkbox("Sign in with Google"));
+    expect(save).toBeDisabled();
+
+    await user.click(checkbox("Sign in with Google"));
+    await user.click(
+      within(loginMethodSection()).getByRole("button", { name: "Cancel" }),
+    );
+    expect(checkbox("Sign in with Google")).not.toBeChecked();
+    expect(checkbox("Sign in with Google")).toBeDisabled();
+    expect(sentVariables(sent, "UpdateOrgAllowedLoginMethods")).toEqual([]);
+  });
+
+  it("asks an Owner not signed in with Google to sign in before requiring Google alone", async () => {
+    const { user, sent } = await renderCard("OWNER");
+    await editLoginMethods(user);
+    await user.click(checkbox("Sign in with Google"));
+    await waitFor(() =>
+      expect(sentVariables(sent, "SessionHasGoogleLogin")).toHaveLength(1),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Sign in with Google",
+    });
+    expect(dialog).toHaveTextContent(
+      "You cannot enforce single sign-on for your organization until you’ve signed in with Google.",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Sign in with Google" }),
+    );
+    expect(startGoogleSignIn).toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(checkbox("Sign in with Google")).not.toBeChecked();
+    expect(sentVariables(sent, "UpdateOrgAllowedLoginMethods")).toEqual([]);
+  });
+
+  it("requires Google alone after the typed phrase, with Render's toast", async () => {
+    const { user, sent } = await renderCard(
       "OWNER",
       {},
       {
-        SetOrganizationRequireTwoFactor: accepted(
-          "setOrganizationRequireTwoFactor",
-          { requireTwoFactor: true },
-        ),
+        SessionHasGoogleLogin: () => ({
+          session: { __typename: "Session", hasGoogleLogin: true },
+        }),
+        UpdateOrgAllowedLoginMethods: accepted("updateOrgAllowedLoginMethods", {
+          allowedLoginMethods: ["google"],
+        }),
       },
     );
-    const toggle = screen.getByRole("switch", {
-      name: "Require two-factor authentication",
-    });
-    expect(toggle).not.toBeChecked();
-
-    await user.click(toggle);
+    await editLoginMethods(user);
+    await user.click(checkbox("Sign in with Google"));
+    await waitFor(() =>
+      expect(sentVariables(sent, "SessionHasGoogleLogin")).toHaveLength(1),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Require two-factor authentication in Acme?",
+      name: "Require Google",
     });
     expect(dialog).toHaveTextContent(
-      "Each workspace's own setting stays as it is.",
+      "Members in your organization will be required to sign in with Google.",
     );
-    expect(sentVariables(sent, "SetOrganizationRequireTwoFactor")).toEqual([]);
-    await user.click(within(dialog).getByRole("button", { name: "Require" }));
-
-    await waitFor(() => expect(toggle).toBeChecked());
-    expect(sentVariables(sent, "SetOrganizationRequireTwoFactor")).toEqual([
-      { organizationId: "org-1", enabled: true },
-    ]);
-    expect(sentVariables(sent, "SetOrganizationRequireGoogleLogin")).toEqual(
-      [],
-    );
-    expect(toast.success).toHaveBeenCalledWith(
-      "Two-factor authentication is now required in every workspace of Acme",
-    );
-    // The workspace list carries the org's setting on each workspace's org,
-    // where it locks the workspace's own switch: it follows without a refetch.
-    const cached = client.readQuery({ query: WorkspacesDocument });
-    expect(cached?.workspaces?.[0]?.organization).toMatchObject({
-      requireTwoFactor: true,
-      requireGoogleLogin: false,
+    const confirm = within(dialog).getByRole("button", {
+      name: "Require Google",
     });
+    expect(confirm).toBeDisabled();
+    // Render's match: case, surrounding and repeated spaces aside.
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "  SUDO  require google ",
+    );
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Google is now required."),
+    );
+    expect(sentVariables(sent, "UpdateOrgAllowedLoginMethods")).toEqual([
+      { loginMethods: ["google"], orgId: "org-1" },
+    ]);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(checkbox("Sign in with Google")).toBeChecked();
+    expect(checkbox("Sign in with Google")).toBeDisabled();
   });
 
-  it("stops requiring Google login at once, with no confirmation", async () => {
+  it("lists who requiring email and password would affect, through Render's tabs", async () => {
     const { user, sent } = await renderCard(
       "OWNER",
-      { requireGoogleLogin: true },
+      {},
       {
-        SetOrganizationRequireGoogleLogin: accepted(
-          "setOrganizationRequireGoogleLogin",
-          { requireGoogleLogin: false },
-        ),
+        EnforcedLoginCheck: () => ({
+          enforcedLoginCheck: {
+            ...NOBODY,
+            usersToReauth: [
+              {
+                __typename: "EnforcedLoginCheckUser",
+                id: "usr-carol",
+                email: "carol@example.com",
+                role: "MEMBER",
+                avatarDownload: null,
+              },
+            ],
+            disabledApiTokens: [
+              {
+                __typename: "EnforcedLoginCheckAPIToken",
+                id: "rnd_carol",
+                ownerEmail: "carol@example.com",
+                lastUsed: null,
+                name: "carol-ci",
+              },
+            ],
+          },
+        }),
       },
     );
-    const toggle = screen.getByRole("switch", { name: "Require Google login" });
-    expect(toggle).toBeChecked();
-
-    await user.click(toggle);
-
-    await waitFor(() => expect(toggle).not.toBeChecked());
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(sentVariables(sent, "SetOrganizationRequireGoogleLogin")).toEqual([
-      { organizationId: "org-1", enabled: false },
-    ]);
-    expect(toast.success).toHaveBeenCalledWith(
-      "Acme no longer requires Google login",
+    await editLoginMethods(user);
+    await user.click(checkbox("Email and password"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Require email and password",
+    });
+    await within(dialog).findByRole("tab", { name: "Members (1)" });
+    expect(dialog).toHaveTextContent(
+      "Requiring email and password will cause some members to lose access to your organization. Their API keys will also be disabled, causing disruption to services that rely on them.",
     );
+    expect(
+      within(dialog)
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent),
+    ).toEqual(["Summary", "Members (1)", "API keys (1)"]);
+    expect(dialog).toHaveTextContent("Impact of enforcing email and password");
+    expect(dialog).toHaveTextContent(
+      "API calls using these API keys will fail while they are disabled.",
+    );
+    await user.click(within(dialog).getByRole("tab", { name: "Members (1)" }));
+    expect(within(dialog).getByText("carol@example.com")).toBeInTheDocument();
+    expect(sentVariables(sent, "EnforcedLoginCheck")).toEqual([
+      { organizationId: "org-1", loginTypes: ["PASSWORD"] },
+    ]);
+    // Close puts the saved selection back.
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(checkbox("Email and password")).not.toBeChecked();
   });
 
-  // The lock-out guard: an Owner who does not meet a requirement cannot turn
-  // it on, and is told how to meet it on their own account.
-  it("says why it cannot require 2FA of an Owner without a second factor, and how to fix it", async () => {
+  it("allows any method again after Render's phrase, toasting what is no longer required", async () => {
+    const { user, sent } = await renderCard(
+      "OWNER",
+      { allowedLoginMethods: ["pwd"] },
+      {
+        UpdateOrgAllowedLoginMethods: accepted("updateOrgAllowedLoginMethods", {
+          allowedLoginMethods: [],
+        }),
+      },
+    );
+    await editLoginMethods(user);
+    await user.click(checkbox("Email and password"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Allow any login method",
+    });
+    expect(dialog).toHaveTextContent(
+      "Members in your organization will no longer be required to sign in with email and password.",
+    );
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "sudo allow any login method",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Allow any login method" }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "email and password is no longer required.",
+      ),
+    );
+    expect(sentVariables(sent, "UpdateOrgAllowedLoginMethods")).toEqual([
+      { loginMethods: [], orgId: "org-1" },
+    ]);
+  });
+
+  it("keeps the dialog open with Render's failure line in it and under the section", async () => {
     const { user } = await renderCard(
       "OWNER",
       {},
-      {
-        SetOrganizationRequireTwoFactor: () =>
-          refusal("WORKSPACE_2FA_ADMIN_NOT_ENROLLED", {
-            organizationId: "org-1",
-          }),
-      },
+      { UpdateOrgAllowedLoginMethods: () => refusal("INTERNAL") },
     );
-    const toggle = screen.getByRole("switch", {
-      name: "Require two-factor authentication",
+    await editLoginMethods(user);
+    await user.click(checkbox("Email and password"));
+    await user.click(checkbox("Sign in with Google"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Require password or Sign in with Google",
     });
-    await user.click(toggle);
-    await user.click(await screen.findByRole("button", { name: "Require" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Couldn't change the two-factor setting");
-    expect(alert).toHaveTextContent(
-      "Turn on two-factor authentication for your own account before requiring it in this organization, or you would lock yourself out.",
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "sudo require password or Sign in with Google",
     );
-    expect(alert).not.toHaveTextContent("reworded by the server");
-    expect(
-      within(alert).getByRole("link", {
-        name: "Set up two-factor authentication",
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Require password or Sign in with Google",
       }),
-    ).toHaveAttribute("href", "/settings#security");
-    expect(toggle).not.toBeChecked();
+    );
+    const line =
+      "We weren’t able to update the required authentication method for your organization. Try again?";
+    await within(dialog).findByText(line);
+    expect(within(loginMethodSection()).getByText(line)).toBeInTheDocument();
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("says why it cannot require Google login of an Owner not signed in with Google, and signs them in", async () => {
+  it("opens Sign in with Google when the server's lock-out guard refuses Google alone", async () => {
     const { user } = await renderCard(
       "OWNER",
       {},
       {
-        SetOrganizationRequireGoogleLogin: () =>
-          refusal("WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN", {
-            organizationId: "org-1",
-          }),
+        SessionHasGoogleLogin: () => ({
+          session: { __typename: "Session", hasGoogleLogin: true },
+        }),
+        UpdateOrgAllowedLoginMethods: () =>
+          refusal("WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN"),
       },
     );
-    await user.click(
-      screen.getByRole("switch", { name: "Require Google login" }),
-    );
-    await user.click(await screen.findByRole("button", { name: "Require" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Couldn't change the Google login setting");
-    expect(alert).toHaveTextContent(
-      "Sign in with the Google account of your bex email address before requiring Google login in this organization, or you would lock yourself out.",
-    );
-    await user.click(
-      within(alert).getByRole("button", { name: "Sign in with Google" }),
-    );
-    expect(startGoogleSignIn).toHaveBeenCalledTimes(1);
-  });
-
-  it("says when the installation cannot enforce it, with nothing to fix", async () => {
-    const { user } = await renderCard(
-      "OWNER",
-      {},
-      {
-        SetOrganizationRequireGoogleLogin: () =>
-          refusal("WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE"),
-      },
-    );
-    await user.click(
-      screen.getByRole("switch", { name: "Require Google login" }),
-    );
-    await user.click(await screen.findByRole("button", { name: "Require" }));
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      "Google login enforcement is unavailable on this installation, so it can't be turned on.",
-    );
-    expect(within(alert).queryByRole("button")).toBeNull();
-    expect(within(alert).queryByRole("link")).toBeNull();
-  });
-
-  // Any other refusal is worded as every org action's: a caller who is no
-  // longer an Owner is refused FORBIDDEN.
-  it("words a refusal that is not the setting's own as the org's actions do", async () => {
-    const { user } = await renderCard(
-      "OWNER",
-      { requireTwoFactor: true },
-      { SetOrganizationRequireTwoFactor: () => refusal("FORBIDDEN") },
-    );
-    await user.click(
-      screen.getByRole("switch", { name: "Require two-factor authentication" }),
-    );
-
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      "You don't have permission to do that in this organization.",
-    );
-    expect(alert).not.toHaveTextContent("reworded by the server");
-  });
-});
-
-describe("OrganizationSecurityCard — a Member (w7/m466)", () => {
-  it("shows each setting's state without a switch", async () => {
-    const { sent } = await renderCard("MEMBER", { requireGoogleLogin: true });
-
-    expect(screen.queryByRole("switch")).toBeNull();
-    expect(
-      [...document.querySelectorAll("[data-login-requirement]")].map(
-        (row) => row.querySelector("[data-slot=badge]")?.textContent,
-      ),
-    ).toEqual(["Not required", "Required"]);
-    expect(
-      screen.getByText("Only Owners can change these settings."),
-    ).toBeInTheDocument();
-    expect(sent.map((op) => op.name)).toEqual(["Organization"]);
-  });
-});
-
-// The confirmation's list (w7/m471, docs/ADR012-auth.md 9c): who the org-wide
-// requirement would block in any org workspace, from bex-api's
-// organizationLoginRequirementImpact, each API key named with its workspace.
-describe("OrganizationSecurityCard — who it would block (w7/m471)", () => {
-  function impact(
-    members: Record<string, unknown>[],
-    unattributedApiKeys: Record<string, unknown>[] = [],
-  ) {
-    return () => ({
-      organizationLoginRequirementImpact: {
-        __typename: "LoginRequirementImpact",
-        members,
-        unattributedApiKeys,
-      },
+    await editLoginMethods(user);
+    await user.click(checkbox("Sign in with Google"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Require Google",
     });
-  }
+    await user.type(
+      within(dialog).getByLabelText("Sudo Command"),
+      "sudo require Google",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Require Google" }),
+    );
+    await screen.findByRole("dialog", { name: "Sign in with Google" });
+  });
+});
 
-  async function openConfirm(
-    answer: () => Record<string, unknown> | GraphQLError,
-  ) {
-    const rendered = await renderCard(
+async function editTwoFactor(
+  user: ReturnType<typeof userEvent.setup>,
+  choice: string,
+) {
+  await user.click(
+    within(twoFactorSection()).getByRole("button", { name: "Edit" }),
+  );
+  await user.click(
+    within(twoFactorSection()).getByRole("combobox", {
+      name: "Require two-factor authentication",
+    }),
+  );
+  await user.click(await screen.findByRole("option", { name: choice }));
+}
+
+describe("OrganizationSecurityCard: Enforce Two-Factor Authentication (w1/m792)", () => {
+  it("enforces 2FA for an Owner who has it, after Render's confirmation", async () => {
+    const { user, sent } = await renderCard(
       "OWNER",
       {},
       {
-        OrganizationLoginRequirementImpact: answer,
+        UserOtpEnabled: () => ({
+          user: { __typename: "User", id: "usr-1", otpEnabled: true },
+        }),
+        UpdateIs2FARequiredForOrg: accepted("updateIs2FARequiredForOrg", {
+          is2FARequired: true,
+        }),
       },
     );
-    await rendered.user.click(
-      screen.getByRole("switch", { name: "Require two-factor authentication" }),
+    expect(
+      within(twoFactorSection()).getByRole("combobox", {
+        name: "Require two-factor authentication",
+      }),
+    ).toHaveTextContent("Do not enforce 2FA");
+    await editTwoFactor(user, "Enforce 2FA for all users");
+    await waitFor(() =>
+      expect(sentVariables(sent, "UserOtpEnabled")).toHaveLength(1),
+    );
+    await user.click(
+      within(twoFactorSection()).getByRole("button", { name: "Save" }),
     );
     const dialog = await screen.findByRole("alertdialog", {
-      name: "Require two-factor authentication in Acme?",
+      name: "Enforce two-factor authentication",
     });
-    return { ...rendered, dialog };
-  }
-
-  it("lists a Guest with their key and its workspace, and keeps the org's sentence", async () => {
-    const { dialog, sent } = await openConfirm(
-      impact(
-        [
-          {
-            __typename: "LoginRequirementImpactMember",
-            userId: "own-guest",
-            email: "guest@acme.test",
-            name: "Guest",
-            losesAccess: true,
-            apiKeys: [
-              {
-                __typename: "LoginRequirementImpactApiKey",
-                id: "key-guest",
-                name: "guest key",
-                workspaceName: "acme-ml",
-              },
-            ],
-            sshKeys: [],
-          },
-        ],
-        [
-          {
-            __typename: "LoginRequirementImpactApiKey",
-            id: "key-old",
-            name: "legacy",
-            workspaceName: "acme-hq",
-          },
-        ],
+    expect(dialog).toHaveTextContent(
+      "Members will lose access to your organization and its resources until they enable two-factor authentication.",
+    );
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Enforce two-factor authentication",
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Enforcing two-factor authentication.",
       ),
     );
-
-    // The shared list's row (w1/217): the avatar and the email, not the name.
-    const list = await within(dialog).findByText("guest@acme.test");
-    const member = list.closest("li")!;
-    expect(member).not.toHaveTextContent("Guest");
-    expect(member).toHaveTextContent("Loses access");
-    expect(member).toHaveTextContent("API key guest key in acme-ml");
-    expect(dialog).toHaveTextContent("API key legacy in acme-hq");
-    expect(dialog).toHaveTextContent(
-      "Each workspace's own setting stays as it is.",
-    );
-    // The org's confirmation keeps its own words: Render's count heading and
-    // reminder line are a workspace confirmation's (w1/m755).
-    expect(dialog).not.toHaveTextContent(/will be losing access/);
-    expect(dialog).not.toHaveTextContent(/enable 2FA will be sent/);
-    expect(sentVariables(sent, "OrganizationLoginRequirementImpact")).toEqual([
-      { organizationId: "org-1", requirement: "TWO_FACTOR" },
+    expect(sentVariables(sent, "UpdateIs2FARequiredForOrg")).toEqual([
+      { enable: true, orgId: "org-1" },
     ]);
   });
 
-  it("keeps confirm open while it checks, in the list's own box", async () => {
-    // A link ahead of the network that never answers the list.
-    const hold = new ApolloLink((operation, forward) =>
-      operation.operationName === "OrganizationLoginRequirementImpact"
-        ? new Observable(() => {})
-        : forward(operation),
-    );
-    const script = scriptedClient(
-      {
-        Organization: () => ({ organization: organization("OWNER") }),
-      },
-      [hold],
-    );
-    renderAtOrgRoute(
-      "settings",
-      <ApolloProvider client={script.client}>
-        <SecurityCard />
-      </ApolloProvider>,
-    );
-    const user = userEvent.setup();
+  it("tells an Owner without 2FA to enable it first", async () => {
+    const { user, sent } = await renderCard("OWNER");
+    await editTwoFactor(user, "Enforce 2FA for all users");
     await user.click(
-      await screen.findByRole("switch", {
-        name: "Require two-factor authentication",
+      within(twoFactorSection()).getByRole("button", { name: "Save" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "You do not have two-factor authentication enabled",
+    });
+    expect(
+      within(dialog).getByRole("link", { name: "Go to settings" }),
+    ).toHaveAttribute("href", "/settings#security");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sentVariables(sent, "UpdateIs2FARequiredForOrg")).toEqual([]);
+  });
+
+  it("stops enforcing at once, with Render's toast", async () => {
+    const { user, sent } = await renderCard(
+      "OWNER",
+      { is2FARequired: true },
+      {
+        UpdateIs2FARequiredForOrg: accepted("updateIs2FARequiredForOrg", {
+          is2FARequired: false,
+        }),
+      },
+    );
+    await editTwoFactor(user, "Do not enforce 2FA");
+    await user.click(
+      within(twoFactorSection()).getByRole("button", { name: "Save" }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Allowing sign-in without two-factor authentication.",
+      ),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(sentVariables(sent, "UpdateIs2FARequiredForOrg")).toEqual([
+      { enable: false, orgId: "org-1" },
+    ]);
+  });
+
+  it("shows Render's failure line under the section and keeps the row editing", async () => {
+    const { user } = await renderCard(
+      "OWNER",
+      { is2FARequired: true },
+      { UpdateIs2FARequiredForOrg: () => refusal("INTERNAL") },
+    );
+    await editTwoFactor(user, "Do not enforce 2FA");
+    await user.click(
+      within(twoFactorSection()).getByRole("button", { name: "Save" }),
+    );
+    await within(twoFactorSection()).findByText(
+      "We weren’t able to update the two-factor authentication settings for your organization. Try again?",
+    );
+    expect(
+      within(twoFactorSection()).getByRole("button", { name: "Cancel" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the precondition when the server's lock-out guard refuses", async () => {
+    const { user } = await renderCard(
+      "OWNER",
+      {},
+      {
+        UserOtpEnabled: () => ({
+          user: { __typename: "User", id: "usr-1", otpEnabled: true },
+        }),
+        UpdateIs2FARequiredForOrg: () =>
+          refusal("WORKSPACE_2FA_ADMIN_NOT_ENROLLED"),
+      },
+    );
+    await editTwoFactor(user, "Enforce 2FA for all users");
+    await user.click(
+      within(twoFactorSection()).getByRole("button", { name: "Save" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Enforce two-factor authentication",
+    });
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Enforce two-factor authentication",
       }),
     );
-    const dialog = await screen.findByRole("alertdialog");
-    const list = within(dialog).getByRole("region", {
-      name: "Who would lose access",
+    await screen.findByRole("dialog", {
+      name: "You do not have two-factor authentication enabled",
     });
-    expect(list).toHaveAttribute("aria-busy", "true");
-    expect(list.className).toContain("h-48");
-    expect(
-      within(dialog).getByRole("button", { name: "Require" }),
-    ).toBeEnabled();
   });
+});
 
-  it("says nobody would be blocked when every person meets it", async () => {
-    const { dialog } = await openConfirm(impact([]));
-
-    expect(
-      await within(dialog).findByText(
-        "Nobody would lose access: every member meets this requirement, and no API key or SSH key would stop working.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("says it could not check, and the Owner can still confirm", async () => {
-    const { dialog, user, sent } = await openConfirm(
-      () => new GraphQLError("authorization service unavailable"),
-    );
-
-    expect(
-      await within(dialog).findByText(
-        "Couldn't check who would lose access. You can still turn it on.",
-      ),
-    ).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Require" }));
-    await waitFor(() =>
-      expect(sentVariables(sent, "SetOrganizationRequireTwoFactor")).toEqual([
-        { organizationId: "org-1", enabled: true },
-      ]),
-    );
-  });
+describe("OrganizationSecurityCard: a Member or Guest (w1/m792)", () => {
+  it.each(["MEMBER", "GUEST"] as const)(
+    "shows a %s one notice and neither setting",
+    async (role) => {
+      await renderCard(role, {
+        allowedLoginMethods: ["pwd"],
+        is2FARequired: true,
+      });
+      expect(
+        screen.getByText("Only Owners can change these settings."),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(screen.queryByRole("combobox")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    },
+  );
 });

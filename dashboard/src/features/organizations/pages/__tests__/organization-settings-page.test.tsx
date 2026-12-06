@@ -54,30 +54,55 @@ vi.mock("@/features/organizations/hooks/use-rename-organization", () => ({
   useRenameOrganization: () => ({ rename, saving: false }),
 }));
 
-// The Security confirmation's list reads through Apollo (w7/m471); it is
-// exercised against a real client in organization-security-card.test.tsx.
+// The Security sections' states read and write through Apollo (w1/m792);
+// they are exercised against a real client in
+// organization-security-card.test.tsx. Here each stands idle on the saved
+// value, as a page that has just loaded.
 vi.mock(
-  "@/features/organizations/hooks/use-organization-login-requirement-impact",
-  () => ({
-    useOrganizationLoginRequirementImpact: () => ({ status: "loading" }),
-  }),
+  "@/features/organizations/hooks/use-organization-login-methods",
+  async () => {
+    const { selectionOf } = await import(
+      "@/features/organizations/lib/organization-login-methods"
+    );
+    return {
+      useOrganizationLoginMethods: (org: { allowedLoginMethods: string[] }) => {
+        const saved = selectionOf(org.allowedLoginMethods);
+        return {
+          state: "idle",
+          selection: saved,
+          saved,
+          submitting: false,
+          error: null,
+          edit: vi.fn(),
+          select: vi.fn(),
+          save: vi.fn(),
+          confirm: vi.fn(),
+          cancel: vi.fn(),
+        };
+      },
+    };
+  },
 );
-
-// The Security switches' mutations are exercised against a real client in
-// organization-security-card.test.tsx; here they only record the call.
-const setRequired = vi.fn(
-  async (_requirement: string, _enabled: boolean) => {},
-);
-vi.mock(
-  "@/features/organizations/hooks/use-set-organization-login-requirement",
-  () => ({
-    useSetOrganizationLoginRequirement: (requirement: string) => ({
-      setRequired: (enabled: boolean) => setRequired(requirement, enabled),
-      busy: false,
+vi.mock("@/features/organizations/hooks/use-enforced-login-check", () => ({
+  useEnforcedLoginCheck: () => null,
+}));
+vi.mock("@/features/organizations/hooks/use-organization-two-factor", () => ({
+  useOrganizationTwoFactor: (org: { is2FARequired: boolean }) => {
+    const saved = org.is2FARequired ? "everyone" : "none";
+    return {
+      state: "idle",
+      choice: saved,
+      saved,
+      submitting: false,
       error: null,
-    }),
-  }),
-);
+      edit: vi.fn(),
+      choose: vi.fn(),
+      save: vi.fn(),
+      confirm: vi.fn(),
+      cancel: vi.fn(),
+    };
+  },
+}));
 
 // The Audit Log API Keys section (w1/m657) reads through Apollo; it is
 // exercised against a real client in organization-audit-log-keys.test.tsx.
@@ -100,7 +125,6 @@ const click = vi
 beforeEach(() => {
   tokensHook.mockClear();
   rename.mockClear();
-  setRequired.mockClear();
   createObjectURL.mockClear();
   click.mockClear();
   URL.createObjectURL = createObjectURL;
@@ -236,71 +260,54 @@ describe("OrganizationSettingsPage (w7/m464)", () => {
     );
   });
 
-  // w7/m466: Org Settings -> Security, where Render puts "Require Login
-  // Method". Owners get both switches; turning one on asks first.
-  it("gives an Owner both Security switches, asking before turning one on", async () => {
-    await renderPage("OWNER", { requireGoogleLogin: true });
-    const user = userEvent.setup();
+  // w1/m792: Org Settings -> Security is Render's section: for an Owner,
+  // "Enforce Login Method" and "Enforce Two-Factor Authentication (2FA)",
+  // each read-only until Edit.
+  it("gives an Owner both of Render's Security settings, read-only until Edit", async () => {
+    await renderPage("OWNER", {
+      allowedLoginMethods: ["google", "pwd"],
+      is2FARequired: true,
+    });
     expect(
       screen.getByRole("heading", { level: 2, name: "Security" }),
     ).toBeInTheDocument();
-    const twoFactor = screen.getByRole("switch", {
-      name: "Require two-factor authentication",
-    });
-    const google = screen.getByRole("switch", { name: "Require Google login" });
-    expect(twoFactor).not.toBeChecked();
-    expect(google).toBeChecked();
+    expect(
+      screen.getByText(
+        "Configure additional security measures for all members in this organization.",
+      ),
+    ).toBeInTheDocument();
+    const structure = pageStructure(document.body).securitySettings;
+    expect(structure.map((s) => [s.name, s.heading, s.description])).toEqual([
+      [
+        "login-method",
+        "Enforce Login Method",
+        "Require members to log in using one of the selected methods.",
+      ],
+      [
+        "two-factor",
+        "Enforce Two-Factor Authentication (2FA)",
+        "Choose whether members are required to log in with a second form of authentication.",
+      ],
+    ]);
+    expect(structure[0]?.checkboxes).toEqual([
+      ["Email and password", "true", true],
+      ["Sign in with Google", "true", true],
+    ]);
+    expect(structure[1]?.select).toContain("Enforce 2FA for all users");
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
     expect(
       screen.queryByText("Only Owners can change these settings."),
     ).toBeNull();
-
-    await user.click(twoFactor);
-    const dialog = await screen.findByRole("alertdialog", {
-      name: "Require two-factor authentication in Acme?",
-    });
-    expect(dialog).toHaveTextContent(
-      "Members without two-factor authentication lose access to the organization and all of its workspaces",
-    );
-    expect(setRequired).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Require" }));
-    expect(setRequired).toHaveBeenCalledWith("twoFactor", true);
-
-    // Turning one off needs no confirmation, as on the workspace cards.
-    await user.click(google);
-    expect(setRequired).toHaveBeenLastCalledWith("googleLogin", false);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("sends nothing when the Owner cancels the confirmation", async () => {
-    await renderPage("OWNER");
-    const user = userEvent.setup();
-    await user.click(
-      screen.getByRole("switch", { name: "Require Google login" }),
-    );
-    await screen.findByRole("alertdialog", {
-      name: "Require Google login in Acme?",
-    });
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(setRequired).not.toHaveBeenCalled();
-  });
-
-  // Members and Guests read each setting's state; only Owners change it.
+  // Render shows anyone without manageOrganization one notice and no state.
   it.each(["MEMBER", "GUEST"] as const)(
-    "shows a %s the Security settings read-only",
+    "shows a %s the Security notice and neither setting",
     async (role) => {
-      await renderPage(role, { requireTwoFactor: true });
-      expect(screen.queryByRole("switch")).toBeNull();
-      const rows = document.querySelectorAll("[data-login-requirement]");
-      expect(
-        [...rows].map((row) => [
-          row.querySelector("label")?.textContent,
-          row.querySelector("[data-slot=badge]")?.textContent,
-        ]),
-      ).toEqual([
-        ["Require two-factor authentication", "Required"],
-        ["Require Google login", "Not required"],
-      ]);
+      await renderPage(role, { is2FARequired: true });
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(screen.queryByRole("combobox")).toBeNull();
+      expect(screen.queryByText("Enforce Login Method")).toBeNull();
       expect(
         screen.getByText("Only Owners can change these settings."),
       ).toBeInTheDocument();
@@ -338,69 +345,44 @@ describe("OrganizationSettingsPage (w7/m464)", () => {
       );
       expect(pageStructure(pending.container)).toEqual(readyStructure);
       expect(readyStructure.cards).toBe(3);
-      expect(readyStructure.loginRequirements.map((row) => row.name)).toEqual([
-        "two-factor",
-        "google-login",
-      ]);
+      expect(readyStructure.securitySettings.map((row) => row.name)).toEqual(
+        role === "OWNER" ? ["login-method", "two-factor"] : [],
+      );
       expect(readyStructure.notes).toEqual(
-        role === "OWNER"
-          ? []
-          : [
-              "Only Owners can rename the organization.",
-              "Only Owners can change these settings.",
-            ],
+        role === "OWNER" ? [] : ["Only Owners can rename the organization."],
+      );
+      expect(readyStructure.securityNotice).toEqual(
+        role === "OWNER" ? undefined : "Only Owners can change these settings.",
       );
     },
   );
 
-  // w7/089: a Member's or Guest's settings settle to the state badge, which
-  // is wider than a switch and at phone width wraps under the label, so their
-  // frame holds that badge's box ("Required" or "Not required", from the
-  // cached org); an Owner's holds the switch's.
-  it.each(
-    (["OWNER", "MEMBER", "GUEST"] as const).flatMap((role) =>
-      KNOWN_FROM.map((knownFrom) => [role, knownFrom] as const),
-    ),
-  )(
-    "holds each Security control's own box for an %s known from the %s",
-    async (role, knownFrom) => {
-      const ready = await renderPage(role, { requireTwoFactor: true });
-      const readyRows = pageStructure(ready.container).loginRequirements;
+  // w1/m792: an Owner's frame draws both settings with the cached org's
+  // saved values, so nothing moves when the section mounts.
+  it.each(KNOWN_FROM)(
+    "holds an Owner's saved Security values from the %s",
+    async (knownFrom) => {
+      const settings = { allowedLoginMethods: ["pwd"], is2FARequired: true };
+      const ready = await renderPage("OWNER", settings);
+      const readyRows = pageStructure(ready.container).securitySettings;
       ready.unmount();
 
       const pending = renderPendingAtOrgRoute(
         "settings",
         <OrganizationSettingsRouteSkeleton />,
-        { ...organization(role), requireTwoFactor: true },
+        { ...organization("OWNER"), ...settings },
         knownFrom,
       );
-      const rows = (await settingsFrame(pending.container)).loginRequirements;
+      const rows = (await settingsFrame(pending.container)).securitySettings;
       expect(rows).toEqual(readyRows);
-      expect(rows.map((row) => row.control)).toEqual(
-        role === "OWNER"
-          ? ["switch", "switch"]
-          : [
-              expect.stringMatching(/^badge "Required" .*\bbg-secondary\b/),
-              expect.stringMatching(/^badge "Not required" /),
-            ],
-      );
-      // Boxes only: the frame shows no state and offers no switch.
-      const badges = pending.container.querySelectorAll(
-        "[data-login-requirement] [data-slot=badge]",
-      );
-      expect(badges).toHaveLength(role === "OWNER" ? 0 : 2);
-      for (const badge of badges) {
-        expect(badge).toHaveClass("invisible");
-        expect(badge.nextElementSibling).toHaveAttribute(
-          "data-slot",
-          "skeleton",
-        );
-      }
-      expect(pending.container.querySelector("[role=switch]")).toBeNull();
+      expect(rows[0]?.checkboxes).toEqual([
+        ["Email and password", "true", true],
+        ["Sign in with Google", "false", true],
+      ]);
     },
   );
 
-  it("holds the switch's box while nothing says who the caller is", async () => {
+  it("draws both settings while nothing says who the caller is", async () => {
     const client = new ApolloClient({
       link: ApolloLink.empty(),
       cache: new InMemoryCache(),
@@ -412,10 +394,11 @@ describe("OrganizationSettingsPage (w7/m464)", () => {
       </ApolloProvider>,
     );
     const frame = await settingsFrame(pending.container);
-    expect(frame.loginRequirements.map((row) => row.control)).toEqual([
-      "switch",
-      "switch",
+    expect(frame.securitySettings.map((row) => row.name)).toEqual([
+      "login-method",
+      "two-factor",
     ]);
+    expect(frame.securitySettings[1]?.select).toContain("Select an option");
     expect(frame.notes).toEqual([]);
   });
 });

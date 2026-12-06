@@ -414,8 +414,7 @@ const zhOrganizations: Record<string, TranslationEntry> = {
       "Org Settings page: title of the login requirements card (Render's section name, where it puts Require Login Method; w7/m466)",
   },
   "organizations.securityDescription": {
-    message:
-      "成员必须如何登录：适用于组织的所有工作区及组织自身的页面，并叠加在各工作区自己的设置之上。",
+    message: "为此组织的所有成员配置额外的安全措施。",
     description: "Org Settings page: what the Security card's settings do",
   },
   "organizations.securityOwnerOnly": {
@@ -423,82 +422,278 @@ const zhOrganizations: Record<string, TranslationEntry> = {
     description:
       "Org Settings page: why the Security settings are read-only for a Member or Guest",
   },
-  "organizations.requireTwoFactorLabel": {
-    message: "要求使用两步验证",
+  "organizations.securityEdit": {
+    message: "编辑",
     description:
-      "Org Settings page: label of the switch that requires 2FA in every workspace of the org",
+      "Org Settings → Security: the ghost button with a pencil that starts editing a setting (Render's)",
   },
-  "organizations.requireTwoFactorDescription": {
+  "organizations.securitySave": {
+    message: "保存",
+    description:
+      "Org Settings → Security: the button that saves a setting being edited (Render's)",
+  },
+  "organizations.loginMethodTitle": {
+    message: "强制登录方式",
+    description:
+      "Org Settings → Security: heading of the login-method setting (Render's)",
+  },
+  "organizations.loginMethodDescription": {
+    message: "要求成员使用所选方式之一登录。",
+    description:
+      "Org Settings → Security: what the login-method setting does (Render's)",
+  },
+  "organizations.loginMethodsLabel": {
+    message: "登录方式",
+    description:
+      "Org Settings → Security: the hidden label of the login-method checkboxes (Render's)",
+  },
+  "organizations.loginMethodOptionPassword": {
+    message: "邮箱和密码",
+    description:
+      "Org Settings → Security: the checkbox that allows email and password sign-ins (Render's)",
+  },
+  "organizations.loginMethodOptionGoogle": {
+    message: "使用 Google 登录",
+    description:
+      "Org Settings → Security: the checkbox that allows Google sign-ins (Render's)",
+  },
+  "organizations.loginMethodLabelNone": {
+    message: "任何已启用的登录方式",
+    description:
+      "Org Settings → Security: the name of an empty login-method selection, used inside other sentences (Render's)",
+  },
+  "organizations.loginMethodLabelPassword": {
+    message: "邮箱和密码",
+    description:
+      "Org Settings → Security: the name of the email-and-password selection, used inside sentences such as 'Require {label}' and '{label} is now required.' (Render's, lowercase as Render writes it)",
+  },
+  "organizations.loginMethodLabelGoogle": {
+    message: "Google",
+    description:
+      "Org Settings → Security: the name of the Google-only selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodLabelPasswordGoogle": {
+    message: "密码或 Google 登录",
+    description:
+      "Org Settings → Security: the name of the email-and-password-or-Google selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodRequireTitle": {
+    message: "要求{label}",
+    description:
+      "Title and confirm button of the dialog before an Owner requires a login method; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpact": {
+    message: "要求{label}将导致部分成员失去对你的组织的访问权限。",
+    description:
+      "The require dialog's description when someone would lose access; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpactKeys": {
+    message: "他们的 API 密钥也将被停用，依赖这些密钥的服务将因此中断。",
+    description:
+      "Second sentence of the require dialog's description when API keys would stop working (Render's)",
+  },
+  "organizations.loginMethodRequireNoImpact": {
+    message: "你的组织中的成员将被要求以{label}作为登录方式。",
+    description:
+      "The require dialog's description when nobody would lose access, or while the check loads; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactSummary": {
+    message: "摘要",
+    description:
+      "The require dialog: the first tab of who would be affected (Render's)",
+  },
+  "organizations.loginMethodImpactMembersTab": {
+    message: "成员（{total}）",
+    description:
+      "The require dialog: the tab listing members who would need to sign in again (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactApiKeysTab": {
+    message: "API 密钥（{total}）",
+    description:
+      "The require dialog: the tab listing API keys that would stop working (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactSshKeysTab": {
+    message: "SSH 密钥（{total}）",
+    description:
+      "The require dialog: the tab listing SSH keys that would stop working (bex's, beside Render's API keys tab; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactHeading": {
+    message: "强制要求{label}的影响",
+    description:
+      "The require dialog's Summary tab: heading over the counts; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactReauth": {
+    message: "成员需要通过 SSO 重新验证身份",
+    description:
+      "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
+  },
+  "organizations.loginMethodImpactApiKeys": {
+    message: "API 密钥将被停用",
+    description:
+      "The Summary tab: the row counting API keys that would stop working (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeys": {
+    message: "SSH 密钥将被停用",
+    description:
+      "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
+  },
+  "organizations.loginMethodImpactKeysWarning": {
+    message: "在这些 API 密钥被停用期间，使用它们的 API 调用将会失败。",
+    description:
+      "The require dialog: the warning under the Summary and API keys tabs (Render's)",
+  },
+  "organizations.loginMethodImpactMembersIntro": {
+    message: "这些成员需要通过 SSO 重新验证身份，才能访问你的组织及其资源。",
+    description:
+      "The Members tab: the sentence over the table (Render's words, as Render writes them)",
+  },
+  "organizations.loginMethodImpactApiKeysIntro": {
+    message: "这些 API 密钥将被停用，直到其所有者通过 SSO 重新验证身份。",
+    description: "The API keys tab: the sentence over the table (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "未启用两步验证（2FA）的成员在启用之前无法访问组织或其任何工作区，其 API 密钥和 SSH 密钥在此之前也会被阻止。",
-    description: "Org Settings page: what requiring 2FA does",
+      "这些 SSH 密钥将被停用，直到其所有者使用要求的方式登录并重新添加它们。",
+    description: "The SSH keys tab: the sentence over the table (bex's)",
   },
-  "organizations.requireGoogleLoginLabel": {
-    message: "要求使用 Google 登录",
+  "organizations.loginMethodImpactColEmail": {
+    message: "邮箱",
+    description: "The Members tab: the table's column (Render's)",
+  },
+  "organizations.loginMethodImpactColApiKeyOwner": {
+    message: "API 密钥所有者",
     description:
-      "Org Settings page: label of the switch that requires signing in with Google in every workspace of the org",
+      "The API keys tab: the column naming who created each key (Render's)",
   },
-  "organizations.requireGoogleLoginDescription": {
+  "organizations.loginMethodImpactColSshKeyOwner": {
+    message: "SSH 密钥所有者",
+    description: "The SSH keys tab: the column naming whose key it is (bex's)",
+  },
+  "organizations.loginMethodImpactColLastUsed": {
+    message: "最近使用",
+    description:
+      "The API keys tab: the column of when each key was last used (Render's)",
+  },
+  "organizations.loginMethodImpactColKeyName": {
+    message: "名称",
+    description: "The SSH keys tab: the column of each key's name",
+  },
+  "organizations.sudoPrompt": {
+    message: "在下方输入 {phrase} 以确认。",
+    description:
+      "Org Settings → Security dialogs: the instruction over the type-to-confirm field; {phrase} is the English sudo phrase, shown in bold (Render's)",
+  },
+  "organizations.loginMethodAllowAnyTitle": {
+    message: "允许任何登录方式",
+    description:
+      "Title and confirm button of the dialog before an Owner stops requiring a login method (Render's)",
+  },
+  "organizations.loginMethodAllowAnyBody": {
+    message: "你的组织中的成员将不再被要求以{label}作为登录方式。",
+    description:
+      "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.loginMethodSignInTitle": {
+    message: "使用 {label} 登录",
+    description:
+      "Title and button of the dialog when an Owner who is not signed in with Google tries to require it; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodSignInBody": {
+    message: "在使用 {label} 登录之前，你无法为组织强制启用单点登录。",
+    description:
+      "The sign-in dialog's description; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodRequiredToast": {
+    message: "现已要求{label}。",
+    description:
+      "Toast after an Owner requires a login method; {label} is the selection's name, lowercase as Render writes it (Render's)",
+  },
+  "organizations.loginMethodNoLongerRequiredToast": {
+    message: "已不再要求{label}。",
+    description:
+      "Toast after an Owner allows any login method again; {label} is the previous selection's name (Render's)",
+  },
+  "organizations.loginMethodError": {
+    message: "我们无法更新你的组织所要求的身份验证方式。要重试吗？",
+    description:
+      "The failure line of a login-method change, in the dialog and under the section (Render's)",
+  },
+  "organizations.loginMethodErrorOwnerNotSignedIn": {
     message:
-      "未使用其 bex 邮箱对应的 Google 账号登录的成员无法访问组织或其任何工作区。以其他方式登录时创建的 API 密钥和 SSH 密钥也会被阻止。",
-    description: "Org Settings page: what requiring Google login does",
-  },
-  "organizations.requireTwoFactorConfirmTitle": {
-    message: "要在 {organization} 中要求使用两步验证吗？",
+      "在此组织中要求{label}之前，请先使用该方式登录，否则你会把自己锁在外面。",
     description:
-      "Title of the confirmation before an Owner requires 2FA in the org",
+      "Refusal for code WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN: the acting Owner's own sign-in is not one of the methods; {label} is the selection's name (bex's)",
   },
-  "organizations.requireTwoFactorConfirm": {
-    message:
-      "未启用两步验证的成员将无法访问组织及其所有工作区，直到他们启用为止，其 API 密钥和 SSH 密钥也将无法在其中使用。各工作区自己的设置保持不变。",
+  "organizations.loginMethodErrorUnavailable": {
+    message: "无法使用强制登录方式：此部署无法检查成员的登录方式。",
     description:
-      "Body of the confirmation before an Owner requires 2FA in the org",
+      "Refusal for codes WORKSPACE_LOGIN_METHOD_UNAVAILABLE and WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE (bex's)",
   },
-  "organizations.requireGoogleLoginConfirmTitle": {
-    message: "要在 {organization} 中要求使用 Google 登录吗？",
+  "organizations.loginMethodErrorPlan": {
+    message: "你的组织的套餐不包含强制登录方式。",
     description:
-      "Title of the confirmation before an Owner requires Google login in the org",
+      "Refusal for code PLAN_FEATURE_REQUIRED on the login-method setting (bex's)",
   },
-  "organizations.requireGoogleLoginConfirm": {
-    message:
-      "未使用其 bex 邮箱对应的 Google 账号登录的成员将无法访问组织及其所有工作区，直到他们以这种方式登录为止，以其他方式登录时创建的 API 密钥和 SSH 密钥也将无法在其中使用。各工作区自己的设置保持不变。",
+  "organizations.twoFactorTitle": {
+    message: "强制启用两步验证（2FA）",
     description:
-      "Body of the confirmation before an Owner requires Google login in the org",
+      "Org Settings → Security: heading of the 2FA setting (Render's)",
   },
-  "organizations.requireConfirmAction": {
-    message: "要求",
+  "organizations.twoFactorDescription": {
+    message: "选择是否要求成员使用第二种身份验证方式登录。",
     description:
-      "Confirm button of the require-2FA and require-Google-login confirmations",
+      "Org Settings → Security: what the 2FA setting does (Render's)",
   },
-  "organizations.requireTwoFactorEnabledToast": {
-    message: "现在 {name} 的每个工作区都要求使用两步验证",
-    description: "Toast after an Owner turns the org's 2FA requirement on",
-  },
-  "organizations.requireTwoFactorDisabledToast": {
-    message: "{name} 不再要求使用两步验证",
-    description: "Toast after an Owner turns the org's 2FA requirement off",
-  },
-  "organizations.requireGoogleLoginEnabledToast": {
-    message: "现在 {name} 的每个工作区都要求使用 Google 登录",
+  "organizations.twoFactorSelectLabel": {
+    message: "要求两步验证",
     description:
-      "Toast after an Owner turns the org's Google login requirement on",
+      "Org Settings → Security: the hidden label of the 2FA dropdown (Render's)",
   },
-  "organizations.requireGoogleLoginDisabledToast": {
-    message: "{name} 不再要求使用 Google 登录",
+  "organizations.twoFactorSelectPlaceholder": {
+    message: "选择一个选项",
     description:
-      "Toast after an Owner turns the org's Google login requirement off",
+      "Org Settings → Security: the 2FA dropdown with nothing chosen (Render's)",
   },
-  "organizations.requireTwoFactorErrorOwnerNotEnrolled": {
-    message:
-      "请先为你自己的账号启用两步验证，再在此组织中要求使用，否则你会把自己锁在门外。",
+  "organizations.twoFactorChoiceNone": {
+    message: "不强制启用 2FA",
     description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED on the org setting: the acting Owner has no second factor",
+      "Org Settings → Security: the 2FA dropdown's choice that does not require 2FA (Render's)",
   },
-  "organizations.requireGoogleLoginErrorOwnerNotSignedIn": {
-    message:
-      "请先使用你的 bex 邮箱对应的 Google 账号登录，再在此组织中要求使用 Google 登录，否则你会把自己锁在门外。",
+  "organizations.twoFactorChoiceEveryone": {
+    message: "为所有用户强制启用 2FA",
     description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN on the org setting: the acting Owner is not signed in with Google",
+      "Org Settings → Security: the 2FA dropdown's choice that requires 2FA of everyone (Render's)",
+  },
+  "organizations.twoFactorEnforceTitle": {
+    message: "强制启用两步验证",
+    description:
+      "Title and confirm button of the dialog before an Owner requires 2FA (Render's)",
+  },
+  "organizations.twoFactorEnforceBody": {
+    message: "成员在启用两步验证之前，将无法访问你的组织及其资源。",
+    description: "The enforce-2FA dialog's description (Render's)",
+  },
+  "organizations.twoFactorNeededTitle": {
+    message: "你尚未启用两步验证",
+    description:
+      "Title of the dialog when an Owner without 2FA tries to require it (Render's)",
+  },
+  "organizations.twoFactorNeededBody": {
+    message: "在为自己启用两步验证之前，你无法为组织强制启用两步验证。",
+    description: "The 2FA-needed dialog's description (Render's)",
+  },
+  "organizations.twoFactorEnforcedToast": {
+    message: "现已强制启用两步验证。",
+    description: "Toast after an Owner requires 2FA (Render's)",
+  },
+  "organizations.twoFactorAllowedToast": {
+    message: "现已允许不使用两步验证登录。",
+    description: "Toast after an Owner stops requiring 2FA (Render's)",
+  },
+  "organizations.twoFactorError": {
+    message: "我们无法更新你的组织的两步验证设置。要重试吗？",
+    description:
+      "The failure line of a 2FA change, under the section (Render's)",
   },
   "organizations.auditNoPermission": {
     message: "你没有执行此操作的权限。",

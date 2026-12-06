@@ -10,6 +10,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { LoginRequirementNotice } from "@/features/workspaces/components/login-requirement-compliance";
 import {
   LoginRequirementRow,
+  LoginMethodsNoteText,
   OrganizationRequirementNote,
 } from "@/features/workspaces/components/login-requirement-row";
 import {
@@ -48,6 +49,7 @@ export function WorkspaceLoginRequirementCardSkeleton({
   status = null,
   belowPro = false,
   organization = null,
+  organizationLoginMethods = null,
   notice = null,
 }: {
   requirement: WorkspaceLoginRequirement;
@@ -56,6 +58,9 @@ export function WorkspaceLoginRequirementCardSkeleton({
   status?: boolean | null;
   belowPro?: boolean;
   organization?: WorkspaceOrganizationRef | null;
+  /** The org's allowed login methods (w1/m792), as the cache last read them:
+   *  the Google login card names them when they include a password. */
+  organizationLoginMethods?: readonly string[] | null;
   /** The enforced notice's count, when the card will draw it; null when
    *  it will not. */
   notice?: number | null;
@@ -81,6 +86,12 @@ export function WorkspaceLoginRequirementCardSkeleton({
         />
         {lockedBy ? (
           <OrganizationRequirementNote organization={lockedBy} pending />
+        ) : requirement === "googleLogin" && organization ? (
+          <LoginMethodsNoteText
+            organization={organization}
+            methods={organizationLoginMethods ?? []}
+            pending
+          />
         ) : null}
         {notice !== null ? (
           <LoginRequirementNotice

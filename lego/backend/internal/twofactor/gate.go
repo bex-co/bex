@@ -70,6 +70,15 @@ type GoogleAccounts interface {
 	GoogleAccountMatches(ctx context.Context, subject string) (matches, human bool, err error)
 }
 
+// Passwords reports whether a Kratos identity holds a password credential
+// (w1/m792): what lets background work acting as a member meet an org that
+// allows email and password. human=false means the subject is not a Kratos
+// identity; an error means Kratos could not answer. workspaces.KratosIdentities
+// satisfies it.
+type Passwords interface {
+	HasPassword(ctx context.Context, subject string) (has, human bool, err error)
+}
+
 // KeyCreators resolves an OAuth client id to the identity that created it and
 // how that identity was signed in when it did. isKey=false means the client is
 // not a bex API key at all (an operator-provisioned platform client); isKey
@@ -93,8 +102,11 @@ type Config struct {
 	Settings   Settings
 	Enrollment Enrollment
 	Google     GoogleAccounts
-	Keys       KeyCreators
-	Sessions   Sessions
+	// Passwords answers an org's "pwd" for background work (w1/m792); nil
+	// fails such work closed in an org that allows email and password.
+	Passwords Passwords
+	Keys      KeyCreators
+	Sessions  Sessions
 	// Now supplies the current time for the caches; injectable for tests.
 	// nil => time.Now.
 	Now func() time.Time
@@ -116,13 +128,15 @@ const (
 	reasonLookupUnavailable = "lookup_unavailable"
 	reasonNotGoogle         = "not_google"
 	reasonKeyNotGoogle      = "key_not_google"
+	reasonNotLoginMethod    = "not_login_method"
+	reasonKeyNotLoginMethod = "key_not_login_method"
 )
 
 // NewMetrics registers the refusal counter on registerer.
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	m := &Metrics{refusals: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "bex", Subsystem: "workspace_two_factor", Name: "refusals_total",
-		Help: "Calls the workspace login-requirements gate refused, by reason: a member or an API key's creator with no second factor (not_enrolled), an API key with no recorded creator (unattributed_key), a member not signed in with the Google account of their email where Google login is required (not_google), an API key or SSH key not created in such a sign-in (key_not_google), or a lookup that could not answer for a workspace that requires either (lookup_unavailable, failed closed).",
+		Help: "Calls the workspace login-requirements gate refused, by reason: a member or an API key's creator with no second factor (not_enrolled), an API key with no recorded creator (unattributed_key), a member not signed in with the Google account of their email where Google login is required (not_google), an API key or SSH key not created in such a sign-in (key_not_google), a member whose sign-in is not one of an org's allowed login methods that include email and password (not_login_method), an API key or SSH key not created in such a sign-in (key_not_login_method), or a lookup that could not answer for a workspace that requires any of them (lookup_unavailable, failed closed).",
 	}, []string{"reason"})}
 	registerer.MustRegister(m.refusals)
 	return m
@@ -143,6 +157,7 @@ type Gate struct {
 	settings   core.TTLCache[core.LoginRequirements]
 	enrollment core.TTLCache[enrollment]
 	google     core.TTLCache[googleAccount]
+	passwords  core.TTLCache[password]
 	keys       core.TTLCache[keyCreator]
 	sessions   core.TTLCache[string]
 	// sessionFlight collapses concurrent session lookups. Sessions has its own
@@ -153,6 +168,8 @@ type Gate struct {
 type enrollment struct{ enrolled, human bool }
 
 type googleAccount struct{ matches, human bool }
+
+type password struct{ has, human bool }
 
 type keyCreator struct {
 	creator string
@@ -166,7 +183,7 @@ func New(cfg Config) *Gate {
 	if g.now == nil {
 		g.now = time.Now
 	}
-	g.settings.Now, g.enrollment.Now, g.google.Now, g.keys.Now, g.sessions.Now = g.now, g.now, g.now, g.now, g.now
+	g.settings.Now, g.enrollment.Now, g.google.Now, g.passwords.Now, g.keys.Now, g.sessions.Now = g.now, g.now, g.now, g.now, g.now, g.now
 	return g
 }
 
@@ -257,11 +274,18 @@ func (g *Gate) check(ctx context.Context, sc scope, id core.Identity) error {
 	return g.decide(ctx, sc, id, p)
 }
 
-// decide is the rules of both requirements for a principal already resolved:
-// the Google-login refusal first, then 2FA.
+// decide is the rules of every requirement for a principal already resolved:
+// the org's login methods first (w1/m792), then the workspace's own Google
+// login, then 2FA. Signing in again is the step that comes first, and an org
+// that allows Google alone refuses with the org Google refusal.
 func (g *Gate) decide(ctx context.Context, sc scope, id core.Identity, p principal) error {
+	if methods := sc.required.Organization.LoginMethods; methods != 0 {
+		if err := g.checkLoginMethods(ctx, sc, id, p, methods, g.orgRefusal); err != nil {
+			return err
+		}
+	}
 	if sc.required.GoogleLogin {
-		if err := g.checkGoogle(ctx, sc, id, p); err != nil {
+		if err := g.checkLoginMethods(ctx, sc, id, p, core.LoginMethodGoogle, g.workspaceGoogleRefusal); err != nil {
 			return err
 		}
 	}
@@ -271,17 +295,17 @@ func (g *Gate) decide(ctx context.Context, sc scope, id core.Identity, p princip
 	return nil
 }
 
-// SignedInWithGoogle reports whether id would meet a Google-login requirement
-// right now: the lock-out guard of the setting's own mutation, so an admin
-// cannot turn on a requirement that refuses them. It is the same check Check
-// runs, and like an assessment it counts no refusal. An error means the answer
-// could not be established.
-func (g *Gate) SignedInWithGoogle(ctx context.Context, id core.Identity) (bool, error) {
+// SignedInWith reports whether id's sign-in is one of methods right now: the
+// lock-out guard of the login settings' own mutations, so an admin or an Org
+// Owner cannot require something that refuses them (w1/m792). It is the same
+// check Check runs, and like an assessment it counts no refusal. An error
+// means the answer could not be established.
+func (g *Gate) SignedInWith(ctx context.Context, id core.Identity, methods core.LoginMethods) (bool, error) {
 	p, err := g.principal(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	return meets(g.checkGoogle(ctx, scope{}, id, p))
+	return meets(g.checkLoginMethods(ctx, scope{}, id, p, methods, g.orgRefusal))
 }
 
 // AssessMember reports whether subject, a member who is not making a request,
@@ -361,70 +385,132 @@ func (g *Gate) checkTwoFactor(ctx context.Context, sc scope, p principal) error 
 	return core.NewLoginTwoFactorRequiredError(sc.workspaceID, sc.required)
 }
 
-// checkGoogle is the Google-login requirement (§9b). What decides depends on
-// how the credential is held:
+// checkLoginMethods is a login-method requirement (§9b for a workspace's
+// Google login, §9c for an org's allowed login methods): the principal's
+// sign-in is one of methods, a Google one with the Google account of the
+// person's email. "pwd" is any email and password sign-in. What decides
+// depends on how the credential is held:
 //
 //   - A key — an API key (its Hydra client's sign-in stamp) or a native SSH
 //     key (the stamp the gateway read off ssh_keys) — counts when it was
-//     created in a Google sign-in and its creator's Google account still
-//     matches their email. A key with no stamp predates the setting and is
-//     exempt, as Render exempts API keys created before it shipped.
+//     created in such a sign-in, and for Google when its creator's Google
+//     account still matches their email. A key with no stamp predates the
+//     setting and is exempt, as Render exempts API keys created before it
+//     shipped.
 //   - An interactive sign-in — a Kratos session, or a human OAuth token
 //     carrying the browser session it was consented from — counts when that
-//     sign-in was Google and the Google account matches the email. A human
-//     token with no recorded sign-in (minted before the stamp) does not count:
-//     signing in again is cheap.
+//     sign-in is one of methods. A human token with no recorded sign-in
+//     (minted before the stamp) does not count: signing in again is cheap.
 //   - Anything else — background work acting as a member, a gateway ticket —
 //     has no sign-in of its own. Each ticket was minted by a call that passed
-//     this check, so what is left to ask is the member's account: a linked
-//     Google account that matches their email. A subject Kratos does not know
-//     is a platform principal and is exempt.
-func (g *Gate) checkGoogle(ctx context.Context, sc scope, id core.Identity, p principal) error {
-	refuse, platformExempt := g.refuseMember, false
+//     this check, so what is left to ask is the member's account: a password
+//     credential for "pwd", or a linked Google account that matches their
+//     email for "google". A subject Kratos does not know is a platform
+//     principal and is exempt.
+//
+// refusal builds the refusal for a member (key false) or a key (key true).
+func (g *Gate) checkLoginMethods(ctx context.Context, sc scope, id core.Identity, p principal, methods core.LoginMethods, refusal func(scope, core.LoginMethods, bool) error) error {
+	key := p.viaKey || id.Method == core.MethodSSH || id.Method == core.MethodS3Key
+	refuse := func() error { return refusal(sc, methods, key) }
+	signIn := id.SignIn
 	switch {
-	case p.viaKey || id.Method == core.MethodSSH || id.Method == core.MethodS3Key:
-		stamp := p.keySignIn
-		if !p.viaKey {
-			stamp = id.SignIn
+	case key:
+		if p.viaKey {
+			signIn = p.keySignIn
 		}
-		if stamp == core.SignInUnrecorded {
+		if signIn == core.SignInUnrecorded {
 			return nil
 		}
-		refuse = g.refuseKey
-		if stamp != core.SignInGoogle || p.subject == "" {
-			return refuse(sc)
+		if p.subject == "" {
+			return refuse()
 		}
 	case id.Method == core.MethodSession && id.SignIn != core.SignInUnrecorded,
 		id.Method == core.MethodOAuth2 && id.Human:
-		if id.SignIn != core.SignInGoogle {
-			return refuse(sc)
-		}
 	default:
 		if p.subject == "" {
 			return nil // a platform principal: nobody to check
 		}
-		platformExempt = true
+		return g.accountMeets(ctx, sc, p.subject, methods, refuse)
 	}
-	a, err := g.googleAccountOf(ctx, p.subject)
+	switch {
+	case !methods.Admits(signIn):
+		return refuse()
+	case signIn == core.SignInPassword:
+		return nil
+	}
+	return g.googleAccountMeets(ctx, sc, p.subject, refuse)
+}
+
+// googleAccountMeets asks whether the Google sign-in behind a key or a
+// session still has subject's linked Google account matching their email. A
+// subject Kratos does not know is refused, as a key whose creator is gone.
+func (g *Gate) googleAccountMeets(ctx context.Context, sc scope, subject string, refuse func() error) error {
+	a, err := g.googleAccountOf(ctx, subject)
 	switch {
 	case err != nil:
 		return g.unavailable(sc, "reading the Google account", err)
-	case !a.human && platformExempt:
-		return nil // Kratos does not know this subject: a platform principal
 	case !a.human || !a.matches:
-		return refuse(sc)
+		return refuse()
 	}
 	return nil
 }
 
-func (g *Gate) refuseMember(sc scope) error {
-	sc.metrics.refused(reasonNotGoogle)
-	return core.NewLoginGoogleLoginRequiredError(sc.workspaceID, sc.required, false)
+// accountMeets is the rule for a principal with no sign-in of its own: the
+// member's account holds a method of the set — a linked Google account that
+// matches their email for "google", a password credential for "pwd". A
+// subject Kratos does not know is a platform principal and is exempt.
+func (g *Gate) accountMeets(ctx context.Context, sc scope, subject string, methods core.LoginMethods, refuse func() error) error {
+	if methods.Has(core.LoginMethodGoogle) {
+		a, err := g.googleAccountOf(ctx, subject)
+		switch {
+		case err != nil:
+			return g.unavailable(sc, "reading the Google account", err)
+		case !a.human:
+			return nil // Kratos does not know this subject: a platform principal
+		case a.matches:
+			return nil
+		}
+	}
+	if methods.Has(core.LoginMethodPassword) {
+		pw, err := g.passwordOf(ctx, subject)
+		switch {
+		case err != nil:
+			return g.unavailable(sc, "reading the password credential", err)
+		case !pw.human:
+			return nil // Kratos does not know this subject: a platform principal
+		case pw.has:
+			return nil
+		}
+	}
+	return refuse()
 }
 
-func (g *Gate) refuseKey(sc scope) error {
-	sc.metrics.refused(reasonKeyNotGoogle)
-	return core.NewLoginGoogleLoginRequiredError(sc.workspaceID, sc.required, true)
+// orgRefusal refuses a principal an org's allowed login methods do not admit:
+// the org Google refusal for Google alone, WORKSPACE_LOGIN_METHOD_REQUIRED for
+// a set with "pwd" (core.NewLoginMethodRequiredError).
+func (g *Gate) orgRefusal(sc scope, methods core.LoginMethods, key bool) error {
+	switch {
+	case methods.GoogleOnly() && key:
+		sc.metrics.refused(reasonKeyNotGoogle)
+	case methods.GoogleOnly():
+		sc.metrics.refused(reasonNotGoogle)
+	case key:
+		sc.metrics.refused(reasonKeyNotLoginMethod)
+	default:
+		sc.metrics.refused(reasonNotLoginMethod)
+	}
+	return core.NewLoginMethodRequiredError(sc.workspaceID, sc.required, key)
+}
+
+// workspaceGoogleRefusal refuses a principal the workspace's own Google login
+// setting does not admit.
+func (g *Gate) workspaceGoogleRefusal(sc scope, _ core.LoginMethods, key bool) error {
+	if key {
+		sc.metrics.refused(reasonKeyNotGoogle)
+	} else {
+		sc.metrics.refused(reasonNotGoogle)
+	}
+	return core.NewLoginGoogleLoginRequiredError(sc.workspaceID, sc.required, key)
 }
 
 // unavailable fails closed: an answer that cannot be had is never an allow.
@@ -532,6 +618,16 @@ func (g *Gate) enrollmentOf(ctx context.Context, subject string) (enrollment, er
 		}
 		enrolled, human, err := g.cfg.Enrollment.MFAEnrolled(ctx, subject)
 		return enrollment{enrolled: enrolled, human: human}, err
+	})
+}
+
+func (g *Gate) passwordOf(ctx context.Context, subject string) (password, error) {
+	return g.passwords.Load(ctx, subject, TTL, func(ctx context.Context) (password, error) {
+		if g.cfg.Passwords == nil {
+			return password{}, errNoLookup
+		}
+		has, human, err := g.cfg.Passwords.HasPassword(ctx, subject)
+		return password{has: has, human: human}, err
 	})
 }
 

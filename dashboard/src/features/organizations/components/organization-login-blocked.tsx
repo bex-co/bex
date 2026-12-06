@@ -2,6 +2,8 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { LoginBlockedCard } from "@/features/workspaces/components/workspace-blocked-frame";
 import { GoogleSignInSection } from "@/features/workspaces/components/workspace-google-login-blocked-page";
 import { TwoFactorEnrollSection } from "@/features/workspaces/components/workspace-two-factor-blocked-page";
+import { LoginMethodSignInSection } from "@/features/workspaces/components/workspace-login-method-blocked-page";
+import { loginMethodBlockedCopy } from "@/features/organizations/lib/organization-login-methods";
 import { loginBlockedCopy } from "@/features/workspaces/lib/login-requirements";
 import {
   clearLoginBlocks,
@@ -30,10 +32,14 @@ export function OrganizationLoginBlocked({
   return (
     <div className="w-full max-w-xl" data-testid="organization-login-blocked">
       <LoginBlockedCard
-        {...loginBlockedCopy(t, block.requirement, block.organization)}
+        {...(block.loginMethods
+          ? loginMethodBlockedCopy(t, block.organization, block.loginMethods)
+          : loginBlockedCopy(t, block.requirement, block.organization))}
         heading="h2"
       >
-        {block.requirement === "googleLogin" ? (
+        {block.loginMethods ? (
+          <LoginMethodSignInSection loginMethods={block.loginMethods} />
+        ) : block.requirement === "googleLogin" ? (
           <GoogleSignInSection />
         ) : (
           <TwoFactorEnrollSection onRecheck={clearLoginBlocks} />

@@ -425,7 +425,7 @@ const ruOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.securityDescription": {
     message:
-      "Как участники должны входить: во всех рабочих пространствах организации и на её собственных страницах, в дополнение к настройкам каждого рабочего пространства.",
+      "Настройте дополнительные меры безопасности для всех участников этой организации.",
     description: "Org Settings page: what the Security card's settings do",
   },
   "organizations.securityOwnerOnly": {
@@ -433,84 +433,292 @@ const ruOrganizations: Record<string, TranslationEntry> = {
     description:
       "Org Settings page: why the Security settings are read-only for a Member or Guest",
   },
-  "organizations.requireTwoFactorLabel": {
+  "organizations.securityEdit": {
+    message: "Изменить",
+    description:
+      "Org Settings → Security: the ghost button with a pencil that starts editing a setting (Render's)",
+  },
+  "organizations.securitySave": {
+    message: "Сохранить",
+    description:
+      "Org Settings → Security: the button that saves a setting being edited (Render's)",
+  },
+  "organizations.loginMethodTitle": {
+    message: "Обязательный способ входа",
+    description:
+      "Org Settings → Security: heading of the login-method setting (Render's)",
+  },
+  "organizations.loginMethodDescription": {
+    message: "Требовать, чтобы участники входили одним из выбранных способов.",
+    description:
+      "Org Settings → Security: what the login-method setting does (Render's)",
+  },
+  "organizations.loginMethodsLabel": {
+    message: "Способы входа",
+    description:
+      "Org Settings → Security: the hidden label of the login-method checkboxes (Render's)",
+  },
+  "organizations.loginMethodOptionPassword": {
+    message: "Электронная почта и пароль",
+    description:
+      "Org Settings → Security: the checkbox that allows email and password sign-ins (Render's)",
+  },
+  "organizations.loginMethodOptionGoogle": {
+    message: "Вход через Google",
+    description:
+      "Org Settings → Security: the checkbox that allows Google sign-ins (Render's)",
+  },
+  "organizations.loginMethodLabelNone": {
+    message: "любой включённый способ входа",
+    description:
+      "Org Settings → Security: the name of an empty login-method selection, used inside other sentences (Render's)",
+  },
+  "organizations.loginMethodLabelPassword": {
+    message: "электронная почта и пароль",
+    description:
+      "Org Settings → Security: the name of the email-and-password selection, used inside sentences such as 'Require {label}' and '{label} is now required.' (Render's, lowercase as Render writes it)",
+  },
+  "organizations.loginMethodLabelGoogle": {
+    message: "Google",
+    description:
+      "Org Settings → Security: the name of the Google-only selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodLabelPasswordGoogle": {
+    message: "пароль или вход через Google",
+    description:
+      "Org Settings → Security: the name of the email-and-password-or-Google selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodRequireTitle": {
+    message: "Требовать «{label}»",
+    description:
+      "Title and confirm button of the dialog before an Owner requires a login method; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpact": {
+    message:
+      "Если требовать «{label}», некоторые участники потеряют доступ к вашей организации.",
+    description:
+      "The require dialog's description when someone would lose access; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpactKeys": {
+    message:
+      "Их API-ключи также будут отключены, что нарушит работу сервисов, которые от них зависят.",
+    description:
+      "Second sentence of the require dialog's description when API keys would stop working (Render's)",
+  },
+  "organizations.loginMethodRequireNoImpact": {
+    message:
+      "Участникам вашей организации нужно будет использовать для входа «{label}».",
+    description:
+      "The require dialog's description when nobody would lose access, or while the check loads; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactSummary": {
+    message: "Сводка",
+    description:
+      "The require dialog: the first tab of who would be affected (Render's)",
+  },
+  "organizations.loginMethodImpactMembersTab": {
+    message: "Участники ({total})",
+    description:
+      "The require dialog: the tab listing members who would need to sign in again (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactApiKeysTab": {
+    message: "API-ключи ({total})",
+    description:
+      "The require dialog: the tab listing API keys that would stop working (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactSshKeysTab": {
+    message: "SSH-ключи ({total})",
+    description:
+      "The require dialog: the tab listing SSH keys that would stop working (bex's, beside Render's API keys tab; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactHeading": {
+    message: "Последствия требования «{label}»",
+    description:
+      "The require dialog's Summary tab: heading over the counts; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactReauth": {
+    message: "Участникам нужно будет повторно пройти аутентификацию через SSO",
+    description:
+      "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
+  },
+  "organizations.loginMethodImpactApiKeys": {
+    message: "API-ключи будут отключены",
+    description:
+      "The Summary tab: the row counting API keys that would stop working (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeys": {
+    message: "SSH-ключи будут отключены",
+    description:
+      "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
+  },
+  "organizations.loginMethodImpactKeysWarning": {
+    message:
+      "Пока эти API-ключи отключены, API-вызовы с ними будут завершаться ошибкой.",
+    description:
+      "The require dialog: the warning under the Summary and API keys tabs (Render's)",
+  },
+  "organizations.loginMethodImpactMembersIntro": {
+    message:
+      "Этим участникам нужно будет повторно пройти аутентификацию через SSO, чтобы получить доступ к вашей организации и её ресурсам.",
+    description:
+      "The Members tab: the sentence over the table (Render's words, as Render writes them)",
+  },
+  "organizations.loginMethodImpactApiKeysIntro": {
+    message:
+      "Эти API-ключи будут отключены, пока владелец не пройдёт повторную аутентификацию через SSO.",
+    description: "The API keys tab: the sentence over the table (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeysIntro": {
+    message:
+      "Эти SSH-ключи будут отключены, пока их владелец не войдёт обязательным способом и не добавит их снова.",
+    description: "The SSH keys tab: the sentence over the table (bex's)",
+  },
+  "organizations.loginMethodImpactColEmail": {
+    message: "Почта",
+    description: "The Members tab: the table's column (Render's)",
+  },
+  "organizations.loginMethodImpactColApiKeyOwner": {
+    message: "Владелец API-ключа",
+    description:
+      "The API keys tab: the column naming who created each key (Render's)",
+  },
+  "organizations.loginMethodImpactColSshKeyOwner": {
+    message: "Владелец SSH-ключа",
+    description: "The SSH keys tab: the column naming whose key it is (bex's)",
+  },
+  "organizations.loginMethodImpactColLastUsed": {
+    message: "Последнее использование",
+    description:
+      "The API keys tab: the column of when each key was last used (Render's)",
+  },
+  "organizations.loginMethodImpactColKeyName": {
+    message: "Имя",
+    description: "The SSH keys tab: the column of each key's name",
+  },
+  "organizations.sudoPrompt": {
+    message: "Введите {phrase} ниже для подтверждения.",
+    description:
+      "Org Settings → Security dialogs: the instruction over the type-to-confirm field; {phrase} is the English sudo phrase, shown in bold (Render's)",
+  },
+  "organizations.loginMethodAllowAnyTitle": {
+    message: "Разрешить любой способ входа",
+    description:
+      "Title and confirm button of the dialog before an Owner stops requiring a login method (Render's)",
+  },
+  "organizations.loginMethodAllowAnyBody": {
+    message:
+      "Участникам вашей организации больше не нужно будет использовать для входа «{label}».",
+    description:
+      "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.loginMethodSignInTitle": {
+    message: "Войти через {label}",
+    description:
+      "Title and button of the dialog when an Owner who is not signed in with Google tries to require it; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodSignInBody": {
+    message:
+      "Вы не можете требовать единый вход для своей организации, пока не войдёте через {label}.",
+    description:
+      "The sign-in dialog's description; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodRequiredToast": {
+    message: "Способ входа «{label}» теперь обязателен.",
+    description:
+      "Toast after an Owner requires a login method; {label} is the selection's name, lowercase as Render writes it (Render's)",
+  },
+  "organizations.loginMethodNoLongerRequiredToast": {
+    message: "Способ входа «{label}» больше не обязателен.",
+    description:
+      "Toast after an Owner allows any login method again; {label} is the previous selection's name (Render's)",
+  },
+  "organizations.loginMethodError": {
+    message:
+      "Нам не удалось обновить обязательный способ аутентификации для вашей организации. Повторить попытку?",
+    description:
+      "The failure line of a login-method change, in the dialog and under the section (Render's)",
+  },
+  "organizations.loginMethodErrorOwnerNotSignedIn": {
+    message:
+      "Прежде чем требовать «{label}» в этой организации, войдите этим способом сами, иначе вы заблокируете себе доступ.",
+    description:
+      "Refusal for code WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN: the acting Owner's own sign-in is not one of the methods; {label} is the selection's name (bex's)",
+  },
+  "organizations.loginMethodErrorUnavailable": {
+    message:
+      "Обязательный способ входа недоступен: эта установка не может проверить, как входят участники.",
+    description:
+      "Refusal for codes WORKSPACE_LOGIN_METHOD_UNAVAILABLE and WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE (bex's)",
+  },
+  "organizations.loginMethodErrorPlan": {
+    message: "Тариф вашей организации не включает обязательный способ входа.",
+    description:
+      "Refusal for code PLAN_FEATURE_REQUIRED on the login-method setting (bex's)",
+  },
+  "organizations.twoFactorTitle": {
+    message: "Обязательная двухфакторная аутентификация (2FA)",
+    description:
+      "Org Settings → Security: heading of the 2FA setting (Render's)",
+  },
+  "organizations.twoFactorDescription": {
+    message:
+      "Выберите, должны ли участники при входе использовать второй фактор аутентификации.",
+    description:
+      "Org Settings → Security: what the 2FA setting does (Render's)",
+  },
+  "organizations.twoFactorSelectLabel": {
     message: "Требовать двухфакторную аутентификацию",
     description:
-      "Org Settings page: label of the switch that requires 2FA in every workspace of the org",
+      "Org Settings → Security: the hidden label of the 2FA dropdown (Render's)",
   },
-  "organizations.requireTwoFactorDescription": {
+  "organizations.twoFactorSelectPlaceholder": {
+    message: "Выберите вариант",
+    description:
+      "Org Settings → Security: the 2FA dropdown with nothing chosen (Render's)",
+  },
+  "organizations.twoFactorChoiceNone": {
+    message: "Не требовать 2FA",
+    description:
+      "Org Settings → Security: the 2FA dropdown's choice that does not require 2FA (Render's)",
+  },
+  "organizations.twoFactorChoiceEveryone": {
+    message: "Требовать 2FA от всех пользователей",
+    description:
+      "Org Settings → Security: the 2FA dropdown's choice that requires 2FA of everyone (Render's)",
+  },
+  "organizations.twoFactorEnforceTitle": {
+    message: "Требовать двухфакторную аутентификацию",
+    description:
+      "Title and confirm button of the dialog before an Owner requires 2FA (Render's)",
+  },
+  "organizations.twoFactorEnforceBody": {
     message:
-      "Участники без двухфакторной аутентификации (2FA) не могут получить доступ к организации и её рабочим пространствам, пока не включат её. До тех пор их API-ключи и SSH-ключи тоже блокируются.",
-    description: "Org Settings page: what requiring 2FA does",
+      "Участники потеряют доступ к вашей организации и её ресурсам, пока не включат двухфакторную аутентификацию.",
+    description: "The enforce-2FA dialog's description (Render's)",
   },
-  "organizations.requireGoogleLoginLabel": {
-    message: "Требовать вход через Google",
+  "organizations.twoFactorNeededTitle": {
+    message: "У вас не включена двухфакторная аутентификация",
     description:
-      "Org Settings page: label of the switch that requires signing in with Google in every workspace of the org",
+      "Title of the dialog when an Owner without 2FA tries to require it (Render's)",
   },
-  "organizations.requireGoogleLoginDescription": {
+  "organizations.twoFactorNeededBody": {
     message:
-      "Участники, которые не входят через аккаунт Google своего адреса электронной почты в bex, не могут получить доступ к организации и её рабочим пространствам. API-ключи и SSH-ключи, созданные при входе другим способом, тоже блокируются.",
-    description: "Org Settings page: what requiring Google login does",
+      "Вы не можете требовать двухфакторную аутентификацию в своей организации, пока не включите её для себя.",
+    description: "The 2FA-needed dialog's description (Render's)",
   },
-  "organizations.requireTwoFactorConfirmTitle": {
-    message: "Требовать двухфакторную аутентификацию в {organization}?",
-    description:
-      "Title of the confirmation before an Owner requires 2FA in the org",
+  "organizations.twoFactorEnforcedToast": {
+    message: "Двухфакторная аутентификация теперь обязательна.",
+    description: "Toast after an Owner requires 2FA (Render's)",
   },
-  "organizations.requireTwoFactorConfirm": {
+  "organizations.twoFactorAllowedToast": {
+    message: "Теперь разрешён вход без двухфакторной аутентификации.",
+    description: "Toast after an Owner stops requiring 2FA (Render's)",
+  },
+  "organizations.twoFactorError": {
     message:
-      "Участники без двухфакторной аутентификации потеряют доступ к организации и всем её рабочим пространствам, пока не включат её, а их API-ключи и SSH-ключи перестанут с ними работать. Собственная настройка каждого рабочего пространства останется прежней.",
+      "Нам не удалось обновить настройки двухфакторной аутентификации для вашей организации. Повторить попытку?",
     description:
-      "Body of the confirmation before an Owner requires 2FA in the org",
-  },
-  "organizations.requireGoogleLoginConfirmTitle": {
-    message: "Требовать вход через Google в {organization}?",
-    description:
-      "Title of the confirmation before an Owner requires Google login in the org",
-  },
-  "organizations.requireGoogleLoginConfirm": {
-    message:
-      "Участники, которые не вошли через аккаунт Google своего адреса электронной почты в bex, потеряют доступ к организации и всем её рабочим пространствам, пока не войдут так, а API-ключи и SSH-ключи, созданные при входе другим способом, перестанут с ними работать. Собственная настройка каждого рабочего пространства останется прежней.",
-    description:
-      "Body of the confirmation before an Owner requires Google login in the org",
-  },
-  "organizations.requireConfirmAction": {
-    message: "Требовать",
-    description:
-      "Confirm button of the require-2FA and require-Google-login confirmations",
-  },
-  "organizations.requireTwoFactorEnabledToast": {
-    message:
-      "Двухфакторная аутентификация теперь требуется во всех рабочих пространствах {name}",
-    description: "Toast after an Owner turns the org's 2FA requirement on",
-  },
-  "organizations.requireTwoFactorDisabledToast": {
-    message: "{name} больше не требует двухфакторную аутентификацию",
-    description: "Toast after an Owner turns the org's 2FA requirement off",
-  },
-  "organizations.requireGoogleLoginEnabledToast": {
-    message:
-      "Вход через Google теперь требуется во всех рабочих пространствах {name}",
-    description:
-      "Toast after an Owner turns the org's Google login requirement on",
-  },
-  "organizations.requireGoogleLoginDisabledToast": {
-    message: "{name} больше не требует вход через Google",
-    description:
-      "Toast after an Owner turns the org's Google login requirement off",
-  },
-  "organizations.requireTwoFactorErrorOwnerNotEnrolled": {
-    message:
-      "Включите двухфакторную аутентификацию для своей учётной записи, прежде чем требовать её в этой организации, иначе вы потеряете к ней доступ.",
-    description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED on the org setting: the acting Owner has no second factor",
-  },
-  "organizations.requireGoogleLoginErrorOwnerNotSignedIn": {
-    message:
-      "Войдите через аккаунт Google своего адреса электронной почты в bex, прежде чем требовать вход через Google в этой организации, иначе вы потеряете к ней доступ.",
-    description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN on the org setting: the acting Owner is not signed in with Google",
+      "The failure line of a 2FA change, under the section (Render's)",
   },
   "organizations.auditNoPermission": {
     message: "У вас нет прав на это действие.",

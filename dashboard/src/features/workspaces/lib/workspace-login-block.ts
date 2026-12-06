@@ -57,7 +57,8 @@ function sameBlock(a: LoginBlock | undefined, b: LoginBlock): boolean {
     a !== undefined &&
     a.requirement === b.requirement &&
     a.organization?.id === b.organization?.id &&
-    a.organization?.name === b.organization?.name
+    a.organization?.name === b.organization?.name &&
+    a.loginMethods?.join() === b.loginMethods?.join()
   );
 }
 

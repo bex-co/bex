@@ -190,7 +190,7 @@ A page makes many claims. For a page read in full, the disposition is the weakes
 | [`team-members`](https://render.com/docs/team-members) | matched | ADR018 § Identity, workspaces & account: Workspace members & roles (list · invite · change role · remove); [team-members-roles-2026-11-23.md](team-members-roles-2026-11-23.md) | `816a26129299` |
 | [`login-settings`](https://render.com/docs/login-settings) | matched | ADR018 § Identity, workspaces & account: Workspace-enforced 2FA, Workspace-enforced Google login; [login-settings.md](login-settings.md) | `8ff4ca37096c` |
 | [`audit-logs`](https://render.com/docs/audit-logs) | matched | ADR018 § Identity, workspaces & account: Audit logs; [audit-logs-api.md](audit-logs-api.md) | `458c63be5b58` |
-| [`organizations`](https://render.com/docs/organizations) | partial | ADR018 § Identity, workspaces & account: Organization-enforced 2FA and Google login ([organizations.md](organizations.md)); per-seat billing for Enterprise organizations is `w7/082` | `b5a288b34884` |
+| [`organizations`](https://render.com/docs/organizations) | partial | ADR018 § Identity, workspaces & account: Organization-enforced 2FA and login methods ([organizations.md](organizations.md)); per-seat billing for Enterprise organizations is `w7/082` | `b5a288b34884` |
 | [`saml-sso`](https://render.com/docs/saml-sso) | non-goal | ADR018 § Identity, workspaces & account: SSO / SAML · SCIM (—); DO_NOT_DO: Enterprise/managed-infra surfaces | `f2f2182dade9` |
 
 ### Platform Protections

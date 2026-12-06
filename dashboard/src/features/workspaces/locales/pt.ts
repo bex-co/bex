@@ -1198,6 +1198,35 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
+  "workspaces.loginMethodRequiredByOrganization": {
+    message:
+      "{organization} exige login com {methods} em todos os seus workspaces.",
+    description:
+      "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
+  },
+  "workspaces.loginMethodBlockedOrganizationTitle": {
+    message:
+      "{organization} exige login com {methods} em todos os seus workspaces",
+    description:
+      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+  },
+  "workspaces.loginMethodBlockedOrganizationBody": {
+    message:
+      "Um proprietário desta organização exige que todos os membros entrem com um dos métodos de login dela, na organização e em todos os seus workspaces. Até você entrar dessa forma, não é possível acessá-los, e as chaves de API e chaves SSH que você criou com outro login não podem ser usadas com eles.",
+    description:
+      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+  },
+  "workspaces.loginMethodSignOut": {
+    message: "Sair para entrar com e-mail e senha",
+    description:
+      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+  },
+  "workspaces.loginMethodSignOutHint": {
+    message:
+      "Se você nunca definiu uma senha, use “Esqueceu a senha?” na página de login para definir uma.",
+    description:
+      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+  },
   "workspaces.updatePlanPageTitle": {
     message: "Alterar plano",
     description: "Document title of the plan pages (w3/m708)",

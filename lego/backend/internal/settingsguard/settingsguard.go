@@ -78,7 +78,10 @@ const oidcCallbackPath = "/self-service/methods/oidc/callback/"
 const googleProvider = "google"
 
 // Workspaces names the workspaces a Kratos identity belongs to that require
-// Google login (*store.PGStore).
+// Google login (*store.PGStore): their own setting, or an org that allows
+// Google sign-ins alone. An org that also allows email and password (w1/m792)
+// does not count: its members can sign in without Google, and nothing in
+// Kratos's settings flow removes a password once set.
 type Workspaces interface {
 	GoogleLoginWorkspaces(ctx context.Context, subject string) ([]string, error)
 }

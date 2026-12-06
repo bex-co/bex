@@ -46,7 +46,11 @@ func newOrgFixture() *googleFixture {
 func (f *googleFixture) setOrg(twoFactor, google bool) {
 	f.settings.mu.Lock()
 	defer f.settings.mu.Unlock()
-	f.settings.orgs[testOrg] = core.LoginOrganization{ID: testOrg, Name: "Acme", TwoFactor: twoFactor, GoogleLogin: google}
+	var methods core.LoginMethods
+	if google {
+		methods = core.LoginMethodGoogle // the org Google login requirement of w7/m466
+	}
+	f.settings.orgs[testOrg] = core.LoginOrganization{ID: testOrg, Name: "Acme", TwoFactor: twoFactor, LoginMethods: methods}
 }
 
 func (f *googleFixture) setOwn(workspaceID string, twoFactor, google bool) {

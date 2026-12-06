@@ -194,14 +194,16 @@ func TestSetOrganizationRequireGoogleLogin_AnOwnerTogglesItAndItIsAudited(t *tes
 	if err != nil || !o.RequireGoogleLogin || o.RequireTwoFactor {
 		t.Fatalf("enable = %+v, %v", o, err)
 	}
-	rows := f.audit.orgRows(core.AuditVerbOrgSetRequireGoogleLogin)
-	if len(rows) != 1 || rows[0].GoogleLoginRequiredTo == nil || !*rows[0].GoogleLoginRequiredTo || rows[0].TwoFactorRequiredTo != nil {
-		t.Fatalf("org rows = %+v, want one with google to=true", rows)
+	// Since w1/m792 the row is the allowed login methods' (from {} to {google}).
+	rows := f.audit.orgRows(core.AuditVerbOrgSetAllowedLoginMethods)
+	if len(rows) != 1 || rows[0].LoginMethodsFrom == nil || *rows[0].LoginMethodsFrom != "" ||
+		rows[0].LoginMethodsTo == nil || *rows[0].LoginMethodsTo != "google" || rows[0].TwoFactorRequiredTo != nil {
+		t.Fatalf("org rows = %+v, want one from \"\" to google", rows)
 	}
 	if _, err := f.svc.SetOrganizationRequireGoogleLogin(ctx, f.org.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if rows := f.audit.orgRows(core.AuditVerbOrgSetRequireGoogleLogin); len(rows) != 1 {
+	if rows := f.audit.orgRows(core.AuditVerbOrgSetAllowedLoginMethods); len(rows) != 1 {
 		t.Fatalf("a no-op recorded a row: %+v", rows)
 	}
 	if o, err := f.svc.SetOrganizationRequireGoogleLogin(ctx, f.org.ID, false); err != nil || o.RequireGoogleLogin {
@@ -222,7 +224,7 @@ func TestSetOrganizationLoginRequirement_OnlyAnOwnerMayChangeIt(t *testing.T) {
 	if _, err := f.svc.SetOrganizationRequireTwoFactor(asGoogle("ol-stranger"), f.org.ID, true); !isCoded(err, core.ErrForbidden, core.CodeOrganizationNotFound) {
 		t.Fatalf("a stranger = %v, want ORGANIZATION_NOT_FOUND", err)
 	}
-	if o, _ := f.pg.GetOrganization(context.Background(), f.org.ID); o.RequireTwoFactor || o.RequireGoogleLogin {
+	if o, _ := f.pg.GetOrganization(context.Background(), f.org.ID); o.RequireTwoFactor || o.LoginMethods != 0 {
 		t.Fatalf("a refused caller changed the org: %+v", o)
 	}
 	if rows := f.audit.orgRows(core.AuditVerbOrgSetRequireTwoFactor); len(rows) != 0 {
@@ -258,7 +260,7 @@ func TestSetOrganizationLoginRequirement_AnOwnerWhoDoesNotMeetItCannotLockThemse
 	if _, err := f.svc.SetOrganizationRequireGoogleLogin(asGoogle(f.owner), f.org.ID, true); !isCoded(err, core.ErrConflict, core.CodeWorkspaceGoogleLoginUnavailable) {
 		t.Fatalf("Google with no lookup = %v", err)
 	}
-	if len(f.audit.orgRows(core.AuditVerbOrgSetRequireTwoFactor))+len(f.audit.orgRows(core.AuditVerbOrgSetRequireGoogleLogin)) != 0 {
+	if len(f.audit.orgRows(core.AuditVerbOrgSetRequireTwoFactor))+len(f.audit.orgRows(core.AuditVerbOrgSetAllowedLoginMethods)) != 0 {
 		t.Fatal("a refused change recorded a row")
 	}
 }

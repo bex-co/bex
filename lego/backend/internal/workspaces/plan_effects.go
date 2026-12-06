@@ -133,7 +133,7 @@ func (s *Service) PlanChangeEffects(ctx context.Context, id, plan string) ([]Pla
 			Kind:  EffectOrganizationRemoved,
 			Items: []string{},
 		})
-		if org.RequireTwoFactor || org.RequireGoogleLogin {
+		if org.RequireTwoFactor || org.LoginMethods != 0 {
 			effects = append(effects, PlanChangeEffect{
 				Kind:  EffectOrganizationLoginEnforcement,
 				Items: []string{},

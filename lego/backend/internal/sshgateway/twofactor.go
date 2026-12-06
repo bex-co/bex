@@ -175,6 +175,8 @@ func (g *TwoFactorGate) verdict(workspaceID string, refusal core.LoginRefusal) e
 		return nil
 	case core.CodeWorkspaceGoogleLoginRequired:
 		g.Metrics.TwoFactorRefusal(twoFactorNotGoogle)
+	case core.CodeWorkspaceLoginMethodRequired:
+		g.Metrics.TwoFactorRefusal(twoFactorNotLoginMethod)
 	default:
 		g.Metrics.TwoFactorRefusal(twoFactorNotEnrolled)
 	}

@@ -63,7 +63,7 @@ func (l loginImpactKeys) BoundAPIKeys(ctx context.Context, workspaceIDs []string
 	out := make([]workspaces.BoundAPIKey, 0, len(bound))
 	for _, k := range keys {
 		if ws, ok := bound[k.ID]; ok {
-			out = append(out, workspaces.BoundAPIKey{ID: k.ID, Name: k.Name, WorkspaceID: ws, CreatedBy: k.CreatedBy, CreatedSignIn: k.CreatedSignIn})
+			out = append(out, workspaces.BoundAPIKey{ID: k.ID, Name: k.Name, WorkspaceID: ws, CreatedBy: k.CreatedBy, CreatedSignIn: k.CreatedSignIn, LastUsedAt: k.LastUsedAt})
 		}
 	}
 	return out, nil

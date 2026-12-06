@@ -55,7 +55,10 @@ import {
   OrganizationAuditLogsCardHeader,
   OrganizationAuditNoPermission,
   OrganizationKeysNoPermission,
-  OrganizationLoginRequirementSection,
+  LoginMethodCheckboxes,
+  OrganizationSecuritySetting,
+  SecuritySettingButtons,
+  TwoFactorSelect,
   OrganizationNameCardHeader,
   OrganizationSecurityCardHeader,
   OrganizationSecurityOwnerOnly,
@@ -63,9 +66,9 @@ import {
 import { OrganizationLoginBlocked } from "@/features/organizations/components/organization-login-blocked";
 import { useOrganizationLoginBlock } from "@/features/workspaces/hooks/use-workspace-login-block";
 import {
-  LOGIN_REQUIREMENTS,
-  LOGIN_REQUIREMENT_SETTINGS,
-} from "@/features/workspaces/lib/login-requirements";
+  selectionOf,
+  twoFactorChoiceOf,
+} from "@/features/organizations/lib/organization-login-methods";
 import {
   MEMBER_COLUMN_KEYS,
   ORGANIZATION_ROLE_LABEL_KEYS,
@@ -269,14 +272,13 @@ export function OrganizationMembersCardSkeleton({
 
 /**
  * The Settings cards while the org loads: the name card (Save for an Owner,
- * the Owners-only note otherwise), Security (w7/m466) with each setting's
- * label and description as themselves and the control's box, and Audit
- * Logs: for an Owner the export row's frame and the API keys table's
- * (w1/m657), for anyone else Render's no-permission texts. The control is the switch's
- * box for an Owner or a role not yet known; for a Member or Guest it is the
- * state badge's ("Required" or "Not required", from the cached org), which
- * is wider than a switch and at phone width wraps under the label (w7/089).
- * A Member or Guest also gets the Owners-only note.
+ * the Owners-only note otherwise), Security (w1/m792) and Audit Logs: for an
+ * Owner the export row's frame and the API keys table's (w1/m657), for anyone
+ * else Render's no-permission texts. Security draws, for an Owner or a role
+ * not yet known, both of Render's settings as themselves (headings,
+ * descriptions, the checkboxes and the dropdown read-only, with the cached
+ * org's values when it is known, and Edit); for a Member or Guest the one
+ * notice they read in its place.
  */
 export function OrganizationSettingsSkeleton({
   organizationId,
@@ -314,18 +316,49 @@ export function OrganizationSettingsSkeleton({
       <Region name="organization-security">
         <Card aria-hidden="true" data-testid="organization-security-skeleton">
           <OrganizationSecurityCardHeader />
-          <CardContent className="space-y-6">
-            {LOGIN_REQUIREMENTS.map((requirement) => (
-              <OrganizationLoginRequirementSection
-                key={requirement}
-                requirement={requirement}
-                control={readOnly ? "pendingStatus" : "pending"}
-                required={
-                  organization?.[LOGIN_REQUIREMENT_SETTINGS[requirement].field]
-                }
-              />
-            ))}
-            {readOnly ? <OrganizationSecurityOwnerOnly /> : null}
+          <CardContent className="space-y-8">
+            {readOnly ? (
+              <OrganizationSecurityOwnerOnly />
+            ) : (
+              <div inert className="space-y-8">
+                <OrganizationSecuritySetting
+                  titleKey="organizations.loginMethodTitle"
+                  descriptionKey="organizations.loginMethodDescription"
+                  data-security-setting="login-method"
+                >
+                  <LoginMethodCheckboxes
+                    selection={selectionOf(
+                      organization?.allowedLoginMethods ?? [],
+                    )}
+                    disabled
+                  />
+                  <SecuritySettingButtons
+                    editing={false}
+                    canSave={false}
+                    saving={false}
+                  />
+                </OrganizationSecuritySetting>
+                <OrganizationSecuritySetting
+                  titleKey="organizations.twoFactorTitle"
+                  descriptionKey="organizations.twoFactorDescription"
+                  data-security-setting="two-factor"
+                >
+                  <TwoFactorSelect
+                    choice={
+                      organization
+                        ? twoFactorChoiceOf(organization.is2FARequired)
+                        : null
+                    }
+                    readOnly
+                  />
+                  <SecuritySettingButtons
+                    editing={false}
+                    canSave={false}
+                    saving={false}
+                  />
+                </OrganizationSecuritySetting>
+              </div>
+            )}
           </CardContent>
         </Card>
       </Region>

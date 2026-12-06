@@ -54,7 +54,7 @@ func (f *fakeSettings) LoginRequirements(_ context.Context, workspaceID string) 
 	f.calls++
 	r := core.LoginRequirements{TwoFactor: f.on[workspaceID], GoogleLogin: f.google[workspaceID]}
 	if o, ok := f.orgs[f.workspaceOrg[workspaceID]]; ok {
-		r = r.WithOrganization(o.ID, o.Name, o.TwoFactor, o.GoogleLogin)
+		r = r.WithOrganization(o.ID, o.Name, o.TwoFactor, o.LoginMethods)
 	}
 	return r, f.err
 }
@@ -64,7 +64,7 @@ func (f *fakeSettings) OrganizationLoginRequirements(_ context.Context, orgID st
 	defer f.mu.Unlock()
 	f.calls++
 	o := f.orgs[orgID]
-	return core.LoginRequirements{}.WithOrganization(o.ID, o.Name, o.TwoFactor, o.GoogleLogin), f.err
+	return core.LoginRequirements{}.WithOrganization(o.ID, o.Name, o.TwoFactor, o.LoginMethods), f.err
 }
 
 func (f *fakeSettings) set(workspaceID string, on bool) {

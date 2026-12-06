@@ -254,13 +254,13 @@ func TestSignedInWithGoogleIsTheGatesOwnCheck(t *testing.T) {
 		signedIn("gmail-member", core.SignInGoogle):    false,
 		signedIn("google-member", core.SignInPassword): false,
 	} {
-		if got, err := f.gate.SignedInWithGoogle(ctx, id); err != nil || got != want {
-			t.Fatalf("SignedInWithGoogle(%+v) = (%v, %v), want %v", id, got, err, want)
+		if got, err := f.gate.SignedInWith(ctx, id, core.LoginMethodGoogle); err != nil || got != want {
+			t.Fatalf("SignedInWith(%+v) = (%v, %v), want %v", id, got, err, want)
 		}
 	}
 	f.clock.advance(TTL + time.Second)
 	f.google.err = errors.New("kratos down")
-	if _, err := f.gate.SignedInWithGoogle(ctx, signedIn("google-member", core.SignInGoogle)); err == nil {
+	if _, err := f.gate.SignedInWith(ctx, signedIn("google-member", core.SignInGoogle), core.LoginMethodGoogle); err == nil {
 		t.Fatal("SignedInWithGoogle with Kratos down = nil error, want the outage")
 	}
 }

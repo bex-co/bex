@@ -238,7 +238,7 @@ func TestAnAssessmentCountsNoRefusal(t *testing.T) {
 	if ok, err := f.gate.AssessSSHKey(ctx, both, "unenrolled-google", core.SignInPassword); ok || err != nil {
 		t.Fatalf("AssessSSHKey = (%v, %v), want (false, nil)", ok, err)
 	}
-	if ok, err := f.gate.SignedInWithGoogle(ctx, signedIn("unenrolled-google", core.SignInPassword)); ok || err != nil {
+	if ok, err := f.gate.SignedInWith(ctx, signedIn("unenrolled-google", core.SignInPassword), core.LoginMethodGoogle); ok || err != nil {
 		t.Fatalf("SignedInWithGoogle = (%v, %v), want (false, nil)", ok, err)
 	}
 	f.enrollment.err = errors.New("kratos down")

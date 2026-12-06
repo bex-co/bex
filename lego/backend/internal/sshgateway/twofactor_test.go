@@ -19,6 +19,7 @@ package sshgateway
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -357,7 +358,8 @@ func TestTwoFactorGateAnswersGoogleLoginPerKeySignIn(t *testing.T) {
 func TestTwoFactorGateNamesTheOrganizationThatDecided(t *testing.T) {
 	f := newTwoFactorFixture()
 	f.asker.RequireByOrganization("tea-org-2fa", core.LoginOrganization{ID: "org-1", Name: "Acme", TwoFactor: true})
-	f.asker.RequireByOrganization("tea-org-google", core.LoginOrganization{ID: "org-1", Name: "Acme", GoogleLogin: true})
+	f.asker.RequireByOrganization("tea-org-google", core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodGoogle})
+	f.asker.RequireByOrganization("tea-org-password", core.LoginOrganization{ID: "org-1", Name: "Acme", LoginMethods: core.LoginMethodPassword})
 	ctx := context.Background()
 	for _, tc := range []struct {
 		workspace, code string
@@ -366,6 +368,8 @@ func TestTwoFactorGateNamesTheOrganizationThatDecided(t *testing.T) {
 	}{
 		{workspace: "tea-org-2fa", code: core.CodeWorkspaceTwoFactorRequired, id: sshIdentity("unenrolled"), wantOrg: true},
 		{workspace: "tea-org-google", code: core.CodeWorkspaceGoogleLoginRequired, id: core.Identity{Subject: "enrolled", Method: "ssh", SignIn: core.SignInPassword}, wantOrg: true},
+		// w1/m792: an org that allows email and password names its methods.
+		{workspace: "tea-org-password", code: core.CodeWorkspaceLoginMethodRequired, id: core.Identity{Subject: "enrolled", Method: "ssh", SignIn: core.SignInGoogle}, wantOrg: true},
 		{workspace: "tea-on", code: core.CodeWorkspaceTwoFactorRequired, id: sshIdentity("unenrolled")},
 	} {
 		for _, pass := range []string{"asked", "cached"} {
@@ -377,9 +381,15 @@ func TestTwoFactorGateNamesTheOrganizationThatDecided(t *testing.T) {
 			if named := coded.Params["organizationId"] == "org-1" && coded.Params["organizationName"] == "Acme"; named != tc.wantOrg {
 				t.Fatalf("%s %s: params = %v, want the org named: %v", tc.workspace, pass, coded.Params, tc.wantOrg)
 			}
+			if methods, _ := coded.Params["allowedLoginMethods"].([]string); tc.code == core.CodeWorkspaceLoginMethodRequired && !slices.Equal(methods, []string{"pwd"}) {
+				t.Fatalf("%s %s: params = %v, want allowedLoginMethods [pwd]", tc.workspace, pass, coded.Params)
+			}
 		}
 	}
-	if got := f.asker.Questions(); got != 3 {
+	if got := gatewaytest.MetricValue(t, f.reg, "bex_ssh_gateway_two_factor_refusals_total", map[string]string{"result": "not_login_method"}); got != 2 {
+		t.Fatalf("not_login_method refusals = %v, want 2 (the fresh one and the cached one)", got)
+	}
+	if got := f.asker.Questions(); got != 4 {
 		t.Fatalf("questions = %d, want one per workspace, then the cache", got)
 	}
 }

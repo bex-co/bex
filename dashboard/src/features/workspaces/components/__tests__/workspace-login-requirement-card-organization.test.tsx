@@ -20,9 +20,25 @@ import type { OrganizationRole } from "@/features/organizations/types";
 import type { WorkspaceView } from "@/features/workspaces/types";
 
 const mutate = vi.hoisted(() => vi.fn());
+// The org's allowed login methods (w1/m792), as the Google login card's
+// own read answers them; null answers nothing.
+const orgLoginMethods = vi.hoisted(() => ({ value: null as string[] | null }));
 vi.mock("@apollo/client/react", () => ({
   useMutation: () => [mutate, { loading: false }],
-  useQuery: () => ({ data: undefined, error: undefined }),
+  useQuery: () => ({
+    data: orgLoginMethods.value
+      ? {
+          workspace: {
+            id: "tea-web",
+            organization: {
+              id: "org-1",
+              allowedLoginMethods: orgLoginMethods.value,
+            },
+          },
+        }
+      : undefined,
+    error: undefined,
+  }),
 }));
 
 // w7/m466: a workspace in an org that requires 2FA or Google login in all of
@@ -111,6 +127,7 @@ beforeEach(() => {
   asAdmin(true);
   inOrganizationAs("MEMBER");
   mutate.mockReset();
+  orgLoginMethods.value = null;
 });
 
 describe("WorkspaceLoginRequirementCard in an org that requires it (w7/m466)", () => {
@@ -248,5 +265,47 @@ describe("WorkspaceLoginRequirementCardSkeleton in an org that requires it (w7/m
         '[data-skeleton-region="organization-requirement-note"]',
       ),
     ).toBeNull();
+  });
+});
+
+// w1/m792: an org that allows email and password holds the workspace beside
+// its own Google login setting, so the Google login card names the org's
+// methods and leaves the workspace's own switch usable.
+describe("WorkspaceLoginRequirementCard in an org with login methods (w1/m792)", () => {
+  it.each([
+    [["pwd"], "email and password"],
+    [["google", "pwd"], "password or Sign in with Google"],
+  ])("names the org's %j on the Google login card", async (methods, label) => {
+    orgLoginMethods.value = methods;
+    inOrganizationAs("OWNER");
+    await renderCard("googleLogin", workspace());
+    expect(
+      screen.getByTestId("organization-login-methods-note"),
+    ).toHaveTextContent(
+      `Acme requires signing in with ${label} in all of its workspaces.`,
+    );
+    expect(
+      screen.getByRole("link", {
+        name: "Change it in the organization's settings",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: SWITCH_LABELS.googleLogin }),
+    ).toBeEnabled();
+  });
+
+  it("draws no methods note for Google alone, which locks the switch instead, or on the 2FA card", async () => {
+    orgLoginMethods.value = ["google"];
+    await renderCard(
+      "googleLogin",
+      workspace({ org: { requireGoogleLogin: true } }),
+    );
+    expect(screen.queryByTestId("organization-login-methods-note")).toBeNull();
+    expect(
+      screen.getByTestId("organization-requirement-note"),
+    ).toBeInTheDocument();
+    orgLoginMethods.value = ["pwd"];
+    await renderCard("twoFactor", workspace());
+    expect(screen.queryByTestId("organization-login-methods-note")).toBeNull();
   });
 });

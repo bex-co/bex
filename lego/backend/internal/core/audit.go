@@ -198,6 +198,11 @@ type AuditEvent struct {
 	// GoogleLoginRequiredTo is the value a workspace admin set the Google-login
 	// requirement TO (w7/m465). Nil for every other verb.
 	GoogleLoginRequiredTo *bool
+	// LoginMethodsFrom and LoginMethodsTo are the allowed login methods an
+	// Org Owner changed the org's from and to (w1/m792): Render's names
+	// joined by commas, "" for any method. Nil for every other verb.
+	LoginMethodsFrom *string
+	LoginMethodsTo   *string
 	// SourceIP and UserAgent are where the actor acted from (Render's
 	// source_ip and user_agent metadata, w9/m450): the trusted-proxy client
 	// address and the User-Agent of the request that caused the row, bounded

@@ -1,18 +1,18 @@
 # w1 · m792 — Org Settings' Security section requires a login method and 2FA through Render's Edit and Save controls
 
-**Worker:** worker1 **Goal:** an Org Owner sets the org's login requirements as on Render. "Enforce Login Method" offers Email and password and Sign in with Google, alone or together. "Enforce Two-Factor Authentication (2FA)" offers Do not enforce 2FA and Enforce 2FA for all users. Each sits behind Edit and Save, with Render's check of the Owner before saving, its dialogs, its toasts and its failure lines. bex-api serves Render's `allowedLoginMethods`, `is2FARequired`, `updateOrgAllowedLoginMethods`, `updateIs2FARequiredForOrg` and `enforcedLoginCheck`, and enforces a password requirement the way it enforces Google login. **Status:** todo
+**Worker:** worker1 **Goal:** an Org Owner sets the org's login requirements as on Render. "Enforce Login Method" offers Email and password and Sign in with Google, alone or together. "Enforce Two-Factor Authentication (2FA)" offers Do not enforce 2FA and Enforce 2FA for all users. Each sits behind Edit and Save, with Render's check of the Owner before saving, its dialogs, its toasts and its failure lines. bex-api serves Render's `allowedLoginMethods`, `is2FARequired`, `updateOrgAllowedLoginMethods`, `updateIs2FARequiredForOrg` and `enforcedLoginCheck`, and enforces a password requirement the way it enforces Google login. **Status:** todo (t001–t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | bex-api: an org's allowed login methods (`pwd`, `google`) replace its Google login flag, with the setter's guards and audit | 1h30m | — |
-| [t002](t002.md) | bex-api: the login gate enforces the org's allowed methods on sign-ins, keys and background work | 2h | t001 |
-| [t003](t003.md) | GraphQL: Render's `allowedLoginMethods`, `is2FARequired`, `updateOrgAllowedLoginMethods`, `updateIs2FARequiredForOrg` and `enforcedLoginCheck` | 1h30m | t001, t002 |
-| [t004](t004.md) | Dashboard: Render's "Enforce Login Method" section, its three dialogs and its toasts | 2h30m | t003 |
-| [t005](t005.md) | Dashboard: Render's "Enforce Two-Factor Authentication (2FA)" section, its two dialogs and its toasts | 1h15m | t003 |
-| [t006](t006.md) | Dashboard: the Security section for a Member or Guest, a member the org's login methods refuse, and a workspace's card under an org login method | 1h15m | t002, t003 |
-| [t007](t007.md) | Docs: ADR012 §9c, ADR018's org row, ADR115 D10, login-settings.md § Organizations and the ledger rows | 45m | t004, t005, t006 |
+| [t001](done/t001.md) | bex-api: an org's allowed login methods (`pwd`, `google`) replace its Google login flag, with the setter's guards and audit — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | bex-api: the login gate enforces the org's allowed methods on sign-ins, keys and background work — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | GraphQL: Render's `allowedLoginMethods`, `is2FARequired`, `updateOrgAllowedLoginMethods`, `updateIs2FARequiredForOrg` and `enforcedLoginCheck` — **DONE** | 1h30m | t001, t002 |
+| [t004](done/t004.md) | Dashboard: Render's "Enforce Login Method" section, its three dialogs and its toasts — **DONE** | 2h30m | t003 |
+| [t005](done/t005.md) | Dashboard: Render's "Enforce Two-Factor Authentication (2FA)" section, its two dialogs and its toasts — **DONE** | 1h15m | t003 |
+| [t006](done/t006.md) | Dashboard: the Security section for a Member or Guest, a member the org's login methods refuse, and a workspace's card under an org login method — **DONE** | 1h15m | t002, t003 |
+| [t007](done/t007.md) | Docs: ADR012 §9c, ADR018's org row, ADR115 D10, login-settings.md § Organizations and the ledger rows — **DONE** | 45m | t004, t005, t006 |
 | [t008](t008.md) | Verify: every state locally in eight languages, and on production in `bex-canary`'s org only as far as Cancel | 1h30m | t007 |
 | [t009](t009.md) | Render parity | 30m | t008 |
 | [t010](t010.md) | Simplify | 15m | t009 |

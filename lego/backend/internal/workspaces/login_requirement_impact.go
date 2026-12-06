@@ -74,6 +74,8 @@ type BoundAPIKey struct {
 	WorkspaceID   string
 	CreatedBy     string
 	CreatedSignIn core.SignIn
+	// LastUsedAt is the key's last use (RFC 3339), "" when never.
+	LastUsedAt string
 }
 
 // LoginRequirementImpact is who a requirement would block: members who lose
@@ -102,6 +104,9 @@ type LoginImpactAPIKey struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	WorkspaceName string `json:"workspaceName"`
+	// LastUsedAt is when the key was last used (RFC 3339), "" when never:
+	// Render's enforcedLoginCheck lists it (w1/m792).
+	LastUsedAt string `json:"lastUsedAt,omitempty"`
 }
 
 // LoginImpactSSHKey is an SSH key that would stop working.
@@ -159,8 +164,9 @@ func (s *Service) LoginRequirementImpact(ctx context.Context, workspaceID, requi
 // person in an org workspace, Guests included, and the org's own members,
 // each listed once; the API keys bound to any org workspace, each naming its
 // workspace; and those people's SSH keys. It assesses against requirement
-// ORed with the org's own settings. Owner only, as the setter is; otherwise
-// LoginRequirementImpact's rules.
+// added to the org's own settings (GOOGLE_LOGIN is the org allowing Google
+// alone). Owner only, as the setter is; otherwise LoginRequirementImpact's
+// rules.
 func (s *Service) OrganizationLoginRequirementImpact(ctx context.Context, orgID, requirement string) (LoginRequirementImpact, error) {
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
@@ -170,24 +176,42 @@ func (s *Service) OrganizationLoginRequirementImpact(ctx context.Context, orgID,
 	if err != nil {
 		return LoginRequirementImpact{}, err
 	}
+	impact, _, err := s.organizationImpact(ctx, orgID, func(o store.Organization) core.LoginRequirements {
+		required := core.LoginRequirements{}.WithOrganization(o.ID, o.Name, o.RequireTwoFactor, o.LoginMethods)
+		required.TwoFactor = required.TwoFactor || adds.TwoFactor
+		if adds.GoogleLogin {
+			required.Organization.LoginMethods = core.LoginMethodGoogle
+		}
+		return required
+	})
+	return impact, err
+}
+
+// organizationImpact is the body of the org's impact reads once the caller is
+// authorized on the org: the Owner check, then everyone the org's settings
+// hold (each person in an org workspace, Guests included, and the org's own
+// members, once each), the API keys bound to its workspaces and those people's
+// SSH keys, assessed against what required says of the org. roles is each
+// org member's role, keyed by subject.
+func (s *Service) organizationImpact(ctx context.Context, orgID string, required func(store.Organization) core.LoginRequirements) (impact LoginRequirementImpact, roles map[string]string, err error) {
 	orgs, ok := s.organizations()
 	if !ok {
-		return LoginRequirementImpact{}, core.ErrWorkspacesUnavailable
+		return LoginRequirementImpact{}, nil, core.ErrWorkspacesUnavailable
 	}
 	o, err := requireOwner(ctx, orgs, orgID)
 	if err != nil {
-		return LoginRequirementImpact{}, err
+		return LoginRequirementImpact{}, nil, err
 	}
 	if s.LoginAssessor == nil || s.LoginImpactKeys == nil {
-		return LoginRequirementImpact{}, core.ErrAuthzUnavailable
+		return LoginRequirementImpact{}, nil, core.ErrAuthzUnavailable
 	}
 	owners, err := orgs.ListOrganizationMembers(ctx, orgID)
 	if err != nil {
-		return LoginRequirementImpact{}, impactUnavailable("listing the org's members", err)
+		return LoginRequirementImpact{}, nil, impactUnavailable("listing the org's members", err)
 	}
 	workspaces, err := orgs.ListOrganizationWorkspaces(ctx, orgID)
 	if err != nil {
-		return LoginRequirementImpact{}, impactUnavailable("listing the org's workspaces", err)
+		return LoginRequirementImpact{}, nil, impactUnavailable("listing the org's workspaces", err)
 	}
 	var people []string
 	seen := map[string]bool{}
@@ -205,16 +229,18 @@ func (s *Service) OrganizationLoginRequirementImpact(ctx context.Context, orgID,
 	}
 	members, err := orgs.ListMembersOfTenants(ctx, ids)
 	if err != nil {
-		return LoginRequirementImpact{}, impactUnavailable("listing the workspaces' members", err)
+		return LoginRequirementImpact{}, nil, impactUnavailable("listing the workspaces' members", err)
 	}
+	bySubject := make(map[string]string, len(owners))
 	for _, m := range owners {
 		add(m.Subject)
+		bySubject[m.Subject] = m.Role
 	}
 	for _, m := range members {
 		add(m.Subject)
 	}
-	required := orLogin(core.LoginRequirements{TwoFactor: o.RequireTwoFactor, GoogleLogin: o.RequireGoogleLogin}, adds)
-	return s.assessLoginImpact(ctx, required, people, ids, names)
+	impact, err = s.assessLoginImpact(ctx, required(o), people, ids, names)
+	return impact, bySubject, err
 }
 
 // parseLoginRequirement maps the wire enum onto the requirement it adds.
@@ -298,7 +324,7 @@ func (s *Service) assessLoginImpact(ctx context.Context, required core.LoginRequ
 		g.Go(func() error {
 			ok, err := s.LoginAssessor.AssessAPIKey(gctx, required, k.CreatedBy, k.CreatedSignIn)
 			if err == nil && !ok {
-				v := LoginImpactAPIKey{ID: k.ID, Name: k.Name, WorkspaceName: workspaceNames[k.WorkspaceID]}
+				v := LoginImpactAPIKey{ID: k.ID, Name: k.Name, WorkspaceName: workspaceNames[k.WorkspaceID], LastUsedAt: k.LastUsedAt}
 				mu.Lock()
 				if isPerson[k.CreatedBy] {
 					blockedAPI[k.CreatedBy] = append(blockedAPI[k.CreatedBy], v)

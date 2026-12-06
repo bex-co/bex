@@ -56,7 +56,7 @@ type OrganizationStore interface {
 	SetWorkspacePrivacy(ctx context.Context, workspaceID, privacy string) (store.Tenant, bool, error)
 	RenameOrganization(ctx context.Context, orgID, name string) (store.Organization, error)
 	SetOrganizationRequireTwoFactor(ctx context.Context, orgID string, enabled bool) (changed bool, err error)
-	SetOrganizationRequireGoogleLogin(ctx context.Context, orgID string, enabled bool) (changed bool, err error)
+	SetOrganizationLoginMethods(ctx context.Context, orgID string, methods core.LoginMethods) (changed bool, err error)
 	ListWorkspaceEnvironments(ctx context.Context, tenantID string) ([]store.Environment, error)
 }
 
@@ -75,11 +75,16 @@ type OrganizationView struct {
 	// uppercase wire form workspace roles use).
 	ViewerRole string `json:"viewerRole"`
 	CreatedAt  string `json:"createdAt"`
-	// RequireTwoFactor and RequireGoogleLogin are the org's login settings
-	// (w7/m466): every org workspace enforces each beside its own. Every
+	// RequireTwoFactor and AllowedLoginMethods are the org's login settings
+	// (w7/m466; Render's is2FARequired and allowedLoginMethods since
+	// w1/m792): every org workspace enforces each beside its own. Every
 	// person in the org reads them; only Owners change them.
-	RequireTwoFactor   bool `json:"requireTwoFactor"`
-	RequireGoogleLogin bool `json:"requireGoogleLogin"`
+	// AllowedLoginMethods is Render's names, sorted; [] allows any method.
+	// RequireGoogleLogin is true while the set is exactly ["google"], the
+	// org Google login requirement as w7/m466 named it.
+	RequireTwoFactor    bool     `json:"requireTwoFactor"`
+	AllowedLoginMethods []string `json:"allowedLoginMethods"`
+	RequireGoogleLogin  bool     `json:"requireGoogleLogin"`
 	// Workspaces are the org's workspaces, the primary first. A Guest sees
 	// only the one they belong to.
 	Workspaces []OrganizationWorkspaceView `json:"workspaces"`
@@ -114,7 +119,7 @@ func organizationView(o store.Organization, role string, workspaces []store.Tena
 	v := OrganizationView{
 		ID: o.ID, Name: o.Name, Plan: o.Plan, PrimaryWorkspaceID: o.PrimaryWorkspaceID,
 		ViewerRole: strings.ToUpper(role), CreatedAt: o.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
-		RequireTwoFactor: o.RequireTwoFactor, RequireGoogleLogin: o.RequireGoogleLogin,
+		RequireTwoFactor: o.RequireTwoFactor, AllowedLoginMethods: o.LoginMethods.Strings(), RequireGoogleLogin: o.RequireGoogleLogin(),
 		Workspaces: []OrganizationWorkspaceView{},
 	}
 	for _, t := range workspaces {
@@ -396,60 +401,140 @@ func (s *Service) RenameOrganization(ctx context.Context, orgID, name string) (O
 // naming the org) or the deployment cannot look factors up (409
 // WORKSPACE_2FA_UNAVAILABLE).
 func (s *Service) SetOrganizationRequireTwoFactor(ctx context.Context, orgID string, enabled bool) (OrganizationView, error) {
-	return s.setOrganizationLoginRequirement(ctx, orgID, enabled, twoFactorSetting)
-}
-
-// SetOrganizationRequireGoogleLogin turns the org's "require Google login"
-// setting on or off (Render's ChangeOrgAllowedLoginMethodsEvent, the org's
-// allowed login methods without SAML SSO), with SetOrganizationRequireTwoFactor's
-// rules; its lock-out refusal is 409 WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN.
-func (s *Service) SetOrganizationRequireGoogleLogin(ctx context.Context, orgID string, enabled bool) (OrganizationView, error) {
-	return s.setOrganizationLoginRequirement(ctx, orgID, enabled, googleLoginSetting)
-}
-
-// setOrganizationLoginRequirement is the body both org mutations share: the
-// Owner's authorization on the org, setLoginRequirement's rules on the org's
-// plan, and a change drops this replica's cached setting of the org and of
-// each of its workspaces (other replicas within the gate's TTL).
-func (s *Service) setOrganizationLoginRequirement(ctx context.Context, orgID string, enabled bool, setting loginSetting) (OrganizationView, error) {
-	// Denials stay on the record; the allowed row waits for the write.
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
-	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
-		return OrganizationView{}, err
-	}
-	orgs, ok := s.organizations()
-	if !ok {
-		return OrganizationView{}, core.ErrWorkspacesUnavailable
-	}
-	o, err := requireOwner(ctx, orgs, orgID)
-	if err != nil {
-		return OrganizationView{}, err
-	}
-	if setting.orgCurrent(o) == enabled {
-		return s.GetOrganization(ctx, orgID) // already there — nothing to write
+	orgs, o, err := s.ownedOrganization(ctx, orgID)
+	if err != nil || o.RequireTwoFactor == enabled {
+		return s.unchangedOrganization(ctx, orgID, err) // already there — nothing to write
 	}
 	if enabled {
-		if err := s.guardLoginRequirement(ctx, o.Plan, setting, setting.ownerNotMet(orgID)); err != nil {
+		if err := s.guardLoginRequirement(ctx, o.Plan, core.FeatureTwoFactorEnforcement, (*Service).actorEnrolled,
+			core.NewOrganizationTwoFactorOwnerNotEnrolledError(orgID)); err != nil {
 			return OrganizationView{}, err
 		}
 	}
-	changed, err := setting.orgWrite(orgs, ctx, orgID, enabled)
+	changed, err := orgs.SetOrganizationRequireTwoFactor(ctx, orgID, enabled)
+	return s.organizationLoginWritten(ctx, orgID, changed, err, func() {
+		s.RecordOrganizationTwoFactorEnforcement(ctx, orgID, enabled)
+	})
+}
+
+// SetOrganizationRequireGoogleLogin is bex's name before w1/m792, kept as an
+// alias: enabled requires Google sign-ins alone (["google"]); disabled
+// allows any method when the org allowed Google alone, and leaves a set
+// with "pwd" as it is, since it does not require Google alone. Its lock-out
+// refusal is 409 WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN.
+func (s *Service) SetOrganizationRequireGoogleLogin(ctx context.Context, orgID string, enabled bool) (OrganizationView, error) {
+	return s.setOrganizationLoginMethods(ctx, orgID, func(current core.LoginMethods) (core.LoginMethods, error) {
+		switch {
+		case enabled:
+			return core.LoginMethodGoogle, nil
+		case current.GoogleOnly():
+			return 0, nil
+		}
+		return current, nil
+	})
+}
+
+// SetOrganizationLoginMethods sets the org's allowed login methods (w1/m792,
+// docs/ADR012-auth.md §9c; Render's updateOrgAllowedLoginMethods and
+// ChangeOrgAllowedLoginMethodsEvent): "pwd", "google", both, or none for any
+// method, in any order and with repeats. Owner only. While the set is not
+// empty, every org workspace and the org's own objects admit a person only
+// through a sign-in in it. It has the other login settings' rules:
+//
+//   - an unknown method, or Render's saml-sso, is 400 INVALID_LOGIN_METHOD;
+//   - a set the org already allows writes and records nothing;
+//   - a non-empty set needs the org's plan to allow login enforcement, and is
+//     refused while the acting Owner's own sign-in is not in it (409
+//     WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN for Google alone,
+//     WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN for a set with "pwd") or the
+//     deployment cannot check sign-ins (WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE,
+//     WORKSPACE_LOGIN_METHOD_UNAVAILABLE);
+//   - a change records one row with the sets it changed from and to, and
+//     drops the cached setting of the org and of each of its workspaces.
+func (s *Service) SetOrganizationLoginMethods(ctx context.Context, orgID string, names []string) (OrganizationView, error) {
+	return s.setOrganizationLoginMethods(ctx, orgID, func(core.LoginMethods) (core.LoginMethods, error) {
+		return core.ParseLoginMethods(names)
+	})
+}
+
+// setOrganizationLoginMethods is the body of both login-method setters: the
+// set next answers from the org's current one, under
+// SetOrganizationLoginMethods' rules.
+func (s *Service) setOrganizationLoginMethods(ctx context.Context, orgID string, next func(core.LoginMethods) (core.LoginMethods, error)) (OrganizationView, error) {
+	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	orgs, o, err := s.ownedOrganization(ctx, orgID)
+	if err != nil {
+		return OrganizationView{}, err
+	}
+	methods, err := next(o.LoginMethods)
+	if err != nil || o.LoginMethods == methods {
+		return s.unchangedOrganization(ctx, orgID, err) // already there — nothing to write
+	}
+	if methods != 0 {
+		notMet := core.NewOrganizationLoginMethodOwnerNotSignedInError(orgID, methods)
+		meets := func(s *Service, ctx context.Context) (bool, error) { return s.actorSignedInWith(ctx, methods) }
+		if err := s.guardLoginRequirement(ctx, o.Plan, core.FeatureGoogleLoginEnforcement, meets, notMet); err != nil {
+			return OrganizationView{}, err
+		}
+	}
+	changed, err := orgs.SetOrganizationLoginMethods(ctx, orgID, methods)
+	return s.organizationLoginWritten(ctx, orgID, changed, err, func() {
+		s.RecordOrganizationLoginMethods(ctx, orgID, o.LoginMethods, methods)
+	})
+}
+
+// ownedOrganization authorizes the caller as an Owner of orgID, the login
+// setters' preamble (denials stay on the record; the allowed row waits for
+// the write).
+func (s *Service) ownedOrganization(ctx context.Context, orgID string) (OrganizationStore, store.Organization, error) {
+	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
+		return nil, store.Organization{}, err
+	}
+	orgs, ok := s.organizations()
+	if !ok {
+		return nil, store.Organization{}, core.ErrWorkspacesUnavailable
+	}
+	o, err := requireOwner(ctx, orgs, orgID)
+	return orgs, o, err
+}
+
+// unchangedOrganization answers a login setter that writes nothing: its
+// refusal, or the org as it is.
+func (s *Service) unchangedOrganization(ctx context.Context, orgID string, err error) (OrganizationView, error) {
+	if err != nil {
+		return OrganizationView{}, err
+	}
+	return s.GetOrganization(ctx, orgID)
+}
+
+// organizationLoginWritten is the login setters' ending: the org as written
+// and, when this call changed it (another Owner may have made the same
+// change first), the cache drop (organizationLoginChanged) and the audit row.
+func (s *Service) organizationLoginWritten(ctx context.Context, orgID string, changed bool, err error, record func()) (OrganizationView, error) {
 	if err != nil {
 		return OrganizationView{}, mapStoreErr(err)
 	}
 	v, err := s.GetOrganization(ctx, orgID)
 	if err != nil || !changed {
-		return v, err // !changed: another Owner made this same change first
+		return v, err
 	}
-	if s.TwoFactorChanged != nil {
-		// An Owner's view lists every org workspace.
-		s.TwoFactorChanged(core.OrganizationObject(orgID))
-		for _, w := range v.Workspaces {
-			s.TwoFactorChanged(w.ID)
-		}
-	}
-	setting.orgRecord(s, ctx, orgID, enabled)
+	s.organizationLoginChanged(v)
+	record()
 	return v, nil
+}
+
+// organizationLoginChanged drops this replica's cached login settings of the
+// org and of each of its workspaces (other replicas within the gate's TTL),
+// read from an Owner's view, which lists every org workspace.
+func (s *Service) organizationLoginChanged(v OrganizationView) {
+	if s.TwoFactorChanged == nil {
+		return
+	}
+	s.TwoFactorChanged(core.OrganizationObject(v.ID))
+	for _, w := range v.Workspaces {
+		s.TwoFactorChanged(w.ID)
+	}
 }
 
 // changeOrganizationPlan is ChangePlan for a workspace in an org (ADR115 D2,

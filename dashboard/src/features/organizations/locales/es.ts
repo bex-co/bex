@@ -426,7 +426,7 @@ const esOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.securityDescription": {
     message:
-      "Cómo deben iniciar sesión los miembros, en todos los espacios de trabajo de la organización y en sus propias páginas, además de la configuración de cada espacio de trabajo.",
+      "Configura medidas de seguridad adicionales para todos los miembros de esta organización.",
     description: "Org Settings page: what the Security card's settings do",
   },
   "organizations.securityOwnerOnly": {
@@ -434,84 +434,295 @@ const esOrganizations: Record<string, TranslationEntry> = {
     description:
       "Org Settings page: why the Security settings are read-only for a Member or Guest",
   },
-  "organizations.requireTwoFactorLabel": {
+  "organizations.securityEdit": {
+    message: "Editar",
+    description:
+      "Org Settings → Security: the ghost button with a pencil that starts editing a setting (Render's)",
+  },
+  "organizations.securitySave": {
+    message: "Guardar",
+    description:
+      "Org Settings → Security: the button that saves a setting being edited (Render's)",
+  },
+  "organizations.loginMethodTitle": {
+    message: "Exigir método de inicio de sesión",
+    description:
+      "Org Settings → Security: heading of the login-method setting (Render's)",
+  },
+  "organizations.loginMethodDescription": {
+    message:
+      "Exige que los miembros inicien sesión con uno de los métodos seleccionados.",
+    description:
+      "Org Settings → Security: what the login-method setting does (Render's)",
+  },
+  "organizations.loginMethodsLabel": {
+    message: "Métodos de inicio de sesión",
+    description:
+      "Org Settings → Security: the hidden label of the login-method checkboxes (Render's)",
+  },
+  "organizations.loginMethodOptionPassword": {
+    message: "Correo electrónico y contraseña",
+    description:
+      "Org Settings → Security: the checkbox that allows email and password sign-ins (Render's)",
+  },
+  "organizations.loginMethodOptionGoogle": {
+    message: "Iniciar sesión con Google",
+    description:
+      "Org Settings → Security: the checkbox that allows Google sign-ins (Render's)",
+  },
+  "organizations.loginMethodLabelNone": {
+    message: "cualquier método de inicio de sesión activado",
+    description:
+      "Org Settings → Security: the name of an empty login-method selection, used inside other sentences (Render's)",
+  },
+  "organizations.loginMethodLabelPassword": {
+    message: "correo electrónico y contraseña",
+    description:
+      "Org Settings → Security: the name of the email-and-password selection, used inside sentences such as 'Require {label}' and '{label} is now required.' (Render's, lowercase as Render writes it)",
+  },
+  "organizations.loginMethodLabelGoogle": {
+    message: "Google",
+    description:
+      "Org Settings → Security: the name of the Google-only selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodLabelPasswordGoogle": {
+    message: "contraseña o Google",
+    description:
+      "Org Settings → Security: the name of the email-and-password-or-Google selection, used inside sentences such as 'Require {label}' (Render's)",
+  },
+  "organizations.loginMethodRequireTitle": {
+    message: "Exigir inicio de sesión con {label}",
+    description:
+      "Title and confirm button of the dialog before an Owner requires a login method; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpact": {
+    message:
+      "Si exiges el inicio de sesión con {label}, algunos miembros perderán el acceso a tu organización.",
+    description:
+      "The require dialog's description when someone would lose access; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodRequireImpactKeys": {
+    message:
+      "Sus claves de API también se desactivarán, lo que interrumpirá los servicios que dependen de ellas.",
+    description:
+      "Second sentence of the require dialog's description when API keys would stop working (Render's)",
+  },
+  "organizations.loginMethodRequireNoImpact": {
+    message:
+      "Los miembros de tu organización deberán iniciar sesión con {label}.",
+    description:
+      "The require dialog's description when nobody would lose access, or while the check loads; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactSummary": {
+    message: "Resumen",
+    description:
+      "The require dialog: the first tab of who would be affected (Render's)",
+  },
+  "organizations.loginMethodImpactMembersTab": {
+    message: "Miembros ({total})",
+    description:
+      "The require dialog: the tab listing members who would need to sign in again (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactApiKeysTab": {
+    message: "Claves de API ({total})",
+    description:
+      "The require dialog: the tab listing API keys that would stop working (Render's; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactSshKeysTab": {
+    message: "Claves SSH ({total})",
+    description:
+      "The require dialog: the tab listing SSH keys that would stop working (bex's, beside Render's API keys tab; {total} is the number shown in brackets, not a counted noun)",
+  },
+  "organizations.loginMethodImpactHeading": {
+    message: "Impacto de exigir el inicio de sesión con {label}",
+    description:
+      "The require dialog's Summary tab: heading over the counts; {label} is the selection's name (Render's)",
+  },
+  "organizations.loginMethodImpactReauth": {
+    message: "Los miembros deberán volver a autenticarse con SSO",
+    description:
+      "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
+  },
+  "organizations.loginMethodImpactApiKeys": {
+    message: "Las claves de API se desactivarán",
+    description:
+      "The Summary tab: the row counting API keys that would stop working (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeys": {
+    message: "Las claves SSH se desactivarán",
+    description:
+      "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
+  },
+  "organizations.loginMethodImpactKeysWarning": {
+    message:
+      "Las llamadas a la API con estas claves de API fallarán mientras estén desactivadas.",
+    description:
+      "The require dialog: the warning under the Summary and API keys tabs (Render's)",
+  },
+  "organizations.loginMethodImpactMembersIntro": {
+    message:
+      "Estos miembros deberán volver a autenticarse con SSO para acceder a tu organización y a sus recursos.",
+    description:
+      "The Members tab: the sentence over the table (Render's words, as Render writes them)",
+  },
+  "organizations.loginMethodImpactApiKeysIntro": {
+    message:
+      "Estas claves de API estarán desactivadas hasta que su propietario vuelva a autenticarse con SSO.",
+    description: "The API keys tab: the sentence over the table (Render's)",
+  },
+  "organizations.loginMethodImpactSshKeysIntro": {
+    message:
+      "Estas claves SSH estarán desactivadas hasta que su propietario inicie sesión con un método exigido y vuelva a añadirlas.",
+    description: "The SSH keys tab: the sentence over the table (bex's)",
+  },
+  "organizations.loginMethodImpactColEmail": {
+    message: "Correo",
+    description: "The Members tab: the table's column (Render's)",
+  },
+  "organizations.loginMethodImpactColApiKeyOwner": {
+    message: "Propietario de la clave de API",
+    description:
+      "The API keys tab: the column naming who created each key (Render's)",
+  },
+  "organizations.loginMethodImpactColSshKeyOwner": {
+    message: "Propietario de la clave SSH",
+    description: "The SSH keys tab: the column naming whose key it is (bex's)",
+  },
+  "organizations.loginMethodImpactColLastUsed": {
+    message: "Último uso",
+    description:
+      "The API keys tab: the column of when each key was last used (Render's)",
+  },
+  "organizations.loginMethodImpactColKeyName": {
+    message: "Nombre",
+    description: "The SSH keys tab: the column of each key's name",
+  },
+  "organizations.sudoPrompt": {
+    message: "Escribe {phrase} a continuación para confirmar.",
+    description:
+      "Org Settings → Security dialogs: the instruction over the type-to-confirm field; {phrase} is the English sudo phrase, shown in bold (Render's)",
+  },
+  "organizations.loginMethodAllowAnyTitle": {
+    message: "Permitir cualquier método de inicio de sesión",
+    description:
+      "Title and confirm button of the dialog before an Owner stops requiring a login method (Render's)",
+  },
+  "organizations.loginMethodAllowAnyBody": {
+    message:
+      "Los miembros de tu organización ya no tendrán que iniciar sesión con {label}.",
+    description:
+      "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.loginMethodSignInTitle": {
+    message: "Iniciar sesión con {label}",
+    description:
+      "Title and button of the dialog when an Owner who is not signed in with Google tries to require it; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodSignInBody": {
+    message:
+      "No puedes exigir el inicio de sesión único en tu organización hasta que hayas iniciado sesión con {label}.",
+    description:
+      "The sign-in dialog's description; {label} is 'Google' (Render's)",
+  },
+  "organizations.loginMethodRequiredToast": {
+    message: "Ahora se exige iniciar sesión con {label}.",
+    description:
+      "Toast after an Owner requires a login method; {label} is the selection's name, lowercase as Render writes it (Render's)",
+  },
+  "organizations.loginMethodNoLongerRequiredToast": {
+    message: "Ya no se exige iniciar sesión con {label}.",
+    description:
+      "Toast after an Owner allows any login method again; {label} is the previous selection's name (Render's)",
+  },
+  "organizations.loginMethodError": {
+    message:
+      "No pudimos actualizar el método de autenticación exigido en tu organización. ¿Intentar de nuevo?",
+    description:
+      "The failure line of a login-method change, in the dialog and under the section (Render's)",
+  },
+  "organizations.loginMethodErrorOwnerNotSignedIn": {
+    message:
+      "Inicia sesión con {label} antes de exigirlo en esta organización, o te quedarías fuera.",
+    description:
+      "Refusal for code WORKSPACE_LOGIN_METHOD_ADMIN_NOT_SIGNED_IN: the acting Owner's own sign-in is not one of the methods; {label} is the selection's name (bex's)",
+  },
+  "organizations.loginMethodErrorUnavailable": {
+    message:
+      "La exigencia del método de inicio de sesión no está disponible: esta instalación no puede comprobar cómo inician sesión los miembros.",
+    description:
+      "Refusal for codes WORKSPACE_LOGIN_METHOD_UNAVAILABLE and WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE (bex's)",
+  },
+  "organizations.loginMethodErrorPlan": {
+    message:
+      "El plan de tu organización no incluye la exigencia del método de inicio de sesión.",
+    description:
+      "Refusal for code PLAN_FEATURE_REQUIRED on the login-method setting (bex's)",
+  },
+  "organizations.twoFactorTitle": {
+    message: "Exigir autenticación de dos factores (2FA)",
+    description:
+      "Org Settings → Security: heading of the 2FA setting (Render's)",
+  },
+  "organizations.twoFactorDescription": {
+    message:
+      "Elige si los miembros deben iniciar sesión con una segunda forma de autenticación.",
+    description:
+      "Org Settings → Security: what the 2FA setting does (Render's)",
+  },
+  "organizations.twoFactorSelectLabel": {
     message: "Exigir autenticación de dos factores",
     description:
-      "Org Settings page: label of the switch that requires 2FA in every workspace of the org",
+      "Org Settings → Security: the hidden label of the 2FA dropdown (Render's)",
   },
-  "organizations.requireTwoFactorDescription": {
+  "organizations.twoFactorSelectPlaceholder": {
+    message: "Selecciona una opción",
+    description:
+      "Org Settings → Security: the 2FA dropdown with nothing chosen (Render's)",
+  },
+  "organizations.twoFactorChoiceNone": {
+    message: "No exigir 2FA",
+    description:
+      "Org Settings → Security: the 2FA dropdown's choice that does not require 2FA (Render's)",
+  },
+  "organizations.twoFactorChoiceEveryone": {
+    message: "Exigir 2FA a todos los usuarios",
+    description:
+      "Org Settings → Security: the 2FA dropdown's choice that requires 2FA of everyone (Render's)",
+  },
+  "organizations.twoFactorEnforceTitle": {
+    message: "Exigir autenticación de dos factores",
+    description:
+      "Title and confirm button of the dialog before an Owner requires 2FA (Render's)",
+  },
+  "organizations.twoFactorEnforceBody": {
     message:
-      "Los miembros sin autenticación de dos factores (2FA) no pueden acceder a la organización ni a ninguno de sus espacios de trabajo hasta que la activen. Sus claves de API y claves SSH también quedan bloqueadas hasta entonces.",
-    description: "Org Settings page: what requiring 2FA does",
+      "Los miembros perderán el acceso a tu organización y a sus recursos hasta que activen la autenticación de dos factores.",
+    description: "The enforce-2FA dialog's description (Render's)",
   },
-  "organizations.requireGoogleLoginLabel": {
-    message: "Exigir inicio de sesión con Google",
+  "organizations.twoFactorNeededTitle": {
+    message: "No tienes activada la autenticación de dos factores",
     description:
-      "Org Settings page: label of the switch that requires signing in with Google in every workspace of the org",
+      "Title of the dialog when an Owner without 2FA tries to require it (Render's)",
   },
-  "organizations.requireGoogleLoginDescription": {
+  "organizations.twoFactorNeededBody": {
     message:
-      "Los miembros que no inician sesión con la cuenta de Google de su correo electrónico de bex no pueden acceder a la organización ni a ninguno de sus espacios de trabajo. Las claves de API y claves SSH creadas con otro inicio de sesión también quedan bloqueadas.",
-    description: "Org Settings page: what requiring Google login does",
+      "No puedes exigir la autenticación de dos factores en tu organización hasta que la hayas activado para ti.",
+    description: "The 2FA-needed dialog's description (Render's)",
   },
-  "organizations.requireTwoFactorConfirmTitle": {
-    message: "¿Exigir autenticación de dos factores en {organization}?",
-    description:
-      "Title of the confirmation before an Owner requires 2FA in the org",
+  "organizations.twoFactorEnforcedToast": {
+    message: "Ahora se exige la autenticación de dos factores.",
+    description: "Toast after an Owner requires 2FA (Render's)",
   },
-  "organizations.requireTwoFactorConfirm": {
+  "organizations.twoFactorAllowedToast": {
     message:
-      "Los miembros sin autenticación de dos factores pierden el acceso a la organización y a todos sus espacios de trabajo hasta que la activen, y sus claves de API y claves SSH dejan de funcionar con ellos. La configuración propia de cada espacio de trabajo se mantiene.",
-    description:
-      "Body of the confirmation before an Owner requires 2FA in the org",
+      "Ahora se permite iniciar sesión sin autenticación de dos factores.",
+    description: "Toast after an Owner stops requiring 2FA (Render's)",
   },
-  "organizations.requireGoogleLoginConfirmTitle": {
-    message: "¿Exigir inicio de sesión con Google en {organization}?",
-    description:
-      "Title of the confirmation before an Owner requires Google login in the org",
-  },
-  "organizations.requireGoogleLoginConfirm": {
+  "organizations.twoFactorError": {
     message:
-      "Los miembros que no hayan iniciado sesión con la cuenta de Google de su correo electrónico de bex pierden el acceso a la organización y a todos sus espacios de trabajo hasta que inicien sesión así, y las claves de API y claves SSH creadas con otro inicio de sesión dejan de funcionar con ellos. La configuración propia de cada espacio de trabajo se mantiene.",
+      "No pudimos actualizar la configuración de autenticación de dos factores de tu organización. ¿Intentar de nuevo?",
     description:
-      "Body of the confirmation before an Owner requires Google login in the org",
-  },
-  "organizations.requireConfirmAction": {
-    message: "Exigir",
-    description:
-      "Confirm button of the require-2FA and require-Google-login confirmations",
-  },
-  "organizations.requireTwoFactorEnabledToast": {
-    message:
-      "Ahora se exige autenticación de dos factores en todos los espacios de trabajo de {name}",
-    description: "Toast after an Owner turns the org's 2FA requirement on",
-  },
-  "organizations.requireTwoFactorDisabledToast": {
-    message: "{name} ya no exige autenticación de dos factores",
-    description: "Toast after an Owner turns the org's 2FA requirement off",
-  },
-  "organizations.requireGoogleLoginEnabledToast": {
-    message:
-      "Ahora se exige iniciar sesión con Google en todos los espacios de trabajo de {name}",
-    description:
-      "Toast after an Owner turns the org's Google login requirement on",
-  },
-  "organizations.requireGoogleLoginDisabledToast": {
-    message: "{name} ya no exige iniciar sesión con Google",
-    description:
-      "Toast after an Owner turns the org's Google login requirement off",
-  },
-  "organizations.requireTwoFactorErrorOwnerNotEnrolled": {
-    message:
-      "Activa la autenticación de dos factores en tu propia cuenta antes de exigirla en esta organización, o te quedarías fuera.",
-    description:
-      "Refusal for code WORKSPACE_2FA_ADMIN_NOT_ENROLLED on the org setting: the acting Owner has no second factor",
-  },
-  "organizations.requireGoogleLoginErrorOwnerNotSignedIn": {
-    message:
-      "Inicia sesión con la cuenta de Google de tu correo electrónico de bex antes de exigirlo en esta organización, o te quedarías fuera.",
-    description:
-      "Refusal for code WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN on the org setting: the acting Owner is not signed in with Google",
+      "The failure line of a 2FA change, under the section (Render's)",
   },
   "organizations.auditNoPermission": {
     message: "No tienes permiso para realizar esta acción.",

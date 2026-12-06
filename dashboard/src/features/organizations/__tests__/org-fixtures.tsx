@@ -50,8 +50,8 @@ export function organization(
     primaryWorkspaceId: "tea-hq",
     viewerRole: role,
     createdAt: "2026-11-01T00:00:00Z",
-    requireTwoFactor: false,
-    requireGoogleLogin: false,
+    allowedLoginMethods: [],
+    is2FARequired: false,
     workspaces: workspaces ?? [
       orgWorkspace({ primary: true, viewerIsMember: role === "OWNER" }),
       orgWorkspace({
@@ -158,10 +158,7 @@ function visibleLabel(element: Element): string {
   return copy.textContent?.trim() ?? "";
 }
 
-/**
- * Ready buttons, or the reserved boxes a skeleton draws in their place. A
- * login requirement's switch is read with its row (`loginRequirements`).
- */
+/** Ready buttons, or the reserved boxes a skeleton draws in their place. */
 function actionLabels(root: Element | null | undefined): string[] {
   if (!root) return [];
   const nodes = [
@@ -179,28 +176,6 @@ function actionLabels(root: Element | null | undefined): string[] {
         : 1,
   );
   return nodes.map(visibleLabel);
-}
-
-/**
- * A login requirement row's control, as the box it takes: "switch" for the
- * switch or (pending) the switch's box; the badge's variant and text for the
- * state or (pending, w7/089) the badge's box, which a skeleton lays out with
- * the ready badge's own classes and text, invisibly.
- */
-function loginRequirementControl(section: Element): string | null {
-  const badge = section.querySelector("[data-slot=badge]");
-  if (badge) {
-    const classes = badge.className
-      .split(/\s+/)
-      .filter((name) => name && name !== "invisible")
-      .join(" ");
-    return `badge "${badge.textContent}" ${classes}`;
-  }
-  return section.querySelector(
-    '[role=switch], [data-skeleton-region$="-control"]',
-  )
-    ? "switch"
-    : null;
 }
 
 /** A member row's details link's words, without the avatar's monogram
@@ -258,16 +233,28 @@ export function pageStructure(root: HTMLElement) {
       actions: actionLabels(row.lastElementChild),
     })),
     labels: texts("label"),
-    /** Each Security setting (w7/m466): its label, its control's box (the
-     *  switch's, or the state badge's; w7/089), and what it requires. */
-    loginRequirements: [
-      ...root.querySelectorAll("[data-login-requirement]"),
-    ].map((section) => ({
-      name: section.getAttribute("data-login-requirement"),
-      label: section.querySelector("label")?.textContent,
-      control: loginRequirementControl(section),
-      description: section.querySelector(":scope > p")?.textContent,
-    })),
+    /** Each Security setting (w1/m792): its heading and description, its
+     *  checkboxes (label, checked, disabled) or dropdown (its shown value),
+     *  and its buttons. */
+    securitySettings: [...root.querySelectorAll("[data-security-setting]")].map(
+      (section) => ({
+        name: section.getAttribute("data-security-setting"),
+        heading: section.querySelector("h3")?.textContent,
+        description: section.querySelector("h3 + p")?.textContent,
+        checkboxes: [...section.querySelectorAll("[role=checkbox]")].map(
+          (box) => [
+            section.querySelector(`label[for="${box.id}"]`)?.textContent,
+            box.getAttribute("aria-checked"),
+            box.hasAttribute("disabled"),
+          ],
+        ),
+        select: section.querySelector("[data-slot=select-trigger]")
+          ?.textContent,
+        buttons: actionLabels(section),
+      }),
+    ),
+    /** What a Member or Guest reads in Security's place (w1/m792). */
+    securityNotice: root.querySelector("[data-security-notice]")?.textContent,
     /** The cards' static notes (who may change a setting). */
     notes: texts("[data-slot=card-content] > p.text-xs"),
     /** Every button on the page, in order (a skeleton's reserved boxes). */

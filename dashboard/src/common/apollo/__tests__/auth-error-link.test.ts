@@ -331,6 +331,31 @@ describe("createAuthErrorLink — workspace login requirements (w22/m402, w7/m46
     },
   );
 
+  // w1/m792: an org's allowed login methods that include email and password
+  // refuse with their own code, naming the org and its methods.
+  it("reports WORKSPACE_LOGIN_METHOD_REQUIRED as a sign-in refusal with the org's methods", async () => {
+    const errors = [
+      {
+        message:
+          "the organization Acme requires signing in with email and password",
+        extensions: {
+          code: "WORKSPACE_LOGIN_METHOD_REQUIRED",
+          workspaceId: "tea-acme",
+          organizationId: "org-1",
+          organizationName: "Acme",
+          allowedLoginMethods: ["google", "pwd", 7],
+        },
+      },
+    ];
+    const { onLogin } = await runLogin(refused(errors));
+    expect(onLogin).toHaveBeenCalledWith({
+      workspaceId: "tea-acme",
+      organization: { id: "org-1", name: "Acme" },
+      requirement: "googleLogin",
+      loginMethods: ["google", "pwd"],
+    });
+  });
+
   it("reports each refused workspace of one result, with its own requirement", async () => {
     const { onLogin } = await runLogin(
       refused([

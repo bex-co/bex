@@ -19,6 +19,9 @@ export interface SudoCommandFieldProps {
   inputClassName?: string;
   /** Focus the input on mount, as a page given over to the phrase does. */
   autoFocus?: boolean;
+  /** Keep "Sudo Command" for screen readers only, as Render's org
+   *  Security dialogs do (w1/m792). */
+  hideLabel?: boolean;
 }
 
 /**
@@ -37,6 +40,7 @@ export function SudoCommandField({
   onValueChange,
   inputClassName,
   autoFocus,
+  hideLabel,
 }: SudoCommandFieldProps) {
   const { t } = useTranslations();
   return (
@@ -44,7 +48,9 @@ export function SudoCommandField({
       <p className="text-sm text-muted-foreground">
         <SudoPrompt promptKey={promptKey} phrase={phrase} />
       </p>
-      <Label htmlFor={id}>{t("common.sudoCommandLabel")}</Label>
+      <Label htmlFor={id} className={hideLabel ? "sr-only" : undefined}>
+        {t("common.sudoCommandLabel")}
+      </Label>
       <Input
         id={id}
         value={value}

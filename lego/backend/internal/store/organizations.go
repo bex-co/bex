@@ -80,12 +80,17 @@ type Organization struct {
 	Plan               string    `json:"plan"`
 	CreatedAt          time.Time `json:"createdAt"`
 	AuditVisibleFrom   time.Time `json:"auditVisibleFrom"`
-	// RequireTwoFactor and RequireGoogleLogin are the org's login settings
-	// (w7/m466, migration 0295): every org workspace enforces each beside its
-	// own, and so do the org's own objects.
-	RequireTwoFactor   bool `json:"requireTwoFactor"`
-	RequireGoogleLogin bool `json:"requireGoogleLogin"`
+	// RequireTwoFactor and LoginMethods are the org's login settings
+	// (w7/m466, migration 0295; the allowed login methods since w1/m792,
+	// migration 0373): every org workspace enforces each beside its own, and
+	// so do the org's own objects.
+	RequireTwoFactor bool              `json:"requireTwoFactor"`
+	LoginMethods     core.LoginMethods `json:"-"`
 }
+
+// RequireGoogleLogin reports whether the org allows Google sign-ins alone,
+// which bex's requireGoogleLogin fields and the workspace card's lock read.
+func (o Organization) RequireGoogleLogin() bool { return o.LoginMethods.GoogleOnly() }
 
 // OrganizationMember is a person's org role.
 type OrganizationMember struct {
@@ -124,14 +129,17 @@ type OrganizationTuples struct {
 	Workspaces   []Tenant
 }
 
-const organizationColumns = `o.id, o.name, o.primary_workspace_id, p.plan, o.created_at, o.audit_visible_from, o.require_two_factor, o.require_google_login`
+const organizationColumns = `o.id, o.name, o.primary_workspace_id, p.plan, o.created_at, o.audit_visible_from, o.require_two_factor, o.allowed_login_methods`
 
 const organizationFrom = ` FROM organizations o JOIN tenants p ON p.id = o.primary_workspace_id`
 
 func scanOrganization(row pgx.Row, extra ...any) (Organization, error) {
 	var o Organization
-	dest := append([]any{&o.ID, &o.Name, &o.PrimaryWorkspaceID, &o.Plan, &o.CreatedAt, &o.AuditVisibleFrom, &o.RequireTwoFactor, &o.RequireGoogleLogin}, extra...)
-	return o, row.Scan(dest...)
+	var methods []string
+	dest := append([]any{&o.ID, &o.Name, &o.PrimaryWorkspaceID, &o.Plan, &o.CreatedAt, &o.AuditVisibleFrom, &o.RequireTwoFactor, &methods}, extra...)
+	err := row.Scan(dest...)
+	o.LoginMethods = core.LoginMethodsFromStrings(methods)
+	return o, err
 }
 
 // GetOrganization reads one org (ErrNotFound when absent).
@@ -577,15 +585,19 @@ func (s *PGStore) SetOrganizationRequireTwoFactor(ctx context.Context, orgID str
 		 WHERE id = $1 AND require_two_factor <> $2`, orgID, enabled)
 }
 
-// SetOrganizationRequireGoogleLogin is SetOrganizationRequireTwoFactor for
-// the "require Google login" setting.
-func (s *PGStore) SetOrganizationRequireGoogleLogin(ctx context.Context, orgID string, enabled bool) (changed bool, err error) {
-	return s.setOrganizationLoginRequirement(ctx, `UPDATE organizations SET require_google_login = $2
-		 WHERE id = $1 AND require_google_login <> $2`, orgID, enabled)
+// SetOrganizationLoginMethods sets the org's allowed login methods (w1/m792),
+// with SetOrganizationRequireTwoFactor's no-op: changed is false when the org
+// already allowed exactly these. It keeps require_google_login, which
+// replicas that predate the set still read for one rolling deploy, equal to
+// "Google alone" (migration 0373).
+func (s *PGStore) SetOrganizationLoginMethods(ctx context.Context, orgID string, methods core.LoginMethods) (changed bool, err error) {
+	return s.setOrganizationLoginRequirement(ctx, `UPDATE organizations
+		 SET allowed_login_methods = $2::text[], require_google_login = ($2::text[] = '{google}'::text[])
+		 WHERE id = $1 AND allowed_login_methods <> $2::text[]`, orgID, methods.Strings())
 }
 
-func (s *PGStore) setOrganizationLoginRequirement(ctx context.Context, update, orgID string, enabled bool) (bool, error) {
-	tag, err := s.Pool.Exec(ctx, update, orgID, enabled)
+func (s *PGStore) setOrganizationLoginRequirement(ctx context.Context, update, orgID string, value any) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, update, orgID, value)
 	if err != nil {
 		return false, classify("organization", err)
 	}
@@ -598,16 +610,17 @@ func (s *PGStore) setOrganizationLoginRequirement(ctx context.Context, update, o
 // exist requires nothing: the zero value, no error.
 func (s *PGStore) OrganizationLoginRequirements(ctx context.Context, orgID string) (core.LoginRequirements, error) {
 	var name string
-	var twoFactor, google bool
-	err := s.Pool.QueryRow(ctx, `SELECT name, require_two_factor, require_google_login FROM organizations WHERE id = $1`, orgID).
-		Scan(&name, &twoFactor, &google)
+	var twoFactor bool
+	var methods []string
+	err := s.Pool.QueryRow(ctx, `SELECT name, require_two_factor, allowed_login_methods FROM organizations WHERE id = $1`, orgID).
+		Scan(&name, &twoFactor, &methods)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return core.LoginRequirements{}, nil
 	}
 	if err != nil {
 		return core.LoginRequirements{}, classify("organization", err)
 	}
-	return core.LoginRequirements{}.WithOrganization(orgID, name, twoFactor, google), nil
+	return core.LoginRequirements{}.WithOrganization(orgID, name, twoFactor, core.LoginMethodsFromStrings(methods)), nil
 }
 
 // SetOrganizationMemberRole changes subject's org role and returns the old

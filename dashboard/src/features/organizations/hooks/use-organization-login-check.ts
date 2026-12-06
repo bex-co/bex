@@ -11,13 +11,13 @@ import type { Organization } from "@/features/organizations/types";
  * the server exempts so a blocked person can still see why (the org itself:
  * Workspaces, Settings). Returns the recorded block, or null.
  *
- * While the org requires a way of signing in and no block is recorded, it
- * reads the org's member list: the one org read every role reaches that the
- * server holds to the requirement (a Guest who meets it is refused FORBIDDEN,
- * which is not a block). A refusal reaches the Apollo auth error link like
- * any other, which records the block; the dashboard never decides it. The
- * Members page reads the same list, so there it costs nothing more, and an
- * org that requires nothing is not asked.
+ * While the org requires 2FA or a login method (w1/m792) and no block is
+ * recorded, it reads the org's member list: the one org read every role
+ * reaches that the server holds to the requirement (a Guest who meets it is
+ * refused FORBIDDEN, which is not a block). A refusal reaches the Apollo auth
+ * error link like any other, which records the block; the dashboard never
+ * decides it. The Members page reads the same list, so there it costs
+ * nothing more, and an org that requires nothing is not asked.
  *
  * While blocked it does not ask again. Clearing the block ("check again")
  * lets it ask: a refusal leaves nothing in the cache (the list is non-null,
@@ -27,13 +27,13 @@ export function useOrganizationLoginCheck(
   organizationId: string,
   organization: Pick<
     Organization,
-    "requireTwoFactor" | "requireGoogleLogin"
+    "is2FARequired" | "allowedLoginMethods"
   > | null,
 ): OrganizationLoginBlock | null {
   const block = useOrganizationLoginBlock(organizationId);
   const requires =
     organization !== null &&
-    (organization.requireTwoFactor || organization.requireGoogleLogin);
+    (organization.is2FARequired || organization.allowedLoginMethods.length > 0);
   useQuery(OrganizationMembersDocument, {
     variables: { organizationId },
     skip: !requires || block !== null,

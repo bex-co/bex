@@ -48,8 +48,8 @@ func orgLoginSurfaces(t *testing.T, org core.LoginOrganization) (*Server, string
 	}
 	gate := twofactor.New(twofactor.Config{
 		Settings: surfaceSettings{
-			inOrg.ID:                             core.LoginRequirements{}.WithOrganization(org.ID, org.Name, org.TwoFactor, org.GoogleLogin),
-			core.OrganizationObject(orgLoginOrg): core.LoginRequirements{}.WithOrganization(org.ID, org.Name, org.TwoFactor, org.GoogleLogin),
+			inOrg.ID:                             core.LoginRequirements{}.WithOrganization(org.ID, org.Name, org.TwoFactor, org.LoginMethods),
+			core.OrganizationObject(orgLoginOrg): core.LoginRequirements{}.WithOrganization(org.ID, org.Name, org.TwoFactor, org.LoginMethods),
 		},
 		Enrollment: surfaceEnrollment{"unenrolled": false, "enrolled": true},
 		Google:     surfaceGoogle{"unenrolled": true, "enrolled": true},
@@ -149,7 +149,7 @@ func TestAnOrganizationsTwoFactorRequirementRefusesOnEverySurfaceNamingTheOrg(t 
 }
 
 func TestAnOrganizationsGoogleLoginRequirementRefusesOnEverySurfaceNamingTheOrg(t *testing.T) {
-	srv, inOrg, standalone := orgLoginSurfaces(t, core.LoginOrganization{ID: orgLoginOrg, Name: "Acme", GoogleLogin: true})
+	srv, inOrg, standalone := orgLoginSurfaces(t, core.LoginOrganization{ID: orgLoginOrg, Name: "Acme", LoginMethods: core.LoginMethodGoogle})
 	password := core.Identity{Subject: "enrolled", Method: core.MethodSession, Human: true, SignIn: core.SignInPassword}
 	const code = "WORKSPACE_GOOGLE_LOGIN_REQUIRED"
 

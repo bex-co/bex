@@ -113,9 +113,12 @@ const (
 	AuditVerbOrgWorkspaceDeleted     = "workspaces.Delete"
 	AuditVerbWorkspacePrivacyChanged = "workspaces.SetWorkspacePrivacy"
 	// The org's login settings (w7/m466): Render's
-	// ChangeOrg2FAEnforcementEvent and ChangeOrgAllowedLoginMethodsEvent.
-	AuditVerbOrgSetRequireTwoFactor   = "workspaces.SetOrganizationRequireTwoFactor"
-	AuditVerbOrgSetRequireGoogleLogin = "workspaces.SetOrganizationRequireGoogleLogin"
+	// ChangeOrg2FAEnforcementEvent and ChangeOrgAllowedLoginMethodsEvent. The
+	// allowed login methods (w1/m792) replaced the Google login flag, whose
+	// verb stays for the rows it recorded.
+	AuditVerbOrgSetRequireTwoFactor    = "workspaces.SetOrganizationRequireTwoFactor"
+	AuditVerbOrgSetRequireGoogleLogin  = "workspaces.SetOrganizationRequireGoogleLogin"
+	AuditVerbOrgSetAllowedLoginMethods = "workspaces.SetOrganizationLoginMethods"
 )
 
 // OrganizationAudit is one org event's facts beyond its verb: the person or

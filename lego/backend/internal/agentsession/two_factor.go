@@ -67,19 +67,21 @@ type TwoFactorRequest struct {
 // one subject asked about. A refusal is a 200 with Allowed=false, never an HTTP
 // error, so the gateway can tell "this member has no second factor" from "the
 // answer could not be had" (which it must fail closed on). Code names the
-// refusal (core.CodeWorkspaceTwoFactorRequired or
-// core.CodeWorkspaceGoogleLoginRequired) when Allowed is false, and
-// OrganizationID and OrganizationName name the org when its own setting
-// decided the refusal (w7/090), as the refusal's details do on every other
-// surface.
+// refusal (core.CodeWorkspaceTwoFactorRequired,
+// core.CodeWorkspaceGoogleLoginRequired or core.CodeWorkspaceLoginMethodRequired)
+// when Allowed is false, and OrganizationID and OrganizationName name the org
+// when its own setting decided the refusal (w7/090), as the refusal's details
+// do on every other surface. AllowedLoginMethods names the org's methods on a
+// login-method refusal (w1/m792).
 type TwoFactorResponse struct {
-	WorkspaceID      string `json:"workspaceId"`
-	Subject          string `json:"subject"`
-	Required         bool   `json:"required"`
-	Allowed          bool   `json:"allowed"`
-	Code             string `json:"code,omitempty"`
-	OrganizationID   string `json:"organizationId,omitempty"`
-	OrganizationName string `json:"organizationName,omitempty"`
+	WorkspaceID         string   `json:"workspaceId"`
+	Subject             string   `json:"subject"`
+	Required            bool     `json:"required"`
+	Allowed             bool     `json:"allowed"`
+	Code                string   `json:"code,omitempty"`
+	OrganizationID      string   `json:"organizationId,omitempty"`
+	OrganizationName    string   `json:"organizationName,omitempty"`
+	AllowedLoginMethods []string `json:"allowedLoginMethods,omitempty"`
 }
 
 // TwoFactorPolicy is the decision the verb serves: *twofactor.Gate. Required
@@ -126,6 +128,9 @@ func (h *TwoFactorHandler) answer(ctx context.Context, req TwoFactorRequest) (Tw
 		out.Allowed, out.Code = false, core.CodeWorkspaceTwoFactorRequired
 		if r, ok := core.LoginRefusalOf(err); ok {
 			out.Code, out.OrganizationID, out.OrganizationName = r.Code, r.OrganizationID, r.OrganizationName
+			if r.LoginMethods != 0 {
+				out.AllowedLoginMethods = r.LoginMethods.Strings()
+			}
 		}
 	default:
 		return TwoFactorResponse{}, err
@@ -160,10 +165,15 @@ func (c *TwoFactorClient) Ask(ctx context.Context, workspaceID, subject, method 
 	if out.Allowed {
 		return out.Required, core.LoginRefusal{}, nil
 	}
-	if out.Code != core.CodeWorkspaceGoogleLoginRequired {
-		out.Code = core.CodeWorkspaceTwoFactorRequired // an older bex-api names no code: its only refusal is 2FA
+	refusal = core.LoginRefusal{Code: out.Code, OrganizationID: out.OrganizationID, OrganizationName: out.OrganizationName}
+	switch out.Code {
+	case core.CodeWorkspaceGoogleLoginRequired:
+	case core.CodeWorkspaceLoginMethodRequired:
+		refusal.LoginMethods = core.LoginMethodsFromStrings(out.AllowedLoginMethods)
+	default:
+		refusal.Code = core.CodeWorkspaceTwoFactorRequired // an older bex-api names no code: its only refusal is 2FA
 	}
-	return out.Required, core.LoginRefusal{Code: out.Code, OrganizationID: out.OrganizationID, OrganizationName: out.OrganizationName}, nil
+	return out.Required, refusal, nil
 }
 
 func (h *TwoFactorHandler) now() time.Time {

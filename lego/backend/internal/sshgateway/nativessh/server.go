@@ -218,8 +218,12 @@ func loginRefusal(err error) (r refusal, ok bool) {
 		who, scope = "the organization "+lr.OrganizationName, " in all of its workspaces"
 	}
 	requirement, fix, metric := "two-factor authentication", "Enable it in your account settings, then connect again.", "rejected_two_factor"
-	if lr.Code == core.CodeWorkspaceGoogleLoginRequired {
+	switch lr.Code {
+	case core.CodeWorkspaceGoogleLoginRequired:
 		requirement, fix, metric = "signing in with Google", "Sign in to bex with Google, add this SSH key again, then connect again.", "rejected_google_login"
+	case core.CodeWorkspaceLoginMethodRequired:
+		methods := lr.LoginMethods.Label()
+		requirement, fix, metric = "signing in with "+methods, "Sign in to bex with "+methods+", add this SSH key again, then connect again.", "rejected_login_method"
 	}
 	reason := who + " requires " + requirement + scope
 	return refusal{banner: "bex: " + reason + ". " + fix + "\n", reason: reason, metric: metric}, true

@@ -1072,6 +1072,35 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the Google login blocked page is shown when the organization's setting refuses the member (w7/m466)",
   },
+  "workspaces.loginMethodRequiredByOrganization": {
+    message:
+      "{organization}에서 모든 워크스페이스에 {methods} 로그인을 요구합니다.",
+    description:
+      "Workspace Settings → Google login card: the note when the workspace's organization allows only some login methods that include email and password (w1/m792); {methods} is the set's name, such as 'email and password' or 'password or Sign in with Google'",
+  },
+  "workspaces.loginMethodBlockedOrganizationTitle": {
+    message:
+      "{organization}에서 모든 워크스페이스에 {methods} 로그인을 요구합니다",
+    description:
+      "Heading of the blocked page when the organization's allowed login methods refuse the member's sign-in (w1/m792); {methods} is the set's name, such as 'email and password'",
+  },
+  "workspaces.loginMethodBlockedOrganizationBody": {
+    message:
+      "이 조직의 소유자가 조직과 모든 워크스페이스에서 모든 멤버에게 조직의 로그인 방법 중 하나로 로그인하도록 요구합니다. 해당 방법으로 로그인하기 전에는 여기에 접근할 수 없으며, 다른 방법으로 로그인한 상태에서 만든 API 키와 SSH 키도 사용할 수 없습니다.",
+    description:
+      "Why the blocked page is shown when the organization's allowed login methods refuse the member's sign-in (w1/m792)",
+  },
+  "workspaces.loginMethodSignOut": {
+    message: "로그아웃하고 이메일 및 비밀번호로 로그인",
+    description:
+      "The blocked page's button when the organization allows email and password: it signs out, so the member can sign in with their password (w1/m792)",
+  },
+  "workspaces.loginMethodSignOutHint": {
+    message:
+      "비밀번호를 설정한 적이 없다면 로그인 페이지의 “비밀번호를 잊으셨나요?”를 사용해 설정하세요.",
+    description:
+      "The hint under the sign-out button on the login-method blocked page (w1/m792)",
+  },
   "workspaces.updatePlanPageTitle": {
     message: "플랜 변경",
     description: "Document title of the plan pages (w3/m708)",

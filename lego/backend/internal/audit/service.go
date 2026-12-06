@@ -125,6 +125,12 @@ type Event struct {
 	// Google-login requirement TO (w7/m465, migration 0294); nil for every
 	// other verb.
 	GoogleLoginRequiredTo *bool
+	// LoginMethodsFrom and LoginMethodsTo are the allowed login methods an
+	// Org Owner changed the org's from and to (w1/m792, migration 0373):
+	// Render's names joined by commas, "" for any method. Nil for every other
+	// verb.
+	LoginMethodsFrom *string
+	LoginMethodsTo   *string
 	// SourceIP and UserAgent are where the actor acted from (w9/m450,
 	// migration 0283); empty when no request of the actor caused the row.
 	SourceIP  string
@@ -172,6 +178,8 @@ func view(r store.AuditRow) Event {
 
 		TwoFactorRequiredTo:   r.TwoFactorRequiredTo,
 		GoogleLoginRequiredTo: r.GoogleLoginRequiredTo,
+		LoginMethodsFrom:      r.LoginMethodsFrom,
+		LoginMethodsTo:        r.LoginMethodsTo,
 		SourceIP:              r.SourceIP,
 		UserAgent:             r.UserAgent,
 		InstanceID:            r.InstanceID,
@@ -233,6 +241,9 @@ var renderEvents = map[string]string{
 	// set to, as the workspace settings' entries do.
 	core.AuditVerbOrgSetRequireTwoFactor:   "ChangeOrg2FAEnforcementEvent",
 	core.AuditVerbOrgSetRequireGoogleLogin: "ChangeOrgAllowedLoginMethodsEvent",
+	// The allowed login methods (w1/m792) replaced the org's Google flag;
+	// the old verb above names the rows it recorded.
+	core.AuditVerbOrgSetAllowedLoginMethods: "ChangeOrgAllowedLoginMethodsEvent",
 	// Render's workspace "require two-factor authentication" enforcement
 	// (w22/m402); the entry carries the value it was set to.
 	core.AuditVerbSetRequireTwoFactor: "ChangeTeam2FAEnforcementEvent",
