@@ -527,14 +527,6 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorEnabledToast": {
-    message: "Two-factor authentication is now required in {name}",
-    description: "Toast after an admin turns the 2FA requirement on",
-  },
-  "workspaces.twoFactorDisabledToast": {
-    message: "Two-factor authentication is no longer required in {name}",
-    description: "Toast after an admin turns the 2FA requirement off",
-  },
   "workspaces.twoFactorErrorTitle": {
     message: "Couldn't change the two-factor setting",
     description: "Title of the inline error when the 2FA switch is refused",
@@ -543,6 +535,12 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     message: "Couldn't change the two-factor setting. Try again.",
     description:
       "Generic message when the 2FA switch fails without a recognised code",
+  },
+  "workspaces.twoFactorUnenforceError": {
+    message:
+      "We're sorry. We weren't able to remove enforced two-factor authentication for this team. Try again?",
+    description:
+      "Error toast, up until dismissed, when turning the 2FA requirement off fails (Render's wording, w1/216)",
   },
   "workspaces.twoFactorErrorUnavailable": {
     message:
@@ -611,14 +609,6 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
   },
-  "workspaces.googleLoginEnabledToast": {
-    message: "Google login is now required in {name}",
-    description: "Toast after an admin turns the Google login requirement on",
-  },
-  "workspaces.googleLoginDisabledToast": {
-    message: "Google login is no longer required in {name}",
-    description: "Toast after an admin turns the Google login requirement off",
-  },
   "workspaces.googleLoginErrorTitle": {
     message: "Couldn't change the Google login setting",
     description:
@@ -628,6 +618,11 @@ const enWorkspaces: Record<string, TranslationEntry> = {
     message: "Couldn't change the Google login setting. Try again.",
     description:
       "Generic message when the Google login switch fails without a recognised code",
+  },
+  "workspaces.googleLoginUnenforceError": {
+    message: "Couldn't stop enforcing Google sign-in. Try again.",
+    description:
+      "Error toast, up until dismissed, when turning the Google login requirement off fails and the server gave no reason (Render's wording, w1/216)",
   },
   "workspaces.googleLoginErrorUnavailable": {
     message:
@@ -1456,7 +1451,8 @@ const enWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksLimitLead when cap is more than 1",
   },
   "workspaces.planEffectRequestLogsLead": {
-    message: "HTTP request logs and response latency metrics will be unavailable.",
+    message:
+      "HTTP request logs and response latency metrics will be unavailable.",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when request logs and latency metrics are gated below Pro",
   },
@@ -1520,8 +1516,7 @@ const enWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): bold lead when downgrading below Enterprise drops custom agent idle timeouts",
   },
   "workspaces.planEffectAgentIdleTimeoutDetail": {
-    message:
-      "New agent sessions will use the 5-minute default idle timeout.",
+    message: "New agent sessions will use the 5-minute default idle timeout.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAgentIdleTimeoutLead",
   },

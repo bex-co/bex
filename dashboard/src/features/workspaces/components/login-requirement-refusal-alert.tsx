@@ -12,10 +12,10 @@ import { useGoogleSignIn } from "@/features/auth/hooks/use-google-sign-in";
 import type { LoginRequirementRefusalText } from "@/features/workspaces/hooks/use-login-requirement-setter";
 
 /**
- * A login-requirement switch's refusal, beside the switch it came from (a
- * workspace's, w22/m402 and w7/m465, or an org's, w7/m466): the server's coded
- * 409 in words and, for the lock-out guard, the way to fix it on the acting
- * admin's or Owner's own account.
+ * An org login-requirement switch's refusal, beside the switch (w7/m466): the
+ * server's coded 409 in words and, for the lock-out guard, the way to fix it
+ * on the acting Owner's own account. A workspace's switch shows its refusals
+ * in its dialogs or, turning it off, as Render's toast (w1/m755, w1/216).
  */
 export function LoginRequirementRefusalAlert({
   requirement,

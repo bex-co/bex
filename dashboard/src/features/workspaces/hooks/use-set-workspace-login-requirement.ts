@@ -9,6 +9,7 @@ import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link"
 import { LOGIN_REQUIREMENT_SETTINGS } from "@/features/workspaces/lib/login-requirements";
 import {
   useLoginRequirementSetter,
+  type RefusalMessage,
   type UseLoginRequirementSetterResult,
 } from "@/features/workspaces/hooks/use-login-requirement-setter";
 import type { WorkspaceView } from "@/features/workspaces/types";
@@ -28,13 +29,24 @@ const MUTATIONS: Record<
 };
 
 /**
+ * A failure no code explains, which the card shows only for turning it off
+ * (w1/216): Render's 2FA apology whatever the server said; for Google login,
+ * the server's message, else Render's line (the setter's default).
+ */
+const REFUSAL_MESSAGE: Partial<
+  Record<WorkspaceLoginRequirement, RefusalMessage>
+> = {
+  twoFactor: (_err, _t, fallback) => fallback,
+};
+
+/**
  * Wires a Workspace Settings login-requirement switch (2FA, w22/m402; Google
  * login, w7/m465) to its bex-api mutation, and reads the mutation's coded
  * refusals (`LOGIN_REQUIREMENT_SETTINGS`) into the card's own copy.
  */
 export function useSetWorkspaceLoginRequirement(
   requirement: WorkspaceLoginRequirement,
-  workspace: Pick<WorkspaceView, "id" | "name">,
+  workspace: Pick<WorkspaceView, "id">,
 ): UseLoginRequirementSetterResult {
   const [mutate, { loading }] = useMutation(MUTATIONS[requirement]);
   const { id } = workspace;
@@ -46,6 +58,6 @@ export function useSetWorkspaceLoginRequirement(
     run,
     busy: loading,
     copy: LOGIN_REQUIREMENT_SETTINGS[requirement],
-    name: workspace.name,
+    refusalMessage: REFUSAL_MESSAGE[requirement],
   });
 }

@@ -536,15 +536,6 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorEnabledToast": {
-    message: "Zwei-Faktor-Authentifizierung ist in {name} jetzt erforderlich",
-    description: "Toast after an admin turns the 2FA requirement on",
-  },
-  "workspaces.twoFactorDisabledToast": {
-    message:
-      "Zwei-Faktor-Authentifizierung ist in {name} nicht mehr erforderlich",
-    description: "Toast after an admin turns the 2FA requirement off",
-  },
   "workspaces.twoFactorErrorTitle": {
     message: "Die Zwei-Faktor-Einstellung konnte nicht geändert werden",
     description: "Title of the inline error when the 2FA switch is refused",
@@ -554,6 +545,12 @@ const deWorkspaces: Record<string, TranslationEntry> = {
       "Die Zwei-Faktor-Einstellung konnte nicht geändert werden. Versuche es erneut.",
     description:
       "Generic message when the 2FA switch fails without a recognised code",
+  },
+  "workspaces.twoFactorUnenforceError": {
+    message:
+      "Das tut uns leid. Wir konnten die erzwungene Zwei-Faktor-Authentifizierung für dieses Team nicht aufheben. Erneut versuchen?",
+    description:
+      "Error toast, up until dismissed, when turning the 2FA requirement off fails (Render's wording, w1/216)",
   },
   "workspaces.twoFactorErrorUnavailable": {
     message:
@@ -620,14 +617,6 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
   },
-  "workspaces.googleLoginEnabledToast": {
-    message: "Google-Anmeldung ist in {name} jetzt erforderlich",
-    description: "Toast after an admin turns the Google login requirement on",
-  },
-  "workspaces.googleLoginDisabledToast": {
-    message: "Google-Anmeldung ist in {name} nicht mehr erforderlich",
-    description: "Toast after an admin turns the Google login requirement off",
-  },
   "workspaces.googleLoginErrorTitle": {
     message:
       "Die Einstellung zur Google-Anmeldung konnte nicht geändert werden",
@@ -639,6 +628,12 @@ const deWorkspaces: Record<string, TranslationEntry> = {
       "Die Einstellung zur Google-Anmeldung konnte nicht geändert werden. Versuche es erneut.",
     description:
       "Generic message when the Google login switch fails without a recognised code",
+  },
+  "workspaces.googleLoginUnenforceError": {
+    message:
+      "Die erzwungene Google-Anmeldung konnte nicht aufgehoben werden. Versuche es erneut.",
+    description:
+      "Error toast, up until dismissed, when turning the Google login requirement off fails and the server gave no reason (Render's wording, w1/216)",
   },
   "workspaces.googleLoginErrorUnavailable": {
     message:

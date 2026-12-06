@@ -361,7 +361,8 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
       "Title and document title of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
   },
   "workspaces.networkAccessDescription": {
-    message: "bex でホストされているインフラストラクチャのネットワークアクセスを管理します。",
+    message:
+      "bex でホストされているインフラストラクチャのネットワークアクセスを管理します。",
     description:
       "Subtitle of the Network Access page (/network-access, Render's NetworkAccess, w3/155)",
   },
@@ -533,14 +534,6 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorEnabledToast": {
-    message: "{name} で二要素認証が必須になりました",
-    description: "Toast after an admin turns the 2FA requirement on",
-  },
-  "workspaces.twoFactorDisabledToast": {
-    message: "{name} で二要素認証は必須ではなくなりました",
-    description: "Toast after an admin turns the 2FA requirement off",
-  },
   "workspaces.twoFactorErrorTitle": {
     message: "二要素認証の設定を変更できませんでした",
     description: "Title of the inline error when the 2FA switch is refused",
@@ -549,6 +542,12 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     message: "二要素認証の設定を変更できませんでした。もう一度お試しください。",
     description:
       "Generic message when the 2FA switch fails without a recognised code",
+  },
+  "workspaces.twoFactorUnenforceError": {
+    message:
+      "申し訳ありません。このチームの二要素認証の必須設定を解除できませんでした。もう一度お試しください。",
+    description:
+      "Error toast, up until dismissed, when turning the 2FA requirement off fails (Render's wording, w1/216)",
   },
   "workspaces.twoFactorErrorUnavailable": {
     message:
@@ -615,14 +614,6 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
   },
-  "workspaces.googleLoginEnabledToast": {
-    message: "{name} で Google ログインが必須になりました",
-    description: "Toast after an admin turns the Google login requirement on",
-  },
-  "workspaces.googleLoginDisabledToast": {
-    message: "{name} で Google ログインは必須ではなくなりました",
-    description: "Toast after an admin turns the Google login requirement off",
-  },
   "workspaces.googleLoginErrorTitle": {
     message: "Google ログインの設定を変更できませんでした",
     description:
@@ -633,6 +624,12 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
       "Google ログインの設定を変更できませんでした。もう一度お試しください。",
     description:
       "Generic message when the Google login switch fails without a recognised code",
+  },
+  "workspaces.googleLoginUnenforceError": {
+    message:
+      "Google ログインの必須設定を解除できませんでした。もう一度お試しください。",
+    description:
+      "Error toast, up until dismissed, when turning the Google login requirement off fails and the server gave no reason (Render's wording, w1/216)",
   },
   "workspaces.googleLoginErrorUnavailable": {
     message:
@@ -1330,8 +1327,7 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): bold lead when kept builds per service narrows from {from} to {to}",
   },
   "workspaces.planEffectKeptBuildsDetail": {
-    message:
-      "各サービスで直近 {to} 件を超える古いビルドは削除されます。",
+    message: "各サービスで直近 {to} 件を超える古いビルドは削除されます。",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
@@ -1454,7 +1450,8 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
   "workspaces.planEffectAgentIdleTimeoutLead": {
-    message: "カスタムのエージェントセッションアイドルタイムアウトは利用できなくなります。",
+    message:
+      "カスタムのエージェントセッションアイドルタイムアウトは利用できなくなります。",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when downgrading below Enterprise drops custom agent idle timeouts",
   },

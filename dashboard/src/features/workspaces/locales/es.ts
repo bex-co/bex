@@ -538,14 +538,6 @@ const esWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorEnabledToast": {
-    message: "Ahora se requiere autenticación de dos factores en {name}",
-    description: "Toast after an admin turns the 2FA requirement on",
-  },
-  "workspaces.twoFactorDisabledToast": {
-    message: "Ya no se requiere autenticación de dos factores en {name}",
-    description: "Toast after an admin turns the 2FA requirement off",
-  },
   "workspaces.twoFactorErrorTitle": {
     message: "No se pudo cambiar el ajuste de dos factores",
     description: "Title of the inline error when the 2FA switch is refused",
@@ -555,6 +547,12 @@ const esWorkspaces: Record<string, TranslationEntry> = {
       "No se pudo cambiar el ajuste de dos factores. Inténtalo de nuevo.",
     description:
       "Generic message when the 2FA switch fails without a recognised code",
+  },
+  "workspaces.twoFactorUnenforceError": {
+    message:
+      "Lo sentimos. No pudimos quitar la autenticación de dos factores obligatoria en este equipo. ¿Intentar de nuevo?",
+    description:
+      "Error toast, up until dismissed, when turning the 2FA requirement off fails (Render's wording, w1/216)",
   },
   "workspaces.twoFactorErrorUnavailable": {
     message:
@@ -621,14 +619,6 @@ const esWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
   },
-  "workspaces.googleLoginEnabledToast": {
-    message: "Ahora se requiere iniciar sesión con Google en {name}",
-    description: "Toast after an admin turns the Google login requirement on",
-  },
-  "workspaces.googleLoginDisabledToast": {
-    message: "Ya no se requiere iniciar sesión con Google en {name}",
-    description: "Toast after an admin turns the Google login requirement off",
-  },
   "workspaces.googleLoginErrorTitle": {
     message: "No se pudo cambiar el ajuste de inicio de sesión con Google",
     description:
@@ -639,6 +629,12 @@ const esWorkspaces: Record<string, TranslationEntry> = {
       "No se pudo cambiar el ajuste de inicio de sesión con Google. Inténtalo de nuevo.",
     description:
       "Generic message when the Google login switch fails without a recognised code",
+  },
+  "workspaces.googleLoginUnenforceError": {
+    message:
+      "No se pudo dejar de exigir el inicio de sesión con Google. Inténtalo de nuevo.",
+    description:
+      "Error toast, up until dismissed, when turning the Google login requirement off fails and the server gave no reason (Render's wording, w1/216)",
   },
   "workspaces.googleLoginErrorUnavailable": {
     message:
@@ -1400,7 +1396,8 @@ const esWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectOrgLoginEnforcementLead",
   },
   "workspaces.planEffectLoginEnforcementLead": {
-    message: "La exigencia de inicio de sesión del espacio de trabajo se desactivará.",
+    message:
+      "La exigencia de inicio de sesión del espacio de trabajo se desactivará.",
     description:
       "Downgrade confirmation effect (w3/165 follow-up): bold lead when a downgrade below Pro disables the workspace's own 2FA or Google login enforcement",
   },
@@ -1526,8 +1523,7 @@ const esWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksUnavailableLead",
   },
   "workspaces.planEffectWebhooksLimitLead": {
-    message:
-      "El límite de destinos de webhook se reducirá de {from} a {to}.",
+    message: "El límite de destinos de webhook se reducirá de {from} a {to}.",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when webhook destination cap narrows from {from} to {to}",
   },
@@ -1591,7 +1587,8 @@ const esWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectManagedOidcLead for {count} services",
   },
   "workspaces.planEffectBillingEmailLead": {
-    message: "Se restablecerá el correo electrónico de facturación personalizado.",
+    message:
+      "Se restablecerá el correo electrónico de facturación personalizado.",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby clears a custom billing email",
   },
@@ -1602,7 +1599,8 @@ const esWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectBillingEmailLead",
   },
   "workspaces.planEffectCustomDomainsLead": {
-    message: "Los dominios personalizados por encima de {to} se facturarán por uso.",
+    message:
+      "Los dominios personalizados por encima de {to} se facturarán por uso.",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when workspace has more custom domains than target plan includes",
   },

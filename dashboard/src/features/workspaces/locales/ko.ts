@@ -527,14 +527,6 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorEnabledToast": {
-    message: "{name}에서 이제 2단계 인증이 필수입니다",
-    description: "Toast after an admin turns the 2FA requirement on",
-  },
-  "workspaces.twoFactorDisabledToast": {
-    message: "{name}에서 더 이상 2단계 인증이 필수가 아닙니다",
-    description: "Toast after an admin turns the 2FA requirement off",
-  },
   "workspaces.twoFactorErrorTitle": {
     message: "2단계 인증 설정을 변경하지 못했습니다",
     description: "Title of the inline error when the 2FA switch is refused",
@@ -543,6 +535,12 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     message: "2단계 인증 설정을 변경하지 못했습니다. 다시 시도하세요.",
     description:
       "Generic message when the 2FA switch fails without a recognised code",
+  },
+  "workspaces.twoFactorUnenforceError": {
+    message:
+      "죄송합니다. 이 팀의 2단계 인증 요구를 해제하지 못했습니다. 다시 시도하시겠습니까?",
+    description:
+      "Error toast, up until dismissed, when turning the 2FA requirement off fails (Render's wording, w1/216)",
   },
   "workspaces.twoFactorErrorUnavailable": {
     message: "이 설치에서는 2단계 인증 강제를 사용할 수 없어 켤 수 없습니다.",
@@ -607,14 +605,6 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
   },
-  "workspaces.googleLoginEnabledToast": {
-    message: "{name}에서 이제 Google 로그인이 필수입니다",
-    description: "Toast after an admin turns the Google login requirement on",
-  },
-  "workspaces.googleLoginDisabledToast": {
-    message: "{name}에서 더 이상 Google 로그인이 필수가 아닙니다",
-    description: "Toast after an admin turns the Google login requirement off",
-  },
   "workspaces.googleLoginErrorTitle": {
     message: "Google 로그인 설정을 변경하지 못했습니다",
     description:
@@ -624,6 +614,11 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     message: "Google 로그인 설정을 변경하지 못했습니다. 다시 시도하세요.",
     description:
       "Generic message when the Google login switch fails without a recognised code",
+  },
+  "workspaces.googleLoginUnenforceError": {
+    message: "Google 로그인 요구를 해제하지 못했습니다. 다시 시도하세요.",
+    description:
+      "Error toast, up until dismissed, when turning the Google login requirement off fails and the server gave no reason (Render's wording, w1/216)",
   },
   "workspaces.googleLoginErrorUnavailable": {
     message:
@@ -1311,8 +1306,7 @@ const koWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): bold lead when kept builds per service narrows from {from} to {to}",
   },
   "workspaces.planEffectKeptBuildsDetail": {
-    message:
-      "서비스당 최근 {to}개를 초과하는 오래된 빌드는 정리됩니다.",
+    message: "서비스당 최근 {to}개를 초과하는 오래된 빌드는 정리됩니다.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
@@ -1343,8 +1337,7 @@ const koWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): bold lead when moving to Hobby with existing webhooks",
   },
   "workspaces.planEffectWebhooksExistingDetail": {
-    message:
-      "기존 웹훅({list})은 계속 전송되지만 새로 추가할 수는 없습니다.",
+    message: "기존 웹훅({list})은 계속 전송되지만 새로 추가할 수는 없습니다.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectWebhooksExistingLead",
   },
@@ -1434,13 +1427,13 @@ const koWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectCustomDomainsLead",
   },
   "workspaces.planEffectAgentIdleTimeoutLead": {
-    message: "사용자 지정 에이전트 세션 유휴 시간 제한을 사용할 수 없게 됩니다.",
+    message:
+      "사용자 지정 에이전트 세션 유휴 시간 제한을 사용할 수 없게 됩니다.",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when downgrading below Enterprise drops custom agent idle timeouts",
   },
   "workspaces.planEffectAgentIdleTimeoutDetail": {
-    message:
-      "새 에이전트 세션은 기본 5분 유휴 시간 제한을 사용합니다.",
+    message: "새 에이전트 세션은 기본 5분 유휴 시간 제한을 사용합니다.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAgentIdleTimeoutLead",
   },

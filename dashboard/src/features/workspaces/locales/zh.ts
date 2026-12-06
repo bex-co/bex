@@ -523,14 +523,6 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorEnabledToast": {
-    message: "{name} 现已要求使用两步验证",
-    description: "Toast after an admin turns the 2FA requirement on",
-  },
-  "workspaces.twoFactorDisabledToast": {
-    message: "{name} 不再要求使用两步验证",
-    description: "Toast after an admin turns the 2FA requirement off",
-  },
   "workspaces.twoFactorErrorTitle": {
     message: "无法更改两步验证设置",
     description: "Title of the inline error when the 2FA switch is refused",
@@ -539,6 +531,11 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     message: "无法更改两步验证设置，请重试。",
     description:
       "Generic message when the 2FA switch fails without a recognised code",
+  },
+  "workspaces.twoFactorUnenforceError": {
+    message: "抱歉，我们无法为此团队取消强制两步验证。要重试吗？",
+    description:
+      "Error toast, up until dismissed, when turning the 2FA requirement off fails (Render's wording, w1/216)",
   },
   "workspaces.twoFactorErrorUnavailable": {
     message: "此部署不支持强制两步验证，因此无法开启。",
@@ -603,14 +600,6 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
   },
-  "workspaces.googleLoginEnabledToast": {
-    message: "{name} 现已要求使用 Google 登录",
-    description: "Toast after an admin turns the Google login requirement on",
-  },
-  "workspaces.googleLoginDisabledToast": {
-    message: "{name} 不再要求使用 Google 登录",
-    description: "Toast after an admin turns the Google login requirement off",
-  },
   "workspaces.googleLoginErrorTitle": {
     message: "无法更改 Google 登录设置",
     description:
@@ -620,6 +609,11 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     message: "无法更改 Google 登录设置，请重试。",
     description:
       "Generic message when the Google login switch fails without a recognised code",
+  },
+  "workspaces.googleLoginUnenforceError": {
+    message: "无法停止强制 Google 登录，请重试。",
+    description:
+      "Error toast, up until dismissed, when turning the Google login requirement off fails and the server gave no reason (Render's wording, w1/216)",
   },
   "workspaces.googleLoginErrorUnavailable": {
     message: "此部署不支持强制 Google 登录，因此无法开启。",

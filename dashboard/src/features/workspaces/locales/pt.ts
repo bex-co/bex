@@ -537,14 +537,6 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorEnabledToast": {
-    message: "A autenticação em duas etapas agora é exigida em {name}",
-    description: "Toast after an admin turns the 2FA requirement on",
-  },
-  "workspaces.twoFactorDisabledToast": {
-    message: "A autenticação em duas etapas não é mais exigida em {name}",
-    description: "Toast after an admin turns the 2FA requirement off",
-  },
   "workspaces.twoFactorErrorTitle": {
     message: "Não foi possível alterar a configuração de duas etapas",
     description: "Title of the inline error when the 2FA switch is refused",
@@ -554,6 +546,12 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
       "Não foi possível alterar a configuração de duas etapas. Tente novamente.",
     description:
       "Generic message when the 2FA switch fails without a recognised code",
+  },
+  "workspaces.twoFactorUnenforceError": {
+    message:
+      "Sentimos muito. Não conseguimos remover a exigência de autenticação em duas etapas nesta equipe. Tentar novamente?",
+    description:
+      "Error toast, up until dismissed, when turning the 2FA requirement off fails (Render's wording, w1/216)",
   },
   "workspaces.twoFactorErrorUnavailable": {
     message:
@@ -620,14 +618,6 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
   },
-  "workspaces.googleLoginEnabledToast": {
-    message: "O login com Google agora é exigido em {name}",
-    description: "Toast after an admin turns the Google login requirement on",
-  },
-  "workspaces.googleLoginDisabledToast": {
-    message: "O login com Google não é mais exigido em {name}",
-    description: "Toast after an admin turns the Google login requirement off",
-  },
   "workspaces.googleLoginErrorTitle": {
     message: "Não foi possível alterar a configuração de login com Google",
     description:
@@ -638,6 +628,12 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
       "Não foi possível alterar a configuração de login com Google. Tente novamente.",
     description:
       "Generic message when the Google login switch fails without a recognised code",
+  },
+  "workspaces.googleLoginUnenforceError": {
+    message:
+      "Não foi possível deixar de exigir o login com Google. Tente novamente.",
+    description:
+      "Error toast, up until dismissed, when turning the Google login requirement off fails and the server gave no reason (Render's wording, w1/216)",
   },
   "workspaces.googleLoginErrorUnavailable": {
     message:
@@ -1384,8 +1380,7 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effects list (w3/165): names up to 3 affected resources plus {count} more, Render's warning builder format",
   },
   "workspaces.planEffectOrgLoginEnforcementLead": {
-    message:
-      "A exigência de login no nível da organização será removida.",
+    message: "A exigência de login no nível da organização será removida.",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when dissolving an org that enforces 2FA or Google login",
   },

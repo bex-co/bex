@@ -48,9 +48,10 @@ const startGoogleSignIn = vi.hoisted(() => vi.fn());
 vi.mock("@/features/auth/lib/google-sign-in", () => ({ startGoogleSignIn }));
 
 const toastSuccess = vi.hoisted(() => vi.fn());
+const toastError = vi.hoisted(() => vi.fn());
 const changePlan = vi.fn();
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccess, error: vi.fn() },
+  toast: { success: toastSuccess, error: toastError },
 }));
 
 // `role` is "admin" for every membership the workspace list returns, so the
@@ -138,6 +139,7 @@ beforeEach(() => {
   startGoogleSignIn.mockReset();
   startGoogleSignIn.mockResolvedValue(true);
   toastSuccess.mockReset();
+  toastError.mockReset();
   changePlan.mockReset();
 });
 
@@ -162,7 +164,9 @@ describe("WorkspaceLoginRequirementCard — Google login, admin (w7/m465)", () =
     );
   });
 
-  it("turns the requirement on with its own mutation and says so", async () => {
+  // Render confirms the change by the switch and its notice alone: no
+  // toast either way (w1/216).
+  it("turns the requirement on with its own mutation, without a toast", async () => {
     const user = userEvent.setup();
     await renderCard(<GoogleLoginCard workspace={WORKSPACE} />);
 
@@ -184,14 +188,15 @@ describe("WorkspaceLoginRequirementCard — Google login, admin (w7/m465)", () =
     expect(mutate).toHaveBeenCalledWith({
       variables: { workspaceId: "tea-acme", enabled: true },
     });
+    // Written, the confirmation closes.
     await waitFor(() =>
-      expect(toastSuccess).toHaveBeenCalledWith(
-        "Google login is now required in Acme",
-      ),
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
   });
 
-  it("turns it off from the on state", async () => {
+  it("turns it off from the on state, without a toast", async () => {
     const user = userEvent.setup();
     await renderCard(
       <GoogleLoginCard
@@ -206,12 +211,49 @@ describe("WorkspaceLoginRequirementCard — Google login, admin (w7/m465)", () =
     expect(mutate).toHaveBeenCalledWith({
       variables: { workspaceId: "tea-acme", enabled: false },
     });
-    await waitFor(() =>
-      expect(toastSuccess).toHaveBeenCalledWith(
-        "Google login is no longer required in Acme",
-      ),
-    );
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
   });
+
+  // Turning it off writes at once, so a failure is Render's error toast,
+  // which stays until it is dismissed: the server's message, else Render's
+  // line; nothing shows under the switch (w1/216).
+  it.each([
+    [
+      "the server's message",
+      codedGraphQLError("FORBIDDEN"),
+      "Reworded by the server",
+    ],
+    [
+      "Render's line with no message to relay",
+      new Error("Failed to fetch"),
+      "Couldn't stop enforcing Google sign-in. Try again.",
+    ],
+  ])(
+    "shows %s in Render's error toast when turning it off fails",
+    async (_case, failure, text) => {
+      mutate.mockRejectedValue(failure);
+      const user = userEvent.setup();
+      await renderCard(
+        <GoogleLoginCard
+          workspace={{ ...WORKSPACE, requireGoogleLogin: true }}
+        />,
+      );
+
+      await user.click(screen.getByRole("switch"));
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(text, {
+          duration: Infinity,
+          closeButton: true,
+        }),
+      );
+      expect(toastError).toHaveBeenCalledOnce();
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByRole("switch")).toBeChecked();
+    },
+  );
 
   // The two requirements are separate settings: one being on says nothing
   // about the other.

@@ -15,6 +15,12 @@ import {
  * other refusal is worded as every org action's (`organizationErrorMessage`).
  */
 interface OrganizationLoginRequirementSetting extends LoginRequirementOutcomeCopy {
+  /** The toast once it is written, naming the org. Render's org setting
+   *  toasts too, unlike a workspace's; w1/218 compares the words. */
+  enabledToastKey: string;
+  disabledToastKey: string;
+  /** The alert under the switch when it is refused. */
+  errorTitleKey: string;
   labelKey: string;
   descriptionKey: string;
   confirmTitleKey: string;
@@ -31,8 +37,8 @@ export const ORGANIZATION_LOGIN_REQUIREMENT_SETTINGS: Readonly<
     confirmBodyKey: "organizations.requireTwoFactorConfirm",
     enabledToastKey: "organizations.requireTwoFactorEnabledToast",
     disabledToastKey: "organizations.requireTwoFactorDisabledToast",
-    errorTitleKey: LOGIN_REQUIREMENT_SETTINGS.twoFactor.errorTitleKey,
-    errorKey: LOGIN_REQUIREMENT_SETTINGS.twoFactor.errorKey,
+    errorTitleKey: "workspaces.twoFactorErrorTitle",
+    errorKey: "workspaces.twoFactorError",
     refusals: {
       ...LOGIN_REQUIREMENT_SETTINGS.twoFactor.refusals,
       WORKSPACE_2FA_ADMIN_NOT_ENROLLED: {
@@ -48,8 +54,8 @@ export const ORGANIZATION_LOGIN_REQUIREMENT_SETTINGS: Readonly<
     confirmBodyKey: "organizations.requireGoogleLoginConfirm",
     enabledToastKey: "organizations.requireGoogleLoginEnabledToast",
     disabledToastKey: "organizations.requireGoogleLoginDisabledToast",
-    errorTitleKey: LOGIN_REQUIREMENT_SETTINGS.googleLogin.errorTitleKey,
-    errorKey: LOGIN_REQUIREMENT_SETTINGS.googleLogin.errorKey,
+    errorTitleKey: "workspaces.googleLoginErrorTitle",
+    errorKey: "workspaces.googleLoginError",
     refusals: {
       ...LOGIN_REQUIREMENT_SETTINGS.googleLogin.refusals,
       WORKSPACE_GOOGLE_LOGIN_ADMIN_NOT_SIGNED_IN: {

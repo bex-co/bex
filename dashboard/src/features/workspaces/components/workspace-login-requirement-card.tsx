@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import {
   Card,
   CardContent,
@@ -25,7 +26,6 @@ import {
 import { LoginRequirementCompliance } from "@/features/workspaces/components/login-requirement-compliance";
 import { LoginRequirementImpactList } from "@/features/workspaces/components/login-requirement-impact-list";
 import { LoginRequirementPreconditionDialog } from "@/features/workspaces/components/login-requirement-precondition-dialog";
-import { LoginRequirementRefusalAlert } from "@/features/workspaces/components/login-requirement-refusal-alert";
 import { useWorkspaceLoginRequirementImpact } from "@/features/workspaces/hooks/use-login-requirement-impact";
 import { useOwnLoginRequirement } from "@/features/workspaces/hooks/use-own-login-requirement";
 import { useSetWorkspaceLoginRequirement } from "@/features/workspaces/hooks/use-set-workspace-login-requirement";
@@ -78,7 +78,8 @@ import {
  * each member who would lose access and each API key and SSH key that would
  * stop working, from bex-api's read of the enforcement gate's own checks, as
  * Render's SSO enforcement lists them (w7/m471). Turning it off writes at
- * once, and its refusal shows under the switch.
+ * once, and a failure is Render's error toast, up until dismissed. Neither
+ * way toasts the change once it is written, as on Render (w1/216).
  *
  * While it is enforced, an admin reads Render's notice under the switch
  * (w1/m647): how many members do not meet it, with the list and, for 2FA,
@@ -100,7 +101,7 @@ export function WorkspaceLoginRequirementCard({
 }) {
   const { t } = useTranslations();
   const setting = LOGIN_REQUIREMENT_SETTINGS[requirement];
-  const { setRequired, busy, error } = useSetWorkspaceLoginRequirement(
+  const { setRequired, busy } = useSetWorkspaceLoginRequirement(
     requirement,
     workspace,
   );
@@ -132,6 +133,15 @@ export function WorkspaceLoginRequirementCard({
     }
   };
 
+  // Off: written at once; a refusal is Render's error toast, which stays
+  // until it is dismissed (`autoDismiss: false`).
+  const unenforce = async () => {
+    const refusal = await setRequired(false);
+    if (refusal) {
+      toast.error(refusal.text, { duration: Infinity, closeButton: true });
+    }
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -150,7 +160,7 @@ export function WorkspaceLoginRequirementCard({
           disabled={busy || lockedBy !== null || (belowPro && !required)}
           onCheckedChange={(next) => {
             if (!next) {
-              void setRequired(false);
+              void unenforce();
             } else if (meets === false) {
               setPrecondition(true);
             } else {
@@ -186,13 +196,6 @@ export function WorkspaceLoginRequirementCard({
               </>
             ) : null}
           </p>
-        ) : null}
-        {error && !error.enabling ? (
-          <LoginRequirementRefusalAlert
-            requirement={requirement}
-            title={t(setting.errorTitleKey)}
-            error={error}
-          />
         ) : null}
         {isAdmin ? (
           <>

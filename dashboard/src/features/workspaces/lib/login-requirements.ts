@@ -22,15 +22,11 @@ interface LoginRequirementRefusal {
 }
 
 /**
- * What a switch that writes a login requirement says once its mutation
- * settles: a workspace's (Workspace Settings) or an org's (Org Settings ->
- * Security, w7/m466). Both take the same coded refusals, each in its own
- * words.
+ * How a switch that writes a login requirement words a refusal: a
+ * workspace's (Workspace Settings) or an org's (Org Settings -> Security,
+ * w7/m466). Both take the same coded refusals, each in its own words.
  */
 export interface LoginRequirementOutcomeCopy {
-  enabledToastKey: string;
-  disabledToastKey: string;
-  errorTitleKey: string;
   /** A failure with no recognised code. */
   errorKey: string;
   refusals: Readonly<Record<string, LoginRequirementRefusal>>;
@@ -50,6 +46,9 @@ type LoginRequirementField = "requireTwoFactor" | "requireGoogleLogin";
  * workspace's own switch on.
  */
 interface LoginRequirementSetting extends LoginRequirementOutcomeCopy {
+  /** Render's error toast when turning it off fails (w1/216); turning it on
+   *  or off shows no toast once it is written, as on Render. */
+  errorKey: string;
   /** The settings section's anchor, and the stem of the control's ids. */
   section: string;
   field: LoginRequirementField;
@@ -96,10 +95,7 @@ export const LOGIN_REQUIREMENT_SETTINGS: Readonly<
     descriptionKey: "workspaces.twoFactorDescription",
     switchLabelKey: "workspaces.twoFactorSwitchLabel",
     proPlanOnlyKey: "workspaces.twoFactorProPlanOnly",
-    enabledToastKey: "workspaces.twoFactorEnabledToast",
-    disabledToastKey: "workspaces.twoFactorDisabledToast",
-    errorTitleKey: "workspaces.twoFactorErrorTitle",
-    errorKey: "workspaces.twoFactorError",
+    errorKey: "workspaces.twoFactorUnenforceError",
     blockedTitleKey: "workspaces.twoFactorBlockedTitle",
     blockedBodyKey: "workspaces.twoFactorBlockedBody",
     blockedOrganizationTitleKey: "workspaces.twoFactorBlockedOrganizationTitle",
@@ -136,10 +132,7 @@ export const LOGIN_REQUIREMENT_SETTINGS: Readonly<
     descriptionKey: "workspaces.googleLoginDescription",
     switchLabelKey: "workspaces.googleLoginSwitchLabel",
     proPlanOnlyKey: "workspaces.googleLoginProPlanOnly",
-    enabledToastKey: "workspaces.googleLoginEnabledToast",
-    disabledToastKey: "workspaces.googleLoginDisabledToast",
-    errorTitleKey: "workspaces.googleLoginErrorTitle",
-    errorKey: "workspaces.googleLoginError",
+    errorKey: "workspaces.googleLoginUnenforceError",
     blockedTitleKey: "workspaces.googleLoginBlockedTitle",
     blockedBodyKey: "workspaces.googleLoginBlockedBody",
     blockedOrganizationTitleKey:

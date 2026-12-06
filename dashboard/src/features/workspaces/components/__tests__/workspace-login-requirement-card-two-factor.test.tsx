@@ -67,9 +67,10 @@ vi.mock("@apollo/client/react", async () => {
 });
 
 const toastSuccess = vi.hoisted(() => vi.fn());
+const toastError = vi.hoisted(() => vi.fn());
 const changePlan = vi.fn();
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccess, error: vi.fn() },
+  toast: { success: toastSuccess, error: toastError },
 }));
 
 // `role` is "admin" for every membership the workspace list returns, whatever
@@ -141,6 +142,7 @@ beforeEach(() => {
   mutate.mockReset();
   mutate.mockResolvedValue({ data: {} });
   toastSuccess.mockReset();
+  toastError.mockReset();
   changePlan.mockReset();
 });
 
@@ -170,7 +172,9 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     );
   });
 
-  it("turns the requirement on with the switch and says so", async () => {
+  // Render confirms the change by the switch and its notice alone: no
+  // toast either way (w1/216).
+  it("turns the requirement on with the switch, without a toast", async () => {
     const user = userEvent.setup();
     await renderCard(
       <WorkspaceTwoFactorCard
@@ -193,15 +197,12 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     expect(mutate).toHaveBeenCalledWith({
       variables: { workspaceId: "tea-acme", enabled: true },
     });
-    await waitFor(() =>
-      expect(toastSuccess).toHaveBeenCalledWith(
-        "Two-factor authentication is now required in Acme",
-      ),
-    );
     // Written, the confirmation closes.
     await waitFor(() =>
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   // Render's confirmation stays open while the setting is written, its
@@ -293,7 +294,7 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("turns it off from the on state", async () => {
+  it("turns it off from the on state, without a toast", async () => {
     const user = userEvent.setup();
     await renderCard(
       <WorkspaceTwoFactorCard
@@ -309,11 +310,10 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     expect(mutate).toHaveBeenCalledWith({
       variables: { workspaceId: "tea-acme", enabled: false },
     });
-    await waitFor(() =>
-      expect(toastSuccess).toHaveBeenCalledWith(
-        "Two-factor authentication is no longer required in Acme",
-      ),
-    );
+    // Written: the switch is no longer busy.
+    await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   // The refusals are decided by their codes: the server's wording
@@ -424,26 +424,42 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     );
   });
 
-  // Turning it off writes at once, so its refusal stays under the switch.
-  it("keeps a refusal of turning it off under the switch", async () => {
-    mutate.mockRejectedValue(new Error("Failed to fetch"));
-    const user = userEvent.setup();
-    await renderCard(
-      <WorkspaceTwoFactorCard
-        workspace={{ ...WORKSPACE, requireTwoFactor: true }}
-        onChangePlan={changePlan}
-      />,
-    );
+  // Turning it off writes at once, so a failure is Render's error toast,
+  // which stays until it is dismissed, in Render's apology whatever the
+  // server said or whether it answered; nothing shows under the switch
+  // (w1/216).
+  it.each([
+    ["the server refuses it", codedGraphQLError("FORBIDDEN")],
+    ["the server cannot be reached", new Error("Failed to fetch")],
+  ])(
+    "shows Render's error toast when turning it off fails: %s",
+    async (_case, failure) => {
+      mutate.mockRejectedValue(failure);
+      const user = userEvent.setup();
+      await renderCard(
+        <WorkspaceTwoFactorCard
+          workspace={{ ...WORKSPACE, requireTwoFactor: true }}
+          onChangePlan={changePlan}
+        />,
+      );
 
-    await user.click(screen.getByRole("switch"));
+      await user.click(screen.getByRole("switch"));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Couldn't change the two-factor setting");
-    expect(alert).toHaveTextContent(
-      "Couldn't change the two-factor setting. Try again.",
-    );
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-  });
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(
+          "We're sorry. We weren't able to remove enforced two-factor authentication for this team. Try again?",
+          { duration: Infinity, closeButton: true },
+        ),
+      );
+      expect(toastError).toHaveBeenCalledOnce();
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      // Not written: the switch still shows it on, and can be tried again.
+      expect(screen.getByRole("switch")).toBeChecked();
+      expect(screen.getByRole("switch")).toBeEnabled();
+    },
+  );
 });
 
 // Render's plan table keeps "Enforce 2FA & Google login" to Pro and higher.

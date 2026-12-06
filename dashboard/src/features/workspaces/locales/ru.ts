@@ -536,14 +536,6 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the two-factor card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table, w7/070)",
   },
-  "workspaces.twoFactorEnabledToast": {
-    message: "В {name} теперь требуется двухфакторная аутентификация",
-    description: "Toast after an admin turns the 2FA requirement on",
-  },
-  "workspaces.twoFactorDisabledToast": {
-    message: "В {name} двухфакторная аутентификация больше не требуется",
-    description: "Toast after an admin turns the 2FA requirement off",
-  },
   "workspaces.twoFactorErrorTitle": {
     message: "Не удалось изменить настройку двухфакторной аутентификации",
     description: "Title of the inline error when the 2FA switch is refused",
@@ -553,6 +545,12 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
       "Не удалось изменить настройку двухфакторной аутентификации. Повторите попытку.",
     description:
       "Generic message when the 2FA switch fails without a recognised code",
+  },
+  "workspaces.twoFactorUnenforceError": {
+    message:
+      "Извините, нам не удалось отключить обязательную двухфакторную аутентификацию для этой команды. Повторить попытку?",
+    description:
+      "Error toast, up until dismissed, when turning the 2FA requirement off fails (Render's wording, w1/216)",
   },
   "workspaces.twoFactorErrorUnavailable": {
     message:
@@ -619,14 +617,6 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Notice on the Google login card below the Pro plan, and the refusal for code PLAN_FEATURE_REQUIRED (Render's plan table)",
   },
-  "workspaces.googleLoginEnabledToast": {
-    message: "В {name} теперь требуется вход через Google",
-    description: "Toast after an admin turns the Google login requirement on",
-  },
-  "workspaces.googleLoginDisabledToast": {
-    message: "В {name} вход через Google больше не требуется",
-    description: "Toast after an admin turns the Google login requirement off",
-  },
   "workspaces.googleLoginErrorTitle": {
     message: "Не удалось изменить настройку входа через Google",
     description:
@@ -637,6 +627,12 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
       "Не удалось изменить настройку входа через Google. Повторите попытку.",
     description:
       "Generic message when the Google login switch fails without a recognised code",
+  },
+  "workspaces.googleLoginUnenforceError": {
+    message:
+      "Не удалось отключить обязательный вход через Google. Повторите попытку.",
+    description:
+      "Error toast, up until dismissed, when turning the Google login requirement off fails and the server gave no reason (Render's wording, w1/216)",
   },
   "workspaces.googleLoginErrorUnavailable": {
     message:
@@ -1504,8 +1500,7 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectPitrRetentionLead naming {count} paid Postgres databases",
   },
   "workspaces.planEffectLogsMetricsRetentionLead": {
-    message:
-      "Срок хранения логов и метрик сократится с {from} дн. до {to} дн.",
+    message: "Срок хранения логов и метрик сократится с {from} дн. до {to} дн.",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when log and metrics retention narrows from {from} to {to} days",
   },
