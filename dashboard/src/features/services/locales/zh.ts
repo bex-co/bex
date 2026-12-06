@@ -6405,6 +6405,76 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "环境已保存，部署已开始",
     description: "Toast after save-and-deploy succeeds",
   },
+  "services.envVarsUpdatedService": {
+    message: "已更新此服务的环境变量。",
+    description:
+      "Toast after an Environment save that changed the variables of a service whose type is unknown, Render's fallback; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedWebService": {
+    message: "已更新此 Web 服务的环境变量。",
+    description:
+      "Toast after an Environment save that changed the variables of a web service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedPrivateService": {
+    message: "已更新此私有服务的环境变量。",
+    description:
+      "Toast after an Environment save that changed the variables of a private service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedBackgroundWorker": {
+    message: "已更新此后台工作进程的环境变量。",
+    description:
+      "Toast after an Environment save that changed the variables of a background worker, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedCronJob": {
+    message: "已更新此定时任务的环境变量。",
+    description:
+      "Toast after an Environment save that changed the variables of a cron job, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedStaticSite": {
+    message: "已更新此静态站点的环境变量。",
+    description:
+      "Toast after an Environment save that changed the variables of a static site, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedBuildSource": {
+    message: "已更新此构建源的环境变量。",
+    description:
+      "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedService": {
+    message: "已更新此服务的机密文件。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a service whose type is unknown, Render's fallback; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedWebService": {
+    message: "已更新此 Web 服务的机密文件。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a web service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedPrivateService": {
+    message: "已更新此私有服务的机密文件。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a private service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedBackgroundWorker": {
+    message: "已更新此后台工作进程的机密文件。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a background worker, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedCronJob": {
+    message: "已更新此定时任务的机密文件。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a cron job, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedStaticSite": {
+    message: "已更新此静态站点的机密文件。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a static site, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedBuildSource": {
+    message: "已更新此构建源的机密文件。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
   "services.environmentSavedRefreshFailed": {
     message: "环境已保存，但页面刷新失败。请重新加载以查看最新值和部署状态。",
     description:

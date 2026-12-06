@@ -31,7 +31,6 @@ import { PRIMED_FETCH_POLICY } from "@/common/lib/fetch-policy";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   mutationErrorMessage,
-  refusalSentence,
   relayableReason,
 } from "@/common/lib/graphql-error";
 import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
@@ -44,11 +43,15 @@ import type { EnvVarKey, SecretFileName } from "@/features/services/types";
 import { DeployMode } from "@/graphql/schema-types";
 import {
   startedLocation,
+  targetKind,
   type DeployChoice,
   type DeployChoiceTarget,
+  type TargetKind,
 } from "@/features/services/lib/deploy-choices";
-import { deriveServiceType } from "@/features/services/lib/service-type";
-import type { ServiceTypeKey } from "@/features/services/types";
+import {
+  toastChange,
+  UNTIL_DISMISSED,
+} from "@/features/services/lib/change-toast";
 import type { EnvironmentPatchInput } from "@/features/services/lib/environment-draft";
 import type { OpenStarted } from "@/features/env-groups/hooks/use-open-started";
 import type { en } from "@/i18n";
@@ -198,7 +201,7 @@ export interface LinkChoice {
   triggers: DeployChoice["triggers"];
 }
 
-type ChangedTitle = Record<ServiceTypeKey | "buildSource", keyof typeof en>;
+type ChangedTitle = Record<TargetKind, keyof typeof en>;
 
 /**
  * Render's toast names the kind of service it changed, lowercased (`j` in its
@@ -227,15 +230,8 @@ const CHANGED_TITLE: Record<"true" | "false", ChangedTitle> = {
 };
 
 function changedTitle(linked: boolean, target: DeployChoiceTarget) {
-  return CHANGED_TITLE[`${linked}`][
-    target.kind === "buildSource"
-      ? "buildSource"
-      : deriveServiceType(target.type ?? "")
-  ];
+  return CHANGED_TITLE[`${linked}`][targetKind(target)];
 }
-
-/** Render's warnings stay until dismissed (`autoDismiss: false`). */
-const UNTIL_DISMISSED = { duration: Infinity, closeButton: true } as const;
 
 export interface UseEnvGroupMutationsResult {
   createGroup: (input: CreateEnvGroupInput) => Promise<string | null>;
@@ -410,33 +406,19 @@ export function useEnvGroupMutations(
         // We weren't able to trigger a deploy. <reason>", which opens
         // nothing. The list, read again above, shows the change.
         if (started?.rolloutError != null) {
-          toast.warning(title, {
-            description: t(
-              choice?.triggers === "build"
-                ? "envGroups.buildNotTriggered"
-                : "envGroups.deployNotTriggered",
-              { reason: refusalSentence(started.rolloutError) },
-            ).trim(),
-            ...UNTIL_DISMISSED,
-          });
+          toastChange(t, title, choice?.triggers ?? null, started.rolloutError);
           return true;
         }
         if (!choice) {
           toast.success(title, {
             description: t(
-              linked ? "envGroups.linkChangeNote" : "envGroups.unlinkChangeNote",
+              linked
+                ? "envGroups.linkChangeNote"
+                : "envGroups.unlinkChangeNote",
             ),
           });
         } else {
-          toast.success(title, {
-            description: choice.triggers
-              ? t(
-                  choice.triggers === "build"
-                    ? "envGroups.triggeringBuild"
-                    : "envGroups.triggeringDeploy",
-                )
-              : undefined,
-          });
+          toastChange(t, title, choice.triggers, null);
           const to = startedLocation(
             choice.target,
             serviceId,

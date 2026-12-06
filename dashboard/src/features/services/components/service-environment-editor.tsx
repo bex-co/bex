@@ -173,17 +173,61 @@ import {
   saveChoices,
   saveModeOf,
   startedLocation,
+  targetKind,
   type DeployChoiceStarted,
+  type DeployChoiceTarget,
   type EnvironmentSaveChoice,
   type SaveChoiceTarget,
+  type TargetKind,
 } from "@/features/services/lib/deploy-choices";
+import { toastChange } from "@/features/services/lib/change-toast";
 import { useOpenStarted } from "@/features/env-groups/hooks/use-open-started";
 import { DeployChoiceIcon } from "@/features/services/components/deploy-choice-icon";
 import type { ServiceView } from "@/features/services/types";
 import { isStaticSiteType } from "@/features/services/lib/service-type";
 import { DeployMode } from "@/graphql/schema-types";
+import type { en } from "@/i18n";
 
 type SaveChoice = EnvironmentSaveChoice;
+
+// Render's save toast names what it updated and the kind it updated it for
+// (`Rce` in its `index` chunk, `j` in `evcommon`, w4/793). Render saves each
+// card on its own; bex saves both at once, so a save that changed any
+// variable says variables.
+const UPDATED_TITLE: Record<
+  "envVars" | "secretFiles",
+  Record<TargetKind, keyof typeof en>
+> = {
+  envVars: {
+    web: "services.envVarsUpdatedWebService",
+    private: "services.envVarsUpdatedPrivateService",
+    worker: "services.envVarsUpdatedBackgroundWorker",
+    cron: "services.envVarsUpdatedCronJob",
+    static: "services.envVarsUpdatedStaticSite",
+    unknown: "services.envVarsUpdatedService",
+    buildSource: "services.envVarsUpdatedBuildSource",
+  },
+  secretFiles: {
+    web: "services.secretFilesUpdatedWebService",
+    private: "services.secretFilesUpdatedPrivateService",
+    worker: "services.secretFilesUpdatedBackgroundWorker",
+    cron: "services.secretFilesUpdatedCronJob",
+    static: "services.secretFilesUpdatedStaticSite",
+    unknown: "services.secretFilesUpdatedService",
+    buildSource: "services.secretFilesUpdatedBuildSource",
+  },
+};
+
+function updatedTitle(
+  patch: EnvironmentPatchInput,
+  target: DeployChoiceTarget | undefined,
+) {
+  const what =
+    patch.envVars.length === 0 && patch.secretFiles.length > 0
+      ? "secretFiles"
+      : "envVars";
+  return UPDATED_TITLE[what][target ? targetKind(target) : "unknown"];
+}
 
 // Spelled out rather than assembled from the kind, so every key is greppable
 // and a new RefusalKind fails to compile instead of rendering its own key.
@@ -260,14 +304,6 @@ export function ServiceEnvironmentEditor({
   const revealFile = useRevealSecretFile(serviceId);
   const { save, saving } = useEnvironmentDraftSave();
   const { t } = useTranslations();
-  // The rebuild's outcome toasts as a Manual Deploy's did: a rebuild that did
-  // not start keeps the save and says why (w4/347).
-  const rebuild = async (patch: EnvironmentPatchInput) => {
-    const result = await save(serviceId, patch, "rebuild");
-    if (result.rolledOut) toast.success(t("services.triggerDeploySuccess"));
-    else toast.error(result.rolloutError ?? t("services.triggerDeployError"));
-    return result;
-  };
 
   return (
     <EnvironmentEditor
@@ -326,36 +362,26 @@ export function ServiceEnvironmentEditor({
       revealFile={revealFile}
       saving={saving}
       save={async (patch, choice) => {
-        if (choice === "rebuild") {
-          // One call saves and rebuilds, so the deploy reads as a
-          // configuration change (w4/347). It always rebuilds once.
-          const { refreshFailed, rolledOut, deployId } = await rebuild(patch);
-          return {
-            affectedServiceIds: [serviceId],
-            rolloutFailed: !rolledOut,
-            refreshFailed,
-            started: { deployId },
-          };
-        }
-        const { refreshFailed, rolledOut, deployId } = await save(
+        // A rebuild saves and rebuilds in one call, so the deploy reads as a
+        // configuration change (w4/347). It always rebuilds once.
+        const { refreshFailed, rolledOut, rolloutError, deployId } = await save(
           serviceId,
           patch,
-          choice === "deploy" ? "deploy" : "save_only",
+          choice === "only" ? "save_only" : choice,
         );
-        // A deploying save that changed nothing rolls nothing out; saying a
-        // deployment started would be false (w4/216).
         return {
-          affectedServiceIds:
-            choice === "deploy" && rolledOut ? [serviceId] : [],
+          // A deploying save that changed nothing rolls nothing out; saying a
+          // deploy started would be false (w4/216).
+          rolledOut,
+          // A rebuild that did not start, or a deploy that a suspend landing
+          // first kept from starting, keeps the save and says why (w4/793).
+          rolloutFailed:
+            choice === "rebuild" ? !rolledOut : rolloutError != null,
+          rolloutError,
           refreshFailed,
           started: { deployId },
         };
       }}
-      // Only a rebuild reports a failed rollout. Its retry re-sends an empty
-      // rebuild patch, as an environment group's does, keeping the cause.
-      retryRollout={async () =>
-        (await rebuild({ envVars: [], secretFiles: [] })).rolledOut
-      }
     />
   );
 }
@@ -403,9 +429,14 @@ export interface EnvironmentEditorProps {
     choice: SaveChoice,
     baseRevision: string | undefined,
   ) => Promise<{
+    /** An environment group's: the services whose deploy started. */
     affectedServiceIds?: readonly string[];
     failedServiceIds?: readonly string[];
+    /** A service's or build source's: the deploy or build it asked for started. */
+    rolledOut?: boolean | null;
     rolloutFailed?: boolean;
+    /** Why bex-api did not start it, when it gave a reason (w4/793). */
+    rolloutError?: string | null;
     refreshFailed?: boolean;
     /**
      * The deploy or build the save started, which the page then opens as
@@ -413,7 +444,12 @@ export interface EnvironmentEditorProps {
      */
     started?: DeployChoiceStarted;
   }>;
-  retryRollout: (choice: Exclude<SaveChoice, "only">) => Promise<boolean>;
+  /**
+   * An environment group's: a save whose deploys did not all start offers to
+   * start them again. Render offers none after a service's or build source's
+   * save, only its warning (w4/793).
+   */
+  retryRollout?: (choice: Exclude<SaveChoice, "only">) => Promise<boolean>;
   saving: boolean;
   generateOnServer?: boolean;
   /** Override section copy when the editor is hosted outside a service (w4/067). */
@@ -1072,11 +1108,28 @@ export function EnvironmentEditor({
       toast.warning(t("services.environmentSavedRefreshFailed"));
     }
     const rolloutFailed =
-      result.rolloutFailed || Boolean(result.failedServiceIds?.length);
-    if (choice !== "only" && rolloutFailed) {
+      choice !== "only" &&
+      Boolean(result.rolloutFailed || result.failedServiceIds?.length);
+    if (saveTarget?.kind !== "envGroup") {
+      // Render's toast (`Rce`): what was updated for this kind, then what
+      // the choice started, or a warning kept until dismissed when bex-api
+      // refused it. Render offers no retry (w4/793).
+      const title = t(updatedTitle(patch, saveTarget));
+      const triggers =
+        choices.find((option) => option.id === mode)?.triggers ?? null;
+      if (rolloutFailed) {
+        toastChange(t, title, triggers, result.rolloutError ?? "");
+      } else if (!result.refreshFailed) {
+        toastChange(t, title, result.rolledOut ? triggers : null, null);
+      }
+      return;
+    }
+    if (rolloutFailed && retryRollout) {
       setPendingChoice(choice);
       return;
     }
+    // An environment group's save keeps bex's own words and its retry until
+    // w4/801 gives it Render's.
     if (choice !== "rebuild" && !result.refreshFailed) {
       const deployed =
         choice === "deploy" && Boolean(result.affectedServiceIds?.length);
@@ -1090,7 +1143,7 @@ export function EnvironmentEditor({
   }
 
   async function retryDeploy() {
-    if (!pendingChoice || createDenied) return;
+    if (!pendingChoice || createDenied || !retryRollout) return;
     // retryRollout may reject (e.g. a dropped connection); say so and keep
     // the retry button in place.
     try {

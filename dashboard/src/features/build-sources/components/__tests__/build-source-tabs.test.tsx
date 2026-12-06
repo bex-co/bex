@@ -37,6 +37,7 @@ const envSaveMock = vi.hoisted(() =>
   vi.fn(async () => ({
     refreshFailed: false,
     rolledOut: false,
+    rolloutError: null as string | null,
     buildId: null as string | null,
   })),
 );
@@ -45,6 +46,7 @@ const revealEnvMock = vi.hoisted(() => vi.fn(async () => "secret-val"));
 const downloadTextFile = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastWarning = vi.hoisted(() => vi.fn());
+const toastError = vi.hoisted(() => vi.fn());
 const envGroupUnlinkMock = vi.hoisted(() => vi.fn(async () => true));
 // The workspace's groups still loading (w1/210).
 const envGroupsLoading = vi.hoisted(() => ({ on: false }));
@@ -59,7 +61,7 @@ const graphQLMutate = vi.hoisted(() =>
 
 vi.mock("@/common/lib/download-file", () => ({ downloadTextFile }));
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccess, error: vi.fn(), warning: toastWarning },
+  toast: { success: toastSuccess, error: toastError, warning: toastWarning },
 }));
 vi.mock("@apollo/client/react", () => ({
   useApolloClient: () => ({
@@ -437,14 +439,16 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
   });
 
   // w1/m700: "Save only" saves and starts nothing; "Save and rebuild" saves
-  // and starts one build in the same call, and says so.
+  // and starts one build in the same call, and says so in Render's words
+  // (`Rce`, w4/793).
   it.each([
-    ["Save only", "save_only", false],
-    ["Save and rebuild", "rebuild", true],
-  ])("%s saves with %s", async (choice, mode, builds) => {
+    ["Save only", "save_only", false, undefined],
+    ["Save and rebuild", "rebuild", true, "Triggering a build."],
+  ])("%s saves with %s", async (choice, mode, builds, description) => {
     envSaveMock.mockResolvedValueOnce({
       refreshFailed: false,
       rolledOut: builds,
+      rolloutError: null,
       buildId: null,
     });
     const user = userEvent.setup();
@@ -465,11 +469,54 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       { envVars: [{ key: "API_TOKEN", value: "fake-token" }], secretFiles: [] },
       mode,
     );
-    if (builds) {
-      expect(toastSuccess).toHaveBeenCalledWith("Build triggered");
-    } else {
-      expect(toastSuccess).not.toHaveBeenCalledWith("Build triggered");
-    }
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Updated environment variables for this build source.",
+      { description },
+    );
+  });
+
+  // w4/793: a build the server refused after the save stood reads as
+  // Render's warning, kept until dismissed, with no retry beside the editor.
+  it("warns that Save and rebuild saved but started no build", async () => {
+    envSaveMock.mockResolvedValueOnce({
+      refreshFailed: false,
+      rolledOut: false,
+      rolloutError: "workspace billing enforcement is active",
+      buildId: null,
+    });
+    const user = userEvent.setup();
+    renderTab(<BuildSourceEnvironmentTab />);
+    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    await replaceSavedValue(
+      user,
+      screen.getByRole("textbox", { name: "Value for API_TOKEN" }),
+      "fake-token",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Environment save options" }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Save and rebuild" }),
+    );
+    await waitFor(() =>
+      expect(toastWarning).toHaveBeenCalledWith(
+        "Updated environment variables for this build source.",
+        {
+          description:
+            "We weren't able to trigger a build. Workspace billing enforcement is active",
+          duration: Infinity,
+          closeButton: true,
+        },
+      ),
+    );
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("button", { name: /^Edit$/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Retry rollout" }),
+    ).not.toBeInTheDocument();
   });
 
   // w1/208: Render's build source "Save and rebuild" opens the build it
@@ -490,6 +537,7 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
       envSaveMock.mockResolvedValueOnce({
         refreshFailed: false,
         rolledOut: builds,
+        rolloutError: null,
         buildId,
       });
       const user = userEvent.setup();

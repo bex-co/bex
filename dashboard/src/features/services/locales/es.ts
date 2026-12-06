@@ -6683,6 +6683,80 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Entorno guardado y despliegue iniciado",
     description: "Toast after save-and-deploy succeeds",
   },
+  "services.envVarsUpdatedService": {
+    message: "Se actualizaron las variables de entorno de este servicio.",
+    description:
+      "Toast after an Environment save that changed the variables of a service whose type is unknown, Render's fallback; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedWebService": {
+    message: "Se actualizaron las variables de entorno de este Web Service.",
+    description:
+      "Toast after an Environment save that changed the variables of a web service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedPrivateService": {
+    message:
+      "Se actualizaron las variables de entorno de este Private Service.",
+    description:
+      "Toast after an Environment save that changed the variables of a private service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedBackgroundWorker": {
+    message:
+      "Se actualizaron las variables de entorno de este Background Worker.",
+    description:
+      "Toast after an Environment save that changed the variables of a background worker, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedCronJob": {
+    message: "Se actualizaron las variables de entorno de este Cron Job.",
+    description:
+      "Toast after an Environment save that changed the variables of a cron job, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedStaticSite": {
+    message: "Se actualizaron las variables de entorno de este Static Site.",
+    description:
+      "Toast after an Environment save that changed the variables of a static site, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedBuildSource": {
+    message:
+      "Se actualizaron las variables de entorno de esta fuente de compilación.",
+    description:
+      "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedService": {
+    message: "Se actualizaron los archivos secretos de este servicio.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a service whose type is unknown, Render's fallback; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedWebService": {
+    message: "Se actualizaron los archivos secretos de este Web Service.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a web service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedPrivateService": {
+    message: "Se actualizaron los archivos secretos de este Private Service.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a private service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedBackgroundWorker": {
+    message: "Se actualizaron los archivos secretos de este Background Worker.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a background worker, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedCronJob": {
+    message: "Se actualizaron los archivos secretos de este Cron Job.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a cron job, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedStaticSite": {
+    message: "Se actualizaron los archivos secretos de este Static Site.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a static site, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedBuildSource": {
+    message:
+      "Se actualizaron los archivos secretos de esta fuente de compilación.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
   "services.environmentSavedRefreshFailed": {
     message:
       "Entorno guardado, pero esta página no pudo actualizarse. Recárgala para comprobar los valores más recientes y el estado del despliegue.",

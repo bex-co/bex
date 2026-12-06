@@ -2,10 +2,11 @@ import { DeployMode } from "@/graphql/schema-types";
 import type en from "@/features/services/locales/en";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import {
+  deriveServiceType,
   isCronType,
   isStaticSiteType,
 } from "@/features/services/lib/service-type";
-import type { ServiceView } from "@/features/services/types";
+import type { ServiceTypeKey, ServiceView } from "@/features/services/types";
 
 /**
  * Render's apply choices for a change that reaches a service's release: the
@@ -53,6 +54,19 @@ export type DeployChoiceTarget =
         | "suspended"
       >
     >);
+
+export type TargetKind = ServiceTypeKey | "buildSource";
+
+/**
+ * The kind Render's toasts name the target by, lowercased (`j` in its
+ * `evcommon` chunk): "web service", "cron job", "build source", and "service"
+ * for a type it has no name for (w4/773, w4/793).
+ */
+export function targetKind(target: DeployChoiceTarget): TargetKind {
+  return target.kind === "buildSource"
+    ? "buildSource"
+    : deriveServiceType(target.type ?? "");
+}
 
 const LABELS: Record<
   DeployChoiceVerb,

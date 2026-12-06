@@ -6684,6 +6684,76 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Окружение сохранено, деплой запущен",
     description: "Toast after save-and-deploy succeeds",
   },
+  "services.envVarsUpdatedService": {
+    message: "Переменные окружения этого сервиса обновлены.",
+    description:
+      "Toast after an Environment save that changed the variables of a service whose type is unknown, Render's fallback; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedWebService": {
+    message: "Переменные окружения этого Web Service обновлены.",
+    description:
+      "Toast after an Environment save that changed the variables of a web service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedPrivateService": {
+    message: "Переменные окружения этого Private Service обновлены.",
+    description:
+      "Toast after an Environment save that changed the variables of a private service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedBackgroundWorker": {
+    message: "Переменные окружения этого Background Worker обновлены.",
+    description:
+      "Toast after an Environment save that changed the variables of a background worker, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedCronJob": {
+    message: "Переменные окружения этого Cron Job обновлены.",
+    description:
+      "Toast after an Environment save that changed the variables of a cron job, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedStaticSite": {
+    message: "Переменные окружения этого Static Site обновлены.",
+    description:
+      "Toast after an Environment save that changed the variables of a static site, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedBuildSource": {
+    message: "Переменные окружения этого источника сборки обновлены.",
+    description:
+      "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedService": {
+    message: "Секретные файлы этого сервиса обновлены.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a service whose type is unknown, Render's fallback; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedWebService": {
+    message: "Секретные файлы этого Web Service обновлены.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a web service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedPrivateService": {
+    message: "Секретные файлы этого Private Service обновлены.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a private service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedBackgroundWorker": {
+    message: "Секретные файлы этого Background Worker обновлены.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a background worker, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedCronJob": {
+    message: "Секретные файлы этого Cron Job обновлены.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a cron job, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedStaticSite": {
+    message: "Секретные файлы этого Static Site обновлены.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a static site, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedBuildSource": {
+    message: "Секретные файлы этого источника сборки обновлены.",
+    description:
+      "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
   "services.environmentSavedRefreshFailed": {
     message:
       "Окружение сохранено, но не удалось обновить страницу. Перезагрузите её, чтобы проверить актуальные значения и статус деплоя.",

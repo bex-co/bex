@@ -1,6 +1,5 @@
 import { useEffect, useMemo } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { toast } from "sonner";
 import { Badge } from "@/common/components/ui/badge";
 import {
   Card,
@@ -42,7 +41,6 @@ import {
 import { EnvironmentEditor } from "@/features/services/components/service-environment-editor";
 import { useEnvVarKeys } from "@/features/services/hooks/use-env-vars";
 import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environment-draft-save";
-import type { EnvironmentPatchInput } from "@/features/services/lib/environment-draft";
 import { useSecretFileNames } from "@/features/services/hooks/use-secret-files";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import { SECRET_FILES_DESCRIPTION } from "@/features/services/lib/service-type";
@@ -112,15 +110,6 @@ function GitBuildSourceEnvironment({
   const revealEnv = useRevealBuildSourceEnvVar(buildSourceId);
   const revealFile = useRevealBuildSourceSecretFile(buildSourceId);
   const { save, saving } = useEnvironmentDraftSave();
-  // "Save and rebuild" saves and starts one build in one call; a build that
-  // did not start keeps the save and says why, as a service's rebuild does.
-  const rebuild = async (patch: EnvironmentPatchInput) => {
-    const result = await save(buildSourceId, patch, "rebuild");
-    if (result.rolledOut) toast.success(t("buildSources.triggerBuildSuccess"));
-    else
-      toast.error(result.rolloutError ?? t("buildSources.triggerBuildError"));
-    return result;
-  };
 
   return (
     <div data-region="build-environment" className="space-y-6">
@@ -175,27 +164,21 @@ function GitBuildSourceEnvironment({
         revealEnv={revealEnv}
         revealFile={revealFile}
         saving={saving}
+        // "Save and rebuild" saves and starts one build in one call; a build
+        // that did not start keeps the save and says why, as a service's
+        // rebuild does (w4/793).
         save={async (patch, choice) => {
-          if (choice === "rebuild") {
-            const { refreshFailed, rolledOut, buildId } = await rebuild(patch);
-            return {
-              rolloutFailed: !rolledOut,
-              refreshFailed,
-              started: { buildId },
-            };
-          }
-          const { refreshFailed } = await save(
-            buildSourceId,
-            patch,
-            "save_only",
-          );
-          return { affectedServiceIds: [], refreshFailed };
+          const rebuild = choice === "rebuild";
+          const { refreshFailed, rolledOut, rolloutError, buildId } =
+            await save(buildSourceId, patch, rebuild ? "rebuild" : "save_only");
+          return {
+            rolledOut,
+            rolloutFailed: rebuild && !rolledOut,
+            rolloutError,
+            refreshFailed,
+            started: { buildId },
+          };
         }}
-        // Only "Save and rebuild" reports a build that did not start. Its
-        // retry re-sends an empty rebuild patch, as a service's does.
-        retryRollout={async () =>
-          (await rebuild({ envVars: [], secretFiles: [] })).rolledOut
-        }
       />
 
       <BuildSourceEnvGroupsPanel

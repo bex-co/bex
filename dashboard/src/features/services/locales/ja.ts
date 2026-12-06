@@ -6578,6 +6578,76 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "環境を保存し、デプロイを開始しました",
     description: "Toast after save-and-deploy succeeds",
   },
+  "services.envVarsUpdatedService": {
+    message: "このサービスの環境変数を更新しました。",
+    description:
+      "Toast after an Environment save that changed the variables of a service whose type is unknown, Render's fallback; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedWebService": {
+    message: "この Web Service の環境変数を更新しました。",
+    description:
+      "Toast after an Environment save that changed the variables of a web service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedPrivateService": {
+    message: "この Private Service の環境変数を更新しました。",
+    description:
+      "Toast after an Environment save that changed the variables of a private service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedBackgroundWorker": {
+    message: "この Background Worker の環境変数を更新しました。",
+    description:
+      "Toast after an Environment save that changed the variables of a background worker, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedCronJob": {
+    message: "この Cron Job の環境変数を更新しました。",
+    description:
+      "Toast after an Environment save that changed the variables of a cron job, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedStaticSite": {
+    message: "この Static Site の環境変数を更新しました。",
+    description:
+      "Toast after an Environment save that changed the variables of a static site, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedBuildSource": {
+    message: "このビルドソースの環境変数を更新しました。",
+    description:
+      "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedService": {
+    message: "このサービスのシークレットファイルを更新しました。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a service whose type is unknown, Render's fallback; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedWebService": {
+    message: "この Web Service のシークレットファイルを更新しました。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a web service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedPrivateService": {
+    message: "この Private Service のシークレットファイルを更新しました。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a private service, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedBackgroundWorker": {
+    message: "この Background Worker のシークレットファイルを更新しました。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a background worker, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedCronJob": {
+    message: "この Cron Job のシークレットファイルを更新しました。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a cron job, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedStaticSite": {
+    message: "この Static Site のシークレットファイルを更新しました。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a static site, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.secretFilesUpdatedBuildSource": {
+    message: "このビルドソースのシークレットファイルを更新しました。",
+    description:
+      "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
   "services.environmentSavedRefreshFailed": {
     message:
       "環境を保存しましたが、このページを更新できませんでした。最新の値とデプロイの状態を確認するには、再読み込みしてください。",

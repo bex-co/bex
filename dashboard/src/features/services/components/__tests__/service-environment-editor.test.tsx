@@ -492,16 +492,14 @@ describe("ServiceEnvironmentEditor", () => {
   });
 
   // w4/216: a deploying save that changed nothing returns rolledOut: false
-  // and starts no release, but the toast said a deployment had started.
+  // and starts no release, but the toast said a deployment had started. The
+  // toast is Render's (w4/793): "Triggering a deploy." only when one started.
   it.each([
-    [
-      false,
-      "Environment saved without a deploy. Use a standard deploy to apply any pending changes.",
-    ],
-    [true, "Environment saved and deployment started"],
+    [false, undefined],
+    [true, "Triggering a deploy."],
   ])(
     "Save and deploy with rolledOut %s reports what happened",
-    async (rolledOut, message) => {
+    async (rolledOut, description) => {
       save.mockResolvedValue({
         envVarKeys: [],
         secretFileNames: [],
@@ -516,12 +514,17 @@ describe("ServiceEnvironmentEditor", () => {
         "same",
       );
       await user.click(screen.getByRole("button", { name: "Save and deploy" }));
-      await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith(message));
+      await waitFor(() =>
+        expect(toastSuccess).toHaveBeenCalledWith(
+          "Updated environment variables for this web service.",
+          { description },
+        ),
+      );
       expect(trigger).not.toHaveBeenCalled();
     },
   );
 
-  it("explains deferred application after Save only without starting a deploy", async () => {
+  it("says what Save only updated, as Render does, without starting a deploy", async () => {
     const user = userEvent.setup();
     renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
@@ -539,7 +542,8 @@ describe("ServiceEnvironmentEditor", () => {
 
     await waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(
-        "Environment saved without a deploy. Use a standard deploy to apply any pending changes.",
+        "Updated environment variables for this web service.",
+        { description: undefined },
       ),
     );
     expect(save).toHaveBeenCalledWith(
@@ -879,74 +883,63 @@ describe("ServiceEnvironmentEditor", () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save.mock.calls[0][2]).toBe("rebuild");
     expect(trigger).not.toHaveBeenCalled();
-    expect(toastSuccess).toHaveBeenCalledWith("Deploy triggered.");
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Updated environment variables for this web service.",
+      { description: "Triggering a deploy." },
+    );
     expect(
       screen.queryByText("Configuration saved; rollout incomplete"),
     ).not.toBeInTheDocument();
   });
 
-  it("says a rebuild did not start in its own words when the server gives none, and survives a failing retry", async () => {
-    save
-      .mockResolvedValueOnce({
-        envVarKeys: [],
-        secretFileNames: [],
-        rolledOut: false,
-        rolloutError: null,
-      })
-      .mockRejectedValueOnce(new Error("Failed to fetch"));
-    const user = userEvent.setup();
-    renderEditor({ service: REPO_SERVICE });
-    await rebuildSave(user);
-
-    expect(
-      await screen.findByText("Configuration saved; rollout incomplete"),
-    ).toBeInTheDocument();
-    expect(toastError).toHaveBeenCalledWith("Couldn't trigger deploy.");
-    toastError.mockClear();
-    await user.click(screen.getByRole("button", { name: "Retry rollout" }));
-    await waitFor(() => expect(toastError).toHaveBeenCalled());
-    expect(
-      screen.getByText("Configuration saved; rollout incomplete"),
-    ).toBeInTheDocument();
-  });
-
-  it("keeps a saved rebuild whose rollout did not start, says why, and retries the rebuild", async () => {
-    save
-      .mockResolvedValueOnce({
-        envVarKeys: [],
-        secretFileNames: [],
-        rolledOut: false,
-        rolloutError: "billing is suspended for this workspace",
-      })
-      .mockResolvedValueOnce({
-        envVarKeys: [],
-        secretFileNames: [],
-        rolledOut: true,
-      });
-    const user = userEvent.setup();
-    renderEditor({ service: REPO_SERVICE });
-    await rebuildSave(user);
-
-    expect(
-      await screen.findByText("Configuration saved; rollout incomplete"),
-    ).toBeInTheDocument();
-    expect(toastError).toHaveBeenCalledWith(
+  // w4/793: Render's save whose deploy was refused re-reads the variables,
+  // leaves Edit, and warns until dismissed: "Updated environment variables
+  // for this web service. We weren't able to trigger a deploy. <reason>". It
+  // offers no retry, so bex's retry banner is gone from a service's save.
+  it.each([
+    [
+      "the server's reason",
       "billing is suspended for this workspace",
-    );
-    await user.click(screen.getByRole("button", { name: "Retry rollout" }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-    // The retry writes nothing new and rebuilds with the same cause.
-    expect(save.mock.calls[1].slice(1)).toEqual([
-      { envVars: [], secretFiles: [] },
-      "rebuild",
-    ]);
-    expect(trigger).not.toHaveBeenCalled();
-    await waitFor(() =>
+      "We weren't able to trigger a deploy. Billing is suspended for this workspace",
+    ],
+    [
+      "no reason when the server gives none",
+      null,
+      "We weren't able to trigger a deploy.",
+    ],
+  ])(
+    "keeps a saved rebuild whose rollout did not start and warns with %s",
+    async (_case, rolloutError, description) => {
+      save.mockResolvedValueOnce({
+        envVarKeys: [],
+        secretFileNames: [],
+        rolledOut: false,
+        rolloutError,
+      });
+      const user = userEvent.setup();
+      renderEditor({ service: REPO_SERVICE });
+      await rebuildSave(user);
+
+      await waitFor(() =>
+        expect(toastWarning).toHaveBeenCalledWith(
+          "Updated environment variables for this web service.",
+          { description, duration: Infinity, closeButton: true },
+        ),
+      );
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(toastError).not.toHaveBeenCalled();
+      // The save stood: the editor is back in its read view, with no retry.
+      expect(await screen.findByRole("button", { name: "Edit" })).toBeEnabled();
       expect(
         screen.queryByText("Configuration saved; rollout incomplete"),
-      ).not.toBeInTheDocument(),
-    );
-  });
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Retry rollout" }),
+      ).not.toBeInTheDocument();
+      expect(save).toHaveBeenCalledOnce();
+      expect(trigger).not.toHaveBeenCalled();
+    },
+  );
 
   it("disables Edit with a role reason for a contributor without can_create", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
@@ -2795,7 +2788,7 @@ describe("ServiceEnvironmentEditor opens what a save started (w1/208)", () => {
     await stays(router);
   });
 
-  it("stays when the rebuild was refused, and offers the retry", async () => {
+  it("stays when the rebuild was refused, and warns why", async () => {
     save.mockResolvedValue({
       envVarKeys: [],
       secretFileNames: [],
@@ -2806,8 +2799,14 @@ describe("ServiceEnvironmentEditor opens what a save started (w1/208)", () => {
     const user = userEvent.setup();
     const { router } = renderEditor({ service: REPO_SERVICE });
     await saveWith(user, "Save, rebuild, and deploy");
-    expect(toastError).toHaveBeenCalledWith(
-      "Billing is suspended for this workspace.",
+    await waitFor(() =>
+      expect(toastWarning).toHaveBeenCalledWith(
+        "Updated environment variables for this web service.",
+        expect.objectContaining({
+          description:
+            "We weren't able to trigger a deploy. Billing is suspended for this workspace.",
+        }),
+      ),
     );
     await stays(router);
   });
@@ -2844,6 +2843,193 @@ describe("ServiceEnvironmentEditor opens what a save started (w1/208)", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(router.state.location.pathname).toBe("/elsewhere");
+  });
+});
+
+// w4/793: Render's Environment save (`Rce` in its `index` chunk, read
+// 2026-12-06) toasts "Updated <environment variables|secret files> for this
+// <kind>.", then "Triggering a <deploy|build>." when the choice's label says
+// deploy or rebuild (`bt`). When the deploy was refused it warns, until
+// dismissed, "We weren't able to trigger a <deploy|build>. <reason>",
+// "deploy" when the label names neither.
+describe("ServiceEnvironmentEditor in Render's save toast (w4/793)", () => {
+  function answer(
+    rolloutError: string | null = null,
+    refuse: string | null = null,
+  ) {
+    save.mockImplementation(async (_id: string, _patch: unknown, mode) => ({
+      envVarKeys: [],
+      secretFileNames: [],
+      rolledOut: mode !== "save_only" && mode !== refuse,
+      rolloutError: mode === refuse ? rolloutError : null,
+      deployId: null,
+    }));
+  }
+  async function editValue(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSavedValue(
+      user,
+      screen.getAllByRole("textbox", { name: /Value for / })[0],
+      "replacement",
+    );
+  }
+  async function pick(
+    user: ReturnType<typeof userEvent.setup>,
+    choice: string,
+  ) {
+    await user.click(
+      screen.getByRole("button", { name: "Environment save options" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: choice }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  }
+
+  it.each<[string, string, EditorService, string | undefined]>([
+    [
+      "Updated environment variables for this web service.",
+      "Save, rebuild, and deploy",
+      REPO_SERVICE,
+      "Triggering a deploy.",
+    ],
+    [
+      "Updated environment variables for this private service.",
+      "Save and deploy",
+      { ...IMAGE_SERVICE, type: "private_service" },
+      "Triggering a deploy.",
+    ],
+    [
+      "Updated environment variables for this background worker.",
+      "Save only",
+      { ...REPO_SERVICE, type: "background_worker" },
+      undefined,
+    ],
+    [
+      "Updated environment variables for this cron job.",
+      "Save, rebuild, and apply on next run",
+      { ...REPO_SERVICE, type: "cron_job" },
+      "Triggering a build.",
+    ],
+    // "Save and apply on next run" names neither a deploy nor a build.
+    [
+      "Updated environment variables for this cron job.",
+      "Save and apply on next run",
+      { ...REPO_SERVICE, type: "cron_job" },
+      undefined,
+    ],
+    [
+      "Updated environment variables for this static site.",
+      "Save and deploy",
+      { ...REPO_SERVICE, type: "static_site" },
+      "Triggering a deploy.",
+    ],
+  ])("reads %s after %s", async (title, choice, service, description) => {
+    answer();
+    const user = userEvent.setup();
+    renderEditor({ service });
+    await editValue(user);
+    await pick(user, choice);
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(title, { description }),
+    );
+    expect(toastWarning).not.toHaveBeenCalled();
+  });
+
+  // Render's fallback for a kind it has no name for; bex's editor has no
+  // kind until the service's read is in, and then offers one plain Save.
+  it("names a service whose kind is not known yet", async () => {
+    answer();
+    const user = userEvent.setup();
+    renderEditor({ service: null });
+    await editValue(user);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Updated environment variables for this service.",
+        { description: undefined },
+      ),
+    );
+  });
+
+  // Render saves each card on its own. bex saves both at once, so only a save
+  // that changed no variable says secret files.
+  it("says secret files when only the secret files changed", async () => {
+    answer();
+    const user = userEvent.setup();
+    renderEditor({ service: IMAGE_SERVICE });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete secret file token.txt" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Updated secret files for this web service.",
+        { description: "Triggering a deploy." },
+      ),
+    );
+  });
+
+  it("says environment variables when both changed", async () => {
+    answer();
+    const user = userEvent.setup();
+    renderEditor({ service: IMAGE_SERVICE });
+    await editValue(user);
+    await user.click(
+      screen.getByRole("button", { name: "Delete secret file token.txt" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Updated environment variables for this web service.",
+        { description: "Triggering a deploy." },
+      ),
+    );
+  });
+
+  it.each<[string, EditorService, string, string, string]>([
+    [
+      "a cron job's refused rebuild",
+      { ...REPO_SERVICE, type: "cron_job" },
+      "Save, rebuild, and apply on next run",
+      "rebuild",
+      "Updated environment variables for this cron job.\nWe weren't able to trigger a build. Pipeline minutes are spent",
+    ],
+    // A suspend that lands after the page read keeps a deploying save from
+    // deploying; bex-api says why beside the save it kept.
+    [
+      "a web service's refused deploy",
+      IMAGE_SERVICE,
+      "Save and deploy",
+      "deploy",
+      "Updated environment variables for this web service.\nWe weren't able to trigger a deploy. Pipeline minutes are spent",
+    ],
+    // A refused "Save and apply on next run" says deploy, as Render's `C ??
+    // "deploy"` does.
+    [
+      "a cron job's refused apply",
+      { ...IMAGE_SERVICE, type: "cron_job" },
+      "Save and apply on next run",
+      "deploy",
+      "Updated environment variables for this cron job.\nWe weren't able to trigger a deploy. Pipeline minutes are spent",
+    ],
+  ])("warns after %s", async (_case, service, choice, mode, expected) => {
+    answer("pipeline minutes are spent", mode);
+    const user = userEvent.setup();
+    renderEditor({ service });
+    await editValue(user);
+    await pick(user, choice);
+    const [title, description] = expected.split("\n");
+    await waitFor(() =>
+      expect(toastWarning).toHaveBeenCalledWith(title, {
+        description,
+        duration: Infinity,
+        closeButton: true,
+      }),
+    );
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Retry rollout" }),
+    ).not.toBeInTheDocument();
   });
 });
 
