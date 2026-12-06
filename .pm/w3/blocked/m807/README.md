@@ -1,6 +1,6 @@
 # w3 · m807 — Suspending a sandbox with up to 10 GiB written finishes within the 60 seconds `sandboxes suspend --wait` waits
 
-**Worker:** worker3 **Goal:** `bex sandboxes suspend <id> --wait` (Render CLI's and SDKs' 60-second wait) exits 0 on production for sandboxes with up to 10 GiB written (replacing the ~47.6 s at 1 GiB / ~117 s at 4 GiB rootfs-commit bottleneck), while preserving filesystem durability on resume, tenant isolation in `opensandbox-snapshot`, and Render status semantics across REST, GraphQL, MCP and the CLI. **Status:** todo (t001–t002 done)
+**Worker:** worker3 **Goal:** `bex sandboxes suspend <id> --wait` (Render CLI's and SDKs' 60-second wait) exits 0 on production for sandboxes with up to 10 GiB written (replacing the ~47.6 s at 1 GiB / ~117 s at 4 GiB rootfs-commit bottleneck), while preserving filesystem durability on resume, tenant isolation in `opensandbox-snapshot`, and Render status semantics across REST, GraphQL, MCP and the CLI. **Status:** blocked (t001–t002 done; t003 waiting for production deploy carrying `5cef19d592`)
 
 ## Tasks (in order)
 
@@ -33,8 +33,8 @@ Total: **8 tasks, ~5h05m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3/185](../done/185.md), filed by w3/m747 t003 on 2026-12-03 from the Render CLI v2.40.0 production walk and promoted 2026-12-06 by `/loopx w3`.
-- **Goal linkage:** Render Sandboxes parity ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR042 § D5](../../../docs/ADR042-sandbox-cluster-substrate.md), [ADR104](../../../docs/ADR104-sandbox-render-parity.md)) and pillar 5 cloud coding-agent sandboxes.
+- **Source:** inbox note [w3/185](../../done/185.md), filed by w3/m747 t003 on 2026-12-03 from the Render CLI v2.40.0 production walk and promoted 2026-12-06 by `/loopx w3`.
+- **Goal linkage:** Render Sandboxes parity ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR042 § D5](../../../../docs/ADR042-sandbox-cluster-substrate.md), [ADR104](../../../../docs/ADR104-sandbox-render-parity.md)) and pillar 5 cloud coding-agent sandboxes.
 - **Expected outcome:** `bex sandboxes suspend <id> --wait` (and Render CLI/SDK clients waiting up to 60 s) succeeds reliably on sandboxes with gibibytes of workspace/build data written, instead of timing out with exit 1 while the suspension completes a minute later.
 - **Why now:** Render CLI v2.39.0+/v2.40.0+ ships `sandboxes suspend --wait` with a fixed 60-second client timeout (`pkg/sandbox/wait.go`), and sandboxes provide a 40 GB writable filesystem; failing at ~2–4 GiB makes `--wait` unusable for realistic coding/build sandboxes.
 - **Render parity task included:** tenant-visible sandbox lifecycle (`suspend`, `status`, `resume`) across REST, GraphQL, MCP, Render CLI, and Render SDKs.
