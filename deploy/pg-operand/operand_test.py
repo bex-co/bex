@@ -213,5 +213,20 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual("packages: write" in body, job == "publish", job)
 
 
+class DuckDBSQLPatchTests(unittest.TestCase):
+    """The operand Dockerfile patches pg_duckdb--1.0.0.sql to SET LOCAL and guards regressions."""
+
+    def test_dockerfile_rewrites_pg_duckdb_search_path_to_set_local_and_guards_sql(self):
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        for expected in (
+            "pg_duckdb--1.0.0.sql",
+            "SET LOCAL search_path = pg_catalog, pg_temp;",
+            "SET LOCAL search_path TO duckdb, pg_catalog, pg_temp;",
+            "SET LOCAL search_path = @extschema@, pg_temp;",
+            "non-LOCAL search_path statement remains in pg_duckdb SQL",
+        ):
+            self.assertIn(expected, dockerfile)
+
+
 if __name__ == "__main__":
     unittest.main()

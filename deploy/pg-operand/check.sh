@@ -202,6 +202,36 @@ if has pg_duckdb; then
   refused app appdb "SET duckdb.postgres_role = 'other'" 'cannot be changed without restarting the server'
   [ "$(super 'SHOW duckdb.postgres_role')" = app ] || fail 'owner changed DuckDB role'
   refused app appdb "SET duckdb.enable_external_access = true" 'permission denied'
+  # Single-transaction search_path preservation (w3/m808): pg_duckdb--1.0.0.sql's
+  # upstream non-LOCAL SET/RESET search_path statements leaked pg_catalog, pg_temp
+  # into the rest of the caller's transaction and clobbered custom search_paths.
+  super "CREATE DATABASE duckdb_tx OWNER app"
+  out="$(psql -X -q -v ON_ERROR_STOP=1 -At -U app -d duckdb_tx \
+    -c 'CREATE EXTENSION pg_duckdb; SHOW search_path; CREATE TABLE t (x int);')" ||
+    fail "single-transaction psql -c CREATE EXTENSION pg_duckdb; CREATE TABLE t failed: $out"
+  [ "$out" = '"$user", public' ] || fail "single-transaction psql -c search_path = '$out', want '\"\$user\", public'"
+  [ "$(as app duckdb_tx "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 't'")" = public ] ||
+    fail "table t did not land in public after psql -c CREATE EXTENSION pg_duckdb"
+  psql -X -q -v ON_ERROR_STOP=1 -At -U app -d duckdb_tx \
+    -c 'CREATE EXTENSION IF NOT EXISTS pg_duckdb; CREATE TABLE t2 (x int);' >/dev/null ||
+    fail "single-transaction CREATE EXTENSION IF NOT EXISTS pg_duckdb; CREATE TABLE t2 failed"
+  [ "$(as app duckdb_tx "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 't2'")" = public ] ||
+    fail "table t2 did not land in public after CREATE EXTENSION IF NOT EXISTS pg_duckdb"
+  super "CREATE DATABASE duckdb_custom_path OWNER app"
+  as app duckdb_custom_path "CREATE SCHEMA custom" >/dev/null
+  out="$(as app duckdb_custom_path "SET search_path = custom, public;
+    BEGIN;
+    CREATE EXTENSION pg_duckdb;
+    SHOW search_path;
+    CREATE TABLE t_custom (x int);
+    COMMIT;
+    SHOW search_path;")" || fail "custom search_path transaction with CREATE EXTENSION pg_duckdb failed: $out"
+  [ "$out" = $'custom, public\ncustom, public' ] ||
+    fail "custom search_path across CREATE EXTENSION pg_duckdb = '$out', want two lines of 'custom, public'"
+  [ "$(as app duckdb_custom_path "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 't_custom'")" = custom ] ||
+    fail "table t_custom did not land in custom schema"
+  [ "$(as app duckdb_custom_path "SELECT n.nspname FROM pg_opclass o JOIN pg_namespace n ON n.oid = o.opcnamespace WHERE o.opcname = 'duckdb_unresolved_type_hash_ops'")" = public ] ||
+    fail "duckdb_unresolved_type_hash_ops did not land in public"
   # DuckDB execution runs in a database without TimescaleDB. pg_duckdb plans
   # its Postgres scans with standard_planner(), skipping the planner hook that
   # sets up TimescaleDB's per-query state, so with both extensions in one

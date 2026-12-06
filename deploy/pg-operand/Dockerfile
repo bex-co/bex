@@ -32,6 +32,29 @@ RUN set -eu; mkdir -p /out; \
     mkdir -p "/out$lib" "/out$share"; \
     cp -a "$lib/pg_duckdb.so" "$lib"/libduckdb*.so* "/out$lib/"; \
     cp -a "$share"/pg_duckdb* "/out$share/"; \
+    # pg_duckdb--1.0.0.sql issues three non-LOCAL search_path statements (lines
+    # 16, 79 and 187), promoting execute_extension_script()'s GUC_SAVE entry to
+    # GUC_SET; its later SET LOCAL search_path = pg_catalog, pg_temp inside the
+    # UTF-8 check DO block then turns it into GUC_SET_LOCAL, leaking
+    # pg_catalog, pg_temp into the rest of the caller's transaction while
+    # RESET search_path clobbers custom session search_paths after COMMIT
+    # (w3/m808). Rewriting all three to SET LOCAL keeps the entry in GUC_SAVE
+    # so PostgreSQL restores the caller's exact search_path on exit.
+    sql="/out$share/pg_duckdb--1.0.0.sql"; \
+    grep -Fxq 'SET search_path = pg_catalog, pg_temp;' "$sql"; \
+    grep -Fxq 'SET search_path TO duckdb, pg_catalog, pg_temp;' "$sql"; \
+    grep -Fxq 'RESET search_path;' "$sql"; \
+    sed -i \
+      -e 's/^SET search_path = pg_catalog, pg_temp;$/SET LOCAL search_path = pg_catalog, pg_temp;/' \
+      -e 's/^SET search_path TO duckdb, pg_catalog, pg_temp;$/SET LOCAL search_path TO duckdb, pg_catalog, pg_temp;/' \
+      -e 's/^RESET search_path;$/SET LOCAL search_path = @extschema@, pg_temp;/' \
+      "$sql"; \
+    grep -Fxq 'SET LOCAL search_path = pg_catalog, pg_temp;' "$sql"; \
+    grep -Fxq 'SET LOCAL search_path TO duckdb, pg_catalog, pg_temp;' "$sql"; \
+    grep -Fxq 'SET LOCAL search_path = @extschema@, pg_temp;' "$sql"; \
+    if grep -niE '^[[:space:]]*(SET[[:space:]]+(SESSION[[:space:]]+)?search_path|RESET[[:space:]]+search_path)[^;]*;' "/out$share"/pg_duckdb*.sql; then \
+      echo "non-LOCAL search_path statement remains in pg_duckdb SQL" >&2; exit 1; \
+    fi; \
     # pg_duckdb's Makefile links libduckdb.so through an absolute RUNPATH,
     # /usr/lib/postgresql/<major>/lib/. CloudNativePG's major-upgrade Job
     # copies this pkglibdir with cp -a to /controller/old/<same path>
