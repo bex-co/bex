@@ -1,0 +1,56 @@
+# w22 · m791 — A sandbox create answers 201 `creating` at once, as on Render, and the sandbox it started settles whatever the pull takes
+
+**Worker:** worker22 **Goal:** `POST /v1/sandboxes`, GraphQL's create and MCP's create tool answer `201` with the sandbox in `creating` as soon as nothing can refuse it any more, however long its image takes to pull. Today the create waits for the pod inside the 28 s request budget, so a first pull of a large image answers `503` while the sandbox goes on to run, unbound from its group, unnamed, unrecorded and without its own network policy, and a retry makes a second one. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Pin what OpenSandbox shows while it creates, and write the asynchronous create into ADR104 and ADR042 D2 | 1h | — |
+| [t002](t002.md) | The create answers `creating` once nothing can refuse it, and a `creating` record answers reads until OpenSandbox lists the sandbox | 2h30m | t001 |
+| [t003](t003.md) | The create that goes on settles: running is bound, named, recorded and metered; a failure reads `errored`; a restart or a terminate mid-create is settled | 2h30m | t002 |
+| [t004](t004.md) | Exec, files and the connect tokens wait for a `creating` sandbox, and the CLI's `--wait` and the SDKs' wait read `running` | 1h30m | t003 |
+| [t005](t005.md) | Production: a create from an image whose pull takes longer than 28 s answers `201 creating` on REST, GraphQL and MCP | 1h30m | t004 |
+| [t006](t006.md) | Render parity | 45m | t005 |
+| [t007](t007.md) | Simplify | 20m | t006 |
+| [t008](t008.md) | Test coverage | 1h | t006, t007 |
+| [t009](t009.md) | Closeout | 10m | t008 |
+
+Total: **9 tasks, about 11h15m**.
+
+## Definition of done
+
+1. **The create answers at once.** On production, as the QA user in `bex-canary`, a create from an image no sandbox node has pulled, whose pull takes longer than 28 s, answers `201` with `status: creating` within 3 s on REST, GraphQL and MCP (t005). bex-api logs no `out of time` for it.
+2. **The sandbox settles.** That sandbox then reads `running` on `GET /v1/sandboxes/{id}`, in its own group, with its name, its network policy and its record. `bex sandboxes create --image … --wait` reads `running` when the sandbox runs within the CLI's 60 s, and otherwise ends as Render's CLI does while a later `bex sandboxes get` reads `running`. It is metered from the moment it runs, as a sandbox whose create waited is today, not from the next 30 s poll.
+3. **A failure after the 201 is a status, not a lost sandbox.** A create whose pod never becomes ready (an image that cannot start, the server's 300 s pod-ready timeout) reads `errored`, gives back its group slot and leaves nothing running. A terminate during the create ends it (Python SDK v1.10.0's canceled `create(wait=True)`). A create that a bex-api restart interrupts is settled by another replica.
+4. **No duplicate on retry.** A client that retries after any answer the create gives does not leave an unbound or unnamed sandbox: every sandbox a create started is bound to the group the create named.
+5. **Documented.** ADR104 records the create's answer and its states, ADR042 D2 no longer calls the create synchronous, and ADR018's sandbox create row reads ✅ with the production run.
+
+## What triage found (2026-12-06, `/loopx w22`, at `d800d8b358`)
+
+The note's premise holds.
+
+- **Why the create is cut.** `withRequestBudget` (`lego/backend/internal/api/request_budget.go:66`) cancels every REST, GraphQL and MCP request at `core.RequestBudget` (28 s, `internal/core/http.go:312`). `budgetExempt` (`:42`) exempts only `GET /v1/logs/subscribe` and the exec stream. `Service.create` (`internal/sandbox/service.go:863`) admits the create (`admitCreate`, `:947`, a 7-minute lease), then `launch` → `createWithID` → `createResolved` blocks on `Client.Create` (`:1085`). That is OpenSandbox server 0.2.2's synchronous create, which waits up to `sandbox_create_timeout_seconds = 300` (`deploy/opensandbox/sandbox-cluster.toml:72`) under a 330 s client timeout (`client.go:146`). A cached image is ready inside the budget, so only a first pull of a large image on a node, or a slow node, is cut.
+- **What a cut create leaves today** (the note's "not yet known"). `Client.Create` returns the request context's error, which is neither the pod-ready timeout nor a capacity or start failure, so:
+  - `releaseFailedCreate` (`admission.go:329`) removes the sandbox's group binding. When it runs, it counts in the workspace's **default** group (`countSlots`, `admission.go:83`) and reads as a member of it (`withGroups`, `service.go:1785`), not of the group the create named. A retry admits a second sandbox, and both count.
+  - `launch` deletes its name (`service.go:977`). `createWithID` deletes an allow-list sandbox's own Cilium policy (`:1015`), so such a sandbox runs under only its namespace's default deny and reaches none of its allowed domains. That fails closed, but the sandbox is useless.
+  - `recordLive` and `recordCreated` (`:958`, `:959`) never run. There is no sandbox record, so it never reads `terminated` with its `terminatedAt` once it ends, and no `created` or `ready` lifecycle event.
+  - `Meter.Observe` and `Meter.Label` (`:1107`, `:1108`) never run at create. `Meter.poll` (`meter.go:349`) observes every listed sandbox every 30 s (`MeterInterval`), so it is metered from the first poll that lists it, and its charge row has no `plan · image` label.
+- **Render answers at once.** The pinned CLI (`render-oss/cli` `3b196c743abf`) describes `--wait` as "Wait until the sandbox is running, up to 60 seconds, instead of returning while it's still creating" (`cmd/sandboxcreate.go:234`), prints the create's `creating` once for both (`:250`), and polls `GetSandbox` from 250 ms, doubling to 2 s, for 60 s, failing early on a status that cannot lead to `running` (`pkg/sandbox/wait.go`).
+- **Reads already have a fallback to build on.** `Get` answers from the sandbox's record when OpenSandbox no longer lists it (`orEnded`, `records.go:155`), and `TestACanceledSDKCreateEndsTheCreatingSandbox` (`sdk_compat_test.go:840`) already terminates a sandbox OpenSandbox lists as `Pending`. What does not exist is a sandbox bex has answered for that OpenSandbox does not list yet.
+- **Exec does not wait for a creating sandbox.** `ensureRunning` (`idle.go:260`) waits for `suspending` and `resuming` (`:295`) but passes `creating` through (`default`), so an exec sent right after an at-once create would reach a pod that is not running. Today that cannot happen through the create, because it returns only once the pod runs.
+- **Agent-session sandboxes keep their synchronous create.** `createAgentSandbox` (`service.go:1280`) calls `createResolved` from the session's own dispatch, which already repeats a create the server did not serve (ADR042 D2, w3/m405). It is outside the request budget and outside this milestone.
+
+## Decisions this milestone makes (report each in the result block's `decisions:`)
+
+- Whether every create answers `creating`, as Render's CLI and SDK read it, or a create whose pod is ready within a short wait still answers `running` (t001 decides from Render's CLI and SDK and records it in ADR104).
+- What a create that failed after its `201` reads, and for how long: `errored` in the list, or `terminated` with a failure (t003).
+
+## Source + Goal linkage
+
+- **Source:** promoted from [w22/050](../done/050.md) (found by [w22/047](../done/047.md) on production pin `03b4d9db9a16`, 2026-12-06): `bex sandboxes create --image <a continuumio/anaconda3:2024.10-1 build>` answered `503` after 28 s, the node pulled the image in 57.8 s, and the sandbox ran 65 s after the create.
+- **Goal linkage:** Render parity for sandboxes (ADR104, ADR008 § Render parity first). Imported images are how a user brings an ML or agent toolchain to a sandbox, and they are the large ones.
+- **Expected outcome:** a create never fails for a slow pull. The CLI, both SDKs and the MCP tool get a sandbox id at once and wait for it as on Render, and a retry no longer makes a second sandbox.
+- **Why now:** w22/047 made imports of 1 GB+ images work (`625e0d7171`), so the create is now the step that fails for them. Every first create from such an image on each sandbox node answers `503`, and the sandbox it leaves behind is misplaced, unnamed and, with an allow-list, cut off.
+- **Render parity task:** included. The create's answer and the statuses a sandbox reads are tenant-facing on REST, GraphQL, MCP, the CLI, both SDKs and the dashboard's sandbox list.
+- **Related:** w3/196 asks what a create answers for an image whose `WORKDIR` cannot be created ("an error, or a sandbox that never leaves `creating`"). After t003 it is an `errored` sandbox.
