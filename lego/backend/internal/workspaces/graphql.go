@@ -236,6 +236,9 @@ var loginImpactMemberGQLType = graphql.NewObject(graphql.ObjectConfig{
 			func(m LoginImpactMember) any { return m.APIKeys }),
 		"sshKeys": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(loginImpactSSHKeyGQLType))),
 			func(m LoginImpactMember) any { return m.SSHKeys }),
+		// Render's member row: the avatar before the email (w1/217). It is
+		// read only where its list is, by the workspace's or the org's admins.
+		"avatarDownload": gqlutil.AvatarDownloadField(func(m LoginImpactMember) core.AvatarOwner { return core.AccountAvatar(m.UserID) }),
 	},
 })
 
@@ -257,6 +260,9 @@ var nonCompliantMemberGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"userId": gqlutil.ReqStrField(func(m NonCompliantMember) any { return m.UserID }),
 		"email":  gqlutil.ReqStrField(func(m NonCompliantMember) any { return m.Email }),
 		"name":   gqlutil.ReqStrField(func(m NonCompliantMember) any { return m.Name }),
+		// Render's member row: the avatar before the email (w1/217), read
+		// only by the workspace's admins, as the list is.
+		"avatarDownload": gqlutil.AvatarDownloadField(func(m NonCompliantMember) core.AvatarOwner { return core.AccountAvatar(m.UserID) }),
 	},
 })
 

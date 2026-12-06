@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -11,6 +11,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import { shape } from "@/test/card-shape";
+import { stubGravatar } from "@/test/gravatar";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { LoginRequirementImpactList } from "@/features/workspaces/components/login-requirement-impact-list";
 import { WorkspaceLoginRequirementCard } from "@/features/workspaces/components/workspace-login-requirement-card";
@@ -52,7 +53,8 @@ const WORKSPACE: WorkspaceView = {
   privacy: null,
 };
 
-/** One unenrolled member with a key of each kind, and a key nobody made. */
+/** One unenrolled member with a key of each kind and an uploaded avatar, a
+ *  member with no avatar who keeps access, and a key nobody made. */
 const LISTED = {
   workspaceLoginRequirementImpact: {
     __typename: "LoginRequirementImpact",
@@ -62,6 +64,10 @@ const LISTED = {
         userId: "own-1",
         email: "two@acme.test",
         name: "Two",
+        avatarDownload: {
+          __typename: "PresignedDownload",
+          url: "https://api.bex.test/v1/avatars/k1",
+        },
         losesAccess: true,
         apiKeys: [
           {
@@ -84,6 +90,7 @@ const LISTED = {
         userId: "own-2",
         email: "dev@acme.test",
         name: "",
+        avatarDownload: null,
         losesAccess: false,
         apiKeys: [
           {
@@ -208,12 +215,12 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
       "Each listed member will lose access until they turn on two-factor authentication.",
     );
     const [two, dev] = within(list).getAllByRole("listitem").slice(0, 2);
-    expect(two).toHaveTextContent("Two");
-    expect(two).toHaveTextContent("Loses access");
+    // Each member reads by their email, as on Render, not their name.
     expect(two).toHaveTextContent("two@acme.test");
+    expect(two).not.toHaveTextContent("Two");
+    expect(two).toHaveTextContent("Loses access");
     expect(two).toHaveTextContent("API key deploy bot");
     expect(two).toHaveTextContent("SSH key laptop SHA256:abc");
-    // A member with no name is shown by their email, keeping access.
     expect(dev).toHaveTextContent("dev@acme.test");
     expect(dev).toHaveTextContent("Keeps access");
     expect(dev).toHaveTextContent("API key ci");
@@ -392,8 +399,9 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      reminder.compareDocumentPosition(within(list).getByText("Two")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
+      reminder.compareDocumentPosition(
+        within(list).getByText("two@acme.test"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
@@ -522,6 +530,51 @@ describe("WorkspaceLoginRequirementCard — the enable confirmation (w7/m471)", 
     await renderCard(card("twoFactor", { ...WORKSPACE, plan: "hobby" }));
     await user.click(screen.getByRole("switch"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+// Render's row (w1/217): each member is the avatar, then the email; bex
+// keeps its badge beside them and the member's keys under the email.
+describe("LoginRequirementImpactList — each member's avatar (w1/217)", () => {
+  const gravatar = stubGravatar();
+  const listed: LoginRequirementImpactState = {
+    status: "ready",
+    members: LISTED.workspaceLoginRequirementImpact.members,
+    unattributedApiKeys:
+      LISTED.workspaceLoginRequirementImpact.unattributedApiKeys,
+  };
+
+  function rows() {
+    render(
+      <LoginRequirementImpactList requirement="twoFactor" state={listed} />,
+    );
+    return screen.getAllByRole("listitem").slice(0, 2);
+  }
+
+  const follows = (a: Node, b: Node) =>
+    a.compareDocumentPosition(b) === Node.DOCUMENT_POSITION_FOLLOWING;
+
+  it("draws a member's upload before their email, then the badge and keys", () => {
+    const [two] = rows();
+    const img = within(two).getByRole("img", {
+      name: "User-uploaded Avatar for two@acme.test",
+    });
+    expect(img).toHaveAttribute("src", "https://api.bex.test/v1/avatars/k1");
+    const email = within(two).getByText("two@acme.test");
+    expect(follows(img, email)).toBe(true);
+    expect(follows(email, within(two).getByText("Loses access"))).toBe(true);
+    // The keys line up under the email, past the avatar.
+    expect(within(two).getByText("API key deploy bot")).toHaveClass("pl-7");
+  });
+
+  it("draws the monogram before the email of a member with no avatar", async () => {
+    const [, dev] = rows();
+    // Only the member with no upload is looked up on Gravatar; it has none.
+    await waitFor(() => expect(gravatar.probes).toHaveLength(1));
+    const letter = dev.querySelector('[data-slot="monogram"]')!;
+    expect(letter).toHaveTextContent("D");
+    expect(within(dev).queryByRole("img")).toBeNull();
+    expect(follows(letter, within(dev).getByText("dev@acme.test"))).toBe(true);
   });
 });
 

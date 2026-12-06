@@ -6,6 +6,7 @@ import {
   type Translate,
 } from "@/common/hooks/use-translations";
 import { LOGIN_REQUIREMENT_SETTINGS } from "@/features/workspaces/lib/login-requirements";
+import { LoginRequirementMember } from "@/features/workspaces/components/login-requirement-member";
 import type {
   LoginRequirementImpactKey,
   LoginRequirementImpactState,
@@ -18,7 +19,9 @@ const SKELETON_ROWS = 3;
  * Who turning a login requirement on would block (w7/m471,
  * docs/ADR012-auth.md 9c), inside the confirmation of a workspace's card and
  * of the org Security card: each member who loses access, or keeps it while
- * their listed keys stop working, then the API keys no member created. The
+ * their listed keys stop working, then the API keys no member created. A
+ * member is Render's row, the avatar and the email (w1/217), with bex's
+ * badge and the member's keys under it. The
  * list is bex-api's, decided by the enforcement gate's own checks, after
  * Render's SSO enforcement list ("Each listed member will lose access", "Each
  * listed API key will be invalidated"); SSH keys are bex's addition, because
@@ -94,9 +97,7 @@ export function LoginRequirementImpactList({
                   {state.members.map((member) => (
                     <li key={member.userId} className="space-y-0.5 px-3 py-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate font-medium">
-                          {member.name || member.email || member.userId}
-                        </span>
+                        <LoginRequirementMember member={member} />
                         <Badge
                           variant={
                             member.losesAccess ? "destructive" : "secondary"
@@ -109,18 +110,15 @@ export function LoginRequirementImpactList({
                           )}
                         </Badge>
                       </div>
-                      {member.name && member.email ? (
-                        <p className="text-muted-foreground truncate text-xs">
-                          {member.email}
-                        </p>
-                      ) : null}
+                      {/* pl-7: the keys line up under the email, past the
+                          small avatar (1.25rem) and its gap (0.5rem). */}
                       {member.apiKeys.map((key) => (
-                        <p key={key.id} className="truncate text-xs">
+                        <p key={key.id} className="truncate pl-7 text-xs">
                           {apiKeyLine(t, key, showWorkspace)}
                         </p>
                       ))}
                       {member.sshKeys.map((key) => (
-                        <p key={key.id} className="truncate text-xs">
+                        <p key={key.id} className="truncate pl-7 text-xs">
                           {t("workspaces.loginImpactSshKey", {
                             name: key.name,
                           })}{" "}
@@ -183,10 +181,13 @@ function ImpactSkeleton({ label }: { label: string }) {
         {Array.from({ length: SKELETON_ROWS }, (_, i) => (
           <li key={i} className="space-y-1.5 px-3 py-2">
             <div className="flex items-center justify-between gap-2">
-              <Skeleton className="h-4 w-40" />
+              <div className="flex items-center gap-2">
+                <Skeleton className="size-5 rounded-full" />
+                <Skeleton className="h-4 w-40" />
+              </div>
               <Skeleton className="h-5 w-20" />
             </div>
-            <Skeleton className="h-3 w-48" />
+            <Skeleton className="ml-7 h-3 w-48" />
           </li>
         ))}
       </ul>

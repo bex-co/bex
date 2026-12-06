@@ -115,6 +115,9 @@ query OrganizationLoginRequirementImpact(
       userId
       email
       name
+      avatarDownload {
+        url
+      }
       losesAccess
       apiKeys {
         id

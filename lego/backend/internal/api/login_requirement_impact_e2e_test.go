@@ -186,3 +186,78 @@ func TestLoginRequirementImpactE2E(t *testing.T) {
 	// bob is an org Member, not an Owner.
 	e.refused(bob, oq, "FORBIDDEN")
 }
+
+// TestLoginRequirementMemberAvatarsE2E: both member lists of a workspace's
+// login requirement, the members dialog's and the confirmation's, answer each
+// member's avatar as Render's row draws it (w1/217): the upload's URL, null
+// for a member who has none. Only the workspace's admins read either list.
+func TestLoginRequirementMemberAvatarsE2E(t *testing.T) {
+	identities := impactIdentities{unenrolled: map[string]bool{}}
+	e := newOrgE2E(t, func(base *core.Base, d *Deps) {
+		st := d.WorkspaceStore.(*store.PGStore)
+		d.Identities = identities
+		d.APIKeys = newFakeKeyStore()
+		d.AvatarStore = st
+		d.DeployHookBaseURL = "https://api.bex.test"
+		d.LoginAssessor = twofactor.New(twofactor.Config{Settings: st, Enrollment: identities, Google: identities})
+	})
+	ctx := context.Background()
+	alice, bob, carol := e.person("alice"), e.person("bob"), e.person("carol")
+	identities.unenrolled[bob.Subject] = true
+	identities.unenrolled[carol.Subject] = true
+
+	acme, err := e.st.CreateWorkspace(ctx, "avatars-2fa-"+e.stamp, store.PlanPro, alice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), acme.ID) })
+	if err := e.fga.(workspaces.WorkspaceGranter).GrantWorkspaceAdmin(ctx, acme.ID, "user:"+alice.Subject); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []core.Identity{bob, carol} {
+		if err := e.st.AddMember(ctx, p.Subject, acme.ID, "developer"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.fga.(members.RoleGranter).GrantWorkspaceRole(ctx, acme.ID, "user:"+p.Subject, "developer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// bob uploaded an avatar; carol has none.
+	bobID, err := e.st.OwnerIDForSubject(ctx, bob.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	carolID, err := e.st.OwnerIDForSubject(ctx, carol.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "k2fa" + e.stamp
+	if err := e.st.PutAvatar(ctx, store.Avatar{Owner: core.AccountAvatar(bobID), DownloadKey: key, ContentType: "image/png", Content: testPNG(t, 2, 2)}, bob.Subject); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = e.st.DeleteAvatar(context.Background(), core.AccountAvatar(bobID)) })
+	want := map[string]string{bobID: "https://api.bex.test/v1/avatars/" + key, carolID: ""}
+
+	avatars := func(list []any) map[string]string {
+		got := map[string]string{}
+		for _, m := range list {
+			id, _ := m.(map[string]any)["userId"].(string)
+			got[id] = avatarURL(m)
+		}
+		return got
+	}
+	dialog := fmt.Sprintf(`{ workspaceNonCompliantMembers(workspaceId: %q, requirement: TWO_FACTOR) { userId email avatarDownload { url } } }`, acme.ID)
+	listed, _ := e.ok(alice, dialog)["workspaceNonCompliantMembers"].([]any)
+	if got := avatars(listed); !reflect.DeepEqual(got, want) {
+		t.Fatalf("members dialog avatars = %v, want %v", got, want)
+	}
+	confirm := fmt.Sprintf(`{ workspaceLoginRequirementImpact(workspaceId: %q, requirement: TWO_FACTOR) { members { userId email avatarDownload { url } } } }`, acme.ID)
+	impact, _ := e.ok(alice, confirm)["workspaceLoginRequirementImpact"].(map[string]any)
+	if got := avatars(impact["members"].([]any)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("confirmation avatars = %v, want %v", got, want)
+	}
+
+	// A developer reads neither list, so neither avatar.
+	e.refused(bob, dialog, "FORBIDDEN")
+	e.refused(bob, confirm, "FORBIDDEN")
+}

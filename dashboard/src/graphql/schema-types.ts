@@ -2444,6 +2444,8 @@ export type LoginRequirementImpactApiKey = {
 export type LoginRequirementImpactMember = {
   __typename: 'LoginRequirementImpactMember';
   apiKeys: Array<LoginRequirementImpactApiKey>;
+  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
+  avatarDownload: Maybe<PresignedDownload>;
   email: Scalars['String']['output'];
   losesAccess: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
@@ -4794,6 +4796,8 @@ export type NameAvailability = {
 /** A workspace member who does not meet a login requirement right now (w1/m647): Render's "Members without two-factor authentication" and "Members without Google sign-on". */
 export type NonCompliantMember = {
   __typename: 'NonCompliantMember';
+  /** The uploaded avatar image, or null when there is none (the client then shows the default). */
+  avatarDownload: Maybe<PresignedDownload>;
   email: Scalars['String']['output'];
   name: Scalars['String']['output'];
   userId: Scalars['String']['output'];

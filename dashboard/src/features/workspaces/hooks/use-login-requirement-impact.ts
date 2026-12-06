@@ -4,6 +4,7 @@ import {
   WorkspaceLoginRequirementImpactDocument,
 } from "@/graphql/definitions";
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
+import type { LoginRequirementMemberView } from "@/features/workspaces/types";
 
 /** An API key that would stop working; an org's list names its workspace. */
 export interface LoginRequirementImpactKey {
@@ -12,10 +13,7 @@ export interface LoginRequirementImpactKey {
   workspaceName?: string;
 }
 
-export interface LoginRequirementImpactMember {
-  userId: string;
-  email: string;
-  name: string;
+export interface LoginRequirementImpactMember extends LoginRequirementMemberView {
   /** False: the member keeps access, and only their listed keys stop. */
   losesAccess: boolean;
   apiKeys: readonly LoginRequirementImpactKey[];

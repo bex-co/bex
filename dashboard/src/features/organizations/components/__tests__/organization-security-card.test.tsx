@@ -379,9 +379,10 @@ describe("OrganizationSecurityCard — who it would block (w7/m471)", () => {
       ),
     );
 
+    // The shared list's row (w1/217): the avatar and the email, not the name.
     const list = await within(dialog).findByText("guest@acme.test");
     const member = list.closest("li")!;
-    expect(member).toHaveTextContent("Guest");
+    expect(member).not.toHaveTextContent("Guest");
     expect(member).toHaveTextContent("Loses access");
     expect(member).toHaveTextContent("API key guest key in acme-ml");
     expect(dialog).toHaveTextContent("API key legacy in acme-hq");

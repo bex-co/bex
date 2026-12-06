@@ -11,6 +11,8 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import { mockCapabilities } from "@/test/mocks/capabilities";
+import { stubGravatar } from "@/test/gravatar";
+import { sha256Hex } from "@/common/lib/utils/sha256";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { LoginRequirementNotice } from "@/features/workspaces/components/login-requirement-compliance";
 import { WorkspaceLoginRequirementCard } from "@/features/workspaces/components/workspace-login-requirement-card";
@@ -58,12 +60,26 @@ const WORKSPACE: WorkspaceView = {
   privacy: null,
 };
 
+/** Member 1 uploaded an avatar; the others have none. */
 const member = (n: number) => ({
   __typename: "NonCompliantMember" as const,
   userId: `own-${n}`,
   email: `member${n}@acme.test`,
   name: "",
+  avatarDownload:
+    n === 1
+      ? {
+          __typename: "PresignedDownload" as const,
+          url: "https://api.bex.test/v1/avatars/k1",
+        }
+      : null,
 });
+
+/** Each row's email, the text beside its avatar. */
+const rowEmails = (list: HTMLElement) =>
+  within(list)
+    .getAllByRole("listitem")
+    .map((li) => li.querySelector("span > span:last-child")?.textContent);
 
 /** What the enforced notice's read answers; undefined: still reading. */
 let nonCompliant: { data?: unknown; error?: Error } = {};
@@ -250,6 +266,8 @@ describe("the enforced notice (w1/m647)", () => {
 });
 
 describe("the members dialog (w1/m647)", () => {
+  const gravatar = stubGravatar();
+
   async function openList(
     requirement: "twoFactor" | "googleLogin",
     count: number,
@@ -278,11 +296,7 @@ describe("the members dialog (w1/m647)", () => {
     const list = within(dialog).getByRole("list", {
       name: "Members without two-factor authentication",
     });
-    expect(
-      within(list)
-        .getAllByRole("listitem")
-        .map((li) => li.textContent),
-    ).toEqual(["member1@acme.test", "member2@acme.test"]);
+    expect(rowEmails(list)).toEqual(["member1@acme.test", "member2@acme.test"]);
     expect(dialog).toHaveTextContent("Remind these users to enable 2FA?");
     expect(dialog).toHaveTextContent(
       "Send out email reminders to these users.",
@@ -290,6 +304,39 @@ describe("the members dialog (w1/m647)", () => {
     expect(
       within(dialog).getByRole("button", { name: "Send reminders" }),
     ).toBeVisible();
+  });
+
+  // Render's row (w1/217): the avatar, then the email.
+  it("draws each member's upload before their email, asking Gravatar nothing for it", async () => {
+    const { dialog } = await openList("twoFactor", 2);
+    const [first] = within(dialog).getAllByRole("listitem");
+    const img = within(first).getByRole("img", {
+      name: "User-uploaded Avatar for member1@acme.test",
+    });
+    expect(img).toHaveAttribute("src", "https://api.bex.test/v1/avatars/k1");
+    expect(
+      img.compareDocumentPosition(within(first).getByText("member1@acme.test")),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // Only the member with no upload is looked up on Gravatar, at Render's
+    // small size.
+    await waitFor(() => expect(gravatar.probes).toHaveLength(1));
+    expect(gravatar.probes[0]).toContain(await sha256Hex("member2@acme.test"));
+    expect(gravatar.probes[0]).toContain("s=20");
+  });
+
+  it("draws the monogram before the email of a member with no avatar", async () => {
+    const { dialog } = await openList("googleLogin", 2);
+    const second = within(dialog).getAllByRole("listitem")[1];
+    await waitFor(() => expect(gravatar.probes).toHaveLength(1));
+    const letter = second.querySelector('[data-slot="monogram"]');
+    expect(letter).toHaveTextContent("M");
+    expect(letter).toHaveAttribute("aria-hidden", "true");
+    expect(within(second).queryByRole("img")).toBeNull();
+    expect(
+      letter!.compareDocumentPosition(
+        within(second).getByText("member2@acme.test"),
+      ),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("speaks of one member in the singular", async () => {

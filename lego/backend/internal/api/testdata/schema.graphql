@@ -2059,6 +2059,7 @@ type LoginRequirementImpactApiKey {
 
 type LoginRequirementImpactMember {
   apiKeys: [LoginRequirementImpactApiKey!]!
+  avatarDownload: PresignedDownload
   email: String!
   losesAccess: Boolean!
   name: String!
@@ -2454,6 +2455,7 @@ type NameAvailability {
 }
 
 type NonCompliantMember {
+  avatarDownload: PresignedDownload
   email: String!
   name: String!
   userId: String!

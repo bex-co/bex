@@ -256,6 +256,9 @@ query WorkspaceLoginRequirementImpact(
       userId
       email
       name
+      avatarDownload {
+        url
+      }
       losesAccess
       apiKeys {
         id
@@ -289,6 +292,9 @@ query WorkspaceNonCompliantMembers(
     userId
     email
     name
+    avatarDownload {
+      url
+    }
   }
 }
 

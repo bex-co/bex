@@ -7,23 +7,17 @@ import {
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
 import { graphQLErrorCodes } from "@/common/lib/graphql-error";
 import { LOGIN_REQUIREMENT_ENUM } from "@/features/workspaces/hooks/use-login-requirement-impact";
-
-/** A member who does not meet an enforced login requirement right now. */
-export interface NonCompliantMemberView {
-  userId: string;
-  email: string;
-  name: string;
-}
+import type { LoginRequirementMemberView } from "@/features/workspaces/types";
 
 /**
  * The read behind the notice under an enforced requirement (w1/m647): still
  * reading, could not read (shown as nothing, never as "All members"), or the
- * members, empty when every member meets it.
+ * members who do not meet it right now, empty when every member meets it.
  */
 type NonCompliantMembersState =
   | { status: "loading" }
   | { status: "error" }
-  | { status: "ready"; members: readonly NonCompliantMemberView[] };
+  | { status: "ready"; members: readonly LoginRequirementMemberView[] };
 
 /**
  * Who in the workspace does not meet `requirement` right now, through

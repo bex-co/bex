@@ -55,6 +55,18 @@ export interface WorkspaceOrganizationRef {
   requireGoogleLogin: boolean;
 }
 
+/**
+ * A member as a login requirement's lists read them from bex-api (w1/m647,
+ * w7/m471): the members dialog's and the confirmation's.
+ */
+export interface LoginRequirementMemberView {
+  userId: string;
+  email: string;
+  name: string;
+  /** The member's uploaded avatar (w1/217); null when they have none. */
+  avatarDownload?: { url: string } | null;
+}
+
 /** An org workspace's privacy setting (Render: Public or Invite-only). */
 export type WorkspacePrivacy = "public" | "invite_only";
 

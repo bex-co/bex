@@ -24,9 +24,10 @@ import { cn } from "@/common/lib/utils/utils";
 import {
   useSendTwoFactorReminders,
   useWorkspaceNonCompliantMembers,
-  type NonCompliantMemberView,
 } from "@/features/workspaces/hooks/use-workspace-non-compliant-members";
 import { LOGIN_REQUIREMENT_SETTINGS } from "@/features/workspaces/lib/login-requirements";
+import type { LoginRequirementMemberView } from "@/features/workspaces/types";
+import { LoginRequirementMember } from "@/features/workspaces/components/login-requirement-member";
 import { WarningNoticeDialog } from "@/features/workspaces/components/warning-notice-dialog";
 
 /**
@@ -76,7 +77,7 @@ function NonCompliantNotice({
 }: {
   requirement: WorkspaceLoginRequirement;
   workspaceId: string;
-  members: readonly NonCompliantMemberView[];
+  members: readonly LoginRequirementMemberView[];
 }) {
   const [listOpen, setListOpen] = useState(false);
   const [limitOpen, setLimitOpen] = useState(false);
@@ -196,8 +197,9 @@ export function LoginRequirementNotice({
 }
 
 /**
- * Render's member dialog: the members who do not meet the requirement, and
- * for 2FA its reminder callout. A batch sent closes it with Render's toast; a
+ * Render's member dialog: the members who do not meet the requirement, each
+ * as Render's row draws them, the avatar and the email (w1/217), and for 2FA
+ * its reminder callout. A batch sent closes it with Render's toast; a
  * batch already sent today closes it for the limit dialog; any other failure
  * stays here with Render's apology.
  */
@@ -211,7 +213,7 @@ function NonCompliantMembersDialog({
 }: {
   requirement: WorkspaceLoginRequirement;
   workspaceId: string;
-  members: readonly NonCompliantMemberView[];
+  members: readonly LoginRequirementMemberView[];
   open: boolean;
   onOpenChange: (next: boolean) => void;
   onLimit: () => void;
@@ -253,8 +255,8 @@ function NonCompliantMembersDialog({
           className="max-h-[12.5rem] min-w-0 divide-y overflow-y-auto rounded-md border text-sm"
         >
           {members.map((member) => (
-            <li key={member.userId} className="truncate px-3 py-2">
-              {member.email || member.name || member.userId}
+            <li key={member.userId} className="px-3 py-2">
+              <LoginRequirementMember member={member} />
             </li>
           ))}
         </ul>
