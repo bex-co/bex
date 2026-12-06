@@ -9,7 +9,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -31,6 +30,15 @@ import {
   ENV_CARD_HEADER_CLASS,
 } from "@/features/services/components/env-rows-skeleton";
 import { EnvGroupsStatePanel } from "@/features/services/components/env-groups-panel";
+import {
+  BUILD_SOURCE_GROUP_DETAILS_CLASS,
+  BUILD_SOURCE_GROUP_NAME_CLASS,
+  ENV_GROUP_LIST_CLASS,
+  ENV_GROUP_ROW_CLASS,
+  ENV_GROUPS_LISTS_CLASS,
+  ENV_GROUPS_SECTION_CLASS,
+  EnvGroupsListSkeleton,
+} from "@/features/services/components/env-groups-skeleton";
 import { EnvironmentEditor } from "@/features/services/components/service-environment-editor";
 import { useEnvVarKeys } from "@/features/services/hooks/use-env-vars";
 import { useEnvironmentDraftSave } from "@/features/services/hooks/use-environment-draft-save";
@@ -261,13 +269,11 @@ function BuildSourceEnvGroupsPanel({
             onRetry={() => void refetch().catch(() => undefined)}
           />
         ) : initialLoading ? (
-          <div className="space-y-3" aria-hidden="true">
-            <Skeleton className="h-12 w-full rounded-md" />
-            <Skeleton className="h-12 w-full rounded-md" />
-          </div>
+          // The service card's lists, with this card's rows (w1/210).
+          <EnvGroupsListSkeleton rows="buildSource" />
         ) : (
-          <div className="space-y-6">
-            <section className="space-y-2">
+          <div className={ENV_GROUPS_LISTS_CLASS}>
+            <section className={ENV_GROUPS_SECTION_CLASS}>
               <h4 className="text-sm font-medium">
                 {t("services.envGroupsLinkedCount", {
                   count: linkedGroups.length,
@@ -278,7 +284,7 @@ function BuildSourceEnvGroupsPanel({
                   {t("buildSources.envGroupsNoneLinked")}
                 </p>
               ) : (
-                <ul className="divide-y rounded-md border px-4">
+                <ul className={ENV_GROUP_LIST_CLASS}>
                   {linkedGroups.map((group) => (
                     <BuildSourceEnvGroupRow
                       key={group.id}
@@ -297,7 +303,7 @@ function BuildSourceEnvGroupsPanel({
               )}
             </section>
 
-            <section className="space-y-2">
+            <section className={ENV_GROUPS_SECTION_CLASS}>
               <h4 className="text-sm font-medium">
                 {t("services.envGroupsAvailableCount", {
                   count: availableGroups.length,
@@ -308,7 +314,7 @@ function BuildSourceEnvGroupsPanel({
                   {t("buildSources.fieldEnvGroupsEmpty")}
                 </p>
               ) : (
-                <ul className="divide-y rounded-md border px-4">
+                <ul className={ENV_GROUP_LIST_CLASS}>
                   {availableGroups.map((group) => (
                     <BuildSourceEnvGroupRow
                       key={group.id}
@@ -354,9 +360,9 @@ function BuildSourceEnvGroupRow({
   const { t } = useTranslations();
 
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 py-4">
-      <div className="min-w-0 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
+    <li className={ENV_GROUP_ROW_CLASS}>
+      <div className={BUILD_SOURCE_GROUP_DETAILS_CLASS}>
+        <div className={BUILD_SOURCE_GROUP_NAME_CLASS}>
           <Link
             to="/env-groups/$groupId"
             params={{ groupId: group.id }}

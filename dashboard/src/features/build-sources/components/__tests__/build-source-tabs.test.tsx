@@ -18,6 +18,7 @@ import { BuildSourceEnvironmentTab } from "../build-source-environment-tab";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import { FAKE } from "@/features/services/lib/__tests__/oidc-fakes";
 import { BuildSourceSettingsTab } from "../build-source-settings-tab";
+import { BuildSourceEnvironmentTabSkeleton } from "../build-source-skeletons";
 
 const capabilitiesState = vi.hoisted(() => ({
   canCreate: true,
@@ -44,6 +45,8 @@ const downloadTextFile = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastWarning = vi.hoisted(() => vi.fn());
 const envGroupUnlinkMock = vi.hoisted(() => vi.fn(async () => true));
+// The workspace's groups still loading (w1/210).
+const envGroupsLoading = vi.hoisted(() => ({ on: false }));
 // realGroupMutations runs the real link hook over the GraphQL answer below,
 // for a test that follows a link to what it started (w4/773).
 const realGroupMutations = vi.hoisted(() => ({ on: false }));
@@ -163,36 +166,38 @@ vi.mock(
     };
     return {
       useEnvGroups: () => ({
-        groups: [
-          {
-            id: "evg-ws-linked",
-            name: "shared-build",
-            ownerId: "tea-1",
-            environmentId: null,
-            serviceLinks: ["bds-git-1"],
-            envVarKeys: ["NPM_TOKEN"],
-            secretFileNames: [],
-          },
-          {
-            id: "evg-ws-avail",
-            name: "extra-build",
-            ownerId: "tea-1",
-            environmentId: null,
-            serviceLinks: [],
-            envVarKeys: ["CACHE_KEY"],
-            secretFileNames: [],
-          },
-          {
-            id: "evg-env-scoped",
-            name: "prod-only",
-            ownerId: "tea-1",
-            environmentId: "evm-1",
-            serviceLinks: [],
-            envVarKeys: ["SECRET"],
-            secretFileNames: [],
-          },
-        ],
-        loading: false,
+        groups: envGroupsLoading.on
+          ? []
+          : [
+              {
+                id: "evg-ws-linked",
+                name: "shared-build",
+                ownerId: "tea-1",
+                environmentId: null,
+                serviceLinks: ["bds-git-1"],
+                envVarKeys: ["NPM_TOKEN"],
+                secretFileNames: [],
+              },
+              {
+                id: "evg-ws-avail",
+                name: "extra-build",
+                ownerId: "tea-1",
+                environmentId: null,
+                serviceLinks: [],
+                envVarKeys: ["CACHE_KEY"],
+                secretFileNames: [],
+              },
+              {
+                id: "evg-env-scoped",
+                name: "prod-only",
+                ownerId: "tea-1",
+                environmentId: "evm-1",
+                serviceLinks: [],
+                envVarKeys: ["SECRET"],
+                secretFileNames: [],
+              },
+            ],
+        loading: envGroupsLoading.on,
         error: undefined,
         refetch: vi.fn(async () => []),
       }),
@@ -315,6 +320,7 @@ function renderTab(ui: React.ReactNode, source: BuildSourceView = GIT_SOURCE) {
 beforeEach(() => {
   vi.clearAllMocks();
   realGroupMutations.on = false;
+  envGroupsLoading.on = false;
   capabilitiesState.canCreate = true;
   capabilitiesState.canViewSensitive = true;
   updateState.nameTaken = false;
@@ -647,6 +653,50 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(
       screen.getByRole("button", { name: /Unlink shared-build/i }),
     ).toBeDisabled();
+  });
+
+  // While the workspace's groups load, the Build-time card draws the tab
+  // frame's lists, one linked group and one to link in the ready rows'
+  // geometry, so it keeps its height when they arrive (w1/210).
+  it("draws the frame's group lists while the groups load", async () => {
+    envGroupsLoading.on = true;
+    const { unmount } = renderTab(<BuildSourceEnvironmentTab />);
+    await screen.findByText("API_TOKEN");
+    const card = document.querySelector('[data-region="build-env-groups"]')!;
+    const lists = card.querySelector<HTMLElement>(
+      '[data-env-groups-skeleton="buildSource"]',
+    )!;
+    const html = lists.outerHTML;
+    const skeletonRows = [
+      ...lists.querySelectorAll<HTMLElement>("[data-env-group-row-skeleton]"),
+    ];
+    const loading = {
+      rows: skeletonRows.map((row) => row.className),
+      details: skeletonRows.map((row) => row.children[0].className),
+      names: skeletonRows.map((row) => row.children[0].children[0].className),
+    };
+    // Unlink, and the Link control on the build source's "Link only".
+    expect(skeletonRows[0]).toHaveTextContent("LinkedUnlink");
+    expect(skeletonRows[1]).toHaveTextContent("Link only");
+    unmount();
+
+    const frame = render(<BuildSourceEnvironmentTabSkeleton />).container;
+    expect(frame.querySelector("[data-env-groups-skeleton]")!.outerHTML).toBe(
+      html,
+    );
+    frame.remove();
+
+    envGroupsLoading.on = false;
+    renderTab(<BuildSourceEnvironmentTab />);
+    await screen.findByText("shared-build");
+    const rows = [
+      ...document.querySelectorAll('[data-region="build-env-groups"] li'),
+    ];
+    expect({
+      rows: rows.map((row) => row.className),
+      details: rows.map((row) => row.children[0].className),
+      names: rows.map((row) => row.children[0].children[0].className),
+    }).toEqual(loading);
   });
 
   it("redirects image build sources away from /environment", async () => {

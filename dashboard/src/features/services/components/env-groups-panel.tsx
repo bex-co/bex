@@ -18,7 +18,6 @@ import {
 } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { RefusalKind } from "@/common/lib/graphql-error";
@@ -57,6 +56,15 @@ import {
   ENV_CARD_DESCRIPTION_CLASS,
   ENV_CARD_HEADER_CLASS,
 } from "@/features/services/components/env-rows-skeleton";
+import {
+  ENV_GROUP_ACTION_CLASS,
+  ENV_GROUP_LIST_CLASS,
+  ENV_GROUP_NAME_CLASS,
+  ENV_GROUP_ROW_CLASS,
+  ENV_GROUPS_LISTS_CLASS,
+  ENV_GROUPS_SECTION_CLASS,
+  EnvGroupsListSkeleton,
+} from "@/features/services/components/env-groups-skeleton";
 import { cn } from "@/common/lib/utils/utils";
 import { SectionErrorNotice } from "@/features/services/components/section-error-notice";
 
@@ -380,10 +388,11 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
             onRetry={() => void refreshMembership().catch(() => undefined)}
           />
         ) : initialLoading ? (
-          <ListSkeleton />
+          // The route frame's lists (w1/210).
+          <EnvGroupsListSkeleton />
         ) : (
-          <div className="space-y-6">
-            <section className="space-y-2">
+          <div className={ENV_GROUPS_LISTS_CLASS}>
+            <section className={ENV_GROUPS_SECTION_CLASS}>
               <h4 className="text-sm font-medium">
                 {t("services.envGroupsLinkedCount", {
                   count: linkedGroups.length,
@@ -423,7 +432,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
                   {t("services.envGroupsNoneLinked")}
                 </p>
               ) : (
-                <ul className="divide-y rounded-md border px-4">
+                <ul className={ENV_GROUP_LIST_CLASS}>
                   {linkedGroups.map((group) => (
                     <EnvGroupItem
                       key={group.id}
@@ -443,7 +452,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
                 </ul>
               )}
             </section>
-            <section className="space-y-2">
+            <section className={ENV_GROUPS_SECTION_CLASS}>
               <h4 className="text-sm font-medium">
                 {compatibilityReady
                   ? t("services.envGroupsAvailableCount", {
@@ -481,7 +490,7 @@ export function EnvGroupsPanel({ serviceId }: { serviceId: string }) {
                       : t("services.envGroupsNoneAvailable")}
                 </p>
               ) : (
-                <ul className="divide-y rounded-md border px-4">
+                <ul className={ENV_GROUP_LIST_CLASS}>
                   {available.map((group) => (
                     <EnvGroupItem
                       key={group.id}
@@ -583,9 +592,9 @@ function EnvGroupItem({
     // Link/Unlink shares the first line with the name it acts on, at every
     // width (on a phone it took a row of its own); the group's keys and notes
     // run the full width under both.
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 py-4 first:pt-4 last:pb-4">
+    <li className={ENV_GROUP_ROW_CLASS}>
       <div className="contents">
-        <div className="col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center">
+        <div className={ENV_GROUP_NAME_CLASS}>
           <Button
             asChild
             variant="link"
@@ -664,7 +673,7 @@ function EnvGroupItem({
           </>
         )}
       </div>
-      <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1">
+      <div className={ENV_GROUP_ACTION_CLASS}>
         {linked ? (
           <UnlinkGroupButton
             target={linkTarget}
@@ -683,22 +692,6 @@ function EnvGroupItem({
         )}
       </div>
     </li>
-  );
-}
-
-function ListSkeleton() {
-  return (
-    <div className="space-y-4">
-      {[0, 1].map((i) => (
-        <div key={i} className="flex items-center justify-between gap-4">
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-4 w-64" />
-          </div>
-          <Skeleton className="h-8 w-20" />
-        </div>
-      ))}
-    </div>
   );
 }
 

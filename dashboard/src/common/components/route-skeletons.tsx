@@ -210,6 +210,7 @@ import {
   ENV_CARD_HEADER_CLASS,
   EnvRowsSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
+import { EnvGroupsListSkeleton } from "@/features/services/components/env-groups-skeleton";
 import { SourcePickerFrame } from "@/features/services/components/source-picker-frame";
 import { serviceCreateSourceTabs } from "@/features/services/lib/source-tabs";
 import type { SourceTab } from "@/features/services/components/service-source-picker";
@@ -3836,6 +3837,7 @@ export function ServiceMetricsSkeleton({
 }
 
 export function ServiceEnvironmentSkeleton() {
+  const { t } = useTranslations();
   return (
     <PendingFrame route="service-environment" className="space-y-6">
       {/* The tab's name is the layout's heading; this is its description
@@ -3882,30 +3884,39 @@ export function ServiceEnvironmentSkeleton() {
       </Region>
       <Region name="environment-groups">
         <Card>
+          {/* The ready card's header, its copy laid out in this language,
+              and Create environment group. */}
           <CardHeader className={ENV_CARD_HEADER_CLASS}>
-            <div className="space-y-2">
-              <Skeleton className="h-5 w-48" />
-              <div className="space-y-1">
-                <Skeleton className="h-4 w-4/5 max-md:h-5" />
-                <Skeleton className="h-4 w-full max-md:h-5 @2xl/page:hidden" />
-              </div>
+            <div>
+              <CardTitle as="h3" className="relative w-fit max-w-full">
+                <ReservedText>
+                  {t("services.envGroupsLinkedTitle")}
+                </ReservedText>
+              </CardTitle>
+              <CardDescription
+                className={cn(ENV_CARD_DESCRIPTION_CLASS, "relative w-fit")}
+              >
+                <ReservedText>
+                  {t("services.envGroupsDescription")}
+                </ReservedText>
+              </CardDescription>
             </div>
-            <Skeleton
-              className={cn(
-                ENV_CARD_ACTION_CLASS,
-                "h-8 w-32 justify-self-start max-lg:h-11 pointer-coarse:h-11",
-              )}
-            />
+            <CardAction
+              className={cn(ENV_CARD_ACTION_CLASS, "justify-self-start")}
+            >
+              <ReservedButton
+                variant="outline"
+                size="sm"
+                className={TOUCH_TARGET_HEIGHT}
+              >
+                <Plus />
+                {t("services.envCreateEnvGroup")}
+              </ReservedButton>
+            </CardAction>
           </CardHeader>
-          {/* "Linked (n)" and one group card, then "Available to link"
-              and its box. */}
-          <CardContent className="space-y-3">
-            <Skeleton className="h-5 w-20" />
-            {/* The linked group as it loads at each width: its name and
-                Unlink, its keys, and the override note at 16px on a phone. */}
-            <Skeleton className="h-[7.75rem] w-full rounded-lg max-md:h-[13.375rem] md:@max-2xl/page:h-[9.75rem]" />
-            <Skeleton className="mt-6 h-5 w-28" />
-            <Skeleton className="h-24 w-full rounded-lg" />
+          {/* The card draws the same lists while its groups load (w1/210). */}
+          <CardContent>
+            <EnvGroupsListSkeleton />
           </CardContent>
         </Card>
       </Region>

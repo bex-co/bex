@@ -5,8 +5,21 @@ import {
   CreateFieldSkeleton,
   CreateForm,
 } from "@/common/components/create-form";
-import { Card, CardContent } from "@/common/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
+import { ReservedText } from "@/common/components/reserved-skeleton";
+import { cn } from "@/common/lib/utils/utils";
+import {
+  ENV_CARD_DESCRIPTION_CLASS,
+  ENV_CARD_HEADER_CLASS,
+} from "@/features/services/components/env-rows-skeleton";
+import { EnvGroupsListSkeleton } from "@/features/services/components/env-groups-skeleton";
 import {
   Table,
   TableBody,
@@ -424,6 +437,7 @@ export function BuildSourceServicesTabSkeleton({
 }
 
 export function BuildSourceEnvironmentTabSkeleton() {
+  const { t } = useTranslations();
   return (
     <div
       data-skeleton-region="build-environment"
@@ -431,7 +445,7 @@ export function BuildSourceEnvironmentTabSkeleton() {
       aria-hidden="true"
     >
       <Skeleton className="h-4 w-80 max-w-full" />
-      {[0, 1, 2].map((idx) => (
+      {[0, 1].map((idx) => (
         <Card key={idx} className="py-5">
           <CardContent className="space-y-4 px-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -448,6 +462,28 @@ export function BuildSourceEnvironmentTabSkeleton() {
           </CardContent>
         </Card>
       ))}
+      {/* The Build-time Environment Group card: its header's copy laid out
+          in this language, then the lists the card draws while its groups
+          load (w1/210). */}
+      <Card>
+        <CardHeader className={ENV_CARD_HEADER_CLASS}>
+          <div>
+            <CardTitle as="h3" className="relative w-fit max-w-full">
+              <ReservedText>{t("buildSources.fieldEnvGroups")}</ReservedText>
+            </CardTitle>
+            <CardDescription
+              className={cn(ENV_CARD_DESCRIPTION_CLASS, "relative w-fit")}
+            >
+              <ReservedText>
+                {t("buildSources.envGroupsPanelDescription")}
+              </ReservedText>
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <EnvGroupsListSkeleton rows="buildSource" />
+        </CardContent>
+      </Card>
     </div>
   );
 }

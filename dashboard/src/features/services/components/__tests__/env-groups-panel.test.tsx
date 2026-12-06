@@ -108,6 +108,7 @@ vi.mock(
 );
 
 import { EnvGroupsPanel } from "@/features/services/components/env-groups-panel";
+import { ServiceEnvironmentSkeleton } from "@/common/components/route-skeletons";
 
 function groupsResult(
   groups: EnvGroupView[],
@@ -554,6 +555,101 @@ describe("EnvGroupsPanel", () => {
       screen.queryByRole("button", { name: "Delete" }),
     ).not.toBeInTheDocument();
     expect(mockDeleteGroup).not.toHaveBeenCalled();
+  });
+});
+
+// The card's lists while the workspace's groups load are the route frame's,
+// one linked group and one to link in the ready rows' geometry, so the card
+// keeps its height when they arrive (w1/210).
+describe("EnvGroupsPanel loading lists (w1/210)", () => {
+  const group = (id: string, links: string[]): EnvGroupView => ({
+    id,
+    name: id,
+    ownerId: "tea-1",
+    environmentId: null,
+    createdAt: null,
+    updatedAt: null,
+    revision: null,
+    availability: null,
+    serviceLinks: links,
+    envVarKeys: ["APP_MODE"],
+    secretFileNames: [],
+  });
+  const loadingLists = () => {
+    mockUseEnvGroups.mockReturnValue(groupsResult([], { loading: true }));
+    const { container, unmount } = render(<EnvGroupsPanel serviceId="web" />);
+    const lists = container.querySelector<HTMLElement>(
+      '[data-env-groups-skeleton="service"]',
+    );
+    return { lists, unmount };
+  };
+
+  it("draws the route frame's lists, not a list of its own", () => {
+    const { lists, unmount } = loadingLists();
+    expect(lists).not.toBeNull();
+    const html = lists!.outerHTML;
+    unmount();
+
+    const frame = render(<ServiceEnvironmentSkeleton />).container;
+    const region = frame.querySelector(
+      '[data-skeleton-region="environment-groups"]',
+    );
+    expect(region!.querySelector("[data-env-groups-skeleton]")!.outerHTML).toBe(
+      html,
+    );
+  });
+
+  it("lays out each row as the ready row is laid out", () => {
+    const { lists, unmount } = loadingLists();
+    const skeletonRows = [
+      ...lists!.querySelectorAll<HTMLElement>("[data-env-group-row-skeleton]"),
+    ];
+    // One linked group, then one to link.
+    expect(skeletonRows).toHaveLength(2);
+    const loading = {
+      lists: lists!.className,
+      sections: [...lists!.children].map((section) => section.className),
+      boxes: skeletonRows.map((row) => row.parentElement!.className),
+      rows: skeletonRows.map((row) => row.className),
+      names: skeletonRows.map((row) => row.children[0].className),
+      actions: skeletonRows.map((row) => row.children[1].className),
+    };
+    // The linked row reserves its badge and Unlink at their own words.
+    expect(within(skeletonRows[0]).getByText("Linked")).toBeInTheDocument();
+    expect(within(skeletonRows[0]).getByText("Unlink")).toBeInTheDocument();
+    expect(within(skeletonRows[1]).queryByText("Linked")).toBeNull();
+    unmount();
+
+    mockUseEnvGroups.mockReturnValue(
+      groupsResult([group("linked", ["web"]), group("available", [])]),
+    );
+    const { container } = render(<EnvGroupsPanel serviceId="web" />);
+    const rows = [...container.querySelectorAll("li")];
+    expect(rows).toHaveLength(2);
+    const sections = [...container.querySelectorAll("section")];
+    expect({
+      lists: sections[0].parentElement!.className,
+      sections: sections.map((section) => section.className),
+      boxes: rows.map((row) => row.parentElement!.className),
+      rows: rows.map((row) => row.className),
+      // The name and the control sit in a `contents` wrapper.
+      names: rows.map((row) => row.children[0].children[0].className),
+      actions: rows.map((row) => row.children[1].className),
+    }).toEqual(loading);
+  });
+
+  it("reserves the badge and Unlink in the page's language", async () => {
+    await i18n.changeLanguage("zh");
+    try {
+      const { lists } = loadingLists();
+      const row = lists!.querySelector<HTMLElement>(
+        "[data-env-group-row-skeleton]",
+      )!;
+      expect(within(row).getByText("取消关联")).toBeInTheDocument();
+      expect(within(row).queryByText("Unlink")).toBeNull();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 });
 
