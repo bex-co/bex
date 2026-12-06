@@ -1,16 +1,16 @@
 # w6 · m809 — A Key Value's internal URL accepts any password until internal authentication is required, as on Render
 
-**Worker:** worker6 **Goal:** a client that sends any password on a Key Value store's internal URL connects, as Render documents, until the store requires internal authentication, after which a wrong password is refused as before. **Status:** todo
+**Worker:** worker6 **Goal:** a client that sends any password on a Key Value store's internal URL connects, as Render documents, until the store requires internal authentication, after which a wrong password is refused as before. **Status:** todo (t001, t003, t004 done; t002 ADR updates written, production check pending pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The internal proxy answers a client's opening `AUTH` and `HELLO … AUTH` itself while the store needs no internal authentication](t001.md) | 1h30m | — |
+| t001 | [The internal proxy answers a client's opening `AUTH` and `HELLO … AUTH` itself while the store needs no internal authentication](done/t001.md) — **DONE** | 1h30m | — |
 | t002 | [ADR021 and ADR018 say what a wrong password does, and production shows it](t002.md) | 45m | t001 |
-| t003 | [Simplify](t003.md) | 20m | t002 |
-| t004 | [Test coverage](t004.md) | 45m | t002 |
-| t005 | [Closeout](t005.md) | 10m | t003, t004 |
+| t003 | [Simplify](done/t003.md) — **DONE** | 20m | t001 |
+| t004 | [Test coverage](done/t004.md) — **DONE** | 45m | t001 |
+| t005 | [Closeout](t005.md) | 10m | t002, t003, t004 |
 
 ## Definition of done
 

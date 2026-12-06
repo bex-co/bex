@@ -103,7 +103,9 @@ type Mode int
 const (
 	// InjectAuth authenticates each upstream connection as the default user
 	// before forwarding the client's bytes, so internal clients need no
-	// password (w8/204).
+	// password (w8/204), and answers a client's opening AUTH (and strips AUTH
+	// from an opening HELLO) so any password connects until internal
+	// authentication is required, as on Render (w6/m809).
 	InjectAuth Mode = iota
 	// PlainPassthrough forwards a plain client's bytes unchanged, so the
 	// client's own AUTH decides its access: the internal listener of a store
@@ -138,7 +140,10 @@ const (
 	maxRefusedArgBytes = 16 << 10
 )
 
-var errRefusedCommand = errors.New("kv-internal-proxy: malformed or oversized command")
+var (
+	errRefusedCommand = errors.New("kv-internal-proxy: malformed or oversized command")
+	errNotOpening     = errors.New("kv-internal-proxy: non-opening command")
+)
 
 // Config identifies a single store and transport.
 type Config struct {
@@ -525,7 +530,7 @@ func refuse(ctx context.Context, conn net.Conn, config Config) {
 func answerAllowListRefusals(conn net.Conn) {
 	reader := bufio.NewReaderSize(conn, maxRefusedArgBytes+2)
 	for range maxRefusedCommands {
-		empty, err := readRefusedCommand(reader)
+		_, empty, err := readRESPCommand(reader, nil)
 		if err != nil {
 			return
 		}
@@ -539,48 +544,92 @@ func answerAllowListRefusals(conn net.Conn) {
 	}
 }
 
-// readRefusedCommand reads past one command, multibulk or inline, within the
-// refusal's bounds, and reports whether it was empty.
-func readRefusedCommand(reader *bufio.Reader) (empty bool, err error) {
-	line, err := readRefusedLine(reader)
+// readRESPCommand reads one RESP multibulk or inline command within Valkey's
+// unauthenticated bounds (maxRefusedArgs, maxRefusedArgBytes).
+//
+// When raw is nil (the allow-list refusal path), bulk bodies are discarded
+// without allocating and args is nil.
+//
+// When raw is non-nil (InjectAuth's opening handshake), every byte consumed
+// from reader is appended to raw, including on bufio.ErrBufferFull, so the
+// caller can forward the unmodified stream on non-opening, malformed, or
+// oversized input. For multibulk commands whose first argument is neither AUTH
+// nor HELLO, reading stops right after that argument so large first commands
+// (such as SET with a multi-MiB value) are never buffered or bounded here.
+func readRESPCommand(reader *bufio.Reader, raw *bytes.Buffer) (args [][]byte, empty bool, err error) {
+	line, err := readCommandLine(reader, raw)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if len(line) == 0 || line[0] != '*' {
-		return len(bytes.TrimSpace(line)) == 0, nil
+		if raw == nil {
+			return nil, len(bytes.TrimSpace(line)) == 0, nil
+		}
+		args, err := splitInlineArgs(line)
+		return args, len(args) == 0, err
 	}
-	args, err := strconv.Atoi(string(line[1:]))
-	if err != nil || args > maxRefusedArgs {
-		return false, errRefusedCommand
+	argc, err := strconv.Atoi(string(line[1:]))
+	if err != nil || argc > maxRefusedArgs {
+		return nil, false, errRefusedCommand
 	}
-	for range args {
-		head, err := readRefusedLine(reader)
+	if argc <= 0 {
+		return nil, true, nil
+	}
+	if raw != nil {
+		args = make([][]byte, 0, argc)
+	}
+	for i := range argc {
+		head, err := readCommandLine(reader, raw)
 		if err != nil {
-			return false, err
+			return nil, false, err
 		}
 		length, bulk := bytes.CutPrefix(head, []byte("$"))
 		size, err := strconv.Atoi(string(length))
 		if !bulk || err != nil || size < 0 || size > maxRefusedArgBytes {
-			return false, errRefusedCommand
+			return nil, false, errRefusedCommand
 		}
-		if _, err := reader.Discard(size); err != nil {
-			return false, err
+		if raw == nil {
+			if _, err := reader.Discard(size); err != nil {
+				return nil, false, err
+			}
+			var end [2]byte
+			if _, err := io.ReadFull(reader, end[:]); err != nil {
+				return nil, false, err
+			}
+			if string(end[:]) != "\r\n" {
+				return nil, false, errRefusedCommand
+			}
+			continue
 		}
-		var end [2]byte
-		if _, err := io.ReadFull(reader, end[:]); err != nil {
-			return false, err
+		if i == 0 && size > len("HELLO") {
+			return nil, false, errNotOpening
 		}
-		if string(end[:]) != "\r\n" {
-			return false, errRefusedCommand
+		buf := make([]byte, size+2)
+		n, err := io.ReadFull(reader, buf)
+		raw.Write(buf[:n])
+		if err != nil {
+			return nil, false, err
 		}
+		if string(buf[size:]) != "\r\n" {
+			return nil, false, errRefusedCommand
+		}
+		arg := buf[:size]
+		if i == 0 && !isOpeningCommand(arg) {
+			return nil, false, errNotOpening
+		}
+		args = append(args, arg)
 	}
-	return args <= 0, nil
+	return args, false, nil
 }
 
-// readRefusedLine reads one line of at most maxRefusedArgBytes and returns it
-// without its line ending.
-func readRefusedLine(reader *bufio.Reader) ([]byte, error) {
+// readCommandLine reads one line of at most maxRefusedArgBytes and returns it
+// without its line ending. When raw is non-nil, every consumed byte is copied
+// into raw before any error check.
+func readCommandLine(reader *bufio.Reader, raw *bytes.Buffer) ([]byte, error) {
 	line, err := reader.ReadSlice('\n')
+	if raw != nil {
+		raw.Write(line)
+	}
 	if errors.Is(err, bufio.ErrBufferFull) {
 		return nil, errRefusedCommand
 	}
@@ -588,6 +637,247 @@ func readRefusedLine(reader *bufio.Reader) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(line[:len(line)-1], []byte("\r")), nil
+}
+
+func isOpeningCommand(name []byte) bool {
+	return bytes.EqualFold(name, []byte("AUTH")) || bytes.EqualFold(name, []byte("HELLO"))
+}
+
+func isInlineSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\v' || b == '\f'
+}
+
+// splitInlineArgs tokenizes a Redis/Valkey inline command line, matching
+// sdssplitargs for unquoted, double-quoted, and single-quoted tokens within
+// maxRefusedArgs. Unbalanced quotes or mid-token quotes return
+// errRefusedCommand so the caller forwards the raw bytes for Valkey to judge.
+func splitInlineArgs(line []byte) ([][]byte, error) {
+	var args [][]byte
+	for i := 0; i < len(line); {
+		for i < len(line) && isInlineSpace(line[i]) {
+			i++
+		}
+		if i >= len(line) {
+			break
+		}
+		if len(args) >= maxRefusedArgs {
+			return nil, errRefusedCommand
+		}
+		var (
+			arg []byte
+			err error
+		)
+		switch line[i] {
+		case '"':
+			arg, i, err = parseDoubleQuotedArg(line, i+1)
+		case '\'':
+			arg, i, err = parseSingleQuotedArg(line, i+1)
+		default:
+			arg, i, err = parseUnquotedArg(line, i)
+		}
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg)
+	}
+	return args, nil
+}
+
+func parseDoubleQuotedArg(line []byte, i int) ([]byte, int, error) {
+	arg := []byte{}
+	for i < len(line) {
+		if line[i] == '"' {
+			i++
+			if i < len(line) && !isInlineSpace(line[i]) {
+				return nil, 0, errRefusedCommand
+			}
+			return arg, i, nil
+		}
+		if line[i] != '\\' {
+			arg = append(arg, line[i])
+			i++
+			continue
+		}
+		i++
+		if i >= len(line) {
+			return nil, 0, errRefusedCommand
+		}
+		if line[i] == 'x' && i+2 < len(line) {
+			if v, err := strconv.ParseUint(string(line[i+1:i+3]), 16, 8); err == nil {
+				arg = append(arg, byte(v))
+				i += 3
+				continue
+			}
+		}
+		switch line[i] {
+		case 'n':
+			arg = append(arg, '\n')
+		case 'r':
+			arg = append(arg, '\r')
+		case 't':
+			arg = append(arg, '\t')
+		case 'b':
+			arg = append(arg, '\b')
+		case 'a':
+			arg = append(arg, '\a')
+		default:
+			arg = append(arg, line[i])
+		}
+		i++
+	}
+	return nil, 0, errRefusedCommand
+}
+
+func parseSingleQuotedArg(line []byte, i int) ([]byte, int, error) {
+	arg := []byte{}
+	for i < len(line) {
+		if line[i] == '\'' {
+			i++
+			if i < len(line) && !isInlineSpace(line[i]) {
+				return nil, 0, errRefusedCommand
+			}
+			return arg, i, nil
+		}
+		if line[i] == '\\' && i+1 < len(line) && line[i+1] == '\'' {
+			arg = append(arg, '\'')
+			i += 2
+			continue
+		}
+		arg = append(arg, line[i])
+		i++
+	}
+	return nil, 0, errRefusedCommand
+}
+
+func parseUnquotedArg(line []byte, i int) ([]byte, int, error) {
+	start := i
+	for i < len(line) && !isInlineSpace(line[i]) {
+		if line[i] == '"' || line[i] == '\'' {
+			return nil, 0, errRefusedCommand
+		}
+		i++
+	}
+	return append([]byte(nil), line[start:i]...), i, nil
+}
+
+// stripHelloAuth removes any AUTH <user> <password> option from a HELLO
+// command, keeping the protocol version and any SETNAME option. It returns
+// ok=false when HELLO carries no AUTH option or has unrecognized/incomplete
+// options, leaving the raw bytes untouched for Valkey to answer.
+func stripHelloAuth(args [][]byte) ([][]byte, bool) {
+	if len(args) < 5 {
+		return nil, false
+	}
+	out := make([][]byte, 0, len(args))
+	out = append(out, args[0], args[1])
+	stripped := false
+	for i := 2; i < len(args); {
+		switch {
+		case bytes.EqualFold(args[i], []byte("AUTH")):
+			if i+2 >= len(args) {
+				return nil, false
+			}
+			stripped = true
+			i += 3
+		case bytes.EqualFold(args[i], []byte("SETNAME")):
+			if i+1 >= len(args) {
+				return nil, false
+			}
+			out = append(out, args[i], args[i+1])
+			i += 2
+		default:
+			return nil, false
+		}
+	}
+	if !stripped {
+		return nil, false
+	}
+	return out, true
+}
+
+func encodeRESPCommand(args [][]byte) []byte {
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "*%d\r\n", len(args))
+	for _, arg := range args {
+		fmt.Fprintf(&buf, "$%d\r\n", len(arg))
+		buf.Write(arg)
+		buf.WriteString("\r\n")
+	}
+	return buf.Bytes()
+}
+
+func drainBuffered(dst io.Writer, reader *bufio.Reader) error {
+	n := reader.Buffered()
+	if n == 0 {
+		return nil
+	}
+	buf, err := reader.Peek(n)
+	if err != nil {
+		return err
+	}
+	if _, err := dst.Write(buf); err != nil {
+		return err
+	}
+	_, err = reader.Discard(n)
+	return err
+}
+
+// forwardOpening handles a client's opening AUTH and HELLO commands on an
+// InjectAuth connection (w6/m809), then drains any bytes buffered in the
+// reader to upstream so the caller can hand off to raw io.Copy.
+//
+// While only leading AUTH commands have been seen, nothing has been written to
+// upstream, so upstream sends no replies and writing "+OK\r\n" directly to
+// client keeps replies strictly ordered. As soon as any command is forwarded
+// to upstream (including a rewritten HELLO), forwardOpening returns so
+// upstream's reply reaches client without deadlocking interactive handshakes
+// or reordering pipelined replies, and any later mid-session AUTH reaches
+// Valkey unchanged.
+func forwardOpening(client, upstream net.Conn) error {
+	reader := bufio.NewReaderSize(client, maxRefusedArgBytes+2)
+	var raw bytes.Buffer
+	flush := func(data []byte) error {
+		if len(data) > 0 {
+			if _, err := upstream.Write(data); err != nil {
+				return err
+			}
+		}
+		return drainBuffered(upstream, reader)
+	}
+	for range maxRefusedCommands {
+		raw.Reset()
+		args, empty, err := readRESPCommand(reader, &raw)
+		if err != nil {
+			if errors.Is(err, errNotOpening) || errors.Is(err, errRefusedCommand) {
+				return flush(raw.Bytes())
+			}
+			if raw.Len() > 0 {
+				if _, werr := upstream.Write(raw.Bytes()); werr != nil {
+					return werr
+				}
+			}
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return nil
+			}
+			return err
+		}
+		if empty {
+			continue
+		}
+		if bytes.EqualFold(args[0], []byte("AUTH")) && (len(args) == 2 || len(args) == 3) {
+			if _, err := io.WriteString(client, "+OK\r\n"); err != nil {
+				return err
+			}
+			continue
+		}
+		if bytes.EqualFold(args[0], []byte("HELLO")) {
+			if rewritten, ok := stripHelloAuth(args); ok {
+				return flush(encodeRESPCommand(rewritten))
+			}
+		}
+		return flush(raw.Bytes())
+	}
+	return drainBuffered(upstream, reader)
 }
 
 func proxy(ctx context.Context, client net.Conn, config Config) {
@@ -605,7 +895,13 @@ func proxy(ctx context.Context, client net.Conn, config Config) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := io.Copy(upstream, client)
+		var err error
+		if config.Mode == InjectAuth {
+			err = forwardOpening(client, upstream)
+		}
+		if err == nil {
+			_, err = io.Copy(upstream, client)
+		}
 		if err != nil {
 			_ = upstream.Close()
 			return

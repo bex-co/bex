@@ -133,11 +133,15 @@ func dialProxy(t *testing.T, addr string) net.Conn {
 }
 
 func TestAuthenticatesBeforeForwardingAndPreservesStream(t *testing.T) {
-	// Includes a credentialed client's own AUTH, a RESP3 HELLO, a binary SET,
-	// pipelined commands, and pubsub-shaped output. Only the injected AUTH reply
-	// may be consumed by the proxy; all other bytes must survive unchanged.
-	payload := authFrame() + "*2\r\n$5\r\nHELLO\r\n$1\r\n3\r\n*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$3\r\na\x00b\r\n*1\r\n$4\r\nPING\r\n"
-	response := "+OK\r\n%1\r\n+proto\r\n:3\r\n+OK\r\n+PONG\r\n>3\r\n+message\r\n+channel\r\n$3\r\na\x00b\r\n"
+	// Includes a credentialed client's own opening AUTH (answered by the proxy
+	// in InjectAuth mode without forwarding, w6/m809), a RESP3 HELLO, a binary
+	// SET, pipelined commands, and pubsub-shaped output. No client byte may
+	// cross before the injected AUTH succeeds, and all post-AUTH bytes must
+	// survive unchanged.
+	rest := "*2\r\n$5\r\nHELLO\r\n$1\r\n3\r\n*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$3\r\na\x00b\r\n*1\r\n$4\r\nPING\r\n"
+	restResponse := "%1\r\n+proto\r\n:3\r\n+OK\r\n+PONG\r\n>3\r\n+message\r\n+channel\r\n$3\r\na\x00b\r\n"
+	payload := authFrame() + rest
+	response := "+OK\r\n" + restResponse
 	upstream, finish := scriptedUpstream(t, func(conn net.Conn) error {
 		if err := readExact(conn, authFrame()); err != nil {
 			return err
@@ -157,10 +161,10 @@ func TestAuthenticatesBeforeForwardingAndPreservesStream(t *testing.T) {
 		if _, err := io.WriteString(conn, "+OK\r\n"); err != nil {
 			return err
 		}
-		if err := readExact(conn, payload); err != nil {
+		if err := readExact(conn, rest); err != nil {
 			return err
 		}
-		_, err := io.WriteString(conn, response)
+		_, err := io.WriteString(conn, restResponse)
 		return err
 	})
 	addr, _ := startProxy(t, Config{Upstream: upstream, Password: testPassword})
@@ -1085,4 +1089,247 @@ func TestConnectedClientsRefusesAnUnexpectedReply(t *testing.T) {
 		}
 		_ = client.Close()
 	}
+}
+
+func respCmd(args ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "*%d\r\n", len(args))
+	for _, a := range args {
+		fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(a), a)
+	}
+	return b.String()
+}
+
+// w6/m809: in InjectAuth mode, opening AUTH (1 or 2 args, inline or RESP) is
+// answered +OK locally and opening HELLO … AUTH has its AUTH option stripped
+// before forwarding, preserving pipelined commands and leaving mid-session
+// AUTH untouched.
+func TestInjectAuthAcceptsOpeningAuthAndStripsHelloAuth(t *testing.T) {
+	ping := respCmd("PING")
+	for _, c := range []struct {
+		name           string
+		clientSend     string
+		wantUpstream   string
+		upstreamReply  string
+		wantClientRead string
+	}{
+		{
+			name:           "RESP AUTH one arg",
+			clientSend:     respCmd("AUTH", "x") + ping,
+			wantUpstream:   ping,
+			upstreamReply:  "+PONG\r\n",
+			wantClientRead: "+OK\r\n+PONG\r\n",
+		},
+		{
+			name:           "RESP AUTH default wrong",
+			clientSend:     respCmd("auth", "default", "x") + ping,
+			wantUpstream:   ping,
+			upstreamReply:  "+PONG\r\n",
+			wantClientRead: "+OK\r\n+PONG\r\n",
+		},
+		{
+			name:           "RESP AUTH id user wrong",
+			clientSend:     respCmd("AUTH", "red-abc123", "x") + ping,
+			wantUpstream:   ping,
+			upstreamReply:  "+PONG\r\n",
+			wantClientRead: "+OK\r\n+PONG\r\n",
+		},
+		{
+			name:           "inline AUTH quoted and leading blanks",
+			clientSend:     "\r\n*0\r\nAUTH \"wrong pass\"\r\nauth default 'still wrong'\r\nPING\r\n",
+			wantUpstream:   "PING\r\n",
+			upstreamReply:  "+PONG\r\n",
+			wantClientRead: "+OK\r\n+OK\r\n+PONG\r\n",
+		},
+		{
+			name:           "RESP HELLO AUTH SETNAME with pipeline",
+			clientSend:     respCmd("HELLO", "3", "AUTH", "u", "x", "SETNAME", "n") + ping,
+			wantUpstream:   respCmd("HELLO", "3", "SETNAME", "n") + ping,
+			upstreamReply:  "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+			wantClientRead: "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+		},
+		{
+			name:           "RESP HELLO SETNAME before AUTH",
+			clientSend:     respCmd("HELLO", "3", "SETNAME", "n", "AUTH", "u", "x") + ping,
+			wantUpstream:   respCmd("HELLO", "3", "SETNAME", "n") + ping,
+			upstreamReply:  "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+			wantClientRead: "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+		},
+		{
+			name:           "inline HELLO AUTH SETNAME",
+			clientSend:     "hello 3 auth u \"bad pass\" setname \"my app\"\r\nPING\r\n",
+			wantUpstream:   respCmd("hello", "3", "setname", "my app") + "PING\r\n",
+			upstreamReply:  "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+			wantClientRead: "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+		},
+		{
+			name:           "opening AUTH then HELLO AUTH SETNAME",
+			clientSend:     respCmd("AUTH", "x") + respCmd("HELLO", "3", "AUTH", "u", "x", "SETNAME", "n") + ping,
+			wantUpstream:   respCmd("HELLO", "3", "SETNAME", "n") + ping,
+			upstreamReply:  "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+			wantClientRead: "+OK\r\n%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+		},
+		{
+			name:           "HELLO without AUTH forwards unchanged",
+			clientSend:     respCmd("HELLO", "3", "SETNAME", "n") + ping,
+			wantUpstream:   respCmd("HELLO", "3", "SETNAME", "n") + ping,
+			upstreamReply:  "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+			wantClientRead: "%1\r\n+proto\r\n:3\r\n+PONG\r\n",
+		},
+		{
+			name:           "wrong-arity AUTH reaches upstream",
+			clientSend:     respCmd("AUTH", "a", "b", "c"),
+			wantUpstream:   respCmd("AUTH", "a", "b", "c"),
+			upstreamReply:  "-ERR wrong number of arguments for 'auth' command\r\n",
+			wantClientRead: "-ERR wrong number of arguments for 'auth' command\r\n",
+		},
+		{
+			name:           "malformed HELLO AUTH reaches upstream",
+			clientSend:     respCmd("HELLO", "3", "AUTH", "u"),
+			wantUpstream:   respCmd("HELLO", "3", "AUTH", "u"),
+			upstreamReply:  "-ERR Syntax error in HELLO option 'AUTH'\r\n",
+			wantClientRead: "-ERR Syntax error in HELLO option 'AUTH'\r\n",
+		},
+		{
+			name:           "mid-session AUTH reaches upstream unchanged",
+			clientSend:     ping + respCmd("AUTH", "default", "wrong"),
+			wantUpstream:   ping + respCmd("AUTH", "default", "wrong"),
+			upstreamReply:  "+PONG\r\n-WRONGPASS invalid username-password pair\r\n",
+			wantClientRead: "+PONG\r\n-WRONGPASS invalid username-password pair\r\n",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			upstream, finish := scriptedUpstream(t, func(conn net.Conn) error {
+				if err := readExact(conn, authFrame()); err != nil {
+					return err
+				}
+				if _, err := io.WriteString(conn, "+OK\r\n"); err != nil {
+					return err
+				}
+				if err := readExact(conn, c.wantUpstream); err != nil {
+					return err
+				}
+				_, err := io.WriteString(conn, c.upstreamReply)
+				return err
+			})
+			addr, _ := startProxy(t, Config{Upstream: upstream, Password: testPassword})
+			conn := dialProxy(t, addr)
+			if _, err := io.WriteString(conn, c.clientSend); err != nil {
+				t.Fatal(err)
+			}
+			if err := readExact(conn, c.wantClientRead); err != nil {
+				t.Fatal(err)
+			}
+			finish()
+		})
+	}
+}
+
+// Large or wide first commands without AUTH (e.g. a 32 KiB SET or a 15-arg
+// MSET, or an oversized inline command) bypass the opening parser intact
+// instead of failing the unauthenticated bounds.
+func TestInjectAuthForwardsLargeFirstCommandsIntact(t *testing.T) {
+	bigVal := strings.Repeat("v", maxRefusedArgBytes*2)
+	msetArgs := make([]string, 1, 15)
+	msetArgs[0] = "MSET"
+	for i := range 7 {
+		msetArgs = append(msetArgs, fmt.Sprintf("k%d", i), fmt.Sprintf("v%d", i))
+	}
+	for _, c := range []struct {
+		name    string
+		payload string
+	}{
+		{"oversized SET value", respCmd("SET", "k", bigVal)},
+		{"wide MSET", respCmd(msetArgs...)},
+		{"oversized inline", "ECHO " + strings.Repeat("x", maxRefusedArgBytes+64) + "\r\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			upstream, finish := scriptedUpstream(t, func(conn net.Conn) error {
+				if err := readExact(conn, authFrame()); err != nil {
+					return err
+				}
+				if _, err := io.WriteString(conn, "+OK\r\n"); err != nil {
+					return err
+				}
+				if err := readExact(conn, c.payload); err != nil {
+					return err
+				}
+				_, err := io.WriteString(conn, "+OK\r\n")
+				return err
+			})
+			addr, _ := startProxy(t, Config{Upstream: upstream, Password: testPassword})
+			conn := dialProxy(t, addr)
+			if _, err := io.WriteString(conn, c.payload); err != nil {
+				t.Fatal(err)
+			}
+			if err := readExact(conn, "+OK\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			finish()
+		})
+	}
+}
+
+// Opening command inspection is bounded by maxRefusedCommands: after that many
+// leading AUTH commands, the proxy hands off to raw forwarding so an endless
+// opening cannot hold it in the opening loop.
+func TestInjectAuthBoundsOpeningCommands(t *testing.T) {
+	extra := respCmd("AUTH", "default", "over-limit")
+	upstream, finish := scriptedUpstream(t, func(conn net.Conn) error {
+		if err := readExact(conn, authFrame()); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(conn, "+OK\r\n"); err != nil {
+			return err
+		}
+		if err := readExact(conn, extra); err != nil {
+			return err
+		}
+		_, err := io.WriteString(conn, "-WRONGPASS over limit\r\n")
+		return err
+	})
+	addr, _ := startProxy(t, Config{Upstream: upstream, Password: testPassword})
+	conn := dialProxy(t, addr)
+	payload := strings.Repeat(respCmd("AUTH", "x"), maxRefusedCommands) + extra
+	if _, err := io.WriteString(conn, payload); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Repeat("+OK\r\n", maxRefusedCommands) + "-WRONGPASS over limit\r\n"
+	if err := readExact(conn, want); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+}
+
+// A client that half-closes right after an opening AUTH still receives +OK and
+// finishes cleanly without forwarding the AUTH to upstream.
+func TestInjectAuthHalfCloseAfterOpeningAuth(t *testing.T) {
+	upstream, finish := scriptedUpstream(t, func(conn net.Conn) error {
+		if err := readExact(conn, authFrame()); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(conn, "+OK\r\n"); err != nil {
+			return err
+		}
+		rest, err := io.ReadAll(conn)
+		if err != nil {
+			return err
+		}
+		if len(rest) != 0 {
+			return fmt.Errorf("unexpected upstream bytes: %q", rest)
+		}
+		return nil
+	})
+	addr, _ := startProxy(t, Config{Upstream: upstream, Password: testPassword})
+	conn := dialProxy(t, addr)
+	if _, err := io.WriteString(conn, respCmd("AUTH", "wrong")); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(conn); err != nil || string(got) != "+OK\r\n" {
+		t.Fatalf("read %q (%v), want +OK\\r\\n", got, err)
+	}
+	finish()
 }
