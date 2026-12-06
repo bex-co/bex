@@ -18,12 +18,14 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeCopyRegistry is a registry with manifests by repo+digest and blobs by
@@ -149,6 +151,77 @@ func TestCopyManifestUnknownDigest(t *testing.T) {
 		if err := CopyManifest(context.Background(), nil, host, bad[0], bad[1], bad[2], "build-1", ""); err == nil || !strings.Contains(err.Error(), "invalid copy reference") {
 			t.Errorf("CopyManifest(%v) = %v, want refused before any request", bad, err)
 		}
+	}
+}
+
+// CopyManifest classifies the registry's answer the way metadata reads do:
+// 429 and 5xx (or a transport failure) are transient — the deploy waits —
+// while 401/403/404 are definitive refusals that fail it fast, as is a
+// declined mount (the copy never completes uploads, so a retry meets the
+// same answer).
+func TestCopyManifestClassifiesRegistryAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      int
+		retryAfter  string
+		refused     bool
+		transient   bool
+		wantBackoff time.Duration
+	}{
+		{"throttled", http.StatusTooManyRequests, "", false, true, 0},
+		{"throttled with backoff", http.StatusTooManyRequests, "2", false, true, 2 * time.Second},
+		{"server error", http.StatusInternalServerError, "", false, true, 0},
+		{"bad gateway", http.StatusBadGateway, "", false, true, 0},
+		{"not found", http.StatusNotFound, "", true, false, 0},
+		{"forbidden", http.StatusForbidden, "", true, false, 0},
+		{"unauthorized", http.StatusUnauthorized, "", true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+			host := strings.TrimPrefix(srv.URL, "http://")
+			err := CopyManifest(context.Background(), nil, host, "tea-a/source", "tea-a/web", digestSingle, "build-1", "")
+			if err == nil {
+				t.Fatalf("status %d: copy succeeded", tc.status)
+			}
+			var refused *RefusedError
+			var transient *TransientError
+			if errors.As(err, &refused) != tc.refused || errors.As(err, &transient) != tc.transient {
+				t.Fatalf("status %d: err = %v (%T), want refused=%v transient=%v", tc.status, err, err, tc.refused, tc.transient)
+			}
+			if tc.refused && refused.Status != tc.status {
+				t.Fatalf("status %d: refusal names %d", tc.status, refused.Status)
+			}
+			if tc.transient && (transient.Status != tc.status || transient.RetryAfter != tc.wantBackoff) {
+				t.Fatalf("status %d: transient names status %d backoff %v", tc.status, transient.Status, transient.RetryAfter)
+			}
+		})
+	}
+
+	// A registry that cannot be reached fails transiently too.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	host := strings.TrimPrefix(srv.URL, "http://")
+	srv.Close()
+	err := CopyManifest(context.Background(), nil, host, "tea-a/source", "tea-a/web", digestSingle, "build-1", "")
+	var transient *TransientError
+	if !errors.As(err, &transient) {
+		t.Fatalf("unreachable registry: err = %v (%T), want transient", err, err)
+	}
+
+	// A declined mount is refused: the copy never completes uploads, so a
+	// retry meets the same answer — it fails fast, with the mount named.
+	f, declinedHost := newFakeCopyRegistry(t)
+	f.declined[digestL1] = true
+	err = CopyManifest(context.Background(), nil, declinedHost, "tea-a/source", "tea-a/web", digestSingle, "build-1", "")
+	var refused *RefusedError
+	if err == nil || !strings.Contains(err.Error(), "mount blob "+digestL1) ||
+		errors.As(err, &transient) || !errors.As(err, &refused) || refused.Status != http.StatusAccepted {
+		t.Fatalf("declined mount: err = %v (%T), want the mount named as a refusal", err, err)
 	}
 }
 

@@ -75,14 +75,28 @@ func (m *manifestRequester) do(method, path, contentType string, body []byte) (r
 	}
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return registryResponse{}, err
+		// The request never reached the registry: a later one may, so the
+		// copy waits like a metadata read does.
+		return registryResponse{}, &TransientError{err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	read, err := boundedhttp.ReadAll(resp.Body)
 	if err != nil {
-		return registryResponse{}, fmt.Errorf("read response: %w", err)
+		return registryResponse{}, fmt.Errorf("read response: %w", &TransientError{err: err})
 	}
 	return registryResponse{status: resp.StatusCode, header: resp.Header, body: read}, nil
+}
+
+// copyStatusError classifies a non-2xx answer to a copy or tag request the
+// way statusFailure classifies a metadata read's: 429 and 5xx are transient
+// (a later request may repeat a different answer, so the deploy waits),
+// anything else is the registry's definitive refusal (it fails fast). err
+// carries the request-specific message.
+func copyStatusError(status int, header http.Header, err error) error {
+	if status != http.StatusTooManyRequests && status < 500 {
+		return &RefusedError{Status: status, err: err}
+	}
+	return &TransientError{Status: status, RetryAfter: retryAfter(header), err: err}
 }
 
 // getManifest reads repo's manifest at ref, returning its bytes and media type.
@@ -92,7 +106,7 @@ func (m *manifestRequester) getManifest(repo, ref string) ([]byte, string, error
 		return nil, "", fmt.Errorf("get manifest %s: %w", ref, err)
 	}
 	if resp.status != http.StatusOK {
-		return nil, "", fmt.Errorf("get manifest %s: status %d: %s", ref, resp.status, resp.body)
+		return nil, "", copyStatusError(resp.status, resp.header, fmt.Errorf("get manifest %s: status %d: %s", ref, resp.status, resp.body))
 	}
 	return resp.body, resp.header.Get("Content-Type"), nil
 }
@@ -104,7 +118,7 @@ func (m *manifestRequester) putManifest(repo, ref, mediaType string, manifest []
 		return fmt.Errorf("put manifest %s: %w", ref, err)
 	}
 	if resp.status != http.StatusCreated && resp.status != http.StatusOK {
-		return fmt.Errorf("put manifest %s: status %d: %s", ref, resp.status, resp.body)
+		return copyStatusError(resp.status, resp.header, fmt.Errorf("put manifest %s: status %d: %s", ref, resp.status, resp.body))
 	}
 	return nil
 }

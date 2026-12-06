@@ -81,7 +81,20 @@ func (r *AppReconciler) linkedBuildImage(ctx context.Context, app *appv1alpha1.A
 	}
 	if image.copyFrom != "" {
 		if err := r.copyLinkedBuild(ctx, app, image); err != nil {
+			// A throttled or failing registry waits like any metadata read
+			// (registryWaitExpired/imageRegistryWait): a later copy may
+			// repeat a different answer. A definitive refusal fails fast, as
+			// a refused link does above.
+			if registryWaitExpired(app, err, r.registryReads().now()) {
+				err = registryUnreachableError(app, image.ref, err)
+			}
+			if wait, waiting := r.imageRegistryWait(ctx, app, err); waiting {
+				return "", r.holdRegistryWait(ctx, app, wait), true, nil
+			}
 			res, failErr := r.fail(ctx, app, appv1alpha1.ReasonBuildFailedInfrastructure, fmt.Errorf("build source %s: %w", link.Name, err))
+			if !apierrors.IsConflict(failErr) {
+				failErr = nil
+			}
 			return "", res, true, failErr
 		}
 	}

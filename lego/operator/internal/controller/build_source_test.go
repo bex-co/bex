@@ -173,11 +173,18 @@ type linkRegistry struct {
 	manifests map[string]string
 	blobs     map[string]string
 	deny      func(*http.Request) bool
+	flaky     func(*http.Request) (int, bool)
 }
 
 func (g *linkRegistry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.flaky != nil {
+		if status, ok := g.flaky(req); ok {
+			w.WriteHeader(status)
+			return
+		}
+	}
 	path := strings.TrimPrefix(req.URL.Path, "/v2/")
 	repo, ref, manifest := strings.Cut(path, "/manifests/")
 	blob, isBlob := g.blobs[path]
@@ -538,5 +545,115 @@ func TestLinkedServiceFirstDeployWaitsForItsRegistryCredential(t *testing.T) {
 	reconcileTwice(t, r, nn)
 	if live := liveApp(t, cl, nn); live.Status.Phase != appv1alpha1.PhaseRunning || live.Status.ActiveRevision == "" || live.Status.RegistryWait != nil {
 		t.Fatalf("phase %q activeRevision %q registryWait %+v, want the first deploy live", live.Status.Phase, live.Status.ActiveRevision, live.Status.RegistryWait)
+	}
+}
+
+// A registry answer a later copy may not repeat (429, 5xx) holds a linked
+// service's deploy open, bounded by the rollout budget — the same contract
+// every sibling metadata read honors (registryWaitExpired/imageRegistryWait)
+// — instead of failing the release before anything was dispatched.
+func TestLinkedServiceCopyWaitsOnATransientRegistry(t *testing.T) {
+	for name, tc := range map[string]struct{ status int }{
+		"throttled":    {http.StatusTooManyRequests},
+		"server error": {http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var attempts atomic.Int64
+			var failing atomic.Bool
+			failing.Store(true)
+			reg := &linkRegistry{
+				manifests: map[string]string{
+					appIdentity(carrierApp("")).Repo() + "@" + digestA: `{"config":{"digest":"` + digestCfg + `"},"layers":[]}`,
+				},
+				flaky: func(*http.Request) (int, bool) {
+					if !failing.Load() {
+						return 0, false
+					}
+					attempts.Add(1)
+					return tc.status, true
+				},
+			}
+			srv := httptest.NewServer(reg)
+			defer srv.Close()
+			host := strings.TrimPrefix(srv.URL, "http://")
+
+			carrier := carrierApp("")
+			src := appIdentity(carrier).Repo()
+			app := workerLinkedTo(host + "/" + src + ":gen-1@" + digestA)
+			r, cl, nn := buildSourceReconciler(t, app, carrier)
+			r.Registry = host
+
+			var res reconcile.Result
+			for range 3 {
+				var err error
+				if res, err = r.Reconcile(t.Context(), reconcile.Request{NamespacedName: nn}); err != nil {
+					t.Fatalf("reconcile: %v", err)
+				}
+			}
+			if attempts.Load() == 0 {
+				t.Fatal("the copy never met the failing registry")
+			}
+			waiting := liveApp(t, cl, nn)
+			if waiting.Status.Phase != appv1alpha1.PhaseDeploying || waiting.Status.RegistryWait == nil {
+				t.Fatalf("phase %q registryWait %+v, want a bounded Deploying wait, not a failed release",
+					waiting.Status.Phase, waiting.Status.RegistryWait)
+			}
+			if res.RequeueAfter <= 0 {
+				t.Fatalf("requeue %v, want the registry re-probed", res.RequeueAfter)
+			}
+			if err := cl.Get(t.Context(), nn, &appsv1.Deployment{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("a Deployment rolled while the copy kept failing (err %v)", err)
+			}
+
+			failing.Store(false)
+			reconcileTwice(t, r, nn)
+			own := appIdentity(app).Repo()
+			if got, want := deploymentImage(t, cl, nn), host+"/"+own+"@"+digestA; got != want {
+				t.Fatalf("Deployment image = %q, want the copy %q", got, want)
+			}
+		})
+	}
+}
+
+// A definitive refusal of the copy (the carrier's build is gone, or the
+// registry refuses the credential) fails the release at once, with no wait
+// recorded: no later copy repeats a different answer.
+func TestLinkedServiceCopyRefusalFailsFast(t *testing.T) {
+	for name, tc := range map[string]struct {
+		manifests map[string]string
+		deny      func(*http.Request) bool
+	}{
+		"unknown build": {manifests: map[string]string{}},
+		"denied credential": {
+			manifests: map[string]string{
+				appIdentity(carrierApp("")).Repo() + "@" + digestA: `{"config":{"digest":"` + digestCfg + `"},"layers":[]}`,
+			},
+			deny: func(*http.Request) bool { return true },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := &linkRegistry{manifests: tc.manifests, deny: tc.deny}
+			srv := httptest.NewServer(reg)
+			defer srv.Close()
+			host := strings.TrimPrefix(srv.URL, "http://")
+
+			carrier := carrierApp("")
+			src := appIdentity(carrier).Repo()
+			app := workerLinkedTo(host + "/" + src + ":gen-1@" + digestA)
+			r, cl, nn := buildSourceReconciler(t, app, carrier)
+			r.Registry = host
+
+			reconcileTwice(t, r, nn)
+			live := liveApp(t, cl, nn)
+			if live.Status.Phase != appv1alpha1.PhaseFailed {
+				t.Fatalf("phase = %s, want Failed", live.Status.Phase)
+			}
+			if live.Status.RegistryWait != nil {
+				t.Fatalf("registryWait = %+v, want no wait on a refusal", live.Status.RegistryWait)
+			}
+			if err := cl.Get(context.Background(), nn, &appsv1.Deployment{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("a refused copy has a Deployment (err %v)", err)
+			}
+		})
 	}
 }
