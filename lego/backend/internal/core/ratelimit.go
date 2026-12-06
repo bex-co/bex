@@ -491,6 +491,60 @@ func RateLimitExceededMessage(retryAfterSeconds int) string {
 	return fmt.Sprintf("rate limit exceeded; retry in %d seconds", retryAfterSeconds)
 }
 
+// WithSettleDeployRow notes that ctx serves a Render public-API deploy-row
+// operation (a REST update/deploy/suspend/resume or an MCP deploy tool): the
+// rate limiter already spent the address spelling the caller used, and the
+// verb settles that spend onto the service's canonical bucket once it resolves
+// the service (SettleDeployRowSpend). Only Render-surface adapters set it;
+// the dashboard (GraphQL), internal callers and the deploy hook (which spends
+// the canonical bucket directly) never do, so they are unaffected.
+func WithSettleDeployRow(ctx context.Context) context.Context {
+	return context.WithValue(ctx, settleDeployRowKey{}, true)
+}
+
+// SettleDeployRowFrom reports whether ctx serves a Render deploy-row
+// operation that still owes its service's canonical bucket.
+func SettleDeployRowFrom(ctx context.Context) bool {
+	settle, _ := ctx.Value(settleDeployRowKey{}).(bool)
+	return settle
+}
+
+type settleDeployRowKey struct{}
+
+// SettleDeployRowSpend charges one token of limiter's canonical-bucket for a
+// Render deploy-row operation the caller addressed as raw, after the verb
+// resolved it to the service whose public id is canonical. Render's deploy
+// row is one bucket per service, but bex also addresses services by name
+// (Render takes srv- ids only): without this, each spelling spends its own
+// bucket and the per-service budget multiplies. The limiter's own spend on
+// the raw spelling stands, so a name-spelled call costs that spelling's
+// bucket too — a phantom both spellings of one service share, and a second
+// bound no caller exceeds. A nil limiter (rate limiting disabled), a call
+// outside the Render surface, or an already-canonical spelling settles
+// nothing. On refusal it returns the surface's 429-coded error, as
+// ChargeRateLimit does.
+// RenderLimitedCaller reports whether the caller spends Render's rows: every
+// authenticated caller but a Kratos session, the dashboard's browser (whose
+// limits are the general budget). Single source of truth for the middleware
+// classification (api.renderLimited) and the verb settle below, so the two
+// can never disagree about which callers a row covers.
+func RenderLimitedCaller(ctx context.Context) bool {
+	id, ok := IdentityFrom(ctx)
+	return ok && id.Subject != "" && id.Method != MethodSession
+}
+
+func SettleDeployRowSpend(ctx context.Context, limiter *KeyedRateLimiter[string], now time.Time, raw, canonical string) error {
+	if limiter == nil || !SettleDeployRowFrom(ctx) || !RenderLimitedCaller(ctx) || raw == canonical {
+		return nil
+	}
+	states, wait, _ := TakeRateLimitBuckets(ctx, now, 1, limiter.Handle(canonical))
+	if wait == 0 {
+		return nil
+	}
+	seconds := SetRateLimitRefusal(nil, wait, states...)
+	return NewTooManyRequestsError("rate_limited", RateLimitExceededMessage(seconds), map[string]any{"retryAfterSeconds": seconds})
+}
+
 // SetRateLimitRefusal writes a refused request's Retry-After (whole seconds,
 // at least 1) and Render's RateLimit headers for the buckets it reached, and
 // returns the seconds. A nil header writes nothing.

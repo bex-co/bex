@@ -199,7 +199,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, renderDeploy{}, err
 		}
-		d, err := s.Trigger(core.WithConfirm(ctx, in.Confirm), in.ServiceID, TriggerParams{
+		d, err := s.Trigger(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), in.ServiceID, TriggerParams{
 			ImageURL:   in.ImageURL,
 			CommitID:   in.CommitID,
 			DeployMode: in.DeployMode,

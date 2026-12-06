@@ -77,7 +77,7 @@ func (s *Service) suspendServiceMCP(ctx context.Context, in serviceConfirmArgs) 
 	if v.Suspended && !v.ResumeRolling {
 		return alreadySuspendedResult(v), nil
 	}
-	v, err = s.Suspend(core.WithConfirm(ctx, in.Confirm), id)
+	v, err = s.Suspend(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), id)
 	if err != nil {
 		return suspensionResult{}, err
 	}
@@ -106,7 +106,7 @@ func (s *Service) resumeServiceMCP(ctx context.Context, in serviceArgs) (suspens
 	if err := resumeBlocked(v, v.Suspenders()); err != nil {
 		return suspensionResult{}, err
 	}
-	if v, err = s.Resume(ctx, id); err != nil {
+	if v, err = s.Resume(core.WithSettleDeployRow(ctx), id); err != nil {
 		return suspensionResult{}, err
 	}
 	return newSuspensionResult(v, suspensionResumeStarted,

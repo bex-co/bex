@@ -305,6 +305,50 @@ func drain(bucket *rate.Limiter, now time.Time) int {
 	return n
 }
 
+// Settling a deploy-row spend onto the canonical bucket is a no-op without a
+// limiter, without the Render-surface mark, for a session caller (the
+// dashboard keeps the general budget), or for the canonical spelling itself.
+// Otherwise one token moves, and an empty bucket refuses with the surface's
+// 429-coded error.
+func TestSettleDeployRowSpendSettlesOnlyRenderSpellingCalls(t *testing.T) {
+	limiter := NewKeyedRateLimiter[string](10, 10, time.Minute, time.Minute)
+	apiKey := WithIdentity(t.Context(), Identity{Subject: "key-a", ClientID: "key-a", Method: MethodOAuth2})
+	session := WithIdentity(t.Context(), Identity{Subject: "user-a", Method: MethodSession})
+	marked := WithSettleDeployRow(apiKey)
+	now := time.Now()
+	if err := SettleDeployRowSpend(marked, limiter, now, "srv-web", "srv-web"); err != nil {
+		t.Fatalf("canonical spelling settles nothing, got %v", err)
+	}
+	if err := SettleDeployRowSpend(t.Context(), limiter, now, "web", "srv-web"); err != nil {
+		t.Fatalf("unmarked call settles nothing, got %v", err)
+	}
+	if err := SettleDeployRowSpend(WithSettleDeployRow(session), limiter, now, "web", "srv-web"); err != nil {
+		t.Fatalf("session call settles nothing, got %v", err)
+	}
+	if err := SettleDeployRowSpend(marked, nil, now, "web", "srv-web"); err != nil {
+		t.Fatalf("disabled limiter settles nothing, got %v", err)
+	}
+	if err := SettleDeployRowSpend(marked, limiter, now, "web", "srv-web"); err != nil {
+		t.Fatalf("name spelling spends the service bucket, got %v", err)
+	}
+	for range 9 {
+		if err := SettleDeployRowSpend(marked, limiter, now, "web", "srv-web"); err != nil {
+			t.Fatalf("name spelling spends the service bucket, got %v", err)
+		}
+	}
+	err := SettleDeployRowSpend(marked, limiter, now, "web", "srv-web")
+	if !errors.Is(err, ErrTooManyRequests) {
+		t.Fatalf("empty service bucket refuses with 429, got %v", err)
+	}
+	var coded *CodedError
+	if !errors.As(err, &coded) || coded.Code != "rate_limited" {
+		t.Fatalf("refusal carries the rate_limited code, got %v", err)
+	}
+	if seconds, ok := coded.Params["retryAfterSeconds"].(int); !ok || seconds < 1 {
+		t.Fatalf("refusal names its Retry-After, got %+v", coded.Params)
+	}
+}
+
 // The Render CLI prints a 429's message (v2.38.0), so it names the wait in
 // words a reader can act on, singular for one second (w22/m604).
 func TestRateLimitExceededMessageNamesTheWait(t *testing.T) {

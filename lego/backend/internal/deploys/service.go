@@ -739,6 +739,17 @@ func (s *Service) trigger(ctx context.Context, service string, p TriggerParams, 
 	if err != nil {
 		return DeployView{}, err
 	}
+	// The limiter spent the spelling the caller used; a name spends its own
+	// bucket, not the service's. Settle it onto the service's canonical
+	// bucket so every spelling and surface shares one ten-a-minute budget
+	// (core.SettleDeployRowSpend; w22/042 limits deploys per service).
+	now := time.Now()
+	if s.RateLimitNow != nil {
+		now = s.RateLimitNow()
+	}
+	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, now, service, core.AppPublicID(a)); err != nil {
+		return DeployView{}, err
+	}
 	// A deploy of a chosen image or commit is not one of the actions Render
 	// restricts in a protected environment, so it asks for no phrase (w8/187).
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
