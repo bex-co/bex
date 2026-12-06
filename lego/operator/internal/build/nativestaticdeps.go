@@ -97,7 +97,7 @@ javascript() {
   }
   case "$managers" in
     "" | " npm")
-      run_install npm npm install --include=dev --no-audit --no-fund ;;
+      run_install npm npm install --include=dev ;;
     " yarn")
       # A Yarn 2+ lockfile has a __metadata block after its short comment
       # header; Yarn Classic's has none.
