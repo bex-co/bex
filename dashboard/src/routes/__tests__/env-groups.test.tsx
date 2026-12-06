@@ -13,6 +13,7 @@ import { formatDateTime } from "@/common/lib/format";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
+import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -387,6 +388,23 @@ describe("EnvGroupsPage", () => {
 });
 
 describe("EnvGroupDetailPage", () => {
+  it("draws the group's own linked rows in its loading frame when the cached list knows them (w1/214)", async () => {
+    detailState.loading = true;
+    vi.mocked(useCachedEnvGroupLinkCount).mockReturnValue(2);
+    renderDetail();
+
+    const linked = await waitFor(() => {
+      const region = document.querySelector<HTMLElement>(
+        '[data-route-skeleton="env-group-detail"] [data-skeleton-region="linked-services"]',
+      );
+      expect(region).not.toBeNull();
+      return region!;
+    });
+    expect(useCachedEnvGroupLinkCount).toHaveBeenCalledWith("eg1");
+    expect(linked.querySelectorAll("li")).toHaveLength(2);
+    expect(linked.querySelector(".border-dashed")).toBeNull();
+  });
+
   it("keeps an unlinked group fully editable", async () => {
     detailState.group = group();
     renderDetail();

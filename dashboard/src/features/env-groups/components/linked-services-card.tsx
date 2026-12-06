@@ -10,7 +10,6 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -20,6 +19,11 @@ import {
 } from "@/common/components/ui/select";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import {
+  LINKED_SERVICE_ROW_CLASS,
+  LINKED_SERVICES_LIST_CLASS,
+  LinkedServiceIdPending,
+} from "@/features/env-groups/components/linked-service-rows-skeleton";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
@@ -33,6 +37,7 @@ export function LinkedServicesCard({
   error,
   serviceEnvironmentById,
   scopeReady,
+  servicesLoading,
 }: {
   group: EnvGroupView;
   services: ServiceView[];
@@ -42,6 +47,8 @@ export function LinkedServicesCard({
   error?: Error;
   serviceEnvironmentById: ReadonlyMap<string, string>;
   scopeReady: boolean;
+  /** The workspace's services have not been read yet. */
+  servicesLoading: boolean;
 }) {
   const { t } = useTranslations();
   // A link or an unlink changes a service's environment variables, which a
@@ -61,7 +68,10 @@ export function LinkedServicesCard({
     : [];
   // An unresolved scope index is empty, not evidence of drift: hold a neutral
   // detail line until it settles rather than claiming every link is legacy.
-  const scopePending = !scopeReady && !error;
+  // Until the services and the index are read, the card keeps the picker's
+  // row and each row's id line, so it does not change height when they land
+  // (w1/214).
+  const pending = !error && (servicesLoading || !scopeReady);
 
   async function handleLink() {
     if (!selected) return;
@@ -83,12 +93,12 @@ export function LinkedServicesCard({
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
             <span>{t("envGroups.servicesLoadError")}</span>
           </div>
-        ) : available.length > 0 ? (
+        ) : available.length > 0 || pending ? (
           <div className="flex flex-wrap items-center gap-2">
             <Select
               value={selected}
               onValueChange={setSelected}
-              disabled={busy || linkReason != null}
+              disabled={busy || pending || linkReason != null}
             >
               <SelectTrigger
                 aria-label={t("envGroups.selectService")}
@@ -110,7 +120,10 @@ export function LinkedServicesCard({
                 disabled={!selected || busy || linkReason != null}
                 onClick={() => void handleLink()}
               >
-                {busy ? <Loader2 className="animate-spin" /> : null}
+                {/* A link in flight, not the reads the picker waits for:
+                    the wider button would wrap a row the finished card
+                    keeps on one line. */}
+                {busy && !pending ? <Loader2 className="animate-spin" /> : null}
                 {t("envGroups.linkButton")}
               </Button>
             </PermissionTooltip>
@@ -123,14 +136,11 @@ export function LinkedServicesCard({
             {t("envGroups.noLinkedServices")}
           </div>
         ) : (
-          <ul className="divide-y rounded-md border">
+          <ul className={LINKED_SERVICES_LIST_CLASS}>
             {group.serviceLinks.map((serviceId) => {
               const service = byId.get(serviceId);
               return (
-                <li
-                  key={serviceId}
-                  className="flex items-center justify-between gap-3 px-4 py-3"
-                >
+                <li key={serviceId} className={LINKED_SERVICE_ROW_CLASS}>
                   <div className="min-w-0">
                     <Link
                       to="/services/$serviceId"
@@ -143,13 +153,8 @@ export function LinkedServicesCard({
                       <p className="truncate text-xs text-muted-foreground">
                         {serviceId}
                       </p>
-                    ) : scopePending ? (
-                      <div
-                        className="flex h-4 items-center"
-                        data-testid="linked-row-pending"
-                      >
-                        <Skeleton className="h-3 w-40 max-w-full" />
-                      </div>
+                    ) : pending ? (
+                      <LinkedServiceIdPending />
                     ) : null}
                     {scopeReady &&
                     !serviceMatchesGroupScope(

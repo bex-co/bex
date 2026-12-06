@@ -583,6 +583,31 @@ describe("local-bex.mjs service environment groups", () => {
     );
     expect(group.serviceLinks).toEqual(["eden-cms-v2"]);
   });
+
+  it("answers the group's own page by id, and null for an unknown id (w1/214)", async () => {
+    const read = (id) =>
+      graphql(
+        "EnvGroup",
+        `
+          query EnvGroup($id: String!) {
+            envGroup(id: $id) {
+              id
+              name
+              serviceLinks
+            }
+          }
+        `,
+        { id },
+      );
+    const seeded = await read("evg-localproduction");
+    expect(seeded.errors).toBeUndefined();
+    expect(seeded.data.envGroup).toMatchObject({
+      id: "evg-localproduction",
+      name: "production-shared",
+      serviceLinks: ["eden-cms-v2"],
+    });
+    expect((await read("evg-missing")).data.envGroup).toBeNull();
+  });
 });
 
 describe("local-bex.mjs API keys", () => {

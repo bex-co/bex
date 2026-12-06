@@ -2280,11 +2280,38 @@ describe("EnvGroupDetailContentSkeleton (w3/168)", () => {
     expect(secretFiles.textContent).toContain("Secret Files");
     expect(secretFiles.textContent).toContain("Add secret file");
 
-    // Linked Services: picker + Link Service button and the empty-state box.
+    // Linked Services: picker + Link Service button, then one representative
+    // linked row while the group's own count is not known (w1/214).
     const linked = frame.querySelector<HTMLElement>(
       '[data-skeleton-region="linked-services"]',
     )!;
     expect(linked.textContent).toContain("Linked Services");
     expect(linked.textContent).toContain("Link Service");
+    expect(linked.querySelectorAll("li")).toHaveLength(1);
+    expect(linked.textContent).toContain("Unlink");
+    expect(linked.querySelector(".border-dashed")).toBeNull();
+  });
+
+  it("draws the group's own linked rows when the count is known, and the empty box for none (w1/214)", () => {
+    const linkedRegion = (count: number) => {
+      const { container, unmount } = render(
+        <EnvGroupDetailContentSkeleton linkedServices={count} />,
+      );
+      const region = container.querySelector<HTMLElement>(
+        '[data-skeleton-region="linked-services"]',
+      )!;
+      const drawn = {
+        rows: region.querySelectorAll("li").length,
+        emptyBox: region.querySelector(".border-dashed") != null,
+        text: region.textContent,
+      };
+      unmount();
+      return drawn;
+    };
+
+    expect(linkedRegion(3)).toMatchObject({ rows: 3, emptyBox: false });
+    const none = linkedRegion(0);
+    expect(none).toMatchObject({ rows: 0, emptyBox: true });
+    expect(none.text).toContain(en["envGroups.noLinkedServices"]);
   });
 });

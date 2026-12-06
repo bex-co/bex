@@ -45,6 +45,7 @@ import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import { groupDeploysOnChange } from "@/features/services/lib/deploy-choices";
 import { useServices } from "@/features/services/hooks/use-services";
 import { useEnvGroupScopeIndex } from "@/features/env-groups/hooks/use-env-group-scope-index";
+import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
 import { EnvGroupDocument } from "@/graphql/definitions";
 import {
@@ -120,6 +121,7 @@ export function EnvGroupDetailPage() {
     error: servicesError,
   } = useServices();
   const scope = useEnvGroupScopeIndex();
+  const cachedLinkCount = useCachedEnvGroupLinkCount(groupId);
   const [deleteInFlight, setDeleteInFlight] = useState(false);
   const mutations = useEnvGroupMutations(refetch, {
     skipRenameRefetch: true,
@@ -260,7 +262,9 @@ export function EnvGroupDetailPage() {
               </p>
             </div>
           ) : !group ? (
-            <EnvGroupDetailContentSkeleton />
+            <EnvGroupDetailContentSkeleton
+              linkedServices={loaded?.serviceLinks.length ?? cachedLinkCount}
+            />
           ) : (
             <>
               <Card>
@@ -295,6 +299,7 @@ export function EnvGroupDetailPage() {
                 error={servicesError ?? scope.error}
                 serviceEnvironmentById={scope.serviceEnvironmentById}
                 scopeReady={!scope.loading && !scope.error}
+                servicesLoading={servicesLoading}
               />
             </>
           )}

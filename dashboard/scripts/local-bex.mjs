@@ -3012,6 +3012,12 @@ function resolveGraphQL({ operationName, variables = {} }) {
     }
     case "EnvGroups":
       return { envGroups: byOwner(ENV_GROUPS, variables.ownerId) };
+    // The group's own page reads it by id (w1/214); an unknown id is null, as
+    // bex-api answers it.
+    case "EnvGroup":
+      return {
+        envGroup: ENV_GROUPS.find((group) => group.id === variables.id) ?? null,
+      };
     case "CreateEnvGroup": {
       const now = new Date().toISOString();
       const group = {

@@ -176,6 +176,22 @@ afterEach(() => {
   }
 });
 
+// An environment group's page counts its linked services from the cached
+// Environment Groups list (w1/214) through Apollo's useQuery, so every test
+// that renders the page would otherwise need an ApolloProvider. Default to
+// "not read yet", which draws one representative row; tests of the frame
+// override per file with vi.mocked(useCachedEnvGroupLinkCount).mockReturnValue,
+// which the reset below undoes after each test, and the hook's own test
+// unmocks it.
+vi.mock("@/features/env-groups/hooks/use-cached-env-group-links", () => ({
+  useCachedEnvGroupLinkCount: vi.fn(() => undefined),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useCachedEnvGroupLinkCount)) {
+    vi.mocked(useCachedEnvGroupLinkCount).mockReset();
+  }
+});
+
 // The signed-in shell binds the account's theme (w3/m531) through Apollo's
 // useQuery, so every test that renders the root shell would otherwise need an
 // ApolloProvider. Default to "no account bound"; the hook's own test unmocks
@@ -263,6 +279,7 @@ import {
 } from "@/common/hooks/use-cached-datastore-plans";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
+import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";

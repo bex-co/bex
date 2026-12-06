@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -9,6 +9,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { LinkedServicesCard } from "@/features/env-groups/components/linked-services-card";
+import { EnvGroupDetailContentSkeleton } from "@/common/components/route-skeletons";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import type { ServiceView } from "@/features/services/types";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
@@ -24,6 +25,7 @@ type CardProps = {
   services: ServiceView[];
   serviceEnvironmentById: ReadonlyMap<string, string>;
   scopeReady?: boolean;
+  servicesLoading?: boolean;
   error?: Error;
 };
 
@@ -38,10 +40,12 @@ function renderCard(initial: CardProps) {
         services={props.services}
         linkGroup={vi.fn()}
         unlinkGroup={unlinkGroup}
-        busy={!(props.scopeReady ?? true)}
+        // The page's busy covers its reads as well as a link in flight.
+        busy={!(props.scopeReady ?? true) || (props.servicesLoading ?? false)}
         error={props.error}
         serviceEnvironmentById={props.serviceEnvironmentById}
         scopeReady={props.scopeReady ?? true}
+        servicesLoading={props.servicesLoading ?? false}
       />
     );
   }
@@ -250,5 +254,110 @@ describe("LinkedServicesCard — a protected group's links", () => {
       screen.getByRole("button", { name: /link service/i }),
     ).toBeDisabled();
     adminOnlyAs("admin");
+  });
+});
+
+// w1/214: a linked group's Linked Services card kept neither the frame's
+// height nor its own while the group's services loaded. The card's loading
+// state keeps the picker's row and each row's id line, and the group's frame
+// draws its rows as the card does.
+describe("LinkedServicesCard — loading rows (w1/214)", () => {
+  const LINKED: EnvGroupView = {
+    ...WORKSPACE_GROUP,
+    serviceLinks: ["srv-web"],
+  };
+
+  it("keeps the picker's row and each row's id line until the services are read", async () => {
+    const { update } = renderCard({
+      group: LINKED,
+      services: [],
+      serviceEnvironmentById: new Map(),
+      servicesLoading: true,
+    });
+
+    await screen.findByRole("link", { name: "srv-web" });
+    expect(
+      screen.getByRole("combobox", { name: "Select a service" }),
+    ).toBeDisabled();
+    const link = screen.getByRole("button", { name: /link service/i });
+    expect(link).toBeDisabled();
+    // No spinner while it waits for the reads: it would widen the button and
+    // wrap the row where the finished card keeps it on one line.
+    expect(link.querySelector(".animate-spin")).toBeNull();
+    expect(screen.getByTestId("linked-row-pending")).toBeInTheDocument();
+
+    update({
+      services: [service("srv-web", "storefront"), service("srv-api", "api")],
+      servicesLoading: false,
+    });
+
+    expect(
+      await screen.findByRole("link", { name: "storefront" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("srv-web")).toBeInTheDocument();
+    expect(screen.queryByTestId("linked-row-pending")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Select a service" }),
+    ).toBeEnabled();
+  });
+
+  it("lets a failed services read speak for itself, with no picker or placeholder", async () => {
+    renderCard({
+      group: LINKED,
+      services: [],
+      serviceEnvironmentById: new Map(),
+      servicesLoading: true,
+      error: new Error("services failed"),
+    });
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("linked-row-pending")).not.toBeInTheDocument();
+  });
+
+  it("is the row the group's frame draws", async () => {
+    const card = renderCard({
+      group: LINKED,
+      services: [],
+      serviceEnvironmentById: new Map(),
+      servicesLoading: true,
+    });
+    await screen.findByRole("link", { name: "srv-web" });
+    const cardRow = card.container.querySelector("li")!;
+    const cardUnlink = within(cardRow).getByRole("button", {
+      name: "Unlink srv-web",
+    });
+
+    const frame = render(<EnvGroupDetailContentSkeleton linkedServices={1} />);
+    const frameRows = frame.container.querySelectorAll(
+      '[data-skeleton-region="linked-services"] li',
+    );
+    expect(frameRows).toHaveLength(1);
+    const frameRow = frameRows[0] as HTMLElement;
+
+    // The list's border and dividers, the row's padding and alignment, and
+    // its text column.
+    expect(frameRow.parentElement!.className).toBe(
+      cardRow.parentElement!.className,
+    );
+    expect(frameRow.className).toBe(cardRow.className);
+    expect(frameRow.firstElementChild!.className).toBe(
+      cardRow.firstElementChild!.className,
+    );
+    // The name's line, then the id's 16 px line the card holds while loading.
+    const [nameLine, idLine] = [...frameRow.firstElementChild!.children];
+    expect(nameLine).toHaveClass("h-6");
+    expect(idLine.outerHTML).toBe(
+      within(cardRow).getByTestId("linked-row-pending").outerHTML,
+    );
+    // Unlink's box: the ready button's own variant, size, icon and label.
+    const frameUnlink = frameRow.querySelector<HTMLElement>("span.invisible")!;
+    expect(
+      [...frameUnlink.classList].filter((name) => name !== "invisible").sort(),
+    ).toEqual([...cardUnlink.classList].sort());
+    expect(frameUnlink.textContent).toBe(cardUnlink.textContent);
+    expect(frameUnlink.querySelector("svg")!.getAttribute("class")).toBe(
+      cardUnlink.querySelector("svg")!.getAttribute("class"),
+    );
   });
 });

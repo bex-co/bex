@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { InvitationFrame } from "@/features/invites/invitation-frame";
 import { EnvGroupsTableHeader } from "@/features/env-groups/components/env-groups-table-header";
+import { LinkedServiceRowsSkeleton } from "@/features/env-groups/components/linked-service-rows-skeleton";
 import { ResourceColumnHeads } from "@/features/projects/components/resource-column-heads";
 import { useOptionalBlueprintDetail } from "@/features/blueprints/lib/blueprint-detail";
 import {
@@ -1687,7 +1688,13 @@ const ENV_GROUP_METADATA_LABELS = [
   "envGroups.updatedAtLabel",
 ] as const;
 
-export function EnvGroupDetailContentSkeleton() {
+export function EnvGroupDetailContentSkeleton({
+  linkedServices,
+}: {
+  /** How many services the group links, when the browser already knows
+   *  (w1/214); one representative row otherwise. */
+  linkedServices?: number;
+}) {
   const { t } = useTranslations();
   return (
     <PendingFrame route="env-group-detail" className="space-y-6">
@@ -1784,7 +1791,9 @@ export function EnvGroupDetailContentSkeleton() {
         </Card>
       </Region>
 
-      {/* Ready Linked Services card: description, picker + Link Service, box. */}
+      {/* Ready Linked Services card: description, picker + Link Service, then
+          the group's linked rows, or the empty state's box when it links
+          none (w1/214). */}
       <Region name="linked-services">
         <Card>
           <CardHeader>
@@ -1805,12 +1814,16 @@ export function EnvGroupDetailContentSkeleton() {
                 {t("envGroups.linkButton")}
               </ReservedButton>
             </div>
-            <div className="flex items-center gap-3 rounded-md border border-dashed p-4 text-sm">
-              <Skeleton className="size-5 shrink-0" />
-              <span className="relative min-w-0">
-                <ReservedText>{t("envGroups.noLinkedServices")}</ReservedText>
-              </span>
-            </div>
+            {linkedServices === 0 ? (
+              <div className="flex items-center gap-3 rounded-md border border-dashed p-4 text-sm">
+                <Skeleton className="size-5 shrink-0" />
+                <span className="relative min-w-0">
+                  <ReservedText>{t("envGroups.noLinkedServices")}</ReservedText>
+                </span>
+              </div>
+            ) : (
+              <LinkedServiceRowsSkeleton count={linkedServices ?? 1} />
+            )}
           </CardContent>
         </Card>
       </Region>
