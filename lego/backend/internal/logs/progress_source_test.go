@@ -187,7 +187,6 @@ func TestPerDeploySourceReadsTheSameAcrossSurfaces(t *testing.T) {
 	soon := func(d time.Duration) time.Time { return opened.Add(d).UTC() }
 	created, started, rolloutAt, finished := soon(30*time.Minute), soon(31*time.Minute), soon(65*time.Minute), soon(72*time.Minute)
 	wantLines := []string{
-		"==> Build queued",
 		"==> Building from " + repoA + "@abc1234",
 		renderlog.PlatformStep.Line("Deploying..."),
 	}

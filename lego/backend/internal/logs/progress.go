@@ -595,10 +595,11 @@ func sourceEntries(buildID string, d DeployProgress, repo, branch string) []LogE
 // Cloning from (and any lost-access notice) is stamped at CloneStartedAt and
 // Checking out commit (and Empty build command) at CloneCheckedOutAt, clamped
 // to [d.CreatedAt+1ms, d.FinishedAt] so whole-second kubelet timestamps never
-// sort ahead of `==> Build queued` or after the close. Cloning from (and the
-// lost-access notice) keeps d.StartedAt as its idStamp when moved, so a live
-// tail that emitted it while the clone container was still starting does not
-// emit it again once CloneStartedAt arrives.
+// sort ahead of the deploy's start window (or a pre-cutoff `==> Build queued`)
+// or after the close. Cloning from (and the lost-access notice) keeps
+// d.StartedAt as its idStamp when moved, so a live tail that emitted it while
+// the clone container was still starting does not emit it again once
+// CloneStartedAt arrives.
 func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string) []LogEntry {
 	cloningAt := d.StartedAt
 	if !d.CloneStartedAt.IsZero() {
@@ -681,6 +682,14 @@ func buildingFromLine(repo, branch, commit string) string {
 	return fmt.Sprintf("==> Building from %s", repo)
 }
 
+// buildQueuedCutoff is when Git deploys stopped opening with bex's own
+// `==> Build queued` line (w6/226): deploys created before it keep the line
+// they always read, while deploys created on or after it (both service builds
+// and Build Source builds) omit it so their build logs open with Render's
+// clone (or cache) line. Active queued-wait reasons (`waitLine`) still appear
+// while a deploy is `queued` and disappear once it starts.
+var buildQueuedCutoff = time.Date(2026, time.December, 6, 0, 0, 0, 0, time.UTC)
+
 func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, holdPreDeployEnd bool) []LogEntry {
 	repo, branch := deploySource(d, pc)
 	isBuildSource := pc.isBuildSource()
@@ -694,7 +703,9 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		var out []LogEntry
 		add := func(t time.Time, msg string) { out = append(out, progressEntry(buildID, t, msg)) }
 		if !d.CreatedAt.IsZero() {
-			add(d.CreatedAt, "==> Build queued")
+			if d.CreatedAt.Before(buildQueuedCutoff) {
+				add(d.CreatedAt, "==> Build queued")
+			}
 			if d.Status == deployStatusQueued && d.StartedAt.IsZero() && d.FinishedAt.IsZero() {
 				if line := waitLine(pc.wait); line != "" {
 					add(d.CreatedAt, line)
@@ -736,7 +747,9 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	add := func(t time.Time, msg string) { out = append(out, progressEntry(buildID, t, msg)) }
 	if !d.CreatedAt.IsZero() {
 		if built {
-			add(d.CreatedAt, "==> Build queued")
+			if d.CreatedAt.Before(buildQueuedCutoff) {
+				add(d.CreatedAt, "==> Build queued")
+			}
 		} else {
 			add(d.CreatedAt, "==> Deploy queued")
 		}
