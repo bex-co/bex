@@ -250,6 +250,36 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Trigger fact (w1/m756): the viewer's own rollback",
   },
+  "deploys.triggerApiViaClientBy": {
+    message: "Задеплоено через {client}",
+    description:
+      "Deploy page Trigger fact (w1/m805): what another person did with an API key or token, naming the client that sent it, the tooltip beside their avatar and email ({client} is the client's User-Agent as sent: keep it literal, never translate or capitalize it)",
+  },
+  "deploys.triggerApiViaClientByYou": {
+    message: "Задеплоено вами через {client}",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own deploy with an API key or token, naming the client ({client} stays literal)",
+  },
+  "deploys.triggerRollbackApiBy": {
+    message: "Откачено через API",
+    description:
+      "Deploy page Trigger fact (w1/m805): another person's rollback through the API with no client recorded, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerRollbackApiByYou": {
+    message: "Откачено вами через API",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own rollback through the API with no client recorded",
+  },
+  "deploys.triggerRollbackViaClientBy": {
+    message: "Откачено через {client}",
+    description:
+      "Deploy page Trigger fact (w1/m805): another person's rollback through the API, naming the client that sent it ({client} stays literal)",
+  },
+  "deploys.triggerRollbackViaClientByYou": {
+    message: "Откачено вами через {client}",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own rollback through the API, naming the client ({client} stays literal)",
+  },
   "deploys.triggerConfigChangeBy": {
     message: "Окружение обновлено",
     description:

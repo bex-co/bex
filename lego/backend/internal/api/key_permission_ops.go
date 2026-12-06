@@ -60,7 +60,10 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // read level grants View registry credentials and View workspace members
 // together, so every key that lists credentials reads its creators; the
 // deploys permissions grant no members, so a key needs both to read who
-// triggered or canceled a deploy.
+// triggered or canceled a deploy. A deploy's triggerDetails.type and
+// userAgent (w1/m805) are the deploy's own and stay under its deploy
+// permissions: the client an API deploy came from names no person, and
+// Render shows it to everyone who reads the deploy.
 //
 // A sandbox's cost (Sandbox.cost, w1/m759) answers null, not a refusal, for a
 // key without View workspace settings, plan, and usage

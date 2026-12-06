@@ -164,8 +164,9 @@ func IdentityFrom(ctx context.Context) (Identity, bool) {
 }
 
 // SubjectFrom returns Identity.Subject when the request carries an identity,
-// otherwise "". Used to stamp audit-shaped attribution (e.g. deploys.triggered_by)
-// without inventing a synthetic actor for unauthenticated paths.
+// otherwise "". Used to stamp audit-shaped attribution (e.g. a cron run's
+// actor) without inventing a synthetic actor for unauthenticated paths. A
+// deploy names the person behind an API key instead (ActingSubject).
 func SubjectFrom(ctx context.Context) string {
 	id, ok := IdentityFrom(ctx)
 	if !ok {

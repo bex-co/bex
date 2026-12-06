@@ -89,7 +89,12 @@ function deployRow(canceled: boolean): NonNullable<DeployQuery["deploy"]> {
     blueprintSyncId: null,
     timedOutSeconds: null,
     reservedPort: null,
-    triggerDetails: { __typename: "DeployTriggerDetails", user: null },
+    triggerDetails: {
+      __typename: "DeployTriggerDetails",
+      type: "manual",
+      userAgent: null,
+      user: null,
+    },
     canceledBy: canceled
       ? {
           __typename: "EventUser",

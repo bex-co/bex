@@ -241,6 +241,36 @@ const enDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Trigger fact (w1/m756): the viewer's own rollback",
   },
+  "deploys.triggerApiViaClientBy": {
+    message: "Deployed via {client}",
+    description:
+      "Deploy page Trigger fact (w1/m805): what another person did with an API key or token, naming the client that sent it, the tooltip beside their avatar and email ({client} is the client's User-Agent as sent: keep it literal, never translate or capitalize it)",
+  },
+  "deploys.triggerApiViaClientByYou": {
+    message: "Deployed by you via {client}",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own deploy with an API key or token, naming the client ({client} stays literal)",
+  },
+  "deploys.triggerRollbackApiBy": {
+    message: "Rolled back via API",
+    description:
+      "Deploy page Trigger fact (w1/m805): another person's rollback through the API with no client recorded, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerRollbackApiByYou": {
+    message: "Rolled back by you via API",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own rollback through the API with no client recorded",
+  },
+  "deploys.triggerRollbackViaClientBy": {
+    message: "Rolled back via {client}",
+    description:
+      "Deploy page Trigger fact (w1/m805): another person's rollback through the API, naming the client that sent it ({client} stays literal)",
+  },
+  "deploys.triggerRollbackViaClientByYou": {
+    message: "Rolled back by you via {client}",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own rollback through the API, naming the client ({client} stays literal)",
+  },
   "deploys.triggerConfigChangeBy": {
     message: "Environment updated",
     description:

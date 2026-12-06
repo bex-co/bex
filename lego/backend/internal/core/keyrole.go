@@ -142,6 +142,36 @@ func (b *Base) KeyCreator(ctx context.Context) (creator string, isKey bool, err 
 	return creator, isKey, nil
 }
 
+// ActingSubject is the person behind the request in ctx, as a deploy or a
+// cancel records who asked (deploys.triggered_by and canceled_by, w1/m805 D1
+// and D2): the subject of a session or a delegated OAuth token, the creator of
+// a bex API key with a recorded creator, and the caller's own subject
+// otherwise (a key with no recorded creator, an operator-provisioned client).
+// keys is the cached creator lookup the key ceiling already read for this
+// request (Base.KeyCreators); nil leaves a key its own subject. A lookup that
+// cannot answer is logged and leaves the key its own subject: naming the
+// person is never worth failing the write. "" for a request with no identity.
+func ActingSubject(ctx context.Context, keys KeyCreatorResolver) string {
+	id, ok := IdentityFrom(ctx)
+	if !ok || !id.IsAPIKey() || keys == nil {
+		return id.Subject
+	}
+	creator, isKey, err := keys.APIKeyCreator(ctx, id.KeyClientID())
+	if err != nil {
+		log.Printf("core: API key creator lookup unavailable, attributing the request to the key: %v", err)
+		return id.Subject
+	}
+	if isKey && creator != "" {
+		return creator
+	}
+	return id.Subject
+}
+
+// ActingSubject is ActingSubject through b's creator lookup.
+func (b *Base) ActingSubject(ctx context.Context) string {
+	return ActingSubject(ctx, b.KeyCreators)
+}
+
 // AttributedAPIKey reports whether the caller is a bex API key with a recorded
 // creator: a first-party credential a person minted through the mint-class
 // gate, revoked with that person's membership. An error means the key registry

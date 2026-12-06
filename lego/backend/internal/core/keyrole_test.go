@@ -461,3 +461,35 @@ func describe(m *roleModel) string {
 	slices.Sort(out)
 	return strings.Join(out, " ")
 }
+
+// ActingSubject names the person behind a request for a deploy or a cancel
+// (w1/m805): a key's recorded creator; everyone else, and a key nothing can
+// attribute, is their own subject. A lookup that fails never fails the write.
+func TestActingSubjectNamesAnAttributedKeysCreator(t *testing.T) {
+	keys := keyCreators{creators: map[string]string{"key-a": "person-a", "key-old": "", "key-minted-by-key": "key-a"}}
+	cases := []struct {
+		name string
+		ctx  context.Context
+		keys KeyCreatorResolver
+		want string
+	}{
+		{"no identity", context.Background(), keys, ""},
+		{"session", WithIdentity(context.Background(), Identity{Subject: "person-b", Method: MethodSession}), keyCreators{err: errors.New("must not be asked")}, "person-b"},
+		{"delegated token", WithIdentity(context.Background(), Identity{Subject: "person-b", ClientID: "cli", Method: MethodOAuth2, Human: true}), keyCreators{err: errors.New("must not be asked")}, "person-b"},
+		{"attributed key", keyContext("key-a"), keys, "person-a"},
+		{"key with no recorded creator", keyContext("key-old"), keys, "key-old"},
+		// The creator is recorded as it is; a key's client is never a person.
+		{"key a key minted", keyContext("key-minted-by-key"), keys, "key-a"},
+		{"operator client", keyContext("platform-client"), keys, "platform-client"},
+		{"failed lookup", keyContext("key-a"), keyCreators{err: errors.New("hydra down")}, "key-a"},
+		{"no resolver", keyContext("key-a"), nil, "key-a"},
+	}
+	for _, tc := range cases {
+		if got := ActingSubject(tc.ctx, tc.keys); got != tc.want {
+			t.Errorf("%s: ActingSubject = %q, want %q", tc.name, got, tc.want)
+		}
+		if got := (&Base{KeyCreators: tc.keys}).ActingSubject(tc.ctx); got != tc.want {
+			t.Errorf("%s: Base.ActingSubject = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

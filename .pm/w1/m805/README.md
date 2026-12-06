@@ -1,18 +1,18 @@
 # w1 · m805 — A deploy started with an API key names the key's creator and the client, as Render's "Deployed via \<client>" does
 
-**Worker:** worker1 **Goal:** a deploy, rollback, environment change or cancel made with an API key names the member who created the key wherever bex names a person for a deploy, and the deploy page says which client sent it ("Deployed via \<client>", "Rolled back via API"), as Render's deploy page and Deploys list do. **Status:** todo
+**Worker:** worker1 **Goal:** a deploy, rollback, environment change or cancel made with an API key names the member who created the key wherever bex names a person for a deploy, and the deploy page says which client sent it ("Deployed via \<client>", "Rolled back via API"), as Render's deploy page and Deploys list do. **Status:** todo (t001–t004, t006, t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Backend: a deploy or a cancel made with an API key stamps the key's creator, not the key's client | 1h | — |
-| [t002](t002.md) | Backend: a deploy records whether it was opened with an API key, and the client's User-Agent | 1h15m | — |
-| [t003](t003.md) | GraphQL: `triggerDetails { type userAgent }` under Render's names | 1h | t002 |
-| [t004](t004.md) | Dashboard: "Deployed via \<client>", "Rolled back via API", and the client in the Deploys list's Trigger column | 1h30m | t001, t003 |
+| [t001](done/t001.md) | Backend: a deploy or a cancel made with an API key stamps the key's creator, not the key's client — **DONE** | 1h | — |
+| [t002](done/t002.md) | Backend: a deploy records whether it was opened with an API key, and the client's User-Agent — **DONE** | 1h15m | — |
+| [t003](done/t003.md) | GraphQL: `triggerDetails { type userAgent }` under Render's names — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | Dashboard: "Deployed via \<client>", "Rolled back via API", and the client in the Deploys list's Trigger column — **DONE** | 1h30m | t001, t003 |
 | [t005](t005.md) | Verify locally in a real browser, and record ADR018 and the Render artifacts | 1h | t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](t008.md) | Test coverage | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 

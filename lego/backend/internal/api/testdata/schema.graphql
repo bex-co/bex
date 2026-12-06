@@ -1627,7 +1627,9 @@ type DeployTrigger {
 }
 
 type DeployTriggerDetails {
+  type: String!
   user: EventUser
+  userAgent: String
 }
 
 type Disk {

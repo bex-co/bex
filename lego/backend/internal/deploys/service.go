@@ -222,6 +222,13 @@ type DeployView struct {
 	// the deploy, as withPeople resolves canceledBy; nil until then, and for
 	// a deploy no person canceled.
 	CancelUser *core.UserRef
+	// TriggerType and TriggerUserAgent are Render's triggerDetails.type and
+	// userAgent (w1/m805): the trigger in Render's spelling, "api" for a
+	// deploy an OAuth token opened (renderTriggerType), and the client that
+	// sent it, "" for any type but "api". GraphQL only: Render's REST deploy
+	// carries neither.
+	TriggerType      string
+	TriggerUserAgent string
 }
 
 func view(a *appv1alpha1.App, d store.Deploy) DeployView {
@@ -232,6 +239,10 @@ func view(a *appv1alpha1.App, d store.Deploy) DeployView {
 		image, sha = "", ""
 	}
 	hookStatus, hookFinishedAt := initialDeployHookRun(a, d)
+	triggerType, triggerUserAgent := renderTriggerType(d), ""
+	if triggerType == renderTriggerAPI {
+		triggerUserAgent = d.TriggerUserAgent
+	}
 	return DeployView{
 		ID:                          d.ID,
 		ServiceID:                   d.AppID,
@@ -263,6 +274,8 @@ func view(a *appv1alpha1.App, d store.Deploy) DeployView {
 		triggeredBy:                 d.TriggeredBy,
 		canceledBy:                  d.CanceledBy.Subject,
 		CanceledWithAPIKey:          d.CanceledBy.APIKey,
+		TriggerType:                 triggerType,
+		TriggerUserAgent:            triggerUserAgent,
 	}
 }
 
@@ -1091,10 +1104,11 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	}
 	// Deploy-hook URLs are unauthenticated; git paths use TriggerNewCommit
 	// elsewhere. Manual/API (and any other authenticated Trigger) stamps the
-	// request subject — including API keys — the same form audit uses (w4/072).
+	// person behind the request (w4/072): an API key's creator when it has
+	// one (core.ActingSubject, w1/m805).
 	triggeredBy := ""
 	if trigger != store.TriggerDeployHook {
-		triggeredBy = core.SubjectFrom(ctx)
+		triggeredBy = s.ActingSubject(ctx)
 	}
 	// Render's Wait (w4/652): an image override selects its own release,
 	// which would override the release in flight, so it waits behind it; so
@@ -1358,7 +1372,7 @@ func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployV
 	if err != nil {
 		return DeployView{}, err
 	}
-	by := cancelerFrom(ctx)
+	by := s.cancelerFrom(ctx)
 	// Whatever the cancel ended, the row behind it is the next to move.
 	defer s.kickReconciler()
 	if s.Store == nil {
@@ -1461,19 +1475,19 @@ func (s *Service) Cancel(ctx context.Context, service, deployID string) (DeployV
 	return view(a, d), nil
 }
 
-// cancelerFrom is the caller who asked for a cancel: its identity subject
-// and whether it asked with an API key, the zero canceler for a caller with
-// no subject. The key flag is the OAuth token, not the machine class: a
-// person's personal token asks with a key too (MethodOAuth2 with a human
-// subject), so their cancel still reads "via API", while a dashboard session
-// does not. A machine key's client is never a person, so withPeople still
-// names nobody for it.
-func cancelerFrom(ctx context.Context) store.DeployCanceler {
+// cancelerFrom is the caller who asked for a cancel: the person behind it
+// (core.ActingSubject: an API key's creator, w1/m805) and whether it asked
+// with an API key, the zero canceler for a caller with no subject. The key
+// flag is the OAuth token, not the machine class: a person's personal token
+// asks with a key too (MethodOAuth2 with a human subject), so their cancel
+// still reads "via API", while a dashboard session does not. A key with no
+// recorded creator records its own client, which withPeople names nobody for.
+func (s *Service) cancelerFrom(ctx context.Context) store.DeployCanceler {
 	id, _ := core.IdentityFrom(ctx)
 	if id.Subject == "" {
 		return store.DeployCanceler{}
 	}
-	return store.DeployCanceler{Subject: id.Subject, APIKey: id.Method == core.MethodOAuth2}
+	return store.DeployCanceler{Subject: s.ActingSubject(ctx), APIKey: id.Method == core.MethodOAuth2}
 }
 
 // cancelSurvivor is the older open deploy a cancel of d leaves running, or nil.
@@ -1626,7 +1640,7 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	}
 	// Render's Wait (w4/652): a rollback is "a new deploy using the target
 	// deploy's build artifact", so it waits behind the deploy in flight.
-	if d, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerRollback, Image: selected.Image, RollbackOf: target.ID, TriggeredBy: core.SubjectFrom(ctx)},
+	if d, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerRollback, Image: selected.Image, RollbackOf: target.ID, TriggeredBy: s.ActingSubject(ctx)},
 		store.DeferredRequest{DisableAutoDeploy: o.DisableAutoDeploy}, alwaysWaits); deferred || err != nil {
 		return d, err
 	}

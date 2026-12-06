@@ -28,6 +28,7 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -264,5 +265,34 @@ func TestCronRunActorStoreFailures(t *testing.T) {
 	run, _, err := svc.TriggerCronRun(asUser(context.Background(), "id-alice"), "nightly", true)
 	if err != nil || run.TriggeredBy != "" {
 		t.Fatalf("store-less trigger = %+v (%v)", run, err)
+	}
+}
+
+// w1/m805: a run an API key triggers or cancels names the member who created
+// the key, as Render names the user a key belongs to; a key with no recorded
+// creator names nobody.
+func TestCronRunActorsOfAnAPIKeyAreItsCreator(t *testing.T) {
+	key := func(clientID string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: clientID, ClientID: clientID, Method: core.MethodOAuth2})
+	}
+	svc, actors := cronWithActors(t)
+	svc.KeyCreators = coretest.KeyCreators{"key-alice": "id-alice", "key-old": ""}
+	run, _, err := svc.TriggerCronRun(key("key-alice"), "nightly", true)
+	if err != nil || run.TriggeredBy != "alice@example.com" {
+		t.Fatalf("trigger = %+v (%v), want triggeredBy alice", run, err)
+	}
+	if got := actors.rows["srv-nightly/"+run.ID]; got.TriggeredBy != "id-alice" {
+		t.Errorf("trigger recorded %+v, want id-alice", got)
+	}
+
+	svc, actors = cronWithActors(t)
+	svc.KeyCreators = coretest.KeyCreators{"key-alice": "id-alice", "key-old": ""}
+	live := ids.Derive(ids.CronRun, "nightly-run-live")
+	canceled, err := svc.CancelCronRun(key("key-old"), "nightly", live)
+	if err != nil || canceled.CanceledBy != "" {
+		t.Fatalf("cancel = %+v (%v), want nobody named", canceled, err)
+	}
+	if got := actors.rows["srv-nightly/"+live]; got.CanceledBy != "key-old" {
+		t.Errorf("cancel recorded %+v, want the key's own client", got)
 	}
 }

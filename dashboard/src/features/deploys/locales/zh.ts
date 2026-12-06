@@ -235,6 +235,36 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Trigger fact (w1/m756): the viewer's own rollback",
   },
+  "deploys.triggerApiViaClientBy": {
+    message: "通过 {client} 部署",
+    description:
+      "Deploy page Trigger fact (w1/m805): what another person did with an API key or token, naming the client that sent it, the tooltip beside their avatar and email ({client} is the client's User-Agent as sent: keep it literal, never translate or capitalize it)",
+  },
+  "deploys.triggerApiViaClientByYou": {
+    message: "由你通过 {client} 部署",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own deploy with an API key or token, naming the client ({client} stays literal)",
+  },
+  "deploys.triggerRollbackApiBy": {
+    message: "通过 API 回滚",
+    description:
+      "Deploy page Trigger fact (w1/m805): another person's rollback through the API with no client recorded, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerRollbackApiByYou": {
+    message: "由你通过 API 回滚",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own rollback through the API with no client recorded",
+  },
+  "deploys.triggerRollbackViaClientBy": {
+    message: "通过 {client} 回滚",
+    description:
+      "Deploy page Trigger fact (w1/m805): another person's rollback through the API, naming the client that sent it ({client} stays literal)",
+  },
+  "deploys.triggerRollbackViaClientByYou": {
+    message: "由你通过 {client} 回滚",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own rollback through the API, naming the client ({client} stays literal)",
+  },
   "deploys.triggerConfigChangeBy": {
     message: "环境已更新",
     description:

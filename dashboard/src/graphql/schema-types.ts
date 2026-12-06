@@ -1963,7 +1963,9 @@ export type DeployTrigger = {
 
 export type DeployTriggerDetails = {
   __typename: 'DeployTriggerDetails';
+  type: Scalars['String']['output'];
   user: Maybe<EventUser>;
+  userAgent: Maybe<Scalars['String']['output']>;
 };
 
 export type Disk = {

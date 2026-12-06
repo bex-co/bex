@@ -185,7 +185,7 @@ func (s *Service) deferRestart(ctx context.Context, service string, a *appv1alph
 	if err != nil || len(live) == 0 {
 		return DeployView{}, false, err
 	}
-	return s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerRestart, TriggeredBy: core.SubjectFrom(ctx)}, store.DeferredRequest{}, alwaysWaits)
+	return s.deferDeploy(ctx, a, store.Deploy{Trigger: store.TriggerRestart, TriggeredBy: s.ActingSubject(ctx)}, store.DeferredRequest{}, alwaysWaits)
 }
 
 // DeferredDeployWorker runs each waiting deploy once its app has no deploy in

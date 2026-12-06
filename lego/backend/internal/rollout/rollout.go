@@ -109,6 +109,10 @@ type Tracker struct {
 	// operator to adopt the deploy ahead of it (AwaitAdoption, w8/390): zero
 	// is DefaultAdoptionWait, negative no wait.
 	AdoptionWait time.Duration
+	// KeyCreators names who minted a bex API key (core.Base.KeyCreators), so
+	// a deploy an API key's write opens names the key's creator
+	// (core.ActingSubject, w1/m805). nil names the key's own client.
+	KeyCreators core.KeyCreatorResolver
 }
 
 // awaitAdoption holds a write through this Tracker that rolls a release, as
@@ -430,7 +434,7 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 	}
 	// A waiting deploy the patched App reports adopted is in flight, so this
 	// release waits behind it rather than replacing it (w8/396).
-	d, err := t.Store.CreateDeploy(store.WithAdoptedRelease(ctx, a), snapshot.appID, trigger, image, generation, commit, core.SubjectFrom(ctx), false)
+	d, err := t.Store.CreateDeploy(store.WithAdoptedRelease(ctx, a), snapshot.appID, trigger, image, generation, commit, core.ActingSubject(ctx, t.KeyCreators), false)
 	if err != nil {
 		log.Printf("rollout: record %s deploy for %s: %v", trigger, a.Name, err)
 		return

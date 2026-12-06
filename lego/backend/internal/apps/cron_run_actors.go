@@ -20,8 +20,6 @@ import (
 	"context"
 	"log"
 	"slices"
-
-	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // EmailLookup resolves identity subjects to their emails; a subject without
@@ -31,20 +29,29 @@ type EmailLookup interface {
 }
 
 // recordCronRunTrigger names the caller as the user who triggered runID
-// (w4/631). A caller-less request (none in production) and store-less mode
-// record nothing, and the run reads with no triggeredBy.
+// (w4/631): the person behind the request, an API key's creator
+// (core.ActingSubject, w1/m805), as Render names the user a key belongs to.
+// A caller-less request (none in production) and store-less mode record
+// nothing, and the run reads with no triggeredBy.
 func (s *Service) recordCronRunTrigger(ctx context.Context, appID, runID string) error {
-	subject := core.SubjectFrom(ctx)
-	if s.CronRunActors == nil || appID == "" || subject == "" {
+	if s.CronRunActors == nil || appID == "" {
+		return nil
+	}
+	subject := s.ActingSubject(ctx)
+	if subject == "" {
 		return nil
 	}
 	return s.CronRunActors.RecordCronRunTrigger(ctx, appID, runID, subject)
 }
 
-// recordCronRunCancel names the caller as the user who canceled runID.
+// recordCronRunCancel names the caller as the user who canceled runID, an
+// API key's creator as recordCronRunTrigger does.
 func (s *Service) recordCronRunCancel(ctx context.Context, appID, runID string) error {
-	subject := core.SubjectFrom(ctx)
-	if s.CronRunActors == nil || appID == "" || subject == "" {
+	if s.CronRunActors == nil || appID == "" {
+		return nil
+	}
+	subject := s.ActingSubject(ctx)
+	if subject == "" {
 		return nil
 	}
 	return s.CronRunActors.RecordCronRunCancel(ctx, appID, runID, subject)

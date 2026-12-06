@@ -11,6 +11,7 @@ import { skipPollWhenHidden, useConvergingPoll } from "@/common/lib/polling";
 import { isTerminalDeployStatus } from "@/features/deploys/lib/deploy-status";
 import {
   toDeployUser,
+  toTriggerOrigin,
   type DeployUser,
 } from "@/features/deploys/hooks/use-deploy";
 import {
@@ -64,6 +65,9 @@ export interface DeployRow {
    * email (w1/220). Null when no person did.
    */
   triggerUser: DeployUser | null;
+  /** Render's triggerDetails.type and userAgent (w1/m805), as on DeployView. */
+  triggerType: string;
+  triggerUserAgent: string | null;
 }
 
 type RawDeploy = NonNullable<DeploysQuery["deploys"]>[number];
@@ -94,6 +98,7 @@ function toRows(raw: DeploysQuery["deploys"] | undefined): DeployRow[] {
       stallReasonTemplate: toDeployReasonTemplate(d.stallReasonTemplate),
       cancelReasonTemplate: toDeployReasonTemplate(d.cancelReasonTemplate),
       triggerUser: toDeployUser(d.triggerDetails?.user),
+      ...toTriggerOrigin(d.triggerDetails),
     }));
 }
 

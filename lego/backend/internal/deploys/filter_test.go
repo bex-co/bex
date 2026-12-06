@@ -503,19 +503,7 @@ func TestGraphQLDeploySingleRead(t *testing.T) {
 
 func newMCPSession(t *testing.T, svc *Service) *mcp.ClientSession {
 	t.Helper()
-	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
-	svc.RegisterMCP(srv)
-	serverT, clientT := mcp.NewInMemoryTransports()
-	ctx := context.Background()
-	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
-		t.Fatalf("server connect: %v", err)
-	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
-	if err != nil {
-		t.Fatalf("client connect: %v", err)
-	}
-	t.Cleanup(func() { cs.Close() })
-	return cs
+	return mcpSessionAs(t, svc, context.Background())
 }
 
 // listDeploysPage is list_deploys' Render text, parsed: the deploy array and

@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -491,5 +492,36 @@ func TestDeployingEnvironmentSaveOnASuspendedImageServiceSelectsNothing(t *testi
 	}
 	if ref := readWeb(t, svc).Spec.ReleaseConfig; ref != nil || len(deploys.rows) != 0 || len(deploys.waiting) != 0 {
 		t.Fatalf("releaseConfig %+v rows %+v waiting %+v; want nothing deployed or selected", ref, deploys.rows, deploys.waiting)
+	}
+}
+
+// w1/m805: an environment change an API key saves opens its deploy as the
+// key's creator, whether it rolls now (the Tracker) or waits behind the
+// deploy in flight (a deferred configuration deploy).
+func TestEnvWriteByAnAPIKeyRecordsTheKeysCreator(t *testing.T) {
+	creators := coretest.KeyCreators{"key-client": "kratos-alice"}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "key-client", ClientID: "key-client", Method: core.MethodOAuth2})
+
+	svc, rec := trackedService("web")
+	svc.Rollout.KeyCreators = creators
+	if _, err := svc.SetEnvVars(ctx, "web", []EnvVarView{{Key: "MYVAR", Value: "one"}}); err != nil {
+		t.Fatalf("SetEnvVars: %v", err)
+	}
+	if len(rec.rows) != 1 || rec.rows[0].TriggeredBy != "kratos-alice" {
+		t.Fatalf("rows = %+v, want one triggered by kratos-alice", rec.rows)
+	}
+
+	served := store.Deploy{ID: "dep-live", Status: store.DeployLive, ResolvedImage: "zot.bex-registry.svc:5000/t/web:gen-2@sha256:4d8c", Commit: "0f312a9"}
+	waiting, live := sourceBuiltService(appv1alpha1.TypeWebService, served)
+	waiting.KeyCreators = creators
+	deploys := &deferringDeploys{liveDeploys: live, inFlight: true}
+	waiting.Rollout = &rollout.Tracker{Store: deploys, KeyCreators: creators}
+	if _, err := waiting.PatchEnvironment(ctx, "web", EnvironmentPatch{
+		EnvVars: []EnvVarPatch{{Key: "MESSAGE", Value: "new", ValueSet: true}}, SaveMode: SaveModeDeploy,
+	}); err != nil {
+		t.Fatalf("PatchEnvironment(deploy): %v", err)
+	}
+	if len(deploys.waiting) != 1 || deploys.waiting[0].TriggeredBy != "kratos-alice" {
+		t.Fatalf("waiting = %+v, want one configuration deploy triggered by kratos-alice", deploys.waiting)
 	}
 }

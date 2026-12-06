@@ -237,9 +237,9 @@ func (s *Service) openSelectedRelease(ctx context.Context, a *appv1alpha1.App, s
 		commit.BuildID = target.BuildID
 		switch o.rowTrigger {
 		case store.TriggerRollback:
-			return s.Store.CreateRollbackDeploy(ctx, appID, selected.Image, target.ID, release, commit, core.SubjectFrom(ctx))
+			return s.Store.CreateRollbackDeploy(ctx, appID, selected.Image, target.ID, release, commit, s.ActingSubject(ctx))
 		case store.TriggerRestart:
-			return s.Store.CreateRestartDeploy(ctx, appID, selected.Image, release, commit, core.SubjectFrom(ctx))
+			return s.Store.CreateRestartDeploy(ctx, appID, selected.Image, release, commit, s.ActingSubject(ctx))
 		default:
 			return store.Deploy{}, fmt.Errorf("a selected release opens no %q deploy", o.rowTrigger)
 		}

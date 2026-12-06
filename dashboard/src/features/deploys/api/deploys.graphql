@@ -51,7 +51,11 @@ query Deploys(
     # Who triggered the deploy (w1/m756), as on the deploy page: each row
     # reads "Deployed … by <avatar email>" or "by you", and the search finds
     # their email (w1/220). Null when no person did; one lookup per page.
+    # An API deploy's Trigger column names its client (type, userAgent,
+    # w1/m805).
     triggerDetails {
+      type
+      userAgent
       user {
         id
         email

@@ -77,11 +77,12 @@ func (s *PGStore) CreateAwaitingBuildDeploy(ctx context.Context, appID, trigger,
 		Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt,
 		BuildID: buildID, TriggeredBy: triggeredBy, Status: DeployCreated, AwaitingBuild: true,
 	}
+	stampTriggerOrigin(ctx, &d)
 	err := s.Pool.QueryRow(ctx,
-		`INSERT INTO deploys (id, app_id, trigger, image, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, restart_deferred, awaiting_build, build_id)
-		 VALUES ($1, $2, $3, '', 0, $4, $5, $6, $7, $8, false, false, true, $9)
+		`INSERT INTO deploys (id, app_id, trigger, image, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, restart_deferred, awaiting_build, build_id, triggered_with_api_key, trigger_user_agent)
+		 VALUES ($1, $2, $3, '', 0, $4, $5, $6, $7, $8, false, false, true, $9, $10, $11)
 		 RETURNING created_at, updated_at`,
-		d.ID, d.AppID, d.Trigger, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.BuildID,
+		d.ID, d.AppID, d.Trigger, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.BuildID, d.TriggeredWithAPIKey, d.TriggerUserAgent,
 	).Scan(&d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return Deploy{}, classify("deploy", err)

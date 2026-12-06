@@ -236,6 +236,36 @@ const koDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page Trigger fact (w1/m756): the viewer's own rollback",
   },
+  "deploys.triggerApiViaClientBy": {
+    message: "{client}(으)로 배포",
+    description:
+      "Deploy page Trigger fact (w1/m805): what another person did with an API key or token, naming the client that sent it, the tooltip beside their avatar and email ({client} is the client's User-Agent as sent: keep it literal, never translate or capitalize it)",
+  },
+  "deploys.triggerApiViaClientByYou": {
+    message: "내가 {client}(으)로 배포",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own deploy with an API key or token, naming the client ({client} stays literal)",
+  },
+  "deploys.triggerRollbackApiBy": {
+    message: "API로 롤백",
+    description:
+      "Deploy page Trigger fact (w1/m805): another person's rollback through the API with no client recorded, the tooltip beside their avatar and email",
+  },
+  "deploys.triggerRollbackApiByYou": {
+    message: "내가 API로 롤백",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own rollback through the API with no client recorded",
+  },
+  "deploys.triggerRollbackViaClientBy": {
+    message: "{client}(으)로 롤백",
+    description:
+      "Deploy page Trigger fact (w1/m805): another person's rollback through the API, naming the client that sent it ({client} stays literal)",
+  },
+  "deploys.triggerRollbackViaClientByYou": {
+    message: "내가 {client}(으)로 롤백",
+    description:
+      "Deploy page Trigger fact (w1/m805): the viewer's own rollback through the API, naming the client ({client} stays literal)",
+  },
   "deploys.triggerConfigChangeBy": {
     message: "환경 업데이트",
     description:

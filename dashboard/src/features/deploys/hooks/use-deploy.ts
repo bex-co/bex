@@ -97,6 +97,14 @@ export interface DeployView {
    */
   triggerUser?: DeployUser | null;
   /**
+   * Render's triggerDetails.type (w1/m805): "api" for a deploy opened with an
+   * API key or token, else the trigger's Render kind; "" from an older
+   * server, which keeps the wording `trigger` gives.
+   */
+  triggerType?: string;
+  /** The client an API deploy came from (Render's userAgent), else null. */
+  triggerUserAgent?: string | null;
+  /**
    * Who canceled it (Render's canceledBy, w1/m762), as triggerUser. Null when
    * no person did, or the caller may not read people; the Notices then have
    * no entry for a cancel with no reason of its own.
@@ -234,8 +242,20 @@ function toDeployView(
     timedOutSeconds: d.timedOutSeconds ?? null,
     reservedPort: d.reservedPort ?? null,
     triggerUser: toDeployUser(d.triggerDetails?.user),
+    ...toTriggerOrigin(d.triggerDetails),
     canceledBy: toDeployUser(d.canceledBy),
     canceledWithApiKey: d.canceledWithApiKey,
+  };
+}
+
+/** Render's triggerDetails.type and userAgent from a deploy read (w1/m805):
+ *  "" and null from a server older than them. */
+export function toTriggerOrigin(
+  details: { type: string; userAgent: string | null } | null | undefined,
+): { triggerType: string; triggerUserAgent: string | null } {
+  return {
+    triggerType: details?.type ?? "",
+    triggerUserAgent: details?.userAgent || null,
   };
 }
 

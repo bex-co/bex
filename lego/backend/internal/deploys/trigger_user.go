@@ -44,9 +44,11 @@ var personTriggers = map[string]bool{
 // and who canceled it, on a canceled deploy (w1/m762). Each is a person's
 // usr- id and email, resolved from the stored subject in one read of each
 // lookup for every deploy given, as the events feed resolves its people
-// (core.ResolveUserRefs). A deploy names nobody when the subject is not a
-// person's (an API key's client, which has no user id) or has no email (an
-// account since deleted), when a lookup fails, and for a scoped API key
+// (core.ResolveUserRefs). An API key's deploy and cancel stored its
+// creator's subject (core.ActingSubject, w1/m805), so they name that member.
+// A deploy names nobody when the subject is not a person's (the client of a
+// key with no recorded creator, or one made before w1/m805, which has no user
+// id) or has no email (an account since deleted), when a lookup fails, and for a scoped API key
 // without View workspace members, the permission that reads people's emails
 // (keyPermissionOps). The deploy read itself never fails on it.
 func (s *Service) withPeople(ctx context.Context, views []DeployView) {
@@ -85,14 +87,60 @@ func (s *Service) withPeople(ctx context.Context, views []DeployView) {
 	}
 }
 
+// renderTriggerAPI is Render's triggerDetails.type for a deploy an API
+// request opened.
+const renderTriggerAPI = "api"
+
+// renderTriggerType is Render's triggerDetails.type for d (w1/m805), the
+// values its dashboard reads (api, deploy_key, env_updated, first_build, iac,
+// manual, new_commit, other, resumed, rollback, system, updated_property). A
+// deploy, a manual trigger or a rollback opened with an OAuth token is "api"
+// (D3), as Render's API trigger kind carries a rollback's target too; every
+// other trigger keeps its kind whoever opened it. A restart is "other", as
+// REST's trigger spells it (renderTrigger).
+func renderTriggerType(d store.Deploy) string {
+	switch d.Trigger {
+	case store.TriggerAPI:
+		return renderTriggerAPI
+	case store.TriggerManual, store.TriggerRollback:
+		if d.TriggeredWithAPIKey {
+			return renderTriggerAPI
+		}
+		return d.Trigger
+	case store.TriggerNewCommit:
+		return d.Trigger
+	case store.TriggerCreate:
+		return "first_build"
+	case store.TriggerDeployHook:
+		return "deploy_key"
+	case store.TriggerConfigChange:
+		return "env_updated"
+	case store.TriggerSettingsChange:
+		return "updated_property"
+	case store.TriggerServiceResumed:
+		return "resumed"
+	case store.TriggerDeployedByRender:
+		return "system"
+	case store.TriggerBlueprintSync:
+		return "iac"
+	default:
+		return "other"
+	}
+}
+
 // deployTriggerDetailsGQLType is Render's deploy triggerDetails (w1/m756)
-// with the member bex's deploy page reads: user, the person who triggered the
-// deploy, or null (withPeople). The rest of Render's trigger is flat on
-// Deploy, as trigger and rollbackOf.
+// with the members bex's deploy page reads: user, the person who triggered
+// the deploy, or null (withPeople); type, the trigger in Render's spelling;
+// and userAgent, the client an API deploy came from, null for any other
+// (w1/m805). type and userAgent are the deploy's own, read under View
+// deploys: they name a client, not a person. The rest of Render's trigger is
+// flat on Deploy, as trigger and rollbackOf.
 var deployTriggerDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "DeployTriggerDetails",
 	Fields: graphql.Fields{
-		"user": gqlutil.UserRefField(func(d DeployView) *core.UserRef { return d.TriggerUser }),
+		"user":      gqlutil.UserRefField(func(d DeployView) *core.UserRef { return d.TriggerUser }),
+		"type":      gqlutil.ReqStrField(func(d DeployView) any { return d.TriggerType }),
+		"userAgent": gqlutil.OptionalStrField(func(d DeployView) any { return d.TriggerUserAgent }),
 	},
 })
 

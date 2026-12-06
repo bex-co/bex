@@ -13,6 +13,7 @@ import { cn } from "@/common/lib/utils/utils";
 import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import {
+  apiTriggerClient,
   deployTriggerActions,
   deployTriggerLabel,
 } from "@/features/deploys/lib/deploy-status";
@@ -29,18 +30,52 @@ import type {
  * viewer's own reads "Manually deployed by you via Dashboard"; a deploy no
  * person triggered keeps the trigger's label. Every form is one 20 px line,
  * so the fact keeps its height whichever it is and when the Gravatar answers.
+ * An API deploy names the client that sent it ("Deployed via curl/8.7.1",
+ * w1/m805), whose User-Agent can run long: a line that names it truncates
+ * with its full text as the title, and the tooltip wraps it.
  */
 export function DeployTriggerValue({
   deploy,
 }: {
-  deploy: Pick<DeployView, "trigger" | "rollbackOf" | "triggerUser">;
+  deploy: Pick<
+    DeployView,
+    | "trigger"
+    | "rollbackOf"
+    | "triggerUser"
+    | "triggerType"
+    | "triggerUserAgent"
+  >;
 }) {
   const { t } = useTranslations();
-  const actions = deployTriggerActions(deploy.trigger, deploy.rollbackOf, t);
+  const actions = deployTriggerActions(deploy, t);
+  const namesClient = apiTriggerClient(deploy) !== null;
   if (!deploy.triggerUser || !actions) {
-    return <>{deployTriggerLabel(deploy.trigger, deploy.rollbackOf, t)}</>;
+    return (
+      <TriggerWords
+        text={deployTriggerLabel(deploy, t)}
+        oneLine={namesClient}
+      />
+    );
   }
-  return <TriggeredBy user={deploy.triggerUser} actions={actions} />;
+  return (
+    <TriggeredBy
+      user={deploy.triggerUser}
+      actions={actions}
+      namesClient={namesClient}
+    />
+  );
+}
+
+/** Words that name a client, which can run long, keep to one line, cut with
+ *  their full text in the title, so the fact keeps its height. */
+function TriggerWords({ text, oneLine }: { text: string; oneLine: boolean }) {
+  return oneLine ? (
+    <span className="block truncate" title={text}>
+      {text}
+    </span>
+  ) : (
+    text
+  );
 }
 
 /**
@@ -116,13 +151,16 @@ export function DeployRowTriggeredBy({
 function TriggeredBy({
   user,
   actions,
+  namesClient,
 }: {
   user: DeployUser;
   actions: { other: string; you: string };
+  /** The words name an API client (w1/m805), which can run long. */
+  namesClient: boolean;
 }) {
   const viewerEmail = useViewerEmail();
   if (isViewerEmail(user.email, viewerEmail)) {
-    return <>{actions.you}</>;
+    return <TriggerWords text={actions.you} oneLine={namesClient} />;
   }
   const action = actions.other;
   return (
@@ -143,7 +181,16 @@ function TriggeredBy({
           <span className="sr-only">{action}</span>
         </span>
       </TooltipTrigger>
-      <TooltipContent side="top">{action}</TooltipContent>
+      <TooltipContent
+        side="top"
+        className={
+          namesClient
+            ? "max-w-[min(24rem,calc(100vw-2rem))] wrap-anywhere"
+            : undefined
+        }
+      >
+        {action}
+      </TooltipContent>
     </Tooltip>
   );
 }

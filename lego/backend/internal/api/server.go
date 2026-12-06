@@ -1188,6 +1188,10 @@ func NewServer(base *core.Base, d Deps) *Server {
 	// deploy verbs (w6/m51): a config write that rolls a new release opens the
 	// same deploy-history row an explicit deploy does.
 	rollouts := &rollout.Tracker{Store: d.DeployStore}
+	if base != nil {
+		// A deploy an API key's write opens names the key's creator (w1/m805).
+		rollouts.KeyCreators = base.KeyCreators
+	}
 	secretsSvc := &secrets.Service{Base: base, Store: d.Secrets, Rollout: rollouts}
 	envGroupsSvc := &envgroups.Service{Base: base, Store: d.Secrets, Groups: d.EnvGroupsStore, Rollout: rollouts, Protection: protectionStore, MaxEnvGroups: d.MaxEnvGroupsPerWorkspace}
 	if apps, ok := d.Store.(interface {

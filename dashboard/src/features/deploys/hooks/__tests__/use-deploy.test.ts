@@ -287,4 +287,33 @@ describe("useDeploy", () => {
     ).toBeNull();
     expect(read({ canceledBy: null })?.canceledBy).toBeNull();
   });
+
+  // w1/m805: Render's triggerDetails.type and userAgent, the client an API
+  // deploy came from; an older server's read answers neither.
+  it("maps the trigger's Render type and client", () => {
+    const read = (triggerDetails: Record<string, unknown> | undefined) => {
+      mockUseQuery.mockReturnValue({
+        data: { deploy: deploy({ triggerDetails }) },
+        loading: false,
+        error: undefined,
+        previousData: undefined,
+        startPolling,
+        stopPolling,
+      });
+      return renderHook(() => useDeploy("web", "dep-1")).result.current.deploy;
+    };
+    expect(
+      read({ type: "api", userAgent: "curl/8.7.1", user: null }),
+    ).toMatchObject({ triggerType: "api", triggerUserAgent: "curl/8.7.1" });
+    expect(read({ type: "manual", userAgent: null, user: null })).toMatchObject(
+      { triggerType: "manual", triggerUserAgent: null },
+    );
+    expect(read({ type: "api", userAgent: "", user: null })).toMatchObject({
+      triggerUserAgent: null,
+    });
+    expect(read(undefined)).toMatchObject({
+      triggerType: "",
+      triggerUserAgent: null,
+    });
+  });
 });

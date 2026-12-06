@@ -7142,7 +7142,7 @@ func (s *Service) rollouts() *rollout.Tracker {
 	if s.Store == nil {
 		return nil
 	}
-	return &rollout.Tracker{Store: s.Store, CloneSecrets: s.ReconcilerCloneSecreter()}
+	return &rollout.Tracker{Store: s.Store, CloneSecrets: s.ReconcilerCloneSecreter(), KeyCreators: s.KeyCreators}
 }
 
 // routesFromViews / headersFromViews convert surface input (neutral views) into

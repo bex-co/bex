@@ -121,6 +121,8 @@ function row(overrides: Partial<DeployRow> = {}): DeployRow {
     stallReasonTemplate: null,
     cancelReasonTemplate: null,
     triggerUser: null,
+    triggerType: "",
+    triggerUserAgent: null,
     ...overrides,
   };
 }
@@ -816,6 +818,61 @@ describe("DeploysListPage", () => {
     expect(placeholder.children[1]).toHaveClass("min-h-5");
     expect(placeholder.children[1]).not.toHaveClass("@max-md/deploys:min-h-10");
     expect(placeholder.children[1].children).toHaveLength(1);
+  });
+
+  // w1/m805: an API deploy's Trigger column names the client that sent it, as
+  // Render's label reads userAgent ?? "API", and its byline names the key's
+  // creator the server answered.
+  it("names an API deploy's client in the Trigger column, and its creator in the byline", async () => {
+    const cli = "render-cli/2.1.0 (darwin; arm64)";
+    state.deploys = [
+      row({
+        id: "dep-key",
+        trigger: "api",
+        triggerType: "api",
+        triggerUserAgent: cli,
+        triggerUser: {
+          email: "carol@example.com",
+          avatarURL: "/v1/avatars/c1",
+        },
+      }),
+      row({
+        id: "dep-key-rollback",
+        trigger: "rollback",
+        rollbackOf: "dep-key",
+        triggerType: "api",
+        triggerUserAgent: "curl/8.7.1",
+      }),
+      row({ id: "dep-no-client", trigger: "api", triggerType: "api" }),
+      row({
+        id: "dep-dashboard",
+        trigger: "rollback",
+        rollbackOf: "dep-key",
+        triggerType: "rollback",
+      }),
+    ];
+    renderPage();
+    const cell = async (deployId: string) =>
+      (await screen.findByTitle(deployId)).closest("tr")!;
+
+    const key = await cell("dep-key");
+    const client = within(key).getAllByText(cli)[0];
+    expect(client).toHaveClass("truncate");
+    expect(client).toHaveAttribute("title", cli);
+    expect(
+      key.querySelector('[data-testid="deploy-row-by"]'),
+    ).toHaveTextContent("by carol@example.com");
+
+    expect(
+      within(await cell("dep-key-rollback")).getAllByText("curl/8.7.1").length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(await cell("dep-no-client")).getAllByText("API Deploy").length,
+    ).toBeGreaterThan(0);
+    expect(
+      within(await cell("dep-dashboard")).getAllByText("Rollback to dep-key")
+        .length,
+    ).toBeGreaterThan(0);
   });
 
   it("keeps a long rollback trigger from crowding out its duration on narrow screens", async () => {

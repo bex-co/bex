@@ -247,7 +247,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id, clearCache string, deplo
 			return TriggerBuildResult{}, fmt.Errorf("%w: build deploy scope requires the control plane", core.ErrUnavailable)
 		}
 		commit := store.CommitInfo{Hash: d.CommitID, Message: d.CommitMessage, AuthorAt: d.CommitAuthorAt}
-		triggeredBy := core.SubjectFrom(ctx)
+		triggeredBy := s.ActingSubject(ctx)
 		for _, target := range targets {
 			planned, err := aw.CreateAwaitingBuildDeploy(ctx, appStoreID(target), store.TriggerAPI, buildID, commit, triggeredBy)
 			if err != nil {

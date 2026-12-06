@@ -251,28 +251,83 @@ export function deployTriggerKey(trigger: string): string | null {
 }
 
 /**
+ * The trigger facts a deploy read carries (w1/m805): bex's stored trigger,
+ * the deploy it rolled back to, and Render's `triggerDetails.type` and
+ * `userAgent`. The type is "" from a server older than it, which keeps the
+ * wording bex's trigger gives.
+ */
+export interface DeployTriggerFacts {
+  trigger: string;
+  rollbackOf: string | undefined;
+  triggerType?: string;
+  /** The client an API deploy came from (Render's `userAgent`), or null. */
+  triggerUserAgent?: string | null;
+}
+
+/**
  * What a person did, for the deploy page's Trigger fact when one triggered
  * the deploy (w1/m756), as Render's deploy page words it: the action and, for
  * a dashboard or API trigger, the channel ("Manually deployed via
  * Dashboard"), for someone else (`other`, the tooltip beside their avatar) or
  * for the viewer (`you`, "Manually deployed by you via Dashboard"). Null for a
- * trigger Render names nobody for, which keeps its label. A rollback reads
- * "via Dashboard" whichever surface started it, as Render's rollback trigger
- * does: the deploy does not record the surface.
+ * trigger Render names nobody for, which keeps its label. A deploy opened
+ * with an API key or token (type `api`, w1/m805) says which client sent it,
+ * "Deployed via <client>", or "via API" when none was recorded, and a
+ * rollback it opened reads "Rolled back via …": Render's `via ${userAgent ??
+ * "API"}`. Any other rollback reads "via Dashboard".
  */
 export function deployTriggerActions(
-  trigger: string,
-  rollbackOf: string | undefined,
-  t: (key: string) => string,
+  deploy: DeployTriggerFacts,
+  t: (key: string, values?: Record<string, string>) => string,
 ): { other: string; you: string } | null {
-  const keys = TRIGGER_ACTION_KEYS[rollbackOf ? "rollback" : trigger] ?? null;
+  if (deploy.triggerType === "api") {
+    const client = apiTriggerClient(deploy);
+    const [other, you] =
+      API_ACTION_KEYS[deploy.rollbackOf ? "rollback" : "deploy"][
+        client ? "client" : "api"
+      ];
+    // The client is the User-Agent as sent: literal, never translated.
+    const values = client ? { client } : undefined;
+    return { other: t(other, values), you: t(you, values) };
+  }
+  const keys =
+    TRIGGER_ACTION_KEYS[deploy.rollbackOf ? "rollback" : deploy.trigger] ??
+    null;
   return keys ? { other: t(keys[0]), you: t(keys[1]) } : null;
 }
 
+/** The client an API deploy came from (type `api` with a recorded
+ *  User-Agent, w1/m805), else null: the one deploy whose words name it. */
+export function apiTriggerClient(deploy: DeployTriggerFacts): string | null {
+  return deploy.triggerType === "api" ? deploy.triggerUserAgent || null : null;
+}
+
+// An API deploy's words, by whether it rolled back and whether its client
+// was recorded (w1/m805).
+const API_ACTION_KEYS = {
+  deploy: {
+    api: ["deploys.triggerApiBy", "deploys.triggerApiByYou"],
+    client: [
+      "deploys.triggerApiViaClientBy",
+      "deploys.triggerApiViaClientByYou",
+    ],
+  },
+  rollback: {
+    api: ["deploys.triggerRollbackApiBy", "deploys.triggerRollbackApiByYou"],
+    client: [
+      "deploys.triggerRollbackViaClientBy",
+      "deploys.triggerRollbackViaClientByYou",
+    ],
+  },
+} as const satisfies Record<string, Record<string, [string, string]>>;
+
 // Someone else's and the viewer's words for each trigger a person causes.
-const TRIGGER_ACTION_KEYS: Record<string, [string, string] | undefined> = {
+const TRIGGER_ACTION_KEYS: Record<
+  string,
+  readonly [string, string] | undefined
+> = {
   manual: ["deploys.triggerManualBy", "deploys.triggerManualByYou"],
-  api: ["deploys.triggerApiBy", "deploys.triggerApiByYou"],
+  api: API_ACTION_KEYS.deploy.api,
   rollback: ["deploys.triggerRollbackBy", "deploys.triggerRollbackByYou"],
   config_change: [
     "deploys.triggerConfigChangeBy",
@@ -280,12 +335,19 @@ const TRIGGER_ACTION_KEYS: Record<string, [string, string] | undefined> = {
   ],
 };
 
-/** Locale-backed trigger line shared by list + header (w4/m108/t007). */
+/**
+ * Locale-backed trigger line shared by list + header (w4/m108/t007). An API
+ * deploy with a recorded client reads as the client, as Render's trigger
+ * label reads `userAgent ?? "API"` (w1/m805 D5); without one it keeps bex's
+ * label ("API Deploy", "Rollback to <deploy>").
+ */
 export function deployTriggerLabel(
-  trigger: string,
-  rollbackOf: string | undefined,
+  deploy: DeployTriggerFacts,
   t: (key: string, values?: Record<string, string>) => string,
 ): string {
+  const { trigger, rollbackOf } = deploy;
+  const client = apiTriggerClient(deploy);
+  if (client) return client;
   if (rollbackOf) return t("deploys.triggerRollback", { deployId: rollbackOf });
   const key = deployTriggerKey(trigger);
   return key ? t(key) : trigger;

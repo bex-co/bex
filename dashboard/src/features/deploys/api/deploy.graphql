@@ -42,8 +42,11 @@ query Deploy($serviceId: String!, $deployId: String!) {
     reservedPort
     # Who triggered the deploy (w1/m756), Render's triggerDetails.user: the
     # Trigger fact shows their avatar and email, or "by you". Null when no
-    # person did.
+    # person did. type and userAgent are Render's too (w1/m805): an API
+    # deploy's "Deployed via <client>".
     triggerDetails {
+      type
+      userAgent
       user {
         id
         email

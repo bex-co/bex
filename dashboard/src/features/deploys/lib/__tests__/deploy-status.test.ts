@@ -4,7 +4,10 @@ import {
   deployEndedStatus,
   deployStatusKey,
   deployStatusVariant,
+  deployTriggerActions,
   deployTriggerKey,
+  deployTriggerLabel,
+  type DeployTriggerFacts,
   isCancelableDeployStatus,
   isRollbackableDeployStatus,
   isTerminalDeployStatus,
@@ -95,5 +98,133 @@ describe("deployTriggerKey", () => {
 
   it("returns null for an unrecognized trigger so the caller can fall back", () => {
     expect(deployTriggerKey("surprise")).toBeNull();
+  });
+});
+
+// w1/m805: the words an API deploy reads with, from Render's
+// triggerDetails.type and userAgent. The fake t shows the key and values.
+describe("deployTriggerActions and deployTriggerLabel for an API deploy", () => {
+  const t = (key: string, values?: Record<string, string>) =>
+    values ? `${key}(${Object.values(values).join(",")})` : key;
+  const facts = (over: Partial<DeployTriggerFacts>): DeployTriggerFacts => ({
+    trigger: "api",
+    rollbackOf: "",
+    ...over,
+  });
+
+  it.each<[string, Partial<DeployTriggerFacts>, string | null]>([
+    [
+      "an API deploy naming its client",
+      { triggerType: "api", triggerUserAgent: "curl/8.7.1" },
+      "deploys.triggerApiViaClientBy(curl/8.7.1)",
+    ],
+    [
+      "an API deploy with no client",
+      { triggerType: "api", triggerUserAgent: null },
+      "deploys.triggerApiBy",
+    ],
+    [
+      "a key's GraphQL deploy",
+      { trigger: "manual", triggerType: "api", triggerUserAgent: "curl/8.7.1" },
+      "deploys.triggerApiViaClientBy(curl/8.7.1)",
+    ],
+    [
+      "a key's rollback naming its client",
+      {
+        trigger: "rollback",
+        rollbackOf: "dep-0",
+        triggerType: "api",
+        triggerUserAgent: "curl/8.7.1",
+      },
+      "deploys.triggerRollbackViaClientBy(curl/8.7.1)",
+    ],
+    [
+      "a key's rollback with no client",
+      { trigger: "rollback", rollbackOf: "dep-0", triggerType: "api" },
+      "deploys.triggerRollbackApiBy",
+    ],
+    [
+      "a dashboard rollback",
+      { trigger: "rollback", rollbackOf: "dep-0", triggerType: "rollback" },
+      "deploys.triggerRollbackBy",
+    ],
+    [
+      "a dashboard deploy",
+      { trigger: "manual", triggerType: "manual" },
+      "deploys.triggerManualBy",
+    ],
+    [
+      "a key's environment change",
+      {
+        trigger: "config_change",
+        triggerType: "env_updated",
+        triggerUserAgent: null,
+      },
+      "deploys.triggerConfigChangeBy",
+    ],
+    // A server older than triggerDetails.type keeps bex's trigger.
+    [
+      "an older server's API deploy",
+      { triggerType: "" },
+      "deploys.triggerApiBy",
+    ],
+    ["a restart", { trigger: "restart", triggerType: "other" }, null],
+  ])("words %s", (_, over, other) => {
+    expect(deployTriggerActions(facts(over), t)?.other ?? null).toBe(other);
+  });
+
+  it("words the viewer's own with the same client", () => {
+    expect(
+      deployTriggerActions(
+        facts({ triggerType: "api", triggerUserAgent: "curl/8.7.1" }),
+        t,
+      )?.you,
+    ).toBe("deploys.triggerApiViaClientByYou(curl/8.7.1)");
+    expect(
+      deployTriggerActions(
+        facts({ trigger: "rollback", rollbackOf: "dep-0", triggerType: "api" }),
+        t,
+      )?.you,
+    ).toBe("deploys.triggerRollbackApiByYou");
+  });
+
+  it.each<[string, Partial<DeployTriggerFacts>, string]>([
+    [
+      "an API deploy's client",
+      { triggerType: "api", triggerUserAgent: "curl/8.7.1" },
+      "curl/8.7.1",
+    ],
+    [
+      "an API rollback's client",
+      {
+        trigger: "rollback",
+        rollbackOf: "dep-0",
+        triggerType: "api",
+        triggerUserAgent: "curl/8.7.1",
+      },
+      "curl/8.7.1",
+    ],
+    [
+      "an API deploy with no client",
+      { triggerType: "api" },
+      "deploys.triggerApi",
+    ],
+    [
+      "an API rollback with no client",
+      { trigger: "rollback", rollbackOf: "dep-0", triggerType: "api" },
+      "deploys.triggerRollback(dep-0)",
+    ],
+    // Only an API deploy carries a client; another type's is never shown.
+    [
+      "a manual deploy",
+      {
+        trigger: "manual",
+        triggerType: "manual",
+        triggerUserAgent: "curl/8.7.1",
+      },
+      "deploys.triggerManual",
+    ],
+  ])("labels %s", (_, over, label) => {
+    expect(deployTriggerLabel(facts(over), t)).toBe(label);
   });
 });

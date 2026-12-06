@@ -271,7 +271,7 @@ export function DeploysListPage({
             const triggeredBy = rowStamp.iso && ago ? d.triggerUser : null;
             const commitUrl =
               repo && d.commitId ? repoCommitUrl(repo, d.commitId) : null;
-            const triggerLabel = deployTriggerLabel(d.trigger, d.rollbackOf, t);
+            const triggerLabel = deployTriggerLabel(d, t);
             // A previous deploy whose build the registry no longer holds
             // cannot be rolled back to, so it gets no action (w8/m156), nor
             // does a cron job's (w1/157).

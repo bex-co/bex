@@ -36,6 +36,8 @@ function row(partial: Partial<DeployRow> & { id: string }): DeployRow {
     stallReasonTemplate: null,
     cancelReasonTemplate: null,
     triggerUser: null,
+    triggerType: "",
+    triggerUserAgent: null,
     ...partial,
   };
 }
@@ -126,6 +128,46 @@ describe("useDeploys", () => {
       { email: "bob@example.com", avatarURL: "/v1/avatars/b1" },
       { email: "carol@example.com", avatarURL: null },
       null,
+    ]);
+  });
+
+  // w1/m805: the Trigger column names an API deploy's client
+  // (triggerDetails.type and userAgent).
+  it("maps each deploy's Render trigger type and client", () => {
+    useQuery.mockReturnValue({
+      data: {
+        deploys: [
+          {
+            id: "dep-a",
+            status: "live",
+            triggerDetails: {
+              type: "api",
+              userAgent: "curl/8.7.1",
+              user: null,
+            },
+          },
+          {
+            id: "dep-b",
+            status: "live",
+            triggerDetails: { type: "manual", userAgent: null, user: null },
+          },
+          { id: "dep-c", status: "live" },
+        ],
+      },
+      loading: false,
+      error: undefined,
+      startPolling,
+      stopPolling,
+    });
+
+    const { result } = renderHook(() => useDeploys("srv-1", []));
+
+    expect(
+      result.current.deploys.map((d) => [d.triggerType, d.triggerUserAgent]),
+    ).toEqual([
+      ["api", "curl/8.7.1"],
+      ["manual", null],
+      ["", null],
     ]);
   });
 
