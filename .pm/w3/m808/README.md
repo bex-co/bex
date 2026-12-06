@@ -1,13 +1,13 @@
 # w3 · m808 — After `CREATE EXTENSION pg_duckdb`, the rest of the transaction keeps its own `search_path`
 
-**Worker:** worker3 **Goal:** on PostgreSQL 16, 17 and 18, `CREATE EXTENSION pg_duckdb; CREATE TABLE t (x int);` in one transaction succeeds for the database's own user with `t` landing in `public` (and any custom session `search_path` preserved across the transaction), gated on both architectures and accepted on production. **Status:** todo
+**Worker:** worker3 **Goal:** on PostgreSQL 16, 17 and 18, `CREATE EXTENSION pg_duckdb; CREATE TABLE t (x int);` in one transaction succeeds for the database's own user with `t` landing in `public` (and any custom session `search_path` preserved across the transaction), gated on both architectures and accepted on production. **Status:** todo (t001–t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Patch `pg_duckdb--1.0.0.sql` to `SET LOCAL` in the operand Dockerfile and gate it in `check.sh` (Ship 1) | 45m | — |
-| [t002](t002.md) | Adopt published 16–18 operand digests in `bexOperandImages`, update CNPG test and ADR092/ADR018 (Ship 2) | 45m | t001 |
+| [t001](done/t001.md) | Patch `pg_duckdb--1.0.0.sql` to `SET LOCAL` in the operand Dockerfile and gate it in `check.sh` (Ship 1) — **DONE** | 45m | — |
+| [t002](done/t002.md) | Adopt published 16–18 operand digests in `bexOperandImages`, update CNPG test and ADR092/ADR018 (Ship 2) — **DONE** | 45m | t001 |
 | [t003](t003.md) | Production rollout health and live acceptance on PostgreSQL 16, 17 and 18 | 30m | t002 |
 | [t004](t004.md) | Simplify | 20m | t003 |
 | [t005](t005.md) | Test coverage | 25m | t003 |

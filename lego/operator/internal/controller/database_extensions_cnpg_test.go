@@ -501,6 +501,35 @@ func (m *operandMove) verifyDuckdb(analytics string) {
 		}
 		return
 	}
+	// Single-transaction search_path preservation (w3/m808): both a custom
+	// session search_path and the default search_path must survive
+	// CREATE EXTENSION pg_duckdb inside one transaction and after COMMIT.
+	out := m.run("CREATE SCHEMA duckdb_custom; SET search_path = duckdb_custom, public;" +
+		" BEGIN; CREATE EXTENSION pg_duckdb; SHOW search_path; CREATE TABLE duckdb_tx_custom (x int); COMMIT; SHOW search_path;")
+	if strings.Count(out, "duckdb_custom, public") < 2 {
+		t.Fatalf("custom search_path across CREATE EXTENSION pg_duckdb = %q, want duckdb_custom, public inside and after COMMIT", out)
+	}
+	for _, check := range []struct{ sql, want string }{
+		{"SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'duckdb_tx_custom'", "duckdb_custom"},
+		{"SELECT n.nspname FROM pg_opclass o JOIN pg_namespace n ON n.oid = o.opcnamespace WHERE o.opcname = 'duckdb_unresolved_type_hash_ops'", "public"},
+	} {
+		if got := m.run(check.sql); got != check.want {
+			t.Fatalf("after custom-path pg_duckdb install %s = %q, want %q", check.sql, got, check.want)
+		}
+	}
+	m.run("DROP SCHEMA duckdb_custom CASCADE; DROP EXTENSION pg_duckdb;")
+	out = m.run("BEGIN; CREATE EXTENSION pg_duckdb; SHOW search_path; CREATE TABLE duckdb_tx_default (x int); COMMIT;")
+	if !strings.Contains(out, `"$user", public`) {
+		t.Fatalf("default search_path inside single-transaction CREATE EXTENSION pg_duckdb = %q, want '\"$user\", public'", out)
+	}
+	if got := m.run("SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'duckdb_tx_default'"); got != "public" {
+		t.Fatalf("duckdb_tx_default schema = %q, want public", got)
+	}
+	m.run("BEGIN; CREATE EXTENSION IF NOT EXISTS pg_duckdb; CREATE TABLE duckdb_tx_exists (x int); COMMIT;")
+	if got := m.run("SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'duckdb_tx_exists'"); got != "public" {
+		t.Fatalf("duckdb_tx_exists schema = %q, want public", got)
+	}
+	m.run("DROP TABLE duckdb_tx_default, duckdb_tx_exists;")
 	const totals = "café:李|2|1500\nnorth|2|1975\nwest|1|0"
 	for run := 1; run <= 2; run++ {
 		out := m.run(analytics)

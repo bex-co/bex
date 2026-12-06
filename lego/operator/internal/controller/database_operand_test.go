@@ -431,10 +431,16 @@ func TestApplicationDatabaseExtensionsOnCNPG(t *testing.T) {
 			// TimescaleDB segfaults the server (duckdb/pg_duckdb#845, ADR092),
 			// and pg_duckdb created first would take TimescaleDB's time_bucket.
 			if carriesPgDuckdb(major) {
-				if out, err := asOwner("CREATE EXTENSION pg_duckdb; CREATE TABLE duck_values AS SELECT generate_series(1,100000) AS v; SET duckdb.force_execution=true; SELECT sum(v) FROM duck_values"); err != nil || !strings.HasSuffix(out, "5000050000") {
+				if out, err := asOwner("BEGIN; CREATE EXTENSION pg_duckdb; SHOW search_path; CREATE TABLE duck_values AS SELECT generate_series(1,100000) AS v; COMMIT;"); err != nil || !strings.Contains(out, `"$user", public`) {
+					t.Fatalf("single-transaction CREATE EXTENSION pg_duckdb + CREATE TABLE: %v %s", err, out)
+				}
+				if out, err := asOwner("SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = 'duck_values'"); err != nil || out != "public" {
+					t.Fatalf("duck_values schema = %v %q, want public", err, out)
+				}
+				if out, err := asOwner("SET duckdb.force_execution=true; SELECT sum(v) FROM duck_values"); err != nil || !strings.HasSuffix(out, "5000050000") {
 					t.Fatalf("actual Free DuckDB execution: %v %s", err, out)
 				}
-				if out, err := asOwner("DROP EXTENSION pg_duckdb"); err != nil {
+				if out, err := asOwner("DROP TABLE duck_values; DROP EXTENSION pg_duckdb"); err != nil {
 					t.Fatalf("drop pg_duckdb before TimescaleDB: %v %s", err, out)
 				}
 			}

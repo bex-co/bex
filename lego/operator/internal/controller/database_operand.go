@@ -76,13 +76,23 @@ import (
 // four keep their 52df93d108 digests and do not restart. Every managed cluster
 // on 16-18 restarts once (no preload hold). Rollback: the 52df93d108 digests
 // for 16 (c6d29b90…), 17 (a043bb86…) and 18 (574b6a00…), one more restart.
+//
+// 16, 17 and 18 re-adopted 2026-12-06 (w3/m808) from pg-operand-image.yml run
+// 47673977198 (87830964c5), gated on both architectures: rewrites the three
+// non-LOCAL search_path statements in pg_duckdb--1.0.0.sql to SET LOCAL so
+// CREATE EXTENSION pg_duckdb preserves the caller's search_path across the
+// rest of the transaction and after COMMIT. 13-15 and 19 carry no pg_duckdb
+// and keep their 52df93d108 digests so they do not restart. Every managed
+// cluster on 16-18 restarts once (no preload hold). Rollback: the be5cdbda37
+// digests for 16 (7aee678c…), 17 (da945563…) and 18 (44751711…), one more
+// restart.
 var bexOperandImages = map[string]string{
 	"13": "ghcr.io/bex-co/bex-operator:13.22-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:22cd1c153bbc5fa8b8ff6f1f21528a98f7e079092e07881255500662e44f8181",
 	"14": "ghcr.io/bex-co/bex-operator:14.25-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:ca387e66e53b2341e2ce2b853d5dc023324a483407c906c417355f996c3e34b4",
 	"15": "ghcr.io/bex-co/bex-operator:15.20-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:eff50cbf7fbc9339632007ee0cf88b9419c7e6a62b8e52e14bc880c2ba26ab25",
-	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-be5cdbda3783542ba83ee63f37922ffd1cd12ed6@sha256:7aee678c7e3b41d04e1de8de53744b07ae94da22652743b616f45dee59f04a59",
-	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-be5cdbda3783542ba83ee63f37922ffd1cd12ed6@sha256:da94556371112d8ae0c5cda62f8efe3449343ae530db851dcc6eebdf763f5c88",
-	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-be5cdbda3783542ba83ee63f37922ffd1cd12ed6@sha256:4475171149f6757d40ea5170ba6b83895af2b0da966b52e46a8144d67dec018e",
+	"16": "ghcr.io/bex-co/bex-operator:16.16-postgres-87830964c57272be8a4acb996ff738e6e6d2b9a2@sha256:d2db88f295d3f51f9a7b9341e1d56a76c877fab309c6d8aebcc798a779030434",
+	"17": "ghcr.io/bex-co/bex-operator:17.12-postgres-87830964c57272be8a4acb996ff738e6e6d2b9a2@sha256:8f35b5675fefb3ed0b5f14447009abf7597c18453f5aec3b5516771512855afa",
+	"18": "ghcr.io/bex-co/bex-operator:18.7-postgres-87830964c57272be8a4acb996ff738e6e6d2b9a2@sha256:1ce647f936316afa2a849927d684fbc7f2fa37f9a321504f62983cef36863932",
 	"19": "ghcr.io/bex-co/bex-operator:19.0-postgres-52df93d1087dec67597457057e6865e3723c15ab@sha256:081e9a99dc1d05905a7f4f9c6539444e23821365ec2734b878ed2142b3094171",
 }
 
