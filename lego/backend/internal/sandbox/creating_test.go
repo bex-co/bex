@@ -480,3 +480,70 @@ func TestEverySurfaceAnswersTheCreateCreating(t *testing.T) {
 		}
 	}
 }
+
+// A snapshot capture needs a running sandbox: while its create is still in
+// flight — before OpenSandbox lists it and while it starts — a capture is
+// refused as not running, exactly as for a suspended or errored sandbox, and
+// never 404s a sandbox GET reads 200 creating. Every surface shares
+// CreateSnapshot, so the real REST verb pins them all.
+func TestACaptureDuringTheCreateIsRefusedAsNotRunning(t *testing.T) {
+	f := newCreatingFixture(t)
+	// A refused capture never reaches the snapshot store or the substrate,
+	// so both only need to exist, never to run.
+	f.svc.Images = &Images{}
+	f.svc.Snapshots = &Snapshots{Store: f.st}
+	g := f.setLimit(t, f.createGroup(t, "capture"), 1)
+	g2 := f.setLimit(t, f.createGroup(t, "capture-failed"), 1)
+
+	capture := func(id string) (int, string) {
+		t.Helper()
+		return f.do(t, http.MethodPost, "/v1/sandboxes/"+id+"/snapshots", `{"kind":"filesystem"}`)
+	}
+	ran := map[string]bool{}
+	refused := func(name, id string) {
+		t.Helper()
+		ran[name] = true
+		if code, body := capture(id); code != http.StatusConflict || errCode(body) != CodeSandboxNotRunning {
+			t.Fatalf("%s capture = %d %s, want 409 %s", name, code, body, CodeSandboxNotRunning)
+		}
+	}
+
+	f.hold(t, 0, "")
+	_, sb, _, _ := f.createBody(t, g.ID, "")
+	refused("creating, unlisted", sb.ID)
+	if _, body := capture(sb.ID); !strings.Contains(body, string(StatusCreating)) {
+		t.Fatalf("creating capture refusal = %s, want it to name the creating status", body)
+	}
+	ran["names creating"] = true
+	f.list(t, sb.ID)
+	refused("creating, listed pending", sb.ID)
+	f.run()
+
+	// A create that failed after its answer reads errored, and a capture of
+	// it is refused the same way; a truly unknown id is still not found.
+	f.hold(t, http.StatusGatewayTimeout, podReadyTimeoutCode)
+	_, failing, _, _ := f.createBody(t, g2.ID, "")
+	f.list(t, failing.ID)
+	f.run()
+	refused("errored after a failed create", failing.ID)
+	f.release()
+	if code, body := capture("sbx-" + strings.Repeat("z", 20)); code != http.StatusNotFound {
+		t.Fatalf("capture of an unknown sandbox = %d %s, want 404", code, body)
+	}
+	ran["unknown id 404s"] = true
+
+	for _, name := range []string{"creating, unlisted", "names creating", "creating, listed pending", "errored after a failed create", "unknown id 404s"} {
+		if !ran[name] {
+			t.Fatalf("refusal cell %q never ran", name)
+		}
+	}
+	if calls := f.os.lifecycleCalls(); slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "snapshot ") }) {
+		t.Fatalf("a refused capture reached the substrate: %v", calls)
+	}
+	for _, groupID := range []string{g.ID, g2.ID} {
+		if rows, err := f.st.SandboxSnapshots(context.Background(), f.ws, groupID, "", nil, f.now); err != nil || len(rows) != 0 {
+			t.Fatalf("refused captures left %d snapshots in %s, %v", len(rows), groupID, err)
+		}
+	}
+	f.settleCreates()
+}
