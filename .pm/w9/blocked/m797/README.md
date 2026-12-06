@@ -1,6 +1,6 @@
 # w9 · m797 — Shared Render MCP schema & argument-refusal parity
 
-**Worker:** worker9 **Goal:** eliminate silent data-loss wipes and unintended deploys on explicit `null` across MCP schemas, restore Render's `approve_blueprint.manualEnvVars` schema and field-name-free refusals (reverting `#369`'s silent stripping), accept `list_services(mode: "")` as `"full"`, and answer Render's sentences for fractional `limit` on `list_blueprints` and `list_logs`. **Status:** todo (t001–t006 done)
+**Worker:** worker9 **Goal:** eliminate silent data-loss wipes and unintended deploys on explicit `null` across MCP schemas, restore Render's `approve_blueprint.manualEnvVars` schema and field-name-free refusals (reverting `#369`'s silent stripping), accept `list_services(mode: "")` as `"full"`, and answer Render's sentences for fractional `limit` on `list_blueprints` and `list_logs`. **Status:** blocked (t001–t006 done in `e8112ee476`; t007 waiting on production pin carrying `e8112ee476` for live `bex-canary` verification)
 
 ## Tasks (in order)
 
@@ -26,8 +26,8 @@ Total: **7 tasks, about 3h15m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-05), verified independently against `HEAD` `5a1dcf0bd9` and `render-oss/render-mcp-server@b9c331b45b8308b59f291b6f1188bc3708677dc9`; promotes and absorbs [w31/406](../../w31/done/406.md), [w31/504](../../w31/done/504.md), [w31/515](../../w31/done/515.md), [w31/505](../../w31/done/505.md), and [w31/511](../../w31/done/511.md).
-- **Goal linkage:** ADR008 § Render parity first & AI-native MCP surface ([docs/ADR018/surface-pins-and-corrections.md](../../../docs/ADR018/surface-pins-and-corrections.md), [docs/ADR018/deployment-sources-iac.md](../../../docs/ADR018/deployment-sources-iac.md), [docs/ADR018/services-lifecycle.md](../../../docs/ADR018/services-lifecycle.md)).
+- **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-05), verified independently against `HEAD` `5a1dcf0bd9` and `render-oss/render-mcp-server@b9c331b45b8308b59f291b6f1188bc3708677dc9`; promotes and absorbs [w31/406](../../../w31/done/406.md), [w31/504](../../../w31/done/504.md), [w31/515](../../../w31/done/515.md), [w31/505](../../../w31/done/505.md), and [w31/511](../../../w31/done/511.md).
+- **Goal linkage:** ADR008 § Render parity first & AI-native MCP surface ([docs/ADR018/surface-pins-and-corrections.md](../../../../docs/ADR018/surface-pins-and-corrections.md), [docs/ADR018/deployment-sources-iac.md](../../../../docs/ADR018/deployment-sources-iac.md), [docs/ADR018/services-lifecycle.md](../../../../docs/ADR018/services-lifecycle.md)).
 - **Expected outcome:** Eliminates silent data-loss wipes on `null`, unintended deploys on `deploy: null`, silent approval of mistyped `manualEnvVars` keys, and raw go-sdk schema leakage across shared Render MCP tools.
 - **Why now:** Highest blast radius in the MCP parity backlog (`null` on required collections silently wipes live service config today, and `#369` `30bdd1c20e` recently regressed `approve_blueprint.manualEnvVars`). Establishing the `mcputil` + `mcp_argument_refusal` contract first also keeps `w9/m798`–`m801` clean.
 - **Render parity:** included — touches shared MCP tool schemas and argument-refusal contracts against pinned `render-oss/render-mcp-server@b9c331b4`.
