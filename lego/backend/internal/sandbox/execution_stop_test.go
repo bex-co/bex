@@ -239,7 +239,14 @@ func testStopLeavesOtherCommandsRunning(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() { _ = syscall.Kill(-kept.Process.Pid, syscall.SIGKILL); _ = kept.Wait() })
+	t.Cleanup(func() {
+		// exe-6 runs in a session of its own (w22/m790), so signalling the
+		// wrapper's group alone leaves sleep 300 holding the pipe open for
+		// 300 s inside kept.Wait(). Stop exe-6 through the registry first.
+		_, _ = exec.Command("/bin/sh", "-c", commandStop, "bex-stop", dir, "0", "exe-6").Output()
+		_ = syscall.Kill(-kept.Process.Pid, syscall.SIGKILL)
+		_ = kept.Wait()
+	})
 	waitForContent(t, filepath.Join(dir, "exe-5.run"))
 	waitForContent(t, filepath.Join(dir, "exe-6.run"))
 	if got := stopRegistry(t, dir, 5, "exe-5"); !strings.HasPrefix(got, "exited exe-5 143 ") {

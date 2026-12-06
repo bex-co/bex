@@ -140,6 +140,11 @@ func TestTheStartingDirectoryIsTheWrappers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(wd) })
+	// enterStartDir falls back to / whenever chdir("/root") fails: on macOS
+	// /root does not exist, and on Linux runners running as a non-root user
+	// /root is 0700 owned by root.
+	rootUsable := os.Chdir("/root") == nil
+	_ = os.Chdir(wd)
 	work := t.TempDir()
 	record := filepath.Join(t.TempDir(), "start-directory")
 	home := t.TempDir()
@@ -167,7 +172,7 @@ func TestTheStartingDirectoryIsTheWrappers(t *testing.T) {
 			}
 		}
 		want := tc.want
-		if want == "/root" && !isDir("/root") {
+		if want == "/root" && !rootUsable {
 			want = "/"
 		}
 		before, _ := os.Getwd()

@@ -223,8 +223,9 @@ var logCopyTarget = "/proc/1/fd/1"
 // opened or a tool is missing (a slim image), the command runs uncopied.
 //
 // Each step here starts as few processes as the shell allows: the log is
-// tested with a builtin, mawk is found without running awk, and setsid runs
-// once, on the command (w22/m790).
+// tested with a builtin, gawk/mawk is found without running awk (preferring
+// gawk over mawk -W interactive, which truncates lines past 4096 bytes on a
+// pipe in mawk 1.3.4), and setsid runs once, on the command (w22/m790).
 const logCopyStart = `copy= ss=
 command -v setsid >/dev/null 2>&1 && ss=setsid
 if [ -n "$ss" ] && { true >>"$3"; } 2>/dev/null && command -v tee >/dev/null 2>&1 &&
@@ -232,7 +233,7 @@ if [ -n "$ss" ] && { true >>"$3"; } 2>/dev/null && command -v tee >/dev/null 2>&
   mkfifo -m 600 "$reg.o" "$reg.e" "$reg.lo" "$reg.le" 2>/dev/null; then
   copy=1
   aw=awk
-  if command -v mawk >/dev/null 2>&1; then aw="mawk -W interactive"; fi
+  if command -v gawk >/dev/null 2>&1; then aw=gawk; elif command -v mawk >/dev/null 2>&1; then aw="mawk -W interactive"; fi
   trap '' PIPE
   for s in o e; do
     LC_ALL=C $aw -v m="$s" '{ n = length($0); i = 1; do { l = "\036" m substr($0, i, ` + logLinePiece + `) "\n"; printf "%s", l; fflush(); i += ` + logLinePiece + ` } while (i <= n) }' <"$reg.l$s" >>"$3" &
