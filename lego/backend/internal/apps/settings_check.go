@@ -529,6 +529,10 @@ func (s *Service) checkAutoscaling(ctx context.Context, a *appv1alpha1.App, req 
 	if err != nil {
 		return as, err
 	}
+	if running := a.RunningTier(); running != a.Spec.Tier && !core.PaidPlan(running) {
+		return appv1alpha1.AutoscalingSpec{}, fmt.Errorf("%w: autoscaling requires a paid compute plan; deploy the saved %s plan first",
+			core.ErrBadRequest, planLabel(a.Spec.Tier))
+	}
 	return as, s.requireAutoscalingPlan(ctx, a.Labels[core.LabelTenant], &as, a, "")
 }
 

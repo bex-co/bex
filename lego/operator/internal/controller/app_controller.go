@@ -7132,8 +7132,10 @@ func parkedBySuspend(app *appv1alpha1.App) bool {
 // hand-applied App CR are attacker-controlled integers; without this clamp
 // they become spec.replicas on a shared cluster (codex round-15 #1).
 //
-// The ceiling is the plan's instance cap when the App's tier carries one
-// (w6/m118 — free pins to 1), else the platform-wide MaxReplicas. This is the
+// The ceiling is the plan's instance cap when the App's running tier carries
+// one (w6/m118 — free pins to 1; w6/m795 — read App.RunningTier so a save-only
+// paid plan upgrade under w6/m609 cannot launch >1 Free pod before deploy),
+// else the platform-wide MaxReplicas. This is the
 // same threat one field over: the API refuses over-cap writes (backend t003),
 // but a hand-applied CR or a projector bug that stamps a larger spec.replicas
 // must still never run more pods than the plan allows. The bound is read from
@@ -7145,7 +7147,7 @@ func clampReplicas(app *appv1alpha1.App, n int32) int32 {
 		return 0
 	}
 	ceiling := appv1alpha1.MaxReplicas
-	if cap, ok := tiers.Compute.InstanceCap(app.Spec.Tier); ok && cap < ceiling {
+	if cap, ok := tiers.Compute.InstanceCap(app.RunningTier()); ok && cap < ceiling {
 		ceiling = cap
 	}
 	if n > ceiling {

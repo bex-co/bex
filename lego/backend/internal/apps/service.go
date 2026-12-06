@@ -5409,6 +5409,10 @@ func errInstanceCap(plan string, cap, requested int32) error {
 	return fmt.Errorf("%w: the %s plan is limited to %d instance(s) and cannot scale to %d", core.ErrBadRequest, plan, cap, requested)
 }
 
+// planLabel returns Render's public plan spelling for tier, falling back to
+// tier itself for unknown/untiered inputs.
+func planLabel(tier string) string { return cmp.Or(renderPlanName(tier), tier) }
+
 // checkInstanceCap returns errInstanceCap when a requested instance count
 // exceeds the plan's ceiling, and nil for no-cap tiers (every paid plan, and an
 // untiered/bare-CR App). The limit lives in the reviewed tier catalog, so every
@@ -5419,23 +5423,42 @@ func checkInstanceCap(tier string, requested int32) error {
 	if !ok || requested <= cap {
 		return nil
 	}
-	plan := tier
-	if t, found := tiers.Compute.ByID(tier); found {
-		plan = t.RenderPlan
-	}
-	return errInstanceCap(plan, cap, requested)
+	return errInstanceCap(planLabel(tier), cap, requested)
 }
 
-// planDowngradeError refuses a plan change that would strand a service above the
-// target plan's instance cap (w6/m118 t003) — the same "reduce first" shape as
-// the maintenance-mode guard, telling the caller to scale down rather than
-// silently shrinking a running service (the mutation-succeeds-and-does-nothing
-// shape). It considers the fixed replica count and, when autoscaling is on, its
-// max — either can exceed the cap. plan is the target's public Render spelling.
+// checkAppInstanceCap checks requested against both the saved plan
+// (a.Spec.Tier) and, when a save-only plan change waits for deploy (w6/m609),
+// the running plan (a.RunningTier(), w6/m795). A Free-running service with a
+// saved paid upgrade stays capped at 1 until the deploy applies the paid plan,
+// and a paid-running service with a saved Free downgrade cannot scale above 1
+// before deploying Free.
+func checkAppInstanceCap(a *appv1alpha1.App, requested int32) error {
+	if err := checkInstanceCap(a.Spec.Tier, requested); err != nil {
+		return err
+	}
+	if running := a.RunningTier(); running != a.Spec.Tier {
+		if err := checkInstanceCap(running, requested); err != nil {
+			return fmt.Errorf("%w; deploy the saved %s plan first", err, planLabel(a.Spec.Tier))
+		}
+	}
+	return nil
+}
+
+// planDowngradeError refuses a plan change that would leave autoscaling
+// enabled on a free plan (w6/m795, including 1..1) or strand a service above
+// the target plan's instance cap (w6/m118 t003) — the same "disable/reduce
+// first" shape as the maintenance-mode guard, telling the caller to turn
+// autoscaling off or scale down rather than silently disabling or shrinking a
+// running service. It considers the fixed replica count and, when autoscaling
+// is on, its max — either can exceed the cap. plan is the target's public
+// Render spelling.
 func planDowngradeError(a *appv1alpha1.App, tier, plan string) error {
 	cap, ok := tiers.Compute.InstanceCap(tier)
 	if !ok {
 		return nil
+	}
+	if !core.PaidPlan(tier) && autoscalingOn(a.Spec.Autoscaling) {
+		return fmt.Errorf("%w: disable autoscaling before changing to the %s plan", core.ErrBadRequest, plan)
 	}
 	current := a.Spec.Replicas
 	if current < 1 {
@@ -5480,7 +5503,7 @@ func (s *Service) Scale(ctx context.Context, name string, replicas int32) (AppVi
 	if err := validateInstanceCount("numInstances", replicas); err != nil {
 		return AppView{}, err
 	}
-	if err := checkInstanceCap(a.Spec.Tier, replicas); err != nil {
+	if err := checkAppInstanceCap(a, replicas); err != nil {
 		return AppView{}, err
 	}
 	fromReplicas := a.Spec.Replicas

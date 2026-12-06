@@ -19,11 +19,15 @@ package apps
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+	"github.com/graphql-go/graphql"
 )
 
 // The w6/m118 policy: the free plan runs at most one instance (its compute rate
@@ -193,4 +197,257 @@ func TestInstanceCapServiceTypeFamily(t *testing.T) {
 	if _, err := specFromCreate(cron); err != nil {
 		t.Errorf("starter cron_job (no replica concept) must create cleanly, got %v", err)
 	}
+}
+
+// w6/m795: downgrading a paid service to Free while autoscaling is enabled
+// (including 1..1) is refused across REST, GraphQL, MCP, Blueprint, and
+// SetPlanDryRun; a disabled kept autoscaling config (w4/597) still downgrades.
+func TestFreeDowngradeRefusesActiveAutoscalingAcrossSurfaces(t *testing.T) {
+	cpu := int32(70)
+	autoscaledPaidApp := func(minR, maxR int32, enabled bool) *appv1alpha1.App {
+		a := paidWebApp("web")
+		a.Spec.Replicas = 1
+		a.Spec.Autoscaling = &appv1alpha1.AutoscalingSpec{
+			Enabled:          enabled,
+			MinReplicas:      minR,
+			MaxReplicas:      maxR,
+			TargetCPUPercent: &cpu,
+		}
+		return a
+	}
+
+	for _, rng := range []struct {
+		name       string
+		minR, maxR int32
+	}{
+		{"1..1", 1, 1},
+		{"1..3", 1, 3},
+	} {
+		t.Run(rng.name, func(t *testing.T) {
+			cases := []struct {
+				name, method, path, body, mutation, tool string
+				args                                     map[string]any
+			}{
+				{
+					"free plan",
+					http.MethodPatch, "/v1/services/web", `{"serviceDetails":{"plan":"free"}}`,
+					`mutation {updateServicePlan(id:"web",plan:"free"){id}}`,
+					"update_service", map[string]any{"serviceId": "web", "plan": "free"},
+				},
+				{
+					"free plan preview",
+					http.MethodPatch, "/v1/services/web", `{"serviceDetails":{"plan":"free"},"dryRun":true}`,
+					`mutation {updateServicePlan(id:"web",plan:"free",dryRun:true){id}}`,
+					"update_service", map[string]any{"serviceId": "web", "plan": "free", "dryRun": true},
+				},
+			}
+			for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+				for _, tc := range cases {
+					t.Run(surface+"/"+tc.name, func(t *testing.T) {
+						svc, cl := newService(nil, autoscaledPaidApp(rng.minR, rng.maxR, true))
+						before := getApp(t, cl, "web").DeepCopy()
+						var msg string
+						switch surface {
+						case "REST":
+							mux := http.NewServeMux()
+							svc.RegisterREST(mux)
+							rec := httptest.NewRecorder()
+							validated(t, mux).ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+							if rec.Code != http.StatusBadRequest {
+								t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+							}
+							msg = rec.Body.String()
+						case "GraphQL":
+							res := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: t.Context(), RequestString: tc.mutation})
+							if len(res.Errors) != 1 {
+								t.Fatalf("expected 1 GraphQL error, got %+v", res)
+							}
+							msg = res.Errors[0].Message
+						case "MCP":
+							msg = callAppsMCPError(t, svc, tc.tool, tc.args)
+						}
+						if !strings.Contains(strings.ToLower(msg), "disable autoscaling") {
+							t.Fatalf("expected disable-autoscaling refusal, got %q", msg)
+						}
+						if after := getApp(t, cl, "web"); !reflect.DeepEqual(before, after) {
+							t.Fatalf("refused downgrade mutated App")
+						}
+					})
+				}
+			}
+
+			t.Run("SetPlanDryRun", func(t *testing.T) {
+				svc, _ := newService(nil, autoscaledPaidApp(rng.minR, rng.maxR, true))
+				_, err := svc.SetPlanDryRun(context.Background(), "web", "free")
+				if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "disable autoscaling") {
+					t.Fatalf("SetPlanDryRun err = %v, want 400 naming disable autoscaling", err)
+				}
+			})
+
+			t.Run("Blueprint", func(t *testing.T) {
+				existing := autoscaledPaidApp(rng.minR, rng.maxR, true)
+				dst := existing.Spec.DeepCopy()
+				want := appv1alpha1.AppSpec{Tier: "free"}
+				_, err := ApplyBlueprintServiceSpec(dst, want, map[string]BlueprintField{"plan": {}})
+				var conflict *BlueprintFieldConflictError
+				if !errors.As(err, &conflict) || conflict.Path != "plan" || !strings.Contains(conflict.Message, "disable autoscaling") {
+					t.Fatalf("Blueprint downgrade err = %v, want plan conflict naming disable autoscaling", err)
+				}
+				if !reflect.DeepEqual(*dst, existing.Spec) {
+					t.Fatal("refused Blueprint downgrade mutated spec")
+				}
+			})
+		})
+	}
+
+	t.Run("disabled kept autoscaling downgrades cleanly", func(t *testing.T) {
+		svc, _ := newService(nil, autoscaledPaidApp(1, 3, false))
+		if _, err := svc.SetPlanDryRun(context.Background(), "web", "free"); err != nil {
+			t.Fatalf("SetPlanDryRun with disabled autoscaling failed: %v", err)
+		}
+		if _, err := svc.SetPlan(context.Background(), "web", "free"); err != nil {
+			t.Fatalf("SetPlan with disabled autoscaling failed: %v", err)
+		}
+		dst := autoscaledPaidApp(1, 3, false).Spec
+		if changed, err := ApplyBlueprintServiceSpec(&dst, appv1alpha1.AppSpec{Tier: "free"}, map[string]BlueprintField{"plan": {}}); err != nil || !changed || dst.Tier != "free" {
+			t.Fatalf("Blueprint downgrade with disabled autoscaling = (%v, %v, tier=%q), want (true, nil, free)", changed, err, dst.Tier)
+		}
+	})
+
+	t.Run("Blueprint multi-instance downgrade refused unless manifest scales down to 1", func(t *testing.T) {
+		over := paidWebApp("web")
+		over.Spec.Replicas = 3
+		dst := over.Spec.DeepCopy()
+		_, err := ApplyBlueprintServiceSpec(dst, appv1alpha1.AppSpec{Tier: "free"}, map[string]BlueprintField{"plan": {}})
+		var conflict *BlueprintFieldConflictError
+		if !errors.As(err, &conflict) || conflict.Path != "plan" || !strings.Contains(conflict.Message, "scale to 1") {
+			t.Fatalf("Blueprint 3-replica downgrade err = %v, want plan conflict naming scale to 1", err)
+		}
+
+		dstWithScale := over.Spec.DeepCopy()
+		changed, err := ApplyBlueprintServiceSpec(dstWithScale, appv1alpha1.AppSpec{Tier: "free", Replicas: 1}, map[string]BlueprintField{"plan": {}, "numInstances": {}})
+		if err != nil || !changed || dstWithScale.Tier != "free" || dstWithScale.Replicas != 1 {
+			t.Fatalf("Blueprint downgrade with numInstances:1 = (%v, %v, tier=%q, replicas=%d), want (true, nil, free, 1)",
+				changed, err, dstWithScale.Tier, dstWithScale.Replicas)
+		}
+	})
+}
+
+// w6/m795: save-only compute plan changes (w6/m609) must not allow Scale(>1)
+// or SetAutoscaling while the service still runs Free (status.servedTier =
+// "free", spec.tier = "starter"), nor after saving a Free downgrade
+// (status.servedTier = "starter", spec.tier = "free"). Paid-to-paid save-only
+// plan changes continue to allow scaling and autoscaling.
+func TestSaveOnlyPlanScalingAndAutoscalingRespectRunningTier(t *testing.T) {
+	cpu := int32(70)
+	autoscaleReq := SetAutoscalingRequest{MinInstances: 1, MaxInstances: 3, TargetCPUPercent: &cpu}
+
+	t.Run("free-running with saved starter refuses scale >1 and autoscaling without emitting scale audit", func(t *testing.T) {
+		app := paidWebApp("web")
+		app.Spec.Tier = "starter"
+		app.Status.ServedTier = "free"
+		app.Spec.Replicas = 1
+		svc, cl := newService(nil, app)
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "member-1", Method: "session"})
+
+		if _, err := svc.Scale(ctx, "web", 1); err != nil {
+			t.Fatalf("Scale to 1 (at Free cap) must succeed, got %v", err)
+		}
+		if _, err := svc.Scale(ctx, "web", 3); !errors.Is(err, core.ErrBadRequest) ||
+			!strings.Contains(err.Error(), "free") || !strings.Contains(err.Error(), "deploy the saved starter plan") {
+			t.Fatalf("Scale to 3 while running free = %v, want 400 naming free and deploy-first", err)
+		}
+		if got := getApp(t, cl, "web").Spec.Replicas; got != 1 {
+			t.Fatalf("refused scale changed spec.replicas to %d, want 1", got)
+		}
+		if n := sink.countVerb(core.AuditVerbScale); n != 0 {
+			t.Fatalf("refused scale emitted %d scale audit rows, want 0", n)
+		}
+
+		if _, err := svc.SetAutoscaling(ctx, "web", autoscaleReq); !errors.Is(err, core.ErrBadRequest) ||
+			!strings.Contains(err.Error(), "paid") || !strings.Contains(err.Error(), "deploy the saved starter plan") {
+			t.Fatalf("SetAutoscaling while running free = %v, want 400 naming paid and deploy-first", err)
+		}
+		if got := getApp(t, cl, "web").Spec.Autoscaling; got != nil {
+			t.Fatalf("refused autoscaling stored %+v, want nil", got)
+		}
+
+		// REST endpoints enforce the same refusal.
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services/web/scale", strings.NewReader(`{"numInstances":3}`)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("REST POST /scale status = %d body = %s, want 400", rec.Code, rec.Body.String())
+		}
+		w := putAutoscaling(t, svc, `{"enabled":true,"min":1,"max":3,"criteria":{"cpu":{"enabled":true,"percentage":70},"memory":{"enabled":false,"percentage":0}}}`)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("REST PUT /autoscaling status = %d body = %s, want 400", w.Code, w.Body.String())
+		}
+
+		// A combined MCP update_service(plan: starter, autoscaling: ...) on a
+		// Free-running service must be refused atomically in preflight without
+		// saving the plan or autoscaling.
+		freeToPaid := freeWebApp("combo")
+		freeToPaid.Status.ServedTier = "free"
+		comboSvc, comboCl := newService(nil, freeToPaid)
+		msg := callAppsMCPError(t, comboSvc, "update_service", map[string]any{
+			"serviceId":   "combo",
+			"plan":        "starter",
+			"autoscaling": map[string]any{"minInstances": 1, "maxInstances": 3, "targetCPUPercent": 70},
+		})
+		if !strings.Contains(msg, "deploy the saved starter plan") {
+			t.Fatalf("combined MCP update_service refusal = %q, want deploy-first message", msg)
+		}
+		if got := getApp(t, comboCl, "combo"); got.Spec.Tier != "free" || got.Spec.Autoscaling != nil {
+			t.Fatalf("refused combined MCP patch mutated App: tier=%q autoscaling=%+v", got.Spec.Tier, got.Spec.Autoscaling)
+		}
+	})
+
+	t.Run("paid-running with saved free downgrade refuses scale >1 and autoscaling", func(t *testing.T) {
+		app := freeWebApp("web")
+		app.Spec.Tier = "free"
+		app.Status.ServedTier = "starter"
+		app.Spec.Replicas = 1
+		svc, _ := newService(nil, app)
+
+		if _, err := svc.Scale(context.Background(), "web", 3); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("Scale to 3 with saved free downgrade = %v, want 400", err)
+		}
+		if _, err := svc.SetAutoscaling(context.Background(), "web", autoscaleReq); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("SetAutoscaling with saved free downgrade = %v, want 400", err)
+		}
+	})
+
+	t.Run("paid-running with saved paid upgrade allows scaling and autoscaling", func(t *testing.T) {
+		app := paidWebApp("web")
+		app.Spec.Tier = "pro"
+		app.Status.ServedTier = "starter"
+		app.Spec.Replicas = 1
+		svc, _ := newService(nil, app)
+
+		if _, err := svc.Scale(context.Background(), "web", 3); err != nil {
+			t.Fatalf("Scale starter->pro save-only = %v, want nil", err)
+		}
+		if _, err := svc.SetAutoscaling(context.Background(), "web", autoscaleReq); err != nil {
+			t.Fatalf("SetAutoscaling starter->pro save-only = %v, want nil", err)
+		}
+	})
+
+	t.Run("after deploy moves servedTier to starter, scale and autoscaling succeed", func(t *testing.T) {
+		app := paidWebApp("web")
+		app.Spec.Tier = "starter"
+		app.Status.ServedTier = "starter"
+		app.Spec.Replicas = 1
+		svc, _ := newService(nil, app)
+
+		if _, err := svc.Scale(context.Background(), "web", 3); err != nil {
+			t.Fatalf("Scale after deploy = %v, want nil", err)
+		}
+		if _, err := svc.SetAutoscaling(context.Background(), "web", autoscaleReq); err != nil {
+			t.Fatalf("SetAutoscaling after deploy = %v, want nil", err)
+		}
+	})
 }

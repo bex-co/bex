@@ -1327,24 +1327,34 @@ func TestApplyAutoscalingBoundsEdgeCases(t *testing.T) {
 		}
 	})
 
-	t.Run("plan instance cap bounds enforcement on free tier", func(t *testing.T) {
+	t.Run("free running tier skips autoscaling and clamps via desiredReplicas", func(t *testing.T) {
 		app := autoscaledApp(time.Now())
 		delete(app.Annotations, annotAutoscaleScaleDown)
 		app.Spec.Tier = "free"
 		app.Annotations[annotAutoscaleReplicas] = "3"
 		app.Spec.Autoscaling.MinReplicas = 2
 		app.Spec.Autoscaling.MaxReplicas = 5
+		if minR, maxR := effectiveAutoscaleBounds(app); minR != 1 || maxR != 1 {
+			t.Fatalf("effectiveAutoscaleBounds(free) = (%d, %d), want (1, 1)", minR, maxR)
+		}
+		metricsCalls := 0
 		r := &AppReconciler{
-			Client:        fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
-			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return nil, nil },
+			Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+				metricsCalls++
+				return nil, nil
+			},
 		}
 
-		got, requeue := r.applyAutoscaling(ctx, app, 3, nil)
-		if got != 1 || !requeue {
-			t.Fatalf("free tier bounds clamp: got (%d, %v), want (1, true)", got, requeue)
+		replicas, requeue, _ := r.desiredReplicas(ctx, app, effectiveReplicas(app), releaseObservation{})
+		if replicas != 1 || requeue {
+			t.Fatalf("free tier desiredReplicas: got (%d, %v), want (1, false)", replicas, requeue)
 		}
-		if tr := app.Status.Autoscaling; tr == nil || tr.FromReplicas != 3 || tr.ToReplicas != 1 {
-			t.Fatalf("transition = %+v, want Started 3→1", tr)
+		if metricsCalls != 0 {
+			t.Fatalf("free tier polled MetricsReader %d times, want 0", metricsCalls)
+		}
+		if got := app.Annotations[annotAutoscaleReplicas]; got != "" {
+			t.Fatalf("free tier left annotAutoscaleReplicas = %q, want cleared", got)
 		}
 	})
 }
@@ -1821,4 +1831,162 @@ func TestApplyAutoscalingStalledTransitionNoFallbackCases(t *testing.T) {
 			t.Fatalf("stalled scale-down: got (%d, %v, tr=%+v), want (3, true, Ended)", got, requeue, app.Status.Autoscaling)
 		}
 	})
+}
+
+// w6/m795: autoscaleDesired evaluates pod CPU/memory utilization against
+// App.RunningTier() (status.servedTier when set, else spec.tier), so a
+// save-only compute plan change (w6/m609) never inverts utilization before the
+// deploy applies the new tier.
+func TestApplyAutoscalingUsesRunningTierForUtilizationMath(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("save-only upgrade starter to pro evaluates against running starter limits", func(t *testing.T) {
+		app := autoscaledApp(time.Now())
+		delete(app.Annotations, annotAutoscaleScaleDown)
+		app.Annotations[annotAutoscaleReplicas] = "1"
+		app.Spec.Tier = "pro"             // saved, not yet deployed (2 CPU)
+		app.Status.ServedTier = "starter" // running (0.5 CPU)
+		app.Spec.Autoscaling.MinReplicas = 1
+		app.Spec.Autoscaling.MaxReplicas = 5
+		app.Spec.Autoscaling.TargetCPUPercent = new(int32(50))
+
+		// 0.45 CPU on starter (0.5 CPU limit) is 90% → ceil(1 * 0.45/0.25) = 2.
+		// Against pro (2.0 CPU limit) it would be 22.5% → 1 (no scale-up).
+		r := &AppReconciler{
+			Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+				return podsAt(1, 0.45), nil
+			},
+		}
+
+		got, requeue := r.applyAutoscaling(ctx, app, 1, nil)
+		if got != 2 || !requeue {
+			t.Fatalf("starter->pro save-only: got (%d, %v), want (2, true)", got, requeue)
+		}
+	})
+
+	t.Run("save-only downgrade pro to starter evaluates against running pro limits", func(t *testing.T) {
+		app := autoscaledApp(time.Now().Add(-scaleDownStabilizationWindow - time.Minute))
+		app.Annotations[annotAutoscaleReplicas] = "2"
+		app.Annotations[annotAutoscaleScaleDownTo] = "1"
+		app.Spec.Tier = "starter"     // saved, not yet deployed (0.5 CPU)
+		app.Status.ServedTier = "pro" // running (2.0 CPU)
+		app.Spec.Autoscaling.MinReplicas = 1
+		app.Spec.Autoscaling.MaxReplicas = 5
+		app.Spec.Autoscaling.TargetCPUPercent = new(int32(50))
+
+		// 0.45 CPU/pod on pro (2.0 CPU limit) is 22.5% → ceil(2 * 0.45/1.0) = 1.
+		// Against starter (0.5 CPU limit) it would be 90% → ceil(2 * 0.45/0.25) = 4.
+		r := &AppReconciler{
+			Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+				return podsAt(2, 0.45), nil
+			},
+		}
+
+		got, requeue := r.applyAutoscaling(ctx, app, 2, nil)
+		if got != 1 || !requeue {
+			t.Fatalf("pro->starter save-only: got (%d, %v), want (1, true)", got, requeue)
+		}
+	})
+
+	t.Run("empty servedTier falls back to spec.tier", func(t *testing.T) {
+		app := autoscaledApp(time.Now())
+		delete(app.Annotations, annotAutoscaleScaleDown)
+		app.Annotations[annotAutoscaleReplicas] = "1"
+		app.Spec.Tier = "starter"
+		app.Status.ServedTier = ""
+		app.Spec.Autoscaling.TargetCPUPercent = new(int32(50))
+
+		r := &AppReconciler{
+			Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+				return podsAt(1, 0.45), nil
+			},
+		}
+
+		got, requeue := r.applyAutoscaling(ctx, app, 1, nil)
+		if got != 2 || !requeue {
+			t.Fatalf("unset servedTier fallback: got (%d, %v), want (2, true)", got, requeue)
+		}
+	})
+}
+
+// w6/m795: a Free-running App with a saved-only paid plan (status.servedTier =
+// "free", spec.tier = "starter") must stay capped at 1 instance and skip
+// autoscaling metrics polling until the deploy moves servedTier to the paid
+// tier. Untiered/bare CRs (empty RunningTier) keep their uncapped behavior.
+func TestSaveOnlyFreeToPaidHoldsOneInstanceAndSkipsAutoscaler(t *testing.T) {
+	ctx := context.Background()
+
+	app := autoscaledApp(time.Now())
+	app.Spec.Tier = "starter"
+	app.Status.ServedTier = "free"
+	app.Spec.Replicas = 5
+	app.Spec.Autoscaling.MinReplicas = 2
+	app.Spec.Autoscaling.MaxReplicas = 5
+	app.Annotations[annotAutoscaleReplicas] = "4"
+	app.Status.Autoscaling = &appv1alpha1.AutoscalingStatus{
+		TransitionID: "scale-1-4", FromReplicas: 1, ToReplicas: 4,
+		State:     appv1alpha1.AutoscalingTransitionStarted,
+		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	if got := clampReplicas(app, 5); got != 1 {
+		t.Fatalf("clampReplicas(free-running, saved starter) = %d, want 1", got)
+	}
+	if autoscalingEnabled(app) {
+		t.Fatal("autoscalingEnabled(free-running, saved starter) = true, want false")
+	}
+
+	metricsCalls := 0
+	r := &AppReconciler{
+		Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+			metricsCalls++
+			return podsAt(1, 0.45), nil
+		},
+	}
+
+	replicas, requeue, _ := r.desiredReplicas(ctx, app, effectiveReplicas(app), releaseObservation{})
+	if replicas != 1 || requeue {
+		t.Fatalf("desiredReplicas while still running free: got (%d, %v), want (1, false)", replicas, requeue)
+	}
+	if metricsCalls != 0 {
+		t.Fatalf("free-running App polled MetricsReader %d times, want 0", metricsCalls)
+	}
+	if got := app.Annotations[annotAutoscaleReplicas]; got != "" {
+		t.Fatalf("free-running App kept annotAutoscaleReplicas = %q, want cleared", got)
+	}
+	if app.Status.Autoscaling.State != appv1alpha1.AutoscalingTransitionEnded {
+		t.Fatalf("free-running App transition state = %q, want Ended", app.Status.Autoscaling.State)
+	}
+
+	// Once the deploy lands and servedTier becomes starter, scaling and
+	// autoscaling resume cleanly.
+	app.Status.ServedTier = "starter"
+	if got := clampReplicas(app, 5); got != 5 {
+		t.Fatalf("clampReplicas after starter deploy = %d, want 5", got)
+	}
+	if !autoscalingEnabled(app) {
+		t.Fatal("autoscalingEnabled after starter deploy = false, want true")
+	}
+	replicas, requeue, _ = r.desiredReplicas(ctx, app, effectiveReplicas(app), releaseObservation{})
+	if replicas < 2 || !requeue {
+		t.Fatalf("desiredReplicas after starter deploy: got (%d, %v), want (>=2, true)", replicas, requeue)
+	}
+
+	// Untiered/bare CRs (empty RunningTier) remain uncapped and eligible.
+	bare := &appv1alpha1.App{
+		Spec: appv1alpha1.AppSpec{
+			Replicas:    4,
+			Autoscaling: &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 5},
+		},
+	}
+	if got := clampReplicas(bare, 4); got != 4 {
+		t.Fatalf("clampReplicas(bare untiered) = %d, want 4", got)
+	}
+	if !autoscalingEnabled(bare) {
+		t.Fatal("autoscalingEnabled(bare untiered) = false, want true")
+	}
 }

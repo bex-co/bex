@@ -526,7 +526,7 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 		return current, true
 	}
 
-	want, skip := autoscaleDesired(as, usage, current, app.Spec.Tier)
+	want, skip := autoscaleDesired(as, usage, current, app.RunningTier())
 	if skip {
 		return current, true
 	}
@@ -726,10 +726,19 @@ func (r *AppReconciler) settleAutoscaler(ctx context.Context, app *appv1alpha1.A
 	})
 }
 
-// autoscalingEnabled reports whether app's autoscaling is turned on, whether
-// or not it runs this pass.
+// autoscalingEnabled reports whether app's autoscaling is turned on and
+// eligible to run on the tier the App's instances currently serve (w6/m795).
+// A plan capped at one instance (Free, including while a save-only paid upgrade
+// waits for deploy under w6/m609) never runs the autoscaler or polls metrics;
+// untiered/bare CRs (empty RunningTier) have no plan cap and stay unaffected.
 func autoscalingEnabled(app *appv1alpha1.App) bool {
-	return app.Spec.Autoscaling != nil && app.Spec.Autoscaling.Enabled
+	if app.Spec.Autoscaling == nil || !app.Spec.Autoscaling.Enabled {
+		return false
+	}
+	if cap, ok := tiers.Compute.InstanceCap(app.RunningTier()); ok && cap <= 1 {
+		return false
+	}
+	return true
 }
 
 // clearScaleDownWindow removes a scale-down window's stamp and its record.

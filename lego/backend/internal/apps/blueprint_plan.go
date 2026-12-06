@@ -578,6 +578,16 @@ func probeBlueprintServiceSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpe
 			*dst = before
 			return false, &BlueprintFieldConflictError{Path: "maxShutdownDelaySeconds", Message: diskShutdownDelayRefusal}
 		}
+		// A plan downgrade to Free must obey the same active-autoscaling and
+		// instance-cap guards as SetPlan (w6/m795), judged on the merged spec
+		// so a Blueprint that scales down in the same sync still succeeds.
+		if present("plan") && dst.Tier != before.Tier {
+			if err := planDowngradeError(&appv1alpha1.App{Spec: *dst}, dst.Tier, planLabel(dst.Tier)); err != nil {
+				msg := strings.TrimPrefix(err.Error(), core.ErrBadRequest.Error()+": ")
+				*dst = before
+				return false, &BlueprintFieldConflictError{Path: "plan", Message: msg}
+			}
+		}
 	}
 
 	return !reflect.DeepEqual(before, *dst), nil
