@@ -1,6 +1,6 @@
 # w9 · m800 — MCP & cross-surface observability scoping parity
 
-**Worker:** worker9 **Goal:** enforce Render's 50-resource `too_many_resources` cap and deduplication on unscoped MCP `get_metrics` and GraphQL `metricsPathFilterSuggestions`, fix multi-metric scoped MCP `get_metrics` on mixed-kind projects, treat global `static_site` services and image-backed Build Sources (`bds-…`) as regionless across project and named-resource queries, and respect `base.Kind` / `datastoreKindFor` in `serveDatastoreResources`' named-region checks. **Status:** todo (t001–t007 done; t008 waiting on production deploy for live `bex-canary` verification)
+**Worker:** worker9 **Goal:** enforce Render's 50-resource `too_many_resources` cap and deduplication on unscoped MCP `get_metrics` and GraphQL `metricsPathFilterSuggestions`, fix multi-metric scoped MCP `get_metrics` on mixed-kind projects, treat global `static_site` services and image-backed Build Sources (`bds-…`) as regionless across project and named-resource queries, and respect `base.Kind` / `datastoreKindFor` in `serveDatastoreResources`' named-region checks. **Status:** blocked (t001–t007 done in `c8acc7a740`; t008 waiting on production pin carrying `c8acc7a740` for live `bex-canary` verification)
 
 ## Tasks (in order)
 
@@ -27,8 +27,8 @@ Total: **8 tasks, about 3h25m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-05), verified independently against `HEAD` `5a1dcf0bd9`; promotes and absorbs [w31/521](../../w31/done/521.md), [w31/425](../../w31/done/425.md), [w31/494](../../w31/done/494.md), [w31/501](../../w31/done/501.md), and [w31/500](../../w31/done/500.md).
-- **Goal linkage:** ADR008 § Render parity first — closes immediate regressions introduced by `w8/426` (`be382a3392`) and `w8/428` (`bec03282c1`) alongside `get_metrics` multi-resource scoping parity ([docs/ADR018/api-contract.md](../../../docs/ADR018/api-contract.md), [docs/ADR018/logs.md](../../../docs/ADR018/logs.md), [docs/ADR018/metrics.md](../../../docs/ADR018/metrics.md)).
+- **Source:** `/pm-brainstorm one aspect of render parity to w9` (2026-12-05), verified independently against `HEAD` `5a1dcf0bd9`; promotes and absorbs [w31/521](../../../w31/done/521.md), [w31/425](../../../w31/done/425.md), [w31/494](../../../w31/done/494.md), [w31/501](../../../w31/done/501.md), and [w31/500](../../../w31/done/500.md).
+- **Goal linkage:** ADR008 § Render parity first — closes immediate regressions introduced by `w8/426` (`be382a3392`) and `w8/428` (`bec03282c1`) alongside `get_metrics` multi-resource scoping parity ([docs/ADR018/api-contract.md](../../../../docs/ADR018/api-contract.md), [docs/ADR018/logs.md](../../../../docs/ADR018/logs.md), [docs/ADR018/metrics.md](../../../../docs/ADR018/metrics.md)).
 - **Expected outcome:** Project-level and multi-resource log/metric queries work reliably for real workspaces containing static sites, image build sources, non-`oregon` services, and datastores.
 - **Why now:** `w8/426` and `w8/428` just landed on `main`; every workspace on `frankfurt` pairing a static site or image build source with a web service will hit `400 multiple_regions` until this ships.
 - **Render parity:** included — enforces Render's `too_many_resources` and `multiple_regions` contracts consistently across MCP, REST, and GraphQL.
