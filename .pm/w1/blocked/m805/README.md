@@ -1,6 +1,6 @@
 # w1 · m805 — A deploy started with an API key names the key's creator and the client, as Render's "Deployed via \<client>" does
 
-**Worker:** worker1 **Goal:** a deploy, rollback, environment change or cancel made with an API key names the member who created the key wherever bex names a person for a deploy, and the deploy page says which client sent it ("Deployed via \<client>", "Rolled back via API"), as Render's deploy page and Deploys list do. **Status:** todo (t001–t004, t006, t007 done)
+**Worker:** worker1 **Goal:** a deploy, rollback, environment change or cancel made with an API key names the member who created the key wherever bex names a person for a deploy, and the deploy page says which client sent it ("Deployed via \<client>", "Rolled back via API"), as Render's deploy page and Deploys list do. **Status:** blocked (t001–t008 done; production must run `15691075f7` before DoD 7's read-only check and t009)
 
 ## Tasks (in order)
 
@@ -10,10 +10,10 @@
 | [t002](done/t002.md) | Backend: a deploy records whether it was opened with an API key, and the client's User-Agent — **DONE** | 1h15m | — |
 | [t003](done/t003.md) | GraphQL: `triggerDetails { type userAgent }` under Render's names — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | Dashboard: "Deployed via \<client>", "Rolled back via API", and the client in the Deploys list's Trigger column — **DONE** | 1h30m | t001, t003 |
-| [t005](t005.md) | Verify locally in a real browser, and record ADR018 and the Render artifacts | 1h | t004 |
+| [t005](done/t005.md) | Verify locally in a real browser, and record ADR018 and the Render artifacts — **DONE** | 1h | t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h25m**.
@@ -25,7 +25,7 @@ Total: **9 tasks, about 7h25m**.
 3. GraphQL `Deploy.triggerDetails` answers Render's `type` and `userAgent`. `type` is `api` for a deploy, a manual trigger or a rollback opened with an API key, and otherwise the trigger's Render type (the table in t003). `userAgent` is the recorded client for type `api`, else null. Resolver tests cover every stored trigger. REST and MCP deploys are unchanged.
 4. The deploy page's Trigger fact reads, for someone else, the avatar and email with the tooltip "Deployed via \<client>" or "Deployed via API", "Rolled back via \<client>" or "Rolled back via API" for an API rollback, and "Manually deployed via Dashboard" or "Rolled back via Dashboard" for a dashboard one. For the viewer it reads "Deployed by you via \<client>", and so on. With nobody named, an API deploy's label is its client when one was recorded. The Deploys list's Trigger column shows the same label, and its byline (w1/220) names the key's creator. Every string is in all eight locales, with a component test for each case.
 5. Locally, with no API key created anywhere shared: each changed page's loading frame matches its ready state at 1440 and 390 px in all eight locales, with the pointer on the trigger, on a held read and on a direct load. A long user agent truncates without sideways scroll, and nothing moves when it renders.
-6. ADR018 § Avatars and § Deploys, [avatars.md](../../../docs/render-artifacts/avatars.md) and [deploy-detail-page.md](../../../docs/render-artifacts/deploy-detail-page.md) say what ships and no longer say "until bex names a key's creator". `cd lego/backend && go test ./...`, `make lint` (from `lego/operator/`), `yarn lint` and `yarn test` pass.
+6. ADR018 § Avatars and § Deploys, [avatars.md](../../../../docs/render-artifacts/avatars.md) and [deploy-detail-page.md](../../../../docs/render-artifacts/deploy-detail-page.md) say what ships and no longer say "until bex names a key's creator". `cd lego/backend && go test ./...`, `make lint` (from `lego/operator/`), `yarn lint` and `yarn test` pass.
 7. Production serves the commits, and the QA user's existing deploys in `bex-canary` read as before. This check is read-only: no API key is created on the QA account or in any shared workspace. An API-key deploy is proven by the tests and the local walk; a production walk that needs a key is a user gate, not part of this milestone.
 
 ## What Render does
@@ -60,7 +60,7 @@ Verified 2026-12-06 on main `09f6ddd409`.
 
 ## Decisions (2026-12-06, `/loopx w1` triage)
 
-The note asked to decide first whether naming a key's creator is right. The user had not answered, and the choice is not needed to reach Render's behavior, so the parity-sufficient choice is taken here ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)). D1 is recorded in ADR018 § Avatars as of this filing; t005 records what ships.
+The note asked to decide first whether naming a key's creator is right. The user had not answered, and the choice is not needed to reach Render's behavior, so the parity-sufficient choice is taken here ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)). D1 is recorded in ADR018 § Avatars as of this filing; t005 records what ships.
 
 - **D1. Name the key's creator.** Render's API keys belong to a user, and its deploy page, Deploys list and Notices name that user for an API trigger. A bex key is minted by a member, carries that member's created-by stamp and is capped at that member's role (w9/m481), so the member is the person behind it. The existing rule still applies: a scoped key reads the person only with View workspace members (`withPeople`), and only a subject with an email is named. A key with no recorded creator, or one a key minted, names nobody.
 - **D2. Stamp at write time.** The creator's subject goes in `triggered_by` and `canceled_by` when the deploy opens or is canceled, through one `core` helper beside `KeyCreator` (the subject of a session or delegated token, an attributed key's creator, else the caller's own subject; a failed lookup never fails the deploy). The deploy then keeps its person after the key is revoked, as Render's history does, and offboarding's anonymization covers it. The alternative was resolving at read time, which would name older deploys too but forget the person once the key is deleted. So deploys made with a key before this ships keep naming nobody, with no backfill.
@@ -79,8 +79,13 @@ Never create a bex API key on the QA account or in any shared workspace, and nev
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w1/221](../done/221.md), found by w1/m756 t008 (2026-12-03), promoted 2026-12-06 by `/loopx w1`.
-- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first)); ADR018 § Avatars and § Deploys.
+- **Source:** inbox note [w1/221](../../done/221.md), found by w1/m756 t008 (2026-12-03), promoted 2026-12-06 by `/loopx w1`.
+- **Goal linkage:** Render parity, the top product principle ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)); ADR018 § Avatars and § Deploys.
 - **Expected outcome:** an API key's deploys, rollbacks and cancels say who is behind them and which client sent them, on the deploy page, its Notices, the Deploys list and the events feed.
 - **Why now:** w1/m756, w1/m762 and w1/220 built every site that names a person for a deploy. An API key is the one trigger they all leave blank, and ADR018, avatars.md and deploy-detail-page.md each point here for it.
 - **Render parity task included:** the milestone changes GraphQL and the dashboard. t006 checks REST and MCP stay as Render's, and files the events feed's "Triggered via \<client>".
+
+## Parked (2026-12-06)
+
+- **Shipped:** t001–t008 in `15691075f7`. DoD 1–6 hold there: the backend and dashboard tests, the mutation spot checks (t008), the local walk on the offline stub in eight languages at 1440 and 390 px (t005) and the four docs. `cd lego/backend && go test ./...` against real dependencies, `make lint`, `yarn lint` and `yarn test` passed in the gate.
+- **Left:** DoD 7 and t009. Once production's pin carries `15691075f7`, sign in as the QA user (`bash scripts/qa-login.sh`), open the deploy pages and the Deploys list of the QA user's existing services in `bex-canary`, and confirm their Trigger facts, bylines and Trigger column read as before (a dashboard deploy still reads "Manually deployed via Dashboard", a push its label). This is read-only: create no API key anywhere shared. A production deploy made with a key is a user gate, not part of this milestone. Log out and confirm a 401, then run t009.
