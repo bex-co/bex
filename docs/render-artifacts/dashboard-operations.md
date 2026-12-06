@@ -6,7 +6,7 @@ Every GraphQL operation and every feature-flag gate in [Render's dashboard](http
 
 Chunk file names carry content hashes that change with each Render deploy (the entry was `index-BPMVVQol.js` on the morning of 2026-11-25 and `index-D5V4ZgbE.js` by evening), so rows name operations and flags, never chunk files.
 
-Read 2026-12-03 (w3/m746): 453 chunks, 710 operations (394 queries, 290 mutations, 26 subscriptions) and 35 flags: 7 feature flags and 28 frontend flags. Two flag gates left the bundle since the 2026-11-26 read, both for features bex already shows to everyone: `expose-auto-deploy-trigger` (the Auto-Deploy trigger selector is now Render's only control, and the Yes/No toggle's `updateServerAutoDeploy` and `updateCronJobAutoDeploy` left with it; ADR018 § Services & lifecycle: CI-gated dispatch, `w1/m181`) and `project_default_views` (a project's Observability group now always lists its saved views alone and sends a bare pane URL to that type's first view; ADR018 § Deployment sources & IaC: Projects & environments, `w3/m505`). `w1/148` read the frontend flags on 2026-11-26.
+Read 2026-12-03 (`w3/190`, updating `w3/m746`): 453 chunks, 714 operations (396 queries, 292 mutations, 26 subscriptions) and 35 flags: 7 feature flags and 28 frontend flags (`globalSearchStatuses` left and was replaced by `batchedStatuses`; `LinkableServices`, `LinkServerToBuildSource`, `LinkCronJobToBuildSource` and `ServerVerifiedDomains` joined; the 2026-12-06 bundle's remaining nine changes are owned by `w1/257`). Two flag gates left the bundle since the 2026-11-26 read, both for features bex already shows to everyone: `expose-auto-deploy-trigger` (the Auto-Deploy trigger selector is now Render's only control, and the Yes/No toggle's `updateServerAutoDeploy` and `updateCronJobAutoDeploy` left with it; ADR018 § Services & lifecycle: CI-gated dispatch, `w1/m181`) and `project_default_views` (a project's Observability group now always lists its saved views alone and sends a bare pane URL to that type's first view; ADR018 § Deployment sources & IaC: Projects & environments, `w3/m505`). `w1/148` read the frontend flags on 2026-11-26.
 
 ## Dispositions
 
@@ -86,13 +86,13 @@ Grouped by product area, then sorted by name.
 | `addDisk` | mutation | matched | ADR018 § Other datastores & storage: Persistent disks |
 | `allEnvs` | query | matched | ADR018 § Services & lifecycle: Runtime, build strategy + Root Directory |
 | `allResourcesForOwner` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
+| `batchedStatuses` | query | matched | ADR018 § Services & lifecycle: Get service (status badge and live state); replaces `globalSearchStatuses` by micro-batching `status(id)` for visible rows in global search and resource lists |
 | `createServer` | mutation | matched | ADR018 § Services & lifecycle: Create service (web / private); Background worker; Static site |
 | `deleteDisk` | mutation | matched | ADR018 § Other datastores & storage: Persistent disks |
 | `deleteServer` | mutation | matched | ADR018 § Gap backlog: Delete service (done on every surface, `w2/m4`, `w5/m14`) |
 | `DiskSnapshotRestores` | query | matched | ADR018 § Other datastores & storage: Persistent disks |
 | `diskSnapshots` | query | matched | ADR018 § Other datastores & storage: Persistent disks |
 | `glob` | query | matched | ADR018 § Services & lifecycle: Build Filters (path-scoped auto-deploy); bex validates each pattern on save (`normalizeBuildFilter`) |
-| `globalSearchStatuses` | query | matched | ADR018 § Services & lifecycle: Get service (status badge and live state) |
 | `headersForService` | query | matched | ADR018 § Deployment sources & IaC: Header rules · redirects / rewrites |
 | `isDeployableImage` | query | matched | ADR018 § Services & lifecycle: Create service (the image check before create, `w1/m673`) |
 | `isServiceNameAvailable` | query | matched | ADR018 § Services & lifecycle: Create service (name availability); service display-name validation (`w8/034`) |
@@ -262,7 +262,10 @@ Grouped by product area, then sorted by name.
 | `buildArtifactSource` | mutation | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `createArtifactSource` | mutation | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `deleteArtifactSource` | mutation | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
+| `LinkableServices` | query | partial | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md): bex's Services tab already links an existing service (`build-source-services-tab.tsx`, `w2/m614`), while Render's searchable multi-select modal with per-reason eligibility checks, Protected Environment warning, 150-service cap and auto-deploy on link is owned by `w3/200` |
+| `LinkCronJobToBuildSource` | mutation | partial | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md): bex links cron jobs through `linkBuildSource` (`w2/m254`, `w2/m614`), while batch linking with auto-deploy from the Services tab modal is owned by `w3/200` |
 | `LinkedServices` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md): a failed build's deploy page offers "Rebuild and deploy" over the Build Source's linked services ([deploy-detail-page.md § Notices](deploy-detail-page.md#notices), `w3/177`), and the Build Source's page the same choice (Trigger Build with `deploy.serviceScope`, `w2/m614`) |
+| `LinkServerToBuildSource` | mutation | partial | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md): bex links services through `linkBuildSource` (`w2/m254`, `w2/m614`), while batch linking with auto-deploy from the Services tab modal is owned by `w3/200` |
 | `newServiceArtifactSource` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `removeEnvGroupFromArtifactSource` | mutation | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `updateArtifactSourceBaseDir` | mutation | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
@@ -538,6 +541,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `ownerLogStreamEligability` | query | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `savedSearch` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3/m505`) |
 | `savedSearches` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3/m505`) |
+| `ServerVerifiedDomains` | query | partial | ADR018 § Logs: Request / HTTP logs + structured filters: bex filters request logs by `host` (`w4/538`) and derives verified domains via `logLabelValues(label: "host")`, while hinting those verified domains in the Log Explorer's Request host filter is owned by `w3/201` |
 | `updateLogStream` | mutation | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `updateOtelIntegration` | mutation | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
 | `updateSavedSearch` | mutation | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3/m505`) |
