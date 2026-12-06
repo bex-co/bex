@@ -1419,8 +1419,12 @@ func (s *Service) registerCronRunRoutes(mux *http.ServeMux) {
 		return run, err
 	}, toRenderCronJobRun)
 	listCronRuns := core.HandleMapped(http.StatusOK, func(r *http.Request) ([]CronRunView, error) {
-		cursor, limit := core.PageParams(r.URL.Query())
-		return s.ListCronRuns(r.Context(), r.PathValue("id"), cursor, limit)
+		q := r.URL.Query()
+		limit, err := core.QueryLimitRange64(q, "limit", core.MaxPageLimit)
+		if err != nil {
+			return nil, err
+		}
+		return s.ListCronRuns(r.Context(), r.PathValue("id"), q.Get("cursor"), int(limit))
 	}, toCronJobRunList)
 	getCronRun := core.HandleMapped(http.StatusOK, func(r *http.Request) (CronRunView, error) {
 		return s.GetCronRun(r.Context(), r.PathValue("id"), r.PathValue("runId"))

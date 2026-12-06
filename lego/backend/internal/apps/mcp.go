@@ -272,7 +272,7 @@ type createWebServiceArgs struct {
 
 type listCronJobRunsArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the cron job service id, as returned by list_services"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
+	Limit     *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"resume after this cursor; omit for the first page"`
 }
 
@@ -937,10 +937,16 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_cron_job_runs",
 		Description: "bex extension: list a cron job's runs newest first. Returns up to limit runs (default 10) plus a cursor to pass to the next call.",
+		InputSchema: mcputil.InputSchema[listCronJobRunsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCronJobRunsArgs) (*mcp.CallToolResult, listCronJobRunsResult, error) {
-		limit := in.Limit
-		if limit < 1 {
-			limit = 10
+		limit := 10
+		if in.Limit != nil {
+			if err := core.CheckLimitRange(int64(*in.Limit), core.MaxPageLimit); err != nil {
+				return nil, listCronJobRunsResult{}, err
+			}
+			limit = *in.Limit
 		}
 		runs, err := s.ListCronRuns(ctx, in.ServiceID, in.Cursor, limit)
 		if err != nil {

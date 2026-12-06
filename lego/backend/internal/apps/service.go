@@ -5019,7 +5019,12 @@ func (s *Service) ListCronRuns(ctx context.Context, name, cursor string, limit i
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
 		return nil, core.ErrNotFound
 	}
-	page, err := s.cronRunPage(ctx, a, cursor, core.PageLimitOrAbsent(limit))
+	if limit == 0 {
+		limit = core.DefaultPageLimit
+	} else if err := core.CheckLimitRange(int64(limit), core.MaxPageLimit); err != nil {
+		return nil, err
+	}
+	page, err := s.cronRunPage(ctx, a, cursor, limit)
 	if err != nil {
 		return nil, err
 	}

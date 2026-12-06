@@ -694,3 +694,183 @@ func TestCronRunsOfDoesNotResurrectSettledRequests(t *testing.T) {
 		t.Fatalf("runs = %+v, want the just-acknowledged run pending first", runs)
 	}
 }
+
+// TestCronRunListLimitValidationAcrossSurfaces is w34-routine/016: REST
+// (/v1/cron-jobs/{id}/runs and /v1/services/{id}/runs), MCP
+// (list_cron_job_runs), GraphQL (cronJobRuns), and Service.ListCronRuns all
+// reject explicit out-of-range limits (<= 0 or > 100) with ErrBadRequest rather
+// than silently falling back to three different page sizes (1, 10, 20), while
+// keeping each surface's omitted default (20 on REST/GraphQL, 10 on MCP).
+func TestCronRunListLimitValidationAcrossSurfaces(t *testing.T) {
+	base := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	app := cronApp("nightly")
+	app.Status.Runs = nil
+	for i := 24; i >= 0; i-- {
+		at := base.Add(time.Duration(i) * time.Minute).Format(time.RFC3339)
+		app.Status.Runs = append(app.Status.Runs, appv1alpha1.CronRun{
+			Name:       fmt.Sprintf("nightly-run-%02d", i),
+			StartedAt:  at,
+			FinishedAt: at,
+			Status:     appv1alpha1.CronRunSucceeded,
+		})
+	}
+	svc, _ := newService(nil, app)
+
+	const wantRangeMsg = "limit must be an integer between 1 and 100"
+
+	t.Run("REST", func(t *testing.T) {
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		handler := validated(t, mux)
+
+		for _, basePath := range []string{"/v1/cron-jobs/nightly/runs", "/v1/services/nightly/runs"} {
+			for _, bad := range []string{"0", "-1", "101", "500"} {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, basePath+"?limit="+bad, nil))
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), wantRangeMsg) {
+					t.Errorf("GET %s?limit=%s = %d %s, want 400 containing %q", basePath, bad, rec.Code, rec.Body.String(), wantRangeMsg)
+				}
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, basePath+"?limit=abc", nil))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("GET %s?limit=abc = %d %s, want 400", basePath, rec.Code, rec.Body.String())
+			}
+
+			// Omitted limit keeps Render's default page of 20.
+			rec = httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, basePath, nil))
+			var page []cronJobRunWithCursor
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page) != core.DefaultPageLimit {
+				t.Fatalf("GET %s (omitted limit) = %d len=%d body=%s, want 200 with %d runs", basePath, rec.Code, len(page), rec.Body.String(), core.DefaultPageLimit)
+			}
+
+			// Valid bounds (1 and 100) succeed.
+			for _, tc := range []struct {
+				q    string
+				want int
+			}{{"1", 1}, {"100", 25}} {
+				rec = httptest.NewRecorder()
+				handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, basePath+"?limit="+tc.q, nil))
+				page = nil
+				if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page) != tc.want {
+					t.Errorf("GET %s?limit=%s = %d len=%d, want 200 with %d runs", basePath, tc.q, rec.Code, len(page), tc.want)
+				}
+			}
+		}
+	})
+
+	t.Run("MCP", func(t *testing.T) {
+		for _, bad := range []int{0, -1, 101, 500} {
+			got := callAppsMCPError(t, svc, "list_cron_job_runs", map[string]any{"serviceId": "nightly", "limit": bad})
+			if !strings.Contains(got, wantRangeMsg) {
+				t.Errorf("MCP list_cron_job_runs(limit=%d) = %q, want %q", bad, got, wantRangeMsg)
+			}
+		}
+
+		// Explicit JSON null is rejected by the NonNullProps schema.
+		server := mcp.NewServer(&mcp.Implementation{Name: "cron-null-test", Version: "0"}, nil)
+		svc.RegisterMCP(server)
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(context.Background(), st, nil); err != nil {
+			t.Fatal(err)
+		}
+		client, err := mcp.NewClient(&mcp.Implementation{Name: "cron-null-test", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		if res, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "list_cron_job_runs",
+			Arguments: map[string]any{"serviceId": "nightly", "limit": nil},
+		}); err == nil && (res == nil || !res.IsError) {
+			t.Errorf("MCP list_cron_job_runs(limit=null) succeeded: %#v", res)
+		}
+
+		// Omitted limit keeps MCP's documented default of 10; valid bounds work.
+		call, cleanup := appsMCPClient(t, svc)
+		defer cleanup()
+		omitted := call("list_cron_job_runs", map[string]any{"serviceId": "nightly"})
+		if runs := omitted["cronJobRuns"].([]any); len(runs) != 10 {
+			t.Errorf("MCP omitted limit = %d runs, want 10", len(runs))
+		}
+		one := call("list_cron_job_runs", map[string]any{"serviceId": "nightly", "limit": 1})
+		if runs := one["cronJobRuns"].([]any); len(runs) != 1 {
+			t.Errorf("MCP limit=1 = %d runs, want 1", len(runs))
+		}
+		hundred := call("list_cron_job_runs", map[string]any{"serviceId": "nightly", "limit": 100})
+		if runs := hundred["cronJobRuns"].([]any); len(runs) != 25 {
+			t.Errorf("MCP limit=100 = %d runs, want 25", len(runs))
+		}
+	})
+
+	t.Run("GraphQL", func(t *testing.T) {
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		const q = `query($id: String!, $l: Int) { cronJobRuns(serviceId: $id, limit: $l) { id } }`
+		for _, bad := range []int{0, -1, 101, 500} {
+			res := graphql.Do(graphql.Params{
+				Schema:         schema,
+				Context:        context.Background(),
+				RequestString:  q,
+				VariableValues: map[string]any{"id": "nightly", "l": bad},
+			})
+			if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, wantRangeMsg) {
+				t.Errorf("GraphQL cronJobRuns(limit=%d) errors=%+v, want %q", bad, res.Errors, wantRangeMsg)
+			}
+		}
+
+		// Omitted and explicit null variable keep the default page of 20.
+		for _, vars := range []map[string]any{
+			{"id": "nightly"},
+			{"id": "nightly", "l": nil},
+		} {
+			res := graphql.Do(graphql.Params{
+				Schema:         schema,
+				Context:        context.Background(),
+				RequestString:  q,
+				VariableValues: vars,
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("GraphQL cronJobRuns(%v) errors=%+v", vars, res.Errors)
+			}
+			if runs := res.Data.(map[string]any)["cronJobRuns"].([]any); len(runs) != core.DefaultPageLimit {
+				t.Errorf("GraphQL cronJobRuns(%v) = %d runs, want %d", vars, len(runs), core.DefaultPageLimit)
+			}
+		}
+
+		// Valid bounds (1, 30, 100) succeed.
+		for _, tc := range []struct {
+			limit int
+			want  int
+		}{{1, 1}, {30, 25}, {100, 25}} {
+			res := graphql.Do(graphql.Params{
+				Schema:         schema,
+				Context:        context.Background(),
+				RequestString:  q,
+				VariableValues: map[string]any{"id": "nightly", "l": tc.limit},
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("GraphQL cronJobRuns(limit=%d) errors=%+v", tc.limit, res.Errors)
+			}
+			if runs := res.Data.(map[string]any)["cronJobRuns"].([]any); len(runs) != tc.want {
+				t.Errorf("GraphQL cronJobRuns(limit=%d) = %d runs, want %d", tc.limit, len(runs), tc.want)
+			}
+		}
+	})
+
+	t.Run("Service", func(t *testing.T) {
+		for _, bad := range []int{-1, 101, 500} {
+			if _, err := svc.ListCronRuns(context.Background(), "nightly", "", bad); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), wantRangeMsg) {
+				t.Errorf("ListCronRuns(limit=%d) = %v, want ErrBadRequest %q", bad, err, wantRangeMsg)
+			}
+		}
+		if runs, err := svc.ListCronRuns(context.Background(), "nightly", "", 0); err != nil || len(runs) != core.DefaultPageLimit {
+			t.Errorf("ListCronRuns(limit=0) = %d runs, %v; want %d", len(runs), err, core.DefaultPageLimit)
+		}
+	})
+}

@@ -1436,7 +1436,14 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"serviceId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ListCronRuns(p.Context, p.Args["serviceId"].(string), gqlutil.Str(p.Args, "cursor"), gqlutil.Int(p.Args, "limit"))
+				var limit int
+				if v, ok := p.Args["limit"].(int); ok {
+					if err := core.CheckLimitRange(int64(v), core.MaxPageLimit); err != nil {
+						return nil, err
+					}
+					limit = v
+				}
+				return s.ListCronRuns(p.Context, p.Args["serviceId"].(string), gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"cronJobRun": &graphql.Field{
