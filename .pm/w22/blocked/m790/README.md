@@ -1,6 +1,6 @@
 # w22 · m790 — A sandbox exec costs its sandbox at most half of today's CPU: one static helper runs the command, and the shell wrapper stays for pods without it
 
-**Worker:** worker22 **Goal:** a command run through the exec API costs its sandbox at most half of the CPU it costs today, before the command's own work: 40 ms or less on a throwaway gVisor node (77–84 ms today) and 0.084 s or less on production (0.168 s in rate leg run 47569980105). Today bex's exec wrapper (`homeExecScript`, `lego/backend/internal/sandbox/exec.go`) starts about 14 processes for one command, so a `1c-2g` sandbox runs about 355 short commands a minute and the user pays for the wrapper's CPU (ADR104 D7 § What one command costs the sandbox, D8). **Status:** todo (t001–t005 done)
+**Worker:** worker22 **Goal:** a command run through the exec API costs its sandbox at most half of the CPU it costs today, before the command's own work: 40 ms or less on a throwaway gVisor node (77–84 ms today) and 0.084 s or less on production (0.168 s in rate leg run 47569980105). Today bex's exec wrapper (`homeExecScript`, `lego/backend/internal/sandbox/exec.go`) starts about 14 processes for one command, so a `1c-2g` sandbox runs about 355 short commands a minute and the user pays for the wrapper's CPU (ADR104 D7 § What one command costs the sandbox, D8). **Status:** blocked (t001–t005 done; pin must carry `19c0022f40`, then t006 on production)
 
 ## Tasks (in order)
 
@@ -58,3 +58,12 @@ The note's premise holds: `homeExecScript` (`exec.go:146`), `logCopyStart` (`exe
 - **Expected outcome:** about a quarter of today's CPU per command for every sandbox created after the change, with the prototype's 20–22 ms against 72–84 ms. That is about 1,000 or more short commands a minute on `1c-2g`, and a user pays about a quarter as much for the wrapper. A pod created earlier still gets about a fifth off through the shell trims.
 - **Why now:** w22/040 has just measured where the CPU goes, and the rate leg now prints `MEASURE execCpu` with `rate_exec_sandboxes` (`d31edf1536`), so the result is checkable on production. Agent templates that run many short commands, like Render's own, meet the CPU wall before Render's rate limit.
 - **Render parity task:** included. An exec's streams, exit code, signals and the Logs tab are tenant-facing on REST, GraphQL, MCP and the CLI, and t007 checks that they read as before.
+
+## Parked (2026-12-05, `/loopx w22`)
+
+t001–t005 are done.
+
+- **Shipped.** `f5d392cb03` shipped the helper, the trimmed shell wrapper, the wrapper's handover and its tests on both paths, the execd image recipe and workflow, and the carried server patch. `19c0022f40` pinned the execd image that carries the helper (`sandbox-execd-f5d392cb0355…@sha256:fd36ca36…`, run [47588347269](https://github.com/bex-co/bex/actions/runs/47588347269)).
+- **Definition of done.** Item 1 holds: on a throwaway gVisor node the helper costs 20.2–22.2 ms an exec of `true`, against 69.5–79.2 ms before (t005). Item 4 holds as far as the node goes. Items 2 and 3 need production.
+- **What production needs.** Sandboxes created after a deploy that carries `19c0022f40` get `/opt/opensandbox/bex-exec`. A sandbox created earlier keeps its pod template, and so the shell wrapper.
+- **Next.** t006 runs the one-sandbox rate leg at such a pin and records `MEASURE execCpu`. Its expected figure is about 0.05 s an exec, against a target of 0.084 s. The production figure then replaces the expectation in ADR104 D7 and D8. t007–t010 follow.
