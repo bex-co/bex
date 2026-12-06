@@ -117,6 +117,9 @@ func TestRound9SandboxSuspendConformanceAndStates(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &sbx); err != nil || sbx.ID == "" {
 		t.Fatalf("create-sandbox = %s", w.Body.String())
 	}
+	// Render create answers 201 creating asynchronously when SandboxRecords is
+	// wired (w22/m791); wait for finishCreate to settle before suspending.
+	st.waitSandboxSettled(t, sbx.ID)
 
 	// Retired /pause route is 404.
 	if rec := do(t, h, http.MethodPost, "/v1/sandboxes/"+sbx.ID+"/pause?ownerId="+ws, testToken, ""); rec.Code != http.StatusNotFound {

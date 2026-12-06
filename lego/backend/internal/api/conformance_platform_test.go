@@ -242,6 +242,7 @@ type conformSandboxStore struct {
 	snapshots map[string]store.SandboxSnapshot
 	execs     map[string]store.SandboxExecution
 	records   map[string]store.SandboxRecord
+	settled   map[string]chan struct{}
 }
 
 func newConformSandboxStore(ws string) *conformSandboxStore {
@@ -258,6 +259,7 @@ func newConformSandboxStore(ws string) *conformSandboxStore {
 		snapshots: map[string]store.SandboxSnapshot{},
 		execs:     map[string]store.SandboxExecution{},
 		records:   map[string]store.SandboxRecord{},
+		settled:   map[string]chan struct{}{},
 	}
 }
 
@@ -617,6 +619,57 @@ func (s *conformSandboxStore) CreatingSandboxes(_ context.Context, ws string) ([
 	return out, nil
 }
 
+// settledChanLocked returns the per-sandbox settlement channel; caller holds s.mu.
+func (s *conformSandboxStore) settledChanLocked(sandboxID string) chan struct{} {
+	ch, ok := s.settled[sandboxID]
+	if !ok {
+		ch = make(chan struct{})
+		s.settled[sandboxID] = ch
+	}
+	return ch
+}
+
+// closeSettledLocked closes the per-sandbox settlement channel once; caller holds s.mu.
+func (s *conformSandboxStore) closeSettledLocked(sandboxID string) {
+	ch := s.settledChanLocked(sandboxID)
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
+// waitSandboxSettled waits until the background create goroutine (answerCreate ->
+// finishCreate, w22/m791) has created the sandbox in fakeOpenSandboxServer and
+// cleared CreatingUntil via SettleSandboxCreate.
+func (s *conformSandboxStore) waitSandboxSettled(t *testing.T, sandboxID string) {
+	t.Helper()
+	s.mu.Lock()
+	if r, ok := s.records[sandboxID]; ok && r.CreatingUntil == nil {
+		errored := r.Errored
+		s.mu.Unlock()
+		if errored {
+			t.Fatalf("sandbox %s create failed before settling", sandboxID)
+		}
+		return
+	}
+	ch := s.settledChanLocked(sandboxID)
+	s.mu.Unlock()
+
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for sandbox %s create to settle", sandboxID)
+	}
+
+	s.mu.Lock()
+	r := s.records[sandboxID]
+	s.mu.Unlock()
+	if r.Errored {
+		t.Fatalf("sandbox %s create failed while waiting to settle", sandboxID)
+	}
+}
+
 // settleCreate applies one of the create's claims: a record still creating
 // and not ended takes change and reports true.
 func (s *conformSandboxStore) settleCreate(ws, sandboxID string, change func(*store.SandboxRecord)) bool {
@@ -628,6 +681,9 @@ func (s *conformSandboxStore) settleCreate(ws, sandboxID string, change func(*st
 	}
 	change(&r)
 	s.records[sandboxID] = r
+	if r.CreatingUntil == nil {
+		s.closeSettledLocked(sandboxID)
+	}
 	return true
 }
 func (s *conformSandboxStore) SettleSandboxCreate(_ context.Context, ws, sandboxID string) (bool, error) {
@@ -644,6 +700,7 @@ func (s *conformSandboxStore) ClearSandboxCreate(_ context.Context, _, sandboxID
 	if r, ok := s.records[sandboxID]; ok && r.TerminatedAt != nil {
 		r.CreatingUntil = nil
 		s.records[sandboxID] = r
+		s.closeSettledLocked(sandboxID)
 	}
 	return nil
 }
@@ -1085,6 +1142,10 @@ func TestRenderConformanceSandboxes(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &sbx); err != nil || sbx.ID == "" {
 		t.Fatalf("create-sandbox body = %s", w.Body.String())
 	}
+	// Render create answers 201 creating asynchronously when SandboxRecords is
+	// wired (w22/m791); wait for finishCreate to settle before operations that
+	// require a running sandbox (snapshots, suspend) and before server cleanup.
+	st.waitSandboxSettled(t, sbx.ID)
 	conformDo(t, h, http.MethodGet, "/v1/sandboxes?ownerId="+ws, "", http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/sandboxes/"+sbx.ID+"?ownerId="+ws, "", http.StatusOK)
 
