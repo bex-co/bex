@@ -620,6 +620,41 @@ func TestSetSecretFilesReplacesTheWholeSet(t *testing.T) {
 	}
 }
 
+// TestSetSecretFilesRefusesAnItemWithoutContent: Render's schema requires
+// content on each replace-all item, so one without it — missing or null on the
+// wire, neither of which sets ContentSet — is refused and changes nothing,
+// while an explicit "" stores a real empty file. A non-empty Content counts as
+// sent without wire presence, so Go-constructed inputs keep working.
+func TestSetSecretFilesRefusesAnItemWithoutContent(t *testing.T) {
+	store := newFakeSecretStore()
+	svc := newService(store, sampleApp("web"))
+	ctx := context.Background()
+	if _, err := svc.SetSecretFile(ctx, "web", "keep.pem", "keep"); err != nil {
+		t.Fatalf("SetSecretFile: %v", err)
+	}
+	for _, in := range [][]SecretFileView{
+		{{Name: "qa.txt"}},
+		{{Name: "keep.pem", Content: "keep"}, {Name: "qa.txt"}},
+	} {
+		if _, err := svc.SetSecretFiles(ctx, "web", in); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("%+v: err = %v, want ErrBadRequest", in, err)
+		}
+		if stored := store.m[filesPath("web")]; len(stored) != 1 || stored["keep.pem"] != "keep" {
+			t.Errorf("%+v: a refused replace changed the store: %+v", in, stored)
+		}
+	}
+	got, err := svc.SetSecretFiles(ctx, "web", []SecretFileView{
+		{Name: "empty.txt", ContentSet: true},
+		{Name: "full.txt", Content: "x"},
+	})
+	if err != nil {
+		t.Fatalf("explicit empty + untracked non-empty: %v", err)
+	}
+	if len(got) != 2 || got[0].Content != "" || got[1].Content != "x" {
+		t.Fatalf("replace = %+v, want the empty file kept beside the full one", got)
+	}
+}
+
 // TestREST_EmptySecretFileKeepsContent: Render's secretFile schema requires
 // content, and "" is an empty file's real content — the item GET/PUT and the
 // replace-all PUT and the list must emit it (w8/073, w8/182).

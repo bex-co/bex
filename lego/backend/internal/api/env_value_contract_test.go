@@ -276,13 +276,16 @@ func serviceLikeTarget(name string, base func(*contractHarness) string) contract
 			}},
 		},
 		fileWriters: []contractWriter{
-			{name: "REST PATCH environment", write: func(c *contractHarness, base, _ string, e contractEntry) contractOutcome {
+			{name: "REST PATCH environment", sparse: true, write: func(c *contractHarness, base, _ string, e contractEntry) contractOutcome {
 				return c.rest("PATCH", base+"/environment", map[string]any{"saveMode": "save_only", "secretFiles": []any{e.json()}})
 			}},
-			{name: "GraphQL patchServiceEnvironment", write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
+			{name: "REST PUT secret-files", write: func(c *contractHarness, base, _ string, e contractEntry) contractOutcome {
+				return c.rest("PUT", base+"/secret-files", []any{e.json()})
+			}},
+			{name: "GraphQL patchServiceEnvironment", sparse: true, write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
 				return c.gql(`mutation($f: [EnvironmentSecretFilePatchInput!]) { patchServiceEnvironment(serviceId:"`+id+`", saveMode:"save_only", secretFiles:$f) { rolledOut } }`, map[string]any{"f": []any{e.json()}})
 			}},
-			{name: "MCP patch_service_environment", write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
+			{name: "MCP patch_service_environment", sparse: true, write: func(c *contractHarness, _, id string, e contractEntry) contractOutcome {
 				return c.tool("patch_service_environment", map[string]any{"serviceId": id, "saveMode": "save_only", "secretFiles": []any{e.json()}})
 			}},
 		},
@@ -412,8 +415,8 @@ var envVarShapes = []contractShape{
 var secretFileShapes = []contractShape{
 	{name: "no content", entry: contractEntry{"name": contractFile}},
 	{name: "null content", entry: contractEntry{"name": contractFile, "content": nil}},
-	{name: "delete with empty content", entry: contractEntry{"name": contractFile, "delete": true, "content": ""}},
-	{name: "rename with empty content", entry: contractEntry{"name": "renamed.txt", "fromName": contractFile, "content": ""}},
+	{name: "delete with empty content", sparse: true, entry: contractEntry{"name": contractFile, "delete": true, "content": ""}},
+	{name: "rename with empty content", sparse: true, entry: contractEntry{"name": "renamed.txt", "fromName": contractFile, "content": ""}},
 	{name: "empty content", entry: contractEntry{"name": contractFile, "content": ""},
 		check: func(c *contractHarness, base string) error {
 			if got, ok := c.read(base + "/secret-files/" + contractFile); !ok || got != "" {
@@ -460,6 +463,9 @@ func TestEnvValueContractAcrossSurfaces(t *testing.T) {
 		}
 		for _, w := range target.fileWriters {
 			for _, shape := range secretFileShapes {
+				if shape.sparse && !w.sparse {
+					continue
+				}
 				t.Run(target.name+"/"+w.name+"/file "+shape.name, func(t *testing.T) { run(t, target, w, shape, "") })
 			}
 		}
@@ -539,6 +545,77 @@ func TestEnvValueContractOnCreates(t *testing.T) {
 					if err := shape.check(c, base()); err != nil {
 						t.Fatal(err)
 					}
+				}
+			})
+		}
+	}
+}
+
+// Secret-file create items carry content on every group-create surface, as
+// Render's schemas require [name, content] on each item: a missing or null
+// content is refused and changes nothing, while an explicit "" stores a real
+// empty file. The service creates pin this at their schema gate (REST), their
+// NonNull input (GraphQL) and their required tool property (MCP); this test
+// pins the same agreement for groups, whose MCP create decoded plain strings
+// and stored an empty file for a content-less item.
+func TestEnvGroupSecretFileCreateContract(t *testing.T) {
+	c := newContractHarness(t)
+	c.t = t
+	n := 0
+	creates := []struct {
+		name   string
+		create func(name string, files []any) contractOutcome
+	}{
+		{name: "REST POST /v1/env-groups", create: func(name string, files []any) contractOutcome {
+			return c.rest("POST", "/v1/env-groups", map[string]any{"name": name, "ownerId": "tea-cli", "secretFiles": files})
+		}},
+		{name: "GraphQL createEnvGroup", create: func(name string, files []any) contractOutcome {
+			return c.gql(fmt.Sprintf(`mutation($f: [EnvGroupSecretFileInput!]) { createEnvGroup(name:%q, ownerId:"tea-cli", secretFiles:$f) { id } }`, name),
+				map[string]any{"f": files})
+		}},
+		{name: "MCP create_env_group", create: func(name string, files []any) contractOutcome {
+			return c.tool("create_env_group", map[string]any{"name": name, "secretFiles": files})
+		}},
+	}
+	shapes := []struct {
+		name  string
+		files []any
+		// check is nil for a refusal, which must change nothing; otherwise it
+		// reads back what an accepted create stored.
+		check func(base string) error
+	}{
+		{name: "no content", files: []any{map[string]any{"name": "qa.txt"}}},
+		{name: "null content", files: []any{map[string]any{"name": "qa.txt", "content": nil}}},
+		{name: "empty content", files: []any{map[string]any{"name": "qa.txt", "content": ""}},
+			check: func(base string) error {
+				if got, ok := c.read(base + "/secret-files/qa.txt"); !ok || got != "" {
+					return fmt.Errorf("qa.txt = %q (stored %v), want a stored empty file", got, ok)
+				}
+				return nil
+			}},
+	}
+	for _, create := range creates {
+		for _, shape := range shapes {
+			t.Run(create.name+"/"+shape.name, func(t *testing.T) {
+				c.t = t
+				n++
+				name := fmt.Sprintf("file-contract-%d", n)
+				before := c.snapshot()
+				outcome := create.create(name, shape.files)
+				if shape.check == nil {
+					if !outcome.refused {
+						t.Fatal("accepted, want a 400")
+					}
+					if after := c.snapshot(); !maps.EqualFunc(before, after, maps.Equal) {
+						t.Errorf("the refusal changed the store:\nbefore %v\nafter %v", before, after)
+					}
+					return
+				}
+				if outcome.refused {
+					t.Fatalf("refused: %s", outcome.detail)
+				}
+				if err := shape.check(c.groupPath(name)()); err != nil {
+					t.Fatal(err)
 				}
 			})
 		}

@@ -160,6 +160,22 @@ func (v *EnvVarView) UnmarshalJSON(data []byte) error {
 type SecretFileView struct {
 	Name    string `json:"name"`
 	Content string `json:"content,omitempty"`
+	// ContentSet records that a write sent a content, "" included; a JSON null
+	// is not one (core.UnmarshalPresence). Responses carry names only, so this
+	// only gates writes.
+	ContentSet bool `json:"-"`
+}
+
+func (v *SecretFileView) UnmarshalJSON(data []byte) error {
+	type wire SecretFileView
+	var decoded wire
+	set, err := core.UnmarshalPresence(data, &decoded, "content")
+	if err != nil {
+		return err
+	}
+	*v = SecretFileView(decoded)
+	v.ContentSet = set
+	return nil
 }
 
 // SecretFileContent is a revealed group file: the content-read answer of REST
@@ -547,12 +563,19 @@ func prepareCreateEnv(vars []CreateEnvVarInput) (map[string]string, error) {
 
 // prepareCreateFiles validates every filename without ever including its
 // content in an error. Duplicate names use the final supplied content.
+// Render's schema requires content on each item, so one without it is refused,
+// never stored as an empty file, as the sparse patch already does (w33/m803).
+// A non-empty Content counts as sent without wire presence, so Go-constructed
+// inputs (clone, tests) keep working.
 func prepareCreateFiles(files []SecretFileView) (map[string]string, error) {
 	out := make(map[string]string, len(files))
 	for _, input := range files {
 		name := strings.TrimSpace(input.Name)
 		if err := core.CheckSecretFileName(name); err != nil {
 			return nil, err
+		}
+		if !input.ContentSet && input.Content == "" {
+			return nil, core.InvalidSecretFileContentInput(input.Name)
 		}
 		out[name] = input.Content
 	}

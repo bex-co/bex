@@ -73,3 +73,15 @@ func TestEnvVarWriteDecodersReadNullAsNotSent(t *testing.T) {
 		}
 	}
 }
+
+// The secret-file bodies record whether a content was sent; a JSON null is
+// not one, so a replace-all item without content is refused, never stored as
+// an empty file.
+func TestSecretFileViewDecodersReadNullAsNotSent(t *testing.T) {
+	for body, want := range map[string]bool{`{"name":"x","content":null}`: false, `{"name":"x","content":""}`: true, `{"name":"x"}`: false} {
+		var view SecretFileView
+		if err := json.Unmarshal([]byte(body), &view); err != nil || view.ContentSet != want {
+			t.Errorf("SecretFileView %s: ContentSet = %v (%v), want %v", body, view.ContentSet, err, want)
+		}
+	}
+}

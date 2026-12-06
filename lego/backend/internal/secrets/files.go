@@ -51,6 +51,22 @@ import (
 type SecretFileView struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+	// ContentSet records that a write sent a content, "" included; a JSON null
+	// is not one (core.UnmarshalPresence). Responses always carry content, so
+	// this only gates writes.
+	ContentSet bool `json:"-"`
+}
+
+func (v *SecretFileView) UnmarshalJSON(data []byte) error {
+	type wire SecretFileView
+	var decoded wire
+	set, err := core.UnmarshalPresence(data, &decoded, "content")
+	if err != nil {
+		return err
+	}
+	*v = SecretFileView(decoded)
+	v.ContentSet = set
+	return nil
 }
 
 // SecretFileName is a secret-file list item: the name only, never the contents.
@@ -216,6 +232,13 @@ func (s *Service) SetSecretFiles(ctx context.Context, service string, in []Secre
 			return nil, fmt.Errorf("%w: secret file %q is named twice", core.ErrBadRequest, name)
 		}
 		named[name] = true
+		// Render's schema requires content on each replace-all item: an item
+		// without one is refused, never stored as an empty file, as the sparse
+		// patch already does (w33/m803). A non-empty Content counts as sent
+		// without wire presence, so Go-constructed inputs keep working.
+		if !f.ContentSet && f.Content == "" {
+			return nil, core.InvalidSecretFileContentInput(f.Name)
+		}
 		files = append(files, core.SecretFile{Name: f.Name, Content: f.Content})
 	}
 	next, err := s.createFiles(files)
