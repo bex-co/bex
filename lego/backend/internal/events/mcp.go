@@ -119,6 +119,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"env-var and config writes — each with who did it and when. The first page defaults to the LAST 7 DAYS; " +
 			"set startTime to reach older events. Page with cursor. Env-var VALUES never appear in an event. " +
 			"Events cover services only, not Postgres or Key Value instances.",
+		InputSchema: mcputil.InputSchema[listEventsArgs](
+			mcputil.NonNullProps("eventTypes", "startTime", "endTime"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEventsArgs) (*mcp.CallToolResult, any, error) {
 		filter := FilterOf(in.EventTypes, "", "", in.Cursor, in.Limit)
 		var err error

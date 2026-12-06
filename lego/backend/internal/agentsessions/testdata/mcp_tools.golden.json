@@ -11735,10 +11735,7 @@
             ],
             "type": "object"
           },
-          "type": [
-            "null",
-            "array"
-          ]
+          "type": "array"
         },
         "ownerId": {
           "type": "string"
@@ -11767,10 +11764,7 @@
             ],
             "type": "object"
           },
-          "type": [
-            "null",
-            "array"
-          ]
+          "type": "array"
         }
       },
       "required": [
@@ -12038,10 +12032,7 @@
           "items": {
             "type": "string"
           },
-          "type": [
-            "null",
-            "array"
-          ]
+          "type": "array"
         }
       },
       "required": [
@@ -17053,10 +17044,7 @@
           "items": {
             "type": "string"
           },
-          "type": [
-            "null",
-            "array"
-          ]
+          "type": "array"
         },
         "timeoutSeconds": {
           "type": "integer"

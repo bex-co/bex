@@ -2638,7 +2638,7 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 		base = s.Apps.Base
 	}
 	// Innermost: the SDK validates the call it hands over.
-	srv.AddReceivingMiddleware(mcpRenderEnvVarEntries)
+	srv.AddReceivingMiddleware(mcpNormalizeRenderArguments)
 	srv.AddReceivingMiddleware(mcpArgumentRefusal(s.DashboardURL))
 	srv.AddReceivingMiddleware(mcpWorkspaceMiddleware(base, s.requireMCPScope))
 	// Outside the workspace and scope gate, as the REST limiter is: a Render
@@ -2657,14 +2657,35 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	return srv
 }
 
-// mcpRenderEnvVarEntries drops the keys an envVars or manualEnvVars entry's
-// schema does not declare from a call to a tool that shares Render's name,
-// whose reader ignores them, before the SDK validates the call (w5/212).
-func mcpRenderEnvVarEntries(next mcp.MethodHandler) mcp.MethodHandler {
+// mcpNormalizeRenderArguments applies Render-specific pre-validation
+// normalizations to calls targeting tools that share Render's name:
+//   - drops undeclared keys from envVars entries (w5/212; Render's validate.EnvVars
+//     ignores them, whereas approve_blueprint.manualEnvVars is excluded because
+//     Render explicitly refuses unsupported fields, w9/m797);
+//   - treats list_services(mode: "") as omitted (default "full") before SDK enum
+//     validation, matching pkg/service/tools.go:96-102 while keeping tools/list
+//     enum ["full", "compact"] intact (only an exact empty JSON string is
+//     normalized; null, numbers, and non-empty invalid strings stay refused).
+func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
-			if args, ok := mcputil.DropUndeclaredEnvVarKeys(call.Params.Name, call.Params.Arguments); ok {
+			if args, changed := mcputil.DropUndeclaredEnvVarKeys(call.Params.Name, call.Params.Arguments); changed {
 				req = withMCPArguments(call, args)
+			} else if call.Params.Name == "list_services" && bytes.Contains(call.Params.Arguments, []byte(`"mode"`)) {
+				var top map[string]json.RawMessage
+				if json.Unmarshal(call.Params.Arguments, &top) == nil {
+					if rawMode, exists := top["mode"]; exists {
+						var v any
+						if json.Unmarshal(rawMode, &v) == nil {
+							if s, isStr := v.(string); isStr && s == "" {
+								delete(top, "mode")
+								if out, err := json.Marshal(top); err == nil {
+									req = withMCPArguments(call, out)
+								}
+							}
+						}
+					}
+				}
 			}
 		}
 		return next(ctx, method, req)

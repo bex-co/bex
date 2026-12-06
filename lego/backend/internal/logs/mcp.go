@@ -144,6 +144,9 @@ func (f logFilters) namesNoResource() bool {
 
 // RegisterMCP adds the list_logs + list_log_label_values tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
+	mcpLogNonNullProps := mcputil.NonNullProps(
+		"resource", "level", "type", "instance", "host", "statusCode", "method", "path", "text",
+	)
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name: "list_logs",
 		Description: "List log lines for one or more services, Build Sources (bds-), managed Postgres databases, or Key Value stores (Render's `resource` array), filtered by text, time range, and instance; service and Postgres logs also support level; service logs additionally support type, host, statusCode, method, and path; build logs support build ID filtering (dep- for services, bld- for Build Sources). " +
@@ -154,6 +157,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"Use list_log_label_values to discover which filter values exist for a resource.",
 		InputSchema: mcputil.InputSchema[listLogsArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
+			mcpLogNonNullProps,
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogsArgs) (*mcp.CallToolResult, renderLogList, error) {
 		if in.namesNoResource() {
@@ -212,6 +216,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[listLogLabelValuesArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
 			mcputil.PropEnum("label", DiscoverableLabels...),
+			mcpLogNonNullProps,
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listLogLabelValuesArgs) (*mcp.CallToolResult, any, error) {
 		if in.namesNoResource() {

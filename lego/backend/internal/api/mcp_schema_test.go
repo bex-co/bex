@@ -17,10 +17,13 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"slices"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestMCPSchemasHaveNoByteArrays guards w6/m398. jsonschema-go infers a
@@ -134,5 +137,119 @@ func TestLeakedTagDirectivesDetection(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("leakedTagDirectives = %v, want %v", got, want)
+	}
+}
+
+// TestMCPSchemasHaveNoRequiredNullableProperties guards w9/m797 (w31/406):
+// zero required input properties across /mcp and /mcp/cloud-agents may
+// advertise "null" in their JSON Schema type, and approve_blueprint.manualEnvVars
+// must advertise required non-null value and the serviceType enum.
+func TestMCPSchemasHaveNoRequiredNullableProperties(t *testing.T) {
+	srv := fullyWiredServer()
+	cloudAgents, err := toolsetSession(t, srv, ToolsetCloudAgents).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list cloud-agents tools: %v", err)
+	}
+	for endpoint, tools := range map[string][]*mcp.Tool{
+		"/mcp":              listBexTools(t, srv).Tools,
+		"/mcp/cloud-agents": cloudAgents.Tools,
+	} {
+		for _, tool := range tools {
+			raw, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatalf("%s %s: marshal: %v", endpoint, tool.Name, err)
+			}
+			var tree any
+			if err := json.Unmarshal(raw, &tree); err != nil {
+				t.Fatalf("%s %s: unmarshal: %v", endpoint, tool.Name, err)
+			}
+			for _, hit := range requiredNullableProps(tree, "") {
+				t.Errorf("%s %s: required property %s advertises nullable type", endpoint, tool.Name, hit)
+			}
+			if endpoint == "/mcp" && tool.Name == "approve_blueprint" {
+				assertApproveBlueprintManualEnvVarsSchema(t, raw)
+			}
+		}
+	}
+}
+
+func requiredNullableProps(node any, path string) []string {
+	m, ok := node.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var found []string
+	props, _ := m["properties"].(map[string]any)
+	if reqs, ok := m["required"].([]any); ok && props != nil {
+		for _, rawReq := range reqs {
+			name, _ := rawReq.(string)
+			prop, _ := props[name].(map[string]any)
+			if prop == nil {
+				continue
+			}
+			if types, ok := prop["type"].([]any); ok {
+				for _, typ := range types {
+					if typ == "null" {
+						found = append(found, path+"/properties/"+name)
+						break
+					}
+				}
+			}
+		}
+	}
+	for name, child := range props {
+		found = append(found, requiredNullableProps(child, path+"/properties/"+name)...)
+	}
+	if items, ok := m["items"]; ok {
+		found = append(found, requiredNullableProps(items, path+"/items")...)
+	}
+	if defs, ok := m["$defs"].(map[string]any); ok {
+		for name, child := range defs {
+			found = append(found, requiredNullableProps(child, path+"/$defs/"+name)...)
+		}
+	}
+	return found
+}
+
+func assertApproveBlueprintManualEnvVarsSchema(t *testing.T, raw []byte) {
+	t.Helper()
+	var doc struct {
+		Properties struct {
+			ManualEnvVars struct {
+				Type  any `json:"type"`
+				Items struct {
+					Required   []string `json:"required"`
+					Properties struct {
+						ServiceType struct {
+							Type any      `json:"type"`
+							Enum []string `json:"enum"`
+						} `json:"serviceType"`
+						Value struct {
+							Type any `json:"type"`
+						} `json:"value"`
+					} `json:"properties"`
+				} `json:"items"`
+			} `json:"manualEnvVars"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode approve_blueprint schema: %v", err)
+	}
+	m := doc.Properties.ManualEnvVars
+	if m.Type != "array" {
+		t.Errorf("approve_blueprint.manualEnvVars.type = %v, want \"array\"", m.Type)
+	}
+	wantReq := []string{"key", "serviceName", "serviceType", "value"}
+	gotReq := slices.Clone(m.Items.Required)
+	slices.Sort(gotReq)
+	if !slices.Equal(gotReq, wantReq) {
+		t.Errorf("approve_blueprint.manualEnvVars.items.required = %v, want %v", gotReq, wantReq)
+	}
+	if m.Items.Properties.Value.Type != "string" {
+		t.Errorf("approve_blueprint.manualEnvVars.items.properties.value.type = %v, want \"string\"", m.Items.Properties.Value.Type)
+	}
+	wantEnum := []string{"web", "pserv", "worker", "cron", "buildSource"}
+	if !slices.Equal(m.Items.Properties.ServiceType.Enum, wantEnum) {
+		t.Errorf("approve_blueprint.manualEnvVars.items.properties.serviceType.enum = %v, want %v", m.Items.Properties.ServiceType.Enum, wantEnum)
 	}
 }

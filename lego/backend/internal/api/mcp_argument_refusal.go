@@ -19,11 +19,13 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
 
@@ -100,6 +102,20 @@ var renderCustomPlans = map[string]struct{ kind, page string }{
 	"create_postgres.plan":  {"Postgres", "database"},
 }
 
+// renderNonIntegerRefusals is the sentence each Render handler answers for a
+// fractional JSON number rejected by bex's integer schema (w9/m797 / w31/511).
+// Render's list_blueprints (pkg/blueprint/tools.go:100-107) and list_logs
+// (pkg/logs/tools.go:462-478) check math.Trunc(limit) != limit; list_deploys,
+// list_events and create_postgres truncate via int(v) and have no refusal.
+var renderNonIntegerRefusals = map[string]func(float64) string{
+	"list_blueprints.limit": func(float64) string {
+		return "limit must be an integer from 1 to 100"
+	},
+	"list_logs.limit": func(n float64) string {
+		return fmt.Sprintf("invalid limit %v: must be a whole number between 1 and 100", n)
+	},
+}
+
 // renderReadsFirst names, per tool, an argument upstream requires and its
 // handler reads before the others, followed by the bex arguments that stand in
 // for it, which is why bex's schema leaves it optional: get_metrics' resourceId
@@ -167,6 +183,11 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 		}
 		return "", false
 	}
+	if tool == "approve_blueprint" && strings.HasPrefix(rest, "validating /properties/manualEnvVars: ") {
+		if sentence, ok := renderManualEnvVarsRefusal(values["manualEnvVars"]); ok {
+			return sentence, true
+		}
+	}
 	m := sdkArgumentRefusal.FindStringSubmatch(rest)
 	if m == nil {
 		return "", false
@@ -189,6 +210,12 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 		return "parameter envVars is not of expected type", true
 	case sub == "" && keyword == "type":
 		if renderAcceptsType(value, want.Type) {
+			if refusal, ok := renderNonIntegerRefusals[tool+"."+arg]; ok {
+				var n float64
+				if json.Unmarshal(value, &n) == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) != n {
+					return refusal(n), true
+				}
+			}
 			return "", false // only bex's narrower schema refuses it
 		}
 		if want.Type == "array" {
@@ -261,6 +288,59 @@ func renderParameterError(tool, arg, sentence string) string {
 		return arg + " parameter error: " + sentence
 	}
 	return sentence
+}
+
+// manualEnvVarFields mirrors pinned upstream render-oss/render-mcp-server@b9c331b
+// pkg/blueprint/approve.go:39-67.
+var manualEnvVarFields = []string{"serviceType", "serviceName", "key", "value"}
+
+// renderManualEnvVarsRefusal translates any schema refusal under
+// approve_blueprint.manualEnvVars into Render's exact value-free and
+// field-name-free sentence (render-mcp-server pkg/blueprint/approve.go:39-67
+// and pkg/validate/params.go:56-71, w9/m797).
+func renderManualEnvVarsRefusal(raw json.RawMessage) (string, bool) {
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(raw, &rawItems); err != nil || rawItems == nil {
+		return "parameter manualEnvVars is not a valid array", true
+	}
+	entries := make([]map[string]json.RawMessage, len(rawItems))
+	for i, item := range rawItems {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(item, &m); err != nil || m == nil {
+			return "parameter manualEnvVars is not of expected type", true
+		}
+		entries[i] = m
+	}
+	for i, entry := range entries {
+		// Never include supplied field names or values in validation errors.
+		for field := range entry {
+			if !slices.Contains(manualEnvVarFields, field) {
+				return fmt.Sprintf("manualEnvVars[%d] contains an unsupported field; use %s", i, strings.Join(manualEnvVarFields, ", ")), true
+			}
+		}
+		var serviceType string
+		for _, field := range manualEnvVarFields {
+			var v any
+			var s string
+			var ok bool
+			if rawVal, present := entry[field]; present && json.Unmarshal(rawVal, &v) == nil {
+				s, ok = v.(string)
+			}
+			if !ok {
+				return fmt.Sprintf("manualEnvVars[%d].%s is required and must be a string", i, field), true
+			}
+			if field != "value" && s == "" {
+				return fmt.Sprintf("manualEnvVars[%d].%s cannot be empty", i, field), true
+			}
+			if field == "serviceType" {
+				serviceType = s
+			}
+		}
+		if !slices.Contains(apps.ManualEnvVarServiceTypes, serviceType) {
+			return fmt.Sprintf("manualEnvVars[%d].serviceType must be one of: %s", i, strings.Join(apps.ManualEnvVarServiceTypes, ", ")), true
+		}
+	}
+	return "", false
 }
 
 // renderAcceptsType reports whether the go type pkg/validate reads for an

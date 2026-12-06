@@ -29,15 +29,26 @@ import (
 )
 
 type sampleSchemaArgs struct {
-	Mode    string  `json:"mode,omitempty" jsonschema:"the mode"`
-	OptMode *string `json:"optMode,omitempty" jsonschema:"optional pointer mode"`
-	Union   any     `json:"union,omitempty" jsonschema:"number or string"`
+	Mode     string   `json:"mode,omitempty" jsonschema:"the mode"`
+	OptMode  *string  `json:"optMode,omitempty" jsonschema:"optional pointer mode"`
+	OptFlag  *bool    `json:"optFlag,omitempty" jsonschema:"optional pointer bool"`
+	OptSlice []string `json:"optSlice,omitempty" jsonschema:"optional slice"`
+	ReqSlice []string `json:"reqSlice" jsonschema:"required slice"`
+	ReqObj   *struct {
+		Name string `json:"name"`
+	} `json:"reqObj" jsonschema:"required object pointer"`
+	Items []struct {
+		Kind string `json:"kind"`
+	} `json:"items,omitempty" jsonschema:"list with enum item"`
+	Union any `json:"union,omitempty" jsonschema:"number or string"`
 }
 
 func TestInputSchemaOptions(t *testing.T) {
 	sch := mcputil.InputSchema[sampleSchemaArgs](
 		mcputil.PropEnum("mode", "a", "b"),
 		mcputil.PropEnum("optMode", "x", "y"),
+		mcputil.NonNullProps("optFlag", "optSlice"),
+		mcputil.PropItemEnum("items", "kind", "web", "cron"),
 		mcputil.PropTypes("union", "number", "string"),
 	)
 	raw, err := json.Marshal(sch)
@@ -49,6 +60,12 @@ func TestInputSchemaOptions(t *testing.T) {
 			Type        any      `json:"type"`
 			Enum        []string `json:"enum"`
 			Description string   `json:"description"`
+			Items       *struct {
+				Properties map[string]struct {
+					Type any      `json:"type"`
+					Enum []string `json:"enum"`
+				} `json:"properties"`
+			} `json:"items"`
 		} `json:"properties"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -60,6 +77,23 @@ func TestInputSchemaOptions(t *testing.T) {
 	// Pointer *string narrowed from ["null","string"] to "string" to agree with enum.
 	if !slices.Equal(doc.Properties["optMode"].Enum, []string{"x", "y"}) || doc.Properties["optMode"].Type != "string" {
 		t.Errorf("optMode = %+v, want type=string enum=[x y]", doc.Properties["optMode"])
+	}
+	// NonNullProps narrows optional pointer/slice unions.
+	if doc.Properties["optFlag"].Type != "boolean" {
+		t.Errorf("optFlag = %+v, want type=boolean", doc.Properties["optFlag"])
+	}
+	if doc.Properties["optSlice"].Type != "array" {
+		t.Errorf("optSlice = %+v, want type=array", doc.Properties["optSlice"])
+	}
+	// Required slice and pointer properties are narrowed automatically.
+	if doc.Properties["reqSlice"].Type != "array" {
+		t.Errorf("reqSlice = %+v, want type=array", doc.Properties["reqSlice"])
+	}
+	if doc.Properties["reqObj"].Type != "object" {
+		t.Errorf("reqObj = %+v, want type=object", doc.Properties["reqObj"])
+	}
+	if got := doc.Properties["items"].Items.Properties["kind"].Enum; !slices.Equal(got, []string{"web", "cron"}) {
+		t.Errorf("items.kind enum = %v, want [web cron]", got)
 	}
 	unionTypes, ok := doc.Properties["union"].Type.([]any)
 	if !ok || len(unionTypes) != 2 || unionTypes[0] != "number" || unionTypes[1] != "string" {
@@ -83,6 +117,12 @@ func TestInputSchemaPanicsOnBadConfig(t *testing.T) {
 		{"empty enum", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropEnum("mode")) }},
 		{"unknown property types", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropTypes("missing", "string")) }},
 		{"empty types", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropTypes("union")) }},
+		{"unknown non-null property", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.NonNullProps("missing")) }},
+		{"empty non-null list", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.NonNullProps()) }},
+		{"unknown item enum array", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("missing", "kind", "a")) }},
+		{"item enum on non-array", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("mode", "kind", "a")) }},
+		{"unknown item enum field", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("items", "missing", "a")) }},
+		{"empty item enum", func() { mcputil.InputSchema[sampleSchemaArgs](mcputil.PropItemEnum("items", "kind")) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {
@@ -164,13 +204,80 @@ func TestAddToolOpensTheTopLevelOfARenderTool(t *testing.T) {
 	}
 }
 
-// TestDropUndeclaredEnvVarKeys is w5/212: a call to a tool sharing Render's
-// name loses the keys its envVars entry schema does not declare, as Render's
-// reader ignores them — and the same for a manualEnvVars entry on a tool
-// sharing Render's name, as its reader takes the entry's serviceType/
-// serviceName/key/value the same unchecked way; an entry that is no object
-// stays for the schema to refuse, and any other call is handed back as it
-// came.
+// TestAddToolNarrowsRequiredNullableProperties verifies w31/406: both Render
+// and bex-only tools registered with nil InputSchema narrow required slice and
+// pointer fields from ["null", T] to T, keep optional omitempty slice/pointer
+// fields nullable, and reject explicit null before the handler runs.
+func TestAddToolNarrowsRequiredNullableProperties(t *testing.T) {
+	type reqNullableArgs struct {
+		ReqSlice []string `json:"reqSlice"`
+		ReqObj   *struct {
+			Name string `json:"name"`
+		} `json:"reqObj"`
+		OptSlice []string `json:"optSlice,omitempty"`
+		OptPtr   *string  `json:"optPtr,omitempty"`
+	}
+	called := 0
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	bexTool := &mcp.Tool{Name: "bex_required_nullable_tool"}
+	mcputil.AddTool(srv, bexTool, func(context.Context, *mcp.CallToolRequest, reqNullableArgs) (*mcp.CallToolResult, any, error) {
+		called++
+		return nil, nil, nil
+	})
+	sch, ok := bexTool.InputSchema.(*jsonschema.Schema)
+	if !ok || sch == nil {
+		t.Fatalf("bexTool.InputSchema = %#v, want narrowed *jsonschema.Schema", bexTool.InputSchema)
+	}
+	if sch.AdditionalProperties == nil || sch.AdditionalProperties.Not == nil {
+		t.Errorf("bex-only tool AdditionalProperties = %#v, want closed (false)", sch.AdditionalProperties)
+	}
+	if sch.Properties["reqSlice"].Type != "array" || len(sch.Properties["reqSlice"].Types) != 0 {
+		t.Errorf("reqSlice = %+v, want type=array", sch.Properties["reqSlice"])
+	}
+	if sch.Properties["reqObj"].Type != "object" || len(sch.Properties["reqObj"].Types) != 0 {
+		t.Errorf("reqObj = %+v, want type=object", sch.Properties["reqObj"])
+	}
+	if !slices.Contains(sch.Properties["optSlice"].Types, "null") {
+		t.Errorf("optSlice = %+v, want optional slice kept nullable", sch.Properties["optSlice"])
+	}
+	if !slices.Contains(sch.Properties["optPtr"].Types, "null") {
+		t.Errorf("optPtr = %+v, want optional pointer kept nullable", sch.Properties["optPtr"])
+	}
+
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+
+	for name, args := range map[string]map[string]any{
+		"null slice":  {"reqSlice": nil, "reqObj": map[string]any{"name": "ok"}},
+		"null object": {"reqSlice": []string{"a"}, "reqObj": nil},
+	} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "bex_required_nullable_tool", Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: protocol error: %v", name, err)
+		}
+		if !res.IsError {
+			t.Errorf("%s: expected schema refusal, got success", name)
+		}
+	}
+	if called != 0 {
+		t.Errorf("handler called %d times on explicit null, want 0", called)
+	}
+}
+
+// TestDropUndeclaredEnvVarKeys is w5/212 + w9/m797 (w31/515): a call to a tool
+// sharing Render's name loses the keys its envVars entry schema does not
+// declare, as Render's validate.EnvVars ignores them; an entry that is no
+// object stays for the schema to refuse; and approve_blueprint.manualEnvVars
+// is NEVER stripped, because Render's approve_blueprint explicitly refuses any
+// unsupported field.
 func TestDropUndeclaredEnvVarKeys(t *testing.T) {
 	registered("update_environment_variables", nil)
 	registered("update_env_vars", nil)
@@ -183,7 +290,7 @@ func TestDropUndeclaredEnvVarKeys(t *testing.T) {
 		{"update_environment_variables", `{"serviceId":"s","envVars":"A=1"}`, ""},
 		{"update_environment_variables", `{"serviceId":"s"}`, ""},
 		{"update_env_vars", `{"serviceId":"s","envVars":[{"key":"A","secret":true}]}`, ""},
-		{"approve_blueprint", `{"blueprintId":"b","manualEnvVars":[{"key":"A","value":"1","sync":false},"A=1",null,{"key":"B"}]}`, `{"blueprintId":"b","manualEnvVars":[{"key":"A"},"A=1",null,{"key":"B"}]}`},
+		{"approve_blueprint", `{"blueprintId":"b","manualEnvVars":[{"key":"A","value":"1","sync":false}]}`, ""},
 		{"approve_blueprint", `{"blueprintId":"b","manualEnvVars":[{"key":"A"}]}`, ""},
 		{"approve_blueprint", `{"blueprintId":"b","manualEnvVars":"A=1"}`, ""},
 		{"approve_blueprint", `{"blueprintId":"b"}`, ""},

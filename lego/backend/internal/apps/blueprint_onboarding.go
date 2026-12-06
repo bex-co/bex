@@ -921,10 +921,27 @@ type blueprintIDArgs struct {
 	BlueprintID string `json:"blueprintId" jsonschema:"The Blueprint ID (exs-…, or the legacy blp-…). Use the Blueprint ID rather than a sync ID."`
 }
 
+// ManualEnvVarServiceTypes is Render's ManualEnvVarTargetTypeValues()
+// (render-oss/render-mcp-server pkg/client/blueprints/values_gen.go) minus
+// "workflow" (Render Workflows are a recorded .pm/DO_NOT_DO.md non-goal).
+var ManualEnvVarServiceTypes = []string{"web", "pserv", "worker", "cron", "buildSource"}
+
+// suppliedManualEnvVar is one approve_blueprint.manualEnvVars input item
+// (render-oss/render-mcp-server pkg/blueprint/tools.go:331-341): all four
+// fields are required non-null strings (empty string "" is allowed for Value).
+// Kept distinct from response ManualEnvVar, whose Value is *string with
+// omitempty for requiredManualEnvVars.
+type suppliedManualEnvVar struct {
+	ServiceType string `json:"serviceType" jsonschema:"The resource type from requiredManualEnvVars (web, pserv, worker, cron, or buildSource)."`
+	ServiceName string `json:"serviceName" jsonschema:"The resource name from requiredManualEnvVars."`
+	Key         string `json:"key" jsonschema:"The environment variable key from requiredManualEnvVars."`
+	Value       string `json:"value" jsonschema:"The user-provided value for the environment variable."`
+}
+
 type approveBlueprintArgs struct {
-	BlueprintID   string         `json:"blueprintId" jsonschema:"The Blueprint ID (exs-…, or the legacy blp-…). Use the Blueprint ID, not a sync ID."`
-	ManualEnvVars []ManualEnvVar `json:"manualEnvVars,omitempty" jsonschema:"Values for the environment variables listed in sync.requiredManualEnvVars: {serviceType, serviceName, key, value}."`
-	SyncID        string         `json:"syncId,omitempty" jsonschema:"The sync.id of the plan the user reviewed. Pass it: approval is refused if another plan has replaced it since. A bex extension."`
+	BlueprintID   string                 `json:"blueprintId" jsonschema:"The Blueprint ID (exs-…, or the legacy blp-…). Use the Blueprint ID, not a sync ID."`
+	ManualEnvVars []suppliedManualEnvVar `json:"manualEnvVars,omitempty" jsonschema:"Values for the environment variables listed in sync.requiredManualEnvVars: {serviceType, serviceName, key, value}."`
+	SyncID        string                 `json:"syncId,omitempty" jsonschema:"The sync.id of the plan the user reviewed. Pass it: approval is refused if another plan has replaced it since. A bex extension."`
 }
 
 type updateBlueprintArgs struct {
@@ -1100,6 +1117,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		Description: "Create a Blueprint from a Blueprint YAML file in a public repository or one reachable through the workspace's GitHub connection, and plan its first sync. Resource changes are applied only after approval with approve_blueprint; after the first approval, later pushes deploy automatically when autoSync is enabled. All Blueprint changes are read from the remote repository: push local changes first. Returns {blueprint, planningOutcome, sync, notices}. " + planningGuidance,
 		InputSchema: mcputil.InputSchema[createBlueprintArgs](
 			mcputil.PropEnum("existingResources", store.BlueprintExistingAdopt, store.BlueprintExistingCreateNew),
+			mcputil.NonNullProps("branch", "path", "name", "autoSync"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createBlueprintArgs) (*mcp.CallToolResult, BlueprintPlanResult, error) {
 		res, err := s.createBlueprintTool(ctx, in)
@@ -1126,13 +1144,33 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "approve_blueprint",
 		Description: "Approve and apply the Blueprint's newest planned sync after confirming that planning succeeded; approval can update existing resources. Call it only after the user authorizes applying the reviewed plan. Supply a user-provided value in manualEnvVars for every entry in sync.requiredManualEnvVars; never invent a value (they appear as plaintext in the agent context — the user can instead approve through POST /v1/blueprints/{blueprintId}/approve or the dashboard). Pass the reviewed plan's sync.id as syncId, so a plan that replaced it meanwhile is refused rather than applied. Refused when the newest sync failed planning or is not awaiting approval. A planned sync not approved within 24 hours is deleted; call plan_blueprint again. Returns the approved sync, before its deployments finish.",
+		InputSchema: mcputil.InputSchema[approveBlueprintArgs](
+			mcputil.NonNullProps("manualEnvVars"),
+			mcputil.PropItemEnum("manualEnvVars", "serviceType", ManualEnvVarServiceTypes...),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in approveBlueprintArgs) (*mcp.CallToolResult, ApprovedSync, error) {
-		res, err := s.ApproveBlueprint(ctx, in.BlueprintID, core.NamedWorkspace(ctx), in.SyncID, in.ManualEnvVars)
+		var supplied []ManualEnvVar
+		if len(in.ManualEnvVars) > 0 {
+			supplied = make([]ManualEnvVar, len(in.ManualEnvVars))
+			for i, v := range in.ManualEnvVars {
+				val := v.Value
+				supplied[i] = ManualEnvVar{
+					ServiceType: v.ServiceType,
+					ServiceName: v.ServiceName,
+					Key:         v.Key,
+					Value:       &val,
+				}
+			}
+		}
+		res, err := s.ApproveBlueprint(ctx, in.BlueprintID, core.NamedWorkspace(ctx), in.SyncID, supplied)
 		return nil, res, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_blueprint",
 		Description: "Update a Blueprint's name, Git branch, Blueprint file path, or auto-sync setting; omitted settings keep their values, and blank values are refused. If every supplied value already matches, the Blueprint is returned unchanged and no plan is created. Changing the branch or path also creates a plan (from the remote repository: push first); changing only the name or auto-sync does not. Returns {blueprint, planningOutcome, sync, notices, error}: planningOutcome and error both null means planning was skipped; a non-null error means the Blueprint was updated but no plan is available. " + planningGuidance,
+		InputSchema: mcputil.InputSchema[updateBlueprintArgs](
+			mcputil.NonNullProps("name", "branch", "path", "autoSync"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateBlueprintArgs) (*mcp.CallToolResult, updateBlueprintResult, error) {
 		return s.updateBlueprintTool(ctx, in)
 	})

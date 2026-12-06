@@ -43,10 +43,82 @@ func InputSchema[In any](opts ...SchemaOption) *jsonschema.Schema {
 	if err != nil {
 		panic(fmt.Errorf("mcputil.InputSchema: %w", err))
 	}
+	narrowRequiredNullable(schema)
 	for _, opt := range opts {
 		opt(schema)
 	}
 	return schema
+}
+
+// NonNullProps strips "null" from each named property's inferred 2-element type
+// union (e.g. ["null", "string"] → "string", ["null", "array"] → "array") so an
+// explicit JSON null is refused by schema validation instead of silently
+// decoding as a nil pointer or slice.
+func NonNullProps(names ...string) SchemaOption {
+	return func(s *jsonschema.Schema) {
+		if len(names) == 0 {
+			panic("mcputil.NonNullProps: empty property list")
+		}
+		for _, name := range names {
+			narrowNullable(mustProperty(s, name))
+		}
+	}
+}
+
+// narrowNullable narrows a 2-element ["null", T] (or [T, "null"]) type union
+// to the single non-null type T, returning true when the schema changed.
+func narrowNullable(prop *jsonschema.Schema) bool {
+	if prop == nil || len(prop.Types) != 2 {
+		return false
+	}
+	switch {
+	case prop.Types[0] == "null" && prop.Types[1] != "null":
+		prop.Type = prop.Types[1]
+		prop.Types = nil
+		return true
+	case prop.Types[1] == "null" && prop.Types[0] != "null":
+		prop.Type = prop.Types[0]
+		prop.Types = nil
+		return true
+	default:
+		return false
+	}
+}
+
+// narrowRequiredNullable strips "null" from every required property's 2-element
+// ["null", T] type union anywhere in schema (root, nested objects, array items,
+// and $defs), returning true when any property was narrowed. google/jsonschema-go
+// infers ["null", "array"] / ["null", "object"] for Go slices and pointers even
+// without omitempty, which otherwise lets explicit JSON null pass validation.
+func narrowRequiredNullable(schema *jsonschema.Schema) bool {
+	return narrowRequiredNullableSeen(schema, map[*jsonschema.Schema]bool{})
+}
+
+func narrowRequiredNullableSeen(s *jsonschema.Schema, seen map[*jsonschema.Schema]bool) bool {
+	if s == nil || seen[s] {
+		return false
+	}
+	seen[s] = true
+	changed := false
+	for _, req := range s.Required {
+		if prop := s.Properties[req]; narrowNullable(prop) {
+			changed = true
+		}
+	}
+	for _, prop := range s.Properties {
+		if narrowRequiredNullableSeen(prop, seen) {
+			changed = true
+		}
+	}
+	if narrowRequiredNullableSeen(s.Items, seen) {
+		changed = true
+	}
+	for _, def := range s.Defs {
+		if narrowRequiredNullableSeen(def, seen) {
+			changed = true
+		}
+	}
+	return changed
 }
 
 // PropEnum sets a JSON Schema "enum" constraint on property name. When the
@@ -57,16 +129,33 @@ func PropEnum(name string, values ...string) SchemaOption {
 		if len(values) == 0 {
 			panic(fmt.Sprintf("mcputil.PropEnum(%q): empty enum", name))
 		}
-		prop := mustProperty(s, name)
-		enum := make([]any, len(values))
-		for i, v := range values {
-			enum[i] = v
+		setStringEnum(mustProperty(s, name), values)
+	}
+}
+
+// PropItemEnum sets a JSON Schema "enum" constraint on property itemProp of an
+// array property's items object schema.
+func PropItemEnum(arrayProp, itemProp string, values ...string) SchemaOption {
+	return func(s *jsonschema.Schema) {
+		if len(values) == 0 {
+			panic(fmt.Sprintf("mcputil.PropItemEnum(%q, %q): empty enum", arrayProp, itemProp))
 		}
-		prop.Enum = enum
-		if len(prop.Types) == 2 && slices.Contains(prop.Types, "null") && slices.Contains(prop.Types, "string") {
-			prop.Type = "string"
-			prop.Types = nil
+		arr := mustProperty(s, arrayProp)
+		if arr.Items == nil {
+			panic(fmt.Sprintf("mcputil.PropItemEnum(%q, %q): property has no items schema", arrayProp, itemProp))
 		}
+		setStringEnum(mustProperty(arr.Items, itemProp), values)
+	}
+}
+
+func setStringEnum(prop *jsonschema.Schema, values []string) {
+	enum := make([]any, len(values))
+	for i, v := range values {
+		enum[i] = v
+	}
+	prop.Enum = enum
+	if slices.Contains(prop.Types, "string") {
+		narrowNullable(prop)
 	}
 }
 
@@ -110,26 +199,26 @@ func mustProperty(s *jsonschema.Schema, name string) *jsonschema.Schema {
 	return prop
 }
 
-// openRenderInput leaves the top level of a tool's input schema open when the
-// tool shares its name with one Render's MCP server registers (w5/211).
-// Render's server (render-mcp-server cmd/server.go, on mark3labs/mcp-go)
-// enables neither WithInputSchemaValidation nor WithStrictInputSchemaDefault,
-// so its tools/list advertises no top-level additionalProperties and each
-// handler reads the arguments it knows and ignores the rest: list_services
-// with a limit lists the services. jsonschema-go closes every struct it
-// infers, and the SDK refuses the whole call over an unknown key before the
-// handler runs, so an agent written against Render failed on bex. Only the top
-// level opens: a nested object keeps the schema its Go type infers, as Render
-// advertises its envVars and manualEnvVars items closed, and a bex-only tool
-// keeps refusing an argument it does not declare. It records the keys each
-// entry list declares, which DropUndeclaredEnvVarKeys keeps.
-func openRenderInput[In any](t *mcp.Tool) {
+// prepareInputSchema normalizes a tool's input schema at registration time:
+//   - Required slice/pointer properties are narrowed from ["null", T] to T
+//     (w9/m797 / w31/406) so explicit null never bypasses validation.
+//   - For tools sharing a name with Render's MCP server (w5/211), the top level
+//     is left open (AdditionalProperties = nil) because Render's server checks
+//     no input schema and ignores unknown top-level keys, while nested objects
+//     keep the closed schema their Go types infer and bex-only tools keep
+//     refusing unknown arguments.
+func prepareInputSchema[In any](t *mcp.Tool) {
 	if !renderOpenTops()[t.Name] {
+		if t.InputSchema == nil {
+			if narrowed := inferredInput(t.Name, reflect.TypeFor[In](), false); narrowed != nil {
+				t.InputSchema = narrowed
+			}
+		}
 		return
 	}
 	switch schema := t.InputSchema.(type) {
 	case nil:
-		if open := openInferredInput(t.Name, reflect.TypeFor[In]()); open != nil {
+		if open := inferredInput(t.Name, reflect.TypeFor[In](), true); open != nil {
 			t.InputSchema = open
 		}
 	case *jsonschema.Schema:
@@ -146,43 +235,37 @@ func openRenderInput[In any](t *mcp.Tool) {
 	}
 }
 
-// renderEntryKeys is, per tool sharing Render's name, the keys each entry
-// list declares whose reader takes an entry by key while ignoring any other
-// key: envVars (w5/212) and manualEnvVars on approve_blueprint, whose reader
-// takes an entry's serviceType/serviceName/key/value the same unchecked way.
-var renderEntryKeys sync.Map // tool name → map[list property]declared keys
+// renderEnvVarKeys is, per tool sharing Render's name, the keys its envVars
+// entry schema declares (w5/212). Only envVars belongs here: Render's
+// validate.EnvVars (pkg/validate/params.go) reads key/value and ignores extra
+// keys, whereas approve_blueprint's manualEnvVars reader (pkg/blueprint/approve.go)
+// explicitly refuses any unsupported field.
+var renderEnvVarKeys sync.Map // tool name → []string declared envVars item keys
 
-// recordRenderEntryKeys remembers the keys each entry list declares on a tool
-// sharing Render's name.
+// recordRenderEntryKeys remembers the keys the envVars entry schema declares on
+// a tool sharing Render's name.
 func recordRenderEntryKeys(tool string, schema *jsonschema.Schema) {
-	lists := map[string][]string{}
-	for _, prop := range []string{"envVars", "manualEnvVars"} {
-		entry := schema.Properties[prop]
-		if entry == nil || entry.Items == nil {
-			continue
-		}
-		lists[prop] = slices.Collect(maps.Keys(entry.Items.Properties))
+	entry := schema.Properties["envVars"]
+	if entry == nil || entry.Items == nil {
+		return
 	}
-	if len(lists) > 0 {
-		renderEntryKeys.Store(tool, lists)
-	}
+	renderEnvVarKeys.Store(tool, slices.Collect(maps.Keys(entry.Items.Properties)))
 }
 
-// DropUndeclaredEnvVarKeys returns a call's arguments with every envVars or
-// manualEnvVars entry reduced to the keys the tool's entry schema declares,
-// and true, when the tool shares Render's name and an entry carried another
-// key; otherwise args and false. Render's server advertises its envVars (and
-// manualEnvVars) entries closed but checks no input schema, and its reader
-// (render-mcp-server pkg/validate/params.go EnvVars) takes an entry's key
-// and value and ignores the rest, so an entry with an extra key sets its
-// variable there (w5/212). The SDK refuses the whole call over that key
-// before the handler runs, and tools/list must keep advertising the closed
+// DropUndeclaredEnvVarKeys returns a call's arguments with every envVars entry
+// reduced to the keys the tool's entry schema declares, and true, when the tool
+// shares Render's name and an entry carried another key; otherwise args and
+// false. Render's server advertises its envVars entries closed but checks no
+// input schema, and its reader (render-mcp-server pkg/validate/params.go EnvVars)
+// takes an entry's key and value and ignores the rest, so an entry with an extra
+// key sets its variable there (w5/212). The SDK refuses the whole call over that
+// key before the handler runs, and tools/list must keep advertising the closed
 // entry, so the key goes before the SDK sees the call.
 // An entry that is not an object is left for the schema to refuse, which
 // renderArgumentRefusal answers in Render's words. bex's generateValue is
 // declared on the create tools' entries, so it stays.
 func DropUndeclaredEnvVarKeys(tool string, args json.RawMessage) (json.RawMessage, bool) {
-	lists, ok := renderEntryKeys.Load(tool)
+	declared, ok := renderEnvVarKeys.Load(tool)
 	if !ok {
 		return args, false
 	}
@@ -190,13 +273,7 @@ func DropUndeclaredEnvVarKeys(tool string, args json.RawMessage) (json.RawMessag
 	if json.Unmarshal(args, &top) != nil {
 		return args, false
 	}
-	dropped := false
-	for prop, declared := range lists.(map[string][]string) {
-		if dropUndeclaredListKeys(top, prop, declared) {
-			dropped = true
-		}
-	}
-	if !dropped {
+	if !dropUndeclaredListKeys(top, "envVars", declared.([]string)) {
 		return args, false
 	}
 	out, _ := json.Marshal(top) // re-encoding decoded JSON values cannot fail
@@ -236,30 +313,43 @@ func dropUndeclaredListKeys(top map[string]json.RawMessage, prop string, declare
 	return true
 }
 
-// openInputs memoizes openInferredInput per argument type, so every server a
-// process builds hands the SDK the same schema, which its SchemaCache then
-// resolves once (w5/107).
-var openInputs sync.Map // reflect.Type → *jsonschema.Schema
+type inferredInputKey struct {
+	rt   reflect.Type
+	open bool
+}
 
-// openInferredInput is the input schema the SDK would infer for an argument
-// struct, top level open; nil for any other type, which the SDK already
-// infers open.
-func openInferredInput(tool string, rt reflect.Type) *jsonschema.Schema {
+// inferredInputs memoizes inferred schemas per (argument type, open-top-level),
+// so every server a process builds hands the SDK the same schema, which its
+// SchemaCache then resolves once (w5/107).
+var inferredInputs sync.Map // inferredInputKey → *jsonschema.Schema (nil when unchanged closed)
+
+// inferredInput infers the JSON Schema for an argument struct and narrows any
+// required nullable properties. When open is true (shared Render tools), the
+// top level is opened (AdditionalProperties = nil); when open is false
+// (bex-only tools), nil is returned if narrowing changed nothing so the SDK
+// infers and caches the closed schema itself.
+func inferredInput(tool string, rt reflect.Type, open bool) *jsonschema.Schema {
 	if rt.Kind() == reflect.Pointer {
 		rt = rt.Elem()
 	}
 	if rt.Kind() != reflect.Struct {
 		return nil
 	}
-	if cached, ok := openInputs.Load(rt); ok {
+	key := inferredInputKey{rt: rt, open: open}
+	if cached, ok := inferredInputs.Load(key); ok {
 		return cached.(*jsonschema.Schema)
 	}
 	schema, err := jsonschema.ForType(rt, &jsonschema.ForOptions{})
 	if err != nil {
 		panic(fmt.Errorf("mcputil.AddTool %q: input schema: %w", tool, err)) // as mcp.AddTool fails a schema it cannot infer
 	}
-	schema.AdditionalProperties = nil
-	cached, _ := openInputs.LoadOrStore(rt, schema)
+	changed := narrowRequiredNullable(schema)
+	if open {
+		schema.AdditionalProperties = nil
+	} else if !changed {
+		schema = nil
+	}
+	cached, _ := inferredInputs.LoadOrStore(key, schema)
 	return cached.(*jsonschema.Schema)
 }
 

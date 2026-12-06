@@ -130,7 +130,11 @@ func TestPreDeployInstanceFiltersAcrossSurfaces(t *testing.T) {
 						}
 						resourceLabel = ""
 					case "MCP":
-						result, e := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{"resource": []string{resource}, "type": []string{"predeploy"}, "text": []string{"keep"}, "instance": tc.selectors, "startTime": "2026-07-05T00:00:01Z", "endTime": "2026-07-05T00:00:03Z"}})
+						args := map[string]any{"resource": []string{resource}, "type": []string{"predeploy"}, "text": []string{"keep"}, "startTime": "2026-07-05T00:00:01Z", "endTime": "2026-07-05T00:00:03Z"}
+						if tc.selectors != nil {
+							args["instance"] = tc.selectors
+						}
+						result, e := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_logs", Arguments: args})
 						if e != nil {
 							t.Fatal(e)
 						}

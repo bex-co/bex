@@ -229,6 +229,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[getMetricsArgs](
 			mcputil.PropEnum("aggregateHttpRequestCountsBy", "host", "statusCode"),
 			mcputil.PropEnum("cpuUsageAggregationMethod", "AVG", cpuAggregationMax, cpuAggregationMin),
+			mcputil.NonNullProps("resolution", "httpLatencyQuantile"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
 		var explicit []string

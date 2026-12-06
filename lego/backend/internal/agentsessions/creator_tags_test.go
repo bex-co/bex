@@ -220,8 +220,8 @@ func TestMCPSetTagsAndMine(t *testing.T) {
 	carol := newMCPClient(t, caller("carol"), svc)
 
 	res := callTool(t, alice, "alice", "set_agent_session_tags", map[string]any{"id": aliceID, "tags": nil})
-	if !res.IsError || !strings.Contains(toolText(res, 0), "tags is required") {
-		t.Fatalf("null tags = %+v %q, want a refusal", res.IsError, toolText(res, 0))
+	if !res.IsError || !strings.Contains(toolText(res, 0), `want "array"`) {
+		t.Fatalf("null tags = %+v %q, want a schema refusal", res.IsError, toolText(res, 0))
 	}
 	res = callTool(t, alice, "alice", "set_agent_session_tags", map[string]any{"id": aliceID, "tags": []string{"ci"}})
 	if res.IsError || !strings.Contains(toolText(res, 0), `"tags":["ci"]`) || !strings.Contains(toolText(res, 0), `"createdBy":"alice"`) {

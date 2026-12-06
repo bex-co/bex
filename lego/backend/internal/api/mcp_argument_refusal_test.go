@@ -64,7 +64,47 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		// updateEnvVars its own for none.
 		{"envVars entry", "update_environment_variables", map[string]any{"serviceId": "web", "envVars": []any{map[string]any{"key": 1, "value": "x"}}}, "parameter envVars is not of expected type"},
 		{"envVars string", "update_environment_variables", map[string]any{"serviceId": "web", "envVars": "A=1"}, "parameter envVars is not of expected type"},
+		{"envVars null", "update_environment_variables", map[string]any{"serviceId": "web", "envVars": nil}, "parameter envVars is not of expected type"},
 		{"envVars missing", "update_environment_variables", map[string]any{"serviceId": "web"}, "Environment variables are required"},
+		{"deploy null", "update_environment_variables", map[string]any{"serviceId": "web", "envVars": []any{map[string]any{"key": "A", "value": "1"}}, "deploy": nil}, "parameter deploy is not of expected type: bool"},
+		// Non-nullable upstream pointer/slice arguments reject explicit null in
+		// Render's exact words across all 10 shared Render tools (w9/m797 / w31/504).
+		{"list_blueprints limit null", "list_blueprints", map[string]any{"limit": nil}, "parameter limit is not of expected type: float64"},
+		{"create_blueprint branch null", "create_blueprint", map[string]any{"repoUrl": repo, "branch": nil}, "parameter branch is not of expected type: string"},
+		{"create_blueprint autoSync null", "create_blueprint", map[string]any{"repoUrl": repo, "autoSync": nil}, "parameter autoSync is not of expected type: bool"},
+		{"update_blueprint autoSync null", "update_blueprint", map[string]any{"blueprintId": "exs-1", "autoSync": nil}, "parameter autoSync is not of expected type: bool"},
+		{"approve_blueprint manualEnvVars null", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": nil}, "parameter manualEnvVars is not a valid array"},
+		{"create_postgres diskSizeGb null", "create_postgres", map[string]any{"name": "pg", "plan": "free", "diskSizeGb": nil}, "parameter diskSizeGb is not of expected type: float64"},
+		{"get_metrics metricTypes null", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": nil}, "metricTypes parameter error: parameter metricTypes is not a valid array"},
+		{"get_metrics resolution null", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "resolution": nil}, "resolution parameter error: parameter resolution is not of expected type: float64"},
+		{"get_metrics quantile null", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"http_latency"}, "httpLatencyQuantile": nil}, "httpLatencyQuantile parameter error: parameter httpLatencyQuantile is not of expected type: float64"},
+		{"list_events startTime null", "list_events", map[string]any{"serviceId": "web", "startTime": nil}, "parameter startTime is not of expected type: string"},
+		{"list_events eventTypes null", "list_events", map[string]any{"serviceId": "web", "eventTypes": nil}, "parameter eventTypes is not a valid array"},
+		{"list_logs resource null", "list_logs", map[string]any{"resource": nil}, "parameter resource is not a valid array"},
+		{"list_logs level null", "list_logs", map[string]any{"resource": []string{"web"}, "level": nil}, "parameter level is not a valid array"},
+		{"list_log_label_values resource null", "list_log_label_values", map[string]any{"label": "level", "resource": nil}, "parameter resource is not a valid array"},
+		// approve_blueprint manualEnvVars item refusals (w9/m797 / w31/505, w31/515):
+		// value-free and field-name-free sentences matching pkg/blueprint/approve.go.
+		{"manualEnvVars empty obj", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{}}}, "manualEnvVars[0].serviceType is required and must be a string"},
+		{"manualEnvVars missing value", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "a", "key": "K"}}}, "manualEnvVars[0].value is required and must be a string"},
+		{"manualEnvVars null value", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "a", "key": "K", "value": nil}}}, "manualEnvVars[0].value is required and must be a string"},
+		{"manualEnvVars int value", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "a", "key": "K", "value": 123}}}, "manualEnvVars[0].value is required and must be a string"},
+		{"manualEnvVars extra field", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "a", "key": "K", "value": "V", "extraSecretField": "x"}}}, "manualEnvVars[0] contains an unsupported field; use serviceType, serviceName, key, value"},
+		{"manualEnvVars second item extra field", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{
+			map[string]any{"serviceType": "web", "serviceName": "a", "key": "K", "value": "V"},
+			map[string]any{"serviceType": "web", "serviceName": "a", "key": "K2", "value": "V2", "sync": false},
+		}}, "manualEnvVars[1] contains an unsupported field; use serviceType, serviceName, key, value"},
+		{"manualEnvVars empty serviceType", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "", "serviceName": "a", "key": "K", "value": "V"}}}, "manualEnvVars[0].serviceType cannot be empty"},
+		{"manualEnvVars invalid serviceType", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "workflow", "serviceName": "a", "key": "K", "value": "V"}}}, "manualEnvVars[0].serviceType must be one of: web, pserv, worker, cron, buildSource"},
+		{"manualEnvVars non-object item", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{"bad"}}, "parameter manualEnvVars is not of expected type"},
+		// Fractional limit refusals on list_blueprints and list_logs (w9/m797 / w31/511).
+		{"list_blueprints fractional limit", "list_blueprints", map[string]any{"limit": 1.5}, "limit must be an integer from 1 to 100"},
+		{"list_logs fractional limit", "list_logs", map[string]any{"resource": []string{"web"}, "limit": 1.5}, "invalid limit 1.5: must be a whole number between 1 and 100"},
+		{"list_logs fractional limit no resource", "list_logs", map[string]any{"limit": 1.5}, "required parameter not present: resource"},
+		// list_services mode type/enum edge cases (mode: "" succeeds, tested below).
+		{"list mode null", "list_services", map[string]any{"mode": nil}, "parameter mode is not of expected type: string"},
+		{"list mode int", "list_services", map[string]any{"mode": 123}, "parameter mode is not of expected type: string"},
+		{"list type empty", "list_services", map[string]any{"type": ""}, `invalid type "": must be one of web_service, static_site, private_service, background_worker, cron_job`},
 		// get_metrics puts "<arg> parameter error: " in front.
 		{"metrics missing", "get_metrics", map[string]any{"resourceId": "web"}, "metricTypes parameter error: required parameter not present: metricTypes"},
 		{"metrics mistyped", "get_metrics", map[string]any{"resourceId": "web", "metricTypes": []string{"cpu_usage"}, "resolution": "60"}, "resolution parameter error: parameter resolution is not of expected type: float64"},
@@ -154,6 +194,13 @@ func TestRenderEnumRefusalsNameAPinnedEnum(t *testing.T) {
 			t.Errorf("renderReadsFirst[%s]: the pin does not require %s", tool, names[0])
 		}
 	}
+	for key := range renderNonIntegerRefusals {
+		tool, arg, _ := strings.Cut(key, ".")
+		up, ok := pin.Tool(tool)
+		if !ok || (up.ArgTypes[arg].Type != "integer" && up.ArgTypes[arg].Type != "number") {
+			t.Errorf("renderNonIntegerRefusals[%s]: pin type = %q, want integer or number", key, up.ArgTypes[arg].Type)
+		}
+	}
 	// list_services' sentence lists upstream's service types.
 	up, _ := pin.Tool("list_services")
 	got, _ := renderEnumRefusals["list_services.type"]("x")
@@ -200,5 +247,62 @@ func TestMCPResourceRefusalsLeaveRESTAlone(t *testing.T) {
 		if status != http.StatusBadRequest || body["message"] != tc.want {
 			t.Errorf("GET %s = %d %v, want 400 %q", tc.path, status, body, tc.want)
 		}
+	}
+}
+
+// TestMCPListServicesEmptyModeDefaultsToFull verifies w9/m797 (w31/505 pt. 2):
+// list_services(mode: "") returns the full service list with isError: false,
+// matching render-mcp-server pkg/service/tools.go:96-102, while tools/list
+// still advertises enum ["full", "compact"].
+func TestMCPListServicesEmptyModeDefaultsToFull(t *testing.T) {
+	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
+	cs := mcpSessionAs(t, srv, "user-1")
+
+	callText := func(args map[string]any) string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_services", Arguments: args})
+		if err != nil {
+			t.Fatalf("list_services %v: protocol error: %v", args, err)
+		}
+		if res.IsError || len(res.Content) != 1 {
+			t.Fatalf("list_services %v => isError=%v content=%+v, want full service list", args, res.IsError, res.Content)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	wantFull := callText(map[string]any{})
+	if got := callText(map[string]any{"mode": ""}); got != wantFull {
+		t.Errorf("list_services(mode: \"\") = %s, want full list %s", got, wantFull)
+	}
+	if got := callText(map[string]any{"mode": "full"}); got != wantFull {
+		t.Errorf("list_services(mode: \"full\") = %s, want full list %s", got, wantFull)
+	}
+
+	listed, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var found bool
+	for _, tool := range listed.Tools {
+		if tool.Name != "list_services" {
+			continue
+		}
+		found = true
+		raw, _ := json.Marshal(tool.InputSchema)
+		var sch struct {
+			Properties struct {
+				Mode struct {
+					Enum []string `json:"enum"`
+				} `json:"mode"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &sch); err != nil {
+			t.Fatalf("decode list_services schema: %v", err)
+		}
+		if !slices.Equal(sch.Properties.Mode.Enum, []string{"full", "compact"}) {
+			t.Errorf("list_services.mode.enum = %v, want [full compact]", sch.Properties.Mode.Enum)
+		}
+	}
+	if !found {
+		t.Fatal("list_services missing from tools/list")
 	}
 }

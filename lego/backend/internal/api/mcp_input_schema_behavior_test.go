@@ -24,18 +24,22 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 type mcpBehaviorDeployStore struct {
 	deployHookStore
+	deploys        int
 	lastClearCache bool
 }
 
 func (s *mcpBehaviorDeployStore) CreateDeploy(ctx context.Context, appID, trigger, image string, generation int64, commit store.CommitInfo, triggeredBy string, clearCache ...bool) (store.Deploy, error) {
+	s.deploys++
 	s.lastClearCache = len(clearCache) > 0 && clearCache[0]
 	return s.deployHookStore.CreateDeploy(ctx, appID, trigger, image, generation, commit, triggeredBy, clearCache...)
 }
@@ -332,5 +336,125 @@ func TestMCPCreateStaticSiteDefaultPublishPathComposed(t *testing.T) {
 				t.Errorf("serviceDetails.publishPath = %q, want %q", env.Service.ServiceDetails.PublishPath, tc.wantPublish)
 			}
 		})
+	}
+}
+
+// TestMCPRequiredNullRefusalsDoNotMutateState verifies w9/m797 (w31/406,
+// w31/504): sending explicit null to destructive replace-all tools refuses at
+// schema validation without wiping live data, update_environment_variables
+// with deploy: null refuses without triggering a deploy, and create_*.envVars:
+// null remains accepted (matching Render's pkg/validate/params.go:95).
+func TestMCPRequiredNullRefusalsDoNotMutateState(t *testing.T) {
+	web := sampleApp("web")
+	web.Labels = map[string]string{core.LabelTenant: "tea-ws"}
+	site := sampleApp("site")
+	site.Labels = map[string]string{core.LabelTenant: "tea-ws"}
+	site.Spec.Type = appv1alpha1.TypeStaticSite
+	site.Spec.Image = ""
+	site.Spec.Repo = "https://github.com/acme/site"
+	site.Spec.PublishPath = "dist"
+	site.Spec.Routes = []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/old", Destination: "/new"}}
+	site.Spec.Headers = []appv1alpha1.StaticHeader{{Path: "/*", Name: "X-Test", Value: "keep"}}
+
+	cl := fakeClient(web, site)
+	base := &core.Base{Client: cl, Namespace: "default", Workspace: fakeWorkspace{"user-1": "tea-ws"}}
+	ds := &mcpBehaviorDeployStore{}
+	srv := NewServer(base, Deps{
+		DeployStore:    ds,
+		Secrets:        newMemSecretStore(),
+		EnvGroupsStore: envgroupstest.New(),
+	})
+	cs := mcpSessionAs(t, srv, "user-1")
+
+	call := func(t *testing.T, tool string, args map[string]any) (*mcp.CallToolResult, string) {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: protocol error: %v", tool, err)
+		}
+		var sb strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				sb.WriteString(tc.Text)
+			}
+		}
+		return res, sb.String()
+	}
+
+	// Seed a web env var and an env group with a variable.
+	if res, text := call(t, "update_env_vars", map[string]any{
+		"serviceId": "web",
+		"envVars":   []map[string]any{{"key": "KEEP", "value": "v1"}},
+	}); res.IsError {
+		t.Fatalf("seed update_env_vars: %s", text)
+	}
+	res, text := call(t, "create_env_group", map[string]any{
+		"name":    "shared-grp",
+		"envVars": []map[string]any{{"key": "GRP_KEY", "value": "g1"}},
+	})
+	if res.IsError {
+		t.Fatalf("seed create_env_group: %s", text)
+	}
+	var createdGroup struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(text), &createdGroup); err != nil || createdGroup.ID == "" {
+		t.Fatalf("decode create_env_group %q: %v", text, err)
+	}
+
+	// Destructive replace-all tools must reject explicit null without wiping data.
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"update_env_vars", map[string]any{"serviceId": "web", "envVars": nil}, `want "array"`},
+		{"update_env_group_vars", map[string]any{"id": createdGroup.ID, "envVars": nil}, `want "array"`},
+		{"update_static_routes", map[string]any{"serviceId": "site", "routes": nil}, `want "array"`},
+		{"update_static_headers", map[string]any{"serviceId": "site", "headers": nil}, `want "array"`},
+		{"update_environment_variables", map[string]any{"serviceId": "web", "envVars": []map[string]any{{"key": "NEW", "value": "v2"}}, "deploy": nil}, "parameter deploy is not of expected type: bool"},
+	} {
+		res, text := call(t, tc.tool, tc.args)
+		if !res.IsError || !strings.Contains(text, tc.want) {
+			t.Errorf("%s(null) => isError=%v text=%q, want error containing %q", tc.tool, res.IsError, text, tc.want)
+		}
+	}
+
+	// Verify none of the seeded state was wiped and no deploy was triggered.
+	if res, text := call(t, "get_env_var", map[string]any{"serviceId": "web", "key": "KEEP"}); res.IsError || !strings.Contains(text, `"v1"`) {
+		t.Errorf("web KEEP env var after null calls = isError=%v %s, want v1 preserved", res.IsError, text)
+	}
+	if res, text := call(t, "get_env_var", map[string]any{"serviceId": "web", "key": "NEW"}); !res.IsError {
+		t.Errorf("update_environment_variables(deploy: null) unexpectedly wrote NEW: %s", text)
+	}
+	if ds.deploys != 0 {
+		t.Errorf("deploys triggered = %d, want 0", ds.deploys)
+	}
+	if res, text := call(t, "get_env_group", map[string]any{"id": createdGroup.ID}); res.IsError || !strings.Contains(text, `"GRP_KEY"`) {
+		t.Errorf("env group after null update_env_group_vars = isError=%v %s, want GRP_KEY preserved", res.IsError, text)
+	}
+	var gotSite appv1alpha1.App
+	if err := cl.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: "site"}, &gotSite); err != nil {
+		t.Fatalf("get site: %v", err)
+	}
+	if len(gotSite.Spec.Routes) != 1 || gotSite.Spec.Routes[0].Source != "/old" {
+		t.Errorf("site routes after null update_static_routes = %+v, want /old preserved", gotSite.Spec.Routes)
+	}
+	if len(gotSite.Spec.Headers) != 1 || gotSite.Spec.Headers[0].Name != "X-Test" {
+		t.Errorf("site headers after null update_static_headers = %+v, want X-Test preserved", gotSite.Spec.Headers)
+	}
+
+	// create_*.envVars: null stays accepted per upstream pkg/validate/params.go:95.
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"create_web_service", map[string]any{"name": "null-env-web", "runtime": "image", "image": "nginx:alpine", "envVars": nil, "dryRun": true}},
+		{"create_static_site", map[string]any{"name": "null-env-site", "repo": "https://github.com/acme/site", "publishPath": "dist", "envVars": nil, "dryRun": true}},
+		{"create_cron_job", map[string]any{"name": "null-env-cron", "runtime": "image", "image": "busybox:1.36", "schedule": "0 * * * *", "envVars": nil, "dryRun": true}},
+	} {
+		if res, text := call(t, tc.tool, tc.args); res.IsError {
+			t.Errorf("%s(envVars: null) failed: %s", tc.tool, text)
+		}
 	}
 }

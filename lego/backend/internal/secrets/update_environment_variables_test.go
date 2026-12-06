@@ -175,6 +175,7 @@ func TestUpdateEnvironmentVariablesRefusesOffContractInput(t *testing.T) {
 		"value is required":              {"serviceId": "web", "envVars": []map[string]any{{"key": "A"}}},
 		"envVars is required":            {"serviceId": "web"},
 		"envVars may not be null":        {"serviceId": "web", "envVars": nil},
+		"deploy may not be null":         {"serviceId": "web", "envVars": vars("A", "1"), "deploy": nil},
 		"unknown item fields are denied": {"serviceId": "web", "envVars": []map[string]any{{"key": "A", "value": "1", "extra": "x"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -187,20 +188,6 @@ func TestUpdateEnvironmentVariablesRefusesOffContractInput(t *testing.T) {
 				t.Fatalf("refused call still wrote: rebuilds=%d env=%v", r.rebuilds, r.store.m[envPath("web")])
 			}
 		})
-	}
-}
-
-// TestUpdateEnvironmentVariablesNullAnswersRendersSentence (w5/207): envVars
-// null is refused with Render's updateEnvVars sentence alone, with no
-// "bad request: " in front (render-mcp-server pkg/service/tools.go).
-func TestUpdateEnvironmentVariablesNullAnswersRendersSentence(t *testing.T) {
-	r := newRenderEnvService(t, map[string]string{"KEEP": "k"}, nil)
-	res, err := r.call(t, map[string]any{"serviceId": "web", "envVars": nil})
-	if err != nil || !res.IsError {
-		t.Fatalf("envVars null: err=%v result=%+v, want a tool error", err, res)
-	}
-	if got, want := toolText(res), "Environment variables are required"; got != want {
-		t.Fatalf("envVars null = %q, want Render's %q", got, want)
 	}
 }
 

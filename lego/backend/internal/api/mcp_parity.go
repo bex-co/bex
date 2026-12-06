@@ -150,7 +150,15 @@ const mcpWorkflowsNonGoal = "Render Workflows are a recorded non-goal (.pm/DO_NO
 // mcpAcceptedTypeDivergences records each "tool.arg" whose bex JSON type
 // deliberately differs from upstream's, with the reason (w5/m145). A type
 // mismatch not listed here fails TestMCPArgumentTypesMatchUpstream.
-var mcpAcceptedTypeDivergences = map[string]string{}
+var mcpAcceptedTypeDivergences = map[string]string{
+	// Upstream render-oss/render-mcp-server@b9c331b pkg/validate/params.go:88-95
+	// (EnvVars) checks `if envVarsRaw, ok := ...; ok && envVarsRaw != nil`, so
+	// explicit `envVars: null` is accepted as an empty list on these three create
+	// tools; keeping ["null", "array"] preserves that runtime compatibility (w9/m797).
+	"create_web_service.envVars": "upstream pkg/validate/params.go:95 treats explicit envVars: null as empty; keeping nullable array preserves compatibility",
+	"create_static_site.envVars": "upstream pkg/validate/params.go:95 treats explicit envVars: null as empty; keeping nullable array preserves compatibility",
+	"create_cron_job.envVars":    "upstream pkg/validate/params.go:95 treats explicit envVars: null as empty; keeping nullable array preserves compatibility",
+}
 
 // mcpAcceptedEnumDivergences records each "tool.arg" whose bex JSON Schema enum
 // deliberately omits a pinned upstream value or omits "enum" altogether, with
@@ -209,9 +217,10 @@ func mcpAnnotationMismatches(got *mcp.ToolAnnotations, up renderMCPTool) []strin
 
 // mcpArgTypeMismatches lists the upstream arguments bex accepts in a JSON type
 // upstream does not send, including arguments where bex emits an untyped {}
-// schema while upstream declares a type (w5/m600). An integer satisfies a
-// number; an argument upstream leaves untyped, or bex does not accept at all
-// (classifyMCPTool's concern), is skipped.
+// schema or a nullable ["null", T] union while upstream declares a non-null
+// type (w5/m600, w9/m797). An integer satisfies a number; an argument upstream
+// leaves untyped, or bex does not accept at all (classifyMCPTool's concern),
+// is skipped.
 func mcpArgTypeMismatches(bexTypes map[string][]string, up renderMCPTool) []string {
 	var out []string
 	for arg, want := range up.ArgTypes {
@@ -219,7 +228,7 @@ func mcpArgTypeMismatches(bexTypes map[string][]string, up renderMCPTool) []stri
 		if !ok || want.Type == "" {
 			continue
 		}
-		if len(have) == 0 {
+		if len(have) == 0 || (want.Type != "null" && slices.Contains(have, "null")) {
 			out = append(out, arg)
 			continue
 		}

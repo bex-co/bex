@@ -492,13 +492,13 @@ func TestMCPArgumentTypesMatchUpstream(t *testing.T) {
 
 func TestMCPArgTypeCompatibility(t *testing.T) {
 	up := renderMCPTool{ArgTypes: map[string]renderMCPArgType{
-		"flag": {Type: "boolean"}, "n": {Type: "number"}, "s": {Type: "string"}, "untyped": {}, "empty": {Type: "number"},
+		"flag": {Type: "boolean"}, "n": {Type: "number"}, "nullable": {Type: "integer"}, "s": {Type: "string"}, "untyped": {}, "empty": {Type: "number"},
 	}}
 	got := mcpArgTypeMismatches(map[string][]string{
-		"flag": {"string"}, "n": {"null", "integer"}, "s": {"string"}, "untyped": {"object"}, "empty": nil,
+		"flag": {"string"}, "n": {"integer"}, "nullable": {"null", "integer"}, "s": {"string"}, "untyped": {"object"}, "empty": nil,
 	}, up)
-	if !slices.Equal(got, []string{"empty", "flag"}) {
-		t.Errorf("mismatches = %v, want [empty flag] (an integer is a number; an untyped upstream arg is unconstrained; an empty bex type mismatches a typed upstream arg)", got)
+	if !slices.Equal(got, []string{"empty", "flag", "nullable"}) {
+		t.Errorf("mismatches = %v, want [empty flag nullable] (an integer is a number; a nullable union mismatches a non-null upstream arg; an untyped upstream arg is unconstrained; an empty bex type mismatches a typed upstream arg)", got)
 	}
 	// Union schemas using type array, anyOf, or oneOf all extract their member types.
 	if types := jsonSchemaTypes(json.RawMessage(`{"type":["boolean","string"]}`)); !slices.Equal(types, []string{"boolean", "string"}) {

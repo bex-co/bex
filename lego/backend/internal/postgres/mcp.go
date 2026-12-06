@@ -153,6 +153,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("plan", mcpPostgresPlans...),
 			mcputil.PropEnum("region", resourcemeta.RenderRegions...),
 			mcputil.PropTypes("version", "number", "string"),
+			mcputil.NonNullProps("diskSizeGb"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		version, err := mcputil.NumberOrString("version", in.Version)

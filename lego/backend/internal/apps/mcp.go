@@ -1296,6 +1296,9 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 			"A cursor does not guarantee another page has results; an empty page ends the list. " +
 			"Blueprint status describes syncing, not service health or approval of the latest plan. Tracks Render's MCP tool.",
 		Annotations: mcputil.ReadOnlyAnnotations(),
+		InputSchema: mcputil.InputSchema[listBlueprintsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBlueprintsArgs) (*mcp.CallToolResult, any, error) {
 		page, err := s.listApprovedBlueprints(ctx, in)
 		if err != nil {

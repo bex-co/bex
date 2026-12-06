@@ -1,17 +1,17 @@
 # w9 · m797 — Shared Render MCP schema & argument-refusal parity
 
-**Worker:** worker9 **Goal:** eliminate silent data-loss wipes and unintended deploys on explicit `null` across MCP schemas, restore Render's `approve_blueprint.manualEnvVars` schema and field-name-free refusals (reverting `#369`'s silent stripping), accept `list_services(mode: "")` as `"full"`, and answer Render's sentences for fractional `limit` on `list_blueprints` and `list_logs`. **Status:** todo
+**Worker:** worker9 **Goal:** eliminate silent data-loss wipes and unintended deploys on explicit `null` across MCP schemas, restore Render's `approve_blueprint.manualEnvVars` schema and field-name-free refusals (reverting `#369`'s silent stripping), accept `list_services(mode: "")` as `"full"`, and answer Render's sentences for fractional `limit` on `list_blueprints` and `list_logs`. **Status:** todo (t001–t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Narrow required nullable MCP properties and 35 non-required upstream Render pointer/slice properties, and tighten `mcpArgTypeMismatches` (`w31/406`, `w31/504`) | 45m | — |
-| [t002](t002.md) | Revert `#369` silent stripping on `approve_blueprint.manualEnvVars`, add dedicated input schema, and map item refusals to Render's field-name-free sentences (`w31/515`, `w31/505` pt. 1) | 40m | t001 |
-| [t003](t003.md) | Accept `list_services(mode: "")` as default `"full"` and return Render's sentences for fractional `limit` on `list_blueprints` and `list_logs` (`w31/505` pt. 2, `w31/511`) | 30m | t001 |
-| [t004](t004.md) | Render parity | 25m | t002, t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004 |
+| [t001](done/t001.md) | Narrow required nullable MCP properties and 35 non-required upstream Render pointer/slice properties, and tighten `mcpArgTypeMismatches` (`w31/406`, `w31/504`) — **DONE** | 45m | — |
+| [t002](done/t002.md) | Revert `#369` silent stripping on `approve_blueprint.manualEnvVars`, add dedicated input schema, and map item refusals to Render's field-name-free sentences (`w31/515`, `w31/505` pt. 1) — **DONE** | 40m | t001 |
+| [t003](done/t003.md) | Accept `list_services(mode: "")` as default `"full"` and return Render's sentences for fractional `limit` on `list_blueprints` and `list_logs` (`w31/505` pt. 2, `w31/511`) — **DONE** | 30m | t001 |
+| [t004](done/t004.md) | Render parity — **DONE** | 25m | t002, t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004 |
 | [t007](t007.md) | Closeout | 10m | t005, t006 |
 
 Total: **7 tasks, about 3h15m**.

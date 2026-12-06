@@ -143,8 +143,8 @@ func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
 				t.Errorf("%s envVars items: additionalProperties = %q, want false, as upstream advertises", tool.Name, got)
 			}
 		}
-		// The manualEnvVars twin: approve_blueprint's entries stay closed
-		// while the call drops an undeclared key the same way.
+		// approve_blueprint's manualEnvVars items stay closed and reject any
+		// unsupported key with Render's field-name-free sentence (w9/m797).
 		if _, ok := up.ArgTypes["manualEnvVars"]; ok {
 			manualEnvVarTools++
 			if got := string(schema.Properties.ManualEnvVars.Items.AdditionalProperties); got != "false" {
@@ -264,14 +264,14 @@ func TestMCPRenderEnvVarEntriesIgnoreAnUndeclaredKey(t *testing.T) {
 	})
 }
 
-// TestMCPRenderManualEnvVarsIgnoreAnUndeclaredKey is the manualEnvVars twin
-// of TestMCPRenderEnvVarEntriesIgnoreAnUndeclaredKey: approve_blueprint
-// shares Render's name, and Render's server checks no input schema, so a
-// manualEnvVars entry carrying a key the entry schema does not declare still
-// reaches its reader, which takes the entry's serviceType/serviceName/key/
-// value and ignores the rest. The whole call must answer exactly what the
-// clean entry answers — never the SDK's schema refusal.
-func TestMCPRenderManualEnvVarsIgnoreAnUndeclaredKey(t *testing.T) {
+// TestMCPApproveBlueprintManualEnvVarsRefusesUnsupportedKey is w9/m797
+// (w31/515, w31/505): unlike envVars (w5/212), Render's approve_blueprint
+// (pkg/blueprint/approve.go:40-46) explicitly rejects any key outside
+// {serviceType, serviceName, key, value} before calling REST, answering
+// `manualEnvVars[i] contains an unsupported field; use serviceType, serviceName, key, value`
+// without echoing the supplied field name or value, and without calling
+// ApproveBlueprint.
+func TestMCPApproveBlueprintManualEnvVarsRefusesUnsupportedKey(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{})
 	cs := mcpSessionAs(t, srv, "user-1")
 	answer := func(t *testing.T, args map[string]any) (bool, string) {
@@ -297,8 +297,22 @@ func TestMCPRenderManualEnvVarsIgnoreAnUndeclaredKey(t *testing.T) {
 	if !cleanErr {
 		t.Fatalf("approve_blueprint clean entry => success %q, want the verb's refusal for a bogus blueprint", cleanText)
 	}
-	dirtyErr, dirtyText := answer(t, map[string]any{"blueprintId": "exs-bogus", "manualEnvVars": []any{entry(map[string]any{"sync": false})}})
-	if !dirtyErr || dirtyText != cleanText {
-		t.Fatalf("approve_blueprint entry with sync => isError=%v %q, want exactly the clean entry's answer isError=%v %q", dirtyErr, dirtyText, cleanErr, cleanText)
+	const want = "manualEnvVars[0] contains an unsupported field; use serviceType, serviceName, key, value"
+	for _, extra := range []map[string]any{
+		{"sync": false},
+		{"extraSecretField": "top-secret-val"},
+	} {
+		dirtyErr, dirtyText := answer(t, map[string]any{"blueprintId": "exs-bogus", "manualEnvVars": []any{entry(extra)}})
+		if !dirtyErr || dirtyText != want {
+			t.Errorf("approve_blueprint extra=%v => isError=%v %q, want %q", extra, dirtyErr, dirtyText, want)
+		}
+		if dirtyText == cleanText {
+			t.Errorf("approve_blueprint extra=%v reached ApproveBlueprint (%q) instead of refusing at validation", extra, dirtyText)
+		}
+		for k := range extra {
+			if strings.Contains(dirtyText, k) {
+				t.Errorf("approve_blueprint extra=%v echoed caller field name %q in %q", extra, k, dirtyText)
+			}
+		}
 	}
 }
