@@ -69,7 +69,7 @@ The last recorded Network-card drift — Host / Path filters — is closed. The 
 | Was drift | Now |
 | --- | --- |
 | Host network filter | ✅ Card-header **Host dropdown**, discovered via the logs `logLabelValues(label:"host")` read (host resolves from the App's own URLs, so the dropdown populates even with no store). A host-filtered `http_requests`/`http_latency` read is served from Loki (`sum(count_over_time(... \| json \| request_host=… [step]))` / `quantile_over_time(… \| unwrap latency_ns …)/1e9`), so the requests + response-time series change to the filtered subset. |
-| Path network filter | ✅ Card-header **free-text Path input** (committed on Enter/blur, clearable). `path` is a high-cardinality line field, not a discoverable Loki label — its value becomes the Loki `request_path` line filter (exact match, or `*` wildcard regex since w34/m587; backend path suggestions are served by `GET /v1/metrics/filters/path` and GraphQL `metricsPathFilterSuggestions` below). |
+| Path network filter | ✅ Card-header **free-text Path input** (committed on Enter/blur, clearable). `path` is a high-cardinality line field, not a discoverable Loki label — its value becomes the Loki `request_path` line filter (exact match, or `*` wildcard regex since w34-routine/m587; backend path suggestions are served by `GET /v1/metrics/filters/path` and GraphQL `metricsPathFilterSuggestions` below). |
 | Store-gated honest state | ✅ Host/Path apply only to `http_requests`/`http_latency` (bandwidth + host/path → named 400). With no `BEX_LOKI_URL`, a host/path-filtered read returns `ErrLogStoreUnavailable` (503) and the two sections render an explicit "Host and Path filters need the log store" state — **never** a silently-unfiltered chart (the Logs-tab 503 pattern). |
 
 ### Cross-surface parity verdicts (t007)
@@ -245,11 +245,11 @@ Read without sign-in from Render's public dashboard bundle on 2026-11-23 (`index
 - **Items.** **Filter to instance** / **Reset instance filter** (toggles the card's Instances filter), **SSH into instance** (`target="_blank"` link to `${servicePath}/shell/${slug}` when the instance is in `useServerInstances`, else disabled with the log row's tooltip _"You can only SSH into running instances. This one is not available."_), **View instance logs** (`target="_blank"` link to `${servicePath}/logs` filtered to that instance), and **Copy instance ID** (copies `${serviceId}-${slug}`).
 - **bex (w4/717).** Matches the card on Memory and CPU charts (`ChartInstanceMenu` on clicking/pressing Enter on a chart series, plus `ChartInstanceLegendTrigger` on each multi-series legend entry for keyboard and touch reachability). **SSH into instance** follows the Logs tab's exact eligibility and running-instance rules (`Boolean(service.sshAddress)` and `useServiceInstances` → `/services/${serviceId}/shell/${suffix}`, the last segment of the instance's id, w1/m691; disabled with the same tooltip for a stopped instance; omitted when the service's Shell cannot open). One small extension over Render: clicking a single charted instance's Memory or CPU line also opens the card (with **Filter to instance** omitted while only one instance exists), rather than hiding the card until two instances appear in the window.
 
-## Path suggestions and wildcard path matching (w34/m587, 2026-11-23)
+## Path suggestions and wildcard path matching (w34-routine/m587, 2026-11-23)
 
 Render's pinned OpenAPI spec (`list-path-filter-values`, `GET /metrics/filters/path`) states that _"The path suggestions are based on the most recent 5000 log lines as filtered by the provided filters"_ and illustrates wildcard path syntax (`"/user/*"`).
 
-## Application and HTTP filter discovery (w34/m588, 2026-11-23)
+## Application and HTTP filter discovery (w34-routine/m588, 2026-11-23)
 
 Render's pinned OpenAPI spec declares `list-application-filter-values` (`GET /metrics/filters/application`) and `list-http-filter-values` (`GET /metrics/filters/http`) with repeatable `resource`/`service`, `startTime`/`endTime`, and (for HTTP) repeatable `host` and `statusCode` parameters, returning `[{filter, values}]` (`instance` for application; `statusCode` and `host` for HTTP). bex serves both endpoints and GraphQL `metricsFilters` through the shared `metrics.Service.MetricsFilters` verb over `[start, end]` (default `now-1h..now`, clamped to plan retention and App creation):
 

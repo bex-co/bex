@@ -312,6 +312,12 @@ class BoardValidateTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn(".pm/w1/m5/README.md:3 -> ../../docs/ADR018/services-lifecycle.md", out)
 
+    def test_named_workstream_suffix_is_validated(self):
+        board = self.board({".pm/w34-routine/m50/t001.md": "---\nid: w34-routine/m50/t001\n---\n"})
+        self.assertGreen(board)
+        board.write({".pm/w34-routine/m50/t002.md": "---\nid: w34/m50/t002\n---\n"})
+        self.assertRed(board, ".pm/w34-routine/m50/t002.md has id: w34/m50/t002, want w34-routine/m50/t002")
+
     def test_the_repositorys_own_board_passes(self):
         done = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(REPO), "--head", "HEAD"],

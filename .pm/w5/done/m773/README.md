@@ -66,14 +66,14 @@ Every surface agrees, and with #291's `resume_service` (`render-oss/render-mcp-s
 Gaps recorded with an owner:
 
 - w5/203: after a failed resume deploy, the feed keeps the resume's `suspender_removed` while the service still lists the user's suspender.
-- Open since the shipped commit: w31/486, where a Resume made before the reconciler ends a deploy a Suspend ended lifts the suspension at once, and w31/487, where a resume clears a crash-loop or billing hold when it opens its deploy rather than when it goes live.
+- Open since the shipped commit: w34-routine/486, where a Resume made before the reconciler ends a deploy a Suspend ended lifts the suspension at once, and w34-routine/487, where a resume clears a crash-loop or billing hold when it opens its deploy rather than when it goes live.
 
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w5` (2026-12-04, service suspend & resume, item 1), verified the same day against `render-oss/render-mcp-server@e293e857` (#291, 2026-12-03): `resume_service`'s description (`pkg/service/tools.go`), the `resume_started` message (`pkg/service/repo.go`) and the commit message, which says the API behavior was read from Render's API source at `f9b84d6ff5`, not observed live. bex: `deploys.Service.ResumeRelease` (`lego/backend/internal/deploys/rollback_config.go:335-403`, wired at `lego/backend/internal/api/server.go:1343`) re-releases the serving release "so nothing builds and saved changes wait for the next deploy", and opens one for a Free web service too; [ADR018's Suspend / Resume row](../../../../docs/ADR018/services-lifecycle.md) records that as bex's choice "where Render is unverified" (w3/m643).
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): customer-facing behavior matches render.com, and an earlier choice is amended once Render's behavior is known.
 - **Expected outcome:** a user who pushes a fix while a service is suspended gets it on resume, as on Render; a Free web service is back at once; an agent that follows Render's advice ("follow it with list_deploys") finds the deploy.
-- **Why now:** the ledger's only reason for the divergence ("Render unverified") went away on 2026-12-03. The resume half of [w31/074](../../../w31/074.md) (stale image digest after a resume) stops applying once this ships; its restart half stays with w31/074.
+- **Why now:** the ledger's only reason for the divergence ("Render unverified") went away on 2026-12-03. The resume half of [w34-routine/074](../../../w34-routine/074.md) (stale image digest after a resume) stops applying once this ships; its restart half stays with w34-routine/074.
 - **Recommendations recorded (not user decisions):** Render does not say what happens when the resume's deploy fails: the tasks keep the service suspended with the failed deploy shown, the literal reading of "not serving again until that deploy is live". Render's text names only Git-built services: an image-backed service taking the new-deploy path is the proposal's reading of "most services come back through a new deploy". Both rest on ADR008 Render parity first and are recorded in ADR018 by t001 as bex's choices where Render is silent.
 - **Render parity:** included (t008): the change touches REST, GraphQL, MCP and the dashboard.
 

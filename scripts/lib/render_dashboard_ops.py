@@ -108,7 +108,7 @@ FLAG = re.compile(r"[a-z0-9][a-z0-9_-]*[a-z0-9]")
 # keeps the name but no longer evaluates flags fails instead of passing empty.
 FLAG_CHUNKS = (("featureflags", "featureFlags"), ("frontendFlag", "allFrontendFlags"))
 LEDGER_DISPOSITIONS = ("matched", "partial", "gap", "non-goal", "n/a", "flagged")
-BOARD_ITEM = re.compile(r"\bw\d+/(?:m\d+|\d{3})\b")
+BOARD_ITEM = re.compile(r"\bw\d+(?:-[a-z0-9]+)*/(?:m\d+|\d{3})\b")
 PLACEHOLDER = re.compile(r"[\W_]*(?:unknown|todo|tbd|unowned|n/?a)?[\W_]*", re.I)
 
 

@@ -53,7 +53,7 @@ Verified 2026-12-04 on main `75296f6e15`.
 These follow w1/m756, which decided how a deploy's trigger person is exposed. The canceler reuses that path; a second resolver is not added.
 
 - **A scoped key reads the person only with View workspace members.** `Deploy.canceledBy` is `null` without it, as `triggerDetails.user` is. The event's reason follows the events feed's own mode. Either way the email never reaches a caller who cannot read members, and backend tests prove it on every operation that returns a deploy and on the event (DoD 3).
-- **An API key's cancel names nobody**, as an API key's deploy does: the row stores the key's client as the subject, which has no user id, so `canceledBy` is `null` and, as Render's mapper does with no person, the Notices have no cancel entry. `canceledWithApiKey` is still recorded and served, so the "via API" form appears as soon as a key's cancel resolves to a person. Naming a key's creator is a privacy decision w1/221 owns for the trigger ("Decide first", ADR018 § Avatars); when it lands, the same resolver names the creator for both the trigger and the cancel. Never serve a key's raw client id as a user id (w31/142).
+- **An API key's cancel names nobody**, as an API key's deploy does: the row stores the key's client as the subject, which has no user id, so `canceledBy` is `null` and, as Render's mapper does with no person, the Notices have no cancel entry. `canceledWithApiKey` is still recorded and served, so the "via API" form appears as soon as a key's cancel resolves to a person. Naming a key's creator is a privacy decision w1/221 owns for the trigger ("Decide first", ADR018 § Avatars); when it lands, the same resolver names the creator for both the trigger and the cancel. Never serve a key's raw client id as a user id (w34-routine/142).
 - **A former member still shows with their email**, resolved from the stored subject as the trigger is, with their own `avatarDownload`, else their Gravatar or monogram (w1/m648).
 - **The dashboard adds no read** that reveals membership: the canceler comes on the deploy's own read.
 
@@ -69,7 +69,7 @@ These follow w1/m756, which decided how a deploy's trigger person is exposed. Th
 - **Expected outcome:** a member who opens a deploy someone canceled sees who did it, as on Render, and a teammate sees that it was them.
 - **Why now:** w1/m756 just built the resolver, the scoped-key rule and the "by you" pattern this needs, so the canceler reuses them instead of growing its own. Every cancel until this ships is lost for good, since the row does not record it.
 - **Render parity task included:** the milestone changes GraphQL and the dashboard. Render's public REST deploy, its `deploy_ended` reason and its MCP server carry no canceler, so t006 checks that REST and MCP did not gain one.
-- **Not duplicated (checked 2026-12-04 across every workstream, open, blocked and done):** w1/221 names an API key's creator on the trigger and mentions this cancel; w31/142 is the raw client id that API-key rows record; w31/454 is the cron runs' canceler withheld from scoped keys. None records a deploy's canceler.
+- **Not duplicated (checked 2026-12-04 across every workstream, open, blocked and done):** w1/221 names an API key's creator on the trigger and mentions this cancel; w34-routine/142 is the raw client id that API-key rows record; w34-routine/454 is the cron runs' canceler withheld from scoped keys. None records a deploy's canceler.
 
 ## Unblock (2026-12-04, pin `3c628aa47aea`)
 

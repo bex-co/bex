@@ -29,7 +29,7 @@
 - **Recommendation, not a user decision:** order plans by monthly price (t001), since Render does not define tier.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR009's recovery section.
 - **Expected outcome:** a restore can no longer land on a smaller plan than its source, and a dashboard user can choose a bigger plan or another environment as on Render.
-- **Why now:** w31/313's live repro shows the API already creates `free` copies of paid databases; m731 touches the same recovery flow, so both land on one fresh understanding of it.
+- **Why now:** w34-routine/313's live repro shows the API already creates `free` copies of paid databases; m731 touches the same recovery flow, so both land on one fresh understanding of it.
 - **Render parity:** included — the recovery verb on REST, GraphQL and MCP, and the dashboard's restore dialog.
 
 ## Unblocked 2026-12-01 (`/loopx w6`)

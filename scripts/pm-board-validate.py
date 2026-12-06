@@ -66,12 +66,13 @@ import urllib.parse
 
 import pm_gates
 
-MILESTONE_DIR = re.compile(r"^\.pm/(w\d+)/(?:(?:done|blocked)/)?(m\d+)/")
+WORKSTREAM_RE = r"w\d+(?:-[a-z0-9]+)*"
+MILESTONE_DIR = re.compile(rf"^\.pm/({WORKSTREAM_RE})/(?:(?:done|blocked)/)?(m\d+)/")
 # An open or blocked task: directly under wN/mN/ or wN/blocked/mN/, never under done/.
-OPEN_TASK = re.compile(r"^\.pm/(w\d+)/(?:blocked/)?(m\d+)/(t\d+)\.md$")
-OPEN_MILESTONE_README = re.compile(r"^\.pm/w\d+/m\d+/README\.md$")
+OPEN_TASK = re.compile(rf"^\.pm/({WORKSTREAM_RE})/(?:blocked/)?(m\d+)/(t\d+)\.md$")
+OPEN_MILESTONE_README = re.compile(rf"^\.pm/{WORKSTREAM_RE}/m\d+/README\.md$")
 ID_LINE = re.compile(r"""^id:\s*["']?([^\s"'#]+)["']?\s*(?:#.*)?$""")
-WORKSTREAM_README = re.compile(r"^\.pm/w\d+/README\.md$")
+WORKSTREAM_README = re.compile(rf"^\.pm/{WORKSTREAM_RE}/README\.md$")
 FENCE_OPEN = re.compile(r"^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$")
 FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,}) *$")
 INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)*?\1")

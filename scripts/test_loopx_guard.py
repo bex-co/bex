@@ -290,6 +290,17 @@ class GuardTest(GuardFixture):
         self.run_guard("start", "w5", session=A)
         self.assertEqual(self.marks(), [A])
 
+    def test_named_workstream_suffix_is_accepted_and_invalid_rejected(self) -> None:
+        self.board("w34-routine", notes=["015.md"])
+        self.task("w34-routine/m10/t001.md", depends_on=["w34-routine/015"])
+        start = self.run_guard("start", "w34-routine", "--no-listen", session=A)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        stop = self.stop(A)
+        self.assertIn("w34-routine/015.md", stop["reason"])
+        self.assertEqual(self.run_guard("dispatch", "w34-routine/015.md", session=A).returncode, 0)
+        self.assertEqual(self.run_guard("start", "w34-", session=B).returncode, 2)
+        self.assertEqual(self.run_guard("start", "w34-Bad", session=B).returncode, 2)
+
 
 class DependencyTest(GuardFixture):
     """A milestone whose tasks all wait on unfinished work is not actionable."""

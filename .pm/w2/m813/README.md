@@ -7,7 +7,7 @@
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [t001](t001.md) | Populate `ProjectView.EnvironmentIDs` and expose `environmentIds` consistently across MCP `create_project`/`get_project`/`list_projects`/`update_project` and GraphQL `Project` (`w31/058`) | 1h | — |
-| [t002](t002.md) | Add `WithDeferredAllowedWriteAudit` and no-op short-circuits to `projects.Service`, `environments.Service`, and `envgroups.Service` mutations so refused/unchanged calls never bump `updatedAt` or emit bogus `"status": "success"` audit rows (`w31/137`, project/env/envgroup halves of `w31/122`) | 1h | — |
+| [t002](t002.md) | Add `WithDeferredAllowedWriteAudit` and no-op short-circuits to `projects.Service`, `environments.Service`, and `envgroups.Service` mutations so refused/unchanged calls never bump `updatedAt` or emit bogus `"status": "success"` audit rows (`w31/137`, project/env/envgroup halves of `w34-routine/122`) | 1h | — |
 | [t003](t003.md) | Accept `environmentId: null` on MCP `set_sandbox_group_environment` (`*string`) and enforce `RequireKeyGrant(ctx, core.KeyProjectsView)` in `projects.Service.{ProjectLogResources,ProjectScopeResources}` (`w31/023`, `w31/253`) | 45m | — |
 | [t004](t004.md) | Render parity | 25m | t001, t002, t003 |
 | [t005](t005.md) | Simplify | 20m | t004 |
@@ -26,7 +26,7 @@ Total: **7 tasks, about 4h10m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w2` (2026-12-06), verified at `HEAD` `d446abdd13`; promotes and absorbs [w31/023](../../w31/done/023.md), [w31/058](../../w31/done/058.md), [w31/137](../../w31/done/137.md), and [w31/253](../../w31/done/253.md), and covers the `projects`/`environments`/`envgroups` portions of [w31/122](../../w31/122.md) (which remains open for `members.Service.{RevokeInvite,ResendInvite}`).
+- **Source:** `/pm-brainstorm one aspect of render parity to w2` (2026-12-06), verified at `HEAD` `d446abdd13`; promotes and absorbs [w31/023](../../w31/done/023.md), [w31/058](../../w31/done/058.md), [w31/137](../../w31/done/137.md), and [w31/253](../../w31/done/253.md), and covers the `projects`/`environments`/`envgroups` portions of [w34-routine/122](../../w34-routine/122.md) (which remains open for `members.Service.{RevokeInvite,ResendInvite}`).
 - **Goal linkage:** ADR008 § Render parity first ([docs/ADR018/deployment-sources-iac.md](../../../docs/ADR018/deployment-sources-iac.md) § Projects & environments) and ADR006 "one Core, three adapters" ([docs/ADR006-bex-api.md](../../../docs/ADR006-bex-api.md)).
 - **Expected outcome:** Project reads carry `environmentIds` uniformly across REST, GraphQL, and MCP; audit logs and `updatedAt` stay accurate on refused/no-op calls; sandbox groups ungroup over MCP with `null`; and project-scoped observability lookups enforce `KeyProjectsView`.
 - **Why now:** All five drifts are verified live at `d446abdd13`, forcing extra MCP round trips after `create_project(environmentName)`, breaking `set_sandbox_group_environment(null)`, and polluting workspace audit logs.

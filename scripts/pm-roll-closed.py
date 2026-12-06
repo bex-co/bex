@@ -281,8 +281,8 @@ def main() -> int:
     parser.add_argument("--max-bytes", type=int, default=256 * 1024)
     parser.add_argument("--date", default=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"))
     args = parser.parse_args()
-    if not re.fullmatch(r"w\d+", args.workstream):
-        print(f"pm-roll-closed: {args.workstream!r} is not a workstream like w4", file=sys.stderr)
+    if not re.fullmatch(r"w\d+(?:-[a-z0-9]+)*", args.workstream):
+        print(f"pm-roll-closed: {args.workstream!r} is not a workstream like w4 or w34-routine", file=sys.stderr)
         return 2
     if args.max_bytes < 1024:
         print("pm-roll-closed: --max-bytes must be at least 1024", file=sys.stderr)

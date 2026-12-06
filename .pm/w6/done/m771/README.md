@@ -61,7 +61,7 @@ Every surface reads the same lines in the same order and bytes, as above, and th
 - **w6/225:** a direct publish's two narrated lines carry the row's start instant, where Render's checkout follows the clone by 0.5–12 s.
 - **w6/226:** bex's own `==> Build queued` still precedes `Cloning from` on every Git deploy; none of the 156 public issues that hold both phrases pairs a Render `==> Cloning from` with it.
 
-`docs/ADR018/logs.md` (Build logs) and `docs/render-artifacts/live-deploy-following.md` § The clone lines record the production check and name the follow-ups. Related, filed elsewhere before this walk: w31/489 (a Blueprint source switch or a build-source link leaves a stale `github_repo_id`, which since this milestone reads as a lost grant).
+`docs/ADR018/logs.md` (Build logs) and `docs/render-artifacts/live-deploy-following.md` § The clone lines record the production check and name the follow-ups. Related, filed elsewhere before this walk: w34-routine/489 (a Blueprint source switch or a build-source link leaves a stale `github_repo_id`, which since this milestone reads as a lost grant).
 
 ## Source + Goal linkage
 

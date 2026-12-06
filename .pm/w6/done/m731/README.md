@@ -26,11 +26,11 @@
 - **Source:** `/pm-brainstorm one aspect of render parity for w6` 2026-11-30 (Managed Postgres storage and recovery, read at `767930bf76`, re-verified at `18692bcc19`), item 3, filed by `/pmx them all to w6`.
 - **Render** ([postgresql-backups](https://render.com/docs/postgresql-backups), read 2026-11-30): "the recovery instance's status will advance from Recovery In Progress to Creating and then to Available when it's ready to accept connections." The page says nothing of a failed recovery; Render's pinned `databaseStatus` enum carries `recovery_failed`.
 - **bex today:** a recovery reads `creating` from start to finish (`core.DatastoreNotReadyStatus`); the only recovery failure the operator names is "no backup store", which reads `unavailable` (`database_controller.go:1209`); a restore that fails inside CloudNativePG is not detected, so the database reads `creating` forever. Neither value appears in `lego/` or `dashboard/src` outside the pinned OpenAPI copy.
-- **Related:** [w31/313](../../../w31/313.md) refuses a mismatched major version at request time; this milestone covers every failure a request cannot foresee.
+- **Related:** [w34-routine/313](../../../w34-routine/313.md) refuses a mismatched major version at request time; this milestone covers every failure a request cannot foresee.
 - **Recommendation, not a user decision:** the bounded wait before `recovery_failed` (t001), since Render does not say when it gives up.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR009's backup and recovery section.
 - **Expected outcome:** an owner watching a restore sees it progress, and a broken restore says so instead of spinning.
-- **Why now:** w31/313's live repro already produced a recovery stuck in `creating`; any other restore failure does the same today.
+- **Why now:** w34-routine/313's live repro already produced a recovery stuck in `creating`; any other restore failure does the same today.
 - **Render parity:** included — `status` on REST, GraphQL and MCP, and the dashboard's status badges.
 
 ## Parked 2026-12-01 (`/loopx w6`)
@@ -39,7 +39,7 @@
 - **Bound (t001):** 30 minutes with no restore pod running, a recommendation; a running restore is never timed out.
 - **Deviations:** t001's tests run the full `Reconcile` on the fake client, the package's pattern for readiness, not envtest. There is no Postgres status filter on any surface to extend (t002). t006 and t007 ran with t001–t003; their progress notes list what is done.
 - **Gate:** `pin must carry e41a214ab5`. No `dev-N` stack has a Postgres backup store, so a point-in-time recovery runs only on production.
-- **Next, once production carries it (no user action):** run t004 as the QA user in a disposable workspace (a PITR of a backed-up Postgres walking `recovery_in_progress`, `creating` and `available` on REST, GraphQL, MCP and the dashboard; a recovery made to fail, w31/313's version mismatch while it is still accepted, reading `recovery_failed` with its reason, then deleted), then t005 (Render parity, including the mobile tone it names), t006 and t007 for whatever t005 changes, and t008.
+- **Next, once production carries it (no user action):** run t004 as the QA user in a disposable workspace (a PITR of a backed-up Postgres walking `recovery_in_progress`, `creating` and `available` on REST, GraphQL, MCP and the dashboard; a recovery made to fail, w34-routine/313's version mismatch while it is still accepted, reading `recovery_failed` with its reason, then deleted), then t005 (Render parity, including the mobile tone it names), t006 and t007 for whatever t005 changes, and t008.
 
 ## Unblocked 2026-12-01 (`/loopx w6`)
 
@@ -49,5 +49,5 @@
 
 ## Closed 2026-12-01 (`/loopx w6`)
 
-- **Live on production pin `fe6c44514c5c`, `bex-canary` (t004):** a point-in-time recovery read `recovery_in_progress` for 1 min 26 s, `creating` for 53 s, then `available`, on REST, GraphQL, MCP and the dashboard alike; a recovery made to fail (w31/313's version mismatch) read `recovery_in_progress` for 15 min 47 s, then `recovery_failed` with its reason, and was deleted from the dashboard. Every database the run created was deleted.
+- **Live on production pin `fe6c44514c5c`, `bex-canary` (t004):** a point-in-time recovery read `recovery_in_progress` for 1 min 26 s, `creating` for 53 s, then `available`, on REST, GraphQL, MCP and the dashboard alike; a recovery made to fail (w34-routine/313's version mismatch) read `recovery_in_progress` for 15 min 47 s, then `recovery_failed` with its reason, and was deleted from the dashboard. Every database the run created was deleted.
 - **t005:** the mobile app now shows the two values in the tones of `creating` and `unavailable`; filed [w6/203](../203.md) (a failed recovery's Info page still offers Suspend, Restart, the SQL console and an upgrade).

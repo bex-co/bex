@@ -202,11 +202,11 @@ DURATION = re.compile(r"(\d+(?:\.\d+)?)\s*(m|h|d|w)")
 DURATION_UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 7 * 86400}
 
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
-WORKSTREAM = re.compile(r"w\d+")
+WORKSTREAM = re.compile(r"w\d+(?:-[a-z0-9]+)*")
 ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 # A worker with no board item: `routine:<name>` or `ci:<workflow slug>`.
 PSEUDO_ID = re.compile(r"(?:routine|ci):[a-z0-9][a-z0-9-]{0,63}")
-ITEM_LABEL = re.compile(r"(w\d+)/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})")
+ITEM_LABEL = re.compile(rf"({WORKSTREAM.pattern})/([A-Za-z0-9][A-Za-z0-9_.-]{{0,127}})")
 COMMIT = re.compile(r"[0-9a-fA-F]{7,40}")
 # The three names on a board. Directly under `.pm/<wN>/` only a milestone
 # directory and a numbered note are items; a working document is not.
@@ -217,9 +217,9 @@ TASK_FILE = re.compile(rf"{TASK}\.md")
 # A task in one of these states is finished, or is not this loop's to start.
 TASK_FINISHED = ("done", "abandoned", "superseded", "moved")
 TASK_HELD = ("blocked", "deferred")
-DEP_TASK = re.compile(rf"(w\d+)/({MILESTONE})/({TASK})")
-DEP_MILESTONE = re.compile(rf"(w\d+)/({MILESTONE})")
-DEP_NOTE = re.compile(rf"(w\d+)/({NOTE})")
+DEP_TASK = re.compile(rf"({WORKSTREAM.pattern})/({MILESTONE})/({TASK})")
+DEP_MILESTONE = re.compile(rf"({WORKSTREAM.pattern})/({MILESTONE})")
+DEP_NOTE = re.compile(rf"({WORKSTREAM.pattern})/({NOTE})")
 REMOTE_REF = "origin/main"
 PULL = "git pull --rebase --autostash origin main"
 # `outcome` prints at most this many leftover paths, and always their count.

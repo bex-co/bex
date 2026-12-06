@@ -79,7 +79,7 @@ def in_scope(rel: str) -> bool:
         # README with the closed lines rolled out of it, not the rest of the
         # wN history.
         return (rel.count("/") == 1 and base.endswith(".md")) or re.fullmatch(
-            r"\.pm/w\d+/(?:README|done/closed-\d+)\.md", rel
+            r"\.pm/w\d+(?:-[a-z0-9]+)*/(?:README|done/closed-\d+)\.md", rel
         ) is not None
     return rel.startswith("docs/") or base in ("AGENTS.md", "README.md")
 

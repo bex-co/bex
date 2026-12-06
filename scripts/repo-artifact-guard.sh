@@ -90,7 +90,7 @@ while IFS= read -r warned; do
   [ -n "$warned" ] || continue
   path=${warned#* }
   how="split it"
-  [[ ! "$path" =~ ^\.pm/(w[0-9]+)/README\.md$ ]] || how="roll its closed lines out with python3 scripts/pm-roll-closed.py ${BASH_REMATCH[1]}"
+  [[ ! "$path" =~ ^\.pm/(w[0-9]+(-[a-z0-9]+)*)/README\.md$ ]] || how="roll its closed lines out with python3 scripts/pm-roll-closed.py ${BASH_REMATCH[1]}"
   echo "repo-artifact-guard: warning: $path is ${warned%% *} bytes, past the $warn_kib markdown warning band; $how before it reaches $refuse_kib, when this guard refuses it" >&2
   [ "${GITHUB_ACTIONS:-}" != true ] || echo "::warning file=$path,title=Markdown file near the size limit::$path is ${warned%% *} bytes; $how before it reaches $refuse_kib"
 done < <(awk -v warn="$md_warn" -v refuse="$md_refuse" '$1 >= warn && $1 < refuse' <<<"$md_sizes")

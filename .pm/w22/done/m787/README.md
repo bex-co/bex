@@ -56,7 +56,7 @@ Render answers the provider's step 3 `PATCH` 200 in 0.98 s and documents a queue
 
 ## Coordination
 
-- **w31/416** (open) is the environment write's rollback on an expired request context. Its "Defect 2" is `PatchLocked` running a rolling write's wait again on each retry (`AwaitAdoption`, w8/390). This milestone removes only the hold wait (`AwaitAdoptionBeforeHold`). The rolling-write wait and w31/416 stay as they are, so say in w31/416 which of its paths this milestone removed.
+- **w34-routine/416** (open) is the environment write's rollback on an expired request context. Its "Defect 2" is `PatchLocked` running a rolling write's wait again on each retry (`AwaitAdoption`, w8/390). This milestone removes only the hold wait (`AwaitAdoptionBeforeHold`). The rolling-write wait and w34-routine/416 stay as they are, so say in w34-routine/416 which of its paths this milestone removed.
 - **w8/390** (`AwaitAdoption` for rolling writes, the dashboard's Settings saves and Blueprint syncs) is unchanged. Behind a build in progress, `DeployAheadUnadopted` does not wait (the executing row is adopted), so those writes already answer at once.
 
 ## Source + Goal linkage

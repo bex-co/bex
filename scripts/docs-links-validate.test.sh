@@ -330,6 +330,13 @@ fixture "$many"
 printf '# a\n\n[x](x.md)\n[y](y.md)\n' >"$many/docs/a.md"
 assert "every miss is reported" 1 "$many" "2 broken relative link(s)"
 
+# --- a named workstream (wN-<slug>) README is in scope too -------------------
+named="$tmp/named"
+fixture "$named"
+mkdir -p "$named/.pm/w34-routine"
+printf '# w34-routine\n\n- [ ] [001](gone.md)\n' >"$named/.pm/w34-routine/README.md"
+assert "named workstream README links are checked" 1 "$named" ".pm/w34-routine/README.md:3 -> gone.md"
+
 # --- the real tree must pass end to end -------------------------------------
 set +e
 real="$({ "$SCRIPT" >/dev/null; } 2>&1)"

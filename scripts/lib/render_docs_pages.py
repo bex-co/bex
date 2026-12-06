@@ -53,7 +53,7 @@ INDEX_LINK = re.compile(r"\[([^\]]*)\]\(https://render\.com/docs/([A-Za-z0-9][A-
 ROW_LINK = re.compile(r"\]\(https://render\.com/docs/([A-Za-z0-9][A-Za-z0-9/_-]*)\)")
 ROW_HASH = re.compile(r"`([0-9a-f]{%d})`" % HASH_LENGTH)
 DISPOSITIONS = ("matched", "partial", "gap", "non-goal", "n/a")
-BOARD_ITEM = re.compile(r"\bw\d+/(?:m\d+|\d{3})\b")
+BOARD_ITEM = re.compile(r"\bw\d+(?:-[a-z0-9]+)*/(?:m\d+|\d{3})\b")
 # A pointer that is empty or only a placeholder word says nothing.
 PLACEHOLDER = re.compile(r"[\W_]*(?:unknown|todo|tbd|unowned|n/?a)?[\W_]*", re.I)
 # What a re-render changes without Render changing the page: the index banner
