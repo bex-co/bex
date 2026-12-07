@@ -128,5 +128,6 @@ Runtime credential injection (implemented in `w2/m534` and wired to sandbox Pods
 
 - `lego/backend/internal/sandbox/notoffered.go` is retired and all seven `*-sandbox-group-credential*` entries leave `renderOperationOmissions` in `w2/m532`.
 - `w2/m533` adds GraphQL, MCP, and Dashboard parity on top of the shared `sandbox.Service` verbs.
+- GraphQL's `SandboxGroup.credentialCount` (w1/230) counts a group's credentials on the `sandboxGroup` read, so the dashboard's Settings frame draws the panel the credentials read will: that many rows, or the empty state. It is GraphQL's alone, since REST and MCP answer Render's public group schema, where a caller lists the credentials instead, and it is null where the deployment keeps no credentials.
 - `w2/m534`–`m535` add runtime injection on `ssh-gateway` and Pod/Cilium wiring.
 - `w2/m536` runs the focused security review, CLI/SDK compatibility verification, and live production acceptance walk.

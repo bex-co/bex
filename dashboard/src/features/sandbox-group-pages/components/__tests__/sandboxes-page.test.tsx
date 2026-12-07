@@ -73,6 +73,7 @@ const GROUP = {
   ownerId: "tea-a",
   createdAt: null,
   updatedAt: null,
+  credentialCount: 0,
 };
 
 function row(id: string, status: string, name: string | null = null) {

@@ -142,6 +142,9 @@ type Group struct {
 	// running counts the group's active sandboxes for GraphQL's
 	// runningSandboxCount (w1/m658), only when that field is asked for.
 	running func(context.Context) (int, error)
+	// credentials counts the group's brokered credentials for GraphQL's
+	// credentialCount (w1/230), only when that field is asked for.
+	credentials func(context.Context) (int, error)
 }
 
 // GroupEnvelope wraps a Group for Render's list surface, a cursor-paginated

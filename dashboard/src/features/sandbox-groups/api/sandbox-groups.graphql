@@ -41,12 +41,14 @@ query SandboxGroups($ownerId: String) {
   }
 }
 
+# credentialCount sizes the Settings page's credentials frame (w1/230).
 query SandboxGroup($id: String!, $ownerId: String) {
   sandboxGroup(id: $id, ownerId: $ownerId) {
     ...SandboxGroupFields
     ownerId
     createdAt
     updatedAt
+    credentialCount
   }
 }
 

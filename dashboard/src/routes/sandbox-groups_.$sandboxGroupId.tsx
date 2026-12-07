@@ -36,7 +36,10 @@ import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt
 import { useSandboxGroup } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import { sandboxGroupPageLabelKey } from "@/features/sandbox-group-pages/lib/nav";
 import { SANDBOX_GROUP_STATE_TITLE_OPTIONS } from "@/features/sandbox-group-pages/lib/page-head";
-import { SandboxGroupDetailProvider } from "@/features/sandbox-group-pages/lib/group-detail";
+import {
+  SandboxGroupDetailProvider,
+  type SandboxGroupView,
+} from "@/features/sandbox-group-pages/lib/group-detail";
 import {
   ImagesPageSkeleton,
   SandboxGroupSettingsSkeleton,
@@ -205,7 +208,10 @@ function SandboxGroupLayout({
                 <Outlet />
               </SandboxGroupDetailProvider>
             ) : (
-              <SandboxGroupPageSkeleton labelKey={pageLabelKey} />
+              <SandboxGroupPageSkeleton
+                labelKey={pageLabelKey}
+                cached={loaded}
+              />
             )}
           </div>
         </PageScroll>
@@ -232,11 +238,14 @@ function SandboxGroupNotFound({ groupId }: { groupId: string }) {
   );
 }
 
-/** The open page's own pending frame, while the layout has no group yet. */
+/** The open page's own pending frame, while the layout has no group yet:
+ *  Settings sizes its credentials from an earlier read of the group. */
 function SandboxGroupPageSkeleton({
   labelKey,
+  cached,
 }: {
   labelKey: ReturnType<typeof sandboxGroupPageLabelKey>;
+  cached: SandboxGroupView | null;
 }) {
   switch (labelKey) {
     case "sandboxGroupPages.navSnapshots":
@@ -244,7 +253,7 @@ function SandboxGroupPageSkeleton({
     case "sandboxGroupPages.navImages":
       return <ImagesPageSkeleton />;
     case "sandboxGroupPages.navSettings":
-      return <SandboxGroupSettingsSkeleton />;
+      return <SandboxGroupSettingsSkeleton group={cached} />;
     default:
       return <SandboxesPageSkeleton />;
   }

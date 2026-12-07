@@ -26,6 +26,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // validateSandboxPageLimit validates an optional pagination limit against
@@ -63,6 +64,9 @@ var sandboxGroupGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// Render's running count: creating, running, resuming or suspending
 		// now, what counts against the concurrency limit (w1/m658).
 		"runningSandboxCount": runningSandboxCountField,
+		// How many brokered credentials the group holds, so the dashboard's
+		// Settings frame draws the panel the credentials read will (w1/230).
+		"credentialCount": credentialCountField,
 	},
 })
 
@@ -106,6 +110,18 @@ func (s *Service) groupQueryFields() graphql.Fields {
 				}
 				g.running = func(ctx context.Context) (int, error) {
 					return s.GroupRunningCount(core.WithWorkspace(ctx, g.OwnerID), id)
+				}
+				// A deployment that keeps no credentials has no count: its
+				// panel draws their unavailable state, not a list. GetGroup
+				// already held the caller to can_view, all a list needs.
+				if s.requireCredentials() == nil {
+					g.credentials = func(ctx context.Context) (int, error) {
+						rows, err := s.Credentials.ListSandboxGroupCredentials(ctx, g.OwnerID, id)
+						if err != nil {
+							return 0, store.MapError(err)
+						}
+						return len(rows), nil
+					}
 				}
 				return g, nil
 			},

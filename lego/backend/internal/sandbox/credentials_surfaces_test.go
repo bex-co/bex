@@ -780,3 +780,59 @@ func TestSandboxGroupCredentialsMCPAnnotations(t *testing.T) {
 		}
 	}
 }
+
+// w1/230: GraphQL's sandboxGroup answers how many credentials the group holds,
+// which the dashboard's Settings frame draws before the credentials read lands.
+// REST and MCP keep Render's group schema, and a deployment that keeps no
+// credentials answers null without failing the group's read.
+func TestSandboxGroupCredentialCount(t *testing.T) {
+	f := newCredSurfaceFixture()
+	gql := newCredGQLDriver(t, f.svc)
+	count := func(actor string) any {
+		t.Helper()
+		out := gql.run(actor, "sandboxGroup", `query($id: String!) { sandboxGroup(id: $id) { id credentialCount } }`, map[string]any{"id": f.groupID})
+		if out.Code != "" {
+			t.Fatalf("sandboxGroup read by %s: %s", actor, out.RawBody)
+		}
+		return out.Fields.(map[string]any)["credentialCount"]
+	}
+
+	if n := count("viewer-1"); n != float64(0) {
+		t.Errorf("a group with no credentials reads credentialCount %v, want 0", n)
+	}
+	for _, id := range []string{"a-openai", "b-github", "c-registry"} {
+		if _, err := f.svc.CreateGroupCredential(credActorCtx("admin-1"), f.groupID, CreateGroupCredentialRequest{
+			ID: id, Domain: id + ".example.com", Value: "secret-" + id,
+			Injection: &GroupCredentialInjection{Type: "header", Name: "Authorization"},
+		}); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+	for _, actor := range []string{"viewer-1", "dev-1", "admin-1"} {
+		if n := count(actor); n != float64(3) {
+			t.Errorf("%s reads credentialCount %v, want the 3 credentials", actor, n)
+		}
+	}
+	if err := f.svc.DeleteGroupCredential(credActorCtx("admin-1"), f.groupID, "b-github"); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("viewer-1"); n != float64(2) {
+		t.Errorf("after a delete credentialCount reads %v, want 2", n)
+	}
+
+	rest := newCredRESTDriver(t, f.svc).do("viewer-1", http.MethodGet, "/v1/sandbox-groups/"+f.groupID, nil)
+	mcpOut := newCredMCPDriver(t, f.svc).call("viewer-1", "get_sandbox_group", map[string]any{"id": f.groupID}, "")
+	for name, out := range map[string]credSurfaceOutcome{"REST": rest, "MCP": mcpOut} {
+		if out.Code != "" || !strings.Contains(out.RawBody, f.groupID) {
+			t.Fatalf("%s group read: %s", name, out.RawBody)
+		}
+		if strings.Contains(out.RawBody, "credentialCount") {
+			t.Errorf("%s answers Render's group schema, which has no credentialCount: %s", name, out.RawBody)
+		}
+	}
+
+	f.svc.CredentialVault = nil
+	if n := count("viewer-1"); n != nil {
+		t.Errorf("a deployment that keeps no credentials reads credentialCount %v, want null", n)
+	}
+}

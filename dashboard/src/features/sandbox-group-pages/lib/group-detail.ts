@@ -28,3 +28,12 @@ export function useSandboxGroupDetail(): SandboxGroupDetail {
   }
   return detail;
 }
+
+/**
+ * The open group, or null outside the layout's provider: a page's pending
+ * component draws inside it while the page's chunks load, and in the layout's
+ * own frame, before the group is read, without it.
+ */
+export function useLoadedSandboxGroup(): SandboxGroupView | null {
+  return useContext(SandboxGroupDetailContext)?.group ?? null;
+}

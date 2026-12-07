@@ -6872,6 +6872,7 @@ export type SandboxGroup = {
   __typename: 'SandboxGroup';
   concurrencyLimit: Scalars['Int']['output'];
   createdAt: Maybe<Scalars['String']['output']>;
+  credentialCount: Maybe<Scalars['Int']['output']>;
   environmentId: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   isDefault: Scalars['Boolean']['output'];

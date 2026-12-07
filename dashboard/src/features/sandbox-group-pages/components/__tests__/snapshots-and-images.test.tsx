@@ -77,6 +77,7 @@ const GROUP = {
   ownerId: "tea-a",
   createdAt: null,
   updatedAt: null,
+  credentialCount: 0,
 };
 
 function snapshot(

@@ -21,6 +21,10 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SandboxGroupCredentialsPanelSkeleton } from "@/features/sandbox-groups/components/sandbox-group-skeletons";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
+import {
+  type SandboxGroupView,
+  useLoadedSandboxGroup,
+} from "@/features/sandbox-group-pages/lib/group-detail";
 import { DetailRowsFrame } from "./drawer-frames";
 import { SandboxGroupLimitRow } from "./group-limit-row";
 
@@ -271,9 +275,20 @@ export function ImagesPageSkeleton() {
   );
 }
 
-/** Settings: General, the brokered credentials and Delete sandbox group. */
-export function SandboxGroupSettingsSkeleton() {
+/**
+ * Settings: General, the brokered credentials and Delete sandbox group. The
+ * group, when known, sets what differs between groups: the credentials' rows,
+ * Make default (a default group has none) and the delete's help. The layout's
+ * provider holds it while the page's chunks load, and the layout hands its
+ * cached read to its own frame (w1/230).
+ */
+export function SandboxGroupSettingsSkeleton({
+  group: cached,
+}: {
+  group?: Pick<SandboxGroupView, "credentialCount" | "isDefault"> | null;
+}) {
   const { t } = useTranslations();
+  const group = useLoadedSandboxGroup() ?? cached;
   return (
     <div className="space-y-6" aria-hidden="true">
       <Card data-skeleton-region="group-general" className="gap-3 py-4">
@@ -298,13 +313,19 @@ export function SandboxGroupSettingsSkeleton() {
           <DetailRowsFrame
             rows={[
               { label: "sandboxGroups.fieldRegion" },
-              // Its value carries Make default, a 32 px button.
-              { label: "sandboxGroups.fieldDefault", tall: true },
+              // Its value carries Make default, a 32 px button, unless the
+              // group is known to be the default already.
+              {
+                label: "sandboxGroups.fieldDefault",
+                tall: !group?.isDefault,
+              },
             ]}
           />
         </CardContent>
       </Card>
-      <SandboxGroupCredentialsPanelSkeleton />
+      <SandboxGroupCredentialsPanelSkeleton
+        rows={group?.credentialCount ?? 0}
+      />
       <Card
         data-skeleton-region="danger-zone"
         className="border-destructive/40 gap-3 py-4"
@@ -317,7 +338,9 @@ export function SandboxGroupSettingsSkeleton() {
         <CardContent className="space-y-3 px-4">
           <p className="text-muted-foreground relative text-sm">
             <ReservedText>
-              {t("sandboxGroupPages.deleteGroupHelp")}
+              {group?.isDefault
+                ? t("sandboxGroupPages.deleteGroupDefault")
+                : t("sandboxGroupPages.deleteGroupHelp")}
             </ReservedText>
           </p>
           <ReservedButton variant="destructive" size="sm">

@@ -133,6 +133,7 @@ export function SandboxGroupSettingsPage() {
         <SandboxGroupCredentialsPanel
           sandboxGroupId={group.id}
           ownerId={group.ownerId}
+          credentialCount={group.credentialCount}
         />
       </div>
 

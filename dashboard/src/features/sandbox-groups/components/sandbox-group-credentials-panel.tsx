@@ -41,11 +41,15 @@ import { SandboxGroupCredentialsPanelSkeleton } from "@/features/sandbox-groups/
 export interface SandboxGroupCredentialsPanelProps {
   sandboxGroupId: string;
   ownerId?: string | null;
+  /** How many credentials the group's own read counted, so the loading
+   *  frame draws that many rows or the empty state (w1/230). */
+  credentialCount?: number | null;
 }
 
 export function SandboxGroupCredentialsPanel({
   sandboxGroupId,
   ownerId,
+  credentialCount,
 }: SandboxGroupCredentialsPanelProps) {
   const { t } = useTranslations();
   const { canManage, canCreate, loading: capsLoading } = useCapabilities();
@@ -71,7 +75,7 @@ export function SandboxGroupCredentialsPanel({
   });
 
   if (loading || capsLoading) {
-    return <SandboxGroupCredentialsPanelSkeleton />;
+    return <SandboxGroupCredentialsPanelSkeleton rows={credentialCount ?? 0} />;
   }
 
   const canEditRouting = canCreate || canManage;

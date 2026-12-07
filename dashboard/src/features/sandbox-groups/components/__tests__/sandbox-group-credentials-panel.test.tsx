@@ -140,7 +140,10 @@ describe("SandboxGroupCredentialsPanel", () => {
     expect(secretInput.type).toBe("password");
     expect(secretInput.autocomplete).toBe("new-password");
 
-    await user.type(within(dialog).getByLabelText(/credential id/i), "stripe-key");
+    await user.type(
+      within(dialog).getByLabelText(/credential id/i),
+      "stripe-key",
+    );
     await user.type(
       within(dialog).getByLabelText(/destination domain/i),
       "api.stripe.com",
@@ -183,7 +186,10 @@ describe("SandboxGroupCredentialsPanel", () => {
     await user.click(
       within(confirmDialog).getByRole("button", { name: /restore/i }),
     );
-    expect(mutationSpies.restoreCredential).toHaveBeenCalledWith("openai-key", 1);
+    expect(mutationSpies.restoreCredential).toHaveBeenCalledWith(
+      "openai-key",
+      1,
+    );
 
     // Close versions dialog, then test sudo-gated delete.
     await user.keyboard("{Escape}");
@@ -239,7 +245,9 @@ describe("SandboxGroupCredentialsPanel", () => {
     await user.click(editButtons[0]);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText(/destination domain/i)).toBeDisabled();
-    expect(within(dialog).queryByLabelText(/secret value/i)).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByLabelText(/secret value/i),
+    ).not.toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "GET" }));
     await user.click(
@@ -355,6 +363,76 @@ describe("SandboxGroupCredentialsPanel", () => {
     // Pending skeleton exposes no interactive buttons or switches.
     expect(pendingContainer.querySelectorAll("button").length).toBe(0);
     expect(pendingContainer.querySelectorAll("input").length).toBe(0);
+  });
+
+  // w1/230: the loading frame is the panel the read will draw, sized by the
+  // count the group's own read carries: that many rows, or the empty state.
+  it("draws the loading frame as the group's credentialCount says", () => {
+    credentialsQuery.credentials = [];
+    const ready = render(
+      <SandboxGroupCredentialsPanel sandboxGroupId="sbg-1" ownerId="tea-1" />,
+    );
+    const readyEmpty = ready.container.querySelector(".border-dashed");
+    expect(readyEmpty).toHaveTextContent("No credentials configured");
+    const readyEmptyText = readyEmpty?.textContent;
+    ready.unmount();
+
+    credentialsQuery.loading = true;
+    const frame = (credentialCount?: number | null) => (
+      <SandboxGroupCredentialsPanel
+        sandboxGroupId="sbg-1"
+        ownerId="tea-1"
+        credentialCount={credentialCount}
+      />
+    );
+    const { container, rerender } = render(frame(3));
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(3);
+    expect(container.querySelectorAll(".md\\:hidden > div")).toHaveLength(3);
+    expect(container.querySelector(".border-dashed")).toBeNull();
+    // A group with none, and one whose count is not known (a new group
+    // starts with none): the empty state's own copy, laid out invisibly.
+    for (const count of [0, null, undefined]) {
+      rerender(frame(count));
+      expect(container.querySelectorAll("tbody tr")).toHaveLength(0);
+      expect(container.querySelector(".border-dashed")?.textContent).toBe(
+        readyEmptyText,
+      );
+    }
+  });
+
+  it("reserves in the loading frame only the controls the caller gets", () => {
+    const parts = (root: HTMLElement) => {
+      const card = root.querySelector(".md\\:hidden > div");
+      return {
+        header: root.querySelector("[data-slot=card-header]")?.textContent,
+        empty: root.querySelector(".border-dashed")?.textContent ?? null,
+        enabled: card?.firstElementChild?.lastElementChild?.textContent ?? null,
+        actions: card?.lastElementChild?.lastElementChild?.textContent ?? null,
+      };
+    };
+    const look = (credentials: unknown[], credentialCount?: number) => {
+      credentialsQuery.credentials = credentials;
+      credentialsQuery.loading = credentialCount !== undefined;
+      const { container, unmount } = render(
+        <SandboxGroupCredentialsPanel
+          sandboxGroupId="sbg-1"
+          ownerId="tea-1"
+          credentialCount={credentialCount}
+        />,
+      );
+      const out = parts(container);
+      unmount();
+      return out;
+    };
+    for (const caps of [
+      { role: "ADMIN", canManage: true, canCreate: true },
+      { role: "DEVELOPER", canManage: false, canCreate: true },
+      { role: "VIEWER", canManage: false, canCreate: false },
+    ] as const) {
+      capabilitiesState.value = mockCapabilities(caps);
+      expect(look([], 0), caps.role).toEqual(look([]));
+      expect(look([], 1), caps.role).toEqual(look([SAMPLE_CRED]));
+    }
   });
 
   it("route skeletons declare every region in ROUTE_SKELETON_MANIFEST", () => {

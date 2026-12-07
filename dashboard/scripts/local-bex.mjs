@@ -1676,6 +1676,45 @@ const SANDBOX_GROUPS = [
   },
 ];
 
+// The default group's brokered credentials (w1/230): three that route every
+// method and path, as a credential does until it is narrowed, so the Settings
+// page's frame has a group with credentials to match beside nightly's none.
+// The group's read counts them (credentialCount).
+const SANDBOX_GROUP_CREDENTIALS = {
+  "sbg-localdefault": [
+    ["anthropic-key", "api.anthropic.com", "header", "x-api-key", null],
+    [
+      "github-token",
+      "api.github.com",
+      "header",
+      "Authorization",
+      "token ${SECRET}",
+    ],
+    ["registry-login", "registry.example.com", "basic", null, null],
+  ].map(([id, domain, type, name, template], i) => ({
+    __typename: "SandboxGroupCredential",
+    id,
+    domain,
+    enabled: true,
+    methods: [],
+    paths: [],
+    injection: {
+      __typename: "SandboxGroupCredentialInjection",
+      type,
+      name,
+      template,
+    },
+    version: {
+      __typename: "SandboxGroupCredentialVersion",
+      id: 1,
+      updatedAt: `2026-11-2${i}T10:00:00Z`,
+      updatedBy: "usr-local",
+      fingerprint: `${i}`.repeat(64),
+      restoredFromVersionId: null,
+    },
+  })),
+};
+
 // bex-api's group name rule and its uniqueness in the workspace, for a create
 // (exceptId null) and a rename.
 function checkSandboxGroupName(name, ownerId, exceptId) {
@@ -3743,8 +3782,18 @@ function resolveGraphQL({ operationName, variables = {} }) {
           id: variables.id,
         });
       }
-      return { sandboxGroup: group };
+      return {
+        sandboxGroup: {
+          ...group,
+          credentialCount: (SANDBOX_GROUP_CREDENTIALS[group.id] ?? []).length,
+        },
+      };
     }
+    case "SandboxGroupCredentials":
+      return {
+        sandboxGroupCredentials:
+          SANDBOX_GROUP_CREDENTIALS[variables.sandboxGroupId] ?? [],
+      };
     // A group's Sandboxes page and a sandbox's drawer (w1/m658), enough of
     // them to walk Suspend and Terminate (w3/m749).
     case "SandboxesForGroup":

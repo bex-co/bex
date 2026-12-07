@@ -81,15 +81,18 @@ export function ReservedOryButton({
   );
 }
 
-/** A ready Badge's exact box — same variant and text — as a bar. `region`
- *  names the box for the pending-frame tests (`data-skeleton-region`). */
+/** A ready Badge's exact box — same variant, classes and text — as a bar.
+ *  `region` names the box for the pending-frame tests (`data-skeleton-region`). */
 export function ReservedBadge({
   variant,
   region,
+  className,
   children,
 }: {
   variant: "secondary" | "outline";
   region?: string;
+  /** The ready badge's own classes, beyond its variant's. */
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -97,7 +100,7 @@ export function ReservedBadge({
       className="relative inline-flex shrink-0"
       data-skeleton-region={region}
     >
-      <Badge variant={variant} className="invisible">
+      <Badge variant={variant} className={cn("invisible", className)}>
         {children}
       </Badge>
       <SkeletonSpan />

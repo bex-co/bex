@@ -61,6 +61,7 @@ const GROUP = {
   ownerId: "tea-a",
   createdAt: "2026-12-01T10:00:00Z",
   updatedAt: "2026-12-01T10:00:00Z",
+  credentialCount: 0,
 };
 const OTHER = { ...GROUP, id: "sbg-dc44tha9086ovmjtv6d0", name: "nightly" };
 

@@ -56,6 +56,20 @@ var sandboxGroupCredentialVersionGQLType = graphql.NewObject(graphql.ObjectConfi
 	},
 })
 
+// credentialCountField is SandboxGroup.credentialCount (w1/230), read only when
+// asked for. It is GraphQL's alone: REST and MCP answer Render's public group
+// schema, which has no count, and list the credentials themselves.
+var credentialCountField = &graphql.Field{
+	Type: graphql.Int,
+	Resolve: func(p graphql.ResolveParams) (any, error) {
+		g, ok := p.Source.(Group)
+		if !ok || g.credentials == nil {
+			return nil, nil
+		}
+		return g.credentials(p.Context)
+	},
+}
+
 // sandboxGroupCredentialGQLType mirrors GroupCredential with no secret value field.
 var sandboxGroupCredentialGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "SandboxGroupCredential",

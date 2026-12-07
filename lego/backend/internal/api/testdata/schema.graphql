@@ -3255,6 +3255,7 @@ type SandboxExecutionEvent implements SandboxEvent {
 type SandboxGroup {
   concurrencyLimit: Int!
   createdAt: String
+  credentialCount: Int
   environmentId: String
   id: String!
   isDefault: Boolean!
