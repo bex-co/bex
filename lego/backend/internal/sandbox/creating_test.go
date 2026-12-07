@@ -208,6 +208,9 @@ func TestACreateAnswersCreatingAtOnceAndSettlesOnceItRuns(t *testing.T) {
 	if phases := f.phases(sb.ID); len(phases) == 0 || phases[len(phases)-1] != string(StatusRunning) {
 		t.Errorf("meter phases = %v, want it metered running from its start", phases)
 	}
+	if label := f.meter.labels[f.ws+"/"+sb.ID]; label == "" {
+		t.Errorf("charge row label = %q, want it labelled at settle", label)
+	}
 	if m := f.member(t, sb.ID); m.GroupID != g.ID || m.LeaseUntil == nil || !m.LeaseUntil.Equal(f.now.Add(settleLease)) {
 		t.Errorf("binding = %+v, want %s with the slot's lease shortened to the list's lag", m, g.ID)
 	}
@@ -256,6 +259,9 @@ func TestACreateThatFailsAfterItsAnswerReadsErrored(t *testing.T) {
 	}
 	if ops := f.egress.recorded(); len(ops) != 2 || !strings.HasPrefix(ops[1], "delete ") {
 		t.Errorf("policy calls = %v, want the allow-list removed", ops)
+	}
+	if names, err := f.st.SandboxNames(context.Background(), f.ws); err != nil || names[sb.ID] != "" {
+		t.Errorf("sandbox names after failed create = %v (err %v), want %s removed", names, err, sb.ID)
 	}
 	if got := f.events(t, sb.ID); !slices.Equal(got, []string{LifecycleCreated, LifecycleErrored}) {
 		t.Errorf("events = %v, want created and errored", got)
@@ -335,6 +341,7 @@ func TestTheSweepSettlesACreateNoReplicaWaitsFor(t *testing.T) {
 	}
 	running := seed(f.now.Add(createLease))
 	f.os.add("os-restarted", "Running", f.now, "0", map[string]string{metadataWorkspace: f.ws, metadataPublicID: running})
+	f.os.boxes["os-restarted"].image = "alpine:3"
 	never := seed(f.now.Add(-time.Second))
 	starting := seed(f.now.Add(createLease))
 	f.os.add("os-starting", "Pending", f.now, "0", map[string]string{metadataWorkspace: f.ws, metadataPublicID: starting})
@@ -349,6 +356,9 @@ func TestTheSweepSettlesACreateNoReplicaWaitsFor(t *testing.T) {
 	// The sweep's list samples no meter, so this is the settle's.
 	if phases := f.phases(running); len(phases) == 0 || phases[len(phases)-1] != string(StatusRunning) {
 		t.Errorf("meter phases = %v, want it metered running", phases)
+	}
+	if label := f.meter.labels[f.ws+"/"+running]; label == "" {
+		t.Errorf("charge row label = %q, want the sweep's settle to label it", label)
 	}
 	if code, got, body := f.getSandbox(t, "id-a", running); code != http.StatusOK || got.Status != StatusRunning {
 		t.Errorf("GET of the restarted create = %d %s, want running", code, body)

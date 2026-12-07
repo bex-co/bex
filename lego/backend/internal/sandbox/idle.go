@@ -261,6 +261,13 @@ func (s *Service) holdActive(ctx context.Context, ws string, raw osSandbox) func
 // so a command never lands in a sandbox that is being paused. Other states
 // (errored, terminated) pass through unchanged for the gateway to answer as
 // before.
+func (s *Service) resumePoll() time.Duration {
+	if s.ResumePoll > 0 {
+		return s.ResumePoll
+	}
+	return defaultResumePoll
+}
+
 func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandbox) (osSandbox, error) {
 	if !idleTracked(raw) {
 		return raw, nil
@@ -268,10 +275,7 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 	claimed := s.touchActivity(ctx, ws, raw.ID)
 	budget := resumeWait(ctx)
 	deadline := s.Now().Add(budget)
-	poll := s.ResumePoll
-	if poll <= 0 {
-		poll = defaultResumePoll
-	}
+	poll := s.resumePoll()
 	noWait, _ := ctx.Value(noResumeWaitKey{}).(bool)
 	beat, _ := ctx.Value(resumeHeartbeatKey{}).(func())
 	var lastResume time.Time

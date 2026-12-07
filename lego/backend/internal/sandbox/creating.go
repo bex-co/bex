@@ -483,10 +483,7 @@ func (s *Service) awaitListed(ctx context.Context, key, ws, id string) (osSandbo
 		return raw, cmp.Or(cerr, err)
 	}
 	budget := resumeWait(ctx)
-	poll := s.ResumePoll
-	if poll <= 0 {
-		poll = defaultResumePoll
-	}
+	poll := s.resumePoll()
 	for waited := time.Duration(0); waited < budget; waited += poll {
 		if err := sleepCtx(ctx, poll); err != nil {
 			return osSandbox{}, err
