@@ -28,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -83,6 +84,7 @@ func TestProtectedEnvironmentPlacementNeedsAnAdminOnEverySurfacePG(t *testing.T)
 	base := serverBase(t, st)
 	base.Client = fakeClient()
 	base.Authz = role
+	base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"}
 	handler, srv := serverWith(t, base, Deps{
 		WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st,
 		EnvGroupsStore: st, Secrets: newMemSecretStore(),
@@ -178,6 +180,7 @@ func TestBlueprintPlacementIntoAProtectedEnvironmentNeedsAnAdminPG(t *testing.T)
 	base := serverBase(t, st)
 	base.Client = fakeClient()
 	base.Authz = role
+	base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"}
 	_, srv := serverWith(t, base, Deps{WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st})
 	caller := core.WithIdentity(ctx, core.Identity{Subject: "client-1", Method: "session"})
 	manifest := `projects:

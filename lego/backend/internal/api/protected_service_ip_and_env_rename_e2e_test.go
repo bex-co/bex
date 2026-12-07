@@ -19,6 +19,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -287,7 +288,9 @@ func TestProtectedServiceIPRulesAndEnvironmentRenameE2E(t *testing.T) {
 			t.Errorf("REST PATCH staging web as developer = %d %s, want 200", r.Code, r.Body)
 		}
 
-		// Blueprint sync by Developer updates the protected service's ipAllowList (Render's Blueprint exception).
+		// Member-authenticated ad-hoc DeployStack by Developer is refused (w31/220);
+		// workspace Admin (and automated push auto-sync with core.WithBlueprintSync)
+		// updates the protected service's ipAllowList.
 		manifest := fmt.Sprintf(`services:
   - name: %s
     type: web
@@ -300,8 +303,15 @@ func TestProtectedServiceIPRulesAndEnvironmentRenameE2E(t *testing.T) {
         description: bp
 `, prodWebName)
 		devCtx := core.WithWorkspace(core.WithIdentity(ctx, dev), ws.ID)
-		if _, err := srv.Apps.DeployStack(devCtx, apps.DeployRequest{Manifest: manifest}); err != nil {
-			t.Fatalf("Blueprint sync updating protected service ipAllowList as developer: %v", err)
+		if _, err := srv.Apps.DeployStack(devCtx, apps.DeployRequest{Manifest: manifest}); !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("member-authenticated DeployStack updating protected service ipAllowList as developer = %v, want 403", err)
+		}
+		if r := rest(admin, http.MethodGet, "/v1/services/"+prodWebID, ""); r.Code != http.StatusOK || strings.Contains(r.Body.String(), "192.0.2.0/24") {
+			t.Errorf("refused developer DeployStack mutated ipAllowList: %d %s", r.Code, r.Body)
+		}
+		adminCtx := core.WithWorkspace(core.WithIdentity(ctx, admin), ws.ID)
+		if _, err := srv.Apps.DeployStack(adminCtx, apps.DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("Blueprint sync updating protected service ipAllowList as admin: %v", err)
 		}
 		if r := rest(admin, http.MethodGet, "/v1/services/"+prodWebID, ""); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "192.0.2.0/24") {
 			t.Errorf("Blueprint sync did not apply new ipAllowList: %d %s", r.Code, r.Body)

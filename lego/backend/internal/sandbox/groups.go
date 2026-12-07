@@ -350,13 +350,18 @@ func groupNameTaken(name string) error {
 // placeGroup resolves the environment a group is created in to its durable id
 // ("" for none), through the resolver every resource kind places through, so a
 // protected environment needs an Admin (w3/m281). resolveForCreate already
-// normalizes foreign-workspace ids to core.NotFound("environment") (w31/195).
+// normalizes foreign-workspace ids to core.NotFound("environment") (w31/195);
+// unwrapping ErrNotFound preserves the bare coded NOT_FOUND on GraphQL.
 func (s *Service) placeGroup(ctx context.Context, workspace, environmentID string) (string, error) {
 	assignment, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, environmentID, workspace)
-	if err != nil {
+	switch {
+	case err == nil:
+		return assignment.ID, nil
+	case errors.Is(err, core.ErrNotFound):
+		return "", core.NotFound("environment")
+	default:
 		return "", err
 	}
-	return assignment.ID, nil
 }
 
 // groupLimitReached is Render's `sandbox_group_limit_reached` refusal.
