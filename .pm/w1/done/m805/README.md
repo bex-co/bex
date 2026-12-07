@@ -1,6 +1,6 @@
 # w1 · m805 — A deploy started with an API key names the key's creator and the client, as Render's "Deployed via \<client>" does
 
-**Worker:** worker1 **Goal:** a deploy, rollback, environment change or cancel made with an API key names the member who created the key wherever bex names a person for a deploy, and the deploy page says which client sent it ("Deployed via \<client>", "Rolled back via API"), as Render's deploy page and Deploys list do. **Status:** blocked (t001–t008 done; production must run `15691075f7` before DoD 7's read-only check and t009)
+**Worker:** worker1 **Goal:** a deploy, rollback, environment change or cancel made with an API key names the member who created the key wherever bex names a person for a deploy, and the deploy page says which client sent it ("Deployed via \<client>", "Rolled back via API"), as Render's deploy page and Deploys list do. **Status:** done (2026-12-07; shipped in `15691075f7`, DoD 7 checked on production pin `3709f51a9c45`)
 
 ## Tasks (in order)
 
@@ -14,7 +14,7 @@
 | [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
-| [t009](t009.md) | Closeout | 10m | t007, t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 10m | t007, t008 |
 
 Total: **9 tasks, about 7h25m**.
 
@@ -89,3 +89,19 @@ Never create a bex API key on the QA account or in any shared workspace, and nev
 
 - **Shipped:** t001–t008 in `15691075f7`. DoD 1–6 hold there: the backend and dashboard tests, the mutation spot checks (t008), the local walk on the offline stub in eight languages at 1440 and 390 px (t005) and the four docs. `cd lego/backend && go test ./...` against real dependencies, `make lint`, `yarn lint` and `yarn test` passed in the gate.
 - **Left:** DoD 7 and t009. Once production's pin carries `15691075f7`, sign in as the QA user (`bash scripts/qa-login.sh`), open the deploy pages and the Deploys list of the QA user's existing services in `bex-canary`, and confirm their Trigger facts, bylines and Trigger column read as before (a dashboard deploy still reads "Manually deployed via Dashboard", a push its label). This is read-only: create no API key anywhere shared. A production deploy made with a key is a user gate, not part of this milestone. Log out and confirm a 401, then run t009.
+
+## Unblocked (2026-12-07, `/loopx w1`)
+
+- **Finding (verified evidence):** production's pin `3709f51a9c45` (`f8756baf95`, the newest `chore(deploy): pin platform images to …` on `origin/main`) carries `15691075f7` (`git merge-base --is-ancestor 15691075f7 3709f51a9c45` holds). The deploy run for `3709f51a9c45` (Actions run 47732959538) succeeded, its "roll bex onto the freshly-pushed image" and "roll dashboard onto the freshly-pushed image" steps included.
+- **The served dashboard is the pinned image.** The pinned dashboard image (`bex-dashboard@sha256:a427e93b…`, whose build provenance names `3709f51a9c45`) holds every asset `dashboard.bex.co`'s sign-in page names, and the entry chunk and two locale chunks served from `/_assets/` are byte for byte the image's (SHA-256). The served entry chunk carries "Deployed by you via {client}".
+- **Gate left:** none. Next: DoD 7's read-only check, then t009.
+
+## Closed (2026-12-07)
+
+DoD 7, read-only, as the QA user in `bex-canary` at 1440 px in English (the Deploys list at 390 px too), on production pin `3709f51a9c45`:
+
+- GraphQL answered `triggerDetails.type` for all 12 existing deploys of the workspace's 3 services, and `userAgent` was null for each: 1 `api` with nobody named, 4 `api` by the QA user, 1 `manual` by the QA user, 2 `config_change`, 1 `restart` and 3 `create`. The old rules (before `15691075f7`) and the new ones give the same words for every one of them.
+- **The deploy page.** 11 deploy pages, every kind above (the fourth `api` deploy by the QA user was read in its list only), read their Trigger fact as before: "Manually deployed by you via Dashboard" (`dep-dbth5tp31crs73ajgof0`), "Deployed by you via API" (`dep-dbs1qn7nl79c73bm6erg` and two more), "API Deploy" (`dep-dc64378leehs73a0jk50`), "Config Change", "Restart" and "First Deploy", each with no avatar and no cut line, and no sideways scroll.
+- **The Deploys list.** Each service's list (8, 3 and 1 rows) showed the old Trigger label in the Trigger column at 1440 px and on the folded line at 390 px, "by you" as the byline of each row the QA user triggered and no byline where nobody did, with no sideways scroll.
+- **Nothing written.** The walk aborted every mutation and every non-GET request to bex-api and auth, and none was attempted. `bex-canary` held 3 API keys before and after, and no API key was created anywhere. The QA session was logged out, and the old cookie then got 401 from Kratos and bex-api.
+- A production deploy made with an API key stays a user gate, outside this milestone (DoD 7); the tests and t005's local walk prove it.
