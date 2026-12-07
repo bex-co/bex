@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import {
   COMPUTE_TIER_COUNT,
+  computePlanNameFromId,
   servicePlanSlotCount,
   formatInstanceCPU,
   formatInstanceMemory,
@@ -51,6 +52,34 @@ describe("COMPUTE_TIER_COUNT (w4/329)", () => {
     expect(servicePlanSlotCount("private_service")).toBe(
       COMPUTE_TIER_COUNT - 1,
     );
+  });
+});
+
+describe("computePlanNameFromId (w1/243)", () => {
+  // The header's plan badge is laid out in this name before the catalog
+  // lands, so it must be the name the catalog will give: bex-api's
+  // tierDisplayName, the tier id in title case ("pro-plus" -> "Pro Plus").
+  it("names every compute tier in tiers.yaml as bex-api does", () => {
+    const yaml = readFileSync(
+      `${process.cwd()}/../lego/types/tiers/tiers.yaml`,
+      "utf8",
+    );
+    const compute = yaml.slice(
+      yaml.indexOf("\ncompute:"),
+      yaml.indexOf("\npostgres:"),
+    );
+    const tiers = Array.from(
+      compute.matchAll(/^\s+- id: (\S+)\n\s+renderPlan: (\S+)$/gm),
+      ([, id, renderPlan]) => [id, renderPlan],
+    );
+    expect(tiers).toHaveLength(COMPUTE_TIER_COUNT);
+    for (const [id, renderPlan] of tiers) {
+      const name = id
+        .split("-")
+        .map((word) => word[0].toUpperCase() + word.slice(1))
+        .join(" ");
+      expect(computePlanNameFromId(renderPlan)).toBe(name);
+    }
   });
 });
 

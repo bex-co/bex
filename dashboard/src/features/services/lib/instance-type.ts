@@ -37,6 +37,20 @@ export function computePlanLabel(plan: NamedPlan): string {
   return planId ? `${planId} (${plan.name})` : plan.name;
 }
 
+/**
+ * A compute plan's legacy name from its Render spelling, before the catalog
+ * that names it arrives: "free" -> "Free", "pro_plus" -> "Pro Plus", the
+ * names bex-api's `tierDisplayName` gives (pinned against tiers.yaml). The
+ * service header lays its plan badge out in it while the catalog loads, so
+ * the badge takes the room the ready one will (w1/243).
+ */
+export function computePlanNameFromId(plan: string): string {
+  return plan
+    .split("_")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
 /** "512Mi" -> "512 MB"; "2Gi" -> "2 GB" (Render's card unit spelling, not Mi/Gi). */
 export function formatInstanceMemory(memory: string): string {
   const match = /^(\d+(?:\.\d+)?)(Mi|Gi)$/.exec(memory);

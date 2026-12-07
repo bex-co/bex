@@ -23,6 +23,7 @@ import {
   hydrateAcrossBoundary,
   hydrateAcrossEnvironments,
 } from "@/test/hydration";
+import i18n, { switchLanguage } from "@/i18n/init";
 
 /** The shell decision's re-ask (w1/203). */
 const refreshShellGate = vi.fn(async () => {});
@@ -39,13 +40,15 @@ const STARTER: InstanceTypeView = {
   available: true,
   unavailableReason: "",
 };
+// While the catalog's read is out it names no plan (w1/243).
+let instanceTypesLoading = false;
 vi.mock("@/features/services/hooks/use-instance-types", () => ({
   useInstanceTypes: () => ({
-    instanceTypes: [STARTER],
-    loading: false,
+    instanceTypes: instanceTypesLoading ? [] : [STARTER],
+    loading: instanceTypesLoading,
     error: undefined,
     byID: (id: string | null | undefined) =>
-      id === "starter" ? STARTER : undefined,
+      !instanceTypesLoading && id === "starter" ? STARTER : undefined,
   }),
 }));
 // Where the service lives, which the header names below `lg` (the top bar's
@@ -126,6 +129,7 @@ beforeEach(() => {
   restartServer.mockClear();
   triggerCronRun.mockClear();
   cronTriggering = false;
+  instanceTypesLoading = false;
   workspacePlan = "hobby";
 });
 
@@ -194,6 +198,7 @@ function headerRouter(
   props: Partial<{
     pending: null | "restart";
     latestDeploy: LatestDeploySummary | null;
+    latestDeployLoading: boolean;
     latestDeployScaling: ServiceDetailHeaderProps["latestDeployScaling"];
     onRun: ServiceDetailHeaderProps["onRun"];
   }> = {},
@@ -206,6 +211,7 @@ function headerRouter(
       <ServiceDetailHeader
         service={service}
         latestDeploy={props.latestDeploy}
+        latestDeployLoading={props.latestDeployLoading}
         latestDeployScaling={props.latestDeployScaling}
         pending={props.pending ?? null}
         onRun={props.onRun}
@@ -2061,6 +2067,97 @@ describe("ServiceDetailHeader latest deploy's Instances fact", () => {
   });
 });
 
+// A direct load paints the header before its latest deploy and the plan
+// catalog land. Each badge is laid out in the words it will most likely
+// read, so the row wraps where the ready one does in every language: in
+// Russian at 390 px a 40 px bar left room for the plan on the first line,
+// and the ready "Работает" pushed it to a second one (w1/243).
+describe("ServiceDetailHeader while its reads are out (w1/243)", () => {
+  const LIVE: Record<string, string> = {
+    en: "Live",
+    de: "Live",
+    es: "Activo",
+    ja: "公開中",
+    ko: "라이브",
+    pt: "No ar",
+    ru: "Работает",
+    zh: "已上线",
+  };
+  const reserved = (container: Element) =>
+    Array.from(
+      container.querySelectorAll('[data-slot="badge"].invisible'),
+      (badge) => badge.textContent,
+    );
+
+  it("lays the latest deploy's badge out in Live's words, in every language", async () => {
+    try {
+      for (const [lang, live] of Object.entries(LIVE)) {
+        await switchLanguage(lang);
+        const { container, unmount } = renderHeader(svc(), {
+          latestDeployLoading: true,
+        });
+        await screen.findByRole("heading", { name: "app" });
+        expect(reserved(container)).toEqual([live]);
+        // Under a bar, beside the label, and not read out as a status.
+        const badge = container.querySelector('[data-slot="badge"].invisible')!;
+        expect(badge.nextElementSibling).toHaveAttribute(
+          "data-slot",
+          "skeleton",
+        );
+        expect(badge.closest('[aria-hidden="true"]')).not.toBeNull();
+        unmount();
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  it("lays the route frame's uncached badge out in Live's words too", async () => {
+    try {
+      for (const [lang, live] of Object.entries(LIVE)) {
+        await switchLanguage(lang);
+        const { container, unmount } = render(<ServiceDetailHeaderSkeleton />);
+        const slot = container.querySelector(
+          '[data-skeleton-item="latest-deploy"]',
+        )!;
+        expect(reserved(slot)).toEqual([live]);
+        unmount();
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  it.each([
+    ["free", "Free"],
+    ["starter", "Starter"],
+    ["pro_plus", "Pro Plus"],
+  ])(
+    "lays the plan badge out in plan %s's name while the catalog loads",
+    async (plan, name) => {
+      instanceTypesLoading = true;
+      const { container } = renderHeader(svc({ plan }), {
+        latestDeploy: { id: "dep-live", status: "live" },
+      });
+      await screen.findByRole("link", { name: "Latest deploy: Live" });
+      expect(reserved(container)).toEqual([name]);
+      // The ready chip's variant, so its box is the ready one's.
+      expect(
+        container.querySelector('[data-slot="badge"].invisible'),
+      ).toHaveClass("text-foreground");
+    },
+  );
+
+  it("holds no plan badge for an untiered service", async () => {
+    instanceTypesLoading = true;
+    const { container } = renderHeader(svc({ plan: null }), {
+      latestDeploy: { id: "dep-live", status: "live" },
+    });
+    await screen.findByRole("link", { name: "Latest deploy: Live" });
+    expect(reserved(container)).toEqual([]);
+  });
+});
+
 describe("ServiceDetailHeaderSkeleton words (w3/112)", () => {
   const SOURCE = {
     repository: true,
@@ -2464,9 +2561,12 @@ describe("ServiceDetailHeaderSkeleton name row", () => {
       '[data-skeleton-item="latest-deploy"]',
     )!;
     expect(slot).toHaveTextContent("Latest deploy");
-    // Laid out as the ready link is: the label, then a badge-sized bar.
+    // Laid out as the ready link is: the label, then the badge, held in
+    // Live's words while nothing cached names its status (w1/243).
     expect(slot).toHaveClass("flex", "items-center", "gap-1.5");
-    expect(slot.parentElement).toHaveTextContent(/^Service\s*Latest deploy$/);
+    expect(slot.parentElement).toHaveTextContent(
+      /^Service\s*Latest deploy\s*Live$/,
+    );
   });
 
   it("lays the cached name out at the ready heading's size", async () => {

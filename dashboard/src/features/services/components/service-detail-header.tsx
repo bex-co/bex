@@ -59,6 +59,7 @@ import type { ProtectedActionResult } from "@/features/services/lib/protected-co
 import { ManualDeployButton } from "@/features/services/components/manual-deploy-button";
 import { ServiceStatusBadge } from "@/features/services/components/service-status-badge";
 import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
+import { computePlanNameFromId } from "@/features/services/lib/instance-type";
 import { formatRepoLabel, repoBrowseUrl } from "@/features/services/lib/repo";
 import {
   deriveServiceType,
@@ -231,11 +232,16 @@ export function ServiceDetailHeader({
                   </Badge>
                 </Link>
               ) : latestDeployLoading ? (
+                // The badge is laid out in the commonest status's own words,
+                // so in every language it takes the room the ready one does
+                // and the plan beside it wraps where it will (w1/243).
                 <span aria-hidden="true" className="flex items-center gap-1.5">
                   <span className="text-xs font-medium text-muted-foreground">
                     {t("services.headerLatestDeploy")}
                   </span>
-                  <Skeleton className="h-[22px] w-10 rounded-full" />
+                  <ReservedBadge variant="secondary">
+                    {t("deploys.statusLive")}
+                  </ReservedBadge>
                 </span>
               ) : null}
               {latestDeploy && latestDeployScaling ? (
@@ -254,10 +260,9 @@ export function ServiceDetailHeader({
                   </Badge>
                 </Link>
               ) : instanceTypesLoading && service.plan ? (
-                <Skeleton
-                  aria-hidden="true"
-                  className="h-[22px] w-14 rounded-full"
-                />
+                <ReservedBadge variant="outline">
+                  {computePlanNameFromId(service.plan)}
+                </ReservedBadge>
               ) : null}
             </div>
           </div>
@@ -1223,9 +1228,9 @@ export function ServiceDetailHeaderSkeleton({
   source?: CachedServiceSource | null;
   /** The cached name, laid out invisibly at the ready heading's size. */
   name?: string | null;
-  /** The cached newest deploy: its badge is laid out in its status's words,
-   *  and its Instances fact (w1/168) held where the ready header opens with
-   *  it. */
+  /** The cached newest deploy: its badge is laid out in its status's words
+   *  (Live's without one), and its Instances fact (w1/168) held where the
+   *  ready header opens with it. */
   latestDeploy?: CachedLatestDeploy | null;
 }) {
   const { t } = useTranslations();
@@ -1276,17 +1281,15 @@ export function ServiceDetailHeaderSkeleton({
                     {t("services.headerLatestDeploy")}
                   </ReservedText>
                 </span>
-                {latestDeploy ? (
-                  <ReservedBadge variant="secondary">
-                    {t(
-                      deployStatusKey(latestDeploy.status) as Parameters<
-                        typeof t
-                      >[0],
-                    )}
-                  </ReservedBadge>
-                ) : (
-                  <Skeleton className="h-[22px] w-10 rounded-full" />
-                )}
+                {/* Uncached, in the commonest status's words, as the ready
+                    header holds it while its read is out (w1/243). */}
+                <ReservedBadge variant="secondary">
+                  {t(
+                    deployStatusKey(
+                      latestDeploy?.status ?? "live",
+                    ) as Parameters<typeof t>[0],
+                  )}
+                </ReservedBadge>
               </span>
               {latestDeploy?.instances ? (
                 <span
