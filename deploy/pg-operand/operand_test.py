@@ -3,6 +3,7 @@ import json
 import importlib.util
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -216,16 +217,67 @@ class WorkflowTests(unittest.TestCase):
 class DuckDBSQLPatchTests(unittest.TestCase):
     """The operand Dockerfile patches pg_duckdb--1.0.0.sql to SET LOCAL and guards regressions."""
 
-    def test_dockerfile_rewrites_pg_duckdb_search_path_to_set_local_and_guards_sql(self):
+    def extract_patch_and_guard(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
-        for expected in (
-            "pg_duckdb--1.0.0.sql",
-            "SET LOCAL search_path = pg_catalog, pg_temp;",
-            "SET LOCAL search_path TO duckdb, pg_catalog, pg_temp;",
-            "SET LOCAL search_path = @extschema@, pg_temp;",
-            "non-LOCAL search_path statement remains in pg_duckdb SQL",
-        ):
-            self.assertIn(expected, dockerfile)
+        sed_exprs = re.findall(r"-e '([^']+)'", dockerfile)
+        self.assertEqual(len(sed_exprs), 3, sed_exprs)
+        guard_match = re.search(r"grep -niE '([^']+)' \"/out\$share\"/pg_duckdb\*\.sql", dockerfile)
+        self.assertIsNotNone(guard_match, "Dockerfile missing pg_duckdb search_path guard")
+        return sed_exprs, guard_match.group(1)
+
+    def test_dockerfile_rewrites_pg_duckdb_search_path_to_set_local_and_guards_sql(self):
+        sed_exprs, guard_re = self.extract_patch_and_guard()
+        upstream_sql = "\n".join([
+            "-- pg_duckdb--1.0.0.sql excerpt",
+            "SET search_path = pg_catalog, pg_temp;",
+            "CREATE FUNCTION duckdb.helper() RETURNS void LANGUAGE sql",
+            "    SET search_path = pg_catalog, pg_temp",
+            "    AS $$ SELECT 1; $$;",
+            "SET search_path TO duckdb, pg_catalog, pg_temp;",
+            "RESET search_path;",
+            "DO $$ BEGIN",
+            "    SET LOCAL search_path = pg_catalog, pg_temp;",
+            "END $$;",
+            "",
+        ])
+        with tempfile.TemporaryDirectory() as folder:
+            extdir = Path(folder)
+            sql = extdir / "pg_duckdb--1.0.0.sql"
+            sql.write_text(upstream_sql)
+            # Guard rejects the unpatched upstream script before sed runs.
+            pre = subprocess.run(["grep", "-niE", guard_re, str(sql)], capture_output=True, text=True)
+            self.assertEqual(pre.returncode, 0, "guard failed to flag unpatched pg_duckdb--1.0.0.sql")
+            # Apply the exact Dockerfile sed expressions (portable across GNU/BSD sed).
+            cmd = ["sed"]
+            for expr in sed_exprs:
+                cmd += ["-e", expr]
+            cmd.append(str(sql))
+            patched = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+            sql.write_text(patched)
+            for want in (
+                "SET LOCAL search_path = pg_catalog, pg_temp;",
+                "SET LOCAL search_path TO duckdb, pg_catalog, pg_temp;",
+                "SET LOCAL search_path = @extschema@, pg_temp;",
+                "    SET search_path = pg_catalog, pg_temp\n",
+            ):
+                self.assertIn(want, patched)
+            # Guard passes after rewrite (function-header SET search_path has no ';').
+            post = subprocess.run(["grep", "-niE", guard_re, str(sql)], capture_output=True, text=True)
+            self.assertEqual(post.returncode, 1, f"guard unexpectedly matched patched SQL:\n{post.stdout}")
+            # Guard fails if a future upgrade script reintroduces any non-LOCAL statement.
+            for bad in (
+                "SET search_path = pg_catalog, pg_temp;\n",
+                "  set session search_path to duckdb, public;\n",
+                "RESET search_path;\n",
+            ):
+                with self.subTest(bad=bad.strip()):
+                    upgrade = extdir / "pg_duckdb--1.0.0--1.1.0.sql"
+                    upgrade.write_text(bad)
+                    check = subprocess.run(
+                        ["grep", "-niE", guard_re, str(sql), str(upgrade)],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(check.returncode, 0, f"guard missed regression: {bad!r}")
 
 
 if __name__ == "__main__":

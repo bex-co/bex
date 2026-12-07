@@ -1,6 +1,6 @@
 # w3-routine · m808 — After `CREATE EXTENSION pg_duckdb`, the rest of the transaction keeps its own `search_path`
 
-**Worker:** worker3 **Goal:** on PostgreSQL 16, 17 and 18, `CREATE EXTENSION pg_duckdb; CREATE TABLE t (x int);` in one transaction succeeds for the database's own user with `t` landing in `public` (and any custom session `search_path` preserved across the transaction), gated on both architectures and accepted on production. **Status:** blocked (t001–t002 done; t003 waiting for production pin carrying `34b1483449`)
+**Worker:** worker3 **Goal:** on PostgreSQL 16, 17 and 18, `CREATE EXTENSION pg_duckdb; CREATE TABLE t (x int);` in one transaction succeeds for the database's own user with `t` landing in `public` (and any custom session `search_path` preserved across the transaction), gated on both architectures and accepted on production. **Status:** done (2026-12-07; all 6 tasks complete, accepted on production pin `3709f51a9c45`)
 
 ## Tasks (in order)
 
@@ -8,10 +8,10 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Patch `pg_duckdb--1.0.0.sql` to `SET LOCAL` in the operand Dockerfile and gate it in `check.sh` (Ship 1) — **DONE** | 45m | — |
 | [t002](done/t002.md) | Adopt published 16–18 operand digests in `bexOperandImages`, update CNPG test and ADR092/ADR018 (Ship 2) — **DONE** | 45m | t001 |
-| [t003](t003.md) | Production rollout health and live acceptance on PostgreSQL 16, 17 and 18 | 30m | t002 |
-| [t004](t004.md) | Simplify | 20m | t003 |
-| [t005](t005.md) | Test coverage | 25m | t003 |
-| [t006](t006.md) | Closeout | 15m | t004, t005 |
+| [t003](done/t003.md) | Production rollout health and live acceptance on PostgreSQL 16, 17 and 18 — **DONE** | 30m | t002 |
+| [t004](done/t004.md) | Simplify — **DONE** | 20m | t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 25m | t003 |
+| [t006](done/t006.md) | Closeout — **DONE** | 15m | t004, t005 |
 
 Total: **6 tasks, ~3h00m**.
 
@@ -38,8 +38,14 @@ Total: **6 tasks, ~3h00m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3-routine/188](../../done/188.md), filed by w3-routine/m748 on 2026-12-03 and promoted 2026-12-06 by `/loopx w3-routine`.
+- **Source:** inbox note [w3-routine/188](../188.md), filed by w3-routine/m748 on 2026-12-03 and promoted 2026-12-06 by `/loopx w3-routine`.
 - **Goal linkage:** managed Postgres is item 4 of the V0 roadmap (`.pm/GOAL.md`) and a core Render parity surface ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR092](../../../../docs/ADR092-postgres-extension-supply.md)).
 - **Expected outcome:** migrations that run `CREATE EXTENSION pg_duckdb` and create tables in the same transaction succeed on PostgreSQL 16, 17 and 18 with tables landing in the caller's active `search_path` instead of failing with `permission denied for schema pg_catalog`.
 - **Why now:** the bug hits any single-transaction migration enabling `pg_duckdb` on every major that offers it, the root cause is a 3-line SQL patch in `deploy/pg-operand/Dockerfile` requiring no from-source build, and gating it now protects future `pg_duckdb` bumps (including `w3-routine/187` on PG 19).
 - **Render parity task omitted:** this milestone changes no REST, GraphQL, MCP or dashboard UI surface (Render has no API or UI operation for `CREATE EXTENSION`); SQL and native-client (`bex psql` / `render psql`) parity are verified directly in t001–t003.
+
+## Unblock record (2026-12-07)
+
+- **Affected IDs:** `w3-routine/m808`, `w3-routine/m808/t003`.
+- **Source:** verified evidence — newest production pin `f8756baf95` (`chore(deploy): pin platform images to 3709f51a9c45`, 2026-12-07 02:26:10Z) carries Ship 2 (`34b1483449`), confirmed via `git merge-base --is-ancestor 34b1483449 3709f51a9c45`.
+- **Next steps:** execute t003 (verify operator-managed 16–18 clusters restarted once cleanly onto the `87830964c5` digests, record in ADR092 D4, run live `bex psql` / `render psql` acceptance on disposable Free 16, 17 and 18 databases in `bex-canary`), then finish t004 (Simplify), t005 (Test coverage) and t006 (Closeout).
