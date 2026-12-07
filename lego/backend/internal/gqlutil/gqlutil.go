@@ -584,6 +584,29 @@ func PositiveLimit(args map[string]any) (int, error) {
 	return v, nil
 }
 
+// ClampedLimit reads a `limit` GraphQL argument for a CLAMP-policy list — one
+// whose adapter substitutes a real default, so an explicit zero must page like
+// REST's `?limit=0` (the one-item PageLimit floor) rather than read as
+// omitted. Absent (or a foreign-typed value, which graphql-go never produces
+// for an Int argument) ⇒ core.DefaultPageLimit, the same default Page applies;
+// present ⇒ core.PageLimit, flooring zero and negatives at one and capping an
+// oversized value at core.MaxPageLimit.
+//
+// It is the clamp counterpart to PositiveLimit: reach for PositiveLimit when
+// the verb reads zero as "absent" and would answer the whole list (the
+// REJECT-policy lists), and for ClampedLimit when the adapter owns the default
+// and the verb always pages (the CLAMP-policy lists). Mixing them up is a
+// cross-surface disagreement: the presence-blind
+// core.PageLimitOrDefault(gqlutil.Int(...)) reading answers the default page
+// for an explicit zero while REST answers one item.
+func ClampedLimit(args map[string]any) int {
+	v, ok := args["limit"].(int)
+	if !ok {
+		return core.DefaultPageLimit
+	}
+	return core.PageLimit(v)
+}
+
 // ScopeArg returns fields with every field that takes arg resolving in
 // scope(ctx, arg's value) — the context a feature resolves that id in (a
 // build source's id scoped to its carrier, ADR097). Fields are copied, never

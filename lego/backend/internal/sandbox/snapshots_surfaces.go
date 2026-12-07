@@ -124,7 +124,7 @@ func (s *Service) snapshotQueryFields() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.ListSnapshots(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
-					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), gqlutil.Int(p.Args, "limit"))
+					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
 			},
 		},
 		"sandboxSnapshot": &graphql.Field{
@@ -210,7 +210,7 @@ type listSnapshotsArgs struct {
 	Name           string   `json:"name,omitempty"`
 	Status         []string `json:"status,omitempty"`
 	Cursor         string   `json:"cursor,omitempty"`
-	Limit          int      `json:"limit,omitempty"`
+	Limit          *int     `json:"limit,omitempty"`
 }
 
 type listSnapshotsResult struct {
@@ -240,9 +240,17 @@ func (s *Service) registerSnapshotMCP(server *mcp.Server) {
 			}
 			return nil, deleteResult{ID: in.ID, Deleted: true}, nil
 		})
-	addTool(s, server, &mcp.Tool{Name: "list_sandbox_snapshots", Title: "List sandbox snapshots", Description: "List the snapshots of a sandbox group, newest first, without deleted and expired ones. Optional name keeps one name's versions; optional status keeps creating, available or failed ones."},
+	addTool(s, server, &mcp.Tool{Name: "list_sandbox_snapshots", Title: "List sandbox snapshots", Description: "List the snapshots of a sandbox group, newest first, without deleted and expired ones. Optional name keeps one name's versions; optional status keeps creating, available or failed ones.",
+		InputSchema: mcputil.InputSchema[listSnapshotsArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listSnapshotsArgs) (*mcp.CallToolResult, listSnapshotsResult, error) {
-			out, err := s.ListSnapshots(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, in.Limit)
+			// A pointer limit keeps an explicit 0 distinct from omitted:
+			// omitted (nil) keeps the default page, while an explicit 0
+			// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
+			limit := core.DefaultPageLimit
+			if in.Limit != nil {
+				limit = core.PageLimit(*in.Limit)
+			}
+			out, err := s.ListSnapshots(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
 			return nil, listSnapshotsResult{SandboxSnapshots: out}, err
 		})
 }

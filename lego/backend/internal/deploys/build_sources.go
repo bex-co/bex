@@ -778,7 +778,7 @@ func (s *Service) buildGQLQueryFields() graphql.Fields {
 			Type: graphql.NewList(buildGQLType),
 			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{"buildSourceId": gqlutil.ReqArg(graphql.String)}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ListBuilds(p.Context, p.Args["buildSourceId"].(string), gqlutil.Str(p.Args, "cursor"), core.PageLimitOrDefault(gqlutil.Int(p.Args, "limit")))
+				return s.ListBuilds(p.Context, p.Args["buildSourceId"].(string), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
 			},
 		},
 		"build": &graphql.Field{
@@ -847,7 +847,7 @@ type triggerBuildArgs struct {
 type listBuildsArgs struct {
 	BuildSourceID string `json:"buildSourceId" jsonschema:"the build source id (bds-…)"`
 	Cursor        string `json:"cursor,omitempty" jsonschema:"the cursor of the previous page's last build"`
-	Limit         int    `json:"limit,omitempty" jsonschema:"page size, default 20, at most 100"`
+	Limit         *int   `json:"limit,omitempty" jsonschema:"page size, default 20, at most 100"`
 }
 
 type listBuildsResult struct {
@@ -876,8 +876,18 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 		Name:        "list_build_source_builds",
 		Title:       "List build source builds",
 		Description: "List a build source's builds, newest first, with a cursor per build for paging. bex extension over Render's MCP.",
+		InputSchema: mcputil.InputSchema[listBuildsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildsArgs) (*mcp.CallToolResult, listBuildsResult, error) {
-		builds, err := s.ListBuilds(ctx, in.BuildSourceID, in.Cursor, core.PageLimitOrDefault(in.Limit))
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) keeps the default page, while an explicit 0 floors at one
+		// like REST's `?limit=0` and GraphQL's limit: 0.
+		limit := core.DefaultPageLimit
+		if in.Limit != nil {
+			limit = core.PageLimit(*in.Limit)
+		}
+		builds, err := s.ListBuilds(ctx, in.BuildSourceID, in.Cursor, limit)
 		return nil, listBuildsResult{Builds: toBuildList(builds)}, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

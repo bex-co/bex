@@ -33,7 +33,7 @@ import (
 type listEnvironmentsArgs struct {
 	ProjectID string `json:"projectId" jsonschema:"the project id (prj-…) to list environments under"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"cursor from a previous list_environments call to fetch the next page; omit for the first page"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"max environments to return (1-100, default 20); omit for the default page size"`
+	Limit     *int   `json:"limit,omitempty" jsonschema:"max environments to return (1-100, default 20); omit for the default page size"`
 }
 
 type environmentIDArgs struct {
@@ -80,13 +80,22 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_environments",
 		Title:       "List environments",
 		Description: "List all environments under a project. bex extension.",
+		InputSchema: mcputil.InputSchema[listEnvironmentsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvironmentsArgs) (*mcp.CallToolResult, environmentsResult, error) {
 		es, err := s.List(ctx, in.ProjectID)
 		if err != nil {
 			return nil, environmentsResult{}, err
 		}
-		limit := core.PageLimitOrDefault(in.Limit)
-		paged := core.StablePage(es, ids.EnvironmentPublicID(in.Cursor), limit, in.Cursor != "" || in.Limit != 0, func(e EnvironmentView) string { return e.ID })
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) preserves the historical complete list, while an explicit 0
+		// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
+		limit := core.DefaultPageLimit
+		if in.Limit != nil {
+			limit = core.PageLimit(*in.Limit)
+		}
+		paged := core.StablePage(es, ids.EnvironmentPublicID(in.Cursor), limit, in.Cursor != "" || in.Limit != nil, func(e EnvironmentView) string { return e.ID })
 		return nil, environmentsResult{Environments: paged}, nil
 	})
 

@@ -49,7 +49,7 @@ const (
 // transport's) plus bex's optional limit, which makes the tool a Superset.
 type listProjectsArgs struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"where to continue a previous list_projects call that reported more projects: the cursor from that response, with the same workspaceId. Omit it to start from the first project"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"bex extension: return at most this many projects, 1-100. Omit it for Render's behavior, as many as fit in 32 KB"`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"bex extension: return at most this many projects, 1-100. Omit it for Render's behavior, as many as fit in 32 KB"`
 }
 
 // mcpProject is one list_projects item. ProjectView carries five of the six
@@ -98,6 +98,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"A resource with no environmentId is not in any project. This tool returns environment IDs only, not environment names. " +
 			"One call returns at most 32 KB of projects. When more exist, the response ends with a cursor: call list_projects again with that cursor to get the next ones. " +
 			"Each project also lists its serviceIds, databaseIds and keyValueIds, and limit caps how many projects one call returns (both bex additions).",
+		InputSchema: mcputil.InputSchema[listProjectsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listProjectsArgs) (*mcp.CallToolResult, any, error) {
 		text, err := s.listProjectsText(ctx, in)
 		if err != nil {
@@ -162,8 +165,13 @@ func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (st
 	more := false
 	ps, err := s.List(ctx, core.NamedWorkspace(ctx), func(all []ProjectView) []ProjectView {
 		rest := core.StablePage(all, in.Cursor, len(all), true, func(p ProjectView) string { return p.ID })
-		if limit := core.PageLimit(in.Limit); in.Limit != 0 && len(rest) > limit {
-			rest, more = rest[:limit], true
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) keeps Render's byte-bounded behavior, while an explicit 0
+		// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
+		if in.Limit != nil {
+			if limit := core.PageLimit(*in.Limit); len(rest) > limit {
+				rest, more = rest[:limit], true
+			}
 		}
 		return rest
 	})

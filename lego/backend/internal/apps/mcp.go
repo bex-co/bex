@@ -628,7 +628,7 @@ type domainArgs struct {
 type listCustomDomainsArgs struct {
 	ServiceID          string `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
 	Cursor             string `json:"cursor,omitempty" jsonschema:"resume after this cursor; omit for the first page"`
-	Limit              int    `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
+	Limit              *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
 	VerificationStatus string `json:"verificationStatus,omitempty" jsonschema:"filter by DNS verification status: unverified (traffic record not pointing here yet) or verified"`
 	DomainType         string `json:"domainType,omitempty" jsonschema:"filter by domain type: apex or subdomain"`
 }
@@ -1199,6 +1199,9 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 		Name:        "list_custom_domains",
 		Title:       "List custom domains",
 		Description: "List custom domains configured for a service. Each carries its DNS verification status (unverified until its traffic record points at the service), certificate status, and the exact traffic DNS record to create (dnsRecord); an apex also carries edgeAddresses, the IP an A record at @ points to when the DNS provider has no ALIAS, ANAME or CNAME flattening. Optional verificationStatus (unverified|pending|verified; pending is a bex alias) and domainType (apex|subdomain) filters narrow the result; cursor/limit page it (default 20 per page).",
+		InputSchema: mcputil.InputSchema[listCustomDomainsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCustomDomainsArgs) (*mcp.CallToolResult, domainListResult, error) {
 		domains, err := s.ListDomains(ctx, in.ServiceID)
 		if err != nil {
@@ -1208,8 +1211,14 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
-		limit := core.PageLimitOrDefault(in.Limit)
-		page := core.StablePage(domains, in.Cursor, limit, in.Cursor != "" || in.Limit != 0,
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) preserves the historical complete list, while an explicit 0
+		// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
+		limit := core.DefaultPageLimit
+		if in.Limit != nil {
+			limit = core.PageLimit(*in.Limit)
+		}
+		page := core.StablePage(domains, in.Cursor, limit, in.Cursor != "" || in.Limit != nil,
 			func(d DomainView) string { return d.Name })
 		out := make([]renderCustomDomain, 0, len(page))
 		for _, d := range page {

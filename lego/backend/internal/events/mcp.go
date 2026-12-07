@@ -68,7 +68,7 @@ type listEventsArgs struct {
 	StartTime  *string  `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; defaults to 7 days ago on the first page"`
 	EndTime    *string  `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
 	Cursor     string   `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the last event of the previous page)"`
-	Limit      int      `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
+	Limit      *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
 }
 
 // listServiceEventsArgs is list_service_events' input — the same five params
@@ -80,7 +80,7 @@ type listServiceEventsArgs struct {
 	StartTime string `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; DEFAULTS TO ONE HOUR AGO — pass it to look further back"`
 	EndTime   string `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the last event of the previous page)"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
+	Limit     *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
 }
 
 // listServiceEventsResult preserves the legacy structured JSON object.
@@ -122,10 +122,17 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"set startTime to reach older events. Page with cursor. Env-var VALUES never appear in an event. " +
 			"Events cover services only, not Postgres or Key Value instances.",
 		InputSchema: mcputil.InputSchema[listEventsArgs](
-			mcputil.NonNullProps("eventTypes", "startTime", "endTime"),
+			mcputil.NonNullProps("eventTypes", "startTime", "endTime", "limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEventsArgs) (*mcp.CallToolResult, any, error) {
-		filter := FilterOf(in.EventTypes, "", "", in.Cursor, in.Limit)
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) resolves to 0 so FilterOf's pageLimit keeps the default
+		// page, while an explicit 0 floors at one like REST's `?limit=0`.
+		limit := 0
+		if in.Limit != nil {
+			limit = core.PageLimit(*in.Limit)
+		}
+		filter := FilterOf(in.EventTypes, "", "", in.Cursor, limit)
 		var err error
 		filter.Since, err = parseListEventsTime("startTime", in.StartTime)
 		if err != nil {
@@ -159,8 +166,18 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Alias of list_events kept for existing callers (bex's name for the tool before " +
 			"Render shipped list_events): same events, but filters with a single `type` string and " +
 			"defaults to the LAST HOUR; pass startTime to look further back. Page with cursor.",
+		InputSchema: mcputil.InputSchema[listServiceEventsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listServiceEventsArgs) (*mcp.CallToolResult, listServiceEventsResult, error) {
-		events, err := s.List(ctx, in.ServiceID, FilterOf([]string{in.Type}, in.StartTime, in.EndTime, in.Cursor, in.Limit))
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) resolves to 0 so FilterOf's pageLimit keeps the default
+		// page, while an explicit 0 floors at one like REST's `?limit=0`.
+		limit := 0
+		if in.Limit != nil {
+			limit = core.PageLimit(*in.Limit)
+		}
+		events, err := s.List(ctx, in.ServiceID, FilterOf([]string{in.Type}, in.StartTime, in.EndTime, in.Cursor, limit))
 		if err != nil {
 			return nil, listServiceEventsResult{}, err
 		}

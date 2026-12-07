@@ -203,7 +203,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				// Through the verb REST and MCP call, so the history read records
 				// sandbox.ListExecutions, not this resolver's name (w21/093).
-				envelopes, err := s.ListExecutions(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "cursor"), core.PageLimitOrDefault(gqlutil.Int(p.Args, "limit")))
+				envelopes, err := s.ListExecutions(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
 				if err != nil {
 					return nil, err
 				}

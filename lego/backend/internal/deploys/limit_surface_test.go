@@ -1,0 +1,139 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package deploys
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// limit_surface_test.go pins the explicit-zero limit contract of the
+// build-source builds list on all three surfaces. An omitted limit keeps the
+// default page, but an explicit limit=0 is a degenerate page size and floors
+// at one item everywhere — REST's `?limit=0` through core.PageParams.
+//
+// The GraphQL and MCP adapters used to be presence-blind: a bare
+// core.PageLimitOrDefault(gqlutil.Int(...)) / PageLimitOrDefault(in.Limit)
+// read answered the default page for an explicit zero, disagreeing with REST
+// on the same input.
+
+func seedThreeBuilds(t *testing.T) (*Service, string) {
+	t.Helper()
+	ds := newFakeStore()
+	ds.mintIDs = true
+	svc, _ := newService(ds, sampleBuildSource("bds-git", "https://github.com/acme/web"))
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		if _, err := svc.TriggerBuild(ctx, "bds-git", ""); err != nil {
+			t.Fatalf("TriggerBuild %d: %v", i, err)
+		}
+	}
+	return svc, "bds-git"
+}
+
+func countRESTBuilds(t *testing.T, svc *Service, path string) int {
+	t.Helper()
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s: status %d (%s)", path, rec.Code, rec.Body.String())
+	}
+	var page []BuildView
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode %s: %v (%s)", path, err, rec.Body.String())
+	}
+	return len(page)
+}
+
+func countGraphQLBuilds(t *testing.T, svc *Service, bdsID, limitClause string) int {
+	t.Helper()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+		RequestString: `{ builds(buildSourceId: "` + bdsID + `"` + limitClause + `) { id } }`})
+	if len(res.Errors) > 0 {
+		t.Fatalf("query %q errors: %v", limitClause, res.Errors)
+	}
+	builds, ok := res.Data.(map[string]any)["builds"].([]any)
+	if !ok {
+		t.Fatalf("query %q data: %#v", limitClause, res.Data)
+	}
+	return len(builds)
+}
+
+func countMCPBuilds(t *testing.T, svc *Service, args map[string]any) int {
+	t.Helper()
+	ctx := context.Background()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	c1, c2 := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, c1, nil); err != nil {
+		t.Fatal(err)
+	}
+	cli := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	cs, err := cli.Connect(ctx, c2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_build_source_builds", Arguments: args})
+	if err != nil || out.IsError {
+		t.Fatalf("list_build_source_builds(%v): %v isErr=%v", args, err, out != nil && out.IsError)
+	}
+	var res listBuildsResult
+	payload, _ := json.Marshal(out.StructuredContent)
+	if err := json.Unmarshal(payload, &res); err != nil {
+		t.Fatalf("decode list_build_source_builds(%v): %v", args, err)
+	}
+	return len(res.Builds)
+}
+
+func TestExplicitZeroBuildLimitAgreesOnEverySurface(t *testing.T) {
+	svc, bdsID := seedThreeBuilds(t)
+	if got := countRESTBuilds(t, svc, "/v1/build-sources/"+bdsID+"/builds?limit=0"); got != 1 {
+		t.Errorf("REST ?limit=0 returned %d builds, want the 1-item floor", got)
+	}
+	if got := countGraphQLBuilds(t, svc, bdsID, `, limit: 0`); got != 1 {
+		t.Errorf("GraphQL limit: 0 returned %d builds, want the 1-item floor", got)
+	}
+	if got := countMCPBuilds(t, svc, map[string]any{"buildSourceId": bdsID, "limit": 0}); got != 1 {
+		t.Errorf("MCP limit 0 returned %d builds, want the 1-item floor", got)
+	}
+}
+
+func TestOmittedBuildLimitKeepsTheDefaultPage(t *testing.T) {
+	svc, bdsID := seedThreeBuilds(t)
+	if got := countRESTBuilds(t, svc, "/v1/build-sources/"+bdsID+"/builds"); got != 3 {
+		t.Errorf("REST omitted limit returned %d builds, want all 3 in the default page", got)
+	}
+	if got := countGraphQLBuilds(t, svc, bdsID, ""); got != 3 {
+		t.Errorf("GraphQL omitted limit returned %d builds, want all 3 in the default page", got)
+	}
+	if got := countMCPBuilds(t, svc, map[string]any{"buildSourceId": bdsID}); got != 3 {
+		t.Errorf("MCP omitted limit returned %d builds, want all 3 in the default page", got)
+	}
+}
