@@ -2008,8 +2008,14 @@ export function ProjectOverviewPageSkeleton() {
  * full-width search box, then the selection toolbar, the rows and Render's
  * New row under them (w1/m684). So the toolbar starts at the same y pending
  * and ready, at 1440px and at 390px.
+ *
+ * `rows` is how many resources the project's read named (w1/249): this
+ * section's row count in a project with one environment, apart from its
+ * sandbox groups, and an upper bound with more. The route's frame is drawn
+ * before that read answers, and an empty project's section draws no table:
+ * both preview three rows.
  */
-export function ProjectEnvironmentSectionSkeleton() {
+export function ProjectEnvironmentSectionSkeleton({ rows }: { rows?: number }) {
   return (
     <div data-skeleton-item="environment-section" className="space-y-4">
       <EnvironmentSectionHeader
@@ -2021,7 +2027,7 @@ export function ProjectEnvironmentSectionSkeleton() {
       <EnvironmentResourceSearchSkeleton />
       <div className="space-y-3">
         <SelectionToolbarSkeleton touch />
-        <ResourceTablePreviewSkeleton rows={3} touch />
+        <ResourceTablePreviewSkeleton rows={rows || 3} touch />
         {/* Render's New row under the table (w1/m684), at its ready box, its
             bar where the ready label starts (w1/190). */}
         <div className="flex h-12 items-center border-t px-3">

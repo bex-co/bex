@@ -164,13 +164,16 @@ vi.mock("@/features/environments/components/environments-panel", () => ({
     services,
     catalog,
     focusedId,
+    resourceCount,
   }: {
     services: Array<{ name: string }>;
     catalog?: { failed: string[] };
     focusedId?: string | null;
+    resourceCount?: number;
   }) => (
     <div
       data-testid="environments-panel"
+      data-resource-count={resourceCount}
       data-failed={catalog?.failed.join(",") ?? ""}
       data-focused={focusedId ?? ""}
     >
@@ -352,6 +355,22 @@ describe("ProjectPage", () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId("environments-panel")).toHaveTextContent(
       "eden-cms-v2",
+    );
+  });
+
+  it("hands the panel how many resources the project's read names (w1/249)", async () => {
+    projectsState.projects = [
+      {
+        ...storefront,
+        serviceIds: ["srv-1", "srv-2"],
+        databaseIds: ["dpg-1"],
+        keyValueIds: ["red-1"],
+      },
+    ];
+    renderProjectPage();
+    expect(await screen.findByTestId("environments-panel")).toHaveAttribute(
+      "data-resource-count",
+      "4",
     );
   });
 

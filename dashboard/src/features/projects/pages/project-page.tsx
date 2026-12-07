@@ -100,6 +100,12 @@ export function ProjectPage() {
             services={services}
             databases={databases}
             keyValues={keyValues}
+            resourceCount={
+              project &&
+              project.serviceIds.length +
+                project.databaseIds.length +
+                project.keyValueIds.length
+            }
             catalog={catalog}
             servicePending={pending}
             onRunServiceAction={run}

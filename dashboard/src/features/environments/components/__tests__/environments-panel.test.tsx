@@ -212,6 +212,44 @@ describe("EnvironmentsPanel", () => {
     expect(screen.queryByTestId("env-section")).toBeNull();
   });
 
+  // The project's read names its resources before the environments answer, so
+  // the loading table has a row for each (w1/249). Three stand in where there
+  // is no count, and for a project with none.
+  it.each([
+    [1, 1],
+    [2, 2],
+    [4, 4],
+    [0, 3],
+    [undefined, 3],
+  ])(
+    "sizes the loading table for a resource count of %s (rows: %i)",
+    (resourceCount, rows) => {
+      environmentsState.loading = true;
+      const { container } = renderPanel({ resourceCount });
+      expect(
+        container.querySelectorAll('[data-skeleton-item="resource-row"]'),
+      ).toHaveLength(rows);
+    },
+  );
+
+  // Or what follows a one-environment project's section drops by the card.
+  it("holds the Add environment card's box while environments load", () => {
+    environmentsState.environments = [environment("evm-1", "production")];
+    const ready = renderPanel();
+    const card = screen.getByRole("button", { name: "Add environment" });
+    const classes = card.className.split(" ");
+    ready.unmount();
+
+    environmentsState.loading = true;
+    const { container } = renderPanel();
+    const held = container.querySelector(
+      '[data-skeleton-item="add-environment-card"] .invisible',
+    );
+    expect(held).toHaveClass(...classes);
+    expect(held).toHaveTextContent("Add environment");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("shows an error state when the query fails", () => {
     environmentsState.error = new Error("boom");
     renderPanel();

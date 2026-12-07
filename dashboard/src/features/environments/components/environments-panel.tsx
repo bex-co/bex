@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
+import { ReservedButton } from "@/common/components/reserved-skeleton";
 import { ProjectEnvironmentSectionSkeleton } from "@/common/components/route-skeletons";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
@@ -29,6 +30,11 @@ export interface EnvironmentsPanelProps {
   services: ServiceView[];
   databases: DatabaseView[];
   keyValues: KeyValueView[];
+  /**
+   * How many services, Postgres and Key Value instances the project's read
+   * named, which sizes the loading table before the environments answer.
+   */
+  resourceCount?: number;
   /** Which of the service, database and key value lists have answered (w4/m227); the panel adds Env Groups. */
   catalog?: ProjectResourceCatalog;
   servicePending: PendingLifecycle | null;
@@ -55,6 +61,7 @@ export function EnvironmentsPanel({
   services,
   databases,
   keyValues,
+  resourceCount,
   servicePending,
   onRunServiceAction,
   catalog,
@@ -91,7 +98,16 @@ export function EnvironmentsPanel({
     retrying,
   };
 
-  if (loading) return <ProjectEnvironmentSectionSkeleton />;
+  // The only environment's shape (w1/249): its section, then the Add
+  // environment card, so neither the card nor what follows it moves.
+  if (loading) {
+    return (
+      <div className="space-y-16">
+        <ProjectEnvironmentSectionSkeleton rows={resourceCount} />
+        <AddEnvironmentCardSkeleton />
+      </div>
+    );
+  }
   if (error && environments.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -159,7 +175,7 @@ function AddEnvironmentCard({
     <PermissionTooltip reason={reason}>
       <Button
         variant="outline"
-        className="h-auto w-full border-dashed py-16"
+        className={ADD_ENVIRONMENT_CARD_CLASS}
         disabled={reason !== undefined}
         onClick={onClick}
       >
@@ -169,6 +185,20 @@ function AddEnvironmentCard({
     </PermissionTooltip>
   );
 }
+
+function AddEnvironmentCardSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <div className="grid" data-skeleton-item="add-environment-card">
+      <ReservedButton variant="outline" className={ADD_ENVIRONMENT_CARD_CLASS}>
+        <Plus aria-hidden="true" />
+        {t("projects.addEnvironment")}
+      </ReservedButton>
+    </div>
+  );
+}
+
+const ADD_ENVIRONMENT_CARD_CLASS = "h-auto w-full border-dashed py-16";
 
 const NO_CATALOG: ProjectResourceCatalog = {
   pending: [],
