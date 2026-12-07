@@ -53,6 +53,10 @@ import { useEnvGroup } from "@/features/env-groups/hooks/use-env-groups";
 import { useBuildSource } from "@/features/build-sources/hooks/use-build-source";
 import { useBlueprint } from "@/features/blueprints/hooks/use-blueprint";
 import { useBlueprints } from "@/features/blueprints/hooks/use-blueprints";
+import {
+  useCachedSandboxGroup,
+  useSandboxGroup,
+} from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useRecentDeployIds } from "@/features/deploys/hooks/use-recent-deploy-ids";
 import type { ServiceBase } from "@/features/services/lib/service-base";
@@ -84,6 +88,7 @@ type DashboardParams = {
   groupId?: string;
   buildSourceId?: string;
   blueprintId?: string;
+  sandboxGroupId?: string;
   webhookId?: string;
 };
 
@@ -158,6 +163,9 @@ export function DashboardBreadcrumbs() {
   }
   if (params.blueprintId) {
     return <BlueprintBreadcrumbs id={params.blueprintId} />;
+  }
+  if (params.sandboxGroupId) {
+    return <SandboxGroupBreadcrumbs id={params.sandboxGroupId} />;
   }
   return <PageBreadcrumb pathname={pathname} params={params} />;
 }
@@ -778,6 +786,73 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
   );
 }
 
+/**
+ * Project › Environment › name for an environment-scoped sandbox group, with
+ * the same switchers a service or environment group gets; Sandbox Groups › name
+ * for a workspace-scoped group (w3-routine/209). While loading, read the cached
+ * group name or reserve a fixed-width bar — never flash the raw sbg- id. Once
+ * settled without a group (not-found, forbidden, or error), keep the clickable
+ * Sandbox Groups link without an infinite skeleton.
+ */
+function SandboxGroupBreadcrumbs({ id }: { id: string }) {
+  const { t } = useTranslations();
+  const { group, loading } = useSandboxGroup(id);
+  const cached = useCachedSandboxGroup(id);
+  const index = useEnvGroupScopeIndex();
+  const environment = group?.environmentId
+    ? index.byId.get(group.environmentId)
+    : undefined;
+  const project = environment
+    ? index.projects.find((item) => item.id === environment.projectId)
+    : undefined;
+  const pending = loading && group === null;
+  const name = group?.name?.trim() || (pending ? cached?.name : null) || null;
+
+  return (
+    <nav
+      aria-label={t("common.topbarBreadcrumbs")}
+      className="flex min-w-0 items-center gap-0.5"
+    >
+      {project && environment ? (
+        <>
+          <div className="hidden sm:contents">
+            <ProjectMenu currentId={project.id} projects={index.projects} />
+            <BreadcrumbSeparator />
+          </div>
+          <EnvironmentMenu
+            projectId={project.id}
+            currentId={environment.id}
+            environments={index.environments.filter(
+              (item) => item.projectId === project.id,
+            )}
+          />
+        </>
+      ) : (
+        <BreadcrumbLink
+          to="/sandbox-groups"
+          icon={Box}
+          label={t("common.navSandboxGroups")}
+        />
+      )}
+      {name ? (
+        <>
+          <BreadcrumbSeparator />
+          <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
+            <span className="max-w-48 truncate">{name}</span>
+          </span>
+        </>
+      ) : pending ? (
+        <>
+          <BreadcrumbSeparator />
+          <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
+            <Skeleton className="h-4 w-24" />
+          </span>
+        </>
+      ) : null}
+    </nav>
+  );
+}
+
 function ProjectBreadcrumbs({
   projectId,
   environmentId,
@@ -982,7 +1057,12 @@ function BreadcrumbLink({
   icon: Icon,
   label,
 }: {
-  to: "/" | "/env-groups" | "/build-sources" | "/blueprints";
+  to:
+    | "/"
+    | "/env-groups"
+    | "/build-sources"
+    | "/blueprints"
+    | "/sandbox-groups";
   icon: LucideIcon;
   label: string;
 }) {

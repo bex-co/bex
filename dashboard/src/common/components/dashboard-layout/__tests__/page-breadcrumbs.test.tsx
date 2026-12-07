@@ -54,6 +54,22 @@ vi.mock("@/features/blueprints/hooks/use-blueprints", () => ({
   }),
 }));
 
+vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
+  useSandboxGroup: () => ({
+    group: {
+      id: "sbg-1",
+      name: "Default",
+      isDefault: true,
+      environmentId: null,
+    },
+    loading: false,
+    error: undefined,
+    notFound: false,
+    refetch: vi.fn(),
+  }),
+  useCachedSandboxGroup: () => null,
+}));
+
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 const UNKNOWN_FALLBACK_PATH = "/__unknown-breadcrumb-sentinel";
 const EXTRA_BREADCRUMB_PATHS = [
@@ -67,6 +83,7 @@ const EXTRA_BREADCRUMB_PATHS = [
   "/build-sources/$buildSourceId",
   "/env-groups/$groupId",
   "/blueprints/$blueprintId",
+  "/sandbox-groups/$sandboxGroupId",
 ];
 
 type RenderedBreadcrumbLink = {
@@ -219,6 +236,11 @@ describe("create-page and ancestor breadcrumbs (w3-routine/206)", () => {
       path: "/blueprints/exs-1",
       parentHref: "/blueprints",
       parentLabel: en["common.navBlueprints"],
+    },
+    {
+      path: "/sandbox-groups/sbg-1",
+      parentHref: "/sandbox-groups",
+      parentLabel: en["common.navSandboxGroups"],
     },
   ])(
     "does not mark BreadcrumbLink ancestor current on $path",
