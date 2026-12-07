@@ -92,6 +92,9 @@ function narrowedConnectSources(
     origins.add("https://*.google-analytics.com");
     origins.add("https://*.analytics.google.com");
     origins.add(GOOGLE_TAG_MANAGER);
+    // gtag.js retries aborted unload hits (`gaf=1`) to this exact path; keep it
+    // path-scoped (no trailing `/`) so other paths on www.google.com stay blocked.
+    origins.add("https://www.google.com/g/collect");
   }
   return `connect-src ${[...origins].join(" ")}`;
 }

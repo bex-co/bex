@@ -304,9 +304,15 @@ describe("the enforced connect-src", () => {
     const on = production(() =>
       build({ apiURL: "https://api.bex.co/graphql", googleAnalytics: true }),
     );
+    const onSources = origins(on);
     expect(directive(on, "connect-src")).toContain(
-      " https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com",
+      " https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://www.google.com/g/collect",
     );
+    expect(onSources).toContain("https://www.google.com/g/collect");
+    expect(onSources).not.toContain("https://www.google.com");
+    expect(onSources).not.toContain("https://*.google.com");
+    expect(directive(on, "script-src")).not.toContain("www.google.com");
+    expect(directive(on, "img-src")).not.toContain("www.google.com");
     expect(
       directive(
         production(() => build()),
