@@ -811,6 +811,52 @@ class RenderSandboxLogsTest(unittest.TestCase):
         agent = re.search(r'^discovery\.relabel "sandbox_pods" \{\n.*?^\}', config, re.M | re.S).group()
         self.assertIn('regex         = ".+-sandbox;ags-.+"', agent)
 
+    def test_each_sandbox_keeps_its_own_rolling_window_after_a_quiet_spell(self):
+        """w1/226: a sandbox keeps w3/m758's rolling window, as app_logs keeps
+        an instance's. AppLogLineCapTest's flood after a quiet spell, written
+        as the exec wrapper copies a command's lines (all on stdout, RS then
+        o, or e for a stderr line), keeps exactly the lines the rule keeps:
+        6,000 in the minute after the quiet spell, where the token bucket this
+        replaced kept up to twice that. OpenSandbox's own unmarked lines
+        through the flood spend none of the cap, and a neighbor sandbox that
+        writes in the flood's capped first minute keeps every line."""
+        sbx, neighbor = "sbx-d4b2c0j5lhkc73a1b2e0", "sbx-d4b2c0j5lhkc73a1b2f0"
+        framed, records, start = quiet_then_flood(sbx)
+        copies, noise, partial = [], 0, False
+        for i, line in enumerate(framed):
+            stamp, stream, tag, text = line.split(" ", 3)
+            if i % 100 == 99 and not partial:
+                copies.append(f"{stamp} stdout F starting OpenSandbox Execd daemon")
+                noise += 1
+            # A split line's rest carries no mark of its own.
+            mark = "" if partial else "\x1ee" if stream == "stderr" else "\x1eo"
+            copies.append(f"{stamp} stdout {tag} {mark}{text}")
+            partial = tag == "P"
+        # The neighbor writes after the flood has spent its first minute.
+        neighbor_from = start + 40 * 10**9
+        quiet = [f"neighbor line {i}" for i in range(60)]
+        quiet_framed = [f"{cri_stamp(neighbor_from + i * 250_000_000)} stdout F \x1eo{text}"
+                        for i, text in enumerate(quiet)]
+        cap = AppLogLineCapTest
+        window = duration_ns(cap.WINDOW)
+        want = line_cap(records, cap.LIMIT, window, duration_ns(cap.RESEED))
+        stamps = {text: stamp_ns(stamp) for _, stamp, text in records}
+        self.assertEqual(sum(start <= stamps[text] < start + window for text in want), cap.LIMIT)
+        self.assertLess(max(stamps[text] for text in want if stamps[text] < start + window), neighbor_from)
+        ns = 'namespace = "tea-d98210cbbpdc73dcrkvg-sandbox"'
+        kept, metrics, output = replay_cap(self, "render_sandbox_logs", "sandbox", "sandbox", {
+            sbx: (ns, copies), neighbor: (ns, quiet_framed),
+        }, len(records) + len(quiet))
+        dropped, by_sandbox = cap_drops(metrics, "render_sandbox_logs", "sandbox")
+        self.assertEqual(len(kept[sbx]) + dropped, len(records), f"the flood was not fully read:\n{output[-4000:]}")
+        self.assertEqual(kept[sbx], want, f"render_sandbox_logs kept {len(kept[sbx])} flood lines, "
+                         f"{len(set(kept[sbx]) - set(want))} of them not the {len(want)} the rule keeps")
+        self.assertEqual(by_sandbox, {sbx: dropped}, "drops must be counted under the flooding sandbox alone")
+        self.assertEqual(kept[neighbor], quiet, "the neighbor sandbox lost lines")
+        not_output = sum(value for labels, value in metric_samples(metrics, "loki_process_dropped_lines_total").items()
+                         if ("reason", "not_command_output") in labels)
+        self.assertEqual(not_output, noise, "OpenSandbox's own lines must be dropped before the cap")
+
 
 def metric_samples(response, name):
     """{frozenset(labels): value} of one metric in a Prometheus text scrape."""
@@ -869,6 +915,109 @@ def cri_stamp(ns):
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + f".{fraction:09d}Z"
 
 
+def quiet_then_flood(key):
+    """A flood that follows a quiet spell and crosses a re-seed boundary,
+    framed as the kubelet's CRI file: one line, then three and a half
+    minutes of the w8/341 replay's flood from 04:33:30.7 (20-line bursts
+    every 105.3 ms, about 190 lines a second), so the boundary at
+    04:35:00 falls 90 seconds into it. A stderr line is written after
+    every 50th burst but stamped 3 ms before it, and one line is split
+    into two chunks 10 ms apart, stamped with its first. Returns the
+    file's lines, the (key, stamp, text) records Alloy reassembles from
+    them, and the flood's first stamp."""
+    start = stamp_ns("2026-11-20T04:33:30.703700000Z")
+    at = cri_stamp(start - 150 * 10**9)
+    framed, records = [f"{at} stdout F booted"], [(key, at, "booted")]
+    for k in range(1995):
+        base = start + k * 105_300_000
+        for j in range(20):
+            at = cri_stamp(base + j * 23_700)
+            text = f"flood seq={k * 20 + j}"
+            if k == 600 and j == 5:
+                rest = cri_stamp(base + j * 23_700 + 10_000_000)
+                framed += [f"{at} stdout P {text} split-", f"{rest} stdout F rest"]
+                text += " split-rest"
+            else:
+                framed.append(f"{at} stdout F {text}")
+            records.append((key, at, text))
+        if k % 50 == 49:
+            at = cri_stamp(base - 3_000_000)
+            framed.append(f"{at} stderr F flood stderr {k}")
+            records.append((key, at, f"flood stderr {k}"))
+    return framed, records, start
+
+
+def cap_drops(metrics, pipeline_name, label_name):
+    """The lines one pipeline's stage.limit dropped, in all and per value of
+    the label it counts by, from a metrics scrape."""
+    dropped = sum(value for labels, value in metric_samples(metrics, "loki_process_dropped_lines_total").items()
+                  if ("reason", "ratelimit_drop_stage") in labels
+                  and ("component_id", f"loki.process.{pipeline_name}") in labels)
+    by_value = {dict(labels)["label_value"]: value for labels, value in
+                metric_samples(metrics, "loki_process_dropped_lines_by_label_total").items()
+                if ("label_name", label_name) in labels}
+    return dropped, by_value
+
+
+def replay_cap(test, pipeline_name, label_name, receiver_type, files, total):
+    """Replay CRI files through one production pipeline, every stage of it
+    between the files and an echo sink, in the chart's Alloy image. files
+    maps each target's label_name value to (its other target labels, its
+    framed lines). Returns once the pipeline has kept or rate-limited `total`
+    lines: the lines kept per value, the last metrics scrape and Alloy's
+    output."""
+    with tempfile.TemporaryDirectory(prefix="bex-log-cap-") as directory:
+        tmp = Path(directory)
+        config, image = render_alloy(tmp)
+        pipeline = re.search(r'^loki\.process "%s" \{\n.*?^\}' % pipeline_name, config, re.M | re.S).group()
+        pipeline = pipeline.replace("loki.write.default.receiver", "loki.echo.test.receiver")
+        targets = "".join(f'    {{__path__ = "/tmp/{value}.log", {label_name} = "{value}", {labels}}},\n'
+                          for value, (labels, _) in files.items())
+        (tmp / "config.alloy").write_text('''logging { format = "json" }
+loki.echo "test" {}
+loki.source.file "test" {
+  targets = [
+%s  ]
+  forward_to = [loki.process.%s.receiver]
+}
+''' % (targets, pipeline_name) + pipeline)
+        for value, (_, lines) in files.items():
+            (tmp / f"{value}.log").write_text("\n".join(lines) + "\n")
+        name = "bex-log-cap-" + uuid.uuid4().hex[:12]
+        run("docker", "create", "--name", name, "--network", "none", image,
+            "run", "--storage.path=/tmp/alloy", "/tmp/config.alloy")
+        try:
+            for filename in ["config.alloy", *(f"{value}.log" for value in files)]:
+                run("docker", "cp", str(tmp / filename), f"{name}:/tmp/{filename}")
+            run("docker", "start", name)
+            started = time.monotonic()
+            kept, metrics, output = {}, "", ""
+            while time.monotonic() < started + 120:
+                output = run("docker", "logs", name, stderr=subprocess.STDOUT)
+                kept = {value: [] for value in files}
+                for line in output.splitlines():
+                    try:
+                        entry = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if (entry.get("receiver") or entry.get("component_id")) == "loki.echo.test":
+                        labels = dict(re.findall(r'(\w+)="([^"\\]*)"', entry["labels"]))
+                        test.assertEqual(labels.get("type"), receiver_type)
+                        kept[labels[label_name]].append(entry["entry"])
+                try:
+                    metrics = scrape_metrics(test, name)
+                except subprocess.CalledProcessError:
+                    time.sleep(1)  # the HTTP server is not listening yet
+                    continue
+                if sum(map(len, kept.values())) + cap_drops(metrics, pipeline_name, label_name)[0] >= total:
+                    break
+                test.assertEqual(run("docker", "inspect", "-f", "{{.State.Running}}", name), "true", output)
+                time.sleep(1)
+        finally:
+            run("docker", "rm", "-f", name)
+    return kept, metrics, output
+
+
 class AppLogLineCapTest(unittest.TestCase):
     """w3/m506, w3/m758: Render keeps at most 6,000 application lines in any
     rolling 60-second window for each running instance and drops the rest
@@ -885,39 +1034,8 @@ class AppLogLineCapTest(unittest.TestCase):
         kept = line_cap(lines, LINECAP_TABLE["limit"], duration_ns(LINECAP_TABLE["window"]), duration_ns(LINECAP_TABLE["reseed"]))
         self.assertEqual(kept, want)
 
-    def flood(self):
-        """A flood that follows a quiet spell and crosses a re-seed boundary,
-        framed as the kubelet's CRI file: one line, then three and a half
-        minutes of the w8/341 replay's flood from 04:33:30.7 (20-line bursts
-        every 105.3 ms, about 190 lines a second), so the boundary at
-        04:35:00 falls 90 seconds into it. A stderr line is written after
-        every 50th burst but stamped 3 ms before it, and one line is split
-        into two chunks 10 ms apart, stamped with its first. Returns the
-        file's lines, the (pod, stamp, text) records Alloy reassembles from
-        them, and the flood's first stamp."""
-        start = stamp_ns("2026-11-20T04:33:30.703700000Z")
-        at = cri_stamp(start - 150 * 10**9)
-        framed, records = [f"{at} stdout F booted"], [("web-flood", at, "booted")]
-        for k in range(1995):
-            base = start + k * 105_300_000
-            for j in range(20):
-                at = cri_stamp(base + j * 23_700)
-                text = f"flood seq={k * 20 + j}"
-                if k == 600 and j == 5:
-                    rest = cri_stamp(base + j * 23_700 + 10_000_000)
-                    framed += [f"{at} stdout P {text} split-", f"{rest} stdout F rest"]
-                    text += " split-rest"
-                else:
-                    framed.append(f"{at} stdout F {text}")
-                records.append(("web-flood", at, text))
-            if k % 50 == 49:
-                at = cri_stamp(base - 3_000_000)
-                framed.append(f"{at} stderr F flood stderr {k}")
-                records.append(("web-flood", at, f"flood stderr {k}"))
-        return framed, records, start
-
     def test_a_flooding_pod_keeps_the_lines_the_tail_keeps_and_its_neighbor_every_line(self):
-        framed, records, start = self.flood()
+        framed, records, start = quiet_then_flood("web-flood")
         window = duration_ns(self.WINDOW)
         want = line_cap(records, self.LIMIT, window, duration_ns(self.RESEED))
         # The file is written before Alloy starts, so it hands the whole flood
@@ -941,63 +1059,12 @@ class AppLogLineCapTest(unittest.TestCase):
         # the flood re-seeds it, and a window that is never re-seeded keeps
         # other lines from there on.
         self.assertNotEqual(want, line_cap(records, self.LIMIT, window, 10**30))
-        with tempfile.TemporaryDirectory(prefix="bex-log-cap-") as directory:
-            tmp = Path(directory)
-            config, image = render_alloy(tmp)
-            pipeline = re.search(r'^loki\.process "app_logs" \{\n.*?^\}', config, re.M | re.S).group()
-            pipeline = pipeline.replace("loki.write.default.receiver", "loki.echo.test.receiver")
-            quiet = [f"quiet line {i}" for i in range(self.QUIET)]
-            (tmp / "config.alloy").write_text('''logging { format = "json" }
-loki.echo "test" {}
-loki.source.file "test" {
-  targets = [
-    {__path__ = "/tmp/web-flood.log", namespace = "tenant", app = "web", pod = "web-flood", container = "app"},
-    {__path__ = "/tmp/api-quiet.log", namespace = "tenant", app = "api", pod = "api-quiet", container = "app"},
-  ]
-  forward_to = [loki.process.app_logs.receiver]
-}
-''' + pipeline)
-            (tmp / "web-flood.log").write_text("\n".join(framed) + "\n")
-            (tmp / "api-quiet.log").write_text("\n".join(cri_frame(quiet)) + "\n")
-            name = "bex-log-cap-" + uuid.uuid4().hex[:12]
-            run("docker", "create", "--name", name, "--network", "none", image,
-                "run", "--storage.path=/tmp/alloy", "/tmp/config.alloy")
-            try:
-                for filename in ["config.alloy", "web-flood.log", "api-quiet.log"]:
-                    run("docker", "cp", str(tmp / filename), f"{name}:/tmp/{filename}")
-                run("docker", "start", name)
-                started = time.monotonic()
-                kept, dropped, by_pod, output = {}, 0, {}, ""
-                while time.monotonic() < started + 120:
-                    output = run("docker", "logs", name, stderr=subprocess.STDOUT)
-                    kept = {"web-flood": [], "api-quiet": []}
-                    for line in output.splitlines():
-                        try:
-                            entry = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if (entry.get("receiver") or entry.get("component_id")) == "loki.echo.test":
-                            labels = dict(re.findall(r'(\w+)="([^"\\]*)"', entry["labels"]))
-                            self.assertEqual(labels.get("type"), "app")
-                            kept[labels["pod"]].append(entry["entry"])
-                    try:
-                        metrics = scrape_metrics(self, name)
-                    except subprocess.CalledProcessError:
-                        time.sleep(1)  # the HTTP server is not listening yet
-                        continue
-                    dropped = sum(value for labels, value in
-                                  metric_samples(metrics, "loki_process_dropped_lines_total").items()
-                                  if ("reason", "ratelimit_drop_stage") in labels
-                                  and ("component_id", "loki.process.app_logs") in labels)
-                    by_pod = {dict(labels)["label_value"]: value for labels, value in
-                              metric_samples(metrics, "loki_process_dropped_lines_by_label_total").items()
-                              if ("label_name", "pod") in labels}
-                    if len(kept["web-flood"]) + dropped >= len(records) and len(kept["api-quiet"]) >= self.QUIET:
-                        break
-                    self.assertEqual(run("docker", "inspect", "-f", "{{.State.Running}}", name), "true", output)
-                    time.sleep(1)
-            finally:
-                run("docker", "rm", "-f", name)
+        quiet = [f"quiet line {i}" for i in range(self.QUIET)]
+        kept, metrics, output = replay_cap(self, "app_logs", "pod", "app", {
+            "web-flood": ('namespace = "tenant", app = "web", container = "app"', framed),
+            "api-quiet": ('namespace = "tenant", app = "api", container = "app"', cri_frame(quiet)),
+        }, len(records) + self.QUIET)
+        dropped, by_pod = cap_drops(metrics, "app_logs", "pod")
         self.assertEqual(len(kept["web-flood"]) + dropped, len(records), f"the flood was not fully read:\n{output[-4000:]}")
         missing, extra = set(want) - set(kept["web-flood"]), set(kept["web-flood"]) - set(want)
         self.assertEqual(kept["web-flood"], want,
