@@ -111,6 +111,10 @@ func TestProtectedEnvGroupVerbsNeedAnAdmin(t *testing.T) {
 			_, err := s.GetEnvGroupFile(ctx, gid, "cert.pem")
 			return err
 		}},
+		{"export for a blueprint", func(s *Service, ctx context.Context, gid string) error {
+			_, _, err := s.ExportEnvGroup(ctx, gid)
+			return err
+		}},
 		{"replace the variables", func(s *Service, ctx context.Context, gid string) error {
 			_, err := s.SetEnvGroupVars(ctx, gid, []EnvVarView{{Key: "API_KEY", Value: "changed", ValueSet: true}})
 			return err
@@ -225,20 +229,34 @@ func TestProtectedEnvGroupRESTReadOmitsTheValuesForANonAdmin(t *testing.T) {
 	}
 }
 
-// A Blueprint changes what its render.yaml manages whoever published it:
-// "non-Admin workspace members can still modify those resources by publishing
-// an update to the corresponding render.yaml file".
+// w31/220: Render's protected-environment Blueprint exception applies only to
+// automated push/auto-sync workers marked with core.WithBlueprintSync (no
+// member identity); member-authenticated ad-hoc ApplyEnvGroup / LinkEnvGroup
+// calls enforce PROTECTED_ENVIRONMENT_ADMIN_REQUIRED for non-Admin Developers.
 func TestProtectedEnvGroupBlueprintApplyStaysOpen(t *testing.T) {
 	svc, group := protectedGroup(t, true, developer)
-	if _, err := svc.ApplyEnvGroup(testCtx(), "prod-secrets", map[string]string{"API_KEY": "from-render-yaml"}, nil); err != nil {
-		t.Fatalf("a Blueprint's apply to a protected group: %v", err)
+	if _, err := svc.ApplyEnvGroup(testCtx(), "prod-secrets", map[string]string{"API_KEY": "from-dev-deploy"}, nil); !adminOnlyRefusal(err) {
+		t.Fatalf("Developer's member-authenticated ApplyEnvGroup = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
 	}
-	if err := svc.LinkEnvGroup(testCtx(), "prod-secrets", "api"); err != nil {
-		t.Fatalf("a Blueprint's link in a protected environment: %v", err)
+	if err := svc.LinkEnvGroup(testCtx(), "prod-secrets", "api"); !adminOnlyRefusal(err) {
+		t.Fatalf("Developer's member-authenticated LinkEnvGroup = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
 	}
+	// Automated push auto-sync (core.WithBlueprintSync, no member identity) keeps
+	// Render's render.yaml exception.
 	svc.Authz = nil
+	syncCtx := core.WithBlueprintSync(core.WithActingTenant(context.Background(), group.OwnerID))
+	if _, err := svc.ApplyEnvGroup(syncCtx, "prod-secrets", map[string]string{"API_KEY": "from-render-yaml"}, nil); err != nil {
+		t.Fatalf("automated Blueprint sync ApplyEnvGroup on protected group: %v", err)
+	}
+	if err := svc.LinkEnvGroup(syncCtx, "prod-secrets", "api"); err != nil {
+		t.Fatalf("automated Blueprint sync LinkEnvGroup in protected environment: %v", err)
+	}
 	if v, err := svc.GetEnvGroupVar(testCtx(), group.ID, "API_KEY"); err != nil || v.Value != "from-render-yaml" {
 		t.Fatalf("the applied variable reads %+v (%v)", v, err)
+	}
+	after, err := svc.GetEnvGroup(testCtx(), group.ID)
+	if err != nil || !slices.Contains(after.ServiceLinks, "api") {
+		t.Fatalf("after auto-sync link, ServiceLinks = %v (%v), want api linked", after.ServiceLinks, err)
 	}
 }
 
@@ -328,5 +346,130 @@ func TestEnvGroupActionsAgreeWithTheVerbs(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// w31/161: creating or deleting a workspace-scoped env group linked to a
+// service in a protected environment modifies that service's env vars and
+// triggers a rollout, so it requires a workspace Admin just like LinkService /
+// UnlinkService.
+func TestWorkspaceEnvGroupCreateWithProtectedServiceNeedsAdmin(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		authz     core.Checker
+		serviceID string
+		wantAdmin bool
+	}{
+		{"developer/protected", developer, "web", true},
+		{"admin/protected", nil, "web", false},
+		{"developer/unprotected", developer, "staging", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			web, staging := sampleApp("web"), sampleApp("staging")
+			web.Labels[core.LabelEnvironment] = prodEnv
+			staging.Labels[core.LabelEnvironment] = "env-staging"
+			svc := newService(newFakeStore(), web, staging)
+			svc.Protection = protectionStatuses{
+				prodEnv:       core.ProtectedStatusProtected,
+				"env-staging": core.ProtectedStatusUnprotected,
+			}
+			svc.Authz = tc.authz
+
+			_, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{
+				Name:       "ws-shared",
+				ServiceIDs: []string{tc.serviceID},
+				EnvVars:    []CreateEnvVarInput{{Key: "INJECTED", Value: "v1", ValueSet: true}},
+			})
+			if tc.wantAdmin {
+				if !adminOnlyRefusal(err) {
+					t.Fatalf("CreateEnvGroup(%s) = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", tc.serviceID, err)
+				}
+				svc.Authz = nil
+				groups, listErr := svc.ListEnvGroups(testCtx(), "")
+				if listErr != nil || len(groups) != 0 {
+					t.Fatalf("refused create left groups=%+v err=%v", groups, listErr)
+				}
+				gotApp, appErr := svc.GetApp(testCtx(), core.RelCanView, "web")
+				if appErr != nil {
+					t.Fatal(appErr)
+				}
+				if len(gotApp.Spec.EnvFromSecrets) != 0 || gotApp.Spec.RestartedAt != "" {
+					t.Fatalf("refused create mutated protected app: EnvFromSecrets=%v RestartedAt=%q", gotApp.Spec.EnvFromSecrets, gotApp.Spec.RestartedAt)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CreateEnvGroup(%s) by allowed caller: %v", tc.serviceID, err)
+			}
+		})
+	}
+}
+
+func TestWorkspaceEnvGroupDeleteLinkedToProtectedServiceNeedsAdmin(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		authz     core.Checker
+		serviceID string
+		wantAdmin bool
+	}{
+		{"developer/protected", developer, "web", true},
+		{"admin/protected", nil, "web", false},
+		{"developer/unprotected", developer, "staging", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			web, staging := sampleApp("web"), sampleApp("staging")
+			web.Labels[core.LabelEnvironment] = prodEnv
+			staging.Labels[core.LabelEnvironment] = "env-staging"
+			svc := newService(newFakeStore(), web, staging)
+			group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{
+				Name:       "ws-linked",
+				ServiceIDs: []string{tc.serviceID},
+				EnvVars:    []CreateEnvVarInput{{Key: "SHARED", Value: "v1", ValueSet: true}},
+			})
+			if err != nil {
+				t.Fatalf("setup create: %v", err)
+			}
+			svc.Protection = protectionStatuses{
+				prodEnv:       core.ProtectedStatusProtected,
+				"env-staging": core.ProtectedStatusUnprotected,
+			}
+			svc.Authz = tc.authz
+
+			acts, err := svc.ActionCapabilities(testCtx(), group.ID)
+			if err != nil {
+				t.Fatalf("ActionCapabilities: %v", err)
+			}
+			var delAct *core.ActionDecision
+			for i := range acts {
+				if acts[i].Action == core.ActionDelete {
+					delAct = &acts[i]
+				}
+			}
+			if delAct == nil {
+				t.Fatalf("missing ActionDelete in %+v", acts)
+			}
+
+			err = svc.DeleteEnvGroup(testCtx(), group.ID)
+			if tc.wantAdmin {
+				if !adminOnlyRefusal(err) {
+					t.Fatalf("DeleteEnvGroup = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+				}
+				if delAct.Outcome != core.DecisionDenied || delAct.Reason != core.ReasonProtectedEnvironmentAdmin {
+					t.Fatalf("ActionDelete = %+v, want denied/%s", *delAct, core.ReasonProtectedEnvironmentAdmin)
+				}
+				svc.Authz = nil
+				after, getErr := svc.GetEnvGroup(testCtx(), group.ID)
+				if getErr != nil || !slices.Equal(after.ServiceLinks, []string{tc.serviceID}) {
+					t.Fatalf("refused delete mutated group: %+v (%v)", after, getErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("DeleteEnvGroup by allowed caller: %v", err)
+			}
+			if delAct.Outcome != core.DecisionAllowed {
+				t.Fatalf("ActionDelete = %+v, want allowed", *delAct)
+			}
+		})
 	}
 }

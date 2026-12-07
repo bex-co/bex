@@ -142,3 +142,24 @@ func (s *Service) requireUnprotected(ctx context.Context, a *appv1alpha1.App, ve
 	}
 	return core.ProtectedAdminError(a.Labels[core.LabelEnvironment], verb, s.AuthorizeAppFresh(ctx, core.RelCanManage, a))
 }
+
+func (s *Service) environmentProtectionStore() core.EnvironmentProtectionStore {
+	if s.EnvironmentProtection != nil {
+		return s.EnvironmentProtection
+	}
+	if p, ok := s.Store.(core.EnvironmentProtectionStore); ok {
+		return p
+	}
+	return nil
+}
+
+// requireDatastoreAccessAdmin enforces Render's protected-environment Admin
+// check for member-authenticated Blueprint changes to a Database's or
+// KeyValue's ipAllowList/public access control (w31/220). Automated push
+// auto-sync workers carrying core.WithBlueprintSync bypass it (ADR032).
+func (s *Service) requireDatastoreAccessAdmin(ctx context.Context, environmentID string, admin func() error) error {
+	if core.BlueprintSync(ctx) {
+		return nil
+	}
+	return core.RequireEnvironmentAdmin(ctx, s.environmentProtectionStore(), environmentID, core.VerbChangeAccessControl, admin)
+}

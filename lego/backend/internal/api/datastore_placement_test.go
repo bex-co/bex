@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -162,6 +163,7 @@ func TestDatastorePlacementAcrossComposedSurfaces(t *testing.T) {
 				}
 				base := serverBase(t, ws)
 				base.Client = fakeClient(db, kv)
+				base.KeyCreators = coretest.KeyCreators{"client-1": "identity-1"}
 				h, srv := serverWith(t, base, Deps{WorkspaceStore: ws, ProjectsStore: groupings, EnvironmentsStore: groupings})
 				cs := mcpSessionAs(t, srv, "client-1")
 				request := func(method, path, body string, status int) []byte {

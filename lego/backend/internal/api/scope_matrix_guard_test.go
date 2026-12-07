@@ -234,6 +234,10 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 	case strings.Contains(op, "shell-ticket") || strings.Contains(op, "ShellSession") ||
 		strings.Contains(op, "create_shell_session"):
 		return core.OpClassSensitive, true
+	// Environment ACL mutations arm/disarm protected-environment Admin guards,
+	// network isolation, and inbound IP rules (w31/276).
+	case op == "GQL Mutation.setEnvironmentACL" || op == "REST PATCH /v1/environments/{id}/acl":
+		return core.OpClassMint, true
 	default:
 		return "", false
 	}

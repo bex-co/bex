@@ -746,3 +746,80 @@ func TestGenerateBlueprintExportsEachResourceRegion(t *testing.T) {
 		t.Errorf("exported regions = %v, want %v", got, want)
 	}
 }
+
+type failingEnvNames struct{ err error }
+
+func (f failingEnvNames) ListEnvVarNames(context.Context, string) ([]string, error) {
+	return nil, f.err
+}
+
+// w31/209: GenerateBlueprint must enforce VerbEnvironmentVariables on protected
+// services (refusing non-Admin Developers with PROTECTED_ENVIRONMENT_ADMIN_REQUIRED)
+// and fail closed when ListEnvVarNames returns an error instead of emitting a
+// 200 OK partial manifest.
+func TestGenerateBlueprintProtectedServiceNeedsAdmin(t *testing.T) {
+	const envID = "env-prod"
+	for _, tc := range []struct {
+		name      string
+		protected bool
+		authz     core.Checker
+		wantAdmin bool
+	}{
+		{"developer/protected", true, denyRelationChecker{deny: core.RelCanManage}, true},
+		{"admin/protected", true, nil, false},
+		{"developer/unprotected", false, denyRelationChecker{deny: core.RelCanManage}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := generateFixtureService()
+			var web appv1alpha1.App
+			if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, &web); err != nil {
+				t.Fatal(err)
+			}
+			web.Labels = map[string]string{
+				store.LabelManagedBy:  store.ManagedByValue,
+				core.LabelAppID:       "srv-web",
+				core.LabelTenant:      "tea-1",
+				core.LabelEnvironment: envID,
+			}
+			if err := svc.Client.Update(context.Background(), &web); err != nil {
+				t.Fatal(err)
+			}
+			status := core.ProtectedStatusUnprotected
+			if tc.protected {
+				status = core.ProtectedStatusProtected
+			}
+			svc.Store = &recordingStore{protectedStatus: map[string]string{"srv-web": status}}
+			svc.Authz = tc.authz
+
+			ctx := core.WithIdentity(core.WithWorkspace(context.Background(), "tea-1"), core.Identity{Subject: "user-dev"})
+			out, err := svc.GenerateBlueprint(ctx, GenerateBlueprintRequest{
+				OwnerID:    "tea-1",
+				ServiceIDs: []string{"srv-web"},
+			})
+			if tc.wantAdmin {
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != core.ProtectedPlacementCode || !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("GenerateBlueprint = (%q, %v), want 403 %s", out.Manifest, err, core.ProtectedPlacementCode)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GenerateBlueprint by allowed caller: %v", err)
+			}
+			if !strings.Contains(out.Manifest, "DATABASE_URL") {
+				t.Fatalf("expected exported env var keys, got:\n%s", out.Manifest)
+			}
+		})
+	}
+}
+
+func TestGenerateBlueprintFailsClosedOnListEnvVarNamesError(t *testing.T) {
+	svc := generateFixtureService()
+	svc.EnvNames = failingEnvNames{err: core.ErrSecretsUnavailable}
+	_, err := svc.GenerateBlueprint(context.Background(), GenerateBlueprintRequest{
+		ServiceIDs: []string{"web"},
+	})
+	if !errors.Is(err, core.ErrSecretsUnavailable) {
+		t.Fatalf("GenerateBlueprint with failing ListEnvVarNames = %v, want ErrSecretsUnavailable", err)
+	}
+}

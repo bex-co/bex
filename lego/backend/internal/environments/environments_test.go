@@ -465,11 +465,19 @@ func TestCreateResolverPinsUnknownForeignAndPolicy(t *testing.T) {
 	if assignment.ID != "env-staging" || assignment.ProjectID != "prj-platform" || !assignment.NetworkIsolationEnabled || len(assignment.IPAllowList) != 1 {
 		t.Fatalf("assignment = %+v", assignment)
 	}
-	if _, err := resolver.ResolveForCreate(context.Background(), "missing", "tea-a"); !errors.Is(err, core.ErrNotFound) {
-		t.Fatalf("unknown error = %v, want ErrNotFound", err)
+	missingErr := func() error {
+		_, err := resolver.ResolveForCreate(context.Background(), "missing", "tea-a")
+		return err
+	}()
+	if !errors.Is(missingErr, core.ErrNotFound) {
+		t.Fatalf("unknown error = %v, want ErrNotFound", missingErr)
 	}
-	if _, err := resolver.ResolveForCreate(context.Background(), "env-staging", "tea-b"); !errors.Is(err, core.ErrForbidden) {
-		t.Fatalf("foreign error = %v, want ErrForbidden", err)
+	foreignErr := func() error {
+		_, err := resolver.ResolveForCreate(context.Background(), "env-staging", "tea-b")
+		return err
+	}()
+	if !errors.Is(foreignErr, core.ErrNotFound) || foreignErr.Error() != missingErr.Error() {
+		t.Fatalf("foreign error = %v, want indistinguishable ErrNotFound (%v)", foreignErr, missingErr)
 	}
 }
 

@@ -349,24 +349,14 @@ func groupNameTaken(name string) error {
 
 // placeGroup resolves the environment a group is created in to its durable id
 // ("" for none), through the resolver every resource kind places through, so a
-// protected environment needs an Admin (w3/m281). An environment of another
-// workspace is refused as not found, exactly like an id that does not exist
-// (the refusal is the same value, so a caller learns nothing about environments
-// it cannot see); that is the one place this differs from the resolver's own
-// answer, which says it belongs to another workspace.
+// protected environment needs an Admin (w3/m281). resolveForCreate already
+// normalizes foreign-workspace ids to core.NotFound("environment") (w31/195).
 func (s *Service) placeGroup(ctx context.Context, workspace, environmentID string) (string, error) {
 	assignment, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, environmentID, workspace)
-	var refusal *core.CodedError
-	switch {
-	case err == nil:
-		return assignment.ID, nil
-	case errors.As(err, &refusal) && refusal.Code == core.ProtectedPlacementCode:
-		return "", err
-	case errors.Is(err, core.ErrNotFound), errors.Is(err, core.ErrForbidden):
-		return "", core.NotFound("environment")
-	default:
+	if err != nil {
 		return "", err
 	}
+	return assignment.ID, nil
 }
 
 // groupLimitReached is Render's `sandbox_group_limit_reached` refusal.

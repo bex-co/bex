@@ -63,10 +63,10 @@ func newGroupingAdmissionFixture(t *testing.T, denyLaterChild bool) *groupingAdm
 		store.Project{ID: otherProject, TenantID: owner.ID, Name: "source", CreatedAt: conformEpoch, UpdatedAt: conformEpoch},
 	)}
 	f.groupings.envs[f.project] = []store.Environment{
-		{ID: id.EnvironmentStorageID(f.env), ProjectID: f.project, TenantID: owner.ID, Name: "first", ProtectedStatus: core.ProtectedStatusUnprotected},
-		{ID: id.EnvironmentStorageID(laterEnv), ProjectID: f.project, TenantID: owner.ID, Name: "later", ProtectedStatus: core.ProtectedStatusProtected},
+		{ID: id.EnvironmentStorageID(f.env), ProjectID: f.project, TenantID: owner.ID, Name: "first", ProtectedStatus: core.ProtectedStatusUnprotected, IPAllowList: core.DefaultEnvironmentAllowList()},
+		{ID: id.EnvironmentStorageID(laterEnv), ProjectID: f.project, TenantID: owner.ID, Name: "later", ProtectedStatus: core.ProtectedStatusProtected, IPAllowList: core.DefaultEnvironmentAllowList()},
 	}
-	f.groupings.envs[otherProject] = []store.Environment{{ID: id.EnvironmentStorageID(otherEnv), ProjectID: otherProject, TenantID: owner.ID, Name: "source"}}
+	f.groupings.envs[otherProject] = []store.Environment{{ID: id.EnvironmentStorageID(otherEnv), ProjectID: otherProject, TenantID: owner.ID, Name: "source", ProtectedStatus: core.ProtectedStatusUnprotected, IPAllowList: core.DefaultEnvironmentAllowList()}}
 	for _, member := range []struct {
 		tenant, project, environment string
 		ids                          map[string]string

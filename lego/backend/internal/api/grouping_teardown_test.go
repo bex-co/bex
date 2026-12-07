@@ -54,9 +54,11 @@ func TestLinkedEnvGroupDoesNotBlockGroupingDeletion(t *testing.T) {
 				groupings.envs[projectID] = []store.Environment{{
 					ID: id.EnvironmentStorageID(envID), ProjectID: projectID, TenantID: owner.ID, Name: "target-env",
 					ProtectedStatus: core.ProtectedStatusUnprotected,
+					IPAllowList:     core.DefaultEnvironmentAllowList(),
 				}, {
 					ID: id.EnvironmentStorageID(id.New(id.Environment)), ProjectID: projectID, TenantID: owner.ID, Name: "sibling",
 					ProtectedStatus: core.ProtectedStatusUnprotected,
+					IPAllowList:     core.DefaultEnvironmentAllowList(),
 				}}
 				webID := id.New(id.Service)
 				web := sampleApp("web")
@@ -134,6 +136,7 @@ func TestEverySurfaceRefusesDeletingAProjectsOnlyEnvironment(t *testing.T) {
 	groupings.envs[projectID] = []store.Environment{{
 		ID: id.EnvironmentStorageID(envID), ProjectID: projectID, TenantID: owner.ID, Name: "production",
 		ProtectedStatus: core.ProtectedStatusUnprotected,
+		IPAllowList:     core.DefaultEnvironmentAllowList(),
 	}}
 	h, srv := serverWith(t, serverBase(t, ws), Deps{WorkspaceStore: ws, ProjectsStore: groupings, EnvironmentsStore: groupings})
 

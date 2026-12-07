@@ -264,8 +264,14 @@ func TestEnvironmentAliasesKeepAuthorizationAndLookupNeighbors(t *testing.T) {
 				t.Fatal("authorization refusal mutated stored environments")
 			}
 			assignment, err := NewCreateResolver(svc).ResolveForCreate(ctxAs("user-a"), tc.input, "tea-a")
-			if !errors.Is(err, tc.want) {
-				t.Fatalf("create placement lookup = %v, want %v", err, tc.want)
+			wantCreate := tc.want
+			if errors.Is(wantCreate, core.ErrForbidden) {
+				// w31/195: resolveForCreate conceals foreign-workspace environments
+				// as 404 NotFound so cross-tenant IDs cannot be enumerated.
+				wantCreate = core.ErrNotFound
+			}
+			if !errors.Is(err, wantCreate) {
+				t.Fatalf("create placement lookup = %v, want %v", err, wantCreate)
 			}
 			if tc.want == nil && (assignment.ID != aliasStoredFirst || assignment.ProjectID != "prj-1") {
 				t.Fatalf("create placement lost stored identity: %+v", assignment)

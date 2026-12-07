@@ -62,8 +62,8 @@ type KeyValueDeleter interface {
 }
 
 // environments.Service is the single implementation wired by the composition
-// root. Unknown ids return ErrNotFound; ids in another workspace return
-// ErrForbidden.
+// root. Unknown ids and ids in another workspace both return ErrNotFound so
+// foreign environment IDs cannot be enumerated (w31/195).
 type EnvironmentResolver interface {
 	ResolveForCreate(ctx context.Context, environmentID, workspaceID string) (EnvironmentAssignment, error)
 }

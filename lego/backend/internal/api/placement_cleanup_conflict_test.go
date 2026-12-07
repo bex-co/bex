@@ -58,6 +58,7 @@ func TestProjectDeleteSurvivesDatastoreLockConflicts(t *testing.T) {
 				groupings.envs[projectID] = []store.Environment{{
 					ID: id.EnvironmentStorageID(envID), ProjectID: projectID, TenantID: owner.ID, Name: "prod",
 					ProtectedStatus: core.ProtectedStatusUnprotected,
+					IPAllowList:     core.DefaultEnvironmentAllowList(),
 				}}
 				_, db, kv := metadataResources(owner.ID)
 				db.Name, kv.Name = id.New(id.Postgres), id.New(id.KeyValue)

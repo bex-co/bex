@@ -465,6 +465,27 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 	if err != nil {
 		return ProjectView{}, "", err
 	}
+	// Inline ACL-bearing environments require the same uncached Admin +
+	// export-class gate as environments.Service.CreateWithACL, enforced once
+	// before input validation so non-Admins and delegated third-party OAuth
+	// tokens (bex.write) fail closed with 403 (w31/449). Stating the defaults,
+	// as Render's Terraform provider does for every environment, stays
+	// can_create (w9/106).
+	for i := range environments {
+		e := &environments[i]
+		if core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(e.IPAllowList)) {
+			if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
+				return ProjectView{}, "", err
+			}
+			if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
+				return ProjectView{}, "", err
+			}
+			if err := s.AuthorizeExportClass(ctx); err != nil {
+				return ProjectView{}, "", err
+			}
+			break
+		}
+	}
 	if s.Store == nil {
 		return ProjectView{}, "", ErrProjectsUnavailable
 	}
@@ -487,14 +508,6 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 			return ProjectView{}, "", fmt.Errorf("%w: invalid request body at /environments/%d/name", core.ErrBadRequest, i)
 		}
 		if e.ProtectedStatus != "" || e.NetworkIsolationEnabled || e.IPAllowList != nil {
-			// The standalone environment create's gate: restricting access
-			// takes can_manage; stating the defaults, as Render's Terraform
-			// provider does for every environment, does not (w9/106).
-			if core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(e.IPAllowList)) {
-				if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-					return ProjectView{}, "", err
-				}
-			}
 			if e.ProtectedStatus != "" && e.ProtectedStatus != core.ProtectedStatusProtected && e.ProtectedStatus != core.ProtectedStatusUnprotected {
 				return ProjectView{}, "", fmt.Errorf("%w: invalid request body at /environments/%d/protectedStatus", core.ErrBadRequest, i)
 			}

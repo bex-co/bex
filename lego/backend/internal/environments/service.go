@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"k8s.io/utils/ptr"
@@ -198,7 +199,9 @@ var ErrEnvironmentsUnavailable = core.Unavailable("environments store not config
 // Postgres, and Key Value creates. Each create has already bound ownerId to its
 // context and authorized can_create against that workspace; this helper owns
 // the remaining lookup + same-workspace rule once so the three resource
-// packages cannot drift. A foreign existing id is 403, an unknown id is 404.
+// packages cannot drift. Both an unknown id and a foreign-workspace id return
+// 404 (core.NotFound("environment")) so callers cannot enumerate another
+// tenant's environment ids (w31/195).
 // The protected-environment Admin gate is createResolver.RequirePlacement,
 // which core.ResolveEnvironmentForCreate applies after this lookup (w3/m281).
 func (s *Service) resolveForCreate(ctx context.Context, environmentID, workspaceID string) (core.EnvironmentAssignment, error) {
@@ -210,7 +213,7 @@ func (s *Service) resolveForCreate(ctx context.Context, environmentID, workspace
 		return core.EnvironmentAssignment{}, store.MapError(err)
 	}
 	if workspaceID == "" || e.TenantID != workspaceID {
-		return core.EnvironmentAssignment{}, fmt.Errorf("%w: environment %q does not belong to the target workspace", core.ErrForbidden, environmentID)
+		return core.EnvironmentAssignment{}, core.NotFound("environment")
 	}
 	return core.EnvironmentAssignment{
 		ID:                      e.ID,
@@ -791,11 +794,11 @@ func (s *Service) Create(ctx context.Context, projectID, name string) (Environme
 	if err := s.Authorize(deferred, core.RelCanCreate); err != nil {
 		return EnvironmentView{}, err
 	}
-	name, err = validateEnvironmentName(name)
+	p, err := s.actingProject(deferred, core.RelCanCreate, projectID)
 	if err != nil {
 		return EnvironmentView{}, err
 	}
-	p, err := s.actingProject(deferred, core.RelCanCreate, projectID)
+	name, err = validateEnvironmentName(name)
 	if err != nil {
 		return EnvironmentView{}, err
 	}
@@ -837,14 +840,28 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 	if err := s.Authorize(ctx, relation); err != nil {
 		return EnvironmentView{}, "", err
 	}
+	if relation == core.RelCanManage {
+		if err := s.AuthorizeExportClass(ctx); err != nil {
+			return EnvironmentView{}, "", err
+		}
+	}
+	if req.ProjectID == "" {
+		return EnvironmentView{}, "", fmt.Errorf("%w: projectId: is required", core.ErrBadRequest)
+	}
+	p, err := s.actingProject(ctx, relation, req.ProjectID)
+	if err != nil {
+		return EnvironmentView{}, "", err
+	}
+	if relation == core.RelCanManage {
+		if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(p.TenantID)); err != nil {
+			return EnvironmentView{}, "", err
+		}
+	}
 	name, err := validateEnvironmentName(req.Name)
 	if err != nil {
 		return EnvironmentView{}, "", err
 	}
 	req.Name = name
-	if req.ProjectID == "" {
-		return EnvironmentView{}, "", fmt.Errorf("%w: projectId: is required", core.ErrBadRequest)
-	}
 	if req.ProtectedStatus == "" {
 		req.ProtectedStatus = ProtectedStatusUnprotected
 	}
@@ -852,10 +869,6 @@ func (s *Service) createWithACL(ctx context.Context, req CreateEnvironmentReques
 		if err := validateACL(req.ProtectedStatus, req.IPAllowList); err != nil {
 			return EnvironmentView{}, "", err
 		}
-	}
-	p, err := s.actingProject(ctx, relation, req.ProjectID)
-	if err != nil {
-		return EnvironmentView{}, "", err
 	}
 	if err := s.RequireNetworkIsolation(ctx, p.TenantID, req.NetworkIsolationEnabled, false); err != nil {
 		return EnvironmentView{}, "", err
@@ -1006,20 +1019,12 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 	if err := s.Authorize(authCtx, core.RelCanCreate); err != nil {
 		return EnvironmentView{}, err
 	}
-	if patch.Name == nil && !hasACL {
-		return EnvironmentView{}, fmt.Errorf("%w: nothing to update: set name or an access rule", core.ErrBadRequest)
-	}
-	name := ""
-	if patch.Name != nil {
-		trimmed, err := validateEnvironmentName(*patch.Name)
-		if err != nil {
-			return EnvironmentView{}, err
-		}
-		name = trimmed
-	}
 	e, err := s.requireEnvironment(authCtx, core.RelCanCreate, id)
 	if err != nil {
 		return EnvironmentView{}, err
+	}
+	if patch.Name == nil && !hasACL {
+		return EnvironmentView{}, fmt.Errorf("%w: nothing to update: set name or an access rule", core.ErrBadRequest)
 	}
 	status, isolated, allowList := mergeACL(e, patch)
 	// round-5 finding 12: the access settings are an administrator's, so a
@@ -1029,24 +1034,36 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 	// can_create (w9/106). Changing a protected environment's name also takes
 	// a fresh workspace-manage check, answering PROTECTED_ENVIRONMENT_ADMIN_REQUIRED
 	// (render.com/docs/team-members, w6/m815); re-sending the current name
-	// stays can_create. Every check runs before the rename, so a refused patch
-	// changes nothing.
+	// stays can_create. Every authorization check runs before input validation
+	// and before any write, so an unauthorized caller never gets 400 and a
+	// refused patch changes nothing (w31/276, w34-routine/233, w34-routine/234).
 	relation := core.RelCanCreate
-	if patch.Name != nil && name != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
+	if patch.Name != nil && strings.TrimSpace(*patch.Name) != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
 		relation = core.RelCanManage
 		if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
 			return EnvironmentView{}, err
 		}
 	}
-	if hasACL {
-		if aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList) {
-			if relation != core.RelCanManage {
-				relation = core.RelCanManage
-				if err := s.Authorize(authCtx, relation); err != nil {
-					return EnvironmentView{}, err
-				}
+	if hasACL && (aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList)) {
+		if relation != core.RelCanManage {
+			relation = core.RelCanManage
+			if err := s.Authorize(authCtx, relation); err != nil {
+				return EnvironmentView{}, err
 			}
 		}
+		if err := s.authorizeWorkspaceACLPolicy(ctx, e.TenantID); err != nil {
+			return EnvironmentView{}, err
+		}
+	}
+	name := ""
+	if patch.Name != nil {
+		trimmed, err := validateEnvironmentName(*patch.Name)
+		if err != nil {
+			return EnvironmentView{}, err
+		}
+		name = trimmed
+	}
+	if hasACL {
 		if err := validateACL(status, allowList); err != nil {
 			return EnvironmentView{}, err
 		}
@@ -2027,11 +2044,21 @@ func (s *Service) authorizeProtectedModify(ctx context.Context, verb string, e s
 // check is required immediately before destructive membership work so a stale
 // cached can_manage decision cannot dismantle protected status, network
 // isolation, or the projected inbound-IP layer.
+// authorizeWorkspaceACLPolicy enforces the uncached Admin and export-class
+// credential checks shared by every environment ACL/security-policy mutation
+// (w31/276, w34-routine/234).
+func (s *Service) authorizeWorkspaceACLPolicy(ctx context.Context, workspaceID string) error {
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
+		return err
+	}
+	return s.AuthorizeExportClass(ctx)
+}
+
 func (s *Service) authorizeACLBearingMutation(ctx context.Context, e store.Environment) error {
 	if !aclBearing(e) {
 		return nil
 	}
-	return s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(e.TenantID))
+	return s.authorizeWorkspaceACLPolicy(ctx, e.TenantID)
 }
 
 // authorizeACLBearingMutationAs is authorizeACLBearingMutation with denial
@@ -2042,7 +2069,10 @@ func (s *Service) authorizeACLBearingMutationAs(ctx context.Context, verb string
 	if !aclBearing(e) {
 		return nil
 	}
-	return s.AuthorizeOnAs(ctx, verb, core.RelCanManage, core.WorkspaceObject(e.TenantID))
+	if err := s.AuthorizeOnAs(ctx, verb, core.RelCanManage, core.WorkspaceObject(e.TenantID)); err != nil {
+		return err
+	}
+	return s.AuthorizeExportClass(ctx)
 }
 
 // authorizeMembershipChange is authorizeACLBearingMutation for the Set*
@@ -2086,11 +2116,17 @@ func (s *Service) SetACL(ctx context.Context, id, protectedStatus string, networ
 	if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
 		return EnvironmentView{}, err
 	}
-	if err := validateACL(protectedStatus, ipAllowList); err != nil {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
 		return EnvironmentView{}, err
 	}
 	e, err := s.requireEnvironment(authCtx, core.RelCanManage, id)
 	if err != nil {
+		return EnvironmentView{}, err
+	}
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(e.TenantID)); err != nil {
+		return EnvironmentView{}, err
+	}
+	if err := validateACL(protectedStatus, ipAllowList); err != nil {
 		return EnvironmentView{}, err
 	}
 	if err := s.RequireInboundIPRules(ctx, e.TenantID, ipAllowList, e.IPAllowList); err != nil {

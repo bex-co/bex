@@ -643,7 +643,8 @@ func (s *conformProjectEnvStore) CreateEnvironment(_ context.Context, projectID,
 	e := store.Environment{
 		ID: ids.EnvironmentStorageID(ids.New(ids.Environment)), ProjectID: projectID, TenantID: tenantID,
 		Name: name, ProtectedStatus: core.ProtectedStatusUnprotected,
-		CreatedAt: conformEpoch,
+		IPAllowList: core.DefaultEnvironmentAllowList(),
+		CreatedAt:   conformEpoch,
 	}
 	s.envs[e.ID] = e
 	return e, nil

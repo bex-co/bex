@@ -648,7 +648,7 @@ func (s *Service) checkMaintenanceMode(ctx context.Context, a *appv1alpha1.App, 
 	if err := s.validateMaintenanceMode(ctx, a, in); err != nil {
 		return MaintenanceModeView{}, err
 	}
-	if in.Enabled != current.Enabled {
+	if in.Enabled != current.Enabled && !core.BlueprintSync(ctx) {
 		if err := s.requireUnprotected(ctx, a, core.VerbToggleMaintenanceMode); err != nil {
 			return MaintenanceModeView{}, err
 		}

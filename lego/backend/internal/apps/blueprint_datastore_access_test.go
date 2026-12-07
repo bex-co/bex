@@ -231,11 +231,21 @@ func TestBlueprintUnsoldPostgresPlanNamesBexLimit(t *testing.T) {
 	}
 }
 
-// Render: in a protected environment only Admins change a datastore's IP
-// rules, but "non-Admin workspace members can still modify those resources by
-// publishing an update to the corresponding render.yaml file"
-// (render.com/docs/projects; w4/m594). A Developer's sync of a Blueprint that
-// changes a protected Postgres's and Key Value's rules applies them.
+type fakeEnvProtection map[string]string
+
+func (p fakeEnvProtection) GetEnvironmentProtectedStatus(_ context.Context, environmentID string) (string, error) {
+	if s := p[environmentID]; s != "" {
+		return s, nil
+	}
+	return core.ProtectedStatusUnprotected, nil
+}
+
+// w31/220: Render's protected-environment Blueprint exception applies only to
+// automated push/auto-sync workers marked with core.WithBlueprintSync (no
+// member identity); member-authenticated ad-hoc DeployStack refuses a non-Admin
+// Developer changing ipAllowList/public on protected Postgres or Key Value with
+// PROTECTED_ENVIRONMENT_ADMIN_REQUIRED and zero mutations, while an automated
+// sync and an Admin succeed.
 func TestBlueprintSyncChangesAProtectedDatastoresRulesForADeveloper(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -263,10 +273,137 @@ func TestBlueprintSyncChangesAProtectedDatastoresRulesForADeveloper(t *testing.T
 			t.Fatal(err)
 		}
 	}
+	svc.EnvironmentProtection = fakeEnvProtection{"env-production": core.ProtectedStatusProtected}
 	svc.Authz = denyWorkspaceManage{}
 	developer := core.WithIdentity(ctx, core.Identity{Subject: "dana", Method: "session"})
-	if _, err := svc.DeployStack(developer, DeployRequest{Manifest: blueprintDatastoreManifest("    ipAllowList: []", "[]")}); err != nil {
-		t.Fatalf("a Developer's sync of a protected datastore's rules: %v", err)
+	_, err = svc.DeployStack(developer, DeployRequest{Manifest: blueprintDatastoreManifest("    ipAllowList: []", "[]")})
+	if !adminOnlyRefusal(err) {
+		t.Fatalf("Developer's ad-hoc DeployStack changing protected datastore rules = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+	}
+	// Zero mutations on refusal.
+	assertBlueprintDatastoreAccess(t, svc, result, true, []appv1alpha1.IPAllowEntry{
+		{CIDR: "203.0.113.7/32", Description: "office"},
+		{CIDR: "2001:db8::7/128", Description: "office-v6"},
+	})
+
+	// Automated push auto-sync (core.WithBlueprintSync, no member identity) succeeds.
+	svc.Authz = nil
+	syncCtx := core.WithBlueprintSync(core.WithActingTenant(ctx, core.DefaultTenant))
+	if _, err := svc.DeployStack(syncCtx, DeployRequest{Manifest: blueprintDatastoreManifest("    ipAllowList: []", "[]")}); err != nil {
+		t.Fatalf("automated Blueprint sync of a protected datastore's rules: %v", err)
 	}
 	assertBlueprintDatastoreAccess(t, svc, result, false, nil)
+}
+
+// w31/220: member-authenticated DeployStack changing envVars or toggling
+// maintenanceMode on an existing protected service refuses a non-Admin
+// Developer with 403 PROTECTED_ENVIRONMENT_ADMIN_REQUIRED BEFORE any CR patch,
+// store intent write, or deploy row is written.
+func TestDeployStackProtectedServiceEnvVarsAndMaintenanceModeAtomicRefusal(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("envVars refused with zero writes", func(t *testing.T) {
+		rec := &recordingStore{protectedStatus: map[string]string{"srv-1": core.ProtectedStatusProtected}}
+		existing := inProtectedEnvironment(managedApp("web", "srv-1"))
+		existing.Spec.Image = "nginx:1"
+		existing.Spec.HealthCheckPath = "/healthz"
+		svc, cl := newService(rec, existing)
+		asNonAdmin(svc)
+
+		_, err := svc.DeployStack(ctxAs("user-dev"), DeployRequest{Manifest: `services:
+  - name: web
+    type: web
+    runtime: image
+    image:
+      url: nginx:1
+    healthCheckPath: /v2
+    envVars:
+      - key: INJECTED
+        value: bad
+`})
+		if !adminOnlyRefusal(err) {
+			t.Fatalf("DeployStack changing protected envVars = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+		}
+		got := getApp(t, cl, "web")
+		if len(got.Spec.Env) != 0 || got.Spec.HealthCheckPath != "/healthz" || got.Spec.RestartedAt != "" || got.Annotations[appv1alpha1.AnnotationReleaseGeneration] != "" {
+			t.Fatalf("refused envVars DeployStack mutated app: env=%+v health=%q restarted=%q relGen=%q", got.Spec.Env, got.Spec.HealthCheckPath, got.Spec.RestartedAt, got.Annotations[appv1alpha1.AnnotationReleaseGeneration])
+		}
+		if len(rec.tierCalls) != 0 {
+			t.Fatalf("refused envVars DeployStack persisted intent: tierCalls=%+v", rec.tierCalls)
+		}
+	})
+
+	t.Run("mixed healthCheckPath and maintenanceMode refused with zero partial writes", func(t *testing.T) {
+		rec := &recordingStore{protectedStatus: map[string]string{"srv-1": core.ProtectedStatusProtected}}
+		existing := inProtectedEnvironment(managedApp("web", "srv-1"))
+		existing.Spec.Image = "nginx:1"
+		existing.Spec.Tier = "starter"
+		existing.Spec.HealthCheckPath = "/healthz"
+		svc, cl := newService(rec, existing)
+		asNonAdmin(svc)
+
+		_, err := svc.DeployStack(ctxAs("user-dev"), DeployRequest{Manifest: `services:
+  - name: web
+    type: web
+    runtime: image
+    plan: standard
+    image:
+      url: nginx:1
+    healthCheckPath: /changed
+    maintenanceMode:
+      enabled: true
+`})
+		if !adminOnlyRefusal(err) {
+			t.Fatalf("DeployStack toggling protected maintenanceMode = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+		}
+		got := getApp(t, cl, "web")
+		if got.Spec.HealthCheckPath != "/healthz" || got.Spec.Tier != "starter" || got.Spec.MaintenanceMode != nil || got.Spec.RestartedAt != "" || got.Annotations[appv1alpha1.AnnotationReleaseGeneration] != "" {
+			t.Fatalf("refused maintenanceMode DeployStack committed partial write: health=%q tier=%q maint=%+v restarted=%q relGen=%q", got.Spec.HealthCheckPath, got.Spec.Tier, got.Spec.MaintenanceMode, got.Spec.RestartedAt, got.Annotations[appv1alpha1.AnnotationReleaseGeneration])
+		}
+		if len(rec.tierCalls) != 0 {
+			t.Fatalf("refused maintenanceMode DeployStack persisted intent: tierCalls=%+v", rec.tierCalls)
+		}
+
+		// Automated push auto-sync (no member identity, core.WithBlueprintSync) still succeeds on the exact same manifest.
+		svc.Authz = nil
+		syncCtx := core.WithBlueprintSync(core.WithActingTenant(ctx, core.DefaultTenant))
+		if _, err := svc.DeployStack(syncCtx, DeployRequest{Manifest: `services:
+  - name: web
+    type: web
+    runtime: image
+    plan: standard
+    image:
+      url: nginx:1
+    healthCheckPath: /changed
+    maintenanceMode:
+      enabled: true
+`}); err != nil {
+			t.Fatalf("automated Blueprint sync toggling maintenanceMode: %v", err)
+		}
+		got = getApp(t, cl, "web")
+		if got.Spec.HealthCheckPath != "/changed" || got.Spec.Tier != "standard" || got.Spec.MaintenanceMode == nil || !got.Spec.MaintenanceMode.Enabled {
+			t.Fatalf("auto-sync did not apply changes: health=%q tier=%q maint=%+v", got.Spec.HealthCheckPath, got.Spec.Tier, got.Spec.MaintenanceMode)
+		}
+
+		// Workspace Admin member-authenticated DeployStack also succeeds.
+		asAdmin(svc)
+		if _, err := svc.DeployStack(ctxAs("user-admin"), DeployRequest{Manifest: `services:
+  - name: web
+    type: web
+    runtime: image
+    plan: standard
+    image:
+      url: nginx:1
+    healthCheckPath: /changed
+    maintenanceMode:
+      enabled: false
+`}); err != nil {
+			t.Fatalf("Admin DeployStack toggling maintenanceMode: %v", err)
+		}
+		got = getApp(t, cl, "web")
+		if got.Spec.MaintenanceMode != nil && got.Spec.MaintenanceMode.Enabled {
+			t.Fatalf("Admin DeployStack did not disable maintenanceMode: %+v", got.Spec.MaintenanceMode)
+		}
+	})
 }

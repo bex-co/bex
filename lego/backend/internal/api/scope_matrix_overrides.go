@@ -179,4 +179,9 @@ var scopeClassOverrides = map[string]string{
 	"GQL Mutation.changeOrganizationMemberRole": core.OpClassMint,
 	"MCP invite_organization_member":            core.OpClassMint,
 	"MCP change_organization_member_role":       core.OpClassMint,
+
+	// Pure environment ACL mutations arm/disarm protected-environment Admin
+	// guards, network isolation, and inbound IP allow-lists (w31/276).
+	"REST PATCH /v1/environments/{id}/acl": core.OpClassMint,
+	"GQL Mutation.setEnvironmentACL":       core.OpClassMint,
 }

@@ -271,7 +271,7 @@ func (s *Service) scopeAuthorized(ctx context.Context, a *appv1alpha1.App, reque
 	// environment variables and secret files (w8/193). A failed lookup refuses.
 	// A non-Admin's refusal is coded as an environment group's is (w4/m594), so
 	// the service's and the group's Environment tabs give the same reason.
-	if s.Protection != nil {
+	if s.Protection != nil && !core.BlueprintSync(ctx) {
 		protected, err := s.Protection.AppProtected(ctx, a)
 		if err != nil {
 			return nil, nil, "", err

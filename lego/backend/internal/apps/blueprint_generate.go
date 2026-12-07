@@ -196,6 +196,9 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		if err != nil {
 			return GenerateBlueprintResult{}, err
 		}
+		if err := s.requireUnprotected(ctx, a, core.VerbEnvironmentVariables); err != nil {
+			return GenerateBlueprintResult{}, err
+		}
 		var carrier *appv1alpha1.App
 		if id := core.BuildSourceIDOf(a); id != "" {
 			carrier = carriersByID[id]
@@ -658,14 +661,16 @@ func (s *Service) generateEnvVars(ctx context.Context, a *appv1alpha1.App, selec
 		out = append(out, map[string]any{"key": env.Name, "sync": false})
 	}
 	if s.EnvNames != nil {
-		if names, err := s.EnvNames.ListEnvVarNames(ctx, a.Name); err == nil {
-			for _, name := range names {
-				if name == "" || seen[name] {
-					continue
-				}
-				seen[name] = true
-				out = append(out, map[string]any{"key": name, "sync": false})
+		names, err := s.EnvNames.ListEnvVarNames(ctx, a.Name)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			if name == "" || seen[name] {
+				continue
 			}
+			seen[name] = true
+			out = append(out, map[string]any{"key": name, "sync": false})
 		}
 	}
 	if s.EnvGroupExport != nil {

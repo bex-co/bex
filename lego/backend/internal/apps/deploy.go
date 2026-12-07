@@ -4584,14 +4584,26 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 	if !specChanged && !environmentChanged && !markHookRan && !initialHookChanged {
 		return s.view(existing), nil
 	}
-	// A real change to an EXISTING service via the stack-apply path is the
-	// "direct-deploy-override" w6/m19 names: a manual apply overriding what's
-	// already running, as opposed to the git-push auto-deploy pipeline
-	// (unexported redeploy, webhook-triggered, not guarded). Guarded here, not
-	// at deployStack's top, so an unchanged re-apply and a brand-new service
-	// (createFromStack above) never need a confirmation.
-	if err := s.requireUnprotected(ctx, existing, "deploy"); err != nil {
-		return AppView{}, err
+	// Member-authenticated Blueprint deploys enforce Render's protected-environment
+	// Admin rules before any CR or store mutation runs (w31/220). Automated push
+	// auto-sync workers marked with core.WithBlueprintSync keep Render's
+	// render.yaml exception (docs/ADR032-environments.md).
+	if !core.BlueprintSync(ctx) {
+		if !reflect.DeepEqual(existing.Spec.Env, final.Spec.Env) || len(req.storeEnvKeys) > 0 {
+			if err := s.requireUnprotected(ctx, existing, core.VerbEnvironmentVariables); err != nil {
+				return AppView{}, err
+			}
+		}
+		if maintenanceModeView(existing.Spec.MaintenanceMode).Enabled != maintenanceModeView(final.Spec.MaintenanceMode).Enabled {
+			if err := s.requireUnprotected(ctx, existing, core.VerbToggleMaintenanceMode); err != nil {
+				return AppView{}, err
+			}
+		}
+		if !slices.Equal(existing.Spec.EffectiveIPAllowListEntries(), final.Spec.EffectiveIPAllowListEntries()) {
+			if err := s.requireUnprotected(ctx, existing, core.VerbChangeAccessControl); err != nil {
+				return AppView{}, err
+			}
+		}
 	}
 	return s.patchChangedStackService(ctx, req, existing, final, stackChanges{
 		specChanged:        specChanged,
@@ -5296,15 +5308,27 @@ func (s *Service) applyDatabase(ctx context.Context, db parsedDatabase, assignme
 		if !specChanged && !groupingChanged {
 			return stackDatabaseView(existing), nil
 		}
+		next := existing.DeepCopy()
+		if specChanged {
+			if _, err := ApplyBlueprintDatabaseSpec(next, db.spec, db.fields, now); err != nil {
+				return StackDatabaseView{}, fmt.Errorf("%w: database %q %v", core.ErrBadRequest, db.name, err)
+			}
+			if !slices.Equal(existing.Spec.IPAllowList, next.Spec.IPAllowList) || existing.Spec.Public != next.Spec.Public {
+				if err := s.requireDatastoreAccessAdmin(ctx, existing.Labels[core.LabelEnvironment], func() error {
+					return s.AuthorizeDatabaseFresh(ctx, core.RelCanManage, existing)
+				}); err != nil {
+					return StackDatabaseView{}, err
+				}
+			}
+		}
 		base, err := s.regroupPatchBase(ctx, existing, groupingChanged, assignment.ID)
 		if err != nil {
 			return StackDatabaseView{}, err
 		}
 		fromPlan := existing.Spec.Plan
 		if specChanged {
-			if _, err := ApplyBlueprintDatabaseSpec(existing, db.spec, db.fields, now); err != nil {
-				return StackDatabaseView{}, fmt.Errorf("%w: database %q %v", core.ErrBadRequest, db.name, err)
-			}
+			existing.Spec = next.Spec
+			existing.Annotations = next.Annotations
 			postgres.SyncFreeClock(fromPlan, existing, s.Now())
 		}
 		if groupingChanged {
@@ -5373,15 +5397,12 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 		if !specChanged && !groupingChanged {
 			return stackKeyValueView(existing), nil
 		}
-		base, err := s.regroupPatchBase(ctx, existing, groupingChanged, assignment.ID)
-		if err != nil {
-			return StackKeyValueView{}, err
-		}
+		var next appv1alpha1.KeyValueSpec
 		if specChanged {
 			// A sync has no confirm channel and the auto-sync worker runs
 			// unattended, so a change that would empty the store is refused
 			// here as it is in the plan (w4/358).
-			next := existing.Spec
+			next = existing.Spec
 			ApplyBlueprintKeyValueSpec(&next, kv.spec, kv.fields)
 			if err := keyvalue.RefuseBlueprintExternalAccessRestart(existing, next.Public); err != nil {
 				return StackKeyValueView{}, err
@@ -5392,6 +5413,19 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 			if err := settleBlueprintKeyValue(existing, &next, kv.fields); err != nil {
 				return StackKeyValueView{}, fmt.Errorf("key-value %q: %w", kv.name, err)
 			}
+			if !slices.Equal(existing.Spec.IPAllowList, next.IPAllowList) || existing.Spec.Public != next.Public {
+				if err := s.requireDatastoreAccessAdmin(ctx, existing.Labels[core.LabelEnvironment], func() error {
+					return s.AuthorizeKeyValueFresh(ctx, core.RelCanManage, existing)
+				}); err != nil {
+					return StackKeyValueView{}, err
+				}
+			}
+		}
+		base, err := s.regroupPatchBase(ctx, existing, groupingChanged, assignment.ID)
+		if err != nil {
+			return StackKeyValueView{}, err
+		}
+		if specChanged {
 			existing.Spec = next
 		}
 		if groupingChanged {

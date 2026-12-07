@@ -172,18 +172,20 @@ func TestProtectedServiceIPAllowListUnchangedRulesStayOpen(t *testing.T) {
 	})
 }
 
-// TestBlueprintSyncChangesAProtectedServicesRulesForADeveloper (w6/m815):
-// Render's Blueprint exception ("non-Admin workspace members can still modify
-// those resources by publishing an update to the corresponding render.yaml
-// file") keeps Blueprint sync able to update a protected service's ipAllowList.
+// TestBlueprintSyncChangesAProtectedServicesRulesForADeveloper (w6/m815,
+// reconciled by w31/220): Render's Blueprint exception applies to automated
+// push/auto-sync workers marked with core.WithBlueprintSync (no member
+// identity); member-authenticated manual SyncBlueprint / DeployStack refuses a
+// non-Admin Developer changing a protected service's ipAllowList.
 func TestBlueprintSyncChangesAProtectedServicesRulesForADeveloper(t *testing.T) {
 	rec := &recordingStore{protectedStatus: map[string]string{"srv-1": core.ProtectedStatusProtected}}
 	existing := inProtectedEnvironment(managedApp("web", "srv-1"))
 	existing.Spec.Image = "nginx:1"
-	existing.Spec.SetIPAllowListEntries([]appv1alpha1.IPAllowEntry{{CIDR: "203.0.113.0/24", Description: "office"}})
+	initial := []appv1alpha1.IPAllowEntry{{CIDR: "203.0.113.0/24", Description: "office"}}
+	existing.Spec.SetIPAllowListEntries(initial)
 	svc, cl := newService(rec, existing)
 	asNonAdmin(svc)
-	svc.Blueprints = newFakeBlueprintStore(store.Blueprint{
+	bp := store.Blueprint{
 		ID: "blp-1",
 		Manifest: `services:
   - name: web
@@ -196,13 +198,24 @@ func TestBlueprintSyncChangesAProtectedServicesRulesForADeveloper(t *testing.T) 
         description: vpn
 `,
 		Status: "active",
-	})
+	}
+	svc.Blueprints = newFakeBlueprintStore(bp)
 
-	if _, err := svc.SyncBlueprint(ctxAs("user-a"), "blp-1", "", "", "", nil); err != nil {
-		t.Fatalf("SyncBlueprint updating a protected service's ipAllowList: %v", err)
+	if _, err := svc.SyncBlueprint(ctxAs("user-a"), "blp-1", "", "", "", nil); !adminOnlyRefusal(err) {
+		t.Fatalf("Developer's manual SyncBlueprint updating protected ipAllowList = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+	}
+	if got := getApp(t, cl, "web").Spec.EffectiveIPAllowListEntries(); !slices.Equal(got, initial) {
+		t.Fatalf("refused manual SyncBlueprint mutated ipAllowList = %+v, want %+v", got, initial)
+	}
+
+	// Automated push auto-sync (core.WithBlueprintSync, no member identity) succeeds.
+	asAdmin(svc)
+	syncCtx := core.WithBlueprintSync(core.WithActingTenant(context.Background(), core.DefaultTenant))
+	if _, err := svc.runSync(syncCtx, bp, "", "", nil, nil); err != nil {
+		t.Fatalf("automated Blueprint sync updating a protected service's ipAllowList: %v", err)
 	}
 	want := []appv1alpha1.IPAllowEntry{{CIDR: "198.51.100.0/24", Description: "vpn"}}
 	if got := getApp(t, cl, "web").Spec.EffectiveIPAllowListEntries(); !slices.Equal(got, want) {
-		t.Fatalf("ipAllowList after Blueprint sync = %+v, want %+v", got, want)
+		t.Fatalf("ipAllowList after automated Blueprint sync = %+v, want %+v", got, want)
 	}
 }

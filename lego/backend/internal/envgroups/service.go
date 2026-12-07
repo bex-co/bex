@@ -421,6 +421,9 @@ func (s *Service) ExportEnvGroup(ctx context.Context, gid string) (name string, 
 	if err != nil {
 		return "", nil, err
 	}
+	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return "", nil, err
+	}
 	if g.Content.State == store.EnvGroupRepairRequired {
 		return "", nil, envGroupRestorationFailed()
 	}
@@ -596,6 +599,7 @@ func (s *Service) prepareCreateServices(
 	apps := make([]*appv1alpha1.App, 0, len(serviceIDs))
 	links := make([]string, 0, len(serviceIDs))
 	seen := make(map[string]struct{}, len(serviceIDs))
+	checkedEnv := make(map[string]bool)
 	for _, raw := range serviceIDs {
 		serviceID := strings.TrimSpace(raw)
 		if serviceID == "" {
@@ -615,6 +619,15 @@ func (s *Service) prepareCreateServices(
 		}
 		if err := validateGroupServiceEnvironment(environmentID, key, env); err != nil {
 			return nil, nil, err
+		}
+		// Linking a group to a service in a protected environment changes that
+		// service's environment variables, so even a workspace-scoped group
+		// needs a workspace Admin (docs/ADR032-environments.md, w31/161).
+		if env != "" && !checkedEnv[env] {
+			if err := s.requireEnvironmentAdmin(ctx, workspace, env, core.VerbEnvironmentVariables); err != nil {
+				return nil, nil, err
+			}
+			checkedEnv[env] = true
 		}
 		seen[key] = struct{}{}
 		apps = append(apps, a)
@@ -968,7 +981,22 @@ func (s *Service) DeleteEnvGroup(ctx context.Context, gid string) error {
 	}
 	var deleted store.EnvGroup
 	err = s.Groups.WithEnvGroupContentLock(ctx, gid, func(ctx context.Context) error {
-		var err error
+		fresh, err := s.readGroup(ctx, gid)
+		if err != nil {
+			return err
+		}
+		if fresh.EnvironmentID != g.EnvironmentID {
+			if err := s.requireGroupAdmin(ctx, fresh, "delete"); err != nil {
+				return err
+			}
+		}
+		// Deleting a workspace-scoped group linked to a protected-environment
+		// service detaches and rolls that service, which requires an Admin
+		// just like UnlinkService (w31/161). Re-checked under the content lock
+		// so a concurrent LinkService cannot slip in before the delete.
+		if err := s.requireLinkedServicesAdmin(ctx, fresh); err != nil {
+			return err
+		}
 		deleted, err = s.Groups.DeleteEnvGroup(ctx, gid)
 		return err
 	})
@@ -1330,9 +1358,10 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 		return LinkStarted{}, err
 	}
 	// A link adds the group's values to the service's environment variables,
-	// which a protected environment keeps to Admins (w4/m594). A Blueprint's
-	// own link is the render.yaml's to make.
-	if owner {
+	// which a protected environment keeps to Admins (w4/m594). Only an
+	// automated Blueprint push auto-sync (core.WithBlueprintSync, no member
+	// identity) keeps Render's render.yaml exception (w31/220).
+	if owner || !core.BlueprintSync(ctx) {
 		if err := s.requireEnvironmentAdmin(ctx, g.TenantID, serviceEnv, core.VerbEnvironmentVariables); err != nil {
 			return LinkStarted{}, err
 		}
@@ -1927,6 +1956,11 @@ func (s *Service) ApplyEnvGroup(ctx context.Context, name string, literals map[s
 		writes, err := blueprintVarWrites(env, literals, generates)
 		if err != nil || len(writes) == 0 {
 			return err
+		}
+		if !core.BlueprintSync(ctx) {
+			if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+				return err
+			}
 		}
 		files, err := s.getGroupMap(ctx, g.TenantID, filesPath(g.ID))
 		if err != nil {

@@ -271,6 +271,11 @@ type Service struct {
 	// BlueprintGroups resolves/creates Render Blueprint projects and
 	// environments by name for projects[].environments[] manifests.
 	BlueprintGroups BlueprintGroupingStore
+	// EnvironmentProtection resolves an environment's protectedStatus for
+	// datastore access-control checks on member-authenticated Blueprint
+	// deploys (w31/220). Falls back to Store when it implements
+	// core.EnvironmentProtectionStore.
+	EnvironmentProtection core.EnvironmentProtectionStore
 	// BlueprintGroupsTx, when set (*store.PGStore), makes the grouping apply
 	// atomic: every grouping row from one sync commits together or rolls back
 	// together (w8/m20 t001). nil (test fakes) applies non-transactionally.
