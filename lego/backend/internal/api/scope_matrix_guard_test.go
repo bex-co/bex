@@ -180,12 +180,15 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 		return core.OpClassMint, true
 	case strings.Contains(op, "inviteWorkspaceMember") || strings.Contains(op, "invite_workspace_member") ||
 		strings.Contains(op, "resendWorkspaceInvite") || strings.Contains(op, "resend_workspace_invite") ||
+		strings.Contains(op, "acceptWorkspaceInvite") || strings.Contains(op, "accept_workspace_invite") ||
 		strings.Contains(op, "changeWorkspaceMemberRole") || strings.Contains(op, "change_workspace_member_role") ||
+		op == "REST POST /v1/invites/accept" ||
 		op == "REST POST /v1/workspaces/{workspaceId}/members" ||
 		op == "REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend" ||
 		op == "REST PATCH /v1/owners/{ownerId}/members/{userId}" ||
 		op == "REST PATCH /v1/workspaces/{workspaceId}/members/{subject}",
 		strings.Contains(op, "inviteOrganizationMember") || strings.Contains(op, "invite_organization_member") ||
+			strings.Contains(op, "acceptOrganizationInvite") || strings.Contains(op, "accept_organization_invite") ||
 			strings.Contains(op, "changeOrganizationMemberRole") || strings.Contains(op, "change_organization_member_role"):
 		return core.OpClassMint, true
 	case strings.Contains(op, "connection-info") || strings.Contains(op, "connection_info") ||

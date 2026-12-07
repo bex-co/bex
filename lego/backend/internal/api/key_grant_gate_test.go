@@ -486,3 +486,120 @@ func TestMintClassDeployHookAndInviteRefuseScopedKeysWithKeyNoGrant(t *testing.T
 		}
 	})
 }
+
+// TestInvitePreviewAndAcceptRefuseAPIKeysAcrossSurfaces pins w34-routine/044
+// across REST, GraphQL, and MCP:
+//   - Scoped API keys receive 403 api_key_permission_denied naming ["-"]
+//     (KeyNoGrant) at dispatch.
+//   - All-permissions API keys pass the dispatch grant gate and are refused
+//     with bare 403 FORBIDDEN by AuthorizeMintClass before any token lookup or
+//     redemption (never INVITE_INVALID).
+//   - Third-party human OAuth tokens are likewise refused 403 FORBIDDEN by
+//     AuthorizeMintClass across all 10 invite preview and accept operations.
+func TestInvitePreviewAndAcceptRefuseAPIKeysAcrossSurfaces(t *testing.T) {
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	base := &core.Base{
+		Client:          fakeClient(sampleApp("web")),
+		Namespace:       "default",
+		Workspace:       coretest.Workspaces{"tea-a"},
+		KeyGrants:       grants,
+		PlatformClients: coretest.PlatformClients{"bex-mobile": true},
+	}
+	srv := NewServer(base, Deps{})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+
+	scopedKey := keyOf("key-scoped-invite")
+	grants.set(scopedKey.Subject, grantOf("workspaces:read_write", "services:read_write"))
+	allKey := keyOf("key-all-invite")
+	grants.set(allKey.Subject, core.AllKeyGrant())
+	thirdPartyHuman := core.Identity{
+		Subject: "human-1", ClientID: "dcr-agent-7", Method: core.MethodOAuth2,
+		Human: true, CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+	}
+
+	const probeToken = "00000000000000000000000000000000"
+	wantNoGrant := []string{string(core.KeyNoGrant)}
+
+	t.Run("REST", func(t *testing.T) {
+		paths := []string{"/v1/invites/accept", "/v1/invites/preview"}
+		body := `{"token":"` + probeToken + `"}`
+		for _, p := range paths {
+			status, resp := restAs(t, srv, scopedKey, http.MethodPost, p, body)
+			if !grantRefused(status, resp) || !slices.Equal(restRequiredGrants(resp), wantNoGrant) {
+				t.Errorf("scoped key POST %s = %d %v, want 403 %s %v", p, status, resp, core.KeyPermissionDeniedCode, wantNoGrant)
+			}
+			for _, tc := range []struct {
+				name string
+				id   core.Identity
+			}{
+				{"All key", allKey},
+				{"third-party OAuth", thirdPartyHuman},
+			} {
+				status, resp := restAs(t, srv, tc.id, http.MethodPost, p, body)
+				if status != http.StatusForbidden || resp["code"] != "FORBIDDEN" {
+					t.Errorf("%s POST %s = %d %v, want 403 FORBIDDEN", tc.name, p, status, resp)
+				}
+			}
+		}
+	})
+
+	t.Run("GraphQL", func(t *testing.T) {
+		docs := []struct{ name, doc string }{
+			{"acceptWorkspaceInvite", `mutation { acceptWorkspaceInvite(token: "` + probeToken + `") { workspaceId role } }`},
+			{"acceptOrganizationInvite", `mutation { acceptOrganizationInvite(token: "` + probeToken + `") { organizationId role } }`},
+			{"workspaceInvitePreview", `{ workspaceInvitePreview(token: "` + probeToken + `") { workspaceId role } }`},
+			{"organizationInvitePreview", `{ organizationInvitePreview(token: "` + probeToken + `") { organizationId role } }`},
+		}
+		for _, d := range docs {
+			out := graphqlDo(t, srv, scopedKey, d.doc)
+			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), wantNoGrant) {
+				t.Errorf("scoped key GQL %s = %v, want %s %v", d.name, out, core.KeyPermissionDeniedCode, wantNoGrant)
+			}
+			for _, tc := range []struct {
+				name string
+				id   core.Identity
+			}{
+				{"All key", allKey},
+				{"third-party OAuth", thirdPartyHuman},
+			} {
+				out := graphqlDo(t, srv, tc.id, d.doc)
+				if code := graphqlCode(out); code != "FORBIDDEN" {
+					t.Errorf("%s GQL %s code = %q (%v), want FORBIDDEN", tc.name, d.name, code, out)
+				}
+			}
+		}
+	})
+
+	t.Run("MCP", func(t *testing.T) {
+		tools := []string{
+			"accept_workspace_invite",
+			"accept_organization_invite",
+			"preview_workspace_invite",
+			"preview_organization_invite",
+		}
+		args := map[string]any{"token": probeToken}
+		for _, tool := range tools {
+			res := mcpCall(t, srv, scopedKey, tool, args)
+			if txt := mcpText(res); !res.IsError || !strings.Contains(txt, core.KeyPermissionDeniedCode) {
+				t.Errorf("scoped key MCP %s = isError=%v %q, want %s", tool, res.IsError, txt, core.KeyPermissionDeniedCode)
+			}
+			for _, tc := range []struct {
+				name string
+				id   core.Identity
+			}{
+				{"All key", allKey},
+				{"third-party OAuth", thirdPartyHuman},
+			} {
+				res := mcpCall(t, srv, tc.id, tool, args)
+				txt := mcpText(res)
+				if !res.IsError || strings.Contains(txt, core.KeyPermissionDeniedCode) || !strings.Contains(txt, "FORBIDDEN") {
+					t.Errorf("%s MCP %s = isError=%v %q, want bare FORBIDDEN", tc.name, tool, res.IsError, txt)
+				}
+			}
+		}
+	})
+}

@@ -841,6 +841,11 @@ type InvitePreview struct {
 
 // PreviewInvite validates a bearer without consuming it or changing membership.
 func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePreview, error) {
+	// Previewing an invite evaluates caller-specific membership and stays on
+	// the same human/platform-client boundary as AcceptInvite (w34-routine/044).
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return InvitePreview{}, err
+	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return InvitePreview{}, err
 	}
@@ -896,6 +901,13 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 // is exactly what's being established. Plan/seat guards run at redemption in
 // the store, same as the login path.
 func (s *Service) AcceptInvite(ctx context.Context, token string) (AcceptedInviteView, error) {
+	// Redeeming an invite establishes a durable workspace membership that
+	// outlives the caller's credential; a workspace-bound API key or a
+	// delegated third-party OAuth token may not join a workspace (w34-routine/044,
+	// round 24 H-1).
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return AcceptedInviteView{}, err
+	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return AcceptedInviteView{}, err
 	}

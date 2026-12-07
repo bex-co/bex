@@ -362,6 +362,12 @@ func (s *Service) organizationInviteMessage(inv store.OrganizationInvite, o stor
 // org. A used or lapsed link is refused by name unless the caller is in the
 // org, who may reopen it.
 func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (OrganizationInvitePreview, error) {
+	// Previewing an org invite evaluates caller-specific membership and stays on
+	// the same human/platform-client boundary as AcceptOrganizationInvite
+	// (w34-routine/044).
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return OrganizationInvitePreview{}, err
+	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return OrganizationInvitePreview{}, err
 	}
@@ -407,6 +413,13 @@ func (s *Service) PreviewOrganizationInvite(ctx context.Context, token string) (
 // INVITE_ALREADY_ACCEPTED and a lapsed one INVITE_EXPIRED. Someone already in
 // the org keeps their role. The redemption is the org's AcceptOrgInviteEvent.
 func (s *Service) AcceptOrganizationInvite(ctx context.Context, token string) (AcceptedOrganizationInviteView, error) {
+	// Redeeming an org invite establishes a durable organization membership that
+	// outlives the caller's credential; a workspace-bound API key or a
+	// delegated third-party OAuth token may not join an organization
+	// (w34-routine/044, round 24 H-1).
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return AcceptedOrganizationInviteView{}, err
+	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return AcceptedOrganizationInviteView{}, err
 	}

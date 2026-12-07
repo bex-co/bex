@@ -162,22 +162,30 @@ var scopeClassOverrides = map[string]string{
 	"REST POST /v1/agent-sessions/{id}/shell-ticket": core.OpClassSensitive,
 	"GQL Mutation.createAgentSessionShellSession":    core.OpClassSensitive,
 
-	// Membership issuance (an invite, its resend, a role change) is mint too:
-	// it outlives the caller's credential (round 24, H-1).
+	// Membership issuance and redemption (an invite, its resend, its
+	// redemption, a role change) are mint too: each establishes a durable
+	// membership that outlives the caller's credential (round 24, H-1;
+	// w34-routine/044).
+	"REST POST /v1/invites/accept":                                     core.OpClassMint,
 	"REST POST /v1/workspaces/{workspaceId}/members":                   core.OpClassMint,
 	"REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend": core.OpClassMint,
 	"REST PATCH /v1/owners/{ownerId}/members/{userId}":                 core.OpClassMint,
 	"REST PATCH /v1/workspaces/{workspaceId}/members/{subject}":        core.OpClassMint,
+	"GQL Mutation.acceptWorkspaceInvite":                               core.OpClassMint,
 	"GQL Mutation.inviteWorkspaceMember":                               core.OpClassMint,
 	"GQL Mutation.resendWorkspaceInvite":                               core.OpClassMint,
 	"GQL Mutation.changeWorkspaceMemberRole":                           core.OpClassMint,
+	"MCP accept_workspace_invite":                                      core.OpClassMint,
 	"MCP invite_workspace_member":                                      core.OpClassMint,
 	"MCP resend_workspace_invite":                                      core.OpClassMint,
 	"MCP change_workspace_member_role":                                 core.OpClassMint,
-	// An org invite and an org role change are membership issuance too
-	// (w7/m464, ADR115 D4): an Owner role outlives the caller's credential.
+	// An org invite, its redemption, and an org role change are membership
+	// issuance too (w7/m464, ADR115 D4; w34-routine/044): an org membership
+	// outlives the caller's credential.
+	"GQL Mutation.acceptOrganizationInvite":     core.OpClassMint,
 	"GQL Mutation.inviteOrganizationMember":     core.OpClassMint,
 	"GQL Mutation.changeOrganizationMemberRole": core.OpClassMint,
+	"MCP accept_organization_invite":            core.OpClassMint,
 	"MCP invite_organization_member":            core.OpClassMint,
 	"MCP change_organization_member_role":       core.OpClassMint,
 
