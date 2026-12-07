@@ -1,6 +1,6 @@
 # w3-routine · m833 — A sandbox from an image whose `WORKDIR` names a file starts, and runs its commands in `/root`, as on Render
 
-**Worker:** worker3 **Goal:** force the OpenSandbox Pod's main container `workingDir` to `/` so a custom image whose `WORKDIR` names a regular file boots and runs commands and relative file transfers in `/root`, removing a sandbox's `WORKDIR` directory at runtime no longer breaks exec or file transfer, `sandboxdir.Decide` tests `[ -d ]` directly without its 10-second heuristic, and agent-session sandboxes still start commands and shells in `/workspace`. **Status:** blocked (t001–t002 done in `ced6637bcd`; waiting for deploy pin carrying `ced6637bcd` for t003)
+**Worker:** worker3 **Goal:** force the OpenSandbox Pod's main container `workingDir` to `/` so a custom image whose `WORKDIR` names a regular file boots and runs commands and relative file transfers in `/root`, removing a sandbox's `WORKDIR` directory at runtime no longer breaks exec or file transfer, `sandboxdir.Decide` tests `[ -d ]` directly without its 10-second heuristic, and agent-session sandboxes still start commands and shells in `/workspace`. **Status:** done (t001–t002 in `ced6637bcd`; CI isolation-matrix fix `6c8cbd9cc9`; t003–t008 verified and closed 2026-12-07 at production pin `ed5c0c6e3a15`)
 
 ## Tasks (in order)
 
@@ -8,12 +8,12 @@
 | --- | --- | --- | --- |
 | [t001](done/t001.md) | Carry an OpenSandbox server patch forcing the sandbox main container `working_dir` to `/` — **DONE** | 45m | — |
 | [t002](done/t002.md) | Simplify `sandboxdir.Decide` to test `[ -d ]` directly, handle pre-m828 `NULL` builds, and keep agent sessions in `/workspace` — **DONE** | 1h | t001 |
-| [t003](t003.md) | Production check under gVisor and Cilium isolation matrix: file `WORKDIR`, removed `WORKDIR`, held/missing/`/` `WORKDIR`, and agent-session `/workspace` | 1h | t002 |
-| [t004](t004.md) | Update ADR104 D2, ADR018 `render-operation-omissions.md` and `docs/render-artifacts/docs-pages.md` | 20m | t003 |
-| [t005](t005.md) | Render parity — starting directory, file `WORKDIR`, removed `WORKDIR`, and agent-session `/workspace` across every surface | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t003](done/t003.md) | Production check under gVisor and Cilium isolation matrix: file `WORKDIR`, removed `WORKDIR`, held/missing/`/` `WORKDIR`, and agent-session `/workspace` — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | Update ADR104 D2, ADR018 `render-operation-omissions.md` and `docs/render-artifacts/docs-pages.md` — **DONE** | 20m | t003 |
+| [t005](done/t005.md) | Render parity — starting directory, file `WORKDIR`, removed `WORKDIR`, and agent-session `/workspace` across every surface — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005, t006 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~4h20m**.
 
@@ -50,13 +50,43 @@ Total: **8 tasks, ~4h20m**.
 ## Out of scope
 
 - **`WORKDIR /` production walk and `w3-routine/195` ledger cleanup:** tracked in [w3-routine/m828](../m828/README.md) (though t003 re-verifies `WORKDIR /` under the new forced-`/` mechanism).
-- **`USER` ignored, the eight TLS variables, and Render's six utilities:** tracked in [w3-routine/m765](../m765/README.md).
+- **`USER` ignored, the eight TLS variables, and Render's six utilities:** tracked in [w3-routine/m765](../../blocked/m765/README.md).
 - **Upgrading `opensandbox-server` past 0.2.2:** stay on reviewed `0.2.2` with a minimal, self-checking carried patch matching `server-execd-installer-bex-exec.py`.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3-routine/196](../../done/196.md), filed by [w3-routine/m761](../../done/m761/README.md#candidates) on 2026-12-04 (candidate C) and promoted 2026-12-07 by `/loopx w3-routine`.
+- **Source:** inbox note [w3-routine/196](../196.md), filed by [w3-routine/m761](../m761/README.md#candidates) on 2026-12-04 (candidate C) and promoted 2026-12-07 by `/loopx w3-routine`.
 - **Goal linkage:** Render parity for sandboxes ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR104 D2 "Starting directory"](../../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), [ADR018 `render-operation-omissions.md`](../../../../docs/ADR018/render-operation-omissions.md)).
 - **Expected outcome:** custom images whose `WORKDIR` is a regular file start and run commands/relative transfers in `/root` as Render documents, removing an image's `WORKDIR` directory never bricks a running sandbox's exec or file transfer, and `sandboxdir.Decide` becomes an exact `[ -d ]` check with no timing heuristic.
 - **Why now:** ADR104, ADR018, and two rows of `docs-pages.md` carry an unsigned Render-parity divergence (`w3-routine/196`), its prerequisite build-row column (`sandbox_builds.working_dir`) just landed in `w3-routine/m828` (`f5a8b259ed`), and `deploy/opensandbox/patches/server-*.py` already establishes the carried-patch pattern and reuse-key plumbing.
 - **Render parity task included (t005):** the change directly governs customer-facing sandbox boot, command execution, and relative file transfers across REST, connect-token CLI/SDK, file gateway, and MCP (Render reference), plus agent-session exec/SSH/WebShell working directory (Devin reference).
+
+## Unblock record (2026-12-07, `/loopx w3-routine`)
+
+- **Affected IDs:** `w3-routine/m833`, `w3-routine/m833/t003`–`t008`.
+- **Source:** verified repository and live-cluster evidence (no user decision needed).
+- **Finding:** production deploy pin `0f194fa69a` (`chore(deploy): pin platform images to ed5c0c6e3a15 [skip ci]`) carries `ced6637bcd` (`git merge-base --is-ancestor ced6637bcd ed5c0c6e3a15` exits 0). Live cluster pods confirmed running the pinned digests: `opensandbox-server-596c4f8f8f-wk7hq` on `ghcr.io/bex-co/opensandbox-server@sha256:7a90ddcb623439e3eeb380d78d1a841b7ddddfa64a2954c65aeb501cca510672` and `bex-api` on `ghcr.io/bex-co/bex-operator@sha256:1e96bd128d1c189e248fad798103d7b0468019c5790249c359256fe151ae1ef6`.
+- **Remaining gates:** none.
+- **Next steps:** verify `isolation-matrix.yml` green on production, run t003's live gVisor checks in `bex-canary`, update docs/ledgers (t004), and finish t005–t008.
+
+## Production check and closeout (2026-12-07 UTC, pin `ed5c0c6e3a15`)
+
+- **Setup (t003):** `bex-canary` (`tea-daif693dqjvc73e7as3g`), Default group (`sbg-dbpugr7bq3ic73c0acmg`, Frankfurt), signed in as the QA user via `scripts/qa-login.sh` with a scoped temporary API key (`scripts/qa-mcp.py mint-key`, revoked after) and `bex` CLI built from checkout. Live pods confirmed on `0f194fa69a` (`ed5c0c6e3a15`): `opensandbox-server` on `sha256:7a90ddcb623439e3eeb380d78d1a841b7ddddfa64a2954c65aeb501cca510672` and `bex-api` on `sha256:1e96bd128d1c189e248fad798103d7b0468019c5790249c359256fe151ae1ef6`.
+- **File `WORKDIR` (`/etc/passwd`) fixture (`ttl.sh/bex-m833-file-1952ac23:2h`, `sha256:faf0dec862877bdf21003333d6bb66c7c239dc5c53838221c74020aa325d0986`, `alpine:3.20` with `WorkingDir: "/etc/passwd"`):**
+  - Imported as `qa-20261207-m833-file` (`sbb-dcbat0bloh3s73blqusg`), sandbox `sbx-dcbat7rloh3s73blquvg` (disposable). Reached `running` under gVisor (`[   0.000000] Starting gVisor...`); `/etc/bex/start-directory` held `/root`, zero `WORKDIR` env vars leaked.
+  - Pre-suspend: `pwd` printed `/root` on REST `exec`, connect-token CLI (`bex sandboxes exec`), and MCP `sandbox_exec`; relative `bex sandboxes copy` uploaded/downloaded `m833-file.txt` at `/root/m833-file.txt`.
+  - Suspend & resume: `POST …/suspend` → `suspended`, `POST …/resume` → `running`; `pwd` still printed `/root` across REST, CLI, and MCP, and `/root/m833-file.txt` survived and downloaded by relative path.
+- **Held then removed `WORKDIR` (`docker.io/library/caddy:2-alpine`, `sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0`, `WORKDIR /srv`):**
+  - Imported as `qa-20261207-m833-caddy` (`sbb-dcbat2bloh3s73blqutg`), sandbox `sbx-dcbatdrloh3s73blqvag` (disposable). Initial `pwd` printed `/srv` across REST, CLI, and MCP with relative upload/download at `/srv/m833-before-rm.txt`.
+  - After `rm -rf /srv`, subsequent REST `exec`, `bex sandboxes exec`, MCP `sandbox_exec`, relative `bex sandboxes copy` (`m833-after-rm.txt` → `/root/m833-after-rm.txt`), and absolute `/tmp/m833-abs.txt` upload/download all succeeded with zero `503` or `SANDBOX_UNREACHABLE` errors and `pwd=/root`.
+- **Missing `WORKDIR` (`/m833/missing/dir`) fixture (`ttl.sh/bex-m833-missing-1952ac23:2h`, `sha256:fb2cddc02b368a4be89cc9fdd11ebbec277a902c59d90f804dd59aa0b334cb32`, `alpine:3.20` with `WorkingDir: "/m833/missing/dir"`):**
+  - Imported as `qa-20261207-m833-missing` (`sbb-dcbat56itvac73f9g390`), sandbox `sbx-dcbati6itvac73f9g46g` (disposable). `pwd` printed `/root` across REST, CLI, and MCP, `[ ! -e /m833/missing/dir ] && [ ! -e /m833 ]` confirmed the runtime created nothing on disk, and relative copy resolved in `/root`.
+- **`WORKDIR /` (`docker.io/library/alpine:3.20`, `sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc`) and default image:**
+  - `qa-20261207-m833-root` (`sbb-dcbat6bloh3s73blquug`, `sbx-dcbatkjloh3s73blqvp0`, disposable) printed `/` across REST, CLI, and MCP with relative copy at `/m833-root.txt`.
+  - Default image (`sbx-dcbatn3loh3s73blqvu0`, disposable) printed `/root` across REST, CLI, and MCP with relative copy at `/root/m833-default.txt`.
+- **Agent-session `/workspace`:** disposable chat-only agent session `ags-dcbau93loh3s73blr07g` in `bex-canary` printed `/workspace` on REST `exec` with no `/etc/bex/start-directory` record; cancelled (`200`), deleted (`204`), verified `404`.
+- **Cleanup:** all 5 disposable sandboxes terminated (`204`, verified `terminated`, active list `[]`), all 4 disposable builds deleted (`204`, verified `404`), temporary API key revoked, QA session logged out.
+- **Adversarial gVisor + Cilium isolation matrix:** initial run `47824800585` passed every isolation invariant (including `verify_agent_driver=true`) and surfaced a post-`w22/m791` async-create race in `scripts/verify-sandbox-isolation.sh:1683` (`suspend` on `creating` answered `409`); landed `6c8cbd9cc9` (`fix(ci): wait for sandbox running before suspend in verify-sandbox-isolation.sh`) and re-dispatched [`isolation-matrix.yml` run `47828136884`](https://github.com/bex-co/bex/actions/runs/47828136884) (with `verify_agent_driver=true`), which finished green in 15m12s across Tenant isolation (ADR043), Sandbox isolation + agent-driver leg (ADR042), and Sandbox credential-brokering isolation (ADR122).
+- **Docs and parity ledgers (t004):** updated `docs/ADR104-sandbox-render-parity.md` (D2 "Starting directory" and "Agent sessions"), `docs/ADR018/render-operation-omissions.md` (flipped "How `exec` runs a command" to `✅`), and `docs/render-artifacts/docs-pages.md` (`sandboxes-creating`, `sandboxes-executing`, `sandboxes-files`, `sandboxes-sdk-typescript`, `sandboxes-sdk-python`); zero `w3-routine/196` or open `w3-routine/m833` citations remain in `docs/`.
+- **Render parity walk (t005):** confirmed REST `exec`, connect-token CLI/SDK (`homeExecScript` and `cmd/bex-exec`'s `enterStartDir`), file gateway (`sandboxfiles.cdParent`), and MCP `sandbox_exec` all agree on `/root` for file/missing/removed `WORKDIR`, `WORKDIR` for held directory, and `/` for `WORKDIR /`; agent-session exec (`agentExecArgv`), native SSH (`shell`/`exec`), and WebShell (`bridgeShell`) enter `/workspace` (`cd /workspace 2>/dev/null || :`), SFTP stays under `$HOME` (`sftpServerCommand`), and no `workingDir` field or internal env var leaks onto public Render API schemas or sandbox `env`.
+- **Simplify & Test coverage (t006–t007):** reviewed the full `ced6637bcd` diff across `deploy/opensandbox/patches/server-main-container-workdir.py`, `deploy/opensandbox/server.Dockerfile`, `lego/backend/internal/sandboxdir/`, `lego/backend/cmd/api/`, `lego/backend/cmd/bex-exec/`, `lego/backend/internal/sandbox/`, `lego/backend/internal/store/sandbox_builds.go`, and `lego/backend/internal/sshgateway/{nativessh,webshell,sandboxfiles}/`; confirmed zero stale references to the 10-second `stat`/`ls -A` heuristic, minimal/clean code needing no extra refactors, and full automated test coverage (`scripts/opensandbox-server-image.test.sh`, `go test ./internal/sandboxdir ./cmd/api ./cmd/bex-exec ./internal/sandbox ./internal/sshgateway/...`, and `make lint` with 0 issues across all four Go modules).
