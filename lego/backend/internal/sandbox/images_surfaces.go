@@ -114,7 +114,7 @@ func (s *Service) imageQueryFields() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				return s.ListImages(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
-					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), gqlutil.Int(p.Args, "limit"))
+					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
 			},
 		},
 		"sandboxImage": &graphql.Field{
@@ -174,7 +174,7 @@ type listImagesArgs struct {
 	Name           string   `json:"name,omitempty"`
 	Status         []string `json:"status,omitempty"`
 	Cursor         string   `json:"cursor,omitempty"`
-	Limit          int      `json:"limit,omitempty"`
+	Limit          *int     `json:"limit,omitempty"`
 }
 
 type listImagesResult struct {
@@ -209,9 +209,17 @@ func (s *Service) registerImageMCP(server *mcp.Server) {
 			}
 			return nil, deleteResult{ID: in.ID, Deleted: true}, nil
 		})
-	addTool(s, server, &mcp.Tool{Name: "list_sandbox_images", Title: "List sandbox images", Description: "List the images imported into a sandbox group, newest first. Optional name keeps one image's versions; optional status keeps pending, running, succeeded or failed ones."},
+	addTool(s, server, &mcp.Tool{Name: "list_sandbox_images", Title: "List sandbox images", Description: "List the images imported into a sandbox group, newest first. Optional name keeps one image's versions; optional status keeps pending, running, succeeded or failed ones.",
+		InputSchema: mcputil.InputSchema[listImagesArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listImagesArgs) (*mcp.CallToolResult, listImagesResult, error) {
-			out, err := s.ListImages(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, in.Limit)
+			// A pointer limit keeps an explicit 0 distinct from omitted:
+			// omitted (nil) keeps the default page, while an explicit 0
+			// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
+			limit := core.DefaultPageLimit
+			if in.Limit != nil {
+				limit = core.PageLimit(*in.Limit)
+			}
+			out, err := s.ListImages(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
 			return nil, listImagesResult{SandboxImages: out}, err
 		})
 }

@@ -367,7 +367,7 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 					Search: gqlutil.Str(input, "search"), CreatedAfter: after, CreatedBefore: before,
 					SourceSnapshotID: gqlutil.Str(input, "sourceSnapshotId"),
 					SourceBuilds:     sourceBuilds(input),
-					Cursor:           gqlutil.Str(input, "cursor"), Limit: gqlutil.Int(input, "limit"),
+					Cursor:           gqlutil.Str(input, "cursor"), Limit: gqlutil.ClampedLimit(input),
 				})
 			},
 		},
@@ -424,7 +424,7 @@ func (s *Service) groupPageQueryFields() graphql.Fields {
 				return s.SearchSnapshots(ctx, gqlutil.Str(input, "sandboxGroupId"), SnapshotQuery{
 					Statuses: gqlutil.StringList(input["statuses"]), Search: gqlutil.Str(input, "search"),
 					SourceSandboxID: gqlutil.Str(input, "sourceSandboxId"), CreatedAfter: after, CreatedBefore: before,
-					Cursor: gqlutil.Str(input, "cursor"), Limit: gqlutil.Int(input, "limit"),
+					Cursor: gqlutil.Str(input, "cursor"), Limit: gqlutil.ClampedLimit(input),
 				})
 			},
 		},

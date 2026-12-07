@@ -70,7 +70,7 @@ func (s *Service) groupQueryFields() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ListGroups(gqlutil.OwnerScoped(p), gqlutil.Str(p.Args, "cursor"), gqlutil.Int(p.Args, "limit"))
+				return s.ListGroups(gqlutil.OwnerScoped(p), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
 			},
 		},
 		"sandboxGroup": &graphql.Field{
@@ -169,7 +169,7 @@ func (s *Service) groupMutationFields() graphql.Fields {
 
 type listGroupsArgs struct {
 	Cursor string `json:"cursor,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
+	Limit  *int   `json:"limit,omitempty"`
 }
 
 type listGroupsResult struct {
@@ -192,9 +192,17 @@ type updateGroupArgs struct {
 }
 
 func (s *Service) registerGroupMCP(server *mcp.Server) {
-	addTool(s, server, &mcp.Tool{Name: "list_sandbox_groups", Title: "List sandbox groups", Description: "List the caller's workspace's sandbox groups, newest first, with each group's concurrencyLimit and whether it is the default. A sandbox is created in one group (spawn_sandbox sandboxGroupId, default: the workspace's default group); a group at its concurrencyLimit refuses a create or a resume with SANDBOX_GROUP_CONCURRENCY_LIMIT."},
+	addTool(s, server, &mcp.Tool{Name: "list_sandbox_groups", Title: "List sandbox groups", Description: "List the caller's workspace's sandbox groups, newest first, with each group's concurrencyLimit and whether it is the default. A sandbox is created in one group (spawn_sandbox sandboxGroupId, default: the workspace's default group); a group at its concurrencyLimit refuses a create or a resume with SANDBOX_GROUP_CONCURRENCY_LIMIT.",
+		InputSchema: mcputil.InputSchema[listGroupsArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listGroupsArgs) (*mcp.CallToolResult, listGroupsResult, error) {
-			out, err := s.ListGroups(ctx, in.Cursor, in.Limit)
+			// A pointer limit keeps an explicit 0 distinct from omitted:
+			// omitted (nil) keeps the default page, while an explicit 0
+			// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
+			limit := core.DefaultPageLimit
+			if in.Limit != nil {
+				limit = core.PageLimit(*in.Limit)
+			}
+			out, err := s.ListGroups(ctx, in.Cursor, limit)
 			return nil, listGroupsResult{SandboxGroups: out}, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "get_sandbox_group", Title: "Get sandbox group", Description: "Get one sandbox group by id."},

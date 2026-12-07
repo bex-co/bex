@@ -83,7 +83,7 @@ type listExecutionsArgs struct {
 	ID      string `json:"id"`
 	OwnerID string `json:"ownerId,omitempty"`
 	Cursor  string `json:"cursor,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
+	Limit   *int   `json:"limit,omitempty"`
 }
 
 type listExecutionsResult struct {
@@ -157,9 +157,17 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			err := s.Suspend(core.WithWorkspace(ctx, in.OwnerID), in.ID)
 			return nil, suspendSandboxResult{Suspended: err == nil}, err
 		})
-	addTool(s, server, &mcp.Tool{Name: "list_sandbox_executions", Title: "List sandbox executions", Description: "List a sandbox's recorded command runs and file transfers, newest first, with each one's command or path, caller, start and stop time, and exit code."},
+	addTool(s, server, &mcp.Tool{Name: "list_sandbox_executions", Title: "List sandbox executions", Description: "List a sandbox's recorded command runs and file transfers, newest first, with each one's command or path, caller, start and stop time, and exit code.",
+		InputSchema: mcputil.InputSchema[listExecutionsArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listExecutionsArgs) (*mcp.CallToolResult, listExecutionsResult, error) {
-			out, err := s.ListExecutions(core.WithWorkspace(ctx, in.OwnerID), in.ID, in.Cursor, core.PageLimitOrDefault(in.Limit))
+			// A pointer limit keeps an explicit 0 distinct from omitted:
+			// omitted (nil) keeps the default page, while an explicit 0
+			// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
+			limit := core.DefaultPageLimit
+			if in.Limit != nil {
+				limit = core.PageLimit(*in.Limit)
+			}
+			out, err := s.ListExecutions(core.WithWorkspace(ctx, in.OwnerID), in.ID, in.Cursor, limit)
 			return nil, listExecutionsResult{Executions: out}, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "stop_sandbox_execution", Title: "Stop sandbox execution", Description: "Stop a running command in a sandbox without terminating the sandbox: its processes get SIGTERM, then SIGKILL after 5 seconds. Takes the sandbox id and the execution id (exe-…, from list_sandbox_executions). Idempotent when the command has already finished. A file transfer cannot be stopped.", Annotations: mcputil.DestructiveAnnotations(true)},
