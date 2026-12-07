@@ -1,16 +1,16 @@
 # w6 · m809 — A Key Value's internal URL accepts any password until internal authentication is required, as on Render
 
-**Worker:** worker6 **Goal:** a client that sends any password on a Key Value store's internal URL connects, as Render documents, until the store requires internal authentication, after which a wrong password is refused as before. **Status:** blocked (t001, t003, t004 done in `bca1a60faa`; t002 ADR updates written, production check waiting on pin must carry `bca1a60faa`)
+**Worker:** worker6 **Goal:** a client that sends any password on a Key Value store's internal URL connects, as Render documents, until the store requires internal authentication, after which a wrong password is refused as before. **Status:** done (t001, t003, t004 done in `bca1a60faa`; t002 verified live on production pin `3709f51a9c45` on 2026-12-07; t005 closed 2026-12-07)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [The internal proxy answers a client's opening `AUTH` and `HELLO … AUTH` itself while the store needs no internal authentication](done/t001.md) — **DONE** | 1h30m | — |
-| t002 | [ADR021 and ADR018 say what a wrong password does, and production shows it](t002.md) | 45m | t001 |
+| t002 | [ADR021 and ADR018 say what a wrong password does, and production shows it](done/t002.md) — **DONE** | 45m | t001 |
 | t003 | [Simplify](done/t003.md) — **DONE** | 20m | t001 |
 | t004 | [Test coverage](done/t004.md) — **DONE** | 45m | t001 |
-| t005 | [Closeout](t005.md) | 10m | t002, t003, t004 |
+| t005 | [Closeout](done/t005.md) — **DONE** | 10m | t002, t003, t004 |
 
 ## Definition of done
 
@@ -35,3 +35,11 @@
 - **Why now:** the parity ledger marks Key Value ✅ while recording this difference as expected behaviour, so nothing would schedule it. The value is narrow (clients with the right password already connect), which is why the proxy change is scoped to a connection's opening commands.
 - **Render parity task omitted:** the change is in the connection proxy; no REST, GraphQL, MCP or dashboard surface changes.
 - **Related:** w6/236 puts `redis-cli` in native runtimes, which t002's production check uses. Without it, t002 runs the check from an image that has `redis-cli`.
+
+## Unblock record — 2026-12-07
+
+- **Affected IDs:** `w6/m809`, `w6/m809/t002`, `w6/m809/t005`
+- **Source:** verified git evidence (`f8756baf95 chore(deploy): pin platform images to 3709f51a9c45 [skip ci]`; `git merge-base --is-ancestor bca1a60faa 3709f51a9c45` exited 0).
+- **Chosen behavior & scope:** no scope change; run `t002`'s live production verification in `bex-canary` with a disposable Key Value store and a disposable service carrying `redis-cli` (since `w6/236` is still open), record the pin and date in ADR021 and ADR018, delete both resources, and run `t005` Closeout.
+- **Remaining gates:** none.
+- **Next steps & acceptance checks:** from the disposable service's Shell, verify `redis-cli -u redis://default:wrong@<id>:6379 PING` and `redis-cli -u redis://:anything@<id>:6379 PING` both return `PONG` before internal authentication, enable internal authentication and verify the wrong password returns `WRONGPASS`, delete both resources (confirming 404), update ADR021 and ADR018, and close `w6/m809`.
