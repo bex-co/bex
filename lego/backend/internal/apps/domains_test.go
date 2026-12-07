@@ -2000,18 +2000,164 @@ func TestGraphQLCustomDomainsSiblingConflict(t *testing.T) {
 	}
 }
 
+// TestGraphQLCustomDomainPublicSuffix (w22/051): GraphQL CustomDomain resolves
+// publicSuffix identically to REST and MCP across single-label TLDs,
+// multi-label public suffixes, and wildcard hosts.
+func TestGraphQLCustomDomainPublicSuffix(t *testing.T) {
+	svc, _ := newService(nil, sampleApp("web"))
+	svc.BaseDomain = "onbex.co"
+	svc.ACMEDelegationZone = "verify.onbex.co"
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+
+	cases := []struct {
+		name       string
+		wantSuffix string
+	}{
+		{"app.example.com", "com"},
+		{"shop.example.co.uk", "co.uk"},
+		{"*.tenants.example.co.uk", "co.uk"},
+	}
+
+	for _, tc := range cases {
+		res := graphql.Do(graphql.Params{
+			Schema:         schema,
+			Context:        context.Background(),
+			RequestString:  `mutation($name: String!) { addCustomDomain(id: "web", name: $name) { name publicSuffix } }`,
+			VariableValues: map[string]any{"name": tc.name},
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("addCustomDomain(%q): %v", tc.name, res.Errors)
+		}
+		added := res.Data.(map[string]any)["addCustomDomain"].(map[string]any)
+		if added["publicSuffix"] != tc.wantSuffix {
+			t.Errorf("addCustomDomain(%q).publicSuffix = %v, want %q", tc.name, added["publicSuffix"], tc.wantSuffix)
+		}
+
+		res = graphql.Do(graphql.Params{
+			Schema:         schema,
+			Context:        context.Background(),
+			RequestString:  `query($name: String!) { customDomain(id: "web", name: $name) { name publicSuffix } }`,
+			VariableValues: map[string]any{"name": tc.name},
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("customDomain(%q): %v", tc.name, res.Errors)
+		}
+		single := res.Data.(map[string]any)["customDomain"].(map[string]any)
+		if single["publicSuffix"] != tc.wantSuffix {
+			t.Errorf("customDomain(%q).publicSuffix = %v, want %q", tc.name, single["publicSuffix"], tc.wantSuffix)
+		}
+	}
+
+	// Compare GraphQL customDomains against REST GET /v1/services/web/custom-domains.
+	gqlList := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       context.Background(),
+		RequestString: `{ customDomains(id: "web") { name publicSuffix } }`,
+	})
+	if len(gqlList.Errors) > 0 {
+		t.Fatalf("customDomains: %v", gqlList.Errors)
+	}
+	gqlByName := map[string]string{}
+	for _, raw := range gqlList.Data.(map[string]any)["customDomains"].([]any) {
+		m := raw.(map[string]any)
+		gqlByName[m["name"].(string)] = m["publicSuffix"].(string)
+	}
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/web/custom-domains", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST list custom domains = %d %s", rec.Code, rec.Body.String())
+	}
+	var restList []customDomainWithCursor
+	if err := json.Unmarshal(rec.Body.Bytes(), &restList); err != nil {
+		t.Fatalf("decode REST list: %v", err)
+	}
+	if len(restList) != len(cases) {
+		t.Fatalf("REST list len = %d, want %d", len(restList), len(cases))
+	}
+	for _, item := range restList {
+		got, ok := gqlByName[item.CustomDomain.Name]
+		if !ok {
+			t.Fatalf("GraphQL customDomains missing %q", item.CustomDomain.Name)
+		}
+		if got != item.CustomDomain.PublicSuffix {
+			t.Errorf("%s: GraphQL publicSuffix = %q, REST = %q", item.CustomDomain.Name, got, item.CustomDomain.PublicSuffix)
+		}
+	}
+}
+
 // --- MCP ---
 
 // TestMCPCustomDomainsPairedAdd: add_custom_domain over MCP auto-pairs the
-// sibling and list_custom_domains surfaces both with their own DNS record
-// (w6/m23 t005 — "on every surface").
+// sibling, returns it directly in pairedDomain (omitted when no sibling is
+// created, w22/051), and list_custom_domains surfaces both with their own DNS
+// record (w6/m23 t005 — "on every surface").
 func TestMCPCustomDomainsPairedAdd(t *testing.T) {
 	svc, _ := newService(nil, sampleApp("web"))
 	svc.BaseDomain = "onbex.co"
 	call, cleanup := appsMCPClient(t, svc)
 	defer cleanup()
 
-	call("add_custom_domain", map[string]any{"serviceId": "web", "name": "foo.com"})
+	addedApex := call("add_custom_domain", map[string]any{"serviceId": "web", "name": "foo.com"})
+	if addedApex["name"] != "foo.com" || addedApex["domainType"] != "apex" || addedApex["publicSuffix"] != "com" {
+		t.Fatalf("add_custom_domain apex top-level fields = %v", addedApex)
+	}
+	if rec, _ := addedApex["dnsRecord"].(map[string]any); rec["type"] != "ALIAS" || rec["name"] != "@" {
+		t.Errorf("add_custom_domain apex dnsRecord = %v, want ALIAS/@", rec)
+	}
+	paired, ok := addedApex["pairedDomain"].(map[string]any)
+	if !ok {
+		t.Fatalf("add_custom_domain apex missing pairedDomain: %v", addedApex)
+	}
+	if paired["name"] != "www.foo.com" || paired["domainType"] != "subdomain" || paired["publicSuffix"] != "com" || paired["redirectForName"] != "foo.com" {
+		t.Errorf("add_custom_domain apex pairedDomain = %v, want www.foo.com redirecting to foo.com", paired)
+	}
+	if rec, _ := paired["dnsRecord"].(map[string]any); rec["type"] != "CNAME" || rec["name"] != "www" {
+		t.Errorf("add_custom_domain apex pairedDomain dnsRecord = %v, want CNAME/www", rec)
+	}
+
+	// Re-adding an already-present host creates no sibling, so pairedDomain must be omitted.
+	readded := call("add_custom_domain", map[string]any{"serviceId": "web", "name": "foo.com"})
+	if _, present := readded["pairedDomain"]; present {
+		t.Errorf("idempotent re-add must omit pairedDomain, got %v", readded["pairedDomain"])
+	}
+
+	// Adding a www host also returns its auto-paired apex sibling in pairedDomain.
+	addedWWW := call("add_custom_domain", map[string]any{"serviceId": "web", "name": "www.bar.co.uk"})
+	if addedWWW["name"] != "www.bar.co.uk" || addedWWW["publicSuffix"] != "co.uk" {
+		t.Fatalf("add_custom_domain www top-level fields = %v", addedWWW)
+	}
+	pairedApex, ok := addedWWW["pairedDomain"].(map[string]any)
+	if !ok {
+		t.Fatalf("add_custom_domain www missing pairedDomain: %v", addedWWW)
+	}
+	if pairedApex["name"] != "bar.co.uk" || pairedApex["domainType"] != "apex" || pairedApex["publicSuffix"] != "co.uk" || pairedApex["redirectForName"] != "www.bar.co.uk" {
+		t.Errorf("add_custom_domain www pairedDomain = %v, want bar.co.uk redirecting to www.bar.co.uk", pairedApex)
+	}
+	if rec, _ := pairedApex["dnsRecord"].(map[string]any); rec["type"] != "ALIAS" || rec["name"] != "@" {
+		t.Errorf("add_custom_domain www pairedDomain dnsRecord = %v, want ALIAS/@", rec)
+	}
+
+	// Adding a non-www subdomain creates no sibling, so pairedDomain must be omitted.
+	addedSub := call("add_custom_domain", map[string]any{"serviceId": "web", "name": "api.example.com"})
+	if addedSub["name"] != "api.example.com" || addedSub["publicSuffix"] != "com" {
+		t.Fatalf("add_custom_domain subdomain top-level fields = %v", addedSub)
+	}
+	if _, present := addedSub["pairedDomain"]; present {
+		t.Errorf("non-www subdomain must omit pairedDomain, got %v", addedSub["pairedDomain"])
+	}
+
+	// Clean up the extra fixtures before checking the foo.com pair lifecycle below.
+	call("delete_custom_domain", map[string]any{"serviceId": "web", "name": "www.bar.co.uk"})
+	call("delete_custom_domain", map[string]any{"serviceId": "web", "name": "api.example.com"})
 
 	list := call("list_custom_domains", map[string]any{"serviceId": "web"})
 	domains, _ := list["customDomains"].([]any)
@@ -2022,6 +2168,9 @@ func TestMCPCustomDomainsPairedAdd(t *testing.T) {
 	for _, d := range domains {
 		m := d.(map[string]any)
 		byName[m["name"].(string)] = m
+	}
+	if paired["id"] != byName["www.foo.com"]["id"] {
+		t.Errorf("pairedDomain.id = %v, want list_custom_domains id %v", paired["id"], byName["www.foo.com"]["id"])
 	}
 	if rec, _ := byName["foo.com"]["dnsRecord"].(map[string]any); rec["type"] != "ALIAS" || rec["name"] != "@" {
 		t.Errorf("foo.com dnsRecord = %v, want ALIAS/@", rec)

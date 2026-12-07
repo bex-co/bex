@@ -1242,9 +1242,9 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "add_custom_domain",
 		Title:       "Add custom domain",
-		Description: "Add a custom domain (adding an apex also adds www redirecting to it, and vice versa). The result is unverified and includes the exact traffic DNS record to create (dnsRecord: CNAME for a subdomain, ALIAS for an apex, with edgeAddresses naming the IP for an A record at @ when the DNS provider has no ALIAS, ANAME or CNAME flattening); once that record points at the service, verification completes automatically and the domain routes. A wildcard (*.example.com) serves every name one label below it; it needs both its CNAME at * and the _acme-challenge CNAME in challengeRecord, which its certificate is issued through.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in domainArgs) (*mcp.CallToolResult, renderCustomDomain, error) {
-		return customDomainResult(s.AddDomain(ctx, in.ServiceID, in.Name))
+		Description: "Add a custom domain (adding an apex also adds www redirecting to it, and vice versa, returned in pairedDomain when created). The result is unverified and includes the exact traffic DNS record to create (dnsRecord: CNAME for a subdomain, ALIAS for an apex, with edgeAddresses naming the IP for an A record at @ when the DNS provider has no ALIAS, ANAME or CNAME flattening); once that record points at the service, verification completes automatically and the domain routes. A wildcard (*.example.com) serves every name one label below it; it needs both its CNAME at * and the _acme-challenge CNAME in challengeRecord, which its certificate is issued through.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in domainArgs) (*mcp.CallToolResult, addCustomDomainResult, error) {
+		return addCustomDomainPairResult(s.addDomainPair(ctx, in.ServiceID, in.Name))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -1465,6 +1465,26 @@ func (s *Service) createdServiceResult(ctx context.Context) func(AppView, error)
 		out := serviceAndDeploy{Service: s.mcpService(ctx, app), DeployID: app.LatestDeployID}
 		return mcputil.WithWarning(out, core.ProxiedAllowListWarning(app.IPAllowListProxiedDomains)), out, nil
 	}
+}
+
+// addCustomDomainResult is add_custom_domain's wire shape: the requested
+// customDomain at top level (backward-compatible) plus the auto-paired
+// www<->apex sibling when this call created one (omitted otherwise).
+type addCustomDomainResult struct {
+	renderCustomDomain
+	PairedDomain *renderCustomDomain `json:"pairedDomain,omitempty"`
+}
+
+func addCustomDomainPairResult(d DomainView, sibling *DomainView, err error) (*mcp.CallToolResult, addCustomDomainResult, error) {
+	if err != nil {
+		return nil, addCustomDomainResult{}, err
+	}
+	out := addCustomDomainResult{renderCustomDomain: toRenderCustomDomain(d)}
+	if sibling != nil {
+		paired := toRenderCustomDomain(*sibling)
+		out.PairedDomain = &paired
+	}
+	return nil, out, nil
 }
 
 // customDomainResult is renderServiceResult's twin for the domain verbs.

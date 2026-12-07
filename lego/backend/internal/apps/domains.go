@@ -449,9 +449,10 @@ type DomainView struct {
 	Name      string
 	// ServiceID/ServiceName identify the owning service, Render's
 	// customDomain.server {id, name} (w4/389).
-	ServiceID   string
-	ServiceName string
-	DomainType  string // "apex" or "subdomain" (Render's enum)
+	ServiceID    string
+	ServiceName  string
+	DomainType   string // "apex" or "subdomain" (Render's enum)
+	PublicSuffix string // Render-required: the host's public suffix ("com", "co.uk")
 	// VerificationStatus is Render's field with Render's meaning: traffic-DNS
 	// verification ("unverified" until the record points at this service).
 	VerificationStatus string // "unverified" or "verified"
@@ -954,6 +955,7 @@ func (s *Service) domainView(ctx context.Context, app *appv1alpha1.App, host, pl
 		ServiceID:          publicID(app),
 		ServiceName:        core.DisplayedAppName(app),
 		DomainType:         dtype,
+		PublicSuffix:       domainPublicSuffix(host),
 		VerificationStatus: "verified",
 		CertificateStatus:  cStatus,
 		ServerStatus:       sStatus,
@@ -978,6 +980,7 @@ func (s *Service) domainClaimView(ctx context.Context, app *appv1alpha1.App, cla
 		ServiceID:         publicID(app),
 		ServiceName:       core.DisplayedAppName(app),
 		DomainType:        domainType(claim.Host),
+		PublicSuffix:      domainPublicSuffix(claim.Host),
 		CertificateStatus: "pending",
 		ServerStatus:      "pending",
 		RedirectForName:   claim.RedirectForName,
@@ -2386,9 +2389,7 @@ func (s *Service) DeleteDomain(ctx context.Context, appName, hostname string) (e
 
 // renderCustomDomain mirrors components.schemas.customDomain from Render's
 // public OpenAPI spec (fields bex has real equivalents for). redirectForName is
-// Render's spelling for an auto-paired sibling's canonical target; omitempty
-// keeps directly served hosts byte-compatible. publicSuffix remains omitted:
-// bex computes it internally but has no tenant-facing need to duplicate it.
+// Render's spelling for an auto-paired sibling's canonical target.
 type renderCustomDomain struct {
 	ID                 string `json:"id"`   // hostname used as opaque id (Render ids are opaque)
 	Name               string `json:"name"` // the FQDN
@@ -2446,13 +2447,17 @@ type customDomainWithCursor struct {
 	Cursor       string             `json:"cursor"`
 }
 
+func domainPublicSuffix(name string) string {
+	suffix, _ := publicsuffix.PublicSuffix(name)
+	return suffix
+}
+
 func toRenderCustomDomain(d DomainView) renderCustomDomain {
-	suffix, _ := publicsuffix.PublicSuffix(d.Name)
 	return renderCustomDomain{
 		ID:                 d.ID,
 		Name:               d.Name,
 		DomainType:         d.DomainType,
-		PublicSuffix:       suffix,
+		PublicSuffix:       cmp.Or(d.PublicSuffix, domainPublicSuffix(d.Name)),
 		VerificationStatus: d.VerificationStatus,
 		VerificationReason: d.VerificationReason,
 		CreatedAt:          d.CreatedAt,

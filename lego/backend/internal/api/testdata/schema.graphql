@@ -1315,6 +1315,7 @@ type CustomDomain {
   edgeAddresses: [String]
   id: String
   name: String
+  publicSuffix: String
   redirectForName: String
   server: CustomDomainServer
   serverStatus: String

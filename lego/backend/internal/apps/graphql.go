@@ -930,6 +930,7 @@ var customDomainGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"id":                 gqlutil.StrField(func(d DomainView) any { return d.ID }),
 		"name":               gqlutil.StrField(func(d DomainView) any { return d.Name }),
 		"domainType":         gqlutil.StrField(func(d DomainView) any { return d.DomainType }),
+		"publicSuffix":       gqlutil.StrField(func(d DomainView) any { return d.PublicSuffix }),
 		"verificationStatus": gqlutil.StrField(func(d DomainView) any { return d.VerificationStatus }),
 		// verificationReason is a bex extension (no Render field): explains
 		// why traffic-DNS verification rejected conflicting AAAA or extra A
