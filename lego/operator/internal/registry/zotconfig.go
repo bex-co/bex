@@ -116,14 +116,21 @@ func zotAccessControl(data map[string]any) map[string]any {
 	return ac
 }
 
-// zotAccessControlFor returns data's http.accessControl block, creating the
-// intermediate maps as needed. Mutations to the result reach data.
-func zotAccessControlFor(data map[string]any) map[string]any {
+// zotHTTPFor returns data's http block, creating it when absent. Mutations to
+// the result reach data.
+func zotHTTPFor(data map[string]any) map[string]any {
 	httpBlock, ok := data["http"].(map[string]any)
 	if !ok {
 		httpBlock = map[string]any{}
 		data["http"] = httpBlock
 	}
+	return httpBlock
+}
+
+// zotAccessControlFor returns data's http.accessControl block, creating the
+// intermediate maps as needed. Mutations to the result reach data.
+func zotAccessControlFor(data map[string]any) map[string]any {
+	httpBlock := zotHTTPFor(data)
 	ac, ok := httpBlock["accessControl"].(map[string]any)
 	if !ok {
 		ac = map[string]any{}
@@ -423,11 +430,7 @@ func setZotStorage(data, desired map[string]any) bool {
 // existing zot-config Secrets without disturbing other http fields, returning
 // true only when either value moved.
 func setZotHTTPTimeouts(data map[string]any) bool {
-	httpBlock, ok := data["http"].(map[string]any)
-	if !ok {
-		httpBlock = map[string]any{}
-		data["http"] = httpBlock
-	}
+	httpBlock := zotHTTPFor(data)
 	changed := false
 	if got, _ := httpBlock["readTimeout"].(string); got != ZotHTTPReadTimeout {
 		httpBlock["readTimeout"] = ZotHTTPReadTimeout

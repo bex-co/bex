@@ -377,14 +377,74 @@ func TestAgentBuildImagesAreDeleted(t *testing.T) {
 	}
 }
 
-// Under freeze-first pause (w3/m807) OpenSandbox reports Paused while the
-// commit Job is still pushing the snapshot to Zot. CommitAgentBuildSandbox
-// waits until the snapshot lands in the registry instead of failing on 404.
-func TestCommitAgentBuildWaitsForFreezeFirstSnapshotPush(t *testing.T) {
+// newFreezeFirstCommitFixture wires an AgentSessionLifecycle against a fake
+// OpenSandbox server that transitions directly to Paused on /pause (as
+// --freeze-first-pause does while commit+push runs in the background), a
+// passing exec gateway, and the caller-supplied registry server. If
+// onPausedRead is non-nil, it is called on each GET while Paused and may return
+// a replacement state (for example "Failed").
+func newFreezeFirstCommitFixture(
+	t *testing.T,
+	sandboxID string,
+	sinkURL string,
+	onPausedRead func(reads int) string,
+) (*AgentSessionLifecycle, string) {
+	t.Helper()
 	prevPoll, prevStart := agentBuildCommitPoll, agentBuildPauseStart
 	agentBuildCommitPoll, agentBuildPauseStart = time.Millisecond, time.Minute
 	t.Cleanup(func() { agentBuildCommitPoll, agentBuildPauseStart = prevPoll, prevStart })
 
+	buildID := ids.New(ids.AgentRepoEnvironmentBuild)
+	var mu sync.Mutex
+	state, pausedReads := "Running", 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes/"+sandboxID:
+			if state == "Paused" && onPausedRead != nil {
+				pausedReads++
+				if next := onPausedRead(pausedReads); next != "" {
+					state = next
+				}
+			}
+			sb := osSandbox{ID: sandboxID, Metadata: map[string]string{
+				metadataOwner: "system", metadataWorkspace: "tea-a", metadataRegime: metadataSandboxRegime,
+				metadataNetworkPolicy: string(NetworkPolicyDenyAll), agentsession.LabelSession: buildID,
+			}}
+			sb.Status.State = state
+			_ = json.NewEncoder(w).Encode(sb)
+		case r.Method == http.MethodPost && r.URL.Path == "/sandboxes/"+sandboxID+"/pause":
+			state = "Paused"
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	secret := []byte("exec-secret")
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "event: exit\ndata: {\"exit_code\":0}\n\n")
+	}))
+	t.Cleanup(gateway.Close)
+
+	config := RegistryConfig{BaseURL: sinkURL, Prefix: DefaultSnapshotRepoPrefix}
+	svc := &Service{
+		Base:          &core.Base{},
+		Client:        NewClient(upstream.URL),
+		Exec:          &ExecConfig{Secret: secret, GatewayURL: gateway.URL, Client: gateway.Client()},
+		Images:        &Images{Registry: config, Reaper: &RegistryReaper{RegistryConfig: config}},
+		SessionEgress: &fakeSessionEgress{},
+	}
+	return NewAgentSessionLifecycle(svc), buildID
+}
+
+// Under freeze-first pause (w3/m807) OpenSandbox reports Paused while the
+// commit Job is still pushing the snapshot to Zot. CommitAgentBuildSandbox
+// waits until the snapshot lands in the registry instead of failing on 404.
+func TestCommitAgentBuildWaitsForFreezeFirstSnapshotPush(t *testing.T) {
 	regHandler := registry.New()
 	var tagReads int
 	var mu sync.Mutex
@@ -418,44 +478,8 @@ func TestCommitAgentBuildWaitsForFreezeFirstSnapshotPush(t *testing.T) {
 	}))
 	t.Cleanup(sink.Close)
 
-	buildID := ids.New(ids.AgentRepoEnvironmentBuild)
-	state := "Running"
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes/builder-ff":
-			sb := osSandbox{ID: "builder-ff", Metadata: map[string]string{
-				metadataOwner: "system", metadataWorkspace: "tea-a", metadataRegime: metadataSandboxRegime,
-				metadataNetworkPolicy: string(NetworkPolicyDenyAll), agentsession.LabelSession: buildID,
-			}}
-			sb.Status.State = state
-			_ = json.NewEncoder(w).Encode(sb)
-		case r.Method == http.MethodPost && r.URL.Path == "/sandboxes/builder-ff/pause":
-			state = "Paused"
-			w.WriteHeader(http.StatusAccepted)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(upstream.Close)
-
-	secret := []byte("exec-secret")
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprint(w, "event: exit\ndata: {\"exit_code\":0}\n\n")
-	}))
-	t.Cleanup(gateway.Close)
-
-	config := RegistryConfig{BaseURL: sink.URL, Prefix: DefaultSnapshotRepoPrefix}
-	svc := &Service{
-		Base:          &core.Base{},
-		Client:        NewClient(upstream.URL),
-		Exec:          &ExecConfig{Secret: secret, GatewayURL: gateway.URL, Client: gateway.Client()},
-		Images:        &Images{Registry: config, Reaper: &RegistryReaper{RegistryConfig: config}},
-		SessionEgress: &fakeSessionEgress{},
-	}
-	got, err := NewAgentSessionLifecycle(svc).CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff")
+	lifecycle, buildID := newFreezeFirstCommitFixture(t, "builder-ff", sink.URL, nil)
+	got, err := lifecycle.CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff")
 	if err != nil {
 		t.Fatalf("CommitAgentBuildSandbox failed while waiting for delayed snapshot push: %v", err)
 	}
@@ -474,58 +498,16 @@ func TestCommitAgentBuildWaitsForFreezeFirstSnapshotPush(t *testing.T) {
 // moves the sandbox to Failed and CommitAgentBuildSandbox fails immediately
 // instead of waiting for agentBuildCommitTimeout.
 func TestCommitAgentBuildFailsFastWhenFreezeFirstPushFails(t *testing.T) {
-	prevPoll, prevStart := agentBuildCommitPoll, agentBuildPauseStart
-	agentBuildCommitPoll, agentBuildPauseStart = time.Millisecond, time.Minute
-	t.Cleanup(func() { agentBuildCommitPoll, agentBuildPauseStart = prevPoll, prevStart })
-
 	sink := httptest.NewServer(registry.New())
 	t.Cleanup(sink.Close)
 
-	buildID := ids.New(ids.AgentRepoEnvironmentBuild)
-	var mu sync.Mutex
-	state, pausedReads := "Running", 0
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes/builder-ff-fail":
-			if state == "Paused" {
-				pausedReads++
-				if pausedReads >= 2 {
-					state = "Failed"
-				}
-			}
-			sb := osSandbox{ID: "builder-ff-fail", Metadata: map[string]string{
-				metadataOwner: "system", metadataWorkspace: "tea-a", metadataRegime: metadataSandboxRegime,
-				metadataNetworkPolicy: string(NetworkPolicyDenyAll), agentsession.LabelSession: buildID,
-			}}
-			sb.Status.State = state
-			_ = json.NewEncoder(w).Encode(sb)
-		case r.Method == http.MethodPost && r.URL.Path == "/sandboxes/builder-ff-fail/pause":
-			state = "Paused"
-			w.WriteHeader(http.StatusAccepted)
-		default:
-			http.NotFound(w, r)
+	lifecycle, buildID := newFreezeFirstCommitFixture(t, "builder-ff-fail", sink.URL, func(reads int) string {
+		if reads >= 2 {
+			return "Failed"
 		}
-	}))
-	t.Cleanup(upstream.Close)
-
-	secret := []byte("exec-secret")
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprint(w, "event: exit\ndata: {\"exit_code\":0}\n\n")
-	}))
-	t.Cleanup(gateway.Close)
-
-	config := RegistryConfig{BaseURL: sink.URL, Prefix: DefaultSnapshotRepoPrefix}
-	svc := &Service{
-		Base:          &core.Base{},
-		Client:        NewClient(upstream.URL),
-		Exec:          &ExecConfig{Secret: secret, GatewayURL: gateway.URL, Client: gateway.Client()},
-		Images:        &Images{Registry: config, Reaper: &RegistryReaper{RegistryConfig: config}},
-		SessionEgress: &fakeSessionEgress{},
-	}
-	_, err := NewAgentSessionLifecycle(svc).CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff-fail")
+		return ""
+	})
+	_, err := lifecycle.CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff-fail")
 	if !errors.Is(err, ErrAgentSandboxPaused) || !strings.Contains(err.Error(), "errored") {
 		t.Fatalf("expected ErrAgentSandboxPaused naming errored sandbox, got %v", err)
 	}
@@ -537,10 +519,6 @@ func TestCommitAgentBuildFailsFastWhenFreezeFirstPushFails(t *testing.T) {
 // fast only on a definitive refusal. The first two tag polls answer 503
 // before the delayed push lands.
 func TestCommitAgentBuildWaitsOutATransientRegistry(t *testing.T) {
-	prevPoll, prevStart := agentBuildCommitPoll, agentBuildPauseStart
-	agentBuildCommitPoll, agentBuildPauseStart = time.Millisecond, time.Minute
-	t.Cleanup(func() { agentBuildCommitPoll, agentBuildPauseStart = prevPoll, prevStart })
-
 	regHandler := registry.New()
 	var tagReads, throttled int
 	var mu sync.Mutex
@@ -559,11 +537,11 @@ func TestCommitAgentBuildWaitsOutATransientRegistry(t *testing.T) {
 			mu.Lock()
 			tagReads++
 			read := tagReads
+			if read <= 2 {
+				throttled++
+			}
 			mu.Unlock()
 			if read <= 2 {
-				mu.Lock()
-				throttled++
-				mu.Unlock()
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
@@ -581,44 +559,8 @@ func TestCommitAgentBuildWaitsOutATransientRegistry(t *testing.T) {
 	}))
 	t.Cleanup(sink.Close)
 
-	buildID := ids.New(ids.AgentRepoEnvironmentBuild)
-	state := "Running"
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes/builder-ff-transient":
-			sb := osSandbox{ID: "builder-ff-transient", Metadata: map[string]string{
-				metadataOwner: "system", metadataWorkspace: "tea-a", metadataRegime: metadataSandboxRegime,
-				metadataNetworkPolicy: string(NetworkPolicyDenyAll), agentsession.LabelSession: buildID,
-			}}
-			sb.Status.State = state
-			_ = json.NewEncoder(w).Encode(sb)
-		case r.Method == http.MethodPost && r.URL.Path == "/sandboxes/builder-ff-transient/pause":
-			state = "Paused"
-			w.WriteHeader(http.StatusAccepted)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(upstream.Close)
-
-	secret := []byte("exec-secret")
-	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprint(w, "event: exit\ndata: {\"exit_code\":0}\n\n")
-	}))
-	t.Cleanup(gateway.Close)
-
-	config := RegistryConfig{BaseURL: sink.URL, Prefix: DefaultSnapshotRepoPrefix}
-	svc := &Service{
-		Base:          &core.Base{},
-		Client:        NewClient(upstream.URL),
-		Exec:          &ExecConfig{Secret: secret, GatewayURL: gateway.URL, Client: gateway.Client()},
-		Images:        &Images{Registry: config, Reaper: &RegistryReaper{RegistryConfig: config}},
-		SessionEgress: &fakeSessionEgress{},
-	}
-	got, err := NewAgentSessionLifecycle(svc).CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff-transient")
+	lifecycle, buildID := newFreezeFirstCommitFixture(t, "builder-ff-transient", sink.URL, nil)
+	got, err := lifecycle.CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff-transient")
 	if err != nil {
 		t.Fatalf("CommitAgentBuildSandbox failed on a transient registry: %v", err)
 	}
@@ -633,5 +575,35 @@ func TestCommitAgentBuildWaitsOutATransientRegistry(t *testing.T) {
 	}
 	if reads < 3 {
 		t.Fatalf("expected the wait to poll past the throttled reads, got %d tag reads", reads)
+	}
+}
+
+// A definitive registry refusal (403 Forbidden) during the freeze-first wait
+// fails on the first poll instead of spinning until agentBuildCommitTimeout.
+func TestCommitAgentBuildFailsFastOnDefinitiveRegistryError(t *testing.T) {
+	var tagReads int
+	var mu sync.Mutex
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/tags/list") {
+			mu.Lock()
+			tagReads++
+			mu.Unlock()
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(sink.Close)
+
+	lifecycle, buildID := newFreezeFirstCommitFixture(t, "builder-ff-403", sink.URL, nil)
+	_, err := lifecycle.CommitAgentBuildSandbox(context.Background(), "tea-a", buildID, "builder-ff-403")
+	if !errors.Is(err, ErrAgentSandboxPaused) || !strings.Contains(err.Error(), "status 403") {
+		t.Fatalf("expected ErrAgentSandboxPaused wrapping status 403, got %v", err)
+	}
+	mu.Lock()
+	reads := tagReads
+	mu.Unlock()
+	if reads != 1 {
+		t.Fatalf("expected definitive 403 to stop after 1 tag poll, got %d", reads)
 	}
 }
