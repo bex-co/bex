@@ -329,8 +329,16 @@ func (h hydraAdmin) consentSessions(ctx context.Context, subject string) ([]cons
 }
 
 // clientName is a client's registered client_name; known is false when Hydra
-// holds no such client.
+// holds no such client. An empty or dot-segment id ("", ".", "..") can never
+// address a single client — url.PathEscape leaves those segments unescaped,
+// so they would address Hydra's collection (/admin/clients) or parent
+// (/admin) endpoints instead of one client resource. They resolve as unknown
+// without issuing the request (the twin of validHydraClientID in
+// internal/apikeys/service.go, w34-routine/027).
 func (h hydraAdmin) clientName(ctx context.Context, clientID string) (name string, known bool, err error) {
+	if clientID == "" || clientID == "." || clientID == ".." {
+		return "", false, nil
+	}
 	var client struct {
 		ClientName string `json:"client_name"`
 	}
