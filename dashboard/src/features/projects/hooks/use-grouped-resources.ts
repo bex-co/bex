@@ -35,6 +35,7 @@ export function toServiceRow(s: ServiceView): ResourceRow {
       formatRuntime(s.runtime) ?? (s.type === "static_site" ? "Static" : null),
     region: s.region ?? null,
     blueprintId: s.blueprintId ?? null,
+    buildSourceId: s.buildSourceId ?? null,
     service: s,
   };
 }

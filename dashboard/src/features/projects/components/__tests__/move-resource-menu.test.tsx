@@ -14,23 +14,45 @@ import type { WorkspacePlacement } from "@/features/environments/lib/workspace-p
 import type { ResourceRow } from "@/features/projects/types";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
-// The menu alone (w1/m764): what it lists for where the resource is, and what
-// it asks the writes to do. The writes and their refresh run over a real
-// client in move-resource-menu-placement.test.tsx.
+// The row menu's Move (`OverflowMove`, w2/m814): two-step Projects →
+// Environments panel with explicit Close / Move service footer, omitting the
+// current environment, and inline Create new project / Create new environment.
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 const router = vi.hoisted(() => ({ invalidate: vi.fn(async () => undefined) }));
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  useRouter: () => router,
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const { PlainLink } = await import("@/test/mocks/router-link");
+  return {
+    ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+    Link: PlainLink,
+    useNavigate: () => vi.fn(),
+    useRouter: () => router,
+  };
+});
+vi.mock("@apollo/client/react", () => ({
+  useApolloClient: () => ({
+    query: vi.fn(),
+    mutate: vi.fn(),
+    refetchQueries: vi.fn(async () => []),
+  }),
+  useMutation: () => [vi.fn(), { loading: false }],
 }));
 vi.mock("@/features/environments/components/moved-toast", () => ({
   MovedToast: () => null,
 }));
-vi.mock("@/features/workspaces/context/hooks", async () => {
-  const { mockWorkspaceContext } = await import("@/test/mocks/workspace");
-  return mockWorkspaceContext();
-});
+const workspace = vi.hoisted(() => ({
+  name: "Test" as string | undefined,
+  plan: "pro",
+}));
+vi.mock("@/features/workspaces/context/hooks", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceId: "tea-test",
+    currentWorkspace:
+      workspace.name === undefined
+        ? { id: "tea-test", name: "", plan: workspace.plan }
+        : { id: "tea-test", name: workspace.name, plan: workspace.plan },
+  }),
+}));
 const writes = vi.hoisted(() => ({
   move: vi.fn(),
   ungroup: vi.fn(async () => []),
@@ -89,7 +111,7 @@ const web: ResourceRow = {
   region: null,
 };
 
-/** web in shop's staging; tools has an empty project and a protected env. */
+/** web in shop's staging; tools has ops and protected vault; empty has none. */
 function placeWebInStaging() {
   read.placement = {
     projects: [project("shop", ["web"]), project("tools"), project("empty")],
@@ -102,12 +124,12 @@ function placeWebInStaging() {
   };
 }
 
-function renderMenu() {
+function renderMenu(row: ResourceRow = web) {
   return render(
     <DropdownMenu>
       <DropdownMenuTrigger>open</DropdownMenuTrigger>
       <DropdownMenuContent>
-        <MoveResourceMenu row={web} />
+        <MoveResourceMenu row={row} />
       </DropdownMenuContent>
     </DropdownMenu>,
   );
@@ -115,39 +137,19 @@ function renderMenu() {
 
 type User = ReturnType<typeof userEvent.setup>;
 
-// Drive the submenus by keyboard: jsdom's zero-size rects defeat Radix's
-// pointer-intent grace area, so a pointer never reaches a nested item.
-// ArrowRight opens a submenu; Enter selects the focused item.
-async function openSub(user: User, name: string) {
-  const trigger = await screen.findByRole("menuitem", { name });
+async function openMovePanel(user: User) {
+  await user.click(screen.getByText("open"));
+  const trigger = await screen.findByRole("menuitem", { name: "Move" });
   trigger.focus();
   await user.keyboard("{ArrowRight}");
-  return trigger;
-}
-
-/** The items of the menu the trigger named `name` opened. */
-async function submenu(user: User, name: string) {
-  const trigger = await openSub(user, name);
-  const id = trigger.getAttribute("aria-controls")!;
-  await waitFor(() => expect(document.getElementById(id)).not.toBeNull());
-  return document.getElementById(id)!;
-}
-
-const texts = (menu: HTMLElement) =>
-  [
-    ...menu.querySelectorAll(
-      '[role="menuitem"], [data-slot="dropdown-menu-label"]',
-    ),
-  ]
-    .filter((node) => node.closest('[role="menu"]') === menu)
-    .map((node) => node.textContent);
-
-async function choose(user: User, ...path: string[]) {
-  await user.click(screen.getByText("open"));
-  for (const name of path.slice(0, -1)) await openSub(user, name);
-  const item = await screen.findByRole("menuitem", { name: path.at(-1) });
-  item.focus();
-  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-slot="overflow-move-panel"]'),
+    ).not.toBeNull(),
+  );
+  return document.querySelector<HTMLElement>(
+    '[data-slot="overflow-move-panel"]',
+  )!;
 }
 
 beforeEach(() => {
@@ -159,53 +161,94 @@ beforeEach(() => {
   writes.ungroup.mockClear();
   read.error = undefined;
   read.refetch.mockClear();
+  workspace.name = "Test";
+  workspace.plan = "pro";
   placeWebInStaging();
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
 });
 
-describe("the row menu's Move (w1/m764)", () => {
-  it("offers the workspace, then each project with its environments in the project's order", async () => {
+describe("the row menu's Move (`OverflowMove`, w2/m814)", () => {
+  it("opens the two-step Projects → Environments panel, omits current environment, and waits for Move service", async () => {
     const user = userEvent.setup();
     renderMenu();
-    await user.click(screen.getByText("open"));
-    const move = await submenu(user, "Move");
-    expect(texts(move)).toEqual(["Test", "Projects", "shop", "tools", "empty"]);
+    const panel = await openMovePanel(user);
 
-    const shop = await submenu(user, "shop");
-    expect(texts(shop)).toEqual(["Environments", "staging", "production"]);
-    // Where it is now is shown, and cannot be chosen.
+    // Step 1: workspace ungroup item, Projects heading, Create new project, projects.
     expect(
-      within(shop).getByRole("menuitem", { name: "staging" }),
-    ).toHaveAttribute("data-disabled");
+      within(panel).getByRole("button", { name: "Test" }),
+    ).toBeInTheDocument();
+    expect(within(panel).getByText("Projects")).toBeInTheDocument();
     expect(
-      within(shop).getByRole("menuitem", { name: "production" }),
-    ).not.toHaveAttribute("data-disabled");
+      within(panel).getByRole("button", { name: "Create new project" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "shop" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "tools" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "empty" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "Move service" }),
+    ).toBeDisabled();
+
+    // Step 2: clicking shop transitions in place; current environment (staging) is omitted.
+    await user.click(within(panel).getByRole("button", { name: "shop" }));
+    expect(within(panel).getByText("Environments")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "staging" })).toBeNull();
+    const prod = within(panel).getByRole("button", { name: "production" });
+    await user.click(prod);
+    expect(prod).toHaveAttribute("aria-pressed", "true");
+    // Still zero mutations until Move service is clicked!
+    expect(writes.move).not.toHaveBeenCalled();
+    expect(
+      within(panel).getByRole("button", { name: "Move service" }),
+    ).toBeEnabled();
+
+    // Back button returns to Step 1 and clears the selection.
+    await user.click(within(panel).getByRole("button", { name: "shop" }));
+    expect(within(panel).getByText("Projects")).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "Move service" }),
+    ).toBeDisabled();
   });
 
-  // w1/m764 t006: on production at 390 px the projects list opened to the
-  // row menu's left 51 px past the screen's edge. jsdom has no layout, so this
-  // pins the bound that keeps each submenu inside the room Radix reports on
-  // the side it opens to (checked in a browser at 390 and 1440 px).
-  it("keeps each submenu within the room on the side it opens to", async () => {
+  it("bounds the sub-content within Radix's available width for 390 px and 1440 px viewports", async () => {
     const user = userEvent.setup();
     renderMenu();
-    await user.click(screen.getByText("open"));
-    const bound =
-      "max-w-[min(18rem,var(--radix-dropdown-menu-content-available-width))]";
-    expect(await submenu(user, "Move")).toHaveClass(bound);
-    expect(await submenu(user, "shop")).toHaveClass(bound);
+    const panel = await openMovePanel(user);
+    const subContent = panel.closest('[data-slot="dropdown-menu-sub-content"]');
+    expect(subContent).toHaveClass(
+      "max-w-[min(18rem,var(--radix-dropdown-menu-content-available-width))]",
+    );
+    expect(panel).toHaveClass("w-[min(18rem,calc(100vw-2rem))]");
   });
 
-  it("says a project has no environment to move into", async () => {
+  it("falls back to 'No project' when the workspace name is unknown", async () => {
+    workspace.name = undefined;
     const user = userEvent.setup();
     renderMenu();
-    await user.click(screen.getByText("open"));
-    await openSub(user, "Move");
-    const empty = await submenu(user, "empty");
-    expect(texts(empty)).toEqual(["Environments", "No environments"]);
+    const panel = await openMovePanel(user);
     expect(
-      within(empty).getByRole("menuitem", { name: "No environments" }),
-    ).toHaveAttribute("data-disabled");
+      within(panel).getByRole("button", { name: "No project" }),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).queryByRole("button", { name: "Remove from project" }),
+    ).toBeNull();
+  });
+
+  it("says a project has no environment to move into while keeping Create new environment available", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    const panel = await openMovePanel(user);
+    await user.click(within(panel).getByRole("button", { name: "empty" }));
+    expect(within(panel).getByText("Environments")).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "Create new environment" }),
+    ).toBeEnabled();
+    expect(within(panel).getByText("No environments")).toBeInTheDocument();
   });
 
   it("has no workspace item for a resource in no project", async () => {
@@ -215,19 +258,28 @@ describe("the row menu's Move (w1/m764)", () => {
     };
     const user = userEvent.setup();
     renderMenu();
-    await user.click(screen.getByText("open"));
-    expect(texts(await submenu(user, "Move"))).toEqual(["Projects", "tools"]);
+    const panel = await openMovePanel(user);
+    expect(within(panel).queryByRole("button", { name: "Test" })).toBeNull();
+    expect(
+      within(panel).getByRole("button", { name: "tools" }),
+    ).toBeInTheDocument();
   });
 
-  it("moves the resource into the environment chosen, and says so", async () => {
+  it("moves the resource into the selected environment when Move service is clicked", async () => {
     writes.move.mockResolvedValue({
       moved: [{ key: "service:web", row: web }],
       refused: new Map(),
     });
     const user = userEvent.setup();
     renderMenu();
-    await choose(user, "Move", "tools", "ops");
+    const panel = await openMovePanel(user);
+    await user.click(within(panel).getByRole("button", { name: "tools" }));
+    await user.click(within(panel).getByRole("button", { name: "ops" }));
+    expect(writes.move).not.toHaveBeenCalled();
 
+    await user.click(
+      within(panel).getByRole("button", { name: "Move service" }),
+    );
     await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
     expect(writes.move).toHaveBeenCalledExactlyOnceWith("ops", [
       { key: "service:web", row: web },
@@ -237,10 +289,16 @@ describe("the row menu's Move (w1/m764)", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it("ungroups it from the workspace item", async () => {
+  it("ungroups the resource when workspace is selected and Move service is clicked", async () => {
     const user = userEvent.setup();
     renderMenu();
-    await choose(user, "Move", "Test");
+    const panel = await openMovePanel(user);
+    await user.click(within(panel).getByRole("button", { name: "Test" }));
+    expect(writes.ungroup).not.toHaveBeenCalled();
+
+    await user.click(
+      within(panel).getByRole("button", { name: "Move service" }),
+    );
     await waitFor(() => expect(writes.ungroup).toHaveBeenCalledOnce());
     expect(writes.ungroup).toHaveBeenCalledWith(
       expect.objectContaining({ id: "shop", name: "shop" }),
@@ -256,7 +314,14 @@ describe("the row menu's Move (w1/m764)", () => {
     });
     const user = userEvent.setup();
     renderMenu();
-    await choose(user, "Move", "shop", "production");
+    const panel = await openMovePanel(user);
+    await user.click(within(panel).getByRole("button", { name: "shop" }));
+    await user.click(
+      within(panel).getByRole("button", { name: "production" }),
+    );
+    await user.click(
+      within(panel).getByRole("button", { name: "Move service" }),
+    );
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledExactlyOnceWith(
         "Only an admin can move it.",
@@ -269,7 +334,14 @@ describe("the row menu's Move (w1/m764)", () => {
     writes.move.mockRejectedValue(new Error("read failed"));
     const user = userEvent.setup();
     renderMenu();
-    await choose(user, "Move", "shop", "production");
+    const panel = await openMovePanel(user);
+    await user.click(within(panel).getByRole("button", { name: "shop" }));
+    await user.click(
+      within(panel).getByRole("button", { name: "production" }),
+    );
+    await user.click(
+      within(panel).getByRole("button", { name: "Move service" }),
+    );
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledExactlyOnceWith(
         "Couldn't move service. Please try again in a bit. Sorry!",
@@ -280,12 +352,17 @@ describe("the row menu's Move (w1/m764)", () => {
 });
 
 describe("the row menu's Move while it reads", () => {
-  it("says it is loading", async () => {
+  it("shows a loading spinner while placement loads", async () => {
     read.placement = null;
     const user = userEvent.setup();
     renderMenu();
-    await user.click(screen.getByText("open"));
-    expect(texts(await submenu(user, "Move"))).toEqual(["Loading projects…"]);
+    const panel = await openMovePanel(user);
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      "Loading projects…",
+    );
+    expect(
+      within(panel).getByRole("button", { name: "Move service" }),
+    ).toBeDisabled();
   });
 
   it("offers to read again when the read failed", async () => {
@@ -293,24 +370,24 @@ describe("the row menu's Move while it reads", () => {
     read.error = new Error("down");
     const user = userEvent.setup();
     renderMenu();
-    await user.click(screen.getByText("open"));
-    const move = await submenu(user, "Move");
-    expect(texts(move)).toEqual(["Couldn't load projects.", "Try again"]);
-    const retry = within(move).getByRole("menuitem", { name: "Try again" });
-    retry.focus();
-    await user.keyboard("{Enter}");
+    const panel = await openMovePanel(user);
+    expect(
+      within(panel).getByText("Couldn't load projects."),
+    ).toBeInTheDocument();
+    const retry = within(panel).getByRole("button", { name: "Try again" });
+    await user.click(retry);
     expect(read.refetch).toHaveBeenCalledOnce();
-    // The menu stays open for the answer.
     expect(retry).toBeInTheDocument();
   });
 
-  it("is left out while the workspace has no project, and on a Blueprint's Resources", async () => {
+  it("stays available with Create new project when the workspace has no project, and is omitted on Blueprint Resources", async () => {
     read.placement = { projects: [], environments: [] };
     const user = userEvent.setup();
     const { unmount } = renderMenu();
-    await user.click(screen.getByText("open"));
-    await screen.findByRole("menu");
-    expect(screen.queryByRole("menuitem", { name: "Move" })).toBeNull();
+    const panel = await openMovePanel(user);
+    expect(
+      within(panel).getByRole("button", { name: "Create new project" }),
+    ).toBeEnabled();
     unmount();
 
     placeWebInStaging();
@@ -340,25 +417,32 @@ describe("the row menu's Move and who may move (w3/m281)", () => {
     );
     const user = userEvent.setup();
     renderMenu();
-    await user.click(screen.getByText("open"));
-    await openSub(user, "Move");
-    const tools = await submenu(user, "tools");
-    const vault = within(tools).getByRole("menuitem", { name: "vault" });
+    const panel = await openMovePanel(user);
+    await user.click(within(panel).getByRole("button", { name: "tools" }));
+    const vault = within(panel).getByRole("button", { name: /vault/ });
     expect(vault).toHaveAttribute("aria-disabled", "true");
     vault.focus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(ADMIN_ONLY);
-    await user.keyboard("{Enter}");
-    expect(writes.move).not.toHaveBeenCalled();
-    // The rest of the project stays open to them.
+    await user.click(vault);
     expect(
-      within(tools).getByRole("menuitem", { name: "ops" }),
+      within(panel).getByRole("button", { name: "Move service" }),
+    ).toBeDisabled();
+    expect(writes.move).not.toHaveBeenCalled();
+    // Unprotected sibling stays selectable.
+    expect(
+      within(panel).getByRole("button", { name: "ops" }),
     ).not.toHaveAttribute("aria-disabled");
   });
 
   it("lets an Admin move into a protected environment", async () => {
     const user = userEvent.setup();
     renderMenu();
-    await choose(user, "Move", "tools", "vault");
+    const panel = await openMovePanel(user);
+    await user.click(within(panel).getByRole("button", { name: "tools" }));
+    await user.click(within(panel).getByRole("button", { name: /vault/ }));
+    await user.click(
+      within(panel).getByRole("button", { name: "Move service" }),
+    );
     await waitFor(() => expect(writes.move).toHaveBeenCalledOnce());
     expect(writes.move).toHaveBeenCalledWith("vault", expect.any(Array));
   });

@@ -17,7 +17,6 @@ import {
 } from "@/features/projects/types";
 import type { ServiceView } from "@/features/services/types";
 import type { DatabaseView } from "@/features/databases/types";
-import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -54,12 +53,17 @@ vi.mock("@/features/workspaces/context/hooks", async () => {
   const { mockWorkspaceContext } = await import("@/test/mocks/workspace");
   return mockWorkspaceContext("tea-test");
 });
-// Move is the environment card's tested path; these tests are about
-// Suspend and Resume, so Move's writers stay inert.
+// Move is tested in overflow-move-panel.test.tsx and environment-section.test.tsx;
+// these tests are about Suspend, Resume, Generate Blueprint, and toolbar gating.
 vi.mock("@/features/projects/hooks/use-bulk-move", () => ({
   useBulkMove: () => ({
-    move: vi.fn(),
-    movingTo: () => false,
+    busy: false,
+    closePanel: vi.fn(),
+    moveToEnvironment: vi.fn(),
+    ungroup: vi.fn(),
+    openCreateProject: vi.fn(),
+    openCreateEnvironment: vi.fn(),
+    modals: null,
   }),
 }));
 
@@ -141,7 +145,6 @@ function Harness({
     <>
       <BulkResourceToolbar
         selection={selection}
-        moveTargets={[]}
         protectedEnvironment={protectedEnvironment}
       />
       <button
@@ -160,22 +163,12 @@ function Harness({
   );
 }
 
-const staging = {
-  id: "evm-staging",
-  projectId: "prj-test",
-  name: "staging",
-  protectedStatus: "unprotected",
-} as EnvironmentView;
-
 /** The Overview's shape: a selection that may move into another environment. */
 function MoveHarness({ rows }: { rows: ResourceRow[] }) {
   const selection = useResourceSelection(rows);
   return (
     <>
-      <BulkResourceToolbar
-        selection={selection}
-        moveTargets={[{ environment: staging, label: "project / staging" }]}
-      />
+      <BulkResourceToolbar selection={selection} />
       <button
         onClick={() =>
           selection.setSelected(new Set(rows.map(resourceSelectionKey)))
@@ -420,19 +413,15 @@ describe("BulkResourceToolbar Suspend and Resume (w4/m550)", () => {
     const user = userEvent.setup();
     render(<MoveHarness rows={[web]} />);
     await user.click(screen.getByRole("button", { name: "select all" }));
-    const picker = screen.getByRole("combobox", {
-      name: "Move selected resources to environment",
-    });
     const move = screen.getByRole("button", { name: "Move" });
     if (blocked) {
-      expect(picker).toBeDisabled();
       expect(move).toBeDisabled();
       await user.hover(move.parentElement!);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
         "Your role can’t make this change. Ask a workspace admin.",
       );
     } else {
-      expect(picker).toBeEnabled();
+      expect(move).toBeEnabled();
     }
   });
 
@@ -603,15 +592,12 @@ describe("BulkResourceToolbar loading frame (w1/m682)", () => {
           '[data-skeleton-item="selection-toolbar"]',
         )!;
         expect(bar.className).toBe(toolbar.className);
-        const [count, picker, move] = [...bar.children] as HTMLElement[];
-        expect(bar.children).toHaveLength(3);
+        const [count, move] = [...bar.children] as HTMLElement[];
+        expect(bar.children).toHaveLength(2);
 
         expect(count.textContent).toBe(readyCount.textContent);
         expect(count).toHaveClass("text-sm");
         expect(readyCount).toHaveClass("text-sm");
-        // The picker is 192px whatever its words.
-        expect(picker).toHaveClass("w-48");
-        expect(toolbar.querySelector('[role="combobox"]')).toHaveClass("w-48");
 
         expect(readyMove.textContent).not.toBe("");
         expect(move.textContent).toBe(readyMove.textContent);

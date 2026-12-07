@@ -168,7 +168,7 @@ The Move Services modal is Render's, as read above, from both entries, and the M
 - **Where the keys are.** The option the arrow keys are on also has bex's focus ring (the tint alone is too faint), and the pointer's has only the tint.
 - **Search** has fuzzysort's two main rules: a name that contains the text, and one that has its letters in order, each next to the last or at the start of a word. It keeps no score, so a match deep in a long name is listed here and not on Render.
 - **No Workflow** (a non-goal), and the modal cannot be closed while it moves.
-- **The toolbar's Move** stays bex's picker of the project's other environments, with the workspace above them. Render's goes through its projects, and can create a project or an environment.
+- **The toolbar's Move** shares `OverflowMovePanel` with each row's Move since w2/m814 ([below](#what-bex-does-w1m764)), opening the two-step Projects → Environments panel across all workspace projects with inline `Create new project` / `Create new environment`, plan-limit upsells, and Build Source protected-environment confirmation.
 
 ## What bex does (w1/m686)
 
@@ -185,15 +185,21 @@ The seven create forms follow the rule above. Their Postgres and Key Value loadi
 
 ## What bex does (w1/m764)
 
-Each service, Postgres and Key Value row's Move is Render's, as read above, on the Overview, in a project's sections and in each resource list. Choosing an environment moves the resource into it with Move Services' write, so a refusal, the refresh of both sections and the toast are the modal's. The workspace item ungroups it. Nothing in the dashboard writes a project's member list to add a resource. Every project resource is in one of its environments: the project page has no `Unassigned` section and Move Services' list no `Unassigned` label. The differences:
+Each service, Postgres and Key Value row's Move — and since w2/m814 the selection toolbar's bulk Move — opens Render's two-step `OverflowMove` panel (`OverflowMovePanel`) on the Overview, in a project's sections, and in each resource list. Nothing in the dashboard writes a project's member list to add a resource. Every project resource is in one of its environments: the project page has no `Unassigned` section and Move Services' list no `Unassigned` label.
 
-- **Submenus, and no Move button.** The projects are a submenu of the row menu's Move, and each project's environments a submenu of it. Choosing an environment moves at once. Render's panel takes a project, then an environment, then `Move service`, with `Close` to cancel.
-- **The current environment is listed**, disabled and checked, so a project whose only environment holds the resource still lists one. Render leaves it out.
-- **No New project or New environment entries**, nor their plan-limit upsells. A project with no environment lists `No environments`.
+Since w2/m814 (2026-12-07), the previous w1/m764 differences are closed:
+
+- **Two-step panel with explicit Move button.** `Move` opens `OverflowMovePanel` (`Projects` → `‹ <project>` + `Environments` → `Close` / `Move service` or `Move <n> services` footer); selecting an environment or workspace checks it without mutating until the footer button is clicked.
+- **Current environment omitted.** The environment holding the resource (or all selected bulk resources) is omitted from its project's environment list.
+- **Inline `Create new project` and `Create new environment` with plan caps.** Both close the panel and open the creation modal bound to the pending resource(s), moving them automatically upon creation with Render's `into a new project, <project>` / `into a new environment, <environment>` toasts (and preserving the created target in cache if a follow-up move refuses). At Hobby's 2-environment cap `Create new environment` is disabled under `Environment limit reached` with Render's limit copy and Upgrade link (`Project limit reached` is wired the same way whenever a plan caps projects; current plans allow unlimited projects per ADR030).
+- **Build Source protected-environment confirmation.** Moving one or more Build-Source-linked services into a protected environment opens Render's confirmation dialog naming the services and protected environment with the Build Source protection warning before mutating.
+- **Workspace fallback and ungrouped toast.** Unknown workspace names render `No project`, and ungrouping from an unknown project toasts `Moved <name> to be ungrouped.`.
+- **Env groups left behind.** A service that an env group in its environment links is refused with Render's words (`Cannot move service with linked environment groups. Consider creating a new service instead.`, w1/191).
+
+Remaining differences:
+
 - **Who may move.** Move is disabled with the role's reason for a role without `can_create`, which bex-api checks. A non-Admin can neither move a resource out of a protected environment nor into one (w3-routine/m281): Move, or that environment, is disabled with the reason. Render reads each environment's `moveEnvironmentResources` permission.
-- **No Build Source confirmation** before a service that uses one moves into a protected environment.
-- **Env groups left behind.** A service that an env group in its environment links is refused with Render's words, as in Move Services (w1/191).
-- **The workspace item** reads `Remove from project` when the workspace's name is unknown, where Render's reads `No project`.
+- **Per-resource bulk outcomes.** Bulk moves run through `useMoveServices` (grouping by source environment and retrying around linked-env-group refusals), deselecting moved rows and leaving refused rows selected for a one-click retry, whereas Render's single mutation is all-or-none.
 
 ## What bex does (w1/191)
 

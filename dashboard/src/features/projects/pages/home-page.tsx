@@ -36,7 +36,6 @@ import { useGroupedResources } from "@/features/projects/hooks/use-grouped-resou
 import { ResourceTable } from "@/features/projects/components/resource-table";
 import { BulkResourceToolbar } from "@/features/projects/components/bulk-resource-toolbar";
 import { useResourceSelection } from "@/features/projects/hooks/use-resource-selection";
-import { useWorkspaceMoveTargets } from "@/features/projects/hooks/use-workspace-move-targets";
 import type { ResourceRow } from "@/features/projects/types";
 import { NewProjectDialog } from "@/features/projects/components/new-project-dialog";
 import { ProjectCard } from "@/features/projects/components/project-card";
@@ -315,13 +314,12 @@ function UngroupedResources({
 }) {
   const { t } = useTranslations();
   const selection = useResourceSelection(rows);
-  const moveTargets = useWorkspaceMoveTargets();
   return (
     <section className="space-y-3">
       <h2 className="text-sm font-semibold">
         {t("projects.ungroupedHeading")}
       </h2>
-      <BulkResourceToolbar selection={selection} moveTargets={moveTargets} />
+      <BulkResourceToolbar selection={selection} />
       <ResourceTable
         rows={rows}
         servicePending={servicePending}

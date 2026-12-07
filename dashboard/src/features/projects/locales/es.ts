@@ -237,14 +237,6 @@ const esProjects: Record<string, TranslationEntry> = {
     message: "Seleccionados: {count}",
     description: "Bulk action toolbar selection count",
   },
-  "projects.moveTargetLabel": {
-    message: "Mover los recursos seleccionados al entorno",
-    description: "Accessible label for the bulk Move target selector",
-  },
-  "projects.moveTargetPlaceholder": {
-    message: "Elegir entorno",
-    description: "Placeholder for the bulk Move target selector",
-  },
   "projects.moveSelected": {
     message: "Mover",
     description:
@@ -454,11 +446,6 @@ const esProjects: Record<string, TranslationEntry> = {
     description:
       "Row menu submenu that moves a resource into one of a project's environments, or out of its project (Render's Move, w1/m764)",
   },
-  "projects.removeFromProject": {
-    message: "Quitar del proyecto",
-    description:
-      "A row menu Move's workspace item, which takes the resource out of its project, when the workspace's name is unknown",
-  },
   "projects.moveMenuProjects": {
     message: "Proyectos",
     description:
@@ -504,6 +491,74 @@ const esProjects: Record<string, TranslationEntry> = {
       "Mejora tu plan para tener entornos ilimitados y todas las funciones del plan {plan}.",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
+  },
+  "projects.moveMenuNoProject": {
+    message: "Sin proyecto",
+    description: "Fallback workspace label in OverflowMove when the workspace name is unknown (Render's words, w2/m814)",
+  },
+  "projects.createNewProject": {
+    message: "Crear nuevo proyecto",
+    description: "Action in OverflowMove Step 1 to create a new project and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.createNewEnvironment": {
+    message: "Crear nuevo entorno",
+    description: "Action in OverflowMove Step 2 to create a new environment and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.projectLimitReached": {
+    message: "Límite de proyectos alcanzado",
+    description: "Disabled label replacing Create new project in OverflowMove when the workspace is at its plan's project cap (Render's words, w2/m814)",
+  },
+  "projects.projectLimitDescription": {
+    message: "Tu plan actual está limitado a {limit} proyectos. Actualiza tu plan para crear más.",
+    description: "Plan-limit guidance under Project limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitReached": {
+    message: "Límite de entornos alcanzado",
+    description: "Disabled label replacing Create new environment in OverflowMove when the project is at its plan's environment cap (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitDescription": {
+    message: "Tu plan actual está limitado a {limit} entornos. Actualiza tu plan para crear más.",
+    description: "Plan-limit guidance under Environment limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.moveService_one": {
+    message: "Mover servicio",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for one resource (Render's words, w2/m814)",
+  },
+  "projects.moveService_many": {
+    message: "Mover {count} servicios",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for many resources (Render's words, w2/m814)",
+  },
+  "projects.moveService_other": {
+    message: "Mover {count} servicios",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for multiple resources (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveTitle": {
+    message: "Mover a entorno protegido",
+    description: "Title of confirmation dialog before moving a Build-Source-linked service into a protected environment (w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_one": {
+    message: "El siguiente servicio se moverá al entorno protegido {environment}.",
+    description: "Description of confirmation dialog for one Build-Source-linked service entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_many": {
+    message: "Los siguientes servicios se moverán al entorno protegido {environment}.",
+    description: "Description of confirmation dialog for many Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_other": {
+    message: "Los siguientes servicios se moverán al entorno protegido {environment}.",
+    description: "Description of confirmation dialog for multiple Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_one": {
+    message: "Este servicio no puede protegerse por completo porque usa una fuente de compilación.",
+    description: "Warning callout in confirmation dialog for one Build-Source-linked service entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_many": {
+    message: "Estos servicios no pueden protegerse por completo porque usan una fuente de compilación.",
+    description: "Warning callout in confirmation dialog for many Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_other": {
+    message: "Estos servicios no pueden protegerse por completo porque usan una fuente de compilación.",
+    description: "Warning callout in confirmation dialog for multiple Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
   },
 };
 

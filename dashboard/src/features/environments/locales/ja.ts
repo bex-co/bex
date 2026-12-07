@@ -95,10 +95,6 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.assignSuccess": {
-    message: "「{name}」のサービスを更新しました。",
-    description: "Toast shown after an environment's services are updated",
-  },
   "environments.moveServicesTitle": {
     message: "サービスの移動",
     description: "Move Services modal title (Render's words, w1/m685)",
@@ -210,40 +206,6 @@ const jaEnvironments: Record<string, TranslationEntry> = {
     message: "{count} 件のサービスを {project} から外しました。",
     description:
       "Toast after several resources left their project; {project} links to its page",
-  },
-  "environments.assignError": {
-    message: "「{name}」のサービスを更新できませんでした。",
-    description: "Toast shown when updating an environment's services fails",
-  },
-  "environments.assignDatabasesSuccess": {
-    message: "「{name}」のデータベースを更新しました。",
-    description: "Toast shown after an environment's databases are updated",
-  },
-  "environments.assignDatabasesError": {
-    message: "「{name}」のデータベースを更新できませんでした。",
-    description: "Toast shown when updating an environment's databases fails",
-  },
-  "environments.assignDatabasesRefreshFailed": {
-    message:
-      "「{name}」のデータベースを更新しましたが、一覧を更新できませんでした。もう一度お試しいただくか、再読み込みして確認してください。",
-    description:
-      "Warning after the database membership was saved but re-reading the environments list failed; the write must not be retried or reported as failed (w4/325)",
-  },
-  "environments.assignKeyValuesSuccess": {
-    message: "「{name}」の Key Value インスタンスを更新しました。",
-    description:
-      "Toast shown after an environment's key-value instances are updated",
-  },
-  "environments.assignKeyValuesRefreshFailed": {
-    message:
-      "「{name}」の Key Value インスタンスを更新しましたが、一覧を更新できませんでした。もう一度お試しいただくか、再読み込みして確認してください。",
-    description:
-      "Warning after the key-value membership was saved but re-reading the environments list failed; the write must not be retried or reported as failed (w4/263)",
-  },
-  "environments.assignKeyValuesError": {
-    message: "「{name}」の Key Value インスタンスを更新できませんでした。",
-    description:
-      "Toast shown when updating an environment's key-value instances fails",
   },
   "environments.settingsAction": {
     message: "すべての設定",
@@ -955,6 +917,30 @@ const jaEnvironments: Record<string, TranslationEntry> = {
       "信頼できないコードを実行するための、分離された一時的なコンピューティング環境。",
     description:
       "Description on the chooser's sandbox-group card (Render's words, w1/m684)",
+  },
+  "environments.movedServiceUngrouped": {
+    message: "{name} をグループ未設定に移動しました。",
+    description: "Toast after one resource left an unknown project (Render's words, w2/m814)",
+  },
+  "environments.movedServicesUngrouped_other": {
+    message: "{count} 件のサービスをグループ未設定に移動しました。",
+    description: "Toast after several resources left an unknown project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServiceIntoNewProject": {
+    message: "{name} を新しいプロジェクト {project} に移動しました。",
+    description: "Toast after one resource moved into an inline-created project (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewProject_other": {
+    message: "{count} 件のサービスを新しいプロジェクト {project} に移動しました。",
+    description: "Toast after several resources moved into an inline-created project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServiceIntoNewEnvironment": {
+    message: "{name} を新しい環境 {environment} に移動しました。",
+    description: "Toast after one resource moved into an inline-created environment (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewEnvironment_other": {
+    message: "{count} 件のサービスを新しい環境 {environment} に移動しました。",
+    description: "Toast after several resources moved into an inline-created environment in bulk (Render's words, w2/m814)",
   },
 };
 

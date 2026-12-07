@@ -15,6 +15,7 @@ import {
 } from "@/features/keyvalue/hooks/use-key-value-lifecycle";
 import type { KeyValueView } from "@/features/keyvalue/types";
 import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
+import { useResourceMoveController } from "@/features/projects/hooks/use-resource-move-controller";
 import { toKeyValueRow } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
@@ -45,13 +46,17 @@ export function KeyValueRowActions({
   const internalLifecycle = useKeyValueLifecycle();
   const lifecycle = externalLifecycle ?? internalLifecycle;
   const gate = useLifecycleGate("keyValue", keyValue.id, keyValue.suspended);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const move = useResourceMoveController({
+    onClosePanel: () => setMenuOpen(false),
+  });
   const [suspendConfirmOpen, setSuspendConfirmOpen] = useState(false);
   const [protectedConfirm, setProtectedConfirm] = useState<{
     action: LifecycleVerb;
     confirmation: string;
   } | null>(null);
 
-  const busy = lifecycle.pending !== null || gate.checking;
+  const busy = lifecycle.pending !== null || gate.checking || move.busy;
   const verb: LifecycleVerb = keyValue.suspended ? "resume" : "suspend";
   const permissionReason = gate.reason(verb);
 
@@ -72,7 +77,7 @@ export function KeyValueRowActions({
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -88,7 +93,11 @@ export function KeyValueRowActions({
             target={{ kind: "keyvalue", id: keyValue.id }}
             disabled={busy}
           />
-          <MoveResourceMenu row={toKeyValueRow(keyValue)} disabled={busy} />
+          <MoveResourceMenu
+            row={toKeyValueRow(keyValue)}
+            disabled={busy}
+            controller={move}
+          />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{
@@ -147,6 +156,8 @@ export function KeyValueRowActions({
             : Promise.resolve()
         }
       />
+
+      {move.modals}
     </>
   );
 }

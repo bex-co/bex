@@ -85,7 +85,6 @@ export interface EnvironmentSectionProps {
    * them.
    */
   sandboxGroups?: SandboxGroupItem[];
-  allEnvironments?: EnvironmentView[];
   /** Resource lists that have not answered (w4/m227). */
   unread?: UnreadResources;
   /**
@@ -116,7 +115,6 @@ export function EnvironmentSection({
   onRunServiceAction,
   envGroups = [],
   sandboxGroups = NO_SANDBOX_GROUPS,
-  allEnvironments = [environment],
   unread = NOTHING_UNREAD,
   focused = false,
 }: EnvironmentSectionProps) {
@@ -203,9 +201,6 @@ export function EnvironmentSection({
   );
   const resourcesUnknown = unknown.some((family) => family !== "envgroups");
   const groupsUnknown = unknown.includes("envgroups");
-  const moveTargets = allEnvironments.filter(
-    (candidate) => candidate.id !== environment.id,
-  );
   // Every change to a protected environment's membership is an Admin's move
   // (w3/m281): a non-Admin sees every move in or out disabled with the reason,
   // and a protected destination disabled in the move picker.
@@ -320,11 +315,8 @@ export function EnvironmentSection({
               <>
                 <BulkResourceToolbar
                   selection={selection}
-                  moveTargets={moveTargets.map((target) => ({
-                    environment: target,
-                    label: target.name,
-                  }))}
                   ungroupFrom={{ id: environment.projectId, name: projectName }}
+                  currentEnvironmentId={environment.id}
                   moveReason={placementReason}
                   protectedEnvironment={isProtected}
                 />

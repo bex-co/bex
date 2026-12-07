@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloProvider } from "@apollo/client/react";
 import {
@@ -204,13 +204,14 @@ describe("a project's page while resources leave the project", () => {
     for (const id of ["web", "db", "kv"]) {
       await user.click(screen.getByRole("checkbox", { name: `Select ${id}` }));
     }
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(await screen.findByRole("option", { name: "Test" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
+    const moveDialog = await screen.findByRole("dialog", { name: "Move" });
+    await user.click(
+      await within(moveDialog).findByRole("button", { name: "Test" }),
+    );
+    await user.click(
+      within(moveDialog).getByRole("button", { name: "Move 3 services" }),
+    );
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
     await waitFor(() => expect(rows("production")).toEqual(["api"]));

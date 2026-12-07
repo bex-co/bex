@@ -202,31 +202,35 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
   }),
 }));
 
-// The ungrouped list's selection toolbar (w4/m550): its Move writes through
-// the four environment setters and lists the workspace's environments from a
-// watched query, so both are stubbed here as the environment card's tests do.
-const setServices = vi.fn();
-const setDatabases = vi.fn();
-const setKeyValues = vi.fn();
-vi.mock("@/features/environments/hooks/use-set-environment-services", () => ({
-  useSetEnvironmentServices: () => ({ setServices, busyId: null }),
+// The ungrouped list's selection toolbar (w2/m814): its Move opens
+// OverflowMovePanel over workspace placement and writes through useMoveServices.
+const moveServices = vi.hoisted(() => vi.fn());
+vi.mock("@/features/environments/hooks/use-move-services", () => ({
+  useMoveServices: () => moveServices,
 }));
-vi.mock("@/features/environments/hooks/use-set-environment-databases", () => ({
-  useSetEnvironmentDatabases: () => ({ setDatabases, busyId: null }),
+vi.mock("@/features/environments/components/moved-toast", () => ({
+  MovedToast: () => null,
 }));
-vi.mock("@/features/environments/hooks/use-set-environment-keyvalues", () => ({
-  useSetEnvironmentKeyValues: () => ({ setKeyValues, busyId: null }),
+const placementState = vi.hoisted(() => ({
+  placement: null as {
+    projects: Array<{
+      id: string;
+      name: string;
+      ownerId: string;
+      serviceIds: string[];
+      databaseIds: string[];
+      keyValueIds: string[];
+    }>;
+    environments: EnvironmentView[];
+  } | null,
 }));
-const setGroupsEnvironment = vi.fn();
-vi.mock(
-  "@/features/sandbox-groups/hooks/use-set-sandbox-group-environment",
-  () => ({
-    useSetSandboxGroupEnvironment: () => ({
-      setGroupsEnvironment,
-      busyId: null,
-    }),
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({
+    placement: placementState.placement,
+    error: undefined,
+    refetch: vi.fn(async () => undefined),
   }),
-);
+}));
 // The workspace's sandbox groups: those in no environment are ungrouped rows,
 // as on Render's home page (w22/031).
 const sandboxGroupsState = vi.hoisted(() => ({
@@ -246,12 +250,6 @@ vi.mock(
     }),
   }),
 );
-const moveTargets = vi.hoisted(() => ({
-  current: [] as Array<{ environment: EnvironmentView; label: string }>,
-}));
-vi.mock("@/features/projects/hooks/use-workspace-move-targets", () => ({
-  useWorkspaceMoveTargets: () => moveTargets.current,
-}));
 
 function svc(overrides: Partial<ServiceView> = {}): ServiceView {
   return {
@@ -409,18 +407,16 @@ beforeEach(() => {
   projectsState.error = undefined;
   sandboxGroupsState.groups = [];
   sandboxGroupsState.loading = false;
-  setGroupsEnvironment.mockReset();
-  setGroupsEnvironment.mockImplementation(
-    async (_environment: unknown, moves: Array<{ id: string }>) =>
-      new Set(moves.map((move) => move.id)),
-  );
   createProject.mockResolvedValue("prj-returned-id");
   run.mockReset();
-  moveTargets.current = [];
-  for (const set of [setServices, setDatabases, setKeyValues]) {
-    set.mockReset();
-    set.mockResolvedValue(true);
-  }
+  placementState.placement = null;
+  moveServices.mockReset();
+  moveServices.mockImplementation(
+    async (_envId: string, candidates: Array<{ key: string; row: unknown }>) => ({
+      moved: candidates,
+      refused: new Map(),
+    }),
+  );
 });
 
 afterEach(() => {
@@ -480,9 +476,8 @@ describe("HomePage", () => {
     ).toBe(3);
   });
 
-  // w4/m550: Render moves ungrouped services in bulk from the workspace's
-  // service list. Two services and a database land in the chosen environment,
-  // each kind in one write that keeps the environment's existing members.
+  // w4/m550 & w2/m814: Render moves ungrouped services in bulk from the
+  // workspace's service list through OverflowMovePanel.
   it("moves selected ungrouped resources into a workspace environment", async () => {
     servicesState.services = [
       svc({ id: "api", name: "api" }),
@@ -490,9 +485,19 @@ describe("HomePage", () => {
       svc({ id: "docs", name: "docs" }),
     ];
     databasesState.databases = [db({ id: "shop-db", name: "shop-db" })];
-    moveTargets.current = [
-      { environment: production, label: "Shop / Production" },
-    ];
+    placementState.placement = {
+      projects: [
+        {
+          id: "prj-shop",
+          name: "Shop",
+          ownerId: "tea-test",
+          serviceIds: ["already-there"],
+          databaseIds: [],
+          keyValueIds: [],
+        },
+      ],
+      environments: [production],
+    };
     const user = userEvent.setup();
     renderHomePage();
 
@@ -508,26 +513,20 @@ describe("HomePage", () => {
     );
     expect(screen.getByText("Selected: 3")).toBeInTheDocument();
 
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(screen.getByRole("option", { name: "Shop / Production" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
+    await user.click(screen.getByRole("button", { name: "Shop" }));
+    await user.click(screen.getByRole("button", { name: "Production" }));
+    await user.click(screen.getByRole("button", { name: "Move 3 services" }));
 
-    expect(setServices).toHaveBeenCalledTimes(1);
-    expect(setServices).toHaveBeenCalledWith("env-prod", "Production", [
-      "already-there",
-      "api",
-      "worker",
+    expect(moveServices).toHaveBeenCalledTimes(1);
+    expect(moveServices).toHaveBeenCalledWith("env-prod", [
+      expect.objectContaining({ key: "service:api" }),
+      expect.objectContaining({ key: "service:worker" }),
+      expect.objectContaining({ key: "database:shop-db" }),
     ]);
-    expect(setDatabases).toHaveBeenCalledWith("env-prod", "Production", [
-      "shop-db",
-    ]);
-    expect(setKeyValues).not.toHaveBeenCalled();
-    expect(setGroupsEnvironment).toHaveBeenCalledWith(production, []);
-    expect(screen.getByText("Selected: 0")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText("Selected: 0")).toBeInTheDocument(),
+    );
   });
 
   // w22/031: Render's home page appends the workspace's sandbox groups that
@@ -570,11 +569,29 @@ describe("HomePage", () => {
       sandboxGroup("sbg-default", "default", null, true),
       sandboxGroup("sbg-batch", "batch", null),
     ];
-    moveTargets.current = [
-      { environment: production, label: "Shop / Production" },
-    ];
+    placementState.placement = {
+      projects: [
+        {
+          id: "prj-shop",
+          name: "Shop",
+          ownerId: "tea-test",
+          serviceIds: ["already-there"],
+          databaseIds: [],
+          keyValueIds: [],
+        },
+      ],
+      environments: [production],
+    };
     // The second group's write is refused: it stays selected for a retry.
-    setGroupsEnvironment.mockResolvedValue(new Set(["sbg-default"]));
+    moveServices.mockImplementation(
+      async (
+        _envId: string,
+        candidates: Array<{ key: string; row: { id: string } }>,
+      ) => ({
+        moved: candidates.filter((c) => c.row.id !== "sbg-batch"),
+        refused: new Map([["sandboxgroup:sbg-batch", "refused"]]),
+      }),
+    );
     const user = userEvent.setup();
     renderHomePage();
 
@@ -585,28 +602,26 @@ describe("HomePage", () => {
       }),
     );
     expect(screen.getByText("Selected: 3")).toBeInTheDocument();
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    // No project page, so no workspace item: an ungrouped row is in none.
-    expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Shop / Production"]);
-    await user.click(screen.getByRole("option", { name: "Shop / Production" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
+    const moveDialog = await screen.findByRole("dialog", { name: "Move" });
+    // No project page, so no workspace item: an ungrouped row is in none.
+    expect(within(moveDialog).queryByRole("button", { name: "Test" })).toBeNull();
+    await user.click(within(moveDialog).getByRole("button", { name: "Shop" }));
+    await user.click(
+      within(moveDialog).getByRole("button", { name: "Production" }),
+    );
+    await user.click(
+      within(moveDialog).getByRole("button", { name: "Move 3 services" }),
+    );
 
-    expect(setServices).toHaveBeenCalledWith("env-prod", "Production", [
-      "already-there",
-      "api",
+    expect(moveServices).toHaveBeenCalledWith("env-prod", [
+      expect.objectContaining({ key: "service:api" }),
+      expect.objectContaining({ key: "sandboxgroup:sbg-default" }),
+      expect.objectContaining({ key: "sandboxgroup:sbg-batch" }),
     ]);
-    expect(setGroupsEnvironment).toHaveBeenCalledTimes(1);
-    expect(setGroupsEnvironment).toHaveBeenCalledWith(production, [
-      { id: "sbg-default", name: "default" },
-      { id: "sbg-batch", name: "batch" },
-    ]);
-    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText("Selected: 1")).toBeInTheDocument(),
+    );
     expect(
       within(table).getByRole("checkbox", { name: "Select batch" }),
     ).toBeChecked();

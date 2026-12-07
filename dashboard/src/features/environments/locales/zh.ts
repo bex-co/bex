@@ -89,10 +89,6 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.assignSuccess": {
-    message: "已更新“{name}”的服务。",
-    description: "Toast shown after an environment's services are updated",
-  },
   "environments.moveServicesTitle": {
     message: "移入服务",
     description: "Move Services modal title (Render's words, w1/m685)",
@@ -202,39 +198,6 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     message: "已将 {count} 个服务移出 {project}。",
     description:
       "Toast after several resources left their project; {project} links to its page",
-  },
-  "environments.assignError": {
-    message: "更新“{name}”的服务失败。",
-    description: "Toast shown when updating an environment's services fails",
-  },
-  "environments.assignDatabasesSuccess": {
-    message: "已更新“{name}”的数据库。",
-    description: "Toast shown after an environment's databases are updated",
-  },
-  "environments.assignDatabasesError": {
-    message: "更新“{name}”的数据库失败。",
-    description: "Toast shown when updating an environment's databases fails",
-  },
-  "environments.assignDatabasesRefreshFailed": {
-    message: "已更新“{name}”的数据库，但列表刷新失败。请重试或重新加载以查看。",
-    description:
-      "Warning after the database membership was saved but re-reading the environments list failed; the write must not be retried or reported as failed (w4/325)",
-  },
-  "environments.assignKeyValuesSuccess": {
-    message: "已更新“{name}”的 Key Value 实例。",
-    description:
-      "Toast shown after an environment's key-value instances are updated",
-  },
-  "environments.assignKeyValuesRefreshFailed": {
-    message:
-      "已更新“{name}”的 Key Value 实例，但列表刷新失败。请重试或重新加载以查看。",
-    description:
-      "Warning after the key-value membership was saved but re-reading the environments list failed; the write must not be retried or reported as failed (w4/263)",
-  },
-  "environments.assignKeyValuesError": {
-    message: "更新“{name}”的 Key Value 实例失败。",
-    description:
-      "Toast shown when updating an environment's key-value instances fails",
   },
   "environments.settingsAction": {
     message: "所有设置",
@@ -923,6 +886,30 @@ const zhEnvironments: Record<string, TranslationEntry> = {
     message: "用于运行不受信任代码的隔离式临时计算环境。",
     description:
       "Description on the chooser's sandbox-group card (Render's words, w1/m684)",
+  },
+  "environments.movedServiceUngrouped": {
+    message: "已将 {name} 移至未分组。",
+    description: "Toast after one resource left an unknown project (Render's words, w2/m814)",
+  },
+  "environments.movedServicesUngrouped_other": {
+    message: "已将 {count} 个服务移至未分组。",
+    description: "Toast after several resources left an unknown project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServiceIntoNewProject": {
+    message: "已将 {name} 移入新项目 {project}。",
+    description: "Toast after one resource moved into an inline-created project (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewProject_other": {
+    message: "已将 {count} 个服务移入新项目 {project}。",
+    description: "Toast after several resources moved into an inline-created project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServiceIntoNewEnvironment": {
+    message: "已将 {name} 移入新环境 {environment}。",
+    description: "Toast after one resource moved into an inline-created environment (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewEnvironment_other": {
+    message: "已将 {count} 个服务移入新环境 {environment}。",
+    description: "Toast after several resources moved into an inline-created environment in bulk (Render's words, w2/m814)",
   },
 };
 

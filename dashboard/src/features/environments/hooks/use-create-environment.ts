@@ -4,7 +4,15 @@ import { toast } from "sonner";
 import { CreateEnvironmentDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
-import { publishEnvironments } from "@/features/environments/lib/refresh-environments";
+import {
+  publishEnvironments,
+  refreshEnvironments,
+} from "@/features/environments/lib/refresh-environments";
+
+export interface UseCreateEnvironmentOptions {
+  /** Skip the standalone "Environment created" toast when chaining a move toast (w2/m814). */
+  silentSuccessToast?: boolean;
+}
 
 export interface UseCreateEnvironmentResult {
   /**
@@ -24,20 +32,31 @@ export interface UseCreateEnvironmentResult {
  */
 export function useCreateEnvironment(
   projectId: string,
+  options?: UseCreateEnvironmentOptions,
 ): UseCreateEnvironmentResult {
+  const silentSuccessToast = options?.silentSuccessToast ?? false;
   const { t } = useTranslations();
   const client = useApolloClient();
   const [mutate] = useMutation(CreateEnvironmentDocument);
   const [busy, setBusy] = useState(false);
 
   const publish = useCallback(
-    (name: string) =>
-      publishEnvironments(client, projectId, {
+    async (name: string) => {
+      if (silentSuccessToast) {
+        try {
+          await refreshEnvironments(client, projectId);
+        } catch {
+          // Chained move reads fresh placement and handles its own refresh warning.
+        }
+        return;
+      }
+      await publishEnvironments(client, projectId, {
         succeeded: t("environments.createSuccess", { name }),
         refreshFailed: t("environments.createRefreshFailed", { name }),
         tryAgain: t("common.tryAgain"),
-      }),
-    [client, projectId, t],
+      });
+    },
+    [client, projectId, silentSuccessToast, t],
   );
 
   const create = useCallback(

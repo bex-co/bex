@@ -94,10 +94,6 @@ const koEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.assignSuccess": {
-    message: "“{name}”의 서비스를 업데이트했습니다.",
-    description: "Toast shown after an environment's services are updated",
-  },
   "environments.moveServicesTitle": {
     message: "서비스 옮기기",
     description: "Move Services modal title (Render's words, w1/m685)",
@@ -208,40 +204,6 @@ const koEnvironments: Record<string, TranslationEntry> = {
     message: "서비스 {count}개를 {project}에서 꺼냈습니다.",
     description:
       "Toast after several resources left their project; {project} links to its page",
-  },
-  "environments.assignError": {
-    message: "“{name}”의 서비스를 업데이트하지 못했습니다.",
-    description: "Toast shown when updating an environment's services fails",
-  },
-  "environments.assignDatabasesSuccess": {
-    message: "“{name}”의 데이터베이스를 업데이트했습니다.",
-    description: "Toast shown after an environment's databases are updated",
-  },
-  "environments.assignDatabasesError": {
-    message: "“{name}”의 데이터베이스를 업데이트하지 못했습니다.",
-    description: "Toast shown when updating an environment's databases fails",
-  },
-  "environments.assignDatabasesRefreshFailed": {
-    message:
-      "“{name}”의 데이터베이스를 업데이트했지만 목록을 새로 고치지 못했습니다. 다시 시도하거나 페이지를 새로 고쳐 확인하세요.",
-    description:
-      "Warning after the database membership was saved but re-reading the environments list failed; the write must not be retried or reported as failed (w4/325)",
-  },
-  "environments.assignKeyValuesSuccess": {
-    message: "“{name}”의 Key Value 인스턴스를 업데이트했습니다.",
-    description:
-      "Toast shown after an environment's key-value instances are updated",
-  },
-  "environments.assignKeyValuesRefreshFailed": {
-    message:
-      "“{name}”의 Key Value 인스턴스를 업데이트했지만 목록을 새로 고치지 못했습니다. 다시 시도하거나 페이지를 새로 고쳐 확인하세요.",
-    description:
-      "Warning after the key-value membership was saved but re-reading the environments list failed; the write must not be retried or reported as failed (w4/263)",
-  },
-  "environments.assignKeyValuesError": {
-    message: "“{name}”의 Key Value 인스턴스를 업데이트하지 못했습니다.",
-    description:
-      "Toast shown when updating an environment's key-value instances fails",
   },
   "environments.settingsAction": {
     message: "모든 설정",
@@ -948,6 +910,30 @@ const koEnvironments: Record<string, TranslationEntry> = {
       "신뢰할 수 없는 코드를 실행하기 위한 격리된 임시 컴퓨팅 환경입니다.",
     description:
       "Description on the chooser's sandbox-group card (Render's words, w1/m684)",
+  },
+  "environments.movedServiceUngrouped": {
+    message: "{name}을(를) 그룹 해제 상태로 옮겼습니다.",
+    description: "Toast after one resource left an unknown project (Render's words, w2/m814)",
+  },
+  "environments.movedServicesUngrouped_other": {
+    message: "서비스 {count}개를 그룹 해제 상태로 옮겼습니다.",
+    description: "Toast after several resources left an unknown project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServiceIntoNewProject": {
+    message: "{name}을(를) 새 프로젝트 {project}(으)로 옮겼습니다.",
+    description: "Toast after one resource moved into an inline-created project (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewProject_other": {
+    message: "서비스 {count}개를 새 프로젝트 {project}(으)로 옮겼습니다.",
+    description: "Toast after several resources moved into an inline-created project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServiceIntoNewEnvironment": {
+    message: "{name}을(를) 새 환경 {environment}(으)로 옮겼습니다.",
+    description: "Toast after one resource moved into an inline-created environment (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewEnvironment_other": {
+    message: "서비스 {count}개를 새 환경 {environment}(으)로 옮겼습니다.",
+    description: "Toast after several resources moved into an inline-created environment in bulk (Render's words, w2/m814)",
   },
 };
 

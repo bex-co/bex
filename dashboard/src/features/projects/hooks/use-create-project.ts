@@ -12,13 +12,21 @@ export interface UseCreateProjectResult {
   busy: boolean;
 }
 
+export interface UseCreateProjectOptions {
+  /** Skip the standalone "Project created" toast when the caller chains a move toast (w2/m814). */
+  silentSuccessToast?: boolean;
+}
+
 /**
  * Wires the "New Project" dialog to bex-api's `createProject` (w1/m31, bex
  * extension). Creates the first environment in the same transaction, as
  * Render does (w4/m264). Scoped to the switcher's selected workspace, mirroring
  * useCreateDatabase/useCreateKeyValue.
  */
-export function useCreateProject(): UseCreateProjectResult {
+export function useCreateProject(
+  options?: UseCreateProjectOptions,
+): UseCreateProjectResult {
+  const silentSuccessToast = options?.silentSuccessToast ?? false;
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const [mutate] = useMutation(CreateProjectDocument);
@@ -41,7 +49,9 @@ export function useCreateProject(): UseCreateProjectResult {
         });
         const id = res.data?.createProject?.id;
         if (!id) throw new Error("createProject returned no id");
-        toast.success(t("projects.createSuccess", { name }));
+        if (!silentSuccessToast) {
+          toast.success(t("projects.createSuccess", { name }));
+        }
         return id;
       } catch (err) {
         toast.error(
@@ -52,7 +62,7 @@ export function useCreateProject(): UseCreateProjectResult {
         setBusy(false);
       }
     },
-    [mutate, t, currentWorkspaceId],
+    [mutate, t, currentWorkspaceId, silentSuccessToast],
   );
 
   return { create, busy };

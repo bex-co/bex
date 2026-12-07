@@ -247,14 +247,6 @@ const ruProjects: Record<string, TranslationEntry> = {
     message: "Выбрано: {count}",
     description: "Bulk action toolbar selection count",
   },
-  "projects.moveTargetLabel": {
-    message: "Переместить выбранные ресурсы в окружение",
-    description: "Accessible label for the bulk Move target selector",
-  },
-  "projects.moveTargetPlaceholder": {
-    message: "Выберите окружение",
-    description: "Placeholder for the bulk Move target selector",
-  },
   "projects.moveSelected": {
     message: "Переместить",
     description:
@@ -464,11 +456,6 @@ const ruProjects: Record<string, TranslationEntry> = {
     description:
       "Row menu submenu that moves a resource into one of a project's environments, or out of its project (Render's Move, w1/m764)",
   },
-  "projects.removeFromProject": {
-    message: "Убрать из проекта",
-    description:
-      "A row menu Move's workspace item, which takes the resource out of its project, when the workspace's name is unknown",
-  },
   "projects.moveMenuProjects": {
     message: "Проекты",
     description:
@@ -514,6 +501,86 @@ const ruProjects: Record<string, TranslationEntry> = {
       "Повысьте тариф, чтобы получить неограниченное число окружений и все возможности тарифа {plan}.",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
+  },
+  "projects.moveMenuNoProject": {
+    message: "Без проекта",
+    description: "Fallback workspace label in OverflowMove when the workspace name is unknown (Render's words, w2/m814)",
+  },
+  "projects.createNewProject": {
+    message: "Создать новый проект",
+    description: "Action in OverflowMove Step 1 to create a new project and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.createNewEnvironment": {
+    message: "Создать новое окружение",
+    description: "Action in OverflowMove Step 2 to create a new environment and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.projectLimitReached": {
+    message: "Достигнут лимит проектов",
+    description: "Disabled label replacing Create new project in OverflowMove when the workspace is at its plan's project cap (Render's words, w2/m814)",
+  },
+  "projects.projectLimitDescription": {
+    message: "Ваш текущий тариф ограничен {limit} проектами. Перейдите на более высокий тариф, чтобы создать больше.",
+    description: "Plan-limit guidance under Project limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitReached": {
+    message: "Достигнут лимит окружений",
+    description: "Disabled label replacing Create new environment in OverflowMove when the project is at its plan's environment cap (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitDescription": {
+    message: "Ваш текущий тариф ограничен {limit} окружениями. Перейдите на более высокий тариф, чтобы создать больше.",
+    description: "Plan-limit guidance under Environment limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.moveService_one": {
+    message: "Переместить сервис",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for one resource (Render's words, w2/m814)",
+  },
+  "projects.moveService_few": {
+    message: "Переместить {count} сервиса",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for few resources (Render's words, w2/m814)",
+  },
+  "projects.moveService_many": {
+    message: "Переместить {count} сервисов",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for many resources (Render's words, w2/m814)",
+  },
+  "projects.moveService_other": {
+    message: "Переместить {count} сервиса",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation for other counts (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveTitle": {
+    message: "Перемещение в защищённое окружение",
+    description: "Title of confirmation dialog before moving a Build-Source-linked service into a protected environment (w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_one": {
+    message: "Следующий сервис будет перемещён в защищённое окружение {environment}.",
+    description: "Description of confirmation dialog for one Build-Source-linked service entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_few": {
+    message: "Следующие сервисы будут перемещены в защищённое окружение {environment}.",
+    description: "Description of confirmation dialog for few Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_many": {
+    message: "Следующие сервисы будут перемещены в защищённое окружение {environment}.",
+    description: "Description of confirmation dialog for many Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_other": {
+    message: "Следующие сервисы будут перемещены в защищённое окружение {environment}.",
+    description: "Description of confirmation dialog for other counts of Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_one": {
+    message: "Этот сервис не может быть полностью защищён, так как использует источник сборки.",
+    description: "Warning callout in confirmation dialog for one Build-Source-linked service entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_few": {
+    message: "Эти сервисы не могут быть полностью защищены, так как используют источник сборки.",
+    description: "Warning callout in confirmation dialog for few Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_many": {
+    message: "Эти сервисы не могут быть полностью защищены, так как используют источник сборки.",
+    description: "Warning callout in confirmation dialog for many Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_other": {
+    message: "Эти сервисы не могут быть полностью защищены, так как используют источник сборки.",
+    description: "Warning callout in confirmation dialog for other counts of Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
   },
 };
 

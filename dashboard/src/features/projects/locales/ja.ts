@@ -217,14 +217,6 @@ const jaProjects: Record<string, TranslationEntry> = {
     message: "選択中: {count}",
     description: "Bulk action toolbar selection count",
   },
-  "projects.moveTargetLabel": {
-    message: "選択したリソースの移動先の環境",
-    description: "Accessible label for the bulk Move target selector",
-  },
-  "projects.moveTargetPlaceholder": {
-    message: "環境を選択",
-    description: "Placeholder for the bulk Move target selector",
-  },
   "projects.moveSelected": {
     message: "移動",
     description:
@@ -434,11 +426,6 @@ const jaProjects: Record<string, TranslationEntry> = {
     description:
       "Row menu submenu that moves a resource into one of a project's environments, or out of its project (Render's Move, w1/m764)",
   },
-  "projects.removeFromProject": {
-    message: "プロジェクトから削除",
-    description:
-      "A row menu Move's workspace item, which takes the resource out of its project, when the workspace's name is unknown",
-  },
   "projects.moveMenuProjects": {
     message: "プロジェクト",
     description:
@@ -484,6 +471,50 @@ const jaProjects: Record<string, TranslationEntry> = {
       "アップグレードすると、環境を無制限に作成でき、{plan} プランのすべての機能を利用できます。",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
+  },
+  "projects.moveMenuNoProject": {
+    message: "プロジェクトなし",
+    description: "Fallback workspace label in OverflowMove when the workspace name is unknown (Render's words, w2/m814)",
+  },
+  "projects.createNewProject": {
+    message: "新しいプロジェクトを作成",
+    description: "Action in OverflowMove Step 1 to create a new project and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.createNewEnvironment": {
+    message: "新しい環境を作成",
+    description: "Action in OverflowMove Step 2 to create a new environment and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.projectLimitReached": {
+    message: "プロジェクト数の上限に達しました",
+    description: "Disabled label replacing Create new project in OverflowMove when the workspace is at its plan's project cap (Render's words, w2/m814)",
+  },
+  "projects.projectLimitDescription": {
+    message: "現在のプランでは最大 {limit} 件のプロジェクトまで作成できます。さらに作成するにはアップグレードしてください。",
+    description: "Plan-limit guidance under Project limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitReached": {
+    message: "環境数の上限に達しました",
+    description: "Disabled label replacing Create new environment in OverflowMove when the project is at its plan's environment cap (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitDescription": {
+    message: "現在のプランでは最大 {limit} 件の環境まで作成できます。さらに作成するにはアップグレードしてください。",
+    description: "Plan-limit guidance under Environment limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.moveService_other": {
+    message: "{count} 件のサービスを移動",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveTitle": {
+    message: "保護された環境へ移動",
+    description: "Title of confirmation dialog before moving a Build-Source-linked service into a protected environment (w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_other": {
+    message: "次のサービスは保護された環境 {environment} に移動されます。",
+    description: "Description of confirmation dialog for Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_other": {
+    message: "ビルドソースを使用しているため、完全に保護することはできません。",
+    description: "Warning callout in confirmation dialog for Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
   },
 };
 

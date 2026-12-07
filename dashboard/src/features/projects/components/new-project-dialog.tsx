@@ -20,9 +20,19 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCreateProject } from "@/features/projects/hooks/use-create-project";
 
+export interface CreatedProjectDetails {
+  id: string;
+  name: string;
+  environmentName: string;
+}
+
 export interface NewProjectDialogProps {
   /** Called once the project has been created (refetch the projects list). */
-  onCreated: (id: string) => void | Promise<void>;
+  onCreated?: (id: string) => void | Promise<void>;
+  /** Called with full created details (used by OverflowMove inline creation, w2/m814). */
+  onCreatedDetails?: (details: CreatedProjectDetails) => void | Promise<void>;
+  /** Skip the standalone create toast when the caller shows a chained move toast. */
+  silentSuccessToast?: boolean;
   /**
    * Controlled variant: when both are provided, the dialog's open state is
    * driven externally (the unified Projects page's single segmented "+ New"
@@ -46,11 +56,13 @@ const DEFAULT_ENVIRONMENT = "Production";
  */
 export function NewProjectDialog({
   onCreated,
+  onCreatedDetails,
+  silentSuccessToast = false,
   open: openProp,
   onOpenChange: onOpenChangeProp,
 }: NewProjectDialogProps) {
   const { t } = useTranslations();
-  const { create, busy } = useCreateProject();
+  const { create, busy } = useCreateProject({ silentSuccessToast });
   const controlled = openProp !== undefined;
   const [openState, setOpenState] = useState(false);
   const open = controlled ? openProp : openState;
@@ -71,13 +83,20 @@ export function NewProjectDialog({
 
   async function handleSubmit() {
     if (!canSubmit) return;
-    const id = await create(name.trim(), environmentName.trim());
+    const trimmedName = name.trim();
+    const trimmedEnvironment = environmentName.trim();
+    const id = await create(trimmedName, trimmedEnvironment);
     if (id) {
       // The controlled overview dialog closes by replacing its URL search.
       // Await that replace before the project-detail navigation to prevent the
       // close from winning the race and returning the user to the overview.
       await handleOpenChange(false);
-      await onCreated(id);
+      await onCreated?.(id);
+      await onCreatedDetails?.({
+        id,
+        name: trimmedName,
+        environmentName: trimmedEnvironment,
+      });
     }
   }
 

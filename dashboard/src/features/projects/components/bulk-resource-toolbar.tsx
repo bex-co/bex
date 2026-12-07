@@ -1,30 +1,22 @@
 import { useState } from "react";
-import { Layers, Loader2, Pause, Play, Users } from "lucide-react";
+import { FolderInput, Layers, Loader2, Pause, Play } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@/common/components/ui/select";
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/common/components/ui/popover";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { useProtectedPlacement } from "@/features/environments/hooks/use-protected-placement";
 import { BulkLifecycleDialog } from "@/features/projects/components/bulk-lifecycle-dialog";
+import { OverflowMovePanel } from "@/features/projects/components/overflow-move-panel";
 import { useOpenGenerateBlueprint } from "@/features/blueprints/hooks/use-open-generate-blueprint";
 import { exportableResources } from "@/features/blueprints/lib/blueprint-export";
-import { WORKSPACE_SCOPE } from "@/features/env-groups/lib/scope";
-import {
-  useBulkMove,
-  type BulkMoveTarget,
-} from "@/features/projects/hooks/use-bulk-move";
+import { useBulkMove } from "@/features/projects/hooks/use-bulk-move";
 import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import type { ResourceSelection } from "@/features/projects/hooks/use-resource-selection";
 import { useMoveDisabled } from "@/features/projects/lib/move-disabled";
-import { useWorkspace } from "@/features/workspaces/context";
 import {
   bulkLifecycleReason,
   lifecycleTargets,
@@ -35,12 +27,11 @@ import {
 
 export interface BulkResourceToolbarProps {
   selection: ResourceSelection;
-  /** The environments the selection may move into; none in a list whose
-   *  rows are not moved from it (`MoveDisabledContext`). */
-  moveTargets?: BulkMoveTarget[];
   /** On a project's page, the project: Move to the workspace takes the
    *  selection out of it. */
   ungroupFrom?: Pick<ProjectView, "id" | "name">;
+  /** Current environment id on an environment section (omitted from Move targets). */
+  currentEnvironmentId?: string;
   /** Why Move is unavailable for this list as a whole, or undefined. */
   moveReason?: string;
   /** The list is a protected environment's: lifecycle actions are Admins'. */
@@ -48,43 +39,27 @@ export interface BulkResourceToolbarProps {
 }
 
 /**
- * The selection toolbar of a resource list (w4/m550), shared by a project
- * environment's card and the Overview's ungrouped list: the selection count,
- * Move, Generate Blueprint (w3/m681), and Render's Resume and Suspend. On a
- * project's page, Move also offers the workspace, as Render's does, which
- * takes the selection out of the project (w1/m685). Resume
- * shows while a selected resource is suspended by a user (w5/m776) and
- * Suspend while one is running, both in a mixed selection, as on Render; a
- * refusal disables the
- * action with its reason rather than dropping rows
- * (docs/render-artifacts/service-list-bulk-actions.md). Generate Blueprint
- * shows while a resource it can export is selected and opens the Create
- * Blueprint page with those. A Blueprint's Resources page has no Move, as
- * Render's `disableMove` (w3/m680).
+ * The selection toolbar of a resource list (w4/m550, updated for Render's
+ * `OverflowMove` in w2/m814): the selection count, Move (opening the shared
+ * two-step `OverflowMovePanel` across all workspace projects/environments with
+ * inline Create new project / Create new environment), Generate Blueprint
+ * (w3/m681), and Render's Resume and Suspend. A Blueprint's Resources page
+ * has no Move, as Render's `disableMove` (w3/m680).
  */
 export function BulkResourceToolbar({
   selection,
-  moveTargets = NO_MOVE_TARGETS,
   ungroupFrom,
+  currentEnvironmentId,
   moveReason,
   protectedEnvironment = false,
 }: BulkResourceToolbarProps) {
   const { t } = useTranslations();
   const moveDisabled = useMoveDisabled();
-  const { currentWorkspace } = useWorkspace();
   const capabilities = useCapabilities();
-  const placement = useProtectedPlacement();
-  const bulkMove = useBulkMove(
-    selection,
-    moveTargets.map((target) => target.environment),
-    ungroupFrom,
-  );
-  const [moveTargetId, setMoveTargetId] = useState("");
   const [lifecycle, setLifecycle] = useState<{
     action: BulkLifecycleAction;
     targets: LifecycleTarget[];
   } | null>(null);
-  const moving = bulkMove.movingTo(moveTargetId);
   const count = selection.selected.size;
   // bex-api gates placement on can_create, and Render disables Move without
   // moveResource: a Viewer reads the role's reason, never a 403 after a click.
@@ -130,7 +105,7 @@ export function BulkResourceToolbar({
 
   return (
     <>
-      {/* As tall as Resume and Suspend, so where no Move picker holds the
+      {/* As tall as Resume and Suspend, so where no Move button holds the
           row open their appearing does not push the table down. */}
       <div
         className="flex min-h-8 flex-wrap items-center gap-2"
@@ -140,67 +115,12 @@ export function BulkResourceToolbar({
           {t("projects.selectedCount", { count })}
         </span>
         {moveDisabled ? null : (
-          <>
-            <Select value={moveTargetId} onValueChange={setMoveTargetId}>
-              <SelectTrigger
-                className="w-48"
-                aria-label={t("projects.moveTargetLabel")}
-                disabled={
-                  (moveTargets.length === 0 && !ungroupFrom) ||
-                  moving ||
-                  moveBlocked !== undefined
-                }
-              >
-                <SelectValue
-                  placeholder={t("projects.moveTargetPlaceholder")}
-                />
-              </SelectTrigger>
-              <SelectContent>
-                {ungroupFrom ? (
-                  <>
-                    <SelectItem value={WORKSPACE_SCOPE}>
-                      <Users aria-hidden />
-                      {currentWorkspace?.name}
-                    </SelectItem>
-                    {moveTargets.length > 0 ? <SelectSeparator /> : null}
-                  </>
-                ) : null}
-                {moveTargets.map(({ environment, label }) =>
-                  placement.restricts(environment) ? (
-                    <SelectItem
-                      key={environment.id}
-                      value={environment.id}
-                      disabled
-                    >
-                      {t("environments.protectedOptionAdminOnly", {
-                        environment: label,
-                      })}
-                    </SelectItem>
-                  ) : (
-                    <SelectItem key={environment.id} value={environment.id}>
-                      {label}
-                    </SelectItem>
-                  ),
-                )}
-              </SelectContent>
-            </Select>
-            <PermissionTooltip reason={moveBlocked}>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={
-                  count === 0 ||
-                  !moveTargetId ||
-                  moving ||
-                  moveBlocked !== undefined
-                }
-                onClick={() => void bulkMove.move(moveTargetId)}
-              >
-                {moving ? <Loader2 className="animate-spin" /> : null}
-                {t("projects.moveSelected")}
-              </Button>
-            </PermissionTooltip>
-          </>
+          <BulkMoveControl
+            selection={selection}
+            ungroupFrom={ungroupFrom}
+            currentEnvironmentId={currentEnvironmentId}
+            moveBlocked={moveBlocked}
+          />
         )}
         {toExport.length > 0 ? (
           <PermissionTooltip reason={generate.reason}>
@@ -238,4 +158,78 @@ export function BulkResourceToolbar({
   );
 }
 
-const NO_MOVE_TARGETS: BulkMoveTarget[] = [];
+function BulkMoveControl({
+  selection,
+  ungroupFrom,
+  currentEnvironmentId,
+  moveBlocked,
+}: {
+  selection: ResourceSelection;
+  ungroupFrom?: Pick<ProjectView, "id" | "name">;
+  currentEnvironmentId?: string;
+  moveBlocked?: string;
+}) {
+  const { t } = useTranslations();
+  const [open, setOpen] = useState(false);
+  const bulkMove = useBulkMove(selection, {
+    onClosePanel: () => setOpen(false),
+  });
+  const count = selection.selected.size;
+  const rows = selection.selectedRows;
+
+  if (moveBlocked !== undefined) {
+    return (
+      <PermissionTooltip reason={moveBlocked}>
+        <Button variant="outline" size="sm" disabled>
+          <FolderInput />
+          {t("projects.moveSelected")}
+        </Button>
+      </PermissionTooltip>
+    );
+  }
+
+  return (
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={count === 0 || bulkMove.busy}
+          >
+            {bulkMove.busy ? (
+              <Loader2 className="animate-spin" />
+            ) : (
+              <FolderInput />
+            )}
+            {t("projects.moveSelected")}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          aria-label={t("projects.moveToProject")}
+          className="w-auto max-w-[min(18rem,var(--radix-popover-content-available-width))] overflow-hidden p-0"
+        >
+          {open ? (
+            <OverflowMovePanel
+              rows={rows}
+              ungroupFrom={ungroupFrom}
+              currentEnvironmentId={currentEnvironmentId}
+              busy={bulkMove.busy}
+              onClose={() => setOpen(false)}
+              onMoveToEnvironment={(environment, project) =>
+                bulkMove.moveToEnvironment(environment, project, rows)
+              }
+              onUngroup={(project) => bulkMove.ungroup(project, rows)}
+              onCreateProject={() => bulkMove.openCreateProject(rows)}
+              onCreateEnvironment={(project) =>
+                bulkMove.openCreateEnvironment(project, rows)
+              }
+            />
+          ) : null}
+        </PopoverContent>
+      </Popover>
+      {bulkMove.modals}
+    </>
+  );
+}

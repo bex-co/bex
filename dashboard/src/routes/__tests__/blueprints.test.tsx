@@ -270,8 +270,13 @@ vi.mock("@/features/services/hooks/use-service-lifecycle", async (orig) => ({
 }));
 vi.mock("@/features/projects/hooks/use-bulk-move", () => ({
   useBulkMove: () => ({
-    move: vi.fn(),
-    movingTo: () => false,
+    busy: false,
+    closePanel: vi.fn(),
+    moveToEnvironment: vi.fn(),
+    ungroup: vi.fn(),
+    openCreateProject: vi.fn(),
+    openCreateEnvironment: vi.fn(),
+    modals: null,
   }),
 }));
 const refetchQueries = vi.fn();

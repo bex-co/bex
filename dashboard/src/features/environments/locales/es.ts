@@ -105,10 +105,6 @@ const esEnvironments: Record<string, TranslationEntry> = {
     description:
       "Warning after the environment was deleted but re-reading the list failed; deletion must not be retried or reported as failed (w4/290)",
   },
-  "environments.assignSuccess": {
-    message: "Servicios de “{name}” actualizados.",
-    description: "Toast shown after an environment's services are updated",
-  },
   "environments.moveServicesTitle": {
     message: "Mover servicios",
     description: "Move Services modal title (Render's words, w1/m685)",
@@ -264,41 +260,6 @@ const esEnvironments: Record<string, TranslationEntry> = {
     message: "Se sacaron {count} de servicios de {project}.",
     description:
       "Toast after several resources left their project; {project} links to its page",
-  },
-  "environments.assignError": {
-    message: "No se pudieron actualizar los servicios de “{name}”.",
-    description: "Toast shown when updating an environment's services fails",
-  },
-  "environments.assignDatabasesSuccess": {
-    message: "Bases de datos de “{name}” actualizadas.",
-    description: "Toast shown after an environment's databases are updated",
-  },
-  "environments.assignDatabasesError": {
-    message: "No se pudieron actualizar las bases de datos de “{name}”.",
-    description: "Toast shown when updating an environment's databases fails",
-  },
-  "environments.assignDatabasesRefreshFailed": {
-    message:
-      "Bases de datos de “{name}” actualizadas, pero no se pudo actualizar la lista. Inténtalo de nuevo o recarga para verlas.",
-    description:
-      "Warning after the database membership was saved but re-reading the environments list failed; the write must not be retried or reported as failed (w4/325)",
-  },
-  "environments.assignKeyValuesSuccess": {
-    message: "Instancias de Key Value de “{name}” actualizadas.",
-    description:
-      "Toast shown after an environment's key-value instances are updated",
-  },
-  "environments.assignKeyValuesRefreshFailed": {
-    message:
-      "Instancias de Key Value de “{name}” actualizadas, pero no se pudo actualizar la lista. Inténtalo de nuevo o recarga para verlas.",
-    description:
-      "Warning after the key-value membership was saved but re-reading the environments list failed; the write must not be retried or reported as failed (w4/263)",
-  },
-  "environments.assignKeyValuesError": {
-    message:
-      "No se pudieron actualizar las instancias de Key Value de “{name}”.",
-    description:
-      "Toast shown when updating an environment's key-value instances fails",
   },
   "environments.settingsAction": {
     message: "Toda la configuración",
@@ -1011,6 +972,54 @@ const esEnvironments: Record<string, TranslationEntry> = {
       "Entornos de cómputo aislados y efímeros para ejecutar código no confiable.",
     description:
       "Description on the chooser's sandbox-group card (Render's words, w1/m684)",
+  },
+  "environments.movedServiceUngrouped": {
+    message: "Se movió {name} a sin agrupar.",
+    description: "Toast after one resource left an unknown project (Render's words, w2/m814)",
+  },
+  "environments.movedServicesUngrouped_one": {
+    message: "Se movió {count} servicio a sin agrupar.",
+    description: "Toast after one resource left an unknown project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServicesUngrouped_many": {
+    message: "Se movieron {count} servicios a sin agrupar.",
+    description: "Toast after many resources left an unknown project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServicesUngrouped_other": {
+    message: "Se movieron {count} servicios a sin agrupar.",
+    description: "Toast after several resources left an unknown project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServiceIntoNewProject": {
+    message: "Se movió {name} a un nuevo proyecto, {project}.",
+    description: "Toast after one resource moved into an inline-created project (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewProject_one": {
+    message: "Se movió {count} servicio a un nuevo proyecto, {project}.",
+    description: "Toast after one resource moved into an inline-created project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewProject_many": {
+    message: "Se movieron {count} servicios a un nuevo proyecto, {project}.",
+    description: "Toast after many resources moved into an inline-created project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewProject_other": {
+    message: "Se movieron {count} servicios a un nuevo proyecto, {project}.",
+    description: "Toast after several resources moved into an inline-created project in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServiceIntoNewEnvironment": {
+    message: "Se movió {name} a un nuevo entorno, {environment}.",
+    description: "Toast after one resource moved into an inline-created environment (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewEnvironment_one": {
+    message: "Se movió {count} servicio a un nuevo entorno, {environment}.",
+    description: "Toast after one resource moved into an inline-created environment in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewEnvironment_many": {
+    message: "Se movieron {count} servicios a un nuevo entorno, {environment}.",
+    description: "Toast after many resources moved into an inline-created environment in bulk (Render's words, w2/m814)",
+  },
+  "environments.movedServicesIntoNewEnvironment_other": {
+    message: "Se movieron {count} servicios a un nuevo entorno, {environment}.",
+    description: "Toast after several resources moved into an inline-created environment in bulk (Render's words, w2/m814)",
   },
 };
 

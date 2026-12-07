@@ -122,7 +122,6 @@ export function EnvironmentsPanel({
           key={environment.id}
           environment={environment}
           projectName={projectName}
-          allEnvironments={environments}
           services={services}
           databases={databases}
           keyValues={keyValues}

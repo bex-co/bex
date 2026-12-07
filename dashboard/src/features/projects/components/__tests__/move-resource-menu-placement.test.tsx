@@ -207,33 +207,35 @@ const projectOnly = () =>
   );
 
 /**
- * Opens a row's menu in `where` and walks `path`. jsdom's zero-size rects
- * defeat Radix's pointer-intent grace area, so the submenus are driven by
- * keyboard: ArrowRight opens one, Enter chooses the focused item.
+ * Opens a row's menu in `where`, opens the `OverflowMove` panel, navigates
+ * `path` (`["Move", project, environment]` or `["Move", workspace]`), and
+ * clicks `Move service`.
  */
 async function moveRow(user: User, where: string, id: string, path: string[]) {
-  await openRowMenu(user, where, id, path.slice(0, -1));
-  const item = await screen.findByRole("menuitem", { name: path.at(-1) });
-  item.focus();
-  await user.keyboard("{Enter}");
+  const panel = await openMovePanel(user, where, id);
+  for (const name of path.slice(1)) {
+    await user.click(within(panel).getByRole("button", { name }));
+  }
+  await user.click(within(panel).getByRole("button", { name: "Move service" }));
 }
 
-/** Opens a row's menu in `where` and the submenus `path` names. */
-async function openRowMenu(
-  user: User,
-  where: string,
-  id: string,
-  path: string[],
-) {
+/** Opens a row's menu in `where` and its `OverflowMove` panel. */
+async function openMovePanel(user: User, where: string, id: string) {
   const region = screen.getByRole("region", { name: where });
   await user.click(
     within(region).getByRole("button", { name: `Actions for ${id}` }),
   );
-  for (const name of path) {
-    const trigger = await screen.findByRole("menuitem", { name });
-    trigger.focus();
-    await user.keyboard("{ArrowRight}");
-  }
+  const trigger = await screen.findByRole("menuitem", { name: "Move" });
+  trigger.focus();
+  await user.keyboard("{ArrowRight}");
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-slot="overflow-move-panel"]'),
+    ).not.toBeNull(),
+  );
+  return document.querySelector<HTMLElement>(
+    '[data-slot="overflow-move-panel"]',
+  )!;
 }
 
 /** The text of a success toast, which holds links. */
@@ -297,10 +299,10 @@ describe("a row's Move into another project's environment", () => {
       const user = setupUser();
       await renderPages();
       // In no project, so the workspace is not offered.
-      await openRowMenu(user, "Overview", id, ["Move"]);
-      await screen.findByRole("menuitem", { name: "tools" });
-      expect(screen.queryByRole("menuitem", { name: "Test" })).toBeNull();
-      await user.keyboard("{Escape}{Escape}{Escape}");
+      const panel = await openMovePanel(user, "Overview", id);
+      await within(panel).findByRole("button", { name: "tools" });
+      expect(within(panel).queryByRole("button", { name: "Test" })).toBeNull();
+      await user.click(within(panel).getByRole("button", { name: "Close" }));
 
       await moveRow(user, "Overview", id, ["Move", "shop", "production"]);
 
@@ -380,14 +382,18 @@ describe("a row's Move that does not go through", () => {
     );
     const user = setupUser();
     await renderPages();
-    await openRowMenu(user, "staging", "api", ["Move", "tools"]);
-    const vault = await screen.findByRole("menuitem", { name: "vault" });
+    const panel = await openMovePanel(user, "staging", "api");
+    await user.click(within(panel).getByRole("button", { name: "tools" }));
+    const vault = within(panel).getByRole("button", { name: /vault/ });
     expect(vault).toHaveAttribute("aria-disabled", "true");
     vault.focus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Only an admin can create resources in a protected environment or move them into or out of it.",
     );
-    await user.keyboard("{Enter}");
+    await user.click(vault);
+    expect(
+      within(panel).getByRole("button", { name: "Move service" }),
+    ).toBeDisabled();
     expect(server.writes()).toEqual([]);
     expect(rows("staging")).toContain("api");
   });

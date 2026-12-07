@@ -606,6 +606,7 @@ describe("ServiceRowActions", () => {
     expect(items.map((el) => el.textContent?.trim())).toEqual([
       "Metrics",
       "Settings",
+      "Move",
       "Generate Blueprint",
       "Suspend",
     ]);

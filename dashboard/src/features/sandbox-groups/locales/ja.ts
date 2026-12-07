@@ -177,17 +177,6 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description:
       "Status of a sandbox group row in a project environment's resource table; Render shows every group as Ready",
   },
-  "sandboxGroups.environmentUpdated": {
-    message: "「{name}」のサンドボックスグループを更新しました。",
-    description:
-      "Toast after sandbox groups were moved into an environment; {name} is the environment",
-  },
-  "sandboxGroups.environmentUpdateError": {
-    message:
-      "サンドボックスグループ {group} を移動できませんでした。もう一度お試しください。",
-    description:
-      "Toast when moving a sandbox group into or out of an environment fails and the server gave no reason to show",
-  },
   "sandboxGroups.listLoadError": {
     message:
       "サンドボックスグループを読み込めませんでした。もう一度お試しください。",

@@ -26,31 +26,50 @@ beforeAll(() => {
 
 vi.mock("@tanstack/react-router", async () => {
   const { PlainLink } = await import("@/test/mocks/router-link");
-  return { Link: PlainLink, useNavigate: () => vi.fn() };
+  return {
+    Link: PlainLink,
+    useNavigate: () => vi.fn(),
+    useRouter: () => ({ invalidate: vi.fn(async () => undefined) }),
+  };
 });
 vi.mock("@/features/environments/hooks/use-update-environment", () => ({
   useUpdateEnvironment: () => ({ update: vi.fn(), saving: false }),
 }));
-const setServices = vi.fn();
-vi.mock("@/features/environments/hooks/use-set-environment-services", () => ({
-  useSetEnvironmentServices: () => ({ setServices, busyId: null }),
-}));
-vi.mock("@/features/environments/hooks/use-set-environment-databases", () => ({
-  useSetEnvironmentDatabases: () => ({ setDatabases: vi.fn(), busyId: null }),
-}));
-vi.mock("@/features/environments/hooks/use-set-environment-keyvalues", () => ({
-  useSetEnvironmentKeyValues: () => ({ setKeyValues: vi.fn(), busyId: null }),
-}));
-const setGroupsEnvironment = vi.fn();
-vi.mock(
-  "@/features/sandbox-groups/hooks/use-set-sandbox-group-environment",
-  () => ({
-    useSetSandboxGroupEnvironment: () => ({
-      setGroupsEnvironment,
-      busyId: null,
-    }),
+vi.mock("@apollo/client/react", () => ({
+  useApolloClient: () => ({
+    query: vi.fn(),
+    mutate: vi.fn(),
+    refetchQueries: vi.fn(async () => []),
   }),
-);
+  useMutation: () => [vi.fn(), { loading: false }],
+}));
+const moveServices = vi.fn();
+vi.mock("@/features/environments/hooks/use-move-services", () => ({
+  useMoveServices: () => moveServices,
+}));
+vi.mock("@/features/environments/components/moved-toast", () => ({
+  MovedToast: () => null,
+}));
+const placementState = vi.hoisted(() => ({
+  placement: null as {
+    projects: Array<{
+      id: string;
+      name: string;
+      ownerId: string;
+      serviceIds: string[];
+      databaseIds: string[];
+      keyValueIds: string[];
+    }>;
+    environments: EnvironmentView[];
+  } | null,
+}));
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({
+    placement: placementState.placement,
+    error: undefined,
+    refetch: vi.fn(async () => undefined),
+  }),
+}));
 // Move to the workspace takes the rows out through their own writer, which
 // clears a group's environment (w1/m685, use-ungroup-resources' own tests).
 const ungroup = vi.fn();
@@ -138,7 +157,6 @@ function renderCard(
     <EnvironmentSection
       projectName="shop"
       environment={staging}
-      allEnvironments={[staging, production]}
       services={[api]}
       databases={[]}
       keyValues={[]}
@@ -164,26 +182,56 @@ const bodyRowNames = () =>
     .slice(1)
     .map((row) => within(row).getAllByRole("link")[0].textContent);
 
-async function moveSelectionTo(
+async function moveSelectionToEnvironment(
   user: ReturnType<typeof userEvent.setup>,
-  name: string,
+  projectName: string,
+  envName: string,
+  count: number,
 ) {
+  await user.click(screen.getByRole("button", { name: "Move" }));
+  await user.click(screen.getByRole("button", { name: projectName }));
+  await user.click(screen.getByRole("button", { name: envName }));
   await user.click(
-    screen.getByRole("combobox", {
-      name: "Move selected resources to environment",
+    screen.getByRole("button", {
+      name: count === 1 ? "Move service" : `Move ${count} services`,
     }),
   );
-  await user.click(screen.getByRole("option", { name }));
+}
+
+async function moveSelectionToWorkspace(
+  user: ReturnType<typeof userEvent.setup>,
+  workspaceName: string,
+  count: number,
+) {
   await user.click(screen.getByRole("button", { name: "Move" }));
+  await user.click(screen.getByRole("button", { name: workspaceName }));
+  await user.click(
+    screen.getByRole("button", {
+      name: count === 1 ? "Move service" : `Move ${count} services`,
+    }),
+  );
 }
 
 beforeEach(() => {
-  setServices.mockReset();
-  setServices.mockResolvedValue(true);
-  setGroupsEnvironment.mockReset();
-  setGroupsEnvironment.mockImplementation(
-    async (_env: unknown, moves: Array<{ id: string }>) =>
-      new Set(moves.map((move) => move.id)),
+  placementState.placement = {
+    projects: [
+      {
+        id: "prj-1",
+        name: "shop",
+        ownerId: "tea-1",
+        serviceIds: ["srv-api"],
+        databaseIds: [],
+        keyValueIds: [],
+      },
+    ],
+    environments: [staging, production],
+  };
+  moveServices.mockReset();
+  moveServices.mockImplementation(
+    async (_envId: string, candidates: Array<{ key: string; row: unknown }>) => ({
+      moved: candidates,
+      refused: new Map(),
+    }),
   );
   dialogGroups.current = null;
   ungroup.mockReset();
@@ -271,19 +319,28 @@ describe("EnvironmentSection sandbox groups", () => {
 
     await user.click(screen.getByRole("checkbox", { name: "Select batch" }));
     expect(screen.getByText("Selected: 1")).toBeInTheDocument();
-    await moveSelectionTo(user, "production");
+    await moveSelectionToEnvironment(user, "shop", "production", 1);
 
-    expect(setGroupsEnvironment).toHaveBeenCalledTimes(1);
-    expect(setGroupsEnvironment).toHaveBeenCalledWith(production, [
-      { id: "sbg-batch", name: "batch" },
+    expect(moveServices).toHaveBeenCalledTimes(1);
+    expect(moveServices).toHaveBeenCalledWith("evm-production", [
+      expect.objectContaining({
+        key: "sandboxgroup:sbg-batch",
+        row: expect.objectContaining({ id: "sbg-batch", name: "batch" }),
+      }),
     ]);
-    // Nothing else was selected, so nothing else is written.
-    expect(setServices).not.toHaveBeenCalled();
     expect(screen.getByText("Selected: 0")).toBeInTheDocument();
   });
 
   it("moves groups with services, and keeps a refused group selected", async () => {
-    setGroupsEnvironment.mockResolvedValue(new Set(["sbg-agents"]));
+    moveServices.mockImplementation(
+      async (
+        _envId: string,
+        candidates: Array<{ key: string; row: { id: string } }>,
+      ) => ({
+        moved: candidates.filter((c) => c.row.id !== "sbg-batch"),
+        refused: new Map([["sandboxgroup:sbg-batch", "refused"]]),
+      }),
+    );
     const user = userEvent.setup();
     renderCard(groups);
 
@@ -291,15 +348,16 @@ describe("EnvironmentSection sandbox groups", () => {
       screen.getByRole("checkbox", { name: "Select all visible resources" }),
     );
     expect(screen.getByText("Selected: 3")).toBeInTheDocument();
-    await moveSelectionTo(user, "production");
+    await moveSelectionToEnvironment(user, "shop", "production", 3);
 
-    expect(setServices).toHaveBeenCalledWith("evm-production", "production", [
-      "srv-api",
-    ]);
-    expect(setGroupsEnvironment).toHaveBeenCalledWith(production, [
-      { id: "sbg-agents", name: "agents" },
-      { id: "sbg-batch", name: "batch" },
-    ]);
+    expect(moveServices).toHaveBeenCalledWith(
+      "evm-production",
+      expect.arrayContaining([
+        expect.objectContaining({ key: "service:srv-api" }),
+        expect.objectContaining({ key: "sandboxgroup:sbg-agents" }),
+        expect.objectContaining({ key: "sandboxgroup:sbg-batch" }),
+      ]),
+    );
     // The service and the group that moved leave the selection; the refused
     // group stays for a retry.
     expect(screen.getByText("Selected: 1")).toBeInTheDocument();
@@ -324,7 +382,7 @@ describe("EnvironmentSection sandbox groups", () => {
 
     await user.click(screen.getByRole("checkbox", { name: "Select api" }));
     await user.click(screen.getByRole("checkbox", { name: "Select batch" }));
-    await moveSelectionTo(user, "acme");
+    await moveSelectionToWorkspace(user, "acme", 2);
 
     expect(ungroup).toHaveBeenCalledTimes(1);
     expect(ungroup).toHaveBeenCalledWith({ id: "prj-1", name: "shop" }, [
@@ -332,8 +390,7 @@ describe("EnvironmentSection sandbox groups", () => {
       expect.objectContaining({ kind: "sandboxgroup", id: "sbg-batch" }),
     ]);
     // Out of the environment is not another environment's move.
-    expect(setGroupsEnvironment).not.toHaveBeenCalled();
-    expect(setServices).not.toHaveBeenCalled();
+    expect(moveServices).not.toHaveBeenCalled();
     expect(screen.getByText("Selected: 0")).toBeInTheDocument();
   });
 

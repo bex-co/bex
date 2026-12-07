@@ -36,6 +36,8 @@ export interface ResourceRow {
   region: string | null;
   /** The Blueprint managing this resource, or null when unmanaged (w3/m721). */
   blueprintId?: string | null;
+  /** The Build Source this service builds from, or null when standalone (w2/m814). */
+  buildSourceId?: string | null;
   service?: ServiceView;
   database?: DatabaseView;
   keyValue?: KeyValueView;
@@ -49,6 +51,16 @@ export function resourceSelectionKey(
   row: Pick<ResourceRow, "kind" | "id">,
 ): string {
   return `${row.kind}:${row.id}`;
+}
+
+/**
+ * True when a resource row is a service linked to a Build Source (w2/m814).
+ * Checks both the normalized `ResourceRow.buildSourceId` and the underlying
+ * `ServiceView.buildSourceId` so fixtures that populate either match.
+ */
+export function isBuildSourceService(row: ResourceRow): boolean {
+  if (row.kind !== "service") return false;
+  return Boolean(row.buildSourceId ?? row.service?.buildSourceId);
 }
 
 export interface ResourceGroup {

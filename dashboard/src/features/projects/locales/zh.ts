@@ -216,14 +216,6 @@ const zhProjects: Record<string, TranslationEntry> = {
     message: "已选择：{count}",
     description: "Bulk action toolbar selection count",
   },
-  "projects.moveTargetLabel": {
-    message: "将所选资源移动到环境",
-    description: "Accessible label for the bulk Move target selector",
-  },
-  "projects.moveTargetPlaceholder": {
-    message: "选择环境",
-    description: "Placeholder for the bulk Move target selector",
-  },
   "projects.moveSelected": {
     message: "移动",
     description:
@@ -431,11 +423,6 @@ const zhProjects: Record<string, TranslationEntry> = {
     description:
       "Row menu submenu that moves a resource into one of a project's environments, or out of its project (Render's Move, w1/m764)",
   },
-  "projects.removeFromProject": {
-    message: "从项目中移除",
-    description:
-      "A row menu Move's workspace item, which takes the resource out of its project, when the workspace's name is unknown",
-  },
   "projects.moveMenuProjects": {
     message: "项目",
     description:
@@ -480,6 +467,50 @@ const zhProjects: Record<string, TranslationEntry> = {
     message: "升级即可使用无限个环境，以及 {plan} 套餐的全部功能。",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
+  },
+  "projects.moveMenuNoProject": {
+    message: "无项目",
+    description: "Fallback workspace label in OverflowMove when the workspace name is unknown (Render's words, w2/m814)",
+  },
+  "projects.createNewProject": {
+    message: "创建新项目",
+    description: "Action in OverflowMove Step 1 to create a new project and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.createNewEnvironment": {
+    message: "创建新环境",
+    description: "Action in OverflowMove Step 2 to create a new environment and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.projectLimitReached": {
+    message: "已达到项目上限",
+    description: "Disabled label replacing Create new project in OverflowMove when the workspace is at its plan's project cap (Render's words, w2/m814)",
+  },
+  "projects.projectLimitDescription": {
+    message: "你当前的套餐最多可创建 {limit} 个项目。升级套餐以创建更多项目。",
+    description: "Plan-limit guidance under Project limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitReached": {
+    message: "已达到环境上限",
+    description: "Disabled label replacing Create new environment in OverflowMove when the project is at its plan's environment cap (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitDescription": {
+    message: "你当前的套餐每个项目最多可创建 {limit} 个环境。升级套餐以创建更多环境。",
+    description: "Plan-limit guidance under Environment limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.moveService_other": {
+    message: "移动 {count} 个服务",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveTitle": {
+    message: "移至受保护环境",
+    description: "Title of confirmation dialog before moving a Build-Source-linked service into a protected environment (w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_other": {
+    message: "以下服务将被移至受保护环境 {environment}。",
+    description: "Description of confirmation dialog for Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_other": {
+    message: "由于使用了构建源，无法完全保护这些服务。",
+    description: "Warning callout in confirmation dialog for Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
   },
 };
 

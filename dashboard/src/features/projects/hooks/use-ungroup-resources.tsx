@@ -56,7 +56,7 @@ export interface UngroupResources {
 export function useUngroupResources(): UngroupResources {
   const { t } = useTranslations();
   const client = useApolloClient();
-  const router = useRouter();
+  const router = useRouter({ warn: false });
   const { currentWorkspaceId } = useWorkspace();
   const ownerId = currentWorkspaceId ?? "";
   const [ungrouping, setUngrouping] = useState(false);
@@ -75,11 +75,16 @@ export function useUngroupResources(): UngroupResources {
         for (const row of failures.keys()) {
           if (environmentNow && !environmentNow(row)) failures.delete(row);
         }
-        void router.invalidate().catch(() => undefined);
+        void router?.invalidate?.().catch(() => undefined);
 
         const left = rows.filter((row) => !failures.has(row));
         if (left.length > 0) {
-          toast.success(<MovedToast rows={left} project={project} />);
+          toast.success(
+            <MovedToast
+              rows={left}
+              project={project.name.trim() ? project : undefined}
+            />,
+          );
         }
         const failed = t("environments.moveFailed", { count: failures.size });
         const reasons = [...failures.values()].map((error) =>

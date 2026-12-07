@@ -1,125 +1,28 @@
-import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
-import { useSetEnvironmentServices } from "@/features/environments/hooks/use-set-environment-services";
-import { useSetEnvironmentDatabases } from "@/features/environments/hooks/use-set-environment-databases";
-import { useSetEnvironmentKeyValues } from "@/features/environments/hooks/use-set-environment-keyvalues";
-import { useSetSandboxGroupEnvironment } from "@/features/sandbox-groups/hooks/use-set-sandbox-group-environment";
-import { WORKSPACE_SCOPE } from "@/features/env-groups/lib/scope";
 import {
-  resourceSelectionKey,
-  type ResourceRow,
-} from "@/features/projects/types";
-import type { ProjectView } from "@/features/projects/hooks/use-projects";
+  useResourceMoveController,
+  type ResourceMoveController,
+} from "@/features/projects/hooks/use-resource-move-controller";
 import type { ResourceSelection } from "@/features/projects/hooks/use-resource-selection";
-import { useUngroupResources } from "@/features/projects/hooks/use-ungroup-resources";
+import { resourceSelectionKey } from "@/features/projects/types";
 
-export interface BulkMoveTarget {
-  environment: EnvironmentView;
-  /** What the picker shows: the name, or `project / name` across projects. */
-  label: string;
-}
-
-export interface BulkMove {
-  /** Move the selection into the environment with this id, or out of the
-   *  project for `WORKSPACE_SCOPE`. */
-  move: (targetId: string) => Promise<void>;
-  /** True while a move to this target is in flight. */
-  movingTo: (targetId: string) => boolean;
+export interface UseBulkMoveOptions {
+  onClosePanel?: () => void;
 }
 
 /**
- * The selection toolbar's Move, shared by a project environment's card and the
- * Overview's ungrouped list (w4/m550). `targets` are the environments the
- * selection may move into, and `project` the one it may leave for the
- * workspace. Rows that moved leave the selection; rows whose write failed stay
- * selected, so a retry is one click. A service an env group in its environment
- * links does not move, and the toast says so in Render's words (w1/191).
+ * The selection toolbar's Move controller, shared by a project environment's
+ * section and the Overview's ungrouped list (w2/m814). Wraps
+ * `useResourceMoveController` so rows that move or ungroup leave the selection
+ * while refused rows stay selected for a one-click retry.
  */
 export function useBulkMove(
   selection: ResourceSelection,
-  targets: EnvironmentView[],
-  project?: Pick<ProjectView, "id" | "name">,
-): BulkMove {
-  const { setServices, busyId: servicesBusyId } = useSetEnvironmentServices();
-  const { setDatabases, busyId: databasesBusyId } =
-    useSetEnvironmentDatabases();
-  const { setKeyValues, busyId: keyValuesBusyId } =
-    useSetEnvironmentKeyValues();
-  const { setGroupsEnvironment, busyId: sandboxGroupsBusyId } =
-    useSetSandboxGroupEnvironment();
-  const { ungroup, ungrouping } = useUngroupResources();
-  const busyIds = [
-    servicesBusyId,
-    databasesBusyId,
-    keyValuesBusyId,
-    sandboxGroupsBusyId,
-  ];
-
-  async function move(targetId: string) {
-    const selectedRows = selection.selectedRows;
-    if (selectedRows.length === 0) return;
-    if (targetId === WORKSPACE_SCOPE) {
-      if (!project) return;
-      const left = await ungroup(project, selectedRows);
-      selection.deselect(new Set(left.map(resourceSelectionKey)));
-      return;
-    }
-    const target = targets.find((candidate) => candidate.id === targetId);
-    if (target) await performMove(target, selectedRows);
-  }
-
-  async function performMove(
-    target: EnvironmentView,
-    selectedRows: ResourceRow[],
-  ) {
-    // One entry per resource kind: which of the target's ids that kind already
-    // holds, and the setter that replaces them. All three setters share the
-    // same (id, name, ids) => Promise<boolean> shape, so the move is one loop.
-    // An env group is never selected: it moves from its own page (w1/177).
-    const kinds: Array<{
-      kind: ResourceRow["kind"];
-      current: string[];
-      set: (id: string, name: string, ids: string[]) => Promise<boolean>;
-    }> = [
-      { kind: "service", current: target.serviceIds, set: setServices },
-      { kind: "database", current: target.databaseIds, set: setDatabases },
-      { kind: "keyvalue", current: target.keyValueIds, set: setKeyValues },
-    ];
-    const writes = kinds.map(async ({ kind, current, set }) => {
-      const moving = selectedRows.filter((row) => row.kind === kind);
-      if (moving.length === 0) return [];
-      const succeeded = await set(target.id, target.name, [
-        ...new Set([...current, ...moving.map((row) => row.id)]),
-      ]);
-      return succeeded ? moving.map(resourceSelectionKey) : [];
-    });
-    // A sandbox group is written on its own (Render's environment-resources
-    // move, w22/m603), alongside the other kinds: each group that moved
-    // leaves the selection, and each refused one stays for a retry.
-    const sandboxGroups = selectedRows.filter(
-      (row) => row.kind === "sandboxgroup",
-    );
-    const [moved, movedGroups] = await Promise.all([
-      Promise.all(writes),
-      setGroupsEnvironment(
-        target,
-        sandboxGroups.map(({ id, name }) => ({ id, name })),
-      ),
-    ]);
-    selection.deselect(
-      new Set([
-        ...moved.flat(),
-        ...sandboxGroups
-          .filter((row) => movedGroups.has(row.id))
-          .map(resourceSelectionKey),
-      ]),
-    );
-  }
-
-  return {
-    move,
-    movingTo: (targetId) =>
-      targetId === WORKSPACE_SCOPE
-        ? ungrouping
-        : busyIds.some((id) => id === targetId),
-  };
+  options?: UseBulkMoveOptions,
+): ResourceMoveController {
+  return useResourceMoveController({
+    onClosePanel: options?.onClosePanel,
+    onMoved: (moved) => {
+      selection.deselect(new Set(moved.map(resourceSelectionKey)));
+    },
+  });
 }

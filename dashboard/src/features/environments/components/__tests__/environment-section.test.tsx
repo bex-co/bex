@@ -15,6 +15,7 @@ import type { ServiceView } from "@/features/services/types";
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigate,
+  useRouter: () => ({ invalidate: vi.fn(async () => undefined) }),
   Link: ({
     children,
     to,
@@ -91,33 +92,54 @@ vi.mock("sonner", () => ({ toast }));
 const workspace = vi.hoisted(() => ({ plan: "pro" }));
 vi.mock("@/features/workspaces/context", () => ({
   useWorkspace: () => ({
-    currentWorkspace: { name: "acme", plan: workspace.plan },
+    currentWorkspaceId: "tea-1",
+    currentWorkspace: { id: "tea-1", name: "acme", plan: workspace.plan },
+  }),
+}));
+vi.mock("@/features/workspaces/context/hooks", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceId: "tea-1",
+    currentWorkspace: { id: "tea-1", name: "acme", plan: workspace.plan },
   }),
 }));
 
-const setServices = vi.fn();
-const setDatabases = vi.fn();
-const setKeyValues = vi.fn();
-vi.mock("@/features/environments/hooks/use-set-environment-services", () => ({
-  useSetEnvironmentServices: () => ({ setServices, busyId: null }),
-}));
-vi.mock("@/features/environments/hooks/use-set-environment-databases", () => ({
-  useSetEnvironmentDatabases: () => ({ setDatabases, busyId: null }),
-}));
-vi.mock("@/features/environments/hooks/use-set-environment-keyvalues", () => ({
-  useSetEnvironmentKeyValues: () => ({ setKeyValues, busyId: null }),
-}));
-// w22/m603: a selected sandbox group moves through its own writer.
-const setGroupsEnvironment = vi.fn(async () => new Set<string>());
-vi.mock(
-  "@/features/sandbox-groups/hooks/use-set-sandbox-group-environment",
-  () => ({
-    useSetSandboxGroupEnvironment: () => ({
-      setGroupsEnvironment,
-      busyId: null,
-    }),
+vi.mock("@apollo/client/react", () => ({
+  useApolloClient: () => ({
+    query: vi.fn(),
+    mutate: vi.fn(),
+    refetchQueries: vi.fn(async () => []),
   }),
-);
+  useMutation: () => [vi.fn(), { loading: false }],
+}));
+
+const placementState = vi.hoisted(() => ({
+  placement: null as {
+    projects: Array<{
+      id: string;
+      name: string;
+      ownerId: string;
+      serviceIds: string[];
+      databaseIds: string[];
+      keyValueIds: string[];
+    }>;
+    environments: EnvironmentView[];
+  } | null,
+}));
+vi.mock("@/features/environments/hooks/use-workspace-placement", () => ({
+  useWorkspacePlacement: () => ({
+    placement: placementState.placement,
+    error: undefined,
+    refetch: vi.fn(async () => undefined),
+  }),
+}));
+
+const runMoveServices = vi.hoisted(() => vi.fn());
+vi.mock("@/features/environments/hooks/use-move-services", () => ({
+  useMoveServices: () => runMoveServices,
+}));
+vi.mock("@/features/environments/components/moved-toast", () => ({
+  MovedToast: () => null,
+}));
 
 // Move to the workspace ungroups through its own writer (w1/m685).
 const ungroup = vi.fn(async (_project: unknown, rows: unknown[]) => rows);
@@ -269,10 +291,9 @@ beforeEach(() => {
   update.mockResolvedValue({ ok: true });
   toast.success.mockReset();
   toast.error.mockReset();
-  for (const mutate of [setServices, setDatabases, setKeyValues]) {
-    mutate.mockReset();
-    mutate.mockResolvedValue(true);
-  }
+  runMoveServices.mockReset();
+  runMoveServices.mockResolvedValue({ moved: [], refused: new Map() });
+  placementState.placement = null;
 });
 
 const sharedGroup: EnvGroupView = {
@@ -477,7 +498,7 @@ describe("EnvironmentSection", () => {
     ).toBeNull();
   });
 
-  it("bulk-moves selected rows while preserving unrelated target members", async () => {
+  it("bulk-moves selected rows via OverflowMovePanel", async () => {
     const user = userEvent.setup();
     const production: EnvironmentView = {
       ...env,
@@ -485,64 +506,109 @@ describe("EnvironmentSection", () => {
       name: "production",
       serviceIds: ["srv-existing"],
     };
+    const source: EnvironmentView = { ...env, serviceIds: ["srv-api"] };
+    placementState.placement = {
+      projects: [
+        {
+          id: "prj-1",
+          name: "shop",
+          ownerId: "tea-1",
+          serviceIds: ["srv-api", "srv-existing"],
+          databaseIds: [],
+          keyValueIds: [],
+        },
+      ],
+      environments: [source, production],
+    };
+    runMoveServices.mockResolvedValue({
+      moved: [{ key: "service:srv-api", row: { kind: "service", id: "srv-api", name: "Public API" } }],
+      refused: new Map(),
+    });
     renderSection({
       services: [apiService],
-      environment: { ...env, serviceIds: ["srv-api"] },
-      allEnvironments: [{ ...env, serviceIds: ["srv-api"] }, production],
+      environment: source,
     });
 
     await user.click(screen.getByRole("button", { name: "select first row" }));
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(screen.getByRole("option", { name: "production" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
+    await user.click(screen.getByRole("button", { name: "shop" }));
+    await user.click(screen.getByRole("button", { name: "production" }));
+    await user.click(screen.getByRole("button", { name: "Move service" }));
 
-    expect(setServices).toHaveBeenCalledWith("env-2", "production", [
-      "srv-existing",
-      "srv-api",
+    expect(runMoveServices).toHaveBeenCalledWith("env-2", [
+      expect.objectContaining({ key: "service:srv-api" }),
     ]);
-    expect(screen.getByText("Selected: 0")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText("Selected: 0")).toBeInTheDocument(),
+    );
   });
 
-  // w1/m685: Render's Move offers the workspace on a project's page, also when
-  // the project has no other environment to move to.
+  // w1/m685 & w2/m814: Render's Move offers the workspace on a project's page,
+  // also when the project has no other environment to move to.
   it("moves the selection to the workspace, out of its project", async () => {
     const user = userEvent.setup();
     ungroup.mockClear();
+    const source: EnvironmentView = { ...env, serviceIds: ["srv-api"] };
+    placementState.placement = {
+      projects: [
+        {
+          id: "prj-1",
+          name: "shop",
+          ownerId: "tea-1",
+          serviceIds: ["srv-api"],
+          databaseIds: [],
+          keyValueIds: [],
+        },
+      ],
+      environments: [source],
+    };
     renderSection({
       services: [apiService],
-      environment: { ...env, serviceIds: ["srv-api"] },
+      environment: source,
     });
     await user.click(screen.getByRole("button", { name: "select first row" }));
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["acme"]);
-    await user.click(screen.getByRole("option", { name: "acme" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
+    await user.click(screen.getByRole("button", { name: "acme" }));
+    await user.click(screen.getByRole("button", { name: "Move service" }));
 
     expect(ungroup).toHaveBeenCalledWith({ id: "prj-1", name: "shop" }, [
       expect.objectContaining({ kind: "service", id: "srv-api" }),
     ]);
-    expect(setServices).not.toHaveBeenCalled();
-    expect(screen.getByText("Selected: 0")).toBeInTheDocument();
+    expect(runMoveServices).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.getByText("Selected: 0")).toBeInTheDocument(),
+    );
   });
 
-  it("retains only failed kinds after a truthful partial bulk Move", async () => {
-    setDatabases.mockResolvedValue(false);
+  it("retains only refused rows after a partial bulk Move", async () => {
     const user = userEvent.setup();
     const production: EnvironmentView = {
       ...env,
       id: "env-2",
       name: "production",
     };
+    const source: EnvironmentView = {
+      ...env,
+      serviceIds: ["srv-api"],
+      databaseIds: ["dpg-main"],
+    };
+    placementState.placement = {
+      projects: [
+        {
+          id: "prj-1",
+          name: "shop",
+          ownerId: "tea-1",
+          serviceIds: ["srv-api"],
+          databaseIds: ["dpg-main"],
+          keyValueIds: [],
+        },
+      ],
+      environments: [source, production],
+    };
+    runMoveServices.mockResolvedValue({
+      moved: [{ key: "service:srv-api", row: { kind: "service", id: "srv-api", name: "Public API" } }],
+      refused: new Map([["database:dpg-main", "Database busy"]]),
+    });
     renderSection({
       services: [apiService],
       databases: [
@@ -558,29 +624,22 @@ describe("EnvironmentSection", () => {
           suspended: "not_suspended",
         },
       ],
-      environment: {
-        ...env,
-        serviceIds: ["srv-api"],
-        databaseIds: ["dpg-main"],
-      },
-      allEnvironments: [
-        { ...env, serviceIds: ["srv-api"], databaseIds: ["dpg-main"] },
-        production,
-      ],
+      environment: source,
     });
 
     await user.click(screen.getByRole("button", { name: "select all rows" }));
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(screen.getByRole("option", { name: "production" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
+    await user.click(screen.getByRole("button", { name: "shop" }));
+    await user.click(screen.getByRole("button", { name: "production" }));
+    await user.click(screen.getByRole("button", { name: "Move 2 services" }));
 
-    expect(setServices).toHaveBeenCalled();
-    expect(setDatabases).toHaveBeenCalled();
-    expect(screen.getByText("Selected: 1")).toBeInTheDocument();
+    expect(runMoveServices).toHaveBeenCalledWith("env-2", [
+      expect.objectContaining({ key: "service:srv-api" }),
+      expect.objectContaining({ key: "database:dpg-main" }),
+    ]);
+    await waitFor(() =>
+      expect(screen.getByText("Selected: 1")).toBeInTheDocument(),
+    );
   });
 
   // w1/177: Render's env groups table has no checkboxes. An env group moves
@@ -598,11 +657,27 @@ describe("EnvironmentSection", () => {
       id: "env-2",
       name: "production",
     };
+    placementState.placement = {
+      projects: [
+        {
+          id: "prj-1",
+          name: "shop",
+          ownerId: "tea-1",
+          serviceIds: ["srv-api"],
+          databaseIds: [],
+          keyValueIds: [],
+        },
+      ],
+      environments: [source, production],
+    };
+    runMoveServices.mockResolvedValue({
+      moved: [{ key: "service:srv-api", row: { kind: "service", id: "srv-api", name: "Public API" } }],
+      refused: new Map(),
+    });
     renderSection({
       services: [apiService],
       envGroups: [sharedGroup],
       environment: source,
-      allEnvironments: [source, production],
     });
 
     expect(screen.getByTestId("resource-table")).toHaveAttribute(
@@ -615,16 +690,13 @@ describe("EnvironmentSection", () => {
     );
     await user.click(screen.getByRole("button", { name: "select all rows" }));
     expect(screen.getByText("Selected: 1")).toBeInTheDocument();
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(screen.getByRole("option", { name: "production" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
+    await user.click(screen.getByRole("button", { name: "shop" }));
+    await user.click(screen.getByRole("button", { name: "production" }));
+    await user.click(screen.getByRole("button", { name: "Move service" }));
 
-    expect(setServices).toHaveBeenCalledWith("env-2", "production", [
-      "srv-api",
+    expect(runMoveServices).toHaveBeenCalledWith("env-2", [
+      expect.objectContaining({ key: "service:srv-api" }),
     ]);
   });
 
@@ -644,18 +716,20 @@ describe("EnvironmentSection", () => {
       "false",
     );
     expect(screen.queryByText(/^Selected:/)).toBeNull();
-    expect(
-      screen.queryByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
   });
 
   // w4/m206: a two-resource move timed out after moving one. The next read
   // removed that one from this environment, but its selection key survived:
   // one row on screen, "Selected: 2", Move enabled.
   it("counts only selections still in this environment once a failed move has partly applied", async () => {
-    setServices.mockResolvedValue(false);
+    runMoveServices.mockResolvedValue({
+      moved: [],
+      refused: new Map([
+        ["service:srv-api", "timeout"],
+        ["service:srv-worker", "timeout"],
+      ]),
+    });
     const user = userEvent.setup();
     const worker: ServiceView = {
       ...apiService,
@@ -667,6 +741,20 @@ describe("EnvironmentSection", () => {
       ...env,
       serviceIds,
     });
+    const sourceBoth = left(["srv-api", "srv-worker"]);
+    placementState.placement = {
+      projects: [
+        {
+          id: "prj-1",
+          name: "shop",
+          ownerId: "tea-1",
+          serviceIds: ["srv-api", "srv-worker"],
+          databaseIds: [],
+          keyValueIds: [],
+        },
+      ],
+      environments: [sourceBoth, right],
+    };
     const card = (source: EnvironmentView) => (
       <EnvironmentSection
         projectName="shop"
@@ -674,12 +762,11 @@ describe("EnvironmentSection", () => {
         services={[apiService, worker]}
         databases={[]}
         keyValues={[]}
-        allEnvironments={[source, right]}
         servicePending={null}
         onRunServiceAction={vi.fn()}
       />
     );
-    const { rerender } = render(card(left(["srv-api", "srv-worker"])));
+    const { rerender } = render(card(sourceBoth));
 
     await user.click(screen.getByRole("button", { name: "select all rows" }));
     expect(screen.getByText("Selected: 2")).toBeInTheDocument();
@@ -691,16 +778,13 @@ describe("EnvironmentSection", () => {
     expect(screen.getByText("Selected: 2")).toBeInTheDocument();
     await user.clear(search);
 
-    await user.click(
-      screen.getByRole("combobox", {
-        name: "Move selected resources to environment",
-      }),
-    );
-    await user.click(screen.getByRole("option", { name: "right" }));
     await user.click(screen.getByRole("button", { name: "Move" }));
-    expect(setServices).toHaveBeenCalledWith("env-2", "right", [
-      "srv-api",
-      "srv-worker",
+    await user.click(screen.getByRole("button", { name: "shop" }));
+    await user.click(screen.getByRole("button", { name: "right" }));
+    await user.click(screen.getByRole("button", { name: "Move 2 services" }));
+    expect(runMoveServices).toHaveBeenCalledWith("env-2", [
+      expect.objectContaining({ key: "service:srv-api" }),
+      expect.objectContaining({ key: "service:srv-worker" }),
     ]);
     // The write failed as far as the client knows: both stay selected…
     expect(screen.getByText("Selected: 2")).toBeInTheDocument();
@@ -708,9 +792,14 @@ describe("EnvironmentSection", () => {
     // …until the placement read shows the first service has left.
     rerender(card(left(["srv-worker"])));
     expect(screen.getByText("Selected: 1")).toBeInTheDocument();
-    setServices.mockClear();
+    runMoveServices.mockClear();
     await user.click(screen.getByRole("button", { name: "Move" }));
-    expect(setServices).toHaveBeenCalledWith("env-2", "right", ["srv-worker"]);
+    await user.click(screen.getByRole("button", { name: "shop" }));
+    await user.click(screen.getByRole("button", { name: "right" }));
+    await user.click(screen.getByRole("button", { name: "Move service" }));
+    expect(runMoveServices).toHaveBeenCalledWith("env-2", [
+      expect.objectContaining({ key: "service:srv-worker" }),
+    ]);
 
     // The acknowledgment-lost case: both arrived, nothing is left to move.
     rerender(card(left([])));

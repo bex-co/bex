@@ -58,6 +58,7 @@ import {
   Download,
   ExternalLink,
   FilePlus2,
+  FolderInput,
   KeyRound,
   Pencil,
   Plus,
@@ -613,12 +614,10 @@ function SelectionToolbarSkeleton({
         <ReservedText>{t("projects.selectedCount", { count: 0 })}</ReservedText>
       </span>
       {move ? (
-        <>
-          <Skeleton className={cn("h-9 w-48", touchHeight)} />
-          <ReservedButton variant="outline" size="sm" className={touchHeight}>
-            {t("projects.moveSelected")}
-          </ReservedButton>
-        </>
+        <ReservedButton variant="outline" size="sm" className={touchHeight}>
+          <FolderInput aria-hidden="true" />
+          {t("projects.moveSelected")}
+        </ReservedButton>
       ) : null}
     </div>
   );

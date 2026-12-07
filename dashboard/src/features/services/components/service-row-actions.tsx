@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@/common/components/ui/dropdown-menu.tsx";
 import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
+import { useResourceMoveController } from "@/features/projects/hooks/use-resource-move-controller";
 import { toServiceRow } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
@@ -98,8 +99,12 @@ export function ServiceRowActions({
     storedProtectedConfirm?.binding === confirmBinding
       ? storedProtectedConfirm
       : null;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const move = useResourceMoveController({
+    onClosePanel: () => setMenuOpen(false),
+  });
   const [checking, setChecking] = useState(false);
-  const busy = pending !== null || checking;
+  const busy = pending !== null || checking || move.busy;
 
   const lifecycleAction: RowLifecycleAction = userSuspended(service)
     ? "resume"
@@ -172,7 +177,7 @@ export function ServiceRowActions({
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -192,7 +197,11 @@ export function ServiceRowActions({
             }}
             disabled={busy}
           />
-          <MoveResourceMenu row={toServiceRow(service)} disabled={busy} />
+          <MoveResourceMenu
+            row={toServiceRow(service)}
+            disabled={busy}
+            controller={move}
+          />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{
@@ -253,6 +262,8 @@ export function ServiceRowActions({
       >
         <ConfirmGateStatus reason={blockedReason} />
       </ProtectedConfirmationDialog>
+
+      {move.modals}
     </>
   );
 }

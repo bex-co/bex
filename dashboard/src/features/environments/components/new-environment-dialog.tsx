@@ -20,6 +20,11 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCreateEnvironment } from "@/features/environments/hooks/use-create-environment";
 
+export interface CreatedEnvironmentDetails {
+  id: string;
+  name: string;
+}
+
 export interface NewEnvironmentDialogProps {
   /** The project the environment is created under (docs/ADR032-environments.md). */
   projectId: string;
@@ -33,6 +38,10 @@ export interface NewEnvironmentDialogProps {
   onOpenChange?: (open: boolean) => void;
   /** The new environment's id, once it is listed (the page outlines it). */
   onCreated?: (id: string) => void;
+  /** Full created details (used by OverflowMove inline creation, w2/m814). */
+  onCreatedDetails?: (details: CreatedEnvironmentDetails) => void | Promise<void>;
+  /** Skip the standalone create toast when chaining a move toast. */
+  silentSuccessToast?: boolean;
 }
 
 /**
@@ -46,9 +55,13 @@ export function NewEnvironmentDialog({
   open: openProp,
   onOpenChange: onOpenChangeProp,
   onCreated,
+  onCreatedDetails,
+  silentSuccessToast = false,
 }: NewEnvironmentDialogProps) {
   const { t } = useTranslations();
-  const { create, busy } = useCreateEnvironment(projectId);
+  const { create, busy } = useCreateEnvironment(projectId, {
+    silentSuccessToast,
+  });
   const controlled = openProp !== undefined;
   const [openState, setOpenState] = useState(false);
   const open = controlled ? openProp : openState;
@@ -64,12 +77,14 @@ export function NewEnvironmentDialog({
 
   async function handleSubmit() {
     if (!canSubmit) return;
+    const trimmedName = name.trim();
     // The create hook resolves only after a post-save Environments read, so
     // the new environment is listed once this closes — no callback needed.
-    const id = await create(name.trim());
+    const id = await create(trimmedName);
     if (!id) return;
     handleOpenChange(false);
     onCreated?.(id);
+    await onCreatedDetails?.({ id, name: trimmedName });
   }
 
   return (

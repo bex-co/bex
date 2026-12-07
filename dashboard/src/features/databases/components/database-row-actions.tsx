@@ -15,6 +15,7 @@ import {
   type UseDatabaseLifecycleResult,
 } from "@/features/databases/hooks/use-database-lifecycle";
 import { MoveResourceMenu } from "@/features/projects/components/move-resource-menu";
+import { useResourceMoveController } from "@/features/projects/hooks/use-resource-move-controller";
 import { toDatabaseRow } from "@/features/projects/hooks/use-grouped-resources";
 import { ResourceRowNavItems } from "@/features/projects/components/resource-row-nav-items";
 import { GenerateBlueprintMenuItem } from "@/features/blueprints/components/generate-blueprint-menu-item";
@@ -49,13 +50,17 @@ export function DatabaseRowActions({
   const lifecycle = externalLifecycle ?? internalLifecycle;
   const suspended = isSuspended(database);
   const gate = useLifecycleGate("database", database.id, suspended);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const move = useResourceMoveController({
+    onClosePanel: () => setMenuOpen(false),
+  });
   const [suspendConfirmOpen, setSuspendConfirmOpen] = useState(false);
   const [protectedConfirm, setProtectedConfirm] = useState<{
     action: LifecycleVerb;
     confirmation: string;
   } | null>(null);
 
-  const busy = lifecycle.pending?.id === database.id || gate.checking;
+  const busy = lifecycle.pending?.id === database.id || gate.checking || move.busy;
   const verb: LifecycleVerb = suspended ? "resume" : "suspend";
   const permissionReason = gate.reason(verb);
 
@@ -76,7 +81,7 @@ export function DatabaseRowActions({
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -92,7 +97,11 @@ export function DatabaseRowActions({
             target={{ kind: "database", id: database.id }}
             disabled={busy}
           />
-          <MoveResourceMenu row={toDatabaseRow(database)} disabled={busy} />
+          <MoveResourceMenu
+            row={toDatabaseRow(database)}
+            disabled={busy}
+            controller={move}
+          />
           <GenerateBlueprintMenuItem
             disabled={busy}
             handed={{
@@ -151,6 +160,8 @@ export function DatabaseRowActions({
             : Promise.resolve()
         }
       />
+
+      {move.modals}
     </>
   );
 }

@@ -183,17 +183,6 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description:
       "Status of a sandbox group row in a project environment's resource table; Render shows every group as Ready",
   },
-  "sandboxGroups.environmentUpdated": {
-    message: "Sandbox-Gruppen für „{name}“ aktualisiert.",
-    description:
-      "Toast after sandbox groups were moved into an environment; {name} is the environment",
-  },
-  "sandboxGroups.environmentUpdateError": {
-    message:
-      "Sandbox-Gruppe {group} konnte nicht verschoben werden. Bitte versuche es erneut.",
-    description:
-      "Toast when moving a sandbox group into or out of an environment fails and the server gave no reason to show",
-  },
   "sandboxGroups.listLoadError": {
     message:
       "Sandbox-Gruppen konnten nicht geladen werden. Bitte versuche es erneut.",

@@ -248,6 +248,18 @@ export function proFeaturesPlan(plan: string | null | undefined): boolean {
 }
 
 /**
+ * A plan's projects per workspace (Render pricing: unlimited on every current
+ * plan, ADR030); `null` means unlimited. Paired with
+ * `environmentsPerProjectLimit` so `OverflowMovePanel` renders Render's
+ * project-limit gate whenever a cap applies.
+ */
+export function projectsPerWorkspaceLimit(
+  _plan: string | null | undefined,
+): number | null {
+  return null;
+}
+
+/**
  * A plan's environments per project (ADR030: two on Hobby, unlimited from
  * Pro), as `core.MaxEnvironmentsPerProject` counts them; `null` when
  * unlimited or while the plan is unknown, since the API enforces it either

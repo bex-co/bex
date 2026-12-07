@@ -217,14 +217,6 @@ const koProjects: Record<string, TranslationEntry> = {
     message: "선택됨: {count}",
     description: "Bulk action toolbar selection count",
   },
-  "projects.moveTargetLabel": {
-    message: "선택한 리소스를 이동할 환경",
-    description: "Accessible label for the bulk Move target selector",
-  },
-  "projects.moveTargetPlaceholder": {
-    message: "환경 선택",
-    description: "Placeholder for the bulk Move target selector",
-  },
   "projects.moveSelected": {
     message: "이동",
     description:
@@ -434,11 +426,6 @@ const koProjects: Record<string, TranslationEntry> = {
     description:
       "Row menu submenu that moves a resource into one of a project's environments, or out of its project (Render's Move, w1/m764)",
   },
-  "projects.removeFromProject": {
-    message: "프로젝트에서 제거",
-    description:
-      "A row menu Move's workspace item, which takes the resource out of its project, when the workspace's name is unknown",
-  },
   "projects.moveMenuProjects": {
     message: "프로젝트",
     description:
@@ -484,6 +471,50 @@ const koProjects: Record<string, TranslationEntry> = {
       "업그레이드하면 환경을 무제한으로 만들고 {plan} 플랜의 모든 기능을 사용할 수 있습니다.",
     description:
       "Body of the environments-per-project paywall; {plan} is the plan name (Render's words, w1/m682)",
+  },
+  "projects.moveMenuNoProject": {
+    message: "프로젝트 없음",
+    description: "Fallback workspace label in OverflowMove when the workspace name is unknown (Render's words, w2/m814)",
+  },
+  "projects.createNewProject": {
+    message: "새 프로젝트 만들기",
+    description: "Action in OverflowMove Step 1 to create a new project and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.createNewEnvironment": {
+    message: "새 환경 만들기",
+    description: "Action in OverflowMove Step 2 to create a new environment and move selected resource(s) into it (Render's words, w2/m814)",
+  },
+  "projects.projectLimitReached": {
+    message: "프로젝트 한도에 도달함",
+    description: "Disabled label replacing Create new project in OverflowMove when the workspace is at its plan's project cap (Render's words, w2/m814)",
+  },
+  "projects.projectLimitDescription": {
+    message: "현재 플랜에서는 최대 {limit}개의 프로젝트만 만들 수 있습니다. 더 만들려면 업그레이드하세요.",
+    description: "Plan-limit guidance under Project limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitReached": {
+    message: "환경 한도에 도달함",
+    description: "Disabled label replacing Create new environment in OverflowMove when the project is at its plan's environment cap (Render's words, w2/m814)",
+  },
+  "projects.environmentLimitDescription": {
+    message: "현재 플랜에서는 최대 {limit}개의 환경만 만들 수 있습니다. 더 만들려면 업그레이드하세요.",
+    description: "Plan-limit guidance under Environment limit reached in OverflowMove (Render's words, w2/m814)",
+  },
+  "projects.moveService_other": {
+    message: "서비스 {count}개 이동",
+    description: "Primary confirm button in OverflowMove and protected Build Source confirmation (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveTitle": {
+    message: "보호된 환경으로 이동",
+    description: "Title of confirmation dialog before moving a Build-Source-linked service into a protected environment (w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveDescription_other": {
+    message: "다음 서비스가 {environment} 보호된 환경으로 이동됩니다.",
+    description: "Description of confirmation dialog for Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
+  },
+  "projects.buildSourceProtectedMoveWarning_other": {
+    message: "빌드 소스를 사용하고 있어 완전히 보호할 수 없습니다.",
+    description: "Warning callout in confirmation dialog for Build-Source-linked services entering a protected environment (Render's words, w2/m814)",
   },
 };
 
