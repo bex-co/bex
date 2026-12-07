@@ -119,6 +119,7 @@ describe("Render's dashboard URLs bex serves (dashboard-routes.md)", () => {
     ["/project/prj-dead", "/project/$projectId/_overview/"],
     ["/env-groups/evg-dead", "/env-groups_/$groupId"],
     ["/sandbox-groups/sbg-dead", "/sandbox-groups_/$sandboxGroupId/"],
+    ["/sandbox-groups/new", "/sandbox-groups_/new"],
     ["/build-sources/bds-dead", "/build-sources_/$buildSourceId/"],
     ["/jules", "/jules"],
     ["/not-a-real-route", "/$"],

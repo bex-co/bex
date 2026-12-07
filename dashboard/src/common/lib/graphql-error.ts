@@ -102,6 +102,20 @@ export function isNotFoundError(err: unknown): boolean {
 }
 
 /**
+ * A missing or malformed sandbox group id on by-id reads (w3-routine/210):
+ * bex-api answers non-`sbg-…` ids with Render's `invalid_sandbox_group_id`
+ * code, which must stay on the API for Render parity, while the sandbox group
+ * detail page treats it as "Sandbox group not found" rather than an outage.
+ * Scoped here so mutations keep surfacing `invalid_sandbox_group_id` as a
+ * refusal instead of silently treating it as not found.
+ */
+export function isSandboxGroupNotFoundError(err: unknown): boolean {
+  return (
+    isNotFoundError(err) || hasGraphQLErrorCode(err, "invalid_sandbox_group_id")
+  );
+}
+
+/**
  * The workspace-cap refusal's own message, which the create dialogs show as
  * is, or null for any other error (WORKSPACE_RESOURCE_LIMIT, w5/m130).
  */

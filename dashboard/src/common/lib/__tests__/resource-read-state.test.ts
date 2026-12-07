@@ -6,6 +6,7 @@ import {
   resourceReadState,
 } from "../resource-read-state";
 import { routeResourceFailure } from "@/common/lib/document-head";
+import { isSandboxGroupNotFoundError } from "@/common/lib/graphql-error";
 import {
   resetOwnDeletesForTests,
   trackOwnDelete,
@@ -159,6 +160,52 @@ describe("resourceReadState (w3/m706)", () => {
       }),
     ).rejects.toThrow("refused");
     expect(resourceReadState(null, false, notFoundErr)).toBe("not-found");
+  });
+
+  // w3-routine/210: callers may narrow/widen not-found classification per
+  // resource (e.g. Render's `invalid_sandbox_group_id` on sandbox groups)
+  // without changing other resources or other error classes.
+  it("supports a custom isNotFound predicate while preserving other states", () => {
+    const malformed = codedGraphQLError("invalid_sandbox_group_id", {
+      field: "sandboxGroupId",
+    });
+    expect(resourceReadState(null, false, malformed)).toBe("error");
+    expect(
+      resourceReadState(
+        null,
+        false,
+        malformed,
+        undefined,
+        isSandboxGroupNotFoundError,
+      ),
+    ).toBe("not-found");
+    expect(
+      resourceReadState(
+        null,
+        false,
+        forbidden,
+        undefined,
+        isSandboxGroupNotFoundError,
+      ),
+    ).toBe("forbidden");
+    expect(
+      resourceReadState(
+        null,
+        false,
+        unauthorized,
+        undefined,
+        isSandboxGroupNotFoundError,
+      ),
+    ).toBe("unauthenticated");
+    expect(
+      resourceReadState(
+        null,
+        false,
+        outage,
+        undefined,
+        isSandboxGroupNotFoundError,
+      ),
+    ).toBe("error");
   });
 });
 

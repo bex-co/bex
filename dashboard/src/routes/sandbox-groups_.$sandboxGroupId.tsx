@@ -21,6 +21,7 @@ import {
 } from "@/common/components/reserved-skeleton";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import { useMissingSandboxGroupContext } from "@/common/hooks/use-missing-resource-context";
+import { isSandboxGroupNotFoundError } from "@/common/lib/graphql-error";
 import {
   resourceJoinHint,
   resourceReadState,
@@ -79,6 +80,7 @@ export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId")({
           errorPolicy: "all",
         }),
       (data) => (data?.sandboxGroup?.name?.trim() ? data.sandboxGroup : null),
+      isSandboxGroupNotFoundError,
     ),
   // Each page leads this with its own name (sandboxGroupPageHead).
   head: ({ loaderData, match }) =>
@@ -139,7 +141,13 @@ function SandboxGroupLayout({
   // any other failure "An error occurred" (w3/m706).
   const readState = routePending
     ? null
-    : resourceReadState(loaded, loading, error, routeState);
+    : resourceReadState(
+        loaded,
+        loading,
+        error,
+        routeState,
+        isSandboxGroupNotFoundError,
+      );
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const pageLabelKey = sandboxGroupPageLabelKey(pathname, sandboxGroupId);
 

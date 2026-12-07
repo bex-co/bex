@@ -1251,6 +1251,11 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/sandbox-group.$.tsx",
     destination: "canonical sandbox group route",
   },
+  "/sandbox-groups/new": {
+    kind: "redirect",
+    owner: "routes/sandbox-groups_.new.tsx",
+    destination: "/sandbox-group/new",
+  },
   // Every sub-path but `billing` redirects in beforeLoad; Billing waits for
   // the switcher's list to name the org's primary workspace.
   "/organization/$": {

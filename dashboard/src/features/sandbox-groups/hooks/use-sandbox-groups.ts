@@ -7,7 +7,7 @@ import {
   type SandboxGroupQuery,
   type SandboxGroupsQuery,
 } from "@/graphql/definitions";
-import { isNotFoundError } from "@/common/lib/graphql-error";
+import { isSandboxGroupNotFoundError } from "@/common/lib/graphql-error";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export type SandboxGroupItem = NonNullable<
@@ -63,7 +63,7 @@ export function useSandboxGroup(id: string) {
     group: data?.sandboxGroup ?? null,
     loading: loading && data === undefined,
     error,
-    notFound: isNotFoundError(error),
+    notFound: isSandboxGroupNotFoundError(error),
     refetch,
   };
 }

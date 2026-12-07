@@ -6,6 +6,8 @@ import {
   hasGraphQLErrorCode,
   isForbiddenError,
   isNameConflictError,
+  isNotFoundError,
+  isSandboxGroupNotFoundError,
   isThrottledError,
   joinHintWorkspaceId,
   mutationErrorMessage,
@@ -424,5 +426,48 @@ describe("paymentMethodRejected (ADR091 D10.5–D10.6)", () => {
       ),
     ).toBe("PREPAID_CARD");
     expect(paymentMethodRejected(codedGraphQLError("CONFLICT"))).toBeNull();
+  });
+});
+
+// w3-routine/210: malformed sandbox group ids answer Render's
+// `invalid_sandbox_group_id`, which sandbox group reads treat as not found
+// without broadening global `isNotFoundError` for mutations.
+describe("isSandboxGroupNotFoundError (w3-routine/210)", () => {
+  it("matches NOT_FOUND, *_NOT_FOUND and invalid_sandbox_group_id", () => {
+    expect(isSandboxGroupNotFoundError(codedGraphQLError("NOT_FOUND"))).toBe(
+      true,
+    );
+    expect(
+      isSandboxGroupNotFoundError(codedGraphQLError("SANDBOX_GROUP_NOT_FOUND")),
+    ).toBe(true);
+    expect(
+      isSandboxGroupNotFoundError(
+        codedGraphQLError("invalid_sandbox_group_id", {
+          field: "sandboxGroupId",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps global isNotFoundError narrow and rejects other error classes", () => {
+    const malformed = codedGraphQLError("invalid_sandbox_group_id", {
+      field: "sandboxGroupId",
+    });
+    expect(isNotFoundError(malformed)).toBe(false);
+    expect(isSandboxGroupNotFoundError(codedGraphQLError("FORBIDDEN"))).toBe(
+      false,
+    );
+    expect(isSandboxGroupNotFoundError(codedGraphQLError("INTERNAL"))).toBe(
+      false,
+    );
+    expect(
+      isSandboxGroupNotFoundError(
+        uncodedGraphQLError("invalid_sandbox_group_id"),
+      ),
+    ).toBe(false);
+    expect(
+      isSandboxGroupNotFoundError(new Error("invalid_sandbox_group_id")),
+    ).toBe(false);
+    expect(isSandboxGroupNotFoundError(undefined)).toBe(false);
   });
 });

@@ -100,6 +100,7 @@ export function resourceReadState(
   loading: boolean,
   error: Error | undefined,
   routeState?: RouteResource<unknown>["state"],
+  isNotFound: (error: unknown) => boolean = isNotFoundError,
 ): ResourceReadState | null {
   if (resource) return null;
   // On SSR (or while a cache-and-network hook revalidates after the loader),
@@ -113,7 +114,7 @@ export function resourceReadState(
   // the cache after its route's loader sees "no error". The loader saw the
   // answer: its refusal stands over an errorless empty read.
   if (!error && routeState === "forbidden") return "forbidden";
-  if (!error || isNotFoundError(error)) {
+  if (!error || isNotFound(error)) {
     return ownDeleteActive() ? null : "not-found";
   }
   if (isUnauthenticatedError(error)) return "unauthenticated";

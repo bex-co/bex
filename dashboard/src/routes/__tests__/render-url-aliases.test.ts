@@ -9,6 +9,7 @@ import {
 import { Route as EnvGroupAlias } from "../env-group.$";
 import { Route as EnvGroupsNew } from "../env-groups_.new";
 import { Route as SandboxGroupAlias } from "../sandbox-group.$";
+import { Route as SandboxGroupsNew } from "../sandbox-groups_.new";
 import { Route as OrganizationAlias } from "../organization.$";
 import { Route as SlugNew } from "../$serviceTypeSlug.new";
 import { Route as EnvironmentSlugNew } from "../project.$projectId_.environment.$environmentId.$serviceTypeSlug.new";
@@ -36,6 +37,7 @@ const ALIASES: Array<[string, AnyRoute]> = [
   ["/env-group/$", EnvGroupAlias as unknown as AnyRoute],
   ["/env-groups/new", EnvGroupsNew as unknown as AnyRoute],
   ["/sandbox-group/$", SandboxGroupAlias as unknown as AnyRoute],
+  ["/sandbox-groups/new", SandboxGroupsNew as unknown as AnyRoute],
   ["/organization/$", OrganizationAlias as unknown as AnyRoute],
   ["/$serviceTypeSlug/new", SlugNew as unknown as AnyRoute],
   ["/t/$", TeamAlias as unknown as AnyRoute],
@@ -156,6 +158,11 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     [`/sandbox-group/${SBG}/settings`, `/sandbox-groups/${SBG}/settings`],
     ["/sandbox-group/new", "/sandbox-group/new"],
     ["/sandbox-group/new/extra?a=1", "/sandbox-group/new?a=1"],
+    ["/sandbox-groups/new", "/sandbox-group/new"],
+    [
+      "/sandbox-groups/new?projectId=prj-1#x",
+      "/sandbox-group/new?projectId=prj-1#x",
+    ],
     // Organizations (Billing is the component's; see organization-alias).
     ["/organization/org-x?a=1#b", "/org/org-x/workspaces?a=1#b"],
     ["/organization/org-x/members", "/org/org-x/members"],

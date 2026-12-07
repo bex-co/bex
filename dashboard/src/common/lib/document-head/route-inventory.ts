@@ -194,6 +194,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "r.$.tsx",
     "register.tsx",
     "sandbox-group.$.tsx",
+    "sandbox-groups_.new.tsx",
     "sandbox-snapshots.$snapshotId.tsx",
     "sandboxes.$sandboxId.tsx",
     "select-repo.tsx",

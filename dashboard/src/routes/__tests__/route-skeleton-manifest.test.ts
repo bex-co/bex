@@ -25,7 +25,8 @@ describe("route skeleton manifest (w5/m79)", () => {
     const classified = Object.keys(ROUTE_SKELETON_MANIFEST).sort();
 
     expect(classified).toEqual(generated);
-    // 190: - the `/new/<slug>` redirect, which Render routes nowhere, so it
+    // 191: + `/sandbox-groups/new` redirect alias to `/sandbox-group/new` (w3-routine/210).
+    // 190 before it: - the `/new/<slug>` redirect, which Render routes nowhere, so it
     // draws the home page as `/$`; + `/new/team`, where Render draws its New
     // Workspace page (w1/244).
     // 190 before them: - the redirect at an environment's `…/new/<type>`, which Render
@@ -69,7 +70,7 @@ describe("route skeleton manifest (w5/m79)", () => {
     // 116 before them: + /build-sources/$buildSourceId detail layout, Builds index,
     // Build Detail, Services, Environment, and Settings routes (w2/m614).
     // 110 before them: + /build-sources and /build-sources/new (w2/m613).
-    expect(classified).toHaveLength(190);
+    expect(classified).toHaveLength(191);
   });
 
   it("points every classification at a real route owner", () => {
