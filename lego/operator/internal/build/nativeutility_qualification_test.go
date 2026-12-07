@@ -346,9 +346,10 @@ func (d nativeUtilityDocker) runImage(t *testing.T, tc nativeUtilityCase, tag, e
 	} else if copied, err := exec.CommandContext(ctx, "docker", "cp", container+":/opt/render/project/src/public", filepath.Join(evidence, "public")).CombinedOutput(); err != nil {
 		t.Fatalf("export static artifacts: %v %s", err, copied)
 	}
-	wormhole := !tc.static && nativeCommonBase != ""
-	if wormhole {
+	shellTools := !tc.static && nativeCommonBase != ""
+	if shellTools {
 		d.probeWormhole(ctx, t, tag, evidence, runtimeEnv)
+		d.probeRedisCLI(ctx, t, tag, evidence, runtimeEnv)
 	}
 	inspected, err := exec.CommandContext(ctx, "docker", "inspect", container).Output()
 	must(t, err)
@@ -370,7 +371,7 @@ func (d nativeUtilityDocker) runImage(t *testing.T, tc nativeUtilityCase, tag, e
 	if tc.name == "python3148-default" && os.Getenv("BEX_NATIVE_TEST_SYFT") != "" {
 		nativeUtilityGeneratedSBOM(t, ctx, states[0].Image, actualPlatform, evidence)
 	}
-	receipt, err := json.MarshalIndent(map[string]any{"case": tc.name, "container_id": container, "image_config_id": states[0].Image, "image_platform": actualPlatform, "owner": d.owner, "builder": d.builder, "common_base": nativeCommonBase, "test_prerequisite_overlay": prerequisites, "runtime_environment": runtimeEnv, "network": "none", "runtime_command_executed": !tc.static, "static_artifacts_extracted": tc.static, "wormhole_probed": wormhole, "scope": "local generated image; recorded qualification overlays and optional generated exact-default SPDX; no hosted, Kubernetes pre-deploy or publication claim"}, "", "  ")
+	receipt, err := json.MarshalIndent(map[string]any{"case": tc.name, "container_id": container, "image_config_id": states[0].Image, "image_platform": actualPlatform, "owner": d.owner, "builder": d.builder, "common_base": nativeCommonBase, "test_prerequisite_overlay": prerequisites, "runtime_environment": runtimeEnv, "network": "none", "runtime_command_executed": !tc.static, "static_artifacts_extracted": tc.static, "wormhole_probed": shellTools, "redis_cli_probed": shellTools, "scope": "local generated image; recorded qualification overlays and optional generated exact-default SPDX; no hosted, Kubernetes pre-deploy or publication claim"}, "", "  ")
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(evidence, "receipt.json"), receipt, 0o600))
 	t.Logf("%s passed actual generated network-off commands; image %s", tc.name, states[0].Image)
@@ -396,18 +397,38 @@ assert a.finish(sb) == b.finish(sa)
 print("wormhole client loads on the system interpreter")'
 `
 
-func (d nativeUtilityDocker) probeWormhole(ctx context.Context, t *testing.T, tag, evidence string, runtimeEnv []string) {
+// nativeRedisCLIProbe is what a tenant's Shell on a native service runs:
+// Render pre-installs redis-cli on every native runtime for Key Value
+// inspection (w6/m821). The runtime copied over the common image must neither
+// shadow /usr/bin/redis-cli nor pull in redis-server.
+const nativeRedisCLIProbe = `set -eu
+test "$(command -v redis-cli)" = /usr/bin/redis-cli
+! command -v redis-server >/dev/null 2>&1
+redis-cli --version
+`
+
+func (d nativeUtilityDocker) runShellProbe(ctx context.Context, t *testing.T, tag, evidence, logName, script, wantSubstr, label string, runtimeEnv []string) {
 	t.Helper()
 	args := make([]string, 0, 11+2*len(runtimeEnv))
 	args = append(args, "run", "--rm", "--network", "none", "--label", d.label(), "--entrypoint", "/bin/sh")
 	for _, entry := range runtimeEnv {
 		args = append(args, "--env", entry)
 	}
-	out, err := exec.CommandContext(ctx, "docker", append(args, tag, "-c", nativeWormholeProbe)...).CombinedOutput()
-	must(t, os.WriteFile(filepath.Join(evidence, "wormhole.log"), out, 0o600))
-	if err != nil || !strings.Contains(string(out), "magic-wormhole ") {
-		t.Fatalf("packaged wormhole in the generated image: %v\n%s", err, out)
+	out, err := exec.CommandContext(ctx, "docker", append(args, tag, "-c", script)...).CombinedOutput()
+	must(t, os.WriteFile(filepath.Join(evidence, logName), out, 0o600))
+	if err != nil || !strings.Contains(string(out), wantSubstr) {
+		t.Fatalf("%s in the generated image: %v\n%s", label, err, out)
 	}
+}
+
+func (d nativeUtilityDocker) probeWormhole(ctx context.Context, t *testing.T, tag, evidence string, runtimeEnv []string) {
+	t.Helper()
+	d.runShellProbe(ctx, t, tag, evidence, "wormhole.log", nativeWormholeProbe, "magic-wormhole ", "packaged wormhole", runtimeEnv)
+}
+
+func (d nativeUtilityDocker) probeRedisCLI(ctx context.Context, t *testing.T, tag, evidence string, runtimeEnv []string) {
+	t.Helper()
+	d.runShellProbe(ctx, t, tag, evidence, "redis-cli.log", nativeRedisCLIProbe, "redis-cli ", "packaged redis-cli", runtimeEnv)
 }
 
 func nativeUtilityWheelRecipe(recipe, common string) (string, error) {

@@ -19,7 +19,10 @@ RUN --network=none test "$(uname -m)" = aarch64 \
   && /usr/bin/python3 -c 'import ssl, ctypes; assert ssl.OPENSSL_VERSION; ctypes.CDLL("libffi.so.8")' \
   && /opt/bex/native-node-tools/node --version \
   && jq --version && psql --version && pg_restore --version \
-  && gcc --version && tsc --version && webpack --version && wormhole --version
+  && gcc --version && tsc --version && webpack --version && wormhole --version \
+  && test "$(command -v redis-cli)" = /usr/bin/redis-cli \
+  && ! command -v redis-server >/dev/null 2>&1 \
+  && redis-cli --version
 COPY native-base/check-wormhole.py /tmp/check-wormhole.py
 RUN --network=none --mount=type=bind,from=wormhole-servers,source=/opt/bex-wormhole-servers,target=/opt/bex-wormhole-servers,readonly \
   /usr/bin/python3 /tmp/check-wormhole.py /opt/bex-wormhole-servers

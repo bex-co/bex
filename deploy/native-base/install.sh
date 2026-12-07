@@ -48,9 +48,11 @@ apt-get update
 # magic-wormhole is Render's pre-installed way to move disk files through
 # Shell; its /usr/bin/wormhole runs on the system /usr/bin/python3, never on a
 # primary runtime installed above under /usr/local (w6/m549).
+# redis-tools provides /usr/bin/redis-cli for inspecting Key Value stores from
+# a native service's Shell, matching Render's Key Value docs (w6/m821).
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   postgresql-client-18 gettext ghostscript jq libvips-dev libvips-tools \
-  magic-wormhole pandoc pigz python3-dev python3-pip python3-setuptools rsync sqlite3 swig zip unzip \
+  magic-wormhole pandoc pigz python3-dev python3-pip python3-setuptools redis-tools rsync sqlite3 swig zip unzip \
   gnupg2 nano vim libbrotli1 libbrotli-dev "$@"
 
 sh /tmp/bex-patch-system-brotli.sh
@@ -60,6 +62,8 @@ sh /tmp/bex-patch-system-brotli.sh
 psql --version
 pg_dump --version
 pg_restore --version
+redis-cli --version
+! command -v redis-server >/dev/null 2>&1
 dpkg-query -W > /usr/share/bex-native-packages.txt
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /var/log/apt /var/log/dpkg.log
