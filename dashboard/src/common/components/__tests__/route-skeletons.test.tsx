@@ -1283,12 +1283,13 @@ describe("service compute pending frame (w6/m483)", () => {
     async (serviceType, expected) => {
       const { container } = renderServiceTabParentSkeleton(serviceType);
       await waitFor(() => expect(regions(container)).toEqual(expected));
-      // The Compute section's title is static copy, drawn as on the ready card.
+      // The Compute plan card's title is static copy, drawn as on the ready card
+      // (distinct from the layout's page-level "Compute" h2, w3-routine/208).
       expect(
         container.querySelector(
           '[data-skeleton-region="compute-plan"] [data-slot="card-title"]',
         ),
-      ).toHaveTextContent("Compute");
+      ).toHaveTextContent("Compute plan");
     },
   );
 

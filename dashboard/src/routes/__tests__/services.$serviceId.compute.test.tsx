@@ -233,7 +233,11 @@ describe("ServiceComputePage Recent Metrics per role (w9/m621)", () => {
     renderCompute();
 
     await screen.findByText("Manual Scaling");
-    expect(sections()).toEqual(["Compute", "Autoscaling", "Manual Scaling"]);
+    expect(sections()).toEqual([
+      "Compute plan",
+      "Autoscaling",
+      "Manual Scaling",
+    ]);
     expect(metricReads).not.toHaveBeenCalled();
   });
 
@@ -244,7 +248,7 @@ describe("ServiceComputePage Recent Metrics per role (w9/m621)", () => {
 
     await screen.findByText("Manual Scaling");
     expect(sections()).toEqual([
-      "Compute",
+      "Compute plan",
       "Autoscaling",
       "Manual Scaling",
       "Recent Metrics",
@@ -479,7 +483,7 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
     serverState.service = svc({ type, plan: "starter" });
     autoscalingCalls.length = 0;
     renderCompute();
-    await screen.findByRole("heading", { name: "Compute" });
+    await screen.findByRole("heading", { name: "Compute plan" });
     expect(autoscalingCalls.at(-1)).toEqual({ skip });
   });
 
@@ -487,7 +491,7 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
     serverState.service = null;
     renderCompute();
     expect(
-      await screen.findByRole("heading", { name: "Compute" }),
+      await screen.findByRole("heading", { name: "Compute plan" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Autoscaling")).not.toBeInTheDocument();
     expect(screen.queryByText("Manual Scaling")).not.toBeInTheDocument();
@@ -503,7 +507,7 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
       renderCompute();
 
       expect(
-        await screen.findByRole("heading", { name: "Compute" }),
+        await screen.findByRole("heading", { name: "Compute plan" }),
       ).toBeInTheDocument();
       expect(screen.queryByText("Autoscaling")).not.toBeInTheDocument();
       expect(screen.queryByText("Manual Scaling")).not.toBeInTheDocument();
@@ -733,7 +737,7 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
         frame(ready.container).slice(0, 3),
       );
       expect(pendingFrame.map((card) => card.title).slice(0, 3)).toEqual([
-        "Compute",
+        "Compute plan",
         "Autoscaling",
         "Manual Scaling",
       ]);
@@ -745,14 +749,19 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
 // compute plan and click Save" (render.com/docs/compute-plans), then the
 // scaling sections (docs/render-artifacts/compute-page.md).
 describe("ServiceComputePage Compute section (w6/m483)", () => {
-  it("leads with the Compute section, then Autoscaling, Manual Scaling and Recent Metrics", async () => {
+  it("leads with the Compute plan card, then Autoscaling, Manual Scaling and Recent Metrics", async () => {
     serverState.service = svc({ plan: "starter" });
     renderCompute();
 
     await screen.findByText("Manual Scaling");
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-    ).toEqual(["Compute", "Autoscaling", "Manual Scaling", "Recent Metrics"]);
+    ).toEqual([
+      "Compute plan",
+      "Autoscaling",
+      "Manual Scaling",
+      "Recent Metrics",
+    ]);
   });
 
   it("shows the current plan by Render's plan ID beside its legacy name", async () => {
@@ -760,7 +769,7 @@ describe("ServiceComputePage Compute section (w6/m483)", () => {
     renderCompute();
 
     const section = (
-      await screen.findByRole("heading", { name: "Compute" })
+      await screen.findByRole("heading", { name: "Compute plan" })
     ).closest('[data-slot="card"]') as HTMLElement;
     expect(within(section).getByText("0.5c-512mb")).toBeInTheDocument();
     expect(within(section).getByText("Starter")).toBeInTheDocument();
@@ -892,10 +901,10 @@ describe("ServiceComputePage disk-backed service (w4/753)", () => {
       // The notice anchors #manual-scaling so /scaling bookmarks land on it.
       expect(notice.closest("#manual-scaling")).not.toBeNull();
 
-      // Compute and Recent Metrics stay; Autoscaling and Manual Scaling do not.
+      // Compute plan and Recent Metrics stay; Autoscaling and Manual Scaling do not.
       expect(
         screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-      ).toEqual(["Compute", "Recent Metrics"]);
+      ).toEqual(["Compute plan", "Recent Metrics"]);
       expect(screen.queryByText("Autoscaling")).not.toBeInTheDocument();
       expect(screen.queryByText("Manual Scaling")).not.toBeInTheDocument();
       expect(screen.queryByRole("switch")).not.toBeInTheDocument();
@@ -920,7 +929,7 @@ describe("ServiceComputePage disk-backed service (w4/753)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-    ).toEqual(["Compute"]);
+    ).toEqual(["Compute plan"]);
     expect(metricReads).not.toHaveBeenCalled();
   });
 });

@@ -73,6 +73,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
         instances={service?.replicas ?? 1}
         autoscalingEnabled={autoscaling.enabled}
         preDeployCommand={service?.preDeployCommand ?? null}
+        title={t("services.planPickerTitle")}
       />
       {scalable ? (
         <>

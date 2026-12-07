@@ -4034,6 +4034,7 @@ export function ServiceComputeSkeleton({
   /** True when the loaded service has a persistent disk (w4/753). */
   hasDisk?: boolean;
 }) {
+  const { t } = useTranslations();
   const { currentWorkspace } = useWorkspace();
   const scalable =
     serviceType === null || supportsScalingType(deriveServiceType(serviceType));
@@ -4043,6 +4044,7 @@ export function ServiceComputeSkeleton({
         <ComputePlanSectionSkeleton
           serviceType={serviceType}
           currentPlan={currentPlan}
+          title={t("services.planPickerTitle")}
         />
       </Region>
       {scalable ? (

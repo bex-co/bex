@@ -25,19 +25,22 @@ export function ComputePlanSectionFrame({
   serviceType,
   currentPlan,
   noticeId,
+  title,
   children,
 }: {
   serviceType: string | null;
   /** Undefined while unknown: no notice is drawn. */
   currentPlan: string | null | undefined;
   noticeId?: string;
+  /** Card heading override; defaults to "Compute" (Cron Job Settings & Plan). */
+  title?: string;
   children: ReactNode;
 }) {
   const { t } = useTranslations();
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("services.computeTitle")}</CardTitle>
+        <CardTitle>{title ?? t("services.computeTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
         <LegacyFreeNotice
@@ -71,14 +74,17 @@ export function ComputePlanRowFrame({
 export function ComputePlanSectionSkeleton({
   serviceType,
   currentPlan,
+  title,
 }: {
   serviceType: string | null;
   currentPlan?: string | null;
+  title?: string;
 }) {
   return (
     <ComputePlanSectionFrame
       serviceType={serviceType}
       currentPlan={currentPlan}
+      title={title}
     >
       <ComputePlanRowFrame
         summary={<Skeleton className="h-5 w-56 max-w-full" />}

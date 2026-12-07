@@ -27,6 +27,8 @@ export interface ComputePlanSectionProps {
   autoscalingEnabled?: boolean;
   /** The service's pre-deploy command, which a move to Free clears (w4/762). */
   preDeployCommand?: string | null;
+  /** Card heading override; defaults to "Compute" (Cron Job Settings keeps the default, while the Compute tab passes "Compute plan" under the layout's Compute heading, w3-routine/208). */
+  title?: string;
 }
 
 /**
@@ -45,6 +47,7 @@ export function ComputePlanSection({
   instances = 1,
   autoscalingEnabled = false,
   preDeployCommand = null,
+  title,
 }: ComputePlanSectionProps) {
   const { t } = useTranslations();
   const { byID } = useInstanceTypes();
@@ -58,6 +61,7 @@ export function ComputePlanSection({
       serviceType={serviceType}
       currentPlan={currentPlan}
       noticeId={noticeId}
+      title={title}
     >
       {editing ? (
         <InstanceTypePicker

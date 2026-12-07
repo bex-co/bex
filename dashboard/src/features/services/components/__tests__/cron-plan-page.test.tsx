@@ -121,6 +121,9 @@ describe("a cron job's plan page (w3/105)", () => {
     renderPlanPage();
 
     expect(await screen.findByRole("radiogroup")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Compute" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Starter/ })).toHaveAttribute(
       "aria-checked",
       "true",
@@ -190,6 +193,9 @@ describe("a cron job's plan page (w3/105)", () => {
         document.querySelector('[data-route-skeleton="cron-plan"]'),
       ).not.toBeNull(),
     );
+    expect(
+      document.querySelector('[data-slot="card-title"]'),
+    ).toHaveTextContent("Compute");
     expect(screen.queryByRole("radiogroup")).toBeNull();
   });
 });

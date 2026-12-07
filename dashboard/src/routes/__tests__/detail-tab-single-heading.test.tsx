@@ -9,6 +9,10 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { ServiceDetailLayout } from "@/features/services/components/service-detail-layout";
+import { ServiceComputePage } from "@/features/services/components/service-compute-page";
+import { CronPlanPage } from "@/features/services/components/cron-plan-page";
+import { SettingsSectionSkeleton } from "@/features/services/components/service-settings-skeleton";
+import { ServiceCronPlanSkeleton } from "@/common/components/route-skeletons";
 import { ServiceRedirectsPage } from "../services.$serviceId.redirects";
 import { ServiceHeadersPage } from "../services.$serviceId.headers";
 import { Route as DatabaseMetricsRoute } from "../databases.$databaseId.metrics";
@@ -56,12 +60,71 @@ const staticService: ServiceView = {
   headers: [{ path: "/*", name: "X-Frame-Options", value: "DENY" }],
 } as ServiceView;
 
+let currentService: ServiceView = staticService;
+let currentCachedType: string | null = "static_site";
+
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => ({
-    service: staticService,
+    service: currentService,
     loading: false,
     error: undefined,
     refetch: vi.fn(async () => []),
+  }),
+}));
+vi.mock("@/features/services/hooks/use-autoscaling", () => ({
+  useAutoscaling: () => ({
+    enabled: false,
+    loading: false,
+    saving: false,
+    minInstances: 1,
+    maxInstances: 3,
+    targetCPUPercent: null,
+    targetMemoryPercent: null,
+    metricsUnavailable: false,
+    save: vi.fn(async () => true),
+    disable: vi.fn(async () => true),
+  }),
+}));
+vi.mock("@/features/services/hooks/use-instance-types", () => ({
+  useInstanceTypes: () => ({
+    instanceTypes: [
+      {
+        id: "starter",
+        planId: "0.5c-512mb",
+        name: "Starter",
+        cpu: "500m",
+        memory: "512Mi",
+        monthlyUsd: "5.25",
+        available: true,
+        unavailableReason: "",
+      },
+    ],
+    loading: false,
+    error: undefined,
+    byID: () => undefined,
+  }),
+}));
+vi.mock("@/features/services/hooks/use-update-plan", () => ({
+  useUpdatePlan: () => ({
+    updatePlan: vi.fn(async () => ({ ok: true as const, deployId: null })),
+    busy: false,
+  }),
+}));
+vi.mock("@/features/services/hooks/use-scale-service", () => ({
+  useScaleService: () => ({
+    scaleService: vi.fn(async () => true),
+    busy: false,
+  }),
+}));
+vi.mock("@/features/metrics/hooks/use-metrics", () => ({
+  useMetrics: () => ({
+    series: [],
+    loading: false,
+    unavailable: false,
+    storeUnavailable: false,
+    throttled: false,
+    degradedSources: [],
+    error: undefined,
   }),
 }));
 vi.mock("@/features/services/hooks/use-static-site", () => ({
@@ -73,10 +136,10 @@ vi.mock("@/features/services/hooks/use-static-site", () => ({
   }),
 }));
 vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
-  useCachedServiceType: () => "static_site",
+  useCachedServiceType: () => currentCachedType,
   useCachedServiceSource: () => null,
-  useCachedServiceName: () => "qa-static",
-  useCachedRunsInstances: () => false,
+  useCachedServiceName: () => currentService.name,
+  useCachedRunsInstances: () => true,
   useCachedServiceShellAccess: () => false,
   useCachedFreeSpinDown: () => false,
   useCachedFreeMetricsCard: () => false,
@@ -270,8 +333,46 @@ async function renderStaticEdgeTab(
   return render(<RouterProvider router={router} />);
 }
 
+async function renderServiceDetailTab(
+  service: ServiceView,
+  tab: "compute" | "plan",
+  routePending = false,
+) {
+  currentService = service;
+  currentCachedType = service.type;
+  const Page = tab === "compute" ? ServiceComputePage : CronPlanPage;
+  const root = createRootRoute();
+  const layout = createRoute({
+    getParentRoute: () => root,
+    path: "/services/$serviceId",
+    component: () => (
+      <ServiceDetailLayout
+        serviceId={service.id}
+        base="/services"
+        routePending={routePending}
+      />
+    ),
+  });
+  const child = createRoute({
+    getParentRoute: () => layout,
+    path: `/${tab}`,
+    component: () => <Page serviceId={service.id} />,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([layout.addChildren([child])]),
+    history: createMemoryHistory({
+      initialEntries: [`/services/${service.id}/${tab}`],
+    }),
+    context: { client: {} as never, session: null },
+  });
+  await router.load();
+  return render(<RouterProvider router={router} />);
+}
+
 beforeEach(() => {
   document.body.innerHTML = "";
+  currentService = staticService;
+  currentCachedType = "static_site";
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
 });
 
@@ -366,5 +467,88 @@ describe("detail tabs render their page heading once, not stacked with a duplica
       ).toHaveLength(1),
     );
     expect(document.querySelector('[data-slot="card-title"]')).toBeNull();
+  });
+});
+
+describe("service Compute tab renders Compute once above Compute plan, while Cron Job keeps Compute (w3-routine/208)", () => {
+  const h2Texts = (root: ParentNode) =>
+    [...root.querySelectorAll("h2")].map((h) => h.textContent);
+
+  it.each(["web_service", "private_service", "background_worker"] as const)(
+    "/services/$serviceId/compute for %s renders Compute once and Compute plan on the first card in settled and pending states",
+    async (type) => {
+      const service = {
+        id: "srv-comp-1",
+        name: "hello-go",
+        type,
+        phase: "Running",
+        suspended: false,
+        plan: "starter",
+        replicas: 1,
+      } as ServiceView;
+
+      const settled = await renderServiceDetailTab(service, "compute", false);
+      await screen.findByText("Manual Scaling");
+      expect(h2Texts(settled.container)).toEqual([
+        "Compute",
+        "Compute plan",
+        "Autoscaling",
+        "Manual Scaling",
+        "Recent Metrics",
+      ]);
+      expect(
+        settled.container.querySelector('[data-slot="card-title"]'),
+      ).toHaveTextContent("Compute plan");
+      settled.unmount();
+
+      const pending = await renderServiceDetailTab(service, "compute", true);
+      expect(h2Texts(pending.container)).toEqual([
+        "Compute",
+        "Compute plan",
+        "Autoscaling",
+        "Manual Scaling",
+        "Recent Metrics",
+      ]);
+      expect(
+        pending.container.querySelector('[data-slot="card-title"]'),
+      ).toHaveTextContent("Compute plan");
+    },
+  );
+
+  it("keeps Compute as the card title on Cron Job /services/$serviceId/plan in settled and pending states", async () => {
+    const cron = {
+      id: "srv-cron-1",
+      name: "nightly",
+      type: "cron_job",
+      phase: "Running",
+      suspended: false,
+      plan: "starter",
+    } as ServiceView;
+
+    const settled = await renderServiceDetailTab(cron, "plan", false);
+    await screen.findByRole("radiogroup", { name: "Compute plan" });
+    expect(h2Texts(settled.container)).toEqual(["Compute"]);
+    expect(
+      settled.container.querySelector('[data-slot="card-title"]'),
+    ).toHaveTextContent("Compute");
+    settled.unmount();
+
+    const pending = render(<ServiceCronPlanSkeleton currentPlan="starter" />);
+    expect(h2Texts(pending.container)).toEqual(["Compute"]);
+    expect(
+      pending.container.querySelector('[data-slot="card-title"]'),
+    ).toHaveTextContent("Compute");
+  });
+
+  it("keeps Compute as the card title on Cron Job Settings pending skeleton", () => {
+    const { container } = render(
+      <SettingsSectionSkeleton
+        section="compute"
+        service={{ type: "cron_job", plan: "starter" }}
+      />,
+    );
+    expect(
+      container.querySelector('[data-slot="card-title"]'),
+    ).toHaveTextContent("Compute");
   });
 });
