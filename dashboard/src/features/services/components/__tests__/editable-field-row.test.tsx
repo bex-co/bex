@@ -718,23 +718,51 @@ describe("EditableFieldRow", () => {
         screen.getByRole("button", { name: "Edit publish directory" }),
       ).toHaveFocus();
     });
+  });
 
-    it("leaves an unprefixed input's row unwrapped while editing", async () => {
+  // w1/231: an unprefixed control being edited wraps the same way. A plain
+  // input used to stay on one line, which left an English Name row 123px at
+  // 390px, but German's and Russian's Cancel and "Save changes" left it about
+  // 40px to type a name in; wrapped, it is 316px in every language (measured
+  // in a real browser). Read mode keeps its single line.
+  it.each([
+    ["text input", "textbox", { value: "docs-site" }],
+    ["number input", "spinbutton", { value: "30", type: "number" as const }],
+    [
+      "combobox",
+      "combobox",
+      { value: "main", comboboxOptions: [{ value: "main", label: "main" }] },
+    ],
+  ])(
+    "gives an unprefixed %s the first line while editing, and only then",
+    async (_variant, role, props) => {
       const user = userEvent.setup();
       render(
         <EditableFieldRow
-          label="Service Name"
-          value="docs-site"
-          editLabel="Edit service name"
+          label="Name"
+          editLabel="Edit name"
           onSave={ok()}
+          {...props}
         />,
       );
-      await user.click(
-        screen.getByRole("button", { name: "Edit service name" }),
+      const pencil = screen.getByRole("button", { name: "Edit name" });
+      const row = pencil.parentElement!;
+      const lineTaker = row.firstElementChild!;
+      expect(lineTaker).toContainElement(
+        screen.getByRole(role, { name: "Name" }),
       );
-      expect(
-        screen.getByRole("textbox", { name: "Service Name" }).parentElement,
-      ).not.toHaveClass("flex-wrap");
-    });
-  });
+      expect(row).not.toHaveClass("flex-wrap");
+      expect(lineTaker).not.toHaveClass("basis-full");
+
+      await user.click(pencil);
+      const cancel = screen.getByRole("button", { name: "Cancel" });
+      expect(cancel.parentElement).toBe(row);
+      expect(row).toHaveClass("flex-wrap", "sm:flex-nowrap");
+      expect(lineTaker).toHaveClass("basis-full", "sm:basis-0");
+
+      await user.click(cancel);
+      expect(row).not.toHaveClass("flex-wrap");
+      expect(lineTaker).not.toHaveClass("basis-full");
+    },
+  );
 });

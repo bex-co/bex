@@ -258,14 +258,13 @@ export function EditableFieldRow({
     else void persist();
   }
 
-  // The editing, prefixed plain-input variant wraps on narrow screens.
-  const prefixedEdit =
-    editing && Boolean(valuePrefix) && !options && !comboboxOptions;
   // The shared disabled look (half opacity) made a saved "Dockerfile" read
   // like the "e.g. backend" placeholders beside it; a row that cannot be
   // edited at all keeps that look.
   const readMode = !editing && !disabled && !busy;
   const readModeClass = readMode ? READ_MODE_CLASS : undefined;
+  // While editing, the control takes the row's first line below `sm`.
+  const editingLineClass = editing && "basis-full sm:basis-0";
   return (
     <div className="space-y-2">
       <div>
@@ -286,13 +285,13 @@ export function EditableFieldRow({
         className={cn(
           "flex items-center gap-2",
           // A long select label must not push the actions off a narrow
-          // screen: the select wraps its label, and while editing it takes
-          // the whole first line so Cancel/Save wrap beneath it (w4/251).
-          // A prefixed text input being edited does the same: beside a root
-          // prefix and both actions it collapsed to its own padding, so on a
-          // narrow screen the prefix, the input and the actions each get a
-          // line (w4/323).
-          (options || prefixedEdit) && "flex-wrap sm:flex-nowrap",
+          // screen: the select wraps its label (w4/251). While editing, every
+          // control takes the whole first line below `sm`, with a value
+          // prefix on its own line above it, so Cancel/Save wrap beneath it:
+          // beside both actions a prefixed input collapsed to its padding
+          // (w4/323), and a plain one to about 40px in German and Russian,
+          // whose labels are the longest (w1/231).
+          (options || editing) && "flex-wrap sm:flex-nowrap",
         )}
       >
         {/* The value prefix (e.g. "app/ $") only makes sense before a text
@@ -301,14 +300,14 @@ export function EditableFieldRow({
           <code
             className={cn(
               "text-muted-foreground shrink-0 font-mono text-sm",
-              prefixedEdit && "basis-full break-all sm:basis-auto",
+              editing && "basis-full break-all sm:basis-auto",
             )}
           >
             {valuePrefix}
           </code>
         )}
         {comboboxOptions ? (
-          <div ref={comboboxRef} className="flex-1">
+          <div ref={comboboxRef} className={cn("flex-1", editingLineClass)}>
             <Combobox
               options={comboboxOptions}
               value={shown}
@@ -332,7 +331,7 @@ export function EditableFieldRow({
               aria-label={label}
               className={cn(
                 "min-h-8 min-w-0 flex-1 text-left whitespace-normal data-[size=sm]:h-auto *:data-[slot=select-value]:line-clamp-none",
-                editing && "basis-full sm:basis-0",
+                editingLineClass,
                 readModeClass,
               )}
               // A closed trigger cancels on Escape like the Input; an open
@@ -374,7 +373,7 @@ export function EditableFieldRow({
             autoComplete="off"
             className={cn(
               "flex-1",
-              prefixedEdit && "basis-full sm:basis-0",
+              editingLineClass,
               mono && "font-mono text-sm",
               readModeClass,
             )}
