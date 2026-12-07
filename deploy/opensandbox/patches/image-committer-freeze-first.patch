@@ -21,7 +21,7 @@
 #
 # git apply runs from the upstream repo root (paths are kubernetes/...).
 diff --git a/kubernetes/cmd/image-committer/main.go b/kubernetes/cmd/image-committer/main.go
-index 7717fdf..713e95b 100644
+index 7717fdf..d77c39b 100644
 --- a/kubernetes/cmd/image-committer/main.go
 +++ b/kubernetes/cmd/image-committer/main.go
 @@ -25,6 +25,7 @@ import (
@@ -32,7 +32,21 @@ index 7717fdf..713e95b 100644
  	"syscall"
  	"time"
  )
-@@ -77,7 +78,82 @@ type snapshotContainerResult struct {
+@@ -33,6 +34,13 @@ var commandCombinedOutput = func(name string, args ...string) ([]byte, error) {
+ 	return exec.Command(name, args...).CombinedOutput()
+ }
+ 
++// commandStdout runs name with args and captures stdout only so nerdctl stderr
++// warnings (such as "failed to inspect NetNS" from a non-hostPID pod) never
++// pollute structured output like `nerdctl inspect --format {{.State.Status}}`.
++var commandStdout = func(name string, args ...string) ([]byte, error) {
++	return exec.Command(name, args...).Output()
++}
++
+ var terminationMessagePath = "/dev/termination-log"
+ 
+ // containerdSocket returns the containerd socket address from env or default
+@@ -77,7 +85,93 @@ type snapshotContainerResult struct {
  }
  
  // Global tracking of paused containers for cleanup
@@ -66,13 +80,24 @@ index 7717fdf..713e95b 100644
 +	return os.Rename(tmpPath, path)
 +}
 +
++func parseContainerStatus(output []byte) string {
++	lines := strings.Split(string(output), "\n")
++	for i := len(lines) - 1; i >= 0; i-- {
++		line := strings.ToLower(strings.TrimSpace(lines[i]))
++		if line != "" {
++			return line
++		}
++	}
++	return ""
++}
++
 +func containerStatus(containerID string) string {
 +	args := append(nerdctlBaseArgs(), "inspect", "--format", "{{.State.Status}}", containerID)
-+	output, err := commandCombinedOutput("nerdctl", args...)
++	output, err := commandStdout("nerdctl", args...)
 +	if err != nil {
 +		return ""
 +	}
-+	return strings.ToLower(strings.TrimSpace(string(output)))
++	return parseContainerStatus(output)
 +}
 +
 +func isStoppedStatus(status string) bool {
@@ -116,7 +141,7 @@ index 7717fdf..713e95b 100644
  
  func main() {
  	args := os.Args[1:]
-@@ -88,7 +164,7 @@ func main() {
+@@ -88,7 +182,7 @@ func main() {
  	go func() {
  		sig := <-c
  		fmt.Fprintf(os.Stderr, "Received signal %v, cleaning up paused containers...\n", sig)
@@ -125,7 +150,7 @@ index 7717fdf..713e95b 100644
  		os.Exit(1)
  	}()
  
-@@ -96,7 +172,7 @@ func main() {
+@@ -96,7 +190,7 @@ func main() {
  	defer func() {
  		if r := recover(); r != nil {
  			fmt.Fprintf(os.Stderr, "Panic occurred: %v\n", r)
@@ -134,7 +159,7 @@ index 7717fdf..713e95b 100644
  			panic(r)
  		}
  	}()
-@@ -105,6 +181,13 @@ func main() {
+@@ -105,6 +199,13 @@ func main() {
  		runUnpause(args[1:])
  		return
  	}
@@ -148,7 +173,7 @@ index 7717fdf..713e95b 100644
  
  	// Parse arguments using unified format:
  	// <pod_name> <namespace> <container1:uri1> [container2:uri2...]
-@@ -146,6 +229,21 @@ func main() {
+@@ -146,6 +247,21 @@ func main() {
  		os.Exit(1)
  	}
  
@@ -170,7 +195,7 @@ index 7717fdf..713e95b 100644
  	fmt.Println("=== Commit Snapshot Go Program ===")
  	fmt.Printf("Pod: %s\n", podName)
  	fmt.Printf("Namespace: %s\n", namespace)
-@@ -159,9 +257,8 @@ func main() {
+@@ -159,9 +275,8 @@ func main() {
  	for _, spec := range containerSpecs {
  		container, err := getContainerByNerdctl(podName, namespace, spec.Name)
  		if err != nil {
@@ -182,7 +207,7 @@ index 7717fdf..713e95b 100644
  		}
  
  		fmt.Printf("Container '%s' -> ID: %s (running: %t)\n", spec.Name, container.ID, container.Running)
-@@ -178,16 +275,32 @@ func main() {
+@@ -178,16 +293,32 @@ func main() {
  
  	// Step 3: Pause all containers
  	fmt.Println("\n=== Step 3: Pause all containers ===")
@@ -218,7 +243,7 @@ index 7717fdf..713e95b 100644
  		}
  	}
  
-@@ -206,14 +319,23 @@ func main() {
+@@ -206,14 +337,23 @@ func main() {
  		}
  	}
  
@@ -247,7 +272,7 @@ index 7717fdf..713e95b 100644
  	}
  
  	// Step 6: Push all committed images
-@@ -231,8 +353,7 @@ func main() {
+@@ -231,8 +371,7 @@ func main() {
  	}
  
  	if pushErrors > 0 {
@@ -257,7 +282,7 @@ index 7717fdf..713e95b 100644
  	}
  
  	// Step 7: Extract digests and output results
-@@ -244,8 +365,7 @@ func main() {
+@@ -244,8 +383,7 @@ func main() {
  		if _, ok := committedImages[spec.Name]; ok {
  			digest, err := getImageDigest(spec.URI)
  			if err != nil {
@@ -267,7 +292,7 @@ index 7717fdf..713e95b 100644
  			}
  
  			digests[spec.Name] = digest
-@@ -269,12 +389,23 @@ func main() {
+@@ -269,12 +407,23 @@ func main() {
  		}
  	}
  
@@ -291,7 +316,7 @@ index 7717fdf..713e95b 100644
  }
  
  func writeSnapshotResult(containerSpecs []ContainerSpec, digests map[string]string) error {
-@@ -329,6 +460,34 @@ func runUnpause(args []string) {
+@@ -329,6 +478,34 @@ func runUnpause(args []string) {
  	}
  }
  
@@ -326,7 +351,7 @@ index 7717fdf..713e95b 100644
  // parseContainerSpec parses a "container:uri" string into ContainerSpec
  func parseContainerSpec(specStr string) (ContainerSpec, error) {
  	parts := strings.SplitN(specStr, ":", 2)
-@@ -375,8 +534,9 @@ func getContainerByNerdctl(podName, podNamespace, containerName string) (discove
+@@ -375,8 +552,9 @@ func getContainerByNerdctl(podName, podNamespace, containerName string) (discove
  	}
  
  	return discoveredContainer{}, fmt.Errorf(
@@ -337,7 +362,7 @@ index 7717fdf..713e95b 100644
  		podNamespace,
  		podName,
  	)
-@@ -464,8 +624,7 @@ func syncContainerFilesystem(containerID string) error {
+@@ -464,8 +642,7 @@ func syncContainerFilesystem(containerID string) error {
  func pauseContainer(containerID string) error {
  	fmt.Printf("Pausing container %s...\n", containerID)
  	args := append(nerdctlBaseArgs(), "pause", containerID)
@@ -347,7 +372,7 @@ index 7717fdf..713e95b 100644
  	if err != nil {
  		return fmt.Errorf("failed to pause container %s: %v, output: %s", containerID, err, string(output))
  	}
-@@ -477,8 +636,7 @@ func pauseContainer(containerID string) error {
+@@ -477,8 +654,7 @@ func pauseContainer(containerID string) error {
  func resumeContainer(containerID string) error {
  	fmt.Printf("Resuming container %s...\n", containerID)
  	args := append(nerdctlBaseArgs(), "unpause", containerID)
@@ -357,7 +382,7 @@ index 7717fdf..713e95b 100644
  	if err != nil {
  		return fmt.Errorf("failed to resume container %s: %v, output: %s", containerID, err, string(output))
  	}
-@@ -486,33 +644,79 @@ func resumeContainer(containerID string) error {
+@@ -486,33 +662,92 @@ func resumeContainer(containerID string) error {
  	return nil
  }
  
@@ -369,7 +394,10 @@ index 7717fdf..713e95b 100644
 +	if isStoppedStatus(status) {
 +		return nil
 +	}
-+	if status == "paused" || status == "" {
++	// Unpause unless inspect confirms the container is already running; unknown
++	// or empty status still attempts unpause so a paused gVisor container is
++	// never left unkillable.
++	if status != "running" {
 +		if err := resumeContainer(containerID); err != nil {
 +			if isStoppedStatus(containerStatus(containerID)) {
 +				return nil
@@ -385,6 +413,16 @@ index 7717fdf..713e95b 100644
 +	if err != nil {
 +		if isStoppedStatus(containerStatus(containerID)) {
 +			return nil
++		}
++		if strings.Contains(strings.ToLower(string(output)), "paused") {
++			if unpauseErr := resumeContainer(containerID); unpauseErr == nil {
++				retryOut, retryErr := commandCombinedOutput("nerdctl", args...)
++				if retryErr == nil || isStoppedStatus(containerStatus(containerID)) {
++					fmt.Printf("Killed successfully: %s\n", containerID)
++					return nil
++				}
++				output, err = retryOut, retryErr
++			}
 +		}
 +		return fmt.Errorf("failed to kill container %s: %v, output: %s", containerID, err, string(output))
 +	}
@@ -447,7 +485,7 @@ index 7717fdf..713e95b 100644
  	if err != nil {
  		return fmt.Errorf("failed to commit container %s to %s: %v, output: %s", containerID, targetImage, err, string(output))
  	}
-@@ -553,8 +757,7 @@ func pushImage(targetImage string) error {
+@@ -553,8 +788,7 @@ func pushImage(targetImage string) error {
  	}
  	pushOpts = append(pushOpts, targetImage)
  
@@ -457,7 +495,7 @@ index 7717fdf..713e95b 100644
  	if err != nil {
  		return fmt.Errorf("failed to push image %s: %v, output: %s", targetImage, err, string(output))
  	}
-@@ -618,8 +821,7 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
+@@ -618,8 +852,7 @@ func nerdctlLogin(configPath, registryHost string, insecure bool) error {
  	}
  	loginOpts = append(loginOpts, registryHost)
  
@@ -468,19 +506,21 @@ index 7717fdf..713e95b 100644
  		return fmt.Errorf("nerdctl login failed: %v, output: %s", err, string(output))
  	}
 diff --git a/kubernetes/cmd/image-committer/main_test.go b/kubernetes/cmd/image-committer/main_test.go
-index df9add3..9a7287c 100644
+index df9add3..f63c2e5 100644
 --- a/kubernetes/cmd/image-committer/main_test.go
 +++ b/kubernetes/cmd/image-committer/main_test.go
-@@ -256,3 +256,321 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
+@@ -256,3 +256,396 @@ func TestWriteSnapshotResultWritesTerminationMessage(t *testing.T) {
  		t.Fatalf("unexpected second result: %#v", result.Containers[1])
  	}
  }
 +
 +func TestRunCommitKeepPausedStaysPausedThroughPushThenStopsBeforeExit(t *testing.T) {
 +	originalCmd := commandCombinedOutput
++	originalStdout := commandStdout
 +	originalTerm := terminationMessagePath
 +	t.Cleanup(func() {
 +		commandCombinedOutput = originalCmd
++		commandStdout = originalStdout
 +		terminationMessagePath = originalTerm
 +	})
 +	dir := t.TempDir()
@@ -493,7 +533,7 @@ index df9add3..9a7287c 100644
 +	var ops []string
 +	markerExistedAtCommit := false
 +	pushDone := false
-+	commandCombinedOutput = func(name string, args ...string) ([]byte, error) {
++	stub := func(name string, args ...string) ([]byte, error) {
 +		if name != "nerdctl" {
 +			t.Fatalf("unexpected command %q", name)
 +		}
@@ -538,6 +578,8 @@ index df9add3..9a7287c 100644
 +			return nil, nil
 +		}
 +	}
++	commandCombinedOutput = stub
++	commandStdout = stub
 +
 +	err := runCommit("pod-1", "tenant-a", []ContainerSpec{{Name: "sandbox", URI: "zot.svc:5000/snapshots/tenant-a/sbx-sandbox:snap-gen2"}})
 +	if err != nil {
@@ -593,9 +635,11 @@ index df9add3..9a7287c 100644
 +
 +func TestRunCommitRetryOnAlreadyPausedContainerWritesFrozenMarkerAndStopsAfterPush(t *testing.T) {
 +	originalCmd := commandCombinedOutput
++	originalStdout := commandStdout
 +	originalTerm := terminationMessagePath
 +	t.Cleanup(func() {
 +		commandCombinedOutput = originalCmd
++		commandStdout = originalStdout
 +		terminationMessagePath = originalTerm
 +	})
 +	dir := t.TempDir()
@@ -607,7 +651,7 @@ index df9add3..9a7287c 100644
 +
 +	var ops []string
 +	pushDone := false
-+	commandCombinedOutput = func(_ string, args ...string) ([]byte, error) {
++	stub := func(_ string, args ...string) ([]byte, error) {
 +		subcmd := args[4]
 +		ops = append(ops, subcmd)
 +		switch subcmd {
@@ -637,6 +681,8 @@ index df9add3..9a7287c 100644
 +			return nil, nil
 +		}
 +	}
++	commandCombinedOutput = stub
++	commandStdout = stub
 +
 +	if err := runCommit("pod-1", "tenant-a", []ContainerSpec{{Name: "sandbox", URI: "zot.svc:5000/snapshots/tenant-a/sbx-sandbox:snap-gen2"}}); err != nil {
 +		t.Fatalf("runCommit retry failed: %v", err)
@@ -651,9 +697,11 @@ index df9add3..9a7287c 100644
 +
 +func TestRunCommitDoesNotWriteFrozenMarkerIfContainerStillRunningAfterPauseError(t *testing.T) {
 +	originalCmd := commandCombinedOutput
++	originalStdout := commandStdout
 +	originalTerm := terminationMessagePath
 +	t.Cleanup(func() {
 +		commandCombinedOutput = originalCmd
++		commandStdout = originalStdout
 +		terminationMessagePath = originalTerm
 +	})
 +	dir := t.TempDir()
@@ -663,7 +711,7 @@ index df9add3..9a7287c 100644
 +	t.Setenv("SNAPSHOT_FROZEN_MARKER", marker)
 +	t.Setenv("SNAPSHOT_REGISTRY_INSECURE", "true")
 +
-+	commandCombinedOutput = func(_ string, args ...string) ([]byte, error) {
++	stub := func(_ string, args ...string) ([]byte, error) {
 +		subcmd := args[4]
 +		switch subcmd {
 +		case "ps":
@@ -683,6 +731,8 @@ index df9add3..9a7287c 100644
 +			return nil, nil
 +		}
 +	}
++	commandCombinedOutput = stub
++	commandStdout = stub
 +
 +	if err := runCommit("pod-1", "tenant-a", []ContainerSpec{{Name: "sandbox", URI: "zot.svc:5000/snapshots/tenant-a/sbx-sandbox:snap-gen2"}}); err != nil {
 +		t.Fatalf("runCommit failed: %v", err)
@@ -694,8 +744,10 @@ index df9add3..9a7287c 100644
 +
 +func TestCleanupPausedContainersOnAbortStopsAfterFrozenMarkerAndResumesBefore(t *testing.T) {
 +	originalCmd := commandCombinedOutput
++	originalStdout := commandStdout
 +	t.Cleanup(func() {
 +		commandCombinedOutput = originalCmd
++		commandStdout = originalStdout
 +		pausedMu.Lock()
 +		pausedContainerIds = nil
 +		keepContainersPaused = false
@@ -705,7 +757,7 @@ index df9add3..9a7287c 100644
 +
 +	// Case 1: freeze-first abort after marker written -> unpause + kill (never leave paused or running).
 +	var ops []string
-+	commandCombinedOutput = func(_ string, args ...string) ([]byte, error) {
++	stub := func(_ string, args ...string) ([]byte, error) {
 +		subcmd := args[4]
 +		ops = append(ops, subcmd)
 +		if subcmd == "inspect" {
@@ -713,6 +765,8 @@ index df9add3..9a7287c 100644
 +		}
 +		return nil, nil
 +	}
++	commandCombinedOutput = stub
++	commandStdout = stub
 +	pausedMu.Lock()
 +	pausedContainerIds = []string{"ctr-frozen"}
 +	keepContainersPaused = true
@@ -740,12 +794,14 @@ index df9add3..9a7287c 100644
 +
 +func TestRunStopHandlesPausedExitedAndMissingContainers(t *testing.T) {
 +	originalCmd := commandCombinedOutput
++	originalStdout := commandStdout
 +	t.Cleanup(func() {
 +		commandCombinedOutput = originalCmd
++		commandStdout = originalStdout
 +	})
 +
 +	var ops []string
-+	commandCombinedOutput = func(_ string, args ...string) ([]byte, error) {
++	stub := func(_ string, args ...string) ([]byte, error) {
 +		subcmd := args[4]
 +		ops = append(ops, subcmd)
 +		switch subcmd {
@@ -781,6 +837,8 @@ index df9add3..9a7287c 100644
 +			return nil, nil
 +		}
 +	}
++	commandCombinedOutput = stub
++	commandStdout = stub
 +
 +	if err := runStop([]string{"pod-1", "tenant-a", "paused-c", "exited-c", "gone-c"}); err != nil {
 +		t.Fatalf("runStop failed: %v", err)
@@ -789,6 +847,61 @@ index df9add3..9a7287c 100644
 +	// exited-c: ps, ps -a, inspect (no unpause/kill)
 +	// gone-c:   ps, ps -a (absent -> no-op)
 +	want := "ps,ps,inspect,unpause,kill,ps,ps,inspect,ps,ps"
++	if strings.Join(ops, ",") != want {
++		t.Fatalf("ops = %v, want %s", ops, want)
++	}
++}
++
++func TestContainerStatusIgnoresNerdctlStderrWarnings(t *testing.T) {
++	// Reproduce production gVisor / non-hostPID pod behavior where
++	// `nerdctl inspect --format {{.State.Status}}` writes a NetNS warning to
++	// stderr and `paused` to stdout. Using CombinedOutput merged stderr into
++	// stdout and broke status == "paused", skipping unpause before kill.
++	binDir := t.TempDir()
++	fakeNerdctl := filepath.Join(binDir, "nerdctl")
++	script := "#!/bin/sh\n" +
++		"echo 'time=\"2026-12-07T03:46:36Z\" level=warning msg=\"failed to inspect NetNS\" error=\"failed to Statfs \\\"/proc/3573315/ns/net\\\": no such file or directory\" id=d55d5c6b4083' >&2\n" +
++		"echo 'paused'\n"
++	if err := os.WriteFile(fakeNerdctl, []byte(script), 0755); err != nil {
++		t.Fatalf("write fake nerdctl: %v", err)
++	}
++	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
++
++	if got := containerStatus("d55d5c6b4083"); got != "paused" {
++		t.Fatalf("containerStatus = %q, want %q", got, "paused")
++	}
++}
++
++func TestStopPausedContainerRecoversFromPausedKillError(t *testing.T) {
++	originalCmd := commandCombinedOutput
++	originalStdout := commandStdout
++	t.Cleanup(func() {
++		commandCombinedOutput = originalCmd
++		commandStdout = originalStdout
++	})
++
++	var ops []string
++	killCalls := 0
++	commandStdout = func(_ string, args ...string) ([]byte, error) {
++		ops = append(ops, args[4])
++		return []byte("running\n"), nil
++	}
++	commandCombinedOutput = func(_ string, args ...string) ([]byte, error) {
++		subcmd := args[4]
++		ops = append(ops, subcmd)
++		if subcmd == "kill" {
++			killCalls++
++			if killCalls == 1 {
++				return []byte(`kill timeout: cannot signal container "ctr-1" in state paused`), errors.New("exit status 1")
++			}
++		}
++		return nil, nil
++	}
++
++	if err := stopPausedContainer("ctr-1"); err != nil {
++		t.Fatalf("stopPausedContainer failed: %v", err)
++	}
++	want := "inspect,kill,inspect,unpause,kill"
 +	if strings.Join(ops, ",") != want {
 +		t.Fatalf("ops = %v, want %s", ops, want)
 +	}

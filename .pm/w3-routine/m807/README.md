@@ -1,6 +1,6 @@
 # w3-routine · m807 — Suspending a sandbox with up to 10 GiB written finishes within the 60 seconds `sandboxes suspend --wait` waits
 
-**Worker:** worker3 **Goal:** `bex sandboxes suspend <id> --wait` (Render CLI's and SDKs' 60-second wait) exits 0 on production for sandboxes with up to 10 GiB written (replacing the ~47.6 s at 1 GiB / ~117 s at 4 GiB rootfs-commit bottleneck), while preserving filesystem durability on resume, tenant isolation in `opensandbox-snapshot`, and Render status semantics across REST, GraphQL, MCP and the CLI. **Status:** blocked (t001–t002 done; t003 waiting for production deploy carrying `592372e8e8`)
+**Worker:** worker3 **Goal:** `bex sandboxes suspend <id> --wait` (Render CLI's and SDKs' 60-second wait) exits 0 on production for sandboxes with up to 10 GiB written (replacing the ~47.6 s at 1 GiB / ~117 s at 4 GiB rootfs-commit bottleneck), while preserving filesystem durability on resume, tenant isolation in `opensandbox-snapshot`, and Render status semantics across REST, GraphQL, MCP and the CLI. **Status:** todo (t001–t002 done)
 
 ## Tasks (in order)
 
@@ -33,8 +33,8 @@ Total: **8 tasks, ~5h05m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3-routine/185](../../done/185.md), filed by w3-routine/m747 t003 on 2026-12-03 from the Render CLI v2.40.0 production walk and promoted 2026-12-06 by `/loopx w3-routine`.
-- **Goal linkage:** Render Sandboxes parity ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR042 § D5](../../../../docs/ADR042-sandbox-cluster-substrate.md), [ADR104](../../../../docs/ADR104-sandbox-render-parity.md)) and pillar 5 cloud coding-agent sandboxes.
+- **Source:** inbox note [w3-routine/185](../done/185.md), filed by w3-routine/m747 t003 on 2026-12-03 from the Render CLI v2.40.0 production walk and promoted 2026-12-06 by `/loopx w3-routine`.
+- **Goal linkage:** Render Sandboxes parity ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR042 § D5](../../../docs/ADR042-sandbox-cluster-substrate.md), [ADR104](../../../docs/ADR104-sandbox-render-parity.md)) and pillar 5 cloud coding-agent sandboxes.
 - **Expected outcome:** `bex sandboxes suspend <id> --wait` (and Render CLI/SDK clients waiting up to 60 s) succeeds reliably on sandboxes with gibibytes of workspace/build data written, instead of timing out with exit 1 while the suspension completes a minute later.
 - **Why now:** Render CLI v2.39.0+/v2.40.0+ ships `sandboxes suspend --wait` with a fixed 60-second client timeout (`pkg/sandbox/wait.go`), and sandboxes provide a 40 GB writable filesystem; failing at ~2–4 GiB makes `--wait` unusable for realistic coding/build sandboxes.
 - **Render parity task included:** tenant-visible sandbox lifecycle (`suspend`, `status`, `resume`) across REST, GraphQL, MCP, Render CLI, and Render SDKs.
@@ -43,5 +43,12 @@ Total: **8 tasks, ~5h05m**.
 
 - **Affected IDs:** `w3-routine/m807` (`t003`–`t008`)
 - **Source:** verified evidence (`git merge-base --is-ancestor 5cef19d592 915739057174` exited 0; `db5646ab09` pinned production platform images to `915739057174`, including `opensandbox-controller` `@sha256:b26bb991…` and `image-committer` `@sha256:df3f2e3f…`).
+- **Remaining gates:** none.
+- **Next steps:** run `t003` live verification in `bex-canary` (0, 1, 4, 10 GiB suspend `--wait`, second suspend, immediate resume checksum check, clean teardown), then complete `t004`–`t008`.
+
+## Unblock record (2026-12-07)
+
+- **Affected IDs:** `w3-routine/m807` (`t003`–`t008`)
+- **Source:** verified evidence (`git merge-base --is-ancestor 592372e8e8 3709f51a9c45` exited 0; `f8756baf95` pinned production platform images to `3709f51a9c45`, including `opensandbox-controller` `@sha256:d0a2f64f…` and `image-committer` `@sha256:9fe58a5b…`, verified live on `opensandbox-system` controller pods with `--freeze-first-pause=true`).
 - **Remaining gates:** none.
 - **Next steps:** run `t003` live verification in `bex-canary` (0, 1, 4, 10 GiB suspend `--wait`, second suspend, immediate resume checksum check, clean teardown), then complete `t004`–`t008`.
