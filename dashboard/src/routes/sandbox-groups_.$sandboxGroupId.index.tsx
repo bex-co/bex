@@ -41,11 +41,11 @@ export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId/")({
   // hydration paint that sandbox, not a running one's frame (w1/m757 t009).
   // In-page changes (a row, a tab, a range) re-run this as `stay` and leave
   // the read to the drawer.
-  loader: ({ context, location, cause }) => {
+  loader: ({ context, params, location, cause }) => {
     const sandbox = (location.search as { sandbox?: unknown }).sandbox;
-    if (cause === "stay" || !context.workspaceId) return;
+    if (cause === "stay") return;
     if (typeof sandbox !== "string" || !SANDBOX_ID.test(sandbox)) return;
-    return warmSandboxDetails(context.client, sandbox, context.workspaceId);
+    return warmSandboxDetails(context.client, sandbox, params.sandboxGroupId);
   },
   validateSearch: (search: Record<string, unknown>): SandboxesSearch => ({
     ...parseDatastoreLogSearch(search),

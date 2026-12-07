@@ -254,6 +254,21 @@ describe("local-bex.mjs sandbox group pages", () => {
     expect(read.data.sandboxGroup.name).toBe("nightly-evals");
   });
 
+  // w1/227: a link to a group of the local user's other workspace is walked
+  // offline against bex-api's read, which the page makes by id alone.
+  it("reads a group as bex-api does: by id alone from any of the user's workspaces", async () => {
+    const read = (variables) => graphql("SandboxGroup", "", variables);
+    const staging = await read({ id: "sbg-localstaging00000001" });
+    expect(staging.data.sandboxGroup.ownerId).toBe("tea-localsecond000000002");
+    const named = await read({
+      id: "sbg-localstaging00000001",
+      ownerId: "tea-localdefault00000001",
+    });
+    expect(named.errors[0].extensions.code).toBe("SANDBOX_GROUP_NOT_FOUND");
+    const foreign = await read({ id: "sbg-localforeign00000001" });
+    expect(foreign.errors[0].extensions.code).toBe("SANDBOX_GROUP_NOT_FOUND");
+  });
+
   it("answers a sandbox's cost on the drawer's read and none on the list (w1/m759)", async () => {
     const details = await graphql("SandboxDetails", "", {
       id: "sbx-localended0000000006",

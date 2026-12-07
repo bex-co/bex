@@ -119,7 +119,7 @@ function setup(mocks: MockLink.MockedResponse[], listAfter = [GROUP, OTHER]) {
     {
       request: {
         query: SandboxGroupDocument,
-        variables: { id: GROUP.id, ownerId: "tea-a" },
+        variables: { id: GROUP.id },
       },
       result: { data: { sandboxGroup: GROUP } },
     },

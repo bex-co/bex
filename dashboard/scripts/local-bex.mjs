@@ -1621,6 +1621,10 @@ const ENV_GROUPS = [
 // The workspace's sandbox groups (w22/m311): the default one, in no
 // environment, so the project page's Move Services modal has one to move, and
 // a second, so a rename to a taken name has one to collide with (w1/m760).
+// The second workspace's default group is a link from the first that selects
+// the second (w1/227), and a group of a workspace the local user is not in is
+// one that still draws not found.
+const WORKSPACE_FOREIGN = "tea-localforeign00000003";
 const SANDBOX_GROUPS = [
   {
     __typename: "SandboxGroup",
@@ -1645,6 +1649,30 @@ const SANDBOX_GROUPS = [
     ownerId: WORKSPACE_DEFAULT,
     createdAt: "2026-06-26T10:15:00Z",
     updatedAt: "2026-06-26T10:15:00Z",
+  },
+  {
+    __typename: "SandboxGroup",
+    id: "sbg-localstaging00000001",
+    name: "staging-agents",
+    region: "frankfurt",
+    isDefault: true,
+    environmentId: null,
+    concurrencyLimit: 20,
+    ownerId: WORKSPACE_SECOND,
+    createdAt: "2026-06-27T10:15:00Z",
+    updatedAt: "2026-06-27T10:15:00Z",
+  },
+  {
+    __typename: "SandboxGroup",
+    id: "sbg-localforeign00000001",
+    name: "not-yours",
+    region: "oregon",
+    isDefault: true,
+    environmentId: null,
+    concurrencyLimit: 20,
+    ownerId: WORKSPACE_FOREIGN,
+    createdAt: "2026-06-28T10:15:00Z",
+    updatedAt: "2026-06-28T10:15:00Z",
   },
 ];
 
@@ -1722,6 +1750,15 @@ const SANDBOXES = [
   stubSandbox("sbx-localsuspended000004", "nightly-eval", "suspended", 300),
   stubSandbox("sbx-localcreating0000005", null, "creating", 0),
   stubSandbox("sbx-localended0000000006", "old-run", "terminated", 900),
+  {
+    ...stubSandbox(
+      "sbx-localstaging00000007",
+      "staging-run",
+      "terminated",
+      600,
+    ),
+    sandboxGroupId: "sbg-localstaging00000001",
+  },
 ];
 // A sandbox's command output (w1/m757): a line every 3 s over the last hour,
 // stdout and the odd stderr line, as the shipper keeps the exec wrapper's
@@ -3690,10 +3727,24 @@ function resolveGraphQL({ operationName, variables = {} }) {
       };
     case "SandboxGroups":
       return { sandboxGroups: byOwner(SANDBOX_GROUPS, variables.ownerId) };
-    case "SandboxGroup":
-      return {
-        sandboxGroup: SANDBOX_GROUPS.find((g) => g.id === variables.id) ?? null,
-      };
+    // bex-api's read (w1/227): a named owner must hold the group, and by id
+    // alone it is found in whichever of the caller's workspaces holds it; a
+    // group of none of theirs is not found either way.
+    case "SandboxGroup": {
+      const group = SANDBOX_GROUPS.find(
+        (g) =>
+          g.id === variables.id &&
+          WORKSPACES.some((w) => w.id === g.ownerId) &&
+          (!variables.ownerId || g.ownerId === variables.ownerId),
+      );
+      if (!group) {
+        throw codedError("sandbox group not found", {
+          code: "SANDBOX_GROUP_NOT_FOUND",
+          id: variables.id,
+        });
+      }
+      return { sandboxGroup: group };
+    }
     // A group's Sandboxes page and a sandbox's drawer (w1/m658), enough of
     // them to walk Suspend and Terminate (w3/m749).
     case "SandboxesForGroup":

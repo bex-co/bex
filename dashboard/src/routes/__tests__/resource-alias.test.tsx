@@ -269,6 +269,28 @@ describe("/resource/<id> redirector (w3/159)", () => {
       expect(router.history.length).toBe(1);
     });
 
+    // w1/227: bex-api answers a group of the caller's other workspace as not
+    // found to a read naming the selected one, and with its owner to a read
+    // by id alone, which the group's page then selects.
+    it("looks a sandbox group up by id alone, so one of another workspace lands", async () => {
+      const { router, script } = await visitResource(`/resource/${SBG}`, {
+        SandboxGroup: (variables) =>
+          variables.ownerId
+            ? refusal("SANDBOX_GROUP_NOT_FOUND")
+            : {
+                sandboxGroup: {
+                  __typename: "SandboxGroup",
+                  id: SBG,
+                  ownerId: "tea-other",
+                },
+              },
+      });
+      expect(fullHref(router)).toBe(`/sandbox-groups/${SBG}`);
+      expect(
+        script.sent.find((op) => op.name === "SandboxGroup")?.variables,
+      ).toEqual({ id: SBG });
+    });
+
     it("queries legacy blp- Blueprint ids with the canonical exs- prefix", async () => {
       const { script } = await visitResource(`/resource/${BLP}`, {
         Blueprint: () => ({

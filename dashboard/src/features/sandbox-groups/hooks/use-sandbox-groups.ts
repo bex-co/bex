@@ -43,10 +43,16 @@ export function useSandboxGroups() {
   };
 }
 
+/**
+ * A group by id alone, as the other resource pages read theirs: bex-api
+ * answers it from whichever of the caller's workspaces holds it, and its
+ * `ownerId` is what the page adopts as the selection (w1/227). Naming the
+ * selected workspace answered a group of the caller's other workspace as not
+ * found.
+ */
 export function useSandboxGroup(id: string) {
-  const { currentWorkspaceId } = useWorkspace();
   const { data, loading, error, refetch } = useQuery(SandboxGroupDocument, {
-    variables: { id, ownerId: currentWorkspaceId ?? undefined },
+    variables: { id },
     skip: !id,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",

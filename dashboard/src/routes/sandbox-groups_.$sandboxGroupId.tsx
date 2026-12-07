@@ -57,15 +57,14 @@ export const Route = createFileRoute("/sandbox-groups_/$sandboxGroupId")({
     ["notFoundComponent"],
   ],
   beforeLoad: requireAuth(),
+  // By id alone, as useSandboxGroup reads it (w1/227): a group of another of
+  // the caller's workspaces answers with its owner, which the layout selects.
   loader: ({ context, params, cause }) =>
     loadRouteResource(
       () =>
         context.client.query({
           query: SandboxGroupDocument,
-          variables: {
-            id: params.sandboxGroupId,
-            ownerId: context.workspaceId ?? undefined,
-          },
+          variables: { id: params.sandboxGroupId },
           fetchPolicy: titleLoaderFetchPolicy(cause),
           errorPolicy: "all",
         }),

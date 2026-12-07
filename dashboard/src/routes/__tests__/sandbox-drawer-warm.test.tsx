@@ -16,10 +16,13 @@ import { Route } from "../sandbox-groups_.$sandboxGroupId.index";
 // sandbox's read landed, then the tab opened on the sandbox's run, whose wider
 // range and Edit custom range took the toolbar a row taller at 390 px and
 // moved the log panel 44 px down. The route's loader now reads the sandbox
-// into the cache the SSR pass dehydrates and the drawer reads from.
+// into the cache the SSR pass dehydrates and the drawer reads from, with the
+// group's own owner, as the drawer reads it (w1/227).
 
 const SANDBOX = "sbx-d0000000000000000006";
+const GROUP = "sbg-d0000000000000000001";
 const OWNER = "tea-d0000000000000000001";
+const OTHER = "tea-d0000000000000000002";
 
 const ENDED = {
   __typename: "Sandbox",
@@ -52,16 +55,18 @@ const ENDED = {
   sourceBuild: null,
   source: null,
   trigger: "API",
-  sandboxGroupId: "sbg-d0000000000000000001",
+  sandboxGroupId: GROUP,
   cost: null,
 };
 
 type Loader = (args: unknown) => Promise<void> | void;
 const loader = Route.options.loader as unknown as Loader;
 
-/** A client whose SandboxDetails reads answer `ENDED` while `answering`,
- *  and never answer otherwise (a read held in flight). */
-function setup() {
+/** A client whose SandboxGroup read answers the group in `owner`'s
+ *  workspace (not found for null), and whose SandboxDetails reads answer
+ *  `ENDED` while `answering` and never answer otherwise (a read held in
+ *  flight). */
+function setup(owner: string | null = OWNER) {
   const asked: Record<string, unknown>[] = [];
   const control = { answering: true };
   const client = new ApolloClient({
@@ -70,6 +75,23 @@ function setup() {
       (operation) =>
         new Observable<ApolloLink.Result>((observer) => {
           asked.push({ op: operation.operationName, ...operation.variables });
+          if (operation.operationName === "SandboxGroup") {
+            observer.next(
+              owner
+                ? { data: { sandboxGroup: group(owner) } }
+                : {
+                    data: { sandboxGroup: null },
+                    errors: [
+                      {
+                        message: "sandbox group not found",
+                        extensions: { code: "SANDBOX_GROUP_NOT_FOUND" },
+                      },
+                    ],
+                  },
+            );
+            observer.complete();
+            return;
+          }
           if (!control.answering) return;
           observer.next({ data: { sandbox: ENDED } });
           observer.complete();
@@ -79,6 +101,21 @@ function setup() {
   return { client, asked, control };
 }
 
+function group(ownerId: string) {
+  return {
+    __typename: "SandboxGroup",
+    id: GROUP,
+    name: "agents",
+    region: "frankfurt",
+    isDefault: false,
+    environmentId: null,
+    concurrencyLimit: 20,
+    ownerId,
+    createdAt: "2026-12-01T10:00:00Z",
+    updatedAt: "2026-12-01T10:00:00Z",
+  };
+}
+
 const load = (
   client: ApolloClient,
   {
@@ -86,13 +123,20 @@ const load = (
     cause = "enter",
     workspaceId = OWNER as string | null,
   } = {},
-) => loader({ context: { client, workspaceId }, location: { search }, cause });
+) =>
+  loader({
+    context: { client, workspaceId },
+    params: { sandboxGroupId: GROUP },
+    location: { search },
+    cause,
+  });
 
 describe("the sandbox group page's loader warms an open drawer's sandbox", () => {
   it("reads the sandbox the drawer reads, so the drawer paints it at once", async () => {
     const { client, asked, control } = setup();
     await load(client);
     expect(asked).toEqual([
+      { op: "SandboxGroup", id: GROUP },
       { op: "SandboxDetails", id: SANDBOX, ownerId: OWNER },
     ]);
 
@@ -111,19 +155,36 @@ describe("the sandbox group page's loader warms an open drawer's sandbox", () =>
     expect(result.current.sandbox?.endedAt).toBe(ENDED.endedAt);
   });
 
+  // w1/227: the layout selects the group's workspace, and the drawer then
+  // reads with it.
+  it("warms a group of another of the user's workspaces with its owner", async () => {
+    const { client, asked } = setup(OTHER);
+    await load(client, { workspaceId: OWNER });
+    expect(asked).toEqual([
+      { op: "SandboxGroup", id: GROUP },
+      { op: "SandboxDetails", id: SANDBOX, ownerId: OTHER },
+    ]);
+  });
+
   it("leaves in-page changes (a row, a tab, a range) to the drawer's read", async () => {
     const { client, asked } = setup();
     await load(client, { cause: "stay" });
     expect(asked).toEqual([]);
   });
 
-  it("reads nothing without an open drawer or a selected workspace", async () => {
+  it("reads nothing without an open drawer", async () => {
     const { client, asked } = setup();
     await load(client, { search: {} });
     await load(client, { search: { sandbox: "sbx-short", tab: "logs" } });
     await load(client, { search: { sandbox: [SANDBOX], tab: "logs" } });
-    await load(client, { workspaceId: null });
     expect(asked).toEqual([]);
+  });
+
+  // A group the caller cannot read draws the layout's state, not a drawer.
+  it("reads no sandbox for a group that is not found", async () => {
+    const { client, asked } = setup(null);
+    await load(client);
+    expect(asked).toEqual([{ op: "SandboxGroup", id: GROUP }]);
   });
 
   it("does not fail the page when the read fails", async () => {

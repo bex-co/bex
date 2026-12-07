@@ -135,7 +135,7 @@ async function resolveResourceDestination(
         () =>
           client.query({
             query: SandboxGroupDocument,
-            variables: { id, ownerId: workspaceId ?? undefined },
+            variables: { id },
             fetchPolicy: "no-cache",
             errorPolicy: "all",
           }),
