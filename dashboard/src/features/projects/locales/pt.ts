@@ -403,7 +403,7 @@ const ptProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteCardDescription": {
     message:
-      "Seus ambientes e todos os serviços, bancos de dados e Key Values deles são excluídos junto. Seus grupos de ambiente ficam sem atribuição. Esta ação não pode ser desfeita.",
+      "Seus ambientes e todos os serviços, bancos de dados, Key Values e grupos de sandbox não padrão deles são excluídos junto. Seus grupos de ambiente ficam sem atribuição. Esta ação não pode ser desfeita.",
     description: "Project settings page's danger-zone card description",
   },
   "projects.deleteCardButton": {
@@ -417,14 +417,14 @@ const ptProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteConfirmBody": {
     message:
-      "Seus ambientes e as configurações deles são excluídos. Seus grupos de ambiente ficam sem atribuição, não são excluídos.",
+      "Seus ambientes, as configurações deles e quaisquer grupos de sandbox não padrão neles são excluídos. Seus grupos de ambiente ficam sem atribuição, não são excluídos.",
     description: "Delete-project confirmation dialog body",
   },
   "projects.deleteConfirmBodyResources": {
     message:
-      "Excluir este projeto exclui todos os seus ambientes e os serviços, bancos de dados e Key Values deles: {resources}. Seus grupos de ambiente ficam sem atribuição, não são excluídos. Esta ação não pode ser desfeita.",
+      "Excluir este projeto exclui todos os seus ambientes e os serviços, bancos de dados e Key Values deles: {resources}, além de quaisquer grupos de sandbox não padrão neles. Seus grupos de ambiente ficam sem atribuição, não são excluídos. Esta ação não pode ser desfeita.",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542)",
+      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
   },
   "projects.deleteSuccess": {
     message: "Projeto “{name}” excluído.",

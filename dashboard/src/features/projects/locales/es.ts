@@ -404,7 +404,7 @@ const esProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteCardDescription": {
     message:
-      "Se eliminan sus entornos y todos sus servicios, bases de datos y almacenes Key Value. Sus grupos de entorno quedan sin asignar. Esta acción no se puede deshacer.",
+      "Se eliminan sus entornos y todos sus servicios, bases de datos, almacenes Key Value y grupos de sandbox no predeterminados. Sus grupos de entorno quedan sin asignar. Esta acción no se puede deshacer.",
     description: "Project settings page's danger-zone card description",
   },
   "projects.deleteCardButton": {
@@ -418,14 +418,14 @@ const esProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteConfirmBody": {
     message:
-      "Se eliminan sus entornos y su configuración. Sus grupos de entorno quedan sin asignar, no se eliminan.",
+      "Se eliminan sus entornos, su configuración y los grupos de sandbox no predeterminados que contengan. Sus grupos de entorno quedan sin asignar, no se eliminan.",
     description: "Delete-project confirmation dialog body",
   },
   "projects.deleteConfirmBodyResources": {
     message:
-      "Eliminar este proyecto elimina todos sus entornos y sus servicios, bases de datos y almacenes Key Value: {resources}. Sus grupos de entorno quedan sin asignar, no se eliminan. Esta acción no se puede deshacer.",
+      "Eliminar este proyecto elimina todos sus entornos y sus servicios, bases de datos y almacenes Key Value: {resources}, además de los grupos de sandbox no predeterminados que contengan. Sus grupos de entorno quedan sin asignar, no se eliminan. Esta acción no se puede deshacer.",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542)",
+      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
   },
   "projects.deleteSuccess": {
     message: "Proyecto “{name}” eliminado.",

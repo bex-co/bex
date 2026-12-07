@@ -392,7 +392,7 @@ const enProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteCardDescription": {
     message:
-      "Its environments and all of their services, databases, and key value stores are deleted with it. Its environment groups become unassigned. This action cannot be undone.",
+      "Its environments and all of their services, databases, key value stores, and non-default sandbox groups are deleted with it. Its environment groups become unassigned. This action cannot be undone.",
     description: "Project settings page's danger-zone card description",
   },
   "projects.deleteCardButton": {
@@ -406,14 +406,14 @@ const enProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteConfirmBody": {
     message:
-      "Its environments and their configuration are deleted. Its environment groups become unassigned, not deleted.",
+      "Its environments, their configuration, and any non-default sandbox groups in them are deleted. Its environment groups become unassigned, not deleted.",
     description: "Delete-project confirmation dialog body",
   },
   "projects.deleteConfirmBodyResources": {
     message:
-      "Deleting this project deletes all of its environments and their services, databases, and key value stores: {resources}. Its environment groups become unassigned, not deleted. This action cannot be undone.",
+      "Deleting this project deletes all of its environments and their services, databases, and key value stores: {resources}, plus any non-default sandbox groups in them. Its environment groups become unassigned, not deleted. This action cannot be undone.",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542)",
+      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
   },
   "projects.deleteSuccess": {
     message: 'Project "{name}" deleted.',

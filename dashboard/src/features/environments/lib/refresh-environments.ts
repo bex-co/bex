@@ -4,17 +4,20 @@ import {
   DatabasesDocument,
   EnvironmentsDocument,
   KeyValuesDocument,
+  SandboxGroupsDocument,
   ServicesDocument,
 } from "@/graphql/definitions";
 
 /**
  * The workspace lists an environment or project delete removes rows from: its
- * services, databases and key value stores go with it (w4/m264, w6/m290).
+ * services, databases, key value stores, and non-default sandbox groups go
+ * with it (w4/m264, w6/m290, w22/044).
  */
 export const DELETED_RESOURCE_QUERIES = [
   ServicesDocument,
   DatabasesDocument,
   KeyValuesDocument,
+  SandboxGroupsDocument,
 ];
 
 /**

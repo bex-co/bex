@@ -384,7 +384,7 @@ const koProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteCardDescription": {
     message:
-      "프로젝트의 환경과 그 안의 모든 서비스, 데이터베이스, Key Value 저장소가 함께 삭제됩니다. 프로젝트의 환경 그룹은 할당 해제됩니다. 이 작업은 되돌릴 수 없습니다.",
+      "프로젝트의 환경과 그 안의 모든 서비스, 데이터베이스, Key Value 저장소 및 기본이 아닌 샌드박스 그룹이 함께 삭제됩니다. 프로젝트의 환경 그룹은 할당 해제됩니다. 이 작업은 되돌릴 수 없습니다.",
     description: "Project settings page's danger-zone card description",
   },
   "projects.deleteCardButton": {
@@ -398,14 +398,14 @@ const koProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteConfirmBody": {
     message:
-      "프로젝트의 환경과 해당 구성이 삭제됩니다. 프로젝트의 환경 그룹은 삭제되지 않고 할당 해제됩니다.",
+      "프로젝트의 환경과 해당 구성, 그리고 그 안의 기본이 아닌 샌드박스 그룹이 삭제됩니다. 프로젝트의 환경 그룹은 삭제되지 않고 할당 해제됩니다.",
     description: "Delete-project confirmation dialog body",
   },
   "projects.deleteConfirmBodyResources": {
     message:
-      "이 프로젝트를 삭제하면 모든 환경과 그 안의 서비스, 데이터베이스, Key Value 저장소가 삭제됩니다: {resources}. 환경 그룹은 삭제되지 않고 할당 해제됩니다. 이 작업은 되돌릴 수 없습니다.",
+      "이 프로젝트를 삭제하면 모든 환경과 그 안의 서비스, 데이터베이스, Key Value 저장소({resources}) 및 기본이 아닌 샌드박스 그룹이 삭제됩니다. 환경 그룹은 삭제되지 않고 할당 해제됩니다. 이 작업은 되돌릴 수 없습니다.",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542)",
+      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
   },
   "projects.deleteSuccess": {
     message: '프로젝트 "{name}" 삭제 완료.',

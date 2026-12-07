@@ -394,7 +394,7 @@ const deProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteCardDescription": {
     message:
-      "Seine Umgebungen und alle zugehörigen Services, Datenbanken und Key-Value-Stores werden mit gelöscht. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet. Diese Aktion kann nicht rückgängig gemacht werden.",
+      "Seine Umgebungen und alle zugehörigen Services, Datenbanken, Key-Value-Stores und nicht standardmäßigen Sandbox-Gruppen werden mit gelöscht. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet. Diese Aktion kann nicht rückgängig gemacht werden.",
     description: "Project settings page's danger-zone card description",
   },
   "projects.deleteCardButton": {
@@ -408,14 +408,14 @@ const deProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteConfirmBody": {
     message:
-      "Seine Umgebungen und deren Konfiguration werden gelöscht. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet, aber nicht gelöscht.",
+      "Seine Umgebungen, deren Konfiguration und alle nicht standardmäßigen Sandbox-Gruppen darin werden gelöscht. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet, aber nicht gelöscht.",
     description: "Delete-project confirmation dialog body",
   },
   "projects.deleteConfirmBodyResources": {
     message:
-      "Beim Löschen dieses Projekts werden alle seine Umgebungen und deren Services, Datenbanken und Key-Value-Stores gelöscht: {resources}. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet, aber nicht gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
+      "Beim Löschen dieses Projekts werden alle seine Umgebungen und deren Services, Datenbanken und Key-Value-Stores gelöscht: {resources}, sowie alle nicht standardmäßigen Sandbox-Gruppen darin. Seine Umgebungsgruppen werden keinem Projekt mehr zugeordnet, aber nicht gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542)",
+      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
   },
   "projects.deleteSuccess": {
     message: "Projekt „{name}“ gelöscht.",

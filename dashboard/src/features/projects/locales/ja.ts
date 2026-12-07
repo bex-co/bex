@@ -384,7 +384,7 @@ const jaProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteCardDescription": {
     message:
-      "環境と、その中のすべてのサービス、データベース、Key Value ストアも一緒に削除されます。環境グループは未割り当てになります。この操作は元に戻せません。",
+      "環境と、その中のすべてのサービス、データベース、Key Value ストア、およびデフォルト以外のサンドボックスグループも一緒に削除されます。環境グループは未割り当てになります。この操作は元に戻せません。",
     description: "Project settings page's danger-zone card description",
   },
   "projects.deleteCardButton": {
@@ -398,14 +398,14 @@ const jaProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteConfirmBody": {
     message:
-      "環境とその構成が削除されます。環境グループは削除されず、未割り当てになります。",
+      "環境とその構成、および含まれるデフォルト以外のサンドボックスグループが削除されます。環境グループは削除されず、未割り当てになります。",
     description: "Delete-project confirmation dialog body",
   },
   "projects.deleteConfirmBodyResources": {
     message:
-      "このプロジェクトを削除すると、すべての環境と、その中のサービス、データベース、Key Value ストアが削除されます: {resources}。環境グループは削除されず、未割り当てになります。この操作は元に戻せません。",
+      "このプロジェクトを削除すると、すべての環境と、その中のサービス、データベース、Key Value ストア（{resources}）、およびデフォルト以外のサンドボックスグループが削除されます。環境グループは削除されず、未割り当てになります。この操作は元に戻せません。",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542)",
+      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
   },
   "projects.deleteSuccess": {
     message: "プロジェクト「{name}」を削除しました。",

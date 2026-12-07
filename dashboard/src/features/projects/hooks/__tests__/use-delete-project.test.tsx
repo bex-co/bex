@@ -6,6 +6,8 @@ import { ApolloProvider } from "@apollo/client/react";
 import { Observable } from "rxjs";
 import { toast } from "sonner";
 import { apolloCacheConfig } from "@/common/apollo/cache";
+import { DELETED_RESOURCE_QUERIES } from "@/features/environments/lib/refresh-environments";
+import { SandboxGroupsDocument } from "@/graphql/definitions";
 import { useDeleteProject } from "../use-delete-project";
 
 vi.mock("sonner", () => ({
@@ -67,5 +69,9 @@ describe("useDeleteProject refusals", () => {
     expect(await refusedToast("not allowed here", "FORBIDDEN")).toBe(
       "Not allowed here",
     );
+  });
+
+  it("refreshes sandbox groups after environment and project deletes (w22/044)", () => {
+    expect(DELETED_RESOURCE_QUERIES).toContain(SandboxGroupsDocument);
   });
 });

@@ -382,7 +382,7 @@ const zhProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteCardDescription": {
     message:
-      "项目下的环境及其中的服务、数据库和 Key Value 将一并删除。其环境组将变为未分组状态。此操作无法撤销。",
+      "项目下的环境及其中的服务、数据库、Key Value 和非默认沙箱组将一并删除。其环境组将变为未分组状态。此操作无法撤销。",
     description: "Project settings page's danger-zone card description",
   },
   "projects.deleteCardButton": {
@@ -396,14 +396,14 @@ const zhProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteConfirmBody": {
     message:
-      "项目下的环境及其配置将被删除。其环境组将变为未分组状态，不会被删除。",
+      "项目下的环境、其配置及其中所有非默认沙箱组将被删除。其环境组将变为未分组状态，不会被删除。",
     description: "Delete-project confirmation dialog body",
   },
   "projects.deleteConfirmBodyResources": {
     message:
-      "删除此项目会同时删除其所有环境及其中的服务、数据库和 Key Value：{resources}。其环境组将变为未分组状态，不会被删除。此操作无法撤销。",
+      "删除此项目会同时删除其所有环境及其中的服务、数据库和 Key Value：{resources}，以及其中所有非默认沙箱组。其环境组将变为未分组状态，不会被删除。此操作无法撤销。",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542)",
+      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
   },
   "projects.deleteSuccess": {
     message: "项目「{name}」已删除。",

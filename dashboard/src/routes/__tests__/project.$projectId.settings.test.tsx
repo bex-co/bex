@@ -272,7 +272,7 @@ describe("ProjectSettingsPage", () => {
     await user.click(screen.getByRole("button", { name: "Delete Project" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent(
-      "deletes all of its environments and their services, databases, and key value stores: web, orders-db, red-1.",
+      "deletes all of its environments and their services, databases, and key value stores: web, orders-db, red-1, plus any non-default sandbox groups in them.",
     );
     expect(dialog).toHaveTextContent("sudo delete project storefront");
   });

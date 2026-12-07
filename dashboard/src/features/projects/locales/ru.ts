@@ -414,7 +414,7 @@ const ruProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteCardDescription": {
     message:
-      "Вместе с ним удаляются его окружения и все их сервисы, базы данных и хранилища Key Value. Его группы окружения становятся неназначенными. Это действие нельзя отменить.",
+      "Вместе с ним удаляются его окружения и все их сервисы, базы данных, хранилища Key Value и не используемые по умолчанию группы песочниц. Его группы окружения становятся неназначенными. Это действие нельзя отменить.",
     description: "Project settings page's danger-zone card description",
   },
   "projects.deleteCardButton": {
@@ -428,14 +428,14 @@ const ruProjects: Record<string, TranslationEntry> = {
   },
   "projects.deleteConfirmBody": {
     message:
-      "Его окружения и их конфигурация будут удалены. Его группы окружения становятся неназначенными, но не удаляются.",
+      "Его окружения, их конфигурация и все не используемые по умолчанию группы песочниц в них будут удалены. Его группы окружения становятся неназначенными, но не удаляются.",
     description: "Delete-project confirmation dialog body",
   },
   "projects.deleteConfirmBodyResources": {
     message:
-      "Удаление этого проекта удалит все его окружения и их сервисы, базы данных и хранилища Key Value: {resources}. Его группы окружения станут неназначенными, но не будут удалены. Это действие нельзя отменить.",
+      "Удаление этого проекта удалит все его окружения и их сервисы, базы данных и хранилища Key Value: {resources}, а также все не используемые по умолчанию группы песочниц в них. Его группы окружения станут неназначенными, но не будут удалены. Это действие нельзя отменить.",
     description:
-      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542)",
+      "Delete-project confirmation body naming every service, database and key value store it deletes, as the environment delete does (w4/m264, w6/m290, w4/542, w22/044)",
   },
   "projects.deleteSuccess": {
     message: "Проект «{name}» удалён.",
