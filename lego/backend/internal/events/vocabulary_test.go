@@ -132,8 +132,9 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 		// projects.Service (SetServices/Delete) rather than by this feature's
 		// own REST/GraphQL/MCP surface — same "fans AuthorizeApp out, not
 		// itself a per-App verb" reasoning as the entries above.
-		"environments.ClearServiceEnvironmentLayer": "fans AuthorizeApp out over member Apps clearing the environment layer; not itself a per-App verb",
-		"environments.ClearMembersForProject":       "fans AuthorizeApp out over every child environment's member Apps; not itself a per-App verb",
+		"environments.ClearServiceEnvironmentLayer":                 "fans AuthorizeApp out over member Apps clearing the environment layer; not itself a per-App verb",
+		"environments.ClearMembersForProject":                       "fans AuthorizeApp out over every child environment's member Apps; not itself a per-App verb",
+		"environments.ClearMembersAndDeleteSandboxGroupsForProject": "fans AuthorizeApp out over every child environment's member Apps and deletes non-default sandbox groups (w22/044); not itself a per-App verb",
 		// w1/m33: the members verbs record member:/invite: targets on the
 		// WORKSPACE audit trail — kinds the per-SERVICE events feed can never
 		// join (there is no members feed); the workspace audit log is their

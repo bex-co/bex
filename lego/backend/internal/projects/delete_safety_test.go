@@ -250,6 +250,55 @@ func TestDeleteProjectEnforcesScopedAPIKeyCascadeGrants(t *testing.T) {
 			t.Fatalf("deleted svcs=%v ds=%v bds=%v", f.svcDel.deleted, f.dsDel.deleted, f.bdsDel.deleted)
 		}
 	})
+
+	t.Run("non-default sandbox group requires sandboxes.groups grant and cascades on Delete (w22/044)", func(t *testing.T) {
+		f := makeFixture(false, false, false, false)
+		cascadeEnv := &sandboxCascadeEnvIndex{
+			recordingEnvironmentIndex: f.envIdx,
+			sandboxGroups:             []string{"sbg-1"},
+		}
+		f.svc.Environments = cascadeEnv
+		f.svc.KeyGrants = keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+			return core.KeyGrantFromEntries([]string{"projects:read_write"}), nil
+		})
+		err := f.svc.Delete(apiKeyCtx("key-1"), "prj-1")
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode {
+			t.Fatalf("Delete project with sandbox group (projects only) = %v, want 403 %s", err, core.KeyPermissionDeniedCode)
+		}
+		if got, _ := coded.Params["required"].([]string); !slices.Equal(got, []string{string(core.KeySandboxesGroups)}) {
+			t.Fatalf("required = %v, want [%s]", got, core.KeySandboxesGroups)
+		}
+		if len(cascadeEnv.deletedProjects) != 0 {
+			t.Fatalf("refused delete ran sandbox-group cascade: %v", cascadeEnv.deletedProjects)
+		}
+
+		// With sandboxes:read_write, cascading Delete calls ClearMembersAndDeleteSandboxGroupsForProject.
+		f.svc.KeyGrants = keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+			return core.KeyGrantFromEntries([]string{"projects:read_write", "sandboxes:read_write"}), nil
+		})
+		if err := f.svc.Delete(apiKeyCtx("key-1"), "prj-1"); err != nil {
+			t.Fatalf("Delete project with sandbox group and matching grants = %v, want nil", err)
+		}
+		if !slices.Equal(cascadeEnv.deletedProjects, []string{"prj-1"}) {
+			t.Fatalf("deletedProjects = %v, want [prj-1]", cascadeEnv.deletedProjects)
+		}
+	})
+}
+
+type sandboxCascadeEnvIndex struct {
+	*recordingEnvironmentIndex
+	sandboxGroups   []string
+	deletedProjects []string
+}
+
+func (s *sandboxCascadeEnvIndex) ProjectSandboxGroups(context.Context, string) ([]string, error) {
+	return s.sandboxGroups, nil
+}
+
+func (s *sandboxCascadeEnvIndex) ClearMembersAndDeleteSandboxGroupsForProject(_ context.Context, projectID string) error {
+	s.deletedProjects = append(s.deletedProjects, projectID)
+	return nil
 }
 
 // TestDeleteIfEmptyRefusesDirectMembersAndBuildSources (w31/309):

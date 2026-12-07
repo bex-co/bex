@@ -141,12 +141,16 @@ func TestDeleteACLBearingAdminRefusalPrecedesAll409Checks(t *testing.T) {
 			assertForbiddenWithDeniedAudit("Developer DeleteIfEmpty of ACL env holding default sandbox group", dev.DeleteIfEmpty(ctx, prod.ID))
 			assertForbiddenWithDeniedAudit("Developer Delete of empty ACL env holding default sandbox group", dev.Delete(ctx, prod.ID))
 
-			// Admin now hits default_sandbox_group_not_deletable on both Delete and DeleteIfEmpty.
-			for name, fn := range map[string]func(context.Context, string) error{"Delete": admin.Delete, "DeleteIfEmpty": admin.DeleteIfEmpty} {
-				var c *core.CodedError
-				if err := fn(ctx, prod.ID); !errors.Is(err, core.ErrConflict) || !errors.As(err, &c) || c.Code != core.DefaultSandboxGroupNotDeletableCode {
-					t.Fatalf("Admin %s of ACL env holding default sandbox group = %v, want 409 %s", name, err, core.DefaultSandboxGroupNotDeletableCode)
-				}
+			// Admin now hits default_sandbox_group_not_deletable on cascading Delete,
+			// and ENVIRONMENT_NOT_EMPTY on REST DeleteIfEmpty (sandbox groups occupy
+			// an environment on REST, w22/044).
+			var c *core.CodedError
+			if err := admin.Delete(ctx, prod.ID); !errors.Is(err, core.ErrConflict) || !errors.As(err, &c) || c.Code != core.DefaultSandboxGroupNotDeletableCode {
+				t.Fatalf("Admin Delete of ACL env holding default sandbox group = %v, want 409 %s", err, core.DefaultSandboxGroupNotDeletableCode)
+			}
+			c = nil
+			if err := admin.DeleteIfEmpty(ctx, prod.ID); !errors.Is(err, core.ErrConflict) || !errors.As(err, &c) || c.Code != codeEnvironmentNotEmpty {
+				t.Fatalf("Admin DeleteIfEmpty of ACL env holding default sandbox group = %v, want 409 %s", err, codeEnvironmentNotEmpty)
 			}
 
 			// 4. ProjectMemberClearer.AuthorizeProjectEnvironmentDeletes refuses Developer with denied audit row.
@@ -285,6 +289,52 @@ func TestDeleteEnvironmentEnforcesScopedAPIKeyCascadeGrants(t *testing.T) {
 		}
 		if !slices.Equal(svcDel.deleted, []string{"web"}) || !slices.Equal(dsDel.deleted, []string{"pg:dpg-1", "kv:red-1"}) {
 			t.Fatalf("deleted services=%v datastores=%v", svcDel.deleted, dsDel.deleted)
+		}
+		if _, err := st.GetEnvironment(ctxAs("user-a"), envID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("environment still exists: %v", err)
+		}
+	})
+
+	t.Run("non-default sandbox group requires sandboxes.groups grant before deleting siblings (w22/044)", func(t *testing.T) {
+		st, svc, envID, _, dsDel, egs := setup(t, false, true, false, true)
+		groups := &fakeSandboxGroupIndex{}
+		def := groups.add("tea-a")
+		groups.setDefault(def)
+		other := groups.add("tea-a")
+		svc.SandboxGroups = groups
+		sbgDel := &recordingSandboxGroupDeleter{groups: groups}
+		svc.SandboxGroupDeleter = sbgDel
+		if _, err := svc.ChangeResources(ctxAs("user-a"), envID, []string{other}, true); err != nil {
+			t.Fatal(err)
+		}
+
+		// projects:read_write + postgres:read_write (missing sandboxes.groups)
+		// must fail preflight with 403 api_key_permission_denied BEFORE deleting
+		// the Postgres database or detaching the env group.
+		svc.KeyGrants = keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+			return core.KeyGrantFromEntries([]string{"projects:read_write", "postgres:read_write"}), nil
+		})
+		err := svc.Delete(apiKeyCtx("key-1"), envID)
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode {
+			t.Fatalf("Delete env with sandbox group (missing sandboxes.groups) = %v, want 403 %s", err, core.KeyPermissionDeniedCode)
+		}
+		if got, _ := coded.Params["required"].([]string); !slices.Equal(got, []string{string(core.KeySandboxesGroups)}) {
+			t.Fatalf("required = %v, want [%s]", got, core.KeySandboxesGroups)
+		}
+		if len(dsDel.deleted) != 0 || len(sbgDel.deleted) != 0 || egs.groups[0].EnvironmentID != id.EnvironmentStorageID(envID) {
+			t.Fatalf("refused delete mutated state: datastores=%v sandboxGroups=%v envGroup=%q", dsDel.deleted, sbgDel.deleted, egs.groups[0].EnvironmentID)
+		}
+
+		// Adding sandboxes:read_write lets the cascade delete Postgres, the sandbox group, and the environment.
+		svc.KeyGrants = keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+			return core.KeyGrantFromEntries([]string{"projects:read_write", "postgres:read_write", "sandboxes:read_write"}), nil
+		})
+		if err := svc.Delete(apiKeyCtx("key-1"), envID); err != nil {
+			t.Fatalf("Delete env with sandbox group and matching grants = %v, want nil", err)
+		}
+		if !slices.Equal(dsDel.deleted, []string{"pg:dpg-1"}) || !slices.Equal(sbgDel.deleted, []string{other}) {
+			t.Fatalf("deleted datastores=%v sandboxGroups=%v, want [pg:dpg-1] [%s]", dsDel.deleted, sbgDel.deleted, other)
 		}
 		if _, err := st.GetEnvironment(ctxAs("user-a"), envID); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("environment still exists: %v", err)

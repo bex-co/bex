@@ -18,10 +18,15 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -67,8 +72,34 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	staging, prod := environment(mine, "staging", "unprotected"), environment(mine, "production", "protected")
 	foreign := environment(theirs, "theirs", "unprotected")
 
-	// No sandbox is started, so the OpenSandbox endpoint only has to exist.
-	upstream := httptest.NewServer(http.NotFoundHandler())
+	// Stub OpenSandbox upstream that serves live sandboxes and records deletes
+	// so cascading environment/project deletes verify sandbox termination (w22/044).
+	var (
+		sbxMu         sync.Mutex
+		liveSandboxes = map[string]bool{}
+		terminated    []string
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sbxMu.Lock()
+		defer sbxMu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/sandboxes":
+			items := make([]map[string]any, 0, len(liveSandboxes))
+			for id := range liveSandboxes {
+				items = append(items, map[string]any{
+					"id": id, "status": map[string]any{"state": "Running"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/sandboxes/"):
+			id := strings.TrimPrefix(r.URL.Path, "/sandboxes/")
+			delete(liveSandboxes, id)
+			terminated = append(terminated, id)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	t.Cleanup(upstream.Close)
 	role := &placementRoleChecker{}
 	base := serverBase(t, st)
@@ -77,6 +108,7 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	handler, srv := serverWith(t, base, Deps{
 		WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st,
 		SandboxClient: sandbox.NewClient(upstream.URL), SandboxGroups: st,
+		SandboxKeys: staticSandboxKeyProvider("test-opensandbox-key"),
 	})
 	session := mcpSessionAs(t, srv, "client-1")
 
@@ -145,10 +177,12 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 	}
 
 	// A sibling lets staging go: a project's only environment cannot be
-	// deleted (w1/181). But staging holds the workspace's default group (rest,
-	// its first), so deleting it, or its project, is refused on every surface
-	// with Render's code, as Render's server refuses it (w22/030), and nothing
-	// changes.
+	// deleted (w1/181). Staging holds the workspace's default group (rest, its
+	// first) plus non-default groups (gql, mcp):
+	// - GraphQL and MCP cascading deletes refuse with 409 default_sandbox_group_not_deletable
+	//   before deleting anything (w22/030).
+	// - REST DELETE /v1/environments/{id} and /v1/projects/{id} count sandbox groups
+	//   as occupying resources and refuse with 409 ENVIRONMENT_NOT_EMPTY / PROJECT_NOT_EMPTY (w22/044).
 	stagingRow, err := st.GetEnvironment(ctx, ids.EnvironmentStorageID(staging))
 	if err != nil {
 		t.Fatal(err)
@@ -161,28 +195,118 @@ func TestSandboxGroupPlacementThroughTheComposedAPIPG(t *testing.T) {
 			msg: fmt.Sprintf("This %s contains the default sandbox group. Make another group the default first.", kind), params: map[string]any{"id": id}}
 	}
 	envRefusal, projectRefusal := containsDefault("environment", staging), containsDefault("project", stagingRow.ProjectID)
-	envRefusal.onREST(t, handler, http.MethodDelete, "/v1/environments/"+staging, "")
+	envOccupied := codedRefusal{
+		status: http.StatusConflict,
+		code:   "ENVIRONMENT_NOT_EMPTY",
+		msg:    "the environment still contains resources; move or delete them first, then delete it",
+		params: map[string]any{"id": staging},
+	}
+	projectOccupied := func(projectID string) codedRefusal {
+		return codedRefusal{
+			status: http.StatusConflict,
+			code:   "PROJECT_NOT_EMPTY",
+			msg:    "the project's environments still contain resources; move or delete them first, then delete the project",
+			params: map[string]any{"id": projectID},
+		}
+	}
+	envOccupied.onRenderREST(t, handler, http.MethodDelete, "/v1/environments/"+staging, "")
 	envRefusal.onGraphQL(t, handler, fmt.Sprintf(`mutation { deleteEnvironment(id: %q) }`, staging))
 	envRefusal.onMCP(t, session, "delete_environment", map[string]any{"id": staging})
-	projectRefusal.onREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
+	projectOccupied(stagingRow.ProjectID).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
 	projectRefusal.onGraphQL(t, handler, fmt.Sprintf(`mutation { deleteProject(id: %q) }`, stagingRow.ProjectID))
 	projectRefusal.onMCP(t, session, "delete_project", map[string]any{"id": stagingRow.ProjectID})
 	if got := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+restID, testToken, "").Body.Bytes()); got["environmentId"] != staging || got["isDefault"] != true {
 		t.Fatalf("the default group after the refusals = %v, want it still the default in %s", got, staging)
 	}
+	if got := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+gqlID, testToken, "").Body.Bytes()); got["environmentId"] != staging {
+		t.Fatalf("non-default sibling group after refused delete = %v, want it still in %s", got, staging)
+	}
 
-	// With another group the default, deleting staging keeps its groups and
-	// clears their field.
+	// Move the default to `plain` (outside every project). Bind one running
+	// sandbox to `restID` (in staging) and create a non-default group in
+	// `sibling` (the remaining environment of staging's project) with another
+	// running sandbox for the project-delete cascade check.
+	siblingEnv, err := st.CreateEnvironment(ctx, stagingRow.ProjectID, mine.ID, "sibling-project-cascade")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.SetDefaultSandboxGroup(ctx, mine.ID, plain["id"].(string)); err != nil {
 		t.Fatal(err)
 	}
-	if res := do(t, handler, http.MethodDelete, "/v1/environments/"+staging, testToken, ""); res.Code != http.StatusNoContent {
-		t.Fatalf("deleting staging with the default elsewhere = %d %s, want 204", res.Code, res.Body)
+	siblingGroup := decodeObject(t, do(t, handler, http.MethodPost, "/v1/sandbox-groups", testToken,
+		fmt.Sprintf(`{"ownerId":%q,"name":"sibling-group","environmentId":%q}`, mine.ID, ids.EnvironmentPublicID(siblingEnv.ID))).Body.Bytes())
+	siblingGroupID := siblingGroup["id"].(string)
+	stageSbxID, projSbxID := "sbx-stage000000000000000", "sbx-proj0000000000000000"
+	lease := time.Now().Add(time.Hour)
+	for _, bind := range []struct{ sbx, group string }{{stageSbxID, restID}, {projSbxID, siblingGroupID}} {
+		if err := st.WithSandboxAdmission(ctx, mine.ID, func(a store.SandboxAdmission) error {
+			return a.Bind(ctx, bind.sbx, bind.group, lease)
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	after := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+restID, testToken, "").Body.Bytes())
-	if v, present := after["environmentId"]; after["id"] != restID || !present || v != nil {
-		t.Fatalf("the group after its environment's delete = %v, want the same group with a null environmentId", after)
+	sbxMu.Lock()
+	liveSandboxes[stageSbxID] = true
+	liveSandboxes[projSbxID] = true
+	sbxMu.Unlock()
+
+	// REST DELETE /v1/environments/{staging} still refuses 409 ENVIRONMENT_NOT_EMPTY
+	// when only non-default sandbox groups remain, leaving groups and sandboxes intact (w22/044).
+	envOccupied.onRenderREST(t, handler, http.MethodDelete, "/v1/environments/"+staging, "")
+	projectOccupied(stagingRow.ProjectID).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
+	if got := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+restID, testToken, "").Body.Bytes()); got["environmentId"] != staging {
+		t.Fatalf("REST occupied refusal mutated non-default group = %v, want still in %s", got, staging)
 	}
+	sbxMu.Lock()
+	if len(terminated) != 0 {
+		t.Fatalf("REST occupied refusal terminated sandboxes: %v", terminated)
+	}
+	sbxMu.Unlock()
+
+	// GraphQL deleteEnvironment cascades to delete staging's non-default sandbox
+	// groups (404) and terminates their running sandboxes, matching Render (w22/044).
+	if out := gql(t, handler, fmt.Sprintf(`mutation { deleteEnvironment(id: %q) }`, staging)); out["deleteEnvironment"] != staging {
+		t.Fatalf("GraphQL deleteEnvironment = %v, want %s", out, staging)
+	}
+	for _, goneID := range []string{restID, gqlID, mcpID} {
+		if res := do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+goneID, testToken, ""); res.Code != http.StatusNotFound {
+			t.Fatalf("GET deleted group %s after deleteEnvironment = %d %s, want 404", goneID, res.Code, res.Body)
+		}
+	}
+	sbxMu.Lock()
+	if !slices.Equal(terminated, []string{stageSbxID}) {
+		t.Fatalf("terminated after deleteEnvironment = %v, want [%s]", terminated, stageSbxID)
+	}
+	sbxMu.Unlock()
+
+	// Project cascade (MCP delete_project on staging's project, which now holds
+	// only siblingGroupID in siblingEnv): REST refuses 409 PROJECT_NOT_EMPTY
+	// while the non-default group is present, and MCP delete_project deletes
+	// siblingGroupID and terminates its running sandbox, leaving the ungrouped
+	// default group intact.
+	projectOccupied(stagingRow.ProjectID).onRenderREST(t, handler, http.MethodDelete, "/v1/projects/"+stagingRow.ProjectID, "")
+	callTool[map[string]any](t, session, "delete_project", map[string]any{"id": stagingRow.ProjectID})
+	if res := do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+siblingGroupID, testToken, ""); res.Code != http.StatusNotFound {
+		t.Fatalf("GET deleted group %s after delete_project = %d %s, want 404", siblingGroupID, res.Code, res.Body)
+	}
+	sbxMu.Lock()
+	if !slices.Equal(terminated, []string{stageSbxID, projSbxID}) {
+		t.Fatalf("terminated after delete_project = %v, want [%s %s]", terminated, stageSbxID, projSbxID)
+	}
+	sbxMu.Unlock()
+	if got := decodeObject(t, do(t, handler, http.MethodGet, "/v1/sandbox-groups/"+plain["id"].(string), testToken, "").Body.Bytes()); got["isDefault"] != true {
+		t.Fatalf("ungrouped default group after cascades = %v, want it untouched", got)
+	}
+}
+
+type staticSandboxKeyProvider string
+
+func (k staticSandboxKeyProvider) WorkspaceKey(context.Context, string) (string, error) {
+	return string(k), nil
+}
+
+func (k staticSandboxKeyProvider) SandboxKeyLookup(context.Context, string) (string, bool, error) {
+	return string(k), true, nil
 }
 
 func mustGroups(t *testing.T, st *store.PGStore, workspace string) []store.SandboxGroup {

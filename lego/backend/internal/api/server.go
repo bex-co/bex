@@ -1299,6 +1299,9 @@ func NewServer(base *core.Base, d Deps) *Server {
 			_, err := environmentsSvc.ChangeResources(ctx, environmentID, []string{groupID}, add)
 			return err
 		}
+		// Environment and project deletes remove contained non-default sandbox
+		// groups through sandbox.Service.DeleteGroup (w22/044).
+		environmentsSvc.SandboxGroupDeleter = sandboxSvc
 	}
 	// Keep the agent-session lifecycle a genuine nil interface when OpenSandbox is
 	// off, so enabled() checks are honest instead of holding a typed-nil pointer.

@@ -636,12 +636,13 @@ func (s *Service) Rename(ctx context.Context, id, name string) (ProjectView, err
 	return s.view(ctx, p)
 }
 
-// Delete deletes the project's services and datastores (Render: "Deleting a
-// project deletes all of its associated environments and services", w4/m264,
-// w6/m290), clears inherited environment rules, then removes the project. The
-// store cascade removes child environments; env groups are detached. A project
-// whose environments hold the workspace's default sandbox group is refused
-// before anything is deleted, as Render refuses it (w22/030).
+// Delete deletes the project's services, datastores, and non-default sandbox
+// groups (Render: "Deleting a project deletes all of its associated
+// environments and services", w4/m264, w6/m290, w22/044), clears inherited
+// environment rules, then removes the project. The store cascade removes child
+// environments; env groups are detached. A project whose environments hold the
+// workspace's default sandbox group is refused before anything is deleted, as
+// Render refuses it (w22/030).
 func (s *Service) Delete(ctx context.Context, id string) error {
 	p, err := s.authorizedProject(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, id)
 	if err != nil {
@@ -675,6 +676,15 @@ type buildSourceLinkLister interface {
 // state refusals such as PROJECT_NOT_EMPTY (w31/493).
 type projectEnvironmentDeleteAuthorizer interface {
 	AuthorizeProjectEnvironmentDeletes(ctx context.Context, verb, projectID string) error
+}
+
+// projectSandboxGroupCascade is the optional capability on s.Environments
+// (*environments.ProjectMemberClearer satisfies it) that enumerates and
+// deletes non-default sandbox groups in a project's environments during a
+// cascading project delete (w22/044).
+type projectSandboxGroupCascade interface {
+	ProjectSandboxGroups(ctx context.Context, projectID string) ([]string, error)
+	ClearMembersAndDeleteSandboxGroupsForProject(ctx context.Context, projectID string) error
 }
 
 func (s *Service) authorizeProjectEnvironmentDeletes(ctx context.Context, verb, projectID string) error {
@@ -761,7 +771,7 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 	if err != nil {
 		return err
 	}
-	var doomed, doomedPostgres, doomedKeyValues, doomedBuildSources []string
+	var doomed, doomedPostgres, doomedKeyValues, doomedBuildSources, doomedSandboxGroups []string
 	if deleteServices {
 		if s.Services != nil {
 			byProject, err := s.Store.ListServicesForProjects(ctx, []string{p.ID})
@@ -779,9 +789,14 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		if doomedBuildSources, err = s.projectBuildSources(ctx, p.ID); err != nil {
 			return err
 		}
-		// Scoped API-key cascade preflight (w31/059): require the matching
-		// resource-family write grants before clearing memberships or deleting
-		// any child resource.
+		if cascade, ok := s.Environments.(projectSandboxGroupCascade); ok {
+			if doomedSandboxGroups, err = cascade.ProjectSandboxGroups(ctx, p.ID); err != nil {
+				return err
+			}
+		}
+		// Scoped API-key cascade preflight (w31/059, w22/044): require the
+		// matching resource-family write grants before clearing memberships or
+		// deleting any child resource.
 		var needed []core.KeyAction
 		if len(doomed) > 0 {
 			needed = append(needed, core.KeyServicesManage)
@@ -795,6 +810,9 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		if len(doomedBuildSources) > 0 {
 			needed = append(needed, core.KeyBuildSourcesManage)
 		}
+		if len(doomedSandboxGroups) > 0 {
+			needed = append(needed, core.KeySandboxesGroups)
+		}
 		if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
 			return err
 		}
@@ -807,8 +825,16 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 	if s.Environments != nil {
 		// Preflights every child environment's administrator gate and default
 		// sandbox group before the first write, so a refusal lands before any
-		// service is deleted.
-		if err := s.Environments.ClearMembersForProject(core.WithDeferredAllowedWriteAudit(ctx), p.ID); err != nil {
+		// service or sandbox group is deleted.
+		if deleteServices {
+			if cascade, ok := s.Environments.(projectSandboxGroupCascade); ok {
+				if err := cascade.ClearMembersAndDeleteSandboxGroupsForProject(ctx, p.ID); err != nil {
+					return err
+				}
+			} else if err := s.Environments.ClearMembersForProject(core.WithDeferredAllowedWriteAudit(ctx), p.ID); err != nil {
+				return err
+			}
+		} else if err := s.Environments.ClearMembersForProject(core.WithDeferredAllowedWriteAudit(ctx), p.ID); err != nil {
 			return err
 		}
 	}

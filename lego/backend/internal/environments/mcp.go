@@ -132,7 +132,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_environment",
 		Title:       "Delete environment",
-		Description: "Delete an environment and all of its services, databases and key-value stores, as Render's dashboard does (env groups are detached, not deleted). A project's only environment cannot be deleted (LAST_ENVIRONMENT): delete the project instead. Neither can one that contains the workspace's default sandbox group (default_sandbox_group_not_deletable): make another group the default first with set_default_sandbox_group. bex extension.",
+		Description: "Delete an environment and all of its services, databases, key-value stores, and non-default sandbox groups (terminating their sandboxes and deleting their imported images, snapshots, and credentials), as Render's dashboard does (env groups are detached, not deleted). A project's only environment cannot be deleted (LAST_ENVIRONMENT): delete the project instead. Neither can one that contains the workspace's default sandbox group (default_sandbox_group_not_deletable): make another group the default first with set_default_sandbox_group. bex extension.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in environmentIDArgs) (*mcp.CallToolResult, struct {
 		ID string `json:"id"`
 	}, error) {

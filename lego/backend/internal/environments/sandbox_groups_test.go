@@ -376,7 +376,7 @@ func TestDeletingWhatHoldsTheDefaultSandboxGroupIsRefused(t *testing.T) {
 		t.Fatalf("after the refusal staging = %+v, %v and the group is in %q; want both unchanged", got, err, groups.in(def))
 	}
 	refused((&ProjectMemberClearer{Service: svc}).ClearMembersForProject(ctx, "prj-1"), "project", "prj-1")
-	// REST's delete refuses an occupied environment first, then the group.
+	// REST's delete refuses an occupied environment (services or sandbox groups, w22/044).
 	var coded *core.CodedError
 	if err := svc.DeleteIfEmpty(ctx, staging); !errors.As(err, &coded) || coded.Code != codeEnvironmentNotEmpty {
 		t.Fatalf("REST delete of an occupied environment = %v, want %s first", err, codeEnvironmentNotEmpty)
@@ -384,7 +384,15 @@ func TestDeletingWhatHoldsTheDefaultSandboxGroupIsRefused(t *testing.T) {
 	if _, err := svc.SetServices(ctx, staging, nil); err != nil {
 		t.Fatal(err)
 	}
-	refused(svc.DeleteIfEmpty(ctx, staging), "environment", staging)
+	coded = nil
+	if err := svc.DeleteIfEmpty(ctx, staging); !errors.As(err, &coded) || coded.Code != codeEnvironmentNotEmpty {
+		t.Fatalf("REST delete of an environment holding only the default sandbox group = %v, want %s", err, codeEnvironmentNotEmpty)
+	}
+	// REST delete of an environment holding only a non-default sandbox group is also 409 ENVIRONMENT_NOT_EMPTY.
+	coded = nil
+	if err := svc.DeleteIfEmpty(ctx, production); !errors.As(err, &coded) || coded.Code != codeEnvironmentNotEmpty {
+		t.Fatalf("REST delete of an environment holding only a non-default sandbox group = %v, want %s", err, codeEnvironmentNotEmpty)
+	}
 
 	// The store refuses it again under the environment's lock, for a group
 	// made the default or moved in after the check: the same answer.
@@ -393,17 +401,180 @@ func TestDeletingWhatHoldsTheDefaultSandboxGroupIsRefused(t *testing.T) {
 	svc.Store = st
 
 	// With another group the default, staging goes and production, which now
-	// holds the default, is refused; a default in no environment refuses none.
+	// holds the default, is refused on cascading Delete and 409 occupied on REST;
+	// a default in no environment refuses none.
 	groups.setDefault(other)
 	if err := svc.Delete(ctx, staging); err != nil {
 		t.Fatalf("deleting an environment holding a group that is not the default = %v", err)
 	}
-	refused(svc.DeleteIfEmpty(ctx, production), "environment", production)
+	refused(svc.Delete(ctx, production), "environment", production)
+	coded = nil
+	if err := svc.DeleteIfEmpty(ctx, production); !errors.As(err, &coded) || coded.Code != codeEnvironmentNotEmpty {
+		t.Fatalf("REST delete of production holding default group = %v, want %s", err, codeEnvironmentNotEmpty)
+	}
 	if _, err := svc.ChangeResources(ctx, production, []string{other}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.DeleteIfEmpty(ctx, production); err != nil {
 		t.Fatalf("deleting production with the default in no environment = %v", err)
+	}
+}
+
+type recordingSandboxGroupDeleter struct {
+	groups     *fakeSandboxGroupIndex
+	deleted    []string
+	workspaces []string
+	failID     string
+	failErr    error
+}
+
+func (r *recordingSandboxGroupDeleter) DeleteGroup(ctx context.Context, id string) error {
+	if id == r.failID {
+		return r.failErr
+	}
+	if ws, ok := core.WorkspaceFrom(ctx); ok {
+		r.workspaces = append(r.workspaces, ws)
+	}
+	r.deleted = append(r.deleted, id)
+	if r.groups != nil {
+		r.groups.groups = slices.DeleteFunc(r.groups.groups, func(g store.SandboxGroup) bool { return g.ID == id })
+	}
+	return nil
+}
+
+// w22/044: Render live-probed 2026-12-06 — REST DELETE /v1/environments/{id}
+// returns 409 when only a non-default sandbox group is present (leaving the
+// group untouched), while cascading environment and project deletes delete
+// every non-default sandbox group in the target environment(s) via
+// sandbox.Service.DeleteGroup before clearing memberships, still refusing any
+// environment or project holding the workspace's default group before the first
+// delete.
+func TestDeletingEnvironmentOrProjectDeletesNonDefaultSandboxGroups(t *testing.T) {
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "stack"})
+	svc, _ := newServiceWithClient(st, sampleApp("web"))
+	svcDel := &recordingServiceDeleter{}
+	svc.Services = svcDel
+	envGroups := &fakeEnvGroupIndex{}
+	svc.EnvGroups = envGroups
+	groups := &fakeSandboxGroupIndex{}
+	svc.SandboxGroups = groups
+	sbgDel := &recordingSandboxGroupDeleter{groups: groups}
+	svc.SandboxGroupDeleter = sbgDel
+
+	ctx := ctxAs("user-a")
+	staging, err := svc.Create(ctx, "prj-1", "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	production, err := svc.Create(ctx, "prj-1", "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := groups.add("tea-a")
+	groups.setDefault(def)
+	sbgStage := groups.add("tea-a")
+	sbgProd := groups.add("tea-a")
+	sbgLoose := groups.add("tea-a")
+	if _, err := svc.ChangeResources(ctx, staging.ID, []string{sbgStage}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ChangeResources(ctx, production.ID, []string{sbgProd}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. REST DeleteIfEmpty and ProjectMemberClearer.EnvironmentsOccupied count
+	//    non-default sandbox groups as occupied resources and delete nothing.
+	var coded *core.CodedError
+	if err := svc.DeleteIfEmpty(ctx, staging.ID); !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != codeEnvironmentNotEmpty {
+		t.Fatalf("DeleteIfEmpty with non-default sandbox group = %v, want 409 %s", err, codeEnvironmentNotEmpty)
+	}
+	if len(sbgDel.deleted) != 0 || groups.in(sbgStage) != staging.ID {
+		t.Fatalf("DeleteIfEmpty mutated sandbox group: deleted=%v in=%q", sbgDel.deleted, groups.in(sbgStage))
+	}
+	clearer := &ProjectMemberClearer{Service: svc}
+	if occupied, err := clearer.EnvironmentsOccupied(ctx, "prj-1"); err != nil || !occupied {
+		t.Fatalf("EnvironmentsOccupied with only non-default sandbox groups = %v, %v; want true, nil", occupied, err)
+	}
+
+	// 2. If DeleteGroup fails, Delete leaves env groups, services, and the
+	//    environment row intact so a retry finds them.
+	if _, err := svc.SetServices(ctx, staging.ID, []string{"web"}); err != nil {
+		t.Fatal(err)
+	}
+	envGroups.groups = append(envGroups.groups, envgroups.EnvGroupView{
+		ID: "evg-1", OwnerID: "tea-a", EnvironmentID: ids.EnvironmentStorageID(staging.ID),
+	})
+	sbgDel.failID = sbgStage
+	sbgDel.failErr = errors.New("sandbox delete failed")
+	if err := svc.Delete(ctx, staging.ID); err == nil {
+		t.Fatal("Delete succeeded despite sandbox group delete failure")
+	}
+	if len(svcDel.deleted) != 0 || envGroups.groups[0].EnvironmentID != ids.EnvironmentStorageID(staging.ID) {
+		t.Fatalf("failed sandbox group delete mutated siblings: services=%v envGroup=%q", svcDel.deleted, envGroups.groups[0].EnvironmentID)
+	}
+	if _, err := st.GetEnvironment(ctx, ids.EnvironmentStorageID(staging.ID)); err != nil {
+		t.Fatalf("failed sandbox group delete removed environment: %v", err)
+	}
+
+	// 3. A group concurrently made default maps to Render's environment refusal.
+	sbgDel.failErr = core.NewConflictError(core.DefaultSandboxGroupNotDeletableCode, "default group", nil)
+	err = svc.Delete(ctx, staging.ID)
+	coded = nil
+	if !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != core.DefaultSandboxGroupNotDeletableCode ||
+		coded.Error() != "This environment contains the default sandbox group. Make another group the default first." {
+		t.Fatalf("concurrent default group refusal = %v, want environment default refusal", err)
+	}
+	sbgDel.failID, sbgDel.failErr = "", nil
+
+	// 4. Cascading environment Delete deletes staging's non-default group with
+	//    workspace scope and leaves production's and loose groups untouched.
+	if err := svc.Delete(ctx, staging.ID); err != nil {
+		t.Fatalf("Delete staging = %v", err)
+	}
+	if !slices.Equal(sbgDel.deleted, []string{sbgStage}) || !slices.Equal(sbgDel.workspaces, []string{"tea-a"}) {
+		t.Fatalf("deleted=%v workspaces=%v, want [%s] [tea-a]", sbgDel.deleted, sbgDel.workspaces, sbgStage)
+	}
+	if groups.in(sbgProd) != production.ID || groups.in(sbgLoose) != "" || groups.in(def) != "" {
+		t.Fatalf("other groups affected: prod=%q loose=%q def=%q", groups.in(sbgProd), groups.in(sbgLoose), groups.in(def))
+	}
+
+	// 5. Project cascade refuses if another environment holds the default group
+	//    without deleting any non-default group first.
+	qa, err := svc.Create(ctx, "prj-1", "qa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ChangeResources(ctx, qa.ID, []string{def}, true); err != nil {
+		t.Fatal(err)
+	}
+	sbgDel.deleted = nil
+	err = clearer.ClearMembersAndDeleteSandboxGroupsForProject(ctx, "prj-1")
+	coded = nil
+	if !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != core.DefaultSandboxGroupNotDeletableCode {
+		t.Fatalf("project cascade with default group = %v, want 409 %s", err, core.DefaultSandboxGroupNotDeletableCode)
+	}
+	if len(sbgDel.deleted) != 0 || groups.in(sbgProd) != production.ID {
+		t.Fatalf("refused project cascade deleted non-default group: deleted=%v", sbgDel.deleted)
+	}
+
+	// 6. Once the default group leaves the project, project cascade deletes
+	//    every non-default sandbox group across its environments.
+	if _, err := svc.ChangeResources(ctx, qa.ID, []string{def}, false); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := clearer.ProjectSandboxGroups(ctx, "prj-1")
+	if err != nil || !slices.Equal(listed, []string{sbgProd}) {
+		t.Fatalf("ProjectSandboxGroups = %v, %v; want [%s], nil", listed, err, sbgProd)
+	}
+	if err := clearer.ClearMembersAndDeleteSandboxGroupsForProject(ctx, "prj-1"); err != nil {
+		t.Fatalf("ClearMembersAndDeleteSandboxGroupsForProject = %v", err)
+	}
+	if !slices.Equal(sbgDel.deleted, []string{sbgProd}) {
+		t.Fatalf("project cascade deleted = %v, want [%s]", sbgDel.deleted, sbgProd)
+	}
+	if occupied, err := clearer.EnvironmentsOccupied(ctx, "prj-1"); err != nil || occupied {
+		t.Fatalf("EnvironmentsOccupied after deleting groups = %v, %v; want false, nil", occupied, err)
 	}
 }
 

@@ -144,6 +144,15 @@ type SandboxGroupIndex interface {
 	SetSandboxGroupEnvironment(ctx context.Context, workspaceID, id, from, to string) (string, error)
 }
 
+// SandboxGroupDeleter is the narrow contract environments needs from the
+// sandbox feature to delete non-default sandbox groups when an environment or
+// project is deleted (w22/044): authorization, marking deleting, terminating
+// sandboxes, and deleting imported images, snapshots, and credentials.
+// *sandbox.Service satisfies it structurally.
+type SandboxGroupDeleter interface {
+	DeleteGroup(ctx context.Context, id string) error
+}
+
 // Service is the environments feature service. Store nil =>
 // ErrEnvironmentsUnavailable. Databases/KeyValues nil => the corresponding
 // *Ids field resolves empty, SetDatabases/SetKeyValues report
@@ -171,6 +180,11 @@ type Service struct {
 	// detached: Render lists them apart from services.
 	PostgresDeleter core.PostgresDeleter
 	KeyValueDeleter core.KeyValueDeleter
+	// SandboxGroupDeleter deletes the environment's non-default sandbox groups
+	// with it, as Render's dashboard deletes them (w22/044). nil keeps the
+	// former detach-only behavior (test fakes). The default group is always
+	// refused before any deletion (w22/030).
+	SandboxGroupDeleter SandboxGroupDeleter
 	// MaxGroupings is the workspace's durable grouping quota
 	// (BEX_MAX_BLUEPRINT_GROUPINGS, default 1000) — the same abuse bound the
 	// Blueprint apply loop enforces, applied to DIRECT environment creates too
@@ -1138,14 +1152,39 @@ func (s *Service) clearServiceEnvironmentLayer(ctx context.Context, serviceNames
 
 // ClearMembersForProject clears the environment-projected layer from every
 // member (App, Database, KeyValue, environment group) of every environment
-// under projectID — the seam projects.Service.Delete uses BEFORE the project
-// row is deleted, while the environment rows this needs to enumerate still
-// exist. The DB cascade (environments.project_id ON DELETE CASCADE, then
+// under projectID — the seam projects.Service.DeleteIfEmpty uses BEFORE the
+// project row is deleted, while the environment rows this needs to enumerate
+// still exist. The DB cascade (environments.project_id ON DELETE CASCADE, then
 // apps.environment_id ON DELETE SET NULL transitively) already leaves the
 // store rows consistent on its own; only the k8s CRs need this explicit
 // fan-out.
 func (c *ProjectMemberClearer) ClearMembersForProject(ctx context.Context, projectID string) error {
-	return c.clearMembersForProject(ctx, projectID)
+	return c.clearProjectMembers(ctx, projectID, false)
+}
+
+// ProjectSandboxGroups lists the non-default sandbox group IDs placed in any
+// environment of projectID when SandboxGroupDeleter is wired, for
+// projects.Service.Delete's scoped API-key cascade preflight (w22/044).
+func (c *ProjectMemberClearer) ProjectSandboxGroups(ctx context.Context, projectID string) ([]string, error) {
+	if c.Store == nil || c.SandboxGroups == nil || c.SandboxGroupDeleter == nil {
+		return nil, nil
+	}
+	envs, err := c.Store.ListEnvironments(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	_, nonDefault, err := c.sandboxGroupsIn(ctx, envs...)
+	return nonDefault, err
+}
+
+// ClearMembersAndDeleteSandboxGroupsForProject preflights ACL-bearing
+// environments and the default sandbox group refusal across projectID's
+// environments, deletes any non-default sandbox groups in them through
+// SandboxGroupDeleter (w22/044), and then clears environment memberships.
+// Plain (non-deferred) ctx is passed in so each DeleteGroup records its own
+// audit/authz while ACL checks and member clears defer allowed writes.
+func (c *ProjectMemberClearer) ClearMembersAndDeleteSandboxGroupsForProject(ctx context.Context, projectID string) error {
+	return c.clearProjectMembers(ctx, projectID, true)
 }
 
 // AuthorizeProjectEnvironmentDeletes checks the uncached administrator gate
@@ -1170,9 +1209,9 @@ func (c *ProjectMemberClearer) AuthorizeProjectEnvironmentDeletes(ctx context.Co
 }
 
 // EnvironmentsOccupied reports whether any environment under projectID holds a
-// resource — Render's precondition for deleting a project (w8/188). It reads
-// membership only; the caller (the REST delete) has already authorized the
-// project.
+// resource (including sandbox groups, w22/044) — Render's precondition for
+// deleting a project (w8/188). It reads membership only; the caller (the REST
+// delete) has already authorized the project.
 func (c *ProjectMemberClearer) EnvironmentsOccupied(ctx context.Context, projectID string) (bool, error) {
 	if c.Store == nil {
 		return false, nil
@@ -1190,10 +1229,18 @@ func (c *ProjectMemberClearer) EnvironmentsOccupied(ctx context.Context, project
 			return true, nil
 		}
 	}
-	return false, nil
+	hasDefault, nonDefault, err := c.sandboxGroupsIn(ctx, envs...)
+	if err != nil {
+		return false, err
+	}
+	return hasDefault || len(nonDefault) > 0, nil
 }
 
 func (s *Service) clearMembersForProject(ctx context.Context, projectID string) error {
+	return s.clearProjectMembers(ctx, projectID, false)
+}
+
+func (s *Service) clearProjectMembers(ctx context.Context, projectID string, deleteSandboxGroups bool) error {
 	if s.Store == nil {
 		return nil
 	}
@@ -1201,35 +1248,46 @@ func (s *Service) clearMembersForProject(ctx context.Context, projectID string) 
 	if err != nil {
 		return err
 	}
+	deferred := core.WithDeferredAllowedWriteAudit(ctx)
 	// Refuse the whole cascade before its first write when any child already
 	// requires permission the caller lacks, or holds the workspace's default
 	// sandbox group (w22/030). Cleanup still rechecks permission because
 	// authorization can change after this preflight, and the store refuses the
 	// default group again under the environments' locks.
 	for _, e := range envs {
-		if err := s.authorizeACLBearingMutation(ctx, e); err != nil {
+		if err := s.authorizeACLBearingMutation(deferred, e); err != nil {
 			return err
 		}
 	}
-	if err := s.refuseDefaultSandboxGroup(ctx, "project", projectID, envs...); err != nil {
+	hasDefault, nonDefault, err := s.sandboxGroupsIn(ctx, envs...)
+	if err != nil {
 		return err
+	}
+	if hasDefault {
+		return core.ContainsDefaultSandboxGroup("project", projectID)
+	}
+	if deleteSandboxGroups && len(nonDefault) > 0 && s.SandboxGroupDeleter != nil {
+		if err := s.deleteSandboxGroups(ctx, envs[0].TenantID, "project", projectID, nonDefault); err != nil {
+			return err
+		}
 	}
 	// Datastores keep the project here: the project's delete deletes them,
 	// or takes them out of it, next.
 	for _, e := range envs {
-		if err := s.clearEnvironmentMembers(ctx, e, false); err != nil {
+		if err := s.clearEnvironmentMembers(deferred, e, false); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Delete deletes the environment's services and datastores (Render: "Deleting
-// an environment deletes all of its associated services", w4/m264, w6/m290),
-// then clears the remaining members' environment membership and inherited
-// rules before removing the environment. Env groups are detached, not deleted.
-// An environment holding the workspace's default sandbox group is refused
-// before anything is deleted, as Render refuses it (w22/030).
+// Delete deletes the environment's services, datastores, and non-default
+// sandbox groups (Render: "Deleting an environment deletes all of its
+// associated services", w4/m264, w6/m290, w22/044), then clears the remaining
+// members' environment membership and inherited rules before removing the
+// environment. Env groups are detached, not deleted. An environment holding
+// the workspace's default sandbox group is refused before anything is deleted,
+// as Render refuses it (w22/030).
 func (s *Service) Delete(ctx context.Context, id string) error {
 	ctx, e, err := s.authorizedForDelete(ctx, "environments.Delete", id)
 	if err != nil {
@@ -1278,7 +1336,8 @@ func (s *Service) authorizedForDelete(ctx context.Context, verb, id string) (con
 }
 
 func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, deleteServices bool) error {
-	var doomed, doomedPostgres, doomedKeyValues []string
+	var doomed, doomedPostgres, doomedKeyValues, doomedSandboxGroups []string
+	var hasDefaultSandboxGroup bool
 	if deleteServices {
 		var err error
 		if s.Services != nil {
@@ -1296,9 +1355,20 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 				return err
 			}
 		}
-		// Scoped API-key cascade preflight (w31/059): a projects:read_write-only
-		// key may delete an empty environment, never cascade-delete services or
-		// datastores without the matching resource-family write grants.
+		if s.SandboxGroups != nil {
+			var nonDefault []string
+			hasDefaultSandboxGroup, nonDefault, err = s.sandboxGroupsIn(ctx, e)
+			if err != nil {
+				return err
+			}
+			if s.SandboxGroupDeleter != nil {
+				doomedSandboxGroups = nonDefault
+			}
+		}
+		// Scoped API-key cascade preflight (w31/059, w22/044): a
+		// projects:read_write-only key may delete an empty environment, never
+		// cascade-delete services, datastores, or sandbox groups without the
+		// matching resource-family write grants.
 		var needed []core.KeyAction
 		if len(doomed) > 0 {
 			needed = append(needed, core.KeyServicesManage)
@@ -1309,22 +1379,35 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 		if len(doomedKeyValues) > 0 {
 			needed = append(needed, core.KeyKeyValueManage)
 		}
+		if len(doomedSandboxGroups) > 0 {
+			needed = append(needed, core.KeySandboxesGroups)
+		}
 		if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
 			return err
 		}
+	} else {
+		var err error
+		hasDefaultSandboxGroup, _, err = s.sandboxGroupsIn(ctx, e)
+		if err != nil {
+			return err
+		}
 	}
-	if err := s.refuseDefaultSandboxGroup(ctx, "environment", ids.EnvironmentPublicID(e.ID), e); err != nil {
-		return err
+	if hasDefaultSandboxGroup {
+		return core.ContainsDefaultSandboxGroup("environment", ids.EnvironmentPublicID(e.ID))
 	}
 	if deleteServices {
 		// The administrator gate is re-checked ahead of the first irreversible
 		// delete (TOCTOU defense in depth alongside authorizedForDelete).
-		// Datastores go before the membership clear: a failed delete leaves
-		// them in the environment, so a retry still finds them.
+		// Datastores and non-default sandbox groups go before the membership
+		// clear: a failed delete leaves them in the environment, so a retry
+		// still finds them.
 		if err := s.authorizeACLBearingMutation(core.WithDeferredAllowedWriteAudit(ctx), e); err != nil {
 			return err
 		}
 		if err := s.deleteDatastores(ctx, doomedPostgres, doomedKeyValues); err != nil {
+			return err
+		}
+		if err := s.deleteSandboxGroups(ctx, e.TenantID, "environment", ids.EnvironmentPublicID(e.ID), doomedSandboxGroups); err != nil {
 			return err
 		}
 	}
@@ -1359,25 +1442,69 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 	return nil
 }
 
-// refuseDefaultSandboxGroup refuses deleting the environment or project (kind,
-// id) whose environments envs hold the workspace's default sandbox group, as
-// Render's server does: its dashboard reads `default_sandbox_group_not_deletable`
-// from the refused deleteEnvironment and deleteProject (w22/030). It runs
-// before the delete's first write, so nothing else in it is deleted either.
-func (s *Service) refuseDefaultSandboxGroup(ctx context.Context, kind, id string, envs ...store.Environment) error {
+// sandboxGroupsIn lists the sandbox groups currently placed in any of envs,
+// reporting whether any is the workspace's default group and returning the
+// non-default group ids in store order.
+func (s *Service) sandboxGroupsIn(ctx context.Context, envs ...store.Environment) (hasDefault bool, nonDefault []string, err error) {
 	if s.SandboxGroups == nil || len(envs) == 0 {
-		return nil
+		return false, nil, nil
 	}
 	groups, err := s.SandboxGroups.SandboxGroups(ctx, envs[0].TenantID)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	for _, g := range groups {
-		if g.IsDefault && slices.ContainsFunc(envs, func(e store.Environment) bool { return e.ID == g.EnvironmentID }) {
-			return core.ContainsDefaultSandboxGroup(kind, id)
+		if !slices.ContainsFunc(envs, func(e store.Environment) bool { return e.ID == g.EnvironmentID }) {
+			continue
+		}
+		if g.IsDefault {
+			hasDefault = true
+		} else {
+			nonDefault = append(nonDefault, g.ID)
 		}
 	}
+	return hasDefault, nonDefault, nil
+}
+
+// deleteSandboxGroups deletes the enumerated non-default sandbox groups
+// through SandboxGroupDeleter (sandbox.Service.DeleteGroup), as Render's
+// environment and project deletes do (w22/044). A group concurrently deleted
+// is ignored; one concurrently made default maps to Render's environment or
+// project refusal.
+func (s *Service) deleteSandboxGroups(ctx context.Context, workspaceID, kind, id string, groupIDs []string) error {
+	if len(groupIDs) == 0 || s.SandboxGroupDeleter == nil {
+		return nil
+	}
+	if err := s.RequireMissingKeyGrants(ctx, core.KeySandboxesGroups); err != nil {
+		return err
+	}
+	wsCtx := core.WithWorkspace(ctx, workspaceID)
+	for _, groupID := range groupIDs {
+		err := s.SandboxGroupDeleter.DeleteGroup(wsCtx, groupID)
+		if err == nil || errors.Is(err, core.ErrNotFound) {
+			continue
+		}
+		var coded *core.CodedError
+		if errors.As(err, &coded) && coded.Code == core.DefaultSandboxGroupNotDeletableCode {
+			return core.ContainsDefaultSandboxGroup(kind, id)
+		}
+		return err
+	}
 	return nil
+}
+
+// environmentOccupied reports whether e holds any resource — including sandbox
+// groups, which Render's environment view does not list but Render's REST
+// DELETE /v1/environments/{id} refuses as occupied (w22/044).
+func (s *Service) environmentOccupied(ctx context.Context, e store.Environment, v EnvironmentView) (bool, error) {
+	if EnvironmentOccupied(v) {
+		return true, nil
+	}
+	hasDefault, nonDefault, err := s.sandboxGroupsIn(ctx, e)
+	if err != nil {
+		return false, err
+	}
+	return hasDefault || len(nonDefault) > 0, nil
 }
 
 func listEnvironmentMemberIDs(ctx context.Context, idx resourceIndex, e store.Environment) ([]string, error) {
@@ -1435,7 +1562,11 @@ func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if EnvironmentOccupied(v) {
+	occupied, err := s.environmentOccupied(ctx, e, v)
+	if err != nil {
+		return err
+	}
+	if occupied {
 		return NotEmptyError("environment", v.ID)
 	}
 	if err := s.deleteEnvironment(ctx, e, false); err != nil {
