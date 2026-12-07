@@ -155,6 +155,14 @@ func (s *Service) stageIPAllowList(ctx context.Context, a *appv1alpha1.App, entr
 	}
 	next := a.Spec // SetIPAllowListEntries assigns fresh slices, so a's are untouched
 	next.SetIPAllowListEntries(saved)
+	// In a protected environment only an Admin changes a service's inbound IP
+	// rules (render.com/docs/inbound-ip-rules, w6/m815). Re-sending the rules
+	// a read returned changes nothing and stays open.
+	if !slices.Equal(serviceAllowList(a.Spec), serviceAllowList(next)) {
+		if err := s.requireUnprotected(ctx, a, core.VerbChangeAccessControl); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.requireServiceInboundRules(ctx, a.Labels[core.LabelTenant], next, a); err != nil {
 		return nil, err
 	}

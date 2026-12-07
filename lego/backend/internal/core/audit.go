@@ -362,9 +362,9 @@ const (
 	AuditVerbSetIdleTTL                     = "apps.SetIdleTTL"
 	AuditVerbSetDisplayName                 = "apps.SetDisplayName"
 	// AuditVerbSetIPAllowList is the inbound-rules verb. apps.SetIPAllowList
-	// itself still records it at authorize time (it validates first); a
-	// Blueprint sync or deploy that changes the rules records it once its patch
-	// lands (w9/092).
+	// records it once its patch lands (after the protected-environment Admin
+	// guard and plan checks, w6/m815); a Blueprint sync or deploy that changes
+	// the rules records it once its patch lands too (w9/092).
 	AuditVerbSetIPAllowList       = "apps.SetIPAllowList"
 	AuditVerbRegenerateDeployHook = "deploys.RegenerateDeployHook"
 	// The environment write verbs (w4/m122). They share one authorize point

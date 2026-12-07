@@ -933,3 +933,84 @@ func TestDeleteIfEmptyNeverDeletesServices(t *testing.T) {
 		t.Fatalf("REST delete removed services: %v", del.deleted)
 	}
 }
+
+// TestRenameProtectedEnvironmentNeedsAnAdmin (w6/m815): Render's team-members
+// table grants Developers "Modify/delete environments" in non-protected
+// environments only. Renaming a protected environment via Rename or Update
+// requires a workspace Admin and answers PROTECTED_ENVIRONMENT_ADMIN_REQUIRED,
+// leaving the name unchanged and recording a can_manage denial. Re-sending the
+// current name stays can_create (w9/106), and unprotected environments stay
+// renameable by Developers.
+func TestRenameProtectedEnvironmentNeedsAnAdmin(t *testing.T) {
+	isAdminOnly := func(err error, envID string) bool {
+		var coded *core.CodedError
+		return errors.As(err, &coded) && coded.Code == core.ProtectedPlacementCode &&
+			errors.Is(err, core.ErrForbidden) && coded.Params["environmentId"] == envID
+	}
+
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	admin := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st}
+	ctx := ctxAs("user-a")
+
+	prod, err := admin.CreateWithACL(ctx, CreateEnvironmentRequest{
+		ProjectID:       "prj-1",
+		Name:            "production",
+		ProtectedStatus: ProtectedStatusProtected,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging, err := admin.CreateWithACL(ctx, CreateEnvironmentRequest{
+		ProjectID:               "prj-1",
+		Name:                    "staging",
+		ProtectedStatus:         ProtectedStatusUnprotected,
+		NetworkIsolationEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	audit := &recordingSink{}
+	dev := &Service{Base: &core.Base{Authz: developerChecker{}, Audit: audit}, Store: st}
+
+	// Developer changing a protected environment's name is refused on both verbs.
+	if _, err := dev.Rename(ctx, prod.ID, "prod-renamed"); !isAdminOnly(err, prod.ID) {
+		t.Fatalf("Rename(protected) as developer = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED for %s", err, prod.ID)
+	}
+	newName := "prod-renamed"
+	if _, err := dev.Update(ctx, prod.ID, EnvironmentPatch{Name: &newName}); !isAdminOnly(err, prod.ID) {
+		t.Fatalf("Update(protected rename) as developer = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED for %s", err, prod.ID)
+	}
+	if got, _ := st.GetEnvironment(ctx, prod.ID); got.Name != "production" {
+		t.Fatalf("refused rename changed name to %q", got.Name)
+	}
+	if len(audit.events) != 2 || audit.events[0].Outcome != core.AuditDenied || audit.events[0].Relation != core.RelCanManage ||
+		audit.events[1].Outcome != core.AuditDenied || audit.events[1].Relation != core.RelCanManage {
+		t.Fatalf("audit = %+v, want two can_manage denials", audit.events)
+	}
+
+	// Re-sending the current name of a protected environment stays open (w9/106).
+	sameName := "production"
+	if _, err := dev.Rename(ctx, prod.ID, sameName); err != nil {
+		t.Fatalf("Rename(protected same name) as developer: %v", err)
+	}
+	if _, err := dev.Update(ctx, prod.ID, EnvironmentPatch{Name: &sameName}); err != nil {
+		t.Fatalf("Update(protected same name) as developer: %v", err)
+	}
+
+	// Unprotected environment (even isolated) stays renameable by a Developer.
+	stagingNew := "staging-2"
+	if got, err := dev.Update(ctx, staging.ID, EnvironmentPatch{Name: &stagingNew}); err != nil || got.Name != stagingNew {
+		t.Fatalf("Update(unprotected rename) as developer = (%+v, %v), want %q", got, err, stagingNew)
+	}
+
+	// Admin can rename the protected environment on both verbs.
+	if got, err := admin.Rename(ctx, prod.ID, "prod-v2"); err != nil || got.Name != "prod-v2" {
+		t.Fatalf("Rename(protected) as admin = (%+v, %v), want prod-v2", got, err)
+	}
+	prodV3 := "prod-v3"
+	if got, err := admin.Update(ctx, prod.ID, EnvironmentPatch{Name: &prodV3}); err != nil || got.Name != prodV3 {
+		t.Fatalf("Update(protected rename) as admin = (%+v, %v), want prod-v3", got, err)
+	}
+}

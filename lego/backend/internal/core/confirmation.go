@@ -74,12 +74,14 @@ func EnvironmentProtected(ctx context.Context, store EnvironmentProtectionStore,
 // deploys, rollbacks, settings, queries — is open to anyone who may do it elsewhere, and no verb asks for a
 // typed phrase (w8/187; the phrase gate of w4/m126 and w4/m127 is retired).
 // The dashboard may still confirm in its own UI. Viewing a datastore's
-// credentials, changing its inbound IP rules and viewing or changing an
-// environment group's variables joined in w4/m594 (the Verb constants below).
+// credentials, changing a service's or datastore's inbound IP rules, viewing
+// or changing an environment group's variables and modifying a protected
+// environment itself joined in w4/m594 and w6/m815 (the Verb constants below).
 func ProtectedVerbRestricted(verb string) bool {
 	switch verb {
 	case "create", "move", "delete", "suspend", "resume", "shell",
-		VerbToggleMaintenanceMode, VerbViewCredentials, VerbChangeAccessControl, VerbEnvironmentVariables:
+		VerbToggleMaintenanceMode, VerbViewCredentials, VerbChangeAccessControl, VerbEnvironmentVariables,
+		VerbModifyEnvironment:
 		return true
 	}
 	return false
@@ -101,11 +103,15 @@ const (
 	// password.
 	VerbViewCredentials = "view credentials"
 	// VerbChangeAccessControl changes the inbound IP rules in effect on a
-	// Postgres's or Key Value's external endpoint.
+	// web service, static site, Postgres or Key Value instance (w4/m594,
+	// w6/m815).
 	VerbChangeAccessControl = "change access control"
 	// VerbEnvironmentVariables reveals or changes an environment group's
 	// variables or secret files, or which services receive them.
 	VerbEnvironmentVariables = "view or change environment variables"
+	// VerbModifyEnvironment modifies a protected environment itself (renaming
+	// it, render.com/docs/team-members "Modify/delete environments", w6/m815).
+	VerbModifyEnvironment = "modify a protected environment"
 )
 
 // ProtectedPlacementCode is the 403 a non-Admin receives for every restricted
@@ -163,21 +169,24 @@ func RequireEnvironmentAdmin(ctx context.Context, store EnvironmentProtectionSto
 // parsing the message.
 func ProtectedAdminRefusal(environmentID, verb string) *CodedError {
 	return NewForbiddenError(ProtectedPlacementCode,
-		"only workspace Admins can "+protectedVerbAction(verb)+" in a protected environment",
+		"only workspace Admins can "+protectedVerbClause(verb),
 		map[string]any{"environmentId": ids.EnvironmentPublicID(environmentID)})
 }
 
-// protectedVerbAction words verb as the action a refusal names, so Render's
-// operations, whose 403 carries no bex code (w8/411), still say what was
-// refused: the guard's own name for shell access is not what a caller did.
-func protectedVerbAction(verb string) string {
+// protectedVerbClause words verb as the clause after "only workspace Admins
+// can ", so Render's operations, whose 403 carries no bex code (w8/411), still
+// say what was refused: the guard's own name for shell access is not what a
+// caller did, and modifying the environment itself is not "in" one.
+func protectedVerbClause(verb string) string {
 	switch verb {
 	case "delete", "suspend", "resume":
-		return verb + " resources"
+		return verb + " resources in a protected environment"
 	case "shell":
-		return "open a shell"
+		return "open a shell in a protected environment"
+	case VerbModifyEnvironment:
+		return VerbModifyEnvironment
 	}
-	return verb
+	return verb + " in a protected environment"
 }
 
 // ProtectedAdminError is err, a fresh workspace-manage check's answer for verb

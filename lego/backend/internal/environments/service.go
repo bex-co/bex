@@ -928,16 +928,20 @@ func conflictOrMapError(err error, name string) error {
 	return store.MapError(err)
 }
 
-// Rename renames an environment.
+// Rename renames an environment. In a protected environment changing the name
+// requires a fresh workspace-manage check (render.com/docs/team-members
+// "Modify/delete environments", w6/m815); re-sending the current name stays
+// can_create.
 func (s *Service) Rename(ctx context.Context, id, name string) (EnvironmentView, error) {
 	ctx, err := s.scopeEnvironment(ctx, id)
 	if err != nil {
 		return EnvironmentView{}, err
 	}
-	if err := s.AuthorizeTarget(ctx, core.RelCanCreate, core.EnvironmentTarget(ids.EnvironmentPublicID(id))); err != nil {
+	authCtx := core.WithDeferredAllowedWriteAudit(ctx)
+	if err := s.AuthorizeTarget(authCtx, core.RelCanCreate, core.EnvironmentTarget(ids.EnvironmentPublicID(id))); err != nil {
 		return EnvironmentView{}, err
 	}
-	e, err := s.requireEnvironment(ctx, core.RelCanCreate, id)
+	e, err := s.requireEnvironment(authCtx, core.RelCanCreate, id)
 	if err != nil {
 		return EnvironmentView{}, err
 	}
@@ -945,11 +949,19 @@ func (s *Service) Rename(ctx context.Context, id, name string) (EnvironmentView,
 	if err != nil {
 		return EnvironmentView{}, err
 	}
+	relation := core.RelCanCreate
+	if name != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
+		relation = core.RelCanManage
+		if err := s.authorizeProtectedModify(authCtx, "environments.Rename", e); err != nil {
+			return EnvironmentView{}, err
+		}
+	}
 	if err := s.Store.RenameEnvironment(ctx, e.ID, name); err != nil {
 		// A rename onto a taken name answers like a create does (w4/155).
 		return EnvironmentView{}, conflictOrMapError(err, name)
 	}
 	e.Name = name
+	s.RecordAllowedWrite(ctx, "environments.Rename", relation, e.TenantID, environmentTarget(e), e.Name)
 	return s.toFullView(ctx, e)
 }
 
@@ -993,14 +1005,25 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 	// patch that names them takes can_manage when the environment restricts
 	// access before or after it. Re-sending the defaults to a default
 	// environment, as Render's Terraform provider does on every update, stays
-	// can_create (w9/106); a rename-only patch always does. Every check runs
-	// before the rename, so a refused patch changes nothing.
+	// can_create (w9/106). Changing a protected environment's name also takes
+	// a fresh workspace-manage check, answering PROTECTED_ENVIRONMENT_ADMIN_REQUIRED
+	// (render.com/docs/team-members, w6/m815); re-sending the current name
+	// stays can_create. Every check runs before the rename, so a refused patch
+	// changes nothing.
 	relation := core.RelCanCreate
+	if patch.Name != nil && name != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
+		relation = core.RelCanManage
+		if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
+			return EnvironmentView{}, err
+		}
+	}
 	if hasACL {
 		if aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList) {
-			relation = core.RelCanManage
-			if err := s.Authorize(authCtx, relation); err != nil {
-				return EnvironmentView{}, err
+			if relation != core.RelCanManage {
+				relation = core.RelCanManage
+				if err := s.Authorize(authCtx, relation); err != nil {
+					return EnvironmentView{}, err
+				}
 			}
 		}
 		if err := validateACL(status, allowList); err != nil {
@@ -1838,6 +1861,17 @@ func (s *Service) loadExitGuard(ctx context.Context, workspaceID string) (core.E
 // Blueprint writers are wired with (w4/m232).
 func ExitGuards(s *Service) core.ExitGuardLoader {
 	return s.loadExitGuard
+}
+
+// authorizeProtectedModify requires a fresh workspace-manage check when
+// modifying a protected environment itself (render.com/docs/team-members
+// "Modify/delete environments", w6/m815). AuthorizeOnAs checks can_manage
+// uncached (writeRelations) and records a denial row under verb; a plain role
+// refusal answers PROTECTED_ENVIRONMENT_ADMIN_REQUIRED so every surface names
+// the reason.
+func (s *Service) authorizeProtectedModify(ctx context.Context, verb string, e store.Environment) error {
+	return core.ProtectedAdminError(e.ID, core.VerbModifyEnvironment,
+		s.AuthorizeOnAs(ctx, verb, core.RelCanManage, core.WorkspaceObject(e.TenantID)))
 }
 
 // authorizeACLBearingMutation protects the administrator-owned ACL boundary at

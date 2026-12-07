@@ -97,7 +97,7 @@ func TestRestrictedDecision(t *testing.T) {
 // the reason the disabled control showed.
 func TestRestrictedDecisionAgreesWithRequireEnvironmentAdmin(t *testing.T) {
 	verbs := []string{"create", "move", "delete", "suspend", "resume", VerbToggleMaintenanceMode, "shell",
-		VerbViewCredentials, VerbChangeAccessControl, VerbEnvironmentVariables, "restart", "deploy"}
+		VerbViewCredentials, VerbChangeAccessControl, VerbEnvironmentVariables, VerbModifyEnvironment, "restart", "deploy"}
 	for _, verb := range verbs {
 		for _, protected := range []bool{true, false} {
 			for _, adminErr := range []error{nil, ErrForbidden} {
@@ -125,15 +125,16 @@ func TestRestrictedDecisionAgreesWithRequireEnvironmentAdmin(t *testing.T) {
 // a role refusal.
 func TestRequireEnvironmentAdminCodesTheRoleRefusal(t *testing.T) {
 	store := fakeProtection{protected: true}
-	for verb, action := range map[string]string{
-		"delete":                  "delete resources",
-		"suspend":                 "suspend resources",
-		"resume":                  "resume resources",
-		VerbToggleMaintenanceMode: VerbToggleMaintenanceMode,
-		"shell":                   "open a shell",
-		VerbViewCredentials:       VerbViewCredentials,
-		VerbChangeAccessControl:   VerbChangeAccessControl,
-		VerbEnvironmentVariables:  VerbEnvironmentVariables,
+	for verb, want := range map[string]string{
+		"delete":                  "only workspace Admins can delete resources in a protected environment",
+		"suspend":                 "only workspace Admins can suspend resources in a protected environment",
+		"resume":                  "only workspace Admins can resume resources in a protected environment",
+		VerbToggleMaintenanceMode: "only workspace Admins can toggle maintenance mode in a protected environment",
+		"shell":                   "only workspace Admins can open a shell in a protected environment",
+		VerbViewCredentials:       "only workspace Admins can view credentials in a protected environment",
+		VerbChangeAccessControl:   "only workspace Admins can change access control in a protected environment",
+		VerbEnvironmentVariables:  "only workspace Admins can view or change environment variables in a protected environment",
+		VerbModifyEnvironment:     "only workspace Admins can modify a protected environment",
 	} {
 		err := RequireEnvironmentAdmin(t.Context(), store, "env-d00000000000000000a0", verb, func() error { return fmt.Errorf("check: %w", ErrForbidden) })
 		var coded *CodedError
@@ -142,7 +143,7 @@ func TestRequireEnvironmentAdminCodesTheRoleRefusal(t *testing.T) {
 			t.Errorf("%s: %#v, want the coded refusal naming evm-d00000000000000000a0", verb, err)
 			continue
 		}
-		if want := "only workspace Admins can " + action + " in a protected environment"; coded.Error() != want {
+		if coded.Error() != want {
 			t.Errorf("%s: message %q, want %q", verb, coded.Error(), want)
 		}
 	}

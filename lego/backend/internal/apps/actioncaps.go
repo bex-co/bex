@@ -70,7 +70,10 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // a service setting since w9/m619), so a Contributor sees the switch disabled
 // and a Developer on a protected member sees it disabled for the reason the
 // verb would refuse it (w4/725); its plan eligibility is the service's plan,
-// which the client already reads. Restart reads with the wired verb's guards:
+// which the client already reads. update_ip_allow_list reads the same way on
+// a web service or static site (can_create, VerbChangeAccessControl, w6/m815),
+// so a Contributor reads the role reason and a Developer on a protected member
+// reads the admin-only reason before saving. Restart reads with the wired verb's guards:
 // a cron job has no restart so the row is absent there, a suspended service
 // reports suspended unless a saved paid plan waits for the deploy that lifts
 // it, an unmanaged service reports unavailable, and otherwise the billing
@@ -87,8 +90,9 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // reach it there, so a client cannot render workspace A's screen from
 // workspace B's resource. Cron actions appear only on a cron_job, and shell
 // only on a type that runs instances — an absent action means "does not exist
-// for this type", never "forbidden"; so does the maintenance toggle on any
-// type but a web service.
+// for this type", never "forbidden"; so do the maintenance toggle on any type
+// but a web service and update_ip_allow_list on any type without a public
+// endpoint.
 func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.ActionDecision, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
@@ -204,6 +208,10 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	if typ == appv1alpha1.TypeWebService {
 		toggle, _ := core.RestrictedDecision(core.VerbToggleMaintenanceMode, create, protected, admin)
 		out = append(out, core.DecideAction(core.ActionToggleMaintenanceMode, toggle, ""))
+	}
+	if appv1alpha1.TypePubliclyRoutable(typ) {
+		accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)
+		out = append(out, core.DecideAction(core.ActionUpdateIPAllowList, accessControl, ""))
 	}
 	if a.Spec.Type == appv1alpha1.TypeCronJob {
 		out = append(out,

@@ -72,7 +72,8 @@ func toolOutcome(t *testing.T, res *mcp.CallToolResult, err error) error {
 	}
 	raw, _ := json.Marshal(res.Content)
 	switch {
-	case strings.Contains(string(raw), core.ErrForbidden.Error()):
+	case strings.Contains(string(raw), core.ErrForbidden.Error()),
+		strings.Contains(string(raw), core.ProtectedPlacementCode):
 		return core.ErrForbidden
 	case strings.Contains(string(raw), core.ErrBadRequest.Error()):
 		return core.ErrBadRequest

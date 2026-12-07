@@ -187,7 +187,7 @@ func TestLifecycleProjectionsGraphQLProtectedAdminRule(t *testing.T) {
 				seen := 0
 				for _, row := range result.Data[field] {
 					switch row.Action {
-					case core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionDelete:
+					case core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete:
 						seen++
 						if tc.wantReason == "" {
 							if row.Outcome != core.DecisionAllowed {
@@ -202,9 +202,9 @@ func TestLifecycleProjectionsGraphQLProtectedAdminRule(t *testing.T) {
 						}
 					}
 				}
-				want := 3 // suspend, resume and delete
+				want := 4 // suspend, resume, update_ip_allow_list and delete
 				if field == "serverActions" {
-					want = 5 // and shell and the maintenance toggle
+					want = 6 // and shell and the maintenance toggle
 				}
 				if seen != want {
 					t.Errorf("%s: saw %d of its %d restricted rows in %+v", field, seen, want, result.Data[field])

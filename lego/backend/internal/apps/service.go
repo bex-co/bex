@@ -6552,7 +6552,7 @@ func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []cor
 	if err := core.ValidateAllowList(entries); err != nil {
 		return AppView{}, err
 	}
-	a, err := s.AuthorizeApp(ctx, core.RelCanCreate, name)
+	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -6560,7 +6560,7 @@ func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []cor
 	if err != nil {
 		return AppView{}, err
 	}
-	v, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+	v, err := s.recordedPatch(ctx, core.AuditVerbSetIPAllowList, a, func(a *appv1alpha1.App) {
 		a.Spec.SetIPAllowListEntries(saved)
 	})
 	if err != nil {

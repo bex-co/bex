@@ -315,6 +315,80 @@ func TestActionCapabilities_DeleteOnEveryType(t *testing.T) {
 	}
 }
 
+// TestActionCapabilities_IPAllowListAgreesWithTheVerb (w6/m815): for an Admin
+// and a Developer, on a protected and an unprotected web service or static
+// site, update_ip_allow_list reads allowed exactly when SetIPAllowList allows
+// changing the rules, and denied/protected_environment_admin_required when the
+// verb refuses with PROTECTED_ENVIRONMENT_ADMIN_REQUIRED.
+func TestActionCapabilities_IPAllowListAgreesWithTheVerb(t *testing.T) {
+	roles := []struct {
+		name  string
+		as    func(*Service)
+		admin bool
+	}{{"admin", asAdmin, true}, {"developer", asNonAdmin, false}}
+	for _, svcType := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypeStaticSite} {
+		for _, role := range roles {
+			for _, protected := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/protected=%t", svcType, role.name, protected), func(t *testing.T) {
+					status := core.ProtectedStatusUnprotected
+					if protected {
+						status = core.ProtectedStatusProtected
+					}
+					rec := &recordingStore{protectedStatus: map[string]string{"srv-1": status}}
+					a := inProtectedEnvironment(managedApp("web", "srv-1"))
+					a.Spec.Type = svcType
+					svc, _ := newService(rec, a)
+					role.as(svc)
+					ctx := ctxAs("user-a")
+
+					acts, err := svc.ActionCapabilities(ctx, "web")
+					if err != nil {
+						t.Fatalf("ActionCapabilities: %v", err)
+					}
+					if rec.protectedCalls != 1 {
+						t.Errorf("projection read protection %d times, want once for every restricted row", rec.protectedCalls)
+					}
+					got := actionByID(t, acts, core.ActionUpdateIPAllowList)
+					_, verbErr := svc.SetIPAllowList(ctx, "web", []core.IPAllowListEntry{{CIDRBlock: "198.51.100.0/24", Description: "vpn"}})
+
+					want := role.admin || !protected
+					if allowed := got.Outcome == core.DecisionAllowed; allowed != want || (verbErr == nil) != want {
+						t.Fatalf("projection %+v and verb error %v disagree, want allowed=%t for both", got, verbErr, want)
+					}
+					if !want && (got.Reason != core.ReasonProtectedEnvironmentAdmin || !adminOnlyRefusal(verbErr)) {
+						t.Errorf("refused update_ip_allow_list = %+v (verb %v), want denied/%s and PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
+							got, verbErr, core.ReasonProtectedEnvironmentAdmin)
+					}
+					if got.Precondition != "" {
+						t.Errorf("update_ip_allow_list = %+v, want no precondition", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestActionCapabilities_IPAllowListOnlyForPubliclyRoutableTypes: the
+// update_ip_allow_list row exists exactly for web services and static sites
+// (the types with public endpoints); other types omit it.
+func TestActionCapabilities_IPAllowListOnlyForPubliclyRoutableTypes(t *testing.T) {
+	for _, typ := range []string{
+		"", appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker,
+		appv1alpha1.TypeCronJob, appv1alpha1.TypeStaticSite,
+	} {
+		a := managedApp("svc", "srv-1")
+		a.Spec.Type = typ
+		svc, _ := newService(&recordingStore{}, a)
+		acts, err := svc.ActionCapabilities(context.Background(), "svc")
+		if err != nil {
+			t.Fatalf("ActionCapabilities(%s): %v", typ, err)
+		}
+		if got, want := hasAction(acts, core.ActionUpdateIPAllowList), appv1alpha1.TypePubliclyRoutable(typ); got != want {
+			t.Errorf("%s projects update_ip_allow_list = %t, want %t", typ, got, want)
+		}
+	}
+}
+
 // TestActionCapabilities_MaintenanceToggleOnlyOnWebServices: a toggle row
 // exists exactly for the type SetMaintenanceMode serves (a web service, and an
 // untyped service, which is one); any other type has none, which reads as "not
@@ -372,7 +446,7 @@ func TestActionCapabilities_ProtectionReadFailureIsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ActionCapabilities: %v", err)
 	}
-	for _, id := range []string{core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionDelete} {
+	for _, id := range []string{core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete} {
 		if a := actionByID(t, acts, id); a.Outcome != core.DecisionUnavailable || a.Reason != core.ReasonAuthzUnavailable {
 			t.Errorf("%s with a failed protection read = %+v, want unavailable/authz_unavailable", id, a)
 		}
@@ -445,7 +519,7 @@ func TestActionCapabilities_ViewerDeniedWithoutPreconditionLeak(t *testing.T) {
 	}
 	// Shell opens with can_view_sensitive and delete with can_create, which a
 	// Viewer lacks too.
-	for _, id := range []string{core.ActionRestart, core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionDelete} {
+	for _, id := range []string{core.ActionRestart, core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete} {
 		a := actionByID(t, acts, id)
 		if a.Outcome != core.DecisionDenied || a.Reason != core.ReasonInsufficientPermission {
 			t.Errorf("viewer %s = %+v, want denied/insufficient_permission", id, a)
