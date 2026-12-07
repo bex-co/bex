@@ -379,7 +379,9 @@ func TestProjectRequestViewNegatesEveryRequestField(t *testing.T) {
 		{"STATUS_CODE", []string{"4xx", "500"}, requestKeys("r1", "r4", "r5")},
 		{"HOST", []string{"*.example.com"}, requestKeys("r1", "r2", "r4")},
 		{"PATH", []string{"/healthz"}, requestKeys("r2", "r3", "r4", "r5")},
-		{"PATH", []string{"/api/"}, requestKeys("r1", "r4", "r5")}, // a regex: every path holding "api"
+		{"PATH", []string{"api/orders"}, requestKeys("r1", "r2", "r4", "r5")}, // slashless literal normalizes to /api/orders
+		{"PATH", []string{"api/*"}, requestKeys("r1", "r4", "r5")},            // slashless wildcard normalizes to /api/*
+		{"PATH", []string{"/api/"}, requestKeys("r1", "r4", "r5")},            // a regex: every path holding "api"
 		{"PATH", []string{"/nowhere"}, all},
 		{"LEVEL", []string{"info"}, requestKeys("r2", "r3")},
 	} {

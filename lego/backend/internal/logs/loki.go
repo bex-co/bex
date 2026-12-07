@@ -609,7 +609,7 @@ func lokiPipelineFor(q LogQuery) string {
 // label filter per field the query filters on.
 func lokiRequestFieldStages(q LogQuery) string {
 	pipeline := ` | json request_path="RequestPath", request_host="RequestHost"`
-	if m := labelMatcher("request_path", q.Path, q.negates(LabelPath)); m != "" {
+	if m := pathLabelMatcher(q.Path, q.negates(LabelPath)); m != "" {
 		pipeline += " | " + m
 	}
 	if m := labelMatcher("request_host", q.Host, q.negates(LabelHost)); m != "" {
@@ -698,6 +698,30 @@ func mostFrequent(counts map[string]int, n int) []string {
 // form's pattern matches unless a value is empty, so a negated matcher keeps
 // the lines without the label.
 func labelMatcher(name string, values []string, negate bool) string {
+	return labelMatcherWith(name, values, negate, nil)
+}
+
+// normalizePathValue ensures a literal or wildcard path filter value matches
+// Traefik's `/`-prefixed RequestPath even when the caller omits the leading
+// slash (e.g. Render's `path:api/resource/*/subresource` or `path:api/orders`,
+// w6/239). Empty values and values already starting with `/` or `*` (whose `.*`
+// already matches a leading `/` and lets `*/sub` match `/sub`) stay as written.
+// Callers must check regexFilterBody on the raw value first so a slashless path
+// ending in `/` (like `api/`) is never promoted to a `/regex/`.
+func normalizePathValue(v string) string {
+	if v == "" || strings.HasPrefix(v, "/") || strings.HasPrefix(v, "*") {
+		return v
+	}
+	return "/" + v
+}
+
+// pathLabelMatcher renders the `request_path` LogQL matcher with leading-slash
+// normalization for non-regex values (w6/239).
+func pathLabelMatcher(values []string, negate bool) string {
+	return labelMatcherWith("request_path", values, negate, normalizePathValue)
+}
+
+func labelMatcherWith(name string, values []string, negate bool, normalizeLiteral func(string) string) string {
 	if len(values) == 0 {
 		return ""
 	}
@@ -706,9 +730,13 @@ func labelMatcher(name string, values []string, negate bool) string {
 		equal, match = "!=", "!~"
 	}
 	if _, regex := regexFilterBody(values[0]); len(values) == 1 && !regex && !strings.Contains(values[0], "*") {
-		return fmt.Sprintf("%s%s%q", name, equal, values[0])
+		v := values[0]
+		if normalizeLiteral != nil {
+			v = normalizeLiteral(v)
+		}
+		return fmt.Sprintf("%s%s%q", name, equal, v)
 	}
-	return fmt.Sprintf("%s%s%q", name, match, labelValuePattern(values))
+	return fmt.Sprintf("%s%s%q", name, match, labelValuePatternWith(values, normalizeLiteral))
 }
 
 // exactValuesPattern matches exactly the values given, never a wildcard or a
@@ -724,9 +752,13 @@ func exactValuesPattern(values []string) string {
 // labelValuePattern gives Loki and pod-log filters the same literal, OR, and
 // wildcard semantics. Compile errors must be handled by callers accepting input.
 func labelValuePattern(values []string) string {
+	return labelValuePatternWith(values, nil)
+}
+
+func labelValuePatternWith(values []string, normalizeLiteral func(string) string) string {
 	alts := make([]string, 0, len(values))
 	for _, v := range values {
-		alts = append(alts, labelValueAlternative(v))
+		alts = append(alts, labelValueAlternativeWith(v, normalizeLiteral))
 	}
 	return "^(" + strings.Join(alts, "|") + ")$"
 }

@@ -96,8 +96,15 @@ func textMatcher(term string) func(original, lower string) bool {
 // matcher: a literal is quoted, `*` becomes `.*`, and a `/…/` regex matches
 // unanchored (padded with `.*`, since Loki's `=~` is fully anchored).
 func labelValueAlternative(v string) string {
+	return labelValueAlternativeWith(v, nil)
+}
+
+func labelValueAlternativeWith(v string, normalizeLiteral func(string) string) string {
 	if body, ok := regexFilterBody(v); ok {
 		return ".*(?:" + body + ").*"
+	}
+	if normalizeLiteral != nil {
+		v = normalizeLiteral(v)
 	}
 	return strings.ReplaceAll(regexp.QuoteMeta(v), `\*`, ".*")
 }

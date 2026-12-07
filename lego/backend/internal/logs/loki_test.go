@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -818,8 +819,200 @@ func TestStatusClassShorthandIsStatusCodeOnly(t *testing.T) {
 	if !strings.Contains(got, `status=~"^(4.*)$"`) {
 		t.Errorf("statusCode=4xx should expand to the class wildcard: %s", got)
 	}
-	if !strings.Contains(got, `request_path="4xx"`) {
-		t.Errorf("a path of \"4xx\" is a literal path, not a status class: %s", got)
+	if !strings.Contains(got, `request_path="/4xx"`) {
+		t.Errorf("a path of \"4xx\" is a literal path (normalized to \"/4xx\"), not a status class: %s", got)
+	}
+}
+
+// w6/239: Render's logging docs give `path:api/resource/*/subresource` as a
+// working search example. Because Traefik logs RequestPath with a leading `/`,
+// non-regex path values without a leading `/` or `*` normalize as `/`-prefixed
+// while slash-prefixed, leading-`*`, and `/regex/` values stay unchanged.
+func TestPathFilterLeadingSlashNormalization(t *testing.T) {
+	prefix := `{namespace="default", app="web", type="request"} | json request_path="RequestPath", request_host="RequestHost" | `
+	for _, tc := range []struct {
+		name   string
+		paths  []string
+		negate bool
+		want   string
+		match  []string
+		reject []string
+	}{
+		{
+			name:   "Render documented wildcard example without leading slash",
+			paths:  []string{"api/resource/*/subresource"},
+			want:   `request_path=~"^(/api/resource/.*/subresource)$"`,
+			match:  []string{"/api/resource/42/subresource", "/api/resource/a/b/subresource"},
+			reject: []string{"/v1/api/resource/42/subresource", "/api/resource/42/subresource/extra"},
+		},
+		{
+			name:   "slashless literal matches slash-prefixed path",
+			paths:  []string{"api/orders"},
+			want:   `request_path="/api/orders"`,
+			match:  []string{"/api/orders"},
+			reject: []string{"/api/orders/1", "/v2/api/orders"},
+		},
+		{
+			name:   "slash-prefixed literal and wildcard stay unchanged",
+			paths:  []string{"/api/*"},
+			want:   `request_path=~"^(/api/.*)$"`,
+			match:  []string{"/api/orders", "/api/"},
+			reject: []string{"/v1/api/orders"},
+		},
+		{
+			name:   "regex stays unanchored",
+			paths:  []string{"/api/"},
+			want:   `request_path=~"^(.*(?:api).*)$"`,
+			match:  []string{"/api/orders", "/v1/api"},
+			reject: []string{"/healthz"},
+		},
+		{
+			name:   "slashless literal with trailing slash is not promoted to regex",
+			paths:  []string{"api/"},
+			want:   `request_path="/api/"`,
+			match:  []string{"/api/"},
+			reject: []string{"/api", "/v1/api/orders"},
+		},
+		{
+			name:   "slashless wildcard with trailing slash is not promoted to regex",
+			paths:  []string{"api/*/"},
+			want:   `request_path=~"^(/api/.*/)$"`,
+			match:  []string{"/api/42/", "/api/a/b/"},
+			reject: []string{"/api/42", "/v1/api/42/"},
+		},
+		{
+			name:   "slashless literal with regex metachar and trailing slash stays literal",
+			paths:  []string{"api(/"},
+			want:   `request_path="/api(/"`,
+			match:  []string{"/api(/"},
+			reject: []string{"/api/"},
+		},
+		{
+			name:   "leading wildcard keeps matching root-level and nested paths",
+			paths:  []string{"*/subresource"},
+			want:   `request_path=~"^(.*/subresource)$"`,
+			match:  []string{"/subresource", "/api/resource/42/subresource"},
+			reject: []string{"/subresource/extra"},
+		},
+		{
+			name:   "multi-value OR mixes slashless, slash-prefixed, and regex",
+			paths:  []string{"api/orders", "/healthz", "/v[0-9]/"},
+			want:   `request_path=~"^(/api/orders|/healthz|.*(?:v[0-9]).*)$"`,
+			match:  []string{"/api/orders", "/healthz", "/v2/items"},
+			reject: []string{"/other"},
+		},
+		{
+			name:   "negated slashless literal",
+			paths:  []string{"api/orders"},
+			negate: true,
+			want:   `request_path!="/api/orders"`,
+		},
+		{
+			name:   "negated slashless wildcard",
+			paths:  []string{"api/resource/*/subresource"},
+			negate: true,
+			want:   `request_path!~"^(/api/resource/.*/subresource)$"`,
+		},
+		{
+			name:   "negated slashless literal with trailing slash",
+			paths:  []string{"api/"},
+			negate: true,
+			want:   `request_path!="/api/"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := LogQuery{App: "web", Types: []string{LogTypeRequest}, Path: tc.paths}
+			if tc.negate {
+				q.negated = []string{LabelPath}
+			}
+			got := lokiQueryFor("default", q.normalized())
+			if got != prefix+tc.want {
+				t.Fatalf("lokiQueryFor:\n got %s\nwant %s", got, prefix+tc.want)
+			}
+			if len(tc.match) == 0 && len(tc.reject) == 0 {
+				return
+			}
+			var matchFn func(string) bool
+			if rhs, ok := strings.CutPrefix(tc.want, `request_path=`); ok {
+				if pat, isRe := strings.CutPrefix(rhs, "~"); isRe {
+					unquoted, err := strconv.Unquote(pat)
+					if err != nil {
+						t.Fatalf("unquote regex %s: %v", pat, err)
+					}
+					re := regexp.MustCompile(unquoted)
+					matchFn = re.MatchString
+				} else {
+					lit, err := strconv.Unquote(rhs)
+					if err != nil {
+						t.Fatalf("unquote literal %s: %v", rhs, err)
+					}
+					matchFn = func(s string) bool { return s == lit }
+				}
+			}
+			for _, p := range tc.match {
+				if !matchFn(p) {
+					t.Errorf("%s should match %q", tc.want, p)
+				}
+			}
+			for _, p := range tc.reject {
+				if matchFn(p) {
+					t.Errorf("%s should not match %q", tc.want, p)
+				}
+			}
+		})
+	}
+}
+
+func TestLokiPathWithoutLeadingSlashMatchesRequestLines(t *testing.T) {
+	now := time.Now().UTC()
+	records := []struct {
+		id, path string
+	}{
+		{"r1", "/api/resource/42/subresource"},
+		{"r2", "/v1/api/resource/42/subresource"},
+		{"r3", "/api/orders"},
+		{"r4", "/api/"},
+		{"r5", "/subresource"},
+	}
+	var streams []fakeStream
+	for i, r := range records {
+		line, _ := json.Marshal(map[string]any{"RequestHost": "web.onbex.co", "RequestPath": r.path, "request_Rndr-Id": r.id})
+		msg := string(line)
+		streams = append(streams, fakeStream{
+			labels: map[string]string{"namespace": "default", "app": "web", "type": LogTypeRequest, "method": "GET", "status": "200", "level": "info"},
+			stamps: []int64{now.Add(time.Duration(i-30) * time.Second).UnixNano()},
+			text:   func(int64) string { return msg },
+		})
+	}
+	f := newFrontendLoki(t, streams...)
+	src := NewLokiSource(f.srv.URL, f.srv.Client())
+	for _, tc := range []struct {
+		paths []string
+		want  []string
+	}{
+		{[]string{"api/resource/*/subresource"}, []string{"r1"}},
+		{[]string{"api/orders"}, []string{"r3"}},
+		{[]string{"api/"}, []string{"r4"}},
+		{[]string{"*/subresource"}, []string{"r1", "r2", "r5"}},
+	} {
+		entries, err := src(context.Background(), "default", LogQuery{
+			App: "web", Types: []string{LogTypeRequest}, Path: tc.paths,
+			Since: now.Add(-time.Minute), End: now.Add(time.Second), Limit: 20,
+		}.normalized())
+		if err != nil {
+			t.Fatalf("Path=%v: %v", tc.paths, err)
+		}
+		var got []string
+		for _, e := range entries {
+			for _, r := range records {
+				if strings.Contains(e.Message, `requestID="`+r.id+`"`) {
+					got = append(got, r.id)
+				}
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("Path=%v matched %v, want %v", tc.paths, got, tc.want)
+		}
 	}
 }
 
