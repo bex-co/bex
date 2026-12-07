@@ -7,17 +7,85 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { en } from "@/i18n";
 import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 import { NAV_GROUPS } from "../dashboard-nav";
 
+vi.mock("@/features/build-sources/hooks/use-build-source", () => ({
+  useBuildSource: () => ({
+    buildSource: { id: "bs-1", name: "api-image" },
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
+  useEnvGroup: () => ({
+    group: { id: "evg-1", name: "shared-env", environmentId: null },
+  }),
+}));
+
+vi.mock("@/features/env-groups/hooks/use-env-group-scope-index", () => ({
+  useEnvGroupScopeIndex: () => ({
+    projects: [],
+    environments: [],
+    byId: new Map(),
+    ready: true,
+  }),
+}));
+
+vi.mock("@/features/blueprints/hooks/use-blueprint", () => ({
+  useBlueprint: () => ({
+    blueprint: { id: "exs-1", name: "platform" },
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/features/blueprints/hooks/use-blueprints", () => ({
+  useBlueprints: () => ({
+    blueprints: [{ id: "exs-1", name: "platform" }],
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(),
+  }),
+}));
+
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 const UNKNOWN_FALLBACK_PATH = "/__unknown-breadcrumb-sentinel";
+const EXTRA_BREADCRUMB_PATHS = [
+  "/webhooks/new",
+  "/automations/new",
+  "/build-sources/new",
+  "/blueprint/new",
+  "/new/env-group",
+  "/sandbox-group/new",
+  "/web/new",
+  "/build-sources/$buildSourceId",
+  "/env-groups/$groupId",
+  "/blueprints/$blueprintId",
+];
+
+type RenderedBreadcrumbLink = {
+  text: string;
+  href: string | null;
+  ariaLabel: string | null;
+  ariaCurrent: string | null;
+  dataStatus: string | null;
+};
 
 async function renderBreadcrumb(pathname: string) {
   const root = createRootRoute({ component: () => <Outlet /> });
-  const paths = [...new Set([...NAV_ITEMS.map((item) => item.to), UNKNOWN_FALLBACK_PATH])];
+  const paths = [
+    ...new Set([
+      ...NAV_ITEMS.map((item) => item.to),
+      ...EXTRA_BREADCRUMB_PATHS,
+      UNKNOWN_FALLBACK_PATH,
+    ]),
+  ];
   const routes = paths.map((path) =>
     createRoute({
       getParentRoute: () => root,
@@ -35,8 +103,17 @@ async function renderBreadcrumb(pathname: string) {
   const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
   const text = nav.textContent?.trim() ?? "";
   const iconClass = nav.querySelector("svg")?.getAttribute("class") ?? "";
+  const links: RenderedBreadcrumbLink[] = Array.from(
+    nav.querySelectorAll("a"),
+  ).map((anchor) => ({
+    text: anchor.textContent?.trim() ?? "",
+    href: anchor.getAttribute("href"),
+    ariaLabel: anchor.getAttribute("aria-label"),
+    ariaCurrent: anchor.getAttribute("aria-current"),
+    dataStatus: anchor.getAttribute("data-status"),
+  }));
   view.unmount();
-  return { text, iconClass };
+  return { text, iconClass, links };
 }
 
 describe("sidebar page breadcrumbs (w3-routine/204)", () => {
@@ -64,5 +141,107 @@ describe("sidebar page breadcrumbs (w3-routine/204)", () => {
         fallback.iconClass,
       );
     }
+  });
+});
+
+describe("create-page and ancestor breadcrumbs (w3-routine/206)", () => {
+  it.each([
+    {
+      path: "/webhooks/new",
+      parentHref: "/webhooks",
+      parentLabel: en["common.navWebhooks"],
+      leafLabel: en["webhooks.newTitle"],
+    },
+    {
+      path: "/automations/new",
+      parentHref: "/automations",
+      parentLabel: en["common.navAutomations"],
+      leafLabel: en["agentAutomations.createTitle"],
+    },
+    {
+      path: "/build-sources/new",
+      parentHref: "/build-sources",
+      parentLabel: en["common.navBuildSources"],
+      leafLabel: en["buildSources.createTitle"],
+    },
+    {
+      path: "/blueprint/new",
+      parentHref: "/blueprints",
+      parentLabel: en["common.navBlueprints"],
+      leafLabel: en["blueprints.createTitle"],
+    },
+    {
+      path: "/new/env-group",
+      parentHref: "/env-groups",
+      parentLabel: en["common.navEnvGroups"],
+      leafLabel: en["envGroups.newButton"],
+    },
+    {
+      path: "/sandbox-group/new",
+      parentHref: "/sandbox-groups",
+      parentLabel: en["common.navSandboxGroups"],
+      leafLabel: en["sandboxGroups.createTitle"],
+    },
+  ])(
+    "renders a non-current parent link on $path",
+    async ({ path, parentHref, parentLabel, leafLabel }) => {
+      const result = await renderBreadcrumb(path);
+      expect(result.links).toHaveLength(1);
+      expect(result.links[0]).toEqual({
+        text: parentLabel,
+        href: parentHref,
+        ariaLabel: parentLabel,
+        ariaCurrent: null,
+        dataStatus: null,
+      });
+      expect(result.text).toContain(parentLabel);
+      expect(result.text).toContain(leafLabel);
+    },
+  );
+
+  it.each([
+    {
+      path: "/web/new",
+      parentHref: "/",
+      parentLabel: en["common.navProjects"],
+    },
+    {
+      path: "/build-sources/bs-1",
+      parentHref: "/build-sources",
+      parentLabel: en["common.navBuildSources"],
+    },
+    {
+      path: "/env-groups/evg-1",
+      parentHref: "/env-groups",
+      parentLabel: en["common.navEnvGroups"],
+    },
+    {
+      path: "/blueprints/exs-1",
+      parentHref: "/blueprints",
+      parentLabel: en["common.navBlueprints"],
+    },
+  ])(
+    "does not mark BreadcrumbLink ancestor current on $path",
+    async ({ path, parentHref, parentLabel }) => {
+      const result = await renderBreadcrumb(path);
+      expect(result.links).toHaveLength(1);
+      expect(result.links[0]).toEqual({
+        text: parentLabel,
+        href: parentHref,
+        ariaLabel: parentLabel,
+        ariaCurrent: null,
+        dataStatus: null,
+      });
+    },
+  );
+
+  it("keeps /webhooks and /automations list pages single-crumb without parent links", async () => {
+    const webhooks = await renderBreadcrumb("/webhooks");
+    expect(webhooks.text).toBe(en["common.navWebhooks"]);
+    expect(webhooks.links).toEqual([]);
+
+    const automations = await renderBreadcrumb("/automations");
+    expect(automations.text).toBe(en["common.navAutomations"]);
+    expect(automations.links).toEqual([]);
   });
 });

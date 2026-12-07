@@ -989,8 +989,9 @@ function BreadcrumbLink({
   return (
     <Button variant="ghost" size="sm" className="min-w-0 gap-1.5 px-2" asChild>
       {/* The text label is display:none below sm, which drops it from the
-          accessible name; name the icon-only link explicitly (w4/254). */}
-      <Link to={to} aria-label={label}>
+          accessible name; name the icon-only link explicitly (w4/254).
+          exact avoids marking this ancestor link current on prefix-matched child routes (w3-routine/206). */}
+      <Link to={to} aria-label={label} activeOptions={{ exact: true }}>
         <Icon className="shrink-0" />
         <span className="hidden truncate sm:inline">{label}</span>
       </Link>
@@ -1005,11 +1006,13 @@ type PageDefinition = {
   /** The section a create or detail page sits under ("Blueprints › New …", "Billing › Invoice"). */
   parent?: {
     to:
+      | "/automations"
       | "/billing"
       | "/blueprints"
       | "/build-sources"
       | "/env-groups"
-      | "/sandbox-groups";
+      | "/sandbox-groups"
+      | "/webhooks";
     labelKey: keyof typeof en;
     icon: LucideIcon;
   };
@@ -1113,6 +1116,11 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path === "/webhooks/new",
     labelKey: "webhooks.newTitle",
     icon: Plus,
+    parent: {
+      to: "/webhooks",
+      labelKey: "common.navWebhooks",
+      icon: Webhook,
+    },
   },
   {
     match: (path) => path.startsWith("/webhook") || path === "/webhooks",
@@ -1128,6 +1136,16 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/agents"),
     labelKey: "common.navAgents",
     icon: Bot,
+  },
+  {
+    match: (path) => path === "/automations/new",
+    labelKey: "agentAutomations.createTitle",
+    icon: Plus,
+    parent: {
+      to: "/automations",
+      labelKey: "common.navAutomations",
+      icon: CalendarClock,
+    },
   },
   {
     match: (path) => path.startsWith("/automations"),
@@ -1247,9 +1265,11 @@ function PageBreadcrumb({
       {definition.parent ? (
         <>
           {/* The label is display:none below sm, which drops it from the
-              accessible name; name the icon-only link explicitly (w4/254). */}
+              accessible name; name the icon-only link explicitly (w4/254).
+              exact avoids marking the parent link current on prefix-matched child routes (w3-routine/206). */}
           <Link
             to={definition.parent.to}
+            activeOptions={{ exact: true }}
             aria-label={t(definition.parent.labelKey)}
             className="text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1.5"
           >
