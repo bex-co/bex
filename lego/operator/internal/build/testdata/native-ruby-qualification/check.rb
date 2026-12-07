@@ -38,7 +38,15 @@ else
   raise 'companion introduced Ruby primary defaults' if ENV.key?('BUNDLE_DEPLOYMENT') || ENV.key?('RUBY_VERSION')
 end
 expected_env.each { |key, value| raise "wrong #{key}: #{ENV[key].inspect}" unless ENV[key] == value }
-raise 'missing Bundler bin PATH' unless ENV.fetch('PATH').split(':').first == expected_env.fetch('BUNDLE_BIN')
+expected_path_prefix =
+  if mode == 'static'
+    # Static sites use the Node runtime (w6/187 puts node_modules/.bin ahead of
+    # the Ruby companion's Bundler bin directory).
+    ['/opt/render/project/src/node_modules/.bin', expected_env.fetch('BUNDLE_BIN')]
+  else
+    [expected_env.fetch('BUNDLE_BIN')]
+  end
+raise 'missing Bundler bin PATH' unless ENV.fetch('PATH').split(':').first(expected_path_prefix.length) == expected_path_prefix
 raise 'wrong working directory' unless Dir.pwd == '/opt/render/project/src'
 raise 'wrong source locale' unless Encoding.default_external == Encoding::UTF_8
 

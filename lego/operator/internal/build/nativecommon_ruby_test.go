@@ -306,9 +306,7 @@ func assertRubyQualificationRecipe(t *testing.T, tc nativeRubyQualificationCase,
 		previous = at
 	}
 	if tc.static {
-		if choices[0].Image != node.image || choices[1].Image != ruby || strings.Contains(recipe, "\nCMD ") || strings.Contains(recipe, "BUNDLE_DEPLOYMENT=true") {
-			t.Fatalf("static companion replaced Node or acquired compute defaults: %+v\n%s", choices, recipe)
-		}
+		assertRubyStaticQualificationRecipe(t, choices, node.image, ruby, recipe)
 		return
 	}
 	if choices[0].Image != ruby || choices[1].Image != node.image || !strings.Contains(recipe, o.StartCommand) || !strings.Contains(recipe, "ENV BUNDLE_DEPLOYMENT=true BUNDLE_PATH="+nativeRubyGems) {
@@ -326,6 +324,18 @@ func assertRubyQualificationRecipe(t *testing.T, tc nativeRubyQualificationCase,
 	if tc.locked && (choices[0].Line != tc.version || !strings.HasPrefix(shown(choices[0].Narration()), "==> Using Ruby version "+tc.version+" via /opt/render/project/src/Gemfile.lock"+rubyDocs+"\n") ||
 		!strings.Contains(recipe, `[ "$primary_os" = bullseye ] && [ "$VERSION_CODENAME" = bookworm ]`)) {
 		t.Fatalf("locked release lost its bullseye tree or narration: %+v\n%s", choices, recipe)
+	}
+}
+
+func assertRubyStaticQualificationRecipe(t *testing.T, choices []NativeChoice, nodeImage, ruby, recipe string) {
+	t.Helper()
+	if choices[0].Image != nodeImage || choices[1].Image != ruby || strings.Contains(recipe, "\nCMD ") || strings.Contains(recipe, "BUNDLE_DEPLOYMENT=true") {
+		t.Fatalf("static companion replaced Node or acquired compute defaults: %+v\n%s", choices, recipe)
+	}
+	bundlePath := strings.Index(recipe, "PATH="+nativeRubyGems+"/bin:$PATH\n")
+	nodeBinPath := strings.Index(recipe, "ENV PATH="+nativeNodeBin+":$PATH\n")
+	if bundlePath < 0 || nodeBinPath <= bundlePath {
+		t.Fatalf("static companion PATH order drifted from check.rb (node_modules/.bin after BUNDLE_BIN):\n%s", recipe)
 	}
 }
 
