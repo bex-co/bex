@@ -4,7 +4,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
@@ -123,9 +122,9 @@ function SkeletonList({
 
 /**
  * The whole Recovery card while its code loads (the route's Suspense
- * fallback, and the page's pending frame): the ready title and description,
- * whose text wraps as the ready header's does (three lines at 390 px), then
- * the same content skeleton.
+ * fallback, and the page's pending frame): the ready description (the parent
+ * layout renders the page's h2, w3-routine/207), whose text wraps as the ready
+ * header's does (three lines at 390 px), then the same content skeleton.
  */
 export function RecoveryPanelSkeleton(props: {
   backupsEnabled: boolean;
@@ -135,9 +134,6 @@ export function RecoveryPanelSkeleton(props: {
   return (
     <Card>
       <CardHeader>
-        <CardTitle as="div" className="relative w-fit">
-          <ReservedText>{t("databases.recoveryTitle")}</ReservedText>
-        </CardTitle>
         <CardDescription className="relative">
           <ReservedText>{t("databases.recoveryDescription")}</ReservedText>
         </CardDescription>

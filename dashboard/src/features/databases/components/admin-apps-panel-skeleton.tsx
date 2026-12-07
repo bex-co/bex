@@ -3,7 +3,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -17,7 +16,8 @@ export const ADMIN_APP_DESCRIPTION_CLASS =
   "min-h-20 text-sm text-muted-foreground";
 
 /**
- * The Apps section's pending frame: the same card, header and two app cards,
+ * The Apps section's pending frame: the same card, description header (the
+ * parent layout renders the page's h2, w3-routine/207) and two app cards,
  * each with its title row, four description lines and its action row.
  */
 export function AdminAppsPanelSkeleton() {
@@ -25,7 +25,6 @@ export function AdminAppsPanelSkeleton() {
   return (
     <Card data-testid="admin-apps-skeleton">
       <CardHeader>
-        <CardTitle>{t("databases.adminAppsTitle")}</CardTitle>
         <CardDescription>{t("databases.adminAppsDescription")}</CardDescription>
       </CardHeader>
       <CardContent>

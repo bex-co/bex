@@ -793,12 +793,26 @@ describe("DatastoreMetricsPanel", () => {
   // The route skeleton previews this panel: the same sections in the same
   // order, so nothing moves when the panel replaces it.
   it.each(["database", "keyvalue"] as const)(
-    "matches its %s skeleton section for section",
+    "matches its %s skeleton section for section and omits duplicate CardTitle when title is omitted",
     (kind) => {
       mockUseDatastoreMetrics.mockReturnValue(emptyResult());
       const ready = render(<DatastoreMetricsPanel kind={kind} resource="r" />);
       const pending = render(<DatastoreMetricsSkeleton kind={kind} />);
       expect(headings(pending.container)).toEqual(headings(ready.container));
+      expect(
+        ready.container.querySelector('[data-slot="card-title"]'),
+      ).toBeNull();
+      expect(
+        pending.container.querySelector('[data-slot="card-title"]'),
+      ).toBeNull();
+      expect(
+        ready.container.querySelector('[data-slot="card-header"]')?.children
+          .length,
+      ).toBe(1);
+      expect(
+        pending.container.querySelector('[data-slot="card-header"]')?.children
+          .length,
+      ).toBe(1);
 
       // Both open with the range row, and the skeleton's slot is the small
       // w-40 trigger's size (h-8 is the trigger's sm size).
@@ -817,6 +831,26 @@ describe("DatastoreMetricsPanel", () => {
       ).toHaveClass("h-8", "w-40");
     },
   );
+
+  // w3-routine/207: datastore Metrics tabs omit CardTitle (parent layout draws
+  // `<h2>Metrics</h2>`), while callers passing an explicit title (e.g. service
+  // Disk tab's "Recent Metrics") keep `<CardTitle>{title}</CardTitle>`.
+  it("renders CardTitle when an explicit title prop is supplied", () => {
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    const { container } = render(
+      <DatastoreMetricsPanel
+        kind="service"
+        resource="srv-x"
+        title="Recent Metrics"
+      />,
+    );
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Recent Metrics" }),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-slot="card-title"]'),
+    ).toHaveTextContent("Recent Metrics");
+  });
 });
 
 // w6/m459, w6/138: Render's Active Connections chart reads the plan's

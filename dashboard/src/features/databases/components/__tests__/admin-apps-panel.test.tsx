@@ -95,8 +95,13 @@ beforeEach(() => {
 });
 
 describe("AdminAppsPanel", () => {
-  it("lists Render's two apps with their copy and pgAdmin's docs link", () => {
-    render(<AdminAppsPanel databaseId="dpg-1" />);
+  it("lists Render's two apps with their copy and pgAdmin's docs link without a duplicate CardTitle", () => {
+    const { container } = render(<AdminAppsPanel databaseId="dpg-1" />);
+    expect(container.querySelector('[data-slot="card-title"]')).toBeNull();
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Apps" }),
+    ).toBeNull();
+    expect(screen.getByText(/private network/i)).toBeInTheDocument();
     const pgadmin = screen.getByTestId("admin-app-pgadmin");
     expect(within(pgadmin).getByText("pgAdmin")).toBeInTheDocument();
     expect(
@@ -301,10 +306,11 @@ describe("AdminAppsPanel", () => {
 });
 
 describe("AdminAppsPanelSkeleton", () => {
-  it("previews the ready section: its title, description and two app cards", () => {
+  it("previews the ready section: its description and two app cards without a duplicate CardTitle", () => {
     render(<AdminAppsPanelSkeleton />);
     const skeleton = screen.getByTestId("admin-apps-skeleton");
-    expect(within(skeleton).getByText("Apps")).toBeInTheDocument();
+    expect(skeleton.querySelector('[data-slot="card-title"]')).toBeNull();
+    expect(within(skeleton).queryByText("Apps")).toBeNull();
     expect(within(skeleton).getByText(/private network/i)).toBeInTheDocument();
     expect(skeleton.querySelectorAll(".rounded-lg.border.p-4")).toHaveLength(2);
   });

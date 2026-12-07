@@ -6,7 +6,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import { Badge } from "@/common/components/ui/badge";
@@ -182,7 +181,6 @@ export function RecoveryPanel({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("databases.recoveryTitle")}</CardTitle>
         <CardDescription>{t("databases.recoveryDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

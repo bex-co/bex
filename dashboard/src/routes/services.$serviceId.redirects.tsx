@@ -20,7 +20,6 @@ export function ServiceRedirectsPage({ serviceId }: { serviceId: string }) {
   return (
     <StaticEdgeRulePage
       serviceId={serviceId}
-      titleKey="services.navRedirects"
       renderEditor={(service, { setRoutes, busy }) => (
         <RoutesEditor
           key={service.id}

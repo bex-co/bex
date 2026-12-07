@@ -1890,16 +1890,17 @@ describe("database recovery pending frame (w3/121)", () => {
     return copy?.textContent;
   }
 
-  it("lays out the ready title and description, so the header wraps as the ready one", () => {
+  it("lays out the ready description without a duplicate CardTitle, so the header wraps as the ready one", () => {
     const { container } = render(
       <DatabaseRecoverySkeleton databaseId="dpg-c185th5c2rvvnhbfiltg" />,
     );
     const header = container.querySelector('[data-slot="card-header"]');
-    expect(reservedText(header?.children[0])).toBe("Recovery");
-    expect(reservedText(header?.children[1])).toBe(
+    expect(header?.children).toHaveLength(1);
+    expect(reservedText(header?.children[0])).toBe(
       "Point-in-time recovery and backups. Restore always creates a new database — this one is never modified.",
     );
-    // No second heading inside the frame: the page's h2 names it.
+    // No duplicate heading inside the frame: the page's h2 names it (w3-routine/207).
+    expect(header?.querySelector('[data-slot="card-title"]')).toBeNull();
     expect(header?.querySelector("h2")).toBeNull();
   });
 

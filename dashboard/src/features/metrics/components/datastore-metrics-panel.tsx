@@ -115,11 +115,10 @@ interface DatastoreMetricsPanelProps {
    */
   connectionLimit?: number;
   /**
-   * Card heading overrides. A service's attached disk (kind="service", ADR082)
-   * renders this same panel — the series, the capacity reference line, and the
-   * unavailable/error states are identical, because what is being measured is
-   * identical: a PVC. Only the words around it differ, so only the words are a
-   * prop. Default to the datastore copy.
+   * Optional card heading. Omit on datastore Metrics tabs where the parent
+   * layout already renders the page's `<h2>Metrics</h2>` (w3-routine/207), or
+   * pass an explicit title (such as `"Recent Metrics"` on a service's attached
+   * disk tab, kind="service", ADR082) when the panel sits beside sibling cards.
    */
   title?: string;
   description?: ReactNode;
@@ -341,7 +340,7 @@ function DatastoreMetrics({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{title ?? t("metrics.datastoreMetricsTitle")}</CardTitle>
+        {title ? <CardTitle>{title}</CardTitle> : null}
         <CardDescription>
           {description ?? t("metrics.datastoreMetricsDescription")}
         </CardDescription>

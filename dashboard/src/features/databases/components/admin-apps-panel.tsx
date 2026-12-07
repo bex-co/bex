@@ -6,7 +6,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -80,7 +79,6 @@ export function AdminAppsPanel({ databaseId }: { databaseId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("databases.adminAppsTitle")}</CardTitle>
         <CardDescription>{t("databases.adminAppsDescription")}</CardDescription>
       </CardHeader>
       <CardContent>

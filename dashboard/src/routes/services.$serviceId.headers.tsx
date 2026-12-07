@@ -20,7 +20,6 @@ export function ServiceHeadersPage({ serviceId }: { serviceId: string }) {
   return (
     <StaticEdgeRulePage
       serviceId={serviceId}
-      titleKey="services.navHeaders"
       renderEditor={(service, { setHeaders, busy }) => (
         <HeadersEditor
           key={service.id}

@@ -217,6 +217,17 @@ beforeEach(() => {
 });
 
 describe("RecoveryPanel restore window", () => {
+  it("omits a duplicate CardTitle so the database layout's h2 stays the sole Recovery heading", () => {
+    const { container } = render(<RecoveryPanel id="db" />);
+    expect(container.querySelector('[data-slot="card-title"]')).toBeNull();
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Recovery" }),
+    ).toBeNull();
+    expect(
+      screen.getByText(/Point-in-time recovery and backups/i),
+    ).toBeInTheDocument();
+  });
+
   it("shows exact restore-point boundaries once the window is established", () => {
     render(<RecoveryPanel id="db" />);
 

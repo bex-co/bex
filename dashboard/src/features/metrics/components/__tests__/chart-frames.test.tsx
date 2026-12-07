@@ -48,10 +48,13 @@ describe("chart frames share the populated chart's ratio", () => {
 });
 
 describe("Key Value metrics preview", () => {
-  it("previews the real panel: headings, its range slot, five ratio plots, no other controls", () => {
+  it("previews the real panel: description, section headings, its range slot, five ratio plots, no duplicate CardTitle or extra controls", () => {
     const { container } = render(<DatastoreMetricsSkeleton kind="keyvalue" />);
+    expect(container.querySelector('[data-slot="card-title"]')).toBeNull();
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Metrics" }),
+    ).toBeNull();
     for (const heading of [
-      "Metrics",
       "Disk",
       "Disk Activity",
       "CPU",

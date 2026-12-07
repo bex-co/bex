@@ -113,9 +113,11 @@ beforeEach(() => {
 describe("dedicated Redirects/Rewrites + Headers pages (w5/m48)", () => {
   it("renders the existing route rules and saves an edit through setRoutes", async () => {
     const user = userEvent.setup();
-    renderPage("redirects");
+    const { container } = renderPage("redirects");
 
-    expect(await screen.findByText("Redirects/Rewrites")).toBeInTheDocument();
+    expect(await screen.findByText("Redirects & rewrites")).toBeInTheDocument();
+    expect(screen.queryByText("Redirects/Rewrites")).toBeNull();
+    expect(container.querySelector('[data-slot="card-title"]')).toBeNull();
     expect(screen.getByDisplayValue("/index.html")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Add rule" }));
@@ -133,9 +135,11 @@ describe("dedicated Redirects/Rewrites + Headers pages (w5/m48)", () => {
 
   it("renders the existing header rules and saves an edit through setHeaders", async () => {
     const user = userEvent.setup();
-    renderPage("headers");
+    const { container } = renderPage("headers");
 
-    expect(await screen.findByText("Headers")).toBeInTheDocument();
+    expect(await screen.findByText("Response headers")).toBeInTheDocument();
+    expect(screen.queryByText("Headers")).toBeNull();
+    expect(container.querySelector('[data-slot="card-title"]')).toBeNull();
     expect(screen.getByDisplayValue("X-Frame-Options")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Add header" }));
@@ -156,7 +160,7 @@ describe("dedicated Redirects/Rewrites + Headers pages (w5/m48)", () => {
     renderPage("redirects");
 
     expect(await screen.findByText("settings tab")).toBeInTheDocument();
-    expect(screen.queryByText("Redirects/Rewrites")).not.toBeInTheDocument();
+    expect(screen.queryByText("Redirects & rewrites")).not.toBeInTheDocument();
   });
 });
 
@@ -180,7 +184,7 @@ describe("post-save synchronization with the accepted rows (w4/136)", () => {
       return { ok: true, saved };
     });
     renderPage("redirects");
-    await screen.findByText("Redirects/Rewrites");
+    await screen.findByText("Redirects & rewrites");
 
     const source = screen.getByDisplayValue("/*");
     await user.clear(source);
@@ -220,7 +224,7 @@ describe("post-save synchronization with the accepted rows (w4/136)", () => {
       return { ok: true, saved };
     });
     renderPage("headers");
-    await screen.findByText("Headers");
+    await screen.findByText("Response headers");
 
     const path = screen.getByDisplayValue("/*");
     await user.clear(path);
@@ -246,7 +250,7 @@ describe("post-save synchronization with the accepted rows (w4/136)", () => {
     const user = userEvent.setup();
     setRoutes.mockImplementation(async () => ({ ok: false }));
     renderPage("redirects");
-    await screen.findByText("Redirects/Rewrites");
+    await screen.findByText("Redirects & rewrites");
 
     const source = screen.getByDisplayValue("/*");
     await user.clear(source);
@@ -262,7 +266,7 @@ describe("post-save synchronization with the accepted rows (w4/136)", () => {
     // ok, but `saved` absent — an unreadable list must not read as "no rules".
     setRoutes.mockImplementation(async () => ({ ok: true }));
     renderPage("redirects");
-    await screen.findByText("Redirects/Rewrites");
+    await screen.findByText("Redirects & rewrites");
 
     const source = screen.getByDisplayValue("/*");
     await user.clear(source);
@@ -288,7 +292,7 @@ describe("post-save synchronization with the accepted rows (w4/136)", () => {
       };
     });
     renderPage("redirects");
-    await screen.findByText("Redirects/Rewrites");
+    await screen.findByText("Redirects & rewrites");
 
     const source = screen.getByDisplayValue("/*");
     await user.clear(source);

@@ -4270,9 +4270,6 @@ export function StaticEdgeRulesSkeleton() {
     <PendingFrame route="static-edge-rules">
       <Region name="rules-editor">
         <Card>
-          <CardHeader>
-            <Skeleton className="h-5 w-32" />
-          </CardHeader>
           <CardContent>
             <StaticEdgeRulesEditorSkeleton />
           </CardContent>
@@ -4811,9 +4808,10 @@ const DATASTORE_METRIC_SECTIONS = {
 
 /**
  * DatastoreMetricsPanel before its resource resolves (w4/m209): the panel's
- * real title, description and section headings, its range picker's slot
- * (w7/072), and each plot at the populated chart's responsive 600:180 ratio,
- * so nothing moves when the panel and then its series arrive.
+ * real description and section headings (the parent layout renders the page's
+ * h2, w3-routine/207), its range picker's slot (w7/072), and each plot at the
+ * populated chart's responsive 600:180 ratio, so nothing moves when the panel
+ * and then its series arrive.
  */
 export function DatastoreMetricsSkeleton({
   kind,
@@ -4841,7 +4839,6 @@ function DatastoreMetricsCardSkeleton({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("metrics.datastoreMetricsTitle")}</CardTitle>
         <CardDescription>
           {t("metrics.datastoreMetricsDescription")}
         </CardDescription>
