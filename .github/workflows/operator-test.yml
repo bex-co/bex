@@ -158,6 +158,14 @@ jobs:
       - name: make test (operator + envtest)
         working-directory: lego/operator
         run: ENVTEST_ASSETS_DIR="$HOME/.cache/bex-envtest" make test
+      # w6/235: staticserver guards shared state across goroutines (streamBody,
+      # admission limiter, cache, client-key limiter), while make test runs
+      # without -race because the controller envtest package already needs a 30m
+      # deadline. Scoped here, -race adds ~2m (~120s vs ~11s without -race on
+      # arm64).
+      - name: go test -race (staticserver)
+        working-directory: lego/operator
+        run: go test -race ./internal/staticserver/...
       # w1/m68: `make test` REGENERATES manifests/deepcopy before running, so a
       # stale committed CRD is silently repaired in the runner and the job stays
       # green — drift ships. That is not hypothetical: `spec.deletedUsers` was
