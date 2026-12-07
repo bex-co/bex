@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
-  projectCreatePath,
+  projectPagePath,
   redirectPreservingSuffix,
 } from "@/common/lib/render-alias";
 
@@ -12,7 +12,7 @@ import {
 export const Route = createFileRoute("/project/$projectId_/new/redis")({
   beforeLoad: ({ params, location }) => {
     redirectPreservingSuffix(
-      projectCreatePath("redis", params.projectId),
+      projectPagePath("/new/redis", params.projectId),
       location,
     );
   },

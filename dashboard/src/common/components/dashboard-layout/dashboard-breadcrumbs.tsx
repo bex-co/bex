@@ -1029,6 +1029,8 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
   {
     match: (path) =>
       path.startsWith("/new/workspace") ||
+      // Render's older URL for the same page (w1/244).
+      path.startsWith("/new/team") ||
       /^\/organization\/[^/]+\/new\/workspace$/.test(path),
     labelKey: "workspaces.newTitle",
     icon: Plus,

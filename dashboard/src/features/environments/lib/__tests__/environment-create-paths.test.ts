@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  SERVICE_TYPE_SLUGS,
   environmentCreatePath,
   environmentSlugCreatePath,
   isEnvironmentCreatePath,
 } from "@/features/environments/lib/environment-create-paths";
+import { isServiceTypeSlug } from "@/common/lib/render-alias";
 import { splitEnvironmentPath } from "@/features/environments/lib/environment-path";
 import { serviceTypeFromCreatePath } from "@/features/services/lib/create-context";
 import { currentCreateType } from "@/common/components/dashboard-layout/create-type-items";
@@ -39,6 +41,16 @@ describe("environment create paths (w1/m684)", () => {
     ["constructor", "/new"],
   ])("…/%s/new leads to %s", (slug, path) => {
     expect(environmentSlugCreatePath(slug, scope)).toBe(path);
+  });
+
+  // render-alias.ts names the slugs Render's loader draws in place without
+  // reading the service types; the two lists must stay one (w1/244).
+  it("reads the service types' slugs as Render's loader does", () => {
+    const slugs = Object.values(SERVICE_TYPE_SLUGS);
+    expect(slugs.every(isServiceTypeSlug)).toBe(true);
+    expect(
+      [...slugs, "blueprint", "workflow", "WEB"].filter(isServiceTypeSlug),
+    ).toEqual(slugs);
   });
 
   // `…/environment/<envId>/select-repo?type=<slug>` (w3/148): Render's

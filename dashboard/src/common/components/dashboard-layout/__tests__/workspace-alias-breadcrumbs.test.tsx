@@ -24,6 +24,8 @@ async function renderBreadcrumb(pathname: string) {
     "/billing/update-plan-preview",
     "/workspace/settings",
     "/webhooks",
+    "/new/workspace",
+    "/new/team",
     "/organization/$orgId/new/workspace",
     "/organization/$",
     "/w/$",
@@ -95,5 +97,12 @@ describe("workspace and organization alias breadcrumbs (w3/169)", () => {
 
     const webhooks = await renderBreadcrumb("/webhooks");
     expect(webhooks.text).toBe("Webhooks");
+  });
+
+  // Render draws its New Workspace page at its older `/new/team` (w1/244).
+  it("titles /new/team as /new/workspace", async () => {
+    const team = await renderBreadcrumb("/new/team");
+    expect(team.text).toBe("New Workspace");
+    expect(team).toEqual(await renderBreadcrumb("/new/workspace"));
   });
 });

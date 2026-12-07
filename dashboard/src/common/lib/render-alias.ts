@@ -78,11 +78,12 @@ function aliasPath(segment: RenderAliasSegment, splat: string | undefined) {
 }
 
 /**
- * Render's create slugs (w3/m705): its `/:serviceTypeSlug/new` route (the
- * `Ez` loader over the `Tz` table in Render's dashboard bundle, read
- * 2026-11-27) opens a service type's create page, sends these other names
- * to their create pages, and anything else to its `/new` chooser. Read
- * case-insensitively.
+ * Render's create slugs (w3/m705, w1/244): the one loader on its
+ * `/:serviceTypeSlug/new`, `/project/:projectId/:serviceTypeSlug/new` and an
+ * environment's `…/:serviceTypeSlug/new` (`cK` over the `sK` table in Render's
+ * dashboard bundle, read 2026-12-07) draws a service type's own page, sends
+ * these other names to their create pages, and anything else to its `/new`
+ * chooser. Read case-insensitively.
  */
 const RENDER_CREATE_SLUGS: Readonly<Record<string, string>> = {
   web: RENDER_CREATE_LANDINGS.web,
@@ -122,6 +123,59 @@ export function renderCreateSlugLanding(slug: string | undefined): string {
   return renderCreateSlugPage(slug) ?? RENDER_NEW_LANDING;
 }
 
+/** The service types' own create slugs (`web` in `/web/new`); Render's
+ *  loader draws only these in place (its `template-create` chunk's check). */
+const SERVICE_TYPE_SLUGS: ReadonlySet<string> = new Set([
+  "web",
+  "worker",
+  "pserv",
+  "static",
+  "cron",
+]);
+
+/** Whether a slug, in lower case, is a service type's own. */
+export function isServiceTypeSlug(name: string): boolean {
+  return SERVICE_TYPE_SLUGS.has(name);
+}
+
+/** What a redirect carries over from the URL it leaves (`preserveSuffix`). */
+export type CarriedSuffix = "query-and-hash" | "query" | "none";
+
+/**
+ * What Render's create slug loader keeps of the URL it answers (w1/244). A
+ * service type's own slug as written is drawn in place, so the query and hash
+ * stay. Another case of one is rewritten in place with the query
+ * (`/WEB/new?x=1#h` → `/web/new?x=1`), and any other name opens its page
+ * bare: the loader's request carries no hash, and its table's pages no query.
+ */
+export function createSlugSuffix(slug: string): CarriedSuffix {
+  const name = slug.toLowerCase();
+  if (!isServiceTypeSlug(name)) return "none";
+  return name === slug ? "query-and-hash" : "query";
+}
+
+/**
+ * The lower-case URL for another case of a service type's own slug
+ * (`/WEB/new` → `/web/new`), which Render's loader rewrites in place with the
+ * query. bex's router matches `/WEB/new` to `/web/new`'s page whatever the
+ * case, so that page asks.
+ */
+export function createSlugCasePath(pathname: string): string | undefined {
+  const slug = pathname.split("/")[1] ?? "";
+  const name = slug.toLowerCase();
+  return slug === name ? undefined : `/${name}/new`;
+}
+
+/** Throw the redirect Render's create slug loader answers `slug` with, to
+ *  `path` (`createSlugSuffix`). */
+export function redirectCreateSlug(
+  path: string,
+  slug: string,
+  location: ParsedLocation,
+): never {
+  redirectPreservingSuffix(path, location, createSlugSuffix(slug));
+}
+
 /**
  * Where Render's `/select-repo` repository picker lands (w3/148): bex's
  * repository choice lives on each create form, so `?type=` opens the matching
@@ -132,38 +186,28 @@ export function selectRepoLanding(type: string | undefined): string {
   return renderCreateSlugLanding(type);
 }
 
-/** Create pages whose forms accept `?projectId=` preselection (w3/148). */
-const PROJECT_SCOPED_CREATE_PAGES = new Set<string>([
-  RENDER_CREATE_LANDINGS.web,
-  RENDER_CREATE_LANDINGS.worker,
-  RENDER_CREATE_LANDINGS.pserv,
-  RENDER_CREATE_LANDINGS.static,
-  RENDER_CREATE_LANDINGS.cron,
-  RENDER_CREATE_LANDINGS.d,
-  RENDER_CREATE_LANDINGS.r,
-]);
-
 /**
- * Where Render's project-scoped create URL `/project/<id>/<slug>/new` lands
- * (w3/148): the slug's create page with `?projectId=<id>` when that form
- * chooses a project (the five service types, Postgres and Key Value), or the
- * page as-is when it has no project picker (`/blueprint/new`, `/new/env-group`,
- * and any unknown slug on `/new`, matching Render's `Ez` loader).
+ * A create page with the project chosen (w3/148, w3/156): Render's own pages
+ * under a project without an environment (`/project/<id>/new/database`,
+ * `/new/redis`, `/sandbox-group/new`) open bex's page with `?projectId=<id>`.
  */
-export function projectCreatePath(slug: string, projectId: string): string {
-  const page = renderCreateSlugLanding(slug);
-  return PROJECT_SCOPED_CREATE_PAGES.has(page)
-    ? withQuery(page, { projectId })
-    : page;
+export function projectPagePath(page: string, projectId: string): string {
+  return withQuery(page, { projectId });
 }
 
 /**
- * Where Render's `/project/<id>/sandbox-group/new` lands (w3/148, w3/156):
- * `/sandbox-group/new?projectId=<id>`, matching `/new/database` and
- * `/new/redis`.
+ * Where Render's `/project/<id>/<slug>/new` leads (w3/148, w1/244). Render's
+ * loader draws a service type's page there with the project chosen, which bex
+ * opens as the type's create page with `?projectId=<id>` (`WEB` in lower
+ * case), and sends every other name where the workspace's `/<slug>/new` does,
+ * outside the project: `postgres` to `/new/database`, an unknown name to
+ * `/new`.
  */
-export function projectSandboxGroupCreatePath(projectId: string): string {
-  return withQuery("/sandbox-group/new", { projectId });
+export function projectCreatePath(slug: string, projectId: string): string {
+  const name = slug.toLowerCase();
+  return isServiceTypeSlug(name)
+    ? projectPagePath(`/${name}/new`, projectId)
+    : renderCreateSlugLanding(slug);
 }
 
 /** Read a single query parameter from a raw href without depending on a route's
@@ -196,20 +240,6 @@ export function parseProjectCreateSearch(
   return {
     projectId: typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined,
   };
-}
-
-/** `/new/<page>` names bex serves itself, besides the create slugs; `team`
- *  is Render's older name for a workspace (`/new/team`). */
-const NEW_PAGES: Readonly<Record<string, string>> = {
-  team: "/new/workspace",
-  workspace: "/new/workspace",
-  project: "/new/project",
-};
-
-/** Where `/new/<slug>` lands: bex's own `/new/<page>`, else the create slug
- *  table, else the `/new` landing. */
-export function newPathLanding(slug: string | undefined): string {
-  return lookup(NEW_PAGES, slug) ?? renderCreateSlugLanding(slug);
 }
 
 /** A case-insensitive own-key read: `constructor` names no create page. */
@@ -482,15 +512,21 @@ export function redirectOrNotFound(
  * `/web/srv-x/logs?level=error` keeps its filter). A landing that already
  * carries its own query (`/?new=project`) folds the incoming one in with `&`;
  * one that names its own section (`/workspace/settings#build-pipeline`) keeps
- * it, after the query.
+ * it, after the query. `carry` drops the incoming hash (`query`) or both
+ * (`none`), as a loader redirect on Render does (`createSlugSuffix`).
  */
-export function preserveSuffix(path: string, incomingHref: string): string {
+export function preserveSuffix(
+  path: string,
+  incomingHref: string,
+  carry: CarriedSuffix = "query-and-hash",
+): string {
   const [landing, landingHash] = splitHash(path);
   // The suffix starts at the href's first `?` or `#`, which a path cannot
   // hold unencoded; slicing at the pathname's length misses it whenever the
   // href encodes a character the decoded pathname spells out (`%20`).
-  const at = incomingHref.search(/[?#]/);
-  const [query, hash] = splitHash(at < 0 ? "" : incomingHref.slice(at));
+  const at = carry === "none" ? -1 : incomingHref.search(/[?#]/);
+  const [query, incomingHash] = splitHash(at < 0 ? "" : incomingHref.slice(at));
+  const hash = carry === "query-and-hash" ? incomingHash : undefined;
   let joined = query;
   if (query.startsWith("?") && landing.includes("?")) {
     // Keys the landing URL sets itself (e.g. `projectId`, `new`) win over any
@@ -509,14 +545,15 @@ export function preserveSuffix(path: string, incomingHref: string): string {
 
 /**
  * Throw a replace-redirect to `path`, carrying the incoming query string and
- * hash along (`preserveSuffix`).
+ * hash along, or as much of them as `carry` says (`preserveSuffix`).
  */
 export function redirectPreservingSuffix(
   path: string,
   location: ParsedLocation,
+  carry: CarriedSuffix = "query-and-hash",
 ): never {
   throw redirect({
-    href: preserveSuffix(path, location.href),
+    href: preserveSuffix(path, location.href, carry),
     replace: true,
   });
 }

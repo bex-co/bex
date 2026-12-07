@@ -39,7 +39,7 @@ describe("page frame invariant", () => {
       "routes/env-groups.tsx",
       "routes/blueprints.tsx",
       "routes/workspace.settings.tsx",
-      "routes/new.workspace.tsx",
+      "features/workspaces/pages/new-workspace-page.tsx",
       // The service create page's heading, shared with its skeleton.
       "features/services/components/service-create-header.tsx",
       "features/blueprints/pages/new-blueprint-page.tsx",

@@ -82,24 +82,19 @@ describe("environment create routes", () => {
     const slug = (serviceTypeSlug: string) =>
       redirectOf(before, {
         params: { ...params, serviceTypeSlug },
-        href: `${PREFIX}/${serviceTypeSlug}/new?ref=docs`,
+        href: `${PREFIX}/${serviceTypeSlug}/new?ref=docs#h`,
       });
     expect(slug("web")).toBeNull();
+    // Render's loader keeps the query, never the hash (w1/244).
     expect(slug("WEB")).toMatchObject({
       href: `${PREFIX}/web/new?ref=docs`,
       replace: true,
     });
-    // An alias and an unknown name leave the environment (w1/183).
-    expect(slug("postgres")).toMatchObject({
-      href: "/new/database?ref=docs",
-    });
-    expect(slug("background-worker")).toMatchObject({
-      href: "/worker/new?ref=docs",
-    });
-    expect(slug("env-group")).toMatchObject({
-      href: "/new/env-group?ref=docs",
-    });
-    expect(slug("bogus")).toMatchObject({ href: "/new?ref=docs" });
+    // An alias and an unknown name leave the environment (w1/183), bare.
+    expect(slug("postgres")).toMatchObject({ href: "/new/database" });
+    expect(slug("background-worker")).toMatchObject({ href: "/worker/new" });
+    expect(slug("env-group")).toMatchObject({ href: "/new/env-group" });
+    expect(slug("bogus")).toMatchObject({ href: "/new" });
   });
 
   // The router decodes params but not the pathname: judged by its path, an id

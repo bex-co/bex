@@ -147,6 +147,7 @@ import {
   rememberedSsoProviders,
   ssoRowColumns,
 } from "@/common/lib/ory/sso-providers";
+import { createSlugCasePath } from "@/common/lib/render-alias";
 import {
   PageFrame,
   PageHeader,
@@ -3294,8 +3295,10 @@ export function ServiceCreatePageSkeleton() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
+  // `/WORKER/new` paints the page the browser is about to move it to.
   const serviceType =
-    serviceTypeFromCreatePath(pathname) ?? DEFAULT_SERVICE_TYPE;
+    serviceTypeFromCreatePath(createSlugCasePath(pathname) ?? pathname) ??
+    DEFAULT_SERVICE_TYPE;
 
   return (
     <PageFrame

@@ -9,7 +9,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { NewWorkspacePage } from "../new.workspace";
+import { NewWorkspacePage } from "../new-workspace-page";
 import type { WorkspaceCreationAttempt } from "@/features/workspaces/hooks/use-workspace-creation-billing";
 import { serverRendered } from "@/test/hydration";
 

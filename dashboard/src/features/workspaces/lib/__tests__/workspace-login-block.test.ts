@@ -159,9 +159,15 @@ describe("an organization's login block (w7/m466)", () => {
 });
 
 describe("isLoginRequirementExemptPath (w22/m402)", () => {
-  it.each(["/settings", "/settings/", "/new/workspace", "/new/workspace/"])(
-    "leaves %s open to a blocked member",
-    (path) => expect(isLoginRequirementExemptPath(path)).toBe(true),
+  // `/new/team` is Render's older URL for New Workspace (w1/244).
+  it.each([
+    "/settings",
+    "/settings/",
+    "/new/workspace",
+    "/new/workspace/",
+    "/new/team",
+  ])("leaves %s open to a blocked member", (path) =>
+    expect(isLoginRequirementExemptPath(path)).toBe(true),
   );
 
   // Every workspace-scoped page stays walled, including look-alikes.

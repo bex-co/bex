@@ -119,10 +119,11 @@ export function organizationLoginBlock(
  * Routes a blocked member must still reach, so the page that says "enroll" can
  * lead somewhere and the block cannot loop: account settings (Kratos's
  * enrollment and connected-accounts flows, ADR012 9) and creating another
- * workspace. Signing in with Google needs no route here: it leaves the app for
- * Kratos and Google and comes back with a fresh page.
+ * workspace, at `/new/workspace` or Render's older `/new/team`. Signing in
+ * with Google needs no route here: it leaves the app for Kratos and Google
+ * and comes back with a fresh page.
  */
-const EXEMPT_PATHS = ["/settings", "/new/workspace"];
+const EXEMPT_PATHS = ["/settings", "/new/workspace", "/new/team"];
 
 export function isLoginRequirementExemptPath(pathname: string): boolean {
   return EXEMPT_PATHS.some(

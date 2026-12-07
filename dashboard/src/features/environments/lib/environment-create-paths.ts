@@ -1,4 +1,5 @@
 import {
+  isServiceTypeSlug,
   renderCreateSlugLanding,
   renderCreateSlugPage,
 } from "@/common/lib/render-alias";
@@ -37,12 +38,10 @@ export function environmentCreatePath(
   return page === "/blueprint/new" ? page : `${environmentPath(scope)}${page}`;
 }
 
-const SERVICE_TYPE_SLUG_NAMES = new Set(Object.values(SERVICE_TYPE_SLUGS));
-
 /**
  * Where Render's `/project/<id>/environment/<envId>/<slug>/new` leads
- * (w1/183): the loader Render shares with `/<slug>/new` (`MK` over `jK` in
- * its dashboard bundle, read 2026-12-04) keeps a service type's own slug, in
+ * (w1/183): the loader Render shares with `/<slug>/new` (`cK` over `sK` in
+ * its dashboard bundle, read 2026-12-07) keeps a service type's own slug, in
  * any case, in the environment (`WEB` → `…/web/new`), and sends every other
  * name where the workspace's `/<slug>/new` does, outside the environment:
  * `postgres` to `/new/database`, `background-worker` to `/worker/new`, and an
@@ -53,7 +52,7 @@ export function environmentSlugCreatePath(
   scope: EnvironmentScope,
 ): string {
   const name = slug.toLowerCase();
-  return SERVICE_TYPE_SLUG_NAMES.has(name)
+  return isServiceTypeSlug(name)
     ? `${environmentPath(scope)}/${name}/new`
     : renderCreateSlugLanding(slug);
 }

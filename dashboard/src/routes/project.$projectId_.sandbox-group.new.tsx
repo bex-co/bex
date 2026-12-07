@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
-  projectSandboxGroupCreatePath,
+  projectPagePath,
   redirectPreservingSuffix,
 } from "@/common/lib/render-alias";
 
@@ -12,7 +12,7 @@ import {
 export const Route = createFileRoute("/project/$projectId_/sandbox-group/new")({
   beforeLoad: ({ params, location }) => {
     redirectPreservingSuffix(
-      projectSandboxGroupCreatePath(params.projectId),
+      projectPagePath("/sandbox-group/new", params.projectId),
       location,
     );
   },

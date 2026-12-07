@@ -634,6 +634,18 @@ export const ROUTE_SKELETON_MANIFEST = {
       "actions",
     ],
   },
+  "/new/team": {
+    kind: "render",
+    owner: "routes/new.team.tsx",
+    shape: "workspace-create",
+    regions: [
+      "page-header",
+      "workspace-details",
+      "workspace-plans",
+      "payment-method",
+      "actions",
+    ],
+  },
   "/project/$projectId": {
     kind: "render",
     owner: "routes/project.$projectId.tsx",
@@ -1265,11 +1277,6 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "service-chooser",
     regions: ["page-header", "type-cards"],
   },
-  "/new/$": {
-    kind: "redirect",
-    owner: "routes/new.$.tsx",
-    destination: "create page for the slug",
-  },
   "/$serviceTypeSlug/new": {
     kind: "redirect",
     owner: "routes/$serviceTypeSlug.new.tsx",
@@ -1317,7 +1324,7 @@ export const ROUTE_SKELETON_MANIFEST = {
   "/project/$projectId/$serviceTypeSlug/new": {
     kind: "redirect",
     owner: "routes/project.$projectId_.$serviceTypeSlug.new.tsx",
-    destination: "create page for the slug with ?projectId",
+    destination: "type's create page with ?projectId, or the slug's page",
   },
   "/project/$projectId/new/database": {
     kind: "redirect",

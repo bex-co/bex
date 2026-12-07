@@ -25,7 +25,10 @@ describe("route skeleton manifest (w5/m79)", () => {
     const classified = Object.keys(ROUTE_SKELETON_MANIFEST).sort();
 
     expect(classified).toEqual(generated);
-    // 190: - the redirect at an environment's `…/new/<type>`, which Render
+    // 190: - the `/new/<slug>` redirect, which Render routes nowhere, so it
+    // draws the home page as `/$`; + `/new/team`, where Render draws its New
+    // Workspace page (w1/244).
+    // 190 before them: - the redirect at an environment's `…/new/<type>`, which Render
     // routes nowhere, so it draws the home page as `/$` (w1/183).
     // 191 before it: + a service's Shell on one instance, Render's `/shell/:instanceId` (w1/m691).
     // 190 before it: + Render's `/organization/$orgId/new/workspace` create page (`routes/organization.$orgId.new.workspace.tsx`, w3/157).

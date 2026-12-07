@@ -1106,6 +1106,8 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ["/worker/new", "New Background Worker", ALL_SOURCE_TABS],
     ["/cron/new", "New Cron Job", ALL_SOURCE_TABS],
     ["/static/new", "New Static Site", ALL_SOURCE_TABS.slice(0, 2)],
+    // Another case paints the page the browser moves it to (w1/244).
+    ["/WORKER/new", "New Background Worker", ALL_SOURCE_TABS],
   ] as const)(
     "draws %s's heading and Source Code row alone",
     async (path, title, tabs) => {

@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { ParsedLocation } from "@tanstack/react-router";
 import {
   RENDER_NEW_LANDING,
+  createSlugCasePath,
+  createSlugSuffix,
   envGroupAliasPath,
-  newPathLanding,
   organizationAliasPath,
   preserveSuffix,
+  projectCreatePath,
   redirectPreservingSuffix,
   redirectRenderAlias,
   renderCreateSlugLanding,
@@ -211,27 +213,74 @@ describe("renderCreateSlugLanding", () => {
   );
 });
 
-describe("newPathLanding", () => {
-  it("opens Render's /new/team as bex's New Workspace", () => {
-    expect(newPathLanding("team")).toBe("/new/workspace");
-    expect(newPathLanding("TEAM")).toBe("/new/workspace");
+// What Render's create slug loader keeps of the URL (`cK`, bundle read
+// 2026-12-07, w1/244): a type's own slug is drawn in place, another case of
+// one is rewritten with the query, and every other name opens its page bare.
+describe("createSlugSuffix", () => {
+  it.each([
+    ["web", "query-and-hash"],
+    ["cron", "query-and-hash"],
+    ["WEB", "query"],
+    ["Worker", "query"],
+    ["postgres", "none"],
+    ["background-worker", "none"],
+    ["blueprint", "none"],
+    ["workflow", "none"],
+    ["bogus", "none"],
+  ])("keeps %s's %s", (slug, carry) => {
+    expect(createSlugSuffix(slug)).toBe(carry);
+  });
+});
+
+describe("createSlugCasePath", () => {
+  it.each([
+    ["/WEB/new", "/web/new"],
+    ["/Worker/new/", "/worker/new"],
+    ["/web/new", undefined],
+    ["/web/NEW", undefined],
+  ])("moves %s to %s", (pathname, lowerCase) => {
+    expect(createSlugCasePath(pathname)).toBe(lowerCase);
+  });
+});
+
+describe("preserveSuffix", () => {
+  const href = "/WEB/new?ref=docs#top";
+  it("carries the query and the hash by default", () => {
+    expect(preserveSuffix("/web/new", href)).toBe("/web/new?ref=docs#top");
   });
 
-  it("reads bex's own /new pages and the create slugs case-insensitively", () => {
-    expect(newPathLanding("Project")).toBe("/new/project");
-    expect(newPathLanding("WORKSPACE")).toBe("/new/workspace");
-    expect(newPathLanding("PostgreSQL")).toBe("/new/database");
-    expect(newPathLanding("WEB")).toBe("/web/new");
+  it("drops the hash, or both, when told to", () => {
+    expect(preserveSuffix("/web/new", href, "query")).toBe("/web/new?ref=docs");
+    expect(preserveSuffix("/new/database", href, "none")).toBe("/new/database");
   });
 
-  it("lands /new on Render's service-type chooser (w3/154)", () => {
-    expect(RENDER_NEW_LANDING).toBe("/new");
+  it("keeps a landing's own query and section whatever it carries", () => {
+    expect(preserveSuffix("/web/new?projectId=prj-1", href, "query")).toBe(
+      "/web/new?projectId=prj-1&ref=docs",
+    );
+    expect(preserveSuffix("/settings#api-keys", href, "none")).toBe(
+      "/settings#api-keys",
+    );
   });
+});
 
-  it("sends /new and an unknown slug to the /new landing", () => {
-    expect(newPathLanding(undefined)).toBe(RENDER_NEW_LANDING);
-    expect(newPathLanding("nope")).toBe(RENDER_NEW_LANDING);
-  });
+describe("projectCreatePath", () => {
+  it.each([
+    ["web", "/web/new?projectId=prj-1"],
+    ["WEB", "/web/new?projectId=prj-1"],
+    ["static", "/static/new?projectId=prj-1"],
+    ["background-worker", "/worker/new"],
+    ["postgres", "/new/database"],
+    ["kv", "/new/redis"],
+    ["blueprint", "/blueprint/new"],
+    ["env-group", "/new/env-group"],
+    ["bogus", "/new"],
+  ])(
+    "opens %s at %s, choosing the project only for a type's own page",
+    (slug, path) => {
+      expect(projectCreatePath(slug, "prj-1")).toBe(path);
+    },
+  );
 });
 
 describe("envGroupAliasPath", () => {

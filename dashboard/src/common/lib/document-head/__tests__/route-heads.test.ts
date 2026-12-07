@@ -20,6 +20,7 @@ import { Route as NewDatabaseRoute } from "@/routes/new.database";
 import { Route as NewSandboxGroupRoute } from "@/routes/sandbox-group.new";
 import { Route as EnvNewSandboxGroupRoute } from "@/routes/project.$projectId_.environment.$environmentId.sandbox-group.new";
 import { Route as NewServiceChooserRoute } from "@/routes/new.index";
+import { Route as NewTeamRoute } from "@/routes/new.team";
 import { Route as NewWorkspaceRoute } from "@/routes/new.workspace";
 import { Route as OrganizationNewWorkspaceRoute } from "@/routes/organization.$orgId.new.workspace";
 import { Route as NotificationsRoute } from "@/routes/notifications";
@@ -216,6 +217,14 @@ const staticRouteCases: Array<
   [
     "new workspace",
     NewWorkspaceRoute,
+    { search: {} },
+    "New Workspace",
+    "新建工作区",
+  ],
+  // Render draws its New Workspace page at its older `/new/team` (w1/244).
+  [
+    "new workspace (/new/team)",
+    NewTeamRoute,
     { search: {} },
     "New Workspace",
     "新建工作区",

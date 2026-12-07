@@ -10,8 +10,9 @@ import { Route as EnvGroupAlias } from "../env-group.$";
 import { Route as EnvGroupsNew } from "../env-groups_.new";
 import { Route as SandboxGroupAlias } from "../sandbox-group.$";
 import { Route as OrganizationAlias } from "../organization.$";
-import { Route as NewSplat } from "../new.$";
 import { Route as SlugNew } from "../$serviceTypeSlug.new";
+import { Route as EnvironmentSlugNew } from "../project.$projectId_.environment.$environmentId.$serviceTypeSlug.new";
+import { Route as ServiceCreate } from "../_serviceCreate";
 import { Route as TeamAlias } from "../t.$";
 import { Route as UserAlias } from "../u.$";
 import { Route as SpendLimit } from "../settings_.spend-limit";
@@ -36,7 +37,6 @@ const ALIASES: Array<[string, AnyRoute]> = [
   ["/env-groups/new", EnvGroupsNew as unknown as AnyRoute],
   ["/sandbox-group/$", SandboxGroupAlias as unknown as AnyRoute],
   ["/organization/$", OrganizationAlias as unknown as AnyRoute],
-  ["/new/$", NewSplat as unknown as AnyRoute],
   ["/$serviceTypeSlug/new", SlugNew as unknown as AnyRoute],
   ["/t/$", TeamAlias as unknown as AnyRoute],
   ["/u/$", UserAlias as unknown as AnyRoute],
@@ -73,6 +73,7 @@ const LITERALS = [
   "/new/redis",
   "/new/env-group",
   "/new/project",
+  "/new/team",
   "/new/workspace",
   "/web/new",
   "/pserv/new",
@@ -132,9 +133,11 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     // Environment groups.
     ["/env-group/evg-x?a=1#b", "/env-groups/evg-x?a=1#b"],
     ["/env-group/evg-x/anything", "/env-groups/evg-x"],
+    // `/env-group/new` and `/env-groups/new` reach Render's create slug
+    // loader, which opens New Environment Group bare (w1/244).
     ["/env-group/new", "/new/env-group"],
-    ["/env-group/new?from=cli", "/new/env-group?from=cli"],
-    ["/env-groups/new", "/new/env-group"],
+    ["/env-group/new?from=cli#h", "/new/env-group"],
+    ["/env-groups/new?from=cli#h", "/new/env-group"],
     // Sandbox groups.
     [`/sandbox-group/${SBG}?a=1#b`, `/sandbox-groups/${SBG}?a=1#b`],
     [`/sandbox-group/${SBG}/sandboxes`, `/sandbox-groups/${SBG}`],
@@ -165,20 +168,20 @@ describe("Render's resource and create URLs (w3/m705)", () => {
       "/organization/org-x/new/workspace/extra?a=1",
       "/organization/org-x/new/workspace?a=1",
     ],
-    // Create: Render's `/new` chooser, its slug table on `/<slug>/new`, and
-    // `/new/<slug>` read through the same table (w3/m705, w3/154).
+    // Create: Render's `/new` chooser and its slug table on `/<slug>/new`,
+    // whose loader opens every page bare (w3/m705, w3/154, w1/244). Render
+    // routes no `/new/<slug>`, so it falls to the home page with the URL
+    // kept, and draws its New Workspace page at `/new/team`.
     ["/new", "/new"],
-    ["/new/WEB?x=1", "/web/new?x=1"],
-    ["/new/postgresql", "/new/database"],
-    ["/new/kv", "/new/redis"],
-    ["/new/blueprints", "/blueprint/new"],
-    ["/new/team", "/new/workspace"],
-    ["/new/nope", "/new"],
+    ["/new/WEB?x=1#h", "/new/WEB?x=1#h"],
+    ["/new/postgresql", "/new/postgresql"],
+    ["/new/nope", "/new/nope"],
+    ["/new/team?x=1#h", "/new/team?x=1#h"],
     ["/new/database", "/new/database"],
-    ["/postgres/new?x=1#h", "/new/database?x=1#h"],
-    ["/background-worker/new", "/worker/new"],
+    ["/postgres/new?x=1#h", "/new/database"],
+    ["/background-worker/new?x=1", "/worker/new"],
     ["/kv/new", "/new/redis"],
-    ["/blueprints-nope/new", "/new"],
+    ["/blueprints-nope/new?x=1#h", "/new"],
     ["/web/new", "/web/new"],
     // Render's older team scheme opens what /w/ opens.
     ["/t/tea-x/settings?a=1#b", "/w/tea-x/settings?a=1#b"],
@@ -236,20 +239,23 @@ describe("Render's resource and create URLs (w3/m705)", () => {
       "/project/prj-1/environment/evm-2/select-repo?type=workflow",
       "/project/prj-1/environment/evm-2/new?type=workflow",
     ],
-    ["/project/prj-1/web/new", "/web/new?projectId=prj-1"],
+    // A project's `/<slug>/new` (w1/244): Render draws a type's own page
+    // there, so its query and hash stay; another case of one keeps the query;
+    // any other name leaves the project, bare.
     [
-      "/project/prj-1/WEB/new?projectId=prj-other&ref=docs#h",
+      "/project/prj-1/web/new?ref=docs#h",
       "/web/new?projectId=prj-1&ref=docs#h",
     ],
     [
-      "/project/prj-1/background-worker/new",
-      "/worker/new?projectId=prj-1",
+      "/project/prj-1/WEB/new?projectId=prj-other&ref=docs#h",
+      "/web/new?projectId=prj-1&ref=docs",
     ],
-    ["/project/prj-1/postgres/new", "/new/database?projectId=prj-1"],
-    ["/project/prj-1/kv/new", "/new/redis?projectId=prj-1"],
-    ["/project/prj-1/blueprint/new?ref=1", "/blueprint/new?ref=1"],
+    ["/project/prj-1/background-worker/new?ref=1", "/worker/new"],
+    ["/project/prj-1/postgres/new?ref=docs#h", "/new/database"],
+    ["/project/prj-1/kv/new", "/new/redis"],
+    ["/project/prj-1/blueprint/new?ref=1", "/blueprint/new"],
     ["/project/prj-1/env-group/new", "/new/env-group"],
-    ["/project/prj-1/bogus/new?ref=1", "/new?ref=1"],
+    ["/project/prj-1/bogus/new?ref=1#h", "/new"],
     [
       "/project/prj-1/new/database?ref=docs#h",
       "/new/database?projectId=prj-1&ref=docs#h",
@@ -276,6 +282,53 @@ describe("Render's resource and create URLs (w3/m705)", () => {
       expect(router.state.location.pathname).toBe(href);
     },
   );
+
+  // A server redirect cannot see the hash, and the browser carries it to the
+  // new URL, so the create slug redirects run in the browser, as Render's
+  // loader does (w1/244); an environment still draws its own type's page on
+  // the server.
+  it("redirects create slugs in the browser, where the hash is", () => {
+    for (const route of [SlugNew, ProjectSlugNew, EnvGroupsNew]) {
+      expect(route.options.ssr).toBe(false);
+    }
+    type Ssr = (ctx: { params: unknown }) => boolean;
+    const ok = (value: object) => ({ params: { status: "success", value } });
+    const envGroup = EnvGroupAlias.options.ssr as unknown as Ssr;
+    expect(envGroup(ok({ _splat: "new" }))).toBe(false);
+    expect(envGroup(ok({ _splat: "evg-x/settings" }))).toBe(true);
+    const environment = EnvironmentSlugNew.options.ssr as unknown as Ssr;
+    expect(environment(ok({ serviceTypeSlug: "web" }))).toBe(true);
+    for (const serviceTypeSlug of ["WEB", "postgres", "bogus"]) {
+      expect(environment(ok({ serviceTypeSlug }))).toBe(false);
+    }
+  });
+
+  // bex's router matches `/WEB/new` to `/web/new`'s page whatever the case;
+  // the page moves to Render's lower-case URL with the query, in the browser.
+  it("rewrites another case of a type's own slug in place, with the query", () => {
+    const ssr = ServiceCreate.options.ssr as unknown as (ctx: {
+      location: { pathname: string };
+    }) => boolean;
+    expect(ssr({ location: { pathname: "/WEB/new" } })).toBe(false);
+    expect(ssr({ location: { pathname: "/web/new" } })).toBe(true);
+    const beforeLoad = ServiceCreate.options.beforeLoad as unknown as (
+      ctx: unknown,
+    ) => void;
+    const redirectHref = (href: string) => {
+      try {
+        beforeLoad({
+          location: { href, pathname: href.split(/[?#]/)[0] },
+          context: { session: { id: "session" } },
+        });
+      } catch (thrown) {
+        return (thrown as { options?: { href?: string } }).options?.href;
+      }
+      return null;
+    };
+    expect(redirectHref("/WEB/new?x=1#h")).toBe("/web/new?x=1");
+    expect(redirectHref("/Static/new")).toBe("/static/new");
+    expect(redirectHref("/web/new?x=1#h")).toBeNull();
+  });
 
   it("replaces the alias in history instead of stacking it", async () => {
     const router = await land("/env-group/evg-x");
