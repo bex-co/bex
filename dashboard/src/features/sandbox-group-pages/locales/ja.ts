@@ -401,6 +401,46 @@ const ja: Record<string, TranslationEntry> = {
     description:
       "Execution event action: open the Logs tab on the command's run, Render's words",
   },
+  "sandboxGroupPages.eventFullCommand": {
+    message: "完全なコマンド",
+    description:
+      "Execution event's code block title: a command's full command, Render's words (w1/225)",
+  },
+  "sandboxGroupPages.eventPath": {
+    message: "パス",
+    description:
+      "Execution event's code block title: a file transfer's path, Render's words (w1/225)",
+  },
+  "sandboxGroupPages.copyFullCommand": {
+    message: "完全なコマンドをコピー",
+    description: "Copy button in a command's code block, Render's words",
+  },
+  "sandboxGroupPages.copyPath": {
+    message: "パスをコピー",
+    description: "Copy button in a file transfer's code block, Render's words",
+  },
+  "sandboxGroupPages.eventExitCode": {
+    message: "終了コード",
+    description:
+      "Execution event card row label: the command's exit code, Render's words",
+  },
+  "sandboxGroupPages.eventExecutionId": {
+    message: "実行 ID",
+    description:
+      "Execution event card row label: the execution's id, Render's words",
+  },
+  "sandboxGroupPages.copyExecutionId": {
+    message: "実行 ID をコピー",
+    description: "Copy button beside an execution's id, Render's words",
+  },
+  "sandboxGroupPages.showMore": {
+    message: "さらに表示",
+    description: "Code block: show a long command whole, Render's words",
+  },
+  "sandboxGroupPages.showLess": {
+    message: "表示を減らす",
+    description: "Code block: cut a long command back, Render's words",
+  },
   "sandboxGroupPages.logsEmptyTitle": {
     message: "表示するログはありません",
     description: "Sandbox Logs tab: empty-state title, Render's",

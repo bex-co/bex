@@ -512,11 +512,24 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
   const viewer = () =>
     JSON.parse(screen.getByTestId("sandbox-log-viewer").textContent ?? "{}");
 
+  /** Opens every execution event in the Events tab, as a click on each. */
+  const expandEvents = async () => {
+    const panel = screen.getByRole("tabpanel");
+    for (const row of within(panel).getAllByRole("button", {
+      expanded: false,
+    })) {
+      await userEvent.click(row);
+    }
+  };
+
   it("comes in Render's order: Events, Details, Snapshots, Logs", () => {
     renderDrawer();
-    expect(
-      screen.getAllByRole("tab").map((tab) => tab.textContent),
-    ).toEqual(["Events", "Details", "Snapshots", "Logs"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Events",
+      "Details",
+      "Snapshots",
+      "Logs",
+    ]);
   });
 
   it("reads the group's logs for the sandbox, live while it runs", () => {
@@ -552,6 +565,9 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
   it("offers View in logs on a command, on its run or live while it runs, and never on a file transfer", async () => {
     const onView = vi.fn();
     render(drawer("events", { logs: { ...NO_LOGS, onView } }));
+    // Render's rows start closed: View in logs is in an opened one's card.
+    expect(screen.queryByRole("button", { name: "View in logs" })).toBeNull();
+    await expandEvents();
     const views = screen.getAllByRole("button", { name: "View in logs" });
     expect(views).toHaveLength(2);
     await userEvent.click(views[0]);
@@ -566,7 +582,7 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
     );
   });
 
-  it("shows a member without logs access the Logs tab disabled, and Events for a Logs link, with no View in logs", () => {
+  it("shows a member without logs access the Logs tab disabled, and Events for a Logs link, with no View in logs", async () => {
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ canViewLogs: false }),
     );
@@ -577,7 +593,201 @@ describe("SandboxDrawer's Logs tab (w1/m757)", () => {
       "true",
     );
     expect(screen.queryByTestId("sandbox-log-viewer")).toBeNull();
+    await expandEvents();
+    expect(screen.getAllByRole("region")).toHaveLength(3);
     expect(screen.queryByRole("button", { name: "View in logs" })).toBeNull();
+  });
+});
+
+/** An opened event's card: its code block's title and text, and its rows. */
+function eventCard(region: HTMLElement) {
+  return {
+    title: within(region).getByRole("heading").textContent,
+    text: region.querySelector("pre")?.textContent,
+    rows: [...region.querySelectorAll("dl")].map((dl) => [
+      dl.querySelector("dt")?.textContent,
+      dl.querySelector("dd")?.textContent,
+    ]),
+  };
+}
+
+// w1/225: Render's timeline (index-C1TLYQNg.js, read 2026-12-06) opens an
+// execution event with a full command into its drawer card: the code block
+// ("Full command", or a transfer's "Path") with View in logs as an icon
+// button in its header, then Exit code, Duration and Execution ID.
+describe("SandboxDrawer's execution events (w1/225)", () => {
+  const command = {
+    __typename: "SandboxExecutionEvent",
+    id: "exe-9",
+    timestamp: "2026-11-26T10:05:00Z",
+    outcome: "SUCCESS",
+    label: "npm test",
+    summary: "npm test",
+    executionId: "exe-9",
+    executionType: "runs",
+    operation: "sync",
+    fullCommand: "npm test -- --coverage",
+    exitCode: 0,
+    startedAt: "2026-11-26T10:05:00Z",
+    completedAt: "2026-11-26T10:06:05Z",
+  };
+  const upload = {
+    ...command,
+    id: "exe-11",
+    executionId: "exe-11",
+    executionType: "files",
+    operation: "upload",
+    fullCommand: "/home/render/app.tar",
+    exitCode: null,
+  };
+  const noCommand = {
+    ...command,
+    id: "exe-12",
+    executionId: "exe-12",
+    summary: "Ran a command",
+    fullCommand: null,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api = suspendApi();
+    state.details = {
+      sandbox: SANDBOX,
+      loading: false,
+      notFound: false,
+      error: undefined,
+      refetch: vi.fn(),
+    };
+    state.events = {
+      events: [command, upload, noCommand],
+      hasMore: false,
+      loading: false,
+      error: undefined,
+      loadEarlier: vi.fn(),
+      loadingEarlier: false,
+      earlierError: false,
+    };
+    state.snapshots = { snapshots: [], loading: false, error: undefined };
+  });
+
+  const row = (name: RegExp) => screen.getByRole("button", { name });
+
+  it("opens a command into its Full command, exit code, duration and execution id, and closes it again", async () => {
+    render(drawer("events"));
+    const toggle = row(/^npm test -- --coverage/);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region")).toBeNull();
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const region = screen.getByRole("region", { name: /^npm test/ });
+    expect(toggle).toHaveAttribute("aria-controls", region.id);
+    expect(eventCard(region)).toEqual({
+      title: "Full command",
+      text: "npm test -- --coverage",
+      rows: [
+        ["Exit code", "0"],
+        ["Duration", "1m 5s"],
+        ["Execution ID", "exe-9"],
+      ],
+    });
+    expect(
+      within(region).getByRole("button", { name: "Copy full command" }),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByRole("button", { name: "Copy execution ID" }),
+    ).toBeInTheDocument();
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("opens a file transfer into its Path, with no exit code and no View in logs", async () => {
+    render(drawer("events"));
+    await userEvent.click(row(/^\/home\/render\/app\.tar/));
+    const region = screen.getByRole("region");
+    expect(eventCard(region)).toEqual({
+      title: "Path",
+      text: "/home/render/app.tar",
+      rows: [["Execution ID", "exe-11"]],
+    });
+    expect(
+      within(region).getByRole("button", { name: "Copy path" }),
+    ).toBeInTheDocument();
+    expect(
+      within(region).queryByRole("button", { name: "View in logs" }),
+    ).toBeNull();
+  });
+
+  it("leaves an execution with no full command closed, as Render has nothing to open", () => {
+    render(drawer("events"));
+    const items = within(screen.getByRole("tabpanel")).getAllByRole("listitem");
+    expect(items[2]).toHaveTextContent("Ran a command");
+    expect(within(items[2]).queryByRole("button")).toBeNull();
+  });
+
+  it("names View in logs in a tooltip, and opens the command's run", async () => {
+    const onView = vi.fn();
+    render(drawer("events", { logs: { ...NO_LOGS, onView } }));
+    await userEvent.click(row(/^npm test -- --coverage/));
+    const view = screen.getByRole("button", { name: "View in logs" });
+    await userEvent.hover(view);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "View in logs",
+    );
+    await userEvent.click(view);
+    expect(onView).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "custom",
+        startTime: "2026-11-26T10:04:45.000Z",
+        endTime: "2026-11-26T10:06:20.000Z",
+      }),
+    );
+  });
+
+  it("keeps an opened event open while another tab shows", async () => {
+    const { rerender } = render(drawer("events"));
+    await userEvent.click(row(/^npm test -- --coverage/));
+    rerender(drawer("details"));
+    expect(screen.queryByRole("region")).toBeNull();
+    rerender(drawer("events"));
+    expect(row(/^npm test -- --coverage/)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("region")).toBeInTheDocument();
+  });
+
+  it("cuts a long command with Show more, and shows it whole until Show less", async () => {
+    // jsdom lays nothing out: the code block reads as 120 px of 300.
+    const pre = HTMLPreElement.prototype;
+    const restore = (["clientHeight", "scrollHeight"] as const).map((key) => {
+      const own = Object.getOwnPropertyDescriptor(pre, key);
+      Object.defineProperty(pre, key, {
+        configurable: true,
+        get: () => (key === "clientHeight" ? 120 : 300),
+      });
+      return () =>
+        own
+          ? Object.defineProperty(pre, key, own)
+          : delete (pre as unknown as Record<string, unknown>)[key];
+    });
+    try {
+      render(drawer("events"));
+      await userEvent.click(row(/^npm test -- --coverage/));
+      const region = screen.getByRole("region");
+      const code = region.querySelector("pre")!;
+      expect(code).toHaveClass("max-h-[7.5rem]");
+      await userEvent.click(
+        within(region).getByRole("button", { name: "Show more" }),
+      );
+      expect(code).not.toHaveClass("max-h-[7.5rem]");
+      await userEvent.click(
+        within(region).getByRole("button", { name: "Show less" }),
+      );
+      expect(code).toHaveClass("max-h-[7.5rem]");
+    } finally {
+      restore.forEach((undo) => undo());
+    }
   });
 });
 

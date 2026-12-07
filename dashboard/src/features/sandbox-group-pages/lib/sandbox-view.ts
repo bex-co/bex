@@ -184,6 +184,17 @@ export function formatSeconds(
   return `${seconds}s`;
 }
 
+const OUTCOME_DOT: Record<string, string> = {
+  SUCCESS: "bg-emerald-600",
+  ERROR: "bg-destructive",
+  IN_PROGRESS: "bg-primary animate-pulse",
+};
+
+/** A drawer event's marker colour, by its outcome. */
+export function outcomeDotClass(outcome: string): string {
+  return OUTCOME_DOT[outcome] ?? "bg-muted-foreground";
+}
+
 /** Render's snapshot statuses: Capturing, Available, Failed. */
 export const SNAPSHOT_STATUS_LABEL: Record<string, MessageKey> = {
   creating: "sandboxGroupPages.snapshotCapturing",

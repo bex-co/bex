@@ -431,6 +431,46 @@ const de: Record<string, TranslationEntry> = {
     description:
       "Execution event action: open the Logs tab on the command's run, Render's words",
   },
+  "sandboxGroupPages.eventFullCommand": {
+    message: "Vollständiger Befehl",
+    description:
+      "Execution event's code block title: a command's full command, Render's words (w1/225)",
+  },
+  "sandboxGroupPages.eventPath": {
+    message: "Pfad",
+    description:
+      "Execution event's code block title: a file transfer's path, Render's words (w1/225)",
+  },
+  "sandboxGroupPages.copyFullCommand": {
+    message: "Vollständigen Befehl kopieren",
+    description: "Copy button in a command's code block, Render's words",
+  },
+  "sandboxGroupPages.copyPath": {
+    message: "Pfad kopieren",
+    description: "Copy button in a file transfer's code block, Render's words",
+  },
+  "sandboxGroupPages.eventExitCode": {
+    message: "Exit-Code",
+    description:
+      "Execution event card row label: the command's exit code, Render's words",
+  },
+  "sandboxGroupPages.eventExecutionId": {
+    message: "Ausführungs-ID",
+    description:
+      "Execution event card row label: the execution's id, Render's words",
+  },
+  "sandboxGroupPages.copyExecutionId": {
+    message: "Ausführungs-ID kopieren",
+    description: "Copy button beside an execution's id, Render's words",
+  },
+  "sandboxGroupPages.showMore": {
+    message: "Mehr anzeigen",
+    description: "Code block: show a long command whole, Render's words",
+  },
+  "sandboxGroupPages.showLess": {
+    message: "Weniger anzeigen",
+    description: "Code block: cut a long command back, Render's words",
+  },
   "sandboxGroupPages.logsEmptyTitle": {
     message: "Keine Logs vorhanden",
     description: "Sandbox Logs tab: empty-state title, Render's",

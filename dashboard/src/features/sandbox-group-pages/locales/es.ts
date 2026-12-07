@@ -471,6 +471,46 @@ const es: Record<string, TranslationEntry> = {
     description:
       "Execution event action: open the Logs tab on the command's run, Render's words",
   },
+  "sandboxGroupPages.eventFullCommand": {
+    message: "Comando completo",
+    description:
+      "Execution event's code block title: a command's full command, Render's words (w1/225)",
+  },
+  "sandboxGroupPages.eventPath": {
+    message: "Ruta",
+    description:
+      "Execution event's code block title: a file transfer's path, Render's words (w1/225)",
+  },
+  "sandboxGroupPages.copyFullCommand": {
+    message: "Copiar comando completo",
+    description: "Copy button in a command's code block, Render's words",
+  },
+  "sandboxGroupPages.copyPath": {
+    message: "Copiar ruta",
+    description: "Copy button in a file transfer's code block, Render's words",
+  },
+  "sandboxGroupPages.eventExitCode": {
+    message: "Código de salida",
+    description:
+      "Execution event card row label: the command's exit code, Render's words",
+  },
+  "sandboxGroupPages.eventExecutionId": {
+    message: "ID de ejecución",
+    description:
+      "Execution event card row label: the execution's id, Render's words",
+  },
+  "sandboxGroupPages.copyExecutionId": {
+    message: "Copiar ID de ejecución",
+    description: "Copy button beside an execution's id, Render's words",
+  },
+  "sandboxGroupPages.showMore": {
+    message: "Mostrar más",
+    description: "Code block: show a long command whole, Render's words",
+  },
+  "sandboxGroupPages.showLess": {
+    message: "Mostrar menos",
+    description: "Code block: cut a long command back, Render's words",
+  },
   "sandboxGroupPages.logsEmptyTitle": {
     message: "No hay logs para mostrar",
     description: "Sandbox Logs tab: empty-state title, Render's",

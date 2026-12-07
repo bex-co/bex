@@ -37,6 +37,7 @@ import {
   formatSeconds,
   isEndedSandbox,
   LIFECYCLE_LABEL,
+  outcomeDotClass,
   snapshotFailureKey,
   TRIGGER_LABEL,
 } from "@/features/sandbox-group-pages/lib/sandbox-view";
@@ -62,16 +63,14 @@ import {
   SANDBOX_DRAWER_TABS,
   type SandboxDrawerTab,
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
-import {
-  executionLogRange,
-  sandboxLogRange,
-} from "@/features/sandbox-group-pages/lib/sandbox-logs";
+import { sandboxLogRange } from "@/features/sandbox-group-pages/lib/sandbox-logs";
 import { SandboxLogViewer } from "@/features/logs/components/datastore-log-viewer";
 import {
   datastoreLogSearchProps,
   type DatastoreLogSearch,
 } from "@/features/logs/lib/datastore-log-search";
 import type { LogRange } from "@/features/logs/lib/log-range";
+import { ExecutionEvent } from "./execution-event";
 
 const TAB_LABEL = {
   events: "sandboxGroupPages.tabEvents",
@@ -143,6 +142,17 @@ export function SandboxDrawer({
     open: boolean;
     targets: SuspendTarget[];
   }>({ open: false, targets: [] });
+  // The execution events opened in Events, kept while another tab shows, as
+  // Render keeps them (w1/225).
+  const [openEvents, setOpenEvents] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleEvent = (id: string) =>
+    setOpenEvents((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const inGroup = sandbox && sandbox.sandboxGroupId === group.id;
 
   const runTerminate = async () => {
@@ -240,6 +250,8 @@ export function SandboxDrawer({
                 <EventsTab
                   sandbox={sandbox}
                   ownerId={group.ownerId}
+                  openEvents={openEvents}
+                  onToggleEvent={toggleEvent}
                   onViewLogs={logsDenied ? undefined : logs.onView}
                 />
               </TabsContent>
@@ -290,12 +302,6 @@ export function SandboxDrawer({
   );
 }
 
-const OUTCOME_DOT: Record<string, string> = {
-  SUCCESS: "bg-emerald-600",
-  ERROR: "bg-destructive",
-  IN_PROGRESS: "bg-primary animate-pulse",
-};
-
 /**
  * The sandbox's command output (w1/m757): Render's log explorer over the
  * sandbox's group narrowed to the sandbox, on Live tail while the sandbox
@@ -326,10 +332,15 @@ function LogsTab({
 function EventsTab({
   sandbox,
   ownerId,
+  openEvents,
+  onToggleEvent,
   onViewLogs,
 }: {
   sandbox: SandboxRow;
   ownerId: string;
+  /** The execution events shown expanded, by id. */
+  openEvents: ReadonlySet<string>;
+  onToggleEvent: (id: string) => void;
   /** Opens the Logs tab on a command's run; absent without logs access. */
   onViewLogs?: (range: LogRange) => void;
 }) {
@@ -349,15 +360,26 @@ function EventsTab({
   return (
     <div className="space-y-3">
       <ol className="space-y-3">
-        {events.events.map((event) => (
-          <li key={event.id} className="flex gap-3">
-            <span
-              aria-hidden="true"
-              className={`mt-1.5 size-2 shrink-0 rounded-full ${OUTCOME_DOT[event.outcome] ?? "bg-muted-foreground"}`}
-            />
-            <EventBody event={event} onViewLogs={onViewLogs} />
-          </li>
-        ))}
+        {events.events.map((event) =>
+          event.__typename === "SandboxExecutionEvent" ? (
+            <li key={event.id} className="flex flex-col">
+              <ExecutionEvent
+                event={event}
+                open={openEvents.has(event.id)}
+                onToggle={() => onToggleEvent(event.id)}
+                onViewLogs={onViewLogs}
+              />
+            </li>
+          ) : (
+            <li key={event.id} className="flex gap-3">
+              <span
+                aria-hidden="true"
+                className={`mt-1.5 size-2 shrink-0 rounded-full ${outcomeDotClass(event.outcome)}`}
+              />
+              <EventBody event={event} />
+            </li>
+          ),
+        )}
       </ol>
       {events.hasMore ? (
         <Button
@@ -378,13 +400,8 @@ function EventsTab({
   );
 }
 
-function EventBody({
-  event,
-  onViewLogs,
-}: {
-  event: SandboxEventRow;
-  onViewLogs?: (range: LogRange) => void;
-}) {
+/** A lifecycle or snapshot event's lines; an execution's are ExecutionEvent. */
+function EventBody({ event }: { event: SandboxEventRow }) {
   const { t } = useTranslations();
   const { group } = useSandboxGroupDetail();
   const time = (
@@ -404,44 +421,6 @@ function EventBody({
               .filter(Boolean)
               .join(" · ")}
           </p>
-        ) : null}
-        {time}
-      </div>
-    );
-  }
-  if (event.__typename === "SandboxExecutionEvent") {
-    return (
-      <div className="min-w-0 space-y-0.5">
-        <p
-          className="truncate font-mono text-sm"
-          title={event.fullCommand ?? undefined}
-        >
-          {event.fullCommand || event.summary}
-        </p>
-        <p className="text-muted-foreground text-xs">
-          {event.executionType === "files"
-            ? t("sandboxGroupPages.eventFileTransfer", {
-                operation: event.operation,
-              })
-            : t("sandboxGroupPages.eventCommand", {
-                operation: event.operation,
-              })}
-          {event.exitCode != null
-            ? ` · ${t("sandboxGroupPages.exitCode", { code: event.exitCode })}`
-            : ""}
-        </p>
-        <p className="text-muted-foreground font-mono text-xs">
-          {event.executionId}
-        </p>
-        {/* Render's View in logs: a command's, never a file transfer's. */}
-        {onViewLogs && event.executionType !== "files" && event.fullCommand ? (
-          <button
-            type="button"
-            className="text-primary block text-xs hover:underline"
-            onClick={() => onViewLogs(executionLogRange(event))}
-          >
-            {t("sandboxGroupPages.viewInLogs")}
-          </button>
         ) : null}
         {time}
       </div>
