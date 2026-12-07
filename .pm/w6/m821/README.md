@@ -1,6 +1,6 @@
 # w6 · m821 — Native runtimes ship `redis-cli`, as Render's Shell offers it for Key Value
 
-**Worker:** worker6 **Goal:** `redis-cli` (from Debian `redis-tools`, with no server package) is installed on the native common image and verified across every runtime family and on production, so a tenant can inspect a Key Value store from a native service's Shell exactly as Render's Key Value docs describe. **Status:** todo (t001–t002 done)
+**Worker:** worker6 **Goal:** `redis-cli` (from Debian `redis-tools`, with no server package) is installed on the native common image and verified across every runtime family and on production, so a tenant can inspect a Key Value store from a native service's Shell exactly as Render's Key Value docs describe. **Status:** todo (t001–t003 done)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | ---- | -------------------------------------------------------------------------------------------------------------------- | --- | ---------- |
 | t001 | [Install Debian `redis-tools` in the native image factory](done/t001.md) — **DONE**                                    | 30m | —          |
 | t002 | [Verify `redis-cli` in the factory check, ARM64 smoke, and every generated family image](done/t002.md) — **DONE**    | 45m | t001       |
-| t003 | [Run `native-common-image.yml` families qualification and adopt the new `nativeCommonBase` digest](t003.md)          | 75m | t002       |
+| t003 | [Run `native-common-image.yml` families qualification and adopt the new `nativeCommonBase` digest](done/t003.md) — **DONE** | 75m | t002       |
 | t004 | [Verify on production in `bex-canary`: `redis-cli PING` against a Key Value store from a native Shell](t004.md)      | 45m | t003       |
 | t005 | [Record `redis-cli` in ADR021, ADR060, and ADR018](t005.md)                                                          | 20m | t004       |
 | t006 | [Simplify](t006.md)                                                                                                  | 15m | t005       |
