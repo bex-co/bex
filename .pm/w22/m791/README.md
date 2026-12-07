@@ -1,6 +1,6 @@
 # w22 · m791 — A sandbox create answers 201 `creating` at once, as on Render, and the sandbox it started settles whatever the pull takes
 
-**Worker:** worker22 **Goal:** `POST /v1/sandboxes`, GraphQL's create and MCP's create tool answer `201` with the sandbox in `creating` as soon as nothing can refuse it any more, however long its image takes to pull. Today the create waits for the pod inside the 28 s request budget, so a first pull of a large image answers `503` while the sandbox goes on to run, unbound from its group, unnamed, unrecorded and without its own network policy, and a retry makes a second one. **Status:** blocked (t001–t004 done; t005 waits for production's pin to carry `ed73063357`)
+**Worker:** worker22 **Goal:** `POST /v1/sandboxes`, GraphQL's create and MCP's create tool answer `201` with the sandbox in `creating` as soon as nothing can refuse it any more, however long its image takes to pull. Today the create waits for the pod inside the 28 s request budget, so a first pull of a large image answers `503` while the sandbox goes on to run, unbound from its group, unnamed, unrecorded and without its own network policy, and a retry makes a second one. **Status:** todo (t001–t004 done; production pin `3709f51a9c45` carries `ed73063357`, ready for t005–t009)
 
 ## Tasks (in order)
 
@@ -43,7 +43,7 @@ The note's premise holds.
 
 ## Implementation (t001–t004, 2026-12-05)
 
-The design is [ADR104 § The create answers at once](../../../../docs/ADR104-sandbox-render-parity.md#the-create-answers-at-once-w22m791-2026-12-05); ADR042 D2 is amended and ADR018 has a 🚧 row for the create's answer until t005.
+The design is [ADR104 § The create answers at once](../../../docs/ADR104-sandbox-render-parity.md#the-create-answers-at-once-w22m791-2026-12-05); ADR042 D2 is amended and ADR018 has a 🚧 row for the create's answer until t005.
 
 - **What OpenSandbox shows while it creates** (t001), read from `opensandbox_server` 0.2.2 and checked against w22/047's production run, not measured on a local stack (none runs a gVisor sandbox pool): the BatchSandbox exists, and is listed `Pending`, before the server starts waiting; the wait fails early only for an unschedulable pod; on its 300 s timeout the server deletes the workload and answers `504 KUBERNETES::POD_READY_TIMEOUT`; a create whose client left goes on.
 - **The create** (t002, t003): everything that can refuse it runs in the request, then the record (`sandbox_records.creating_until`, migration 0371) is written and the answer is `201 creating`. OpenSandbox's create runs on, detached; the record answers reads until OpenSandbox lists the sandbox. The replica that started it, or any replica's idle sweep after a restart, settles it once (`SettleSandboxCreate`): slot, meter from that moment, charge label, `ready`. A failure terminates what OpenSandbox holds, reads `errored` and gives back the slot, name and policy. A terminate during the create ends it, and what the create makes afterwards is terminated.
@@ -57,7 +57,7 @@ The design is [ADR104 § The create answers at once](../../../../docs/ADR104-san
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/050](../../done/050.md) (found by [w22/047](../../done/047.md) on production pin `03b4d9db9a16`, 2026-12-06): `bex sandboxes create --image <a continuumio/anaconda3:2024.10-1 build>` answered `503` after 28 s, the node pulled the image in 57.8 s, and the sandbox ran 65 s after the create.
+- **Source:** promoted from [w22/050](../done/050.md) (found by [w22/047](../done/047.md) on production pin `03b4d9db9a16`, 2026-12-06): `bex sandboxes create --image <a continuumio/anaconda3:2024.10-1 build>` answered `503` after 28 s, the node pulled the image in 57.8 s, and the sandbox ran 65 s after the create.
 - **Goal linkage:** Render parity for sandboxes (ADR104, ADR008 § Render parity first). Imported images are how a user brings an ML or agent toolchain to a sandbox, and they are the large ones.
 - **Expected outcome:** a create never fails for a slow pull. The CLI, both SDKs and the MCP tool get a sandbox id at once and wait for it as on Render, and a retry no longer makes a second sandbox.
 - **Why now:** w22/047 made imports of 1 GB+ images work (`625e0d7171`), so the create is now the step that fails for them. Every first create from such an image on each sandbox node answers `503`, and the sandbox it leaves behind is misplaced, unnamed and, with an allow-list, cut off.
@@ -67,3 +67,11 @@ The design is [ADR104 § The create answers at once](../../../../docs/ADR104-san
 ## Parked (2026-12-05)
 
 t001–t004 shipped in `ed73063357`. t005 needs production to run them: when production's pin carries `ed73063357`, create sandboxes from an image no sandbox node has pulled, whose pull takes longer than 28 s, through REST, GraphQL, MCP and `bex sandboxes create --image … --wait` as the QA user in `bex-canary` (t005's steps), then t006–t009. The board line carries the gate in its checkable form.
+
+## 解阻记录 2026-12-06（/unblock w22）
+
+- **涉及 ID：** `w22/m791`（剩余 `t005`–`t009`）。
+- **来源：** 复核证据（核查 `origin/main` `26f5f4ed24b9`；生产最新 pin 提交 `f8756baf95` 已 pin 至 `3709f51a9c45`，经 `git merge-base --is-ancestor ed73063357 3709f51a9c45` 验证已包含 `ed73063357`）。
+- **路径与范围：** 原计划与 DoD 不变；对标 Render 沙箱创建立刻返回 `creating`、由 `--wait` / SDK 轮询等待的合同。
+- **剩余条件：** 无人工闸门；已移回 `w22/m791/` 恢复待办。
+- **worker 下一步：** 按 `t005` 在生产环境以 QA 用户在 `bex-canary` 对未预拉取、拉取超过 28 秒的大镜像通过 REST / GraphQL / MCP 和 `bex sandboxes create --image … --wait` 验证 3 秒内返回 `201 creating` 并最终进入 `running` 且计费/归属/策略正确，随后完成 `t006`–`t009`。

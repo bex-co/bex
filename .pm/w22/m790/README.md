@@ -1,6 +1,6 @@
 # w22 · m790 — A sandbox exec costs its sandbox at most half of today's CPU: one static helper runs the command, and the shell wrapper stays for pods without it
 
-**Worker:** worker22 **Goal:** a command run through the exec API costs its sandbox at most half of the CPU it costs today, before the command's own work: 40 ms or less on a throwaway gVisor node (77–84 ms today) and 0.084 s or less on production (0.168 s in rate leg run 47569980105). Today bex's exec wrapper (`homeExecScript`, `lego/backend/internal/sandbox/exec.go`) starts about 14 processes for one command, so a `1c-2g` sandbox runs about 355 short commands a minute and the user pays for the wrapper's CPU (ADR104 D7 § What one command costs the sandbox, D8). **Status:** blocked (t001–t005 done; pin must carry `19c0022f40`, then t006 on production)
+**Worker:** worker22 **Goal:** a command run through the exec API costs its sandbox at most half of the CPU it costs today, before the command's own work: 40 ms or less on a throwaway gVisor node (77–84 ms today) and 0.084 s or less on production (0.168 s in rate leg run 47569980105). Today bex's exec wrapper (`homeExecScript`, `lego/backend/internal/sandbox/exec.go`) starts about 14 processes for one command, so a `1c-2g` sandbox runs about 355 short commands a minute and the user pays for the wrapper's CPU (ADR104 D7 § What one command costs the sandbox, D8). **Status:** todo (t001–t005 done; production pin `3709f51a9c45` carries `19c0022f40`, ready for t006–t010)
 
 ## Tasks (in order)
 
@@ -67,3 +67,11 @@ t001–t005 are done.
 - **Definition of done.** Item 1 holds: on a throwaway gVisor node the helper costs 20.2–22.2 ms an exec of `true`, against 69.5–79.2 ms before (t005). Item 4 holds as far as the node goes. Items 2 and 3 need production.
 - **What production needs.** Sandboxes created after a deploy that carries `19c0022f40` get `/opt/opensandbox/bex-exec`. A sandbox created earlier keeps its pod template, and so the shell wrapper.
 - **Next.** t006 runs the one-sandbox rate leg at such a pin and records `MEASURE execCpu`. Its expected figure is about 0.05 s an exec, against a target of 0.084 s. The production figure then replaces the expectation in ADR104 D7 and D8. t007–t010 follow.
+
+## 解阻记录 2026-12-06（/unblock w22）
+
+- **涉及 ID：** `w22/m790`（剩余 `t006`–`t010`）。
+- **来源：** 复核证据（核查 `origin/main` `26f5f4ed24b9`；生产最新 pin 提交 `f8756baf95` 已 pin 至 `3709f51a9c45`，经 `git merge-base --is-ancestor 19c0022f40 3709f51a9c45` 验证已包含 `19c0022f40`）。
+- **路径与范围：** 原计划与 DoD 不变；对标 Render 文档 1,000 execs/min，通过减少单次 exec 包装器 CPU 开销使 `1c-2g` 沙箱可达到目标吞吐且降低用户计费开销。
+- **剩余条件：** 无人工闸门；已移回 `w22/m790/` 恢复待办。
+- **worker 下一步：** 按 `t006` 在生产环境跑 `sandbox-measure.yml` 的 `rate` leg（`rate_exec_sandboxes=1`），验证 `MEASURE execCpu <= 0.084 s`、全部 exec 退出 0 且无限流、沙箱内存在 `/opt/opensandbox/bex-exec`，随后完成 `t007`–`t010`。
