@@ -1493,3 +1493,226 @@ func TestBuildSourceLinkedServiceOmitsBranchAcrossSurfaces(t *testing.T) {
 		t.Errorf("Create(buildSourceId + branch:main) err = %v, want ErrBadRequest", err)
 	}
 }
+
+// w34-routine/018: CreateBuildSource validates image.ownerId against the
+// resolved acting workspace even when workspaceId/ownerId is omitted (default
+// workspace on MCP/REST/GraphQL), and UpdateBuildSource validates image.ownerId
+// against the build source's owner across MCP, REST, and GraphQL (both
+// image→image updates and git→image switches).
+func TestBuildSourceImageOwnerValidationAcrossSurfaces(t *testing.T) {
+	const (
+		wantErr   = "image.ownerId must be the build source's ownerId"
+		wrongTeam = "tea-00000000000000000000"
+	)
+
+	svc, st, ctx := newBuildSourceService(t)
+
+	// Wire REST, GraphQL, and two MCP sessions: default workspace (omitted
+	// workspaceId, core.NamedWorkspace(ctx) == "") and explicit workspaceId.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	connectMCP := func(serverCtx context.Context, name string) *mcp.ClientSession {
+		t.Helper()
+		server := mcp.NewServer(&mcp.Implementation{Name: name, Version: "0"}, nil)
+		svc.RegisterMCP(server)
+		t1, t2 := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(serverCtx, t1, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: name, Version: "0"}, nil).Connect(context.Background(), t2, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		return session
+	}
+	mcpDefault := connectMCP(ctx, "w34-018-default")
+	mcpExplicit := connectMCP(core.WithWorkspace(ctx, "tea-a"), "w34-018-explicit")
+
+	mcpText := func(res *mcp.CallToolResult) string {
+		if res == nil || len(res.Content) == 0 {
+			return ""
+		}
+		tc, ok := res.Content[0].(*mcp.TextContent)
+		if !ok {
+			return ""
+		}
+		return tc.Text
+	}
+	expectMCPErr := func(label string, sess *mcp.ClientSession, tool string, args map[string]any) {
+		t.Helper()
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: unexpected transport error: %v", label, err)
+		}
+		text := mcpText(res)
+		if !res.IsError || !strings.Contains(text, wantErr) {
+			t.Errorf("%s: got isError=%v text=%q, want isError=true containing %q", label, res.IsError, text, wantErr)
+		}
+	}
+	expectMCPOK := func(label string, sess *mcp.ClientSession, tool string, args map[string]any) BuildSourceView {
+		t.Helper()
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: got isError=%v text=%q err=%v, want ok", label, res != nil && res.IsError, mcpText(res), err)
+		}
+		var out BuildSourceView
+		if err := json.Unmarshal([]byte(mcpText(res)), &out); err != nil {
+			t.Fatalf("%s decode: %v", label, err)
+		}
+		return out
+	}
+
+	// 1. Create with mismatched image.ownerId must fail everywhere and create nothing.
+	beforeCreate := len(st.rows)
+	expectMCPErr("MCP create omitted workspaceId", mcpDefault, "create_build_source", map[string]any{
+		"name":  "bad-mcp-default",
+		"image": map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.10", "ownerId": wrongTeam},
+	})
+	expectMCPErr("MCP create explicit workspaceId", mcpExplicit, "create_build_source", map[string]any{
+		"name":  "bad-mcp-explicit",
+		"image": map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.10", "ownerId": wrongTeam},
+	})
+	{
+		rec := httptest.NewRecorder()
+		body := `{"name":"bad-rest-no-owner","image":{"imageUrl":"docker.io/traefik/whoami:v1.10","ownerId":"` + wrongTeam + `"}}`
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/build-sources", strings.NewReader(body)).WithContext(ctx))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), wantErr) {
+			t.Errorf("REST POST omitted ownerId = %d %s, want 400 containing %q", rec.Code, rec.Body.String(), wantErr)
+		}
+	}
+	{
+		res := graphql.Do(graphql.Params{
+			Schema: schema, Context: ctx,
+			RequestString: `mutation($img:BuildSourceImageInput){ createBuildSource(ownerId:"",name:"bad-gql-empty-owner",image:$img){ id } }`,
+			VariableValues: map[string]any{
+				"img": map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.10", "ownerId": wrongTeam},
+			},
+		})
+		if !res.HasErrors() || !strings.Contains(res.Errors[0].Message, wantErr) {
+			t.Errorf("GraphQL createBuildSource empty ownerId = errors %v data %v, want error containing %q", res.Errors, res.Data, wantErr)
+		}
+	}
+	if len(st.rows) != beforeCreate {
+		t.Fatalf("refused creates wrote %d carrier row(s), want 0", len(st.rows)-beforeCreate)
+	}
+
+	// Positive create controls: matching or omitted image.ownerId succeeds when workspaceId is omitted.
+	imgSrc := expectMCPOK("MCP create matching image.ownerId", mcpDefault, "create_build_source", map[string]any{
+		"name":  "ok-mcp-matching",
+		"image": map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.10", "ownerId": "tea-a"},
+	})
+	if imgSrc.OwnerID != "tea-a" || imgSrc.Image == nil || imgSrc.Image.ImageURL != "docker.io/traefik/whoami:v1.10" {
+		t.Fatalf("matching create = %+v", imgSrc)
+	}
+	omittedSrc := expectMCPOK("MCP create omitted image.ownerId", mcpDefault, "create_build_source", map[string]any{
+		"name":  "ok-mcp-omitted",
+		"image": map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.10"},
+	})
+	if omittedSrc.OwnerID != "tea-a" || omittedSrc.Image == nil {
+		t.Fatalf("omitted image.ownerId create = %+v", omittedSrc)
+	}
+
+	// Seed a git-backed build source for git→image switch tests.
+	gitSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "git-src",
+		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "node", BuildCommand: "npm ci"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Update with mismatched image.ownerId must fail across MCP, REST, and GraphQL
+	//    for both image→image updates (including same-URL / owner-only patches) and git→image switches.
+	for _, tc := range []struct {
+		label string
+		id    string
+		img   map[string]any
+	}{
+		{"image->image new URL", imgSrc.ID, map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.11", "ownerId": wrongTeam}},
+		{"image->image same URL", imgSrc.ID, map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.10", "ownerId": wrongTeam}},
+		{"image->image ownerId only", imgSrc.ID, map[string]any{"ownerId": wrongTeam}},
+		{"git->image switch", gitSrc.ID, map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.11", "ownerId": wrongTeam}},
+	} {
+		// MCP
+		expectMCPErr("MCP update "+tc.label, mcpExplicit, "update_build_source", map[string]any{
+			"buildSourceId": tc.id,
+			"image":         tc.img,
+		})
+		// REST
+		payload, err := json.Marshal(map[string]any{"image": tc.img})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/build-sources/"+tc.id, strings.NewReader(string(payload))).WithContext(ctx))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), wantErr) {
+			t.Errorf("REST PATCH %s = %d %s, want 400 containing %q", tc.label, rec.Code, rec.Body.String(), wantErr)
+		}
+		// GraphQL
+		res := graphql.Do(graphql.Params{
+			Schema: schema, Context: ctx,
+			RequestString: `mutation($id:String!,$img:BuildSourceImageInput){ updateBuildSource(id:$id,image:$img){ id image { ownerId imageUrl } } }`,
+			VariableValues: map[string]any{
+				"id":  tc.id,
+				"img": tc.img,
+			},
+		})
+		if !res.HasErrors() || !strings.Contains(res.Errors[0].Message, wantErr) {
+			t.Errorf("GraphQL updateBuildSource %s = errors %v data %v, want error containing %q", tc.label, res.Errors, res.Data, wantErr)
+		}
+	}
+
+	// Confirm nothing was mutated by any rejected update.
+	if got, err := svc.GetBuildSource(ctx, imgSrc.ID); err != nil || got.Image == nil || got.Image.ImageURL != "docker.io/traefik/whoami:v1.10" {
+		t.Fatalf("imgSrc after refused updates = %+v, err=%v", got, err)
+	}
+	if got, err := svc.GetBuildSource(ctx, gitSrc.ID); err != nil || got.Git == nil || got.Image != nil {
+		t.Fatalf("gitSrc after refused updates = %+v, err=%v", got, err)
+	}
+
+	// 3. Positive update controls: matching or omitted image.ownerId still succeeds
+	//    across MCP, REST, and GraphQL (including git→image switch).
+	updatedMCP := expectMCPOK("MCP update matching ownerId", mcpExplicit, "update_build_source", map[string]any{
+		"buildSourceId": imgSrc.ID,
+		"image":         map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.11", "ownerId": "tea-a"},
+	})
+	if updatedMCP.Image == nil || updatedMCP.Image.ImageURL != "docker.io/traefik/whoami:v1.11" {
+		t.Fatalf("MCP matching update = %+v", updatedMCP)
+	}
+	{
+		rec := httptest.NewRecorder()
+		body := `{"image":{"imageUrl":"docker.io/traefik/whoami:v1.12"}}`
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/build-sources/"+imgSrc.ID, strings.NewReader(body)).WithContext(ctx))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST PATCH omitted ownerId = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+	}
+	{
+		res := graphql.Do(graphql.Params{
+			Schema: schema, Context: ctx,
+			RequestString: `mutation($id:String!,$img:BuildSourceImageInput){ updateBuildSource(id:$id,image:$img){ id image { ownerId imageUrl } git { repoUrl } } }`,
+			VariableValues: map[string]any{
+				"id":  gitSrc.ID,
+				"img": map[string]any{"imageUrl": "docker.io/traefik/whoami:v1.12", "ownerId": "tea-a"},
+			},
+		})
+		if res.HasErrors() {
+			t.Fatalf("GraphQL git->image matching ownerId errors = %v", res.Errors)
+		}
+		got := res.Data.(map[string]any)["updateBuildSource"].(map[string]any)
+		img := got["image"].(map[string]any)
+		if img["imageUrl"] != "docker.io/traefik/whoami:v1.12" || img["ownerId"] != "tea-a" || got["git"] != nil {
+			t.Fatalf("GraphQL git->image = %+v", got)
+		}
+	}
+}

@@ -261,8 +261,9 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 		if strings.TrimSpace(req.Image.ImageURL) == "" {
 			return BuildSourceView{}, fmt.Errorf("%w: image.imageUrl is required", core.ErrBadRequest)
 		}
-		if req.Image.OwnerID != "" && req.OwnerID != "" && req.Image.OwnerID != req.OwnerID {
-			return BuildSourceView{}, fmt.Errorf("%w: image.ownerId must be the build source's ownerId", core.ErrBadRequest)
+		tenantID, _ := s.Tenant(ctx)
+		if err := checkBuildSourceImageOwner(req.Image.OwnerID, cmp.Or(strings.TrimSpace(req.OwnerID), tenantID)); err != nil {
+			return BuildSourceView{}, err
 		}
 		create.Image, create.RegistryCredentialID = req.Image.ImageURL, req.Image.RegistryCredentialID
 	}
@@ -902,12 +903,23 @@ func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourceP
 			dockerContext: opt(g.DockerContext), rootDir: opt(g.RootDir), buildFilter: g.BuildFilter}
 	}
 	if img := req.Image; img != nil {
+		if err := checkBuildSourceImageOwner(img.OwnerID, a.Labels[core.LabelTenant]); err != nil {
+			return patch, build, err
+		}
 		if img.ImageURL == "" && !imageBacked {
 			return patch, build, fmt.Errorf("%w: image.imageUrl is required to switch a git build source to an image", core.ErrBadRequest)
 		}
 		patch.Image, patch.RegistryCredentialID = opt(img.ImageURL), img.RegistryCredentialID
 	}
 	return patch, build, nil
+}
+
+func checkBuildSourceImageOwner(imageOwnerID, effectiveOwnerID string) error {
+	imageOwner := strings.TrimSpace(imageOwnerID)
+	if imageOwner != "" && effectiveOwnerID != "" && imageOwner != effectiveOwnerID {
+		return fmt.Errorf("%w: image.ownerId must be the build source's ownerId", core.ErrBadRequest)
+	}
+	return nil
 }
 
 // DeleteBuildSource deletes a build source; one that services still link is
