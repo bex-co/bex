@@ -15,14 +15,6 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
     message: "名前",
     description: "Registry Credentials table column header",
   },
-  "registryCredentials.colUsername": {
-    message: "ユーザー名",
-    description: "Registry Credentials table column header",
-  },
-  "registryCredentials.colStatus": {
-    message: "有効期限",
-    description: "Registry Credentials table column header",
-  },
   "registryCredentials.colCreatedBy": {
     message: "作成者",
     description:
@@ -31,6 +23,55 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.colCreated": {
     message: "作成日時",
     description: "Registry Credentials table column header",
+  },
+  "registryCredentials.colRegistry": {
+    message: "レジストリ",
+    description:
+      "Registry Credentials table column header: the credential's registry (Render's \"Registry\", w1/222)",
+  },
+  "registryCredentials.colUpdated": {
+    message: "更新日時",
+    description:
+      'Registry Credentials table column header: when the credential last changed (Render\'s "Updated", w1/222)',
+  },
+  "registryCredentials.actions": {
+    message: "{name} の操作",
+    description:
+      "aria-label of a credential row's overflow menu button; {name} is the credential's name (w1/222)",
+  },
+  "registryCredentials.remove": {
+    message: "削除",
+    description:
+      'Overflow menu item that opens the Remove Credential dialog (Render\'s "Remove", w1/222)',
+  },
+  "registryCredentials.removeTitle": {
+    message: "認証情報を削除",
+    description: "Remove Credential dialog title (Render's)",
+  },
+  "registryCredentials.removeBody": {
+    message: "{name} をレジストリ認証情報から削除してもよろしいですか？",
+    description:
+      "Remove Credential dialog question; {name} is the credential's name, set in code",
+  },
+  "registryCredentials.removeWarning": {
+    message:
+      "この認証情報を使ってプライベートイメージにアクセスできなくなります。この操作は元に戻せません。",
+    description:
+      "Remove Credential dialog warning under the question (Render's)",
+  },
+  "registryCredentials.removeConfirm": {
+    message: "認証情報を削除",
+    description: "Remove Credential dialog confirm button (Render's)",
+  },
+  "registryCredentials.removeSuccess": {
+    message: "{name} を削除しました",
+    description:
+      'Toast once a credential is removed (Render\'s "Successfully removed"); {name} is its name',
+  },
+  "registryCredentials.removeError": {
+    message: "{name} を削除できませんでした",
+    description:
+      "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
   "registryCredentials.emptyTitle": {
     message: "レジストリ認証情報はありません",
@@ -128,18 +169,10 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
     message: "レジストリ認証情報を追加できませんでした",
     description: "Toast on a failed create",
   },
-  "registryCredentials.delete": {
-    message: "削除",
-    description: "Row action / confirmation button to delete a credential",
-  },
-  "registryCredentials.deleteNamed": {
-    message: "レジストリ認証情報 {name} を削除",
-    description:
-      "Row delete button aria-label identifying the registry credential",
-  },
   "registryCredentials.edit": {
     message: "編集",
-    description: "Row action to open the edit-credential dialog",
+    description:
+      "Overflow menu item that opens the edit-credential dialog (bex's own; Render has no edit)",
   },
   "registryCredentials.editTitle": {
     message: "レジストリ認証情報を編集",
@@ -170,45 +203,6 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.updateError": {
     message: "レジストリ認証情報を更新できませんでした。",
     description: "Toast after an edit fails",
-  },
-  "registryCredentials.deleteConfirmTitle": {
-    message: "{name} を削除しますか？",
-    description: "Delete-confirmation dialog title",
-  },
-  "registryCredentials.deleteConfirmBody": {
-    message:
-      "削除できるのは、どのサービスからも使われていない認証情報のみです。先にすべてのサービスから外してください。外していない場合、削除は拒否されます。この操作は元に戻せません。",
-    description: "Delete-confirmation dialog body",
-  },
-  "registryCredentials.deleteCancel": {
-    message: "キャンセル",
-    description: "Delete-confirmation dialog cancel button",
-  },
-  "registryCredentials.deleteSuccess": {
-    message: "{name} を削除しました",
-    description: "Toast on a successful delete",
-  },
-  "registryCredentials.deleteError": {
-    message: "{name} を削除できませんでした",
-    description: "Toast on a failed delete",
-  },
-  "registryCredentials.expired": {
-    message: "期限切れ",
-    description:
-      "Expiry-status badge for a past-expiry credential (w2/m14/t007)",
-  },
-  "registryCredentials.expiringSoon": {
-    message: "まもなく期限切れ",
-    description: "Expiry-status badge for a credential nearing expiry",
-  },
-  "registryCredentials.expiresOn": {
-    message: "有効期限: {date}",
-    description:
-      "Expiry-status text for an active credential with a future expiry",
-  },
-  "registryCredentials.neverExpires": {
-    message: "無期限",
-    description: "Expiry-status text for a credential with no expiry set",
   },
   "registryCredentials.createDescriptionLink": {
     message: "レジストリ認証情報",

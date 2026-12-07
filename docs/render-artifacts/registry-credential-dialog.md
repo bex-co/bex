@@ -51,3 +51,14 @@ Title **Add Credential**. Description "Learn more about storing external [regist
 - The create page's Existing Image tab and Settings' Update Source image tab (Render's Update Image dialog) list only the credentials for the image's registry, by a port of Render's parser. Settings' Image registry credential card, the Docker build's dropdown and the Build Source's dropdowns list every credential, as Render's Settings, Docker-build and Build Source settings dropdowns do.
 - A credential for a self-hosted host, which Render's enum cannot name, is listed only for an image on that host, or wherever every credential is listed.
 - The chosen credential stays listed after the image moves to another registry, so the trigger still names it.
+
+## Workspace Settings' list and Remove (w1/222)
+
+**Read 2026-12-06** from the same public bundle (entry `index-N7T1WV1W.js`, 501 chunks, fetched through the page's import map): the Container Registry Credentials card is in `WorkspaceSettings-*.js`, its table is the shared `DataTable-*.js`, and the Registry cell comes from `GitRepoURL-*.js` and `RegistryIcon-*.js`.
+
+- The table's columns, in order: **Name** (10rem), **Registry** (150 px: the registry's icon and label, cut short), **Created by** (180 px, the creator's avatar; left out in a personal workspace, whose owner is the user), **Created** and **Updated** (120 px each, relative times with a tooltip, Updated "—" when null), then an overflow column (32 px). It is sortable and starts sorted by `updatedAt`, descending: a header sorts ascending, again descending, and a null sorts last. Every cell truncates on one line. The first header carries the row count.
+- Below 768 px of table (620 when Created by is left out) the DataTable stacks: a header row with the first column's sort button, then per credential the name, which wraps, beside the overflow menu, and each other column as a 120 px label and its value.
+- The overflow menu has one item, **Remove** (danger). It reads `servicesForRegistryCredential`. With no service it opens **Remove Credential**: "Are you sure you want to remove _name_ (inline code) from your registry credentials?", "You will no longer be able to use it to access private images. This action cannot be undone.", Cancel and Remove Credential (critical, busy while it runs). An error shows in the dialog, and success toasts "Successfully removed _name_". With services it opens the update-then-remove flow that [w1/264](../../.pm/w1/264.md) describes.
+- The card shows "An error occurred." on a failed read, a spinner in a `min-h-[21rem]` box while it loads, and "No added credentials." when there are none.
+
+What bex takes from it is recorded in [ADR018](../ADR018/deployment-sources-iac.md) § Registry credentials (private images), "Workspace Settings' list in Render's columns".

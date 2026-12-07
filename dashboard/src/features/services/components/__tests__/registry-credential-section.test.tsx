@@ -79,6 +79,7 @@ const PRIVATE_GHCR: RegistryCredentialView = {
   status: "active",
   createdByEmail: null,
   createdAt: null,
+  updatedAt: null,
 };
 const BACKUP_GHCR: RegistryCredentialView = {
   ...PRIVATE_GHCR,

@@ -215,6 +215,7 @@ const PRIVATE_REGISTRY_CREDENTIAL: RegistryCredentialView = {
   status: "active",
   createdByEmail: null,
   createdAt: null,
+  updatedAt: null,
 };
 const registryCredentialsState: {
   credentials: RegistryCredentialView[];

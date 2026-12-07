@@ -32,6 +32,7 @@ describe("useRegistryCredentials", () => {
             status: "active",
             createdByEmail: "alice@example.com",
             createdAt: "2026-07-01T00:00:00Z",
+            updatedAt: "2026-07-02T00:00:00Z",
           },
           {
             __typename: "RegistryCredential",
@@ -74,9 +75,11 @@ describe("useRegistryCredentials", () => {
         status: "active",
         createdByEmail: "alice@example.com",
         createdAt: "2026-07-01T00:00:00Z",
+        updatedAt: "2026-07-02T00:00:00Z",
       },
       // A self-hosted registry has no Render enum (w4/m670); no person known
-      // reads null (w1/m756).
+      // reads null (w1/m756), and a read that does not ask for the last
+      // change has none (w1/222).
       {
         id: "rgc-2",
         name: "Self-hosted",
@@ -87,6 +90,7 @@ describe("useRegistryCredentials", () => {
         status: "active",
         createdByEmail: null,
         createdAt: null,
+        updatedAt: null,
       },
     ]);
   });

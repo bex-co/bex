@@ -15,14 +15,6 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
     message: "이름",
     description: "Registry Credentials table column header",
   },
-  "registryCredentials.colUsername": {
-    message: "사용자 이름",
-    description: "Registry Credentials table column header",
-  },
-  "registryCredentials.colStatus": {
-    message: "만료",
-    description: "Registry Credentials table column header",
-  },
   "registryCredentials.colCreatedBy": {
     message: "만든 사람",
     description:
@@ -31,6 +23,55 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.colCreated": {
     message: "생성일",
     description: "Registry Credentials table column header",
+  },
+  "registryCredentials.colRegistry": {
+    message: "레지스트리",
+    description:
+      "Registry Credentials table column header: the credential's registry (Render's \"Registry\", w1/222)",
+  },
+  "registryCredentials.colUpdated": {
+    message: "수정일",
+    description:
+      'Registry Credentials table column header: when the credential last changed (Render\'s "Updated", w1/222)',
+  },
+  "registryCredentials.actions": {
+    message: "{name} 작업",
+    description:
+      "aria-label of a credential row's overflow menu button; {name} is the credential's name (w1/222)",
+  },
+  "registryCredentials.remove": {
+    message: "삭제",
+    description:
+      'Overflow menu item that opens the Remove Credential dialog (Render\'s "Remove", w1/222)',
+  },
+  "registryCredentials.removeTitle": {
+    message: "자격 증명 삭제",
+    description: "Remove Credential dialog title (Render's)",
+  },
+  "registryCredentials.removeBody": {
+    message: "레지스트리 자격 증명에서 {name}을(를) 삭제하시겠습니까?",
+    description:
+      "Remove Credential dialog question; {name} is the credential's name, set in code",
+  },
+  "registryCredentials.removeWarning": {
+    message:
+      "더 이상 이 자격 증명으로 비공개 이미지에 액세스할 수 없습니다. 이 작업은 되돌릴 수 없습니다.",
+    description:
+      "Remove Credential dialog warning under the question (Render's)",
+  },
+  "registryCredentials.removeConfirm": {
+    message: "자격 증명 삭제",
+    description: "Remove Credential dialog confirm button (Render's)",
+  },
+  "registryCredentials.removeSuccess": {
+    message: "{name}을(를) 삭제했습니다",
+    description:
+      'Toast once a credential is removed (Render\'s "Successfully removed"); {name} is its name',
+  },
+  "registryCredentials.removeError": {
+    message: "{name} 삭제 실패",
+    description:
+      "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
   "registryCredentials.emptyTitle": {
     message: "레지스트리 자격 증명 없음",
@@ -127,18 +168,10 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
     message: "레지스트리 자격 증명을 추가하지 못했습니다",
     description: "Toast on a failed create",
   },
-  "registryCredentials.delete": {
-    message: "삭제",
-    description: "Row action / confirmation button to delete a credential",
-  },
-  "registryCredentials.deleteNamed": {
-    message: "레지스트리 자격 증명 {name} 삭제",
-    description:
-      "Row delete button aria-label identifying the registry credential",
-  },
   "registryCredentials.edit": {
     message: "편집",
-    description: "Row action to open the edit-credential dialog",
+    description:
+      "Overflow menu item that opens the edit-credential dialog (bex's own; Render has no edit)",
   },
   "registryCredentials.editTitle": {
     message: "레지스트리 자격 증명 편집",
@@ -169,45 +202,6 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.updateError": {
     message: "레지스트리 자격 증명을 업데이트하지 못했습니다.",
     description: "Toast after an edit fails",
-  },
-  "registryCredentials.deleteConfirmTitle": {
-    message: "{name} 삭제",
-    description: "Delete-confirmation dialog title",
-  },
-  "registryCredentials.deleteConfirmBody": {
-    message:
-      "어떤 서비스도 사용하지 않는 자격 증명만 삭제할 수 있습니다. 먼저 모든 서비스에서 제거하세요. 그렇지 않으면 삭제가 거부됩니다. 이 작업은 되돌릴 수 없습니다.",
-    description: "Delete-confirmation dialog body",
-  },
-  "registryCredentials.deleteCancel": {
-    message: "취소",
-    description: "Delete-confirmation dialog cancel button",
-  },
-  "registryCredentials.deleteSuccess": {
-    message: "{name} 삭제 완료",
-    description: "Toast on a successful delete",
-  },
-  "registryCredentials.deleteError": {
-    message: "{name} 삭제 실패",
-    description: "Toast on a failed delete",
-  },
-  "registryCredentials.expired": {
-    message: "만료됨",
-    description:
-      "Expiry-status badge for a past-expiry credential (w2/m14/t007)",
-  },
-  "registryCredentials.expiringSoon": {
-    message: "곧 만료",
-    description: "Expiry-status badge for a credential nearing expiry",
-  },
-  "registryCredentials.expiresOn": {
-    message: "만료일 {date}",
-    description:
-      "Expiry-status text for an active credential with a future expiry",
-  },
-  "registryCredentials.neverExpires": {
-    message: "만료되지 않음",
-    description: "Expiry-status text for a credential with no expiry set",
   },
   "registryCredentials.createDescriptionLink": {
     message: "레지스트리 자격 증명",

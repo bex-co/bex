@@ -37,6 +37,15 @@ export const REGISTRY_HOST_EXAMPLES: Partial<Record<RenderRegistry, string>> = {
   AWS_ECR: "123456789012.dkr.ecr.us-east-1.amazonaws.com",
 };
 
+/** A credential's registry as the list names it (w1/222): Render's label, or
+ *  the host of a self-hosted registry Render has no value for. */
+export function registryLabel(entry: {
+  registry: RenderRegistry | null;
+  host: string;
+}): string {
+  return entry.registry ? REGISTRY_LABELS[entry.registry] : entry.host;
+}
+
 export function isRenderRegistry(value: unknown): value is RenderRegistry {
   return RENDER_REGISTRIES.includes(value as RenderRegistry);
 }

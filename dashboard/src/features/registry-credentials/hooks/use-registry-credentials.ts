@@ -13,15 +13,16 @@ import {
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 import { isRenderRegistry } from "@/features/registry-credentials/lib/registries";
 
-// A row of either list read; one that does not ask for its creator has none.
+// A row of either list read; one that does not ask for its creator or its
+// last change has neither.
 type RawCredential = Omit<
   NonNullable<
     NonNullable<
       RegistryCredentialsWithCreatorsQuery["registryCredentials"]
     >[number]
   >,
-  "createdByEmail"
-> & { createdByEmail?: string | null };
+  "createdByEmail" | "updatedAt"
+> & { createdByEmail?: string | null; updatedAt?: string | null };
 
 /** One GraphQL `RegistryCredential` row (list or detail read) as the view. */
 export function toCredentialView(
@@ -37,6 +38,7 @@ export function toCredentialView(
     status: c.status ?? "active",
     createdByEmail: c.createdByEmail ?? null,
     createdAt: c.createdAt ?? null,
+    updatedAt: c.updatedAt ?? null,
   };
 }
 
@@ -60,8 +62,9 @@ export interface UseRegistryCredentialsResult {
  * image-registry credentials (w2/m14). Secrets are never requested (see the
  * feature's `.graphql` file); the server's read queries have no secret field
  * to return in the first place. `withCreators` asks who added each one
- * (Workspace Settings' Created by column, w1/m756); every other reader leaves
- * it null and costs bex-api no lookup.
+ * (Workspace Settings' Created by column, w1/m756) and when it last changed
+ * (its Updated column, w1/222); every other reader leaves both null and costs
+ * bex-api no lookup.
  */
 export function useRegistryCredentials({
   withCreators = false,

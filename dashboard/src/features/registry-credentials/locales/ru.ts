@@ -15,14 +15,6 @@ const ruRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Название",
     description: "Registry Credentials table column header",
   },
-  "registryCredentials.colUsername": {
-    message: "Имя пользователя",
-    description: "Registry Credentials table column header",
-  },
-  "registryCredentials.colStatus": {
-    message: "Срок действия",
-    description: "Registry Credentials table column header",
-  },
   "registryCredentials.colCreatedBy": {
     message: "Создал(а)",
     description:
@@ -31,6 +23,55 @@ const ruRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.colCreated": {
     message: "Создано",
     description: "Registry Credentials table column header",
+  },
+  "registryCredentials.colRegistry": {
+    message: "Реестр",
+    description:
+      "Registry Credentials table column header: the credential's registry (Render's \"Registry\", w1/222)",
+  },
+  "registryCredentials.colUpdated": {
+    message: "Обновлено",
+    description:
+      'Registry Credentials table column header: when the credential last changed (Render\'s "Updated", w1/222)',
+  },
+  "registryCredentials.actions": {
+    message: "Действия с {name}",
+    description:
+      "aria-label of a credential row's overflow menu button; {name} is the credential's name (w1/222)",
+  },
+  "registryCredentials.remove": {
+    message: "Удалить",
+    description:
+      'Overflow menu item that opens the Remove Credential dialog (Render\'s "Remove", w1/222)',
+  },
+  "registryCredentials.removeTitle": {
+    message: "Удалить учётные данные",
+    description: "Remove Credential dialog title (Render's)",
+  },
+  "registryCredentials.removeBody": {
+    message: "Вы уверены, что хотите удалить {name} из учётных данных реестра?",
+    description:
+      "Remove Credential dialog question; {name} is the credential's name, set in code",
+  },
+  "registryCredentials.removeWarning": {
+    message:
+      "Вы больше не сможете использовать их для доступа к приватным образам. Это действие нельзя отменить.",
+    description:
+      "Remove Credential dialog warning under the question (Render's)",
+  },
+  "registryCredentials.removeConfirm": {
+    message: "Удалить учётные данные",
+    description: "Remove Credential dialog confirm button (Render's)",
+  },
+  "registryCredentials.removeSuccess": {
+    message: "{name} удалены",
+    description:
+      'Toast once a credential is removed (Render\'s "Successfully removed"); {name} is its name',
+  },
+  "registryCredentials.removeError": {
+    message: "Не удалось удалить {name}",
+    description:
+      "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
   "registryCredentials.emptyTitle": {
     message: "Нет учётных данных реестра",
@@ -128,18 +169,10 @@ const ruRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Не удалось добавить учётные данные реестра",
     description: "Toast on a failed create",
   },
-  "registryCredentials.delete": {
-    message: "Удалить",
-    description: "Row action / confirmation button to delete a credential",
-  },
-  "registryCredentials.deleteNamed": {
-    message: "Удалить учётные данные реестра {name}",
-    description:
-      "Row delete button aria-label identifying the registry credential",
-  },
   "registryCredentials.edit": {
     message: "Изменить",
-    description: "Row action to open the edit-credential dialog",
+    description:
+      "Overflow menu item that opens the edit-credential dialog (bex's own; Render has no edit)",
   },
   "registryCredentials.editTitle": {
     message: "Изменить учётные данные реестра",
@@ -170,45 +203,6 @@ const ruRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.updateError": {
     message: "Не удалось обновить учётные данные реестра.",
     description: "Toast after an edit fails",
-  },
-  "registryCredentials.deleteConfirmTitle": {
-    message: "Удалить {name}?",
-    description: "Delete-confirmation dialog title",
-  },
-  "registryCredentials.deleteConfirmBody": {
-    message:
-      "Удалить можно только учётные данные, которые не использует ни один сервис — сначала уберите их из каждого сервиса, иначе удаление будет отклонено. Это действие нельзя отменить.",
-    description: "Delete-confirmation dialog body",
-  },
-  "registryCredentials.deleteCancel": {
-    message: "Отменить",
-    description: "Delete-confirmation dialog cancel button",
-  },
-  "registryCredentials.deleteSuccess": {
-    message: "{name} удалены",
-    description: "Toast on a successful delete",
-  },
-  "registryCredentials.deleteError": {
-    message: "Не удалось удалить {name}",
-    description: "Toast on a failed delete",
-  },
-  "registryCredentials.expired": {
-    message: "Срок действия истёк",
-    description:
-      "Expiry-status badge for a past-expiry credential (w2/m14/t007)",
-  },
-  "registryCredentials.expiringSoon": {
-    message: "Скоро истекает",
-    description: "Expiry-status badge for a credential nearing expiry",
-  },
-  "registryCredentials.expiresOn": {
-    message: "Истекает {date}",
-    description:
-      "Expiry-status text for an active credential with a future expiry",
-  },
-  "registryCredentials.neverExpires": {
-    message: "Бессрочно",
-    description: "Expiry-status text for a credential with no expiry set",
   },
   "registryCredentials.createDescriptionLink": {
     message: "учётных данных реестров",

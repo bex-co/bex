@@ -7,8 +7,12 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 
 export interface UseDeleteRegistryCredentialResult {
-  /** Fires deleteRegistryCredential; resolves true on success (toasted either way). */
-  remove: (id: string, name: string) => Promise<boolean>;
+  /**
+   * Fires deleteRegistryCredential. Resolves null once it is removed (toasted,
+   * as Render's "Successfully removed"), else the reason, which Render's
+   * Remove Credential dialog shows in itself.
+   */
+  remove: (id: string, name: string) => Promise<string | null>;
   /** The id currently being deleted, or null (disables that row's control). */
   deleting: string | null;
 }
@@ -29,16 +33,13 @@ export function useDeleteRegistryCredential(): UseDeleteRegistryCredentialResult
       setDeleting(id);
       try {
         await mutate({ variables: { id, ownerId: currentWorkspaceId } });
-        toast.success(t("registryCredentials.deleteSuccess", { name }));
-        return true;
+        toast.success(t("registryCredentials.removeSuccess", { name }));
+        return null;
       } catch (err) {
-        toast.error(
-          mutationErrorMessage(
-            err,
-            t("registryCredentials.deleteError", { name }),
-          ),
+        return mutationErrorMessage(
+          err,
+          t("registryCredentials.removeError", { name }),
         );
-        return false;
       } finally {
         setDeleting(null);
       }

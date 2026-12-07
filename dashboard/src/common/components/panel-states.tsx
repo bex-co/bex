@@ -9,6 +9,10 @@ import {
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
 
+/** PanelCenteredState's body text: larger on a phone. A frame that reserves
+ *  the body's copy uses it too, so the copy wraps as the ready body does. */
+export const PANEL_CENTERED_BODY_CLASS = "text-sm text-pretty max-md:text-base";
+
 /**
  * Shared empty/error state for a settings-panel body — a centered icon + title +
  * body, rendered INSIDE a `CardContent` (unlike `EmptyState`, which wraps its own
@@ -31,7 +35,7 @@ export function PanelCenteredState({
     <div className="flex flex-col items-center justify-center py-12 text-center">
       <div className="text-muted-foreground/50 mb-3 [&_svg]:size-8">{icon}</div>
       <p className="mb-1 font-medium">{title}</p>
-      <p className="text-muted-foreground text-sm text-pretty max-md:text-base">
+      <p className={`text-muted-foreground ${PANEL_CENTERED_BODY_CLASS}`}>
         {body}
       </p>
       {action ? <div className="mt-4">{action}</div> : null}

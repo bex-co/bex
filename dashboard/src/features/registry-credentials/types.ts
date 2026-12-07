@@ -21,4 +21,7 @@ export interface RegistryCredentialView {
    *  known (an API key, or a credential from before it was recorded). */
   createdByEmail: string | null;
   createdAt: string | null;
+  /** When it last changed (Render's Updated column, w1/222); null when the
+   *  read did not ask. */
+  updatedAt: string | null;
 }

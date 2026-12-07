@@ -44,7 +44,10 @@ const entry: RegistryCredentialView = {
   status: "active",
   createdByEmail: null,
   createdAt: null,
+  updatedAt: null,
 };
+
+const onOpenChange = vi.fn();
 
 beforeEach(() => {
   detail.credential = {
@@ -56,12 +59,20 @@ beforeEach(() => {
   detail.error = false;
   update.mockReset();
   update.mockResolvedValue(true);
+  onOpenChange.mockReset();
 });
 
+// The row's overflow menu opens it (w1/222), so the test opens it the same way:
+// by its controlled `open`.
 async function openDialog() {
   const user = userEvent.setup();
-  render(<EditRegistryCredentialDialog entry={entry} />);
-  await user.click(screen.getByRole("button", { name: "Edit" }));
+  render(
+    <EditRegistryCredentialDialog
+      entry={entry}
+      open
+      onOpenChange={onOpenChange}
+    />,
+  );
   return user;
 }
 
@@ -165,7 +176,7 @@ describe("EditRegistryCredentialDialog", () => {
     );
   });
 
-  it("keeps the stored token when the token field is left blank", async () => {
+  it("keeps the stored token when the token field is left blank, and closes once saved", async () => {
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(update).toHaveBeenCalledWith({
@@ -174,6 +185,15 @@ describe("EditRegistryCredentialDialog", () => {
       username: "alice-detail",
       authToken: undefined,
     });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("stays open when the save fails", async () => {
+    update.mockResolvedValue(false);
+    const user = await openDialog();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(update).toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("rotates the token when a new value is entered", async () => {

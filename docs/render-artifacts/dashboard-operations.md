@@ -513,11 +513,11 @@ Render's External URL warning in the same editor ("This variable references an E
 | `registryCredentials` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
 | `removeUserCredential` | mutation | non-goal | DO_NOT_DO #GIT-WORKSPACE-OWNED: Git access stays workspace-owned (ADR078); no per-member Git credentials |
 | `servicesForDeployCredential` | query | non-goal | DO_NOT_DO #GIT-WORKSPACE-OWNED: Git access stays workspace-owned (ADR078); no per-member Git credentials |
-| `servicesForRegistryCredential` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
-| `updateRegistryCredentialOnServices` | mutation | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
+| `servicesForRegistryCredential` | query | gap | `w1/264` (removing a credential a service uses: Render moves those services to another credential of the same registry, then removes it; bex refuses the removal, naming the service. The rows read `matched` until w1/222 found none of the three in bex) |
+| `updateRegistryCredentialOnServices` | mutation | gap | `w1/264` (removing a credential a service uses: Render moves those services to another credential of the same registry, then removes it; bex refuses the removal, naming the service. The rows read `matched` until w1/222 found none of the three in bex) |
 | `userRecentRepos` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
 | `userRepoList` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
-| `validateRegistryCredentialUpdate` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
+| `validateRegistryCredentialUpdate` | query | gap | `w1/264` (removing a credential a service uses: Render moves those services to another credential of the same registry, then removes it; bex refuses the removal, naming the service. The rows read `matched` until w1/222 found none of the three in bex) |
 
 ### Logs and metrics
 

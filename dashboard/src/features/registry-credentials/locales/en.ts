@@ -15,14 +15,6 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Name",
     description: "Registry Credentials table column header",
   },
-  "registryCredentials.colUsername": {
-    message: "Username",
-    description: "Registry Credentials table column header",
-  },
-  "registryCredentials.colStatus": {
-    message: "Expiry",
-    description: "Registry Credentials table column header",
-  },
   "registryCredentials.colCreatedBy": {
     message: "Created by",
     description:
@@ -31,6 +23,56 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.colCreated": {
     message: "Created",
     description: "Registry Credentials table column header",
+  },
+  "registryCredentials.colRegistry": {
+    message: "Registry",
+    description:
+      "Registry Credentials table column header: the credential's registry (Render's \"Registry\", w1/222)",
+  },
+  "registryCredentials.colUpdated": {
+    message: "Updated",
+    description:
+      'Registry Credentials table column header: when the credential last changed (Render\'s "Updated", w1/222)',
+  },
+  "registryCredentials.actions": {
+    message: "Actions for {name}",
+    description:
+      "aria-label of a credential row's overflow menu button; {name} is the credential's name (w1/222)",
+  },
+  "registryCredentials.remove": {
+    message: "Remove",
+    description:
+      'Overflow menu item that opens the Remove Credential dialog (Render\'s "Remove", w1/222)',
+  },
+  "registryCredentials.removeTitle": {
+    message: "Remove Credential",
+    description: "Remove Credential dialog title (Render's)",
+  },
+  "registryCredentials.removeBody": {
+    message:
+      "Are you sure you want to remove {name} from your registry credentials?",
+    description:
+      "Remove Credential dialog question; {name} is the credential's name, set in code",
+  },
+  "registryCredentials.removeWarning": {
+    message:
+      "You will no longer be able to use it to access private images. This action cannot be undone.",
+    description:
+      "Remove Credential dialog warning under the question (Render's)",
+  },
+  "registryCredentials.removeConfirm": {
+    message: "Remove Credential",
+    description: "Remove Credential dialog confirm button (Render's)",
+  },
+  "registryCredentials.removeSuccess": {
+    message: "Successfully removed {name}",
+    description:
+      'Toast once a credential is removed (Render\'s "Successfully removed"); {name} is its name',
+  },
+  "registryCredentials.removeError": {
+    message: "Couldn't remove {name}",
+    description:
+      "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
   "registryCredentials.emptyTitle": {
     message: "No registry credentials",
@@ -128,18 +170,10 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
     message: "Couldn't add the registry credential",
     description: "Toast on a failed create",
   },
-  "registryCredentials.delete": {
-    message: "Delete",
-    description: "Row action / confirmation button to delete a credential",
-  },
-  "registryCredentials.deleteNamed": {
-    message: "Delete registry credential {name}",
-    description:
-      "Row delete button aria-label identifying the registry credential",
-  },
   "registryCredentials.edit": {
     message: "Edit",
-    description: "Row action to open the edit-credential dialog",
+    description:
+      "Overflow menu item that opens the edit-credential dialog (bex's own; Render has no edit)",
   },
   "registryCredentials.editTitle": {
     message: "Edit registry credential",
@@ -170,45 +204,6 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.updateError": {
     message: "Couldn't update the registry credential.",
     description: "Toast after an edit fails",
-  },
-  "registryCredentials.deleteConfirmTitle": {
-    message: "Delete {name}?",
-    description: "Delete-confirmation dialog title",
-  },
-  "registryCredentials.deleteConfirmBody": {
-    message:
-      "Only a credential no service uses can be deleted — remove it from every service first, or the delete is refused. This can't be undone.",
-    description: "Delete-confirmation dialog body",
-  },
-  "registryCredentials.deleteCancel": {
-    message: "Cancel",
-    description: "Delete-confirmation dialog cancel button",
-  },
-  "registryCredentials.deleteSuccess": {
-    message: "Deleted {name}",
-    description: "Toast on a successful delete",
-  },
-  "registryCredentials.deleteError": {
-    message: "Couldn't delete {name}",
-    description: "Toast on a failed delete",
-  },
-  "registryCredentials.expired": {
-    message: "Expired",
-    description:
-      "Expiry-status badge for a past-expiry credential (w2/m14/t007)",
-  },
-  "registryCredentials.expiringSoon": {
-    message: "Expiring soon",
-    description: "Expiry-status badge for a credential nearing expiry",
-  },
-  "registryCredentials.expiresOn": {
-    message: "Expires {date}",
-    description:
-      "Expiry-status text for an active credential with a future expiry",
-  },
-  "registryCredentials.neverExpires": {
-    message: "Never expires",
-    description: "Expiry-status text for a credential with no expiry set",
   },
   "registryCredentials.createDescriptionLink": {
     message: "registry credentials",

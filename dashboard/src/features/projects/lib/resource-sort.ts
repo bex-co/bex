@@ -321,17 +321,19 @@ export function resourceStatusRank(row: ResourceRow): number | null {
   return null;
 }
 
-function compareText(a: string, b: string): number {
+export function compareText(a: string, b: string): number {
   return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
 }
 
-function parseTimestamp(value: string | null | undefined): number | null {
+export function parseTimestamp(
+  value: string | null | undefined,
+): number | null {
   if (!value) return null;
   const parsed = Date.parse(value);
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-function compareNullable<T>(
+export function compareNullable<T>(
   a: T | null,
   b: T | null,
   direction: SortDirection,
@@ -345,7 +347,7 @@ function compareNullable<T>(
   return direction === "ascending" ? diff : -diff;
 }
 
-function tieBreak(
+export function tieBreak(
   a: { name: string; id: string },
   b: { name: string; id: string },
 ): number {

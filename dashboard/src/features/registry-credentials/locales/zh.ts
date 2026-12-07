@@ -15,14 +15,6 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
     message: "名称",
     description: "Registry Credentials table column header",
   },
-  "registryCredentials.colUsername": {
-    message: "用户名",
-    description: "Registry Credentials table column header",
-  },
-  "registryCredentials.colStatus": {
-    message: "到期状态",
-    description: "Registry Credentials table column header",
-  },
   "registryCredentials.colCreatedBy": {
     message: "创建者",
     description:
@@ -31,6 +23,54 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.colCreated": {
     message: "创建时间",
     description: "Registry Credentials table column header",
+  },
+  "registryCredentials.colRegistry": {
+    message: "镜像仓库",
+    description:
+      "Registry Credentials table column header: the credential's registry (Render's \"Registry\", w1/222)",
+  },
+  "registryCredentials.colUpdated": {
+    message: "更新时间",
+    description:
+      'Registry Credentials table column header: when the credential last changed (Render\'s "Updated", w1/222)',
+  },
+  "registryCredentials.actions": {
+    message: "{name} 的操作",
+    description:
+      "aria-label of a credential row's overflow menu button; {name} is the credential's name (w1/222)",
+  },
+  "registryCredentials.remove": {
+    message: "移除",
+    description:
+      'Overflow menu item that opens the Remove Credential dialog (Render\'s "Remove", w1/222)',
+  },
+  "registryCredentials.removeTitle": {
+    message: "移除凭据",
+    description: "Remove Credential dialog title (Render's)",
+  },
+  "registryCredentials.removeBody": {
+    message: "确定要从镜像仓库凭据中移除 {name} 吗？",
+    description:
+      "Remove Credential dialog question; {name} is the credential's name, set in code",
+  },
+  "registryCredentials.removeWarning": {
+    message: "你将无法再用它访问私有镜像。此操作无法撤销。",
+    description:
+      "Remove Credential dialog warning under the question (Render's)",
+  },
+  "registryCredentials.removeConfirm": {
+    message: "移除凭据",
+    description: "Remove Credential dialog confirm button (Render's)",
+  },
+  "registryCredentials.removeSuccess": {
+    message: "已成功移除 {name}",
+    description:
+      'Toast once a credential is removed (Render\'s "Successfully removed"); {name} is its name',
+  },
+  "registryCredentials.removeError": {
+    message: "无法移除 {name}",
+    description:
+      "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
   "registryCredentials.emptyTitle": {
     message: "暂无镜像仓库凭据",
@@ -126,18 +166,10 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
     message: "无法添加镜像仓库凭据",
     description: "Toast on a failed create",
   },
-  "registryCredentials.delete": {
-    message: "删除",
-    description: "Row action / confirmation button to delete a credential",
-  },
-  "registryCredentials.deleteNamed": {
-    message: "删除镜像仓库凭据 {name}",
-    description:
-      "Row delete button aria-label identifying the registry credential",
-  },
   "registryCredentials.edit": {
     message: "编辑",
-    description: "Row action to open the edit-credential dialog",
+    description:
+      "Overflow menu item that opens the edit-credential dialog (bex's own; Render has no edit)",
   },
   "registryCredentials.editTitle": {
     message: "编辑镜像仓库凭据",
@@ -166,45 +198,6 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
   "registryCredentials.updateError": {
     message: "无法更新镜像仓库凭据。",
     description: "Toast after an edit fails",
-  },
-  "registryCredentials.deleteConfirmTitle": {
-    message: "删除 {name}？",
-    description: "Delete-confirmation dialog title",
-  },
-  "registryCredentials.deleteConfirmBody": {
-    message:
-      "只能删除未被任何服务使用的凭据——请先从所有服务中移除它，否则删除会被拒绝。此操作无法撤销。",
-    description: "Delete-confirmation dialog body",
-  },
-  "registryCredentials.deleteCancel": {
-    message: "取消",
-    description: "Delete-confirmation dialog cancel button",
-  },
-  "registryCredentials.deleteSuccess": {
-    message: "已删除 {name}",
-    description: "Toast on a successful delete",
-  },
-  "registryCredentials.deleteError": {
-    message: "无法删除 {name}",
-    description: "Toast on a failed delete",
-  },
-  "registryCredentials.expired": {
-    message: "已过期",
-    description:
-      "Expiry-status badge for a past-expiry credential (w2/m14/t007)",
-  },
-  "registryCredentials.expiringSoon": {
-    message: "即将过期",
-    description: "Expiry-status badge for a credential nearing expiry",
-  },
-  "registryCredentials.expiresOn": {
-    message: "{date} 到期",
-    description:
-      "Expiry-status text for an active credential with a future expiry",
-  },
-  "registryCredentials.neverExpires": {
-    message: "永不过期",
-    description: "Expiry-status text for a credential with no expiry set",
   },
   "registryCredentials.createDescriptionLink": {
     message: "镜像仓库凭据",

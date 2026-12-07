@@ -55,32 +55,55 @@ export function SortableTableHead({
     );
   }
 
-  const active = sortDirection !== null;
   return (
     <TableHead aria-sort={sortDirection ?? "none"} className={className}>
-      <button
-        type="button"
-        onClick={onSort}
-        className={cn(
-          "group/column-header inline-flex items-center gap-1 rounded-sm text-left font-medium text-inherit transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-          alignRight && "ml-auto flex-row-reverse justify-end text-right",
-        )}
-      >
-        <span className={cn(srOnlyLabel && "sr-only", "truncate")}>
-          {label}
-        </span>
-        <ChevronDown
-          aria-hidden="true"
-          className={cn(
-            "size-3.5 shrink-0 text-muted-foreground transition-transform",
-            active
-              ? sortDirection === "ascending"
-                ? "visible -rotate-180"
-                : "visible"
-              : "invisible group-hover/column-header:visible group-hover/column-header:-rotate-180 group-focus-within/column-header:visible",
-          )}
-        />
-      </button>
+      <SortHeaderButton
+        label={label}
+        srOnlyLabel={srOnlyLabel}
+        sortDirection={sortDirection}
+        onSort={onSort}
+        alignRight={alignRight}
+      />
     </TableHead>
+  );
+}
+
+/**
+ * The header's button: its label and the direction chevron. A list that is
+ * not a table (Render's stacked DataTable, w1/222) sorts with it too.
+ */
+export function SortHeaderButton({
+  label,
+  srOnlyLabel = false,
+  sortDirection = null,
+  onSort,
+  alignRight = false,
+}: Pick<
+  SortableTableHeadProps,
+  "label" | "srOnlyLabel" | "sortDirection" | "alignRight"
+> & { onSort: () => void }) {
+  const active = sortDirection !== null;
+  return (
+    <button
+      type="button"
+      onClick={onSort}
+      className={cn(
+        "group/column-header inline-flex items-center gap-1 rounded-sm text-left font-medium text-inherit transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+        alignRight && "ml-auto flex-row-reverse justify-end text-right",
+      )}
+    >
+      <span className={cn(srOnlyLabel && "sr-only", "truncate")}>{label}</span>
+      <ChevronDown
+        aria-hidden="true"
+        className={cn(
+          "size-3.5 shrink-0 text-muted-foreground transition-transform",
+          active
+            ? sortDirection === "ascending"
+              ? "visible -rotate-180"
+              : "visible"
+            : "invisible group-hover/column-header:visible group-hover/column-header:-rotate-180 group-focus-within/column-header:visible",
+        )}
+      />
+    </button>
   );
 }

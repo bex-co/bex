@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Loader2, Pencil } from "lucide-react";
+import { useState, type RefObject } from "react";
+import { Loader2 } from "lucide-react";
 import {
   Dialog,
   DialogClose,
@@ -8,7 +8,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/common/components/ui/dialog";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
@@ -32,13 +31,21 @@ import type { RegistryCredentialView } from "@/features/registry-credentials/typ
 
 export interface EditRegistryCredentialDialogProps {
   entry: RegistryCredentialView;
+  /** Opened from the row's overflow menu (w1/222), which owns the state. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Where the focus goes when it closes: the row's menu trigger, as the
+   *  menu item that opened it is gone. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 /**
  * Edit / rotate an existing registry credential (w5/m60): rename, change the
- * username, or rotate the token. The editable fields prefill from the dedicated
- * `registryCredential` detail read; the registry and its host are immutable, so
- * they're shown read-only, in Render's field order (w4/m670).
+ * username, or rotate the token. Render has no edit, so this is bex's own,
+ * the Edit item of the row's overflow menu (w1/222). The editable fields
+ * prefill from the dedicated `registryCredential` detail read; the registry
+ * and its host are immutable, so they're shown read-only, in Render's field
+ * order (w4/m670).
  * The token field is always blank with "leave blank to keep" semantics — the
  * stored secret is never returned by the server, so it can never be echoed here.
  *
@@ -48,22 +55,22 @@ export interface EditRegistryCredentialDialogProps {
  */
 export function EditRegistryCredentialDialog({
   entry,
+  open,
+  onOpenChange,
+  returnFocusRef,
 }: EditRegistryCredentialDialogProps) {
   const { t } = useTranslations();
-  const [open, setOpen] = useState(false);
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          size="icon"
-          variant="ghost"
-          aria-label={t("registryCredentials.edit")}
-        >
-          <Pencil />
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          const trigger = returnFocusRef?.current;
+          if (!trigger?.isConnected) return;
+          event.preventDefault();
+          trigger.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("registryCredentials.editTitle")}</DialogTitle>
           <DialogDescription>
@@ -71,7 +78,7 @@ export function EditRegistryCredentialDialog({
           </DialogDescription>
         </DialogHeader>
         {open ? (
-          <EditFormLoader entry={entry} onSaved={() => setOpen(false)} />
+          <EditFormLoader entry={entry} onSaved={() => onOpenChange(false)} />
         ) : null}
       </DialogContent>
     </Dialog>

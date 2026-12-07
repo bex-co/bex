@@ -13,11 +13,13 @@ import {
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { PANEL_CENTERED_BODY_CLASS } from "@/common/components/panel-states";
 
 /**
  * The credentials list's frame while it loads (w3/m305): the footprint of the
- * empty state most workspaces settle to, its copy reserved invisibly so it
- * wraps as the ready state does. A workspace with credentials draws a table
+ * empty state most workspaces settle to, its copy reserved invisibly in the
+ * body's own size (larger on a phone, w1/222) so it wraps as the ready state
+ * does. A workspace with credentials draws a table
  * instead, a data-dependent difference.
  */
 export function RegistryCredentialsLoadingFrame() {
@@ -32,7 +34,7 @@ export function RegistryCredentialsLoadingFrame() {
       <p className="relative mb-1 font-medium">
         <ReservedText>{t("registryCredentials.emptyTitle")}</ReservedText>
       </p>
-      <p className="relative text-sm">
+      <p className={`relative ${PANEL_CENTERED_BODY_CLASS}`}>
         <ReservedText>{t("registryCredentials.emptyBody")}</ReservedText>
       </p>
     </div>

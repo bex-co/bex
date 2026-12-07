@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import { stubGravatar } from "@/test/gravatar";
@@ -20,10 +20,34 @@ vi.mock(
 );
 
 const remove = vi.fn();
+const deleting: { id: string | null } = { id: null };
 vi.mock(
   "@/features/registry-credentials/hooks/use-delete-registry-credential",
   () => ({
-    useDeleteRegistryCredential: () => ({ remove, deleting: null }),
+    useDeleteRegistryCredential: () => ({ remove, deleting: deleting.id }),
+  }),
+);
+
+// The Edit dialog has its own suite; here it only says whom it opened for.
+vi.mock(
+  "@/features/registry-credentials/components/edit-registry-credential-dialog",
+  () => ({
+    EditRegistryCredentialDialog: ({
+      entry,
+      open,
+      onOpenChange,
+    }: {
+      entry: { name: string };
+      open: boolean;
+      onOpenChange: (open: boolean) => void;
+    }) =>
+      open ? (
+        <div role="dialog" aria-label={`Edit ${entry.name}`}>
+          <button type="button" onClick={() => onOpenChange(false)}>
+            Close edit
+          </button>
+        </div>
+      ) : null,
   }),
 );
 
@@ -57,6 +81,7 @@ function cred(
     status: "active",
     createdByEmail: null,
     createdAt: null,
+    updatedAt: null,
     ...overrides,
   };
 }
@@ -67,10 +92,34 @@ beforeEach(() => {
   state.error = undefined;
   refetch.mockReset();
   remove.mockReset();
+  deleting.id = null;
   for (const email of Object.keys(uploads)) delete uploads[email];
 });
 
 const gravatar = stubGravatar();
+
+/** The table, the list a window at least 640 px of card wide shows. */
+function table() {
+  return screen.getByRole("table");
+}
+
+/** Render's stacked list, which a phone shows instead. */
+function stacked() {
+  return screen.getByTestId("registry-credentials-stacked");
+}
+
+function columnHeaders() {
+  return within(table())
+    .getAllByRole("columnheader")
+    .map((h) => h.textContent);
+}
+
+function names() {
+  return within(table())
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => within(row).getAllByRole("cell")[0].textContent);
+}
 
 describe("RegistryCredentialsPanel", () => {
   it("lists the workspace's credentials", () => {
@@ -85,8 +134,8 @@ describe("RegistryCredentialsPanel", () => {
     ];
     render(<RegistryCredentialsPanel />);
 
-    expect(screen.getByText("GHCR prod")).toBeInTheDocument();
-    expect(screen.getByText("docker.io")).toBeInTheDocument();
+    expect(within(table()).getByText("GHCR prod")).toBeInTheDocument();
+    expect(within(table()).getByText("docker.io")).toBeInTheDocument();
   });
 
   it("shows an empty state with no credentials", () => {
@@ -104,6 +153,13 @@ describe("RegistryCredentialsPanel", () => {
       className: settled.className,
       children: [...settled.children].map((child) => child.tagName),
     };
+    // w1/222: the body's own size, larger on a phone, so the reserved copy
+    // wraps onto as many lines as the ready copy at 390 px.
+    const sizeOf = (p: Element) =>
+      [...p.classList].filter(
+        (c) => c !== "text-muted-foreground" && c !== "relative",
+      );
+    const settledBody = sizeOf(settled.children[2]);
     empty.unmount();
 
     state.loading = true;
@@ -115,6 +171,8 @@ describe("RegistryCredentialsPanel", () => {
     }).toEqual({ ...settledShape, children: ["DIV", "P", "P"] });
     expect(settledShape.children).toEqual(["DIV", "P", "P"]);
     expect(frame).toHaveTextContent("No registry credentials");
+    expect(sizeOf(frame.children[2])).toEqual(settledBody);
+    expect(settledBody).toContain("max-md:text-base");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
@@ -132,68 +190,286 @@ describe("RegistryCredentialsPanel", () => {
       screen.getByText("Couldn't load registry credentials"),
     ).toBeInTheDocument();
   });
+});
 
-  it("shows an Expired badge for an expired credential and Never expires for one with none", () => {
+// w1/222: Render's Container Registry Credentials table (WorkspaceSettings
+// chunk): Name, Registry, Created by, Created, Updated, then an overflow menu;
+// sorted by Updated, newest first.
+describe("RegistryCredentialsPanel — Render's columns (w1/222)", () => {
+  it("reads Name, Registry, Created by, Created, Updated, then the actions", () => {
+    state.credentials = [cred()];
+    render(<RegistryCredentialsPanel />);
+    expect(columnHeaders()).toEqual([
+      "Name",
+      "Registry",
+      "Created by",
+      "Created",
+      "Updated",
+      "Actions",
+    ]);
+    const cols = table().querySelectorAll("col");
+    expect([...cols].map((col) => col.className)).toEqual([
+      "",
+      "w-30",
+      "w-[180px]",
+      "w-24",
+      "w-24",
+      "w-12",
+    ]);
+    expect(table()).toHaveClass("table-fixed");
+  });
+
+  it("names the registry, or a self-hosted registry's host, and shows no username or expiry", () => {
     state.credentials = [
       cred({
         id: "rgc-1",
+        name: "GAR",
+        registry: "GOOGLE_ARTIFACT",
+        host: "us-docker.pkg.dev",
+        username: "_json_key",
         status: "expired",
         expiresAt: "2020-01-01T00:00:00Z",
       }),
-      cred({ id: "rgc-2", status: "active", expiresAt: null }),
-      // Zone-less input parses as local time, so the long-form date holds in
-      // any runner TZ.
       cred({
-        id: "rgc-3",
-        name: "Quay staging",
-        status: "active",
-        expiresAt: "2027-07-16T12:00:00",
+        id: "rgc-2",
+        name: "On premises",
+        registry: null,
+        host: "registry.example.com:5000",
       }),
     ];
     render(<RegistryCredentialsPanel />);
-    expect(screen.getByText("Expired")).toBeInTheDocument();
-    expect(screen.getByText("Never expires")).toBeInTheDocument();
-    expect(screen.getByText("Expires July 16, 2027")).toBeInTheDocument();
+    const rows = within(table()).getAllByRole("row").slice(1);
+    const registryOf = (name: string) => {
+      const row = rows.find((r) => r.textContent?.includes(name))!;
+      return within(row).getAllByRole("cell")[1].textContent;
+    };
+    expect(registryOf("GAR")).toBe("Google Artifact");
+    expect(registryOf("On premises")).toBe("registry.example.com:5000");
+    expect(screen.queryByText("_json_key")).not.toBeInTheDocument();
+    expect(screen.queryByText("us-docker.pkg.dev")).not.toBeInTheDocument();
+    expect(screen.queryByText(/expire/i)).not.toBeInTheDocument();
   });
 
-  it("a failed delete does not refetch — the credential stays listed", async () => {
-    state.credentials = [cred()];
-    remove.mockResolvedValue(false);
+  it("cuts a long name short on one line, with the whole name as its title", () => {
+    const name = "ghcr-production-pull-credential-for-the-platform-team";
+    state.credentials = [cred({ name })];
+    render(<RegistryCredentialsPanel />);
+    const cell = within(table()).getAllByRole("cell")[0];
+    expect(cell).toHaveClass("truncate");
+    expect(cell).toHaveAttribute("title", name);
+  });
+
+  it("shows when each credential was created and last updated", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-06T12:00:00Z") });
+    try {
+      state.credentials = [
+        cred({
+          createdAt: "2026-11-26T12:00:00Z",
+          updatedAt: "2026-12-06T09:00:00Z",
+        }),
+        cred({ id: "rgc-2", name: "Never updated", updatedAt: null }),
+      ];
+      render(<RegistryCredentialsPanel />);
+      const [first, second] = within(table()).getAllByRole("row").slice(1);
+      const cells = within(first).getAllByRole("cell");
+      expect(cells[3]).toHaveTextContent("10d");
+      expect(cells[4]).toHaveTextContent("3h");
+      expect(within(second).getAllByRole("cell")[4]).toHaveTextContent("—");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sorts by Updated, newest first, then by the header chosen", async () => {
+    state.credentials = [
+      cred({ id: "rgc-1", name: "b-old", updatedAt: "2026-01-01T00:00:00Z" }),
+      cred({ id: "rgc-2", name: "c-new", updatedAt: "2026-03-01T00:00:00Z" }),
+      cred({ id: "rgc-3", name: "a-mid", updatedAt: "2026-02-01T00:00:00Z" }),
+    ];
     const user = userEvent.setup();
     render(<RegistryCredentialsPanel />);
+    expect(names()).toEqual(["c-new", "a-mid", "b-old"]);
+    const updated = within(table()).getByRole("columnheader", {
+      name: "Updated",
+    });
+    expect(updated).toHaveAttribute("aria-sort", "descending");
 
+    await user.click(within(table()).getByRole("button", { name: "Name" }));
+    expect(names()).toEqual(["a-mid", "b-old", "c-new"]);
+    expect(
+      within(table()).getByRole("columnheader", { name: "Name" }),
+    ).toHaveAttribute("aria-sort", "ascending");
+    expect(updated).toHaveAttribute("aria-sort", "none");
+
+    await user.click(within(table()).getByRole("button", { name: "Name" }));
+    expect(names()).toEqual(["c-new", "b-old", "a-mid"]);
+  });
+});
+
+// w1/222: the row's actions sit in Render's overflow menu: bex's Edit, then
+// Render's Remove, which asks in Render's Remove Credential dialog.
+describe("RegistryCredentialsPanel — overflow menu (w1/222)", () => {
+  async function openMenu(name = "GHCR prod") {
+    const user = userEvent.setup();
+    render(<RegistryCredentialsPanel />);
     await user.click(
-      screen.getByRole("button", {
-        name: "Delete registry credential GHCR prod",
-      }),
+      within(table()).getByRole("button", { name: `Actions for ${name}` }),
     );
+    return user;
+  }
+
+  it("offers Edit, then Remove", async () => {
+    state.credentials = [cred()];
+    await openMenu();
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Edit", "Remove"]);
+  });
+
+  it("opens the Edit dialog for the row's credential", async () => {
+    state.credentials = [cred()];
+    const user = await openMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit GHCR prod" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Close edit" }),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "Edit GHCR prod" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("asks in Render's words before removing", async () => {
+    state.credentials = [cred()];
+    const user = await openMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Remove Credential",
+    });
+    expect(dialog).toHaveTextContent(
+      "Are you sure you want to remove GHCR prod from your registry credentials?",
+    );
+    expect(within(dialog).getByText("GHCR prod").tagName).toBe("CODE");
+    expect(dialog).toHaveTextContent(
+      "You will no longer be able to use it to access private images. This action cannot be undone.",
+    );
+    expect(
+      within(dialog)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Cancel", "Remove Credential"]);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  // The menu item that opened the dialog is gone when it closes, so the focus
+  // goes back to the row's menu button instead of the page.
+  it("gives the focus back to the row's menu button when the dialog is cancelled", async () => {
+    state.credentials = [cred()];
+    const user = await openMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(
+        within(table()).getByRole("button", { name: "Actions for GHCR prod" }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("removes the credential, refetches the list and closes", async () => {
+    state.credentials = [cred()];
+    remove.mockResolvedValue(null);
+    const user = await openMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
     const dialog = await screen.findByRole("alertdialog");
     await user.click(
-      within(dialog).getAllByRole("button", { name: "Delete" })[0],
+      within(dialog).getByRole("button", { name: "Remove Credential" }),
     );
-
     expect(remove).toHaveBeenCalledWith("rgc-1", "GHCR prod");
-    expect(refetch).not.toHaveBeenCalled();
-    expect(screen.getByText("GHCR prod")).toBeInTheDocument();
+    expect(refetch).toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("a successful delete refetches the list", async () => {
+  it("keeps a refused removal in its dialog, with the reason, and does not refetch", async () => {
     state.credentials = [cred()];
-    remove.mockResolvedValue(true);
-    const user = userEvent.setup();
-    render(<RegistryCredentialsPanel />);
-
-    await user.click(
-      screen.getByRole("button", {
-        name: "Delete registry credential GHCR prod",
-      }),
+    remove.mockResolvedValue(
+      'registry credential "rgc-1" is still used by service "web"; remove it from the service first',
     );
+    const user = await openMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
     const dialog = await screen.findByRole("alertdialog");
     await user.click(
-      within(dialog).getAllByRole("button", { name: "Delete" })[0],
+      within(dialog).getByRole("button", { name: "Remove Credential" }),
     );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "is still used by service",
+    );
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+    expect(refetch).not.toHaveBeenCalled();
+  });
+});
 
-    expect(refetch).toHaveBeenCalled();
+// w1/222: below 640 px of card (a phone), Render's DataTable stacks: the name
+// over the menu, then each other column as a label and its value. Both lists
+// are in the markup and a container query shows one, so nothing moves after
+// the page mounts.
+describe("RegistryCredentialsPanel — stacked list (w1/222)", () => {
+  it("is the table's alternative, chosen by the card's width", () => {
+    state.credentials = [cred()];
+    render(<RegistryCredentialsPanel />);
+    expect(table().closest(".hidden")).toHaveClass("@min-[640px]:block");
+    expect(stacked()).toHaveClass("@min-[640px]:hidden");
+    expect(stacked().parentElement).toHaveClass("@container");
+  });
+
+  it("lists each credential's name, menu and fields, in the table's order", () => {
+    state.credentials = [
+      cred({
+        id: "rgc-1",
+        name: "older",
+        updatedAt: "2026-01-01T00:00:00Z",
+        createdByEmail: "ada@example.com",
+      }),
+      cred({ id: "rgc-2", name: "newer", updatedAt: "2026-02-01T00:00:00Z" }),
+    ];
+    render(<RegistryCredentialsPanel />);
+    const items = within(stacked()).getAllByRole("listitem");
+    expect(items.map((item) => item.querySelector("p")?.textContent)).toEqual([
+      "newer",
+      "older",
+    ]);
+    const older = items[1];
+    expect(
+      within(older).getByRole("button", { name: "Actions for older" }),
+    ).toBeInTheDocument();
+    expect(
+      [...older.querySelectorAll("dt")].map((dt) => dt.textContent),
+    ).toEqual(["Registry", "Created by", "Created", "Updated"]);
+    expect(
+      [...older.querySelectorAll("dd")].map((dd) => dd.textContent),
+    ).toEqual([
+      "GitHub",
+      // The monogram's letter, then the email.
+      expect.stringContaining("ada@example.com"),
+      "—",
+      expect.any(String),
+    ]);
+  });
+
+  it("sorts by name from its header", async () => {
+    state.credentials = [
+      cred({ id: "rgc-1", name: "b", updatedAt: "2026-02-01T00:00:00Z" }),
+      cred({ id: "rgc-2", name: "a", updatedAt: "2026-01-01T00:00:00Z" }),
+    ];
+    const user = userEvent.setup();
+    render(<RegistryCredentialsPanel />);
+    const order = () =>
+      within(stacked())
+        .getAllByRole("listitem")
+        .map((item) => item.querySelector("p")?.textContent);
+    expect(order()).toEqual(["b", "a"]);
+    await user.click(within(stacked()).getByRole("button", { name: "Name" }));
+    expect(order()).toEqual(["a", "b"]);
   });
 });
 
@@ -203,27 +479,14 @@ describe("RegistryCredentialsPanel", () => {
 // reads "—".
 describe("RegistryCredentialsPanel — Created by (w1/m756)", () => {
   function createdByCell() {
-    const header = screen.getByRole("columnheader", { name: "Created by" });
+    const header = within(table()).getByRole("columnheader", {
+      name: "Created by",
+    });
     const headers = within(header.closest("tr")!).getAllByRole("columnheader");
     const column = headers.indexOf(header);
-    const row = screen.getAllByRole("row")[1];
-    return { header, headers, cell: within(row).getAllByRole("cell")[column] };
+    const row = within(table()).getAllByRole("row")[1];
+    return { cell: within(row).getAllByRole("cell")[column] };
   }
-
-  it("sits before Created, at Render's width", () => {
-    state.credentials = [cred({ createdByEmail: "ada@example.com" })];
-    render(<RegistryCredentialsPanel />);
-    const { header, headers } = createdByCell();
-    expect(headers.map((h) => h.textContent)).toEqual([
-      "Name",
-      "Username",
-      "Expiry",
-      "Created by",
-      "Created",
-      expect.any(String),
-    ]);
-    expect(header).toHaveClass("w-[180px]", "max-w-[180px]");
-  });
 
   it("shows the creator's upload and email", () => {
     uploads["ada@example.com"] = "/v1/avatars/a1";
