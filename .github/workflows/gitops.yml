@@ -236,3 +236,5 @@ jobs:
         run: python3 -m unittest scripts/test_log_delivery.py -v
       - name: platform-pod hardening guard self-test # w7/m58: proves the guard bites
         run: bash scripts/gitops-hardening-guard-test.sh
+      - name: etcd-backup host certificate guard self-test # proves the guard bites
+        run: bash scripts/etcd-backup-cert-guard-test.sh

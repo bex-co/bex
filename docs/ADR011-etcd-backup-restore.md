@@ -14,7 +14,7 @@ A CronJob `kube-system/etcd-backup` (Argo app `etcd-backup` in the gitops base â
 
 | step | container | what it does |
 | --- | --- | --- |
-| snapshot | `registry.k8s.io/etcd` (same image kubeadm already runs) | `etcdctl snapshot save` against `https://127.0.0.1:2379` (hostNetwork, on the control-plane node) using the node's certs from `/etc/kubernetes/pki/etcd` (read-only hostPath) |
+| snapshot | `registry.k8s.io/etcd` (same image kubeadm already runs) | `etcdctl snapshot save` against `https://127.0.0.1:2379` (hostNetwork, on the control-plane node) using kubeadm's etcd health-check client certificate and key and the etcd CA certificate, mounted as three read-only `hostPath` files from `/etc/kubernetes/pki/etcd` (never the directory, which also holds the CA's signing key; `scripts/gitops-validate.sh` enforces it) |
 | compress | `busybox` | `gzip -9` (neither the etcd nor aws-cli image ships gzip) |
 | upload + prune | `amazon/aws-cli` (pinned < 2.23 â€” newer CLIs send CRC64 checksums S3-compatibles reject) | upload `etcd-<UTC timestamp>.db.gz` to `s3://$S3_BUCKET/etcd-snapshots/`, then delete all but the newest 7 |
 

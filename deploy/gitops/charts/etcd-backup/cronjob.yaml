@@ -7,8 +7,12 @@
 #
 # Wiring:
 #  - Runs on the control-plane node (nodeSelector + toleration) with hostNetwork
-#    so etcd is reachable on https://127.0.0.1:2379, and a read-only hostPath for
-#    the etcd client certs in /etc/kubernetes/pki/etcd.
+#    so etcd is reachable on https://127.0.0.1:2379. The snapshot step mounts
+#    exactly three read-only files from /etc/kubernetes/pki/etcd: kubeadm's
+#    health-check client certificate and key, and the CA certificate. Never the
+#    directory, which also holds the etcd CA's signing key (ca.key, ten years,
+#    revoked only by an etcd CA rotation) and the server and peer keys.
+#    scripts/gitops-validate.sh enforces this (scripts/lib/etcd-backup-cert-guard.yq).
 #  - The client image stays on etcd 3.6 because that line contains both
 #    `etcdctl` (snapshot) and `etcdutl` (restore). The wire-level snapshot path
 #    is exercised after every Kubernetes minor hop; do not downgrade it to the
@@ -51,14 +55,20 @@ spec:
                 - etcdctl
                 - --endpoints=https://127.0.0.1:2379
                 - --cacert=/etc/kubernetes/pki/etcd/ca.crt
-                - --cert=/etc/kubernetes/pki/etcd/server.crt
-                - --key=/etc/kubernetes/pki/etcd/server.key
+                - --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt
+                - --key=/etc/kubernetes/pki/etcd/healthcheck-client.key
                 - snapshot
                 - save
                 - /backup/etcd-snapshot.db
               volumeMounts:
-                - name: etcd-certs
-                  mountPath: /etc/kubernetes/pki/etcd
+                - name: etcd-ca-crt
+                  mountPath: /etc/kubernetes/pki/etcd/ca.crt
+                  readOnly: true
+                - name: etcd-client-crt
+                  mountPath: /etc/kubernetes/pki/etcd/healthcheck-client.crt
+                  readOnly: true
+                - name: etcd-client-key
+                  mountPath: /etc/kubernetes/pki/etcd/healthcheck-client.key
                   readOnly: true
                 - name: backup
                   mountPath: /backup
@@ -140,9 +150,19 @@ spec:
                 - name: backup
                   mountPath: /backup
           volumes:
-            - name: etcd-certs
+            # type: File fails the pod at mount time if kubeadm's file is absent,
+            # so a missing certificate is a visible failed run, never a fallback.
+            - name: etcd-ca-crt
               hostPath:
-                path: /etc/kubernetes/pki/etcd
-                type: Directory
+                path: /etc/kubernetes/pki/etcd/ca.crt
+                type: File
+            - name: etcd-client-crt
+              hostPath:
+                path: /etc/kubernetes/pki/etcd/healthcheck-client.crt
+                type: File
+            - name: etcd-client-key
+              hostPath:
+                path: /etc/kubernetes/pki/etcd/healthcheck-client.key
+                type: File
             - name: backup
               emptyDir: {}

@@ -1,0 +1,37 @@
+# The etcd-backup CronJob's host certificate invariant, single-sourced so the CI
+# guard (scripts/gitops-validate.sh) and its self-test
+# (scripts/etcd-backup-cert-guard-test.sh) assert the identical rule.
+#
+# The snapshot step needs one client certificate and the CA certificate, nothing
+# more. Mounting the whole /etc/kubernetes/pki/etcd directory also hands it the
+# etcd CA's signing key, which can mint new etcd certificates for ten years and
+# is revoked only by an etcd CA rotation, plus the server and peer keys.
+#
+# Emits one line per violation (none means compliant), for the etcd-backup
+# CronJob in the input stream:
+#   - every hostPath volume is `type: File` and one of the three allowed files;
+#   - no container's command or args names server.key, peer.key or ca.key;
+#   - no container other than `snapshot` mounts a hostPath volume.
+# Run with `yq ea` over the chart's manifest.
+select(.kind == "CronJob" and .metadata.name == "etcd-backup")
+| .spec.jobTemplate.spec.template.spec as $p
+| [($p.volumes // [])[] | select(.hostPath)] as $hp
+| [$hp[] | .name] as $hostNames
+| [($p.initContainers // [])[], ($p.containers // [])[]] as $cs
+| [
+    ($hp[] | select(.hostPath.type != "File")
+      | "hostPath volume " + .name + " has type " + (.hostPath.type // "unset") + ", want File"),
+    ($hp[] | select(([.hostPath.path] - [
+        "/etc/kubernetes/pki/etcd/ca.crt",
+        "/etc/kubernetes/pki/etcd/healthcheck-client.crt",
+        "/etc/kubernetes/pki/etcd/healthcheck-client.key"
+      ]) | length > 0)
+      | "hostPath volume " + .name + " mounts " + (.hostPath.path // "") + ", not one of ca.crt, healthcheck-client.crt, healthcheck-client.key"),
+    ($cs[] | .name as $c | ((.command // []) + (.args // []))[]
+      | select(test("(server|peer|ca)[.]key"))
+      | "container " + $c + " names a key it must not use: " + .),
+    ($cs[] | select(.name != "snapshot") | .name as $c | (.volumeMounts // [])[]
+      | select(.name as $v | $hostNames | any_c(. == $v))
+      | "container " + $c + " mounts host certificate volume " + .name)
+  ]
+| .[]
