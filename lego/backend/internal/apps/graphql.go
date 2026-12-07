@@ -1405,7 +1405,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return gqlutil.Page(p, out, func(a AppView) string { return a.ID }), nil
+				return s.gqlServices(p.Context, gqlutil.Page(p, out, func(a AppView) string { return a.ID })), nil
 			},
 		},
 		"server":  gqlutil.IDVerb(serviceGQLType, s.Get), // Render's dashboard query name
@@ -1638,6 +1638,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	maps.Copy(fields, s.buildSourceGQLQueryFields())
 	maps.Copy(fields, s.postgresAdminAppGQLQueryFields())
 	maps.Copy(fields, s.blueprintSyncGQLQueryFields())
+	s.enrichServiceGQLFields(fields)
 	return fields
 }
 
@@ -1750,11 +1751,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				app, err := s.Create(p.Context, req)
-				if err != nil {
-					return nil, err
-				}
-				return s.linkedBuildView(p.Context, app, map[string]*appv1alpha1.App{}), nil
+				return s.Create(p.Context, req)
 			},
 		},
 		// deleteService: delete a service (the delete half of the lifecycle).
@@ -2305,8 +2302,13 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					gqlutil.Str(p.Args, "path"),
 					gqlutil.Str(p.Args, "commitId"),
 				)
-				return s.SyncBlueprint(p.Context, p.Args["id"].(string),
+				res, err := s.SyncBlueprint(p.Context, p.Args["id"].(string),
 					gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "bexYaml"), gqlutil.Str(p.Args, "confirm"), reviewed)
+				if err != nil {
+					return nil, err
+				}
+				res.Stack.Services = s.gqlServices(p.Context, res.Stack.Services)
+				return res, nil
 			},
 		},
 		// updateBlueprint: PATCH name/autoSync/path (w2/m62) and branch (w2/065).
@@ -2361,7 +2363,52 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 	maps.Copy(fields, s.onboardingGraphQLMutations())
 	maps.Copy(fields, s.buildSourceGQLMutationFields())
 	maps.Copy(fields, s.postgresAdminAppGQLMutationFields())
+	s.enrichServiceGQLFields(fields)
 	return fields
+}
+
+// gqlServices projects a GraphQL page of services through linkedBuildView,
+// reading each linked build source at most once per page — matching REST's
+// restServices (w3/070) and MCP's mcpServices (w3/071).
+func (s *Service) gqlServices(ctx context.Context, apps []AppView) []AppView {
+	if len(apps) == 0 {
+		return apps
+	}
+	carriers := map[string]*appv1alpha1.App{}
+	out := make([]AppView, len(apps))
+	for i, app := range apps {
+		out[i] = s.linkedBuildView(ctx, app, carriers)
+	}
+	return out
+}
+
+func (s *Service) gqlService(ctx context.Context, app AppView) AppView {
+	if app.BuildSourceID == "" {
+		return app
+	}
+	return s.linkedBuildView(ctx, app, map[string]*appv1alpha1.App{})
+}
+
+// enrichServiceGQLFields wraps every GraphQL field returning serviceGQLType so
+// single-service queries and mutations project linked build sources through
+// linkedBuildView consistently with REST, MCP, and services(ownerId).
+func (s *Service) enrichServiceGQLFields(fields graphql.Fields) {
+	for _, f := range fields {
+		if f.Type != serviceGQLType || f.Resolve == nil {
+			continue
+		}
+		orig := f.Resolve
+		f.Resolve = func(p graphql.ResolveParams) (any, error) {
+			res, err := orig(p)
+			if err != nil {
+				return nil, err
+			}
+			if app, ok := res.(AppView); ok {
+				return s.gqlService(p.Context, app), nil
+			}
+			return res, nil
+		}
+	}
 }
 
 // latestDeployIDOf is the latestDeployId resolver's body, exported to the

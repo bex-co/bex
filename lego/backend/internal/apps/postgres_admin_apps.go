@@ -415,7 +415,18 @@ func (s *Service) postgresAdminAppGQLQueryFields() graphql.Fields {
 			Type: graphql.NewList(postgresAdminAppGQLType),
 			Args: graphql.FieldConfigArgument{"databaseId": gqlutil.ReqArg(graphql.String)},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.PostgresAdminApps(p.Context, p.Args["databaseId"].(string))
+				out, err := s.PostgresAdminApps(p.Context, p.Args["databaseId"].(string))
+				if err != nil {
+					return nil, err
+				}
+				carriers := map[string]*appv1alpha1.App{}
+				for i := range out {
+					if out[i].Service != nil {
+						v := s.linkedBuildView(p.Context, *out[i].Service, carriers)
+						out[i].Service = &v
+					}
+				}
+				return out, nil
 			},
 		},
 	}

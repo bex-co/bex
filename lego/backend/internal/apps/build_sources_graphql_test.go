@@ -20,12 +20,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -669,5 +674,274 @@ func TestBuildSourceGraphQLLatestBuild(t *testing.T) {
 	}
 	if strings.Contains(string(rawJSON), "latestBuild") {
 		t.Fatalf("BuildSourceView JSON leaked latestBuild: %s", rawJSON)
+	}
+}
+
+// w34-routine/019: GraphQL service, server, services, linkBuildSource, and
+// sibling service-returning mutations project build-source-linked services
+// through linkedBuildView — matching REST, MCP, and createService — and
+// services(ownerId) reads each linked build source at most once per page
+// (paging first, so off-page carriers are not read).
+func TestBuildSourceGraphQLServiceLinkedBuildView(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+
+	nativeSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "NativeSrc",
+		Git: &BuildSourceGit{
+			RepoURL: "https://github.com/acme/mono", Branch: "main",
+			Runtime: "node", BuildCommand: "npm ci && npm run build",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "DockerSrc",
+		Git: &BuildSourceGit{
+			RepoURL: "https://github.com/acme/docker", Branch: "main",
+			Runtime: "docker", DockerfilePath: "deploy/api.Dockerfile", DockerContext: "deploy",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a", Name: "ImageSrc",
+		Image: &BuildSourceImage{ImageURL: "docker.io/traefik/whoami:v1.10"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reads := map[string]int{}
+	svc.Client = interceptor.NewClient(svc.Client.(client.WithWatch), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			var o client.ListOptions
+			o.ApplyOptions(opts)
+			if o.LabelSelector != nil {
+				if id, ok := o.LabelSelector.RequiresExactMatch(core.LabelAppID); ok && strings.HasPrefix(id, "bds-") {
+					reads[id]++
+				}
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doGQL := func(q string) map[string]any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: q})
+		if res.HasErrors() {
+			t.Fatalf("%s: %v", q, res.Errors)
+		}
+		return res.Data.(map[string]any)
+	}
+
+	// Create services linked to each build source kind (plus two on nativeSrc to
+	// verify single-read carrier caching, and one unlinked control service).
+	// Also create one initially unlinked service to link via GraphQL linkBuildSource.
+	nativeWeb1, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "svc-a-native-1", Type: appv1alpha1.TypeWebService,
+		Plan: "starter", BuildSourceID: nativeSrc.ID, StartCommand: "node one.js",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeWeb2, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "svc-b-native-2", Type: appv1alpha1.TypeWebService,
+		BuildSourceID: nativeSrc.ID, StartCommand: "node two.js",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerWeb, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "svc-c-docker", Type: appv1alpha1.TypeWebService,
+		BuildSourceID: dockerSrc.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageWebToLink, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "svc-d-image-linked", Type: appv1alpha1.TypeWebService,
+		Image: "nginx:1.27",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainImg, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "svc-e-plain-img", Type: appv1alpha1.TypeWebService,
+		Image: "nginx:1.27",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const fields = `id name immutableName buildSourceId runtime buildCommand dockerContext dockerfilePath`
+
+	// 1. Mutation.linkBuildSource must return the build source's runtime and build settings.
+	// Note: buildSourceStore inherits fakeStore's constant "srv-test" ID for every service,
+	// so services are addressed by their unique immutableName (matching TestLinkedServiceReadsItsBuildSourceRuntime).
+	linked := doGQL(`mutation { linkBuildSource(serviceId:"` + imageWebToLink.Name + `", buildSourceId:"` + imageSrc.ID + `") { ` + fields + ` } }`)["linkBuildSource"].(map[string]any)
+	if linked["buildSourceId"] != imageSrc.ID || linked["runtime"] != "image" || linked["buildCommand"] != "" || linked["dockerContext"] != "" || linked["dockerfilePath"] != "" {
+		t.Fatalf("linkBuildSource(image) = %+v, want buildSourceId=%s runtime=image", linked, imageSrc.ID)
+	}
+
+	// Also verify linkBuildSource on a Docker build source populates dockerfilePath & dockerContext,
+	// and on a native build source populates runtime & buildCommand.
+	tempToLink, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "svc-f-relink", Type: appv1alpha1.TypeWebService, Image: "nginx:1.27",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedDocker := doGQL(`mutation { linkBuildSource(serviceId:"` + tempToLink.Name + `", buildSourceId:"` + dockerSrc.ID + `") { ` + fields + ` } }`)["linkBuildSource"].(map[string]any)
+	if linkedDocker["runtime"] != "docker" || linkedDocker["dockerfilePath"] != "deploy/api.Dockerfile" || linkedDocker["dockerContext"] != "deploy" {
+		t.Fatalf("linkBuildSource(docker) = %+v, want runtime=docker dockerfilePath=deploy/api.Dockerfile dockerContext=deploy", linkedDocker)
+	}
+	linkedNative := doGQL(`mutation { linkBuildSource(serviceId:"` + tempToLink.Name + `", buildSourceId:"` + nativeSrc.ID + `", startCommand:"node relink.js") { ` + fields + ` } }`)["linkBuildSource"].(map[string]any)
+	if linkedNative["runtime"] != "node" || linkedNative["buildCommand"] != "npm ci && npm run build" || linkedNative["dockerfilePath"] != "" || linkedNative["dockerContext"] != "" {
+		t.Fatalf("linkBuildSource(native) = %+v, want runtime=node buildCommand='npm ci && npm run build'", linkedNative)
+	}
+
+	// 2. Sibling GraphQL service-returning mutations on linked services preserve linkedBuildView.
+	for _, tc := range []struct {
+		name, field, query string
+	}{
+		{"setDisplayName", "setDisplayName", `mutation { setDisplayName(id:"` + nativeWeb1.Name + `", displayName:"Renamed") { ` + fields + ` } }`},
+		{"setStartCommand", "setStartCommand", `mutation { setStartCommand(id:"` + nativeWeb1.Name + `", command:"node one-v2.js") { ` + fields + ` } }`},
+		{"scaleService", "scaleService", `mutation { scaleService(id:"` + nativeWeb1.Name + `", numInstances:2) { ` + fields + ` } }`},
+		{"suspendService", "suspendService", `mutation { suspendService(id:"` + nativeWeb1.Name + `") { ` + fields + ` } }`},
+		{"resumeService", "resumeService", `mutation { resumeService(id:"` + nativeWeb1.Name + `") { ` + fields + ` } }`},
+	} {
+		got := doGQL(tc.query)[tc.field].(map[string]any)
+		if got["runtime"] != "node" || got["buildCommand"] != "npm ci && npm run build" || got["buildSourceId"] != nativeSrc.ID {
+			t.Errorf("%s = %+v, want runtime=node buildCommand='npm ci && npm run build'", tc.name, got)
+		}
+	}
+
+	// 3. Cross-surface parity: GraphQL service(id) & server(id) match REST GET /v1/services/{id}
+	//    and MCP get_service for native, Docker, image linked services, plus unlinked control.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	restGet := func(id string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/"+id, nil).WithContext(ctx))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /v1/services/%s = %d %s", id, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "bds-gql-parity", Version: "0"}, nil)
+	svc.RegisterMCP(mcpSrv)
+	t1, t2 := mcp.NewInMemoryTransports()
+	if _, err := mcpSrv.Connect(ctx, t1, nil); err != nil {
+		t.Fatal(err)
+	}
+	mcpClient, err := mcp.NewClient(&mcp.Implementation{Name: "bds-gql-parity", Version: "0"}, nil).Connect(context.Background(), t2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mcpClient.Close() })
+	mcpCall := func(tool string, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := mcpClient.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError {
+			t.Fatalf("mcp %s error: %+v", tool, res.Content)
+		}
+		raw, _ := json.Marshal(res.StructuredContent)
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	type wantView struct {
+		name, buildSourceID, runtime, buildCommand, dockerContext, dockerfilePath string
+	}
+	wants := []wantView{
+		{nativeWeb1.Name, nativeSrc.ID, "node", "npm ci && npm run build", "", ""},
+		{nativeWeb2.Name, nativeSrc.ID, "node", "npm ci && npm run build", "", ""},
+		{dockerWeb.Name, dockerSrc.ID, "docker", "", "deploy", "deploy/api.Dockerfile"},
+		{imageWebToLink.Name, imageSrc.ID, "image", "", "", ""},
+		{plainImg.Name, "", "image", "", "", ""},
+		{tempToLink.Name, nativeSrc.ID, "node", "npm ci && npm run build", "", ""},
+	}
+	for _, w := range wants {
+		for _, field := range []string{"service", "server"} {
+			got := doGQL(`{ ` + field + `(id:"` + w.name + `") { ` + fields + ` } }`)[field].(map[string]any)
+			if got["runtime"] != w.runtime || got["buildCommand"] != w.buildCommand || got["dockerContext"] != w.dockerContext || got["dockerfilePath"] != w.dockerfilePath {
+				t.Errorf("GraphQL %s(%s) = %+v, want runtime=%q buildCommand=%q dockerContext=%q dockerfilePath=%q",
+					field, w.name, got, w.runtime, w.buildCommand, w.dockerContext, w.dockerfilePath)
+			}
+		}
+		restDetails := restGet(w.name)["serviceDetails"].(map[string]any)
+		if restDetails["runtime"] != w.runtime {
+			t.Errorf("REST GET %s runtime = %v, want %q", w.name, restDetails["runtime"], w.runtime)
+		}
+		mcpDetails := mcpCall("get_service", map[string]any{"serviceId": w.name})["serviceDetails"].(map[string]any)
+		if mcpDetails["runtime"] != w.runtime {
+			t.Errorf("MCP get_service %s runtime = %v, want %q", w.name, mcpDetails["runtime"], w.runtime)
+		}
+	}
+
+	// 4. Query.services(ownerId): returns linked build settings for every service and
+	//    caches each build source carrier to at most one read per page.
+	clear(reads)
+	listed := doGQL(`{ services(ownerId:"tea-a") { ` + fields + ` } }`)["services"].([]any)
+	if len(listed) != len(wants) {
+		t.Fatalf("services(ownerId) len = %d, want %d", len(listed), len(wants))
+	}
+	byName := map[string]map[string]any{}
+	for _, raw := range listed {
+		m := raw.(map[string]any)
+		byName[m["immutableName"].(string)] = m
+	}
+	for _, w := range wants {
+		got := byName[w.name]
+		if got == nil {
+			t.Fatalf("services(ownerId) missing %s", w.name)
+		}
+		if got["runtime"] != w.runtime || got["buildCommand"] != w.buildCommand || got["dockerContext"] != w.dockerContext || got["dockerfilePath"] != w.dockerfilePath {
+			t.Errorf("services[%s] = %+v, want runtime=%q buildCommand=%q dockerContext=%q dockerfilePath=%q",
+				w.name, got, w.runtime, w.buildCommand, w.dockerContext, w.dockerfilePath)
+		}
+	}
+	// Three services link nativeSrc, one links dockerSrc, one links imageSrc:
+	// each carrier must be read exactly once for the entire page.
+	wantReads := map[string]int{nativeSrc.ID: 1, dockerSrc.ID: 1, imageSrc.ID: 1}
+	if !reflect.DeepEqual(reads, wantReads) {
+		t.Errorf("services(ownerId) carrier reads = %v, want %v (at most one read per build source per page)", reads, wantReads)
+	}
+
+	// 5. Paging happens BEFORE linkedBuildView: a page of limit:1 reads at most
+	//    the single build source referenced by that 1-item page (never off-page carriers).
+	clear(reads)
+	firstPage := doGQL(`{ services(ownerId:"tea-a", limit:1) { ` + fields + ` } }`)["services"].([]any)
+	if len(firstPage) != 1 {
+		t.Fatalf("services(limit:1) len = %d, want 1", len(firstPage))
+	}
+	firstBSID, _ := firstPage[0].(map[string]any)["buildSourceId"].(string)
+	wantPagedReads := map[string]int{}
+	if firstBSID != "" {
+		wantPagedReads[firstBSID] = 1
+	}
+	if !reflect.DeepEqual(reads, wantPagedReads) {
+		t.Errorf("services(limit:1) carrier reads = %v, want %v (off-page carriers must not be read)", reads, wantPagedReads)
 	}
 }
