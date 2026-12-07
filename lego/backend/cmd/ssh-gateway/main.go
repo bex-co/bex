@@ -761,11 +761,39 @@ func startAuxListener(name, logName, addr string, handler http.Handler, sessionC
 	if err != nil {
 		log.Fatalf("ssh gateway: %s listen %s: %v", name, addr, err)
 	}
-	// Browser-facing listeners sit behind one edge peer and internal exec sits
-	// behind bex-api, so their immediate-source cap equals the global cap. The
-	// sandbox-direct proxies override this with a real per-Pod admission budget.
-	global, perSource := 128, 128
+	global, perSource := auxListenerCaps(name)
+	listener = newAdmissionListener(listener, global, perSource, metrics)
+	go func() {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			stop()
+		}
+	}()
+	log.Printf("%s listening on %s", logName, addr)
+	return func(ctx context.Context) error {
+		// Shutdown first: a request it still counts as active may yet hijack
+		// its connection, and is in sessions by then.
+		err := server.Shutdown(ctx)
+		return errors.Join(err, sessions.Wait(ctx))
+	}
+}
+
+// auxListenerCaps returns the pre-parser TCP connection caps (global,
+// perSource) for one auxiliary HTTP listener. Browser-facing listeners sit
+// behind one edge peer and internal exec sits behind bex-api, so their
+// immediate-source cap equals the global cap. The sandbox-direct proxies
+// override this with a real per-Pod admission budget.
+func auxListenerCaps(name string) (global, perSource int) {
+	global, perSource = 128, 128
 	switch name {
+	case "sandbox-exec":
+		// Held for a sandbox exec SSE stream's or file transfer's whole life,
+		// so the listener cap sits above both active stream pools (caller +
+		// platform) with headroom for control requests and clean 429 refusals
+		// (w22/035). Internal exec sits behind bex-api, so perSource == global.
+		needed := intEnv("BEX_SANDBOX_MAX_STREAMS", sshgateway.DefaultSandboxMaxStreams) +
+			intEnv("BEX_SANDBOX_MAX_PLATFORM_STREAMS", sshgateway.DefaultSandboxMaxPlatformStreams) + 64
+		global = intEnv("BEX_SANDBOX_EXEC_MAX_PREAUTH_CONNS", max(512, needed))
+		perSource = global
 	case "agent git proxy":
 		global = intEnv("BEX_AGENT_GIT_MAX_PREAUTH_CONNS", global)
 		perSource = intEnv("BEX_AGENT_GIT_MAX_PREAUTH_CONNS_PER_SOURCE", perSource)
@@ -781,19 +809,7 @@ func startAuxListener(name, logName, addr string, handler http.Handler, sessionC
 		global = intEnv("BEX_SANDBOX_BROKER_MAX_PREAUTH_CONNS", 512)
 		perSource = intEnv("BEX_SANDBOX_BROKER_MAX_PREAUTH_CONNS_PER_SOURCE", 64)
 	}
-	listener = newAdmissionListener(listener, global, perSource, metrics)
-	go func() {
-		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			stop()
-		}
-	}()
-	log.Printf("%s listening on %s", logName, addr)
-	return func(ctx context.Context) error {
-		// Shutdown first: a request it still counts as active may yet hijack
-		// its connection, and is in sessions by then.
-		err := server.Shutdown(ctx)
-		return errors.Join(err, sessions.Wait(ctx))
-	}
+	return global, perSource
 }
 
 type admissionListener struct {
@@ -978,16 +994,16 @@ func splitCSV(value string) []string {
 // SSH's slots. ADR104 D7 records how the defaults were sized; the detached
 // pool, execs read on after their client left, is ADR104 § Sandbox logs'.
 func gatewayLimits() (*sshgateway.SessionLimiter, *sshgateway.SandboxStreamLimits) {
-	sandboxStreams := intEnv("BEX_SANDBOX_MAX_STREAMS", 100)
+	sandboxStreams := intEnv("BEX_SANDBOX_MAX_STREAMS", sshgateway.DefaultSandboxMaxStreams)
 	return sshgateway.NewSessionLimiter(
 			intEnv("BEX_SSH_MAX_SESSIONS", 100),
 			intEnv("BEX_SSH_MAX_SESSIONS_PER_IDENTITY", 5),
 		), sshgateway.NewSandboxStreamLimits(
 			sandboxStreams,
 			intEnv("BEX_SANDBOX_MAX_STREAMS_PER_IDENTITY", sandboxStreams),
-			intEnv("BEX_SANDBOX_MAX_PLATFORM_STREAMS", 32),
+			intEnv("BEX_SANDBOX_MAX_PLATFORM_STREAMS", sshgateway.DefaultSandboxMaxPlatformStreams),
 			intEnv("BEX_SANDBOX_MAX_PLATFORM_STREAMS_PER_KEY", 5),
-			intEnv("BEX_SANDBOX_MAX_DETACHED_STREAMS", 100),
+			intEnv("BEX_SANDBOX_MAX_DETACHED_STREAMS", sshgateway.DefaultSandboxMaxDetachedStreams),
 		)
 }
 

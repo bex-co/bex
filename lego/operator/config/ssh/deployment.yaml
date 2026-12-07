@@ -55,8 +55,10 @@ spec:
             # Ramps the GC before the 768Mi cgroup limit below: live exec drain
             # buffers (128Mi) and archive indexes (64Mi) let GOGC=100 alone grow
             # the heap near it (w32/025), and every held exec stream keeps about
-            # 1.4 MiB of heap over SPDY (w22/m623): 100 SSH sessions and 132
-            # sandbox streams at their bounds hold about 535 MiB live.
+            # 0.24–0.30 MiB of heap over WebSockets (w22/036, down from 1.4 MiB
+            # over SPDY): 100 SSH sessions, 400 caller streams, 32 platform
+            # streams and 100 detached streams at their bounds hold about
+            # 382 MiB live alongside those buffers.
             - name: GOMEMLIMIT
               value: 700MiB
             - name: BEX_SSH_ADDR
@@ -100,17 +102,19 @@ spec:
               value: "100"
             - name: BEX_SSH_MAX_SESSIONS_PER_IDENTITY
               value: "5"
-            # Sandbox exec and file streams per replica (w22/m623, ADR104 D7 §
-            # Concurrent commands and transfers). Render documents no
-            # concurrency limit on commands or transfers, only per-minute rates,
-            # so a caller has no bound of its own below the pool, which is what
-            # the process carries at about 1.4 MiB a stream. bex-api's own
-            # streams (the agent-session Completer, the command probe, an agent
-            # session's file copies) take a pool of their own, 5 per key.
+            # Sandbox exec and file streams per replica (w22/m623, raised to 400
+            # in w22/035 on 2026-12-06 user sign-off after w22/036 moved
+            # pods/exec to WebSockets; ADR104 D7 § Concurrent commands and
+            # transfers). Render documents no concurrency limit on commands or
+            # transfers, only per-minute rates, so a caller has no bound of its
+            # own below the pool, which is sized to what this 768Mi pod carries
+            # at about 0.24–0.30 MiB a stream. bex-api's own streams (the
+            # agent-session Completer, the command probe, an agent session's
+            # file copies) take a pool of their own, 5 per key.
             - name: BEX_SANDBOX_MAX_STREAMS
-              value: "100"
+              value: "400"
             - name: BEX_SANDBOX_MAX_STREAMS_PER_IDENTITY
-              value: "100"
+              value: "400"
             - name: BEX_SANDBOX_MAX_PLATFORM_STREAMS
               value: "32"
             - name: BEX_SANDBOX_MAX_PLATFORM_STREAMS_PER_KEY

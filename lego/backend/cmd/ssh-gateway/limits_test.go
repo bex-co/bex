@@ -19,6 +19,8 @@ package main
 import (
 	"fmt"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 )
 
 // w22/m623 at the process's wiring: one subject's sandbox exec streams and
@@ -36,14 +38,17 @@ func TestSandboxStreamsDoNotSpendSSHSessionSlots(t *testing.T) {
 		t.Setenv(name, "")
 	}
 	sessions, sandbox := gatewayLimits()
-	for i := range 100 {
+	for i := range sshgateway.DefaultSandboxMaxStreams {
 		if _, ok := sandbox.Admit(nil, "id-a", false); !ok {
-			t.Fatalf("sandbox stream %d of one subject refused within the default pool", i+1)
+			t.Fatalf("sandbox stream %d of one subject refused within the default pool of %d", i+1, sshgateway.DefaultSandboxMaxStreams)
 		}
+	}
+	if _, ok := sandbox.Admit(nil, "id-b", false); ok {
+		t.Fatalf("sandbox stream past the default pool of %d was admitted", sshgateway.DefaultSandboxMaxStreams)
 	}
 	for i := range 5 {
 		if ok, scope := sessions.Acquire("id-a"); !ok {
-			t.Fatalf("SSH session %d refused behind 100 sandbox streams (%s)", i+1, scope)
+			t.Fatalf("SSH session %d refused behind %d sandbox streams (%s)", i+1, sshgateway.DefaultSandboxMaxStreams, scope)
 		}
 	}
 	if ok, scope := sessions.Acquire("id-a"); ok || scope != "identity" {
@@ -99,5 +104,38 @@ func TestSandboxStreamLimitsReadTheirEnvironment(t *testing.T) {
 	}
 	if _, ok := sandbox.Detach(nil); ok {
 		t.Fatal("BEX_SANDBOX_MAX_DETACHED_STREAMS was not read")
+	}
+}
+
+// w22/035: the internal sandbox-exec HTTP listener holds one TCP connection per
+// active caller and platform stream, so its pre-parser admission cap must sit
+// above both pools with headroom (and follow BEX_SANDBOX_MAX_STREAMS when raised
+// further) rather than shedding at the 128 default before SandboxStreamLimits
+// can admit or return 429.
+func TestSandboxExecListenerCapCoversStreamPools(t *testing.T) {
+	for _, name := range []string{
+		"BEX_SANDBOX_MAX_STREAMS",
+		"BEX_SANDBOX_MAX_PLATFORM_STREAMS",
+		"BEX_SANDBOX_EXEC_MAX_PREAUTH_CONNS",
+	} {
+		t.Setenv(name, "")
+	}
+	global, perSource := auxListenerCaps("sandbox-exec")
+	minNeeded := sshgateway.DefaultSandboxMaxStreams + sshgateway.DefaultSandboxMaxPlatformStreams
+	if global != 512 || perSource != 512 || global <= minNeeded {
+		t.Fatalf("default sandbox-exec caps = (%d, %d), want (512, 512) > %d", global, perSource, minNeeded)
+	}
+
+	t.Setenv("BEX_SANDBOX_MAX_STREAMS", "600")
+	t.Setenv("BEX_SANDBOX_MAX_PLATFORM_STREAMS", "40")
+	global, perSource = auxListenerCaps("sandbox-exec")
+	if want := 600 + 40 + 64; global != want || perSource != want {
+		t.Fatalf("raised sandbox-exec caps = (%d, %d), want (%d, %d)", global, perSource, want, want)
+	}
+
+	t.Setenv("BEX_SANDBOX_EXEC_MAX_PREAUTH_CONNS", "750")
+	global, perSource = auxListenerCaps("sandbox-exec")
+	if global != 750 || perSource != 750 {
+		t.Fatalf("explicit BEX_SANDBOX_EXEC_MAX_PREAUTH_CONNS caps = (%d, %d), want (750, 750)", global, perSource)
 	}
 }

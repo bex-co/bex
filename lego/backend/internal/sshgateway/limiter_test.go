@@ -153,10 +153,10 @@ func TestUnmatchedReleaseKeepsCaps(t *testing.T) {
 func TestSandboxStreamPools(t *testing.T) {
 	limits := NewSandboxStreamLimits(0, 0, 0, 0, 0)
 	var ends []func(string)
-	for i := range 100 {
+	for i := range DefaultSandboxMaxStreams {
 		end, ok := limits.Admit(nil, "a", false)
 		if !ok {
-			t.Fatalf("caller stream %d refused within the default pool of 100", i+1)
+			t.Fatalf("caller stream %d refused within the default pool of %d", i+1, DefaultSandboxMaxStreams)
 		}
 		ends = append(ends, end)
 	}

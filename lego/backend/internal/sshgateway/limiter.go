@@ -110,27 +110,36 @@ type SandboxStreamLimits struct {
 	callers, platform, detached *SessionLimiter
 }
 
+// Default sandbox stream pool sizes per ssh-gateway replica (w22/m623,
+// raised from 100 to 400 in w22/035 after w22/036 moved pods/exec to
+// WebSockets at ~0.24–0.30 MiB per held stream; user sign-off 2026-12-06).
+const (
+	DefaultSandboxMaxStreams         = 400
+	DefaultSandboxMaxPlatformStreams = 32
+	DefaultSandboxMaxDetachedStreams = 100
+)
+
 // NewSandboxStreamLimits builds the pools. Non-positive values take the
-// defaults: 100 caller streams, per identity as many as the pool holds, 32
+// defaults: 400 caller streams, per identity as many as the pool holds, 32
 // platform streams, 5 per key, and 100 detached streams
 // (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY],
 // BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY],
 // BEX_SANDBOX_MAX_DETACHED_STREAMS).
 func NewSandboxStreamLimits(maxStreams, maxPerIdentity, maxPlatform, maxPlatformPerKey, maxDetached int) *SandboxStreamLimits {
 	if maxStreams <= 0 {
-		maxStreams = 100
+		maxStreams = DefaultSandboxMaxStreams
 	}
 	if maxPerIdentity <= 0 {
 		maxPerIdentity = maxStreams
 	}
 	if maxPlatform <= 0 {
-		maxPlatform = 32
+		maxPlatform = DefaultSandboxMaxPlatformStreams
 	}
 	if maxPlatformPerKey <= 0 {
 		maxPlatformPerKey = 5
 	}
 	if maxDetached <= 0 {
-		maxDetached = 100
+		maxDetached = DefaultSandboxMaxDetachedStreams
 	}
 	return &SandboxStreamLimits{
 		callers:  NewSessionLimiter(maxStreams, maxPerIdentity),
