@@ -1,0 +1,11 @@
+# w36 — project workstream (worker36)
+
+**Worker:** worker36. This is a general-purpose bex workstream. It may take work anywhere in the project; the milestones below are scheduled work and historical records, not a permanent purpose, specialty, or ownership boundary.
+
+## Milestones
+
+- [ ] **m834** — [Build-source deploy security, operator `Wait` overlap policy, deferred `serviceScope`, and historical build/deploy provenance](m834/README.md) (9 tasks) ← from `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs `w34-routine/070`, `296`, `323`, `507` and the build-source slices of `w34-routine/373`, `489`
+- [ ] **m835** — [Build-source environment, secret-file, and scoped API-key / role authorization parity](m835/README.md) (8 tasks) ← from `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs `w34-routine/047`, `048`, `051`, `060`, `071`, `076`, `297`, `428`, `480`, `540` and the build-source slice of `w34-routine/177`
+- [ ] **m836** — [Build-source CRUD, multi-workspace tenancy, billing enforcement, and wire-contract parity](m836/README.md) (8 tasks) ← from `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs `w33/018`, `w34-routine/072`, `077`, `131`, `237`, `242`, `350`, `361`, `371`, `372`, `440`, `546` and the build-source slices of `w34-routine/167`, `171`, `172`, `203`, `534`
+- [ ] **m837** — [Blueprint `buildSources` full-lifecycle parity (`render.yaml` validate, plan, sync, detach, suffix, and export)](m837/README.md) (8 tasks) ← from `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs `w34-routine/065`, `284`, `295`, `311`, `314`, `315` and the build-source slice of `w34-routine/312`
+- [ ] **m838** — [Dashboard Build Source Services tab: multi-select `Link services` modal with eligibility reasons, Protected Environment warning, 150-service cap, and auto-deploy on link](m838/README.md) (8 tasks) ← promotes `w3-routine/200` (from `/pm-brainstorm`, Build Sources Render parity, 2026-12-07)
