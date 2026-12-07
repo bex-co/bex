@@ -386,6 +386,8 @@ func filterFromArgs(args map[string]any) Filter {
 		v, _ := args[key].(string)
 		return v
 	}
-	limit, _ := args["limit"].(int)
-	return FilterOf([]string{str("type")}, str("startTime"), str("endTime"), str("cursor"), limit)
+	// ClampedLimit, not a comma-ok Int read: an explicit limit: 0 floors at
+	// one like REST's `?limit=0`, while the presence-blind read answers the
+	// default page and disagrees with filterFromQuery on the same input.
+	return FilterOf([]string{str("type")}, str("startTime"), str("endTime"), str("cursor"), gqlutil.ClampedLimit(args))
 }

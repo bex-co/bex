@@ -121,7 +121,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				return s.ListDeliveriesFiltered(p.Context, gqlutil.Str(p.Args, "ownerId"), p.Args["endpointId"].(string), DeliveryFilter{
-					Cursor: gqlutil.Str(p.Args, "cursor"), Limit: gqlutil.Int(p.Args, "limit"),
+					Cursor: gqlutil.Str(p.Args, "cursor"), Limit: gqlutil.ClampedLimit(p.Args),
 					SentAfter: sentAfter, SentBefore: sentBefore, Status: gqlutil.Str(p.Args, "status"),
 				})
 			},

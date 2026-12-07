@@ -49,7 +49,7 @@ type createEndpointArgs struct {
 type listDeliveriesArgs struct {
 	ID         string `json:"id" jsonschema:"the webhook endpoint id (whk-…), as returned by list_webhook_endpoints"`
 	Cursor     string `json:"cursor,omitempty" jsonschema:"opaque cursor from the final item of the previous page"`
-	Limit      int    `json:"limit,omitempty" jsonschema:"maximum delivery records to return (default 20, maximum 100)"`
+	Limit      *int   `json:"limit,omitempty" jsonschema:"maximum delivery records to return (default 20, maximum 100)"`
 	SentAfter  string `json:"sentAfter,omitempty" jsonschema:"strict RFC3339 lower bound on attempt send time"`
 	SentBefore string `json:"sentBefore,omitempty" jsonschema:"strict RFC3339 upper bound on attempt send time"`
 	Status     string `json:"status,omitempty" jsonschema:"attempt outcome: delivered or failed; omit for all completed attempts"`
@@ -114,6 +114,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_webhook_deliveries",
 		Title:       "List webhook deliveries",
 		Description: "List every immutable send attempt for an endpoint with its request body, bounded response/transport evidence, exact send time, parent retry state, and opaque cursor. bex extension — Render's own MCP server has no webhook tools.",
+		InputSchema: mcputil.InputSchema[listDeliveriesArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeliveriesArgs) (*mcp.CallToolResult, listDeliveriesResult, error) {
 		sentAfter, err := core.ParseTime("sentAfter", in.SentAfter)
 		if err != nil {
@@ -123,8 +126,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
 		}
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) keeps the default page, while an explicit 0 floors at one
+		// like REST's `?limit=0` and GraphQL's limit: 0.
+		limit := core.DefaultPageLimit
+		if in.Limit != nil {
+			limit = core.PageLimit(*in.Limit)
+		}
 		views, err := s.ListDeliveriesFiltered(ctx, core.NamedWorkspace(ctx), in.ID, DeliveryFilter{
-			Cursor: in.Cursor, Limit: in.Limit, SentAfter: sentAfter, SentBefore: sentBefore, Status: in.Status,
+			Cursor: in.Cursor, Limit: limit, SentAfter: sentAfter, SentBefore: sentBefore, Status: in.Status,
 		})
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
