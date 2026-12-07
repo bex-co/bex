@@ -24,6 +24,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -514,8 +515,8 @@ func TestAFullDatabaseThatCannotGrowIsSuspended(t *testing.T) {
 	}
 }
 
-// A sample that is merely missing changes nothing: PostgreSQL is up, there is
-// no Cluster to read, or the database has no full-storage record.
+// A sample that is merely missing changes nothing: PostgreSQL is up, another
+// Cluster phase is active, or there is no Cluster to read.
 func TestASampleFailureNeverSuspends(t *testing.T) {
 	const since = "2026-11-30T11:00:00Z"
 	tests := []struct {
@@ -524,10 +525,11 @@ func TestASampleFailureNeverSuspends(t *testing.T) {
 		phase       string // "" stores no Cluster
 		wantRequeue time.Duration
 	}{
-		{"PostgreSQL up", true, "Cluster in healthy state", databaseDiskAutoscaleInterval},
-		{"no Cluster", true, "", databaseDiskAutoscaleInterval},
-		// Only a full sample starts a record.
-		{"no record", false, cnpgPhaseNotEnoughDiskSpace, storageFullIdleInterval},
+		{"PostgreSQL up, with record", true, "Cluster in healthy state", databaseDiskAutoscaleInterval},
+		{"PostgreSQL up, no record", false, "Cluster in healthy state", storageFullIdleInterval},
+		{"no Cluster, with record", true, "", databaseDiskAutoscaleInterval},
+		{"no Cluster, no record", false, "", storageFullIdleInterval},
+		{"other phase, no record", false, "Setting up primary", storageFullIdleInterval},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -555,6 +557,149 @@ func TestASampleFailureNeverSuspends(t *testing.T) {
 				t.Fatalf("requeue = %s, want %s", f.requeue, tt.wantRequeue)
 			}
 		})
+	}
+}
+
+// w6/234: a write burst that fills a database and crashes PostgreSQL between
+// two samples leaves no full-storage record and drops the kubelet series.
+// CloudNativePG's "Not enough disk space" phase starts the record on a failed
+// sample and suspends the database 5 minutes later when it cannot grow.
+func TestADatabaseThatCrashesFullBeforeAnySampleIsSuspended(t *testing.T) {
+	tests := []struct {
+		name   string
+		sizeGB int32
+		db     func() *appv1alpha1.Database
+		quota  *corev1.ResourceQuota
+	}{
+		{"autoscaling off", 1, func() *appv1alpha1.Database { return runningDatabase("free", 1) }, nil},
+		{"autoscaling inside its wait", 1, func() *appv1alpha1.Database {
+			db := runningDatabase("basic-256mb", 1)
+			db.Spec.DiskAutoscaling = true
+			db.Annotations = map[string]string{appv1alpha1.AnnotationStorageIncreasedAt: "2026-11-30T11:00:00Z"}
+			return db
+		}, nil},
+		{"autoscaling at the 16 TB cap", 16384, func() *appv1alpha1.Database {
+			db := runningDatabase("basic-256mb", 16384)
+			db.Spec.DiskAutoscaling = true
+			return db
+		}, nil},
+		{"autoscaling blocked by namespace quota", 10, func() *appv1alpha1.Database {
+			db := runningDatabase("basic-256mb", 10)
+			db.Spec.DiskAutoscaling = true
+			return db
+		}, &corev1.ResourceQuota{
+			ObjectMeta: metav1.ObjectMeta{Name: "tenant-quota", Namespace: "tea-full"},
+			Status: corev1.ResourceQuotaStatus{
+				Hard: corev1.ResourceList{corev1.ResourceRequestsStorage: resource.MustParse("12Gi")},
+				Used: corev1.ResourceList{corev1.ResourceRequestsStorage: resource.MustParse("10Gi")},
+			},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newStorageFullFixture(t, tt.db())
+			if tt.quota != nil {
+				if err := f.cl.Create(context.Background(), tt.quota); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.clusterPhase(cnpgPhaseNotEnoughDiskSpace)
+			f.sampleErr = fmt.Errorf("no complete PVC usage sample")
+
+			started := f.apply(0)
+			if started.Spec.Suspended || started.Annotations[appv1alpha1.AnnotationStorageFullSince] != "2026-11-30T12:00:00Z" {
+				t.Fatalf("first down pass: suspended=%v record=%v, want record started", started.Spec.Suspended, storageFullRecord(started))
+			}
+			if f.requeue != databaseDiskAutoscaleInterval {
+				t.Fatalf("requeue = %s, want %s once the record starts", f.requeue, databaseDiskAutoscaleInterval)
+			}
+			if held := f.apply(storageFullConfirm - time.Second); held.Spec.Suspended {
+				t.Fatal("suspended before the 5-minute confirmation window")
+			}
+
+			suspended := f.apply(storageFullConfirm)
+			want := map[string]string{
+				appv1alpha1.AnnotationStorageFullSuspended: "2026-11-30T12:05:00Z",
+				appv1alpha1.AnnotationStorageFullGB:        fmt.Sprint(tt.sizeGB),
+			}
+			if !suspended.Spec.Suspended || suspended.Spec.StorageGB != tt.sizeGB || fmt.Sprint(storageFullRecord(suspended)) != fmt.Sprint(want) {
+				t.Fatalf("after confirmation: suspended=%v storage=%d record=%v, want suspended at %d GB with %v",
+					suspended.Spec.Suspended, suspended.Spec.StorageGB, storageFullRecord(suspended), tt.sizeGB, want)
+			}
+			wantMsg := fmt.Sprintf("PostgreSQL could not start without WAL space on %d GB for 5m0s", tt.sizeGB)
+			var sawSuspended bool
+			for _, ev := range f.events() {
+				if strings.Contains(ev, "Warning StorageFullSuspended") && strings.Contains(ev, wantMsg) {
+					sawSuspended = true
+				}
+			}
+			if !sawSuspended {
+				t.Fatalf("missing StorageFullSuspended warning naming %q", wantMsg)
+			}
+		})
+	}
+}
+
+// w6/234 (Autoscaling first): a database with autoscaling and room to grow
+// whose PostgreSQL crashes full before any sample is grown instead of
+// suspended, and keeps its grace window while the resize lands.
+func TestADatabaseThatCrashesFullBeforeAnySampleGrowsWhenAutoscalingCan(t *testing.T) {
+	db := runningDatabase("basic-256mb", 10)
+	db.Spec.DiskAutoscaling = true
+	f := newStorageFullFixture(t, db)
+	f.clusterPhase(cnpgPhaseNotEnoughDiskSpace)
+	f.sampleErr = fmt.Errorf("no complete PVC usage sample")
+
+	grown := f.apply(0)
+	if grown.Spec.Suspended || grown.Spec.StorageGB != 15 {
+		t.Fatalf("grown: suspended=%v storage=%d, want running at 15 GB", grown.Spec.Suspended, grown.Spec.StorageGB)
+	}
+	if left := storageFullRecord(grown); len(left) != 0 {
+		t.Fatalf("a growing database started a full record: %v", left)
+	}
+	if len(grown.Status.DiskResizeHistory) != 1 || grown.Status.DiskResizeHistory[0].FromGB != 10 || grown.Status.DiskResizeHistory[0].ToGB != 15 {
+		t.Fatalf("history = %+v, want 10->15 GB entry", grown.Status.DiskResizeHistory)
+	}
+	events := f.events()
+	if len(events) != 1 || !strings.Contains(events[0], "Normal DiskAutoscaled") || !strings.Contains(events[0], "without WAL space") {
+		t.Fatalf("events = %q, want one DiskAutoscaled event naming WAL space", events)
+	}
+
+	// While CrashLoopBackOff waits to restart the pod on the grown volume,
+	// samples still fail and the Cluster still reads Not enough disk space.
+	// The 30-minute increase grace window prevents suspension at +6m.
+	f.apply(time.Minute)
+	if stillLanding := f.apply(6 * time.Minute); stillLanding.Spec.Suspended {
+		t.Fatal("suspended while the autoscaled increase was still landing inside its grace window")
+	}
+	// Once PostgreSQL starts on the 15 GB volume with room, the record ends.
+	f.sampleErr = nil
+	f.usage = DatabaseDiskUsage{PVC: "dpg-full-1", UsedBytes: 10 << 30, CapacityBytes: 15 << 30, AvailableBytes: 5 << 30, HasAvailable: true}
+	recovered := f.apply(7 * time.Minute)
+	if recovered.Spec.Suspended || len(storageFullRecord(recovered)) != 0 {
+		t.Fatalf("after growth landed: suspended=%v record=%v, want running with no record", recovered.Spec.Suspended, storageFullRecord(recovered))
+	}
+}
+
+// A manual storage increase made right before a crash-without-sample keeps the
+// 30-minute grace window so the database is not suspended while the resize and
+// pod restart land, and suspends once the window ends if room never arrives.
+func TestACrashDuringRecentManualIncreaseWaitsTheGraceWindow(t *testing.T) {
+	db := runningDatabase("basic-256mb", 5)
+	db.Annotations = map[string]string{appv1alpha1.AnnotationStorageIncreasedAt: "2026-11-30T12:00:00Z"}
+	f := newStorageFullFixture(t, db)
+	f.clusterPhase(cnpgPhaseNotEnoughDiskSpace)
+	f.sampleErr = fmt.Errorf("no complete PVC usage sample")
+
+	f.apply(0)
+	if held := f.apply(storageFullConfirm); held.Spec.Suspended {
+		t.Fatal("suspended at 5 minutes while a fresh storage increase was landing")
+	}
+	if held := f.apply(storageFullResumeGrace - time.Second); held.Spec.Suspended {
+		t.Fatal("suspended inside the 30-minute grace window after a storage increase")
+	}
+	if ended := f.apply(storageFullResumeGrace); !ended.Spec.Suspended {
+		t.Fatalf("suspended=%v record=%v, want suspended once the grace window ends", ended.Spec.Suspended, storageFullRecord(ended))
 	}
 }
 

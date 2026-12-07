@@ -184,6 +184,10 @@ func databaseDiskAutoscaleDecision(currentGB int32, usage DatabaseDiskUsage, las
 	if usage.ratio() < databaseDiskAutoscaleThreshold {
 		return currentGB, false
 	}
+	return databaseDiskAutoscaleNext(currentGB, lastIncrease, now)
+}
+
+func databaseDiskAutoscaleNext(currentGB int32, lastIncrease, now time.Time) (int32, bool) {
 	if !lastIncrease.IsZero() && now.Sub(lastIncrease) < appv1alpha1.StorageIncreaseWait {
 		return currentGB, false
 	}
@@ -250,8 +254,8 @@ func (r *DatabaseReconciler) applyDiskUsage(ctx context.Context, db *appv1alpha1
 			logf.FromContext(ctx).V(1).Info("database disk usage sample unavailable", "name", db.Name, "reason", err)
 		}
 		// A full database whose PostgreSQL crashed can lose its sample
-		// with it (w6/205).
-		if err := r.applyStorageFullDown(ctx, db, currentGB); err != nil {
+		// with it (w6/205, w6/234).
+		if err := r.applyStorageFullDown(ctx, db, plan, autoscale, currentGB); err != nil {
 			return databaseDiskAutoscaleInterval, err
 		}
 		if !autoscale && !hasStorageFullRecord(db) {
@@ -263,7 +267,7 @@ func (r *DatabaseReconciler) applyDiskUsage(ctx context.Context, db *appv1alpha1
 		return databaseDiskAutoscaleInterval, err
 	}
 	if autoscale {
-		if mayGrow, err := r.growDisk(ctx, db, plan, currentGB, usage); err != nil || mayGrow {
+		if mayGrow, err := r.growDisk(ctx, db, plan, currentGB, &usage); err != nil || mayGrow {
 			return databaseDiskAutoscaleInterval, err
 		}
 	}
@@ -278,17 +282,25 @@ func (r *DatabaseReconciler) applyDiskUsage(ctx context.Context, db *appv1alpha1
 	return databaseDiskAutoscaleInterval, nil
 }
 
-// growDisk evaluates one sample and persists a resize intent, reporting
-// whether the database may grow: it does now, or may once its namespace
-// quota can be read again. Either way it is not suspended for being full. The
-// last-resize annotation is patched atomically with spec.storageGB; that is
-// the anti-flap source of truth while CNPG and kubelet catch up. Status
-// history is reconstructed from those annotations if a later status write is
-// interrupted.
-func (r *DatabaseReconciler) growDisk(ctx context.Context, db *appv1alpha1.Database, plan tiers.PostgresTier, currentGB int32, usage DatabaseDiskUsage) (bool, error) {
-	usage = usage.within(currentGB)
+// growDisk evaluates one full-disk signal (a kubelet sample, or nil when
+// CloudNativePG reports Not enough disk space after a failed sample) and
+// persists a resize intent, reporting whether the database may grow: it does
+// now, or may once its namespace quota can be read again. Either way it is not
+// suspended for being full. The last-resize annotation is patched atomically
+// with spec.storageGB; that is the anti-flap source of truth while CNPG and
+// kubelet catch up. Status history is reconstructed from those annotations if
+// a later status write is interrupted.
+func (r *DatabaseReconciler) growDisk(ctx context.Context, db *appv1alpha1.Database, plan tiers.PostgresTier, currentGB int32, usage *DatabaseDiskUsage) (bool, error) {
 	now := r.databaseNow()
-	nextGB, grow := databaseDiskAutoscaleDecision(currentGB, usage, db.LastStorageIncrease(), now)
+	var nextGB int32
+	var grow bool
+	if usage != nil {
+		u := usage.within(currentGB)
+		usage = &u
+		nextGB, grow = databaseDiskAutoscaleDecision(currentGB, *usage, db.LastStorageIncrease(), now)
+	} else {
+		nextGB, grow = databaseDiskAutoscaleNext(currentGB, db.LastStorageIncrease(), now)
+	}
 	if !grow {
 		// Not growing this cycle — drop any stale quota-block condition.
 		return false, r.clearDiskGrowthBlockedByQuota(ctx, db)
@@ -342,15 +354,26 @@ func (r *DatabaseReconciler) growDisk(ctx context.Context, db *appv1alpha1.Datab
 	metav1.SetMetaDataAnnotation(&db.ObjectMeta, annotDiskAutoscaleAt, now.Format(time.RFC3339))
 	db.Annotations[annotDiskAutoscaleFromGB] = strconv.FormatInt(int64(currentGB), 10)
 	db.Annotations[annotDiskAutoscaleToGB] = strconv.FormatInt(int64(nextGB), 10)
-	db.Annotations[annotDiskAutoscaleUsed] = strconv.FormatInt(usage.UsedBytes, 10)
-	db.Annotations[annotDiskAutoscaleCapacity] = strconv.FormatInt(usage.CapacityBytes, 10)
+	if usage != nil {
+		db.Annotations[annotDiskAutoscaleUsed] = strconv.FormatInt(usage.UsedBytes, 10)
+		db.Annotations[annotDiskAutoscaleCapacity] = strconv.FormatInt(usage.CapacityBytes, 10)
+	} else {
+		db.Annotations[annotDiskAutoscaleUsed] = "0"
+		db.Annotations[annotDiskAutoscaleCapacity] = "0"
+	}
 	if err := r.Patch(ctx, db, client.MergeFrom(before)); err != nil {
 		return false, fmt.Errorf("persist disk autoscale intent: %w", err)
 	}
 	if r.Recorder != nil {
-		r.Recorder.Eventf(db, "Normal", "DiskAutoscaled",
-			"grew Postgres storage from %d GB to %d GB after PVC %s reached %.1f%% full",
-			currentGB, nextGB, usage.PVC, usage.ratio()*100)
+		if usage != nil {
+			r.Recorder.Eventf(db, "Normal", "DiskAutoscaled",
+				"grew Postgres storage from %d GB to %d GB after PVC %s reached %.1f%% full",
+				currentGB, nextGB, usage.PVC, usage.ratio()*100)
+		} else {
+			r.Recorder.Eventf(db, "Normal", "DiskAutoscaled",
+				"grew Postgres storage from %d GB to %d GB because PostgreSQL could not start without WAL space",
+				currentGB, nextGB)
+		}
 	}
 	statusBefore := db.DeepCopy()
 	if r.syncLastDiskResizeStatus(db) {
@@ -358,8 +381,13 @@ func (r *DatabaseReconciler) growDisk(ctx context.Context, db *appv1alpha1.Datab
 			return false, fmt.Errorf("persist disk autoscale status: %w", err)
 		}
 	}
-	logf.FromContext(ctx).Info("database disk autoscaled", "name", db.Name, "pvc", usage.PVC,
-		"fromGB", currentGB, "toGB", nextGB, "usagePercent", usage.ratio()*100)
+	if usage != nil {
+		logf.FromContext(ctx).Info("database disk autoscaled", "name", db.Name, "pvc", usage.PVC,
+			"fromGB", currentGB, "toGB", nextGB, "usagePercent", usage.ratio()*100)
+	} else {
+		logf.FromContext(ctx).Info("database disk autoscaled", "name", db.Name,
+			"fromGB", currentGB, "toGB", nextGB, "reason", cnpgPhaseNotEnoughDiskSpace)
+	}
 	return true, r.clearDiskGrowthBlockedByQuota(ctx, db)
 }
 

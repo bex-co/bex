@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -138,17 +139,15 @@ func (r *DatabaseReconciler) applyStorageFull(ctx context.Context, db *appv1alph
 		fmt.Sprintf("PVC %s had %d bytes free of %d GB", usage.PVC, usage.AvailableBytes, sizeGB))
 }
 
-// applyStorageFullDown counts a database with a full-storage record as still
-// full when no sample can be read and CloudNativePG reports that its
-// PostgreSQL cannot start for lack of WAL space (w6/205). The kubelet can
-// stop reporting the volume of a pod whose PostgreSQL crashed full, so a
-// crash before storageFullConfirm otherwise left the database down and never
-// suspended. A missing sample with PostgreSQL up changes nothing, and neither
-// does a down database without a record, which only a full sample starts.
-func (r *DatabaseReconciler) applyStorageFullDown(ctx context.Context, db *appv1alpha1.Database, sizeGB int32) error {
-	if !hasStorageFullRecord(db) {
-		return nil
-	}
+// applyStorageFullDown counts a database as full when no sample can be read
+// and CloudNativePG reports that its PostgreSQL cannot start for lack of WAL
+// space (w6/205, w6/234). The kubelet can stop reporting the volume of a pod
+// whose PostgreSQL crashed full, both mid-confirmation and after a write burst
+// between two samples before any record exists. Autoscaling still runs first
+// when the database can grow; otherwise the phase starts or continues the
+// full-storage record through the same confirmation and grace window. A
+// missing sample with any other Cluster phase changes nothing.
+func (r *DatabaseReconciler) applyStorageFullDown(ctx context.Context, db *appv1alpha1.Database, plan tiers.PostgresTier, autoscale bool, sizeGB int32) error {
 	cluster := &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
 	if err := r.Get(ctx, client.ObjectKeyFromObject(db), cluster); client.IgnoreNotFound(err) != nil {
@@ -156,6 +155,11 @@ func (r *DatabaseReconciler) applyStorageFullDown(ctx context.Context, db *appv1
 	}
 	if phase, _, _ := unstructured.NestedString(cluster.Object, "status", "phase"); phase != cnpgPhaseNotEnoughDiskSpace {
 		return nil
+	}
+	if autoscale {
+		if mayGrow, err := r.growDisk(ctx, db, plan, sizeGB, nil); err != nil || mayGrow {
+			return err
+		}
 	}
 	return r.confirmStorageFull(ctx, db, sizeGB,
 		fmt.Sprintf("PostgreSQL could not start without WAL space on %d GB", sizeGB))
@@ -181,6 +185,9 @@ func (r *DatabaseReconciler) confirmStorageFull(ctx context.Context, db *appv1al
 		return nil
 	}
 	if resumed, err := time.Parse(time.RFC3339, db.Annotations[appv1alpha1.AnnotationStorageFullResumed]); err == nil && now.Sub(resumed) < storageFullResumeGrace {
+		return nil
+	}
+	if lastIncrease := db.LastStorageIncrease(); !lastIncrease.IsZero() && now.Sub(lastIncrease) < storageFullResumeGrace {
 		return nil
 	}
 	if err := r.patchStorageFull(ctx, db, func(d *appv1alpha1.Database) {
