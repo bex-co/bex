@@ -81,7 +81,7 @@ When a safe shared-hosting suffix is configured, the traffic target is the App's
 
 `BEX_HTTPS_REDIRECT=false` turns the redirect off for a cluster whose hosts get no certificates. It does not govern the platform-host fallback route, a static manifest whose own redirect Middleware always applies (w8-routine/320). HSTS is deliberately not sent yet. A tenant that wants it can set the header itself; a platform-wide policy on the shared suffix would bind every tenant at once, and it would need a decision on preload and subdomains first.
 
-Cloudflare-for-SaaS registration, when used at the edge, remains an operational step outside this claim state machine. The database claim gates Bex routing; edge custom-hostname registration and edge/origin certificate issuance are separate convergence mechanisms.
+bex does not register Cloudflare for SaaS custom hostnames. A custom domain reaches bex through a DNS-only record pointing at the service's `<slug>.onbex.co` host, and its certificate is issued per host over HTTP-01 at the origin (§Tenant workflow). The database claim gates bex routing, and certificate issuance converges separately. `scripts/domain-add.sh`, which registered Cloudflare for SaaS custom hostnames for a proxied edge that bex no longer uses, was removed on 2026-12-07 because nothing called it.
 
 ## www ↔ apex pairing
 
