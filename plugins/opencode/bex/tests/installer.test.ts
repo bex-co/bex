@@ -1,10 +1,15 @@
 // install.sh, the command bex's OpenCode setup contract gives, run as a user
-// runs it: from this checkout (--source) and from a git repository holding the
-// plugin at plugins/opencode/bex, as it fetches bex-co/bex.
+// runs it: from this checkout (--source), from a git repository holding the
+// plugin at plugins/opencode/bex, as it fetches bex-co/bex, and as packgen
+// writes it for a repository of its own, which it downloads as a tarball with
+// curl or wget and no git (w4/797).
 import { execFile } from "node:child_process"
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { accessSync, constants } from "node:fs"
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { createServer, type Server } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
-import { join, relative } from "node:path"
+import { delimiter, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it } from "vitest"
@@ -12,9 +17,12 @@ import { afterEach, describe, expect, it } from "vitest"
 const exec = promisify(execFile)
 const plugin = fileURLToPath(new URL("..", import.meta.url))
 const installer = join(plugin, "install.sh")
+const repoRoot = join(plugin, "../../..")
 const roots: string[] = []
+const servers: Server[] = []
 
 afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))))
   await Promise.all(roots.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
@@ -34,6 +42,52 @@ function environment(root: string, extra: Record<string, string> = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "config"), ...extra }
   delete env.OPENCODE_CONFIG_DIR
   return env
+}
+
+// Runs script as the contract's command does, piped to bash -s.
+async function piped(script: string, args: string[], env: NodeJS.ProcessEnv, cwd: string) {
+  const child = execFile("bash", ["-s", "--", ...args], { env, cwd })
+  let stdout = ""
+  let stderr = ""
+  child.stdout!.on("data", (chunk) => (stdout += chunk))
+  child.stderr!.on("data", (chunk) => (stderr += chunk))
+  child.stdin!.end(script)
+  const code = await new Promise<number | null>((resolve) => child.on("close", resolve))
+  return { code, stdout, stderr }
+}
+
+// tool's path on this machine's PATH, if it has one.
+function which(tool: string): string | undefined {
+  if (tool === "node") return process.execPath
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    try {
+      accessSync(join(dir, tool), constants.X_OK)
+      return join(dir, tool)
+    } catch {}
+  }
+  return undefined
+}
+
+// A PATH holding bash, the runtime, the archive tools and fetch alone: no git.
+async function toolsOnly(root: string, fetch: string[]) {
+  const bin = join(root, "bin")
+  await mkdir(bin)
+  for (const tool of ["bash", "node", "tar", "gzip", "find", "head", "mktemp", "rm", ...fetch]) {
+    const found = which(tool)
+    if (found) await symlink(found, join(bin, tool))
+  }
+  return bin
+}
+
+// Serves file at path, as GitHub serves a repository's tarball, and returns its URL.
+async function serve(file: string, path: string) {
+  const server = createServer(async (req, res) => {
+    if (req.url !== path) return void res.writeHead(404).end()
+    res.writeHead(200, { "content-type": "application/x-gzip" }).end(await readFile(file))
+  })
+  servers.push(server)
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`
 }
 
 const userConfig = {
@@ -125,12 +179,8 @@ describe("install.sh", () => {
     await mkdir(target, { recursive: true })
     await writeFile(join(target, "opencode.json"), JSON.stringify(userConfig))
     const env = environment(root, { BEX_OPENCODE_PLUGIN_REPOSITORY: `file://${repo}` })
-    // Piped to bash, as the contract's command runs it.
-    const script = await readFile(installer, "utf8")
-    const child = execFile("bash", ["-s", "--", "--enable-mcp"], { env, cwd: root })
-    child.stdin!.end(script)
-    const code = await new Promise<number | null>((resolve) => child.on("exit", resolve))
-    expect(code).toBe(0)
+    const run = await piped(await readFile(installer, "utf8"), ["--enable-mcp"], env, root)
+    expect(run.code, run.stderr).toBe(0)
     await expectInstalled(target)
   })
 
@@ -141,4 +191,70 @@ describe("install.sh", () => {
       stderr: expect.stringContaining("Unknown option: --mcp"),
     })
   })
+})
+
+// The repository w4/785's layout choice creates, as `go run ./hack/plugins
+// -opencode-plugin` writes it: its installer downloads the repository's
+// tarball as GitHub serves it and installs the plugin from it, on a PATH with
+// no git, as Render's installer needs only curl or wget.
+describe("install.sh of a repository of its own", () => {
+  const layouts = {
+    own: { source: "bex-co/bex-opencode-plugin", dir: "." },
+    shared: { source: "bex-co/bex-plugins", dir: "plugins/opencode/bex" },
+  }
+
+  // Writes layout's repository as GitHub's tarball of main holds it, serves
+  // it, and returns its installer and the tarball's URL.
+  async function repository(root: string, layout: (typeof layouts)[keyof typeof layouts]) {
+    const name = layout.source.split("/")[1]
+    const tree = join(root, "src", `${name}-main`)
+    await exec(
+      "go",
+      ["run", "./hack/plugins", "-opencode-plugin", tree, "-opencode-source", layout.source, "-opencode-dir", layout.dir],
+      { cwd: join(repoRoot, "lego/cli") },
+    )
+    const archive = join(root, "main.tar.gz")
+    await exec("tar", ["-czf", archive, "-C", join(root, "src"), `${name}-main`])
+    const script = await readFile(join(tree, layout.dir, "install.sh"), "utf8")
+    expect(script).toContain(`https://github.com/${layout.source}/archive/refs/heads/main.tar.gz`)
+    expect(script).not.toMatch(/\bgit\b/)
+    return { script, url: await serve(archive, `/${layout.source}/archive/refs/heads/main.tar.gz`) }
+  }
+
+  function bare(root: string, bin: string, url: string) {
+    return { PATH: bin, HOME: join(root, "home"), XDG_CONFIG_HOME: join(root, "config"), BEX_OPENCODE_PLUGIN_TARBALL_URL: url }
+  }
+
+  for (const [layout, fetch] of [
+    ["own", "curl"],
+    ["shared", "curl"],
+    ["own", "wget"],
+  ] as const) {
+    it.skipIf(!which(fetch))(
+      `installs from ${layout === "own" ? "its own repository" : "a shared repository"} with ${fetch} and no git`,
+      async () => {
+        const root = await tempRoot()
+        const { script, url } = await repository(root, layouts[layout])
+        const bin = await toolsOnly(root, [fetch])
+        const target = join(root, "config", "opencode")
+        await mkdir(target, { recursive: true })
+        await writeFile(join(target, "opencode.json"), JSON.stringify(userConfig))
+
+        const run = await piped(script, ["--enable-mcp"], bare(root, bin, url), root)
+        expect(run.code, run.stderr).toBe(0)
+        expect(run.stdout).toContain("Restart OpenCode")
+        await expectInstalled(target)
+      },
+      300_000,
+    )
+  }
+
+  it("refuses without curl or wget", async () => {
+    const root = await tempRoot()
+    const { script, url } = await repository(root, layouts.own)
+    const run = await piped(script, [], bare(root, await toolsOnly(root, []), url), root)
+    expect(run.code).toBe(1)
+    expect(run.stderr).toContain("Install requires curl or wget.")
+    await expect(readdir(join(root, "config"))).rejects.toMatchObject({ code: "ENOENT" })
+  }, 300_000)
 })

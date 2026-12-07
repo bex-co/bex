@@ -159,7 +159,10 @@ jobs:
       # tests, then real OpenCode, pinned, installing it with install.sh into
       # a config of its own, loading its 21 skills, both commands, the bex
       # agent, the validation tool and the MCP config, and running the hook
-      # against a scripted local model and a fake bex CLI.
+      # against a scripted local model and a fake bex CLI. The installer tests
+      # also install the plugin as `go run ./hack/plugins -opencode-plugin`
+      # writes it for a repository of its own (w4/797), from its tarball with
+      # curl and with wget, on a PATH with no git.
       - name: test the OpenCode plugin
         working-directory: plugins/opencode/bex
         env:

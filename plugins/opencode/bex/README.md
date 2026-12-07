@@ -127,6 +127,8 @@ Delete what the installer wrote from OpenCode's config directory: `plugins/bex.t
 
 The skills under `assets/opencode/skills/` and `LICENSE` are generated: edit the skills pack in `lego/cli/internal/skills/`, then run `go run ./hack/plugins` from `lego/cli`. Everything else here is this plugin's own, adapted from Render's [OpenCode plugin](https://github.com/render-oss/render-opencode-plugin) at commit `99c82d0`.
 
+`go run ./hack/plugins -opencode-plugin <empty dir> -opencode-source <owner>/<repo>` from `lego/cli` writes this plugin as a GitHub repository of its own holds it (w4/797): the plugin at the repository's root, or under `-opencode-dir`, with an `install.sh` that downloads that repository's tarball with curl or wget instead of cloning `bex-co/bex`, this README's commands naming that repository's installer, and without this section.
+
 Run the tests, then the real-OpenCode integration test, which installs the plugin with `install.sh` into an isolated OpenCode and drives it with a scripted local model and a fake bex CLI:
 
 ```bash

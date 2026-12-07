@@ -35,9 +35,9 @@ import (
 // the README naming that repository. The tests stay in bex-co/bex, where CI
 // runs them.
 
-// claudeCodeSource is what `/plugin marketplace add` takes for a GitHub
-// repository, as Render's `render-oss/render-plugin-claude-code`.
-var claudeCodeSource = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+// gitHubRepository is a GitHub repository as `/plugin marketplace add` takes
+// it, <owner>/<repo>, as Render's `render-oss/render-plugin-claude-code`.
+var gitHubRepository = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 
 // GenerateClaudeCodeMarketplace writes bex's Claude Code plugin and its
 // marketplace into out as GitHub repository source holds them, from the
@@ -51,7 +51,7 @@ func GenerateClaudeCodeMarketplace(root, out, source, dir string) error {
 	if err := emptyOrAbsent(out); err != nil {
 		return err
 	}
-	if !claudeCodeSource.MatchString(source) {
+	if !gitHubRepository.MatchString(source) {
 		return fmt.Errorf("claude code source %q is not <owner>/<repo>", source)
 	}
 	// "." or a clean relative path inside the repository.
