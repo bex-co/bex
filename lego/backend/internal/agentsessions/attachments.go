@@ -162,11 +162,15 @@ func (s *Service) UploadAttachment(ctx context.Context, req UploadAttachmentRequ
 			fmt.Sprintf("attachments are limited to %d MiB", maxAttachmentBytes>>20),
 			map[string]any{"maxBytes": maxAttachmentBytes})
 	}
+	caller, err := s.actingSubject(ctx, false)
+	if err != nil {
+		return Attachment{}, err
+	}
 	return s.storeAttachment(ctx, store.AgentAttachment{
 		WorkspaceID: workspaceID,
 		Direction:   store.AgentAttachmentInput,
 		Name:        sanitizeAttachmentName(req.Name),
-		CreatedBy:   core.SubjectFrom(ctx),
+		CreatedBy:   caller,
 	}, req.Size, req.Body, "")
 }
 
@@ -302,7 +306,11 @@ func (s *Service) readableAttachment(ctx context.Context, id, relation string) (
 		}
 		return row, nil
 	}
-	if subject := core.SubjectFrom(ctx); subject == "" || subject != row.CreatedBy {
+	_, owned, err := s.ownedByCaller(ctx, row.CreatedBy)
+	if err != nil {
+		return store.AgentAttachment{}, err
+	}
+	if !owned {
 		return store.AgentAttachment{}, attachmentNotFound(id)
 	}
 	return row, nil

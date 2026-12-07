@@ -137,7 +137,13 @@ func (q *MessageQueue) deliver(ctx context.Context, claim store.QueuedMessageCla
 		q.drop(ctx, message, "its stored request could not be read")
 		return
 	}
-	steerCtx := core.WithWorkspace(core.WithIdentity(ctx, core.Identity{Subject: message.Author, Method: "session"}), session.WorkspaceID)
+	id, err := resolveBackgroundIdentity(ctx, q.Sessions, message.Author)
+	if err != nil {
+		q.Metrics.observeBlocked(blockedReasonLabel(err))
+		q.release(ctx, message, truncateReason(err.Error()))
+		return
+	}
+	steerCtx := core.WithWorkspace(core.WithIdentity(ctx, id), session.WorkspaceID)
 	view, err := q.Sessions.Steer(steerCtx, req)
 	switch {
 	case err == nil:

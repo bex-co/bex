@@ -281,7 +281,10 @@ func (s *Service) AgentAutomations(ctx context.Context, ownerID string, mine boo
 	}
 	createdBy := ""
 	if mine {
-		if createdBy = core.SubjectFrom(ctx); createdBy == "" {
+		if createdBy, err = s.actingSubject(ctx, false); err != nil {
+			return AgentAutomationList{}, err
+		}
+		if createdBy == "" {
 			return AgentAutomationList{}, core.ErrForbidden
 		}
 	}
@@ -322,7 +325,10 @@ func (s *Service) CreateAgentAutomation(ctx context.Context, ownerID string, in 
 	if s.Automations == nil {
 		return AgentAutomation{}, errAutomationsUnavailable()
 	}
-	caller := core.SubjectFrom(ctx)
+	caller, err := s.actingSubject(ctx, true)
+	if err != nil {
+		return AgentAutomation{}, err
+	}
 	if caller == "" {
 		return AgentAutomation{}, core.ErrForbidden
 	}
@@ -383,9 +389,14 @@ func (s *Service) UpdateAgentAutomation(ctx context.Context, ownerID, ref string
 	if err != nil {
 		return AgentAutomation{}, err
 	}
-	if row.CreatedBy != core.SubjectFrom(ctx) {
+	caller, owned, err := s.ownedByCaller(ctx, row.CreatedBy)
+	if err != nil {
+		return AgentAutomation{}, err
+	}
+	if !owned {
 		return AgentAutomation{}, errAutomationNotCreator()
 	}
+	row.CreatedBy = caller
 	version := row.Version
 	if in.IfVersion != nil {
 		version = *in.IfVersion
@@ -494,7 +505,10 @@ func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref stri
 	if err != nil {
 		return AgentAutomation{}, err
 	}
-	caller := core.SubjectFrom(ctx)
+	caller, err := s.actingSubject(ctx, true)
+	if err != nil {
+		return AgentAutomation{}, err
+	}
 	if caller == "" {
 		return AgentAutomation{}, core.ErrForbidden
 	}
@@ -602,7 +616,11 @@ func (s *Service) scopeAutomationManaged(ctx context.Context, ownerID, ref strin
 	if err != nil {
 		return store.AgentAutomation{}, "", err
 	}
-	if row.CreatedBy != core.SubjectFrom(ctx) {
+	_, owned, err := s.ownedByCaller(ctx, row.CreatedBy)
+	if err != nil {
+		return store.AgentAutomation{}, "", err
+	}
+	if !owned {
 		if _, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, workspaceID, AgentAutomationAuditTarget); err != nil {
 			return store.AgentAutomation{}, "", err
 		}

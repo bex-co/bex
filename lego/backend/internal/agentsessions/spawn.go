@@ -116,7 +116,11 @@ func (s *Service) SpawnChild(ctx context.Context, parentSessionID string, req Sp
 		create.IdempotencyKey, create.platformKey = spawnKeyPrefix+parent.ID+":"+req.IdempotencyKey, true
 	}
 	// Act as the person who started the parent (ADR101 D4's rule).
-	ctx = core.WithIdentity(ctx, core.Identity{Subject: parent.CreatedBy, Method: "session"})
+	id, err := s.backgroundIdentity(ctx, parent.CreatedBy)
+	if err != nil {
+		return View{}, err
+	}
+	ctx = core.WithIdentity(ctx, id)
 	view, err := s.Create(ctx, create)
 	var coded *core.CodedError
 	if errors.Is(err, core.ErrForbidden) && errors.As(err, &coded) && coded.Code == forbiddenCode {
@@ -283,7 +287,12 @@ func (s *Service) coordinatingParent(ctx context.Context, envelope agentsession.
 	if err := s.requireDescendants(ctx, parent, childIDs...); err != nil {
 		return store.AgentSession{}, nil, err
 	}
-	ctx = core.WithIdentity(ctx, core.Identity{Subject: parent.CreatedBy, Method: "session"})
+	id, err := s.backgroundIdentity(ctx, parent.CreatedBy)
+	if err != nil {
+		log.Printf("agent-session child access: creator lookup failed (parent=%s): %v", parent.ID, err)
+		return store.AgentSession{}, nil, agentsession.NewSpawnError(agentsession.SpawnUnavailable, "the child session could not be acted on")
+	}
+	ctx = core.WithIdentity(ctx, id)
 	return parent, core.WithWorkspace(ctx, parent.WorkspaceID), nil
 }
 

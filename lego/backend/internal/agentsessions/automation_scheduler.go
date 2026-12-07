@@ -207,7 +207,11 @@ func (s *Service) decideAutomationRun(ctx context.Context, verb string, c store.
 	if a.CreatedBy == "" {
 		return store.AutomationRunDenied, "", "the automation has no creator", nil
 	}
-	ctx = core.WithIdentity(ctx, core.Identity{Subject: a.CreatedBy, Method: "session"})
+	id, err := s.backgroundIdentity(ctx, a.CreatedBy)
+	if err != nil {
+		return "", "", "", err
+	}
+	ctx = core.WithIdentity(ctx, id)
 	ctx = core.WithWorkspace(ctx, a.WorkspaceID)
 	// The session it creates is the automation's work, whether the scheduler or
 	// a member's run-now fired it (ADR113 D7).

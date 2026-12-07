@@ -193,7 +193,10 @@ func (s *Service) enqueueSteer(ctx context.Context, record store.AgentSession, r
 			"a message that carries inline secrets cannot wait in the queue: their values are never stored. Send it when the session is idle, or name workspace secrets in secretNames",
 			map[string]any{"phase": record.Phase})
 	}
-	author := core.SubjectFrom(ctx)
+	author, err := s.actingSubject(ctx, false)
+	if err != nil {
+		return View{}, err
+	}
 	if author == "" {
 		return View{}, core.ErrForbidden
 	}
@@ -345,7 +348,10 @@ func (s *Service) EditQueuedMessage(ctx context.Context, sessionID, messageID, p
 	if err != nil {
 		return QueuedMessage{}, err
 	}
-	author := core.SubjectFrom(ctx)
+	author, err := s.actingSubject(ctx, false)
+	if err != nil {
+		return QueuedMessage{}, err
+	}
 	if author == "" {
 		return QueuedMessage{}, core.ErrForbidden
 	}

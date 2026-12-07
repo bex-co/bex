@@ -754,6 +754,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	caller, err := s.actingSubject(ctx, false)
+	if err != nil {
+		return View{}, err
+	}
 	row := store.AgentSession{
 		WorkspaceID:   workspaceID,
 		Repo:          req.Repo,
@@ -764,9 +768,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 		MaxSpendMicroUSD: ceiling, SecretNames: secrets.names,
 		IdempotencyKey: idemKey, IdempotencyHash: idemHash,
 		AutomationID: req.AutomationID, ParentSessionID: req.ParentSessionID,
-		CreatedBy: core.SubjectFrom(ctx),
+		CreatedBy: caller,
 		InitialAttachments: store.AgentAttachmentBinding{
-			IDs: req.AttachmentIDs, Caller: core.SubjectFrom(ctx),
+			IDs: req.AttachmentIDs, Caller: caller,
 		},
 		InitialOutput:  output,
 		InitialSkills:  skills,
@@ -1347,7 +1351,10 @@ func (s *Service) List(ctx context.Context, req ListRequest) ([]View, error) {
 		return nil, err
 	}
 	if req.Mine {
-		subject := core.SubjectFrom(ctx)
+		subject, err := s.actingSubject(ctx, false)
+		if err != nil {
+			return nil, err
+		}
 		if subject == "" {
 			return nil, core.ErrForbidden
 		}
@@ -2232,7 +2239,13 @@ func (s *Service) Steer(ctx context.Context, req SteerRequest) (View, error) {
 		return View{}, err
 	}
 	previousSandboxID := record.SandboxID
-	binding := store.AgentAttachmentBinding{IDs: req.AttachmentIDs, Caller: core.SubjectFrom(ctx)}
+	attachmentCaller := core.SubjectFrom(ctx)
+	if req.queuedMessageID == "" {
+		if attachmentCaller, err = s.actingSubject(ctx, false); err != nil {
+			return View{}, err
+		}
+	}
+	binding := store.AgentAttachmentBinding{IDs: req.AttachmentIDs, Caller: attachmentCaller}
 	var begun store.AgentSession
 	switch {
 	case req.queuedMessageID != "":

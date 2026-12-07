@@ -788,7 +788,12 @@ func (f *PRFeedback) deliver(ctx context.Context, batch store.FeedbackBatch) {
 			return
 		}
 	}
-	steerCtx := core.WithWorkspace(core.WithIdentity(ctx, core.Identity{Subject: actor, Method: "session"}), session.WorkspaceID)
+	id, err := resolveBackgroundIdentity(ctx, f.Sessions, actor)
+	if err != nil {
+		f.release(ctx, session.ID, turn)
+		return
+	}
+	steerCtx := core.WithWorkspace(core.WithIdentity(ctx, id), session.WorkspaceID)
 	// Feedback yields to a person's queued messages (ADR047 D12) instead of
 	// being queued among them.
 	view, err := f.Sessions.Steer(steerCtx, SteerRequest{SessionID: session.ID, Prompt: feedbackPrompt(session, turn), mode: steerYields})
