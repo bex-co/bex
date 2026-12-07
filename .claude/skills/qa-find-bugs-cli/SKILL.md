@@ -1,7 +1,7 @@
 ---
 name: qa-find-bugs-cli
 metadata:
-  internal: "true"
+  internal: true
 description: "Hunt live hosting bugs through the bex CLI against the pinned Render CLI contract and file researched fixes through /pm. Use when asked to QA the CLI. Ships only when explicitly authorized."
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: pmx
 metadata:
-  internal: "true"
+  internal: true
 description: 'Materialize a /pm-brainstorm proposal onto a workstream, ship the filing, then /loopx it. Use for /pmx (e.g. /pmx them all to w3) or "/pm them all to wN and then /loopx wN".'
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: rt-fix-logic-bugs
 metadata:
-  internal: "true"
+  internal: true
 description: "Model a tricky logic unit (billing math, authz, preview-vs-execute, state machines) with invariants and property tests, and fix the bugs it surfaces. Use for the rt-fix-logic-bugs routine or a logic-bug hunt."
 ---
 

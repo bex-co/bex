@@ -6,8 +6,10 @@
 # must offer only the 21 bex-* product skills (plugins/claude-code/bex/skills,
 # found through .claude-plugin/marketplace.json). So every canonical skill is
 # either vendored (a skills-lock.json key, which the skills CLI already hides)
-# or declares `metadata: internal: "true"`, which hides it unless
-# INSTALL_INTERNAL_SKILLS=1 or `--skill <name>`.
+# or declares `metadata: internal: true`, which hides it unless
+# INSTALL_INTERNAL_SKILLS=1 or `--skill <name>`. The marker is a YAML boolean:
+# skills@1.5.18, the newest release npx runs on Node below 22.20, ignores the
+# string "true" that later releases also accept (w4/794).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -118,7 +120,9 @@ while IFS= read -r name; do
       fail=1
     fi
 
-    if ! grep -qxF -- "$name" <<<"$locked_names" && ! awk '
+    # 0: the boolean marker; 2: only the string "true"; 1: no marker.
+    marker=0
+    grep -qxF -- "$name" <<<"$locked_names" || awk '
       NR == 1 {
         if ($0 != "---") {
           exit 1
@@ -126,7 +130,7 @@ while IFS= read -r name; do
         next
       }
       $0 == "---" {
-        exit found ? 0 : 1
+        exit found ? 0 : (quoted ? 2 : 1)
       }
       /^metadata:[[:space:]]*$/ {
         in_metadata = 1
@@ -135,16 +139,23 @@ while IFS= read -r name; do
       /^[^[:space:]#]/ {
         in_metadata = 0
       }
-      in_metadata && /^[[:space:]]+internal:[[:space:]]*"true"[[:space:]]*$/ {
+      in_metadata && /^[[:space:]]+internal:[[:space:]]*true[[:space:]]*$/ {
         found = 1
+      }
+      in_metadata && /^[[:space:]]+internal:[[:space:]]*"true"[[:space:]]*$/ {
+        quoted = 1
       }
       END {
         if ($0 != "---") {
           exit 1
         }
       }
-    ' "$skill_file"; then
-      echo "FAIL: $skill_file is not in $lock_file, so it must declare metadata.internal \"true\" in its frontmatter; otherwise \`npx skills add bex-co/bex\` offers it beside the bex-* product skills" >&2
+    ' "$skill_file" || marker=$?
+    if [ "$marker" -eq 2 ]; then
+      echo "FAIL: $skill_file declares metadata.internal as the string \"true\"; write the YAML boolean \`internal: true\`, the only form skills@1.5.18 honors, which \`npx skills add\` runs on Node below 22.20 (w4/794)" >&2
+      fail=1
+    elif [ "$marker" -ne 0 ]; then
+      echo "FAIL: $skill_file is not in $lock_file, so it must declare metadata.internal: true (a YAML boolean) in its frontmatter; otherwise \`npx skills add bex-co/bex\` offers it beside the bex-* product skills" >&2
       fail=1
     fi
   fi

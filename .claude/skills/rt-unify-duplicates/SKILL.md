@@ -1,7 +1,7 @@
 ---
 name: rt-unify-duplicates
 metadata:
-  internal: "true"
+  internal: true
 description: "Merge duplicated implementations into one canonical helper within the import DAG, or pin inherent duplicates with a drift test. Use for the rt-unify-duplicates routine or to deduplicate code."
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: rt-simplify-logic
 metadata:
-  internal: "true"
+  internal: true
 description: "Simplify convoluted business logic (deep nesting, boolean spaghetti, multi-purpose functions) behavior-preservingly under test. Use for the rt-simplify-logic routine; for just-changed code use /simplify."
 ---
 

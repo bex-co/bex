@@ -1,7 +1,7 @@
 ---
 name: rt-remove-dead-code
 metadata:
-  internal: "true"
+  internal: true
 description: "Delete provably unreachable code found by deadcode (Go) and knip (dashboard), after cross-language reachability checks. Use for the rt-remove-dead-code routine or a dead-code sweep."
 ---
 

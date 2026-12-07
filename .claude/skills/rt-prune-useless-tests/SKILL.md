@@ -1,7 +1,7 @@
 ---
 name: rt-prune-useless-tests
 metadata:
-  internal: "true"
+  internal: true
 description: "Delete or strengthen hollow, duplicated and implementation-coupled tests, using mutation spot-checks. Use for the rt-prune-useless-tests routine or a test-quality audit."
 ---
 

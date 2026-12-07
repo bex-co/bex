@@ -1,7 +1,7 @@
 ---
 name: rt-fix-prod-crashes
 metadata:
-  internal: "true"
+  internal: true
 description: "Hunt crashes in platform logs (panics, crash loops, 5xx bursts) and by fuzzing untrusted-input parsers; land root-cause fixes with regression tests. Use for the rt-fix-prod-crashes routine or a crash hunt."
 ---
 

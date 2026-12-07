@@ -1,7 +1,7 @@
 ---
 name: loopx
 metadata:
-  internal: "true"
+  internal: true
 description: "Drain a .pm workstream: one fresh worker per open milestone or inbox note, then its routines, then listen on origin/main (--no-listen exits). Use for /loopx wN or a request to drain a workstream's backlog."
 ---
 

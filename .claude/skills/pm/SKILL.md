@@ -1,7 +1,7 @@
 ---
 name: pm
 metadata:
-  internal: "true"
+  internal: true
 description: "Read or change the .pm board: status, workstreams, inbox notes, milestones, tasks, routines. Use for board status or a board mutation (create, promote, add, complete, schedule)."
 allowed-tools: Read, Write, Edit, Bash(ls:*), Bash(find:*), Bash(cat:*), Bash(mv:*), Bash(git rm:*), Bash(git fetch:*), Bash(git ls-tree:*), Bash(npx prettier*:*), Bash(python3 scripts/pm-board-validate.py:*), Bash(bash scripts/docs-links-validate.sh:*), Bash(python3 scripts/loopx-guard.py routine-due:*), Bash(python3 scripts/pm-roll-closed.py:*)
 ---

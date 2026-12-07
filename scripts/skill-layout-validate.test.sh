@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-test for scripts/skill-layout-validate.sh (w4/729). A gate that was never
+# Self-test for scripts/skill-layout-validate.sh (w4/729, w4/794). A gate that was never
 # seen to fail proves nothing: each fixture is a scratch repository holding a
 # copy of the validator, and every rule that keeps maintainer skills out of
 # `npx skills add bex-co/bex` has its own red case that must name the skill.
@@ -35,7 +35,7 @@ new() {
   local repo="$tmp/$1"
   mkdir -p "$repo/scripts" "$repo/.agents/skills"
   cp "$SCRIPT" "$repo/scripts/"
-  skill "$repo" ship 'metadata:' '  internal: "true"' 'allowed-tools: Bash(git status:*)'
+  skill "$repo" ship 'metadata:' '  internal: true' 'allowed-tools: Bash(git status:*)'
   skill "$repo" vendored-audit
   printf '{"version": 1, "skills": {"vendored-audit": {"source": "example/skills"}}}\n' >"$repo/skills-lock.json"
   printf '%s' "$repo"
@@ -71,29 +71,34 @@ skill "$repo" new-routine
 assert "a new maintainer skill without the marker fails" 1 "$repo" ".claude/skills/new-routine/SKILL.md is not in skills-lock.json"
 
 repo="$(new false)"
-skill "$repo" new-routine 'metadata:' '  internal: "false"'
-assert "metadata.internal \"false\" fails" 1 "$repo" ".claude/skills/new-routine/SKILL.md"
+skill "$repo" new-routine 'metadata:' '  internal: false'
+assert "metadata.internal false fails" 1 "$repo" ".claude/skills/new-routine/SKILL.md"
+
+# skills@1.5.18, which npx runs on Node below 22.20, hides only the boolean.
+repo="$(new string)"
+skill "$repo" new-routine 'metadata:' '  internal: "true"'
+assert "metadata.internal as the string \"true\" fails" 1 "$repo" ".claude/skills/new-routine/SKILL.md declares metadata.internal as the string"
 
 repo="$(new top-level)"
-skill "$repo" new-routine 'internal: "true"'
+skill "$repo" new-routine 'internal: true'
 assert "internal outside metadata fails" 1 "$repo" ".claude/skills/new-routine/SKILL.md"
 
 repo="$(new sibling)"
-skill "$repo" new-routine 'metadata:' '  short-description: x' 'allowed-tools: Read' '  internal: "true"'
+skill "$repo" new-routine 'metadata:' '  short-description: x' 'allowed-tools: Read' '  internal: true'
 assert "internal under another key fails" 1 "$repo" ".claude/skills/new-routine/SKILL.md"
 
 repo="$(new body)"
 skill "$repo" new-routine
-printf 'metadata:\n  internal: "true"\n' >>"$repo/.claude/skills/new-routine/SKILL.md"
+printf 'metadata:\n  internal: true\n' >>"$repo/.claude/skills/new-routine/SKILL.md"
 assert "a marker in the body, past the frontmatter, fails" 1 "$repo" ".claude/skills/new-routine/SKILL.md"
 
 repo="$(new last)"
 skill "$repo" new-routine
-printf -- '---\nname: new-routine\ndescription: >-\n  Does things.\n\n\nmetadata:\n  internal: "true"\n---\n' >"$repo/.claude/skills/new-routine/SKILL.md"
+printf -- '---\nname: new-routine\ndescription: >-\n  Does things.\n\n\nmetadata:\n  internal: true\n---\n' >"$repo/.claude/skills/new-routine/SKILL.md"
 assert "the marker after a folded description passes" 0 "$repo"
 
 repo="$(new nested)"
-skill "$repo" new-routine 'metadata:' '  short-description: x' '  internal: "true"' 'allowed-tools: Read'
+skill "$repo" new-routine 'metadata:' '  short-description: x' '  internal: true' 'allowed-tools: Read'
 assert "the marker among other metadata keys passes" 0 "$repo"
 
 repo="$(new unlocked)"

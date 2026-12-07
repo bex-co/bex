@@ -1,7 +1,7 @@
 ---
 name: land
 metadata:
-  internal: "true"
+  internal: true
 description: "Commit pending work and push to origin/main, rebasing and resolving conflicts autonomously. Use when the user runs /land ($land in Codex) or asks to land main. Not Claude Code's built-in /ship, which opens a PR."
 allowed-tools: Bash(git status:*), Bash(git pull:*), Bash(git fetch:*), Bash(git diff:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*), Bash(git push:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git rebase:*), Bash(git show:*), Bash(git checkout:*), Bash(git reset:*), Bash(bash scripts/ship-gates.sh:*), Bash(gh run view:*), Bash(gh run rerun:*), Read, Edit, Grep, Glob
 ---

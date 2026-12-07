@@ -1,7 +1,7 @@
 ---
 name: rt-normalize-abstractions
 metadata:
-  internal: "true"
+  internal: true
 description: "Audit and fix layering violations (the import DAG, a dashboard reimplementing the API) and add lint rules so they cannot return. Use for the rt-normalize-abstractions routine or a module-boundary audit."
 ---
 

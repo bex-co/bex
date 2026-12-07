@@ -1,7 +1,7 @@
 ---
 name: rt-flatten-abstractions
 metadata:
-  internal: "true"
+  internal: true
 description: "Flatten over-engineered indirection (single-implementation interfaces, pass-through layers, one-type generics) to direct code. Use for the rt-flatten-abstractions routine or to remove over-engineering."
 ---
 

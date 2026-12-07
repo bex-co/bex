@@ -1,7 +1,7 @@
 ---
 name: unblock
 metadata:
-  internal: "true"
+  internal: true
 description: "Talk the user through unblocking a worker in plain Chinese, record agreed outcomes through /pm, and prepare a /loopx handoff. Use for /unblock wN; a conversation, not an autonomous run."
 ---
 

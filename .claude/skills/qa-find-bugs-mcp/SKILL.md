@@ -1,7 +1,7 @@
 ---
 name: qa-find-bugs-mcp
 metadata:
-  internal: "true"
+  internal: true
 description: "Hunt live bugs through bex's MCP server (/mcp, /mcp/cloud-agents) against Render's MCP contract, cross-checking REST and GraphQL, and file fixes through /pm. Use when asked to QA the MCP server. Ships only when authorized."
 ---
 

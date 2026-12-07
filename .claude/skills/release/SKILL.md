@@ -1,7 +1,7 @@
 ---
 name: release
 metadata:
-  internal: "true"
+  internal: true
 description: "Release the bex CLI or mobile app: pick the version, tag, recover routine failures, verify every channel. Use when asked to release, publish or bump the CLI or mobile app."
 allowed-tools: Bash, Read, Glob, Grep
 ---

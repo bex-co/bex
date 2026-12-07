@@ -1,7 +1,7 @@
 ---
 name: loop-to-meet-webby-award-bar
 metadata:
-  internal: "true"
+  internal: true
 description: "Loop dashboard pages through judge-scored review and polish until every Webby criterion scores 8+ at seven widths. Use for /loop-to-meet-webby-award-bar <pages> or award-level design polish. Leaves changes uncommitted."
 ---
 

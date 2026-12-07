@@ -1,7 +1,7 @@
 ---
 name: qa-find-bugs
 metadata:
-  internal: "true"
+  internal: true
 description: "Hunt live bugs on https://dashboard.bex.co as the QA user, research each fix to file:line, file them to w6 through /pm and /land the filing. Use when asked to QA the dashboard or run a live bug hunt."
 ---
 

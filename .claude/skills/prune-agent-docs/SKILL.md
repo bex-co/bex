@@ -1,7 +1,7 @@
 ---
 name: prune-agent-docs
 metadata:
-  internal: "true"
+  internal: true
 description: >-
   Audit agent-facing docs, rules, and skills; replace enforceable prose with code, lints, and tests, then prove empirically which text earns its context window via a blinded ablation eval.
 ---
