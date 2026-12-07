@@ -419,6 +419,45 @@ D3 put `cache-save` beside the push so the build pays max(push, cache-save), and
 - **The slot and the cache are unchanged.** The pod holds its build slot (census, admission) until `cache-save` exits, and the cache it stores is what the next build restores.
 - **Metering.** `bex_build_run_seconds` ends at the push. A `cache-save` still running when the build is metered is marked on its Job (`app.bex.co/cache-save-pending`), and the build census collector records its outcome once the Job finishes, so `BuildCacheStoreErrors` still sees save errors. `build_seconds` bills to the push too (w33/012): the operator stamps the push's end on the Job (`app.bex.co/build-ended-at`) beside its placement, as [ADR023](ADR023-usage-metering.md#build_seconds-against-renders-pipeline-minutes-2026-11-10-w6m307) records.
 
+#### D3 amendment (w33/m571) — zstd image layers, and pigz for the `$XDG_CACHE_HOME` archive
+
+A native build's work after its build command was measured before anything was cut. From 2026-11-23 to 2026-12-06 the operator logged the split (`build export seconds`, D5's `bex_build_export_seconds`) for 316 native builds on production. The median build spent 34.5 s after its command and the 90th percentile 82 s. The large ones spent minutes, in two parts of about the same size: the image's layer compression and the `$XDG_CACHE_HOME` archive. Seconds, with `layers` counted within `image`:
+
+| Build on production | image | layers | cache | xdg | total |
+| --- | --- | --- | --- | --- | --- |
+| `block-eden-mono` gen-131 (first-party `bex`, Node with Yarn 1, a 1.43 GB image), 2026-11-23 | 101.6 | 93.5 | 9.0 | 96 | 207 |
+| `block-eden-mono` gen-132, 2026-11-27 | 104.4 | 97.7 | 5.2 | 102 | 211 |
+| `ccg-demo-backend` (`bex-canary`, Python with torch), 2026-11-29 | 235.4 | 209.1 | 20.8 | 172 | 428 |
+| `ccg-demo-seed` (`bex-canary`, the same stack), 2026-11-29 | 265.8 | 233.1 | 25.0 | 166 | 458 |
+
+Gen-132's build command printed its last line at 03:30:24 and `==> Build successful 🎉` came at 03:34:43, 4m19s later. The layer cache's export is 2–6% of the stretch, so dropping `mode=max` (candidate (b)) would save little and would cost the next build its cached stages. Both large parts are a single-threaded gzip on a phase that has two CPUs (`buildCPULimit`). The first is BuildKit's own, Go's `compress/gzip` at level 6. The second is `gzip -1` in the archive's save step.
+
+**Prototype (2026-12-06).** The pinned `moby/buildkit:v0.30.0` ran the buildkit phase's own script, the XDG wrapper included, in a 2-CPU, 8 GB container on an arm64 host. The fixture was a Node service on Yarn 1: 1.5 GB of `node_modules`, 5.1 GB of Yarn cache in `$XDG_CACHE_HOME` (98,564 files) and a 0.87 GB image. Seconds:
+
+| Variant | image | layers | cache | xdg | total | archive |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before: gzip layers, `gzip -1` archive | 25.5 | 22.2 | 2.8 | 99 | 127 | 2.80 GB |
+| zstd layers, `pigz -1` on every online CPU | 12.8 | 9.8 | 2.8 | 88 | 104 | 2.80 GB |
+| **Chosen: zstd layers, `pigz -p 2 -1`** | 12.8 | 10.0 | 2.3 | 84 | 99 | 2.80 GB |
+| zstd layers, `zstd -T2 -1` archive (the common image has no `zstd`) | 10.1 | 7.4 | 2.4 | 42 | 53 | 2.74 GB |
+| zstd layers, an uncompressed archive | 9.3 | 6.5 | 2.7 | 63 | 75 | 5.26 GB |
+
+- **Pulls are faster.** The archive shrank from 867 MB to 809 MB, with the base's 402 MB still gzip. A cold `docker pull` through containerd's snapshotter from a local registry took 7.3 s and 7.8 s for the zstd image, against 12.4 s and 12.5 s for the gzip one.
+- **The next build still hits both caches.** A build of a changed source restored the chosen variant's caches. The imported layer cache served the eight steps before the source copy (`CACHED`), and the archive came back with `==> Downloaded 3.6GB in 9s. Extraction took 43s.`. `yarn install` then took 10 s instead of 54 s.
+
+**Decision (this milestone's recommendation from the measurements, not a user decision; [ADR008](ADR008-vision.md) puts deploy speed in the Render-class experience):**
+
+1. **Every BuildKit build exports its image as `type=oci,dest=/output/image.tar,compression=zstd`** (`imageOutput`, `lego/operator/internal/build/build.go`). This covers Dockerfile builds too, since they share the argument and every consumer. There is no `force-compression`: base layers keep the gzip they were pulled with, and BuildKit compresses only the layers it makes. The layer cache was already zstd (w7/m86), so its export now reuses the image's blobs. Each consumer was checked:
+   - `skopeo copy` pushes the blobs as they are;
+   - Zot stores any OCI media type;
+   - cosign signs the manifest's digest;
+   - containerd 2.3.3, which runs on every node, unpacks zstd;
+   - the operator's image reader decodes `tar+zstd` (`registry/image_user.go`);
+   - a static site's publish runs the image through the kubelet.
+2. **The archive's save step compresses with `pigz -p <buildCPULimit> -1` when its base has pigz**, which bex's common native image does (pigz 2.6), and with `gzip -1` when it does not (`xdgDockerfile`, `xdgcache.go`). Either way the output is gzip at level 1, so the object's name, the seed's `gzip -dc` and the archives already in the store are unchanged. One thread per CPU of the phase beat one per online CPU: 84 s against 88 s.
+
+Applied to `block-eden-mono`'s split, this makes the image's part about 50 s and the archive's about 87 s. The stretch to `==> Build successful 🎉` drops from 4m19s to about 3m10s. The archive is then the largest part left. A zstd archive would halve it (84 s to 42 s, and the next build's extraction from 43 s to 26 s), but the common native image has to carry `zstd` first, and that image rebuild needs its own qualification run ([w33/017](../.pm/w33/017.md)). The production split after the cut is recorded in [w33/m571](../.pm/w33/m571/README.md#measurements).
+
 ### D4 — Registry hardening for the build path
 
 - Skopeo pushes (image and, per D3, cache) run with `--retry-times 3`. Whole-blob retry, not chunked-upload resume — resume is unreliable across the registry ecosystem and nobody ships it.

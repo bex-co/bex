@@ -273,7 +273,10 @@ const xdgArchiveMounts = " --mount=type=cache,id=" + nativeXDGCacheID + ",target
 // sits on BuildKit's disk twice. It names each cache's entries rather than
 // the cache, which is a mountpoint and so cannot be removed. Two empty caches,
 // or a total over the bound, leave the "skipped" marker instead. Its export
-// holds just that one file.
+// holds just that one file. It compresses with pigz where the base has it, as
+// bex's common native image does, on as many threads as the phase has CPUs,
+// and with gzip where it does not: gzip's format and level 1 either way, so
+// the seed reads both (w33/m571).
 var xdgDockerfile = `ARG BEX_XDG_BASE
 FROM $BEX_XDG_BASE AS bex-xdg-seed
 ARG BEX_DEPS_KEY
@@ -306,9 +309,11 @@ if [ "$bex_bytes" -gt ` + xdgMaxBytes + ` ]; then
   echo "$bex_bytes" > /bex-xdg-out/skipped
   exit 0
 fi
+bex_gzip=gzip
+if command -v pigz >/dev/null; then bex_gzip="pigz -p ` + buildCPULimit + `"; fi
 { { find ` + xdgArchiveXDG + ` ` + xdgArchiveDeps + ` -mindepth 1 -maxdepth 1 -print0; [ ! -f ` + xdgArchiveDepsKey + ` ] || printf '` + xdgArchiveDepsKey + `\0'; } |
   tar --sparse --numeric-owner --totals --remove-files --null -T - -cf - 2> /tmp/bex-tar.log; echo $? > /tmp/bex-tar; } |
-  gzip -1 > /bex-xdg-out/` + xdgCacheObject + ` || exit 1
+  $bex_gzip -1 > /bex-xdg-out/` + xdgCacheObject + ` || exit 1
 bex_stream=$(sed -n 's/^Total bytes written: \([0-9]*\).*/\1/p' /tmp/bex-tar.log)
 [ "$(cat /tmp/bex-tar)" = 0 ] && [ -n "$bex_stream" ] || exit 1
 if [ "$bex_stream" -gt ` + xdgMaxBytes + ` ] || [ "$(wc -c < /bex-xdg-out/` + xdgCacheObject + `)" -gt ` + xdgMaxBytes + ` ]; then

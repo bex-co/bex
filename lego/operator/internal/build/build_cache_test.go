@@ -382,6 +382,47 @@ func TestBuildCacheExportIsMaxModeAndNeverFailsTheBuild(t *testing.T) {
 	}
 }
 
+// w33/m571: every BuildKit build writes its image's new layers as zstd, the
+// compression its layer cache already uses, so the cache's export finds those
+// blobs made. Base layers keep what they were pulled with: no
+// force-compression, which would recompress the whole base on every build.
+// The push carries the archive the export wrote.
+func TestBuildKitExportsTheImageWithZstdLayers(t *testing.T) {
+	for name, o := range map[string]Options{"native": xdgOpts(), "dockerfile": cacheOpts(), "uncached native": nativeOptions(), "uncached dockerfile": opts()} {
+		t.Run(name, func(t *testing.T) {
+			spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
+			bk := cachePhaseIn(&spec, "buildkit")
+			if bk == nil {
+				t.Fatal("buildkit phase missing")
+			}
+			var outputs, exports []string
+			for i, a := range bk.Args[:len(bk.Args)-1] {
+				switch a {
+				case "--output":
+					outputs = append(outputs, bk.Args[i+1])
+				case "--export-cache":
+					exports = append(exports, bk.Args[i+1])
+				}
+			}
+			if want := []string{"type=oci,dest=" + outputMount + "/image.tar,compression=zstd"}; !slices.Equal(outputs, want) {
+				t.Errorf("--output = %q, want %q", outputs, want)
+			}
+			for _, e := range exports {
+				if !strings.Contains(e, ",compression=zstd,") {
+					t.Errorf("the layer cache's compression %q is not the image's", e)
+				}
+			}
+			if joined := strings.Join(bk.Args, " "); strings.Contains(joined, "force-compression") {
+				t.Errorf("the base's layers are recompressed: %q", joined)
+			}
+			push := cachePhaseIn(&spec, "push")
+			if push == nil || !slices.Contains(push.Args, "oci-archive:"+outputMount+"/image.tar") {
+				t.Errorf("the push does not carry the exported archive: %v", push)
+			}
+		})
+	}
+}
+
 func TestBuildCacheRestoreRetagsTheLayoutForBuildKit(t *testing.T) {
 	// The single non-obvious step in the whole feature. BuildKit's local cache
 	// importer selects the manifest annotated org.opencontainers.image.ref.name,

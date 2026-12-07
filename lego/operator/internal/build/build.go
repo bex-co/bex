@@ -598,6 +598,15 @@ const (
 	// BuildKit's `exporting layers` step, left alongside uploadStartedFile for
 	// the push phase's `Compression took` clause (w32/097).
 	uploadCompressionFile = outputMount + "/bex-upload-compression"
+	// imageOutput is BuildKit's export of the image: an OCI archive whose
+	// new layers are zstd (w33/m571, docs/ADR060 D3 amendment). BuildKit's
+	// gzip is Go's single-threaded compress/gzip, which took 98 of the 211
+	// seconds a 1.4 GB Node image spent after its build command; its zstd
+	// runs on every CPU the phase has, writes the blobs the layer cache's
+	// zstd export then reuses, and unpacks faster on the node. Base layers
+	// keep the gzip they were pulled with: without force-compression BuildKit
+	// compresses only the layers it makes.
+	imageOutput = "type=oci,dest=" + outputMount + "/image.tar,compression=zstd"
 	// revisionLabel mirrors registry.RevisionLabel; build does not import
 	// registry.
 	revisionLabel = "org.opencontainers.image.revision"
@@ -1639,7 +1648,7 @@ func BuildJob(o Options, image string) *batchv1.Job {
 		"build",
 		"--frontend", "dockerfile.v0",
 		"--local", "context=" + execution.KubernetesLiteral(contextDir),
-		"--output", "type=oci,dest=" + outputMount + "/image.tar",
+		"--output", imageOutput,
 	}
 	args = append(args, buildctlRecipeArgs(o, dockerfileDir)...)
 	// mode=max because bex builds are typically multi-stage (the native path

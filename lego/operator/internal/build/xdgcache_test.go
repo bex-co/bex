@@ -917,6 +917,74 @@ func TestXDGSaveAndSeedRoundTripTheDirectory(t *testing.T) {
 	}
 }
 
+// w33/m571: the save compresses with pigz where the base has it, as bex's
+// common native image does, on one thread per CPU the phase has, and with gzip
+// where it does not. Either way the archive is a gzip stream at level 1 that
+// the seed, which reads it with gzip, restores. The step sees only the tools
+// in bin, so a pigz on the host cannot stand in for the base's.
+func TestXDGSaveCompressesWithPigzWhereTheBaseHasIt(t *testing.T) {
+	gnuUserland(t)
+	cases := map[string]string{
+		"pigz":      "#!/bin/sh\necho \"$@\" >> \"$PIGZ_CALLS\"\n[ \"$1\" != -p ] || shift 2\nexec gzip \"$@\"\n",
+		"gzip only": "",
+	}
+	if real, err := exec.LookPath("pigz"); err == nil {
+		cases["the real pigz"] = "#!/bin/sh\necho \"$@\" >> \"$PIGZ_CALLS\"\nexec " + real + " \"$@\"\n"
+	}
+	for name, pigz := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(bin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, tool := range []string{"mkdir", "ls", "find", "du", "tail", "cut", "tar", "gzip", "sed", "cat", "wc", "rm", "head", "date"} {
+				path, err := exec.LookPath(tool)
+				if err != nil {
+					t.Skipf("%s unavailable", tool)
+				}
+				if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := ""
+			if pigz != "" {
+				writeFile(t, filepath.Join(bin, "pigz"), pigz)
+				if err := os.Chmod(filepath.Join(bin, "pigz"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				want = "-p " + buildCPULimit + " -1\n"
+			}
+			cache := archiveMounts(t, dir)
+			body := strings.Repeat("a yarn cache entry\n", 4096)
+			writeFile(t, filepath.Join(cache, "yarn", "v6", "pkg", "index.js"), body)
+			calls := filepath.Join(dir, "pigz-calls")
+			env := []string{"PATH=" + bin, "PIGZ_CALLS=" + calls}
+			runStep(t, xdgStep(t, "BEX_XDG_SAVE", dir, xdgCacheMaxBytes), env...)
+			if got, _ := os.ReadFile(calls); string(got) != want {
+				t.Errorf("pigz ran with %q, want %q", got, want)
+			}
+			archive, err := os.ReadFile(filepath.Join(dir, "out", xdgCacheObject))
+			if err != nil {
+				t.Fatalf("no archive: %v", err)
+			}
+			// gzip's header records its level 1 as the fastest (XFL 4).
+			if len(archive) < 10 || archive[0] != 0x1f || archive[1] != 0x8b || archive[8] != 4 {
+				t.Errorf("archive is not a level-1 gzip stream: % x", archive[:min(len(archive), 10)])
+			}
+			if err := os.Rename(filepath.Join(dir, "out"), filepath.Join(dir, "in")); err != nil {
+				t.Fatal(err)
+			}
+			if out := runStep(t, xdgStep(t, "BEX_XDG_SEED", dir, xdgCacheMaxBytes), env...); !strings.Contains(out, "bex-xdg-seed: restored in ") {
+				t.Fatalf("seed: %s", out)
+			}
+			if restored, _ := os.ReadFile(filepath.Join(cache, "yarn", "v6", "pkg", "index.js")); string(restored) != body {
+				t.Errorf("the seed restored %d bytes, want %d", len(restored), len(body))
+			}
+		})
+	}
+}
+
 func TestXDGSaveKeepsNothingEmptyOrOverTheBound(t *testing.T) {
 	gnuUserland(t)
 	for name, tc := range map[string]struct {
