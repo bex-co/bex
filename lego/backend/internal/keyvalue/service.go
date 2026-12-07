@@ -737,13 +737,20 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 		return KeyValueView{}, err
 	}
 	req.Plan = tiers.Valkey.CanonicalID(req.Plan)
-	if req.Plan != "" {
-		if _, ok := tiers.Valkey.ByID(req.Plan); !ok {
-			return KeyValueView{}, UnknownPlanError()
-		}
-		if err := ErrPausedPlan(req.Plan, ""); err != nil {
-			return KeyValueView{}, err
-		}
+	if req.Plan == "" {
+		// An omitted plan is the catalog default (free): spell it out before
+		// every gate below, so the one-free pre-check, the tenant lock, the
+		// in-create holder check and the stored spec all see the free plan
+		// the operator, billing and the CRD default already resolve it to.
+		// Without this a plan-less create slipped past the one-free rule
+		// while running (and reading back) as free.
+		req.Plan = tiers.Valkey.Default().ID
+	}
+	if _, ok := tiers.Valkey.ByID(req.Plan); !ok {
+		return KeyValueView{}, UnknownPlanError()
+	}
+	if err := ErrPausedPlan(req.Plan, ""); err != nil {
+		return KeyValueView{}, err
 	}
 	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
 		return KeyValueView{}, err

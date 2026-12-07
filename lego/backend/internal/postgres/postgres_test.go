@@ -499,7 +499,7 @@ func TestCreatePostgresPhysicalIdentifierAdapterParity(t *testing.T) {
 
 func TestCreatePostgresPhysicalIdentifierDefaultsAreIndependent(t *testing.T) {
 	svc, _ := newService()
-	onlyDB, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "only-db", DatabaseName: "orders"})
+	onlyDB, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "only-db", Plan: "basic-256mb", DatabaseName: "orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +507,7 @@ func TestCreatePostgresPhysicalIdentifierDefaultsAreIndependent(t *testing.T) {
 		t.Fatalf("database-only defaults = %q/%q", onlyDB.DatabaseName, onlyDB.DatabaseUser)
 	}
 
-	onlyUser, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "only-user", DatabaseUser: "reporter"})
+	onlyUser, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "only-user", Plan: "basic-256mb", DatabaseUser: "reporter"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,8 +647,10 @@ func TestCreatePostgresIPAllowListAdapterParity(t *testing.T) {
 	} {
 		t.Run("native/"+tc.name, func(t *testing.T) {
 			name := "native-" + tc.name
-			args := map[string]any{"name": name}
-			gqlArgs := fmt.Sprintf("name:%q", name)
+			// A paid plan: these subtests share the surfaces' workspaces,
+			// which already hold the free database the first half created.
+			args := map[string]any{"name": name, "plan": "basic-256mb"}
+			gqlArgs := fmt.Sprintf("name:%q", name) + `, plan:"basic-256mb"`
 			if tc.public != nil {
 				args["public"] = *tc.public
 				gqlArgs += fmt.Sprintf(", public:%v", *tc.public)

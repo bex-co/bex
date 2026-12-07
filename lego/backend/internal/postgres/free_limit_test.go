@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -53,6 +54,41 @@ func TestFreePostgresLimit(t *testing.T) {
 	}
 	if _, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "bogus", Plan: "bogus-plan-x", DryRun: true}); err == nil || errorCode(err) == core.FreeInstanceLimitCode {
 		t.Fatalf("invalid plan => %v, want plan refusal first", err)
+	}
+}
+
+// An omitted plan is the catalog default (free): a plan-less create beside a
+// free holder is refused like an explicit free create, on the write and its
+// dry-run alike, and a first plan-less create stores and reads back the free
+// plan it runs as — the one-free pre-check, tenant lock, holder check and
+// views must never see "" where the operator, billing and admission see free.
+func TestPlanlessCreateMeetsFreeLimit(t *testing.T) {
+	svc, cl := newService()
+	seedDatabase(t, cl, "dpg-existing") // plan free
+
+	if _, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "planless-second"}); !errors.Is(err, core.ErrBadRequest) || errorCode(err) != core.FreeInstanceLimitCode {
+		t.Fatalf("plan-less create beside a holder => %v, want FREE_INSTANCE_LIMIT", err)
+	}
+	if _, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "planless-second-dry", DryRun: true}); errorCode(err) != core.FreeInstanceLimitCode {
+		t.Fatalf("plan-less dry-run beside a holder => %v, want FREE_INSTANCE_LIMIT", err)
+	}
+}
+
+func TestPlanlessCreateStoresFreePlan(t *testing.T) {
+	svc, cl := newService()
+	v, err := svc.CreatePostgres(context.Background(), CreatePostgresRequest{Name: "planless-first"})
+	if err != nil {
+		t.Fatalf("first plan-less create => %v, want admitted", err)
+	}
+	if v.Plan != core.FreePlanID {
+		t.Fatalf("plan-less create view plan => %q, want %q", v.Plan, core.FreePlanID)
+	}
+	var stored appv1alpha1.Database
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: v.ID}, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Spec.Plan != core.FreePlanID {
+		t.Fatalf("plan-less create stored plan => %q, want %q", stored.Spec.Plan, core.FreePlanID)
 	}
 }
 

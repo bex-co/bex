@@ -1254,8 +1254,9 @@ func TestGraphQLIPAllowList(t *testing.T) {
 	if l := run(`{ keyValueIpAllowList(id:"acl-gql") }`)["keyValueIpAllowList"].([]any); len(l) != 1 || l[0] != "203.0.113.0/24" {
 		t.Fatalf("keyValueIpAllowList => %v", l)
 	}
-	// create with a seed
-	created := run(`mutation { createKeyValue(name:"acl-gql-new", ipAllowList:["10.0.0.0/8"]) { id name } }`)["createKeyValue"].(map[string]any)
+	// create with a seed (a paid plan: this workspace already holds the free
+	// store the test seeded above)
+	created := run(`mutation { createKeyValue(name:"acl-gql-new", plan:"starter", ipAllowList:["10.0.0.0/8"]) { id name } }`)["createKeyValue"].(map[string]any)
 	if !mintedKVID(created["id"].(string)) || created["name"] != "acl-gql-new" {
 		t.Fatalf("createKeyValue identity wrong: %+v", created)
 	}

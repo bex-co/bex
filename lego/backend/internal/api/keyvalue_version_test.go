@@ -60,7 +60,8 @@ func TestKeyValueCreateOffersNoVersionAndRunsValkey8(t *testing.T) {
 		t.Fatalf("createKeyValue(version:\"7\") = %d %s, want GraphQL's unknown-argument refusal", w.Code, w.Body.String())
 	}
 
-	data := gql(t, h, `mutation { createKeyValue(name:"gql8", ownerId:"`+own+`") { version } }`)
+	// A paid plan: this workspace already holds the free store created above.
+	data := gql(t, h, `mutation { createKeyValue(name:"gql8", ownerId:"`+own+`", plan:"starter") { version } }`)
 	if got := data["createKeyValue"].(map[string]any)["version"]; got != "8" {
 		t.Fatalf("a store created on GraphQL reads version %v, want 8", got)
 	}
