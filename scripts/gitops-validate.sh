@@ -557,6 +557,20 @@ for component in kpack-controller kpack-webhook; do
     fail=1
   fi
 done
+# kpack trusts unknown SSH host keys by default and passes the setting to every
+# build pod. The patch in kustomization.yaml turns it off; an upstream manifest
+# swap or a second env entry must not silently turn it back on.
+kpack_ssh_trust="$(yq ea -N \
+  '[select(.kind == "Deployment" and .metadata.name == "kpack-controller") |
+    .spec.template.spec.containers[] | select(.name == "controller") |
+    .env[] | select(.name == "INSECURE_SSH_TRUST_UNKNOWN_HOSTS") | .value] |
+    (length | tostring) + ":" + join(",")' \
+  - <<<"$kpack_render")"
+scalar kpack_ssh_trust "$kpack_ssh_trust" || fail=1
+if [ "$kpack_ssh_trust" != "1:false" ]; then
+  echo "FAIL: kpack-controller INSECURE_SSH_TRUST_UNKNOWN_HOSTS entries:values are '$kpack_ssh_trust' (want exactly one, \"false\": 1:false)" >&2
+  fail=1
+fi
 kpack_sa_namespace="$(yq -N \
   'select(.kind == "ServiceAccount" and .metadata.name == "bex-kpack-builder") | .metadata.namespace' \
   deploy/gitops/charts/kpack/platform.yaml | tr -d '\n')"

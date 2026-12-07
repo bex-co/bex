@@ -8,6 +8,8 @@ Vendored upstream kpack controller plus bex's Paketo `ClusterStore`, Jammy `Clus
 
 v0.18.0 adds arm64/multi-architecture component images and resolves registry images for the controller's current architecture. It has no CRD migration from v0.17.2. Production Kubernetes is v1.34.9, so the old `KUBERNETES_MIN_VERSION=1.31.0` startup override is intentionally absent.
 
+`kustomization.yaml` patches the controller's `INSECURE_SSH_TRUST_UNKNOWN_HOSTS` to `"false"`; upstream ships `"true"`, which is also kpack's default when the variable is unset. bex gives kpack no SSH key and fetches every admitted GitHub SSH repo URL over HTTPS, so the setting only matters if an `ssh-auth` Secret is ever attached, which would then need its own `known_hosts`. `scripts/gitops-validate.sh` checks the rendered value.
+
 `platform.yaml` imports the complete image named by `BEX_CNB_BUILDER` into a `ClusterStore`. Because current kpack builds a `ClusterBuilder` from a store and stack rather than referencing a prebuilt builder directly, its order mirrors the top-level order embedded in the default Paketo builder.
 
 The `zot.local:5000` tag is a DNS alias of `zot.bex-registry.svc:5000`. go-containerregistry recognizes `*.local` as an HTTP development registry, so kpack can use the same internal Zot endpoint without a global insecure-registry switch. Production TLS registries can set `BEX_KPACK_REGISTRY` equal to `BEX_REGISTRY` and patch the two config values here.

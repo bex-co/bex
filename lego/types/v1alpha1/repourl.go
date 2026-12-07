@@ -21,10 +21,11 @@ import "strings"
 // GitHubSSHRepoPrefixes are the SSH spellings of a GitHub repository URL a
 // tenant may give for spec.repo, the forms GitHub's clone button offers. Tenant
 // fetches allow no transport but HTTPS, so the operator fetches each of these
-// as https://github.com/… (url.<base>.insteadOf), where the GitHub credential
-// applies and no SSH host trust is needed; bex-api admits an SSH repo URL only
-// in these forms (w8/130). One definition, so admission and the rewrite cannot
-// drift; the dashboard's client check (dashboard/src/common/lib/utils/git-url.ts)
+// as https://github.com/… (url.<base>.insteadOf on the build Job planes,
+// GitHubHTTPSRepo on the kpack plane), where the GitHub credential applies and
+// no SSH host trust is needed; bex-api admits an SSH repo URL only in these
+// forms (w8/130). One definition, so admission and the rewrite cannot drift;
+// the dashboard's client check (dashboard/src/common/lib/utils/git-url.ts)
 // mirrors it and must change with it.
 var GitHubSSHRepoPrefixes = []string{"git@github.com:", "ssh://git@github.com/", "ssh://github.com/"}
 
@@ -37,4 +38,20 @@ func IsGitHubSSHRepo(repo string) bool {
 		}
 	}
 	return false
+}
+
+// GitHubHTTPSRepo is the URL repo is fetched from: a GitHub SSH spelling (one
+// of GitHubSSHRepoPrefixes) with its prefix replaced by https://github.com/,
+// the rewrite the build Job planes have git apply (url.<base>.insteadOf), and
+// any other value unchanged. The kpack plane hands kpack this URL, since kpack
+// runs no git that bex configures, and bex-api checks this URL's origin before
+// it mints a clone token, so token minting and every fetch plane share one
+// mapping.
+func GitHubHTTPSRepo(repo string) string {
+	for _, prefix := range GitHubSSHRepoPrefixes {
+		if rest, found := strings.CutPrefix(repo, prefix); found {
+			return "https://github.com/" + rest
+		}
+	}
+	return repo
 }

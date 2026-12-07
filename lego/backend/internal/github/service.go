@@ -1085,19 +1085,11 @@ func (s *Service) probeRepoTree(ctx context.Context, target repoTreeTarget) (Rep
 // then send to evil.example. Instead parse the URL structurally: an HTTPS URL
 // must have Hostname exactly github.com, no userinfo, and the default port; a
 // GitHub SSH spelling is matched against its fixed prefix
-// (appv1alpha1.GitHubSSHRepoPrefixes). The operator fetches those as
-// https://github.com/… through the host-bound credential helper (w8/130), so they
-// mint exactly like HTTPS. Any other non-HTTPS URL never mints.
+// (appv1alpha1.GitHubSSHRepoPrefixes) and checked as the URL every operator
+// fetch plane fetches in its place, appv1alpha1.GitHubHTTPSRepo (w8/130), so it
+// mints exactly like HTTPS. Any other non-HTTPS URL never mints.
 func githubOwnerRepo(repoURL string) (owner, repo string, ok bool) {
-	s := strings.TrimSpace(repoURL)
-	for _, prefix := range appv1alpha1.GitHubSSHRepoPrefixes {
-		if rest, found := strings.CutPrefix(s, prefix); found {
-			// The URL git fetches (url.https://github.com/.insteadOf), checked
-			// by the same structural rules as an HTTPS URL below.
-			s = "https://github.com/" + rest
-			break
-		}
-	}
+	s := appv1alpha1.GitHubHTTPSRepo(strings.TrimSpace(repoURL))
 	if !strings.Contains(s, "://") {
 		return "", "", false
 	}

@@ -104,7 +104,10 @@ func KpackImage(o Options) *unstructured.Unstructured {
 		},
 		"source": map[string]any{
 			"git": map[string]any{
-				"url":      o.Repo,
+				// kpack fetches a GitHub SSH spelling as its HTTPS URL, as every
+				// other plane does (execution.GitHTTPSTransport): kpack holds no
+				// SSH key, so an SSH fetch could never succeed (w8/130).
+				"url":      appv1alpha1.GitHubHTTPSRepo(o.Repo),
 				"revision": o.Ref,
 			},
 			"subPath": o.RootDir,
@@ -135,6 +138,11 @@ func KpackImage(o Options) *unstructured.Unstructured {
 	return image
 }
 
+// kpackSourceRule is the failure a kpack build reports for a repository it
+// cannot fetch over HTTPS. It names the forms bex-api admits.
+const kpackSourceRule = "the buildpack builder fetches source only over HTTPS: the repository must be an https URL, " +
+	"or a GitHub SSH URL (git@github.com:owner/repo.git or ssh://git@github.com/owner/repo.git)"
+
 // ensureBuildpack is the kpack (Cloud Native Buildpack) mirror of EnsureBuild:
 // it creates the per-generation kpack Image if absent and returns its current
 // Observation without blocking (ADR060 §D1). kpack reports a single Ready
@@ -142,6 +150,15 @@ func KpackImage(o Options) *unstructured.Unstructured {
 // PhaseBuilding — kpack owns its own queueing/caching. BuildTimeout is enforced
 // by the Image's own spec.build.buildTimeout, not an operator-side clock.
 func ensureBuildpack(ctx context.Context, o Options) (Observation, error) {
+	// bex-api admits an https repository or a GitHub SSH spelling, which
+	// KpackImage fetches as https. Anything else reached the App CR some other
+	// way, and kpack would try it over a transport no build plane allows (plain
+	// http, or SSH with no key): fail the build for good, before creating
+	// anything, and name the forms that build.
+	if !strings.HasPrefix(appv1alpha1.GitHubHTTPSRepo(o.Repo), "https://") {
+		return Observation{Phase: PhaseFailed, Message: kpackSourceRule, FailedStep: clonePhase,
+			Tail: kpackSourceRule, Fault: FaultTenant}, nil
+	}
 	if err := ensureKpackCredentials(ctx, o); err != nil {
 		return Observation{}, fmt.Errorf("build: prepare kpack credentials: %w", err)
 	}
@@ -427,8 +444,10 @@ func ensureKpackGitSecret(ctx context.Context, o Options) (string, error) {
 	// origin. kpack annotates the BasicAuth secret with this origin and presents
 	// it whenever kpack fetches that host; a non-github.com origin would leak the
 	// token to an attacker-controlled server. Reject any origin that is not
-	// exactly github.com when a clone token is present.
-	origin, err := gitHTTPOrigin(o.Repo)
+	// exactly github.com when a clone token is present. The origin is the URL
+	// KpackImage hands kpack, so a GitHub SSH spelling's token attaches to
+	// https://github.com, where kpack fetches it.
+	origin, err := gitHTTPOrigin(appv1alpha1.GitHubHTTPSRepo(o.Repo))
 	if err != nil {
 		return "", err
 	}

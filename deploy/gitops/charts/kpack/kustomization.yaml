@@ -20,6 +20,30 @@ patches:
         path: /spec/template/spec/tolerations
         value:
           - { key: bex.co/platform, operator: Equal, value: "true", effect: NoSchedule }
+  # kpack trusts unknown SSH host keys unless told otherwise (upstream ships
+  # "true", and an unset variable means true as well), and the controller
+  # passes the setting to every build pod. bex gives kpack no SSH key and
+  # fetches every admitted GitHub SSH spelling over HTTPS, so nothing dials SSH
+  # today; "false" means an ssh-auth Secret attached later must bring its own
+  # known_hosts. A strategic merge by env name replaces the vendored value.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: kpack-controller
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: kpack-controller
+      spec:
+        template:
+          spec:
+            containers:
+              - name: controller
+                env:
+                  - name: INSECURE_SSH_TRUST_UNKNOWN_HOSTS
+                    value: "false"
   - target:
       group: apps
       version: v1
