@@ -120,7 +120,7 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 - **A removed `WORKDIR` directory ends exec and file transfer under gVisor as on runc**, with 503 "exec failed to start in this sandbox" (`SANDBOX_UNREACHABLE` on MCP), until the sandbox's next resume, when the runtime makes the directory again, empty. Recorded in [w3-routine/196](../../196.md).
 - **`/home/render` is gone from the checks:** `scripts/verify-sandbox-isolation.sh` asserts `/root`, and both SDK scenarios assert `/root` and the image's `WORKDIR`.
 - **One stale assertion fixed on the way.** The Python replay's "snapshots.create runtime kind refused" looked for a bex code that REST no longer carries on a Render operation (w8-routine/411). It reads the refusal's sentence now, in the wording the parked [w3-routine/m765](../../blocked/m765/README.md) holds for the same line, so that change still applies over this one.
-- **A lost suspend ([w3-routine/194](../../194.md)) was met once**, on a sandbox an exec had resumed 56 s earlier; the same request again went through.
+- **A lost suspend ([w3-routine/194](../../done/194.md)) was met once**, on a sandbox an exec had resumed 56 s earlier; the same request again went through.
 - **Still different from Render, each with its note:** `WORKDIR /` ([w3-routine/195](../../195.md)) and a `WORKDIR` that names a file ([w3-routine/196](../../196.md)). `USER` and the TLS variables are w3-routine/m765.
 
 ## Ship order

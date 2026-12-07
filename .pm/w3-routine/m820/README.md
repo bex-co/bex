@@ -1,0 +1,46 @@
+# w3-routine · m820 — A suspend of a resumed sandbox always suspends: eliminate the OpenSandbox pause/resume generation race
+
+**Worker:** worker3 **Goal:** Every accepted suspend of a previously resumed sandbox (whether from REST, GraphQL, MCP, the CLI, the dashboard, or the idle sweeper) reliably transitions to `suspending` within 2 s and reaches `suspended`, never getting silently swallowed while leaving the sandbox running and metered. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Fix the OpenSandbox controller pause/resume generation race with a carried patch and envtest regression | 45m | — |
+| [t002](t002.md) | Audit bex-api suspend write ordering, idle-sweeper path, and `SUSPENDED` lifecycle event accuracy | 45m | t001 |
+| [t003](t003.md) | Production verification: 20 exec+suspend rounds and 5 dashboard row-menu suspends of a resumed sandbox | 45m | t002 |
+| [t004](t004.md) | Update ADR042 D5 / ADR104 D2, ADR018 (`render-operation-omissions.md`) and `docs/cli-compatibility-checklist.md` | 25m | t003 |
+| [t005](t005.md) | Render parity — sandbox suspend across REST, GraphQL, MCP, CLI, SDKs and dashboard | 20m | t004 |
+| [t006](t006.md) | Simplify | 15m | t005 |
+| [t007](t007.md) | Test coverage | 25m | t005 |
+| [t008](t008.md) | Closeout | 10m | t006, t007 |
+
+Total: **8 tasks, ~3h50m**.
+
+## Definition of done
+
+1. **Automated regression test fails pre-fix and passes post-fix:** an envtest controller test proves that on a running (`Succeed`) resumed sandbox (`spec.pause: false`), a spec write (e.g. `spec.expireTime` renewal) followed immediately by `spec.pause: true` reliably reaches `Paused` without entering spurious `Resuming` or acknowledging the pause generation away (and if backend write ordering changes as well, a backend test pins the write order and failure recovery).
+2. **Lifecycle event accuracy settled:** a `SUSPENDED` lifecycle event is recorded only for a sandbox that actually suspends, or ADR042 D5 / ADR104 D2 explains why the 202-time write stays once the controller cannot swallow an accepted pause.
+3. **Production verification:** after production's pin carries the fix, on one disposable sandbox in `bex-canary` (plan `1c-2g`, terminated afterwards):
+   - 20 consecutive rounds of "`exec` a command on the suspended sandbox, then `POST /v1/sandboxes/{id}/suspend` as soon as it returns" each read `suspending` within 2 s and reach `suspended`, and
+   - 5 suspends from the dashboard's row menu of a resumed sandbox each read `suspending` within 2 s and reach `suspended`.
+4. **Docs and parity ledgers in sync:** ADR042 D5 or ADR104 D2 records the mechanism; the "Suspend from the dashboard" row of `docs/ADR018/render-operation-omissions.md` drops its sentence about `w3-routine/194`; and the SDK v1.11.0 `suspend` row of `docs/cli-compatibility-checklist.md` drops its `w3-routine/194` caveat.
+
+## What triage found (2026-12-07, `/loopx w3-routine`, at `54836e35c2`)
+
+- **Premise holds:**
+  - `lego/backend/internal/sandbox/lifetime.go:204-222` (`beforeSuspend`) still writes `PatchMetadata` and `RenewExpiration` (`spec.expireTime`) right before `lego/backend/internal/sandbox/service.go:2088` sends `Client.Suspend` (`spec.pause: true`), and `service.go:2125` still emits `SUSPENDED` unconditionally on 202.
+  - `deploy/opensandbox/controller.Dockerfile` (pinned at `e95681e791b33b3893033940cbeaa5ab192bf21b`) and its three carried patches (`controller-snapshot-job-namespace.patch`, `controller-terminal-pod-status.patch`, `controller-fast-pause.patch`) do not alter upstream `dispatchPauseResume` treating `spec.pause: false` on a `Succeed` sandbox as `handleResume`, nor `ackPauseWithPhase` acknowledging `latest.Generation` instead of the handled generation.
+  - `docs/ADR018/render-operation-omissions.md:36` and `docs/cli-compatibility-checklist.md:499` still carry the `w3-routine/194` caveat.
+- **Additional production confirmations since filing (2026-12-04):**
+  - `w3-routine/m761` (2026-12-05) hit the lost suspend once on a sandbox resumed 56 s earlier (`spec.pause: true`, `pauseObservedGeneration == generation`, phase `Succeed`, Pod running).
+  - `w8-routine/m783` (2026-12-05) confirmed the idle sweeper hits the exact same race: two consecutive post-resume idle sweeps were lost (recording spurious `Suspended` events while the sandbox stayed `running`) before the next sweep succeeded.
+- **Why promoted:** `w3-routine/194` explicitly estimates ~3h across multiple tasks (controller patch + envtest + backend audit/tests + production rollout and 20+5 verification rounds + ADR/ledger updates), exceeding the ~1h inbox-note limit (8 tasks, ~3h50m).
+
+## Source + Goal linkage
+
+- **Source:** inbox note [w3-routine/194](../done/194.md), filed by `w3-routine/m749` on 2026-12-04 from its production walk (pin `04a6aac342e2`) and promoted 2026-12-07 by `/loopx w3-routine`.
+- **Goal linkage:** Render Sandboxes parity ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR042 § D5](../../../docs/ADR042-sandbox-cluster-substrate.md), [ADR104 § D2](../../../docs/ADR104-sandbox-render-parity.md)) and billing accuracy (preventing silent metering of sandboxes the caller explicitly suspended).
+- **Expected outcome:** Suspending a resumed sandbox through any surface (REST, GraphQL, MCP, CLI, SDKs, dashboard, or idle sweeper) reliably suspends it and stops compute metering instead of failing silently ~50% of the time.
+- **Why now:** Every resume leaves `spec.pause: false` on the BatchSandbox, so any subsequent explicit or idle suspend loses the race roughly half the time in production — confirmed independently by `w3-routine/m749` (3/5 lost), `w3-routine/m761`, and `w8-routine/m783` (2/2 idle sweeps lost).
+- **Render parity task included:** sandbox suspend is a tenant-facing lifecycle verb shared across REST, GraphQL, MCP, CLI, SDKs, and the dashboard.
