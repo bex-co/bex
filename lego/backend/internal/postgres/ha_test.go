@@ -305,7 +305,7 @@ func TestReadReplicaView(t *testing.T) {
 
 func TestFailoverREST(t *testing.T) {
 	svc, cl := newService()
-	seedDatabase(t, cl, "fo-db")
+	seedDatabaseSpec(t, cl, "fo-db", appv1alpha1.DatabaseSpec{Plan: "1c-2g", HighAvailability: true}, false)
 
 	// POST /failover => 202, no body — Render's documented contract.
 	w := serveREST(svc, "POST", "/v1/postgres/fo-db/failover", "")

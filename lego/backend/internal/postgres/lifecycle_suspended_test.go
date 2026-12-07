@@ -37,6 +37,25 @@ import (
 
 func seedLifecycleDB(t *testing.T, cl client.Client, name string, suspended bool) *appv1alpha1.Database {
 	t.Helper()
+	return seedLifecycleDBWithSpec(t, cl, name, appv1alpha1.DatabaseSpec{
+		Name:      "orders",
+		Plan:      "free",
+		Suspended: suspended,
+	})
+}
+
+func seedLifecycleHADB(t *testing.T, cl client.Client, name string, suspended bool) *appv1alpha1.Database {
+	t.Helper()
+	return seedLifecycleDBWithSpec(t, cl, name, appv1alpha1.DatabaseSpec{
+		Name:             "orders",
+		Plan:             "1c-2g",
+		HighAvailability: true,
+		Suspended:        suspended,
+	})
+}
+
+func seedLifecycleDBWithSpec(t *testing.T, cl client.Client, name string, spec appv1alpha1.DatabaseSpec) *appv1alpha1.Database {
+	t.Helper()
 	db := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:       name,
@@ -47,11 +66,7 @@ func seedLifecycleDB(t *testing.T, cl client.Client, name string, suspended bool
 				core.LabelWorkspace: "tea-a",
 			},
 		},
-		Spec: appv1alpha1.DatabaseSpec{
-			Name:      "orders",
-			Plan:      "free",
-			Suspended: suspended,
-		},
+		Spec: spec,
 	}
 	if err := cl.Create(context.Background(), db); err != nil {
 		t.Fatalf("seed database %s: %v", name, err)
@@ -290,7 +305,7 @@ func TestFailoverSuspendedRefusedAcrossSurfaces(t *testing.T) {
 	t.Run("service", func(t *testing.T) {
 		svc, cl := newService()
 		svc.Clock = func() time.Time { return now }
-		seedLifecycleDB(t, cl, "dpg-fo-svc", true)
+		seedLifecycleHADB(t, cl, "dpg-fo-svc", true)
 
 		err := svc.Failover(context.Background(), "dpg-fo-svc")
 		if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "is suspended") {
@@ -302,7 +317,7 @@ func TestFailoverSuspendedRefusedAcrossSurfaces(t *testing.T) {
 	t.Run("REST", func(t *testing.T) {
 		svc, cl := newService()
 		svc.Clock = func() time.Time { return now }
-		seedLifecycleDB(t, cl, "dpg-fo-rest", true)
+		seedLifecycleHADB(t, cl, "dpg-fo-rest", true)
 
 		rec := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-fo-rest/failover", "")
 		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "is suspended") {
@@ -314,7 +329,7 @@ func TestFailoverSuspendedRefusedAcrossSurfaces(t *testing.T) {
 	t.Run("GraphQL", func(t *testing.T) {
 		svc, cl := newService()
 		svc.Clock = func() time.Time { return now }
-		seedLifecycleDB(t, cl, "dpg-fo-gql", true)
+		seedLifecycleHADB(t, cl, "dpg-fo-gql", true)
 
 		schema := newPostgresMutationSchema(t, svc)
 		res := graphql.Do(graphql.Params{
@@ -331,7 +346,7 @@ func TestFailoverSuspendedRefusedAcrossSurfaces(t *testing.T) {
 	t.Run("MCP", func(t *testing.T) {
 		svc, cl := newService()
 		svc.Clock = func() time.Time { return now }
-		seedLifecycleDB(t, cl, "dpg-fo-mcp", true)
+		seedLifecycleHADB(t, cl, "dpg-fo-mcp", true)
 
 		cs := newPostgresMCPClient(t, svc)
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
@@ -351,7 +366,7 @@ func TestFailoverSuspendedRefusedAcrossSurfaces(t *testing.T) {
 	t.Run("running control still stamps failoverAt", func(t *testing.T) {
 		svc, cl := newService()
 		svc.Clock = func() time.Time { return now }
-		seedLifecycleDB(t, cl, "dpg-fo-ok", false)
+		seedLifecycleHADB(t, cl, "dpg-fo-ok", false)
 
 		rec := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-fo-ok/failover", "")
 		if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
@@ -363,6 +378,182 @@ func TestFailoverSuspendedRefusedAcrossSurfaces(t *testing.T) {
 		}
 		if after.Spec.FailoverAt != now.Format(time.RFC3339) {
 			t.Errorf("spec.failoverAt = %q, want %q", after.Spec.FailoverAt, now.Format(time.RFC3339))
+		}
+	})
+}
+
+// TestFailoverNonHARefusedAcrossSurfaces pins w34-routine/030: failing over a
+// Postgres database without spec.highAvailability enabled must fail with 400
+// POSTGRES_HIGH_AVAILABILITY_REQUIRED across service, REST, GraphQL, and MCP
+// without stamping spec.failoverAt, while an HA-enabled database still accepts
+// failover across every surface.
+func TestFailoverNonHARefusedAcrossSurfaces(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+
+	assertUnchanged := func(t *testing.T, cl client.Client, name string) {
+		t.Helper()
+		var after appv1alpha1.Database
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: name}, &after); err != nil {
+			t.Fatalf("get db: %v", err)
+		}
+		if after.Spec.FailoverAt != "" {
+			t.Errorf("spec.failoverAt = %q, want empty", after.Spec.FailoverAt)
+		}
+		if after.Generation != 3 {
+			t.Errorf("generation = %d, want unchanged 3", after.Generation)
+		}
+	}
+
+	t.Run("service", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			plan      string
+			suspended bool
+		}{
+			{"free running", "free", false},
+			{"paid non-HA running", "1c-2g", false},
+			{"free suspended", "free", true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				svc, cl := newService()
+				svc.Clock = func() time.Time { return now }
+				seedLifecycleDBWithSpec(t, cl, "dpg-noha-svc", appv1alpha1.DatabaseSpec{
+					Name:             "orders",
+					Plan:             tc.plan,
+					HighAvailability: false,
+					Suspended:        tc.suspended,
+				})
+
+				err := svc.Failover(context.Background(), "dpg-noha-svc")
+				if !errors.Is(err, core.ErrBadRequest) {
+					t.Fatalf("Failover(non-HA) = %v, want ErrBadRequest", err)
+				}
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != "POSTGRES_HIGH_AVAILABILITY_REQUIRED" {
+					t.Fatalf("Failover(non-HA) coded = %+v, want POSTGRES_HIGH_AVAILABILITY_REQUIRED", coded)
+				}
+				if gotID := coded.Params["postgresId"]; gotID != "dpg-noha-svc" {
+					t.Errorf("coded.Params[postgresId] = %v, want dpg-noha-svc", gotID)
+				}
+				if !strings.Contains(err.Error(), "high availability") {
+					t.Errorf("error = %q, want mention of high availability", err.Error())
+				}
+				assertUnchanged(t, cl, "dpg-noha-svc")
+			})
+		}
+	})
+
+	t.Run("REST", func(t *testing.T) {
+		svc, cl := newService()
+		svc.Clock = func() time.Time { return now }
+		seedLifecycleDB(t, cl, "dpg-noha-rest", false)
+
+		rec := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-noha-rest/failover", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /v1/postgres/dpg-noha-rest/failover => %d body=%s, want 400", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Code    string         `json:"code"`
+			Message string         `json:"message"`
+			Params  map[string]any `json:"params"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode error body %q: %v", rec.Body.String(), err)
+		}
+		if body.Code != "POSTGRES_HIGH_AVAILABILITY_REQUIRED" {
+			t.Errorf("code = %q, want POSTGRES_HIGH_AVAILABILITY_REQUIRED", body.Code)
+		}
+		if !strings.Contains(body.Message, "high availability") {
+			t.Errorf("message = %q, want mention of high availability", body.Message)
+		}
+		if body.Params["postgresId"] != "dpg-noha-rest" {
+			t.Errorf("params.postgresId = %v, want dpg-noha-rest", body.Params["postgresId"])
+		}
+		assertUnchanged(t, cl, "dpg-noha-rest")
+	})
+
+	t.Run("GraphQL", func(t *testing.T) {
+		svc, cl := newService()
+		svc.Clock = func() time.Time { return now }
+		seedLifecycleDB(t, cl, "dpg-noha-gql", false)
+
+		schema := newPostgresMutationSchema(t, svc)
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			RequestString: `mutation { failoverDatabase(id: "dpg-noha-gql") }`,
+			Context:       context.Background(),
+		})
+		if len(res.Errors) != 1 {
+			t.Fatalf("failoverDatabase errors = %+v, want single error", res.Errors)
+		}
+		if !strings.Contains(res.Errors[0].Message, "high availability") {
+			t.Errorf("failoverDatabase message = %q, want mention of high availability", res.Errors[0].Message)
+		}
+		if code, _ := res.Errors[0].Extensions["code"].(string); code != "POSTGRES_HIGH_AVAILABILITY_REQUIRED" {
+			t.Errorf("extensions.code = %q, want POSTGRES_HIGH_AVAILABILITY_REQUIRED", code)
+		}
+		assertUnchanged(t, cl, "dpg-noha-gql")
+	})
+
+	t.Run("MCP", func(t *testing.T) {
+		svc, cl := newService()
+		svc.Clock = func() time.Time { return now }
+		seedLifecycleDB(t, cl, "dpg-noha-mcp", false)
+
+		cs := newPostgresMCPClient(t, svc)
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "failover_postgres",
+			Arguments: map[string]any{"postgresId": "dpg-noha-mcp"},
+		})
+		if err != nil || res == nil || !res.IsError || len(res.Content) == 0 {
+			t.Fatalf("failover_postgres result=%+v err=%v, want tool error", res, err)
+		}
+		text, ok := res.Content[0].(*mcp.TextContent)
+		if !ok || !strings.Contains(text.Text, "high availability") {
+			t.Fatalf("failover_postgres error text = %+v, want message mentioning high availability", res.Content)
+		}
+		assertUnchanged(t, cl, "dpg-noha-mcp")
+	})
+
+	t.Run("HA control still stamps failoverAt across surfaces", func(t *testing.T) {
+		svc, cl := newService()
+		svc.Clock = func() time.Time { return now }
+		seedLifecycleHADB(t, cl, "dpg-ha-rest", false)
+		seedLifecycleHADB(t, cl, "dpg-ha-gql", false)
+		seedLifecycleHADB(t, cl, "dpg-ha-mcp", false)
+
+		rec := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-ha-rest/failover", "")
+		if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+			t.Fatalf("HA REST failover => %d body=%q, want 202 empty", rec.Code, rec.Body.String())
+		}
+
+		schema := newPostgresMutationSchema(t, svc)
+		gqlRes := graphql.Do(graphql.Params{
+			Schema:        schema,
+			RequestString: `mutation { failoverDatabase(id: "dpg-ha-gql") }`,
+			Context:       context.Background(),
+		})
+		if len(gqlRes.Errors) != 0 {
+			t.Fatalf("HA GraphQL failover errors = %+v, want none", gqlRes.Errors)
+		}
+
+		cs := newPostgresMCPClient(t, svc)
+		mcpRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "failover_postgres",
+			Arguments: map[string]any{"postgresId": "dpg-ha-mcp"},
+		})
+		if err != nil || mcpRes == nil || mcpRes.IsError {
+			t.Fatalf("HA MCP failover result=%+v err=%v, want success", mcpRes, err)
+		}
+
+		for _, id := range []string{"dpg-ha-rest", "dpg-ha-gql", "dpg-ha-mcp"} {
+			var after appv1alpha1.Database
+			if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: id}, &after); err != nil {
+				t.Fatalf("get %s: %v", id, err)
+			}
+			if after.Spec.FailoverAt != now.Format(time.RFC3339) {
+				t.Errorf("%s spec.failoverAt = %q, want %q", id, after.Spec.FailoverAt, now.Format(time.RFC3339))
+			}
 		}
 	})
 }

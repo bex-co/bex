@@ -121,9 +121,12 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 
 // Failover requests a CNPG planned switchover (spec.failoverAt = now). The
 // operator reads instanceNames from CNPG status and patches targetPrimary to
-// promote a standby. Only meaningful when highAvailability is enabled; the
-// operator is a no-op if there is no ready standby. Mirrors Render's
-// POST /v1/postgres/{id}/failover → 202 (fire-and-forget intent write).
+// promote a standby. Refuses non-HA databases with 400
+// POSTGRES_HIGH_AVAILABILITY_REQUIRED and suspended databases with 409
+// Conflict without stamping spec.failoverAt; once HA is enabled in spec, the
+// operator consumes spec.failoverAt and is a no-op if no ready standby exists
+// yet. Mirrors Render's POST /v1/postgres/{id}/failover → 202 (fire-and-forget
+// intent write).
 func (s *Service) Failover(ctx context.Context, name string) error {
 	// A failover promotes a standby and drops the current primary's connections
 	// — an availability interruption on a member the tenant marked protected
@@ -135,6 +138,13 @@ func (s *Service) Failover(ctx context.Context, name string) error {
 	}
 	if err := s.requireUnprotected(ctx, d, "fail over"); err != nil {
 		return err
+	}
+	if !d.Spec.HighAvailability {
+		return core.NewBadRequestError(
+			"POSTGRES_HIGH_AVAILABILITY_REQUIRED",
+			fmt.Sprintf("Postgres %q does not have high availability enabled; enable high availability before failing over", name),
+			map[string]any{"postgresId": d.Name},
+		)
 	}
 	if d.Spec.Suspended {
 		return fmt.Errorf("%w: Postgres %q is suspended; resume it before failing over", core.ErrConflict, name)

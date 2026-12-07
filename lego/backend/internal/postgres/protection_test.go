@@ -234,6 +234,8 @@ func TestProtectedDatabaseSettingsAndDataPlaneAreOpenToDevelopers(t *testing.T) 
 
 	t.Run("failover", func(t *testing.T) {
 		db := databaseForProtection("dpg-orders", "orders", true)
+		db.Spec.Plan = "1c-2g"
+		db.Spec.HighAvailability = true
 		svc, _, _ := protectedPostgresService(db)
 		svc.Authz = denyWorkspaceManage{}
 		if err := svc.Failover(ctxAsCaller(), db.Name); err != nil {
