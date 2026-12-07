@@ -1,6 +1,6 @@
 # w33 · m571 — A native build's image export takes less than half its 7 minutes
 
-**Worker:** worker33 **Goal:** the time between a native build command's last line and `==> Build successful 🎉` on a 1.4 GB Node image falls from 7m09s–7m42s to under 3m30s. Each build records which part of its export the time went to, so the cut is chosen from measurements, and pulls and cache hits get no worse. **Status:** todo (t001 done in `9fe2896295`; t002–t005 done 2026-12-06; t006, the production replay, is next)
+**Worker:** worker33 **Goal:** the time between a native build command's last line and `==> Build successful 🎉` on a 1.4 GB Node image falls from 7m09s–7m42s to under 3m30s. Each build records which part of its export the time went to, so the cut is chosen from measurements, and pulls and cache hits get no worse. **Status:** blocked (pin must carry `08e0363fc9`, then t006; t001 done in `9fe2896295`, t002–t005 in `08e0363fc9`)
 
 ## Tasks (in order)
 
@@ -47,7 +47,7 @@ On production, once the pin carries this milestone's commits, for a rebuild of `
   | Before: gzip layers, `gzip -1` archive | 25.5 | 22.2 | 2.8 | 99 | 127 | 2.80 GB |
   | zstd layers, `pigz -1` on every online CPU | 12.8 | 9.8 | 2.8 | 88 | 104 | 2.80 GB |
   | **Chosen: zstd layers, `pigz -p 2 -1`** | 12.8 | 10.0 | 2.3 | 84 | 99 | 2.80 GB |
-  | zstd layers, `zstd -T2 -1` archive (follow-up [w33/017](../017.md)) | 10.1 | 7.4 | 2.4 | 42 | 53 | 2.74 GB |
+  | zstd layers, `zstd -T2 -1` archive (follow-up [w33/017](../../017.md)) | 10.1 | 7.4 | 2.4 | 42 | 53 | 2.74 GB |
   | zstd layers, uncompressed archive | 9.3 | 6.5 | 2.7 | 63 | 75 | 5.26 GB |
 
   The archive solve's own steps for the first and the chosen variant: the save step took 84.2 s and 66.2 s, the copy into the export stage 4.7 s and 6.1 s, and the local export 8.5 s and 9.2 s. A cold `docker pull` of the image (containerd snapshotter, local registry) took 12.4 s and 12.5 s for gzip, and 7.3 s and 7.8 s for zstd; the image went from 867 MB to 809 MB, with the base's 402 MB still gzip. A second build of a changed source restored the chosen variant's caches. Eight steps before the source copy were `CACHED` from the imported layer cache, the archive came back with `==> Downloaded 3.6GB in 9s. Extraction took 43s.`, and `yarn install` took 10 s instead of 54 s.
