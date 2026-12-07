@@ -278,7 +278,7 @@ export function DeployHeader({
         {deploy.image ? (
           <DeployFact
             icon={<Package />}
-            label={t("services.sourceImageLabel")}
+            label={t("deploys.factImage")}
             className={DEPLOY_FACT_FULL_CLASS}
           >
             <DeployImageValue image={deploy.image} imageSha={deploy.imageSha} />

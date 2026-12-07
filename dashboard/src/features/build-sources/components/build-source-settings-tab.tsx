@@ -565,7 +565,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
               <>
                 <div className="space-y-2">
                   <Label htmlFor="bds-settings-image-url">
-                    {t("services.sourceImageLabel")}
+                    {t("services.createImageLabel")}
                   </Label>
                   <Input
                     id="bds-settings-image-url"

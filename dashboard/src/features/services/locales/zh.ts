@@ -2971,12 +2971,9 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Source card description for a repository-backed service",
   },
   "services.sourceImageDescription": {
-    message: "此服务部署的预构建容器镜像。",
-    description: "Source card description for an image-backed service",
-  },
-  "services.sourceImageLabel": {
-    message: "镜像",
-    description: "Source card: container image path field label",
+    message: "你的{type}的镜像源",
+    description:
+      "Settings' Source card description for an image-backed service ({type} = the service-type badge label, e.g. Web Service; Render's Settings > Image > Source help text: 'The image source for your <userFacingType>', without a full stop, w1/234)",
   },
   "services.sourceDialogDescription": {
     message:
@@ -4368,7 +4365,7 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.createImageLabel": {
     message: "镜像 URL",
     description:
-      "Existing Image tab input label in the create form, Settings' Update Source and a new Build Source (Render's 'Image URL', w1/173)",
+      "Image URL label: the Existing Image tab input in the create form, Settings' Update Source and a new Build Source, and a Build Source's Settings input (Render's 'Image URL', w1/173, w1/234)",
   },
   "services.createImagePlaceholder": {
     message: "docker.io/library/nginx:latest",

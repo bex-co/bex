@@ -441,7 +441,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     );
     expect(description).toHaveClass("invisible");
     expect(description).toHaveTextContent(
-      "The prebuilt container image this service deploys.",
+      "The image source for your Web Service",
     );
     expect(fields?.children).toHaveLength(1);
     expect(fields?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2);

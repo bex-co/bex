@@ -77,9 +77,11 @@ import {
 } from "@/features/services/lib/runtime";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import {
+  deriveServiceType,
   isCronType,
   isDockerBuild,
   isStaticSiteType,
+  SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
 
 // 44 px on a phone, where the two share the row.
@@ -172,13 +174,17 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
         <div className="space-y-1.5">
           <CardTitle>{t("services.sourceTitle")}</CardTitle>
           <CardDescription>
-            {t(
-              props.buildSourceId
-                ? "services.sourceBuildSourceDescription"
-                : props.repo
-                  ? "services.sourceRepoDescription"
-                  : "services.sourceImageDescription",
-            )}
+            {props.buildSourceId
+              ? t("services.sourceBuildSourceDescription")
+              : props.repo
+                ? t("services.sourceRepoDescription")
+                : t("services.sourceImageDescription", {
+                    type: t(
+                      SERVICE_TYPE_LABEL[
+                        deriveServiceType(props.serviceType ?? "")
+                      ],
+                    ),
+                  })}
           </CardDescription>
         </div>
         {/* The card's action, top right like every other card's: as a bare
@@ -195,9 +201,7 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
               {t(
                 props.buildSourceId
                   ? "services.sourceBuildSourceLabel"
-                  : props.repo
-                    ? "services.buildDeploySourceLabel"
-                    : "services.sourceImageLabel",
+                  : "services.buildDeploySourceLabel",
               )}
             </dt>
             <dd className="break-all font-mono font-medium">

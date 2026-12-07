@@ -49,10 +49,12 @@ import {
 import { formatRepoLabel } from "@/features/services/lib/repo";
 import { isNativeRuntime, RUNTIME_DEFS } from "@/features/services/lib/runtime";
 import {
+  deriveServiceType,
   isCronType,
   isDockerBuild,
   isStaticSiteType,
   publiclyRoutable,
+  SERVICE_TYPE_LABEL,
   supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import type {
@@ -458,13 +460,15 @@ function SettingsSourceCardSkeleton({
           </CardTitle>
           <CardDescription className="relative w-fit">
             <ReservedText>
-              {t(
-                buildSource
-                  ? "services.sourceBuildSourceDescription"
-                  : repo
-                    ? "services.sourceRepoDescription"
-                    : "services.sourceImageDescription",
-              )}
+              {buildSource
+                ? t("services.sourceBuildSourceDescription")
+                : repo
+                  ? t("services.sourceRepoDescription")
+                  : t("services.sourceImageDescription", {
+                      type: t(
+                        SERVICE_TYPE_LABEL[deriveServiceType(service.type)],
+                      ),
+                    })}
             </ReservedText>
           </CardDescription>
         </div>
@@ -489,9 +493,7 @@ function SettingsSourceCardSkeleton({
                 {t(
                   buildSource
                     ? "services.sourceBuildSourceLabel"
-                    : repo
-                      ? "services.buildDeploySourceLabel"
-                      : "services.sourceImageLabel",
+                    : "services.buildDeploySourceLabel",
                 )}
               </ReservedText>
             </dt>

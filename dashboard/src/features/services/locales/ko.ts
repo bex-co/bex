@@ -3035,12 +3035,9 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Source card description for a repository-backed service",
   },
   "services.sourceImageDescription": {
-    message: "이 서비스가 배포하는 사전 빌드된 컨테이너 이미지입니다.",
-    description: "Source card description for an image-backed service",
-  },
-  "services.sourceImageLabel": {
-    message: "이미지",
-    description: "Source card: container image path field label",
+    message: "{type}의 이미지 소스",
+    description:
+      "Settings' Source card description for an image-backed service ({type} = the service-type badge label, e.g. Web Service; Render's Settings > Image > Source help text: 'The image source for your <userFacingType>', without a full stop, w1/234)",
   },
   "services.sourceDialogDescription": {
     message:
@@ -4479,7 +4476,7 @@ const koServices: Record<string, TranslationEntry> = {
   "services.createImageLabel": {
     message: "이미지 URL",
     description:
-      "Existing Image tab input label in the create form, Settings' Update Source and a new Build Source (Render's 'Image URL', w1/173)",
+      "Image URL label: the Existing Image tab input in the create form, Settings' Update Source and a new Build Source, and a Build Source's Settings input (Render's 'Image URL', w1/173, w1/234)",
   },
   "services.createImagePlaceholder": {
     message: "docker.io/library/nginx:latest",

@@ -96,6 +96,11 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page: label of the fact giving the outcome of the deploy's pre-deploy command",
   },
+  "deploys.factImage": {
+    message: "镜像",
+    description:
+      "Deploy page: label of the fact giving the image the deploy ran",
+  },
   "deploys.preDeployRunning": {
     message: "运行中",
     description:

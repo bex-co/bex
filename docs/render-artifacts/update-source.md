@@ -28,6 +28,14 @@ The 2026-05-11 changelog entry ([Change your service's backing repo or image in 
 | Cron Job (`cron_job`) | Build / Image → Source | Yes | Git Provider, Public Git Repository, Existing Build Source, Existing Image | `updateCronJob` → `build.id` |
 | Static Site (`static_site`) | Build → Source | Yes (omitted on PR previews) | Git Provider, Public Git Repository only (`c !== Wc.static` hides Existing Image; `a = i && !$g(e.env)` hides Existing Build Source) | `updateServer` → `deploy.id` |
 
+### The Settings row
+
+Re-read 2026-12-07 for w1/234 (`index-C1TLYQNg.js`, `rF` and `xk`):
+
+- An image-backed service's section is titled **Image**, a repository-backed one's **Build**. Its first row is **Source**, with the help text "The image source for your `<userFacingType>`", or "The build source for your `<userFacingType>`" when the service is not image-backed. Neither has a full stop. `userFacingType` is the type as Render names it ("Web Service", "Cron Job"). The row shows the image or repository, with **Edit**.
+- Under it, an image-backed service shows a read-only optional **Credential** field: the credential's name, or "No credentials" (`xk`).
+- "The image URL and credential used for your `<userFacingType>`." over an **Image URL** field, a **Credential (Optional)** field and **Edit** opening **Update Image** (`FSe`) is a Workflow service's Deploy section only (`userFacingType: "workflow"`), which bex does not serve.
+
 ### Modal copy, tabs, and permissions
 
 - **Edit button:** disabled only when `updatePermission.hasPermission === false` (`updateServer` / `updateCronJob`), showing `noPermissionMessage` in a tooltip. A suspended service does not disable the button.

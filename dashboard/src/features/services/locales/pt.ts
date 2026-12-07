@@ -3084,12 +3084,9 @@ const ptServices: Record<string, TranslationEntry> = {
     description: "Source card description for a repository-backed service",
   },
   "services.sourceImageDescription": {
-    message: "A imagem de contêiner pré-compilada que este serviço implanta.",
-    description: "Source card description for an image-backed service",
-  },
-  "services.sourceImageLabel": {
-    message: "Imagem",
-    description: "Source card: container image path field label",
+    message: "A origem da imagem do seu {type}",
+    description:
+      "Settings' Source card description for an image-backed service ({type} = the service-type badge label, e.g. Web Service; Render's Settings > Image > Source help text: 'The image source for your <userFacingType>', without a full stop, w1/234)",
   },
   "services.sourceDialogDescription": {
     message:
@@ -4547,7 +4544,7 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.createImageLabel": {
     message: "URL da imagem",
     description:
-      "Existing Image tab input label in the create form, Settings' Update Source and a new Build Source (Render's 'Image URL', w1/173)",
+      "Image URL label: the Existing Image tab input in the create form, Settings' Update Source and a new Build Source, and a Build Source's Settings input (Render's 'Image URL', w1/173, w1/234)",
   },
   "services.createImagePlaceholder": {
     message: "docker.io/library/nginx:latest",

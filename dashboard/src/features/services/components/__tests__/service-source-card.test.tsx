@@ -1,7 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n/init";
+import { extractMessages } from "@/i18n";
+import de from "@/features/services/locales/de";
+import es from "@/features/services/locales/es";
+import ja from "@/features/services/locales/ja";
+import ko from "@/features/services/locales/ko";
+import pt from "@/features/services/locales/pt";
+import ru from "@/features/services/locales/ru";
+import zh from "@/features/services/locales/zh";
 import { ServiceSourceCard } from "@/features/services/components/service-source-card";
+import { SettingsSectionSkeleton } from "@/features/services/components/service-settings-skeleton";
 import type { SourceMutationResult } from "@/features/services/hooks/use-source-mutation";
 
 const navigate = vi.fn();
@@ -1365,5 +1375,140 @@ describe("ServiceSourceCard — build sources", () => {
       screen.getByRole("button", { name: "Copy Build Source ID" }),
     ).toBeInTheDocument();
     expect(screen.getByText("github.com · acme / mono")).toBeInTheDocument();
+  });
+});
+
+// w1/234: an image-backed service's card reads Render's Settings > Image >
+// Source row, a "Source" value under "The image source for your
+// <userFacingType>", in every language the dashboard ships; its loading frame
+// reserves the same words. ("The image URL and credential used for your …"
+// over "Image URL" is Render's Workflow service section, not a service's.)
+describe("ServiceSourceCard — an image-backed service's words (w1/234)", () => {
+  const catalogs = { de, es, ja, ko, pt, ru, zh };
+  const IMAGE = "ghcr.io/acme/app:1.2.3";
+  afterEach(async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+  });
+
+  function renderCard(serviceType: string) {
+    return render(
+      <ServiceSourceCard
+        serviceId="srv-img"
+        serviceType={serviceType}
+        repo={null}
+        branch={null}
+        imagePath={IMAGE}
+        registryCredentialId={null}
+        buildSourceId={null}
+        startCommand={null}
+      />,
+    );
+  }
+
+  /** The card's description and its value's label, as the card shows them. */
+  function words(container: HTMLElement) {
+    return {
+      description: container.querySelector('[data-slot="card-description"]')
+        ?.textContent,
+      label: container.querySelector("dt")?.textContent,
+    };
+  }
+
+  function renderFrame(type: string) {
+    return render(
+      <SettingsSectionSkeleton
+        section="source"
+        service={{ type, repo: null, imagePath: IMAGE }}
+      />,
+    );
+  }
+
+  it.each([
+    ["web_service", "Web Service"],
+    ["private_service", "Private Service"],
+    ["background_worker", "Background Worker"],
+    ["cron_job", "Cron Job"],
+  ])("names a %s by its type, as its frame does", (serviceType, type) => {
+    const { container } = renderCard(serviceType);
+    const ready = words(container);
+    expect(ready).toEqual({
+      description: `The image source for your ${type}`,
+      label: "Source",
+    });
+    expect(screen.getByText(IMAGE, { selector: "dd" })).toBeInTheDocument();
+    expect(words(renderFrame(serviceType).container)).toEqual(ready);
+  });
+
+  it.each([
+    ["en", "Source", "The image source for your Web Service"],
+    ["de", "Quelle", "Die Image-Quelle für deinen Web Service"],
+    ["es", "Origen", "El origen de la imagen de tu Web Service"],
+    ["ja", "ソース", "Web Service のイメージソース"],
+    ["ko", "소스", "Web Service의 이미지 소스"],
+    ["pt", "Origem", "A origem da imagem do seu Web Service"],
+    ["ru", "Источник", "Источник образа, который использует ваш Web Service"],
+    ["zh", "源代码", "你的Web 服务的镜像源"],
+  ])("%s", async (lng, label, description) => {
+    const catalog = catalogs[lng as keyof typeof catalogs];
+    if (catalog) {
+      i18n.addResourceBundle(
+        lng,
+        "translation",
+        extractMessages(catalog),
+        true,
+        true,
+      );
+    }
+    await act(async () => {
+      await i18n.changeLanguage(lng);
+    });
+
+    expect(words(renderCard("web_service").container)).toEqual({
+      description,
+      label,
+    });
+    expect(words(renderFrame("web_service").container)).toEqual({
+      description,
+      label,
+    });
+  });
+
+  it("keeps a repository's and a build source's own words", () => {
+    const repo = render(
+      <ServiceSourceCard
+        serviceId="srv-repo"
+        serviceType="web_service"
+        repo="https://github.com/acme/api"
+        branch="main"
+        imagePath={null}
+        registryCredentialId={null}
+        buildSourceId={null}
+        startCommand={null}
+      />,
+    );
+    expect(words(repo.container)).toEqual({
+      description: "The Git repository and branch this service builds from.",
+      label: "Source",
+    });
+
+    const linked = render(
+      <ServiceSourceCard
+        serviceId="srv-linked"
+        serviceType="web_service"
+        repo={null}
+        branch={null}
+        imagePath={null}
+        registryCredentialId={null}
+        buildSourceId="bds-mono"
+        startCommand="node server.js"
+      />,
+    );
+    expect(words(linked.container)).toEqual({
+      description:
+        "The build source this service deploys. Its build is shared with every service linked to it.",
+      label: "Build source",
+    });
   });
 });

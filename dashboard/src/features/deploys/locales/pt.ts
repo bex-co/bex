@@ -106,6 +106,11 @@ const ptDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page: label of the fact giving the outcome of the deploy's pre-deploy command",
   },
+  "deploys.factImage": {
+    message: "Imagem",
+    description:
+      "Deploy page: label of the fact giving the image the deploy ran",
+  },
   "deploys.preDeployRunning": {
     message: "Em execução",
     description:

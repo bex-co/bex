@@ -111,6 +111,11 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy page: label of the fact giving the outcome of the deploy's pre-deploy command",
   },
+  "deploys.factImage": {
+    message: "Образ",
+    description:
+      "Deploy page: label of the fact giving the image the deploy ran",
+  },
   "deploys.preDeployRunning": {
     message: "Выполняется",
     description:

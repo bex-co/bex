@@ -895,7 +895,9 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     });
     renderTab(<BuildSourceSettingsTab />, imageSource);
 
-    const imageInput = await screen.findByLabelText("Image");
+    // An editable image field reads "Image URL", as Render's image inputs
+    // do, beside the git source's "Repository URL" (w1/234).
+    const imageInput = await screen.findByLabelText("Image URL");
     await user.clear(imageInput);
     await user.type(imageInput, "ghcr.io/acme/nginx:1.28");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
