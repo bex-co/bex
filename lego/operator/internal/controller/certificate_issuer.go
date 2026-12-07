@@ -206,6 +206,91 @@ func (r *AppReconciler) settleCertificateIssuer(ctx context.Context, ing *networ
 	return nil
 }
 
+// certificateInFailureBackoff reports whether cert is unready and has recorded
+// at least one failed issuance attempt (either Issuing=False/Failed on the
+// current generation or failedIssuanceAttempts > 0). An actively in-flight
+// first attempt returns false so manual retries never interrupt it.
+func certificateInFailureBackoff(cert *unstructured.Unstructured) bool {
+	if certificateReady(cert) {
+		return false
+	}
+	if _, failed := certificateIssuanceFailure(cert); failed {
+		return true
+	}
+	attempts, _, _ := unstructured.NestedInt64(cert.Object, "status", "failedIssuanceAttempts")
+	return attempts > 0
+}
+
+// retryStalledCertificates honors manual per-host TLS retry stamps on app
+// (AnnotationCertRetryRequests, w22/m832) for every Secret-bearing TLS entry
+// on ing (serving, redirect, or wildcard Ingress). When a host's TLS Secret is
+// still absent and its owned Certificate sits in failure backoff with a
+// creationTimestamp older than the retry stamp, deleting the Certificate once
+// prompts cert-manager's ingress-shim to create a fresh Certificate immediately
+// instead of waiting out its 1h-32h failure backoff. Because the recreated
+// Certificate has creationTimestamp >= retryAt, subsequent reconciles are a
+// no-op.
+func (r *AppReconciler) retryStalledCertificates(ctx context.Context, app *appv1alpha1.App, ing *networkingv1.Ingress) error {
+	retries := appv1alpha1.CertRetryRequestsOf(app)
+	if len(retries) == 0 || ing.Annotations[certManagerClusterIssuerAnnotation] == "" {
+		return nil
+	}
+	owner := metav1.GetControllerOf(ing)
+	if owner == nil {
+		return nil
+	}
+	for _, entry := range ing.Spec.TLS {
+		if entry.SecretName == "" {
+			continue
+		}
+		retryAt := appv1alpha1.CertRetryForHosts(retries, entry.Hosts)
+		if retryAt.IsZero() {
+			continue
+		}
+		if err := r.retryStalledCertificate(ctx, ing, *owner, entry, retryAt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *AppReconciler) retryStalledCertificate(ctx context.Context, ing *networkingv1.Ingress, owner metav1.OwnerReference, entry networkingv1.IngressTLS, retryAt time.Time) error {
+	cert := &unstructured.Unstructured{}
+	cert.SetGroupVersionKind(certManagerCertificateGVK)
+	if err := r.Get(ctx, client.ObjectKey{Namespace: ing.Namespace, Name: entry.SecretName}, cert); err != nil {
+		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return nil
+		}
+		return fmt.Errorf("read Certificate %s/%s for manual retry: %w", ing.Namespace, entry.SecretName, err)
+	}
+	if !metav1.IsControlledBy(cert, ing) && !takenOver(cert, owner) {
+		return nil
+	}
+	createdAt := cert.GetCreationTimestamp().Time
+	if createdAt.IsZero() || !retryAt.After(createdAt) {
+		return nil
+	}
+	if !certificateInFailureBackoff(cert) {
+		return nil
+	}
+	// Check the uncached TLS Secret only after the cached Certificate checks
+	// confirm a deletion candidate, avoiding an API server Secret Get on every
+	// steady-state reconcile once a retry has settled.
+	issued, err := r.tlsSecretIssued(ctx, ing.Namespace, entry.SecretName)
+	if err != nil {
+		return err
+	}
+	if issued {
+		return nil
+	}
+	logf.FromContext(ctx).Info("retrying stalled TLS certificate on manual verify",
+		"certificate", entry.SecretName, "hosts", entry.Hosts, "requestedAt", retryAt.Format(time.RFC3339))
+	if err := deleteTolerantly(ctx, r.Client, cert); err != nil {
+		return fmt.Errorf("delete stalled Certificate %s/%s for manual retry: %w", ing.Namespace, entry.SecretName, err)
+	}
+	return nil
+}
+
 // takenOver reports whether the operator took cert over for the App that
 // controls its Ingress.
 func takenOver(cert *unstructured.Unstructured, app metav1.OwnerReference) bool {

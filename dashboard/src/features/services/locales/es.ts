@@ -2453,6 +2453,12 @@ const esServices: Record<string, TranslationEntry> = {
     message: "{name} verificado",
     description: "Toast when a re-check finds the domain verified",
   },
+  "services.domainVerifyCertRetrying": {
+    message:
+      "DNS verificado para {name}: reintentando la emisión del certificado TLS.",
+    description:
+      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
+  },
   "services.domainVerifyPending": {
     message:
       "{name} aún no está verificado; puede que el DNS todavía se esté propagando.",

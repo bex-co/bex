@@ -2455,6 +2455,12 @@ const deServices: Record<string, TranslationEntry> = {
     message: "{name} verifiziert",
     description: "Toast when a re-check finds the domain verified",
   },
+  "services.domainVerifyCertRetrying": {
+    message:
+      "DNS für {name} verifiziert — TLS-Zertifikatsausstellung wird erneut versucht.",
+    description:
+      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
+  },
   "services.domainVerifyPending": {
     message:
       "{name} ist noch nicht verifiziert — DNS wird möglicherweise noch verteilt.",

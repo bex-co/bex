@@ -20,7 +20,11 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w21/m618: when a host's certificate moves to the other CA.
@@ -118,5 +122,95 @@ func TestOtherClusterIssuer(t *testing.T) {
 		if got := r.otherClusterIssuer("letsencrypt-prod"); got != "" {
 			t.Errorf("with second issuer %q nothing moves, got %q", r.SecondClusterIssuer, got)
 		}
+	}
+}
+
+func TestCertificateInFailureBackoff(t *testing.T) {
+	makeCert := func(gen int64, status map[string]any) *unstructured.Unstructured {
+		c := &unstructured.Unstructured{Object: map[string]any{"status": status}}
+		c.SetGeneration(gen)
+		return c
+	}
+	for _, tc := range []struct {
+		name string
+		cert *unstructured.Unstructured
+		want bool
+	}{
+		{
+			name: "in-flight first attempt with zero failures",
+			cert: makeCert(1, map[string]any{
+				"conditions": []any{map[string]any{
+					"type": "Issuing", "status": "True", "reason": "Issuing", "observedGeneration": int64(1),
+				}},
+			}),
+			want: false,
+		},
+		{
+			name: "failed attempt in backoff with failedIssuanceAttempts",
+			cert: makeCert(1, map[string]any{
+				"failedIssuanceAttempts": int64(2),
+				"conditions": []any{map[string]any{
+					"type": "Issuing", "status": "False", "reason": "Failed", "observedGeneration": int64(1),
+					"message": "order failed",
+				}},
+			}),
+			want: true,
+		},
+		{
+			name: "failedIssuanceAttempts > 0 without Issuing=False condition",
+			cert: makeCert(1, map[string]any{"failedIssuanceAttempts": int64(1)}),
+			want: true,
+		},
+		{
+			name: "Issuing=False/Failed on current generation without count",
+			cert: makeCert(1, map[string]any{
+				"conditions": []any{map[string]any{
+					"type": "Issuing", "status": "False", "reason": "Failed", "observedGeneration": int64(1),
+				}},
+			}),
+			want: true,
+		},
+		{
+			name: "already Ready certificate never counts as stuck even on renewal failure",
+			cert: makeCert(1, map[string]any{
+				"failedIssuanceAttempts": int64(3),
+				"conditions": []any{
+					map[string]any{"type": "Ready", "status": "True", "observedGeneration": int64(1)},
+					map[string]any{"type": "Issuing", "status": "False", "reason": "Failed", "observedGeneration": int64(1)},
+				},
+			}),
+			want: false,
+		},
+		{
+			name: "stale generation failure with zero failures",
+			cert: makeCert(2, map[string]any{
+				"conditions": []any{map[string]any{
+					"type": "Issuing", "status": "False", "reason": "Failed", "observedGeneration": int64(1),
+				}},
+			}),
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := certificateInFailureBackoff(tc.cert); got != tc.want {
+				t.Fatalf("certificateInFailureBackoff = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGenerationOrDeletionPredicateCertRetry(t *testing.T) {
+	p := generationOrDeletionPredicate{}
+	oldApp := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Generation: 1}}
+	newApp := oldApp.DeepCopy()
+	newApp.Annotations = map[string]string{
+		appv1alpha1.AnnotationCertRetryRequests: `{"app.example.com":"2026-12-07T10:00:00Z"}`,
+	}
+	if !p.Update(event.UpdateEvent{ObjectOld: oldApp, ObjectNew: newApp}) {
+		t.Fatal("cert retry annotation update must wake AppReconciler without a generation bump")
+	}
+	sameApp := newApp.DeepCopy()
+	if p.Update(event.UpdateEvent{ObjectOld: newApp, ObjectNew: sameApp}) {
+		t.Fatal("unchanged cert retry annotation must not wake AppReconciler")
 	}
 }

@@ -1383,6 +1383,9 @@ func (s *Service) VerifyDomain(ctx context.Context, appName, hostname string) (D
 	if !managed {
 		for _, host := range app.Spec.Hosts {
 			if host == hostname {
+				if err := s.requestCertRetryIfStalled(ctx, app, host); err != nil {
+					return DomainView{}, err
+				}
 				return s.domainView(ctx, app, host, s.platformHost(app)), nil
 			}
 		}
@@ -1395,6 +1398,12 @@ func (s *Service) VerifyDomain(ctx context.Context, appName, hostname string) (D
 	if err != nil {
 		return DomainView{}, err
 	}
+	if claim.ClaimState == "verified" {
+		if err := s.requestCertRetryIfStalled(ctx, app, claim.Host); err != nil {
+			return DomainView{}, err
+		}
+		return s.domainClaimView(ctx, app, claim, s.platformHost(app)), nil
+	}
 	// Render's manual Verify is a trigger, not a synchronous verdict: an
 	// unpointed domain returns its fresh unverified view, never a conflict.
 	// The background sweep runs the same check without a caller.
@@ -1403,6 +1412,34 @@ func (s *Service) VerifyDomain(ctx context.Context, appName, hostname string) (D
 		return DomainView{}, err
 	}
 	return s.domainClaimView(ctx, app, claim, s.platformHost(app)), nil
+}
+
+// requestCertRetryIfStalled stamps a cooldown-bounded per-host TLS retry
+// annotation on app and kicks the operator when a DNS-verified custom domain
+// still has no issued TLS Secret and its live traffic DNS (plus wildcard
+// _acme-challenge delegation) currently points at this service (w22/m832).
+// Never stamps when the TLS Secret is already issued (or unreadable), when
+// live DNS does not point at the service, or within the 60s per-host cooldown.
+func (s *Service) requestCertRetryIfStalled(ctx context.Context, app *appv1alpha1.App, host string) error {
+	ready, err := domainCertificateReady(ctx, s.Client, app, s.BaseDomain, host)
+	if err != nil || ready {
+		return nil
+	}
+	if ok, _ := s.diagnoseDomainTraffic(ctx, app, host); !ok {
+		return nil
+	}
+	baseObject := app.DeepCopy()
+	stamped, err := appv1alpha1.StampCertRetryRequest(app, host, s.Now(), appDomains(app))
+	if err != nil || !stamped {
+		return err
+	}
+	if err := s.Client.Patch(ctx, app, client.MergeFrom(baseObject)); err != nil {
+		return err
+	}
+	if s.Kick != nil {
+		s.Kick()
+	}
+	return nil
 }
 
 // checkAndPromoteClaim is the one verification path, shared by the manual

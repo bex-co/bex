@@ -2363,6 +2363,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "{name} 已验证",
     description: "Toast when a re-check finds the domain verified",
   },
+  "services.domainVerifyCertRetrying": {
+    message: "{name} 的 DNS 已验证——正在重试签发 TLS 证书。",
+    description:
+      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
+  },
   "services.domainVerifyPending": {
     message: "{name} 尚未验证——DNS 可能仍在生效中。",
     description: "Toast when a re-check finds the domain still pending",

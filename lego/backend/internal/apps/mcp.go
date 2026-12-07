@@ -1259,7 +1259,7 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "verify_custom_domain",
 		Title:       "Verify custom domain",
-		Description: "Trigger a DNS verification check for a custom domain now (it also runs automatically). If the traffic record points at the service, the domain is promoted into serving intent and returned verified; otherwise it is returned still unverified. Already-verified domains are idempotent.",
+		Description: "Trigger a DNS verification check for a custom domain now (it also runs automatically). If the traffic record points at the service, the domain is promoted into serving intent and returned verified; otherwise it is returned still unverified. For an already-verified domain whose TLS certificate is still pending, triggers a cooldown-bounded (60s) fresh TLS issuance attempt when live DNS points at the service; already-issued domains are idempotent.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in domainArgs) (*mcp.CallToolResult, renderCustomDomain, error) {
 		return customDomainResult(s.VerifyDomain(ctx, in.ServiceID, in.Name))

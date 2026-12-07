@@ -2424,6 +2424,12 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "{name} を検証しました",
     description: "Toast when a re-check finds the domain verified",
   },
+  "services.domainVerifyCertRetrying": {
+    message:
+      "{name} の DNS を検証しました — TLS 証明書の発行を再試行しています。",
+    description:
+      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
+  },
   "services.domainVerifyPending": {
     message:
       "{name} はまだ検証されていません。DNS の反映に時間がかかっている可能性があります。",

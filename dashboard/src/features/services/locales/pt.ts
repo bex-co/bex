@@ -2452,6 +2452,12 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "{name} verificado",
     description: "Toast when a re-check finds the domain verified",
   },
+  "services.domainVerifyCertRetrying": {
+    message:
+      "DNS verificado para {name} — tentando novamente emitir o certificado TLS.",
+    description:
+      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
+  },
   "services.domainVerifyPending": {
     message:
       "{name} ainda não foi verificado — o DNS pode ainda estar se propagando.",

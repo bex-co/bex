@@ -1,19 +1,19 @@
 # w22 · m832 — Make `POST /v1/services/{id}/custom-domains/{id}/verify` (and GraphQL/MCP/UI Re-check) retry stalled TLS certificate issuance
 
-**Worker:** worker22 **Goal:** calling Verify / Re-check on a custom domain whose DNS is already verified but whose TLS certificate is stalled in cert-manager failure backoff triggers a bounded, cooldown-protected fresh certificate issuance attempt instead of returning silently as a no-op, and the dashboard reports accurate certificate-retry feedback. **Status:** todo
+**Worker:** worker22 **Goal:** calling Verify / Re-check on a custom domain whose DNS is already verified but whose TLS certificate is stalled in cert-manager failure backoff triggers a bounded, cooldown-protected fresh certificate issuance attempt instead of returning silently as a no-op, and the dashboard reports accurate certificate-retry feedback. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Stamp a cooldown-bounded per-host TLS retry annotation on `App` in `VerifyDomain` when a verified claim has no issued TLS Secret and live DNS points at the service | 1h30m | — |
-| [t002](t002.md) | Honor the per-host TLS retry annotation in the operator (`ingress_tls.go` / `certificate_issuer.go`) to delete a stuck unissued `Certificate` in failure backoff and trigger immediate re-issuance | 1h30m | t001 |
-| [t003](t003.md) | Update dashboard Re-check feedback (`use-custom-domains.ts` + all 8 locales) to distinguish DNS-verified + cert-pending retry from fully verified domains | 1h | t001 |
-| [t004](t004.md) | Add backend, operator, and dashboard tests for TLS retry + cooldown + issued-cert safety, and update `ADR005` / `ADR018` (`custom-domains.md`) | 1h | t002, t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t001](done/t001.md) | Stamp a cooldown-bounded per-host TLS retry annotation on `App` in `VerifyDomain` when a verified claim has no issued TLS Secret and live DNS points at the service — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Honor the per-host TLS retry annotation in the operator (`ingress_tls.go` / `certificate_issuer.go`) to delete a stuck unissued `Certificate` in failure backoff and trigger immediate re-issuance — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | Update dashboard Re-check feedback (`use-custom-domains.ts` + all 8 locales) to distinguish DNS-verified + cert-pending retry from fully verified domains — **DONE** | 1h | t001 |
+| [t004](done/t004.md) | Add backend, operator, and dashboard tests for TLS retry + cooldown + issued-cert safety, and update `ADR005` / `ADR018` (`custom-domains.md`) — **DONE** | 1h | t002, t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~6h45m**.
 

@@ -277,8 +277,10 @@ export function useCustomDomainMutations(
         });
         await refetch();
         const view = mapRaw(res.data?.verifyCustomDomain ?? null);
-        if (view?.dnsVerified) {
+        if (view?.dnsVerified && view.certificateVerified) {
           toast.success(t("services.domainVerifySuccess", { name }));
+        } else if (view?.dnsVerified) {
+          toast.info(t("services.domainVerifyCertRetrying", { name }));
         } else {
           toast.info(t("services.domainVerifyPending", { name }));
         }

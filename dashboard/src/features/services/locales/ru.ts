@@ -2454,6 +2454,12 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "{name} проверен",
     description: "Toast when a re-check finds the domain verified",
   },
+  "services.domainVerifyCertRetrying": {
+    message:
+      "DNS для {name} проверен — повторная попытка выпуска TLS-сертификата.",
+    description:
+      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
+  },
   "services.domainVerifyPending": {
     message: "{name} ещё не проверен — возможно, DNS всё ещё распространяется.",
     description: "Toast when a re-check finds the domain still pending",

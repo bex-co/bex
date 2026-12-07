@@ -194,9 +194,14 @@ func (p generationOrDeletionPredicate) Update(e event.UpdateEvent) bool {
 	// A resume deploy that failed or was canceled drops its marker, which bumps
 	// no generation: the release it rolled parks again at once (w5/m773).
 	resumeRollingChanged := oldApp != nil && newApp != nil && oldApp.ResumeRolling() != newApp.ResumeRolling()
+	// A manual TLS certificate retry request is an annotation stamp too: wake
+	// the reconciler immediately instead of waiting out the steady-state requeue
+	// (w22/m832).
+	certRetryChanged := e.ObjectNew != nil && e.ObjectOld != nil &&
+		e.ObjectNew.GetAnnotations()[appv1alpha1.AnnotationCertRetryRequests] != e.ObjectOld.GetAnnotations()[appv1alpha1.AnnotationCertRetryRequests]
 	return p.generationDeletionOrFinalizerPredicate.Update(e) ||
 		rotationRequested || scaledSelection || isolationChanged || cancelStamped || keptBuildsChanged || cachePurged ||
-		resumeRollingChanged
+		resumeRollingChanged || certRetryChanged
 }
 
 // labelApp marks the workloads bex creates for an App. It aliases the
@@ -5247,7 +5252,7 @@ func (r *AppReconciler) applyServingIngress(ctx context.Context, app *appv1alpha
 	if !serve {
 		return r.deleteStaleChildren(ctx, ing)
 	}
-	return r.writeAppIngress(ctx, ing, func() error {
+	return r.writeAppIngress(ctx, app, ing, func() error {
 		r.applyIngressRouting(ing, refs)
 		if wildcard {
 			ing.Annotations[traefikRouterPriorityAnnotation] = wildcardRouterPriority
@@ -5448,7 +5453,7 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 		}
 	} else {
 		ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}
-		if err := r.writeAppIngress(ctx, ing, func() error {
+		if err := r.writeAppIngress(ctx, app, ing, func() error {
 			r.applyIngressRouting(ing, middlewareNames)
 			ing.Labels = map[string]string{labelHostRedirectOwner: app.Name}
 			for _, source := range sources {

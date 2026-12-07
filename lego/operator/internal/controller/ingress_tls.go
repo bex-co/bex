@@ -92,9 +92,11 @@ func ingressTLSSecretNames(ing *networkingv1.Ingress) map[string]bool {
 // platform host's old Certificate stops renewing or retrying a rate-limited
 // order (w4/650). Its Secret stays until App deletion sweeps the App's TLS
 // Secrets. A dropped entry's Certificate the operator took over is deleted
-// here too, and each remaining host whose CA cannot issue it moves to the
-// other ClusterIssuer (settleCertificateIssuers).
-func (r *AppReconciler) writeAppIngress(ctx context.Context, ing *networkingv1.Ingress, mutate func() error) error {
+// here too; any host with a newer manual TLS retry request deletes its stuck
+// unissued Certificate once so ingress-shim immediately re-issues it
+// (retryStalledCertificates, w22/m832); and each remaining host whose CA
+// cannot issue it moves to the other ClusterIssuer (settleCertificateIssuers).
+func (r *AppReconciler) writeAppIngress(ctx context.Context, app *appv1alpha1.App, ing *networkingv1.Ingress, mutate func() error) error {
 	taken, err := r.routerKeysElsewhere(ctx, ing)
 	if err != nil {
 		return err
@@ -121,6 +123,9 @@ func (r *AppReconciler) writeAppIngress(ctx context.Context, ing *networkingv1.I
 		if err := r.deleteDroppedCertificate(ctx, ing, name, !shim && r.ClusterIssuer != ""); err != nil {
 			return err
 		}
+	}
+	if err := r.retryStalledCertificates(ctx, app, ing); err != nil {
+		return err
 	}
 	return r.settleCertificateIssuers(ctx, ing)
 }
@@ -201,6 +206,21 @@ func (r *AppReconciler) deleteDroppedCertificate(ctx context.Context, ing *netwo
 	return nil
 }
 
+// tlsSecretIssued reports whether namespace/name exists and holds non-empty
+// tls.crt and tls.key data. Reads through buildPlaneClient because workspace
+// Secrets are absent from the manager's Secret cache.
+func (r *AppReconciler) tlsSecretIssued(ctx context.Context, namespace, name string) (bool, error) {
+	var secret corev1.Secret
+	err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &secret)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read Ingress TLS Secret %s/%s: %w", namespace, name, err)
+	}
+	return len(secret.Data[corev1.TLSCertKey]) > 0 && len(secret.Data[corev1.TLSPrivateKeyKey]) > 0, nil
+}
+
 // prioritizeIngressTLS puts usable certificate references before missing or
 // incomplete ones. Traefik's Kubernetes provider stops collecting certificates
 // at the first broken reference in an Ingress; it retains the certificates it
@@ -218,12 +238,11 @@ func (r *AppReconciler) prioritizeIngressTLS(ctx context.Context, ing *networkin
 			ready = append(ready, entry)
 			continue
 		}
-		var secret corev1.Secret
-		err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Namespace: ing.Namespace, Name: entry.SecretName}, &secret)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("read Ingress TLS Secret %s/%s: %w", ing.Namespace, entry.SecretName, err)
+		issued, err := r.tlsSecretIssued(ctx, ing.Namespace, entry.SecretName)
+		if err != nil {
+			return err
 		}
-		if err == nil && len(secret.Data[corev1.TLSCertKey]) > 0 && len(secret.Data[corev1.TLSPrivateKeyKey]) > 0 {
+		if issued {
 			ready = append(ready, entry)
 		} else {
 			pending = append(pending, entry)

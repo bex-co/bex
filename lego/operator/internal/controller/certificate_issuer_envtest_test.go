@@ -22,6 +22,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -145,4 +146,162 @@ var _ = Describe("Certificate issuer move (w21/m618)", func() {
 			}).Should(BeTrue())
 		})
 	}
+})
+
+// w22/m832 against a real API server: manual TLS retry requests delete stuck
+// unissued Certificates once per timestamp across serving, redirect, and
+// wildcard Ingresses while protecting issued Secrets, in-flight first attempts,
+// and recreated Certificates.
+var _ = Describe("Manual TLS certificate retry (w22/m832)", func() {
+	const namespace = "default"
+
+	createCert := func(ctx SpecContext, owner *metav1.OwnerReference, secret, host, issuer string, failedAttempts int64) *unstructured.Unstructured {
+		cert := &unstructured.Unstructured{}
+		cert.SetGroupVersionKind(certManagerCertificateGVK)
+		cert.SetNamespace(namespace)
+		cert.SetName(secret)
+		if owner != nil {
+			cert.SetOwnerReferences([]metav1.OwnerReference{*owner})
+		}
+		cert.Object["spec"] = map[string]any{
+			"secretName": secret, "dnsNames": []any{host},
+			"issuerRef": map[string]any{"name": issuer, "kind": "ClusterIssuer", "group": "cert-manager.io"},
+		}
+		Expect(k8sClient.Create(ctx, cert)).To(Succeed())
+		status := map[string]any{}
+		if failedAttempts > 0 {
+			status["failedIssuanceAttempts"] = failedAttempts
+			status["lastFailureTime"] = time.Now().UTC().Format(time.RFC3339)
+			status["conditions"] = []any{map[string]any{
+				"type": "Issuing", "status": "False", "reason": "Failed", "observedGeneration": cert.GetGeneration(),
+				"lastTransitionTime": time.Now().UTC().Format(time.RFC3339),
+				"message":            "The certificate request has failed to complete and will be retried",
+			}}
+		} else {
+			status["conditions"] = []any{map[string]any{
+				"type": "Issuing", "status": "True", "reason": "Issuing", "observedGeneration": cert.GetGeneration(),
+				"lastTransitionTime": time.Now().UTC().Format(time.RFC3339),
+				"message":            "Issuing certificate as Secret does not exist",
+			}}
+		}
+		cert.Object["status"] = status
+		Expect(k8sClient.Status().Update(ctx, cert)).To(Succeed())
+		DeferCleanup(func(ctx SpecContext) {
+			_ = k8sClient.Delete(ctx, cert)
+		})
+		return cert
+	}
+
+	readCert := func(ctx SpecContext, secret string) (*unstructured.Unstructured, error) {
+		cert := &unstructured.Unstructured{}
+		cert.SetGroupVersionKind(certManagerCertificateGVK)
+		return cert, k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: secret}, cert)
+	}
+
+	It("deletes stuck Certificates once on serving, redirect, and wildcard Ingresses and preserves safety invariants", func(ctx SpecContext) {
+		const (
+			appName  = "cert-retry-app"
+			platform = "cert-retry-app.onbex.co"
+			serving  = "api.retry.example"
+			inflight = "fresh.retry.example"
+			issued   = "live.retry.example"
+			foreign  = "foreign.retry.example"
+			redirect = "www.retry.example"
+			wildcard = "*.wild.retry.example"
+		)
+		app := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: appName, Namespace: namespace},
+			Spec: appv1alpha1.AppSpec{
+				Image:         "ghcr.io/example/app:v1",
+				Port:          3000,
+				HostRedirects: map[string]string{redirect: serving},
+			},
+		}
+		Expect(k8sClient.Create(ctx, app)).To(Succeed())
+		DeferCleanup(func(ctx SpecContext) {
+			for _, name := range []string{appName, hostRedirectIngressName(appName), wildcardIngressName(appName)} {
+				_ = k8sClient.Delete(ctx, &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}})
+			}
+			_ = k8sClient.Delete(ctx, app)
+		})
+
+		r := &AppReconciler{
+			Client: k8sClient, BuildClient: k8sClient, Scheme: k8sClient.Scheme(),
+			BaseDomain: "onbex.co", ClusterIssuer: "letsencrypt-prod", WildcardClusterIssuer: "letsencrypt-dns01",
+		}
+		hosts := []string{platform, serving, inflight, issued, foreign, redirect, wildcard}
+		Expect(r.reconcileIngress(ctx, app, hosts, appName, 3000, nil)).To(Succeed())
+
+		var servingIng, redirectIng, wildIng networkingv1.Ingress
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: appName}, &servingIng)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: hostRedirectIngressName(appName)}, &redirectIng)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: wildcardIngressName(appName)}, &wildIng)).To(Succeed())
+
+		ingRef := func(ing *networkingv1.Ingress) *metav1.OwnerReference {
+			return metav1.NewControllerRef(ing, networkingv1.SchemeGroupVersion.WithKind("Ingress"))
+		}
+		appRef := metav1.NewControllerRef(app, appv1alpha1.SchemeGroupVersion.WithKind("App"))
+
+		servingSecret := appv1alpha1.TLSSecretName(appName, false, serving)
+		inflightSecret := appv1alpha1.TLSSecretName(appName, false, inflight)
+		issuedSecret := appv1alpha1.TLSSecretName(appName, false, issued)
+		foreignSecret := appv1alpha1.TLSSecretName(appName, false, foreign)
+		redirectSecret := appv1alpha1.TLSSecretName(appName, false, redirect)
+		wildcardSecret := appv1alpha1.TLSSecretName(appName, false, wildcard)
+
+		// Create Certificates: serving (stuck, controlled by Ingress), redirect (stuck,
+		// taken over by App), wildcard (stuck, controlled by wildcard Ingress),
+		// inflight (0 failures), issued (stuck renewal but TLS Secret exists),
+		// and foreign (unowned).
+		servingCert := createCert(ctx, ingRef(&servingIng), servingSecret, serving, "letsencrypt-prod", 2)
+		createCert(ctx, appRef, redirectSecret, redirect, "google-trust-services", 1)
+		createCert(ctx, ingRef(&wildIng), wildcardSecret, wildcard, "letsencrypt-dns01", 3)
+		createCert(ctx, ingRef(&servingIng), inflightSecret, inflight, "letsencrypt-prod", 0)
+		createCert(ctx, ingRef(&servingIng), issuedSecret, issued, "letsencrypt-prod", 2)
+		createCert(ctx, nil, foreignSecret, foreign, "letsencrypt-prod", 2)
+
+		tlsSec := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: issuedSecret, Namespace: namespace},
+			Data:       map[string][]byte{corev1.TLSCertKey: []byte("cert"), corev1.TLSPrivateKeyKey: []byte("key")},
+		}
+		Expect(k8sClient.Create(ctx, tlsSec)).To(Succeed())
+		DeferCleanup(func(ctx SpecContext) { _ = k8sClient.Delete(ctx, tlsSec) })
+
+		// Wait until the wall clock advances past servingCert's 1-second CreationTimestamp
+		// so retryAt is strictly newer than the initial Certificates and <= any Certificate
+		// recreated after deletion.
+		Eventually(func() bool {
+			return time.Now().UTC().Truncate(time.Second).After(servingCert.GetCreationTimestamp().Time)
+		}, 3*time.Second, 50*time.Millisecond).Should(BeTrue())
+		retryAt := time.Now().UTC().Truncate(time.Second)
+
+		for _, h := range []string{serving, inflight, issued, foreign, redirect, wildcard} {
+			stamped, err := appv1alpha1.StampCertRetryRequest(app, h, retryAt, hosts)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stamped).To(BeTrue())
+		}
+		Expect(r.reconcileIngress(ctx, app, hosts, appName, 3000, nil)).To(Succeed())
+
+		By("deleting stuck unissued Certificates on serving, redirect (taken over), and wildcard Ingresses")
+		for _, sec := range []string{servingSecret, redirectSecret, wildcardSecret} {
+			_, err := readCert(ctx, sec)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue(), "expected stuck Certificate %s to be deleted", sec)
+		}
+
+		By("preserving in-flight first attempt, already-issued TLS Secret, and foreign Certificates")
+		_, err := readCert(ctx, inflightSecret)
+		Expect(err).NotTo(HaveOccurred(), "in-flight Certificate with 0 failures must never be deleted")
+		_, err = readCert(ctx, issuedSecret)
+		Expect(err).NotTo(HaveOccurred(), "Certificate with an issued TLS Secret must never be deleted")
+		_, err = readCert(ctx, foreignSecret)
+		Expect(err).NotTo(HaveOccurred(), "foreign Certificate not owned by Ingress/App must never be deleted")
+
+		By("not deleting a recreated Certificate whose creationTimestamp is at or after retryAt")
+		recreated := createCert(ctx, ingRef(&servingIng), servingSecret, serving, "letsencrypt-prod", 1)
+		Expect(recreated.GetCreationTimestamp().Time).To(BeTemporally(">=", retryAt))
+		Expect(r.reconcileIngress(ctx, app, hosts, appName, 3000, nil)).To(Succeed())
+		after, err := readCert(ctx, servingSecret)
+		Expect(err).NotTo(HaveOccurred(), "same retry timestamp must not loop-delete recreated Certificate")
+		Expect(after.GetUID()).To(Equal(recreated.GetUID()))
+	})
 })

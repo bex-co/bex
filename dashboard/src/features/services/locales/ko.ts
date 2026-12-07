@@ -2413,6 +2413,12 @@ const koServices: Record<string, TranslationEntry> = {
     message: "{name} 확인됨",
     description: "Toast when a re-check finds the domain verified",
   },
+  "services.domainVerifyCertRetrying": {
+    message:
+      "{name}의 DNS가 확인되었습니다 — TLS 인증서 발급을 다시 시도합니다.",
+    description:
+      "Toast when a re-check finds DNS verified and retries pending TLS certificate issuance",
+  },
   "services.domainVerifyPending": {
     message:
       "{name} 도메인이 아직 확인되지 않았습니다. DNS가 아직 전파 중일 수 있습니다.",

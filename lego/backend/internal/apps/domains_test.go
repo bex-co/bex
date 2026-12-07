@@ -3635,3 +3635,249 @@ func TestVerificationConflictCrossSurfaceAndRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyDomainStampsCertRetryWithCooldownAndSafetyGuards(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	claims := newMemoryDomainClaimStore()
+	app := managedApp("web", "srv-1")
+	app.Spec.Subdomain = "web"
+	svc, cl := newService(claims, app)
+	svc.BaseDomain = "onbex.co"
+	svc.Clock = func() time.Time { return now }
+	kicks := 0
+	svc.Kick = func() { kicks++ }
+	resolver := &fakeDomainResolver{
+		addrs: map[string][]string{
+			"web.onbex.co":    {"49.12.20.236"},
+			"app.example.com": {"49.12.20.236"},
+		},
+	}
+	svc.DomainTraffic = systemDomainTrafficChecker{resolver: resolver}
+
+	if _, err := svc.AddDomain(ctx, "web", "app.example.com"); err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	// 1. Initial promotion pending -> verified does NOT stamp a manual TLS retry
+	// (the operator will create a fresh Certificate with failedIssuanceAttempts == 0).
+	promoted, err := svc.VerifyDomain(ctx, "web", "app.example.com")
+	if err != nil || promoted.VerificationStatus != "verified" || promoted.CertificateStatus != "pending" {
+		t.Fatalf("initial promotion = %+v err=%v", promoted, err)
+	}
+	if got := appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web")); got != nil {
+		t.Fatalf("initial promotion must not stamp cert retry: %v", got)
+	}
+	if kicks != 1 {
+		t.Fatalf("initial promotion kicks = %d, want 1", kicks)
+	}
+
+	// 2. Verify on verified-DNS + cert-pending with healthy DNS stamps retry and kicks.
+	now = now.Add(2 * time.Minute)
+	view, err := svc.VerifyDomain(ctx, "web", "app.example.com")
+	if err != nil || view.VerificationStatus != "verified" || view.CertificateStatus != "pending" {
+		t.Fatalf("retry verify = %+v err=%v", view, err)
+	}
+	got := appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))
+	if !got["app.example.com"].Equal(now) {
+		t.Fatalf("retry timestamp = %v, want %v", got["app.example.com"], now)
+	}
+	if kicks != 2 {
+		t.Fatalf("post-retry kicks = %d, want 2", kicks)
+	}
+
+	// 3. Repeated call within 60s cooldown is idempotent: no patch, no kick.
+	firstStamp := now
+	now = now.Add(59 * time.Second)
+	if _, err := svc.VerifyDomain(ctx, "web", "app.example.com"); err != nil {
+		t.Fatalf("cooldown verify: %v", err)
+	}
+	got = appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))
+	if !got["app.example.com"].Equal(firstStamp) {
+		t.Fatalf("cooldown bypassed: timestamp moved to %v, want %v", got["app.example.com"], firstStamp)
+	}
+	if kicks != 2 {
+		t.Fatalf("cooldown call kicked operator: kicks = %d, want 2", kicks)
+	}
+
+	// 4. After 60s, if live DNS no longer points here (or has a conflicting AAAA),
+	// Verify must NOT stamp a retry and must NOT demote the verified claim.
+	now = firstStamp.Add(appv1alpha1.CertRetryCooldown)
+	for _, badAddrs := range [][]string{{"198.51.100.99"}, {"49.12.20.236", "2001:db8::1"}} {
+		resolver.addrs["app.example.com"] = badAddrs
+		v, err := svc.VerifyDomain(ctx, "web", "app.example.com")
+		if err != nil || v.VerificationStatus != "verified" {
+			t.Fatalf("unpointed verify(%v) = %+v err=%v, want verified", badAddrs, v, err)
+		}
+		got = appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))
+		if !got["app.example.com"].Equal(firstStamp) {
+			t.Fatalf("unpointed DNS(%v) stamped retry: %v != %v", badAddrs, got["app.example.com"], firstStamp)
+		}
+		if kicks != 2 {
+			t.Fatalf("unpointed DNS(%v) kicked operator: kicks = %d, want 2", badAddrs, kicks)
+		}
+	}
+
+	// 5. Restore healthy DNS after cooldown: Verify advances the stamp and kicks,
+	// pruning any stale host that is no longer on the App.
+	stored := getApp(t, cl, "web")
+	stored.Annotations[appv1alpha1.AnnotationCertRetryRequests] =
+		`{"app.example.com":"` + firstStamp.Format(time.RFC3339) + `","stale.example.com":"2026-12-07T09:00:00Z"}`
+	if err := cl.Update(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	resolver.addrs["app.example.com"] = []string{"49.12.20.236"}
+	if _, err := svc.VerifyDomain(ctx, "web", "app.example.com"); err != nil {
+		t.Fatalf("post-cooldown verify: %v", err)
+	}
+	got = appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))
+	if len(got) != 1 || !got["app.example.com"].Equal(now) {
+		t.Fatalf("post-cooldown stamps = %v, want only app.example.com=%v", got, now)
+	}
+	if kicks != 3 {
+		t.Fatalf("post-cooldown kicks = %d, want 3", kicks)
+	}
+
+	// 6. Once the TLS Secret is issued, Verify must NOT stamp a retry even past cooldown.
+	secondStamp := now
+	now = now.Add(2 * time.Minute)
+	secretName := getApp(t, cl, "web").Spec.TLSSecretNameFor("web", "onbex.co", "app.example.com")
+	if err := cl.Create(ctx, tlsSecret("default", secretName)); err != nil {
+		t.Fatal(err)
+	}
+	issuedView, err := svc.VerifyDomain(ctx, "web", "app.example.com")
+	if err != nil || issuedView.CertificateStatus != "verified" || issuedView.ServerStatus != "active" {
+		t.Fatalf("issued verify = %+v err=%v", issuedView, err)
+	}
+	got = appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))
+	if !got["app.example.com"].Equal(secondStamp) {
+		t.Fatalf("issued certificate stamped retry: %v != %v", got["app.example.com"], secondStamp)
+	}
+	if kicks != 3 {
+		t.Fatalf("issued certificate kicked operator: kicks = %d, want 3", kicks)
+	}
+
+	// 7. DomainVerificationWorker never touches verified claims or stamps retries.
+	now = now.Add(2 * time.Minute)
+	worker := &DomainVerificationWorker{Svc: svc}
+	if err := worker.tick(ctx); err != nil {
+		t.Fatalf("worker tick: %v", err)
+	}
+	if kicks != 3 {
+		t.Fatalf("background worker kicked for verified claim: kicks = %d, want 3", kicks)
+	}
+}
+
+func TestVerifyDomainWildcardCertRetryRequiresChallengeDelegation(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 11, 0, 0, 0, time.UTC)
+	claims := newMemoryDomainClaimStore()
+	app := managedApp("web", "srv-1")
+	app.Spec.Subdomain = "web-w1"
+	svc, cl := newService(claims, app)
+	svc.BaseDomain = "onbex.co"
+	svc.ACMEDelegationZone = "acme.bexdns.example"
+	svc.Clock = func() time.Time { return now }
+	kicks := 0
+	svc.Kick = func() { kicks++ }
+	dns := &wildcardDNS{pointed: true, delegated: true}
+	svc.DomainTraffic = dns
+
+	if _, err := svc.AddDomain(ctx, "web", "*.tenants.example.com"); err != nil {
+		t.Fatalf("AddDomain wildcard: %v", err)
+	}
+	if _, err := svc.VerifyDomain(ctx, "web", "*.tenants.example.com"); err != nil {
+		t.Fatalf("promote wildcard: %v", err)
+	}
+	kicksBefore := kicks
+
+	// Missing _acme-challenge delegation blocks manual TLS retry.
+	now = now.Add(2 * time.Minute)
+	dns.delegated = false
+	if _, err := svc.VerifyDomain(ctx, "web", "*.tenants.example.com"); err != nil {
+		t.Fatalf("undelegated wildcard retry: %v", err)
+	}
+	if got := appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web")); got != nil {
+		t.Fatalf("wildcard without delegation must not stamp retry: %v", got)
+	}
+	if kicks != kicksBefore {
+		t.Fatalf("undelegated wildcard kicked operator")
+	}
+
+	// Restoring delegation allows manual TLS retry stamp.
+	dns.delegated = true
+	if _, err := svc.VerifyDomain(ctx, "web", "*.tenants.example.com"); err != nil {
+		t.Fatalf("delegated wildcard retry: %v", err)
+	}
+	got := appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))
+	if !got["*.tenants.example.com"].Equal(now) {
+		t.Fatalf("wildcard retry stamp = %v, want %v", got["*.tenants.example.com"], now)
+	}
+	if kicks != kicksBefore+1 {
+		t.Fatalf("wildcard retry kicks = %d, want %d", kicks, kicksBefore+1)
+	}
+}
+
+func TestVerifyDomainCertRetryCrossSurfaceParity(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	claims := newMemoryDomainClaimStore()
+	app := managedApp("web", "srv-1")
+	svc, cl := newService(claims, app)
+	svc.BaseDomain = "onbex.co"
+	svc.Clock = func() time.Time { return now }
+
+	if _, err := svc.AddDomain(ctx, "web", "api.example.com"); err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	if _, err := svc.VerifyDomain(ctx, "web", "api.example.com"); err != nil {
+		t.Fatalf("promote: %v", err)
+	}
+
+	// 1. REST POST /v1/services/{id}/custom-domains/{id}/verify returns 202 empty body and stamps retry.
+	now = now.Add(2 * time.Minute)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services/web/custom-domains/api.example.com/verify", nil))
+	if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+		t.Fatalf("REST verify = %d %q, want 202 empty body", rec.Code, rec.Body)
+	}
+	if got := appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))["api.example.com"]; !got.Equal(now) {
+		t.Fatalf("REST verify retry stamp = %v, want %v", got, now)
+	}
+
+	// 2. GraphQL verifyCustomDomain advances retry stamp past cooldown and returns fresh view.
+	now = now.Add(appv1alpha1.CertRetryCooldown)
+	gqlSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlRes := graphql.Do(graphql.Params{Schema: gqlSchema, Context: ctx, RequestString: `mutation {
+		verifyCustomDomain(id: "web", name: "api.example.com") { verificationStatus certificateStatus }
+	}`})
+	if len(gqlRes.Errors) != 0 {
+		t.Fatalf("GraphQL verifyCustomDomain: %v", gqlRes.Errors)
+	}
+	gqlView := gqlRes.Data.(map[string]any)["verifyCustomDomain"].(map[string]any)
+	if gqlView["verificationStatus"] != "verified" || gqlView["certificateStatus"] != "pending" {
+		t.Fatalf("GraphQL view = %v, want verified/pending", gqlView)
+	}
+	if got := appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))["api.example.com"]; !got.Equal(now) {
+		t.Fatalf("GraphQL verify retry stamp = %v, want %v", got, now)
+	}
+
+	// 3. MCP verify_custom_domain advances retry stamp past cooldown and returns fresh view.
+	now = now.Add(appv1alpha1.CertRetryCooldown)
+	call, cleanup := appsMCPClient(t, svc)
+	defer cleanup()
+	mcpView := call("verify_custom_domain", map[string]any{"serviceId": "web", "name": "api.example.com"})
+	if mcpView["verificationStatus"] != "verified" || mcpView["certificateStatus"] != "pending" {
+		t.Fatalf("MCP view = %v, want verified/pending", mcpView)
+	}
+	if got := appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))["api.example.com"]; !got.Equal(now) {
+		t.Fatalf("MCP verify retry stamp = %v, want %v", got, now)
+	}
+}
