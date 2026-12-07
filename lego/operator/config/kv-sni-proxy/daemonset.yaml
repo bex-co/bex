@@ -28,6 +28,8 @@ spec:
       # pod (runAsNonRoot is also restated at the pod level for the CI guard).
       securityContext:
         runAsNonRoot: true
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       nodeSelector:
@@ -91,6 +93,14 @@ spec:
             # waits for a draining pod.
             - name: BEX_KV_PROXY_DRAIN_SECONDS
               value: "3600"
+            # Platform multi-SAN TLS certificate covering <region>-keyvalue.<BEX_KV_DOMAIN>
+            # across Render's five regions (w22/m822, ADR021 § 3). Mounted optional so the
+            # proxy starts cleanly and keeps per-store SNI passthrough serving while the
+            # Secret issues; hot-reloaded on renewal without restarting pods.
+            - name: BEX_KV_PROXY_TLS_CERT_FILE
+              value: /var/run/bex-kv-regional-tls/tls.crt
+            - name: BEX_KV_PROXY_TLS_KEY_FILE
+              value: /var/run/bex-kv-regional-tls/tls.key
           readinessProbe:
             httpGet: { path: /metrics, port: metrics }
             initialDelaySeconds: 2
@@ -110,3 +120,13 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+          volumeMounts:
+            - name: regional-tls
+              mountPath: /var/run/bex-kv-regional-tls
+              readOnly: true
+      volumes:
+        - name: regional-tls
+          secret:
+            secretName: bex-kv-regional-tls
+            optional: true
+            defaultMode: 0440

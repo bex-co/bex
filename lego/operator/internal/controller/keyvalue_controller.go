@@ -348,6 +348,13 @@ func keyValueConnectionSecretData(kv *appv1alpha1.KeyValue, password, internalHo
 	}
 	if public {
 		external := fmt.Sprintf("%s.%s", kv.Name, domain)
+		if user == kv.Name {
+			region := regionOf(kv)
+			if !slices.Contains(renderRegions, region) {
+				region = defaultRegion
+			}
+			external = fmt.Sprintf("%s-keyvalue.%s", region, domain)
+		}
 		data["externalUri"] = fmt.Appendf(nil, "rediss://%s:%s@%s:%d", user, password, external, kvPort)
 	}
 	return data

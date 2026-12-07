@@ -83,6 +83,12 @@ const (
 	// bex_kv_proxy_connections_rejected_total. It is the customer's own rule,
 	// not a cap, so the shedding alert leaves it out.
 	rejectAllowList = "allowlist"
+
+	// Platform multi-SAN TLS cert/key for regional endpoints
+	// (<region>-keyvalue.<BEX_KV_DOMAIN>) and optional upstream CA bundle.
+	tlsCertFileEnv    = "BEX_KV_PROXY_TLS_CERT_FILE"
+	tlsKeyFileEnv     = "BEX_KV_PROXY_TLS_KEY_FILE"
+	upstreamCAFileEnv = "BEX_KV_PROXY_UPSTREAM_CA_FILE"
 )
 
 var scheme = runtime.NewScheme()
@@ -95,6 +101,8 @@ func init() { utilruntime.Must(sniproxy.AddToScheme(scheme)) }
 
 type kvRoute struct {
 	ResourceID string
+	ServerName string
+	Region     string
 	Backend    string
 	// Refusal is the same Service's allow-list refusal port (w8/m562).
 	Refusal string
@@ -106,10 +114,12 @@ type kvRoute struct {
 }
 
 type kvRouter struct {
-	mu      sync.RWMutex
-	domain  string
-	table   map[string]kvRoute
-	invalid map[string]bool
+	mu       sync.RWMutex
+	domain   string
+	table    map[string]kvRoute
+	private  map[string]string // store name -> effective Render region (for allowlist refusal on regional edge)
+	invalid  map[string]bool
+	regional *regionalTLSConfig
 }
 
 func newRouter(domain string) *kvRouter {
@@ -119,14 +129,28 @@ func newRouter(domain string) *kvRouter {
 	return &kvRouter{
 		domain:  strings.ToLower(strings.TrimSuffix(domain, ".")),
 		table:   map[string]kvRoute{},
+		private: map[string]string{},
 		invalid: map[string]bool{},
 	}
 }
 
 func (r *kvRouter) set(kv *sniproxy.KeyValue) error {
-	expectedHost := kv.Name + "." + r.domain
-	if !kv.Spec.Public || r.domain == "" || !strings.EqualFold(kv.Status.ExternalHost, expectedHost) {
+	if r.domain == "" {
 		r.delete(kv.Name)
+		return nil
+	}
+	region := effectiveRenderRegion(kv.Annotations)
+	expectedHost := kv.Name + "." + r.domain
+	if !kv.Spec.Public || !strings.EqualFold(kv.Status.ExternalHost, expectedHost) {
+		r.mu.Lock()
+		delete(r.table, kv.Name)
+		delete(r.invalid, kv.Name)
+		if !kv.Spec.Public {
+			r.private[kv.Name] = region
+		} else {
+			delete(r.private, kv.Name)
+		}
+		r.mu.Unlock()
 		return nil
 	}
 	// Backend is the KeyValue's ClusterIP Service: its A record is the stable
@@ -135,6 +159,8 @@ func (r *kvRouter) set(kv *sniproxy.KeyValue) error {
 	service := fmt.Sprintf("%s.%s.svc.cluster.local", kv.Name, kv.Namespace)
 	route := kvRoute{
 		ResourceID: kv.Name,
+		ServerName: strings.ToLower(expectedHost),
+		Region:     region,
 		Backend:    service + ":6380",
 		Refusal:    fmt.Sprintf("%s:%d", service, allowListRefusalPort),
 		Route:      kv.Namespace + "/" + kv.Name,
@@ -145,6 +171,7 @@ func (r *kvRouter) set(kv *sniproxy.KeyValue) error {
 	if err != nil {
 		r.mu.Lock()
 		delete(r.table, kv.Name)
+		delete(r.private, kv.Name)
 		r.invalid[kv.Name] = true
 		r.mu.Unlock()
 		return err
@@ -152,6 +179,7 @@ func (r *kvRouter) set(kv *sniproxy.KeyValue) error {
 	route.Allow = allow
 	r.mu.Lock()
 	r.table[kv.Name] = route
+	delete(r.private, kv.Name)
 	delete(r.invalid, kv.Name)
 	r.mu.Unlock()
 	return nil
@@ -160,6 +188,7 @@ func (r *kvRouter) set(kv *sniproxy.KeyValue) error {
 func (r *kvRouter) delete(name string) {
 	r.mu.Lock()
 	delete(r.table, name)
+	delete(r.private, name)
 	delete(r.invalid, name)
 	r.mu.Unlock()
 }
@@ -200,6 +229,32 @@ func (r *kvRouter) resolve(sni string, source netip.Addr) (kvRoute, admission) {
 		return route, refused
 	}
 	return route, admitted
+}
+
+func (r *kvRouter) resolveRegional(username, requestedRegion string, source netip.Addr) (kvRoute, admission) {
+	if username == "" {
+		return kvRoute{}, unrouted
+	}
+	r.mu.RLock()
+	route, ok := r.table[username]
+	privRegion, isPriv := r.private[username]
+	r.mu.RUnlock()
+	if ok {
+		if requestedRegion != "" && route.Region != requestedRegion {
+			return kvRoute{}, unrouted
+		}
+		if !route.Allow.Admits(source) {
+			return route, refused
+		}
+		return route, admitted
+	}
+	if isPriv {
+		if requestedRegion != "" && privRegion != requestedRegion {
+			return kvRoute{}, unrouted
+		}
+		return kvRoute{ResourceID: username, Region: privRegion}, refused
+	}
+	return kvRoute{}, unrouted
 }
 
 type kvWatcher struct {
@@ -290,6 +345,15 @@ func main() {
 		logger.Error(err, "invalid drain bound")
 		os.Exit(1)
 	}
+	upstreamRootCAs, err := loadUpstreamRootCAs(os.Getenv(upstreamCAFileEnv))
+	if err != nil {
+		logger.Error(err, "invalid upstream CA file")
+		os.Exit(1)
+	}
+	router := newRouter(domain)
+	if certs := newCertReloader(os.Getenv(tlsCertFileEnv), os.Getenv(tlsKeyFileEnv)); certs != nil {
+		router.regional = &regionalTLSConfig{certs: certs, upstreamRootCAs: upstreamRootCAs}
+	}
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"}, LeaderElection: false,
 	})
@@ -300,7 +364,7 @@ func main() {
 	process, err := (&proxy{
 		addr:              env.Or("BEX_KV_PROXY_ADDR", defaultAddr),
 		metricsAddr:       env.Or("BEX_KV_PROXY_METRICS_ADDR", defaultMetricsAddr),
-		router:            newRouter(domain),
+		router:            router,
 		trustedProxyCIDRs: trustedProxyCIDRs,
 		limiter:           limiter,
 		idle:              idleTimeout,
@@ -365,15 +429,30 @@ func handleConn(
 	if _, err := reader.Peek(1); err != nil {
 		return
 	}
-	_ = conn.SetReadDeadline(start.Add(handshakeTimeout))
+	deadline := start.Add(handshakeTimeout)
+	_ = conn.SetReadDeadline(deadline)
 	record, err := sniproxy.ReadTLSRecord(reader, nil)
 	if err != nil {
 		logger.Info("TLS ClientHello read failed", "err", err)
 		return
 	}
 	sni, err := sniproxy.ExtractSNI(record)
-	if err != nil || sni == "" {
+	if err != nil {
 		logger.Info("TLS ClientHello has no usable SNI", "err", err)
+		return
+	}
+	mode, requestedRegion := router.classifySNI(sni, router.regional.available())
+	switch mode {
+	case sniRegional:
+		handleRegionalConn(conn, reader, record, requestedRegion, source, deadline,
+			router, meter, limiter, releaseHandshake, idle, maxLifetime, router.regional, logger)
+		return
+	case sniInvalid:
+		if sni == "" {
+			logger.Info("TLS ClientHello has no usable SNI", "err", err)
+		} else {
+			logger.Info("no allowed route", "sni", sni)
+		}
 		return
 	}
 	route, verdict := router.resolve(sni, source)
@@ -386,7 +465,7 @@ func handleConn(
 		// which ends handshakeTimeout after accept, and takes no route slot.
 		meter.Reject(rejectAllowList)
 		logger.Info("connection refused by the allow list", "resource", route.ResourceID, "source", source.String())
-		refuseAllowList(conn, reader, record, route, start.Add(handshakeTimeout), logger)
+		refuseAllowList(conn, reader, record, route, deadline, logger)
 		return
 	}
 	releaseHandshake()

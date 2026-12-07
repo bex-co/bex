@@ -1,0 +1,26 @@
+# Platform multi-SAN TLS certificate for Render-compatible regional Key Value
+# endpoints (<region>-keyvalue.<BEX_KV_DOMAIN>:6379 across Render's five
+# logical regions, w22/m822, docs/ADR021-keyvalue-management.md § 3).
+# Mounted read-only into bex-kv-sni-proxy only; no tenant private key is ever
+# held by the proxy.
+# In production, letsencrypt-prod issues via HTTP-01 through Traefik using the
+# *.kv.bex.co wildcard DNS. On local clusters, deploy/gitops/overlays/local
+# patches letsencrypt-prod to selfSigned.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: kv-regional-tls
+  namespace: system
+spec:
+  secretName: bex-kv-regional-tls
+  dnsNames:
+    - frankfurt-keyvalue.kv.bex.co
+    - ohio-keyvalue.kv.bex.co
+    - oregon-keyvalue.kv.bex.co
+    - singapore-keyvalue.kv.bex.co
+    - virginia-keyvalue.kv.bex.co
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-prod
+  privateKey:
+    rotationPolicy: Always

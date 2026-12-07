@@ -6,3 +6,4 @@ resources:
   - clusterrolebinding.yaml
   - daemonset.yaml
   - service.yaml
+  - certificate.yaml
