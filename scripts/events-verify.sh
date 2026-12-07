@@ -139,8 +139,9 @@ jwt_file="$bindir/sa-token"
 kubectl -n "$SYS_NS" create token bex-api --duration=1h > "$jwt_file"
 
 HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
-TOKEN="$({ curl -s -X POST "http://$HYDRA_PUBLIC/oauth2/token" \
-  -d "grant_type=client_credentials&client_id=bex-bootstrap&client_secret=$BEX_BOOTSTRAP_CLIENT_SECRET" || true; } \
+# shellcheck source=scripts/lib/curl-auth.sh
+. scripts/lib/curl-auth.sh
+TOKEN="$({ bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" || true; } \
   | jq -r '.access_token // empty')"
 [ -n "$TOKEN" ] || fail "no access_token for the bootstrap client"
 # The caller's identity — what the feed must name as the actor of every action.
@@ -185,9 +186,9 @@ start_api "BEX_CP_DB_URI=$DB_URI" "BEX_CP_ADDR=:18092" "BEX_CP_TOKEN=$CP_TOKEN" 
 
 # request METHOD PATH BODY -> LAST_CODE + LAST_BODY (public API, bearer-gated)
 request() {
-  local args=(-s -w '\n%{http_code}' -X "$1" "http://$API$2" -H "Authorization: Bearer $TOKEN")
+  local args=(-s -w '\n%{http_code}' -X "$1" "http://$API$2")
   [ -n "${3:-}" ] && args+=(-H 'Content-Type: application/json' -d "$3")
-  local out; out="$(curl "${args[@]}")"
+  local out; out="$(bex_curl_bearer TOKEN "${args[@]}")"
   LAST_CODE="${out##*$'\n'}"; LAST_BODY="${out%$'\n'*}"
 }
 expect() { [ "$LAST_CODE" = "$1" ] || fail "$2: got $LAST_CODE want $1 (body: $LAST_BODY)"; }
@@ -364,7 +365,7 @@ pass "cursor: limit=2 walks all $total events, no duplicates, no gaps, same orde
 echo "$FEED" | grep -q "$PLANTED" && fail "REST feed leaked the env-var VALUE"
 echo "$FEED" | grep -q "DB_PASSWORD" && info "note: the env-var KEY appears in the feed (values are what must never appear)"
 gqlq="{\"query\":\"{ serviceEvents(serviceId: \\\"$SVC\\\", startTime: \\\"$SINCE\\\", limit: 100) { id type timestamp details { deployId deployStatus actor triggeredByUser reasonCode fromCount toCount branchFrom branchTo commitId commitUrl } } }\"}"
-gql="$(curl -s -X POST "http://$API/graphql" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$gqlq")"
+gql="$(bex_curl_bearer TOKEN -s -X POST "http://$API/graphql" -H 'Content-Type: application/json' -d "$gqlq")"
 echo "$gql" | grep -q "$PLANTED" && fail "GraphQL serviceEvents leaked the env-var VALUE"
 echo "$gql" | jq -e '.data.serviceEvents | length > 0' >/dev/null || fail "GraphQL serviceEvents returned nothing: $gql"
 rest_identity="$(echo "$FEED" | jq -r '.[] | [.event.id,.event.type,.event.timestamp] | join("|")')"

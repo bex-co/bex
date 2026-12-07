@@ -12,13 +12,24 @@ export CLOUDFLARE_API_TOKEN=test-token-must-not-appear-in-output
 export HCLOUD_TOKEN=test-hcloud-token-must-not-appear-in-output
 export TEST_CF_STATE="$tmp/records.json"
 export TEST_CF_TRACE="$tmp/cloudflare.trace"
+# Every curl argument goes to the argv trace, and the config a `--config -`
+# call reads from stdin to the config trace: a token belongs only in the second.
+export TEST_CF_ARGV="$tmp/curl.argv"
+export TEST_CF_CONFIG="$tmp/curl.config"
 
 curl() {
   local method=GET
   local payload=""
   local url=""
+  printf '%s\n' "$@" >>"$TEST_CF_ARGV"
   while (($#)); do
     case "$1" in
+      --config)
+        if [[ "$2" == - ]]; then
+          cat >>"$TEST_CF_CONFIG"
+        fi
+        shift 2
+        ;;
       --request)
         method="$2"
         shift 2
@@ -93,6 +104,8 @@ export -f curl
 write_state() {
   printf '%s\n' "$1" >"$TEST_CF_STATE"
   : >"$TEST_CF_TRACE"
+  : >"$TEST_CF_ARGV"
+  : >"$TEST_CF_CONFIG"
 }
 
 assert_contains() {
@@ -102,6 +115,22 @@ assert_contains() {
     echo "expected $file to contain: $needle" >&2
     exit 1
   }
+}
+
+# Both tokens reach curl as a header on stdin (scripts/lib/curl-auth.sh,
+# w3/m472) and never in its argv, where ps shows them to every local process.
+assert_tokens_off_argv() {
+  local mode="$1" token
+  for token in "$CLOUDFLARE_API_TOKEN" "$HCLOUD_TOKEN"; do
+    if grep -Fq -- "$token" "$TEST_CF_ARGV"; then
+      echo "$mode: a token leaked into curl's argv" >&2
+      exit 1
+    fi
+    grep -Fxq -- "header = \"Authorization: Bearer $token\"" "$TEST_CF_CONFIG" || {
+      echo "$mode: a token never reached curl's stdin config" >&2
+      exit 1
+    }
+  done
 }
 
 assert_reconciled_state() {
@@ -140,6 +169,7 @@ if [[ "$output" == *"$CLOUDFLARE_API_TOKEN"* ]] || grep -Fq "$CLOUDFLARE_API_TOK
   echo 'Cloudflare API token leaked into test output' >&2
   exit 1
 fi
+assert_tokens_off_argv 'check mode'
 
 assert_check_fails proxied '[
   {"id":"a-proxied","type":"A","name":"ssh.example.test","content":"192.0.2.10","ttl":1,"proxied":true},
@@ -165,6 +195,7 @@ write_state '[
 ]'
 output="$(bash "$reconcile")"
 [[ "$output" == "reconciled Cloudflare SSH DNS host=ssh.example.test addresses=192.0.2.10,2001:db8::10" ]]
+assert_tokens_off_argv 'reconcile mode'
 assert_contains 'PATCH /zones/zone-test/dns_records/a-primary' "$TEST_CF_TRACE"
 assert_contains 'PATCH /zones/zone-test/dns_records/aaaa-primary' "$TEST_CF_TRACE"
 assert_contains 'DELETE /zones/zone-test/dns_records/a-duplicate' "$TEST_CF_TRACE"

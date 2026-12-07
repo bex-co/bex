@@ -97,8 +97,9 @@ wait_http "http://$HYDRA_ADMIN/health/ready"
 
 echo "==> bootstrap OAuth2 client"
 HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
-TOKEN="$({ curl -s -X POST "http://$HYDRA_PUBLIC/oauth2/token" \
-  -d "grant_type=client_credentials&client_id=bex-bootstrap&client_secret=$BEX_BOOTSTRAP_CLIENT_SECRET" || true; } \
+# shellcheck source=scripts/lib/curl-auth.sh
+. scripts/lib/curl-auth.sh
+TOKEN="$({ bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" || true; } \
   | jq -r '.access_token // empty')"
 [ -n "$TOKEN" ] || fail "no access_token for the bootstrap client"
 
@@ -113,15 +114,15 @@ API_PID=$!
 wait_http "http://$API/healthz"
 
 request() { # METHOD PATH BODY -> LAST_CODE + LAST_BODY (public API, bearer-gated)
-  local args=(-s -w '\n%{http_code}' -X "$1" "http://$API$2" -H "Authorization: Bearer $TOKEN")
+  local args=(-s -w '\n%{http_code}' -X "$1" "http://$API$2")
   [ -n "${3:-}" ] && args+=(-H 'Content-Type: application/json' -d "$3")
-  local out; out="$(curl "${args[@]}")"
+  local out; out="$(bex_curl_bearer TOKEN "${args[@]}")"
   LAST_CODE="${out##*$'\n'}"; LAST_BODY="${out%$'\n'*}"
 }
 expect() { [ "$LAST_CODE" = "$1" ] || fail "$2: got $LAST_CODE want $1 (body: $LAST_BODY)"; }
 gql() { # QUERY -> LAST_BODY (parsed .data)
   local q; q="$(jq -n --arg q "$1" '{query:$q}')"
-  LAST_BODY="$(curl -s -X POST "http://$API/graphql" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$q")"
+  LAST_BODY="$(bex_curl_bearer TOKEN -s -X POST "http://$API/graphql" -H 'Content-Type: application/json' -d "$q")"
 }
 
 # --- create three store-managed services in one workspace --------------------
@@ -238,7 +239,9 @@ func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func main() {
-	url, token, projectID, stagingID := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
+	// The bearer comes from the environment, not argv, where ps would show it.
+	url, projectID, stagingID := os.Args[1], os.Args[2], os.Args[3]
+	token := os.Getenv("MCPCHECK_TOKEN")
 	ctx := context.Background()
 	hc := &http.Client{Transport: bearerRT{token: token, base: http.DefaultTransport}}
 	transport := &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: hc}
@@ -296,7 +299,7 @@ func main() {
 	fmt.Println("OK")
 }
 EOF
-(cd lego/backend && go run "$bindir/mcpcheck.go" "http://$API/mcp" "$TOKEN" "$PROJECT_ID" "$STAGING_ID") \
+(cd lego/backend && MCPCHECK_TOKEN="$TOKEN" go run "$bindir/mcpcheck.go" "http://$API/mcp" "$PROJECT_ID" "$STAGING_ID") \
   | tee "$bindir/mcpcheck.out"
 grep -q '^OK$' "$bindir/mcpcheck.out" || fail "MCP verification did not report OK"
 pass "MCP: list_environments/get_environment/get_project agree with REST/GraphQL"

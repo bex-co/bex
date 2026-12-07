@@ -69,14 +69,15 @@ wait_http "http://$HYDRA_PUBLIC/.well-known/openid-configuration"
 echo "==> seeding bootstrap client"
 HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh | tail -1
 
-# token CLIENT_ID CLIENT_SECRET -> access token (empty on failure)
+# shellcheck source=scripts/lib/curl-auth.sh
+. scripts/lib/curl-auth.sh
+# token_for CLIENT_ID SECRET_VAR_NAME -> access token (empty on failure)
 token_for() {
-  { curl -s -X POST "http://$HYDRA_PUBLIC/oauth2/token" \
-    -d "grant_type=client_credentials&client_id=$1&client_secret=$2" || true; } \
+  { bex_hydra_token_request "$2" "$1" "http://$HYDRA_PUBLIC/oauth2/token" || true; } \
     | yq '.access_token // ""' -
 }
 
-boot_token="$(token_for bex-bootstrap "$BEX_BOOTSTRAP_CLIENT_SECRET")"
+boot_token="$(token_for bex-bootstrap BEX_BOOTSTRAP_CLIENT_SECRET)"
 [ -n "$boot_token" ] || fail "no access_token for the bootstrap client"
 
 API_PID=""
@@ -96,48 +97,54 @@ stop_api() {
 echo "==> starting bex-api"
 start_api
 
-# request METHOD PATH TOKEN BODY — sets LAST_CODE + LAST_BODY (no subshell, so
-# the globals survive; capturing via $() would lose them).
+# request METHOD PATH TOKEN_VAR_NAME BODY — sets LAST_CODE + LAST_BODY (no
+# subshell, so the globals survive; capturing via $() would lose them). An
+# empty TOKEN_VAR_NAME sends no Authorization header.
 request() {
   local args=(-s -w '\n%{http_code}' -X "$1" "http://$API$2")
-  [ -n "$3" ] && args+=(-H "Authorization: Bearer $3")
   [ -n "$4" ] && args+=(-H 'Content-Type: application/json' -d "$4")
   local out
-  out="$(curl "${args[@]}")"
+  if [ -n "$3" ]; then
+    out="$(bex_curl_bearer "$3" "${args[@]}")"
+  else
+    out="$(curl "${args[@]}")"
+  fi
   LAST_CODE="${out##*$'\n'}"
   LAST_BODY="${out%$'\n'*}"
 }
 
 assert_code() { [ "$LAST_CODE" = "$1" ] || fail "$2: got $LAST_CODE, want $1 (body: $LAST_BODY)"; echo "    ok: $2 ($LAST_CODE)"; }
 
-request GET /v1/services "$boot_token" "";                       assert_code 200 "bootstrap token authenticates REST"
-request POST /graphql "$boot_token" '{"query":"{ services { id } }"}'; assert_code 200 "bootstrap token authenticates GraphQL"
-request GET /v1/services "definitely-garbage" "";                assert_code 401 "garbage token rejected"
+request GET /v1/services boot_token "";                          assert_code 200 "bootstrap token authenticates REST"
+request POST /graphql boot_token '{"query":"{ services { id } }"}';    assert_code 200 "bootstrap token authenticates GraphQL"
+# shellcheck disable=SC2034 # request reads it by name
+garbage_token=definitely-garbage
+request GET /v1/services garbage_token "";                       assert_code 401 "garbage token rejected"
 request GET /v1/services "" "";                                  assert_code 401 "missing credentials rejected"
 
 echo "==> minting an API key via the API"
-request POST /v1/api-keys "$boot_token" '{"name":"e2e-agent"}'
+request POST /v1/api-keys boot_token '{"name":"e2e-agent"}'
 assert_code 201 "create api key"
 key_id="$(printf '%s' "$LAST_BODY" | yq '.id' -)"
 key_secret="$(printf '%s' "$LAST_BODY" | yq '.secret' -)"
 [ -n "$key_id" ] && [ -n "$key_secret" ] && [ "$key_id" != "null" ] || fail "create returned no id/secret"
 
-key_token="$(token_for "$key_id" "$key_secret")"
+key_token="$(token_for "$key_id" key_secret)"
 [ -n "$key_token" ] || fail "no access_token for the minted key"
-request GET /v1/services "$key_token" "";                        assert_code 200 "minted key's token authenticates REST"
+request GET /v1/services key_token "";                           assert_code 200 "minted key's token authenticates REST"
 
 # A machine caller owns no key, so its own list is empty (w9/m539); the
 # workspace-wide view is an Admin's, which the bootstrap is (authorization is
 # still off here, so it is allowed).
-request GET "/v1/api-keys?allMembers=true" "$boot_token" ""
+request GET "/v1/api-keys?allMembers=true" boot_token ""
 assert_code 200 "list api keys"
 printf '%s' "$LAST_BODY" | yq -e ".[] | select(.id == \"$key_id\") | (.secret // \"\") == \"\"" - >/dev/null 2>&1 \
   || fail "list must contain $key_id without its secret"
 echo "    ok: list shows the key, secret omitted"
 
 echo "==> revoking the key"
-request DELETE "/v1/api-keys/$key_id" "$boot_token" "";          assert_code 204 "revoke api key"
-[ -z "$(token_for "$key_id" "$key_secret")" ] || fail "revoked key still mints tokens"
+request DELETE "/v1/api-keys/$key_id" boot_token "";             assert_code 204 "revoke api key"
+[ -z "$(token_for "$key_id" key_secret)" ] || fail "revoked key still mints tokens"
 echo "    ok: revoked key can no longer mint tokens"
 
 # --- act 5: authorization (docs/ADR012-auth.md#authorization) -------------------------
@@ -155,20 +162,21 @@ OPENFGA_URL="http://$OPENFGA" bash scripts/authz-model.sh | tail -1
 stop_api
 start_api "BEX_OPENFGA_URL=http://$OPENFGA" "BEX_OPENFGA_TOKEN=$OPENFGA_PRESHARED_KEY"
 
-request GET /v1/services "$boot_token" "";                       assert_code 200 "authz: seeded bootstrap may read"
-request POST /v1/api-keys "$boot_token" '{"name":"e2e-unauthorized"}'
+request GET /v1/services boot_token "";                          assert_code 200 "authz: seeded bootstrap may read"
+request POST /v1/api-keys boot_token '{"name":"e2e-unauthorized"}'
 assert_code 201 "authz: seeded bootstrap may mint"
 k2_id="$(printf '%s' "$LAST_BODY" | yq '.id' -)"
+# shellcheck disable=SC2034 # token_for reads it by name
 k2_secret="$(printf '%s' "$LAST_BODY" | yq '.secret' -)"
-k2_token="$(token_for "$k2_id" "$k2_secret")"
+k2_token="$(token_for "$k2_id" k2_secret)"
 [ -n "$k2_token" ] || fail "no token for the unauthorized key"
-request GET /v1/services "$k2_token" "";                         assert_code 403 "authz: tuple-less key is forbidden"
-request POST /v1/api-keys "$k2_token" '{"name":"nope"}';         assert_code 403 "authz: tuple-less key may not mint"
+request GET /v1/services k2_token "";                            assert_code 403 "authz: tuple-less key is forbidden"
+request POST /v1/api-keys k2_token '{"name":"nope"}';            assert_code 403 "authz: tuple-less key may not mint"
 
 echo "==> disabling authorization (regression: allow-all)"
 stop_api
 start_api
-request GET /v1/services "$k2_token" "";                         assert_code 200 "no-authz: same key passes again"
-request DELETE "/v1/api-keys/$k2_id" "$boot_token" "";           assert_code 204 "cleanup: revoke the test key"
+request GET /v1/services k2_token "";                            assert_code 200 "no-authz: same key passes again"
+request DELETE "/v1/api-keys/$k2_id" boot_token "";              assert_code 204 "cleanup: revoke the test key"
 
 echo "PASS: bootstrap client + API-key lifecycle + authorization verified end-to-end"

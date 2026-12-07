@@ -92,14 +92,13 @@ cloudflare_request() {
     --show-error
     --fail-with-body
     --request "$method"
-    --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN"
     --header 'Content-Type: application/json'
   )
   if [[ -n "$payload" ]]; then
     args+=(--data "$payload")
   fi
 
-  if ! response="$(curl "${args[@]}" "$api_base$path")"; then
+  if ! response="$(bex_curl_bearer CLOUDFLARE_API_TOKEN "${args[@]}" "$api_base$path")"; then
     echo "Cloudflare API request failed: $method $path" >&2
     return 1
   fi

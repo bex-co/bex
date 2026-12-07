@@ -86,8 +86,9 @@ kubectl -n "$SYS_NS" create token bex-api --duration=1h > "$jwt_file"
 
 echo "==> seeding the bootstrap OAuth2 client + minting an API-key token"
 HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
-token="$({ curl -s -X POST "http://$HYDRA_PUBLIC/oauth2/token" \
-  -d "grant_type=client_credentials&client_id=bex-bootstrap&client_secret=$BEX_BOOTSTRAP_CLIENT_SECRET" || true; } | yq '.access_token // ""' -)"
+# shellcheck source=scripts/lib/curl-auth.sh
+. scripts/lib/curl-auth.sh
+token="$({ bex_hydra_token_request BEX_BOOTSTRAP_CLIENT_SECRET bex-bootstrap "http://$HYDRA_PUBLIC/oauth2/token" || true; } | yq '.access_token // ""' -)"
 [ -n "$token" ] || fail "no access_token for the bootstrap client"
 
 echo "==> starting the operator and bex-api (OpenBao wired, CORS for the dashboard)"
@@ -120,8 +121,8 @@ gql() {
   local body resp
   # strenv keeps the GraphQL query + variables JSON intact (no yq parsing of {}/!/$).
   body="$(_Q="$2" _V="$3" yq -n -o=json '.query = strenv(_Q) | .variables = (strenv(_V) | fromjson)')"
-  resp="$(curl -s -X POST "http://$API/graphql" \
-    -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "$body")"
+  resp="$(bex_curl_bearer token -s -X POST "http://$API/graphql" \
+    -H 'Content-Type: application/json' -d "$body")"
   if [ "$(printf '%s' "$resp" | yq '.errors // [] | length')" != "0" ]; then
     fail "$1: GraphQL errors: $(printf '%s' "$resp" | yq -o=json '.errors' -)"
   fi

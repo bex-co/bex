@@ -305,11 +305,14 @@ jobs:
       - name: Repo artifact guard self-test
         run: bash scripts/repo-artifact-guard.test.sh
       # w3/m472: no production credential in a curl command line, where ps
-      # shows it to every local user; HCLOUD_TOKEN goes to curl on stdin.
-      - name: Production credential argv guard + self-test
+      # shows it to every local user; HCLOUD_TOKEN goes to curl on stdin, and
+      # so do OAuth2 client secrets, the bearers minted from them and
+      # CLOUDFLARE_API_TOKEN (scripts/lib/curl-auth.sh).
+      - name: Production credential argv guard + self-tests
         run: |
           bash scripts/secret-argv-validate.sh
           bash scripts/secret-argv-validate.test.sh
+          bash scripts/curl-auth.test.sh
       # w3/042. Its sibling for a probe that is green but late. Two things are
       # proven on every push rather than only when the daily job runs: every
       # scheduled workflow declares a drift window (a new probe without one
@@ -479,7 +482,7 @@ jobs:
           scripts/dev-env.sh scripts/dev-env.test.sh
           scripts/sandbox-docker-spike.sh scripts/sandbox-docker-spike.test.sh
           scripts/fetch-app-kubeconfig.test.sh
-          scripts/lib/ssh-hostkey.sh scripts/lib/curl-auth.sh scripts/ssh-hostkey.test.sh
+          scripts/lib/ssh-hostkey.sh scripts/lib/curl-auth.sh scripts/curl-auth.test.sh scripts/ssh-hostkey.test.sh
           scripts/secret-argv-validate.sh scripts/secret-argv-validate.test.sh
           scripts/wait-capi-rollout.sh scripts/wait-capi-rollout.test.sh
           scripts/verify-sandbox-isolation-live.sh scripts/verify-sandbox-isolation-live.test.sh

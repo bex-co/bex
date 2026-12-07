@@ -97,11 +97,12 @@ echo "==> seeding the bootstrap OAuth2 client + OpenFGA model"
 HYDRA_ADMIN_URL="http://$HYDRA_ADMIN" bash scripts/auth-bootstrap-client.sh >/dev/null
 OPENFGA_URL="http://$OPENFGA" bash scripts/authz-model.sh >/dev/null
 
-token_for() { # CLIENT_ID CLIENT_SECRET -> access token ("" on failure)
-  { curl -s -X POST "http://$HYDRA_PUBLIC/oauth2/token" \
-    -d "grant_type=client_credentials&client_id=$1&client_secret=$2" || true; } | yq '.access_token // ""' -
+# shellcheck source=scripts/lib/curl-auth.sh
+. scripts/lib/curl-auth.sh
+token_for() { # CLIENT_ID SECRET_VAR_NAME -> access token ("" on failure)
+  { bex_hydra_token_request "$2" "$1" "http://$HYDRA_PUBLIC/oauth2/token" || true; } | yq '.access_token // ""' -
 }
-boot_token="$(token_for bex-bootstrap "$BEX_BOOTSTRAP_CLIENT_SECRET")"
+boot_token="$(token_for bex-bootstrap BEX_BOOTSTRAP_CLIENT_SECRET)"
 [ -n "$boot_token" ] || fail "no access_token for the bootstrap client"
 
 # --- run the operator (materializes Apps -> Deployments) and bex-api on the host.
@@ -121,12 +122,11 @@ echo "==> starting the operator and bex-api (OpenBao wired)"
 start_operator
 start_api "BEX_OPENBAO_URL=http://$BAO" "BEX_OPENBAO_JWT_PATH=$jwt_file"
 
-# request METHOD PATH TOKEN BODY — sets LAST_CODE + LAST_BODY.
+# request METHOD PATH TOKEN_VAR_NAME BODY — sets LAST_CODE + LAST_BODY.
 request() {
   local args=(-s -w '\n%{http_code}' -X "$1" "http://$API$2")
-  [ -n "$3" ] && args+=(-H "Authorization: Bearer $3")
   [ -n "$4" ] && args+=(-H 'Content-Type: application/json' -d "$4")
-  local out; out="$(curl "${args[@]}")"
+  local out; out="$(bex_curl_bearer "$3" "${args[@]}")"
   LAST_CODE="${out##*$'\n'}"; LAST_BODY="${out%$'\n'*}"
 }
 assert_code() { [ "$LAST_CODE" = "$1" ] || fail "$2: got $LAST_CODE, want $1 (body: $LAST_BODY)"; echo "    ok: $2 ($LAST_CODE)"; }
@@ -144,7 +144,7 @@ kubectl -n "$APP_NS" wait --for=condition=Available --timeout=120s deployment/"$
 # --- FLOW 1: positive -----------------------------------------------------------
 echo "==> [1/3] positive: PUT env-vars, confirm in OpenBao, confirm served"
 WANT="verified-$(date +%s)"
-request PUT "/v1/services/$SVC/env-vars" "$boot_token" "[{\"key\":\"WHOAMI_NAME\",\"value\":\"$WANT\"}]"
+request PUT "/v1/services/$SVC/env-vars" boot_token "[{\"key\":\"WHOAMI_NAME\",\"value\":\"$WANT\"}]"
 assert_code 200 "PUT env-vars"
 
 # Present in OpenBao itself (not only the derived k8s Secret): read with a scoped
@@ -184,22 +184,24 @@ stop_api
 start_api "BEX_OPENBAO_URL=http://$BAO" "BEX_OPENBAO_JWT_PATH=$jwt_file" \
   "BEX_OPENFGA_URL=http://$OPENFGA" "BEX_OPENFGA_TOKEN=${OPENFGA_PRESHARED_KEY:-}"
 # The seeded bootstrap identity is admin => may read; mint a fresh key with no tuples.
-request POST /v1/api-keys "$boot_token" '{"name":"secrets-verify-unauthorized"}'
+request POST /v1/api-keys boot_token '{"name":"secrets-verify-unauthorized"}'
 assert_code 201 "authz: bootstrap may mint"
-k_id="$(printf '%s' "$LAST_BODY" | yq '.id' -)"; k_secret="$(printf '%s' "$LAST_BODY" | yq '.secret' -)"
-k_token="$(token_for "$k_id" "$k_secret")"
+k_id="$(printf '%s' "$LAST_BODY" | yq '.id' -)"
+# shellcheck disable=SC2034 # token_for reads it by name
+k_secret="$(printf '%s' "$LAST_BODY" | yq '.secret' -)"
+k_token="$(token_for "$k_id" k_secret)"
 [ -n "$k_token" ] || fail "no token for the unauthorized key"
-request GET "/v1/services/$SVC/env-vars" "$k_token" "";                          assert_code 403 "authz: tuple-less key may not read env-vars"
-request PUT "/v1/services/$SVC/env-vars" "$k_token" '[{"key":"X","value":"y"}]'; assert_code 403 "authz: tuple-less key may not write env-vars"
-request GET "/v1/services/$SVC/env-vars" "$boot_token" "";                       assert_code 200 "authz: admin still may read env-vars"
-request DELETE "/v1/api-keys/$k_id" "$boot_token" "" >/dev/null 2>&1 || true
+request GET "/v1/services/$SVC/env-vars" k_token "";                             assert_code 403 "authz: tuple-less key may not read env-vars"
+request PUT "/v1/services/$SVC/env-vars" k_token '[{"key":"X","value":"y"}]';    assert_code 403 "authz: tuple-less key may not write env-vars"
+request GET "/v1/services/$SVC/env-vars" boot_token "";                          assert_code 200 "authz: admin still may read env-vars"
+request DELETE "/v1/api-keys/$k_id" boot_token "" >/dev/null 2>&1 || true
 
 # --- FLOW 3: unavailable (BEX_OPENBAO_URL unset) -------------------------------
 echo "==> [3/3] unavailable: with no OpenBao wired, env-vars 503; the rest is unchanged"
 stop_api
 start_api # no BEX_OPENBAO_URL
-request GET "/v1/services/$SVC/env-vars" "$boot_token" "";  assert_code 503 "no store: GET env-vars => 503"
-request PUT "/v1/services/$SVC/env-vars" "$boot_token" '[]'; assert_code 503 "no store: PUT env-vars => 503"
-request GET "/v1/services" "$boot_token" "";               assert_code 200 "no store: the rest of the API is unaffected"
+request GET "/v1/services/$SVC/env-vars" boot_token "";     assert_code 503 "no store: GET env-vars => 503"
+request PUT "/v1/services/$SVC/env-vars" boot_token '[]';    assert_code 503 "no store: PUT env-vars => 503"
+request GET "/v1/services" boot_token "";                  assert_code 200 "no store: the rest of the API is unaffected"
 
 echo "PASS: env-vars stored in OpenBao, materialized, served; 403 gated; 503 when unconfigured"

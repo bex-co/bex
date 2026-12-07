@@ -17,29 +17,44 @@ bad() {
 
 # The names, built so no line here expands one.
 hc='HCLOUD''_TOKEN'
+cf='CLOUDFLARE_API''_TOKEN'
 bao='BAO_ROOT''_TOKEN'
 s3='TF_STATE_SECRET''_KEY'
+boot='BEX_BOOTSTRAP_CLIENT''_SECRET'
+mint='bex_hydra_token''_request'
 
 repo="$work/repo"
 mkdir -p "$repo/scripts/lib"
 git -C "$repo" init -q
 git -C "$repo" config user.email test@example.invalid
 git -C "$repo" config user.name test
-# A list without HCLOUD_TOKEN: the gate covers it whether or not it is listed.
-printf '# fixture\n%s production-restore\n%s production-infra # comment\n' "$bao" "$s3" > "$repo/scripts/production-secrets.txt"
-# Clean forms: the helper, a header built elsewhere, the token on stdin, a
-# commented-out example, an unlisted name, a longer name sharing the prefix,
-# and a listed name that is a separate argument, not the flag's.
+# A list without HCLOUD_TOKEN or CLOUDFLARE_API_TOKEN: the gate covers them
+# whether or not they are listed.
+printf '# fixture\n%s production-restore\n%s production-infra # comment\n%s production-deploy\n' \
+  "$bao" "$s3" "$boot" > "$repo/scripts/production-secrets.txt"
+# Clean forms: the helpers, a header built elsewhere, the token on stdin, a
+# request body on stdin, a bearer minted through the helper and sent through
+# it, a commented-out example, an unlisted name (a user token, which w3/m472
+# t003 keeps out of scope), a longer name sharing the prefix, and a listed
+# name that is a separate argument, not the flag's.
 {
   printf 'source scripts/lib/curl-auth.sh\n'
   printf 'bex_curl_bearer %s -sf "https://api.hetzner.cloud/v1/servers"\n' "$hc"
+  printf 'bex_curl_bearer %s -sf "https://api.cloudflare.com/client/v4/zones"\n' "$cf"
   printf 'curl -sf -H "$auth" "https://example.invalid"\n'
   printf 'curl --config - <<< "header = \\"X-Vault-Token: $%s\\""\n' "$bao"
+  printf 'curl -s -X POST "$url" -d @- <<< "grant_type=client_credentials&client_id=x&client_secret=$%s"\n' "$boot"
+  printf 'boot_bearer="$(%s %s bex-bootstrap "$url" | jq -r .access_token)"\n' "$mint" "$boot"
+  printf 'bex_curl_bearer boot_bearer -sf "https://example.invalid"\n'
   printf '# curl -H "Authorization: Bearer $%s" (the old form)\n' "$hc"
   printf 'curl -H "Authorization: Bearer $DEV_ONLY_TOKEN" http://localhost\n'
+  printf 'curl -H "Authorization: Bearer $RENDER_API_KEY" https://api.render.com/v1/services\n'
   printf 'curl -H "Authorization: Bearer ${%s_OTHER}" http://localhost\n' "$hc"
   printf 'env -u %s curl -u user https://x/$%s\n' "$hc" "$hc"
 } > "$repo/scripts/clean.sh"
+# A minted bearer is a listed name only in the file that mints it: another
+# file's variable of the same name is not one.
+printf 'curl -H "Authorization: Bearer $boot_bearer" http://localhost\n' > "$repo/scripts/other.sh"
 # The helper is the one place allowed to build the header, whatever it names.
 printf 'curl -H "Authorization: Bearer $%s" "$@"\n' "$hc" > "$repo/scripts/lib/curl-auth.sh"
 git -C "$repo" add -A
@@ -51,18 +66,19 @@ echo "secret-argv-validate.sh"
 if run; then ok "the clean forms pass"; else bad "the clean forms failed: $(cat "$work/out")"; fi
 if run HEAD; then ok "the clean forms pass at HEAD"; else bad "the clean forms failed at HEAD"; fi
 
-# expect_hit <description> <line>: planting the line fails the gate, which
-# names the file and line; removing it passes again.
+# expect_hit <description> <lines> [<line number>]: planting the lines as
+# line 3 on fails the gate, which names the file and the line (3 unless given);
+# removing them passes again.
 expect_hit() {
-  local description="$1" line="$2"
+  local description="$1" line="$2" want="${3:-3}"
   printf '#!/usr/bin/env bash\nset -e\n%s\n' "$line" > "$repo/scripts/planted.sh"
   git -C "$repo" add scripts/planted.sh
   if run; then
     bad "$description: not refused"
-  elif grep -q "scripts/planted.sh:3:" "$work/out"; then
+  elif grep -q "scripts/planted.sh:$want:" "$work/out"; then
     ok "$description"
   else
-    bad "$description: refused without naming scripts/planted.sh:3"
+    bad "$description: refused without naming scripts/planted.sh:$want"
   fi
   git -C "$repo" rm -qf scripts/planted.sh
 }
@@ -84,6 +100,22 @@ expect_hit "-H at the end of a short-option cluster" \
   "$(printf 'curl -sfH "Authorization: Bearer $%s" https://example.invalid' "$hc")"
 expect_hit "an unquoted expansion" \
   "$(printf 'curl -H Authorization:Bearer$%s https://example.invalid' "$hc")"
+# Request bodies: the pre-fix logs-verify.sh token request, and the other
+# data and form flags.
+expect_hit "a listed name in a -d request body" \
+  "$(printf 'curl -sf -X POST "$url" \\\n  -d "grant_type=client_credentials&client_id=bex-bootstrap&client_secret=$%s"' "$boot")" 4
+expect_hit "a listed name in --data-urlencode" \
+  "$(printf 'curl --data-urlencode "client_secret=$%s" https://example.invalid' "$boot")"
+expect_hit "a listed name in -F" \
+  "$(printf 'curl -F "secret=${%s}" https://example.invalid' "$s3")"
+expect_hit "CLOUDFLARE_API_TOKEN in --header, though no table lists it" \
+  "$(printf 'args=(--header "Authorization: Bearer $%s")' "$cf")"
+# A bearer minted from a listed client secret through the helper is listed in
+# its file, in either order and in the brace-group form the verify scripts use.
+expect_hit "a minted bearer sent in -H" \
+  "$(printf 'T="$(%s %s bex-bootstrap "$url" | jq -r .access_token)"\ncurl -H "Authorization: Bearer $T" "$api"' "$mint" "$boot")" 4
+expect_hit "a minted bearer sent in -H above the mint" \
+  "$(printf 'curl -H "Authorization: Bearer ${T}" "$api"\nT="$({ %s %s bex-bootstrap "$url" || true; } | jq -r .access_token)"' "$mint" "$boot")"
 
 # With a tree-ish, only that commit decides: an uncommitted violation does not
 # fail HEAD, a committed one does even after the working tree is fixed.
@@ -107,4 +139,4 @@ if [ "$fails" -ne 0 ]; then
   echo "$fails check(s) failed" >&2
   exit 1
 fi
-echo "PASS: secret-argv-validate refuses a production credential in a curl header or user argument"
+echo "PASS: secret-argv-validate refuses a production credential in a curl header, user or request body argument"

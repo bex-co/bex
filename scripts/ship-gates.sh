@@ -52,9 +52,10 @@
 #      every fresh CI database applies it (0283 landed below a live 0284, and
 #      the audit log answered 500 until a repair migration, w4/701).
 #  11. A tracked shell script at HEAD passes a production credential in a
-#      curl header or user argument (scripts/secret-argv-validate.sh), where
-#      `ps` shows it to every local user. Blocks: pass it on stdin through
-#      scripts/lib/curl-auth.sh instead (w3/m472).
+#      curl header, user or request body argument
+#      (scripts/secret-argv-validate.sh), where `ps` shows it to every local
+#      user. Blocks: pass it on stdin through scripts/lib/curl-auth.sh instead
+#      (w3/m472).
 #  12. The push changes .pm/ and adds a milestone number another workstream
 #      already uses or leaves an open/blocked task with an id: differing from
 #      its path (scripts/pm-board-validate.py --head HEAD). Blocks before push
