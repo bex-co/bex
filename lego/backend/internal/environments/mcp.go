@@ -169,12 +169,19 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 	}
 	proposed := e
 	if hasUpdate {
+		checkedManage := false
 		if patch.Name != nil {
 			trimmed, err := validateEnvironmentName(*patch.Name)
 			if err != nil {
 				return err
 			}
 			if trimmed != e.Name {
+				if e.ProtectedStatus == ProtectedStatusProtected {
+					checkedManage = true
+					if err := s.authorizeProtectedModify(authCtx, "environments.Update", e); err != nil {
+						return err
+					}
+				}
 				existing, err := s.Store.ListEnvironments(authCtx, e.ProjectID)
 				if err != nil {
 					return store.MapError(err)
@@ -189,8 +196,10 @@ func (s *Service) preflightEnvironmentPatch(ctx context.Context, in updateEnviro
 		status, isolated, allowList := mergeACL(e, patch)
 		if patch.hasACL() {
 			if aclBearing(e) || core.EnvironmentACLBearing(status, isolated, allowList) {
-				if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
-					return err
+				if !checkedManage {
+					if err := s.Authorize(authCtx, core.RelCanManage); err != nil {
+						return err
+					}
 				}
 			}
 			if err := validateACL(status, allowList); err != nil {
