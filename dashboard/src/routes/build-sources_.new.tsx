@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
+import { prefetchCreatePage } from "@/common/lib/create-page-prefetch";
 import { translatedTitleHead } from "@/common/lib/document-head";
 import { CreateBuildSourcePage } from "@/features/build-sources/components/create-build-source-page";
 import { CreateBuildSourceRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
@@ -13,6 +14,7 @@ export const Route = createFileRoute("/build-sources_/new")({
   component: BuildSourcesNewRoutePage,
   pendingComponent: CreateBuildSourceRouteSkeleton,
   beforeLoad: requireAuth(),
+  loader: (args) => prefetchCreatePage(args, { git: true, services: true }),
   validateSearch: parseNewBuildSourceSearch,
   head: ({ match }) => translatedTitleHead("buildSources.createTitle", match),
 });

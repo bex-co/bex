@@ -527,12 +527,14 @@ export function CreateFieldSkeleton({
   label,
   description,
   optional,
+  required,
   children,
 }: {
   descriptionLines?: number;
   label?: string;
   description?: string;
   optional?: boolean;
+  required?: boolean;
   children?: ReactNode;
 }) {
   const control = children ?? (
@@ -547,6 +549,7 @@ export function CreateFieldSkeleton({
           </span>
         }
         optional={optional}
+        required={required}
         description={
           description === undefined ? undefined : (
             <span className="relative block">
@@ -577,6 +580,22 @@ export function CreateFieldSkeleton({
         ))}
       </div>
       <div className="min-w-0 space-y-2">{control}</div>
+    </div>
+  );
+}
+
+/** The collapsed Advanced card, pending: the ready card's box and bar, its
+ *  title laid out inkless under a bar (w1/247). */
+export function CreateAdvancedSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <div className="rounded-lg border">
+      <div className="flex min-h-12 items-center gap-2 px-4 text-base font-semibold">
+        <span className="size-4 shrink-0" />
+        <span className="relative">
+          <ReservedText>{t("common.createAdvanced")}</ReservedText>
+        </span>
+      </div>
     </div>
   );
 }

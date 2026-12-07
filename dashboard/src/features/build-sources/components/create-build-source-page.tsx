@@ -33,7 +33,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { regionLabel } from "@/common/lib/region-label";
 import { isInvalidLabel, isValidLabel } from "@/common/lib/utils/resource-label";
@@ -63,6 +62,7 @@ import {
   deriveServiceType,
 } from "@/features/services/lib/service-type";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
+import { CreateBuildSourceRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
 import { useCreateBuildSource } from "@/features/build-sources/hooks/use-create-build-source";
 import {
   BUILD_SOURCE_REGIONS,
@@ -255,29 +255,23 @@ export function CreateBuildSourcePage({
 
   // Fail-closed capability gate: Viewers/Contributors never see the create form.
   if (!canCreate) {
+    // The server never has the workspace's capabilities: until they are
+    // read, the route's frame, which the form replaces in place (w1/247).
+    if (!capabilitiesLoaded) return <CreateBuildSourceRouteSkeleton />;
     return (
       <DashboardLayout>
         <PageFrame width="standard" header={header}>
           <Card>
             <CardContent className="space-y-4 py-6">
-              {capabilitiesLoaded ? (
-                <>
-                  <p className="text-muted-foreground text-sm" role="status">
-                    {t("buildSources.createPermissionDenied")}
-                  </p>
-                  <Button asChild size="sm" variant="outline">
-                    <Link to="/build-sources">
-                      <ArrowLeft aria-hidden="true" />
-                      {t("buildSources.backToList")}
-                    </Link>
-                  </Button>
-                </>
-              ) : (
-                <div className="space-y-2" aria-hidden="true">
-                  <Skeleton className="h-4 w-72" />
-                  <Skeleton className="h-9 w-36 rounded-md" />
-                </div>
-              )}
+              <p className="text-muted-foreground text-sm" role="status">
+                {t("buildSources.createPermissionDenied")}
+              </p>
+              <Button asChild size="sm" variant="outline">
+                <Link to="/build-sources">
+                  <ArrowLeft aria-hidden="true" />
+                  {t("buildSources.backToList")}
+                </Link>
+              </Button>
             </CardContent>
           </Card>
         </PageFrame>

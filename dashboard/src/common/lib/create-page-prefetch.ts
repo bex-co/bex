@@ -6,6 +6,7 @@ import {
   FirstServiceCreationCompletedDocument,
   GitConnectionsDocument,
   ProjectsDocument,
+  ServicesDocument,
 } from "@/graphql/definitions";
 
 /**
@@ -32,6 +33,7 @@ export function prefetchCreatePage(
     framed = false,
     git = false,
     firstResource = false,
+    services = false,
   }: {
     catalog?: DocumentNode;
     /** The page's loading frame reserves rows from the catalog, read from the
@@ -43,6 +45,10 @@ export function prefetchCreatePage(
     /** The form may be the workspace's first resource's: no environment is
      *  chosen by its URL. */
     firstResource?: boolean;
+    /** The form lists the workspace's services to pick from (New Build
+     *  Source's Link Services card), and its frame draws them from the cache
+     *  (w1/247). */
+    services?: boolean;
   },
 ): Promise<void> {
   const ownerId = context.workspaceId;
@@ -70,6 +76,7 @@ export function prefetchCreatePage(
           ...(firstResource
             ? [query(FirstServiceCreationCompletedDocument, { ownerId })]
             : []),
+          ...(services ? [query(ServicesDocument, { ownerId })] : []),
           ...(git ? [query(GitConnectionsDocument, { ownerId }, true)] : []),
         ]),
   ]);

@@ -12,7 +12,13 @@ import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { mockCapabilities } from "@/test/mocks/capabilities";
 import type { BuildSourcePartiallyLinked } from "@/features/build-sources/types";
 import { CreateBuildSourcePage } from "../create-build-source-page";
+import { CREATE_FIELD_GRID_CLASS } from "@/common/components/create-form";
+import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
+import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-cached-linkable-services";
 import { CreateBuildSourceRouteSkeleton } from "../build-source-skeletons";
+
+// A create row's grid, as a selector (its `@2xl:` column template escaped).
+const ROW_CLASS = CSS.escape(CREATE_FIELD_GRID_CLASS.split(" ").at(-1) ?? "");
 
 const mockCreate = vi.fn();
 const mockClearNameTaken = vi.fn();
@@ -330,12 +336,20 @@ describe("CreateBuildSourcePage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("fails closed without rendering the create form while capabilities are still loading", async () => {
+  it("draws the route's frame, never the form or the refusal, while capabilities are still loading", async () => {
+    // The server never has the workspace's capabilities: a direct load paints
+    // this, and the form replaces it in place once they are read (w1/247).
     capabilitiesState.canCreate = false;
     capabilitiesState.loaded = false;
-    renderWizard(<CreateBuildSourcePage />);
+    const { container } = renderWizard(<CreateBuildSourcePage />);
 
-    await screen.findByRole("heading", { name: "New Build Source" });
+    await screen.findByText("New Build Source");
+    const frame = container.querySelector(
+      '[data-route-skeleton="build-source-create"]',
+    );
+    expect(frame).not.toBeNull();
+    expect(frame?.querySelector("[data-page-footer]")).not.toBeNull();
+    expect(container.querySelector("input, select, textarea")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Create Build Source" }),
     ).not.toBeInTheDocument();
@@ -344,6 +358,50 @@ describe("CreateBuildSourcePage", () => {
         "You need Developer or Admin permissions in this workspace to create a build source.",
       ),
     ).not.toBeInTheDocument();
+  });
+
+  it("frames each row, the Advanced card and the Link Services card with the form's own words", async () => {
+    vi.mocked(useCachedGitConnected).mockReturnValue(false);
+    vi.mocked(useCachedLinkableServices).mockReturnValue(
+      servicesState.services.filter(
+        (service) => service.type !== "static_site",
+      ) as never,
+    );
+    const words = (root: HTMLElement) => ({
+      rows: [...root.querySelectorAll<HTMLElement>(`.${ROW_CLASS}`)].map(
+        (row) => row.firstElementChild?.textContent,
+      ),
+      tabs: [...root.querySelectorAll("[role=tab]")].map(
+        (tab) => tab.textContent,
+      ),
+      cards: [
+        ...root.querySelectorAll<HTMLElement>(
+          '[data-region="build-settings"] > :last-child, [data-skeleton-region="build-settings"] > :last-child, [data-region="link-services"] > *, [data-skeleton-region="link-services"] > *',
+        ),
+      ].map((card) => card.textContent),
+    });
+
+    const pending = renderWizard(<CreateBuildSourceRouteSkeleton />);
+    await screen.findByText("New Build Source");
+    const framed = words(pending.container);
+    pending.unmount();
+
+    const ready = renderWizard(<CreateBuildSourcePage />);
+    await screen.findByRole("heading", { name: "New Build Source" });
+    const drawn = words(ready.container);
+
+    expect(framed.rows).toHaveLength(8);
+    expect(framed).toEqual(drawn);
+    expect(framed.cards[1]).toContain("api-web");
+    expect(framed.cards[1]).not.toContain("marketing-docs");
+  });
+
+  it("frames the Link Services card's empty sentence until the services are read", async () => {
+    const { container } = renderWizard(<CreateBuildSourceRouteSkeleton />);
+    await screen.findByText("New Build Source");
+    expect(
+      container.querySelector('[data-skeleton-region="link-services"]'),
+    ).toHaveTextContent("No linkable services in this workspace yet.");
   });
 
   it("skeleton matches ready-state regions in order and shares PageFrame width", async () => {

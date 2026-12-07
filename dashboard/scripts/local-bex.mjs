@@ -2415,7 +2415,15 @@ function resolveGraphQL({ operationName, variables = {} }) {
       };
     }
     case "Services":
-      return { services: byOwner(SERVICES, variables.ownerId) };
+      // Every field the dashboard's list selects, or Apollo keeps a partial
+      // row and a cache-only read (a loading frame's) finds nothing (w1/247).
+      return {
+        services: byOwner(SERVICES, variables.ownerId).map((svc) => ({
+          immutableName: svc.name,
+          buildSourceId: null,
+          ...svc,
+        })),
+      };
     case "GitConnection":
       return { gitConnection: GIT_CONNECTION };
     case "GitConnections":

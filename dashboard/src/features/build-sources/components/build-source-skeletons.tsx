@@ -2,6 +2,7 @@ import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import {
   CreateActionBarSkeleton,
+  CreateAdvancedSkeleton,
   CreateFieldSkeleton,
   CreateForm,
 } from "@/common/components/create-form";
@@ -13,7 +14,10 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
-import { ReservedText } from "@/common/components/reserved-skeleton";
+import {
+  ReservedBadge,
+  ReservedText,
+} from "@/common/components/reserved-skeleton";
 import { cn } from "@/common/lib/utils/utils";
 import {
   ENV_CARD_DESCRIPTION_CLASS,
@@ -21,7 +25,15 @@ import {
   EnvironmentCardsSkeleton,
 } from "@/features/services/components/env-rows-skeleton";
 import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
-import { SECRET_FILES_DESCRIPTION } from "@/features/services/lib/service-type";
+import {
+  SECRET_FILES_DESCRIPTION,
+  SERVICE_TYPE_LABEL,
+  deriveServiceType,
+} from "@/features/services/lib/service-type";
+import { SourcePickerFrame } from "@/features/services/components/source-picker-frame";
+import type { SourceTab } from "@/features/services/components/service-source-picker";
+import { regionLabel } from "@/common/lib/region-label";
+import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-cached-linkable-services";
 import { EnvGroupsListSkeleton } from "@/features/services/components/env-groups-skeleton";
 import {
   Table,
@@ -167,6 +179,21 @@ export function BuildSourcesListRouteSkeleton() {
   );
 }
 
+/** The New Build Source form's tabs: no Build Source tab of its own. */
+const CREATE_BUILD_SOURCE_TABS: readonly SourceTab[] = [
+  "github",
+  "git",
+  "image",
+];
+
+/**
+ * New Build Source before it can draw its form: while the route loads, and
+ * on a direct load until the workspace's capabilities are read, which the
+ * server never has (w1/247). Each row lays the form's own label and sentence
+ * out inkless, so it wraps where the form's does in every language and at
+ * every width, and the source picker draws what the cached Git connection
+ * says, as the service and Blueprint frames do (w1/189).
+ */
 export function CreateBuildSourceRouteSkeleton() {
   const { t } = useTranslations();
   return (
@@ -191,45 +218,118 @@ export function CreateBuildSourceRouteSkeleton() {
       >
         <CreateForm>
           <div data-skeleton-region="source-picker">
-            <CreateFieldSkeleton descriptionLines={1}>
-              <div className="space-y-3">
-                <div className="flex gap-2 border-b pb-2">
-                  <Skeleton className="h-8 w-24 rounded-md" />
-                  <Skeleton className="h-8 w-24 rounded-md" />
-                  <Skeleton className="h-8 w-28 rounded-md" />
-                </div>
-                <Skeleton className="h-11 w-full rounded-md sm:h-9" />
-                <Skeleton className="h-40 w-full rounded-lg" />
-              </div>
+            <CreateFieldSkeleton
+              label={t("buildSources.fieldSource")}
+              description={t("buildSources.fieldSourceDescription")}
+              required
+            >
+              <SourcePickerFrame tabs={CREATE_BUILD_SOURCE_TABS} />
             </CreateFieldSkeleton>
           </div>
 
           <div data-skeleton-region="details" className="space-y-8">
-            <CreateFieldSkeleton descriptionLines={1} />
-            <CreateFieldSkeleton descriptionLines={1} />
+            <CreateFieldSkeleton
+              label={t("buildSources.fieldName")}
+              description={t("buildSources.fieldNameDescription")}
+              required
+            />
+            <CreateFieldSkeleton
+              label={t("buildSources.fieldProject")}
+              description={t("buildSources.fieldProjectDescription")}
+              optional
+            />
           </div>
 
           <div data-skeleton-region="build-settings" className="space-y-8">
-            <CreateFieldSkeleton descriptionLines={1} />
-            <CreateFieldSkeleton descriptionLines={1} />
-            <CreateFieldSkeleton descriptionLines={1} />
-            <CreateFieldSkeleton descriptionLines={1} />
-            <Skeleton className="h-12 w-full rounded-lg" />
+            <CreateFieldSkeleton
+              label={t("buildSources.fieldRuntime")}
+              description={t("buildSources.fieldRuntimeDescription")}
+            />
+            <CreateFieldSkeleton
+              label={t("buildSources.fieldBranch")}
+              description={t("buildSources.fieldBranchDescription")}
+              optional
+            />
+            <CreateFieldSkeleton
+              label={t("buildSources.fieldRegion")}
+              description={t("buildSources.fieldRegionDescription")}
+              optional
+            />
+            <CreateFieldSkeleton
+              label={t("services.createFieldBuildCommand")}
+              description={t("services.createFieldBuildCommandDescription")}
+              optional
+            />
+            <CreateFieldSkeleton
+              label={t("services.createFieldRootDir")}
+              description={t("services.createFieldRootDirHint")}
+              optional
+            />
+            <CreateAdvancedSkeleton />
           </div>
 
           <div data-skeleton-region="link-services">
-            <div className="space-y-3 rounded-lg border p-4 sm:p-6">
-              <Skeleton className="h-5 w-44" />
-              <Skeleton className="h-4 w-72 max-w-full" />
-              <div className="space-y-2 pt-1">
-                <Skeleton className="h-11 w-full rounded-md" />
-                <Skeleton className="h-11 w-full rounded-md" />
-              </div>
-            </div>
+            <LinkServicesCardSkeleton />
           </div>
         </CreateForm>
       </PageFrame>
     </DashboardLayout>
+  );
+}
+
+/**
+ * The Link Services card, pending: its title and sentence in this language,
+ * then the workspace's linkable services when an earlier read left them in
+ * the cache (the route's loader reads them), each row with its own name and
+ * badges, or the sentence the form draws without them.
+ */
+function LinkServicesCardSkeleton() {
+  const { t } = useTranslations();
+  const services = useCachedLinkableServices() ?? [];
+  return (
+    <div className="space-y-4 rounded-lg border p-4 sm:p-6">
+      <div className="space-y-1">
+        <p className="relative w-fit max-w-full text-base font-semibold">
+          <ReservedText>{t("buildSources.linkServicesTitle")}</ReservedText>
+        </p>
+        <p className="relative max-w-prose text-sm">
+          <ReservedText>
+            {t("buildSources.linkServicesDescription")}
+          </ReservedText>
+        </p>
+      </div>
+      {services.length === 0 ? (
+        <p className="relative w-fit max-w-full text-sm">
+          <ReservedText>{t("buildSources.linkServicesEmpty")}</ReservedText>
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {services.map((service) => (
+            <div
+              key={service.id}
+              className="flex items-center gap-3 rounded-md border px-3 py-2.5"
+            >
+              <Skeleton className="size-4 shrink-0 rounded-[4px]" />
+              <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 text-sm leading-none">
+                <span className="relative truncate font-medium">
+                  <ReservedText>{service.name}</ReservedText>
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <ReservedBadge variant="outline">
+                    {t(SERVICE_TYPE_LABEL[deriveServiceType(service.type)])}
+                  </ReservedBadge>
+                  {service.region ? (
+                    <ReservedBadge variant="secondary">
+                      {regionLabel(service.region, t)}
+                    </ReservedBadge>
+                  ) : null}
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

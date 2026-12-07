@@ -4,6 +4,7 @@ import {
   FirstServiceCreationCompletedDocument,
   GitConnectionsDocument,
   ProjectsDocument,
+  ServicesDocument,
 } from "@/graphql/definitions";
 import type { RouterContext } from "@/common/types/router-context";
 import { prefetchCreatePage } from "../create-page-prefetch";
@@ -60,6 +61,24 @@ describe("prefetchCreatePage", () => {
     expect(query.mock.calls.map(([options]) => options.query)).toEqual([
       ProjectsDocument,
       GitConnectionsDocument,
+    ]);
+  });
+
+  // w1/247: New Build Source's frame draws its Link Services rows from the
+  // cached services list, which the form lists too.
+  it("warms the workspace's services for a form that lists them", async () => {
+    const { context, query } = contextWith("tea-1");
+    await prefetchCreatePage(
+      { context, cause: "enter" },
+      { git: true, services: true },
+    );
+    expect(query.mock.calls.map(([options]) => options)).toEqual([
+      expect.objectContaining({ query: ProjectsDocument }),
+      expect.objectContaining({
+        query: ServicesDocument,
+        variables: { ownerId: "tea-1" },
+      }),
+      expect.objectContaining({ query: GitConnectionsDocument }),
     ]);
   });
 

@@ -182,6 +182,22 @@ afterEach(() => {
   }
 });
 
+// New Build Source's frame draws its Link Services rows from the cached
+// services list (w1/247) through Apollo's useQuery, so every test that renders
+// it would otherwise need an ApolloProvider. Default to "not read yet", which
+// draws the card's empty sentence as the form does until its read lands; tests
+// of the frame override per file with
+// vi.mocked(useCachedLinkableServices).mockReturnValue, which the reset below
+// undoes after each test, and the hook's own test unmocks it.
+vi.mock("@/features/build-sources/hooks/use-cached-linkable-services", () => ({
+  useCachedLinkableServices: vi.fn(() => undefined),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useCachedLinkableServices)) {
+    vi.mocked(useCachedLinkableServices).mockReset();
+  }
+});
+
 // An environment group's page counts its linked services from the cached
 // Environment Groups list (w1/214) through Apollo's useQuery, so every test
 // that renders the page would otherwise need an ApolloProvider. Default to
@@ -286,6 +302,7 @@ import {
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { useCachedEnvironmentFrame } from "@/features/services/hooks/use-cached-environment-frame";
 import { useCachedEnvGroupLinkCount } from "@/features/env-groups/hooks/use-cached-env-group-links";
+import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-cached-linkable-services";
 import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
