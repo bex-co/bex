@@ -56,6 +56,10 @@ func (s *Service) blueprintDetachments(ctx context.Context, tenantID, blueprintI
 		}
 		return resolver, nil
 	}
+	declaredBuildSources := make(map[string]bool, len(st.buildSources))
+	for _, b := range st.buildSources {
+		declaredBuildSources[b.name] = true
+	}
 	for _, claim := range claims {
 		if declared[claim.Key()] {
 			continue
@@ -65,6 +69,21 @@ func (s *Service) blueprintDetachments(ctx context.Context, tenantID, blueprintI
 			return nil, err
 		}
 		kind := blueprintClaimResourceKind(claim.Kind)
+		if kind == BlueprintResourceBuildSource {
+			bs, err := res.liveBuildSources(ctx)
+			if err != nil {
+				return nil, err
+			}
+			carrier := resolveBlueprintBuildSourceCarrier(blueprintID, claim.Name, bs, declaredBuildSources)
+			if carrier == nil || declaredBuildSources[buildSourceName(carrier)] {
+				continue
+			}
+			out = append(out, blueprintDetachment{
+				BlueprintResource: BlueprintResource{ID: core.AppPublicID(carrier), Name: buildSourceName(carrier), Type: string(kind)},
+				kind:              kind,
+			})
+			continue
+		}
 		current, exists, err := res.ResolveBlueprintResource(ctx, kind, claim.Name)
 		if err != nil {
 			return nil, err

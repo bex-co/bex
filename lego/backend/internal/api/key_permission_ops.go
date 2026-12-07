@@ -92,6 +92,15 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // ahead of the first write (403 api_key_permission_denied naming the missing
 // actions).
 //
+// Blueprint apply operations (REST POST /v1/blueprints{,/deploy,/{id}/sync,/{id}/approve},
+// GQL Mutation.createBlueprint/syncBlueprint/approveBlueprint, and MCP
+// deploy/create_blueprint/sync_blueprint/approve_blueprint) keep the eight
+// non-build-source grants here so existing scoped keys applying service-only
+// Blueprints keep working; when a manifest declares or links buildSources,
+// apps.Service.requireBlueprintBuildSourceKeyGrants enforces
+// core.KeyBuildSourcesManage and (when build-source env vars or secret files
+// are declared) core.KeyBuildSourcesEnvSet before the first write (w36/m837).
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{

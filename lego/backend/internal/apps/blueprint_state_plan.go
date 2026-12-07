@@ -250,6 +250,19 @@ func (r *blueprintActionResolver) liveEnvGroupName(name string) string {
 	return name
 }
 
+// liveBuildSources lazily loads the acting workspace's build source carriers
+// by live display name when a manifest drops its last buildSources entry.
+func (r *blueprintActionResolver) liveBuildSources(ctx context.Context) (map[string]*appv1alpha1.App, error) {
+	if r.buildSources == nil && r.snap != nil {
+		bs, err := r.snap.buildSources(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.buildSources = bs
+	}
+	return r.buildSources, nil
+}
+
 func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, kind BlueprintResourceKind, name string) (BlueprintCurrentResource, bool, error) {
 	switch kind {
 	case BlueprintResourceService:
@@ -278,17 +291,11 @@ func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, 
 		groupID, ok := r.envGroups[name]
 		return BlueprintCurrentResource{ID: groupID}, ok, nil
 	case BlueprintResourceBuildSource:
-		if r.buildSources == nil && r.snap != nil {
-			// A manifest that drops its last buildSources entry skips eager
-			// loading above; load on demand when a claimed build source needs
-			// resolving for detach planning or sync recording.
-			bs, err := r.snap.buildSources(ctx)
-			if err != nil {
-				return BlueprintCurrentResource{}, false, err
-			}
-			r.buildSources = bs
+		bs, err := r.liveBuildSources(ctx)
+		if err != nil {
+			return BlueprintCurrentResource{}, false, err
 		}
-		carrier, ok := r.buildSources[name]
+		carrier, ok := bs[name]
 		if !ok {
 			return BlueprintCurrentResource{}, false, nil
 		}

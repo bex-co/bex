@@ -109,6 +109,7 @@ func parseBuildSource(overrides blueprintParseOverrides, b bexBuildSource, proje
 		decl.Repo, decl.Branch, decl.Runtime, decl.BuildCommand = g.Repo, g.Branch, g.Runtime, g.BuildCommand
 		decl.BuildFilter, decl.RootDir, decl.DockerContext, decl.DockerfilePath = g.BuildFilter, g.RootDir, g.DockerContext, g.DockerfilePath
 		decl.RegistryCredential, decl.EnvVars = g.RegistryCredential, g.EnvVars
+		decl.Region = g.Region
 		region = g.Region
 		native = blueprintNativeRuntime(g.Runtime)
 	case b.Image != nil:
@@ -121,7 +122,9 @@ func parseBuildSource(overrides blueprintParseOverrides, b bexBuildSource, proje
 			return parsedBuildSource{}, err
 		}
 	}
-	req, se, err := parseService(overrides, decl)
+	bsOverrides := overrides
+	bsOverrides.resourceKind = BlueprintResourceBuildSource
+	req, se, err := parseService(bsOverrides, decl)
 	if err != nil {
 		return parsedBuildSource{}, err
 	}
@@ -230,6 +233,40 @@ func buildSourceName(a *appv1alpha1.App) string {
 	return cmp.Or(a.Spec.DisplayName, core.AppPublicName(a))
 }
 
+// resolveBlueprintBuildSourceCarrier resolves a Blueprint's declared build
+// source name against the workspace's live carriers, following an external
+// rename (which mutates Spec.DisplayName) via the carrier's blueprint label
+// and declared-name annotation. For legacy carriers stamped before the
+// annotation existed, falls back to a unique unmatched carrier owned by
+// blueprintID.
+func resolveBlueprintBuildSourceCarrier(blueprintID, declaredName string, byName map[string]*appv1alpha1.App, declaredNames map[string]bool) *appv1alpha1.App {
+	if carrier := byName[declaredName]; carrier != nil {
+		return carrier
+	}
+	if blueprintID == "" {
+		return nil
+	}
+	var legacy []*appv1alpha1.App
+	for liveName, carrier := range byName {
+		if carrier.Labels[core.LabelBlueprint] != blueprintID {
+			continue
+		}
+		if annotated := carrier.Annotations[annotationBlueprintBuildSourceName]; annotated != "" {
+			if annotated == declaredName {
+				return carrier
+			}
+			continue
+		}
+		if !declaredNames[liveName] {
+			legacy = append(legacy, carrier)
+		}
+	}
+	if len(legacy) == 1 {
+		return legacy[0]
+	}
+	return nil
+}
+
 // blueprintBuildSourceLinks resolves every service's buildSource name to its
 // carrier: one this Blueprint declares (nil until the apply creates it) or an
 // existing workspace build source. A name that is neither is refused at the
@@ -299,6 +336,25 @@ func buildSourceProjectID(project string, groupings []parsedGrouping, assignment
 		}
 	}
 	return "", fmt.Errorf("blueprint apply: project %q was not resolved before its build sources", project)
+}
+
+// requireBlueprintBuildSourceKeyGrants enforces scoped API-key grants when a
+// Blueprint apply declares or links build sources (buildsources.manage) or
+// writes build-source env vars / secret files (buildsources.env.set), while
+// keeping service-only Blueprints working under keys without build-source
+// grants (w36/m837 t004).
+func (s *Service) requireBlueprintBuildSourceKeyGrants(ctx context.Context, st parsedStack) error {
+	var needed []core.KeyAction
+	if len(st.buildSources) > 0 || st.linksBuildSources() {
+		needed = append(needed, core.KeyBuildSourcesManage)
+	}
+	for _, b := range st.buildSources {
+		if len(b.svc.req.Env) > 0 || len(b.svc.seedLiterals) > 0 || len(b.svc.seedGenerates) > 0 || len(b.refVars) > 0 || len(b.svc.req.SecretFiles) > 0 {
+			needed = append(needed, core.KeyBuildSourcesEnvSet)
+			break
+		}
+	}
+	return s.RequireMissingKeyGrants(ctx, needed...)
 }
 
 // applyStackBuildSources creates or synchronizes each declared build source
@@ -409,10 +465,20 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	if err := s.seedBuildSourceEnv(ctx, b, current); err != nil {
 		return nil, err
 	}
-	if _, err := s.updateStackService(ctx, req, b.svc.fields, desired, current); err != nil {
+	target := current
+	// Preserve or establish the build region annotation across image<->git
+	// switches, matching UpdateBuildSource (ADR097 §7).
+	if current.Spec.Image != "" && req.Image == "" && b.region != "" && current.GetAnnotations()[resourcemeta.AnnotRegion] == "" {
+		target = current.DeepCopy()
+		resourcemeta.StampRegion(target, b.region)
+	} else if current.Spec.Image == "" && req.Image != "" && current.GetAnnotations()[resourcemeta.AnnotRegion] == "" {
+		target = current.DeepCopy()
+		resourcemeta.StampRegion(target, resourcemeta.ResourceRegion(current))
+	}
+	if _, err := s.updateStackService(ctx, req, b.svc.fields, desired, target); err != nil {
 		return nil, err
 	}
-	return s.currentStackService(ctx, current)
+	return s.currentStackService(ctx, target)
 }
 
 // seedBuildSourceEnv seeds a carrier's sync: false and generateValue
@@ -581,20 +647,109 @@ func (s *Service) validateBlueprintBuildSources(ctx context.Context, st parsedSt
 			problems = append(problems, blueprintResourceError{kind: BlueprintResourceBuildSource, name: b.name, err: fmt.Errorf("build source %q: %w", b.name, err)})
 		}
 	}
-	if st.linksBuildSources() && s.Client != nil {
-		carriers, err := snap.buildSources(ctx)
-		if err != nil {
+	var carriers map[string]*appv1alpha1.App
+	var existingServices map[string]*appv1alpha1.App
+	if (len(st.buildSources) > 0 || st.linksBuildSources()) && s.Client != nil {
+		var err error
+		if carriers, err = snap.buildSources(ctx); err != nil {
 			return err
 		}
-		if _, err := blueprintBuildSourceLinks(st, carriers); err != nil {
-			refused, _ := err.(blueprintResourceErrors)
-			problems = append(problems, refused...)
+		if st.linksBuildSources() {
+			if existingServices, err = snap.services(ctx); err != nil {
+				return err
+			}
 		}
+	}
+	for _, b := range st.buildSources {
+		carrier := carriers[b.name]
+		if carrier == nil || b.svc.req.Image != "" || b.region == "" {
+			continue
+		}
+		if carrier.Spec.Image == "" {
+			if currentRegion := resourcemeta.ResourceRegion(carrier); resourcemeta.EffectiveRegion(b.region) != currentRegion {
+				problems = append(problems, blueprintResourceError{
+					kind: BlueprintResourceBuildSource,
+					name: b.name,
+					err: fmt.Errorf("%w: build source %q is in region %q and its git.region cannot be changed to %q after creation",
+						core.ErrBadRequest, b.name, currentRegion, b.region),
+				})
+			}
+		} else if prior := carrier.GetAnnotations()[resourcemeta.AnnotRegion]; prior != "" && b.region != prior {
+			problems = append(problems, blueprintResourceError{
+				kind: BlueprintResourceBuildSource,
+				name: b.name,
+				err: fmt.Errorf("%w: build source %q: git.region must match the prior build region %q when switching back to git",
+					core.ErrBadRequest, b.name, prior),
+			})
+		}
+	}
+	if st.linksBuildSources() {
+		if s.Client != nil {
+			if _, err := blueprintBuildSourceLinks(st, carriers); err != nil {
+				refused, _ := err.(blueprintResourceErrors)
+				problems = append(problems, refused...)
+			}
+		}
+		problems = append(problems, blueprintBuildSourceRegionProblems(st, carriers, existingServices)...)
 	}
 	if len(problems) > 0 {
 		return problems
 	}
 	return nil
+}
+
+// blueprintBuildSourceRegionProblems checks Render's git-source region match
+// between every linked service and its target Git build source — whether
+// newly declared in st.buildSources or already existing in carriers — so a
+// mismatch fails validate/plan before any write.
+func blueprintBuildSourceRegionProblems(st parsedStack, carriers, existingServices map[string]*appv1alpha1.App) blueprintResourceErrors {
+	var problems blueprintResourceErrors
+	for _, svc := range st.services {
+		name := svc.req.blueprintBuildSource
+		if name == "" {
+			continue
+		}
+		b, declared := parsedBlueprintBuildSource(st, name)
+		carrier := carriers[name]
+		var sourceRegion, ref string
+		switch {
+		case declared:
+			if b.svc.req.Image != "" {
+				continue // image-backed build sources are region-independent
+			}
+			if carrier != nil {
+				ref = core.AppPublicID(carrier)
+				if carrier.Spec.Image == "" || carrier.GetAnnotations()[resourcemeta.AnnotRegion] != "" {
+					sourceRegion = resourcemeta.ResourceRegion(carrier)
+				} else {
+					sourceRegion = resourcemeta.EffectiveRegion(b.region)
+				}
+			} else {
+				ref = fmt.Sprintf("%q", b.name)
+				sourceRegion = resourcemeta.EffectiveRegion(b.region)
+			}
+		case carrier != nil:
+			if carrier.Spec.Image != "" {
+				continue
+			}
+			ref = core.AppPublicID(carrier)
+			sourceRegion = resourcemeta.ResourceRegion(carrier)
+		default:
+			continue // missing build source is already reported by blueprintBuildSourceLinks
+		}
+		serviceRegion := resourcemeta.EffectiveRegion(svc.req.Region)
+		if existing := existingServices[svc.req.Name]; existing != nil {
+			serviceRegion = resourcemeta.ResourceRegion(existing)
+		}
+		if err := checkBuildSourceRegion(true, sourceRegion, serviceRegion, ref); err != nil {
+			problems = append(problems, blueprintResourceError{
+				kind: BlueprintResourceService,
+				name: svc.req.Name,
+				err:  fmt.Errorf("service %q: %w", svc.req.Name, err),
+			})
+		}
+	}
+	return problems
 }
 
 // linksBuildSources reports whether any declared service names a build source.

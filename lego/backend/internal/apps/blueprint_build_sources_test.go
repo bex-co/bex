@@ -17,12 +17,22 @@ limitations under the License.
 package apps
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -743,5 +753,896 @@ func TestBlueprintLinkedCommandRefusalsNameTheirField(t *testing.T) {
 				t.Fatalf("DeployStack = %v, want a bad request", err)
 			}
 		})
+	}
+}
+
+// w36/m837 t001: buildSources[].git.region threads through parse, cross-region
+// link validation, apply, region-immutability checks, and generate_blueprint
+// round-trips.
+func TestBlueprintBuildSourceGitRegionLifecycle(t *testing.T) {
+	const matchingFrankfurt = `buildSources:
+  - name: mono
+    git:
+      repo: https://github.com/acme/mono
+      branch: main
+      runtime: docker
+      region: frankfurt
+services:
+  - type: web
+    name: api
+    region: frankfurt
+    buildSource: mono
+`
+	svc, st, ctx := newBuildSourceService(t)
+	ctx = core.WithWorkspace(ctx, "tea-a")
+
+	// 1. Matching non-default region validates, applies with region frankfurt,
+	//    and round-trips through generate_blueprint cleanly.
+	v, err := svc.ValidateBlueprint(ctx, "tea-a", matchingFrankfurt, "")
+	if err != nil || !v.Valid {
+		t.Fatalf("validate matching frankfurt = %+v, %v", v, err)
+	}
+	res, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: matchingFrankfurt})
+	if err != nil {
+		t.Fatalf("DeployStack(matching frankfurt): %v", err)
+	}
+	carrier := getTenantApp(t, svc.Client, "tea-a", res.BuildSources[0].ID)
+	if got := resourcemeta.ResourceRegion(carrier); got != "frankfurt" {
+		t.Fatalf("carrier region = %q, want frankfurt", got)
+	}
+	apiApp := getTenantApp(t, svc.Client, "tea-a", "api")
+	if got := resourcemeta.ResourceRegion(apiApp); got != "frankfurt" {
+		t.Fatalf("service region = %q, want frankfurt", got)
+	}
+	if apiApp.Spec.BuildSource == nil || apiApp.Spec.BuildSource.Name != carrier.Name {
+		t.Fatalf("api buildSource = %+v, want %s", apiApp.Spec.BuildSource, carrier.Name)
+	}
+
+	out, err := svc.GenerateBlueprint(ctx, GenerateBlueprintRequest{OwnerID: "tea-a", ServiceIDs: []string{"api"}})
+	if err != nil {
+		t.Fatalf("GenerateBlueprint: %v", err)
+	}
+	if !strings.Contains(out.Manifest, "region: frankfurt") {
+		t.Fatalf("generated manifest omits frankfurt region:\n%s", out.Manifest)
+	}
+	// Verify git.region specifically (not only services[0].region).
+	if strings.Count(out.Manifest, "region: frankfurt") < 2 {
+		t.Fatalf("expected both buildSources[0].git.region and services[0].region to be frankfurt:\n%s", out.Manifest)
+	}
+	deploysBefore := len(st.deployCalls)
+	vRoundTrip, err := svc.ValidateBlueprint(ctx, "tea-a", out.Manifest, "")
+	if err != nil || !vRoundTrip.Valid || vRoundTrip.Plan == nil {
+		t.Fatalf("validate generated round-trip = %+v, %v", vRoundTrip, err)
+	}
+	for _, a := range vRoundTrip.Plan.Actions {
+		if a.Operation != BlueprintPlanNoop {
+			t.Errorf("round-trip action %s/%s = %s %v, want noop", a.Kind, a.Name, a.Operation, a.ChangedFields)
+		}
+	}
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: out.Manifest}); err != nil {
+		t.Fatalf("re-apply generated manifest: %v", err)
+	}
+	if len(st.deployCalls) != deploysBefore {
+		t.Fatalf("re-apply opened %d deploys, want 0", len(st.deployCalls)-deploysBefore)
+	}
+
+	// 2. Re-declaring an existing Git build source with a different git.region
+	//    is refused before any write; omitting git.region stays allowed.
+	drifted := strings.Replace(matchingFrankfurt, "      region: frankfurt\n", "      region: oregon\n", 1)
+	vDrift, err := svc.ValidateBlueprint(ctx, "tea-a", drifted, "")
+	if err != nil {
+		t.Fatalf("validate drift: %v", err)
+	}
+	if vDrift.Valid || len(vDrift.Errors) == 0 || !strings.Contains(vDrift.Errors[0].Error, "cannot be changed") {
+		t.Fatalf("expected git.region immutability refusal, got %+v", vDrift)
+	}
+	omittedRegion := strings.Replace(matchingFrankfurt, "      region: frankfurt\n", "", 1)
+	if vOmitted, err := svc.ValidateBlueprint(ctx, "tea-a", omittedRegion, ""); err != nil || !vOmitted.Valid {
+		t.Fatalf("omitting git.region on existing frankfurt carrier = %+v, %v", vOmitted, err)
+	}
+
+	// 3. Mismatched newly declared Git build source vs linked service is
+	//    refused at validate and DeployStack before writing any resource.
+	for name, manifest := range map[string]string{
+		"explicit mismatch (frankfurt vs oregon)": `buildSources:
+  - name: fresh-bds
+    git:
+      repo: https://github.com/acme/mono
+      runtime: docker
+      region: frankfurt
+services:
+  - type: web
+    name: fresh-web
+    region: oregon
+    buildSource: fresh-bds
+`,
+		"defaulted buildSource (oregon) vs explicit service (frankfurt)": `buildSources:
+  - name: fresh-bds
+    git:
+      repo: https://github.com/acme/mono
+      runtime: docker
+services:
+  - type: web
+    name: fresh-web
+    region: frankfurt
+    buildSource: fresh-bds
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			freshSvc, _, freshCtx := newBuildSourceService(t)
+			freshCtx = core.WithWorkspace(freshCtx, "tea-a")
+			v, err := freshSvc.ValidateBlueprint(freshCtx, "tea-a", manifest, "")
+			if err != nil {
+				t.Fatalf("ValidateBlueprint: %v", err)
+			}
+			if v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != BuildSourceRegionMismatchCode {
+				t.Fatalf("validate = %+v, want single %s error", v, BuildSourceRegionMismatchCode)
+			}
+			_, err = freshSvc.DeployStack(freshCtx, DeployRequest{OwnerID: "tea-a", Manifest: manifest})
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != BuildSourceRegionMismatchCode {
+				t.Fatalf("DeployStack = %v, want %s", err, BuildSourceRegionMismatchCode)
+			}
+			var apps appv1alpha1.AppList
+			if err := freshSvc.Client.List(freshCtx, &apps); err != nil {
+				t.Fatal(err)
+			}
+			if len(apps.Items) != 0 {
+				t.Fatalf("refused DeployStack created %d Apps, want 0", len(apps.Items))
+			}
+		})
+	}
+
+	// 4. Image-backed build sources remain region-independent: linking a
+	//    frankfurt service succeeds and generate_blueprint omits region on image.
+	const imageFrankfurt = `buildSources:
+  - name: img-src
+    image:
+      url: docker.io/library/nginx:1.27
+services:
+  - type: web
+    name: img-web
+    region: frankfurt
+    buildSource: img-src
+`
+	imgSvc, _, imgCtx := newBuildSourceService(t)
+	imgCtx = core.WithWorkspace(imgCtx, "tea-a")
+	if v, err := imgSvc.ValidateBlueprint(imgCtx, "tea-a", imageFrankfurt, ""); err != nil || !v.Valid {
+		t.Fatalf("validate image build source + frankfurt service = %+v, %v", v, err)
+	}
+	if _, err := imgSvc.DeployStack(imgCtx, DeployRequest{OwnerID: "tea-a", Manifest: imageFrankfurt}); err != nil {
+		t.Fatalf("DeployStack(image + frankfurt): %v", err)
+	}
+	imgExport, err := imgSvc.GenerateBlueprint(imgCtx, GenerateBlueprintRequest{OwnerID: "tea-a", ServiceIDs: []string{"img-web"}})
+	if err != nil {
+		t.Fatalf("GenerateBlueprint(image): %v", err)
+	}
+	if strings.Count(imgExport.Manifest, "region:") != 1 {
+		t.Fatalf("expected only services[0].region and no region on image buildSource:\n%s", imgExport.Manifest)
+	}
+}
+
+// w36/m837 t002: buildSources[].git.envVars with sync:false are included in
+// syncFalseVars and requiredManualEnvVars, accepted by DeployStack and
+// ApproveBlueprint (including disambiguation when a service and a build source
+// share a name), and seeded onto the carrier.
+func TestBlueprintBuildSourceSyncFalseManualEnvVars(t *testing.T) {
+	const manifest = `buildSources:
+  - name: shared
+    git:
+      repo: https://github.com/acme/mono
+      branch: main
+      runtime: docker
+      envVars:
+        - key: SHARED_SECRET
+          sync: false
+        - key: BUILD_ONLY_SECRET
+          sync: false
+services:
+  - type: web
+    name: shared
+    buildSource: shared
+    envVars:
+      - key: SHARED_SECRET
+        sync: false
+`
+	// 1. ValidateBlueprint reports both build-source and service sync:false keys
+	//    in plan.SyncFalseVars and plan.RequiredManualEnvVars with serviceType "buildSource".
+	svc, _, ctx := newBuildSourceService(t)
+	ctx = core.WithWorkspace(ctx, "tea-a")
+	seeder := &fakeSeeder{}
+	svc.EnvSeeder = seeder
+
+	v, err := svc.ValidateBlueprint(ctx, "tea-a", manifest, "")
+	if err != nil || !v.Valid || v.Plan == nil {
+		t.Fatalf("ValidateBlueprint = %+v, %v", v, err)
+	}
+	for _, wantKey := range []string{"SHARED_SECRET", "BUILD_ONLY_SECRET"} {
+		if !slices.Contains(v.Plan.SyncFalseVars, wantKey) {
+			t.Errorf("plan.SyncFalseVars = %v, want %q", v.Plan.SyncFalseVars, wantKey)
+		}
+	}
+	wantRequired := []ManualEnvVar{
+		{ServiceType: "buildSource", ServiceName: "shared", Key: "SHARED_SECRET"},
+		{ServiceType: "buildSource", ServiceName: "shared", Key: "BUILD_ONLY_SECRET"},
+		{ServiceType: "web", ServiceName: "shared", Key: "SHARED_SECRET"},
+	}
+	if !slices.Equal(v.Plan.RequiredManualEnvVars, wantRequired) {
+		t.Fatalf("plan.RequiredManualEnvVars = %+v, want %+v", v.Plan.RequiredManualEnvVars, wantRequired)
+	}
+
+	// 2. DeployStack accepts kind-qualified, resource-qualified, and bare
+	//    envVarValues for build sources, routes distinct values to same-named
+	//    service vs build source, and still rejects unknown keys.
+	if _, err := svc.DeployStack(ctx, DeployRequest{
+		OwnerID:      "tea-a",
+		Manifest:     manifest,
+		EnvVarValues: map[string]string{"NOT_A_PROMPT": "x"},
+	}); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("DeployStack(unknown envVarValues) = %v, want bad request", err)
+	}
+	res, err := svc.DeployStack(ctx, DeployRequest{
+		OwnerID:  "tea-a",
+		Manifest: manifest,
+		EnvVarValues: map[string]string{
+			BlueprintBuildSourceEnvVarValueKey("shared", "SHARED_SECRET"): "from-build-source",
+			BlueprintServiceEnvVarValueKey("shared", "SHARED_SECRET"):     "from-service",
+			"BUILD_ONLY_SECRET": "bare-build-secret",
+		},
+	})
+	if err != nil {
+		t.Fatalf("DeployStack: %v", err)
+	}
+	carrier := getTenantApp(t, svc.Client, "tea-a", res.BuildSources[0].ID)
+	serviceApp := getTenantApp(t, svc.Client, "tea-a", "shared")
+	seededByRef := map[string]map[string]string{}
+	for _, seed := range seeder.seeds {
+		seededByRef[seed.service] = seed.literals
+	}
+	if got := seededByRef[stackServiceRef(carrier)]; got["SHARED_SECRET"] != "from-build-source" || got["BUILD_ONLY_SECRET"] != "bare-build-secret" {
+		t.Fatalf("carrier seeded literals = %v, want build-source values", got)
+	}
+	if got := seededByRef[stackServiceRef(serviceApp)]; got["SHARED_SECRET"] != "from-service" || got["BUILD_ONLY_SECRET"] != "" {
+		t.Fatalf("service seeded literals = %v, want service-only SHARED_SECRET=from-service", got)
+	}
+
+	// 3. CreatePlannedBlueprint -> ApproveBlueprint round-trip with same-named
+	//    service and build source routes each secret without collision, and a
+	//    follow-up PlanBlueprint omits manual env vars for the now-existing build source.
+	onbSvc, _ := ownershipService(t)
+	onbSeeder := &fakeSeeder{}
+	onbSvc.EnvSeeder = onbSeeder
+	onbSvc.GitFetcher = fakeBlueprintFetcher{contents: manifest, sha: strings.Repeat("a", 40)}
+	onbCtx := ownershipCtx()
+
+	branch := "main"
+	planned, err := onbSvc.CreatePlannedBlueprint(onbCtx, RenderCreateBlueprintRequest{
+		OwnerID: "tea-a",
+		Name:    "bs-manual-env",
+		Source:  RenderBlueprintSource{Repo: "https://github.com/acme/mono", Branch: &branch},
+	})
+	if err != nil {
+		t.Fatalf("CreatePlannedBlueprint: %v", err)
+	}
+	if planned.PlanningOutcome != PlanningPlanned || planned.Sync == nil {
+		t.Fatalf("planned = %+v", planned)
+	}
+	if !slices.Equal(planned.Sync.RequiredManualEnvVars, wantRequired) {
+		t.Fatalf("planned.Sync.RequiredManualEnvVars = %+v, want %+v", planned.Sync.RequiredManualEnvVars, wantRequired)
+	}
+
+	bdsShared := "approve-bds-shared"
+	bdsOnly := "approve-bds-only"
+	svcShared := "approve-svc-shared"
+	if _, err := onbSvc.ApproveBlueprint(onbCtx, planned.Blueprint.ID, "tea-a", planned.Sync.ID, []ManualEnvVar{
+		{ServiceType: "buildSource", ServiceName: "shared", Key: "SHARED_SECRET", Value: &bdsShared},
+		{ServiceType: "buildSource", ServiceName: "shared", Key: "BUILD_ONLY_SECRET", Value: &bdsOnly},
+		{ServiceType: "web", ServiceName: "shared", Key: "SHARED_SECRET", Value: &svcShared},
+	}); err != nil {
+		t.Fatalf("ApproveBlueprint: %v", err)
+	}
+	onbSeeded := map[string]map[string]string{}
+	for _, seed := range onbSeeder.seeds {
+		onbSeeded[seed.service] = seed.literals
+	}
+	var apps appv1alpha1.AppList
+	if err := onbSvc.Client.List(onbCtx, &apps); err != nil {
+		t.Fatal(err)
+	}
+	var onbCarrier, onbWeb *appv1alpha1.App
+	for i := range apps.Items {
+		a := &apps.Items[i]
+		if core.IsBuildSource(a) {
+			onbCarrier = a
+		} else {
+			onbWeb = a
+		}
+	}
+	if onbCarrier == nil || onbWeb == nil {
+		t.Fatalf("expected both carrier and web service after approve, got %d apps", len(apps.Items))
+	}
+	if got := onbSeeded[stackServiceRef(onbCarrier)]; got["SHARED_SECRET"] != bdsShared || got["BUILD_ONLY_SECRET"] != bdsOnly {
+		t.Fatalf("approved carrier seeded literals = %v, want %q and %q", got, bdsShared, bdsOnly)
+	}
+	if got := onbSeeded[stackServiceRef(onbWeb)]; got["SHARED_SECRET"] != svcShared {
+		t.Fatalf("approved service seeded literals = %v, want %q", got, svcShared)
+	}
+
+	// Follow-up plan updating the existing build source does not re-prompt for
+	// its already-created sync:false keys.
+	onbSvc.GitFetcher = fakeBlueprintFetcher{
+		contents: strings.Replace(manifest, "branch: main", "branch: release", 1),
+		sha:      strings.Repeat("b", 40),
+	}
+	replan, err := onbSvc.PlanBlueprint(onbCtx, planned.Blueprint.ID, "tea-a")
+	if err != nil {
+		t.Fatalf("PlanBlueprint: %v", err)
+	}
+	if replan.PlanningOutcome != PlanningPlanned || replan.Sync == nil || len(replan.Sync.RequiredManualEnvVars) != 0 {
+		t.Fatalf("replan = %+v (sync %+v), want planned with 0 required manual env vars", replan, replan.Sync)
+	}
+}
+
+// w36/m837 t003: externally renaming a Blueprint-managed build source keeps it
+// listed in GET /v1/blueprints/{id}, GraphQL Query.blueprint, and MCP
+// get_blueprint under its live display name.
+func TestBlueprintExternallyRenamedBuildSourceReportsLiveNameAcrossSurfaces(t *testing.T) {
+	const manifest = `buildSources:
+  - name: shared
+    image: {url: nginx:1}
+services:
+  - name: web
+    type: web
+    buildSource: shared
+`
+	svc, _ := ownershipService(t)
+	svc.GitFetcher = fakeBlueprintFetcher{contents: manifest, sha: strings.Repeat("a", 40)}
+	ctx := ownershipCtx()
+	bp, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/a", Branch: "main"})
+	if err != nil {
+		t.Fatalf("CreateBlueprint: %v", err)
+	}
+	var carrierID string
+	var apps appv1alpha1.AppList
+	if err := svc.Client.List(ctx, &apps); err != nil {
+		t.Fatal(err)
+	}
+	for i := range apps.Items {
+		if core.IsBuildSource(&apps.Items[i]) {
+			carrierID = core.AppPublicID(&apps.Items[i])
+		}
+	}
+	if carrierID == "" {
+		t.Fatal("missing managed build source carrier")
+	}
+
+	renamed := "shared-live-name"
+	if _, err := svc.UpdateBuildSource(ctx, carrierID, UpdateBuildSourceRequest{Name: &renamed}); err != nil {
+		t.Fatalf("UpdateBuildSource: %v", err)
+	}
+
+	assertListed := func(surface string, resources []BlueprintResource) {
+		t.Helper()
+		for _, r := range resources {
+			if r.ID == carrierID {
+				if r.Name != renamed || r.Type != string(BlueprintResourceBuildSource) {
+					t.Errorf("%s: build source resource = %+v, want name=%q type=%q", surface, r, renamed, BlueprintResourceBuildSource)
+				}
+				return
+			}
+		}
+		t.Errorf("%s: resources = %+v, missing renamed build source %s", surface, resources, carrierID)
+	}
+
+	// 1. Direct service read
+	view, err := svc.GetBlueprintByID(ctx, bp.ID, "tea-a")
+	if err != nil {
+		t.Fatalf("GetBlueprintByID: %v", err)
+	}
+	assertListed("service", view.Resources)
+
+	// 2. REST GET /v1/blueprints/{id}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/blueprints/"+ids.BlueprintPublicID(bp.ID)+"?ownerId=tea-a", nil).WithContext(ctx)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST GET /v1/blueprints = %d %s", rec.Code, rec.Body.String())
+	}
+	var restBody struct {
+		Resources []BlueprintResource `json:"resources"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &restBody); err != nil {
+		t.Fatalf("REST unmarshal: %v", err)
+	}
+	assertListed("REST", restBody.Resources)
+
+	// 3. GraphQL Query.blueprint
+	gqlRes := graphql.Do(graphql.Params{
+		Schema:        blueprintSchema(t, svc),
+		Context:       ctx,
+		RequestString: `query($id: String!, $o: String!) { blueprint(id: $id, ownerId: $o) { resources { id name type } } }`,
+		VariableValues: map[string]any{
+			"id": ids.BlueprintPublicID(bp.ID),
+			"o":  "tea-a",
+		},
+	})
+	if len(gqlRes.Errors) > 0 {
+		t.Fatalf("GraphQL blueprint errors: %v", gqlRes.Errors)
+	}
+	rawGQL, _ := json.Marshal(gqlRes.Data.(map[string]any)["blueprint"].(map[string]any)["resources"])
+	var gqlResources []BlueprintResource
+	if err := json.Unmarshal(rawGQL, &gqlResources); err != nil {
+		t.Fatalf("GraphQL unmarshal: %v", err)
+	}
+	assertListed("GraphQL", gqlResources)
+
+	// 4. MCP get_blueprint
+	cs := blueprintMCPSession(t, svc, ctx)
+	mcpRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_blueprint",
+		Arguments: map[string]any{
+			"workspaceId": "tea-a",
+			"blueprintId": ids.BlueprintPublicID(bp.ID),
+		},
+	})
+	if err != nil {
+		t.Fatalf("MCP get_blueprint: %v", err)
+	}
+	if mcpRes.IsError {
+		t.Fatalf("MCP get_blueprint error: %s", mcpResultText(mcpRes))
+	}
+	rawMCP, _ := json.Marshal(mcpRes.StructuredContent)
+	var mcpBody struct {
+		Resources []BlueprintResource `json:"resources"`
+	}
+	if err := json.Unmarshal(rawMCP, &mcpBody); err != nil {
+		t.Fatalf("MCP unmarshal: %v", err)
+	}
+	assertListed("MCP", mcpBody.Resources)
+}
+
+// w36/m837 t004: create_new Blueprints isolate buildSources with distinct
+// suffixes (zero BLUEPRINT_RESOURCE_CONFLICT), and PreviewBlueprint reports
+// colliding workspace build sources in matchedResources.
+func TestBlueprintCreateNewIsolatesBuildSourcesAndPreviewReportsMatches(t *testing.T) {
+	const manifest = `buildSources:
+  - name: qa-bs
+    image:
+      url: docker.io/library/nginx:1.27
+services:
+  - type: web
+    name: qa-web
+    plan: free
+    buildSource: qa-bs
+`
+	svc, fs := ownershipService(t)
+	svc.GitFetcher = fakeBlueprintFetcher{contents: manifest, sha: strings.Repeat("a", 40)}
+	ctx := ownershipCtx()
+	branch := "main"
+	createNew := store.BlueprintExistingCreateNew
+
+	// Two create_new Blueprints from the same manifest plan and approve cleanly
+	// with distinct suffixed build sources and linked services.
+	var suffixes []string
+	for _, bpName := range []string{"bp-one", "bp-two"} {
+		planned, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{
+			OwnerID:           "tea-a",
+			Name:              bpName,
+			Source:            RenderBlueprintSource{Repo: "https://github.com/acme/mono", Branch: &branch},
+			ExistingResources: &createNew,
+		})
+		if err != nil {
+			t.Fatalf("CreatePlannedBlueprint(%s): %v", bpName, err)
+		}
+		if planned.PlanningOutcome != PlanningPlanned || planned.Sync == nil {
+			t.Fatalf("%s planned = %+v", bpName, planned)
+		}
+		suffix := fs.blueprints[ids.BlueprintStorageID(planned.Blueprint.ID)].ResourceSuffix
+		if suffix == "" {
+			t.Fatalf("%s missing resourceSuffix", bpName)
+		}
+		suffixes = append(suffixes, suffix)
+		var sawBS, sawSvc bool
+		for _, a := range planned.Sync.Actions {
+			if a.Kind == BlueprintResourceBuildSource && a.Name == "qa-bs-"+suffix && a.Operation == BlueprintPlanCreate {
+				sawBS = true
+			}
+			if a.Kind == BlueprintResourceService && a.Name == "qa-web-"+suffix && a.BuildSource == "qa-bs-"+suffix && a.Operation == BlueprintPlanCreate {
+				sawSvc = true
+			}
+		}
+		if !sawBS || !sawSvc {
+			t.Fatalf("%s plan actions = %+v, want suffixed qa-bs-%s and qa-web-%s", bpName, planned.Sync.Actions, suffix, suffix)
+		}
+		if _, err := svc.ApproveBlueprint(ctx, planned.Blueprint.ID, "tea-a", planned.Sync.ID, nil); err != nil {
+			t.Fatalf("ApproveBlueprint(%s): %v", bpName, err)
+		}
+	}
+	if suffixes[0] == suffixes[1] {
+		t.Fatalf("expected distinct suffixes, got %v", suffixes)
+	}
+
+	// PreviewBlueprint reports existing workspace build source "qa-bs" in matchedResources.
+	if _, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		OwnerID: "tea-a",
+		Name:    "qa-bs",
+		Image:   &BuildSourceImage{ImageURL: "docker.io/library/nginx:1.27"},
+	}); err != nil {
+		t.Fatalf("CreateBuildSource: %v", err)
+	}
+	preview, err := svc.PreviewBlueprint(ctx, "tea-a", "https://github.com/acme/mono", "main", "", "")
+	if err != nil {
+		t.Fatalf("PreviewBlueprint: %v", err)
+	}
+	wantMatch := BlueprintResourceRef{Kind: string(BlueprintResourceBuildSource), Name: "qa-bs"}
+	if !slices.Contains(preview.MatchedResources, wantMatch) {
+		t.Fatalf("preview.MatchedResources = %+v, want %+v", preview.MatchedResources, wantMatch)
+	}
+}
+
+type buildSourceCeilingStore struct {
+	*buildSourceStore
+	plan     string
+	existing int
+}
+
+func (s *buildSourceCeilingStore) GetTenant(_ context.Context, id string) (store.Tenant, error) {
+	return store.Tenant{ID: id, Plan: s.plan}, nil
+}
+
+func (s *buildSourceCeilingStore) CountBuildSourcesForTenant(_ context.Context, _ string) (int, error) {
+	return s.existing, nil
+}
+
+// w36/m837 t004: previewStackCreates and previewBuildSourceCeiling refuse
+// manifests exceeding BUILD_SOURCE_LIMIT at validate/plan before any write,
+// while still allowing updates to existing build sources at the ceiling.
+func TestBlueprintPreviewBuildSourceCeiling(t *testing.T) {
+	makeManifest := func(n int) string {
+		var b strings.Builder
+		b.WriteString("buildSources:\n")
+		for i := range n {
+			fmt.Fprintf(&b, "  - name: bs-%02d\n    image:\n      url: docker.io/library/nginx:1.27\n", i)
+		}
+		return b.String()
+	}
+
+	// 1. 26 new buildSources on an empty workspace -> BUILD_SOURCE_LIMIT at buildSources[25].
+	svc, bsStore, ctx := newBuildSourceService(t)
+	ctx = core.WithWorkspace(ctx, "tea-a")
+	ceilingStore := &buildSourceCeilingStore{buildSourceStore: bsStore, plan: store.PlanScale, existing: 0}
+	svc.Store = ceilingStore
+	v, err := svc.ValidateBlueprint(ctx, "tea-a", makeManifest(26), "")
+	if err != nil {
+		t.Fatalf("ValidateBlueprint(26): %v", err)
+	}
+	if v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != BuildSourceLimitCode ||
+		v.Errors[0].Path == nil || *v.Errors[0].Path != "buildSources[25]" {
+		t.Fatalf("validate(26) = %+v, want single %s at buildSources[25]", v, BuildSourceLimitCode)
+	}
+
+	// 2. Workspace at 25/25 + 1 new buildSource -> BUILD_SOURCE_LIMIT at buildSources[0].
+	ceilingStore.existing = 25
+	vAtCap, err := svc.ValidateBlueprint(ctx, "tea-a", makeManifest(1), "")
+	if err != nil {
+		t.Fatalf("ValidateBlueprint(1 at cap): %v", err)
+	}
+	if vAtCap.Valid || len(vAtCap.Errors) != 1 || vAtCap.Errors[0].Code != BuildSourceLimitCode ||
+		vAtCap.Errors[0].Path == nil || *vAtCap.Errors[0].Path != "buildSources[0]" {
+		t.Fatalf("validate(1 at cap) = %+v, want single %s at buildSources[0]", vAtCap, BuildSourceLimitCode)
+	}
+
+	// 3. Workspace at 25/25 updating an existing buildSource -> valid: true.
+	ceilingStore.existing = 0
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: makeManifest(1)}); err != nil {
+		t.Fatalf("seed bs-00: %v", err)
+	}
+	ceilingStore.existing = 25
+	updated := strings.Replace(makeManifest(1), "nginx:1.27", "nginx:1.28", 1)
+	vUpdate, err := svc.ValidateBlueprint(ctx, "tea-a", updated, "")
+	if err != nil {
+		t.Fatalf("ValidateBlueprint(update at cap): %v", err)
+	}
+	if !vUpdate.Valid {
+		t.Fatalf("updating existing buildSource at ceiling should be valid, got %+v", vUpdate.Errors)
+	}
+}
+
+type staticKeyGrants struct {
+	grant core.KeyGrant
+}
+
+func (g staticKeyGrants) APIKeyGrant(_ context.Context, _ string) (core.KeyGrant, error) {
+	return g.grant, nil
+}
+
+// w36/m837 t004: Blueprint apply enforces buildsources.manage and
+// buildsources.env.set dynamically across DeployStack, CreateBlueprint,
+// SyncBlueprint, and ApproveBlueprint, while keeping service-only Blueprints
+// working under scoped keys without build-source grants.
+func TestBlueprintApplyScopedKeyEnforcesBuildSourceGrants(t *testing.T) {
+	base8 := []string{
+		"blueprints:read_write", "services:read_write", "services_env:write",
+		"postgres:read_write", "key_value:read_write",
+		"env_groups:read_write", "env_group_values:write", "projects:read_write",
+	}
+	keyCtx := core.WithWorkspace(
+		core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", ClientID: "key-bp8", Method: core.MethodOAuth2}),
+		"tea-a",
+	)
+	const (
+		serviceOnlyYAML = `services:
+  - type: web
+    name: plain-web
+    runtime: image
+    image: {url: docker.io/library/nginx:1.27}
+`
+		buildSourceNoEnvYAML = `buildSources:
+  - name: scoped-bds
+    image: {url: docker.io/library/nginx:1.27}
+`
+		buildSourceWithEnvYAML = `buildSources:
+  - name: scoped-bds-env
+    git:
+      repo: https://github.com/acme/mono
+      branch: main
+      runtime: docker
+      envVars:
+        - key: BUILD_SECRET
+          value: injected
+`
+		linkOnlyYAML = `services:
+  - type: web
+    name: linked-web
+    buildSource: existing-bds
+`
+	)
+
+	assertKeyDenied := func(t *testing.T, label string, err error, wantActions ...core.KeyAction) {
+		t.Helper()
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode {
+			t.Fatalf("%s: err = %v, want 403 %s", label, err, core.KeyPermissionDeniedCode)
+		}
+		got, _ := coded.Params["required"].([]string)
+		for _, want := range wantActions {
+			if !slices.Contains(got, string(want)) {
+				t.Errorf("%s: required = %v, want %q", label, got, want)
+			}
+		}
+	}
+
+	// 1. Key with base8 (no build_sources grants):
+	//    - service-only Blueprint succeeds;
+	//    - buildSources (no env) refused on DeployStack, CreateBlueprint, SyncBlueprint, ApproveBlueprint;
+	//    - buildSources (with env) requires both buildsources.manage and buildsources.env.set;
+	//    - linking an existing build source requires buildsources.manage.
+	svc, _ := ownershipService(t)
+	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(base8)}
+	if _, err := svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: serviceOnlyYAML}); err != nil {
+		t.Fatalf("service-only Blueprint with base8 key: %v", err)
+	}
+	_, err := svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: buildSourceNoEnvYAML})
+	assertKeyDenied(t, "DeployStack(buildSource no env)", err, core.KeyBuildSourcesManage)
+
+	_, err = svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: buildSourceWithEnvYAML})
+	assertKeyDenied(t, "DeployStack(buildSource with env)", err, core.KeyBuildSourcesManage, core.KeyBuildSourcesEnvSet)
+
+	_, err = svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: linkOnlyYAML})
+	assertKeyDenied(t, "DeployStack(link only)", err, core.KeyBuildSourcesManage)
+
+	svc.GitFetcher = fakeBlueprintFetcher{contents: buildSourceWithEnvYAML, sha: strings.Repeat("a", 40)}
+	_, err = svc.CreateBlueprint(keyCtx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/mono", Branch: "main"})
+	assertKeyDenied(t, "CreateBlueprint(buildSource with env)", err, core.KeyBuildSourcesManage, core.KeyBuildSourcesEnvSet)
+
+	// Planned blueprint created by base8 key (plan_blueprint only needs blueprints:read_write),
+	// then ApproveBlueprint is refused with missing buildsources grants.
+	branch := "main"
+	planned, err := svc.CreatePlannedBlueprint(keyCtx, RenderCreateBlueprintRequest{
+		OwnerID: "tea-a",
+		Name:    "scoped-approve-bp",
+		Source:  RenderBlueprintSource{Repo: "https://github.com/acme/mono", Branch: &branch},
+	})
+	if err != nil || planned.Sync == nil {
+		t.Fatalf("CreatePlannedBlueprint: %+v, %v", planned, err)
+	}
+	_, err = svc.ApproveBlueprint(keyCtx, planned.Blueprint.ID, "tea-a", planned.Sync.ID, nil)
+	assertKeyDenied(t, "ApproveBlueprint(buildSource with env)", err, core.KeyBuildSourcesManage, core.KeyBuildSourcesEnvSet)
+
+	// An already-active Blueprint (created with service-only YAML) also refuses
+	// SyncBlueprint when a new manifest introduces buildSources.
+	svc.GitFetcher = fakeBlueprintFetcher{contents: serviceOnlyYAML, sha: strings.Repeat("b", 40)}
+	activeBP, err := svc.CreateBlueprint(keyCtx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/active", Branch: "main"})
+	if err != nil {
+		t.Fatalf("CreateBlueprint(serviceOnly): %v", err)
+	}
+	_, err = svc.SyncBlueprint(keyCtx, activeBP.ID, "tea-a", buildSourceWithEnvYAML, "", nil)
+	assertKeyDenied(t, "SyncBlueprint(buildSource with env)", err, core.KeyBuildSourcesManage, core.KeyBuildSourcesEnvSet)
+
+	// Confirm zero build sources were created by any refused apply.
+	var apps appv1alpha1.AppList
+	if err := svc.Client.List(keyCtx, &apps); err != nil {
+		t.Fatal(err)
+	}
+	for i := range apps.Items {
+		if core.IsBuildSource(&apps.Items[i]) {
+			t.Fatalf("refused scoped-key apply created build source %s", core.AppPublicID(&apps.Items[i]))
+		}
+	}
+
+	// 2. Key with build_sources:read_write (without build_source_env:write):
+	//    buildSource without env succeeds; buildSource with env is refused for buildsources.env.set.
+	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(append(slices.Clone(base8), "build_sources:read_write"))}
+	if _, err := svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: buildSourceNoEnvYAML}); err != nil {
+		t.Fatalf("DeployStack(buildSource no env) with build_sources:read_write: %v", err)
+	}
+	_, err = svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: buildSourceWithEnvYAML})
+	assertKeyDenied(t, "DeployStack(buildSource with env, missing env grant)", err, core.KeyBuildSourcesEnvSet)
+
+	// 3. Key with both build_sources:read_write and build_source_env:write succeeds.
+	svc.KeyGrants = staticKeyGrants{grant: core.KeyGrantFromEntries(append(slices.Clone(base8), "build_sources:read_write", "build_source_env:write"))}
+	if _, err := svc.DeployStack(keyCtx, DeployRequest{OwnerID: "tea-a", Manifest: buildSourceWithEnvYAML}); err != nil {
+		t.Fatalf("DeployStack(buildSource with env) with full grants: %v", err)
+	}
+}
+
+// w36/m837 t007: cross-surface agreement across REST, GraphQL, and MCP for
+// buildSources git.region mismatch refusal and sync:false plan reporting, plus
+// legacy (pre-annotation) renamed build-source carrier resolution.
+func TestBlueprintBuildSourceCrossSurfaceParityAndLegacyRename(t *testing.T) {
+	const mismatchYAML = `buildSources:
+  - name: bds-fr
+    git:
+      repo: https://github.com/acme/mono
+      runtime: docker
+      region: frankfurt
+services:
+  - type: web
+    name: web-or
+    region: oregon
+    buildSource: bds-fr
+`
+	const syncFalseYAML = `buildSources:
+  - name: bds-sf
+    git:
+      repo: https://github.com/acme/mono
+      runtime: docker
+      envVars:
+        - key: BUILD_SECRET
+          sync: false
+services:
+  - type: web
+    name: web-sf
+    buildSource: bds-sf
+`
+	svc, _, ctx := newBuildSourceService(t)
+	ctx = core.WithWorkspace(ctx, "tea-a")
+
+	// REST POST /v1/blueprints/validate
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	restValidate := func(manifest string) BlueprintValidation {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		body := fmt.Sprintf(`{"ownerId":"tea-a","bexYaml":%q}`, manifest)
+		req := httptest.NewRequest(http.MethodPost, "/v1/blueprints/validate", strings.NewReader(body)).WithContext(ctx)
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST validate = %d %s", rec.Code, rec.Body.String())
+		}
+		var out BlueprintValidation
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("REST unmarshal: %v", err)
+		}
+		return out
+	}
+	if v := restValidate(mismatchYAML); v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != BuildSourceRegionMismatchCode {
+		t.Fatalf("REST mismatch = %+v, want %s", v, BuildSourceRegionMismatchCode)
+	}
+	if v := restValidate(syncFalseYAML); !v.Valid || v.Plan == nil || !slices.Contains(v.Plan.SyncFalseVars, "BUILD_SECRET") {
+		t.Fatalf("REST sync:false = %+v, want BUILD_SECRET in syncFalseVars", v)
+	}
+
+	// GraphQL Query.validateBlueprint
+	schema := blueprintSchema(t, svc)
+	gqlValidate := func(manifest string) map[string]any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{
+			Schema:  schema,
+			Context: ctx,
+			RequestString: `query($o: String!, $y: String!) {
+				validateBlueprint(ownerId: $o, bexYaml: $y) {
+					valid
+					errors
+					plan { syncFalseVars requiredManualEnvVars { serviceType serviceName key } }
+				}
+			}`,
+			VariableValues: map[string]any{"o": "tea-a", "y": manifest},
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL validate errors: %v", res.Errors)
+		}
+		return res.Data.(map[string]any)["validateBlueprint"].(map[string]any)
+	}
+	if got := gqlValidate(mismatchYAML); got["valid"] != false {
+		t.Fatalf("GraphQL mismatch = %+v, want valid=false", got)
+	}
+	if got := gqlValidate(syncFalseYAML); got["valid"] != true {
+		t.Fatalf("GraphQL sync:false = %+v, want valid=true", got)
+	} else {
+		plan := got["plan"].(map[string]any)
+		rawSF, _ := json.Marshal(plan["syncFalseVars"])
+		if !strings.Contains(string(rawSF), `"BUILD_SECRET"`) {
+			t.Fatalf("GraphQL syncFalseVars = %s, want BUILD_SECRET", rawSF)
+		}
+		rawReq, _ := json.Marshal(plan["requiredManualEnvVars"])
+		if !strings.Contains(string(rawReq), `"buildSource"`) || !strings.Contains(string(rawReq), `"BUILD_SECRET"`) {
+			t.Fatalf("GraphQL requiredManualEnvVars = %s, want buildSource/BUILD_SECRET", rawReq)
+		}
+	}
+
+	// MCP validate_bex_yml
+	cs := blueprintMCPSession(t, svc, ctx)
+	mcpValidate := func(manifest string) BlueprintValidation {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "validate_bex_yml",
+			Arguments: map[string]any{"bexYaml": manifest},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("MCP validate_bex_yml = %v (isError=%v, text=%q)", err, res != nil && res.IsError, mcpResultText(res))
+		}
+		raw, _ := json.Marshal(res.StructuredContent)
+		var out BlueprintValidation
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("MCP unmarshal: %v", err)
+		}
+		return out
+	}
+	if v := mcpValidate(mismatchYAML); v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != BuildSourceRegionMismatchCode {
+		t.Fatalf("MCP mismatch = %+v, want %s", v, BuildSourceRegionMismatchCode)
+	}
+	if v := mcpValidate(syncFalseYAML); !v.Valid || v.Plan == nil || !slices.Contains(v.Plan.SyncFalseVars, "BUILD_SECRET") {
+		t.Fatalf("MCP sync:false = %+v, want BUILD_SECRET in syncFalseVars", v)
+	}
+
+	// Legacy carrier (stamped before annotationBlueprintBuildSourceName existed)
+	// still resolves under its live display name after an external rename.
+	ownSvc, _ := ownershipService(t)
+	ownSvc.GitFetcher = fakeBlueprintFetcher{
+		contents: "buildSources:\n  - name: legacy-bds\n    image: {url: nginx:1}\n",
+		sha:      strings.Repeat("a", 40),
+	}
+	ownCtx := ownershipCtx()
+	bp, err := ownSvc.CreateBlueprint(ownCtx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/legacy", Branch: "main"})
+	if err != nil {
+		t.Fatalf("CreateBlueprint(legacy): %v", err)
+	}
+	var apps appv1alpha1.AppList
+	if err := ownSvc.Client.List(ownCtx, &apps); err != nil {
+		t.Fatal(err)
+	}
+	var carrier *appv1alpha1.App
+	for i := range apps.Items {
+		if core.IsBuildSource(&apps.Items[i]) {
+			carrier = &apps.Items[i]
+		}
+	}
+	if carrier == nil {
+		t.Fatal("missing legacy carrier")
+	}
+	delete(carrier.Annotations, annotationBlueprintBuildSourceName)
+	carrier.Spec.DisplayName = "legacy-bds-renamed"
+	if err := ownSvc.Client.Update(ownCtx, carrier); err != nil {
+		t.Fatalf("simulate legacy carrier rename: %v", err)
+	}
+	view, err := ownSvc.GetBlueprintByID(ownCtx, bp.ID, "tea-a")
+	if err != nil {
+		t.Fatalf("GetBlueprintByID(legacy): %v", err)
+	}
+	if len(view.Resources) != 1 || view.Resources[0].Name != "legacy-bds-renamed" || view.Resources[0].ID != core.AppPublicID(carrier) {
+		t.Fatalf("legacy renamed resources = %+v, want legacy-bds-renamed (%s)", view.Resources, core.AppPublicID(carrier))
 	}
 }

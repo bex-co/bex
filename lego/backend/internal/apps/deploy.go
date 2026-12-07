@@ -957,6 +957,9 @@ func (s *Service) deployStack(ctx context.Context, req DeployRequest) (StackResu
 	if err != nil {
 		return StackResult{}, err
 	}
+	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, st); err != nil {
+		return StackResult{}, err
+	}
 	snap := s.newWorkspaceSnapshot(ctx)
 	if _, _, err := s.blueprintActionPlan(ctx, ir, st, "", snap); err != nil {
 		return StackResult{}, err
@@ -1028,6 +1031,9 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// IP rules (w9/m388): read them once for the whole stack.
 	ctx, err = s.withStackWorkspaceIPLayer(ctx)
 	if err != nil {
+		return StackResult{}, err
+	}
+	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, st); err != nil {
 		return StackResult{}, err
 	}
 	if err := s.resolveBlueprintRegistryCredentials(ctx, &st); err != nil {
@@ -2775,14 +2781,20 @@ func validateBlueprintEnvVarValues(st parsedStack, values map[string]string) err
 		return nil
 	}
 	matched := make(map[string]bool, len(values))
-	for _, svc := range st.services {
-		for _, key := range svc.promptKeys {
-			for _, candidate := range []string{key, BlueprintEnvVarValueKey(svc.req.Name, key)} {
+	mark := func(kind BlueprintResourceKind, target string, keys []string) {
+		for _, key := range keys {
+			for _, candidate := range blueprintEnvVarCandidates(kind, target, key) {
 				if _, ok := values[candidate]; ok {
 					matched[candidate] = true
 				}
 			}
 		}
+	}
+	for _, svc := range st.services {
+		mark(BlueprintResourceService, svc.req.Name, svc.promptKeys)
+	}
+	for _, bs := range st.buildSources {
+		mark(BlueprintResourceBuildSource, bs.name, bs.svc.promptKeys)
 	}
 	for key := range values {
 		if !matched[key] {
@@ -2797,20 +2809,58 @@ type blueprintParseOverrides struct {
 	branch       string
 	containing   bool // DeployRequest.ContainingSource
 	envVarValues map[string]string
+	resourceKind BlueprintResourceKind
 }
 
 // BlueprintEnvVarValueKey qualifies a sync:false value with the Blueprint
-// service it answers (Render's manual env vars are per service, w2/m256). A
-// qualified value wins over a bare key, which answers every service's prompt.
+// resource it answers (Render's manual env vars are per resource, w2/m256). A
+// kind-qualified key wins over a resource-qualified key, which wins over a bare
+// key answering every prompt.
 func BlueprintEnvVarValueKey(service, key string) string { return service + "\x00" + key }
 
-// envVarValue is service's answer for a sync:false key, qualified first.
-func (o blueprintParseOverrides) envVarValue(service, key string) (string, bool) {
-	if v, ok := o.envVarValues[BlueprintEnvVarValueKey(service, key)]; ok {
-		return v, true
+// BlueprintServiceEnvVarValueKey qualifies a sync:false value specifically for
+// a service so it cannot collide with a same-named build source (w36/m837).
+func BlueprintServiceEnvVarValueKey(service, key string) string {
+	return string(BlueprintResourceService) + "\x00" + service + "\x00" + key
+}
+
+// BlueprintBuildSourceEnvVarValueKey qualifies a sync:false value specifically
+// for a build source so it cannot collide with a same-named service (w36/m837).
+func BlueprintBuildSourceEnvVarValueKey(buildSource, key string) string {
+	return string(BlueprintResourceBuildSource) + "\x00" + buildSource + "\x00" + key
+}
+
+// blueprintEnvVarCandidates lists the EnvVarValues keys matching target/key in
+// precedence order: kind-qualified, resource-qualified (plus slug for free-form
+// build-source names), then bare key. Shared by envVarValue and
+// validateBlueprintEnvVarValues so lookup and validation cannot drift.
+func blueprintEnvVarCandidates(kind BlueprintResourceKind, target, key string) []string {
+	if kind == BlueprintResourceBuildSource {
+		candidates := []string{
+			BlueprintBuildSourceEnvVarValueKey(target, key),
+			BlueprintEnvVarValueKey(target, key),
+		}
+		if slug := blueprintResourceSlug(target); slug != target {
+			candidates = append(candidates, BlueprintEnvVarValueKey(slug, key))
+		}
+		return append(candidates, key)
 	}
-	v, ok := o.envVarValues[key]
-	return v, ok
+	return []string{
+		BlueprintServiceEnvVarValueKey(target, key),
+		BlueprintEnvVarValueKey(target, key),
+		key,
+	}
+}
+
+// envVarValue is target's answer for a sync:false key, kind-qualified first,
+// then resource-qualified, then bare key.
+func (o blueprintParseOverrides) envVarValue(target, key string) (string, bool) {
+	for _, candidate := range blueprintEnvVarCandidates(o.resourceKind, target, key) {
+		if v, ok := o.envVarValues[candidate]; ok {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // serviceSource resolves one Git-built declaration's repo and branch. A

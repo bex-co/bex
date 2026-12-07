@@ -122,3 +122,72 @@ func TestSuffixEmptyIsTheAdoptCompile(t *testing.T) {
 		t.Fatalf("compileStack with a suffix: %v", err)
 	}
 }
+
+// w36/m837 t004: existingResources: create_new suffixes buildSources at root,
+// under ungrouped, and under projects[].buildSources, rewrites services[].buildSource
+// targeting declared build sources, and leaves undeclared workspace buildSource
+// references untouched.
+func TestSuffixRenamesBuildSourcesAndReferences(t *testing.T) {
+	const manifest = `buildSources:
+  - name: root-bds
+    image: {url: docker.io/library/nginx:1.27}
+services:
+  - type: web
+    name: api
+    buildSource: root-bds
+  - type: web
+    name: external-consumer
+    buildSource: workspace-bds
+ungrouped:
+  buildSources:
+    - name: loose-bds
+      image: {url: docker.io/library/nginx:1.27}
+  services:
+    - type: worker
+      name: loose-worker
+      buildSource: loose-bds
+projects:
+  - name: shop
+    buildSources:
+      - name: shop-bds
+        image: {url: docker.io/library/nginx:1.27}
+    environments:
+      - name: production
+        services:
+          - type: worker
+            name: shop-worker
+            buildSource: shop-bds
+`
+	source, ir, problems := compileBlueprintIRFor(manifest, "a61i")
+	if len(problems) > 0 {
+		t.Fatalf("compileBlueprintIRFor: %+v", problems)
+	}
+	var buildSourceNames []string
+	for _, r := range ir.Resources {
+		if r.Kind == BlueprintResourceBuildSource {
+			buildSourceNames = append(buildSourceNames, r.Name)
+			if r.Project != "" && r.Project != "shop" {
+				t.Errorf("buildSource %s project = %q, want unsuffixed shop", r.Name, r.Project)
+			}
+		}
+	}
+	slices.Sort(buildSourceNames)
+	want := []string{"loose-bds-a61i", "root-bds-a61i", "shop-bds-a61i"}
+	if !slices.Equal(buildSourceNames, want) {
+		t.Fatalf("buildSources = %v, want %v", buildSourceNames, want)
+	}
+	doc, _ := json.Marshal(source.Value)
+	for _, wantRef := range []string{
+		`"buildSource":"root-bds-a61i"`,
+		`"buildSource":"loose-bds-a61i"`,
+		`"buildSource":"shop-bds-a61i"`,
+		`"buildSource":"workspace-bds"`,
+	} {
+		if !strings.Contains(string(doc), wantRef) {
+			t.Errorf("expected %s in suffixed doc %s", wantRef, doc)
+		}
+	}
+	if _, _, err := compileStack(DeployRequest{Manifest: manifest, resourceSuffix: "a61i"}); err != nil {
+		t.Fatalf("compileStack(suffix): %v", err)
+	}
+}

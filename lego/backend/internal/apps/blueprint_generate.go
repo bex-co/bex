@@ -524,6 +524,9 @@ func (s *Service) generateBuildSourceEntry(ctx context.Context, carrier *appv1al
 			git[name] = value
 		}
 	}
+	if region := resourcemeta.ResourceRegion(carrier); region != "" {
+		git["region"] = region
+	}
 	env, err := s.generateEnvVars(core.WithBuildSources(ctx), carrier, selectedGroups, groupCache)
 	if err != nil {
 		return nil, err

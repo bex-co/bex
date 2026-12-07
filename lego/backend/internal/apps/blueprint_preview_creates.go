@@ -26,8 +26,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -68,6 +70,24 @@ func (s *Service) previewStackCreates(ctx context.Context, st parsedStack, plan 
 		}
 		refused = append(refused, blueprintResourceError{kind: kind, name: name, err: err})
 		return nil
+	}
+	for _, b := range st.buildSources {
+		if !creates[BlueprintResourceBuildSource][b.name] {
+			continue
+		}
+		err := resourcemeta.CheckRequestedRegion(b.region)
+		if err == nil {
+			req := b.svc.req
+			req.Name = ids.New(ids.BuildSource)
+			var desired appv1alpha1.AppSpec
+			if desired, err = blueprintReadSpec(ctx, req); err == nil {
+				req.buildSource.shape(&desired)
+				_, err = s.planStackApp(ctx, req, desired)
+			}
+		}
+		if fatal := record(BlueprintResourceBuildSource, b.name, err); fatal != nil {
+			return nil, fatal
+		}
 	}
 	// A link to an existing build source is checked as the apply's is.
 	if st.linksBuildSources() {
@@ -155,7 +175,36 @@ func (s *Service) previewStackCreates(ctx context.Context, st parsedStack, plan 
 	if err != nil {
 		return nil, err
 	}
-	return append(refused, overCap...), nil
+	overBuildSources, err := s.previewBuildSourceCeiling(ctx, planned[BlueprintResourceBuildSource], refused)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(refused, overCap...), overBuildSources...), nil
+}
+
+// previewBuildSourceCeiling refuses the first planned build source create past
+// the workspace's plan ceiling (QuotaCapsForPlan.BuildSources, BUILD_SOURCE_LIMIT).
+// When room <= 0, each create's own planNewApp already ran checkBuildSourceCeiling.
+func (s *Service) previewBuildSourceCeiling(ctx context.Context, names []string, refused blueprintResourceErrors) (blueprintResourceErrors, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	tenantID, _ := s.Tenant(ctx)
+	room, limit, ok, err := s.buildSourceCeilingRoom(ctx, tenantID)
+	if err != nil || !ok || room <= 0 || int64(len(names)) <= room {
+		return nil, err
+	}
+	first := names[room]
+	if slices.ContainsFunc(refused, func(r blueprintResourceError) bool {
+		return r.kind == BlueprintResourceBuildSource && r.name == first
+	}) {
+		return nil, nil
+	}
+	return blueprintResourceErrors{{
+		kind: BlueprintResourceBuildSource,
+		name: first,
+		err:  errBuildSourceLimit(limit),
+	}}, nil
 }
 
 // previewStackCountCaps refuses the first new resource of each kind past the

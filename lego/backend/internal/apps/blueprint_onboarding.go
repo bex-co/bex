@@ -431,25 +431,42 @@ func requiredManualEnvVars(b store.Blueprint, manifest string, actions []Bluepri
 }
 
 // requiredManualEnvVarsFromStack lists the sync:false values without a manifest
-// value on services in parsed. When actions is non-nil (state-aware plan), only
-// services the plan creates are included (an existing service keeps the value
-// it already has); when actions is nil (structural validation), every service
-// in parsed is included. Each entry names the service as the Blueprint declares
-// it (including any create_new suffix), not its normalized resource slug
-// (w6/193, w6/195).
+// value on services and build sources in parsed. When actions is non-nil
+// (state-aware plan), only resources the plan creates are included (an existing
+// service or build source keeps the value it already has); when actions is nil
+// (structural validation), every service and build source in parsed is
+// included. Each entry names the resource as the Blueprint declares it
+// (including any create_new suffix), not its normalized resource slug
+// (w6/193, w6/195, w36/m837).
 func requiredManualEnvVarsFromStack(parsed parsedStack, actions []BlueprintPlanAction) []ManualEnvVar {
-	var created map[string]bool
+	var createdServices map[string]bool
+	var createdBuildSources map[string]bool
 	if actions != nil {
-		created = make(map[string]bool, len(actions))
+		createdServices = make(map[string]bool, len(actions))
+		createdBuildSources = make(map[string]bool, len(actions))
 		for _, a := range actions {
-			if a.Kind == BlueprintResourceService && a.Operation == BlueprintPlanCreate {
-				created[a.Name] = true
+			if a.Operation != BlueprintPlanCreate {
+				continue
+			}
+			switch a.Kind {
+			case BlueprintResourceService:
+				createdServices[a.Name] = true
+			case BlueprintResourceBuildSource:
+				createdBuildSources[a.Name] = true
 			}
 		}
 	}
 	out := []ManualEnvVar{}
+	for _, bs := range parsed.buildSources {
+		if createdBuildSources != nil && !createdBuildSources[bs.name] {
+			continue
+		}
+		for _, key := range bs.svc.promptKeys {
+			out = append(out, ManualEnvVar{ServiceType: "buildSource", ServiceName: bs.name, Key: key})
+		}
+	}
 	for _, svc := range parsed.services {
-		if created != nil && !created[svc.req.Name] {
+		if createdServices != nil && !createdServices[svc.req.Name] {
 			continue
 		}
 		serviceName := cmp.Or(svc.displayName, svc.req.Name)
@@ -720,7 +737,11 @@ func approvalEnvVarValues(requiredJSON json.RawMessage, supplied []ManualEnvVar)
 			continue
 		}
 		provided[k] = true
-		values[BlueprintEnvVarValueKey(blueprintResourceSlug(v.ServiceName), v.Key)] = *v.Value
+		if v.ServiceType == "buildSource" {
+			values[BlueprintBuildSourceEnvVarValueKey(v.ServiceName, v.Key)] = *v.Value
+		} else {
+			values[BlueprintServiceEnvVarValueKey(blueprintResourceSlug(v.ServiceName), v.Key)] = *v.Value
+		}
 	}
 	var missing []string
 	for k, r := range want {

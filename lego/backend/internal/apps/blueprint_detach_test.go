@@ -302,6 +302,80 @@ func TestBlueprintDroppedLastBuildSourceDetachIsPlannedAndRecorded(t *testing.T)
 	}
 }
 
+// w36/m837 t003: dropping the last buildSource through PlanBlueprint ->
+// ApproveBlueprint settles as PlanningPlanned (not PlanningNoChanges), and
+// dropping an externally renamed buildSource detaches it under its live display
+// name and clears its carrier markers without deleting it.
+func TestBlueprintDroppedBuildSourcePlanApproveAndExternalRenameDetach(t *testing.T) {
+	svc, fs := ownershipService(t)
+	ctx := ownershipCtx()
+	branch := "main"
+	svc.GitFetcher = fakeBlueprintFetcher{contents: detachBuildSourceManifest, sha: strings.Repeat("a", 40)}
+	created, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{
+		OwnerID: "tea-a",
+		Name:    "detach-bs-bp",
+		Source:  RenderBlueprintSource{Repo: "https://github.com/acme/mono", Branch: &branch},
+	})
+	if err != nil || created.Sync == nil {
+		t.Fatalf("CreatePlannedBlueprint = %+v, %v", created, err)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, created.Blueprint.ID, "tea-a", created.Sync.ID, nil); err != nil {
+		t.Fatalf("ApproveBlueprint initial: %v", err)
+	}
+
+	// Externally rename the managed build source "mono" -> "mono-renamed".
+	var carrierID string
+	var apps appv1alpha1.AppList
+	if err := svc.Client.List(ctx, &apps); err != nil {
+		t.Fatal(err)
+	}
+	for i := range apps.Items {
+		if core.IsBuildSource(&apps.Items[i]) {
+			carrierID = core.AppPublicID(&apps.Items[i])
+		}
+	}
+	if carrierID == "" {
+		t.Fatal("missing managed build source carrier")
+	}
+	newName := "mono-renamed"
+	if _, err := svc.UpdateBuildSource(ctx, carrierID, UpdateBuildSourceRequest{Name: &newName}); err != nil {
+		t.Fatalf("UpdateBuildSource rename: %v", err)
+	}
+
+	// Plan dropping the last (now externally renamed) build source.
+	svc.GitFetcher = fakeBlueprintFetcher{contents: detachLastBuildSourceManifest, sha: strings.Repeat("b", 40)}
+	planned, err := svc.PlanBlueprint(ctx, created.Blueprint.ID, "tea-a")
+	if err != nil {
+		t.Fatalf("PlanBlueprint: %v", err)
+	}
+	if planned.PlanningOutcome != PlanningPlanned || planned.Sync == nil {
+		t.Fatalf("PlanBlueprint = %+v, want PlanningPlanned (not no_changes)", planned)
+	}
+	foundDetach := false
+	for _, a := range planned.Sync.Actions {
+		if a.Operation == BlueprintPlanDetach && a.Kind == BlueprintResourceBuildSource && a.ResourceID == carrierID && a.Name == newName {
+			foundDetach = true
+		}
+	}
+	if !foundDetach {
+		t.Fatalf("PlanBlueprint actions = %+v, want detach build_source %s (%q)", planned.Sync.Actions, carrierID, newName)
+	}
+
+	if _, err := svc.ApproveBlueprint(ctx, created.Blueprint.ID, "tea-a", planned.Sync.ID, nil); err != nil {
+		t.Fatalf("ApproveBlueprint detach: %v", err)
+	}
+	if owner, _ := fs.GetBlueprintResourceOwner(ctx, "tea-a", store.BlueprintClaimBuildSource, "mono"); owner != "" {
+		t.Fatalf("claim after approve detach = %q, want released", owner)
+	}
+	carrier := getTenantApp(t, svc.Client, "tea-a", carrierID)
+	if carrier.Labels[core.LabelBlueprint] != "" || carrier.Annotations[annotationBlueprintBuildSourceName] != "" {
+		t.Fatalf("carrier markers after detach = labels:%v annotations:%v, want cleared", carrier.Labels, carrier.Annotations)
+	}
+	if note := fs.syncs[fs.lastSyncUpdate.ID].Note; !strings.Contains(note, newName) || !strings.Contains(note, carrierID) {
+		t.Fatalf("sync note = %q, want live name %q and id %s", note, newName, carrierID)
+	}
+}
+
 func TestBlueprintLegacyInvalidManifestCompletesAsError(t *testing.T) {
 	svc, fs := connectionService(t)
 	bp := connectA(t, svc)

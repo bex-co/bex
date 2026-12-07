@@ -523,28 +523,45 @@ func (s *Service) checkBuildSourceProject(ctx context.Context, projectID string)
 	return nil
 }
 
-// checkBuildSourceCeiling refuses a build source past the plan's ceiling.
-func (s *Service) checkBuildSourceCeiling(ctx context.Context, tenantID string) error {
-	counter, ok := s.Store.(interface {
+// buildSourceCeilingRoom returns how many more build sources tenantID's plan
+// allows, along with the plan's ceiling, or ok=false when the store does not
+// track tenants/build-source counts.
+func (s *Service) buildSourceCeilingRoom(ctx context.Context, tenantID string) (room, limit int64, ok bool, err error) {
+	counter, hasCounter := s.Store.(interface {
 		CountBuildSourcesForTenant(context.Context, string) (int, error)
 		GetTenant(context.Context, string) (store.Tenant, error)
 	})
-	if !ok || tenantID == "" {
-		return nil
+	if !hasCounter || tenantID == "" {
+		return 0, 0, false, nil
 	}
 	tenant, err := counter.GetTenant(ctx, tenantID)
 	if err != nil {
-		return err
+		return 0, 0, false, err
 	}
-	n, err := counter.CountBuildSourcesForTenant(ctx, tenantID)
+	existing, err := counter.CountBuildSourcesForTenant(ctx, tenantID)
 	if err != nil {
+		return 0, 0, false, err
+	}
+	limit = store.QuotaCapsForPlan(tenant.Plan).BuildSources
+	return limit - int64(existing), limit, true, nil
+}
+
+// checkBuildSourceCeiling refuses a build source past the plan's ceiling.
+func (s *Service) checkBuildSourceCeiling(ctx context.Context, tenantID string) error {
+	room, limit, ok, err := s.buildSourceCeilingRoom(ctx, tenantID)
+	if err != nil || !ok {
 		return err
 	}
-	if limit := store.QuotaCapsForPlan(tenant.Plan).BuildSources; int64(n) >= limit {
-		return core.NewBadRequestError(BuildSourceLimitCode,
-			fmt.Sprintf("this workspace already has %d build sources, the limit for its plan", limit), map[string]any{"limit": limit})
+	if room <= 0 {
+		return errBuildSourceLimit(limit)
 	}
 	return nil
+}
+
+func errBuildSourceLimit(limit int64) error {
+	return core.NewBadRequestError(BuildSourceLimitCode,
+		fmt.Sprintf("this workspace already has %d build sources, the limit for its plan", limit),
+		map[string]any{"limit": limit})
 }
 
 // buildSourceApp authorizes relation on build source id. Unexported so the

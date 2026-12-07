@@ -51,28 +51,50 @@ func suffixBlueprintResources(root any, suffix string) {
 	if suffix == "" || !ok {
 		return
 	}
-	declared := map[string]map[string]bool{"services": {}, "databases": {}, "envVarGroups": {}}
-	forEachBlueprintContainer(doc, func(c blueprintContainer) {
-		for _, declaration := range blueprintResourceDeclarations {
-			entries, _ := c.value[declaration.Field].([]any)
-			for _, raw := range entries {
-				entry, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				if name, ok := entry["name"].(string); ok && name != "" {
-					declared[declaration.Field][name] = true
-					entry["name"] = name + "-" + suffix
-				}
+	declared := map[string]map[string]bool{
+		"services":     {},
+		"databases":    {},
+		"envVarGroups": {},
+		"buildSources": {},
+	}
+	suffixList := func(container map[string]any, field string) {
+		entries, _ := container[field].([]any)
+		for _, raw := range entries {
+			entry, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if name, ok := entry["name"].(string); ok && name != "" {
+				declared[field][name] = true
+				entry["name"] = name + "-" + suffix
 			}
 		}
+	}
+	forEachBlueprintContainer(doc, func(c blueprintContainer) {
+		if c.environment == "" {
+			suffixList(c.value, "buildSources")
+		}
+		for _, declaration := range blueprintResourceDeclarations {
+			suffixList(c.value, declaration.Field)
+		}
 	})
+	projects, _ := doc["projects"].([]any)
+	for _, rawProject := range projects {
+		if project, ok := rawProject.(map[string]any); ok {
+			suffixList(project, "buildSources")
+		}
+	}
 	suffixReferences(doc, suffix, declared)
 }
 
 // referenceTargets maps each reference key to the declaration list its target
 // lives in.
-var referenceTargets = map[string]string{"fromService": "services", "fromDatabase": "databases", "fromGroup": "envVarGroups"}
+var referenceTargets = map[string]string{
+	"fromService":  "services",
+	"fromDatabase": "databases",
+	"fromGroup":    "envVarGroups",
+	"buildSource":  "buildSources",
+}
 
 // suffixReferences renames every fromService/fromDatabase target and fromGroup
 // link that names a declared resource, anywhere in the document.

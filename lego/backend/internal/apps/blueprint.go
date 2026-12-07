@@ -1479,6 +1479,17 @@ func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string
 			}
 		}
 	}
+	if len(st.buildSources) > 0 {
+		carriers, err := snap.buildSources(ctx)
+		if err != nil {
+			return nil
+		}
+		for _, b := range st.buildSources {
+			if carriers[b.name] != nil {
+				matched = append(matched, BlueprintResourceRef{Kind: string(BlueprintResourceBuildSource), Name: b.name})
+			}
+		}
+	}
 	return matched
 }
 
@@ -1558,6 +1569,9 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	parsed, ir, parseErr := compileStack(prepareReq)
 	if parseErr != nil {
 		return BlueprintView{}, parseErr
+	}
+	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, parsed); err != nil {
+		return BlueprintView{}, err
 	}
 	preflight := s.newWorkspaceSnapshot(ctx)
 	if err := s.requireStackBilling(ctx, parsed, preflight); err != nil {
@@ -1926,6 +1940,9 @@ const BlueprintAwaitingApprovalCode = "BLUEPRINT_AWAITING_APPROVAL"
 func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, branch string, run store.BlueprintSync, manifest string, envVarValues map[string]string, snap *workspaceSnapshot) (store.Blueprint, *parsedStack, []BlueprintPlanAction, error) {
 	parsed, ir, err := compileStack(DeployRequest{Repo: b.Repo, Branch: branch, ContainingSource: true, Manifest: manifest, EnvVarValues: envVarValues, resourceSuffix: b.ResourceSuffix})
 	if err != nil {
+		return store.Blueprint{}, nil, nil, err
+	}
+	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, parsed); err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
 	if err := s.requireStackBilling(ctx, parsed, snap); err != nil {
@@ -2689,8 +2706,12 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 
 	tenantID := b.TenantID
 	declared := map[BlueprintResourceKind]bool{}
+	declaredBuildSources := map[string]bool{}
 	for _, resource := range ir.Resources {
 		declared[resource.Kind] = true
+		if resource.Kind == BlueprintResourceBuildSource {
+			declaredBuildSources[resource.Name] = true
+		}
 	}
 	appByName := map[string]*appv1alpha1.App{}
 	dbByName := map[string]*appv1alpha1.Database{}
@@ -2790,11 +2811,11 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 			}
 			resources = append(resources, BlueprintResource{ID: groupID, Name: resource.Name, Type: "environment_group"})
 		case BlueprintResourceBuildSource:
-			carrier, ok := buildSourceByName[resource.Name]
-			if !ok || !owned(store.BlueprintClaimBuildSource, resource.Name, carrier.Labels[core.LabelBlueprint]) {
+			carrier := resolveBlueprintBuildSourceCarrier(b.ID, resource.Name, buildSourceByName, declaredBuildSources)
+			if carrier == nil || !owned(store.BlueprintClaimBuildSource, resource.Name, carrier.Labels[core.LabelBlueprint]) {
 				continue
 			}
-			resources = append(resources, BlueprintResource{ID: core.AppPublicID(carrier), Name: resource.Name, Type: string(BlueprintResourceBuildSource)})
+			resources = append(resources, BlueprintResource{ID: core.AppPublicID(carrier), Name: buildSourceName(carrier), Type: string(BlueprintResourceBuildSource)})
 		}
 	}
 	return resources
@@ -2835,10 +2856,16 @@ func syncFalseVarsFromBlueprintIR(ir BlueprintIR) []string {
 	seen := map[string]bool{}
 	var names []string
 	for _, resource := range ir.Resources {
-		if resource.Kind != BlueprintResourceService {
+		var envVars []any
+		switch resource.Kind {
+		case BlueprintResourceService:
+			envVars, _ = resource.Fields["envVars"].Value.([]any)
+		case BlueprintResourceBuildSource:
+			git, _ := resource.Fields["git"].Value.(map[string]any)
+			envVars, _ = git["envVars"].([]any)
+		default:
 			continue
 		}
-		envVars, _ := resource.Fields["envVars"].Value.([]any)
 		for _, rawEnv := range envVars {
 			env, _ := rawEnv.(map[string]any)
 			key, _ := env["key"].(string)
@@ -2894,6 +2921,11 @@ func blueprintErrorField(message string) string {
 	}
 	if strings.Contains(message, scaleTypeRefusal) {
 		return ".numInstances"
+	}
+	// Workspace build-source ceiling ("the limit for its plan") belongs to the
+	// build source entry itself, not a nonexistent .plan field.
+	if strings.Contains(message, "limit for its plan") {
+		return ""
 	}
 	// A paid-only refusal on a free plan names a "paid compute plan": the
 	// declared feature, else the plan, is what changes (w4/416).

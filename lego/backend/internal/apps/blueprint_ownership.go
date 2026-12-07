@@ -297,6 +297,30 @@ func (s *Service) claimBlueprintResource(ctx context.Context, tenantID string, k
 	return nil
 }
 
+// annotationBlueprintBuildSourceName records a Blueprint-managed build source's
+// declared manifest name on its carrier App so external renames (which mutate
+// Spec.DisplayName) remain traceable to their declared entry and durable claim
+// across get_blueprint, detachments, and marker release (w36/m837).
+const annotationBlueprintBuildSourceName = "app.bex.co/blueprint-build-source-name"
+
+// labelBlueprintBuildSource stamps core.LabelBlueprint and the declared
+// manifest name annotation on a build source carrier in one patch.
+func (s *Service) labelBlueprintBuildSource(ctx context.Context, blueprintID, declaredName string, carrier *appv1alpha1.App) error {
+	if carrier.Labels[core.LabelBlueprint] == blueprintID && carrier.Annotations[annotationBlueprintBuildSourceName] == declaredName {
+		return nil
+	}
+	base := carrier.DeepCopy()
+	if carrier.Labels == nil {
+		carrier.Labels = map[string]string{}
+	}
+	carrier.Labels[core.LabelBlueprint] = blueprintID
+	metav1.SetMetaDataAnnotation(&carrier.ObjectMeta, annotationBlueprintBuildSourceName, declaredName)
+	if err := s.Client.Patch(ctx, carrier, client.MergeFrom(base)); err != nil {
+		return fmt.Errorf("stamping ownership on %s/%s: %w", carrier.GetNamespace(), carrier.GetName(), err)
+	}
+	return nil
+}
+
 // labelBlueprintOwnership sets bex.co/blueprint-id on obj when it differs.
 // Failures are returned — never logged-and-ignored (w8/m40 t004).
 func (s *Service) labelBlueprintOwnership(ctx context.Context, blueprintID string, obj client.Object) error {
@@ -442,7 +466,12 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 		}
 		for _, b := range st.buildSources {
 			if carrier := carriers[b.name]; carrier != nil {
-				if err := claimAndLabel(store.BlueprintClaimBuildSource, b.name, carrier); err != nil {
+				if s.Blueprints != nil {
+					if err := s.claimBlueprintResource(ctx, tenantID, store.BlueprintClaimBuildSource, b.name, blueprintID, expected); err != nil {
+						return err
+					}
+				}
+				if err := s.labelBlueprintBuildSource(ctx, blueprintID, b.name, carrier); err != nil {
 					return err
 				}
 			}
@@ -523,7 +552,14 @@ func (s *Service) clearBlueprintMarkers(ctx context.Context, tenantID, blueprint
 	}
 	for i := range apps.Items {
 		if core.IsBuildSource(&apps.Items[i]) {
-			clear(store.BlueprintResourceKey{Kind: store.BlueprintClaimBuildSource, Name: buildSourceName(&apps.Items[i])}, &apps.Items[i])
+			a := &apps.Items[i]
+			key := store.BlueprintResourceKey{Kind: store.BlueprintClaimBuildSource, Name: buildSourceName(a)}
+			if !released[key] {
+				if declared := a.Annotations[annotationBlueprintBuildSourceName]; declared != "" {
+					key = store.BlueprintResourceKey{Kind: store.BlueprintClaimBuildSource, Name: declared}
+				}
+			}
+			clear(key, a)
 		} else {
 			clear(store.BlueprintResourceKey{Kind: store.BlueprintClaimService, Name: core.AppPublicName(&apps.Items[i])}, &apps.Items[i])
 		}
@@ -624,6 +660,7 @@ func releaseBlueprintMarkers(obj client.Object) {
 	}
 	delete(app.Annotations, serviceRefsAnnotation)
 	delete(app.Annotations, appv1alpha1.AnnotationWaitForServices)
+	delete(app.Annotations, annotationBlueprintBuildSourceName)
 	metav1.SetMetaDataAnnotation(&app.ObjectMeta, core.AnnotationBlueprintEnv, "")
 }
 
