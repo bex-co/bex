@@ -77,9 +77,9 @@ func TestConnectionInfoServesAStoreWithNoRecordedRevision(t *testing.T) {
 			svc, _ := newService(kv, auth)
 			want := map[string]string{
 				"internalConnectionString": "redis://red-creating:6379",
-				"externalConnectionString": "rediss://red-creating:" + string(password) + "@red-creating.kv.bex.co:6379",
+				"externalConnectionString": "rediss://red-creating:" + string(password) + "@oregon-keyvalue.kv.bex.co:6379",
 				"cliCommand": " REDISCLI_AUTH=" + string(password) +
-					" valkey-cli --user red-creating -h red-creating.kv.bex.co --sni red-creating.kv.bex.co -p 6379 --tls",
+					" valkey-cli --user red-creating -h oregon-keyvalue.kv.bex.co -p 6379 --tls",
 			}
 
 			for path, cliField := range map[string]string{
@@ -177,8 +177,8 @@ func TestConnectionInfoWaitsForTheFirstReconcile(t *testing.T) {
 			}
 			// A private store answers Render's external strings too (w9/134).
 			want := KeyValueConnectionInfo{InternalConnectionString: "redis://" + name + ":6379",
-				ExternalConnectionString: "rediss://" + name + ":" + string(password) + "@" + name + ".kv.bex.co:6379",
-				CLICommand:               " REDISCLI_AUTH=" + string(password) + " valkey-cli --user " + name + " -h " + name + ".kv.bex.co --sni " + name + ".kv.bex.co -p 6379 --tls"}
+				ExternalConnectionString: "rediss://" + name + ":" + string(password) + "@oregon-keyvalue.kv.bex.co:6379",
+				CLICommand:               " REDISCLI_AUTH=" + string(password) + " valkey-cli --user " + name + " -h oregon-keyvalue.kv.bex.co -p 6379 --tls"}
 			if public {
 				want.ExternalCertificate = core.ExternalCertificatePending
 			}

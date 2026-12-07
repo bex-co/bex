@@ -1682,16 +1682,17 @@ func (s *Service) KeyValueConnectionInfo(ctx context.Context, name string) (KeyV
 
 	// Render's cliCommand connects over the external (TLS) endpoint, which
 	// every store has. Only a store with no external host (no BEX_KV_DOMAIN)
-	// gets the internal form.
+	// gets the internal form. Regional endpoints route by username after TLS
+	// termination and omit --sni; legacy default-user stores keep per-store SNI.
 	cli := keyValueCLI{user: user, password: password, host: internalHost, port: port, credentialFree: credentialFree}
 	if external != "" {
-		externalHost := keyValueExternalHost(kv)
+		externalHost, isRegional := regionalExternalHost(kv, perStoreExternalHost(kv))
 		if errs := validation.IsDNS1123Subdomain(externalHost); len(errs) != 0 {
 			// Keep the credential-bearing URI out of this error. A public Secret
 			// without matching operator status is an internal contract failure.
 			return KeyValueConnectionInfo{}, errors.New("key value external host is missing or invalid")
 		}
-		cli = keyValueCLI{user: user, password: password, host: externalHost, port: port, tls: true}
+		cli = keyValueCLI{user: user, password: password, host: externalHost, port: port, tls: true, sni: !isRegional}
 	}
 	s.RecordSecretsViewed(ctx, core.AuditVerbViewConnectionInfo, kv.Labels[core.LabelTenant], core.KeyValueTarget(kv.Name), kv.Spec.Name)
 	certificate, certificateReason := externalCertificateState(kv)
@@ -1704,26 +1705,38 @@ func (s *Service) KeyValueConnectionInfo(ctx context.Context, name string) (KeyV
 	}, nil
 }
 
-// keyValueExternalHost is the host kv's external URL names: a public store's
-// routed host, and a private store's reserved one (w9/134). Render answers the
-// external string for every store, its endpoint admitting nothing while the
-// allow list is empty. bex's edge routes no private store, so that URL
-// connects only once a rule makes the store public, on the same host.
+// keyValueExternalHost is the host kv's external URL names: Render's regional
+// <region>-keyvalue.<domain> host once the store knows its id username
+// (w22/m822, ADR021 § 3), or its per-store SNI host for a legacy default-user
+// store. Render answers the external string for every store, public or private;
+// the edge refuses private stores at AUTH until an allowlist rule opens them.
 func keyValueExternalHost(kv *appv1alpha1.KeyValue) string {
+	host, _ := regionalExternalHost(kv, perStoreExternalHost(kv))
+	return host
+}
+
+// publicExternalHost is the host a public kv advertises on its read view:
+// Render's regional <region>-keyvalue.<domain> host (or per-store SNI host for
+// a legacy default-user store), empty for a private store or when the platform
+// has no Key Value domain / certificate issuer (w32/126).
+func publicExternalHost(kv *appv1alpha1.KeyValue) string {
+	host, _ := regionalExternalHost(kv, publicPerStoreExternalHost(kv))
+	return host
+}
+
+// perStoreExternalHost is the raw per-store <id>.<domain> host recorded on kv's
+// status (routed when public, reserved when private).
+func perStoreExternalHost(kv *appv1alpha1.KeyValue) string {
 	if kv.Spec.Public {
-		return publicExternalHost(kv)
+		return publicPerStoreExternalHost(kv)
 	}
 	return kv.Status.ReservedExternalHost
 }
 
-// publicExternalHost is the host a public kv is routed on: the one the
-// operator recorded, and until its next pass records it, the reserved host
-// that pass copies. Render answers connection info for every store at any
-// time, so turning access on never refuses it in between (w32/126). Empty for
-// a private store, where the platform has no Key Value domain, and while the
-// operator refuses public access for want of a certificate issuer, which
-// clears the recorded host.
-func publicExternalHost(kv *appv1alpha1.KeyValue) string {
+// publicPerStoreExternalHost is the per-store <id>.<domain> host a public kv
+// uses for its own TLS certificate and SNI passthrough route (falling back to
+// ReservedExternalHost until the operator's next pass copies it, w32/126).
+func publicPerStoreExternalHost(kv *appv1alpha1.KeyValue) string {
 	switch {
 	case !kv.Spec.Public:
 		return ""
@@ -1737,11 +1750,31 @@ func publicExternalHost(kv *appv1alpha1.KeyValue) string {
 	return kv.Status.ReservedExternalHost
 }
 
+// regionalExternalHost projects a store's per-store <id>.<domain> host to
+// Render's shared regional <region>-keyvalue.<domain> host whenever the store
+// authenticates with its own id username. Legacy default-user stores cannot
+// route by username on the shared edge and keep their per-store SNI host.
+func regionalExternalHost(kv *appv1alpha1.KeyValue, perStoreHost string) (string, bool) {
+	if perStoreHost == "" {
+		return "", false
+	}
+	if kv.ConnectionUsername() != kv.Name {
+		return perStoreHost, false
+	}
+	prefix := strings.ToLower(kv.Name) + "."
+	lower := strings.ToLower(strings.TrimSuffix(perStoreHost, "."))
+	domain, ok := strings.CutPrefix(lower, prefix)
+	if !ok || domain == "" {
+		return perStoreHost, false
+	}
+	return resourcemeta.ResourceRegion(kv) + "-keyvalue." + domain, true
+}
+
 // externalCertificateState is kv's externalCertificate and its reason, absent
 // for a private store or one with no external host. The open TLS listener is
 // the proof of trust: it opens only on the issued certificate.
 func externalCertificateState(kv *appv1alpha1.KeyValue) (state, reason string) {
-	if publicExternalHost(kv) == "" {
+	if publicPerStoreExternalHost(kv) == "" {
 		return "", ""
 	}
 	return core.PublicCertificateState(kv.Status.Conditions, kv.Status.TLSListener)
@@ -1760,9 +1793,11 @@ func keyValueURI(scheme, user, password, host string, port int32) string {
 type keyValueCLI struct {
 	user, password, host string
 	port                 int32
-	// tls is the external endpoint. credentialFree is an internal URL with
-	// no credentials, which needs no AUTH either.
-	tls, credentialFree bool
+	// tls is the external endpoint. sni adds --sni <host> for legacy
+	// per-store SNI passthrough hosts (default-user stores); regional endpoints
+	// omit --sni as on Render (w22/m822). credentialFree is an internal URL
+	// with no credentials, which needs no AUTH either.
+	tls, sni, credentialFree bool
 }
 
 // command is Render's shape, " REDISCLI_AUTH=<password> valkey-cli --user
@@ -1774,8 +1809,9 @@ type keyValueCLI struct {
 //   - the Render CLI's kv-cli runs it as written: the words before valkey-cli
 //     are the process's whole environment, the words after it its arguments.
 //
-// The external form adds --sni <host> before -p: valkey-cli sends a TLS server
-// name only with --sni, and bex's shared edge routes each store by it (ADR021).
+// Regional endpoints (<region>-keyvalue.<domain>) route by AUTH username after
+// TLS termination, so no --sni flag is emitted (matching Render). Legacy
+// default-user stores set sni=true to keep routing via per-store SNI.
 // A store with no external host (no BEX_KV_DOMAIN) gets the internal form,
 // which connects as its internal URL does, with no AUTH while that URL is
 // credential-free.
@@ -1789,7 +1825,7 @@ func (c keyValueCLI) command() string {
 		words = append(words, "--user", c.user)
 	}
 	words = append(words, "-h", c.host)
-	if c.tls {
+	if c.tls && c.sni {
 		words = append(words, "--sni", c.host)
 	}
 	words = append(words, "-p", strconv.Itoa(int(c.port)))

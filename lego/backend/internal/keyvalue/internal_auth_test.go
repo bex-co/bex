@@ -43,7 +43,7 @@ import (
 // password while every string the store has could do without it.
 func TestKeyValueConnectionStringsTakeRendersShapes(t *testing.T) {
 	const password = "pa-ss_word-0123456789abcdefghijk" // base64url, like credpw's
-	const externalCLI = " REDISCLI_AUTH=" + password + " valkey-cli --user red-kv -h red-kv.kv.bex.co --sni red-kv.kv.bex.co -p 6379 --tls"
+	const externalCLI = " REDISCLI_AUTH=" + password + " valkey-cli --user red-kv -h oregon-keyvalue.kv.bex.co -p 6379 --tls"
 	for _, tc := range []struct {
 		name                                  string
 		public, optional, internalAuth, named bool
@@ -52,12 +52,12 @@ func TestKeyValueConnectionStringsTakeRendersShapes(t *testing.T) {
 	}{{
 		name: "private, routed through the proxy, id user (w9/134)", optional: true, named: true,
 		internal: "redis://red-kv:6379",
-		external: "rediss://red-kv:" + password + "@red-kv.kv.bex.co:6379",
+		external: "rediss://red-kv:" + password + "@oregon-keyvalue.kv.bex.co:6379",
 		cli:      externalCLI,
 	}, {
 		name: "private, internal auth, id user (w9/134)", optional: true, internalAuth: true, named: true,
 		internal: "redis://red-kv:" + password + "@red-kv:6379",
-		external: "rediss://red-kv:" + password + "@red-kv.kv.bex.co:6379",
+		external: "rediss://red-kv:" + password + "@oregon-keyvalue.kv.bex.co:6379",
 		cli:      externalCLI,
 	}, {
 		name: "private, no Key Value domain, routed through the proxy", optional: true, noDomain: true,
@@ -79,12 +79,12 @@ func TestKeyValueConnectionStringsTakeRendersShapes(t *testing.T) {
 	}, {
 		name: "public, listener open, id user", public: true, optional: true, named: true, listener: true,
 		internal: "redis://red-kv:6379",
-		external: "rediss://red-kv:" + password + "@red-kv.kv.bex.co:6379",
+		external: "rediss://red-kv:" + password + "@oregon-keyvalue.kv.bex.co:6379",
 		cli:      externalCLI,
 	}, {
 		name: "public, internal auth, id user", public: true, optional: true, internalAuth: true, named: true, listener: true,
 		internal: "redis://red-kv:" + password + "@red-kv:6379",
-		external: "rediss://red-kv:" + password + "@red-kv.kv.bex.co:6379",
+		external: "rediss://red-kv:" + password + "@oregon-keyvalue.kv.bex.co:6379",
 		cli:      externalCLI,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {

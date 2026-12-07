@@ -66,8 +66,8 @@ func flippedKeyValue(mutate func(*appv1alpha1.KeyValue)) (*appv1alpha1.KeyValue,
 func TestConnectionInfoServesTheReservedHostUntilTheOperatorRecordsIt(t *testing.T) {
 	kv, auth := flippedKeyValue(nil)
 	svc, cl := newService(kv, auth)
-	const external = "rediss://red-flip:flip-password@red-flip.kv.bex.co:6379"
-	const cli = " REDISCLI_AUTH=flip-password valkey-cli --user red-flip -h red-flip.kv.bex.co --sni red-flip.kv.bex.co -p 6379 --tls"
+	const external = "rediss://red-flip:flip-password@oregon-keyvalue.kv.bex.co:6379"
+	const cli = " REDISCLI_AUTH=flip-password valkey-cli --user red-flip -h oregon-keyvalue.kv.bex.co -p 6379 --tls"
 
 	read := func(stage string) KeyValueConnectionInfo {
 		t.Helper()
@@ -86,9 +86,9 @@ func TestConnectionInfoServesTheReservedHostUntilTheOperatorRecordsIt(t *testing
 			}
 		}
 		rec := serveREST(svc, http.MethodGet, "/v1/key-value/red-flip", "")
-		if body := decodeMap(t, rec.Body.Bytes()); body["externalHost"] != "red-flip.kv.bex.co" ||
+		if body := decodeMap(t, rec.Body.Bytes()); body["externalHost"] != "oregon-keyvalue.kv.bex.co" ||
 			body["externalCertificate"] != core.ExternalCertificatePending {
-			t.Errorf("%s: GET /v1/key-value/red-flip externalHost = %v, externalCertificate = %v; want the reserved host, pending",
+			t.Errorf("%s: GET /v1/key-value/red-flip externalHost = %v, externalCertificate = %v; want oregon-keyvalue.kv.bex.co, pending",
 				stage, body["externalHost"], body["externalCertificate"])
 		}
 		schema, err := kvGQLSchema(svc)

@@ -51,8 +51,8 @@ func TestKeyValueReadCarriesTheExternalURLHostWithoutASecretView(t *testing.T) {
 		return res.Data.(map[string]any)["keyValue"].(map[string]any)
 	}
 
-	if got := read("public"); got["externalUrlHost"] != "red-flip.kv.bex.co" || got["internalAuth"] != false || got["internalAuthOptional"] != true {
-		t.Errorf("public store = %v, want externalUrlHost red-flip.kv.bex.co, internalAuth false, internalAuthOptional true", got)
+	if got := read("public"); got["externalUrlHost"] != "oregon-keyvalue.kv.bex.co" || got["internalAuth"] != false || got["internalAuthOptional"] != true {
+		t.Errorf("public store = %v, want externalUrlHost oregon-keyvalue.kv.bex.co, internalAuth false, internalAuthOptional true", got)
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
 		RequestString: `{ keyValueConnectionInfo(id:"red-flip") { externalConnectionString } }`})
@@ -70,8 +70,8 @@ func TestKeyValueReadCarriesTheExternalURLHostWithoutASecretView(t *testing.T) {
 	if err := cl.Update(context.Background(), &live); err != nil {
 		t.Fatal(err)
 	}
-	if got := read("private"); got["externalUrlHost"] != "red-flip.kv.bex.co" || got["externalHost"] != "" || got["internalAuth"] != true {
-		t.Errorf("private store = %v, want externalUrlHost red-flip.kv.bex.co, no externalHost, internalAuth true", got)
+	if got := read("private"); got["externalUrlHost"] != "oregon-keyvalue.kv.bex.co" || got["externalHost"] != "" || got["internalAuth"] != true {
+		t.Errorf("private store = %v, want externalUrlHost oregon-keyvalue.kv.bex.co, no externalHost, internalAuth true", got)
 	}
 
 	// A store whose Service never cut over to the proxy (w8/204) reads

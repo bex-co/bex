@@ -214,10 +214,15 @@ func TestCLICommandRunsAsTheRenderCLISplitsIt(t *testing.T) {
 		wantEnv  []string
 		wantArgs []string
 	}{{
-		name:     "public",
-		cli:      keyValueCLI{user: "red-a", password: password, host: "red-a.kv.bex.co", port: 6379, tls: true},
+		name:     "public regional (no --sni)",
+		cli:      keyValueCLI{user: "red-a", password: password, host: "oregon-keyvalue.kv.bex.co", port: 6379, tls: true},
 		wantEnv:  []string{"", "REDISCLI_AUTH=" + password},
-		wantArgs: []string{"--user", "red-a", "-h", "red-a.kv.bex.co", "--sni", "red-a.kv.bex.co", "-p", "6379", "--tls", "-4", "--raw", "PING"},
+		wantArgs: []string{"--user", "red-a", "-h", "oregon-keyvalue.kv.bex.co", "-p", "6379", "--tls", "-4", "--raw", "PING"},
+	}, {
+		name:     "public legacy SNI (default user)",
+		cli:      keyValueCLI{user: "default", password: password, host: "red-a.kv.bex.co", port: 6379, tls: true, sni: true},
+		wantEnv:  []string{"", "REDISCLI_AUTH=" + password},
+		wantArgs: []string{"--user", "default", "-h", "red-a.kv.bex.co", "--sni", "red-a.kv.bex.co", "-p", "6379", "--tls", "-4", "--raw", "PING"},
 	}, {
 		name:     "private with internal authentication",
 		cli:      keyValueCLI{user: "red-a", password: password, host: "red-a", port: 6379},
