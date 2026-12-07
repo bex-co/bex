@@ -78,7 +78,7 @@ What follows:
 - **C costs the most.** `opensandbox-server` is the PyPI package at 0.2.2 with no carried patch (`deploy/opensandbox/requirements.lock`, whose header asks for the gVisor and Cilium matrix on any bump). Forcing the directory needs a server patch or a merge of container fields from the BatchSandbox template that has not been shown to exist. Agent-session exec relies on the image's directory for `/workspace`, so it would need its own `cd`.
 - **D reads every layer a second time** (tar headers behind gzip, whiteouts, symlinked ancestors), inside an import whose bounds are already tested (`import_bounds_test.go`), and still leaves the file case to C.
 
-**Decided by t001 (2026-12-04): A**, after reading OpenSandbox 0.2.2 for C and costing B ([t001 § Result](done/t001.md#result-2026-12-04-loopx-w3-routine)). `WORKDIR /` is [w3-routine/195](../../195.md) and a `WORKDIR` that is a file [w3-routine/196](../../196.md).
+**Decided by t001 (2026-12-04): A**, after reading OpenSandbox 0.2.2 for C and costing B ([t001 § Result](done/t001.md#result-2026-12-04-loopx-w3-routine)). `WORKDIR /` is [w3-routine/195](../../done/195.md) and a `WORKDIR` that is a file [w3-routine/196](../../196.md).
 
 **Recommended at triage, for t001 to confirm or replace: A.** It reaches every line of the definition of done with changes in three places, needs no migration, and covers every build already imported. What it leaves differing from Render's page is `WORKDIR /` (B closes it) and a `WORKDIR` that is a file (C closes it). Neither is in the note's definition of done; t005 files each as its own note with its ADR018 line unless t001 takes B.
 
@@ -121,7 +121,7 @@ Each is something the user will meet in a sandbox, so the worker that ships it r
 - **`/home/render` is gone from the checks:** `scripts/verify-sandbox-isolation.sh` asserts `/root`, and both SDK scenarios assert `/root` and the image's `WORKDIR`.
 - **One stale assertion fixed on the way.** The Python replay's "snapshots.create runtime kind refused" looked for a bex code that REST no longer carries on a Render operation (w8-routine/411). It reads the refusal's sentence now, in the wording the parked [w3-routine/m765](../../blocked/m765/README.md) holds for the same line, so that change still applies over this one.
 - **A lost suspend ([w3-routine/194](../../done/194.md)) was met once**, on a sandbox an exec had resumed 56 s earlier; the same request again went through.
-- **Still different from Render, each with its note:** `WORKDIR /` ([w3-routine/195](../../195.md)) and a `WORKDIR` that names a file ([w3-routine/196](../../196.md)). `USER` and the TLS variables are w3-routine/m765.
+- **Still different from Render, each with its note:** `WORKDIR /` ([w3-routine/195](../../done/195.md)) and a `WORKDIR` that names a file ([w3-routine/196](../../196.md)). `USER` and the TLS variables are w3-routine/m765.
 
 ## Ship order
 
