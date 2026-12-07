@@ -24,7 +24,7 @@ export interface ImageCheck {
   failureCode: UndeployableImageFailureCode | null;
   /** Whether a credential is chosen: Render words some answers for it. */
   withCredential: boolean;
-  /** Call from the field's paste handler: the pasted value checks at once. */
+  /** Call from the field's paste handler for a paste that checks at once. */
   notePaste: () => void;
 }
 
@@ -55,9 +55,10 @@ function failureCodeOf(
 /**
  * Render's isDeployableImage before an image-backed service is created or
  * switched to (w1/m673; docs/render-artifacts/new-service-wizard.md § The
- * image check). Typing checks the image 800 ms after it pauses; a paste, a
- * credential change, and the value the field opens with check at once. An
- * answer for a value or credential that has since changed is dropped.
+ * image check). Typing checks the image 800 ms after it pauses; a paste the
+ * field noted, a credential change, and the value the field opens with check
+ * at once. An answer for a value or credential that has since changed is
+ * dropped.
  */
 export function useImageCheck({
   image,

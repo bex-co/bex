@@ -30,6 +30,7 @@ import {
   type GitHubPage,
 } from "@/common/lib/utils/git-url";
 import { cn } from "@/common/lib/utils/utils";
+import { rewriteImageInput } from "@/common/lib/utils/docker-image";
 import { CREATE_INPUT_CLASS } from "@/common/components/create-form";
 import { useRepos, type RepoView } from "@/features/services/hooks/use-repos";
 import { useGitConnection } from "@/features/git/hooks/use-git-connection";
@@ -720,8 +721,18 @@ export function ServiceSourcePicker({
                     id={`${idPrefix}-image`}
                     className={cn(CREATE_INPUT_CLASS, "pr-9")}
                     value={image.value}
-                    onChange={(e) => image.onChange(e.target.value)}
-                    onPaste={image.check?.state.notePaste}
+                    // Render's rewrite of a URL or `docker pull` command
+                    // (w1/233). A paste it rewrites checks at once; any other
+                    // paste waits for the pause, as Render's does.
+                    onChange={(e) =>
+                      image.onChange(
+                        rewriteImageInput(e.target.value) || e.target.value,
+                      )
+                    }
+                    onPaste={(e) => {
+                      if (rewriteImageInput(e.clipboardData.getData("text")))
+                        image.check?.state.notePaste();
+                    }}
                     placeholder={t("services.createImagePlaceholder")}
                     autoComplete="off"
                     spellCheck={false}

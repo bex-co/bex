@@ -126,6 +126,37 @@ export function isValidDockerImageRef(raw: string): boolean {
   return raw.trim() !== "" && dockerImageProblem(raw) === null;
 }
 
+// Render's patterns as its bundle writes them: case-sensitive, and the Docker
+// Hub host's dots unescaped.
+const PASTED_PREFIXES = [/^https?:\/\//, /^docker pull/];
+const DOCKER_HUB_PAGE = /^(registry.)?hub.docker.com\//;
+
+/**
+ * Render's rewrite of the image field's value on each change and paste
+ * (w1/233; docs/render-artifacts/new-service-wizard.md § The image check): a
+ * leading `http://`, `https://` or `docker pull` is dropped, and a Docker Hub
+ * page left after that becomes the image its path names (`_/nginx` is
+ * `library/nginx`, a fourth segment the tag). Null for a value with no such
+ * prefix; the field keeps its value when this is null or empty.
+ */
+export function rewriteImageInput(raw: string): string | null {
+  const value = raw.trim();
+  const prefix = PASTED_PREFIXES.find((re) => re.test(value));
+  if (!prefix) return null;
+  const rest = value.replace(prefix, "").trim();
+  if (!DOCKER_HUB_PAGE.test(rest)) return rest;
+  const [first, owner, name, tag] = rest
+    .replace(DOCKER_HUB_PAGE, "")
+    .split("/");
+  const image =
+    first === "_"
+      ? `library/${owner}`
+      : !owner && !name
+        ? ""
+        : `${owner}/${name ?? ""}`;
+  return tag ? `${image}:${tag}` : image;
+}
+
 /** A reference's parts, each held to the grammar above. */
 export interface DockerImageRef {
   /** The registry host, lowercased; `docker.io` for a name with none. */

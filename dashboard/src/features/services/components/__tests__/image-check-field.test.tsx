@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -461,15 +462,151 @@ describe("the image field's check", () => {
       "GHCR (ghcr.io)",
     ]);
   });
+});
 
-  it("tells the check about a paste", async () => {
+// w1/233: Render's image field rewrites its value on each change and paste
+// (the RegistryIcon chunk's rewrite, read 2026-12-07): a leading `http://`,
+// `https://` or `docker pull` is dropped, and a Docker Hub page left after
+// that becomes the image its path names. The create form, Settings' Update
+// Source and a new Build Source's image tab share the field.
+describe("the image field's rewrite of a URL or docker pull command", () => {
+  const FORMS = [
+    ["create form", "create"],
+    ["Update Source", "update"],
+    ["Build Source", undefined],
+  ] as const;
+
+  function EditableField({
+    messages,
+    state,
+  }: {
+    messages?: ImageCheckMessages;
+    state: ImageCheck;
+  }) {
+    const [value, setValue] = useState("");
+    return (
+      <ServiceSourcePicker
+        tab="image"
+        onTabChange={vi.fn()}
+        selectedRepo={null}
+        onSelectRepo={vi.fn()}
+        gitUrl=""
+        onGitUrlChange={vi.fn()}
+        image={{
+          value,
+          onChange: setValue,
+          registryCredentialId: "",
+          onRegistryCredentialChange: vi.fn(),
+          showPortHint: false,
+          check: messages ? { state, messages } : undefined,
+        }}
+      />
+    );
+  }
+
+  function renderEditable(
+    messages?: ImageCheckMessages,
+    state = check("idle"),
+  ) {
     const user = userEvent.setup();
-    const state = check("idle");
-    const { input } = renderField({ state, messages: "create", value: "" });
-    await user.click(input);
-    await user.paste("nginx");
-    expect(state.notePaste).toHaveBeenCalled();
+    render(<EditableField messages={messages} state={state} />);
+    return { user, state, input: screen.getByLabelText("Image URL") };
+  }
+
+  it.each([
+    ["http://ghcr.io/acme/app:1", "ghcr.io/acme/app:1"],
+    ["https://ghcr.io/acme/app:1", "ghcr.io/acme/app:1"],
+    ["  https://  ghcr.io/acme/app:1  ", "ghcr.io/acme/app:1"],
+    ["docker pull nginx:1.27", "nginx:1.27"],
+    ["docker pull   ghcr.io/acme/app  ", "ghcr.io/acme/app"],
+    ["https://hub.docker.com/_/nginx", "library/nginx"],
+    ["https://registry.hub.docker.com/_/nginx", "library/nginx"],
+    ["https://hub.docker.com/r/bitnami/redis", "bitnami/redis"],
+    [
+      "https://hub.docker.com/layers/library/nginx/1.27/images/sha256-abc",
+      "library/nginx:1.27",
+    ],
+    ["docker pull hub.docker.com/_/redis", "library/redis"],
+    ["https://hub.docker.com/r/acme", "acme/"],
+  ])("rewrites a pasted %j to %j in every form", async (pasted, image) => {
+    for (const [, messages] of FORMS) {
+      const { user, input } = renderEditable(messages);
+      await user.click(input);
+      await user.paste(pasted);
+      expect(input).toHaveValue(image);
+      document.body.innerHTML = "";
+    }
   });
+
+  // Typed a key at a time, the prefix goes as the first character after it
+  // lands (`https://g` is `g`); a Docker Hub page is then typed bare and kept.
+  it.each([
+    ["https://ghcr.io/acme/app:1", "ghcr.io/acme/app:1"],
+    ["docker pull nginx", "nginx"],
+    ["https://hub.docker.com/_/nginx", "hub.docker.com/_/nginx"],
+  ])("rewrites %j as it is typed in every form", async (typed, image) => {
+    for (const [, messages] of FORMS) {
+      const { user, input } = renderEditable(messages);
+      await user.type(input, typed);
+      expect(input).toHaveValue(image);
+      document.body.innerHTML = "";
+    }
+  });
+
+  // Render's rewrite needs a dropped prefix, matches it case-sensitively, and
+  // a value it would empty stays as it is.
+  it.each([
+    "hub.docker.com/_/nginx",
+    "HTTPS://ghcr.io/acme/app",
+    "Docker pull nginx",
+    "https://",
+    "https://hub.docker.com/",
+    "ghcr.io/acme/app:1",
+  ])("leaves %j as it is", async (pasted) => {
+    for (const [, messages] of FORMS) {
+      const { user, input } = renderEditable(messages);
+      await user.click(input);
+      await user.paste(pasted);
+      expect(input).toHaveValue(pasted);
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("checks a paste it rewrites at once, and waits for the pause after any other", async () => {
+    for (const messages of ["create", "update"] as const) {
+      const rewritten = renderEditable(messages);
+      await rewritten.user.click(rewritten.input);
+      await rewritten.user.paste("docker pull nginx");
+      expect(rewritten.state.notePaste).toHaveBeenCalled();
+      document.body.innerHTML = "";
+
+      const plain = renderEditable(messages);
+      await plain.user.click(plain.input);
+      await plain.user.paste("nginx");
+      expect(plain.input).toHaveValue("nginx");
+      expect(plain.state.notePaste).not.toHaveBeenCalled();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it.each(["paste", "type"] as const)(
+    "gives a GitHub URL Settings' Git-repository hint once its https:// is dropped (%s)",
+    async (how) => {
+      const { user, input } = renderEditable(
+        "update",
+        check("failed", UndeployableImageFailureCode.DoesNotExist),
+      );
+      if (how === "paste") {
+        await user.click(input);
+        await user.paste("https://github.com/acme/app");
+      } else {
+        await user.type(input, "https://github.com/acme/app");
+      }
+      expect(input).toHaveValue("github.com/acme/app");
+      expect(screen.getByRole("alert")).toHaveTextContent(GIT_HINT);
+      expect(input).toHaveAccessibleDescription(`${DESCRIPTION} ${GIT_HINT}`);
+    },
+  );
 });
 
 // The label, Settings' description, the full-name sentence and the Git hint in
