@@ -1546,18 +1546,35 @@ export function BlueprintCreatePageSkeleton({
           </CreateFieldSkeleton>
         </Region>
         <Region name="settings" className="space-y-8">
-          <CreateFieldSkeleton />
-          <CreateFieldSkeleton />
-          <CreateFieldSkeleton descriptionLines={3} />
+          <CreateFieldSkeleton
+            label={t("blueprints.createNameLabel")}
+            description={t("blueprints.createNameDescription")}
+          />
+          <CreateFieldSkeleton
+            label={t("blueprints.createBranchLabel")}
+            description={t("blueprints.createBranchHint")}
+          />
+          <CreateFieldSkeleton
+            label={t("blueprints.createPathLabel")}
+            description={t("blueprints.createPathHint")}
+          />
         </Region>
         <Region
           name="preview"
           className="space-y-4 rounded-lg border p-4 sm:p-6"
         >
-          <div className="flex h-6 items-center">
-            <Skeleton className="h-4 w-56" />
-          </div>
-          <Skeleton className="h-5 w-full" />
+          <p className="relative w-fit text-base font-semibold">
+            <ReservedText>{t("blueprints.previewTitle")}</ReservedText>
+          </p>
+          {/* The form opens asking for a source, a sentence that wraps at
+              390 px, or, from a deploy link, on the file's one-line review. */}
+          {linked ? (
+            <Skeleton className="h-5 w-full" />
+          ) : (
+            <p className="relative text-sm">
+              <ReservedText>{t("blueprints.previewSelectSource")}</ReservedText>
+            </p>
+          )}
         </Region>
       </Region>
     </PageFrame>

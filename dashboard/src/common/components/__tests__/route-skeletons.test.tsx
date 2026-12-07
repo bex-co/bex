@@ -882,6 +882,45 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     },
   );
 
+  // w1/246: each row, and the review under them, reserves the ready page's own
+  // words, which wrap differently in each language, rather than guessed bars.
+  const reserved = (element: Element) =>
+    [...element.querySelectorAll(".invisible")].map((word) => word.textContent);
+  it("reserves the Blueprint form's Name, Branch and Path rows' own words", () => {
+    const { container } = render(<BlueprintCreatePageSkeleton />);
+    const rows = container.querySelector(
+      '[data-skeleton-region="settings"]',
+    )!.children;
+    expect([...rows].map(reserved)).toEqual([
+      [
+        en["blueprints.createNameLabel"],
+        en["blueprints.createNameDescription"],
+      ],
+      [en["blueprints.createBranchLabel"], en["blueprints.createBranchHint"]],
+      [en["blueprints.createPathLabel"], en["blueprints.createPathHint"]],
+    ]);
+  });
+
+  it.each([
+    [
+      false,
+      [en["blueprints.previewTitle"], en["blueprints.previewSelectSource"]],
+    ],
+    // A deploy link's form opens on the file's one-line review.
+    [true, [en["blueprints.previewTitle"]]],
+  ])(
+    "reserves the Blueprint review's opening words (deploy link: %s)",
+    (linked, words) => {
+      const { container } = render(
+        <BlueprintCreatePageSkeleton linked={linked} />,
+      );
+      const preview = container.querySelector(
+        '[data-skeleton-region="preview"]',
+      )!;
+      expect(reserved(preview)).toEqual(words);
+    },
+  );
+
   // w1/190: before hydration Radix's Switch adds a hidden checkbox beside the
   // switch. As the control column's last child it handed the switch the
   // column's gap, and the Public access row shrank 4 px at 390 px once it
