@@ -1,6 +1,6 @@
 # w35 · m825 — Save-only compute plan & `RunningTier()` parity for persistent disks, billable resizes, and snapshot pods
 
-**Worker:** worker35 **Goal:** Align persistent-disk attachment eligibility, billable size increases, operator backup/restore pod scheduling, and dashboard disk creation gating with Render's save-only compute plan (`RunningTier()`) and billing rules. **Status:** todo
+**Worker:** worker35 **Goal:** Align persistent-disk attachment eligibility, billable size increases, operator backup/restore pod scheduling, and dashboard disk creation gating with Render's save-only compute plan (`RunningTier()`) and billing rules. **Status:** blocked (t003 done in `b28853b5c6`; verified backend + dashboard changes for t001, t002, t004-t007 stashed in `loopx/w35/m825`)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | ---- | --------------------------------------------------------------------------------------------------------------- | --- | ---------------- |
 | t001 | Gate `validateDisk` on `a.RunningTier()` so save-only Free-to-paid services cannot attach disks before deploy   | 35m | —                |
 | t002 | Require `RequirePlanBilling` on `UpdateDisk` size increases while keeping non-billable renames/remounts on `RequireBillingMutation` | 35m | —                |
-| t003 | Schedule operator disk backup and restore Jobs using `app.RunningTier()` serving pool                           | 40m | —                |
+| t003 | Schedule operator disk backup and restore Jobs using `app.RunningTier()` serving pool — **DONE** | 40m | — |
 | t004 | Gate dashboard Disk tab creation on `runningPlan`, `numInstances > 1`, and `autoscaling.enabled`                | 40m | t001             |
 | t005 | Render parity                                                                                                   | 20m | t002, t003, t004 |
 | t006 | Simplify                                                                                                        | 20m | t005             |
@@ -30,3 +30,16 @@
 - **Expected outcome:** Persistent disks behave consistently with save-only compute plans across API, billing enforcement, Kubernetes Job scheduling, and Dashboard UI.
 - **Why now:** Save-only plan updates (`w6/m795`) already shipped for compute, leaving persistent disks as a live mismatch where Free-running services can attach disks early, unpaid workspaces can grow disk GB without a payment method, and backup Jobs strand `Pending` on save-only pool changes.
 - **Render parity task:** Included (`t005`) because this milestone changes customer-facing API validation, billing enforcement, and Dashboard gating.
+
+## Status 2026-12-07: `t003` landed (`b28853b5c6`); `t001`/`t002`/`t004`–`t007` complete and gated green, parked on `origin/main` push races
+
+- **Landed on `origin/main`:**
+  - `b28853b5c6` (`t003`): `lego/operator/internal/controller/disk_backup.go`, `serving_pool_test.go`, `disk_envtest_test.go` — backup CronJobs and restore Jobs now tolerate `tiers.Compute.ServingPool(app.RunningTier())` (`make test lint` passed, 0 lint issues).
+- **Verified and preserved in git stash `loopx/w35/m825` in `/home/tp/projects/bex-w35` (16 files):**
+  - Backend (`t001`, `t002`): `lego/backend/internal/apps/disks.go`, `disks_test.go` — `validateDisk` gates on both `Spec.Tier` and `App.RunningTier()`, `UpdateDisk` gates size increases (`*sizeGB > disk.SizeGB`) on `RequireBillingFor(ctx, tenantID, true)` while keeping renames/remounts/no-ops on `RequireBillingMutation`. Passed `go test ./internal/apps/... ./internal/api/...`, `make lint` (0 issues), and 9 consecutive `bash scripts/ship-gates.sh origin/main` real-DB runs.
+  - Dashboard (`t004`, `t006`): `dashboard/src/features/services/lib/disk.ts`, `disk.test.ts`, `disk-section.tsx`, `disk-section.test.tsx`, `dashboard/src/routes/services.$serviceId.disk.tsx`, `datastore-metrics-range.test.tsx`, and all 8 locale files under `dashboard/src/features/services/locales/`. Passed `yarn lint`, full `yarn test`, and 3 `bash scripts/ship-gates.sh origin/main` runs.
+- **Why parked:** 12 consecutive pushes (`fetch first` / non-fast-forward) lost the push race on `origin/main` while the 9m backend real-DB gate or 6m dashboard gate ran (same gate as `w34-routine/026`, `w34-routine/028`, `w3-routine/197`, `w6/238`, and `w2/m813`).
+- **To resume and land:**
+  1. In `/home/tp/projects/bex-w35`, run `git pull --rebase origin main`, then `git stash pop` the `loopx/w35/m825` stash (16 files).
+  2. Close `w35/m825`: mark `t001`, `t002`, `t004`–`t008` `status: done`, move them into `done/`, move `blocked/m825/` to `done/m825/`, check `- [x]` in `.pm/w35/README.md`.
+  3. Commit (optionally backend first, then dashboard + board closeout), run `bash scripts/ship-gates.sh origin/main`, and `git push origin main`.
