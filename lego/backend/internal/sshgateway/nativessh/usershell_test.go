@@ -262,8 +262,8 @@ func TestGatewayRunsServiceRequestsInTheUsersShell(t *testing.T) {
 		"service shell on a terminal": {user: "srv-abcdeabcdeabcdeabcde", pty: true, want: userShellCommand("login")},
 		"service shell without one":   {user: "srv-abcdeabcdeabcdeabcde", want: userShellCommand("shell")},
 		"service exec":                {user: "srv-abcdeabcdeabcdeabcde", command: "source .venv/bin/activate && python -V", want: userShellCommand("exec", "source .venv/bin/activate && python -V")},
-		"sandbox shell":               {target: sandboxTarget(), user: "ags-abcdeabcdeabcdeabcde", pty: true, want: []string{"/bin/sh"}},
-		"sandbox exec":                {target: sandboxTarget(), user: "ags-abcdeabcdeabcdeabcde", command: "uname -a", want: []string{"/bin/sh", "-lc", "uname -a"}},
+		"sandbox shell":               {target: sandboxTarget(), user: "ags-abcdeabcdeabcdeabcde", pty: true, want: []string{"/bin/sh", "-c", agentSandboxShellScript}},
+		"sandbox exec":                {target: sandboxTarget(), user: "ags-abcdeabcdeabcdeabcde", command: "uname -a", want: []string{"/bin/sh", "-c", agentSandboxExecScript, "sh", "uname -a"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clientSigner := signer(t)

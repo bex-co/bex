@@ -115,13 +115,20 @@ type execTarget struct {
 // the ticket package; aliased here for the existing call sites' readability.
 const systemExecSubject = sandboxexec.SystemSubject
 
-// execShell interprets the caller's command ($1) with `bash -c`, as Render's
-// exec does (Render SDK 1.8.0 `SandboxClient.exec`: "command is passed to
-// `bash -c` in the sandbox"). A root filesystem with no bash, such as a
-// sandbox suspended from the Alpine base before w32/m348, falls back to
-// `/bin/sh -c`. `exec` replaces the wrapper, so the exit code, signals and
-// output are the command's own.
-const execShell = pickShell + `exec "$shell" -c "$1"`
+// agentExecShell enters the session's checkout ($1, agentWorkdir) and then
+// interprets the caller's command ($2) with `bash -c` (falling back to
+// `/bin/sh -c`). Explicit cd keeps agent-session exec in /workspace even when
+// the Pod's main container workingDir is forced to / (w3-routine/m833), and
+// `2>/dev/null || :` ensures a removed /workspace falls back to / instead of
+// failing. `exec` replaces the wrapper, so the exit code, signals and output
+// are the command's own.
+const agentExecShell = `cd -- "$1" 2>/dev/null || :
+` + pickShell + `exec "$shell" -c "$2"`
+
+// agentWorkdir is where an agent-session sandbox's exec starts (the session's
+// checkout, matching Devin, ADR047). A variable so tests on hosts without
+// /workspace can point it at a temporary directory.
+var agentWorkdir = "/workspace"
 
 const pickShell = `shell=/bin/sh
 if command -v bash >/dev/null 2>&1; then shell=bash; fi
@@ -263,12 +270,12 @@ func execArgv(command, registry string) []string {
 	return []string{"/bin/sh", "-c", execDispatch, "bex-exec", execHelper, homeExecScript, registry, commandStart, logCopyTarget, startDirRecord, command}
 }
 
-// agentExecArgv is an agent-session sandbox's: its command keeps the image's
-// working directory, the session's checkout (/workspace), as a Devin shell
-// starts in its repository (ADR047). Agent sandboxes never idle-suspend, so
-// nothing is registered.
+// agentExecArgv is an agent-session sandbox's: its command starts in the
+// session's checkout (/workspace), as a Devin shell starts in its repository
+// (ADR047), even with the Pod's workingDir forced to / (w3-routine/m833). Agent
+// sandboxes never idle-suspend, so nothing is registered.
 func agentExecArgv(command string) []string {
-	return []string{"/bin/sh", "-c", execShell, "bex-exec", command}
+	return []string{"/bin/sh", "-c", agentExecShell, "bex-exec", agentWorkdir, command}
 }
 
 func (s *Service) execEnabled() bool {

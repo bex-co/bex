@@ -36,56 +36,38 @@ package sandboxdir
 const Record = "/etc/bex/start-directory"
 
 // Decide defines decide_start_dir <record> [image_workdir], which the base
-// entrypoint runs from the directory the container runtime started it in. With
-// no record it writes one; with one, whatever it holds, it does nothing, so a
-// resume and a restored snapshot keep the first boot's answer.
+// entrypoint runs at boot (from "/", because deploy/opensandbox's carried
+// server patch sets the main container's workingDir to "/", w3-routine/m833).
+// With no record it writes one; with one, whatever it holds, it does nothing,
+// so a resume and a restored snapshot keep the first boot's answer.
 //
-// The entrypoint's own directory is the image's WORKDIR: OpenSandbox's create
-// has no working-directory field, so the runtime uses the image's, and "/"
-// for an image that defines none. An explicit WORKDIR / (passed as the optional
-// second argument from sandbox_builds.working_dir, w3-routine/m828) therefore
-// records "/"; when the second argument is absent or not "/", "/" reads as no
-// WORKDIR and records "/root".
+// Because the container runtime starts the pod in "/" rather than the image's
+// OCI WORKDIR, it never creates a missing WORKDIR directory, never fails to
+// boot when WORKDIR names a regular file, and never breaks pods/exec if the
+// tenant removes WORKDIR at runtime. The entrypoint therefore tests the saved
+// image WORKDIR (the optional second argument, from sandbox_builds.working_dir,
+// w3-routine/m828) directly with [ -d ]: an absolute path with no newline that
+// exists as a directory (including a symlink to a directory, or "/") is
+// recorded (collapsing redundant slashes on "/" to "/"); anything else — empty,
+// missing, a regular file, a symlink to a file, relative, or containing a
+// newline — records "/root".
 //
-// The runtime also creates a WORKDIR the image does not hold, before the
-// entrypoint runs (runc measured 2026-12-04; gVisor's runsc/boot/vfs.go does
-// the same), so the directory always exists. It counts as made by the runtime
-// when it is empty and was modified within 10 seconds of this boot: an
-// image's own directory carries its build's time, and an import, a pull and a
-// pod start separate that from the first boot. On runc the gap between the
-// runtime's mkdir and the record's write measured 21 ms. A directory that
-// holds anything is the image's whatever its time, because the runtime also
-// creates mount points (/opt for /opt/opensandbox) in directories the image
-// does hold. Where the time cannot be read (no stat), the directory is taken
-// as the image's: an empty WORKDIR an image holds is far more common than one
-// it lacks.
-//
-// The made directory stays in place: pods/exec still starts every command in
-// it before the wrapper changes directory. A record that cannot be written
-// (an image whose USER is not root) leaves the sandbox without one, and
-// Resolve then follows $HOME.
+// A record that cannot be written (an image whose USER is not root) leaves the
+// sandbox without one, and Resolve then follows $HOME.
 const Decide = `decide_start_dir() {
   if [ -e "$1" ] || [ -L "$1" ]; then return 0; fi
-  start=$(pwd 2>/dev/null) || start=
-  case $start in
+  start=
+  case ${2:-} in
   *'
-'*) start= ;;
-  /?*) ;;
-  /)
-    case ${2:-} in
-    "" | *[!/]*) start= ;;
-    esac ;;
-  *) start= ;;
+'*) ;;
+  /*)
+    if [ -d "$2" ]; then
+      case $2 in
+      *[!/]*) start=$2 ;;
+      *) start=/ ;;
+      esac
+    fi ;;
   esac
-  if [ -n "$start" ] && [ "$start" != / ] && [ -z "$(ls -A . 2>/dev/null)" ]; then
-    now=$(date +%s 2>/dev/null) made=$(stat -c %Y . 2>/dev/null)
-    case $now:$made in
-    *[!0-9:]* | :* | *:) ;;
-    *)
-      age=$(($now - $made))
-      if [ "$age" -ge -10 ] && [ "$age" -le 10 ]; then start=; fi ;;
-    esac
-  fi
   mkdir -p -- "${1%/*}" 2>/dev/null
   { printf '%s\n' "${start:-/root}" >"$1"; } 2>/dev/null || :
 }

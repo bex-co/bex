@@ -691,8 +691,55 @@ func TestImportImagePersistsWorkingDirAndPassesItToCreate(t *testing.T) {
 		})
 	}
 
-	// Pre-migration build (working_dir IS NULL) leaves entrypoint unchanged.
-	legacy, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
+	// Pre-migration build (working_dir IS NULL) whose mirrored image is in the
+	// sandbox registry lazily backfills working_dir on first Create (including
+	// "" for no WORKDIR so subsequent Creates never hit the registry again).
+	for _, tc := range []struct {
+		name, workdir string
+		wantArgs      []string
+	}{
+		{"legacy-with-workdir", "/srv", []string{"_", "/srv"}},
+		{"legacy-no-workdir", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			legacy, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
+				WorkspaceID: f.ws, SandboxGroupID: f.group.ID, Name: tc.name,
+				SourceRepository: "docker.io", SourceImage: "library/" + tc.name, SourceReference: "1",
+				SourceDigest: "sha256:" + strings.Repeat(fmt.Sprintf("%x", len(tc.name)%16), 64),
+			}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo, err := f.svc.Images.imageRepository(f.ws, legacy.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := pushImageWithWorkdir(t, repo.Tag(imageTag).String(), tc.workdir)
+			if ok, err := f.st.StartSandboxBuild(ctx, legacy.ID); err != nil || !ok {
+				t.Fatalf("start legacy = %v, %v", ok, err)
+			}
+			if ok, err := f.st.SucceedSandboxBuild(ctx, legacy.ID, digest, 128); err != nil || !ok {
+				t.Fatalf("succeed legacy = %v, %v", ok, err)
+			}
+			code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q,"networkPolicy":{"default":"deny-all"}}`, f.ws, f.group.ID, legacy.ID))
+			var sb Sandbox
+			if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {
+				t.Fatalf("create legacy = %d %s", code, body)
+			}
+			got := f.os.boxes[f.os.idOf(sb.ID)].entrypoint
+			if len(got) != 3+len(tc.wantArgs) || !slices.Equal(got[3:], tc.wantArgs) {
+				t.Fatalf("legacy build entrypoint = %q, want trailing %q", got, tc.wantArgs)
+			}
+			row, err := f.st.SandboxBuild(ctx, f.ws, f.group.ID, legacy.ID)
+			if err != nil || row.WorkingDir == nil || *row.WorkingDir != tc.workdir {
+				t.Fatalf("backfilled WorkingDir = %v, %v; want %q", row.WorkingDir, err, tc.workdir)
+			}
+		})
+	}
+
+	// Pre-migration build whose image is unreadable from the registry still
+	// creates cleanly with entrypoint unchanged (best-effort backfill).
+	legacyMissing, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
 		WorkspaceID: f.ws, SandboxGroupID: f.group.ID, Name: "legacy",
 		SourceRepository: "docker.io", SourceImage: "library/legacy", SourceReference: "1",
 		SourceDigest: "sha256:" + strings.Repeat("1", 64),
@@ -700,13 +747,13 @@ func TestImportImagePersistsWorkingDirAndPassesItToCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.st.StartSandboxBuild(ctx, legacy.ID); err != nil || !ok {
+	if ok, err := f.st.StartSandboxBuild(ctx, legacyMissing.ID); err != nil || !ok {
 		t.Fatalf("start legacy = %v, %v", ok, err)
 	}
-	if ok, err := f.st.SucceedSandboxBuild(ctx, legacy.ID, "sha256:"+strings.Repeat("2", 64), 128); err != nil || !ok {
+	if ok, err := f.st.SucceedSandboxBuild(ctx, legacyMissing.ID, "sha256:"+strings.Repeat("2", 64), 128); err != nil || !ok {
 		t.Fatalf("succeed legacy = %v, %v", ok, err)
 	}
-	code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q,"networkPolicy":{"default":"deny-all"}}`, f.ws, f.group.ID, legacy.ID))
+	code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q,"networkPolicy":{"default":"deny-all"}}`, f.ws, f.group.ID, legacyMissing.ID))
 	var sb Sandbox
 	if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {
 		t.Fatalf("create legacy = %d %s", code, body)

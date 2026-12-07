@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,6 +32,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
@@ -546,5 +548,38 @@ func TestWebSocketWaitsForTheBrowserCloseReply(t *testing.T) {
 	}
 	if n := endedBeforeReply.Load(); n != 0 {
 		t.Fatalf("session ended (%d rows) before the browser answered the close", n)
+	}
+}
+
+// w3-routine/m833: an agent-session sandbox WebShell explicitly enters
+// /workspace because the patched opensandbox-server forces the Pod's main
+// container workingDir to /.
+func TestWebSocketSandboxStartsInWorkspace(t *testing.T) {
+	st := &gatewaytest.FakeStore{}
+	resolver := &gatewaytest.FakeResolver{Target: apps.SSHInstanceTarget{
+		ID: "ags-abcdeabcdeabcdeabcde-0", OwnerID: "tea-ws1", ServiceID: "ags-abcdeabcdeabcdeabcde",
+		Namespace: "tea-ws1-sandbox", PodName: "os-1-0", Container: "sandbox", Sandbox: true,
+	}}
+	exec := &gatewaytest.FakeExecutor{}
+	srv := httptest.NewServer(newWSGateway(t, st, resolver, exec).Handler())
+	defer srv.Close()
+
+	token := mintWS(t, shellticket.Claims{Subject: "user-1", ServiceID: "ags-abcdeabcdeabcdeabcde"})
+	conn, _, err := dialWS(t, srv, token)
+	if err != nil {
+		t.Fatalf("dial failed: %v", err)
+	}
+	defer conn.Close()
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"resize","cols":80,"rows":24}`)); err != nil {
+		t.Fatalf("write resize: %v", err)
+	}
+	for {
+		if _, _, err := conn.ReadMessage(); err != nil {
+			break
+		}
+	}
+	want := []string{"/bin/sh", "-c", agentSandboxShellScript}
+	if !exec.TTY || !slices.Equal(exec.Command, want) {
+		t.Fatalf("executor got tty=%v command=%q, want tty=true %q", exec.TTY, exec.Command, want)
 	}
 }

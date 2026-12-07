@@ -447,6 +447,37 @@ func TestShellFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
 			t.Errorf("%s: a relative path = exit %d, want %d (not HOME's 73)", name, code, want)
 		}
 	}
+	// Removing the recorded WORKDIR at runtime leaves absolute uploads and
+	// downloads working when pods/exec starts in "/" (w3-routine/m833).
+	removedWorkdir := filepath.Join(root, "srv")
+	if err := os.Mkdir(removedWorkdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := removedWorkdir + "\n"
+	useStartDirRecord(t, &line)
+	if err := os.RemoveAll(removedWorkdir); err != nil {
+		t.Fatal(err)
+	}
+	absDir := filepath.Join(root, "abs")
+	if err := os.Mkdir(absDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(shell(stageScript, absDir, "after-rm.txt", ".bex-stage", "file")[0], shell(stageScript, absDir, "after-rm.txt", ".bex-stage", "file")[1:]...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH")}
+	cmd.Stdin = bytes.NewReader([]byte("still-works"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("stage absolute path after removing recorded WORKDIR: %v: %s", err, out)
+	}
+	if err := os.Rename(filepath.Join(absDir, ".bex-stage", "data"), filepath.Join(absDir, "after-rm.txt")); err != nil {
+		t.Fatal(err)
+	}
+	dlCmd := exec.Command(shell(downloadScript, absDir, "after-rm.txt")[0], shell(downloadScript, absDir, "after-rm.txt")[1:]...)
+	dlCmd.Dir = "/"
+	dlCmd.Env = []string{"HOME=" + root, "PATH=" + os.Getenv("PATH")}
+	if out, err := dlCmd.CombinedOutput(); err != nil || string(out) != "file\nstill-works" {
+		t.Fatalf("download absolute path after removing recorded WORKDIR = %q, %v; want file\\nstill-works", out, err)
+	}
 }
 
 // w32/m299: a sandbox created before w3/m761 has no starting-directory

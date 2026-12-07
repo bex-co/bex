@@ -286,6 +286,15 @@ func (s *PGStore) SucceedSandboxBuild(ctx context.Context, id, imageDigest strin
 	return tag.RowsAffected() == 1, err
 }
 
+// SetSandboxBuildWorkingDir backfills a pre-m828 build's OCI Config.WorkingDir
+// once (only while working_dir IS NULL), so subsequent sandbox creates read it
+// from Postgres without inspecting the sandbox registry again (w3-routine/m833).
+func (s *PGStore) SetSandboxBuildWorkingDir(ctx context.Context, id, workingDir string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE sandbox_builds SET working_dir = $2, updated_at = now()
+		WHERE id = $1 AND working_dir IS NULL`, id, workingDir)
+	return err
+}
+
 // FailSandboxBuild settles an unfinished build as failed with Render's
 // failureCode and a reason.
 func (s *PGStore) FailSandboxBuild(ctx context.Context, id, code, reason string) error {

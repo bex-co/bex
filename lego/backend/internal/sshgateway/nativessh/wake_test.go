@@ -360,7 +360,11 @@ func TestSSHIntoAClosedSessionWakesItAndOpensTheShell(t *testing.T) {
 		t.Fatalf("stdout = %q, want the command run in the started sandbox", shell.stdout.String())
 	}
 	ran := strings.Join(g.exec.ran(), "\n")
-	for _, want := range []string{"os-woken-0 /bin/sh -lc uname -a", "os-woken-0 /bin/sh -lc echo zed", "os-woken-0 /bin/sh -c " + sftpServerCommand} {
+	for _, want := range []string{
+		"os-woken-0 /bin/sh -c " + agentSandboxExecScript + " sh uname -a",
+		"os-woken-0 /bin/sh -c " + agentSandboxExecScript + " sh echo zed",
+		"os-woken-0 /bin/sh -c " + sftpServerCommand,
+	} {
 		if !strings.Contains(ran, want) {
 			t.Errorf("execs = %q, want %q", ran, want)
 		}

@@ -440,16 +440,16 @@ func TestTheBrokerCAScriptLeavesTheEntrypointItsDirectory(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	entry := wrapEntrypointWithBrokerCA([]string{"/bin/sh", "-c", sandboxdir.Decide + `decide_start_dir "` + record + `"
-printf 'reached-the-end %s' "$(pwd)"`}, caPEM)
-	if len(entry) != 3 {
-		t.Fatalf("wrapped entrypoint = %q, want one sh -c script", entry)
+	entry := wrapEntrypointWithBrokerCA([]string{"/bin/sh", "-c", sandboxdir.Decide + `decide_start_dir "` + record + `" "${1:-}"
+printf 'reached-the-end %s' "$(pwd)"`, "_", workdir}, caPEM)
+	if len(entry) != 5 {
+		t.Fatalf("wrapped entrypoint = %q, want one sh -c script with _ <workdir>", entry)
 	}
 	script := entry[2]
 	for _, dir := range []string{"bex", "ssl", "pki"} {
 		script = strings.ReplaceAll(script, "/etc/"+dir, filepath.Join(root, "etc", dir))
 	}
-	cmd := exec.Command(entry[0], entry[1], script)
+	cmd := exec.Command(entry[0], entry[1], script, entry[3], entry[4])
 	cmd.Dir = workdir
 	out, err := cmd.Output()
 	if err != nil || string(out) != "reached-the-end "+workdir {

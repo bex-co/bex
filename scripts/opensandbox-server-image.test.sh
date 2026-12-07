@@ -155,14 +155,19 @@ decide STUB_PUBLISHED="$DIGEST"
 grep -qF "copies files the reuse key does not cover" <<<"$err" \
   && bad "copying a carried server patch made the build skip reuse" \
   || ok "the carried server patches the Dockerfile copies are covered by the key"
-patch="$(ls "$CONTEXT"/patches/server-* | head -1)"
-[ -n "$patch" ] && grep -qF "COPY patches/${patch##*/} " deploy/opensandbox/server.Dockerfile \
-  && ok "server.Dockerfile copies the carried patch (${patch##*/})" \
-  || bad "no carried server patch is copied by server.Dockerfile"
-echo "# changed" >>"$patch"
-decide
-[ "$(tag_of)" != "$tag" ] && ok "a changed server patch gives a new tag" || bad "the server patch is not in the key"
-cp "deploy/opensandbox/patches/${patch##*/}" "$patch"
+patch_count=0
+for patch in "$CONTEXT"/patches/server-*; do
+  [ -f "$patch" ] || continue
+  patch_count=$((patch_count + 1))
+  grep -qF "COPY patches/${patch##*/} " deploy/opensandbox/server.Dockerfile \
+    && ok "server.Dockerfile copies the carried patch (${patch##*/})" \
+    || bad "carried server patch ${patch##*/} is not copied by server.Dockerfile"
+  echo "# changed" >>"$patch"
+  decide
+  [ "$(tag_of)" != "$tag" ] && ok "a changed server patch (${patch##*/}) gives a new tag" || bad "the server patch ${patch##*/} is not in the key"
+  cp "deploy/opensandbox/patches/${patch##*/}" "$patch"
+done
+[ "$patch_count" -gt 0 ] || bad "no carried server patches found"
 echo "print()" >"$CONTEXT/patches/server-another.py"
 decide
 [ "$(tag_of)" != "$tag" ] && ok "an added server patch gives a new tag" || bad "an added server patch is not in the key"

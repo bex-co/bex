@@ -105,29 +105,12 @@ func decideWithWorkdir(t *testing.T, dir, record, workdir string, env ...string)
 	return string(got)
 }
 
-// needStat skips a case that rests on the directory's modification time on a
-// host whose stat has no -c (macOS): the sandbox's own userland is Linux's.
-func needStat(t *testing.T) {
-	t.Helper()
-	if err := exec.Command("stat", "-c", "%Y", ".").Run(); err != nil {
-		t.Skip("stat -c is not available on this host; runs on Linux CI")
-	}
-}
-
-func setAge(t *testing.T, dir string, age time.Duration) {
-	t.Helper()
-	at := time.Now().Add(-age)
-	if err := os.Chtimes(dir, at, at); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Render: the default image is "Always /root", and a custom image with no
-// WORKDIR starts in /root. Both reach the entrypoint as the directory "/".
+// WORKDIR starts in /root. Both pass no image_workdir to decide_start_dir.
 func TestAnImageWithNoWorkdirStartsInRoot(t *testing.T) {
 	record := filepath.Join(tempDir(t), "etc", "bex", "start-directory")
 	if got := decide(t, "/", record); got != "/root\n" {
-		t.Fatalf("record = %q, want /root for an entrypoint started in /", got)
+		t.Fatalf("record = %q, want /root when no image_workdir is passed", got)
 	}
 	recordEmpty := filepath.Join(tempDir(t), "etc", "bex", "start-directory")
 	if got := decideWithWorkdir(t, "/", recordEmpty, ""); got != "/root\n" {
@@ -135,136 +118,90 @@ func TestAnImageWithNoWorkdirStartsInRoot(t *testing.T) {
 	}
 }
 
-// w3-routine/m828: an imported image whose OCI config explicitly sets
-// WORKDIR / passes "/" (or "//") as the second argument so the entrypoint
-// distinguishes it from an image with no WORKDIR and records "/".
-func TestAnImageWithWorkdirRootStartsInRoot(t *testing.T) {
+// w3-routine/m828 + m833: an imported image whose OCI config sets WORKDIR
+// passes it as the second argument and decide_start_dir tests [ -d ] directly:
+// "/", existing directories (empty or not, freshly created or old, or symlinks
+// to directories) are recorded; missing paths, regular files, symlinks to
+// files, relative paths, and paths with newlines fall back to "/root" without
+// creating anything on disk.
+func TestDecideEvaluatesImageWorkdirDirectly(t *testing.T) {
+	root := tempDir(t)
 	home := tempDir(t)
+
+	heldEmpty := filepath.Join(root, "empty-workdir")
+	if err := os.Mkdir(heldEmpty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	heldWithSpace := filepath.Join(root, "app with space")
+	if err := os.MkdirAll(filepath.Join(heldWithSpace, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkToDir := filepath.Join(root, "dir-link")
+	if err := os.Symlink(heldEmpty, linkToDir); err != nil {
+		t.Fatal(err)
+	}
+	regularFile := filepath.Join(root, "passwd")
+	if err := os.WriteFile(regularFile, []byte("root:x:0:0::/root:/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkToFile := filepath.Join(root, "file-link")
+	if err := os.Symlink(regularFile, linkToFile); err != nil {
+		t.Fatal(err)
+	}
+	danglingLink := filepath.Join(root, "dangling-link")
+	if err := os.Symlink(filepath.Join(root, "missing-target"), danglingLink); err != nil {
+		t.Fatal(err)
+	}
+	missingDir := filepath.Join(root, "no", "such", "dir")
+
 	for _, tc := range []struct {
 		name, workdir, want string
 	}{
 		{"explicit slash", "/", "/\n"},
 		{"redundant slashes", "//", "/\n"},
 		{"empty workdir", "", "/root\n"},
-		{"non-root workdir when cwd is slash", "/app", "/root\n"},
+		{"empty directory created this second", heldEmpty, heldEmpty + "\n"},
+		{"directory with spaces and files", heldWithSpace, heldWithSpace + "\n"},
+		{"symlink to directory", linkToDir, linkToDir + "\n"},
+		{"regular file workdir", regularFile, "/root\n"},
+		{"symlink to regular file", linkToFile, "/root\n"},
+		{"dangling symlink", danglingLink, "/root\n"},
+		{"missing directory", missingDir, "/root\n"},
 		{"relative workdir", "app", "/root\n"},
-		{"slash with space", " /", "/root\n"},
+		{"slash with leading space", " /", "/root\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := filepath.Join(tempDir(t), "etc", "bex", "start-directory")
 			if got := decideWithWorkdir(t, "/", record, tc.workdir); got != tc.want {
 				t.Fatalf("decide_start_dir record %q from / = %q, want %q", tc.workdir, got, tc.want)
 			}
-			if tc.want == "/\n" {
-				if resolved := resolve(t, record, "HOME="+home); resolved != "/" {
-					t.Fatalf("Resolve(%q) = %q, want /", record, resolved)
+			if tc.want != "/root\n" {
+				if resolved := resolve(t, record, "HOME="+home); resolved != strings.TrimSuffix(tc.want, "\n") {
+					t.Fatalf("Resolve(%q) = %q, want %q", record, resolved, strings.TrimSuffix(tc.want, "\n"))
 				}
 			}
 		})
 	}
-	// An existing record (resume or restored snapshot) is never overwritten
-	// even when WORKDIR / is passed.
-	record := filepath.Join(tempDir(t), "start-directory")
-	if err := os.WriteFile(record, []byte("/app\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := decideWithWorkdir(t, "/", record, "/"); got != "/app\n" {
-		t.Fatalf("existing record overwritten: got %q, want /app\\n", got)
-	}
-}
-
-// "The image's defined WORKDIR, if it exists as a directory during sandbox
-// boot": a directory that holds anything is the image's, whatever its time
-// (the runtime's own mount points land in directories the image holds).
-func TestAWorkdirTheImageHoldsIsTheStartingDirectory(t *testing.T) {
-	workdir := filepath.Join(tempDir(t), "app with space")
-	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	setAge(t, workdir, 0)
-	record := filepath.Join(tempDir(t), "start-directory")
-	if got := decide(t, workdir, record); got != workdir+"\n" {
-		t.Fatalf("record = %q, want the image's directory %q", got, workdir)
-	}
-}
-
-// The container runtime creates a WORKDIR the image lacks before the
-// entrypoint runs, so the directory always exists: an empty one modified
-// within ten seconds of the boot was made by the runtime ("Otherwise,
-// /root"), and an empty one older than that is the image's own.
-func TestAnEmptyWorkdirIsTheImagesOnlyWhenItIsOlderThanTheBoot(t *testing.T) {
-	needStat(t)
-	for _, tc := range []struct {
-		name string
-		age  time.Duration
-		held bool
-	}{
-		{"made this second", 0, false},
-		{"made three seconds ago", 3 * time.Second, false},
-		{"thirty seconds old", 30 * time.Second, true},
-		{"from the image's build", 400 * 24 * time.Hour, true},
-		// A clock a little ahead still reads as this boot; a time far in the
-		// future is not this boot's.
-		{"three seconds ahead", -3 * time.Second, false},
-		{"a day ahead", -24 * time.Hour, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			workdir := filepath.Join(tempDir(t), "app")
-			if err := os.Mkdir(workdir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			setAge(t, workdir, tc.age)
-			want := "/root\n"
-			if tc.held {
-				want = workdir + "\n"
-			}
-			if got := decide(t, workdir, filepath.Join(tempDir(t), "start-directory")); got != want {
-				t.Fatalf("record = %q, want %q", got, want)
-			}
-			// The runtime-made directory stays: pods/exec starts in it.
-			if _, err := os.Stat(workdir); err != nil {
-				t.Fatalf("the directory was removed: %v", err)
-			}
-		})
-	}
-}
-
-// Where the directory's time cannot be read (an image with no stat), an empty
-// WORKDIR is taken as the image's.
-func TestAnEmptyWorkdirIsKeptWhenItsTimeCannotBeRead(t *testing.T) {
-	bin := tempDir(t)
-	for _, tool := range []string{"ls", "date", "mkdir"} {
-		path, err := exec.LookPath(tool)
-		if err != nil {
-			t.Skipf("no %s on this host", tool)
-		}
-		if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	workdir := filepath.Join(tempDir(t), "app")
-	if err := os.Mkdir(workdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := decide(t, workdir, filepath.Join(tempDir(t), "start-directory"), "PATH="+bin); got != workdir+"\n" {
-		t.Fatalf("record = %q, want the directory %q kept", got, workdir)
+	// Missing WORKDIR must not be created on disk.
+	if _, err := os.Lstat(missingDir); !os.IsNotExist(err) {
+		t.Fatalf("missing WORKDIR %q was created on disk (err=%v)", missingDir, err)
 	}
 }
 
 // The decision is taken once: a resume and a restored snapshot boot with the
-// record already there, and by then a runtime-made directory looks like any
-// other. Whatever the record holds, it is left alone.
+// record already there. Whatever the record holds, it is left alone even when
+// a different WORKDIR is passed.
 func TestARecordIsNeverRewritten(t *testing.T) {
 	workdir := filepath.Join(tempDir(t), "app")
 	if err := os.MkdirAll(filepath.Join(workdir, "now-holds-files"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range map[string]string{"another directory": "/root\n", "empty": "", "not a path": "garbage"} {
+	for name, content := range map[string]string{"another directory": "/root\n", "app dir": "/app\n", "empty": "", "not a path": "garbage"} {
 		record := filepath.Join(tempDir(t), "start-directory")
 		if err := os.WriteFile(record, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got := decide(t, workdir, record); got != content {
+		if got := decideWithWorkdir(t, "/", record, workdir); got != content {
 			t.Errorf("%s: record = %q, want it unchanged %q", name, got, content)
 		}
 	}
@@ -273,7 +210,7 @@ func TestARecordIsNeverRewritten(t *testing.T) {
 	if err := os.Symlink(filepath.Join(tempDir(t), "missing"), record); err != nil {
 		t.Fatal(err)
 	}
-	decide(t, workdir, record)
+	decideWithWorkdir(t, "/", record, workdir)
 	if target, err := os.Readlink(record); err != nil || !strings.HasSuffix(target, "missing") {
 		t.Fatalf("the link in the record's place was replaced: %q, %v", target, err)
 	}
@@ -290,7 +227,7 @@ func TestARecordThatCannotBeWrittenLeavesNone(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := decide(t, workdir, filepath.Join(blocker, "bex", "start-directory")); got != "" {
+	if got := decideWithWorkdir(t, "/", filepath.Join(blocker, "bex", "start-directory"), workdir); got != "" {
 		t.Fatalf("record = %q, want none", got)
 	}
 }
@@ -302,7 +239,7 @@ func TestAWorkdirWithANewlineStartsInRoot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0o755); err != nil {
 		t.Skipf("this filesystem refuses the name: %v", err)
 	}
-	if got := decide(t, workdir, filepath.Join(tempDir(t), "start-directory")); got != "/root\n" {
+	if got := decideWithWorkdir(t, "/", filepath.Join(tempDir(t), "start-directory"), workdir); got != "/root\n" {
 		t.Fatalf("record = %q, want /root", got)
 	}
 }
@@ -377,7 +314,7 @@ func TestARecordNamesTheStartingDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workdir, "main.py"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	decide(t, workdir, record)
+	decideWithWorkdir(t, "/", record, workdir)
 	if got := resolve(t, record, "HOME="+home); got != workdir {
 		t.Fatalf("start after the decision = %q, want %q", got, workdir)
 	}

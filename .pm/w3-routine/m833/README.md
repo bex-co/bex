@@ -1,13 +1,13 @@
 # w3-routine · m833 — A sandbox from an image whose `WORKDIR` names a file starts, and runs its commands in `/root`, as on Render
 
-**Worker:** worker3 **Goal:** force the OpenSandbox Pod's main container `workingDir` to `/` so a custom image whose `WORKDIR` names a regular file boots and runs commands and relative file transfers in `/root`, removing a sandbox's `WORKDIR` directory at runtime no longer breaks exec or file transfer, `sandboxdir.Decide` tests `[ -d ]` directly without its 10-second heuristic, and agent-session sandboxes still start commands and shells in `/workspace`. **Status:** todo
+**Worker:** worker3 **Goal:** force the OpenSandbox Pod's main container `workingDir` to `/` so a custom image whose `WORKDIR` names a regular file boots and runs commands and relative file transfers in `/root`, removing a sandbox's `WORKDIR` directory at runtime no longer breaks exec or file transfer, `sandboxdir.Decide` tests `[ -d ]` directly without its 10-second heuristic, and agent-session sandboxes still start commands and shells in `/workspace`. **Status:** todo (t001–t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Carry an OpenSandbox server patch forcing the sandbox main container `working_dir` to `/` | 45m | — |
-| [t002](t002.md) | Simplify `sandboxdir.Decide` to test `[ -d ]` directly, handle pre-m828 `NULL` builds, and keep agent sessions in `/workspace` | 1h | t001 |
+| [t001](done/t001.md) | Carry an OpenSandbox server patch forcing the sandbox main container `working_dir` to `/` — **DONE** | 45m | — |
+| [t002](done/t002.md) | Simplify `sandboxdir.Decide` to test `[ -d ]` directly, handle pre-m828 `NULL` builds, and keep agent sessions in `/workspace` — **DONE** | 1h | t001 |
 | [t003](t003.md) | Production check under gVisor and Cilium isolation matrix: file `WORKDIR`, removed `WORKDIR`, held/missing/`/` `WORKDIR`, and agent-session `/workspace` | 1h | t002 |
 | [t004](t004.md) | Update ADR104 D2, ADR018 `render-operation-omissions.md` and `docs/render-artifacts/docs-pages.md` | 20m | t003 |
 | [t005](t005.md) | Render parity — starting directory, file `WORKDIR`, removed `WORKDIR`, and agent-session `/workspace` across every surface | 20m | t004 |

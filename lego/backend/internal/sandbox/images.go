@@ -173,6 +173,7 @@ type ImageStore interface {
 	StartSandboxBuild(ctx context.Context, id string) (bool, error)
 	TouchSandboxBuild(ctx context.Context, id string) (bool, error)
 	SucceedSandboxBuild(ctx context.Context, id, imageDigest string, sizeBytes int64) (bool, error)
+	SetSandboxBuildWorkingDir(ctx context.Context, id, workingDir string) error
 	FailSandboxBuild(ctx context.Context, id, code, reason string) error
 	DeleteSandboxBuild(ctx context.Context, workspaceID, groupID, id string) (bool, error)
 	RestoreSandboxBuild(ctx context.Context, workspaceID, groupID, id string) error
@@ -937,7 +938,51 @@ func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, 
 	if err != nil {
 		return "", nil, err
 	}
-	return repo.Digest(*b.ImageDigest).String(), b.WorkingDir, nil
+	ref := repo.Digest(*b.ImageDigest)
+	workingDir := b.WorkingDir
+	// Pre-m828 builds have working_dir IS NULL. Because the patched
+	// opensandbox-server forces the main container's workingDir to "/",
+	// inspect the mirrored image once and backfill working_dir (including ""
+	// for images with no WORKDIR) so legacy builds keep their WORKDIR.
+	if workingDir == nil {
+		inspectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		wd, ierr := s.Images.readImportedWorkingDir(inspectCtx, ref)
+		cancel()
+		if ierr != nil {
+			log.Printf("sandbox images: inspect legacy working_dir for %s: %v", b.ID, ierr)
+		} else {
+			workingDir = &wd
+			if berr := s.Images.Store.SetSandboxBuildWorkingDir(ctx, b.ID, wd); berr != nil {
+				log.Printf("sandbox images: backfill working_dir for %s: %v", b.ID, berr)
+			}
+		}
+	}
+	return ref.String(), workingDir, nil
+}
+
+// readImportedWorkingDir reads OCI Config.WorkingDir from a build already
+// stored in the sandbox registry (for pre-m828 rows whose working_dir is NULL).
+func (im *Images) readImportedWorkingDir(ctx context.Context, ref name.Digest) (string, error) {
+	opts, err := im.registryOptions(ctx)
+	if err != nil {
+		return "", err
+	}
+	img, err := remote.Image(ref, opts...)
+	if err != nil {
+		return "", err
+	}
+	if err := registryread.CheckConfigSize(img); err != nil {
+		return "", err
+	}
+	raw, err := img.RawConfigFile()
+	if err != nil {
+		return "", err
+	}
+	cfg, err := v1.ParseConfigFile(bytes.NewReader(raw))
+	if err != nil {
+		return "", err
+	}
+	return cfg.Config.WorkingDir, nil
 }
 
 // noSucceededBuild is Render's answer for a buildName with no succeeded build:

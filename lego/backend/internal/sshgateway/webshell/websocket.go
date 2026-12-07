@@ -565,7 +565,13 @@ func bridgeShell(ctx context.Context, cancel context.CancelFunc, ws *wsConn, exe
 
 	// One WebSocket maps to one interactive /bin/sh with a TTY. stderr is nil for
 	// a TTY (Kubernetes merges it into stdout), matching the native SSH shell path.
-	code, err := executor.Execute(ctx, target, []string{"/bin/sh"}, true, sizes, stdin, ws, nil)
+	// Agent-session sandboxes enter /workspace explicitly because the Pod's main
+	// container workingDir is forced to / (w3-routine/m833).
+	command := []string{"/bin/sh"}
+	if target.Sandbox {
+		command = []string{"/bin/sh", "-c", agentSandboxShellScript}
+	}
+	code, err := executor.Execute(ctx, target, command, true, sizes, stdin, ws, nil)
 	_ = stdin.Close()
 	if err != nil {
 		return err
@@ -584,6 +590,11 @@ func bridgeShell(ctx context.Context, cancel context.CancelFunc, ws *wsConn, exe
 
 // wsCloseGrace bounds the wait for the browser's close reply.
 const wsCloseGrace = time.Second
+
+// agentSandboxShellScript starts a browser WebShell on an agent-session
+// sandbox in /workspace (the session checkout, matching Devin, ADR047) even
+// with the Pod's main container workingDir forced to / (w3-routine/m833).
+const agentSandboxShellScript = `cd /workspace 2>/dev/null || :; exec /bin/sh`
 
 // wsConn serializes all writes to one gorilla connection (stdout frames, control
 // frames, and keepalive pings can otherwise race).

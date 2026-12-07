@@ -217,20 +217,32 @@ func testExecFallsBackToRootWhenTheRecordedDirectoryIsGone(t *testing.T) {
 	}
 }
 
-// An agent-session sandbox keeps the image's working directory, the session's
-// checkout, and still runs under bash (w32/m348 t004; Devin's shell starts in
-// the repository). Its exec reads no record: a starting directory is an
-// ordinary sandbox's (w3/m761).
+// An agent-session sandbox starts in the session's checkout (/workspace), even
+// when pods/exec enters the container in / (w3-routine/m833), and still runs
+// under bash (w32/m348 t004; Devin's shell starts in the repository). Its exec
+// reads no record: a starting directory is an ordinary sandbox's (w3/m761).
 func TestAgentSessionExecKeepsItsWorkingDirectory(t *testing.T) {
 	home, workspace := fileRoundtripTempDir(t), fileRoundtripTempDir(t)
 	elsewhere := fileRoundtripTempDir(t) + "\n"
 	record := useStartDirRecord(t, &elsewhere)
+	prev := agentWorkdir
+	agentWorkdir = workspace
+	t.Cleanup(func() { agentWorkdir = prev })
+
 	env := []string{"HOME=" + home, "PATH=" + pathWithBash(t)}
-	out, errOut, code := runExecArgv(t, `pwd; echo {1..2}`, false, workspace, env...)
+	out, errOut, code := runExecArgv(t, `pwd; echo {1..2}`, false, "/", env...)
 	if code != 0 || out != workspace+"\n1 2\n" {
-		t.Fatalf("agent exec = %q, %q (exit %d), want %q then 1 2", out, errOut, code, workspace)
+		t.Fatalf("agent exec from / = %q, %q (exit %d), want %q then 1 2", out, errOut, code, workspace)
 	}
 	if argv := agentExecArgv("pwd"); slices.Contains(argv, record) || strings.Contains(argv[2], "start_dir") {
 		t.Fatalf("agent exec argv = %q, want no starting-directory record in it", argv)
+	}
+	// If /workspace is removed at runtime, exec falls back to / instead of failing.
+	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, code = runExecArgv(t, `pwd`, false, "/", env...)
+	if code != 0 || out != "/\n" || errOut != "" {
+		t.Fatalf("agent exec after removing workspace = %q, %q (exit %d), want / and no error", out, errOut, code)
 	}
 }

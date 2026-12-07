@@ -37,12 +37,18 @@ RUN grep -qx "opensandbox-server==${OPENSANDBOX_SERVER_VERSION}" /tmp/opensandbo
     && pip check \
     && rm /tmp/opensandbox-requirements.lock
 
-# bex's one carried server patch (w22/m790): each sandbox pod's execd
-# installer also copies bex's exec helper out of the execd image. It checks
-# itself and fails the build when it stops applying.
+# bex's carried server patches (each checks itself and fails the build when it
+# stops applying):
+# - w22/m790: execd-installer also copies bex-exec out of the execd image.
+# - w3-routine/m833: the sandbox main container starts in working_dir="/" so a
+#   file WORKDIR boots, missing WORKDIRs are not created by the runtime, and
+#   removing WORKDIR at runtime never breaks pods/exec.
 COPY patches/server-execd-installer-bex-exec.py /tmp/server-execd-installer-bex-exec.py
 RUN python3 /tmp/server-execd-installer-bex-exec.py \
     && rm /tmp/server-execd-installer-bex-exec.py
+COPY patches/server-main-container-workdir.py /tmp/server-main-container-workdir.py
+RUN python3 /tmp/server-main-container-workdir.py \
+    && rm /tmp/server-main-container-workdir.py
 
 # Run as non-root; the server binds a high port and needs no privileges.
 RUN useradd --create-home --uid 10001 opensandbox

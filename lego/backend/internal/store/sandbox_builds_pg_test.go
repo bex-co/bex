@@ -309,6 +309,21 @@ func TestSandboxBuildWorkingDirPG(t *testing.T) {
 			if err != nil || !samePtr(newest.WorkingDir, tc.wd) {
 				t.Fatalf("NewestSucceededSandboxBuild WorkingDir = %v, %v; want %v", newest.WorkingDir, err, tc.wd)
 			}
+			// SetSandboxBuildWorkingDir backfills NULL once and never overwrites a saved value.
+			if err := st.SetSandboxBuildWorkingDir(ctx, b.ID, "/backfilled"); err != nil {
+				t.Fatalf("SetSandboxBuildWorkingDir = %v", err)
+			}
+			after, err := st.SandboxBuild(ctx, ws, group.ID, b.ID)
+			if err != nil {
+				t.Fatalf("SandboxBuild after backfill = %v", err)
+			}
+			wantAfter := tc.wd
+			if wantAfter == nil {
+				wantAfter = strPtr("/backfilled")
+			}
+			if !samePtr(after.WorkingDir, wantAfter) {
+				t.Fatalf("after backfill WorkingDir = %v, want %v", after.WorkingDir, wantAfter)
+			}
 		})
 	}
 }

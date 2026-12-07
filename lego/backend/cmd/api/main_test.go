@@ -214,12 +214,13 @@ func TestBaseEntrypointRecordsTheStartingDirectoryOnce(t *testing.T) {
 		return string(got)
 	}
 	// An imported image whose WORKDIR it holds, created with the caller's own
-	// HOME: the WORKDIR is recorded, and HOME only gets its directory.
+	// HOME: the pod starts in "/" and passes WORKDIR as $1; WORKDIR is
+	// recorded, and HOME only gets its directory.
 	workdir, callerHome := filepath.Join(root, "app"), filepath.Join(root, "home", "caller")
 	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	runBaseEntrypoint(t, root, workdir, "HOME="+callerHome)
+	runBaseEntrypointArgs(t, root, "/", []string{"HOME=" + callerHome}, "_", workdir)
 	if got := recorded(); got != workdir+"\n" {
 		t.Fatalf("record = %q, want the image's WORKDIR %q", got, workdir)
 	}
@@ -228,15 +229,31 @@ func TestBaseEntrypointRecordsTheStartingDirectoryOnce(t *testing.T) {
 			t.Errorf("%s was not created: %v", dir, err)
 		}
 	}
-	// A later boot starts in the same WORKDIR, by then of any content, or
-	// anywhere else: the record stands.
-	if err := os.RemoveAll(filepath.Join(workdir, "src")); err != nil {
+	// A later boot (resume or snapshot restore) keeps the record even if the
+	// directory was emptied or removed or no args are passed.
+	if err := os.RemoveAll(workdir); err != nil {
 		t.Fatal(err)
 	}
-	runBaseEntrypoint(t, root, workdir, "HOME="+callerHome)
+	runBaseEntrypointArgs(t, root, "/", []string{"HOME=" + callerHome}, "_", workdir)
 	runBaseEntrypoint(t, root, "/")
 	if got := recorded(); got != workdir+"\n" {
 		t.Fatalf("record after later boots = %q, want it kept as %q", got, workdir)
+	}
+
+	// w3-routine/m833: an imported image whose WORKDIR names a regular file
+	// starts cleanly from "/" and records /root.
+	root, err = filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = filepath.Join(root, "etc", "bex", "start-directory")
+	fileWorkdir := filepath.Join(root, "not-a-dir")
+	if err := os.WriteFile(fileWorkdir, []byte("file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runBaseEntrypointArgs(t, root, "/", nil, "_", fileWorkdir)
+	if got, want := recorded(), filepath.Join(root, "root")+"\n"; got != want {
+		t.Fatalf("record for file WORKDIR = %q, want %q", got, want)
 	}
 
 	// The default image defines no WORKDIR, so the runtime starts the

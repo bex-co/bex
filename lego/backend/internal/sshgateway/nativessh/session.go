@@ -65,12 +65,20 @@ const sftpServerPath = "/usr/lib/openssh/sftp-server"
 // sftpServerCommand starts the SFTP server in $HOME. OpenSSH's sshd runs a
 // subsystem in the user's login directory, so a client's RELATIVE upload path
 // resolves under $HOME — Zed sends `.zed_server/…` and creates `~/.zed_server`.
-// The gateway's pods/exec instead lands in the container WORKDIR (/workspace),
-// so without this the upload targets /workspace/.zed_server and fails
-// "No such file or directory" (w2/m65 live fix). `sh -c` (not `-lc`) so no
-// profile/MOTD output corrupts the SFTP protocol stream. Fixed string, never
-// caller input — the sole variability is the runtime $HOME the shell expands.
+// `sh -c` (not `-lc`) so no profile/MOTD output corrupts the SFTP protocol
+// stream. Fixed string, never caller input — the sole variability is the
+// runtime $HOME the shell expands.
 const sftpServerCommand = `cd "${HOME:-/home/bex}" && exec ` + sftpServerPath
+
+// agentSandboxShellScript and agentSandboxExecScript start an agent-session
+// sandbox's interactive shell and exec in /workspace (the session checkout,
+// matching Devin, ADR047) even when the Pod's main container workingDir is
+// forced to / (w3-routine/m833). Falling back via `|| :` keeps SSH working if
+// /workspace is ever removed.
+const (
+	agentSandboxShellScript = `cd /workspace 2>/dev/null || :; exec /bin/sh`
+	agentSandboxExecScript  = `cd /workspace 2>/dev/null || :; exec /bin/sh -lc "$1"`
+)
 
 // serveSession serves one session channel against target. A channel held
 // for a waking session (pending non-nil, w10/m597) runs its command against
@@ -136,7 +144,7 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 				}
 				command := userShellCommand(mode)
 				if target.Sandbox {
-					command = []string{"/bin/sh"}
+					command = []string{"/bin/sh", "-c", agentSandboxShellScript}
 				}
 				return run(command, tty, initial)
 			case "exec":
@@ -152,7 +160,7 @@ func serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh
 				_ = request.Reply(true, nil)
 				command := userShellCommand("exec", payload.Command)
 				if target.Sandbox {
-					command = []string{"/bin/sh", "-lc", payload.Command}
+					command = []string{"/bin/sh", "-c", agentSandboxExecScript, "sh", payload.Command}
 				}
 				return run(command, tty, initial)
 			case "subsystem":
