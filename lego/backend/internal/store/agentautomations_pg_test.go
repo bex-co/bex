@@ -56,7 +56,7 @@ func runRows(t *testing.T, pool *pgxpool.Pool, id string) int {
 }
 
 func TestPGAgentAutomationsCRUD(t *testing.T) {
-	s, _, tenant := agentSessionPGStore(t, "agent-automations")
+	s, pool, tenant := agentSessionPGStore(t, "agent-automations")
 	ctx := context.Background()
 	next := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
 	created, err := s.CreateAgentAutomation(ctx, newAutomation(tenant.ID, "nightly", &next))
@@ -109,9 +109,9 @@ func TestPGAgentAutomationsCRUD(t *testing.T) {
 		t.Fatalf("rename onto a taken name = %v", err)
 	}
 
-	// Pause and resume.
+	// Pause and atomic resume.
 	paused, err := s.SetAgentAutomationPaused(ctx, other.ID, true, "repeated_failures")
-	if err != nil || paused.Enabled || paused.PausedReason != "repeated_failures" {
+	if err != nil || paused.Enabled || paused.PausedReason != "repeated_failures" || paused.NextFireAt != nil || paused.Version != other.Version+1 {
 		t.Fatalf("pause = %+v err=%v", paused, err)
 	}
 	if _, err := s.SetAgentAutomationPaused(ctx, other.ID, true, "bogus"); !errors.Is(err, ErrInvalid) {
@@ -119,6 +119,43 @@ func TestPGAgentAutomationsCRUD(t *testing.T) {
 	}
 	if _, err := s.SetAgentAutomationPaused(ctx, ids.New(ids.AgentAutomation), false, ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("pause missing = %v", err)
+	}
+	nextResume := next.Add(2 * time.Hour)
+	if _, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version, "", time.Time{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("resume with zero nextFireAt = %v, want ErrInvalid", err)
+	}
+	if _, err := s.ResumeAgentAutomation(ctx, other.ID, "elsewhere", paused.Version, "", nextResume); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("resume wrong workspace = %v, want ErrNotFound", err)
+	}
+	if _, err := s.ResumeAgentAutomation(ctx, ids.New(ids.AgentAutomation), tenant.ID, 1, "", nextResume); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("resume missing = %v, want ErrNotFound", err)
+	}
+	if _, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version-1, "", nextResume); !errors.Is(err, ErrAgentAutomationVersion) {
+		t.Fatalf("resume stale version = %v, want ErrAgentAutomationVersion", err)
+	}
+	stillPaused, err := s.GetAgentAutomation(ctx, other.ID)
+	if err != nil || stillPaused.Enabled || stillPaused.NextFireAt != nil || stillPaused.PausedReason != "repeated_failures" || stillPaused.Version != paused.Version {
+		t.Fatalf("row mutated after stale-version resume = %+v err=%v", stillPaused, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_automations SET consecutive_failures=3, notify_failure_streak=4 WHERE id=$1`, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, paused.Version, "", nextResume)
+	if err != nil || !resumed.Enabled || resumed.PausedReason != "" || resumed.PausedAt != nil || resumed.PauseNotifiedAt != nil ||
+		resumed.ConsecutiveFailures != 0 || resumed.NotifyFailureStreak != 0 || resumed.CreatedBy != other.CreatedBy ||
+		resumed.NextFireAt == nil || !resumed.NextFireAt.Equal(nextResume) || resumed.Version != paused.Version+1 {
+		t.Fatalf("atomic resume = %+v err=%v", resumed, err)
+	}
+	pausedTakeOver, err := s.SetAgentAutomationPaused(ctx, other.ID, true, AutomationPausedCreatorLostAccess)
+	if err != nil || pausedTakeOver.Enabled || pausedTakeOver.NextFireAt != nil {
+		t.Fatalf("pause for take-over = %+v err=%v", pausedTakeOver, err)
+	}
+	nextTakeOver := next.Add(3 * time.Hour)
+	takenOver, err := s.ResumeAgentAutomation(ctx, other.ID, tenant.ID, pausedTakeOver.Version, "admin-new", nextTakeOver)
+	if err != nil || !takenOver.Enabled || takenOver.PausedReason != "" || takenOver.PausedAt != nil ||
+		takenOver.CreatedBy != "admin-new" || takenOver.NextFireAt == nil || !takenOver.NextFireAt.Equal(nextTakeOver) ||
+		takenOver.Version != pausedTakeOver.Version+1 {
+		t.Fatalf("atomic take-over resume = %+v err=%v", takenOver, err)
 	}
 
 	// Keyset paging, newest first, with a creator filter.

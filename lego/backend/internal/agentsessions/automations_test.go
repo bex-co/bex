@@ -159,10 +159,52 @@ func (f *fakeAutomations) SetAgentAutomationPaused(_ context.Context, id string,
 	cur.Enabled, cur.PausedReason = !paused, ""
 	if paused {
 		cur.PausedReason = reason
+		cur.NextFireAt = nil
+		if reason == "" {
+			cur.PausedAt = nil
+			cur.PauseNotifiedAt = nil
+		} else if cur.PausedAt == nil {
+			now := time.Now()
+			cur.PausedAt = &now
+			cur.PauseNotifiedAt = nil
+		}
 	} else {
+		cur.PausedAt = nil
+		cur.PauseNotifiedAt = nil
 		cur.ConsecutiveFailures = 0
+		cur.NotifyFailureStreak = 0
 	}
 	cur.Version++
+	f.rows[id] = cur
+	return cur, nil
+}
+
+func (f *fakeAutomations) ResumeAgentAutomation(_ context.Context, id, ws string, ifVersion int, createdBy string, nextFireAt time.Time) (store.AgentAutomation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if nextFireAt.IsZero() {
+		return store.AgentAutomation{}, store.ErrInvalid
+	}
+	cur, ok := f.rows[id]
+	if !ok || cur.WorkspaceID != ws {
+		return store.AgentAutomation{}, store.ErrNotFound
+	}
+	if cur.Version != ifVersion {
+		return store.AgentAutomation{}, store.ErrAgentAutomationVersion
+	}
+	t := nextFireAt
+	cur.Enabled = true
+	cur.PausedReason = ""
+	cur.PausedAt = nil
+	cur.PauseNotifiedAt = nil
+	cur.ConsecutiveFailures = 0
+	cur.NotifyFailureStreak = 0
+	if createdBy != "" {
+		cur.CreatedBy = createdBy
+	}
+	cur.NextFireAt = &t
+	cur.Version++
+	cur.UpdatedAt = time.Now()
 	f.rows[id] = cur
 	return cur, nil
 }
@@ -251,26 +293,27 @@ func exerciseAutomationAuthorization(t *testing.T, build func() (*Service, *audi
 		t.Fatalf("developer take-over = %v", err)
 	}
 
-	// The creator may pause and resume their own; resume moves nextFireAt.
+	// The creator may pause and resume their own; pause clears nextFireAt and
+	// resume moves nextFireAt in a single +1 version bump.
 	paused, err := svc.PauseAgentAutomation(devCtx, ws, created.ID)
-	if err != nil || paused.Enabled {
+	if err != nil || paused.Enabled || paused.NextFireAt != nil || paused.Version != 2 {
 		t.Fatalf("creator pause = %+v, %v", paused, err)
 	}
 	// An admin may pause, resume and delete anyone's.
 	resumed, err := svc.ResumeAgentAutomation(adminCtx, ws, "nightly")
-	if err != nil || !resumed.Enabled || resumed.PausedReason != "" || resumed.NextFireAt == nil {
+	if err != nil || !resumed.Enabled || resumed.PausedReason != "" || resumed.NextFireAt == nil || resumed.Version != 3 {
 		t.Fatalf("admin resume = %+v, %v", resumed, err)
 	}
 	if resumed.CreatedBy != "dev" {
 		t.Fatalf("resume changed the creator to %q", resumed.CreatedBy)
 	}
-	if paused, err = svc.PauseAgentAutomation(adminCtx, ws, created.ID); err != nil || paused.Enabled {
+	if paused, err = svc.PauseAgentAutomation(adminCtx, ws, created.ID); err != nil || paused.Enabled || paused.NextFireAt != nil || paused.Version != 4 {
 		t.Fatalf("admin pause = %+v, %v", paused, err)
 	}
 
 	// Take-over: admin only, sets createdBy and keeps the template.
 	taken, err := svc.TakeOverAgentAutomation(adminCtx, ws, created.ID)
-	if err != nil || taken.CreatedBy != "admin" || taken.Template.Task != created.Template.Task {
+	if err != nil || taken.CreatedBy != "admin" || taken.Template.Task != created.Template.Task || taken.Version != 5 {
 		t.Fatalf("take-over = %+v, %v", taken, err)
 	}
 	if taken.Enabled {
@@ -517,15 +560,15 @@ func TestAutomationNextFireAtMovesOnTriggerChangeAndResume(t *testing.T) {
 		t.Fatalf("disable = %+v, %v", disabled, err)
 	}
 
-	// A day passes while it is paused; resume computes from now.
+	// A day passes while it is paused; resume computes from now and bumps version by 1.
 	paused, err := svc.PauseAgentAutomation(ctx, "tea-a", created.ID)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || paused.NextFireAt != nil {
+		t.Fatalf("pause = %+v, %v", paused, err)
 	}
 	now = now.Add(48 * time.Hour)
 	resumed, err := svc.ResumeAgentAutomation(ctx, "tea-a", paused.ID)
-	if err != nil || resumed.NextFireAt == nil || !resumed.NextFireAt.Equal(time.Date(2026, 11, 9, 22, 30, 0, 0, time.UTC)) {
-		t.Fatalf("resume = %+v, %v", resumed, err)
+	if err != nil || resumed.Version != paused.Version+1 || resumed.NextFireAt == nil || !resumed.NextFireAt.Equal(time.Date(2026, 11, 9, 22, 30, 0, 0, time.UTC)) {
+		t.Fatalf("resume = %+v, %v (paused version %d)", resumed, err, paused.Version)
 	}
 
 	// A paused automation cannot be re-enabled through update.
@@ -545,12 +588,13 @@ func TestAutomationTakeOverResumesCreatorLostAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := svc.Automations.(*fakeAutomations)
-	if _, err = st.SetAgentAutomationPaused(context.Background(), created.ID, true, AutomationPausedCreatorLostAccess); err != nil {
+	paused, err := st.SetAgentAutomationPaused(context.Background(), created.ID, true, AutomationPausedCreatorLostAccess)
+	if err != nil {
 		t.Fatal(err)
 	}
 	taken, err := svc.TakeOverAgentAutomation(caller("admin"), "tea-a", created.ID)
-	if err != nil || taken.CreatedBy != "admin" || !taken.Enabled || taken.PausedReason != "" || taken.NextFireAt == nil {
-		t.Fatalf("take-over of creator_lost_access = %+v, %v", taken, err)
+	if err != nil || taken.CreatedBy != "admin" || !taken.Enabled || taken.PausedReason != "" || taken.NextFireAt == nil || taken.Version != paused.Version+1 {
+		t.Fatalf("take-over of creator_lost_access = %+v, %v (paused version %d)", taken, err, paused.Version)
 	}
 
 	// A template that no longer validates refuses the take-over and changes nothing.
@@ -615,5 +659,112 @@ func TestAutomationsUnavailableWithoutStore(t *testing.T) {
 	}
 	if _, err := svc.TakeOverAgentAutomation(caller("admin"), "tea-a", "aut-abcdefghijklmnopqrst"); !isCode(err, CodeAutomationsUnavailableError) {
 		t.Fatalf("take-over = %v", err)
+	}
+}
+
+// racingAutomationStore wraps an AutomationStore and runs onGet once on the
+// next GetAgentAutomation, letting a test simulate a concurrent write between
+// the service's read and its version-checked ResumeAgentAutomation call.
+type racingAutomationStore struct {
+	AutomationStore
+	onGet func(store.AgentAutomation)
+}
+
+func (r *racingAutomationStore) GetAgentAutomation(ctx context.Context, id string) (store.AgentAutomation, error) {
+	row, err := r.AutomationStore.GetAgentAutomation(ctx, id)
+	if err == nil && r.onGet != nil {
+		fn := r.onGet
+		r.onGet = nil
+		fn(row)
+	}
+	return row, err
+}
+
+func TestAutomationResumeAndTakeOverAtomicVersionAndConflict(t *testing.T) {
+	exerciseAutomationAtomicReactivate(t, func() (*Service, AutomationStore, string) {
+		st := newFakeAutomations()
+		svc, _ := automationTestService("tea-a", st)
+		return svc, st, "tea-a"
+	})
+}
+
+func exerciseAutomationAtomicReactivate(t *testing.T, build func() (*Service, AutomationStore, string)) {
+	t.Helper()
+	svc, rawStore, ws := build()
+	racing := &racingAutomationStore{AutomationStore: rawStore}
+	svc.Automations = racing
+	ctx := context.Background()
+	devCtx, adminCtx := caller("dev"), caller("admin")
+
+	// 1. Exact bug repro: create disabled (v1) -> update (v2) -> pause (v3) -> resume (v4, not v5).
+	in := automationInput("qa-auto-ver")
+	in.Enabled = ptr(false)
+	created, err := svc.CreateAgentAutomation(devCtx, ws, in)
+	if err != nil || created.Version != 1 || created.Enabled || created.NextFireAt != nil {
+		t.Fatalf("create disabled = %+v, %v", created, err)
+	}
+	updated, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, AgentAutomationInput{Name: str("qa-auto-ver-2")})
+	if err != nil || updated.Version != 2 || updated.Enabled || updated.NextFireAt != nil {
+		t.Fatalf("update = %+v, %v", updated, err)
+	}
+	paused, err := svc.PauseAgentAutomation(devCtx, ws, created.ID)
+	if err != nil || paused.Version != 3 || paused.Enabled || paused.NextFireAt != nil {
+		t.Fatalf("pause = %+v, %v", paused, err)
+	}
+	resumed, err := svc.ResumeAgentAutomation(devCtx, ws, created.ID)
+	if err != nil || resumed.Version != 4 || !resumed.Enabled || resumed.NextFireAt == nil || resumed.PausedReason != "" {
+		t.Fatalf("resume = %+v, %v (want version=4, enabled=true, nextFireAt!=nil)", resumed, err)
+	}
+
+	// 2. Concurrent version bump during resume returns AGENT_AUTOMATION_CONFLICT
+	// without leaving the row committed as enabled=true, next_fire_at=NULL.
+	pausedForRace, err := rawStore.SetAgentAutomationPaused(ctx, created.ID, true, AutomationPausedRepeatedFailures)
+	if err != nil || pausedForRace.Version != 5 || pausedForRace.Enabled || pausedForRace.NextFireAt != nil {
+		t.Fatalf("platform pause = %+v, %v", pausedForRace, err)
+	}
+	racing.onGet = func(row store.AgentAutomation) {
+		row.Name = "concurrent-edit"
+		if _, err := rawStore.UpdateAgentAutomation(ctx, row, row.Version); err != nil {
+			t.Errorf("concurrent update failed: %v", err)
+		}
+	}
+	if _, err := svc.ResumeAgentAutomation(devCtx, ws, created.ID); !isCode(err, CodeAutomationConflict) {
+		t.Fatalf("concurrent resume err = %v, want %s", err, CodeAutomationConflict)
+	}
+	afterRace, err := rawStore.GetAgentAutomation(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRace.Enabled || afterRace.NextFireAt != nil || afterRace.PausedReason != AutomationPausedRepeatedFailures || afterRace.Version != 6 {
+		t.Fatalf("row after conflicted resume = %+v (must stay paused with next_fire_at=NULL, version=6)", afterRace)
+	}
+
+	// 3. TakeOverAgentAutomation on creator_lost_access atomically sets createdBy,
+	// clears pause state, sets nextFireAt, and bumps version by 1; a concurrent
+	// edit returns AGENT_AUTOMATION_CONFLICT and leaves the row paused.
+	lost, err := rawStore.SetAgentAutomationPaused(ctx, created.ID, true, AutomationPausedCreatorLostAccess)
+	if err != nil || lost.Version != 7 || lost.Enabled || lost.NextFireAt != nil {
+		t.Fatalf("creator_lost_access pause = %+v, %v", lost, err)
+	}
+	racing.onGet = func(row store.AgentAutomation) {
+		row.Name = "concurrent-before-takeover"
+		if _, err := rawStore.UpdateAgentAutomation(ctx, row, row.Version); err != nil {
+			t.Errorf("concurrent update before takeover failed: %v", err)
+		}
+	}
+	if _, err := svc.TakeOverAgentAutomation(adminCtx, ws, created.ID); !isCode(err, CodeAutomationConflict) {
+		t.Fatalf("concurrent take-over err = %v, want %s", err, CodeAutomationConflict)
+	}
+	afterTakeOverRace, err := rawStore.GetAgentAutomation(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterTakeOverRace.Enabled || afterTakeOverRace.NextFireAt != nil || afterTakeOverRace.CreatedBy != "dev" ||
+		afterTakeOverRace.PausedReason != AutomationPausedCreatorLostAccess || afterTakeOverRace.Version != 8 {
+		t.Fatalf("row after conflicted take-over = %+v (must stay paused, creator=dev, version=8)", afterTakeOverRace)
+	}
+	taken, err := svc.TakeOverAgentAutomation(adminCtx, ws, created.ID)
+	if err != nil || taken.Version != 9 || !taken.Enabled || taken.CreatedBy != "admin" || taken.PausedReason != "" || taken.NextFireAt == nil {
+		t.Fatalf("take-over = %+v, %v (want version=9, enabled=true, createdBy=admin, nextFireAt!=nil)", taken, err)
 	}
 }

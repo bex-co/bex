@@ -177,18 +177,18 @@ func TestAutomationRESTRoutes(t *testing.T) {
 		t.Fatalf("patch = %d %v", status, updated)
 	}
 	status, paused := a.rest(http.MethodPost, "/v1/agent-automations/"+id+"/pause?ownerId=tea-a", nil, "dev")
-	if status != http.StatusOK || paused["enabled"] != false {
+	if status != http.StatusOK || paused["enabled"] != false || paused["nextFireAt"] != nil || paused["version"] != float64(3) {
 		t.Fatalf("pause = %d %v", status, paused)
 	}
 	status, resumed := a.rest(http.MethodPost, "/v1/agent-automations/"+id+"/resume?ownerId=tea-a", nil, "admin")
-	if status != http.StatusOK || resumed["enabled"] != true || resumed["nextFireAt"] == nil {
+	if status != http.StatusOK || resumed["enabled"] != true || resumed["nextFireAt"] == nil || resumed["version"] != float64(4) {
 		t.Fatalf("resume = %d %v", status, resumed)
 	}
 	if status, _ = a.rest(http.MethodPost, "/v1/agent-automations/"+id+"/take-over?ownerId=tea-a", nil, "dev2"); status != http.StatusForbidden {
 		t.Fatalf("a developer took over = %d", status)
 	}
 	status, taken := a.rest(http.MethodPost, "/v1/agent-automations/"+id+"/take-over?ownerId=tea-a", nil, "admin")
-	if status != http.StatusOK || taken["createdBy"] != "admin" {
+	if status != http.StatusOK || taken["createdBy"] != "admin" || taken["version"] != float64(5) {
 		t.Fatalf("take-over = %d %v", status, taken)
 	}
 	if status, _ = a.rest(http.MethodDelete, "/v1/agent-automations/"+id+"?ownerId=tea-a", nil, "dev"); status != http.StatusForbidden {
@@ -618,5 +618,58 @@ func TestAutomationRunAndRunsAdapters(t *testing.T) {
 	}
 	if status, _ = a.rest(http.MethodPost, "/v1/agent-automations/"+id+"/run?ownerId=tea-a", nil, "viewer"); status != http.StatusForbidden {
 		t.Fatalf("a viewer ran an automation = %d", status)
+	}
+}
+
+// TestAutomationResumeAndTakeOverVersionAcrossSurfaces verifies that pause,
+// resume, and creator_lost_access take-over each bump version by exactly 1
+// across MCP, REST, and GraphQL.
+func TestAutomationResumeAndTakeOverVersionAcrossSurfaces(t *testing.T) {
+	a := newAutomationAdapters(t)
+
+	// MCP exact repro: create disabled (v1) -> pause (v2) -> resume (v3, not v4).
+	disabledBody := automationBody("qa-mcp-ver")
+	disabledBody["enabled"] = false
+	created, text := a.mcp("create_agent_automation", withOwner(disabledBody), "dev")
+	if text != "" || created["version"] != float64(1) || created["enabled"] != false || created["nextFireAt"] != nil {
+		t.Fatalf("MCP create disabled = %v (%s)", created, text)
+	}
+	id := created["id"].(string)
+	paused, text := a.mcp("pause_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	if text != "" || paused["version"] != float64(2) || paused["enabled"] != false || paused["nextFireAt"] != nil {
+		t.Fatalf("MCP pause = %v (%s)", paused, text)
+	}
+	resumed, text := a.mcp("resume_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	if text != "" || resumed["version"] != float64(3) || resumed["enabled"] != true || resumed["nextFireAt"] == nil {
+		t.Fatalf("MCP resume = %v (%s)", resumed, text)
+	}
+
+	// GraphQL pause (v4) -> resume (v5).
+	data, code := a.gql(fmt.Sprintf(`mutation { pauseAgentAutomation(ownerId: "tea-a", id: %q) { version enabled nextFireAt } }`, id), "dev")
+	gqlPaused, _ := data["pauseAgentAutomation"].(map[string]any)
+	if code != "" || gqlPaused["version"] != 4 || gqlPaused["enabled"] != false || gqlPaused["nextFireAt"] != nil {
+		t.Fatalf("GraphQL pause = %v (%s)", data, code)
+	}
+	data, code = a.gql(fmt.Sprintf(`mutation { resumeAgentAutomation(ownerId: "tea-a", id: %q) { version enabled nextFireAt } }`, id), "dev")
+	gqlResumed, _ := data["resumeAgentAutomation"].(map[string]any)
+	if code != "" || gqlResumed["version"] != 5 || gqlResumed["enabled"] != true || gqlResumed["nextFireAt"] == nil {
+		t.Fatalf("GraphQL resume = %v (%s)", data, code)
+	}
+
+	// Take-over of creator_lost_access across MCP (v6 -> v7) and GraphQL (v8 -> v9).
+	if _, err := a.fake.SetAgentAutomationPaused(context.Background(), id, true, AutomationPausedCreatorLostAccess); err != nil {
+		t.Fatal(err)
+	}
+	mcpTaken, text := a.mcp("take_over_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "admin")
+	if text != "" || mcpTaken["version"] != float64(7) || mcpTaken["enabled"] != true || mcpTaken["createdBy"] != "admin" || mcpTaken["nextFireAt"] == nil {
+		t.Fatalf("MCP take-over = %v (%s)", mcpTaken, text)
+	}
+	if _, err := a.fake.SetAgentAutomationPaused(context.Background(), id, true, AutomationPausedCreatorLostAccess); err != nil {
+		t.Fatal(err)
+	}
+	data, code = a.gql(fmt.Sprintf(`mutation { takeOverAgentAutomation(ownerId: "tea-a", id: %q) { version enabled createdBy pausedReason nextFireAt } }`, id), "admin")
+	gqlTaken, _ := data["takeOverAgentAutomation"].(map[string]any)
+	if code != "" || gqlTaken["version"] != 9 || gqlTaken["enabled"] != true || gqlTaken["createdBy"] != "admin" || gqlTaken["pausedReason"] != nil || gqlTaken["nextFireAt"] == nil {
+		t.Fatalf("GraphQL take-over = %v (%s)", data, code)
 	}
 }

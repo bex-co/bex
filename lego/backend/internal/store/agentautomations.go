@@ -317,12 +317,14 @@ func (s *PGStore) DeleteAgentAutomation(ctx context.Context, id string) error {
 	return nil
 }
 
-// SetAgentAutomationPaused pauses an automation (enabled=false, with reason)
-// or resumes it (enabled=true, no reason, consecutive failures and the email
-// failure streak reset), and bumps the version. A pause with a reason is a
-// platform pause: it stamps paused_at once (a repeated pause keeps it) and
+// SetAgentAutomationPaused pauses an automation (enabled=false, next_fire_at=NULL,
+// with reason) or resumes it (enabled=true, no reason, consecutive failures and
+// the email failure streak reset), and bumps the version. A pause with a reason
+// is a platform pause: it stamps paused_at once (a repeated pause keeps it) and
 // leaves the pause to be notified (w9/m343). A manual pause or a resume clears
-// both. The caller supplies a new next_fire_at through Update.
+// both. Callers resuming an automation with a computed next_fire_at and
+// optimistic concurrency check use ResumeAgentAutomation so enablement,
+// next_fire_at, and optional created_by commit in one UPDATE.
 func (s *PGStore) SetAgentAutomationPaused(ctx context.Context, id string, paused bool, reason string) (AgentAutomation, error) {
 	if !textBindable(id) {
 		return AgentAutomation{}, ErrNotFound
@@ -330,6 +332,7 @@ func (s *PGStore) SetAgentAutomationPaused(ctx context.Context, id string, pause
 	out, err := scanAgentAutomation(s.Pool.QueryRow(ctx, `
 		UPDATE agent_automations
 		SET enabled = NOT $2,
+		    next_fire_at = CASE WHEN $2 THEN NULL ELSE next_fire_at END,
 		    paused_reason = CASE WHEN $2 THEN NULLIF($3, '') ELSE NULL END,
 		    paused_at = CASE WHEN NOT $2 OR $3 = '' THEN NULL
 		                     WHEN paused_reason IS NOT NULL AND paused_at IS NOT NULL THEN paused_at
@@ -341,6 +344,51 @@ func (s *PGStore) SetAgentAutomationPaused(ctx context.Context, id string, pause
 		    version=version+1, updated_at=now()
 		WHERE id=$1
 		RETURNING `+agentAutomationColumns, id, paused, reason))
+	if err != nil {
+		return AgentAutomation{}, classify("agent automation", err)
+	}
+	return out, nil
+}
+
+// ResumeAgentAutomation atomically re-enables an automation when its version is
+// still ifVersion: it sets enabled=true, clears pause state and failure
+// counters, writes nextFireAt (and createdBy when non-empty, for take-over of a
+// creator_lost_access pause), and bumps version by 1. A stale version is
+// ErrAgentAutomationVersion, a missing row (or wrong workspace) ErrNotFound,
+// and a zero nextFireAt ErrInvalid.
+func (s *PGStore) ResumeAgentAutomation(ctx context.Context, id, workspaceID string, ifVersion int, createdBy string, nextFireAt time.Time) (AgentAutomation, error) {
+	if !textBindable(id) || !textBindable(workspaceID) {
+		return AgentAutomation{}, ErrNotFound
+	}
+	if nextFireAt.IsZero() || !textBindable(createdBy) {
+		return AgentAutomation{}, ErrInvalid
+	}
+	out, err := scanAgentAutomation(s.Pool.QueryRow(ctx, `
+		UPDATE agent_automations
+		SET enabled = true,
+		    paused_reason = NULL,
+		    paused_at = NULL,
+		    pause_notified_at = NULL,
+		    consecutive_failures = 0,
+		    notify_failure_streak = 0,
+		    created_by = COALESCE(NULLIF($4, ''), created_by),
+		    next_fire_at = $5,
+		    version = version + 1,
+		    updated_at = now()
+		WHERE id = $1 AND workspace_id = $2 AND version = $3
+		RETURNING `+agentAutomationColumns,
+		id, workspaceID, ifVersion, createdBy, nextFireAt))
+	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_automations WHERE id=$1 AND workspace_id=$2)`,
+			id, workspaceID).Scan(&exists); err != nil {
+			return AgentAutomation{}, err
+		}
+		if !exists {
+			return AgentAutomation{}, ErrNotFound
+		}
+		return AgentAutomation{}, ErrAgentAutomationVersion
+	}
 	if err != nil {
 		return AgentAutomation{}, classify("agent automation", err)
 	}

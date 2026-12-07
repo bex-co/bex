@@ -287,8 +287,11 @@ func TestPGAutomationPauseNotices(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `UPDATE agent_automations SET notify_failure_streak=4 WHERE id=$1`, f.a.ID); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := f.s.SetAgentAutomationPaused(ctx, f.a.ID, false, "")
-	if err != nil || resumed.PausedAt != nil || resumed.NotifyFailureStreak != 0 {
+	nextFire := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
+	resumed, err := f.s.ResumeAgentAutomation(ctx, f.a.ID, f.ws, repeat.Version, "", nextFire)
+	if err != nil || !resumed.Enabled || resumed.PausedAt != nil || resumed.PauseNotifiedAt != nil ||
+		resumed.NotifyFailureStreak != 0 || resumed.NextFireAt == nil || !resumed.NextFireAt.Equal(nextFire) ||
+		resumed.Version != repeat.Version+1 {
 		t.Fatalf("resume = %+v err=%v", resumed, err)
 	}
 	if _, err := f.s.SetAgentAutomationPaused(ctx, f.a.ID, true, AutomationPausedCreatorLostAccess); err != nil {

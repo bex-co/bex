@@ -181,6 +181,7 @@ type AutomationStore interface {
 	UpdateAgentAutomation(ctx context.Context, in store.AgentAutomation, ifVersion int) (store.AgentAutomation, error)
 	DeleteAgentAutomation(ctx context.Context, id string) error
 	SetAgentAutomationPaused(ctx context.Context, id string, paused bool, reason string) (store.AgentAutomation, error)
+	ResumeAgentAutomation(ctx context.Context, id, workspaceID string, ifVersion int, createdBy string, nextFireAt time.Time) (store.AgentAutomation, error)
 
 	// The scheduler's side (ADR101 D3): claim due automations and stale runs,
 	// settle a run, read the run history and the latest started session's phase, and
@@ -491,7 +492,7 @@ func (s *Service) ResumeAgentAutomation(ctx context.Context, ownerID, ref string
 	if err != nil {
 		return AgentAutomation{}, err
 	}
-	return s.reactivate(ctx, workspaceID, row, ref)
+	return s.reactivate(ctx, workspaceID, row, "", ref)
 }
 
 // TakeOverAgentAutomation makes the calling admin (can_manage) the creator of
@@ -513,8 +514,7 @@ func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref stri
 		return AgentAutomation{}, core.ErrForbidden
 	}
 	if row.PausedReason == AutomationPausedCreatorLostAccess {
-		row.CreatedBy = caller
-		return s.reactivate(ctx, workspaceID, row, ref)
+		return s.reactivate(ctx, workspaceID, row, caller, ref)
 	}
 	view, err := automationView(row)
 	if err != nil {
@@ -534,8 +534,9 @@ func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref stri
 }
 
 // reactivate validates row, clears its pause and writes the new nextFireAt
-// (and row's other fields, such as a new creator).
-func (s *Service) reactivate(ctx context.Context, workspaceID string, row store.AgentAutomation, ref string) (AgentAutomation, error) {
+// (and createdBy when taking over a creator_lost_access pause) in one atomic
+// version-checked update.
+func (s *Service) reactivate(ctx context.Context, workspaceID string, row store.AgentAutomation, createdBy, ref string) (AgentAutomation, error) {
 	if err := s.validateStoredAutomation(ctx, workspaceID, row); err != nil {
 		return AgentAutomation{}, err
 	}
@@ -544,13 +545,8 @@ func (s *Service) reactivate(ctx context.Context, workspaceID string, row store.
 	if err != nil {
 		return AgentAutomation{}, err
 	}
-	resumed, err := s.Automations.SetAgentAutomationPaused(ctx, row.ID, false, "")
-	if err != nil {
-		return s.automationResult(resumed, err, ref)
-	}
-	resumed.CreatedBy, resumed.NextFireAt = row.CreatedBy, next
-	updated, err := s.Automations.UpdateAgentAutomation(ctx, resumed, resumed.Version)
-	return s.automationResult(updated, err, ref)
+	resumed, err := s.Automations.ResumeAgentAutomation(ctx, row.ID, row.WorkspaceID, row.Version, createdBy, *next)
+	return s.automationResult(resumed, err, ref)
 }
 
 func (s *Service) automationResult(row store.AgentAutomation, err error, ref string) (AgentAutomation, error) {

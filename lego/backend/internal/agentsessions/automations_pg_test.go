@@ -58,4 +58,14 @@ func TestAutomationsPG(t *testing.T) {
 		svc, audit := automationTestService(ws.ID, pg)
 		return svc, audit, ws.ID
 	})
+	exerciseAutomationAtomicReactivate(t, func() (*Service, AutomationStore, string) {
+		created++
+		ws, err := pg.CreateTenant(ctx, fmt.Sprintf("agent-automations-atomic-%d-%d", time.Now().UnixNano(), created), store.PlanPro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = pg.DeleteTenant(ctx, ws.ID) })
+		svc, _ := automationTestService(ws.ID, pg)
+		return svc, pg, ws.ID
+	})
 }
