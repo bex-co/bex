@@ -175,6 +175,7 @@ type CreateSnapshotRequest struct {
 type SnapshotStore interface {
 	CreateSandboxSnapshot(ctx context.Context, in store.NewSandboxSnapshot, limits store.SandboxSnapshotLimits, now time.Time) (store.SandboxSnapshot, error)
 	SandboxSnapshot(ctx context.Context, workspaceID, groupID, id string, now time.Time) (store.SandboxSnapshot, error)
+	SandboxSnapshotWorkspace(ctx context.Context, id string) (string, error)
 	SandboxSnapshots(ctx context.Context, workspaceID, groupID, name string, statuses []string, now time.Time) ([]store.SandboxSnapshot, error)
 	NewestAvailableSandboxSnapshot(ctx context.Context, workspaceID, groupID, name string, now time.Time) (store.SandboxSnapshot, error)
 	SandboxSnapshotSourceBuild(ctx context.Context, workspaceID, id string) (string, error)
@@ -546,6 +547,28 @@ func (s *Service) captureNotStarted(ctx context.Context, snap store.SandboxSnaps
 		return sandboxNotFound(box.ID)
 	}
 	return cause
+}
+
+// scopeSnapshot resolves the workspace a by-id snapshot verb acts in: an
+// explicit workspace decides as before, otherwise the snapshot's OWN workspace
+// does, so a member of several workspaces reaches a snapshot by id without
+// ?ownerId=, as Render's by-id routes (which take no owner) allow. A snapshot
+// held in no workspace the caller belongs to, like one that does not exist,
+// stays on the default path and answers not-found.
+func (s *Service) scopeSnapshot(ctx context.Context, id string) (context.Context, error) {
+	return s.ScopeByVisibleID(ctx, "", s.snapshotOwner(id))
+}
+
+// snapshotOwner is the unscoped routing read behind scopeSnapshot. It only
+// routes: the verb still authorizes and loads the snapshot through
+// SandboxSnapshot in the workspace it picks.
+func (s *Service) snapshotOwner(id string) core.ResourceOwner {
+	return func(ctx context.Context) ([]string, error) {
+		if s.Snapshots == nil || s.Snapshots.Store == nil || validateSnapshotID(id) != nil {
+			return nil, nil
+		}
+		return store.OwnerWorkspaces(s.Snapshots.Store.SandboxSnapshotWorkspace(ctx, id))
+	}
 }
 
 // snapshotGroup scopes a group verb, authorizes rel there and loads the group.

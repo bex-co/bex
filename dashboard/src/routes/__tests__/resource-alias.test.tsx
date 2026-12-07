@@ -291,6 +291,31 @@ describe("/resource/<id> redirector (w3/159)", () => {
       ).toEqual({ id: SBG });
     });
 
+    // A snapshot of the caller's other workspace reads by id alone, as the
+    // group lookup above does: naming the selected workspace answers
+    // not-found, while bex-api answers with its group when read by id.
+    it("looks a snapshot up by id alone, so one of another workspace lands", async () => {
+      const { router, script } = await visitResource(`/resource/${SNP}`, {
+        ResourceTypeBySandboxSnapshotId: (variables) =>
+          variables.ownerId
+            ? refusal("SNAPSHOT_NOT_FOUND")
+            : {
+                sandboxSnapshot: {
+                  __typename: "SandboxSnapshot",
+                  id: SNP,
+                  sandboxGroupId: SBG,
+                },
+              },
+      });
+      expect(fullHref(router)).toBe(
+        `/sandbox-groups/${SBG}/snapshots?snapshot=${SNP}`,
+      );
+      expect(
+        script.sent.find((op) => op.name === "ResourceTypeBySandboxSnapshotId")
+          ?.variables,
+      ).toEqual({ id: SNP });
+    });
+
     it("queries legacy blp- Blueprint ids with the canonical exs- prefix", async () => {
       const { script } = await visitResource(`/resource/${BLP}`, {
         Blueprint: () => ({

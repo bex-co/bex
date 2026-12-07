@@ -11,15 +11,14 @@ import {
   ResourceTypeBySandboxIdDocument,
   ResourceTypeBySandboxSnapshotIdDocument,
 } from "@/graphql/definitions";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 /**
  * A link to a sandbox or a snapshot by its id alone (w1/m658), as Render's
  * `resourceTypeBySandboxId` and `resourceTypeBySandboxSnapshotId` resolve
  * one: read the group it is in and land on that group's page with its
- * drawer open. A sandbox is found in any workspace the caller belongs to
- * (bex-api reads it there, and the group's page adopts that workspace); a
- * snapshot in the selected workspace. Anything else finds nothing.
+ * drawer open. Either is found in any workspace the caller belongs to
+ * (bex-api reads it there, and the group's page adopts that workspace).
+ * Anything else finds nothing.
  */
 export function SandboxLinkRedirect({ sandboxId }: { sandboxId: string }) {
   const navigate = useNavigate();
@@ -46,12 +45,10 @@ export function SandboxLinkRedirect({ sandboxId }: { sandboxId: string }) {
 
 export function SnapshotLinkRedirect({ snapshotId }: { snapshotId: string }) {
   const navigate = useNavigate();
-  const { currentWorkspaceId } = useWorkspace();
   const { data, loading, error } = useQuery(
     ResourceTypeBySandboxSnapshotIdDocument,
     {
-      variables: { id: snapshotId, ownerId: currentWorkspaceId ?? undefined },
-      skip: currentWorkspaceId == null,
+      variables: { id: snapshotId },
       fetchPolicy: "network-only",
       errorPolicy: "all",
     },
@@ -66,7 +63,7 @@ export function SnapshotLinkRedirect({ snapshotId }: { snapshotId: string }) {
       replace: true,
     });
   }, [groupId, navigate, snapshotId]);
-  if (loading || groupId || currentWorkspaceId == null) return <Resolving />;
+  if (loading || groupId) return <Resolving />;
   return (
     <NotFound
       kind="snapshot"
