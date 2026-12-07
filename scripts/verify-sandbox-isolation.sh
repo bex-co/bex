@@ -1680,6 +1680,17 @@ pass "a group at its concurrencyLimit answers 429 while another admits, and term
 # Render's suspend answers 202 and the sandbox reaches suspended afterwards
 # (w4/m596 replaced bex's own /pause, 204, with it).
 echo "==> sandbox groups: a resume into a full group answers 429"
+# Since w22/m791, create answers 201 creating asynchronously; wait for X3 to
+# reach running before suspending it (suspend on creating answers 409).
+for _ in $(seq 1 30); do
+  expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$group_x3_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-ready.json"
+  case "$(jq -r '.status' "$fixture_dir/group-x3-ready.json")" in
+    running | errored | terminated) break ;;
+  esac
+  sleep 2
+done
+[ "$(jq -r '.status' "$fixture_dir/group-x3-ready.json")" = running ] \
+  || fail "sandbox X3 never reached running before suspend: $(jq -c '{status}' "$fixture_dir/group-x3-ready.json")"
 expect_status 202 "$fixture_dir/owner-a.curl" POST "/v1/sandboxes/$group_x3_id/suspend?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-suspend.json"
 for _ in $(seq 1 30); do
   expect_status 200 "$fixture_dir/owner-a.curl" GET "/v1/sandboxes/$group_x3_id?ownerId=$BEX_WORKSPACE_A" "$fixture_dir/group-x3-get.json"
