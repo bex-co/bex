@@ -22,11 +22,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 )
 
 // key_grant_gate_test.go is w9/m496 t005's dispatch-gate proof without
@@ -274,4 +276,213 @@ func TestOnlyAPIKeysAreHeldToAGrant(t *testing.T) {
 	if status, body := restAs(t, srv, session, http.MethodGet, "/v1/services", ""); status == http.StatusServiceUnavailable || grantRefused(status, body) {
 		t.Errorf("a session was held to a grant: %d %v", status, body)
 	}
+}
+
+// TestMintClassDeployHookAndInviteRefuseScopedKeysWithKeyNoGrant pins
+// w34-routine/043 across MCP, REST, and GraphQL:
+//   - All 12 deploy-hook and workspace-invite verbs call AuthorizeMintClass, so
+//     scoped API keys (whether read-only or holding deploys_run:run and
+//     workspaces:read_write) must receive the KeyNoGrant refusal naming "-"
+//     and never claim deploys.run / workspace.members.manage.
+//   - An All key passes the dispatch gate and is still refused by
+//     AuthorizeMintClass with bare 403 FORBIDDEN (no security gate loosened).
+//   - AuthorizeExportClass verbs (change_workspace_member_role,
+//     create_postgres_user, create_webhook_endpoint, setEnvironmentACL) still
+//     require their catalog permissions and admit attributed keys that hold
+//     them past both the grant gate and AuthorizeExportClass.
+func TestMintClassDeployHookAndInviteRefuseScopedKeysWithKeyNoGrant(t *testing.T) {
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	base := &core.Base{
+		Client:      fakeClient(sampleApp("web")),
+		Namespace:   "default",
+		Workspace:   coretest.Workspaces{"tea-a"},
+		KeyCreators: coretest.KeyCreators{"key-attributed": "admin-user"},
+		KeyGrants:   grants,
+	}
+	srv := NewServer(base, Deps{})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+
+	roKey := keyOf("key-ro")
+	grants.set(roKey.Subject, grantOf("services:read"))
+	broadScopedKey := keyOf("key-broad-scoped")
+	grants.set(broadScopedKey.Subject, grantOf("services:read_write", "deploys:run", "deploys_run:run", "workspaces:read_write"))
+	allKey := keyOf("key-all")
+	grants.set(allKey.Subject, core.AllKeyGrant())
+
+	wantNoGrant := []string{string(core.KeyNoGrant)}
+	wantNoGrantMsg := core.NewKeyPermissionDeniedError([]core.KeyAction{core.KeyNoGrant}).Error()
+	forbiddenHints := []string{
+		string(core.KeyDeploysRun), "Trigger and cancel deploys",
+		string(core.KeyWorkspaceMembersManage), "Update member roles and remove members",
+	}
+	assertNoMisleadingHint := func(t *testing.T, label, msg string) {
+		t.Helper()
+		for _, bad := range forbiddenHints {
+			if strings.Contains(msg, bad) {
+				t.Errorf("%s message %q must not name %q", label, msg, bad)
+			}
+		}
+	}
+
+	scopedKeys := []struct {
+		name string
+		id   core.Identity
+	}{
+		{"read-only", roKey},
+		{"deploys_run+workspaces_rw", broadScopedKey},
+	}
+
+	t.Run("REST deploy-hook and invite refuse scoped keys with KeyNoGrant", func(t *testing.T) {
+		calls := []struct{ method, path, body string }{
+			{http.MethodGet, "/v1/services/web/deploy-hook", ""},
+			{http.MethodPost, "/v1/services/web/deploy-hook/regenerate", `{}`},
+			{http.MethodPost, "/v1/workspaces/tea-a/members", `{"email":"qa@example.invalid","role":"viewer"}`},
+			{http.MethodPost, "/v1/workspaces/tea-a/invites/inv-1/resend", `{}`},
+		}
+		for _, k := range scopedKeys {
+			for _, c := range calls {
+				status, body := restAs(t, srv, k.id, c.method, c.path, c.body)
+				if !grantRefused(status, body) {
+					t.Errorf("%s %s %s = %d %v, want 403 %s", k.name, c.method, c.path, status, body, core.KeyPermissionDeniedCode)
+					continue
+				}
+				if got := restRequiredGrants(body); !slices.Equal(got, wantNoGrant) {
+					t.Errorf("%s %s %s required = %v, want %v", k.name, c.method, c.path, got, wantNoGrant)
+				}
+				msg, _ := body["message"].(string)
+				if msg != wantNoGrantMsg {
+					t.Errorf("%s %s %s message = %q, want %q", k.name, c.method, c.path, msg, wantNoGrantMsg)
+				}
+				assertNoMisleadingHint(t, k.name+" "+c.method+" "+c.path, msg)
+			}
+		}
+		// All key reaches AuthorizeMintClass and is still refused 403 FORBIDDEN.
+		for _, c := range calls {
+			status, body := restAs(t, srv, allKey, c.method, c.path, c.body)
+			if status != http.StatusForbidden || body["code"] == core.KeyPermissionDeniedCode {
+				t.Errorf("All key %s %s = %d %v, want bare 403 FORBIDDEN from AuthorizeMintClass", c.method, c.path, status, body)
+			}
+		}
+	})
+
+	t.Run("GraphQL deploy-hook and invite refuse scoped keys with KeyNoGrant", func(t *testing.T) {
+		docs := []struct{ name, doc string }{
+			{"deployHook", `{ deployHook(serviceId: "web") { url } }`},
+			{"regenerateDeployHook", `mutation { regenerateDeployHook(serviceId: "web") { url } }`},
+			{"inviteWorkspaceMember", `mutation { inviteWorkspaceMember(workspaceId: "tea-a", email: "qa@example.invalid", role: "viewer") { id } }`},
+			{"resendWorkspaceInvite", `mutation { resendWorkspaceInvite(workspaceId: "tea-a", inviteId: "inv-1") { id } }`},
+		}
+		for _, k := range scopedKeys {
+			for _, d := range docs {
+				out := graphqlDo(t, srv, k.id, d.doc)
+				if graphqlCode(out) != core.KeyPermissionDeniedCode {
+					t.Errorf("%s GQL %s = %v, want %s", k.name, d.name, out, core.KeyPermissionDeniedCode)
+					continue
+				}
+				if got := graphqlRequiredGrants(out); !slices.Equal(got, wantNoGrant) {
+					t.Errorf("%s GQL %s required = %v, want %v", k.name, d.name, got, wantNoGrant)
+				}
+				msg := graphqlMessage(out)
+				if msg != wantNoGrantMsg {
+					t.Errorf("%s GQL %s message = %q, want %q", k.name, d.name, msg, wantNoGrantMsg)
+				}
+				assertNoMisleadingHint(t, k.name+" GQL "+d.name, msg)
+			}
+		}
+		for _, d := range docs {
+			out := graphqlDo(t, srv, allKey, d.doc)
+			if code := graphqlCode(out); code != "FORBIDDEN" {
+				t.Errorf("All key GQL %s code = %q (%v), want FORBIDDEN from AuthorizeMintClass", d.name, code, out)
+			}
+		}
+	})
+
+	t.Run("MCP deploy-hook and invite refuse scoped keys with KeyNoGrant", func(t *testing.T) {
+		tools := []struct {
+			name string
+			args map[string]any
+		}{
+			{"get_deploy_hook", map[string]any{"serviceId": "web"}},
+			{"regenerate_deploy_hook", map[string]any{"serviceId": "web"}},
+			{"invite_workspace_member", map[string]any{"email": "qa@example.invalid", "role": "viewer"}},
+			{"resend_workspace_invite", map[string]any{"inviteId": "inv-1"}},
+		}
+		for _, k := range scopedKeys {
+			for _, tc := range tools {
+				res := mcpCall(t, srv, k.id, tc.name, tc.args)
+				txt := mcpText(res)
+				if !res.IsError || !strings.Contains(txt, core.KeyPermissionDeniedCode) || !strings.Contains(txt, wantNoGrantMsg) {
+					t.Errorf("%s MCP %s = isError=%v %q, want %s with %q", k.name, tc.name, res.IsError, txt, core.KeyPermissionDeniedCode, wantNoGrantMsg)
+				}
+				assertNoMisleadingHint(t, k.name+" MCP "+tc.name, txt)
+			}
+		}
+		for _, tc := range tools {
+			res := mcpCall(t, srv, allKey, tc.name, tc.args)
+			txt := mcpText(res)
+			if !res.IsError || strings.Contains(txt, core.KeyPermissionDeniedCode) || !strings.Contains(txt, "FORBIDDEN") {
+				t.Errorf("All key MCP %s = isError=%v %q, want bare FORBIDDEN from AuthorizeMintClass", tc.name, res.IsError, txt)
+			}
+		}
+	})
+
+	t.Run("AuthorizeExportClass verbs still require their catalog grants and admit attributed keys", func(t *testing.T) {
+		attrKey := keyOf("key-attributed")
+		// Without the catalog grant, each export-class verb fails at the grant gate
+		// naming its exact catalog action.
+		grants.set(attrKey.Subject, grantOf("services:read"))
+		exportCases := []struct {
+			tool       string
+			args       map[string]any
+			grantEntry string
+			wantAction core.KeyAction
+		}{
+			{"change_workspace_member_role", map[string]any{"subject": "user-2", "role": "viewer"}, "workspaces:read_write", core.KeyWorkspaceMembersManage},
+			{"create_postgres_user", map[string]any{"postgresId": "dpg-1", "name": "alice"}, "postgres_credentials:write", core.KeyPostgresCredentialsManage},
+			{"create_webhook_endpoint", map[string]any{"name": "h", "url": "https://example.com/hook", "eventTypes": []string{"deploy_ended"}}, "workspaces:read_write", core.KeyWorkspaceWebhooksManage},
+		}
+		for _, tc := range exportCases {
+			grants.set(attrKey.Subject, grantOf("services:read"))
+			res := mcpCall(t, srv, attrKey, tc.tool, tc.args)
+			txt := mcpText(res)
+			if !res.IsError || !strings.Contains(txt, core.KeyPermissionDeniedCode) || !strings.Contains(txt, core.KeyActionName(tc.wantAction)) {
+				t.Errorf("ungranted MCP %s = isError=%v %q, want %s naming %q", tc.tool, res.IsError, txt, core.KeyPermissionDeniedCode, core.KeyActionName(tc.wantAction))
+			}
+
+			// With the catalog grant on an attributed key, it clears BOTH the
+			// key-grant gate AND AuthorizeExportClass (any downstream error is
+			// store/resource state, never api_key_permission_denied or bare FORBIDDEN).
+			grants.set(attrKey.Subject, grantOf(tc.grantEntry))
+			res = mcpCall(t, srv, attrKey, tc.tool, tc.args)
+			txt = mcpText(res)
+			if strings.Contains(txt, core.KeyPermissionDeniedCode) || strings.Contains(txt, "FORBIDDEN: forbidden") {
+				t.Errorf("granted attributed key MCP %s = isError=%v %q, want to clear grant gate and AuthorizeExportClass", tc.tool, res.IsError, txt)
+			}
+		}
+
+		// Same check for REST & GraphQL setEnvironmentACL (KeyProjectsProtect).
+		grants.set(attrKey.Subject, grantOf("services:read"))
+		status, body := restAs(t, srv, attrKey, http.MethodPatch, "/v1/environments/env-1/acl", `{"protectedStatus":"unprotected","networkIsolationEnabled":false}`)
+		if !grantRefused(status, body) || !slices.Equal(restRequiredGrants(body), []string{string(core.KeyProjectsProtect)}) {
+			t.Errorf("ungranted REST PATCH /v1/environments/{id}/acl = %d %v, want 403 %s [%s]", status, body, core.KeyPermissionDeniedCode, core.KeyProjectsProtect)
+		}
+		out := graphqlDo(t, srv, attrKey, `mutation { setEnvironmentACL(id: "env-1", protectedStatus: "unprotected", networkIsolationEnabled: false) { id } }`)
+		if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{string(core.KeyProjectsProtect)}) {
+			t.Errorf("ungranted GQL setEnvironmentACL = %v, want %s [%s]", out, core.KeyPermissionDeniedCode, core.KeyProjectsProtect)
+		}
+
+		grants.set(attrKey.Subject, grantOf("projects:read_write"))
+		status, body = restAs(t, srv, attrKey, http.MethodPatch, "/v1/environments/env-1/acl", `{"protectedStatus":"unprotected","networkIsolationEnabled":false}`)
+		if status == http.StatusForbidden {
+			t.Errorf("granted attributed key REST PATCH /v1/environments/{id}/acl = %d %v, want to clear grant gate and AuthorizeExportClass", status, body)
+		}
+		out = graphqlDo(t, srv, attrKey, `mutation { setEnvironmentACL(id: "env-1", protectedStatus: "unprotected", networkIsolationEnabled: false) { id } }`)
+		if code := graphqlCode(out); code == core.KeyPermissionDeniedCode || code == "FORBIDDEN" {
+			t.Errorf("granted attributed key GQL setEnvironmentACL = %v, want to clear grant gate and AuthorizeExportClass", out)
+		}
+	})
 }

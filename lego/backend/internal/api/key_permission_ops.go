@@ -41,9 +41,10 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 //     or one of bex's own areas (Cloud agents, Git);
 //   - core.KeyAnyGrant: any key may call it, since it names the caller, its
 //     workspace or the platform's catalogs;
-//   - core.KeyNoGrant: no catalog permission covers it (API and SSH keys, the
-//     account, organizations, push devices, the caller's own memberships), so
-//     only a key with All reaches it, and then only past its own gates (I4, I5).
+//   - core.KeyNoGrant: no catalog permission covers it (API, SSH, and
+//     deploy-hook credentials, workspace invites, the account, organizations,
+//     push devices, the caller's own memberships), so only a key with All
+//     reaches it, and then only past its own gates (I4, I5).
 //
 // A field that names a person by email inside an operation whose entry reads
 // something else answers null, not a refusal, for a key without View
@@ -217,7 +218,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.importSandboxImage":                                       {core.KeySandboxesManage},
 	"GQL Mutation.interruptAgentSession":                                    {core.KeyAgentsManage},
 	"GQL Mutation.inviteOrganizationMember":                                 {core.KeyNoGrant},
-	"GQL Mutation.inviteWorkspaceMember":                                    {core.KeyWorkspaceMembersManage},
+	"GQL Mutation.inviteWorkspaceMember":                                    {core.KeyNoGrant},
 	"GQL Mutation.joinWorkspace":                                            {core.KeyNoGrant},
 	"GQL Mutation.joinWorkspaceAsAdmin":                                     {core.KeyNoGrant},
 	"GQL Mutation.leaveWorkspace":                                           {core.KeyNoGrant},
@@ -233,7 +234,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.prepareWorkspaceCreation":                                 {core.KeyNoGrant},
 	"GQL Mutation.purgeServiceCache":                                        {core.KeyServicesManage},
 	"GQL Mutation.recoverDatabase":                                          {core.KeyPostgresManage},
-	"GQL Mutation.regenerateDeployHook":                                     {core.KeyDeploysRun},
+	"GQL Mutation.regenerateDeployHook":                                     {core.KeyNoGrant},
 	"GQL Mutation.registerNotificationDeviceSubscription":                   {core.KeyNoGrant},
 	"GQL Mutation.registerNotificationWebPushSubscription":                  {core.KeyNoGrant},
 	"GQL Mutation.removeOrganizationMember":                                 {core.KeyNoGrant},
@@ -246,7 +247,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.renameProject":                                            {core.KeyProjectsManage},
 	"GQL Mutation.renameWorkspace":                                          {core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.resendWebhookDelivery":                                    {core.KeyWorkspaceWebhooksManage},
-	"GQL Mutation.resendWorkspaceInvite":                                    {core.KeyWorkspaceMembersManage},
+	"GQL Mutation.resendWorkspaceInvite":                                    {core.KeyNoGrant},
 	"GQL Mutation.restartDatabase":                                          {core.KeyPostgresManage},
 	"GQL Mutation.restartServer":                                            {core.KeyServicesManage},
 	"GQL Mutation.restoreDiskSnapshot":                                      {core.KeyServicesManage},
@@ -444,7 +445,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.datastoreMetrics":                                            {core.KeyMonitoringMetrics},
 	"GQL Query.deploy":                                                      {core.KeyDeploysView},
 	"GQL Query.deployActions":                                               {core.KeyDeploysView},
-	"GQL Query.deployHook":                                                  {core.KeyDeploysRun},
+	"GQL Query.deployHook":                                                  {core.KeyNoGrant},
 	"GQL Query.deploys":                                                     {core.KeyDeploysView},
 	"GQL Query.disk":                                                        {core.KeyServicesView},
 	"GQL Query.diskSnapshotHealth":                                          {core.KeyServicesView},
@@ -673,7 +674,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP get_custom_domain":                                                 {core.KeyServicesView},
 	"MCP get_datastore_metrics":                                             {core.KeyMonitoringMetrics},
 	"MCP get_deploy":                                                        {core.KeyDeploysView},
-	"MCP get_deploy_hook":                                                   {core.KeyDeploysRun},
+	"MCP get_deploy_hook":                                                   {core.KeyNoGrant},
 	"MCP get_disk":                                                          {core.KeyServicesView},
 	"MCP get_env_group":                                                     {core.KeyEnvGroupsView},
 	"MCP get_env_group_secret_file":                                         {core.KeyEnvGroupsValues},
@@ -710,7 +711,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP import_sandbox_image":                                              {core.KeySandboxesManage},
 	"MCP interrupt_agent_session":                                           {core.KeyAgentsManage},
 	"MCP invite_organization_member":                                        {core.KeyNoGrant},
-	"MCP invite_workspace_member":                                           {core.KeyWorkspaceMembersManage},
+	"MCP invite_workspace_member":                                           {core.KeyNoGrant},
 	"MCP join_workspace":                                                    {core.KeyNoGrant},
 	"MCP join_workspace_as_admin":                                           {core.KeyNoGrant},
 	"MCP leave_workspace":                                                   {core.KeyNoGrant},
@@ -791,12 +792,12 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP preview_workspace_invite":                                          {core.KeyNoGrant},
 	"MCP query_render_postgres":                                             {core.KeyPostgresCredentials},
 	"MCP recover_postgres":                                                  {core.KeyPostgresManage},
-	"MCP regenerate_deploy_hook":                                            {core.KeyDeploysRun},
+	"MCP regenerate_deploy_hook":                                            {core.KeyNoGrant},
 	"MCP remove_organization_member":                                        {core.KeyNoGrant},
 	"MCP remove_workspace_member":                                           {core.KeyWorkspaceMembersManage},
 	"MCP rename_env_group":                                                  {core.KeyEnvGroupsManage},
 	"MCP resend_webhook_delivery":                                           {core.KeyWorkspaceWebhooksManage},
-	"MCP resend_workspace_invite":                                           {core.KeyWorkspaceMembersManage},
+	"MCP resend_workspace_invite":                                           {core.KeyNoGrant},
 	"MCP restart_postgres":                                                  {core.KeyPostgresManage},
 	"MCP restart_service":                                                   {core.KeyServicesManage},
 	"MCP restore_disk_snapshot":                                             {core.KeyServicesManage},
@@ -1074,7 +1075,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST GET /v1/services/{id}/autoscaling":                                           {core.KeyServicesView},
 	"REST GET /v1/services/{id}/custom-domains":                                        {core.KeyServicesView},
 	"REST GET /v1/services/{id}/custom-domains/{name}":                                 {core.KeyServicesView},
-	"REST GET /v1/services/{id}/deploy-hook":                                           {core.KeyDeploysRun},
+	"REST GET /v1/services/{id}/deploy-hook":                                           {core.KeyNoGrant},
 	"REST GET /v1/services/{id}/deploys":                                               {core.KeyDeploysView},
 	"REST GET /v1/services/{id}/deploys/{deployId}":                                    {core.KeyDeploysView},
 	"REST GET /v1/services/{id}/env-vars":                                              {core.KeyServicesEnv},
@@ -1225,7 +1226,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/services/{id}/cache/purge":                                          {core.KeyServicesManage},
 	"REST POST /v1/services/{id}/custom-domains":                                       {core.KeyServicesManage},
 	"REST POST /v1/services/{id}/custom-domains/{name}/verify":                         {core.KeyServicesManage},
-	"REST POST /v1/services/{id}/deploy-hook/regenerate":                               {core.KeyDeploysRun},
+	"REST POST /v1/services/{id}/deploy-hook/regenerate":                               {core.KeyNoGrant},
 	"REST POST /v1/services/{id}/deploys":                                              {core.KeyDeploysRun},
 	"REST POST /v1/services/{id}/deploys/{deployId}/cancel":                            {core.KeyDeploysRun},
 	"REST POST /v1/services/{id}/ephemeral-shell":                                      {core.KeyServicesJobs},
@@ -1251,8 +1252,8 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST PUT /v1/workspaces/{workspaceId}/billing/email":                              {core.KeyWorkspaceSettingsManage},
 	"REST GET /v1/workspaces/{workspaceId}/billing/info":                               {core.KeyWorkspaceSettings},
 	"REST PUT /v1/workspaces/{workspaceId}/billing/info":                               {core.KeyWorkspaceSettingsManage},
-	"REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend":                 {core.KeyWorkspaceMembersManage},
-	"REST POST /v1/workspaces/{workspaceId}/members":                                   {core.KeyWorkspaceMembersManage},
+	"REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend":                 {core.KeyNoGrant},
+	"REST POST /v1/workspaces/{workspaceId}/members":                                   {core.KeyNoGrant},
 	"REST PUT /v1/agent-repo-environments/{owner}/{repo}":                              {core.KeyAgentsManage},
 	"REST PUT /v1/agent-secrets/{name}":                                                {core.KeyAgentsSecretsSet},
 	"REST PUT /v1/agent-sessions/{id}/tags":                                            {core.KeyAgentsManage},

@@ -196,3 +196,53 @@ func TestKeyPermissionSensitiveReadsNeedASecretView(t *testing.T) {
 		t.Errorf("%s reveals a secret but needs only %v", op, need)
 	}
 }
+
+// exportClassMintOps are the core.OpClassMint operations whose service verbs
+// call AuthorizeExportClass rather than AuthorizeMintClass, so an attributed
+// bex API key holding the documented catalog action can legitimately call them
+// (w9/m481 webhooks create, w9/117 Postgres user create, w9/116 workspace
+// member role change, w31/276 environment ACL). Every other OpClassMint
+// operation calls AuthorizeMintClass and refuses every API key, so it must map
+// to {core.KeyNoGrant} (w34-routine/043).
+var exportClassMintOps = map[string][]core.KeyAction{
+	"REST POST /v1/webhooks":                                    {core.KeyWorkspaceWebhooksManage},
+	"GQL Mutation.createWebhookEndpoint":                        {core.KeyWorkspaceWebhooksManage},
+	"MCP create_webhook_endpoint":                               {core.KeyWorkspaceWebhooksManage},
+	"REST POST /v1/postgres/{id}/users":                         {core.KeyPostgresCredentialsManage},
+	"GQL Mutation.createDatabaseUser":                           {core.KeyPostgresCredentialsManage},
+	"MCP create_postgres_user":                                  {core.KeyPostgresCredentialsManage},
+	"REST PATCH /v1/owners/{ownerId}/members/{userId}":          {core.KeyWorkspaceMembersManage},
+	"REST PATCH /v1/workspaces/{workspaceId}/members/{subject}": {core.KeyWorkspaceMembersManage},
+	"GQL Mutation.changeWorkspaceMemberRole":                    {core.KeyWorkspaceMembersManage},
+	"MCP change_workspace_member_role":                          {core.KeyWorkspaceMembersManage},
+	"REST PATCH /v1/environments/{id}/acl":                      {core.KeyProjectsProtect},
+	"GQL Mutation.setEnvironmentACL":                            {core.KeyProjectsProtect},
+}
+
+// Every OpClassMint operation outside the documented AuthorizeExportClass set
+// is human-only (AuthorizeMintClass) and must map to {core.KeyNoGrant} so a
+// scoped API key is never told to grant a catalog permission that still fails
+// with 403 FORBIDDEN (w34-routine/043).
+func TestKeyPermissionMintOpsMatchCredentialClass(t *testing.T) {
+	for op, class := range classifiedOps {
+		if class != core.OpClassMint {
+			continue
+		}
+		need := keyPermissionOps[op]
+		if want, ok := exportClassMintOps[op]; ok {
+			if !slices.Equal(need, want) {
+				t.Errorf("%s is an AuthorizeExportClass mint op with %v, want %v", op, need, want)
+			}
+			continue
+		}
+		if !slices.Equal(need, []core.KeyAction{core.KeyNoGrant}) {
+			t.Errorf("%s is an AuthorizeMintClass op mapped to %v, want [%s] (human-only; never tell scoped keys to grant a catalog permission)",
+				op, need, core.KeyNoGrant)
+		}
+	}
+	for op := range exportClassMintOps {
+		if classifiedOps[op] != core.OpClassMint {
+			t.Errorf("exportClassMintOps[%q] has class %q, want %q (remove stale entry)", op, classifiedOps[op], core.OpClassMint)
+		}
+	}
+}
