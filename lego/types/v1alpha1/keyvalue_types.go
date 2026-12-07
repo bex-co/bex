@@ -59,8 +59,10 @@ type KeyValueSpec struct {
 	Version string `json:"version,omitempty"`
 
 	// StorageGB overrides the plan's default volume size (GB). Storage can only
-	// grow, never shrink. 0 => plan default.
+	// grow, never shrink. 0 => plan default. Bounded at tiers.Valkey.MaxStorageCapGB.
 	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
 	StorageGB int32 `json:"storageGB,omitempty"`
 
 	// MaxmemoryPolicy is Valkey's key-eviction policy once the store reaches its

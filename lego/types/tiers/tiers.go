@@ -188,9 +188,10 @@ type PostgresCatalog struct {
 
 // ValkeyCatalog is the parsed, validated key-value (Valkey) ladder.
 type ValkeyCatalog struct {
-	tiers     []ValkeyTier
-	byID      map[string]ValkeyTier
-	defaultID string
+	tiers        []ValkeyTier
+	byID         map[string]ValkeyTier
+	defaultID    string
+	maxStorageGB int32
 }
 
 // Compute, Postgres, and Valkey are parsed once at package init from the
@@ -480,6 +481,21 @@ func (c ValkeyCatalog) SelectableIDs() []string {
 	return ids
 }
 
+// MaxStorageCapGB is the catalog's maximum admitted logical storage (GB) for
+// paid Key Value plans, kept in lockstep with KeyValueSpec.StorageGB's CRD max.
+func (c ValkeyCatalog) MaxStorageCapGB() int32 { return c.maxStorageGB }
+
+// MaxStorageGB is the admitted logical storage ceiling for the plan. In-memory
+// plans (free) have no disk (0 GB); paid plans share the catalog's maxStorageGB
+// ceiling.
+func (c ValkeyCatalog) MaxStorageGB(planID string) int32 {
+	tier := c.Resolve(c.CanonicalID(planID))
+	if tier.InMemory() {
+		return 0
+	}
+	return c.maxStorageGB
+}
+
 // EffectiveStorageGB is a managed Key Value instance's logical, billed/provisioned
 // disk size in GB — the Valkey sibling of PostgresCatalog.EffectiveStorageGB, with
 // the same grow-only high-water semantics (plan floor, spec.storageGB override,
@@ -502,8 +518,9 @@ type catalogFile struct {
 		Tiers                []PostgresTier `json:"tiers"`
 	} `json:"postgres"`
 	Valkey struct {
-		Default string       `json:"default"`
-		Tiers   []ValkeyTier `json:"tiers"`
+		Default      string       `json:"default"`
+		MaxStorageGB int32        `json:"maxStorageGB"`
+		Tiers        []ValkeyTier `json:"tiers"`
 	} `json:"valkey"`
 }
 
@@ -528,7 +545,7 @@ func parse(raw []byte) (ComputeCatalog, PostgresCatalog, ValkeyCatalog, error) {
 	if err != nil {
 		return ComputeCatalog{}, PostgresCatalog{}, ValkeyCatalog{}, fmt.Errorf("postgres: %w", err)
 	}
-	v, err := parseValkey(f.Valkey.Tiers, f.Valkey.Default, c.ServingPools())
+	v, err := parseValkey(f.Valkey.Tiers, f.Valkey.Default, f.Valkey.MaxStorageGB, c.ServingPools())
 	if err != nil {
 		return ComputeCatalog{}, PostgresCatalog{}, ValkeyCatalog{}, fmt.Errorf("valkey: %w", err)
 	}
@@ -598,9 +615,12 @@ func parsePostgres(entries []PostgresTier, defaultID string) (PostgresCatalog, e
 
 // pools is the compute ladder's serving pools: the only ones workload
 // admission and the CAPH overlay know, so a Key Value tier may name no other.
-func parseValkey(entries []ValkeyTier, defaultID string, pools []string) (ValkeyCatalog, error) {
+func parseValkey(entries []ValkeyTier, defaultID string, maxStorageGB int32, pools []string) (ValkeyCatalog, error) {
 	if len(entries) == 0 {
 		return ValkeyCatalog{}, fmt.Errorf("no tiers defined")
+	}
+	if maxStorageGB < 0 {
+		return ValkeyCatalog{}, fmt.Errorf("maxStorageGB must not be negative, got %d", maxStorageGB)
 	}
 	byID := make(map[string]ValkeyTier, len(entries))
 	for i := range entries {
@@ -610,6 +630,12 @@ func parseValkey(entries []ValkeyTier, defaultID string, pools []string) (Valkey
 		}
 		if err := validateValkeyStorage(*t); err != nil {
 			return ValkeyCatalog{}, err
+		}
+		if maxStorageGB > 0 && t.StorageGB > maxStorageGB {
+			return ValkeyCatalog{}, fmt.Errorf("tier %q: storageGB %d exceeds maxStorageGB %d", t.ID, t.StorageGB, maxStorageGB)
+		}
+		if maxStorageGB > 0 && t.WithVolume != nil && t.WithVolume.StorageGB > maxStorageGB {
+			return ValkeyCatalog{}, fmt.Errorf("tier %q: withVolume.storageGB %d exceeds maxStorageGB %d", t.ID, t.WithVolume.StorageGB, maxStorageGB)
 		}
 		limit, err := datastoreLimit(connlimit.Valkey, t.ID)
 		if err != nil {
@@ -627,7 +653,7 @@ func parseValkey(entries []ValkeyTier, defaultID string, pools []string) (Valkey
 	if byID[defaultID].Paused {
 		return ValkeyCatalog{}, fmt.Errorf("default tier %q is paused", defaultID)
 	}
-	return ValkeyCatalog{tiers: entries, byID: byID, defaultID: defaultID}, nil
+	return ValkeyCatalog{tiers: entries, byID: byID, defaultID: defaultID, maxStorageGB: maxStorageGB}, nil
 }
 
 // validateDatastore checks the fields a datastore tier (Postgres or Valkey) has

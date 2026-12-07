@@ -176,8 +176,10 @@ spec:
               storageGB:
                 description: |-
                   StorageGB overrides the plan's default volume size (GB). Storage can only
-                  grow, never shrink. 0 => plan default.
+                  grow, never shrink. 0 => plan default. Bounded at tiers.Valkey.MaxStorageCapGB.
                 format: int32
+                maximum: 100
+                minimum: 0
                 type: integer
               suspended:
                 description: |-

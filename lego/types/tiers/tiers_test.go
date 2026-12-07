@@ -918,3 +918,86 @@ valkey:
 		t.Fatalf("pools: pro_max %q free %q", large.ServingPool, free.ServingPool)
 	}
 }
+
+func TestValkeyMaxStorageGB(t *testing.T) {
+	if got := Valkey.MaxStorageCapGB(); got != 100 {
+		t.Fatalf("Valkey.MaxStorageCapGB() = %d, want 100", got)
+	}
+	if got := Valkey.MaxStorageGB(""); got != 0 {
+		t.Fatalf("Valkey.MaxStorageGB(\"\") = %d, want 0 (in-memory free default)", got)
+	}
+	for _, id := range Valkey.IDs() {
+		want := int32(100)
+		if id == "free" {
+			want = 0
+		}
+		if got := Valkey.MaxStorageGB(id); got != want {
+			t.Errorf("Valkey.MaxStorageGB(%q) = %d, want %d", id, got, want)
+		}
+	}
+	for alias := range valkeyInputAliases {
+		if got := Valkey.MaxStorageGB(alias); got != 100 {
+			t.Errorf("Valkey.MaxStorageGB(%q) = %d, want 100", alias, got)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "negative maxStorageGB",
+			yaml: `
+compute:
+  default: starter
+  tiers: [{id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}]
+postgres:
+  default: free
+  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}]
+valkey:
+  default: free
+  maxStorageGB: -1
+  tiers: [{id: free, cpu: 100m, memory: 128Mi, storageGB: 1, instances: 1}]
+`,
+		},
+		{
+			name: "tier exceeds maxStorageGB",
+			yaml: `
+compute:
+  default: starter
+  tiers: [{id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}]
+postgres:
+  default: free
+  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}]
+valkey:
+  default: free
+  maxStorageGB: 4
+  tiers:
+    - {id: free, cpu: 100m, memory: 25Mi, containerMemory: 64Mi, storageGB: 0, instances: 1, withVolume: {memory: 128Mi, storageGB: 1}}
+    - {id: standard, cpu: 500m, memory: 1Gi, storageGB: 5, instances: 1}
+`,
+		},
+		{
+			name: "withVolume exceeds maxStorageGB",
+			yaml: `
+compute:
+  default: starter
+  tiers: [{id: starter, renderPlan: starter, cpu: 500m, memory: 512Mi, ephemeralStorage: 1Gi}]
+postgres:
+  default: free
+  tiers: [{id: free, cpu: 100m, memory: 256Mi, storageGB: 1, instances: 1}]
+valkey:
+  default: free
+  maxStorageGB: 1
+  tiers:
+    - {id: free, cpu: 100m, memory: 25Mi, containerMemory: 64Mi, storageGB: 0, instances: 1, withVolume: {memory: 128Mi, storageGB: 2}}
+`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, _, err := parse([]byte(tc.yaml)); err == nil {
+				t.Fatalf("parse(%s) succeeded, want error", tc.name)
+			}
+		})
+	}
+}

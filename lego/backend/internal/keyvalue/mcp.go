@@ -87,7 +87,7 @@ type createKeyValueArgs struct {
 	Name          string   `json:"name" jsonschema:"the key-value store name"`
 	Plan          string   `json:"plan,omitempty" jsonschema:"the instance plan, e.g. free, starter, standard, 3g, pro, pro_plus, pro_max (Render's size ids 256mb, 1g, 5g, 10g, 20g also work; pro_ultra/40g and 50g are temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE)"`
 	Region        string   `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to oregon, as on Render. The resource reads back the region it was created in and is reachable over the private network only from resources of that region. Any other value is refused"`
-	StorageGB     int32    `json:"storageGB,omitempty" jsonschema:"disk size in GB (omit for the plan default); a paid plan only, since a free store has no disk"`
+	StorageGB     int32    `json:"storageGB,omitempty" jsonschema:"disk size in GB, up to 100 (omit for the plan default); a paid plan only, since a free store has no disk"`
 	Public        *bool    `json:"public,omitempty" jsonschema:"expose an external TLS endpoint; omitted, a non-empty ipAllowList/ipAllowListEntries enables external access while an omitted or empty allowlist stays private; an explicit public value always wins"`
 	IPAllowList   []string `json:"ipAllowList,omitempty" jsonschema:"CIDR restriction for the external endpoint; a non-empty list enables external access when public is omitted; empty or omitted stays private unless public:true"`
 	// IPAllowListEntries is the description-carrying form (w4/m24); when

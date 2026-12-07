@@ -171,6 +171,11 @@ valkey:
   # Render's own underscore spellings, so none is needed. Each plan's
   # connection limit lives in tiers/connlimit (see the header).
   default: free
+  # Admitted logical storage ceiling (GB) for paid Key Value plans, matching
+  # the largest Valkey tier (50g: 100 GB) and datastoreQuotaRoom's per-store
+  # footprint. Free Key Value is in memory (0 GB, no disk). Kept in lockstep
+  # with KeyValueSpec.StorageGB's CRD +kubebuilder:validation:Maximum.
+  maxStorageGB: 100
   tiers:
     # Render's Free Key Value (w4/m726, render.com/docs/free): 25 MB, in
     # memory, no disk, so a restart or an upgrade deletes its data. memory is

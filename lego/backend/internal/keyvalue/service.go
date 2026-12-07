@@ -752,6 +752,9 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if err := ErrPausedPlan(req.Plan, ""); err != nil {
 		return KeyValueView{}, err
 	}
+	if err := CheckStorage(req.Plan, req.StorageGB); err != nil {
+		return KeyValueView{}, err
+	}
 	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
 		return KeyValueView{}, err
 	}
