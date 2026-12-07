@@ -9,6 +9,7 @@ import RoutePending from "@/common/root-route/route-pending";
 import { parseSearchWithExactText } from "@/common/lib/search-params/exact-text";
 import { installPreloadErrorReload } from "@/common/lib/preload-error-reload";
 import { installRouterTelemetry } from "@/common/lib/telemetry-router";
+import { installPageScrollReset } from "@/common/lib/scroll-reset";
 import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
 
 export type { RouterContext } from "@/common/types/router-context";
@@ -87,6 +88,7 @@ export function getRouter() {
   });
 
   installRouterTelemetry(router);
+  installPageScrollReset(router);
   return router;
 }
 declare module "@tanstack/react-router" {
