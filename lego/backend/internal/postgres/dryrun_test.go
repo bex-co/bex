@@ -298,7 +298,7 @@ func pgGQLNewService() (*Service, client.Client) {
 // stores it in spec.version. A named major is kept.
 func TestCreatePostgresAnswersTheMajorItWillRun(t *testing.T) {
 	svc, cl := pgGQLNewService()
-	rest := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-default"}`)
+	rest := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-default","plan":"basic-256mb"}`)
 	if rest.Code != http.StatusCreated {
 		t.Fatalf("REST create = %d: %s", rest.Code, rest.Body.String())
 	}
@@ -315,10 +315,10 @@ func TestCreatePostgresAnswersTheMajorItWillRun(t *testing.T) {
 
 	call, cleanup := pgMCPClient(t, svc)
 	defer cleanup()
-	if got := call("create_postgres", map[string]any{"name": "mcp-default"}); got["version"] != appv1alpha1.DefaultPostgresVersion {
+	if got := call("create_postgres", map[string]any{"name": "mcp-default", "plan": "basic-256mb"}); got["version"] != appv1alpha1.DefaultPostgresVersion {
 		t.Fatalf("MCP create version = %v, want %s", got["version"], appv1alpha1.DefaultPostgresVersion)
 	}
-	if got := call("create_postgres", map[string]any{"name": "mcp-sixteen", "version": "16"}); got["version"] != "16" {
+	if got := call("create_postgres", map[string]any{"name": "mcp-sixteen", "plan": "basic-256mb", "version": "16"}); got["version"] != "16" {
 		t.Fatalf("MCP create naming 16 answered version %v", got["version"])
 	}
 }

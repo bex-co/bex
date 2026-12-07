@@ -1067,6 +1067,15 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 		return PostgresView{}, err
 	}
 	req.Plan = tiers.Postgres.CanonicalID(req.Plan)
+	if req.Plan == "" {
+		// An omitted plan is the catalog default (free): spell it out before
+		// every gate below, so the one-free pre-check, the tenant lock, the
+		// in-create holder check and the stored spec all see the free plan
+		// the operator, billing and the CRD default already resolve it to.
+		// Without this a plan-less create slipped past the one-free rule
+		// while running (and reading back) as free.
+		req.Plan = tiers.Postgres.Default().ID
+	}
 	if err := req.validatePhysicalIdentifiers(); err != nil {
 		return PostgresView{}, err
 	}

@@ -64,7 +64,7 @@ func TestMCPCreateKeyValueOffersNoVersion(t *testing.T) {
 		t.Fatal("create_key_value is not registered")
 	}
 
-	for _, args := range []map[string]any{{"name": "mcp8"}, {"name": "mcp7", "version": "7"}} {
+	for _, args := range []map[string]any{{"name": "mcp8", "plan": "starter"}, {"name": "mcp7", "plan": "starter", "version": "7"}} {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "create_key_value", Arguments: args})
 		if err != nil || res.IsError {
 			t.Fatalf("create_key_value %v: err=%v isError=%v %+v", args, err, res.IsError, res.Content)

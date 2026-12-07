@@ -62,6 +62,41 @@ func TestFreeKeyValueLimit(t *testing.T) {
 	}
 }
 
+// An omitted plan is the catalog default (free): a plan-less create beside a
+// free holder is refused like an explicit free create, on the write and its
+// dry-run alike, and a first plan-less create stores and reads back the free
+// plan it runs as — the one-free pre-check, tenant lock, holder check and
+// views must never see "" where the operator, billing and admission see free.
+func TestPlanlessCreateMeetsFreeLimit(t *testing.T) {
+	svc, _ := newService()
+	seedFreeKeyValue(t, svc, "red-existing")
+
+	if _, err := svc.CreateKeyValue(context.Background(), CreateKeyValueRequest{Name: "planless-second"}); err == nil || errorCode(err) != core.FreeInstanceLimitCode {
+		t.Fatalf("plan-less create beside a holder => %v, want FREE_INSTANCE_LIMIT", err)
+	}
+	if _, err := svc.CreateKeyValue(context.Background(), CreateKeyValueRequest{Name: "planless-second-dry", DryRun: true}); err == nil || errorCode(err) != core.FreeInstanceLimitCode {
+		t.Fatalf("plan-less dry-run beside a holder => %v, want FREE_INSTANCE_LIMIT", err)
+	}
+}
+
+func TestPlanlessCreateStoresFreePlan(t *testing.T) {
+	svc, cl := newService()
+	v, err := svc.CreateKeyValue(context.Background(), CreateKeyValueRequest{Name: "planless-first"})
+	if err != nil {
+		t.Fatalf("first plan-less create => %v, want admitted", err)
+	}
+	if v.Plan != core.FreePlanID {
+		t.Fatalf("plan-less create view plan => %q, want %q", v.Plan, core.FreePlanID)
+	}
+	var stored appv1alpha1.KeyValue
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: v.ID}, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Spec.Plan != core.FreePlanID {
+		t.Fatalf("plan-less create stored plan => %q, want %q", stored.Spec.Plan, core.FreePlanID)
+	}
+}
+
 func TestFreeKeyValueSlotIndependentFromPostgres(t *testing.T) {
 	svc, _ := newService()
 	// A free Key Value slot is its own: creating the first free KV passes.

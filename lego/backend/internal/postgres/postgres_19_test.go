@@ -60,21 +60,21 @@ func TestPostgres19IsCreatedOnEverySurface(t *testing.T) {
 		}
 	}
 	t.Run("REST", func(t *testing.T) {
-		rec := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-19","version":"19"}`)
+		rec := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-19","plan":"basic-256mb","version":"19"}`)
 		var body map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
 		if rec.Code != http.StatusCreated || body["version"] != "19" {
 			t.Fatalf("POST /v1/postgres version 19 = %d %s", rec.Code, rec.Body.String())
 		}
 		stored(t, body["id"])
-		dry := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-19-dry","version":"19","dryRun":true}`)
+		dry := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-19-dry","plan":"basic-256mb","version":"19","dryRun":true}`)
 		if dry.Code >= 300 || !strings.Contains(dry.Body.String(), `"version":"19"`) {
 			t.Fatalf("dry-run create on 19 = %d %s", dry.Code, dry.Body.String())
 		}
 	})
 	t.Run("GraphQL", func(t *testing.T) {
 		res := graphql.Do(graphql.Params{Schema: schema, Context: ctxAs("user-a"),
-			RequestString: `mutation { createDatabase(name:"gql-19", version:"19") { id version } }`})
+			RequestString: `mutation { createDatabase(name:"gql-19", plan:"basic-256mb", version:"19") { id version } }`})
 		if len(res.Errors) != 0 {
 			t.Fatalf("createDatabase version 19: %+v", res.Errors)
 		}
@@ -87,7 +87,7 @@ func TestPostgres19IsCreatedOnEverySurface(t *testing.T) {
 	t.Run("MCP", func(t *testing.T) {
 		// Render's MCP server sends the version as a number; a string works too.
 		for name, version := range map[string]any{"mcp-19-number": 19, "mcp-19-string": "19"} {
-			got := call("create_postgres", map[string]any{"name": name, "version": version})
+			got := call("create_postgres", map[string]any{"name": name, "plan": "basic-256mb", "version": version})
 			if got["version"] != "19" {
 				t.Fatalf("create_postgres version %v answered %v, want 19", version, got["version"])
 			}
@@ -112,7 +112,7 @@ func Test18StaysTheDefaultNow19IsOffered(t *testing.T) {
 	call, cleanup := pgMCPClient(t, svc)
 	defer cleanup()
 
-	rec := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-default"}`)
+	rec := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"rest-default","plan":"basic-256mb"}`)
 	var rest map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &rest)
 	if rec.Code != http.StatusCreated || rest["version"] != "18" {
@@ -123,7 +123,7 @@ func Test18StaysTheDefaultNow19IsOffered(t *testing.T) {
 	}
 
 	res := graphql.Do(graphql.Params{Schema: schema, Context: ctxAs("user-a"),
-		RequestString: `mutation { createDatabase(name:"gql-default") { id version versionUpgradeAvailable } }`})
+		RequestString: `mutation { createDatabase(name:"gql-default", plan:"basic-256mb") { id version versionUpgradeAvailable } }`})
 	if len(res.Errors) != 0 {
 		t.Fatalf("createDatabase with no version: %+v", res.Errors)
 	}
@@ -132,7 +132,7 @@ func Test18StaysTheDefaultNow19IsOffered(t *testing.T) {
 		t.Errorf("GraphQL create with no version answered %v, want 18", gql["version"])
 	}
 
-	if got := call("create_postgres", map[string]any{"name": "mcp-default"}); got["version"] != "18" {
+	if got := call("create_postgres", map[string]any{"name": "mcp-default", "plan": "basic-256mb"}); got["version"] != "18" {
 		t.Errorf("MCP create with no version answered %v, want 18", got["version"])
 	}
 }
