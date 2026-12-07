@@ -59,6 +59,7 @@ jobs:
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-snapshot-job-namespace.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-terminal-pod-status.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-fast-pause.patch"
+          git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-pause-generation-race.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/image-committer-freeze-first.patch"
           git -C "$upstream" apply "$GITHUB_WORKSPACE/deploy/opensandbox/patches/controller-pool-recycle-test-conflict.patch"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

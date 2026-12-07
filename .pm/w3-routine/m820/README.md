@@ -1,12 +1,12 @@
 # w3-routine · m820 — A suspend of a resumed sandbox always suspends: eliminate the OpenSandbox pause/resume generation race
 
-**Worker:** worker3 **Goal:** Every accepted suspend of a previously resumed sandbox (whether from REST, GraphQL, MCP, the CLI, the dashboard, or the idle sweeper) reliably transitions to `suspending` within 2 s and reaches `suspended`, never getting silently swallowed while leaving the sandbox running and metered. **Status:** todo
+**Worker:** worker3 **Goal:** Every accepted suspend of a previously resumed sandbox (whether from REST, GraphQL, MCP, the CLI, the dashboard, or the idle sweeper) reliably transitions to `suspending` within 2 s and reaches `suspended`, never getting silently swallowed while leaving the sandbox running and metered. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Fix the OpenSandbox controller pause/resume generation race with a carried patch and envtest regression | 45m | — |
+| [t001](done/t001.md) | Fix the OpenSandbox controller pause/resume generation race with a carried patch and envtest regression — **DONE** | 45m | — |
 | [t002](t002.md) | Audit bex-api suspend write ordering, idle-sweeper path, and `SUSPENDED` lifecycle event accuracy | 45m | t001 |
 | [t003](t003.md) | Production verification: 20 exec+suspend rounds and 5 dashboard row-menu suspends of a resumed sandbox | 45m | t002 |
 | [t004](t004.md) | Update ADR042 D5 / ADR104 D2, ADR018 (`render-operation-omissions.md`) and `docs/cli-compatibility-checklist.md` | 25m | t003 |
@@ -36,6 +36,18 @@ Total: **8 tasks, ~3h50m**.
   - `w3-routine/m761` (2026-12-05) hit the lost suspend once on a sandbox resumed 56 s earlier (`spec.pause: true`, `pauseObservedGeneration == generation`, phase `Succeed`, Pod running).
   - `w8-routine/m783` (2026-12-05) confirmed the idle sweeper hits the exact same race: two consecutive post-resume idle sweeps were lost (recording spurious `Suspended` events while the sandbox stayed `running`) before the next sweep succeeded.
 - **Why promoted:** `w3-routine/194` explicitly estimates ~3h across multiple tasks (controller patch + envtest + backend audit/tests + production rollout and 20+5 verification rounds + ADR/ledger updates), exceeding the ~1h inbox-note limit (8 tasks, ~3h50m).
+
+## Progress (2026-12-07, `/loopx w3-routine`)
+
+- **t001 (DONE):** Added carried patch `deploy/opensandbox/patches/controller-pause-generation-race.patch`, wired into `deploy/opensandbox/controller.Dockerfile` (`-pause-gen-race` commitID suffix) and `.github/workflows/opensandbox-controller-test.yml`.
+  - `dispatchPauseResume` now dispatches `handleResume` on `spec.pause: false` only when `bs.Status.Phase == Paused` (deferring non-pause spec writes on `Succeed`/`Pending`/`""`/`Failed` to `persistRuntimeView`), and does not restart `handlePause` on `Paused`/`Failed` sandboxes (still running `finalizeBackgroundPause` under `FreezeFirstPause`).
+  - `ackPauseWithPhase` and `ackPauseGeneration` now acknowledge `bs.Generation` (never advancing past the handled generation to a refetched `latest.Generation`).
+  - Regression tests (`batchsandbox_pause_generation_race_test.go`, including unit race/interleaving tests and a 10-round real envtest `spec.expireTime` + immediate `spec.pause: true` test) failed against the unpatched controller (reproducing `currentPhase: Succeed, generation: 38, pauseObservedGen: 38, pause: true`) and passed under the full upstream `go test -v ./cmd/image-committer/...` and `make test` suite.
+- **t002 (DONE):** Audited `lego/backend/internal/sandbox/lifetime.go`, `service.go`, `idle.go`, `events.go`, and `inventory.go`.
+  - Write ordering (`PatchMetadata` → `RenewExpiration` [skipped for `timeoutSeconds: 0`] → `Client.Suspend` → `afterSuspend`/`clearSlotLease`/`Meter.Observe`/`recordLifecycle`) stays as-is: keeping expiry renewal before pause ensures a failed renewal never leaves a paused sandbox under its old short runtime timeout, and t001 eliminates the controller race on the `spec.expireTime` write.
+  - Failure recovery: if `RenewExpiration` or `Client.Suspend` (500 or 409) fails on either explicit or idle-sweeper suspend, `afterSuspend` and `recordLifecycle` do not run (no 30-day `sandbox_records.expires_at`, no `SUSPENDED` event), and `lifetimeDeadline` ignores `bex.co/suspended-at` while `StatusRunning` so `ReconcileWorkspaceInventory` still reaps at `resumedAt + timeout`.
+  - `SUSPENDED` lifecycle event accuracy (for t004 ADR042 D5 / ADR104 D2): keep 202-acceptance recording (`service.go`, `idle.go`, documented in `events.go`) because `bex-api` has no BatchSandbox informer, only the verb handler / idle sweeper knows the Render trigger (`DASHBOARD`/`API`/`CLI`/`SDK`/`IDLE_TIMEOUT`), it matches `RESUMING`/`TERMINATED`, and with `controller-pause-generation-race.patch` + `controller-fast-pause.patch` an accepted 202 pause can no longer be silently swallowed back to `Running`.
+  - Added `lego/backend/internal/sandbox/suspend_audit_test.go` covering explicit and idle-sweeper resumed suspends (default timeout and `timeoutSeconds: 0`), idempotent repeat suspends, and `RenewExpiration` / `Client.Suspend` (500/409) failure recovery. Full `cd lego/backend && go test ./...` and `cd lego/operator && make lint` passed.
 
 ## Source + Goal linkage
 
