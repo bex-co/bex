@@ -25,12 +25,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // A rollout a suspend ended is canceled, not superseded (w5/m114 live replay):
 // its deploy_ended keeps the suspend line as cancelReason and carries no
-// reason code, while a supersede cancel still reads superseded.
+// reason code, while a supersede cancel still reads superseded. A row with the
+// sentence before w1/232, which an older bex-api writes while a rollout
+// overlaps migration 0377, reads as a suspend too, in the feed and by its id.
 func TestPGSuspendCanceledDeployIsNotReportedSuperseded(t *testing.T) {
 	ctx := context.Background()
 	uri := os.Getenv("BEX_TEST_DB_URI")
@@ -55,8 +59,8 @@ func TestPGSuspendCanceledDeployIsNotReportedSuperseded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reasons := map[int64]string{1: suspendCancelReason, 2: "Superseded by a newer release"}
-	ids := map[string]int64{}
+	reasons := map[int64]string{1: suspendCancelReason, 2: "Superseded by a newer release", 3: appv1alpha1.LegacyCanceledSuspendedReason}
+	gens := map[string]int64{}
 	for gen, reason := range reasons {
 		d, err := st.CreateDeploy(ctx, row.ID, "api", "nginx:1", gen, CommitInfo{}, "dana")
 		if err != nil {
@@ -66,7 +70,7 @@ func TestPGSuspendCanceledDeployIsNotReportedSuperseded(t *testing.T) {
 			d.ID, DeployCanceled, reason); err != nil {
 			t.Fatal(err)
 		}
-		ids[d.ID] = gen
+		gens[d.ID] = gen
 	}
 	events, err := st.ListServiceEvents(ctx, row.ID, ten.ID, ServiceEventFilter{Limit: 100, Phases: []string{EventPhaseEnded}})
 	if err != nil {
@@ -74,20 +78,27 @@ func TestPGSuspendCanceledDeployIsNotReportedSuperseded(t *testing.T) {
 	}
 	seen := 0
 	for _, e := range events {
-		gen, ok := ids[e.DeployID]
+		gen, ok := gens[e.DeployID]
 		if !ok || e.Source != EventSourceDeploy {
 			continue
 		}
 		seen++
-		wantCode := string(EventReasonSuperseded)
-		if gen == 1 {
-			wantCode = ""
+		wantCode := ""
+		if gen == 2 {
+			wantCode = string(EventReasonSuperseded)
 		}
 		if e.CancelReason != reasons[gen] || e.ReasonCode != wantCode {
 			t.Errorf("deploy_ended for %q: cancelReason=%q reasonCode=%q, want %q / %q", reasons[gen], e.CancelReason, e.ReasonCode, reasons[gen], wantCode)
 		}
+		got, err := st.GetServiceEvent(ctx, ten.ID, ids.Derive(ids.Event, e.Key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Event.CancelReason != reasons[gen] || got.Event.ReasonCode != wantCode {
+			t.Errorf("deploy_ended %s by id for %q: cancelReason=%q reasonCode=%q, want %q / %q", e.Key, reasons[gen], got.Event.CancelReason, got.Event.ReasonCode, reasons[gen], wantCode)
+		}
 	}
-	if seen != 2 {
-		t.Fatalf("saw %d deploy_ended rows, want 2: %+v", seen, events)
+	if seen != len(reasons) {
+		t.Fatalf("saw %d deploy_ended rows, want %d: %+v", seen, len(reasons), events)
 	}
 }

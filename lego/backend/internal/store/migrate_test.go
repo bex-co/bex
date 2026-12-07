@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -33,6 +34,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestDomainClaimMigrationRoundTrip(t *testing.T) {
@@ -1486,6 +1488,101 @@ func TestClosedDeployPreDeploySettledMigration(t *testing.T) {
 	if _, err := tx.Exec(ctx, `INSERT INTO deploys (id, status, pre_deploy_status, finished_at) VALUES ('dep-old-binary', 'canceled', 'running', now())`); err != nil {
 		t.Fatalf("down migration left the CHECK in place: %v", err)
 	}
+}
+
+// Migration 0377 (w1/232) rewrites a suspend's cancel stored before to
+// Render's sentence, the one bex-api writes now, without replaying the
+// analytics trigger, and leaves every other cancel_reason as it was. Its down
+// puts the old sentence back for a bex-api older than it.
+func TestSuspendCancelReasonMigrationRewritesTheOldSentence(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer pool.Close()
+	up, err := migrationsFS.ReadFile("migrations/0377_suspend_cancel_reason.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	down, err := migrationsFS.ReadFile("migrations/0377_suspend_cancel_reason.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		CREATE SCHEMA migration_0377_suspend_cancel_reason;
+		SET LOCAL search_path TO migration_0377_suspend_cancel_reason;
+		CREATE TABLE deploys (id text PRIMARY KEY, cancel_reason text NOT NULL DEFAULT '');
+		-- Stands in for 0114's analytics trigger, recording what it would replay.
+		CREATE TABLE replayed (id text NOT NULL);
+		CREATE FUNCTION record_replay() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN INSERT INTO replayed VALUES (NEW.id); RETURN NEW; END $$;
+		CREATE TRIGGER product_deploy_event AFTER INSERT OR UPDATE ON deploys
+			FOR EACH ROW EXECUTE FUNCTION record_replay();
+	`); err != nil {
+		t.Fatalf("prepare pre-0377 deploys: %v", err)
+	}
+	stored := map[string]string{
+		"dep-suspended": appv1alpha1.LegacyCanceledSuspendedReason,
+		"dep-current":   suspendCancelReason,
+		"dep-supersede": "Superseded by dep-newer",
+		"dep-user":      "",
+		"dep-extended":  appv1alpha1.LegacyCanceledSuspendedReason + " twice",
+	}
+	for id, reason := range stored {
+		if _, err := tx.Exec(ctx, `INSERT INTO deploys (id, cancel_reason) VALUES ($1, $2)`, id, reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `TRUNCATE replayed`); err != nil {
+		t.Fatal(err)
+	}
+	read := func(want map[string]string) {
+		t.Helper()
+		for id, reason := range want {
+			var got string
+			if err := tx.QueryRow(ctx, `SELECT cancel_reason FROM deploys WHERE id = $1`, id).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != reason {
+				t.Errorf("%s cancel_reason = %q, want %q", id, got, reason)
+			}
+		}
+	}
+	if _, err := tx.Exec(ctx, string(up)); err != nil {
+		t.Fatalf("apply migration 0377: %v", err)
+	}
+	migrated := maps.Clone(stored)
+	migrated["dep-suspended"] = suspendCancelReason
+	read(migrated)
+	var replayed int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM replayed`).Scan(&replayed); err != nil {
+		t.Fatal(err)
+	}
+	if replayed != 0 {
+		t.Errorf("the rewrite fired the analytics trigger %d times; it would resurrect purged events", replayed)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO deploys (id) VALUES ('dep-after')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM replayed WHERE id = 'dep-after'`).Scan(&replayed); err != nil || replayed != 1 {
+		t.Fatalf("analytics trigger after the migration fired %d times (err %v), want it re-enabled", replayed, err)
+	}
+	if _, err := tx.Exec(ctx, string(down)); err != nil {
+		t.Fatalf("roll back migration 0377: %v", err)
+	}
+	rolledBack := maps.Clone(stored)
+	rolledBack["dep-current"] = appv1alpha1.LegacyCanceledSuspendedReason
+	read(rolledBack)
 }
 
 // TestFreeStorageTierBackfillMigration pins migration 0171 (w4/431):

@@ -67,7 +67,7 @@ func TestBexAPIDeployReasonsParseAsTheirTemplates(t *testing.T) {
 			appv1alpha1.DeployReasonBuildAbandoned, nil},
 		{abandonedDeployReason(DeployUpdateFailed), "the deploy did not finish within its window, and this service's App record could not be read to explain why",
 			appv1alpha1.DeployReasonDeployAbandoned, nil},
-		{suspendCancelReason, "Canceled: the service was suspended", appv1alpha1.DeployReasonCanceledSuspended, nil},
+		{suspendCancelReason, "Canceled when the service was suspended", appv1alpha1.DeployReasonCanceledSuspended, nil},
 		{rec.supersededCancelReason(ctx, open, nil), "Superseded by a newer release", appv1alpha1.DeployReasonSupersededByNewer, nil},
 		{supersededByReason("dep-abc123"), "Superseded by dep-abc123", appv1alpha1.DeployReasonSupersededBy, deploy("dep-abc123")},
 		{restartCanceledReason("dep-abc123"), "Canceled by restart dep-abc123, which kept the running release: what this deploy was applying was not deployed",

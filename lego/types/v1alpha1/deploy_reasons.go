@@ -152,6 +152,12 @@ const (
 	DeployReasonDeployWaitTimedOut = "deploy_wait_timed_out"
 )
 
+// LegacyCanceledSuspendedReason is the canceled_suspended sentence before
+// w1/232. Migration 0377 rewrites the rows that carry it; one an older bex-api
+// writes while a rollout overlaps the migration still reads as the code
+// (ParseDeployReason) and as no supersede in the events feed.
+const LegacyCanceledSuspendedReason = "Canceled: the service was suspended"
+
 // w5/m356: the sentences that ride another reason's tail, a probe stall's
 // {hint} (rolloutStallDiagnosis' port hints) and a never-started build's
 // {cause} (the operator's wait). Each parses only off that tail
@@ -307,7 +313,8 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonDeployAbandoned:         "the deploy did not finish within its window, and this service's App record could not be read to explain why",
 	DeployReasonPlatformError:           "bex could not apply this release because of a platform error, not a problem with your code or settings. Contact support with reference {ref}",
 
-	DeployReasonCanceledSuspended:   "Canceled: the service was suspended",
+	// Render's CancelReasonText for a suspend (w1/232).
+	DeployReasonCanceledSuspended:   "Canceled when the service was suspended",
 	DeployReasonSupersededByNewer:   "Superseded by a newer release",
 	DeployReasonSupersededBy:        "Superseded by {deploy}",
 	DeployReasonCanceledByRestart:   "Canceled by restart {deploy}, which kept the running release: what this deploy was applying was not deployed",
@@ -572,6 +579,9 @@ func (m deployReasonMatcher) params(match []string) ([]DeployReasonParam, bool) 
 func ParseDeployReason(text string) (code string, params []DeployReasonParam, ok bool) {
 	if rest, legacy := strings.CutPrefix(text, legacyProbeStallOpening); legacy {
 		text = probeStallOpening + rest
+	}
+	if text == LegacyCanceledSuspendedReason {
+		text = deployReasonTemplates[DeployReasonCanceledSuspended]
 	}
 	for _, m := range deployReasonMatchers {
 		match := m.re.FindStringSubmatch(text)

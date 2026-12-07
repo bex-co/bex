@@ -837,9 +837,9 @@ const jaDeploys: Record<string, TranslationEntry> = {
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },
   "deploys.reason.canceled_suspended": {
-    message: "キャンセル: サービスが一時停止されました",
+    message: "サービスが一時停止されたときにキャンセル",
     description:
-      "A canceled deploy's cancel reason by its code (bex-api DeployReason canceled_suspended, w4/591)",
+      "A canceled deploy's cancel reason by its code (bex-api DeployReason canceled_suspended, w4/591): Render's CancelReasonText for a suspend (w1/232)",
   },
   "deploys.reason.superseded_by_newer_release": {
     message: "新しいリリースに置き換えられました",

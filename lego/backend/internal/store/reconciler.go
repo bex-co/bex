@@ -2400,8 +2400,15 @@ func observedDeployStatus(open Deploy, app *appv1alpha1.App, timedOut bool) stri
 // suspendCancelReason is the cancel_reason of a rollout a user suspend ended.
 // The events feed gives it no reason code: it was not superseded (w5/m114).
 // A constant because the feed's SQL names it; it is the canceled_suspended
-// template's sentence (w4/591).
-const suspendCancelReason = "Canceled: the service was suspended"
+// template's sentence (w4/591), Render's since w1/232.
+const suspendCancelReason = "Canceled when the service was suspended"
+
+// supersededCancelSQL is the events feed's test for a deploy row d whose
+// cancel names a supersede: a cancel_reason that is neither empty (a user's
+// cancel) nor a suspend's, in its sentence or in the one before w1/232
+// (appv1alpha1.LegacyCanceledSuspendedReason, a row an older bex-api writes
+// while a rollout overlaps migration 0377).
+const supersededCancelSQL = `d.cancel_reason NOT IN ('', '` + suspendCancelReason + `', '` + appv1alpha1.LegacyCanceledSuspendedReason + `')`
 
 // suspendEndsRollout reports that a user suspend ended this open row's
 // rollout: the App is suspended (only the Suspend verb writes spec.suspended —

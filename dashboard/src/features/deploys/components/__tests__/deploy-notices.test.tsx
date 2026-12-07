@@ -328,6 +328,55 @@ describe("DeployNotices", () => {
     }
   });
 
+  // w1/232: Render's CancelReasonText reads "Canceled when the service was
+  // suspended", in the shape of "Canceled by you"; a row stored before reads
+  // "Canceled: the service was suspended" and parses as the same code.
+  it("words a suspend's cancel in Render's shape in every language, an old row included", async () => {
+    const words = {
+      en: "Canceled when the service was suspended",
+      de: "Abgebrochen, als der Service pausiert wurde",
+      es: "Cancelado cuando se suspendió el servicio",
+      ja: "サービスが一時停止されたときにキャンセル",
+      ko: "서비스가 일시 중지되었을 때 취소됨",
+      pt: "Cancelado quando o serviço foi suspenso",
+      ru: "Отменён при приостановке сервиса",
+      zh: "已在服务暂停时取消",
+    };
+    queryData.WorkspaceOverlappingDeployPolicy = {
+      workspace: { id: "tea-1", overlappingDeployPolicy: "override" },
+    };
+    try {
+      for (const [lang, sentence] of Object.entries(words)) {
+        await switchLanguage(lang);
+        for (const stored of [
+          "Canceled when the service was suspended",
+          "Canceled: the service was suspended",
+        ]) {
+          renderNotices(
+            deploy({
+              status: "canceled",
+              cancelReason: stored,
+              cancelReasonTemplate: {
+                code: "canceled_suspended",
+                params: {},
+                parts: [],
+                remainder: "",
+              },
+            }),
+          );
+          // The section's own name is in the viewer's language too.
+          const entries = within(screen.getByRole("region"))
+            .getAllByRole("listitem")
+            .map((li) => li.textContent);
+          expect(entries, `${lang} ${stored}`).toEqual([sentence]);
+          cleanup();
+        }
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
   // w4/m112: a rollout gated on a failing health check used to show a bare
   // "In Progress" for the full 900s budget.
   it("names the health check a rollout waits on, and what the operator found", () => {

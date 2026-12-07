@@ -205,7 +205,7 @@ describe("deployNotices", () => {
     ]);
     const suspended = deploy({
       status: "canceled",
-      cancelReason: "Canceled: the service was suspended",
+      cancelReason: "Canceled when the service was suspended",
       cancelReasonTemplate: { ...supersede, code: "canceled_suspended" },
     });
     expect(deployNotices(suspended, { policy: "override" })).toEqual([

@@ -4863,7 +4863,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	// persists the intent and spec and writes the pending-source hold, like
 	// every other release-rolling writer since m234, instead of stamping a
 	// release and filing a deploy row the reconciler would only close as
-	// canceled ("Canceled: the service was suspended"). Resume keeps the
+	// canceled ("Canceled when the service was suspended"). Resume keeps the
 	// prior release serving; the next deploy rolls the saved change (w4/366).
 	suspendedHold := deploySpecChanged && existing.Spec.Suspended
 	// Behind a deploy the operator has not adopted yet, the sync's release

@@ -88,3 +88,21 @@ func TestALowerCaseHealthCheckStallStoredBeforeStillReadsAsItsCode(t *testing.T)
 		t.Errorf("an unrelated sentence parsed as %q", code)
 	}
 }
+
+// A suspend's cancel reads Render's CancelReasonText (w1/232), and a row
+// stored before, "Canceled: the service was suspended", still reads as the
+// same code, so a past deploy keeps the sentence in every language.
+func TestASuspendCancelReadsRendersSentenceAndTheOldOneStillParses(t *testing.T) {
+	if got := FormatDeployReason(DeployReasonCanceledSuspended); got != "Canceled when the service was suspended" {
+		t.Errorf("canceled_suspended reads %q", got)
+	}
+	for _, stored := range []string{FormatDeployReason(DeployReasonCanceledSuspended), LegacyCanceledSuspendedReason} {
+		if code, params, ok := ParseDeployReason(stored); !ok || code != DeployReasonCanceledSuspended || len(params) != 0 {
+			t.Errorf("ParseDeployReason(%q) = %q %v %v, want %q", stored, code, params, ok, DeployReasonCanceledSuspended)
+		}
+	}
+	// Only the whole old sentence is read that way.
+	if code, _, ok := ParseDeployReason(LegacyCanceledSuspendedReason + " twice"); ok {
+		t.Errorf("an extended sentence parsed as %q", code)
+	}
+}
