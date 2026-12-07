@@ -426,6 +426,11 @@ function DnsRecordFields({ domain }: { domain: CustomDomainView }) {
           ))}
         </>
       ) : null}
+      {/* Render's DNS guides all tell tenants to remove existing AAAA records
+          (w6/237), as the bex-domains CLI skill does. */}
+      <p className="text-muted-foreground text-sm">
+        {t("services.domainDnsAaaaHint")}
+      </p>
       {/* The CAA values bex's two CAs need (w21/m618), as Render's page and
           the bex-domains CLI skill give them. */}
       <p className="text-muted-foreground text-sm">

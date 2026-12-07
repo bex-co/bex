@@ -2326,6 +2326,12 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "A-record fallback under an apex domain's DNS instructions, shown with the one committed edge address, bex's load balancer IP, as Render's DNS pages name 216.24.57.1 (w4/740)",
   },
+  "services.domainDnsAaaaHint": {
+    message:
+      "トラフィックと証明書の検証が bex に届くよう、ドメインに設定されている既存の AAAA（IPv6）レコードを削除してください。",
+    description:
+      "Under every custom domain's DNS records: Render's DNS guides tell tenants to remove existing AAAA records (w6/237; the bex-domains CLI skill says the same)",
+  },
   "services.domainDnsCaaHint": {
     message:
       "ドメインに CAA レコードがある場合は、bex の認証局である Let's Encrypt（letsencrypt.org）と Google Trust Services（pki.goog）のレコードを追加してください。ワイルドカードドメインには、それぞれの issuewild レコードも必要です。",

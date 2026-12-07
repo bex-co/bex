@@ -2269,6 +2269,12 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "A-record fallback under an apex domain's DNS instructions, shown with the one committed edge address, bex's load balancer IP, as Render's DNS pages name 216.24.57.1 (w4/740)",
   },
+  "services.domainDnsAaaaHint": {
+    message:
+      "请删除域名下所有现有的 AAAA（IPv6）记录，以确保流量和证书验证能够到达 bex。",
+    description:
+      "Under every custom domain's DNS records: Render's DNS guides tell tenants to remove existing AAAA records (w6/237; the bex-domains CLI skill says the same)",
+  },
   "services.domainDnsCaaHint": {
     message:
       "如果你的域名配置了 CAA 记录，请为 bex 的证书颁发机构添加记录：Let's Encrypt（letsencrypt.org）和 Google Trust Services（pki.goog）。通配符域名还需要为每个机构各添加一条 issuewild 记录。",

@@ -2328,6 +2328,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "A-record fallback under an apex domain's DNS instructions, shown with the one committed edge address, bex's load balancer IP, as Render's DNS pages name 216.24.57.1 (w4/740)",
   },
+  "services.domainDnsAaaaHint": {
+    message:
+      "Remove any existing AAAA (IPv6) records for your domain so traffic and certificate validation reach bex.",
+    description:
+      "Under every custom domain's DNS records: Render's DNS guides tell tenants to remove existing AAAA records (w6/237; the bex-domains CLI skill says the same)",
+  },
   "services.domainDnsCaaHint": {
     message:
       "If your domain has CAA records, add records for bex's certificate authorities: Let's Encrypt (letsencrypt.org) and Google Trust Services (pki.goog). A wildcard domain also needs an issuewild record for each.",

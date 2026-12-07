@@ -358,6 +358,32 @@ describe("CustomDomainsSection", () => {
     ).not.toBeInTheDocument();
   });
 
+  // w6/237: Render's DNS guides tell tenants to remove existing AAAA records
+  // for every domain kind (subdomain, apex, wildcard), and the post-add dialog
+  // shares DnsRecordFields with the per-row panel.
+  it.each([
+    ["subdomain", pendingDomain],
+    ["apex", { ...apexDomain, edgeAddresses: ["203.0.113.10"] }],
+    [
+      "wildcard",
+      {
+        ...pendingDomain,
+        name: "*.example.com",
+        dnsRecord: { type: "CNAME", name: "*", value: "web.onbex.co" },
+        challengeRecord: {
+          type: "CNAME",
+          name: "_acme-challenge",
+          value: "web.verify.onbex.co",
+        },
+      },
+    ],
+  ])("tells the user to remove existing AAAA records for %s domains", (_, domain) => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
+    render(<CustomDomainsSection serviceId="web" />);
+    const hint = screen.getByText(/Remove any existing AAAA \(IPv6\) records/);
+    expect(hint).toBeInTheDocument();
+  });
+
   // w21/m618: the CAA values both of bex's CAs need, as Render's
   // custom-domains page and the bex-domains CLI skill give them.
   it("names the CAA values for both certificate authorities", () => {
@@ -498,6 +524,9 @@ describe("CustomDomainsSection", () => {
       await within(dialog).findByText("Domain added — set up DNS"),
     ).toBeInTheDocument();
     expect(within(dialog).getByText("web.onbex.co")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Remove any existing AAAA \(IPv6\) records/),
+    ).toBeInTheDocument();
     expect(dialog.textContent).not.toContain("_bex-challenge");
     expect(dialog.textContent).not.toContain("TXT");
   });
