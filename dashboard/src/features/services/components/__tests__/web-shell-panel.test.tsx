@@ -678,6 +678,48 @@ describe("WebShellPanel before the first release goes live (w1/201)", () => {
   });
 });
 
+// w1/235, docs/render-artifacts/shell-page.md § Maximize: Render's divider
+// (`border-t`, `mt-3`) between the picker's row and the terminal, in the page.
+describe("WebShellPanel's divider", () => {
+  // The panel's stack: the picker's row, the divider, then the terminal's
+  // place, 12 px apart.
+  const stack = () => [
+    ...document
+      .querySelector("[data-shell-box], [data-testid='terminal-target']")!
+      .closest(".space-y-3")!.children,
+  ];
+
+  it("sits between the picker's row and the terminal, and stays behind the overlay", async () => {
+    render(<Panel />);
+    const [row, divider, place] = stack();
+    expect(row).toContainElement(picker());
+    expect(divider).toHaveAttribute("data-slot", "separator");
+    expect(divider).toHaveAttribute("data-orientation", "horizontal");
+    expect(divider).toBeEmptyDOMElement();
+    expect(place).toContainElement(screen.getByTestId("terminal-target"));
+
+    // Maximized, Render draws no divider: the row and it stay in the page.
+    await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+    const overlay = document.querySelector("[data-shell-overlay]")!;
+    expect(overlay).toContainElement(screen.getByTestId("terminal-target"));
+    expect(overlay.querySelector('[data-slot="separator"]')).toBeNull();
+    expect(stack()[1]).toBe(divider);
+  });
+
+  it.each([
+    ["while the decision is awaited", checking],
+    ["over a refusal", adminOnly],
+  ])("keeps its place %s, so nothing moves", (_, shell) => {
+    render(<Panel shell={shell} />);
+    const [row, divider, place] = stack();
+    expect(row).toHaveClass("h-8");
+    expect(divider).toHaveAttribute("data-slot", "separator");
+    expect(place).toContainElement(
+      document.querySelector<HTMLElement>('[data-shell-box="page"]'),
+    );
+  });
+});
+
 // w1/m763, docs/render-artifacts/shell-page.md § Size and Maximize: Render's
 // Maximize, at the right end of the picker's row.
 describe("WebShellPanel's Maximize", () => {

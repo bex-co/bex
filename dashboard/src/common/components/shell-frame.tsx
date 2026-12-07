@@ -12,11 +12,11 @@ import { cn } from "@/common/lib/utils/utils";
 
 // What the box draws until it is measured (the server render): Render's rule
 // in CSS, with the top and the gap under it that the page has under the
-// header's one-line bar (w1/198), measured at 1440, 800 and 390 px. Below
-// 1024 px, or on a touch screen, the instance row and the Minimize row are
-// 44 px tall.
+// header's one-line bar (w1/198) and the divider (w1/235), measured at 1440,
+// 800 and 390 px. Below 1024 px, or on a touch screen, the instance row and
+// the Minimize row are 44 px tall.
 const ESTIMATE_CLASS: Record<ShellBoxSize, string> = {
-  page: "h-[max(300px,calc(100dvh-322px))] sm:max-lg:h-[max(300px,calc(100dvh-334px))] sm:pointer-coarse:h-[max(300px,calc(100dvh-334px))] max-sm:h-[max(300px,calc(100dvh-346px))]",
+  page: "h-[max(300px,calc(100dvh-335px))] sm:max-lg:h-[max(300px,calc(100dvh-347px))] sm:pointer-coarse:h-[max(300px,calc(100dvh-347px))] max-sm:h-[max(300px,calc(100dvh-359px))]",
   maximized:
     "h-[max(300px,calc(100dvh-76px))] max-lg:h-[max(300px,calc(100dvh-88px))] pointer-coarse:h-[max(300px,calc(100dvh-88px))]",
   sample: "h-[300px]",

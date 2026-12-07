@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
+import { Separator } from "@/common/components/ui/separator";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { instanceSlug } from "@/common/lib/instance-slug";
@@ -41,8 +42,9 @@ import type { ShellInstance } from "@/features/services/hooks/use-shell-instance
  * with a bar for the reason (w1/201).
  *
  * Render's Maximize sits at the right end of the picker's row (w1/m763),
- * disabled until the terminal opens. It puts the box over the whole window,
- * where Minimize, or an Escape the terminal did not take, brings it back.
+ * over Render's divider (w1/235), disabled until the terminal opens. It puts
+ * the box over the whole window, where Minimize, or an Escape the terminal
+ * did not take, brings it back.
  * xterm.js stops the keys it handles, so an Escape typed into the terminal
  * goes to the shell. It is not drawn where no terminal can open: a refusal,
  * or a ticket mint that was refused.
@@ -119,6 +121,9 @@ export function WebShellPanel({
           />
         ) : null}
       </div>
+      {/* Render's divider (w1/235). Maximized, it stays behind the overlay
+          with the row, as Render's maximized Shell draws none. */}
+      <Separator />
       <ShellOverlay
         maximized={shown}
         minimize={

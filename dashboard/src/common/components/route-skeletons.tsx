@@ -111,6 +111,7 @@ import {
   KeyValuePolicyPreview,
 } from "@/common/components/datastore-overview-previews";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
+import { Separator } from "@/common/components/ui/separator";
 import { formatDateLong } from "@/common/lib/format";
 import { MaximizeButton } from "@/common/components/maximize-button";
 import {
@@ -4127,9 +4128,9 @@ export function ServiceShellSkeleton({
  * Web Shell card opens with the page's own header and Render's placeholder
  * bar for its line (w1/198), as the page does until the shell decision and
  * the caller's SSH keys answer. The terminal's box is measured by the page's
- * rule, beside a disabled Maximize, or over the whole window under a disabled
- * Minimize (w1/m763), and shows Render's starting spinner, whose clock the
- * page's carries on (w1/203). Before the service's first release goes live,
+ * rule, under a disabled Maximize and Render's divider (w1/235), or over the
+ * whole window under a disabled Minimize (w1/m763), and shows Render's
+ * starting spinner, whose clock the page's carries on (w1/203). Before the service's first release goes live,
  * the shell decision can only refuse, so the card is the page's refused one,
  * in the page whatever the URL's `mode`: the line's sentence, the empty
  * picker row and the refusal's box (w1/201).
@@ -4225,6 +4226,7 @@ export function ServiceShellCardsSkeleton({
                 />
               )}
             </div>
+            <Separator />
             {/* The terminal's box as it starts, with Render's spinner and
                 "Connecting…" at its first cell and no status bar, as the
                 page draws it until the shell writes (w1/203). */}

@@ -1565,6 +1565,10 @@ describe("service shell frame (w3/124)", () => {
     expect(maximize).toBeDisabled();
     expect(maximize.parentElement).toBe(picker.parentElement);
     expect(maximize).toHaveClass("ml-auto");
+    // Render's divider under the row, above the box (w1/235).
+    const divider = picker.parentElement!.nextElementSibling!;
+    expect(divider).toHaveAttribute("data-slot", "separator");
+    expect(divider).toHaveAttribute("data-orientation", "horizontal");
     // The terminal's box as it starts, Render's spinner and "Connecting…" at
     // its first cell and no status bar (w1/203), in the page's own box
     // (w1/m692), measured as the page's is, in a card marked for it

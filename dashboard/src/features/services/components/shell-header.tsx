@@ -23,7 +23,9 @@ export function ShellHeader({ children }: { children: ReactNode }) {
         <Terminal className="size-4" />
         {t("services.shellWebTitle")}
       </CardTitle>
-      <CardDescription>{children}</CardDescription>
+      {/* `min-w-0`: the header's grid column never grows past the card to
+          fit the command, which scrolls inside itself on a phone instead. */}
+      <CardDescription className="min-w-0">{children}</CardDescription>
     </CardHeader>
   );
 }

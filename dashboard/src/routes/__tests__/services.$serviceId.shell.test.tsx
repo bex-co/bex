@@ -231,6 +231,9 @@ describe("service Shell page", () => {
     expect(
       within(line).getByRole("button", { name: "Copy SSH command" }),
     ).toBeInTheDocument();
+    // The line may shrink below the command's width, so the header keeps to
+    // the card on a phone and the command scrolls inside itself (w1/235).
+    expect(line).toHaveClass("min-w-0");
     const terminal = screen.getByTestId("web-shell-terminal");
     expect(terminal).toHaveTextContent("srv-example");
     expect(heading.compareDocumentPosition(line)).toBe(
