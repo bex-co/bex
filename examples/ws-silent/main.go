@@ -12,7 +12,9 @@
 // Server endpoints:
 //
 //	GET /ws           WebSocket; silent by default, ?mode=send sends every
-//	                  ?every= (default 10s) — the server-sending control
+//	                  ?every= (default 10s, at least 10ms) — the
+//	                  server-sending control. A client frame may be at most
+//	                  64 KiB, and at most 64 connections are served at once.
 //	GET /stats        JSON counters since start (application and control
 //	                  frames are counted separately)
 //	GET /             one-line description (a plain HTTP probe)
@@ -65,7 +67,23 @@ func (s *stats) snapshot(started time.Time) map[string]any {
 
 var upgrader = websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 
+// The fixture runs on a public URL while a live check measures it, so one
+// request must not be able to turn it into a flood or kill it mid-measurement.
+const (
+	// minEvery caps one sending connection at 100 frames a second. It sits far
+	// below the 1s, 30s and 60s intervals the live procedure uses. A smaller
+	// value is rejected rather than clamped: a clamped control would quietly
+	// measure a different interval than the caller asked for.
+	minEvery = 10 * time.Millisecond
+	// maxFrameBytes bounds one client message; the bundled client sends
+	// "client N". gorilla closes a larger message with 1009 (message too big).
+	maxFrameBytes = 64 << 10
+	// maxConns bounds concurrent WebSockets; a live run opens one per service.
+	maxConns = 64
+)
+
 func newServer(st *stats, started time.Time) http.Handler {
+	var inFlight atomic.Int64
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintln(w, "ws-silent: GET /ws (silent; ?mode=send for the server-sending control), GET /stats")
@@ -82,14 +100,25 @@ func newServer(st *stats, started time.Time) http.Handler {
 				http.Error(w, "every must be a positive duration", http.StatusBadRequest)
 				return
 			}
+			if d < minEvery {
+				http.Error(w, fmt.Sprintf("every must be at least %s", minEvery), http.StatusBadRequest)
+				return
+			}
 			every = d
 		}
 		sending := r.URL.Query().Get("mode") == "send"
+		if inFlight.Add(1) > maxConns {
+			inFlight.Add(-1)
+			http.Error(w, "too many connections", http.StatusServiceUnavailable)
+			return
+		}
+		defer inFlight.Add(-1)
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer conn.Close()
+		conn.SetReadLimit(maxFrameBytes)
 		st.Connections.Add(1)
 		conn.SetPingHandler(func(data string) error {
 			st.ClientPings.Add(1)
@@ -115,6 +144,10 @@ func newServer(st *stats, started time.Time) http.Handler {
 			}()
 		}
 		defer close(done)
+		// Deliberately no read deadline and no server ping. The silent subject
+		// must write nothing, so the server cannot ping, and the server-sending
+		// control's client sends nothing for the whole 35-minute run. A read
+		// deadline would end exactly the connections this fixture exists to hold.
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
 				return
@@ -183,5 +216,10 @@ func main() {
 	}
 	started := time.Now()
 	log.Printf("ws-silent listening on :%s", port)
-	log.Fatal(http.ListenAndServe(":"+port, newServer(&stats{}, started)))
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           newServer(&stats{}, started),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
 }

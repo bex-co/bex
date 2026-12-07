@@ -10,6 +10,8 @@ An echo server cannot answer that. Every client frame produces a server frame, s
 | **server-sending control** | connect to `/ws?mode=send&every=30s` with `-every 0` (the client listens only) | the server sends `server tick` on its own schedule |
 | **idle control** | deploy it and connect nothing | none |
 
+Limits, so that one request cannot flood the fixture or kill it in the middle of a measurement: `every` must be at least `10ms` (smaller values answer `400`), a client message may be at most 64 KiB (a larger one closes the connection with `1009`), and at most 64 WebSockets are served at once (the next one gets `503`). There is deliberately no read deadline, so the 35–40 minute idle-window runs behave as before.
+
 `GET /stats` reports counters since the process started: `connections`, `clientMessages`, `serverMessages`, `clientPings`, `serverPongs`, `lastClientMessage`. Control frames are counted apart from application frames. A pong the server sends in reply to a client ping is server→client traffic, and it shows up in `serverPongs` instead of hiding inside a "silent" result. The bundled client never pings.
 
 ## Run it locally
