@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # rt-pre-pr-check.sh — fast deterministic pre-PR gate for rt-* routine runs.
-# Catches low-signal diffs (ledger-only PRs) and formatting/lint issues locally
+# Catches retired routine ledger.md additions/edits and formatting/lint issues locally
 # before pushing a branch or opening a draft PR, avoiding avoidable CI rounds.
 # Modules are discovered dynamically from nearest go.mod / package.json files so
 # newly added modules need no edits here.
@@ -70,16 +70,18 @@ if [ -z "$changed" ]; then
   exit 1
 fi
 
-non_ledger=""
+retired_ledgers=()
 while IFS= read -r path; do
   case "$path" in
-    .claude/skills/*/ledger.md | .agents/skills/*/ledger.md | */rt-shared/ledger.md) ;;
-    *) non_ledger="${non_ledger}${path}"$'\n' ;;
+    .claude/skills/*/ledger.md | .agents/skills/*/ledger.md | */rt-shared/ledger.md)
+      retired_ledgers+=("$path")
+      ;;
   esac
 done <<<"$changed"
 
-if [ -z "$non_ledger" ]; then
-  echo "rt-pre-pr-check: FAIL — diff modifies only routine ledger.md files. Never commit or open a PR for ledger-only updates (even Deferred entries)." >&2
+if [ "${#retired_ledgers[@]}" -gt 0 ]; then
+  echo "rt-pre-pr-check: FAIL — routine ledger.md files are retired (use git history instead). Remove additions/edits to:" >&2
+  printf '  %s\n' "${retired_ledgers[@]}" >&2
   exit 1
 fi
 

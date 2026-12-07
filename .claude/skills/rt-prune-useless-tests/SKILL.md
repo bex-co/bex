@@ -13,7 +13,7 @@ Informed by [OpenClaw's test-audit skill](https://github.com/openclaw/openclaw/b
 
 ## Routine ground rules
 
-Follow the shared contract in [`../../rt-shared-contract.md`](../../rt-shared-contract.md) (execution, tidy-routine value bar, batch cleanup & ≤15-line minimum threshold, **never opening ledger-only PRs**, board isolation, freshness check, `scripts/rt-pre-pr-check.sh` pre-PR fast gate, and report format).
+Follow the shared contract in [`../../rt-shared-contract.md`](../../rt-shared-contract.md) (execution, tidy-routine value bar, batch cleanup & ≤15-line minimum threshold, git-history deduplication with no `ledger.md`, board isolation, freshness check, `scripts/rt-pre-pr-check.sh` pre-PR fast gate, and report format).
 
 - **Scope:** parse `$ARGUMENTS` per Phase 1. Stay within that scope; do not turn a test audit into a general production refactor.
 - **Batching:** sweep the target scope completely and land all confirmed test deletions/strengthenings in one batched change; do not open a PR to prune a single ≤15-line file unless it also strengthens a missing behavioral contract.
