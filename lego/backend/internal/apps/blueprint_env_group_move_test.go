@@ -18,8 +18,12 @@ package apps
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -82,9 +86,18 @@ func splitPlacement(svcEnv, groupEnv string) string {
 	return b.String()
 }
 
-func strandTestStack(t *testing.T) (*Service, context.Context) {
+// linkedStack is web in shop/staging, linked to cfg in shop/staging.
+type linkedStack struct {
+	svc    *Service
+	ctx    context.Context
+	base   client.Client
+	groups *fakeEnvGroups
+	store  *blueprintGroupingTestStore
+}
+
+func newLinkedStack(t *testing.T) linkedStack {
 	t.Helper()
-	svc, base, _, ctx, _ := groupingStackService(t)
+	svc, base, _, ctx, st := groupingStackService(t)
 	groups := newFakeEnvGroups()
 	svc.EnvGroups = groups
 	svc.EnvGroupPlacements = func(context.Context) (map[string]string, error) { return groups.environments, nil }
@@ -99,7 +112,173 @@ func strandTestStack(t *testing.T) (*Service, context.Context) {
 	if err := base.Update(ctx, app); err != nil {
 		t.Fatalf("stage the stored link: %v", err)
 	}
-	return svc, ctx
+	return linkedStack{svc: svc, ctx: ctx, base: base, groups: groups, store: st}
+}
+
+func strandTestStack(t *testing.T) (*Service, context.Context) {
+	t.Helper()
+	f := newLinkedStack(t)
+	return f.svc, f.ctx
+}
+
+// environmentID is the id of the fixture's environment named name.
+func (f linkedStack) environmentID(t *testing.T, name string) string {
+	t.Helper()
+	for _, e := range f.store.environments {
+		if e.Name == name {
+			return e.ID
+		}
+	}
+	t.Fatalf("fixture has no environment %q", name)
+	return ""
+}
+
+// applyOnly runs a sync's apply without the plan that precedes it, so a test
+// reaches the apply's own guard.
+func (f linkedStack) applyOnly(t *testing.T, manifest string) error {
+	t.Helper()
+	req := DeployRequest{OwnerID: "tea-a", Manifest: manifest}
+	st, _, err := compileStack(req)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	ctx := core.WithWorkspace(f.ctx, "tea-a")
+	_, err = f.svc.deployParsedStack(ctx, req, st, f.svc.newWorkspaceSnapshot(ctx))
+	return err
+}
+
+// webMovedAway places web in shop/production or, with ungrouped, in no
+// environment, linked to cfg unless unlinked, and declares cfg as groups
+// says: nested under staging, where it is, at the top level, or not at all.
+func webMovedAway(ungrouped bool, groups string, unlinked ...bool) string {
+	web := `
+  - name: web
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter`
+	if len(unlinked) == 0 || !unlinked[0] {
+		web += `
+    envVars:
+      - {fromGroup: cfg}`
+	}
+	nest := func(s string) string { return strings.ReplaceAll(s, "\n", "\n        ") }
+	var staging, production, top, rest string
+	switch groups {
+	case "staging":
+		staging = "\n        envVarGroups:" + nest(`
+  - name: cfg
+    envVars:
+      - {key: LOG_LEVEL, value: info}`)
+	case "top":
+		top = movedGroup
+	}
+	if ungrouped {
+		rest = "ungrouped:\n  services:" + strings.ReplaceAll(web, "\n", "\n  ") + "\n"
+	} else {
+		production = "\n        services:" + nest(web)
+	}
+	return top + "projects:\n  - name: shop\n    environments:\n      - name: staging" + staging +
+		"\n      - name: production" + production + "\n" + rest
+}
+
+// A sync that moves a service out of its environment while an env group
+// there links it, and leaves the group there, is refused as Render's server
+// refuses every move of such a service (w1/191), a refusal Render's dashboard
+// lists among a Blueprint sync action's errors (w1/248). The plan refuses it,
+// located on the service, with the apply's code; so does the apply.
+func TestValidateBlueprintRefusesServiceMoveLeavingItsLinkedGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ungrouped bool
+		groups    string
+	}{
+		{"the group declared where it is", false, "staging"},
+		{"the group declared at the top level", false, "top"},
+		{"the group not in the file", false, ""},
+		{"the service ungrouped", true, "staging"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLinkedStack(t)
+			manifest := webMovedAway(tc.ungrouped, tc.groups)
+			v, err := f.svc.ValidateBlueprint(f.ctx, "tea-a", manifest, "")
+			if err != nil {
+				t.Fatalf("validate: %v", err)
+			}
+			if v.Valid || len(v.Errors) != 1 {
+				t.Fatalf("validate = valid=%v errors=%+v, want one refusal", v.Valid, v.Errors)
+			}
+			got := v.Errors[0]
+			if got.Code != core.CodeServiceMoveLinkedEnvGroups || !strings.Contains(derefPath(got.Path), "services[0]") {
+				t.Fatalf("refusal = %+v at %v, want %s located on the service", got, derefPath(got.Path), core.CodeServiceMoveLinkedEnvGroups)
+			}
+			if !strings.HasPrefix(got.Error, "cannot move service out of environment with linked env groups") ||
+				!strings.Contains(got.Error, `"cfg"`) || !strings.Contains(got.Error, "shop / staging") {
+				t.Fatalf("refusal says %q, want Render's words naming the group and where it stays", got.Error)
+			}
+
+			staging := f.environmentID(t, "staging")
+			err = f.applyOnly(t, manifest)
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != core.CodeServiceMoveLinkedEnvGroups {
+				t.Fatalf("apply = %v, want %s", err, core.CodeServiceMoveLinkedEnvGroups)
+			}
+			if ids, _ := coded.Params["envGroupIds"].([]string); !slices.Equal(ids, []string{"evg-cfg"}) {
+				t.Fatalf("apply refused with groups %v, want [evg-cfg]", coded.Params["envGroupIds"])
+			}
+			if app := getTenantApp(t, f.base, "tea-a", "web"); app.Labels[core.LabelEnvironment] != staging {
+				t.Fatalf("after the refusal web is in %q, want it still in staging (%s)", app.Labels[core.LabelEnvironment], staging)
+			}
+			for row, placement := range f.store.placements {
+				if placement[1] != staging {
+					t.Fatalf("after the refusal row %s is in %q, want nothing moved out of staging", row, placement[1])
+				}
+			}
+			if env := f.groups.environments["cfg"]; env != staging {
+				t.Fatalf("after the refusal cfg is in %q, want staging", env)
+			}
+		})
+	}
+}
+
+// What does not hold the service: a group the file moves along (a co-move,
+// which lands both), a group with no environment (it links any service), and
+// no link at all. Each plans the move and applies it.
+func TestServiceMoveWithoutAHoldingGroupIsPlannedAndApplied(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		manifest string
+		stage    func(t *testing.T, f linkedStack)
+	}{
+		{"the group moves along", splitPlacement("production", "production"), nil},
+		{"a workspace group", webMovedAway(false, ""), func(t *testing.T, f linkedStack) { f.groups.environments["cfg"] = "" }},
+		{"no link", webMovedAway(false, "staging", true), func(t *testing.T, f linkedStack) {
+			app := getTenantApp(t, f.base, "tea-a", "web")
+			app.Spec.EnvFromSecrets = nil
+			if err := f.base.Update(f.ctx, app); err != nil {
+				t.Fatalf("drop the stored link: %v", err)
+			}
+			f.groups.links = nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLinkedStack(t)
+			if tc.stage != nil {
+				tc.stage(t, f)
+			}
+			v, err := f.svc.ValidateBlueprint(f.ctx, "tea-a", tc.manifest, "")
+			if err != nil || !v.Valid {
+				t.Fatalf("validate = %+v err=%v, want the move planned", v.Errors, err)
+			}
+			if err := f.applyOnly(t, tc.manifest); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			production := f.environmentID(t, "production")
+			if app := getTenantApp(t, f.base, "tea-a", "web"); app.Labels[core.LabelEnvironment] != production {
+				t.Fatalf("after the sync web is in %q, want production (%s)", app.Labels[core.LabelEnvironment], production)
+			}
+		})
+	}
 }
 
 // strandRefusal validates manifest and returns its one refusal's message,
@@ -233,4 +412,11 @@ func TestValidateBlueprintGroupMoveWithoutLinksStillPlans(t *testing.T) {
 	if !strings.Contains(msg, "web") {
 		t.Fatalf("newly linked move refused with %q, want it to name the stranded service", msg)
 	}
+}
+
+func derefPath(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
 }

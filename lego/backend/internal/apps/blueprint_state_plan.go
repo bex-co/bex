@@ -559,6 +559,9 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 		if err := r.planMoves(ctx, &action, svc.grouping, svc.ungrouped, true, r.services[resource.Name].Labels); err != nil {
 			return BlueprintPlanAction{}, err
 		}
+		if err := r.refuseServiceMoveFromLinkedGroups(ctx, svc); err != nil {
+			return BlueprintPlanAction{}, err
+		}
 		if action.Operation == BlueprintPlanUpdate {
 			return action, nil
 		}
@@ -879,6 +882,109 @@ type storedServiceEnvironment interface {
 	StoredServiceEnvironment(ctx context.Context, app *appv1alpha1.App) (string, error)
 }
 
+// storedEnvironment is app's environment as the apply's guards judge it
+// (storedServiceEnvironment), "" for none.
+func (r *blueprintActionResolver) storedEnvironment(ctx context.Context, app *appv1alpha1.App) (string, error) {
+	if app == nil {
+		return "", nil
+	}
+	if se, ok := r.service.EnvGroups.(storedServiceEnvironment); ok {
+		return se.StoredServiceEnvironment(ctx, app)
+	}
+	return app.Labels[core.LabelEnvironment], nil
+}
+
+// refuseServiceMoveFromLinkedGroups refuses the plan of a service the file
+// moves out of its environment while an env group scoped there links it and
+// the file leaves the group there, as the apply refuses it
+// (linkedEnvGroupHold). Render's server refuses that move on every path
+// (w1/191), and its dashboard lists the refusal among the errors of a
+// Blueprint sync action (w1/248). A group the file moves out too is judged by
+// its own move (refuseStrandedEnvGroupMove). The links that hold are the
+// service's stored ones, each judged on the stored environments, as the apply
+// judges them: a link the file adds lands after the move. Without the group
+// placements the move is planned, and the apply still guards it.
+func (r *blueprintActionResolver) refuseServiceMoveFromLinkedGroups(ctx context.Context, svc parsedService) error {
+	live := r.services[svc.req.Name]
+	if live == nil || (svc.grouping == "" && !svc.ungrouped) || r.service == nil || r.service.EnvGroupPlacements == nil {
+		return nil
+	}
+	if _, scoped := r.service.Tenant(ctx); r.service.BlueprintGroups == nil || !scoped {
+		return nil
+	}
+	refs, _ := rollout.EffectiveGroupSecrets(live)
+	if len(refs) == 0 {
+		return nil
+	}
+	current, err := r.storedEnvironment(ctx, live)
+	if err != nil || current == "" {
+		return err
+	}
+	current = ids.EnvironmentStorageID(current)
+	placements, err := r.service.blueprintEnvironmentPlacements(ctx, r.snap, r.parsed.groupings)
+	if err != nil {
+		return err
+	}
+	from := envMoveToken("", false, placements.targets, current)
+	if envMoveToken(svc.grouping, svc.ungrouped, placements.targets, current) == from {
+		return nil
+	}
+	groups, err := r.liveEnvGroups(ctx)
+	if err != nil {
+		return err
+	}
+	groupEnvironments, err := r.service.EnvGroupPlacements(ctx)
+	if err != nil {
+		return err
+	}
+	// Where the file leaves each group it declares: one declared at the top
+	// level keeps its environment. A declared group with no live group of
+	// its name may be one renamed outside the file that a plan read without
+	// the Blueprint's claims cannot follow (w8/382), so a link to a group the
+	// file does not name is then left to the apply, which renames it back
+	// first.
+	leftIn := make(map[string]string, len(r.parsed.envGroups))
+	renamesUnknown := false
+	for _, group := range r.parsed.envGroups {
+		name := r.liveEnvGroupName(group.name)
+		if _, exists := groups[name]; !exists {
+			renamesUnknown = true
+		}
+		leftIn[name] = from
+		if group.grouping != "" {
+			leftIn[name] = envMoveToken(group.grouping, false, placements.targets, "")
+		}
+	}
+	var holding []string
+	for name, gid := range groups {
+		if ids.EnvironmentStorageID(groupEnvironments[name]) != current || !slices.Contains(refs, gid+"-env") {
+			continue
+		}
+		token, declared := leftIn[name]
+		if !declared && !renamesUnknown {
+			token = from // not in the file: it stays where it is
+		}
+		if token != from {
+			continue
+		}
+		holding = append(holding, strconv.Quote(name))
+	}
+	if len(holding) == 0 {
+		return nil
+	}
+	slices.Sort(holding)
+	noun, verb, pronoun := "env group", "stays", "it"
+	if len(holding) > 1 {
+		noun, verb, pronoun = "env groups", "stay", "them"
+	}
+	return blueprintResourceErrors{{kind: BlueprintResourceService, name: svc.req.Name, err: core.NewBadRequestError(
+		core.CodeServiceMoveLinkedEnvGroups,
+		fmt.Sprintf("cannot move service out of environment with linked env groups: the linked %s %s %s in %s; unlink %s from the service first",
+			noun, strings.Join(holding, ", "), verb, placements.envLabels[current], pronoun),
+		nil,
+	)}}
+}
+
 // refuseStrandedEnvGroupMove refuses the plan of a group whose move into its
 // declared grouping would strand a linked service or build-source carrier
 // outside it, as the apply's validateLinkedServiceEnvironments refuses it. A
@@ -913,15 +1019,6 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 			holding = append(holding, manifestName)
 		}
 	}
-	currentEnvOf := func(app *appv1alpha1.App) (string, error) {
-		if app == nil {
-			return "", nil
-		}
-		if se, ok := r.service.EnvGroups.(storedServiceEnvironment); ok {
-			return se.StoredServiceEnvironment(ctx, app)
-		}
-		return app.Labels[core.LabelEnvironment], nil
-	}
 	// The file's new fromGroup links land before the group moves.
 	for _, svc := range r.parsed.services {
 		if !slices.Contains(svc.groupLinks, name) {
@@ -930,7 +1027,7 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 		var current string
 		if live := r.services[svc.req.Name]; live != nil {
 			var err error
-			if current, err = currentEnvOf(live); err != nil {
+			if current, err = r.storedEnvironment(ctx, live); err != nil {
 				return err
 			}
 		}
@@ -948,7 +1045,7 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 			var current string
 			if live := carriers[b.name]; live != nil {
 				var err error
-				if current, err = currentEnvOf(live); err != nil {
+				if current, err = r.storedEnvironment(ctx, live); err != nil {
 					return err
 				}
 			}
@@ -967,7 +1064,7 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 			if !linked(live) {
 				continue
 			}
-			current, err := currentEnvOf(live)
+			current, err := r.storedEnvironment(ctx, live)
 			if err != nil {
 				return err
 			}
@@ -980,7 +1077,7 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 		if carriers, err := r.carrierApps(ctx); err == nil {
 			for carrierName, carrier := range carriers {
 				if linked(carrier) {
-					current, err := currentEnvOf(carrier)
+					current, err := r.storedEnvironment(ctx, carrier)
 					if err != nil {
 						return err
 					}

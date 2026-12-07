@@ -417,6 +417,60 @@ const groupedEnvGroupLeftBehind = `projects:
               - {key: LOG_LEVEL, value: info}
 `
 
+// groupedServiceLeftBehind moves web to production while shared stays in
+// staging, linked to it: the mirror of groupedEnvGroupLeftBehind.
+const groupedServiceLeftBehind = `projects:
+  - name: shop
+    environments:
+      - name: staging
+        envVarGroups:
+          - name: shared
+            envVars:
+              - {key: LOG_LEVEL, value: info}
+      - name: production
+        services:
+          - name: web
+            type: web
+            runtime: image
+            image: {url: nginx:1}
+            envVars:
+              - fromGroup: shared
+`
+
+// A sync that moves only the service out of the environment of a group that
+// links it is refused, as Render's server refuses that move (w1/248): the
+// plan fails with Render's words, the sync of it fails, and neither moves.
+// Over the real env-groups service, its links and placements.
+func TestASyncRefusesMovingAServiceAwayFromItsLinkedGroup(t *testing.T) {
+	svc, groups, gst, ctx, bpID := groupedBlueprint(t, groupedResources(groupedEnvGroupResources, "shop", "staging"))
+	original := onlyGroup(t, groups, ctx)
+	svc.GitFetcher = fakeBlueprintFetcher{contents: groupedServiceLeftBehind}
+
+	plan, err := svc.PlanBlueprint(ctx, bpID, "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const words = "cannot move service out of environment with linked env groups"
+	if plan.PlanningOutcome != PlanningFailed || len(plan.Notices) == 0 || !strings.Contains(plan.Notices[0].Message, words) {
+		t.Fatalf("plan = %+v, want Render's refusal of the move", plan)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, bpID, "tea-a", "", nil); err == nil {
+		t.Fatalf("sync of a refused plan succeeded, want Render's refusal of the move")
+	}
+	staging := groupEnvironment(t, gst, "staging")
+	if got := onlyGroup(t, groups, ctx); got.ID != original.ID || got.EnvironmentID != staging {
+		t.Fatalf("after the refusal the group is %s in %q, want %s in shop/staging", got.ID, got.EnvironmentID, original.ID)
+	}
+	if got := webGroupSecrets(t, svc, ctx); len(got) != 1 || got[0] != original.ID+"-env" {
+		t.Fatalf("after the refusal web links %v, want only %s", got, original.ID)
+	}
+	for row, placement := range gst.placements {
+		if ids.EnvironmentPublicID(placement[1]) != staging {
+			t.Fatalf("after the refusal row %s is in %q, want it still in shop/staging", row, placement[1])
+		}
+	}
+}
+
 // A renamed group moved out of a protected environment is refused like one
 // that kept its name: the gate reads the placement by the live name, so the
 // move is not mistaken for a create in the unprotected target. Until the gate

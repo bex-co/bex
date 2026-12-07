@@ -105,8 +105,9 @@ func (s *blueprintGroupingTestStore) CountWorkspaceGroupings(_ context.Context, 
 }
 
 // SetAppEnvironment writes a placement the row does not hold and returns the
-// move, as the PG store does (w9/093).
-func (s *blueprintGroupingTestStore) SetAppEnvironment(_ context.Context, appID, projectID, environmentID string, _ core.EnvironmentExitGuard) (*core.ServiceMove, error) {
+// move, as the PG store does (w9/093), after exit vets the environment the
+// row leaves (w4/m232).
+func (s *blueprintGroupingTestStore) SetAppEnvironment(_ context.Context, appID, projectID, environmentID string, exit core.EnvironmentExitGuard) (*core.ServiceMove, error) {
 	from, ok := s.placements[appID]
 	if !ok {
 		for _, row := range s.appCreates {
@@ -118,6 +119,11 @@ func (s *blueprintGroupingTestStore) SetAppEnvironment(_ context.Context, appID,
 	to := [2]string{projectID, environmentID}
 	if from == to {
 		return nil, nil
+	}
+	if from[1] != "" && from[1] != environmentID && exit != nil {
+		if err := exit(from[1]); err != nil {
+			return nil, err
+		}
 	}
 	if s.placements == nil {
 		s.placements = map[string][2]string{}

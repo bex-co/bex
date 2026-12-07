@@ -1136,6 +1136,9 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// refuses a sync the plan approved for its end state. Services and
 	// build-source carriers collect theirs below; the moves flush them.
 	moving := movingGroupNames(groupMoves)
+	// A service that leaves an environment is judged by where the sync
+	// leaves the groups that link it (linkedEnvGroupHold).
+	ctx = withBlueprintGroupMoves(ctx, groupMoves)
 	var groupLinks []deferredGroupLink
 	if len(st.buildSources) > 0 || st.linksBuildSources() {
 		if err := s.requireBlueprintExecution(ctx, req); err != nil {
@@ -1240,6 +1243,18 @@ type deferredGroupLink struct {
 	group   string                // env group name, as LinkEnvGroup reads it
 	service string                // manifest name, for errors
 	ref     string                // LinkEnvGroup target
+}
+
+// blueprintGroupMovesKey carries a sync's env group moves, name → target
+// environment, to each service's environment change, which runs before them.
+type blueprintGroupMovesKey struct{}
+
+func withBlueprintGroupMoves(ctx context.Context, moves []envGroupMove) context.Context {
+	targets := make(map[string]string, len(moves))
+	for _, m := range moves {
+		targets[m.name] = m.environmentID
+	}
+	return context.WithValue(ctx, blueprintGroupMovesKey{}, targets)
 }
 
 // movingGroupNames is the set of groups a sync moves, whose new links wait
@@ -5241,6 +5256,9 @@ func (s *Service) applyEnvironmentChange(ctx context.Context, existing *appv1alp
 	if err != nil {
 		return nil, err
 	}
+	if exit, err = s.linkedEnvGroupHold(ctx, existing, exit); err != nil {
+		return nil, err
+	}
 	if assignment.ID == "" {
 		delete(existing.Labels, core.LabelProject)
 		delete(existing.Labels, core.LabelEnvironment)
@@ -5275,6 +5293,60 @@ func (s *Service) applyEnvironmentChange(ctx context.Context, existing *appv1alp
 		return nil, err
 	}
 	return placementMove(fromProject, fromEnvironment, existing.Labels[core.LabelProject], existing.Labels[core.LabelEnvironment]), nil
+}
+
+// linkedEnvGroupHold extends exit with the rule Render's server applies to
+// every move of a service, a Blueprint sync's included (w1/191, w1/248): a
+// service does not leave an environment while an env group scoped to it links
+// the service. A group the sync moves out of that environment does not hold
+// it: the services move first, and the group's own move
+// (applyStackEnvGroupMoves) judges where they landed. Every read happens here,
+// so the store may call the guard inside its transaction.
+func (s *Service) linkedEnvGroupHold(ctx context.Context, a *appv1alpha1.App, exit core.EnvironmentExitGuard) (core.EnvironmentExitGuard, error) {
+	if s.EnvGroups == nil || s.EnvGroupPlacements == nil {
+		return exit, nil
+	}
+	linked, err := s.EnvGroups.LinkedGroupNames(ctx, a)
+	if err != nil || len(linked) == 0 {
+		return exit, err
+	}
+	placements, err := s.EnvGroupPlacements(ctx)
+	if err != nil {
+		return nil, err
+	}
+	moves, _ := ctx.Value(blueprintGroupMovesKey{}).(map[string]string)
+	held := map[string][]string{} // environment → the linked groups the sync leaves in it
+	for _, name := range linked {
+		env := id.EnvironmentStorageID(placements[name])
+		if to, moving := moves[name]; env == "" || (moving && id.EnvironmentStorageID(to) != env) {
+			continue
+		}
+		held[env] = append(held[env], name)
+	}
+	if len(held) == 0 {
+		return exit, nil
+	}
+	groupIDs, err := s.EnvGroups.GroupIDsByName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	serviceID := core.AppPublicID(a)
+	return func(left ...string) error {
+		if err := exit(left...); err != nil {
+			return err
+		}
+		var holding []string
+		for _, env := range left {
+			for _, name := range held[id.EnvironmentStorageID(env)] {
+				holding = append(holding, groupIDs[name])
+			}
+		}
+		if len(holding) == 0 {
+			return nil
+		}
+		slices.Sort(holding)
+		return core.NewServiceMoveLinkedEnvGroupsError([]string{serviceID}, holding)
+	}, nil
 }
 
 // placementMove is the move from one label placement to another, nil
