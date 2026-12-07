@@ -443,10 +443,14 @@ func (m *memStore) ListDesiredApps(context.Context) ([]DesiredApp, error) {
 				break
 			}
 		}
+		claimed := map[string]bool{}
 		var hosts []Domain
 		for _, dom := range m.domains {
-			if dom.AppID == a.ID && dom.ClaimState == "verified" {
-				hosts = append(hosts, dom)
+			if dom.AppID == a.ID {
+				claimed[dom.Host] = true
+				if dom.ClaimState == "verified" {
+					hosts = append(hosts, dom)
+				}
 			}
 		}
 		slices.SortFunc(hosts, func(x, y Domain) int {
@@ -464,7 +468,7 @@ func (m *memStore) ListDesiredApps(context.Context) ([]DesiredApp, error) {
 			} else {
 				d.Hosts = append(d.Hosts, dom.Host)
 			}
-			if dom.RedirectForName != "" {
+			if dom.RedirectForName != "" && dom.RedirectForName != dom.Host && claimed[dom.RedirectForName] {
 				if d.HostRedirects == nil {
 					d.HostRedirects = map[string]string{}
 				}

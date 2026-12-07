@@ -479,6 +479,19 @@ func configuredPortMode(spec appv1alpha1.AppSpec) string {
 	}
 }
 
+// hasDirectCustomHost reports whether spec has at least one custom domain that
+// serves the app directly (not solely a www<->apex redirect source).
+func hasDirectCustomHost(spec appv1alpha1.AppSpec) bool {
+	isDirect := func(h string) bool {
+		if h == "" {
+			return false
+		}
+		target := spec.HostRedirects[h]
+		return target == "" || target == h
+	}
+	return isDirect(spec.Host) || slices.ContainsFunc(spec.Hosts, isDirect)
+}
+
 func (s *Service) checkSubdomainPolicy(ctx context.Context, a *appv1alpha1.App, policy string) (string, error) {
 	normalized, err := normalizeSubdomainPolicy(policy)
 	if err != nil {
@@ -494,7 +507,7 @@ func (s *Service) checkSubdomainPolicy(ctx context.Context, a *appv1alpha1.App, 
 		return "", errSubdomainPolicyNotApplicable(effectiveType(a.Spec.Type))
 	}
 	if normalized == appv1alpha1.SubdomainPolicyDisabled {
-		if a.Spec.Host == "" && len(a.Spec.Hosts) == 0 {
+		if !hasDirectCustomHost(a.Spec) {
 			return "", s.noVerifiedDomainError(ctx, a)
 		}
 	}

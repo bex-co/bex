@@ -28,11 +28,14 @@ export function PlatformSubdomainRow({
   renderSubdomainPolicy: string | null | undefined;
   /**
    * The service's custom domains, when the caller has them. The server keeps
-   * the platform subdomain on until one of them is verified (a pending domain
-   * never serves), so the switch explains that up front instead of a refusal
-   * toast after the click (w4/142). Absent => no pre-check.
+   * the platform subdomain on until at least one directly-serving custom domain
+   * is verified (a pending domain never serves, and a redirecting sibling only
+   * redirects to its canonical target), so the switch explains that up front
+   * instead of a refusal toast after the click (w4/142, w22/m829). Absent =>
+   * no pre-check.
    */
-  domains?: Pick<CustomDomainView, "name" | "dnsVerified">[];
+  domains?: (Pick<CustomDomainView, "name" | "dnsVerified"> &
+    Partial<Pick<CustomDomainView, "redirectForName">>)[];
   withHeading?: boolean;
 }) {
   const { t } = useTranslations();
@@ -42,7 +45,9 @@ export function PlatformSubdomainRow({
   const enabled = (renderSubdomainPolicy ?? "enabled") === "enabled";
   const pending = (domains ?? []).filter((d) => !d.dnsVerified);
   const cannotDisable =
-    enabled && !!domains && !domains.some((d) => d.dnsVerified);
+    enabled &&
+    !!domains &&
+    !domains.some((d) => d.dnsVerified && !d.redirectForName);
   const disableHint = !cannotDisable
     ? null
     : pending.length > 0

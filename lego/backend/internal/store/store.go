@@ -2291,16 +2291,19 @@ func (s *PGStore) ListDesiredApps(ctx context.Context) ([]DesiredApp, error) {
 		return nil, err
 	}
 	// Attach the primary domain to PrimaryHost (projection's spec.host), keep
-	// non-primary domains in Hosts, and carry redirect metadata for either kind.
+	// non-primary domains in Hosts, and carry redirect metadata for verified
+	// redirecting siblings whose canonical target claim exists on the App (even
+	// while that target is still pending DNS verification), matching
+	// applyVerifiedDomainClaims.
 	drows, err := s.Pool.Query(ctx,
-		`SELECT d.app_id, d.host, d.is_primary, COALESCE(d.redirect_for_name, '')
+		`SELECT d.app_id, d.host, d.is_primary,
+		        CASE WHEN d.redirect_for_name IS NOT NULL AND d.redirect_for_name <> '' AND d.redirect_for_name <> d.host AND EXISTS (
+		            SELECT 1 FROM domains target
+		            WHERE target.app_id = d.app_id
+		              AND target.host = d.redirect_for_name)
+		        THEN d.redirect_for_name ELSE '' END
 		 FROM domains d
 		 WHERE d.claim_state = 'verified'
-		   AND (d.redirect_for_name IS NULL OR EXISTS (
-		       SELECT 1 FROM domains target
-		       WHERE target.app_id = d.app_id
-		         AND target.host = d.redirect_for_name
-		         AND target.claim_state = 'verified'))
 		 ORDER BY d.is_primary DESC, d.created_at`)
 	if err != nil {
 		return nil, err

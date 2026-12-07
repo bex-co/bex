@@ -2956,3 +2956,59 @@ func TestClaimDeclarationsDropTheOwnPlatformHost(t *testing.T) {
 		t.Fatalf("claimDeclarations = %+v, want only www.example.com", got)
 	}
 }
+
+// w22/m829: when a redirecting sibling verifies before its canonical target,
+// projectDomainClaims must still project spec.HostRedirects[sibling]=canonical
+// so the sibling routes on the redirect Ingress and never serves directly.
+func TestHalfVerifiedRedirectingSiblingProjectsRedirect(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		canonical string
+		sibling   string
+	}{
+		{"apex canonical, www verifies first", "example.com", "www.example.com"},
+		{"www canonical, apex verifies first", "www.example.com", "example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			claims := newMemoryDomainClaimStore()
+			svc, cl := newService(claims, managedApp("web", "srv-1"))
+
+			if _, err := svc.AddDomain(ctx, "web", tc.canonical); err != nil {
+				t.Fatalf("AddDomain(%s): %v", tc.canonical, err)
+			}
+			// Verify ONLY the auto-paired redirecting sibling while canonical stays pending.
+			if _, err := svc.VerifyDomain(ctx, "web", tc.sibling); err != nil {
+				t.Fatalf("VerifyDomain(%s): %v", tc.sibling, err)
+			}
+
+			app := getApp(t, cl, "web")
+			if !slices.Equal(app.Spec.Hosts, []string{tc.sibling}) {
+				t.Fatalf("half-verified spec.Hosts = %v, want [%s]", app.Spec.Hosts, tc.sibling)
+			}
+			if got := app.Spec.HostRedirects; len(got) != 1 || got[tc.sibling] != tc.canonical {
+				t.Fatalf("half-verified spec.HostRedirects = %v, want map[%s:%s]", got, tc.sibling, tc.canonical)
+			}
+
+			// Verifying the canonical target keeps the redirect and adds canonical.
+			if _, err := svc.VerifyDomain(ctx, "web", tc.canonical); err != nil {
+				t.Fatalf("VerifyDomain(%s): %v", tc.canonical, err)
+			}
+			app = getApp(t, cl, "web")
+			if !slices.Contains(app.Spec.Hosts, tc.canonical) || !slices.Contains(app.Spec.Hosts, tc.sibling) {
+				t.Fatalf("both-verified spec.Hosts = %v, want both %s and %s", app.Spec.Hosts, tc.canonical, tc.sibling)
+			}
+			if got := app.Spec.HostRedirects; len(got) != 1 || got[tc.sibling] != tc.canonical {
+				t.Fatalf("both-verified spec.HostRedirects = %v, want map[%s:%s]", got, tc.sibling, tc.canonical)
+			}
+
+			// Explicitly re-adding the sibling clears its redirect so both serve directly.
+			if _, err := svc.AddDomain(ctx, "web", tc.sibling); err != nil {
+				t.Fatalf("explicit AddDomain(%s): %v", tc.sibling, err)
+			}
+			if got := getApp(t, cl, "web").Spec.HostRedirects; len(got) != 0 {
+				t.Fatalf("after explicit re-add spec.HostRedirects = %v, want empty", got)
+			}
+		})
+	}
+}

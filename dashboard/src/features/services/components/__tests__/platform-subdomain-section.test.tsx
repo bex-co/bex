@@ -132,13 +132,91 @@ describe("PlatformSubdomainRow", () => {
         serviceId="my-svc"
         url="https://web.onbex.co"
         renderSubdomainPolicy="enabled"
-        domains={[{ name: "www.example.com", dnsVerified: true }]}
+        domains={[
+          { name: "www.example.com", dnsVerified: true, redirectForName: null },
+        ]}
       />,
     );
     expect(
       screen.getByRole("switch", { name: "Toggle platform subdomain" }),
     ).toBeEnabled();
     expect(screen.queryByText(/must finish verifying/)).not.toBeInTheDocument();
+  });
+
+  // w22/m829: a verified redirecting sibling only redirects to its canonical
+  // target and never serves the app directly, so it cannot satisfy the
+  // direct-serving requirement while its canonical target is still pending.
+  it("blocks disabling the subdomain when only a redirecting sibling is verified", () => {
+    render(
+      <PlatformSubdomainRow
+        serviceId="my-svc"
+        url="https://web.onbex.co"
+        renderSubdomainPolicy="enabled"
+        domains={[
+          { name: "example.com", dnsVerified: false, redirectForName: null },
+          {
+            name: "www.example.com",
+            dnsVerified: true,
+            redirectForName: "example.com",
+          },
+        ]}
+      />,
+    );
+
+    const toggle = screen.getByRole("switch", {
+      name: "Toggle platform subdomain",
+    });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(
+      "example.com must finish verifying before the platform subdomain can be turned off.",
+    );
+  });
+
+  it("blocks disabling the subdomain when only a verified redirecting host exists", () => {
+    render(
+      <PlatformSubdomainRow
+        serviceId="my-svc"
+        url="https://web.onbex.co"
+        renderSubdomainPolicy="enabled"
+        domains={[
+          {
+            name: "www.example.com",
+            dnsVerified: true,
+            redirectForName: "example.com",
+          },
+        ]}
+      />,
+    );
+
+    const toggle = screen.getByRole("switch", {
+      name: "Toggle platform subdomain",
+    });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAccessibleDescription(
+      "Verify a custom domain before turning the platform subdomain off, so the service keeps an address.",
+    );
+  });
+
+  it("enables disabling once the canonical host of a redirecting pair verifies", () => {
+    render(
+      <PlatformSubdomainRow
+        serviceId="my-svc"
+        url="https://web.onbex.co"
+        renderSubdomainPolicy="enabled"
+        domains={[
+          { name: "example.com", dnsVerified: true, redirectForName: null },
+          {
+            name: "www.example.com",
+            dnsVerified: true,
+            redirectForName: "example.com",
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByRole("switch", { name: "Toggle platform subdomain" }),
+    ).toBeEnabled();
   });
 
   it("never blocks turning a disabled subdomain back on", () => {

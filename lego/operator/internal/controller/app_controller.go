@@ -151,6 +151,7 @@ const (
 	// reasonMiddlewareFailed is a Traefik middleware (IP allow-list, edge
 	// compression, websocket meter) the Ingress needs but could not apply.
 	reasonMiddlewareFailed = "MiddlewareFailed"
+	reasonIngressFailed    = "IngressFailed"
 )
 
 // generationOrDeletionPredicate adds App's explicit registry-credential rotation
@@ -3455,7 +3456,7 @@ func (r *AppReconciler) planReplicas(ctx context.Context, app *appv1alpha1.App, 
 	// answer it would have got a second later anyway.
 	replicas, hibernateHold, err := r.holdHibernateForRouting(ctx, app, release.autoHibernating, replicas)
 	if err != nil {
-		return replicaPlan{}, ctrl.Result{}, true, &stepFailure{reason: "IngressFailed", err: err}
+		return replicaPlan{}, ctrl.Result{}, true, &stepFailure{reason: reasonIngressFailed, err: err}
 	}
 
 	if res, halt, err := r.reconcileDiskLifecycle(ctx, app, !poll); halt || err != nil {
@@ -3923,11 +3924,7 @@ func (r *AppReconciler) writeFirstRoute(ctx context.Context, app *appv1alpha1.Ap
 		if onActivator, err := r.ingressRoutesToActivator(ctx, app); err != nil || !onActivator {
 			return err
 		}
-		mwNames, err := r.reconcileStaticSiteMiddlewares(ctx, app, hosts)
-		if err != nil {
-			return err
-		}
-		_, err = r.reconcileStaticIngress(ctx, app, hosts, mwNames)
+		_, err := r.reconcileStaticIngressWithMiddlewares(ctx, app, hosts)
 		return err
 	}
 	// Only the first route: once the Ingress exists, the release path owns its
@@ -3948,11 +3945,8 @@ func (r *AppReconciler) writeFirstRoute(ctx context.Context, app *appv1alpha1.Ap
 	if static {
 		// A static site's own middleware set, so the handover to the
 		// static-server removes no middleware the Ingress still names.
-		mwNames, err := r.reconcileStaticSiteMiddlewares(ctx, app, hosts)
-		if err != nil {
-			return err
-		}
-		return r.reconcileIngress(ctx, app, hosts, svc, port, mwNames)
+		_, err := r.reconcileStaticRouteWithMiddlewares(ctx, app, hosts, svc, port)
+		return err
 	}
 	_, err = r.reconcileIngressWithMiddlewares(ctx, app, hosts, svc, port)
 	return err
@@ -3963,7 +3957,7 @@ func (r *AppReconciler) writeFirstRoute(ctx context.Context, app *appv1alpha1.Ap
 // fronting svc:port. On error it returns the failure reason for the caller's
 // r.fail.
 func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32) (string, error) {
-	mwNames, err := r.reconcileIPAllowListMiddleware(ctx, app)
+	mwNames, stale, err := r.ensureIPAllowListMiddlewares(ctx, app)
 	if err != nil {
 		return reasonMiddlewareFailed, err
 	}
@@ -3982,6 +3976,8 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 		if err != nil {
 			return reasonMiddlewareFailed, err
 		}
+	} else {
+		stale = append(stale, app.Name+"-origin-server")
 	}
 	middlewareNames := append(mwNames, compression...)
 	if wsMeter != "" {
@@ -3993,14 +3989,12 @@ func (r *AppReconciler) reconcileIngressWithMiddlewares(ctx context.Context, app
 		middlewareNames = append(middlewareNames, originServer)
 	}
 	if err := r.reconcileIngress(ctx, app, hosts, svc, port, middlewareNames); err != nil {
-		return "IngressFailed", err
+		return reasonIngressFailed, err
 	}
-	if !wantOriginServer {
-		// Only once the Ingress no longer names it: Traefik disables a router
-		// whose middleware is missing.
-		if err := deleteOwned(ctx, r.Client, app, traefikHTTPMiddlewareGVK, app.Name+"-origin-server"); err != nil {
-			return reasonMiddlewareFailed, err
-		}
+	// Only once neither the serving nor the redirect Ingress names a removed
+	// middleware: Traefik disables a router whose middleware is missing.
+	if err := r.deleteOwnedMiddlewares(ctx, app, stale); err != nil {
+		return reasonMiddlewareFailed, err
 	}
 	return "", nil
 }
@@ -5078,30 +5072,67 @@ func (r *AppReconciler) currentRevisionFullyReady(ctx context.Context, dep *apps
 // Only a publicly routable type (web_service, static_site) has an Ingress to
 // guard: for any other type every layer's Middleware is removed, so a private
 // service, worker or cron job carrying a projected layer owns none.
-func (r *AppReconciler) reconcileIPAllowListMiddleware(ctx context.Context, app *appv1alpha1.App) ([]string, error) {
+const (
+	ipAllowMiddlewareSuffix    = "-ip-allow"
+	envIPAllowMiddlewareSuffix = "-env-ip-allow"
+	wsIPAllowMiddlewareSuffix  = "-ws-ip-allow"
+)
+
+func ipAllowListMiddlewareNames(appName string, middlewareNames []string) []string {
+	var out []string
+	for _, name := range middlewareNames {
+		switch name {
+		case appName + ipAllowMiddlewareSuffix, appName + envIPAllowMiddlewareSuffix, appName + wsIPAllowMiddlewareSuffix:
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ensureIPAllowListMiddlewares upserts every active inbound-IP layer Middleware
+// and returns the active names (in router order) alongside any inactive layer
+// names to delete only after the App's Ingresses drop references to them.
+func (r *AppReconciler) ensureIPAllowListMiddlewares(ctx context.Context, app *appv1alpha1.App) (active, stale []string, err error) {
 	routable := app.Spec.PubliclyRoutable()
-	var names []string
 	for _, layer := range []struct {
 		suffix string
 		cidrs  []string
 	}{
-		{"-ip-allow", app.Spec.EffectiveIPAllowListCIDRs()},
-		{"-env-ip-allow", app.Spec.EnvironmentIPAllowList},
-		{"-ws-ip-allow", app.Spec.WorkspaceIPAllowList},
+		{ipAllowMiddlewareSuffix, app.Spec.EffectiveIPAllowListCIDRs()},
+		{envIPAllowMiddlewareSuffix, app.Spec.EnvironmentIPAllowList},
+		{wsIPAllowMiddlewareSuffix, app.Spec.WorkspaceIPAllowList},
 	} {
 		mwName := app.Name + layer.suffix
 		if routable && len(layer.cidrs) > 0 {
 			if err := upsertOwned(ctx, r.Client, r.Scheme, app, traefikHTTPMiddlewareGVK, mwName, cidrMiddlewareSpec(layer.cidrs)); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			names = append(names, mwName)
+			active = append(active, mwName)
 			continue
 		}
-		if err := deleteOwned(ctx, r.Client, app, traefikHTTPMiddlewareGVK, mwName); err != nil {
-			return nil, err
+		stale = append(stale, mwName)
+	}
+	return active, stale, nil
+}
+
+func (r *AppReconciler) deleteOwnedMiddlewares(ctx context.Context, app *appv1alpha1.App, names []string) error {
+	for _, name := range names {
+		if err := deleteOwned(ctx, r.Client, app, traefikHTTPMiddlewareGVK, name); err != nil {
+			return err
 		}
 	}
-	return names, nil
+	return nil
+}
+
+func (r *AppReconciler) reconcileIPAllowListMiddleware(ctx context.Context, app *appv1alpha1.App) ([]string, error) {
+	active, stale, err := r.ensureIPAllowListMiddlewares(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.deleteOwnedMiddlewares(ctx, app, stale); err != nil {
+		return nil, err
+	}
+	return active, nil
 }
 
 // appIDOrName is the Render-shaped service id stamped on the App CR, falling
@@ -5160,11 +5191,17 @@ var originServerSpec = map[string]any{traefikPluginKey: map[string]any{
 // applies as an AND chain. The HTTPS redirect (httpsRedirectSpec) leads the
 // chain.
 func (r *AppReconciler) reconcileIngress(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32, middlewareNames []string) error {
-	redirectSources, err := r.reconcileHostRedirects(ctx, app, hosts, svc, port)
+	// Inbound IP allowlist middlewares run ahead of per-host RedirectRegex on
+	// the redirect Ingress so disallowed IPs get 403 before any redirect runs.
+	// HTTPSRedirect stays on the serving Ingresses only: RedirectRegex already
+	// upgrades http:// to https://<canonical>/... in one 301 hop, and placing
+	// httpsRedirect ahead of ipAllowList would leak 301s to blocked IPs on :80.
+	redirectSources, err := r.reconcileHostRedirects(ctx, app, hosts, svc, port, ipAllowListMiddlewareNames(app.Name, middlewareNames))
 	if err != nil {
 		return err
 	}
-	httpsRedirect := len(hosts) > 0 && r.HTTPSRedirect
+	hasServedHost := len(hosts) > len(redirectSources)
+	httpsRedirect := hasServedHost && r.HTTPSRedirect
 	if httpsRedirect {
 		if err := upsertOwned(ctx, r.Client, r.Scheme, app, traefikHTTPMiddlewareGVK, httpsRedirectName(app), httpsRedirectSpecFor(app)); err != nil {
 			return err
@@ -5315,9 +5352,11 @@ func httpsRedirectSpecFor(app *appv1alpha1.App) map[string]any {
 
 func httpsRedirectName(app *appv1alpha1.App) string { return app.Name + "-https" }
 
-// effectiveHostRedirects returns only well-formed source->target entries whose
-// hosts both exist in the effective host set. Invalid or stale intent degrades
-// to direct serving instead of creating a redirect to an unreachable host.
+// effectiveHostRedirects returns every well-formed source->target entry whose
+// source exists in the effective host set. A redirecting sibling stays on the
+// redirect Ingress even while its canonical target is not yet in hosts (for
+// example, while the target is still pending DNS verification), so it never
+// falls back to serving the app directly.
 func effectiveHostRedirects(app *appv1alpha1.App, hosts []string) map[string]string {
 	present := make(map[string]bool, len(hosts))
 	for _, host := range hosts {
@@ -5325,7 +5364,7 @@ func effectiveHostRedirects(app *appv1alpha1.App, hosts []string) map[string]str
 	}
 	out := map[string]string{}
 	for source, target := range app.Spec.HostRedirects {
-		if source != "" && target != "" && source != target && present[source] && present[target] {
+		if source != "" && target != "" && source != target && present[source] {
 			out[source] = target
 		}
 	}
@@ -5334,10 +5373,12 @@ func effectiveHostRedirects(app *appv1alpha1.App, hosts []string) map[string]str
 
 // redirectRegexHTTPMiddlewareSpec builds the Traefik RedirectRegex that pins
 // Render's captured sibling behavior: permanent 301, HTTPS canonical target,
-// and the complete path/query suffix preserved by the single capture group.
+// case-insensitive host matching with optional explicit port and bare-host/root
+// paths, and the complete path/query suffix preserved by the single capture
+// group.
 func redirectRegexHTTPMiddlewareSpec(source, target string) map[string]any {
 	return map[string]any{"redirectRegex": map[string]any{
-		"regex":       `^https?://` + regexp.QuoteMeta(source) + `/(.*)`,
+		"regex":       `(?i)^https?://` + regexp.QuoteMeta(source) + `(?::\d+)?(?:/(.*))?$`,
 		"replacement": `https://` + target + `/${1}`,
 		"permanent":   true,
 	}}
@@ -5359,12 +5400,17 @@ func hostRedirectIngressName(appName string) string {
 // reconcileHostRedirects projects every valid auto-paired sibling into a
 // per-host RedirectRegex middleware and one dedicated Ingress. A dedicated
 // Ingress is necessary because middleware annotations apply to every rule in
-// an Ingress: the canonical hosts must stay on the plain serving router. Each
+// an Ingress: the canonical hosts must stay on the plain serving router. Any
+// active inbound IP allowlist middlewares precede the RedirectRegex chain so
+// disallowed IPs receive 403 Forbidden before any redirect runs. Each
 // redirecting host retains its original per-host TLS secret.
-func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32) (map[string]bool, error) {
+func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32, ipAllowNames []string) (map[string]bool, error) {
 	redirects := effectiveHostRedirects(app, hosts)
 	desiredMiddleware := make(map[string]bool, len(redirects))
-	middlewareNames := make([]string, 0, len(redirects))
+	middlewareNames := make([]string, 0, len(ipAllowNames)+len(redirects))
+	for _, name := range ipAllowNames {
+		middlewareNames = append(middlewareNames, traefikMiddlewareRef(app.Namespace, name))
+	}
 	sources := make([]string, 0, len(redirects))
 	for source := range redirects {
 		sources = append(sources, source)
@@ -5395,6 +5441,30 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 		}
 	}
 
+	ingressName := hostRedirectIngressName(app.Name)
+	if len(redirects) == 0 {
+		if err := r.deleteStaleChildren(ctx, &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}); err != nil {
+			return nil, err
+		}
+	} else {
+		ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}
+		if err := r.writeAppIngress(ctx, ing, func() error {
+			r.applyIngressRouting(ing, middlewareNames)
+			ing.Labels = map[string]string{labelHostRedirectOwner: app.Name}
+			for _, source := range sources {
+				r.appendIngressHostRoute(ing, app.Name, source, slices.Index(hosts, source), svc, port)
+			}
+			if err := r.settleIngressTLS(ctx, ing); err != nil {
+				return err
+			}
+			return controllerutil.SetControllerReference(app, ing, r.Scheme)
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	// Prune stale redirect middlewares only after the redirect Ingress no longer
+	// names them: Traefik disables a router whose middleware is missing.
 	list := &unstructured.UnstructuredList{}
 	list.SetGroupVersionKind(schema.GroupVersionKind{Group: traefikHTTPMiddlewareGVK.Group, Version: traefikHTTPMiddlewareGVK.Version, Kind: "MiddlewareList"})
 	// A NoMatchError means the Middleware CRD isn't installed, which leaves Items
@@ -5411,29 +5481,6 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 		if err := deleteTolerantly(ctx, r.Client, &list.Items[i]); err != nil {
 			return nil, err
 		}
-	}
-
-	ingressName := hostRedirectIngressName(app.Name)
-	if len(redirects) == 0 {
-		if err := r.deleteStaleChildren(ctx, &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}); err != nil {
-			return nil, err
-		}
-		return map[string]bool{}, nil
-	}
-
-	ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: ingressName, Namespace: app.Namespace}}
-	if err := r.writeAppIngress(ctx, ing, func() error {
-		r.applyIngressRouting(ing, middlewareNames)
-		ing.Labels = map[string]string{labelHostRedirectOwner: app.Name}
-		for _, source := range sources {
-			r.appendIngressHostRoute(ing, app.Name, source, slices.Index(hosts, source), svc, port)
-		}
-		if err := r.settleIngressTLS(ctx, ing); err != nil {
-			return err
-		}
-		return controllerutil.SetControllerReference(app, ing, r.Scheme)
-	}); err != nil {
-		return nil, err
 	}
 
 	redirectSources := make(map[string]bool, len(sources))
@@ -5781,33 +5828,54 @@ func (r *AppReconciler) convergeStaticRouting(ctx context.Context, app *appv1alp
 			return "ActivatorAliasFailed", err
 		}
 		if err := r.reconcileIngress(ctx, app, hosts, activatorSvc, int32(r.ActivatorPort), nil); err != nil {
-			return "IngressFailed", err
+			return reasonIngressFailed, err
 		}
 		return "", nil
-	}
-	mwNames, err := r.reconcileStaticSiteMiddlewares(ctx, app, hosts)
-	if err != nil {
-		return reasonMiddlewareFailed, err
 	}
 	if _, err := r.reconcileWebsocketMeterMiddleware(ctx, app, false); err != nil {
 		return reasonMiddlewareFailed, err
 	}
-	return r.reconcileStaticIngress(ctx, app, hosts, mwNames)
+	return r.reconcileStaticIngressWithMiddlewares(ctx, app, hosts)
 }
 
-// reconcileStaticSiteMiddlewares converges a static site's own middleware
-// chain and returns it in router order: its IP allow-list layers, then the
-// edge plugin's static-site instance (staticSiteSpec) while it has hosts.
-func (r *AppReconciler) reconcileStaticSiteMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string) ([]string, error) {
-	names, err := r.reconcileIPAllowListMiddleware(ctx, app)
+// ensureStaticSiteMiddlewares upserts a static site's active middlewares (IP
+// allow-list layers, then the edge plugin's static-site marker while it has
+// hosts) and returns any stale middleware names to delete after Ingress writes.
+func (r *AppReconciler) ensureStaticSiteMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string) (active, stale []string, err error) {
+	active, stale, err = r.ensureIPAllowListMiddlewares(ctx, app)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	marker, err := r.reconcileOwnedMiddleware(ctx, app, app.Name+"-static-site", staticSiteSpec, len(hosts) > 0)
-	if err != nil || marker == "" {
-		return names, err
+	markerName := app.Name + "-static-site"
+	if len(hosts) > 0 {
+		if err := upsertOwned(ctx, r.Client, r.Scheme, app, traefikHTTPMiddlewareGVK, markerName, staticSiteSpec); err != nil {
+			return nil, nil, err
+		}
+		return append(active, markerName), stale, nil
 	}
-	return append(names, marker), nil
+	return active, append(stale, markerName), nil
+}
+
+func (r *AppReconciler) reconcileStaticRouteWithMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32) (string, error) {
+	mwNames, stale, err := r.ensureStaticSiteMiddlewares(ctx, app, hosts)
+	if err != nil {
+		return reasonMiddlewareFailed, err
+	}
+	if err := r.reconcileIngress(ctx, app, hosts, svc, port, mwNames); err != nil {
+		return reasonIngressFailed, err
+	}
+	if err := r.deleteOwnedMiddlewares(ctx, app, stale); err != nil {
+		return reasonMiddlewareFailed, err
+	}
+	return "", nil
+}
+
+func (r *AppReconciler) reconcileStaticIngressWithMiddlewares(ctx context.Context, app *appv1alpha1.App, hosts []string) (string, error) {
+	staticService, err := r.reconcileStaticServerAlias(ctx, app)
+	if err != nil {
+		return "StaticAliasFailed", err
+	}
+	return r.reconcileStaticRouteWithMiddlewares(ctx, app, hosts, staticService, int32(r.staticServerPort()))
 }
 
 // staticSiteSpec is the edge plugin's per-static-site instance (w8/363). It
@@ -5844,7 +5912,7 @@ func (r *AppReconciler) reconcileStaticIngress(ctx context.Context, app *appv1al
 		return "StaticAliasFailed", err
 	}
 	if err := r.reconcileIngress(ctx, app, hosts, staticService, int32(r.staticServerPort()), mwNames); err != nil {
-		return "IngressFailed", err
+		return reasonIngressFailed, err
 	}
 	return "", nil
 }

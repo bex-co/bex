@@ -2452,11 +2452,29 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Promote the redirecting sibling BEFORE canonical verifies (w22/m829):
+	// ListDesiredApps must still project its redirect so it never serves directly.
+	if _, _, err := s.PromoteDomainClaim(ctx, a1.ID, generated.ID, time.Now()); err != nil {
+		t.Fatalf("promote pair generated sibling first: %v", err)
+	}
+	desired, err = s.ListDesiredApps(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	halfProjected := false
+	for _, app := range desired {
+		if app.ID == a1.ID {
+			if !slices.Contains(app.Hosts, generated.Host) || app.HostRedirects[generated.Host] != canonical.Host {
+				t.Fatalf("half-verified ListDesiredApps = hosts:%v redirects:%v, want %q -> %q", app.Hosts, app.HostRedirects, generated.Host, canonical.Host)
+			}
+			halfProjected = true
+		}
+	}
+	if !halfProjected {
+		t.Fatal("app missing from ListDesiredApps during half-verified pair check")
+	}
 	if _, _, err := s.PromoteDomainClaim(ctx, a1.ID, canonical.ID, time.Now()); err != nil {
 		t.Fatalf("promote pair canonical: %v", err)
-	}
-	if _, _, err := s.PromoteDomainClaim(ctx, a1.ID, generated.ID, time.Now()); err != nil {
-		t.Fatalf("promote pair generated sibling: %v", err)
 	}
 	if err := s.RemoveDomain(ctx, a1.ID, canonical.Host); err != nil {
 		t.Fatalf("remove pair canonical: %v", err)

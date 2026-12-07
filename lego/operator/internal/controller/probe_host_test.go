@@ -99,6 +99,10 @@ func TestHealthProbeHostSelection(t *testing.T) {
 			a.Spec.Hosts = []string{"example.com"}
 			a.Spec.HostRedirects = map[string]string{"www.example.com": "example.com"}
 		}, "example.com"},
+		{"a half-verified redirect source whose target is absent falls back to platform host", func(a *appv1alpha1.App) {
+			a.Spec.Hosts = []string{"www.example.com"}
+			a.Spec.HostRedirects = map[string]string{"www.example.com": "example.com"}
+		}, "shop-x1." + probeTestBaseDomain},
 		{"legacy empty type is a web service", func(a *appv1alpha1.App) { a.Spec.Type = "" }, "shop-x1." + probeTestBaseDomain},
 		{"disabled subdomain and no custom domain sends none", func(a *appv1alpha1.App) { a.Spec.SubdomainPolicy = appv1alpha1.SubdomainPolicyDisabled }, ""},
 		{"disabled subdomain still uses a custom domain", func(a *appv1alpha1.App) {

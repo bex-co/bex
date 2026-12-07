@@ -442,3 +442,109 @@ func TestSetSubdomainPolicyRoutableTypesStillWork(t *testing.T) {
 		}
 	}
 }
+
+// w22/m829: disabling renderSubdomainPolicy requires at least one verified
+// directly-served custom domain. When only a redirecting sibling is verified
+// while its canonical target is still pending, REST, GraphQL, and MCP/service
+// all refuse with a clear 400 naming the pending target.
+func TestHalfVerifiedPairRefusesDisablingSubdomainPolicyAcrossSurfaces(t *testing.T) {
+	for _, svcType := range []string{appv1alpha1.TypeWebService, appv1alpha1.TypeStaticSite} {
+		t.Run(svcType, func(t *testing.T) {
+			ctx := context.Background()
+			claims := newMemoryDomainClaimStore()
+			app := managedApp("web", "srv-1")
+			app.Spec.Type = svcType
+			withCreateRequired(app)
+			svc, cl := newService(claims, app)
+
+			if _, err := svc.AddDomain(ctx, "web", "example.com"); err != nil {
+				t.Fatalf("AddDomain: %v", err)
+			}
+			// Verify only the redirecting sibling; canonical example.com stays pending.
+			if _, err := svc.VerifyDomain(ctx, "web", "www.example.com"); err != nil {
+				t.Fatalf("VerifyDomain(www.example.com): %v", err)
+			}
+
+			// 1. REST PATCH (nested serviceDetails.renderSubdomainPolicy)
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest("PATCH", "/v1/services/web", strings.NewReader(`{"serviceDetails":{"renderSubdomainPolicy":"disabled"}}`)))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("REST PATCH half-verified disabled => 400, got %d: %s", rec.Code, rec.Body)
+			}
+			if !strings.Contains(rec.Body.String(), "example.com still pending verification") {
+				t.Errorf("REST 400 body = %q, want pending canonical domain named", rec.Body.String())
+			}
+
+			// 2. GraphQL setSubdomainPolicy mutation
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+			})
+			if err != nil {
+				t.Fatalf("schema: %v", err)
+			}
+			res := graphql.Do(graphql.Params{
+				Schema:        schema,
+				Context:       ctx,
+				RequestString: `mutation { setSubdomainPolicy(id: "web", policy: "disabled") { renderSubdomainPolicy } }`,
+			})
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "example.com still pending verification") {
+				t.Fatalf("GraphQL setSubdomainPolicy half-verified = %+v, want error naming pending canonical domain", res.Errors)
+			}
+
+			// 3. MCP update_service path (ApplyServicePatch)
+			disabled := appv1alpha1.SubdomainPolicyDisabled
+			if _, err := svc.ApplyServicePatch(ctx, "web", ServicePatch{RenderSubdomainPolicy: &disabled}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "example.com still pending verification") {
+				t.Fatalf("ApplyServicePatch half-verified = %v, want 400 naming pending canonical domain", err)
+			}
+
+			// Once canonical verifies, disabling succeeds across the board.
+			if _, err := svc.VerifyDomain(ctx, "web", "example.com"); err != nil {
+				t.Fatalf("VerifyDomain(example.com): %v", err)
+			}
+			if _, err := svc.SetSubdomainPolicy(ctx, "web", appv1alpha1.SubdomainPolicyDisabled); err != nil {
+				t.Fatalf("SetSubdomainPolicy after canonical verified: %v", err)
+			}
+			if got := getApp(t, cl, "web").Spec.SubdomainPolicy; got != appv1alpha1.SubdomainPolicyDisabled {
+				t.Fatalf("spec.subdomainPolicy = %q, want disabled", got)
+			}
+		})
+	}
+
+	// Storeless / spec-only edge case: Spec.Host itself is a redirect source and
+	// no direct host exists in Spec.Hosts.
+	t.Run("spec-only redirect source refused", func(t *testing.T) {
+		app := sampleApp("web")
+		app.Spec.Host = "www.example.com"
+		app.Spec.HostRedirects = map[string]string{"www.example.com": "example.com"}
+		svc, _ := newService(nil, app)
+		if _, err := svc.SetSubdomainPolicy(context.Background(), "web", appv1alpha1.SubdomainPolicyDisabled); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("spec-only redirect host => 400, got %v", err)
+		}
+	})
+
+	// Explicitly re-adding the verified sibling clears HostRedirects and allows
+	// disabling the platform subdomain even while the other host is removed/pending.
+	t.Run("explicit re-add makes sibling direct and allows disabling", func(t *testing.T) {
+		ctx := context.Background()
+		claims := newMemoryDomainClaimStore()
+		svc, cl := newService(claims, managedApp("web", "srv-1"))
+		if _, err := svc.AddDomain(ctx, "web", "example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.VerifyDomain(ctx, "web", "www.example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.AddDomain(ctx, "web", "www.example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.SetSubdomainPolicy(ctx, "web", appv1alpha1.SubdomainPolicyDisabled); err != nil {
+			t.Fatalf("SetSubdomainPolicy after explicit re-add: %v", err)
+		}
+		if got := getApp(t, cl, "web").Spec.SubdomainPolicy; got != appv1alpha1.SubdomainPolicyDisabled {
+			t.Fatalf("spec.subdomainPolicy = %q, want disabled", got)
+		}
+	})
+}

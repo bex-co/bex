@@ -883,15 +883,15 @@ func sameDomainDeclarations(claims []store.Domain, declarations []store.DomainDe
 }
 
 func applyVerifiedDomainClaims(spec *appv1alpha1.AppSpec, claims []store.Domain) {
-	verified := make(map[string]bool, len(claims))
+	claimed := make(map[string]bool, len(claims))
 	for _, claim := range claims {
-		verified[claim.Host] = claim.ClaimState == "verified"
+		claimed[claim.Host] = true
 	}
 	primary := ""
 	var hosts []string
 	redirects := map[string]string{}
 	for _, claim := range claims {
-		if !verified[claim.Host] {
+		if claim.ClaimState != "verified" {
 			continue
 		}
 		if claim.Primary && primary == "" {
@@ -899,7 +899,7 @@ func applyVerifiedDomainClaims(spec *appv1alpha1.AppSpec, claims []store.Domain)
 		} else {
 			hosts = append(hosts, claim.Host)
 		}
-		if claim.RedirectForName != "" && verified[claim.RedirectForName] {
+		if claim.RedirectForName != "" && claim.RedirectForName != claim.Host && claimed[claim.RedirectForName] {
 			redirects[claim.Host] = claim.RedirectForName
 		}
 	}
@@ -912,8 +912,10 @@ func applyVerifiedDomainClaims(spec *appv1alpha1.AppSpec, claims []store.Domain)
 }
 
 // projectDomainClaims is the only managed-claim bridge into serving intent.
-// Pending rows are absent from Host/Hosts/HostRedirects; a redirect is emitted
-// only when both source and target are DNS-verified.
+// Pending rows are absent from Host/Hosts/HostRedirects; a verified redirecting
+// sibling emits its redirect as long as its canonical target claim exists on
+// the App (even while that target is still pending DNS verification), so the
+// sibling never serves the app directly.
 func (s *Service) projectDomainClaims(ctx context.Context, app *appv1alpha1.App, claims []store.Domain) error {
 	baseObject := app.DeepCopy()
 	applyVerifiedDomainClaims(&app.Spec, claims)
