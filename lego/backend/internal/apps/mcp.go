@@ -666,15 +666,14 @@ type staticHeaderArg struct {
 type createStaticSiteArgs struct {
 	EnvironmentID      string                  `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...) in the target workspace; assignment also joins its project"`
 	Name               string                  `json:"name" jsonschema:"the static site name (a DNS label, 1-30 chars)"`
-	Repo               string                  `json:"repo,omitempty" jsonschema:"git repository URL to build from; omit if using image"`
-	Image              string                  `json:"image,omitempty" jsonschema:"a prebuilt OCI image whose publishPath holds the built site; omit if using repo"`
-	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track when building from a repo (default: the repository's default branch)"`
+	Repo               string                  `json:"repo,omitempty" jsonschema:"git repository URL to build from"`
+	Branch             string                  `json:"branch,omitempty" jsonschema:"branch to track (default: the repository's default branch)"`
 	RootDir            string                  `json:"rootDir,omitempty" jsonschema:"subdirectory of the repo to build from, for monorepos (default the repo root)"`
 	BuildCommand       string                  `json:"buildCommand,omitempty" jsonschema:"command used to build the static site (e.g. npm run build)"`
 	PublishPath        string                  `json:"publishPath,omitempty" jsonschema:"the built output directory to serve as the site root, e.g. dist, build, or public (defaults to public when omitted or blank)"`
 	EnvVars            []envVarInput           `json:"envVars,omitempty" jsonschema:"literal (non-secret) build-time environment variables"`
 	SecretFiles        []secretFileInput       `json:"secretFiles,omitempty" jsonschema:"secret files available to the static-site build from first boot"`
-	AutoDeploy         string                  `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes for a repo)"`
+	AutoDeploy         string                  `json:"autoDeploy,omitempty" jsonschema:"redeploy on a git push to the branch: yes or no (default yes)"`
 	Domains            []string                `json:"domains,omitempty" jsonschema:"custom domains to serve the site at, in addition to the platform hostname"`
 	Routes             []createStaticRouteArg  `json:"routes,omitempty" jsonschema:"redirect/rewrite rules (first match wins; ordered by optional 0-based priority, then array order), e.g. an SPA fallback rewrite of /* to /index.html"`
 	Headers            []staticHeaderArg       `json:"headers,omitempty" jsonschema:"custom response-header rules scoped by request path"`
@@ -718,7 +717,6 @@ func (a createStaticSiteArgs) toCreateRequest() CreateRequest {
 		Name:          a.Name,
 		Type:          appv1alpha1.TypeStaticSite,
 		Repo:          a.Repo,
-		Image:         a.Image,
 		Branch:        a.Branch,
 		RootDir:       a.RootDir,
 		BuildCommand:  a.BuildCommand,

@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -208,5 +209,72 @@ func TestMCPCreateStaticSiteRoutePriority(t *testing.T) {
 	}
 	if n := countApps(t, cl); n != 1 {
 		t.Fatalf("expected only 1 created app, got %d", n)
+	}
+}
+
+// TestMCPCreateStaticSiteSchemaOmitsImage covers w34-routine/035: static sites
+// only build from Git repositories (prebuilt images are refused across backend
+// and CRD and absent from Render's pinned create_static_site schema), so the
+// MCP tool schema must not advertise an image argument or instruct callers to
+// omit repo in favor of image.
+func TestMCPCreateStaticSiteSchemaOmitsImage(t *testing.T) {
+	svc, _ := newService(nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+
+	toolsRes, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var found bool
+	for _, tool := range toolsRes.Tools {
+		if tool.Name != "create_static_site" {
+			continue
+		}
+		found = true
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal input schema: %v", err)
+		}
+		var sch struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+			Required []string `json:"required"`
+		}
+		if err := json.Unmarshal(raw, &sch); err != nil {
+			t.Fatalf("unmarshal input schema: %v", err)
+		}
+		if prop, exists := sch.Properties["image"]; exists {
+			t.Errorf("create_static_site schema must not advertise unsupported image property (got description %q)", prop.Description)
+		}
+		repo, ok := sch.Properties["repo"]
+		if !ok {
+			t.Fatal("create_static_site schema missing repo property")
+		}
+		if strings.Contains(strings.ToLower(repo.Description), "image") {
+			t.Errorf("create_static_site repo description = %q, must not mention image", repo.Description)
+		}
+		if slices.Contains(sch.Required, "repo") {
+			t.Errorf("create_static_site schema must keep repo optional to match Render's pinned schema (required=%v)", sch.Required)
+		}
+		for name, prop := range sch.Properties {
+			if strings.Contains(strings.ToLower(prop.Description), "image") {
+				t.Errorf("create_static_site property %q description = %q, must not mention image", name, prop.Description)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("create_static_site not found in tools/list")
 	}
 }
