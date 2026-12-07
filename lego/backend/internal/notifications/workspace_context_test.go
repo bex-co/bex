@@ -74,7 +74,7 @@ func TestNotificationGraphQLSelectedWorkspace(t *testing.T) {
 	if run(ctx, `{ unreadPushNotificationCount }`)["unreadPushNotificationCount"] != 1 {
 		t.Fatal("selected mark-read changed default badge")
 	}
-	bob := core.WithIdentity(context.Background(), core.Identity{Subject: "bob", Method: "oauth2"})
+	bob := core.WithIdentity(context.Background(), core.Identity{Subject: "bob", Method: core.MethodSession, Human: true})
 	if run(bob, fmt.Sprintf(`mutation { markPushNotificationRead(ownerId:"tea-b", id:%q) }`, selectedID))["markPushNotificationRead"] != false {
 		t.Fatal("caller boundary crossed")
 	}

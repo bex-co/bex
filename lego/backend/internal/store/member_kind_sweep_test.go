@@ -69,9 +69,6 @@ func TestEveryMemberQueryDecidesAboutKind(t *testing.T) {
 		"LEFT JOIN tenant_members m ON m.tenant_id = c.tenant_id AND m.subject = c.subject": "" +
 			"the push-delivery claim query reads the recipient's role; the recipient is already " +
 			"constrained to a registered device/browser subscription, which only a human has",
-		"JOIN tenant_members m ON m.tenant_id = d.tenant_id AND m.subject = d.subject": "" +
-			"push destinations are reached through a device subscription, which only a human registers; " +
-			"the join reads that human's role",
 	}
 
 	// `kind = 'user'`, `m.kind='user'`, … — the WHERE-clause form.

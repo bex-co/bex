@@ -433,6 +433,67 @@ func toView(n store.NotificationSettings) SettingsView {
 	return SettingsView{DeployStarted: n.DeployStarted, DeploySucceeded: n.DeploySucceeded, DeployFailed: n.DeployFailed}
 }
 
+var (
+	errNotificationSettingsPersonRequired = core.NewForbiddenError(
+		"NOTIFICATION_SETTINGS_PERSON_REQUIRED",
+		"personal notification settings require a signed-in person or an API key attributed to one",
+		nil,
+	)
+	errPushPersonRequired = core.NewForbiddenError(
+		"PUSH_NOTIFICATIONS_PERSON_REQUIRED",
+		"push notifications belong to a signed-in person, not an API key",
+		nil,
+	)
+)
+
+// settingsSubject resolves the human member subject whose personal
+// notification_settings row this request reads or writes (w34-routine/045).
+//
+//   - A human session or delegated human OAuth token (!id.IsAPIKey()) acts on
+//     its own id.Subject.
+//   - An attributed bex API key (id.IsAPIKey() with a recorded creator from
+//     s.KeyCreator) acts on its creator's (tenant_id, subject) row — the row
+//     ListNotifyRecipients and ListAlertEmailRecipients read.
+//   - A key-registry lookup error fails closed with core.ErrAuthzUnavailable.
+//   - Any other machine/API-key caller (an unattributed legacy key with no
+//     recorded creator, an operator-provisioned machine client, or a key when
+//     KeyCreators is unwired) has no human member row and is refused with
+//     NOTIFICATION_SETTINGS_PERSON_REQUIRED so it cannot silently read defaults
+//     or write dead orphan rows.
+func (s *Service) settingsSubject(ctx context.Context) (subject string, ok bool, err error) {
+	id, hasID := core.IdentityFrom(ctx)
+	if !hasID || strings.TrimSpace(id.Subject) == "" {
+		return "", false, nil
+	}
+	if !id.IsAPIKey() {
+		return id.Subject, true, nil
+	}
+	creator, isKey, err := s.KeyCreator(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if isKey && creator != "" {
+		return creator, true, nil
+	}
+	return "", false, errNotificationSettingsPersonRequired
+}
+
+// pushSubject resolves the signed-in human subject for native-push policy,
+// device/web-push subscriptions, and the push inbox (w34-routine/045).
+// Machine/API-key callers (id.IsAPIKey()) have no mobile device, browser, or
+// push inbox and are refused with PUSH_NOTIFICATIONS_PERSON_REQUIRED so they
+// can neither read phantom state nor write orphan rows keyed by client UUID.
+func (s *Service) pushSubject(ctx context.Context) (subject string, ok bool, err error) {
+	id, hasID := core.IdentityFrom(ctx)
+	if !hasID || strings.TrimSpace(id.Subject) == "" {
+		return "", false, nil
+	}
+	if id.IsAPIKey() {
+		return "", false, errPushPersonRequired
+	}
+	return id.Subject, true, nil
+}
+
 // GetSettings returns the CALLER's own deploy-notification preferences in one
 // workspace — viewer-and-up, like usage's month-to-date (a personal
 // preference, not a workspace-admin concern). Defaults are returned, not an
@@ -452,15 +513,18 @@ func (s *Service) GetSettings(ctx context.Context, ownerID string) (SettingsView
 	if s.Store == nil {
 		return SettingsView{}, core.ErrNotificationsUnavailable
 	}
+	subject, hasSubject, err := s.settingsSubject(ctx)
+	if err != nil {
+		return SettingsView{}, err
+	}
 	tenantID, ok := s.Base.Tenant(ctx)
 	if !ok {
 		return defaultSettings, nil
 	}
-	id, ok := core.IdentityFrom(ctx)
-	if !ok {
+	if !hasSubject {
 		return defaultSettings, nil
 	}
-	row, err := s.Store.GetNotificationSettings(ctx, tenantID, id.Subject)
+	row, err := s.Store.GetNotificationSettings(ctx, tenantID, subject)
 	if errors.Is(err, store.ErrNotFound) {
 		return defaultSettings, nil
 	}
@@ -482,15 +546,18 @@ func (s *Service) UpdateSettings(ctx context.Context, ownerID string, deployStar
 	if s.Store == nil {
 		return SettingsView{}, core.ErrNotificationsUnavailable
 	}
+	subject, hasSubject, err := s.settingsSubject(ctx)
+	if err != nil {
+		return SettingsView{}, err
+	}
 	tenantID, ok := s.Base.Tenant(ctx)
 	if !ok {
 		return SettingsView{}, fmt.Errorf("%w: no workspace to save preferences in", core.ErrBadRequest)
 	}
-	id, ok := core.IdentityFrom(ctx)
-	if !ok {
+	if !hasSubject {
 		return SettingsView{}, core.ErrForbidden
 	}
-	row, err := s.Store.UpsertNotificationSettings(ctx, tenantID, id.Subject, deployStarted, deploySucceeded, deployFailed)
+	row, err := s.Store.UpsertNotificationSettings(ctx, tenantID, subject, deployStarted, deploySucceeded, deployFailed)
 	if err != nil {
 		return SettingsView{}, err
 	}
@@ -598,15 +665,18 @@ func (s *Service) GetPushSettings(ctx context.Context) (PushSettingsView, error)
 	if s.Store == nil {
 		return PushSettingsView{}, core.ErrNotificationsUnavailable
 	}
+	subject, hasSubject, err := s.pushSubject(ctx)
+	if err != nil {
+		return PushSettingsView{}, err
+	}
 	tenantID, ok := s.Base.Tenant(ctx)
 	if !ok {
 		return clonePushSettings(defaultPushSettings), nil
 	}
-	identity, ok := core.IdentityFrom(ctx)
-	if !ok {
+	if !hasSubject {
 		return clonePushSettings(defaultPushSettings), nil
 	}
-	row, err := s.Store.GetNotificationSettings(ctx, tenantID, identity.Subject)
+	row, err := s.Store.GetNotificationSettings(ctx, tenantID, subject)
 	if errors.Is(err, store.ErrNotFound) {
 		return clonePushSettings(defaultPushSettings), nil
 	}
@@ -633,12 +703,15 @@ func (s *Service) UpdatePushSettings(ctx context.Context, requested PushSettings
 	if s.Store == nil {
 		return PushSettingsView{}, core.ErrNotificationsUnavailable
 	}
+	subject, hasSubject, err := s.pushSubject(ctx)
+	if err != nil {
+		return PushSettingsView{}, err
+	}
 	tenantID, ok := s.Base.Tenant(ctx)
 	if !ok {
 		return PushSettingsView{}, fmt.Errorf("%w: no workspace to save push preferences in", core.ErrBadRequest)
 	}
-	identity, ok := core.IdentityFrom(ctx)
-	if !ok {
+	if !hasSubject {
 		return PushSettingsView{}, core.ErrForbidden
 	}
 	normalized, err := normalizePushSettings(requested)
@@ -649,7 +722,7 @@ func (s *Service) UpdatePushSettings(ctx context.Context, requested PushSettings
 	if err != nil {
 		return PushSettingsView{}, fmt.Errorf("notification push policy: %w", err)
 	}
-	row, err := s.Store.UpsertNotificationPushPolicy(ctx, tenantID, identity.Subject, encoded)
+	row, err := s.Store.UpsertNotificationPushPolicy(ctx, tenantID, subject, encoded)
 	if err != nil {
 		return PushSettingsView{}, err
 	}

@@ -68,12 +68,12 @@ func (s *Service) ListNotificationInbox(ctx context.Context, limit int) ([]PushN
 	if s.Store == nil {
 		return nil, core.ErrNotificationsUnavailable
 	}
-	if limit < 1 || limit > maxNotificationInboxLimit {
-		return nil, fmt.Errorf("%w: notification limit must be between 1 and %d", core.ErrBadRequest, maxNotificationInboxLimit)
-	}
 	tenantID, subject, err := s.notificationInboxOwner(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if limit < 1 || limit > maxNotificationInboxLimit {
+		return nil, fmt.Errorf("%w: notification limit must be between 1 and %d", core.ErrBadRequest, maxNotificationInboxLimit)
 	}
 	// Destination access decides visibility (destination_policy.go): gated
 	// event types the caller's REAL current relations don't cover are
@@ -137,12 +137,12 @@ func (s *Service) MarkPushNotificationRead(ctx context.Context, eventID string) 
 	if s.Store == nil {
 		return false, core.ErrNotificationsUnavailable
 	}
-	if !validID {
-		return false, fmt.Errorf("%w: invalid notification id", core.ErrBadRequest)
-	}
 	tenantID, subject, err := s.notificationInboxOwner(ctx)
 	if err != nil {
 		return false, err
+	}
+	if !validID {
+		return false, fmt.Errorf("%w: invalid notification id", core.ErrBadRequest)
 	}
 	return s.Store.MarkOwnPushNotificationRead(ctx, tenantID, subject, eventID, s.Now().UTC())
 }
@@ -153,12 +153,12 @@ func (s *Service) MarkPushNotificationRead(ctx context.Context, eventID string) 
 // the membership (migration 0063). One (subject, event id) can sit in several
 // of the caller's inboxes; core.Base.ScopeByID chooses among them.
 func (s *Service) scopeNotification(ctx context.Context, eventID string) (context.Context, error) {
-	identity, ok := core.IdentityFrom(ctx)
-	if !ok || strings.TrimSpace(identity.Subject) == "" {
+	subject, ok, err := s.pushSubject(ctx)
+	if err != nil || !ok {
 		return ctx, nil
 	}
 	return s.ScopeByID(ctx, "", func(ctx context.Context) ([]string, error) {
-		return s.Store.PushNotificationWorkspaces(ctx, identity.Subject, eventID)
+		return s.Store.PushNotificationWorkspaces(ctx, subject, eventID)
 	})
 }
 
@@ -169,13 +169,16 @@ func (s *Service) inboxExclusions(ctx context.Context) []string {
 }
 
 func (s *Service) notificationInboxOwner(ctx context.Context) (string, string, error) {
+	subject, hasSubject, err := s.pushSubject(ctx)
+	if err != nil {
+		return "", "", err
+	}
 	tenantID, ok := s.Base.Tenant(ctx)
 	if !ok || strings.TrimSpace(tenantID) == "" {
 		return "", "", fmt.Errorf("%w: no workspace for notification inbox", core.ErrBadRequest)
 	}
-	identity, ok := core.IdentityFrom(ctx)
-	if !ok || strings.TrimSpace(identity.Subject) == "" {
+	if !hasSubject {
 		return "", "", core.ErrForbidden
 	}
-	return tenantID, identity.Subject, nil
+	return tenantID, subject, nil
 }

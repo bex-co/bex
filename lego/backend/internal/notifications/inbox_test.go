@@ -39,7 +39,7 @@ func inboxFixture(t *testing.T) (*Service, *fakeStore, context.Context, string, 
 	st := newFakeStore()
 	svc := newTestService(st, fakeWorkspace{"alice": "tea-a", "bob": "tea-a"}, nil, nil)
 	svc.Clock = func() time.Time { return now }
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession, Human: true})
 	ownID := ids.Derive(ids.Event, "own-unread")
 	foreignID := ids.Derive(ids.Event, "foreign")
 	readAt := now.Add(-time.Hour)

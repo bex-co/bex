@@ -76,12 +76,12 @@ func (s *Service) RegisterDeviceSubscription(ctx context.Context, in RegisterDev
 	if s.Store == nil {
 		return DeviceSubscriptionView{}, core.ErrNotificationsUnavailable
 	}
-	if !s.pushTransportAvailable() {
-		return DeviceSubscriptionView{}, core.ErrPushUnavailable
-	}
 	tenantID, subject, err := s.deviceOwner(ctx)
 	if err != nil {
 		return DeviceSubscriptionView{}, err
+	}
+	if !s.pushTransportAvailable() {
+		return DeviceSubscriptionView{}, core.ErrPushUnavailable
 	}
 	in, err = normalizeDeviceInput(in)
 	if err != nil {
@@ -194,25 +194,28 @@ func (s *Service) RevokeDeviceSubscriptions(ctx context.Context) (int64, error) 
 // it never consults another member's devices; core.Base.ScopeByID chooses
 // among several.
 func (s *Service) scopeDevice(ctx context.Context, deviceID string) (context.Context, error) {
-	identity, ok := core.IdentityFrom(ctx)
-	if !ok || strings.TrimSpace(identity.Subject) == "" {
+	subject, ok, err := s.pushSubject(ctx)
+	if err != nil || !ok {
 		return ctx, nil
 	}
 	return s.ScopeByID(ctx, "", func(ctx context.Context) ([]string, error) {
-		return s.Store.DevicePushSubscriptionWorkspaces(ctx, identity.Subject, deviceID)
+		return s.Store.DevicePushSubscriptionWorkspaces(ctx, subject, deviceID)
 	})
 }
 
 func (s *Service) deviceOwner(ctx context.Context) (tenantID, subject string, err error) {
+	subject, hasSubject, err := s.pushSubject(ctx)
+	if err != nil {
+		return "", "", err
+	}
 	tenantID, ok := s.Base.Tenant(ctx)
 	if !ok {
 		return "", "", fmt.Errorf("%w: no workspace for device subscription", core.ErrBadRequest)
 	}
-	id, ok := core.IdentityFrom(ctx)
-	if !ok || strings.TrimSpace(id.Subject) == "" {
+	if !hasSubject {
 		return "", "", core.ErrForbidden
 	}
-	return tenantID, id.Subject, nil
+	return tenantID, subject, nil
 }
 
 func normalizeDeviceInput(in RegisterDeviceInput) (RegisterDeviceInput, error) {
@@ -260,12 +263,12 @@ func (s *Service) RegisterWebPushSubscription(ctx context.Context, in RegisterWe
 	if s.Store == nil {
 		return WebPushSubscriptionView{}, core.ErrNotificationsUnavailable
 	}
-	if !s.webPushTransportAvailable() {
-		return WebPushSubscriptionView{}, core.ErrWebPushUnavailable
-	}
 	tenantID, subject, err := s.deviceOwner(ctx)
 	if err != nil {
 		return WebPushSubscriptionView{}, err
+	}
+	if !s.webPushTransportAvailable() {
+		return WebPushSubscriptionView{}, core.ErrWebPushUnavailable
 	}
 	in, err = normalizeWebPushInput(in)
 	if err != nil {

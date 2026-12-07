@@ -202,14 +202,14 @@ func (s *PGStore) ListActivePushSubscriptions(ctx context.Context) ([]ActivePush
 			SELECT d.tenant_id, d.subject, m.role, d.device_id, d.provider,
 			       d.platform, d.token, n.push_policy, d.created_at, '' AS p256dh, '' AS auth
 			FROM device_push_subscriptions d
-			JOIN tenant_members m ON m.tenant_id = d.tenant_id AND m.subject = d.subject
+			JOIN tenant_members m ON m.tenant_id = d.tenant_id AND m.subject = d.subject AND m.kind = 'user'
 			LEFT JOIN notification_settings n ON n.tenant_id = d.tenant_id AND n.subject = d.subject
 			WHERE d.revoked_at IS NULL
 			UNION ALL
 			SELECT w.tenant_id, w.subject, m.role, w.browser_id, 'webpush',
 			       'web', w.endpoint, n.push_policy, w.created_at, w.p256dh, w.auth
 			FROM webpush_subscriptions w
-			JOIN tenant_members m ON m.tenant_id = w.tenant_id AND m.subject = w.subject
+			JOIN tenant_members m ON m.tenant_id = w.tenant_id AND m.subject = w.subject AND m.kind = 'user'
 			LEFT JOIN notification_settings n ON n.tenant_id = w.tenant_id AND n.subject = w.subject
 			WHERE w.revoked_at IS NULL
 		) destinations

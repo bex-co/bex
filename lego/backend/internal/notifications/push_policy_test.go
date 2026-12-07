@@ -36,7 +36,7 @@ import (
 const testPushServiceID = "srv-c185th5c2rvvnhbfiltg"
 
 func pushContext(subject string) context.Context {
-	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, Method: "oauth2"})
+	return core.WithIdentity(context.Background(), core.Identity{Subject: subject, Method: core.MethodSession, Human: true})
 }
 
 func TestPushSettingsDefaults(t *testing.T) {

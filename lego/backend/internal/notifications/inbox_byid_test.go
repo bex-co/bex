@@ -70,7 +70,7 @@ func pushReadAt(st *fakeStore, tenant, subject, eventID string) *time.Time {
 // and leave every row untouched.
 func TestMarkReadRoutesToTheNotificationsOwnWorkspace(t *testing.T) {
 	svc, st, aliceB, malloryB := byIDInboxFixture(t)
-	alice := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "oauth2"})
+	alice := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession, Human: true})
 
 	if read, err := svc.MarkPushNotificationRead(core.WithWorkspace(alice, "tea-a"), aliceB); err != nil || read {
 		t.Fatalf("mismatched ownerId = %v, %v; want false, nil", read, err)
@@ -107,7 +107,7 @@ func TestMarkReadRESTWithoutOwnerID(t *testing.T) {
 	svc, st, aliceB, _ := byIDInboxFixture(t)
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession, Human: true})
 	post := func(target string) string {
 		req := httptest.NewRequest(http.MethodPost, target, nil).WithContext(ctx)
 		rec := httptest.NewRecorder()

@@ -34,7 +34,7 @@ import (
 )
 
 func TestDeviceSubscriptionRESTAndGraphQLStaySecretFree(t *testing.T) {
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession, Human: true})
 	newService := func() *Service {
 		return newTestService(newFakeStore(), fakeWorkspace{"alice": "tea-a"}, nil, nil)
 	}
@@ -91,7 +91,7 @@ func TestDeviceSubscriptionRESTAndGraphQLStaySecretFree(t *testing.T) {
 }
 
 func TestWebPushSubscriptionRESTAndGraphQLStaySecretFree(t *testing.T) {
-	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: "oauth2"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice", Method: core.MethodSession, Human: true})
 	ua, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
