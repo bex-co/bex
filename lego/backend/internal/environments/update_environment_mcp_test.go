@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -145,7 +146,7 @@ func TestUpdateEnvironmentRejectsConflictingAllowListForms(t *testing.T) {
 	// being silently dropped.
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "update_environment", Arguments: map[string]any{
 		"id":               envID,
-		"ipAllowList":      []map[string]any{{"cidrBlock": "10.0.0.0/8"}},
+		"ipAllowList":      []map[string]any{{"cidrBlock": "10.0.0.0/8", "description": "office"}},
 		"ipAllowListCidrs": []string{"192.0.2.0/24"},
 	}})
 	if err != nil {
@@ -153,6 +154,16 @@ func TestUpdateEnvironmentRejectsConflictingAllowListForms(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Fatalf("conflicting allowlist forms should be a tool error: %#v", res)
+	}
+	var text strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text.WriteString(tc.Text)
+		}
+	}
+	if got := text.String(); !strings.Contains(got, "ipAllowList and ipAllowListCidrs are set to conflicting values") ||
+		strings.Contains(got, "ipAllowListEntries") {
+		t.Fatalf("conflict refusal = %q, want ipAllowList and ipAllowListCidrs (not ipAllowListEntries)", got)
 	}
 }
 

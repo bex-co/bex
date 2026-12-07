@@ -168,11 +168,15 @@ func TestUpdatePostgresRejectsConflictingAllowListForms(t *testing.T) {
 
 	res := call("update_postgres", map[string]any{
 		"postgresId":       "dpg-upd",
-		"ipAllowList":      []map[string]any{{"cidrBlock": "10.0.0.0/8"}},
+		"ipAllowList":      []map[string]any{{"cidrBlock": "10.0.0.0/8", "description": "office"}},
 		"ipAllowListCidrs": []string{"192.0.2.0/24"},
 	})
 	if !res.IsError {
 		t.Fatalf("conflicting allowlist forms should be a tool error: %+v", res)
+	}
+	if text := mcpResultText(res); !strings.Contains(text, "ipAllowList and ipAllowListCidrs are set to conflicting values") ||
+		strings.Contains(text, "ipAllowListEntries") {
+		t.Fatalf("conflict refusal = %q, want ipAllowList and ipAllowListCidrs (not ipAllowListEntries)", text)
 	}
 	if got := postgresSpec(t, cl).IPAllowList; len(got) != 1 || got[0].CIDR != "203.0.113.0/24" {
 		t.Fatalf("rejected call still wrote: %#v", got)

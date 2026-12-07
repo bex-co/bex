@@ -212,6 +212,10 @@ func ProvidedAllowListOrCIDRs(entries []IPAllowListEntry, cidrs []string) []IPAl
 // inputs are accepted; conflicting dual inputs are a bad request rather than
 // silently dropping descriptions or CIDRs.
 func ResolveAllowListInputs(entries []IPAllowListEntry, entriesSet bool, cidrs []string, cidrsSet bool) ([]IPAllowListEntry, error) {
+	return resolveAllowListInputs(entries, entriesSet, cidrs, cidrsSet, "ipAllowList", "ipAllowListEntries")
+}
+
+func resolveAllowListInputs(entries []IPAllowListEntry, entriesSet bool, cidrs []string, cidrsSet bool, firstField, secondField string) ([]IPAllowListEntry, error) {
 	switch {
 	case !entriesSet && !cidrsSet:
 		return nil, nil
@@ -222,7 +226,7 @@ func ResolveAllowListInputs(entries []IPAllowListEntry, entriesSet bool, cidrs [
 	}
 	legacy := AllowListFromCIDRs(cidrs)
 	if !slices.Equal(entries, legacy) {
-		return nil, fmt.Errorf("%w: ipAllowList and ipAllowListEntries are set to conflicting values", ErrBadRequest)
+		return nil, fmt.Errorf("%w: %s and %s are set to conflicting values", ErrBadRequest, firstField, secondField)
 	}
 	return ProvidedAllowList(entries), nil
 }
@@ -249,7 +253,7 @@ func ResolveAllowListPatch(entries *[]IPAllowListEntry, cidrs *[]string) (*[]IPA
 	if cidrs != nil {
 		cidrList = *cidrs
 	}
-	resolved, err := ResolveAllowListInputs(entryList, entries != nil, cidrList, cidrs != nil)
+	resolved, err := resolveAllowListInputs(entryList, entries != nil, cidrList, cidrs != nil, "ipAllowList", "ipAllowListCidrs")
 	if err != nil {
 		return nil, err
 	}

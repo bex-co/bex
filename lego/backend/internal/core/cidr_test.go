@@ -159,8 +159,8 @@ func TestResolveAllowListInputs(t *testing.T) {
 		t.Fatalf("equivalent dual inputs = %+v, %v", got, err)
 	}
 	_, err = ResolveAllowListInputs(entries, true, []string{"203.0.113.0/24"}, true)
-	if !errors.Is(err, ErrBadRequest) {
-		t.Fatalf("description-dropping dual input must conflict, got %v", err)
+	if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "ipAllowList and ipAllowListEntries are set to conflicting values") {
+		t.Fatalf("description-dropping dual input must conflict with ipAllowList/ipAllowListEntries, got %v", err)
 	}
 	got, err = ResolveAllowListInputs([]IPAllowListEntry{}, true, nil, false)
 	if err != nil || got == nil || len(got) != 0 {

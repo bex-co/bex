@@ -19,6 +19,7 @@ package core
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -106,8 +107,13 @@ func TestResolveAllowListPatchDistinguishesAbsentFromEmpty(t *testing.T) {
 	}
 
 	entries := []IPAllowListEntry{{CIDRBlock: "10.0.0.0/8"}}
-	if _, err := ResolveAllowListPatch(&entries, &cidrs); err == nil {
-		t.Error("conflicting forms must be rejected rather than silently dropping one")
+	_, err = ResolveAllowListPatch(&entries, &cidrs)
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("conflicting forms err = %v, want ErrBadRequest", err)
+	}
+	if !strings.Contains(err.Error(), "ipAllowList and ipAllowListCidrs are set to conflicting values") ||
+		strings.Contains(err.Error(), "ipAllowListEntries") {
+		t.Fatalf("conflicting forms err = %q, want ipAllowList and ipAllowListCidrs (not ipAllowListEntries)", err)
 	}
 
 	// Equivalent dual input is accepted — the same rule ResolveAllowListInputs

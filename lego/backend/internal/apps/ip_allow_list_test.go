@@ -485,26 +485,50 @@ func TestMCPSetIPAllowListRejectsConflictingForms(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 
-	result, err := client.CallTool(ctx, &mcp.CallToolParams{
-		Name: "update_service",
-		Arguments: map[string]any{
-			"serviceId":        "web",
-			"ipAllowListCidrs": []string{"203.0.113.0/24"},
-			// description is schema-required, so omitting it would fail
-			// argument validation before the guard under test ever runs.
-			"ipAllowList": []map[string]any{{"cidrBlock": "10.0.0.0/8", "description": "office"}},
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{
+			name: "custom cidrs",
+			args: map[string]any{
+				"serviceId":        "web",
+				"ipAllowListCidrs": []string{"203.0.113.0/24"},
+				// description is schema-required, so omitting it would fail
+				// argument validation before the guard under test ever runs.
+				"ipAllowList": []map[string]any{{"cidrBlock": "10.0.0.0/8", "description": "office"}},
+			},
 		},
-	})
-	if err != nil {
-		t.Fatalf("update_service transport error: %v", err)
-	}
-	if !result.IsError {
-		t.Fatalf("conflicting MCP forms should return a tool error: %#v", result)
-	}
-	// Any tool error would satisfy IsError above — an unknown argument or a
-	// lookup failure included — so pin the shared guard's message.
-	if text := mcpResultText(result); !strings.Contains(text, "ipAllowList and ipAllowListEntries are set to conflicting values") {
-		t.Fatalf("conflict refusal = %q, want the shared conflicting-forms message", text)
+		{
+			name: "default allow-all cidr dryRun",
+			args: map[string]any{
+				"serviceId":        "web",
+				"dryRun":           true,
+				"ipAllowListCidrs": []string{"0.0.0.0/0"},
+				"ipAllowList":      []map[string]any{{"cidrBlock": "10.0.0.0/8", "description": "x"}},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := client.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "update_service",
+				Arguments: tc.args,
+			})
+			if err != nil {
+				t.Fatalf("update_service transport error: %v", err)
+			}
+			if !result.IsError {
+				t.Fatalf("conflicting MCP forms should return a tool error: %#v", result)
+			}
+			// Any tool error would satisfy IsError above — an unknown argument or a
+			// lookup failure included — so pin the patch guard's message naming the
+			// actual update_service arguments (w34-routine/025).
+			text := mcpResultText(result)
+			if !strings.Contains(text, "ipAllowList and ipAllowListCidrs are set to conflicting values") ||
+				strings.Contains(text, "ipAllowListEntries") {
+				t.Fatalf("conflict refusal = %q, want ipAllowList and ipAllowListCidrs (not ipAllowListEntries)", text)
+			}
+		})
 	}
 }
 

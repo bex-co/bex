@@ -746,6 +746,43 @@ func TestMCPKeyValueUpdateVerbs(t *testing.T) {
 	}
 }
 
+func TestUpdateKeyValueRejectsConflictingAllowListForms(t *testing.T) {
+	svc, cl := newService()
+	seedKeyValue(t, cl, "mcp-conflict")
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	ctx := context.Background()
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "update_key_value",
+		Arguments: map[string]any{
+			"keyValueId":       "mcp-conflict",
+			"ipAllowList":      []map[string]any{{"cidrBlock": "10.0.0.0/8", "description": "net"}},
+			"ipAllowListCidrs": []string{"192.0.2.0/24"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("transport error: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("conflicting allowlist forms should be a tool error: %+v", res)
+	}
+	if got := rendertest.MCPText(t, res); !strings.Contains(got, "ipAllowList and ipAllowListCidrs are set to conflicting values") ||
+		strings.Contains(got, "ipAllowListEntries") {
+		t.Fatalf("conflict refusal = %q, want ipAllowList and ipAllowListCidrs (not ipAllowListEntries)", got)
+	}
+}
+
 func TestRESTKeyValueConnectionInfo(t *testing.T) {
 	svc, cl := newService()
 	seedKeyValue(t, cl, "conn-kv")

@@ -785,16 +785,12 @@ func serviceAllowListInputs(entries []core.IPAllowListEntry, entriesSet bool, ci
 // serviceAllowListPatch is serviceAllowListInputs in update_service's pointer
 // shape, where nil means unchanged.
 func serviceAllowListPatch(entries *[]core.IPAllowListEntry, cidrs *[]string) (*[]core.IPAllowListEntry, error) {
-	if cidrs == nil {
-		return core.ResolveAllowListPatch(entries, cidrs)
+	if cidrs != nil {
+		flat := core.ProvidedAllowList(core.ServiceAllowListFromCIDRs(*cidrs))
+		// Alone, or beside the entries it was read with.
+		if entries == nil || slices.Equal(*entries, flat) {
+			return &flat, nil
+		}
 	}
-	var entryList []core.IPAllowListEntry
-	if entries != nil {
-		entryList = *entries
-	}
-	list, err := serviceAllowListInputs(entryList, entries != nil, *cidrs, true)
-	if err != nil {
-		return nil, err
-	}
-	return &list, nil
+	return core.ResolveAllowListPatch(entries, cidrs)
 }
