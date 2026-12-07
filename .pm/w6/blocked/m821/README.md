@@ -1,6 +1,6 @@
 # w6 · m821 — Native runtimes ship `redis-cli`, as Render's Shell offers it for Key Value
 
-**Worker:** worker6 **Goal:** `redis-cli` (from Debian `redis-tools`, with no server package) is installed on the native common image and verified across every runtime family and on production, so a tenant can inspect a Key Value store from a native service's Shell exactly as Render's Key Value docs describe. **Status:** todo (t001–t003 done)
+**Worker:** worker6 **Goal:** `redis-cli` (from Debian `redis-tools`, with no server package) is installed on the native common image and verified across every runtime family and on production, so a tenant can inspect a Key Value store from a native service's Shell exactly as Render's Key Value docs describe. **Status:** blocked (t001–t003 done; waiting for production pin carrying `58238d9b02` before t004)
 
 ## Tasks (in order)
 
@@ -24,7 +24,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** Promoted from [w6/236](../done/236.md) on 2026-12-07 at `d90370996f` (originally from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06, Key Value research).
+- **Source:** Promoted from [w6/236](../../done/236.md) on 2026-12-07 at `d90370996f` (originally from `/pm-brainstorm one aspect of render parity for w6` 2026-12-06, Key Value research).
   - **Render** ([key-value § Connecting with CLI tools](https://render.com/docs/key-value), read 2026-12-06): "`redis-cli` will be available as part of the environment and is accessible from the service's Shell page." This applies to services that are not Docker-based and run in the instance's region.
   - **bex at `d90370996f`:** `deploy/native-base/install.sh:51-54` installs `postgresql-client-18` and `magic-wormhole`, but not `redis-tools`; `deploy/native-base/check-tools.py`, `deploy/native-common/check-local.Dockerfile`, and `lego/operator/internal/build/nativeutility_qualification_test.go` check no Redis client; production native builds start from `nativeCommonBase` (`lego/operator/internal/build/nativebases.go:36`, `sha256:9c3fac2f…` from families run `45839946482`), which lacks `redis-cli`.
 - **Goal linkage:** ADR008 § Render parity first. Native service Shells on bex already ship `psql` and `wormhole` to match Render's native environment; adding `redis-cli` closes the documented Key Value Shell parity gap.
