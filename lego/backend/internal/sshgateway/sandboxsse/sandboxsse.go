@@ -83,7 +83,7 @@ func (s *Server) defaults() {
 		s.KeepAlive = keepAliveInterval
 	}
 	if s.Limits == nil {
-		s.Limits = sshgateway.NewSandboxStreamLimits(0, 0, 0, 0)
+		s.Limits = sshgateway.NewSandboxStreamLimits(0, 0, 0, 0, 0)
 	}
 	if s.Nonces == nil {
 		s.Nonces = &sshgateway.NonceGuard{}
@@ -159,16 +159,23 @@ func (s *Server) serveSandboxExec(w http.ResponseWriter, r *http.Request) {
 	// only took effect at the NEXT admission — the exact gap web shell, native
 	// SSH, and agent attach closed in round-9 #6. The watchdog re-runs the same
 	// redemption check every interval and cancels the exec context on refusal;
-	// a canceled execCtx under a live request context is unambiguously revoked.
-	timedCtx, cancelTimeout := context.WithTimeout(r.Context(), s.SessionTimeout)
-	defer cancelTimeout()
+	// a canceled execCtx under an unexpired timedCtx is unambiguously revoked.
+	// The exec does not end with the request: when the client goes, the stream
+	// may be read on to the command's end (detach, w1/223).
+	timedCtx, cancelTimeout := context.WithTimeout(context.WithoutCancel(r.Context()), s.SessionTimeout)
 	execCtx, cancelExec := sshgateway.WithRevalidation(timedCtx, s.RevalidateInterval, func(c context.Context) error {
 		if s.Revalidator == nil {
 			return nil
 		}
 		return s.Revalidator.RevalidateExec(c, claims)
 	})
-	defer cancelExec()
+	cancel := func() { cancelExec(); cancelTimeout() }
+	detached := false
+	defer func() {
+		if !detached {
+			cancel()
+		}
+	}()
 
 	target := apps.SSHInstanceTarget{
 		PodName:   claims.PodName(),
@@ -182,10 +189,30 @@ func (s *Server) serveSandboxExec(w http.ResponseWriter, r *http.Request) {
 	stopKeepAlive := sse.keepAlive(r.Context(), s.KeepAlive)
 	defer stopKeepAlive()
 	stdout, stderr := sse.stream("stdout"), sse.stream("stderr")
-	code, err := s.Executor.Execute(execCtx, target, claims.Command, false, nil, nil, stdout, stderr)
+	ran := make(chan execOutcome, 1)
+	go func() {
+		code, err := s.Executor.Execute(execCtx, target, claims.Command, false, nil, nil, stdout, stderr)
+		ran <- execOutcome{code, err}
+	}()
+	var out execOutcome
+	select {
+	case out = <-ran:
+	case <-r.Context().Done():
+		// The client left while the command runs: its output is dropped from
+		// here, and the stream is read on if the replica has room for it.
+		stopKeepAlive()
+		stdout.flush()
+		stderr.flush()
+		if detached = s.detach(claims, ran, execCtx, timedCtx, cancel); !detached {
+			cancel()
+			<-ran
+		}
+		return
+	}
 	stopKeepAlive()
 	stdout.flush()
 	stderr.flush()
+	code, err := out.code, out.err
 	switch {
 	case err != nil && errors.Is(err, sshgateway.ErrTargetTerminated):
 		log.Printf("sandbox exec target terminal (sandbox=%s)", claims.SandboxID)
@@ -218,6 +245,47 @@ func (s *Server) serveSandboxExec(w http.ResponseWriter, r *http.Request) {
 		result = "completed"
 		sse.emit("exit", newExitEvent(sshgateway.ClampExit(code)))
 	}
+}
+
+// execOutcome is what one Executor.Execute call returned.
+type execOutcome struct {
+	code int
+	err  error
+}
+
+// detach reads an exec whose client left on to the command's end, dropping
+// its output, and reports true; the exec is then its own and ends with the
+// command, a revocation or the session cap (w1/223). Render keeps a command
+// running after its client disconnects, and the exec wrapper copies its
+// output to the sandbox's log (w1/m757), but a container runtime stops
+// reading a command's output once nobody reads its exec stream, and keeps
+// the pipes open: past what they hold, about 128 KiB on runc, the command
+// blocks. The stream gives up its caller slot (the handler's end) for one in
+// the detached pool. When that pool is full detach reports false, and the
+// exec is the handler's to end, as before.
+func (s *Server) detach(claims sandboxexec.Claims, ran <-chan execOutcome, execCtx, timedCtx context.Context, cancel func()) bool {
+	end, ok := s.Limits.Detach(s.Metrics)
+	if !ok {
+		return false
+	}
+	go func() {
+		defer cancel()
+		out := <-ran
+		result := "completed"
+		switch {
+		case out.err == nil:
+		case timedCtx.Err() != nil:
+			result = "timed_out"
+		case execCtx.Err() != nil:
+			log.Printf("sandbox exec revoked after its client left (sandbox=%s subject=%s): %v", claims.SandboxID, claims.Subject, out.err)
+			result = "revoked"
+		default:
+			log.Printf("sandbox exec stream failed after its client left (sandbox=%s): %v", claims.SandboxID, out.err)
+			result = "failed"
+		}
+		end(result)
+	}()
+	return true
 }
 
 // The Render CLI reads the SSE `event:` line to discriminate, then unmarshals

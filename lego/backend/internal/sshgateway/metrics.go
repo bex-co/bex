@@ -30,6 +30,7 @@ type Metrics struct {
 	authentications            *prometheus.CounterVec
 	activeSessions             prometheus.Gauge
 	activeSandboxStreams       *prometheus.GaugeVec
+	detachedStreams            *prometheus.CounterVec
 	sessions                   *prometheus.CounterVec
 	durations                  *prometheus.HistogramVec
 	limitRejections            *prometheus.CounterVec
@@ -80,8 +81,13 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		// the session limiter, so they have a gauge of their own.
 		activeSandboxStreams: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "active_sandbox_streams",
-			Help: "Sandbox exec and file streams currently held by the gateway, by pool: caller (BEX_SANDBOX_MAX_STREAMS) or platform, bex-api's own (BEX_SANDBOX_MAX_PLATFORM_STREAMS).",
+			Help: "Sandbox exec and file streams currently held by the gateway, by pool: caller (BEX_SANDBOX_MAX_STREAMS), platform, bex-api's own (BEX_SANDBOX_MAX_PLATFORM_STREAMS), or detached, execs read on after their client left (BEX_SANDBOX_MAX_DETACHED_STREAMS).",
 		}, []string{"pool"}),
+		// w1/223: how the execs read on after their client left ended.
+		detachedStreams: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "detached_sandbox_streams_total",
+			Help: "Sandbox exec streams the gateway read on after their client left, by how they ended: completed (the command ended), revoked, timed_out (BEX_SSH_SESSION_TIMEOUT) or failed.",
+		}, []string{"result"}),
 		sessions: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "sessions_total",
 			Help: "SSH connections completed by bounded result.",
@@ -93,7 +99,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{"result"}),
 		limitRejections: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "limit_rejections_total",
-			Help: "Connections and streams refused by a concurrency limit, by scope: global and identity (BEX_SSH_MAX_SESSIONS[_PER_IDENTITY]), sandbox_global and sandbox_identity (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY]), sandbox_platform_global and sandbox_platform_identity (BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY]), channel_*, listener_* and archive_index_*.",
+			Help: "Connections and streams refused by a concurrency limit, by scope: global and identity (BEX_SSH_MAX_SESSIONS[_PER_IDENTITY]), sandbox_global and sandbox_identity (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY]), sandbox_platform_global and sandbox_platform_identity (BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY]), sandbox_detached (BEX_SANDBOX_MAX_DETACHED_STREAMS: an exec whose client left was ended, not read on), channel_*, listener_* and archive_index_*.",
 		}, []string{"scope"}),
 		channels: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "channels_total",
@@ -171,13 +177,13 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Help: "pods/exec streams ended, by the transport that carried them: websocket, or spdy when kube-apiserver refused the WebSocket upgrade.",
 		}, []string{"transport"}),
 	}
-	for _, pool := range []string{sandboxPoolCaller, sandboxPoolPlatform} {
+	for _, pool := range []string{sandboxPoolCaller, sandboxPoolPlatform, sandboxPoolDetached} {
 		m.activeSandboxStreams.WithLabelValues(pool)
 	}
 	for _, transport := range []string{ExecTransportWebSocket, ExecTransportSPDY} {
 		m.execStreams.WithLabelValues(transport)
 	}
-	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams)
+	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.detachedStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams)
 	return m
 }
 
@@ -230,6 +236,16 @@ func (m *Metrics) sandboxStreamEnded(pool, result string, elapsed time.Duration)
 	if m != nil {
 		m.activeSandboxStreams.WithLabelValues(pool).Dec()
 		m.sessionCompleted(result, elapsed)
+	}
+}
+
+// detachedStreamEnded ends a detached exec stream's slot
+// (SandboxStreamLimits.Detach). Its session was already counted when its
+// client left, so it counts only here.
+func (m *Metrics) detachedStreamEnded(result string) {
+	if m != nil {
+		m.activeSandboxStreams.WithLabelValues(sandboxPoolDetached).Dec()
+		m.detachedStreams.WithLabelValues(result).Inc()
 	}
 }
 

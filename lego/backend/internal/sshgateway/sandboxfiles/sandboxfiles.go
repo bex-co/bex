@@ -87,7 +87,7 @@ func (s *Server) Handler() http.Handler {
 		s.RevalidateInterval = sshgateway.DefaultRevalidateInterval
 	}
 	if s.Limits == nil {
-		s.Limits = sshgateway.NewSandboxStreamLimits(0, 0, 0, 0)
+		s.Limits = sshgateway.NewSandboxStreamLimits(0, 0, 0, 0, 0)
 	}
 	return http.HandlerFunc(s.serve)
 }

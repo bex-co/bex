@@ -1311,7 +1311,7 @@ func TestOneCallerHoldsMoreThanFiveTransfers(t *testing.T) {
 		return 0, nil
 	})
 	s.Metrics = sshgateway.NewMetrics(registry)
-	s.Limits = sshgateway.NewSandboxStreamLimits(8, 0, 1, 0)
+	s.Limits = sshgateway.NewSandboxStreamLimits(8, 0, 1, 0, 0)
 	s.TransferTimeout = time.Minute
 	handler := s.Handler()
 	var held sync.WaitGroup

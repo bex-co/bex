@@ -92,6 +92,7 @@ func releaseSlot(global *int, perIdentity map[string]int, subject string) {
 const (
 	sandboxPoolCaller   = "caller"
 	sandboxPoolPlatform = "platform"
+	sandboxPoolDetached = "detached"
 )
 
 // SandboxStreamLimits bounds the gateway's sandbox exec and file streams
@@ -103,16 +104,19 @@ const (
 // BEX_SANDBOX_MAX_STREAMS_PER_IDENTITY is set lower. Streams bex-api opens
 // for itself (the agent-session Completer's reads, the command probe, an agent
 // session's file copies) take a pool of their own: callers cannot starve them,
-// and they cannot starve callers.
+// and they cannot starve callers. An exec whose client left moves to a third
+// pool while the gateway reads it to the command's end (Detach, w1/223).
 type SandboxStreamLimits struct {
-	callers, platform *SessionLimiter
+	callers, platform, detached *SessionLimiter
 }
 
-// NewSandboxStreamLimits builds both pools. Non-positive values take the
-// defaults: 100 caller streams, per identity as many as the pool holds, and
-// 32 platform streams, 5 per key (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY],
-// BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY]).
-func NewSandboxStreamLimits(maxStreams, maxPerIdentity, maxPlatform, maxPlatformPerKey int) *SandboxStreamLimits {
+// NewSandboxStreamLimits builds the pools. Non-positive values take the
+// defaults: 100 caller streams, per identity as many as the pool holds, 32
+// platform streams, 5 per key, and 100 detached streams
+// (BEX_SANDBOX_MAX_STREAMS[_PER_IDENTITY],
+// BEX_SANDBOX_MAX_PLATFORM_STREAMS[_PER_KEY],
+// BEX_SANDBOX_MAX_DETACHED_STREAMS).
+func NewSandboxStreamLimits(maxStreams, maxPerIdentity, maxPlatform, maxPlatformPerKey, maxDetached int) *SandboxStreamLimits {
 	if maxStreams <= 0 {
 		maxStreams = 100
 	}
@@ -125,9 +129,13 @@ func NewSandboxStreamLimits(maxStreams, maxPerIdentity, maxPlatform, maxPlatform
 	if maxPlatformPerKey <= 0 {
 		maxPlatformPerKey = 5
 	}
+	if maxDetached <= 0 {
+		maxDetached = 100
+	}
 	return &SandboxStreamLimits{
 		callers:  NewSessionLimiter(maxStreams, maxPerIdentity),
 		platform: NewSessionLimiter(maxPlatform, maxPlatformPerKey),
+		detached: NewSessionLimiter(maxDetached, maxDetached),
 	}
 }
 
@@ -153,6 +161,28 @@ func (l *SandboxStreamLimits) Admit(m *Metrics, key string, platform bool) (end 
 		once.Do(func() {
 			limiter.Release(key)
 			m.sandboxStreamEnded(pool, result, time.Since(started))
+		})
+	}, true
+}
+
+// Detach reserves a slot for an exec stream the gateway reads on after its
+// client left (w1/223), so that a command which writes on reaches its end
+// and its log instead of blocking on the stream's full pipes. The pool is
+// one per replica, shared by every subject, apart from the caller pool,
+// whose slot the stream gives up. It returns the stream's end, which frees
+// the slot and records how the stream ended, or ok false once it has counted
+// the refusal (sandbox_detached).
+func (l *SandboxStreamLimits) Detach(m *Metrics) (end func(result string), ok bool) {
+	if acquired, _ := l.detached.Acquire(""); !acquired {
+		m.LimitRejected("sandbox_detached")
+		return nil, false
+	}
+	m.sandboxStreamStarted(sandboxPoolDetached)
+	var once sync.Once
+	return func(result string) {
+		once.Do(func() {
+			l.detached.Release("")
+			m.detachedStreamEnded(result)
 		})
 	}, true
 }

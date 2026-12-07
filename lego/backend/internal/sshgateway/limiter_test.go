@@ -151,7 +151,7 @@ func TestUnmatchedReleaseKeepsCaps(t *testing.T) {
 // is bounded only by the caller pool, bex-api's own streams by theirs, 5 per
 // key, and neither pool's streams take or free the other's slots.
 func TestSandboxStreamPools(t *testing.T) {
-	limits := NewSandboxStreamLimits(0, 0, 0, 0)
+	limits := NewSandboxStreamLimits(0, 0, 0, 0, 0)
 	var ends []func(string)
 	for i := range 100 {
 		end, ok := limits.Admit(nil, "a", false)
@@ -213,10 +213,53 @@ func TestSandboxStreamPools(t *testing.T) {
 	}
 }
 
+// w1/223: execs whose client left hold a pool of their own, 100 by default
+// and shared by every subject, apart from the caller pool; a refusal is
+// counted, and an end called twice frees one slot.
+func TestDetachedSandboxStreamPool(t *testing.T) {
+	limits := NewSandboxStreamLimits(1, 0, 0, 0, 0)
+	registry := prometheus.NewRegistry()
+	metrics := NewMetrics(registry)
+	var ends []func(string)
+	for i := range 100 {
+		end, ok := limits.Detach(metrics)
+		if !ok {
+			t.Fatalf("detached stream %d refused within the default pool of 100", i+1)
+		}
+		ends = append(ends, end)
+	}
+	if _, ok := limits.Detach(metrics); ok {
+		t.Fatal("a detached stream past the pool was admitted")
+	}
+	if got := gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_limit_rejections_total", map[string]string{"scope": "sandbox_detached"}); got != 1 {
+		t.Fatalf("limit_rejections_total{sandbox_detached} = %v, want 1", got)
+	}
+	if got := gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_active_sandbox_streams", map[string]string{"pool": "detached"}); got != 100 {
+		t.Fatalf("active_sandbox_streams{detached} = %v, want 100", got)
+	}
+	if _, ok := limits.Admit(metrics, "a", false); !ok {
+		t.Fatal("a full detached pool refused a caller stream")
+	}
+	ends[0]("completed")
+	ends[0]("completed")
+	if _, ok := limits.Detach(metrics); !ok {
+		t.Fatal("the ended detached stream's slot was not freed")
+	}
+	if _, ok := limits.Detach(metrics); ok {
+		t.Fatal("an end called twice freed two detached slots")
+	}
+	if got := gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_detached_sandbox_streams_total", map[string]string{"result": "completed"}); got != 1 {
+		t.Fatalf("detached_sandbox_streams_total{completed} = %v, want 1", got)
+	}
+	if got := gatewaytest.MetricValue(t, registry, "bex_ssh_gateway_sessions_total", map[string]string{"result": "completed"}); got != 0 {
+		t.Fatalf("sessions_total{completed} = %v, want 0: the session was counted when its client left", got)
+	}
+}
+
 // A per-identity bound set below the caller pool binds first, and a caller
 // at it leaves the pool to everyone else.
 func TestSandboxStreamPerIdentityBound(t *testing.T) {
-	limits := NewSandboxStreamLimits(4, 2, 0, 0)
+	limits := NewSandboxStreamLimits(4, 2, 0, 0, 0)
 	registry := prometheus.NewRegistry()
 	metrics := NewMetrics(registry)
 	for range 2 {

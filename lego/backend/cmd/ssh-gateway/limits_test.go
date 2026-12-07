@@ -31,6 +31,7 @@ func TestSandboxStreamsDoNotSpendSSHSessionSlots(t *testing.T) {
 		"BEX_SSH_MAX_SESSIONS", "BEX_SSH_MAX_SESSIONS_PER_IDENTITY",
 		"BEX_SANDBOX_MAX_STREAMS", "BEX_SANDBOX_MAX_STREAMS_PER_IDENTITY",
 		"BEX_SANDBOX_MAX_PLATFORM_STREAMS", "BEX_SANDBOX_MAX_PLATFORM_STREAMS_PER_KEY",
+		"BEX_SANDBOX_MAX_DETACHED_STREAMS",
 	} {
 		t.Setenv(name, "")
 	}
@@ -65,6 +66,7 @@ func TestSandboxStreamLimitsReadTheirEnvironment(t *testing.T) {
 	t.Setenv("BEX_SANDBOX_MAX_STREAMS_PER_IDENTITY", "2")
 	t.Setenv("BEX_SANDBOX_MAX_PLATFORM_STREAMS", "2")
 	t.Setenv("BEX_SANDBOX_MAX_PLATFORM_STREAMS_PER_KEY", "1")
+	t.Setenv("BEX_SANDBOX_MAX_DETACHED_STREAMS", "1")
 	_, sandbox := gatewayLimits()
 	for range 2 {
 		if _, ok := sandbox.Admit(nil, "id-a", false); !ok {
@@ -91,5 +93,11 @@ func TestSandboxStreamLimitsReadTheirEnvironment(t *testing.T) {
 	}
 	if _, ok := sandbox.Admit(nil, "system:c", true); ok {
 		t.Fatal("BEX_SANDBOX_MAX_PLATFORM_STREAMS was not read")
+	}
+	if _, ok := sandbox.Detach(nil); !ok {
+		t.Fatal("the detached pool was refused")
+	}
+	if _, ok := sandbox.Detach(nil); ok {
+		t.Fatal("BEX_SANDBOX_MAX_DETACHED_STREAMS was not read")
 	}
 }

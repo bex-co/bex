@@ -975,7 +975,8 @@ func splitCSV(value string) []string {
 // agent attach share, and the sandbox exec and file streams' own pools
 // (w22/m623): Render documents no concurrency limit on sandbox commands, so
 // one user's commands must neither meet the 5 per identity nor take native
-// SSH's slots. ADR104 D7 records how the defaults were sized.
+// SSH's slots. ADR104 D7 records how the defaults were sized; the detached
+// pool, execs read on after their client left, is ADR104 § Sandbox logs'.
 func gatewayLimits() (*sshgateway.SessionLimiter, *sshgateway.SandboxStreamLimits) {
 	sandboxStreams := intEnv("BEX_SANDBOX_MAX_STREAMS", 100)
 	return sshgateway.NewSessionLimiter(
@@ -986,6 +987,7 @@ func gatewayLimits() (*sshgateway.SessionLimiter, *sshgateway.SandboxStreamLimit
 			intEnv("BEX_SANDBOX_MAX_STREAMS_PER_IDENTITY", sandboxStreams),
 			intEnv("BEX_SANDBOX_MAX_PLATFORM_STREAMS", 32),
 			intEnv("BEX_SANDBOX_MAX_PLATFORM_STREAMS_PER_KEY", 5),
+			intEnv("BEX_SANDBOX_MAX_DETACHED_STREAMS", 100),
 		)
 }
 

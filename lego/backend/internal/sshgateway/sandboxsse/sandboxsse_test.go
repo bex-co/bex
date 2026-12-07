@@ -302,7 +302,7 @@ func sandboxStreams(t *testing.T, registry *prometheus.Registry, pool string) fl
 func TestSandboxExecLimitRejectionLeavesGaugeUntouched(t *testing.T) {
 	secret := []byte("exec-secret")
 	registry := prometheus.NewRegistry()
-	limits := sshgateway.NewSandboxStreamLimits(1, 0, 0, 0)
+	limits := sshgateway.NewSandboxStreamLimits(1, 0, 0, 0, 0)
 	end, ok := limits.Admit(nil, "id-b", false)
 	if !ok {
 		t.Fatal("failed to seed the pool")
@@ -500,14 +500,19 @@ func TestSandboxExecKeepsCharactersSplitAcrossWrites(t *testing.T) {
 	}
 }
 
-// holdExecutor holds every exec open until release is closed.
-type holdExecutor struct{ release chan struct{} }
+// holdExecutor holds every exec open until release is closed, and counts the
+// execs whose context ended them first.
+type holdExecutor struct {
+	release chan struct{}
+	ended   atomic.Int64
+}
 
 func (e *holdExecutor) Execute(ctx context.Context, _ apps.SSHInstanceTarget, _ []string, _ bool, _ remotecommand.TerminalSizeQueue, _ io.Reader, _, _ io.Writer) (int, error) {
 	select {
 	case <-e.release:
 		return 0, nil
 	case <-ctx.Done():
+		e.ended.Add(1)
 		return 0, ctx.Err()
 	}
 }
@@ -545,7 +550,7 @@ func TestOneCallerHoldsMoreThanFiveExecStreams(t *testing.T) {
 	gw := &Server{
 		Secret: secret, Executor: exec,
 		Metrics:        sshgateway.NewMetrics(registry),
-		Limits:         sshgateway.NewSandboxStreamLimits(8, 0, 2, 0),
+		Limits:         sshgateway.NewSandboxStreamLimits(8, 0, 2, 0, 0),
 		SessionTimeout: time.Minute,
 	}
 	srv := httptest.NewServer(gw.Handler())

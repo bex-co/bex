@@ -115,6 +115,12 @@ spec:
               value: "32"
             - name: BEX_SANDBOX_MAX_PLATFORM_STREAMS_PER_KEY
               value: "5"
+            # Sandbox execs whose client left, which the gateway reads on to the
+            # command's end so it never blocks on full pipes and all its output
+            # reaches the sandbox's log (w1/223, ADR104 § Sandbox logs): about
+            # 0.3 MiB a stream. Past it such an exec ends, as before.
+            - name: BEX_SANDBOX_MAX_DETACHED_STREAMS
+              value: "100"
             # How long a terminating gateway keeps its open SSH, Shell and agent
             # sessions after its listeners closed (w6/m482): Render gives
             # existing SSH connections one hour before its own maintenance
