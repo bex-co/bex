@@ -118,12 +118,14 @@ function DeployDetail({
   ]);
 
   // The way back to the list this deploy was opened from — on a phone the
-  // sidebar that names it is a drawer away.
+  // sidebar that names it is a drawer away. A block, as its frame's bar is
+  // (DeployBackLinkSkeleton): inline, it sat in a line box a pixel taller
+  // than its 20 px, so the page landed a pixel below its frame (w1/238).
   const backLink = (
     <Link
       to={deploysTab.to}
       params={deploysTab.params}
-      className="relative inline-flex h-5 items-center gap-1 text-xs text-muted-foreground hover:text-foreground max-lg:after:absolute max-lg:after:-inset-x-2 max-lg:after:-inset-y-3 max-lg:after:content-['']"
+      className="relative flex h-5 w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground max-lg:after:absolute max-lg:after:-inset-x-2 max-lg:after:-inset-y-3 max-lg:after:content-['']"
     >
       <ChevronLeft className="size-3.5" aria-hidden />
       {t("services.navDeploys")}

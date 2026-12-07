@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
+import {
+  ApolloClient,
+  ApolloLink,
+  InMemoryCache,
+  Observable,
+} from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import {
   RouterProvider,
@@ -16,6 +21,7 @@ import { DeploysDocument } from "@/graphql/definitions";
 import { DeployHeader } from "../deploy-header";
 import { DeployHeaderFrame } from "../deploy-page-skeletons";
 import type { DeployView } from "../../hooks/use-deploy";
+import { useGoneBuilds } from "../../hooks/use-gone-builds";
 
 // w1/172: the deploy page and its Confirm Rollback page title a deploy by its
 // commit's subject, over as many lines as it takes. The frame reserved one
@@ -328,6 +334,83 @@ describe("DeployHeaderFrame's Deployed and Source facts (w1/237)", () => {
     expect(roomOf(frame, "source")).toBeNull();
     expect(frame.querySelector(".w-40")).not.toBeNull();
     expect(frame.querySelector(".w-16")).not.toBeNull();
+  });
+});
+
+// w1/238: a static site lists its deploys on its Events feed (it has no
+// Deploys tab), whose events name a deploy but write no Deploy. On production
+// a deploy opened from there drew the one-line bar and no Rollback, so a
+// wrapping title pushed the page down 104 px at 390 px. The feed's build read
+// (useGoneBuilds) caches each deploy as the frame reads it.
+describe("DeployHeaderFrame for a deploy opened from the Events feed (w1/238)", () => {
+  /** What the Events feed reads about its service's deploys, the server
+   *  answering with every field a deploy has: the cache keeps only those the
+   *  feed's read selects. */
+  function FeedRead() {
+    useGoneBuilds("srv-1");
+    return null;
+  }
+
+  function renderFromFeed(deploy: DeployView, rollback = false) {
+    const operations: string[] = [];
+    const client = new ApolloClient({
+      cache: new InMemoryCache(apolloCacheConfig),
+      link: new ApolloLink(
+        (operation) =>
+          new Observable<ApolloLink.Result>((observer) => {
+            operations.push(operation.operationName ?? "");
+            observer.next({
+              data: { deploys: [{ __typename: "Deploy", ...deploy }] },
+            });
+            observer.complete();
+          }),
+      ),
+    });
+    const { container } = render(
+      <ApolloProvider client={client}>
+        <FeedRead />
+        <DeployHeaderFrame
+          deployId={deploy.id}
+          serviceType="static_site"
+          rollback={rollback}
+        />
+      </ApolloProvider>,
+    );
+    return { frame: container, operations };
+  }
+
+  it("lays out the title and Rollback the feed's read cached", async () => {
+    const deploy = deployView();
+    const { frame, operations } = renderFromFeed(deploy);
+    render(<DeployHeader deploy={deploy} />);
+    const ready = screen.getByRole("heading", { level: 2 });
+
+    await waitFor(() => expect(titleOf(frame)).not.toBeNull());
+    expect(operations).toEqual(["DeployBuildAvailability"]);
+    expect(
+      titleOf(frame)!.querySelector(":scope > .invisible")?.textContent,
+    ).toBe(ready.textContent);
+    for (const name of ready.classList)
+      expect(titleOf(frame)).toHaveClass(name);
+    expect(
+      frame.querySelector('[data-skeleton-item="actions"]')?.textContent,
+    ).toBe("Rollback");
+    // And the Deployed and Source facts' room (w1/237).
+    expect(
+      frame.querySelector('[data-skeleton-item="deploy-deployed"]'),
+    ).not.toBeNull();
+    expect(
+      frame.querySelector('[data-skeleton-item="deploy-source"]'),
+    ).not.toBeNull();
+  });
+
+  it("lays out the title on the Confirm Rollback page, with no controls", async () => {
+    const { frame } = renderFromFeed(deployView(), true);
+    await waitFor(() => expect(titleOf(frame)).not.toBeNull());
+    expect(
+      titleOf(frame)!.querySelector(":scope > .invisible")?.textContent,
+    ).toBe(SUBJECT);
+    expect(frame.querySelector('[data-skeleton-item="actions"]')).toBeNull();
   });
 });
 

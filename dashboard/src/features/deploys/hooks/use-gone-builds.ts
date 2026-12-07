@@ -8,6 +8,8 @@ import { DeployBuildAvailabilityDocument } from "@/graphql/definitions";
  * rows hide Rollback for these. A deploy that is not in the set, because it
  * is older than the newest 100 or the read has not answered, keeps its
  * action: the server refuses a missing build when the rollback is requested.
+ * The read also caches each deploy as the deploy page's frame reads it
+ * (CachedDeploy, w1/238), so a deploy opened from the feed frames its title.
  */
 export function useGoneBuilds(serviceId: string | null): ReadonlySet<string> {
   const { data } = useQuery(DeployBuildAvailabilityDocument, {

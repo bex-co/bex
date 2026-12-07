@@ -8,12 +8,14 @@ import {
   DeployBuildAvailabilityDocument,
   DeployDocument,
   DeploysDocument,
+  LinkedServiceRunningBuildDocument,
 } from "@/graphql/definitions";
 import { useCachedDeploy } from "../use-cached-deploy";
 
 // w1/172: the deploy page's frame lays out the cached deploy's title, which
-// its Deploys list or its own page wrote under the deploy's id. Partial
-// writes, as the reads leave them: only the fields the frame reads matter.
+// its Deploys list, its Events feed (w1/238) or its own page wrote under the
+// deploy's id. Partial writes, as the reads leave them: only the fields the
+// frame reads matter.
 
 function setup(seed: (cache: InMemoryCache) => void) {
   const cache = new InMemoryCache(apolloCacheConfig);
@@ -138,6 +140,44 @@ describe("useCachedDeploy (w1/172)", () => {
     });
   });
 
+  // w1/238: a static site lists its deploys on its Events feed, whose build
+  // read is the only one that names them there.
+  it("reads the Events feed's build read the same way", () => {
+    const read = setup((cache) =>
+      cache.writeQuery({
+        query: DeployBuildAvailabilityDocument,
+        variables: { serviceId: "srv-1" },
+        data: {
+          deploys: [
+            {
+              __typename: "Deploy",
+              id: "dep-feed",
+              status: "deactivated",
+              buildAvailable: true,
+              commitMessage: `${LONG}\n\nThe body is not the title.`,
+              commitId: "abc1234def5678",
+              commitCreatedAt: "2026-07-13T23:58:00Z",
+              createdAt: "2026-07-14T00:00:00Z",
+              image: null,
+              imageSha: null,
+            },
+          ],
+        },
+      }),
+    );
+    expect(read("dep-feed")).toEqual({
+      title: LONG,
+      subject: true,
+      status: "deactivated",
+      buildAvailable: true,
+      image: "",
+      imageSha: "",
+      commitId: "abc1234def5678",
+      commitCreatedAt: "2026-07-13T23:58:00Z",
+      createdAt: "2026-07-14T00:00:00Z",
+    });
+  });
+
   it("titles an image-backed deploy by its id, as the ready header does", () => {
     const read = setup((cache) =>
       writeList(cache, [
@@ -165,12 +205,10 @@ describe("useCachedDeploy (w1/172)", () => {
   it("is null on a cold cache, and where no cached read named the commit", () => {
     const read = setup((cache) =>
       cache.writeQuery({
-        query: DeployBuildAvailabilityDocument,
+        query: LinkedServiceRunningBuildDocument,
         variables: { serviceId: "srv-1" },
         data: {
-          deploys: [
-            { __typename: "Deploy", id: "dep-3", buildAvailable: true },
-          ],
+          deploys: [{ __typename: "Deploy", id: "dep-3", buildId: "bld-3" }],
         },
       }),
     );
