@@ -69,6 +69,13 @@ export const toThemeSetting = (
 /** The class that marks a high-contrast subtree, beside `light` or `dark`. */
 export const HIGH_CONTRAST_CLASS = "high-contrast";
 
+/** The classes of a subtree that keeps `theme` whatever the page's: its
+ *  high-contrast twin while High Contrast Mode is on. */
+export const forcedThemeClass = (
+  theme: "light" | "dark",
+  highContrast: boolean,
+) => (highContrast ? `${theme} ${HIGH_CONTRAST_CLASS}` : theme);
+
 /**
  * The classes a log explorer's root carries (Render's
  * `effectiveLogViewerTheme`): none for Match Dashboard, so the explorer
@@ -81,7 +88,7 @@ export function logThemeClass(
 ): string | undefined {
   if (logThemeSetting === "MATCH_APP") return undefined;
   const theme = logThemeSetting === "ALWAYS_DARK" ? "dark" : "light";
-  return highContrast ? `${theme} ${HIGH_CONTRAST_CLASS}` : theme;
+  return forcedThemeClass(theme, highContrast);
 }
 
 /**

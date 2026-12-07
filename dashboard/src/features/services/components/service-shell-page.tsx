@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ServiceTabDescription } from "@/features/services/components/service-tab-description";
 import { Link } from "@tanstack/react-router";
 import { KeyRound, SquareTerminal } from "lucide-react";
-import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -105,9 +105,12 @@ export function ServiceShellPage({
     announce: shell.gate.kind === "ready",
     onParamChange: onInstanceChange,
   });
-  const command = service?.sshAddress
-    ? sshCommand(service.sshAddress, instance.named)
-    : "";
+  // The command names the instance on screen, so it waits for the list that
+  // says which, as the terminal does, and is drawn once (w1/250).
+  const command =
+    service?.sshAddress && instance.instances
+      ? sshCommand(service.sshAddress, instance.named)
+      : null;
 
   if (upgrade) {
     const denied = shell.gate.kind === "denied";
@@ -118,12 +121,10 @@ export function ServiceShellPage({
         </ServiceTabDescription>
         {denied ? (
           // Render draws its header over the refusal, with no command.
-          <Card>
+          <section>
             <ShellHeader>{t("services.shellHeaderWithoutSsh")}</ShellHeader>
-            <CardContent>
-              <ShellRefusal reason={shell.reason} sample />
-            </CardContent>
-          </Card>
+            <ShellRefusal reason={shell.reason} sample />
+          </section>
         ) : (
           <ShellSampleTerminal serviceId={serviceId} />
         )}
@@ -147,7 +148,7 @@ export function ServiceShellPage({
       ) : null}
 
       {eligible ? (
-        <Card>
+        <section>
           <ShellHeader>
             <ShellSshLine
               command={command}
@@ -155,24 +156,22 @@ export function ServiceShellPage({
               returnTo={shellPath(serviceId, instance.named)}
             />
           </ShellHeader>
-          <CardContent>
-            <WebShellPanel
-              serviceId={serviceId}
-              instance={instance}
-              shell={shell}
-              maximized={maximized}
-              onMaximizedChange={onMaximizedChange}
-              onAccessEnded={() => {
-                // Render's page draws what the service's state says, so a
-                // suspension, a plan change or a refusal replaces the
-                // terminal, as on a fresh load.
-                void shell.refresh();
-                refetch().catch(() => {});
-              }}
-              unreleased={unreleased}
-            />
-          </CardContent>
-        </Card>
+          <WebShellPanel
+            serviceId={serviceId}
+            instance={instance}
+            shell={shell}
+            maximized={maximized}
+            onMaximizedChange={onMaximizedChange}
+            onAccessEnded={() => {
+              // Render's page draws what the service's state says, so a
+              // suspension, a plan change or a refusal replaces the
+              // terminal, as on a fresh load.
+              void shell.refresh();
+              refetch().catch(() => {});
+            }}
+            unreleased={unreleased}
+          />
+        </section>
       ) : null}
 
       {unavailable ? (
@@ -224,21 +223,23 @@ export function ServiceShellPage({
 
 /**
  * The header's one line, as Render's (w1/198): Render's placeholder bar
- * while the shell decision or the caller's SSH keys are unknown; then
- * "SSH command:" and the command, on the instance the picker shows
+ * while the shell decision, the caller's SSH keys or the instance list are
+ * unknown; then "SSH command:" and the command, on the instance the picker shows
  * (w1/m691), with its copy button; or "Run commands inside your service
  * without setting up SSH.", followed, for a caller with no key, by
  * Render's link to add one, which comes back here (`returnTo`). A caller
- * the decision refuses reads that sentence alone (w4/726). The command
- * keeps one line at every width, scrolling sideways inside itself on a
- * phone, so the line is as tall as the bar.
+ * the decision refuses reads that sentence alone (w4/726). The command is
+ * Render's `CopyableText` (w1/250): the text and its copy button in one box,
+ * which moves under the label where the two don't fit on a line, and wraps
+ * inside itself where it alone doesn't.
  */
 function ShellSshLine({
   command,
   refused,
   returnTo,
 }: {
-  command: string;
+  /** Null until the instance list says which instance it names. */
+  command: string | null;
   /** The shell decision refuses the caller; null until it answers. */
   refused: boolean | null;
   returnTo: string;
@@ -265,19 +266,24 @@ function ShellSshLine({
         (values) => t("services.shellHeaderNeedsKey", values),
       )}
     >
-      <div className="flex h-5 min-w-0 items-center gap-1.5">
-        <span className="shrink-0">{t("services.shellHeaderCommand")}</span>
-        <code className="text-foreground scrollbar-none min-w-0 overflow-x-auto font-mono text-xs whitespace-nowrap">
-          {command}
-        </code>
-        <CopyButton
-          inline
-          value={command}
-          label={t("common.copyField", { field: t("services.shellCommand") })}
-          successText={t("services.sshCopied")}
-          errorText={t("services.sshCopyError")}
-        />
-      </div>
+      {command === null ? (
+        <ShellLinePending />
+      ) : (
+        <>
+          {t("services.shellHeaderCommand")}{" "}
+          <span className="inline-flex max-w-full items-center gap-0.5 align-top">
+            {/* A step smaller on a phone under 384 px, so a command naming
+                an instance still fits one line under the label. */}
+            <code className="text-foreground min-w-0 font-mono text-xs leading-5 wrap-anywhere @max-[22rem]:text-[11px]">
+              {command}
+            </code>
+            <CopyTooltipButton
+              value={command}
+              errorText={t("services.sshCopyError")}
+            />
+          </span>
+        </>
+      )}
     </RequiresSshKey>
   );
 }

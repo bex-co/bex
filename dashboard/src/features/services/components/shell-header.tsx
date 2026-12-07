@@ -1,39 +1,32 @@
 import type { ReactNode } from "react";
-import { Terminal } from "lucide-react";
-import {
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 
 /**
  * The Shell's header, as Render's (`useSSHAddress`, docs/render-artifacts/
- * shell-page.md § The header): "Web Shell" over one line, above the terminal
- * (w1/198). It opens the card that holds the terminal. The page passes the
- * line; the loading frames pass `ShellLinePending`, as Render's frame does.
- * It imports no xterm.js and no query, so the frames can draw it.
+ * shell-page.md § The header): a bare "Web Shell" heading over one line, above
+ * the terminal's frame, with no card around them (w1/198, w1/250). The page
+ * passes the line; the loading frames pass `ShellLinePending`, as Render's
+ * frame does. The `ssh` command wraps as Render's does, so a header too narrow
+ * to hold it on one line (under 32rem) always keeps two, and nothing under it
+ * moves when the command arrives. It imports no xterm.js and no query, so the
+ * frames can draw it.
  */
 export function ShellHeader({ children }: { children: ReactNode }) {
   const { t } = useTranslations();
   return (
-    <CardHeader>
-      <CardTitle className="flex items-center gap-2">
-        <Terminal className="size-4" />
-        {t("services.shellWebTitle")}
-      </CardTitle>
-      {/* `min-w-0`: the header's grid column never grows past the card to
-          fit the command, which scrolls inside itself on a phone instead. */}
-      <CardDescription className="min-w-0">{children}</CardDescription>
-    </CardHeader>
+    <header className="@container mb-4 space-y-1">
+      <h2 className="font-semibold">{t("services.shellWebTitle")}</h2>
+      <div className="text-muted-foreground min-h-5 text-sm @max-lg:min-h-10">
+        {children}
+      </div>
+    </header>
   );
 }
 
 /**
  * Render's placeholder for the line (`h-4 w-96 max-w-full`) while what it
- * says is unknown: one 20 px line, as tall as the command's. Its width is
- * the line's, up to 384 px, so it never widens the header's grid on a phone.
+ * says is unknown, on the line's first 20 px.
  */
 export function ShellLinePending() {
   return (

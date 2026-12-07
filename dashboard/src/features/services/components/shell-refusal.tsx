@@ -1,9 +1,6 @@
 import { Lock } from "lucide-react";
-import { ShellFrame } from "@/common/components/shell-frame";
-import { Separator } from "@/common/components/ui/separator";
+import { ShellFrame, ShellWindow } from "@/common/components/shell-frame";
 import { Skeleton } from "@/common/components/ui/skeleton";
-import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
-import { cn } from "@/common/lib/utils/utils";
 
 /**
  * Why the caller may not open a shell, in the terminal's box with no status
@@ -59,19 +56,17 @@ export function ShellRefusalReason({
 
 /**
  * The Web Shell panel of a caller who may not open a shell (w4/726): the
- * picker's row, empty but at its height, as Render draws no picker for them
- * (w1/199), and the divider under it (w1/235), over the refusal, with no
- * Maximize. The panel draws it once the shell decision refuses, and, for a
- * service no release of which has gone live, while it waits for that
- * decision; the loading frames draw it for that service too, so nothing
- * moves when the decision arrives (w1/201).
+ * Shell's frame with its row empty but at its height, as Render draws no
+ * picker for them (w1/199), and the divider under it (w1/235), over the
+ * refusal, with no Maximize. The panel draws it once the shell decision
+ * refuses, and, for a service no release of which has gone live, while it
+ * waits for that decision; the loading frames draw it for that service too,
+ * so nothing moves when the decision arrives (w1/201).
  */
 export function ShellRefusalPanel({ reason }: { reason?: string }) {
   return (
-    <div className="space-y-3">
-      <div className={cn("flex h-8 items-center gap-2", TOUCH_TARGET_HEIGHT)} />
-      <Separator />
+    <ShellWindow>
       <ShellRefusal reason={reason} />
-    </div>
+    </ShellWindow>
   );
 }

@@ -542,7 +542,7 @@ describe("WebShellPanel's shell decision", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByText("Select an instance")).toBeNull();
     expect(
-      screen.getByTestId("web-shell-refused").closest(".space-y-3")
+      screen.getByTestId("web-shell-refused").closest("[data-shell-window]")
         ?.firstElementChild,
     ).toHaveClass("h-8");
     // Nothing is connected, so nothing says it is.
@@ -627,14 +627,14 @@ describe("WebShellPanel before the first release goes live (w1/201)", () => {
     // reason is not the blocked one.
     expect(box.querySelector('[data-slot="skeleton"]')).not.toBeNull();
     expect(box).toHaveTextContent(/^$/);
-    const row = box.closest(".space-y-3")!.firstElementChild!;
+    const row = box.closest("[data-shell-window]")!.firstElementChild!;
     expect(row).toHaveClass("h-8");
     expect(row).toBeEmptyDOMElement();
 
     rerender(<Panel shell={noReleaseYet} unreleased />);
     // The same row and box, with the reason in place of the bar.
     expect(refusedBox()).toBe(box);
-    expect(box.closest(".space-y-3")!.firstElementChild).toBe(row);
+    expect(box.closest("[data-shell-window]")!.firstElementChild).toBe(row);
     expect(box).toHaveTextContent(
       "The service has no running instance yet. Wait for the current deploy to go live.",
     );
@@ -666,28 +666,41 @@ describe("WebShellPanel before the first release goes live (w1/201)", () => {
 
   it("is what the route's frame draws for such a service", () => {
     const page = render(<Panel shell={checking} unreleased />);
-    const panel = page.container.querySelector(".space-y-3")!;
+    const panel = page.container.querySelector("[data-shell-window]")!;
     const frame = render(
       <ServiceShellSkeleton access={{ eligible: true, unreleased: true }} />,
     );
-    const content = frame.container.querySelector(
-      '[data-skeleton-region="web-terminal"] [data-slot="card"] [data-slot="card-content"]',
+    // The header, then the panel's own frame.
+    const region = frame.container.querySelector(
+      '[data-skeleton-region="web-terminal"]',
     )!;
-    expect(content.children).toHaveLength(1);
-    expect(content.firstElementChild!.outerHTML).toBe(panel.outerHTML);
+    expect(region.children).toHaveLength(2);
+    expect(region.lastElementChild!.outerHTML).toBe(panel.outerHTML);
   });
 });
 
 // w1/235, docs/render-artifacts/shell-page.md § Maximize: Render's divider
 // (`border-t`, `mt-3`) between the picker's row and the terminal, in the page.
 describe("WebShellPanel's divider", () => {
-  // The panel's stack: the picker's row, the divider, then the terminal's
-  // place, 12 px apart.
+  // Render's frame (w1/250): the picker's row, the divider, then the
+  // terminal's place.
   const stack = () => [
-    ...document
-      .querySelector("[data-shell-box], [data-testid='terminal-target']")!
-      .closest(".space-y-3")!.children,
+    ...document.querySelector("[data-shell-window]")!.children,
   ];
+
+  // Render's frame is dark whatever the page's theme, with the picker and
+  // Maximize inside it, and its box draws no border of its own.
+  it("holds the row and the terminal in one dark bordered frame", () => {
+    render(<Panel />);
+    const frame = document.querySelector("[data-shell-window]")!;
+    expect(frame).toHaveClass("dark", "border", "pt-3");
+    expect(frame).toHaveClass("[&_[data-shell-box]]:border-0");
+    expect(frame).toContainElement(picker());
+    expect(frame).toContainElement(
+      screen.getByRole("button", { name: "Maximize" }),
+    );
+    expect(frame).toContainElement(screen.getByTestId("terminal-target"));
+  });
 
   it("sits between the picker's row and the terminal, and stays behind the overlay", async () => {
     render(<Panel />);

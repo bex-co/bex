@@ -174,6 +174,16 @@ const jaCommon: Record<string, TranslationEntry> = {
     message: "検索",
     description: "Open the workspace-wide topbar search",
   },
+  "common.copy": {
+    message: "コピー",
+    description:
+      "Accessible name and tooltip of Render's copy control, as on the Shell's SSH command (w1/250)",
+  },
+  "common.copied": {
+    message: "コピーしました!",
+    description:
+      "Tooltip of Render's copy control for 2 s after a click (w1/250)",
+  },
   "common.copyCode": {
     message: "コードをコピー",
     description: "Accessible name of the copy button on a code block",

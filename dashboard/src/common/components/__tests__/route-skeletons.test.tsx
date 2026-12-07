@@ -1573,7 +1573,7 @@ describe("service shell frame (w3/124)", () => {
   const region = (container: HTMLElement, name: string) =>
     container.querySelector(`[data-skeleton-region="${name}"]`)!;
 
-  it("previews the Web Shell card: Render's header with its placeholder bar, over the terminal", () => {
+  it("previews the Web Shell: Render's header with its placeholder bar, over its frame", () => {
     const { container } = render(
       <ServiceShellSkeleton access={{ eligible: true }} />,
     );
@@ -1592,11 +1592,20 @@ describe("service shell frame (w3/124)", () => {
         hidden: true,
       }),
     ).toBeInTheDocument();
-    expect(
-      terminal.querySelector(
-        '[data-slot="card-description"] > [data-shell-line="pending"] > [data-slot="skeleton"]',
-      ),
-    ).toHaveClass("h-4", "w-full", "max-w-96");
+    // No card and no icon (w1/250).
+    expect(terminal.querySelector('[data-slot="card"]')).toBeNull();
+    expect(terminal.querySelector("h2 svg")).toBeNull();
+    const bar = terminal.querySelector(
+      'header > div > [data-shell-line="pending"] > [data-slot="skeleton"]',
+    )!;
+    expect(bar).toHaveClass("h-4", "w-full", "max-w-96");
+    // The line holds two rows where the header is too narrow for the command
+    // on one, so the wrapped command moves nothing when it arrives.
+    expect(bar.parentElement!.parentElement).toHaveClass(
+      "min-h-5",
+      "@max-lg:min-h-10",
+    );
+    expect(terminal.querySelector("header")).toHaveClass("@container");
     const picker = terminal.querySelector(".w-\\[220px\\]")!;
     expect(picker).toHaveClass("h-8", "max-lg:h-11", "min-w-0");
     // Render's frame draws a disabled Maximize at the row's end (w1/m763).
@@ -1613,26 +1622,26 @@ describe("service shell frame (w3/124)", () => {
     expect(divider).toHaveAttribute("data-orientation", "horizontal");
     // The terminal's box as it starts, Render's spinner and "Connecting…" at
     // its first cell and no status bar (w1/203), in the page's own box
-    // (w1/m692), measured as the page's is (w1/m763), last in its card.
+    // (w1/m692), measured as the page's is (w1/m763), last in Render's dark
+    // frame (w1/250).
     const box = terminal.querySelector('[data-shell-box="page"]');
     expect(box?.querySelector("[data-shell-starting]")).toHaveTextContent(
       en["services.shellConnecting"],
     );
     expect(box?.querySelector(':scope > [role="status"]')).toBeNull();
     expect(box?.querySelector('[data-slot="skeleton"]')).toBeNull();
-    const card = box?.closest('[data-slot="card"]');
-    expect(card).not.toBeNull();
-    expect(
-      card?.querySelector('[data-slot="card-content"]')?.lastElementChild,
-    ).toContainElement(box as HTMLElement);
+    const frame = box?.closest("[data-shell-window]");
+    expect(frame).toHaveClass("dark", "border");
+    expect(frame).toContainElement(picker as HTMLElement);
+    expect(frame?.lastElementChild).toContainElement(box as HTMLElement);
     expect(terminal.querySelector("[data-shell-overlay]")).toBeNull();
   });
 
   // w1/201: before its first release goes live, a service's shell is
-  // refused, and its page draws the Web Shell card with the refusal. The
+  // refused, and its page draws the Web Shell with the refusal. The
   // frame drew the unavailable card instead, 570 to 590 px shorter at 1440.
   it.each([false, true])(
-    "draws the refused Web Shell card before the first release goes live (maximized: %s)",
+    "draws the refused Web Shell before the first release goes live (maximized: %s)",
     (maximized) => {
       const { container } = render(
         <ServiceShellSkeleton
@@ -1643,7 +1652,7 @@ describe("service shell frame (w3/124)", () => {
       expect(regions(container)).toEqual(["page-header", "web-terminal"]);
       const terminal = region(container, "web-terminal") as HTMLElement;
       // The line is the refusal's sentence, laid out as it wraps.
-      const line = terminal.querySelector('[data-slot="card-description"]')!;
+      const line = terminal.querySelector("header > div")!;
       expect(line.querySelector('[data-shell-line="pending"]')).toBeNull();
       expect(line.querySelector("span.invisible")).toHaveTextContent(
         en["services.shellHeaderWithoutSsh"],
@@ -1657,13 +1666,15 @@ describe("service shell frame (w3/124)", () => {
       const box = terminal.querySelector('[data-shell-box="page"]')!;
       expect(box).toHaveAttribute("data-testid", "web-shell-refused");
       expect(box.querySelector('[role="status"]')).toBeNull();
-      expect(box.closest(".space-y-3")!.firstElementChild).toHaveClass("h-8");
+      expect(box.closest("[data-shell-window]")!.firstElementChild).toHaveClass(
+        "h-8",
+      );
       expect(terminal.querySelector("[data-shell-overlay]")).toBeNull();
-      expect(box.closest('[data-slot="card"]')).not.toBeNull();
+      expect(box.closest('[data-slot="card"]')).toBeNull();
     },
   );
 
-  it("previews the refused Web Shell card from the parent's cached access", async () => {
+  it("previews the refused Web Shell from the parent's cached access", async () => {
     const { container } = renderServiceTabParentSkeleton(
       "web_service",
       "shell",

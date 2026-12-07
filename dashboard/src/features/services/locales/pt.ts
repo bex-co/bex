@@ -209,10 +209,6 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
   },
-  "services.shellCommand": {
-    message: "Comando SSH",
-    description: "Label for a copy-ready service SSH command",
-  },
   "services.shellManageKeys": {
     message: "Gerenciar chaves públicas SSH",
     description: "Link from a service shell page to account SSH key settings",

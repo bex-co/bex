@@ -210,10 +210,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Line of the sample terminal behind a Free service's Shell upgrade dialog, after an astronaut emoji (Render's words, w1/m693)",
   },
-  "services.shellCommand": {
-    message: "Команда SSH",
-    description: "Label for a copy-ready service SSH command",
-  },
   "services.shellManageKeys": {
     message: "Управление публичными SSH-ключами",
     description: "Link from a service shell page to account SSH key settings",

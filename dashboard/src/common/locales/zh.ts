@@ -173,6 +173,16 @@ const zhCommon: Record<string, TranslationEntry> = {
     message: "搜索",
     description: "Open the workspace-wide topbar search",
   },
+  "common.copy": {
+    message: "复制",
+    description:
+      "Accessible name and tooltip of Render's copy control, as on the Shell's SSH command (w1/250)",
+  },
+  "common.copied": {
+    message: "已复制！",
+    description:
+      "Tooltip of Render's copy control for 2 s after a click (w1/250)",
+  },
   "common.copyCode": {
     message: "复制代码",
     description: "Accessible name of the copy button on a code block",

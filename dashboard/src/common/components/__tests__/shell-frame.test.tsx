@@ -1,10 +1,18 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ShellFrame, ShellOverlay } from "@/common/components/shell-frame";
+import {
+  ShellFrame,
+  ShellOverlay,
+  ShellWindow,
+} from "@/common/components/shell-frame";
 import {
   SHELL_RESIZE_DEBOUNCE_MS,
   shellBoxHeight,
 } from "@/common/hooks/use-shell-box-height";
+import {
+  initialThemeContext,
+  ThemeProviderContext,
+} from "@/common/providers/theme-provider/context";
 
 // w1/m763: Render's terminal height (`useSSHAddress`), measured on jsdom's
 // layout stubbed. The page is a scroller with the box in it, and the window
@@ -171,12 +179,32 @@ describe("ShellOverlay (w1/m763)", () => {
 
     rerender(<Page maximized />);
     const overlay = container.querySelector("[data-shell-overlay]")!;
-    expect(overlay).toHaveClass("fixed", "inset-0", "z-50", "m-0", "p-4");
+    expect(overlay).toHaveClass("fixed", "inset-0", "z-50", "p-4");
     expect(screen.getByRole("button", { name: "Minimize" })).toBeVisible();
     // The same box, moved, not a new one: a terminal in it keeps its session.
     expect(screen.getByTestId("box")).toBe(box);
 
     rerender(<Page />);
     expect(screen.getByTestId("box")).toBe(box);
+  });
+});
+
+// w1/250: Render's frame is dark whatever the page's theme.
+describe("ShellWindow", () => {
+  it.each([
+    [false, ["dark"]],
+    // High Contrast Mode keeps its dark twin inside it.
+    [true, ["dark", "high-contrast"]],
+  ])("is dark with High Contrast Mode %s", (highContrast, classes) => {
+    const { container } = render(
+      <ThemeProviderContext.Provider
+        value={{ ...initialThemeContext, theme: "light", highContrast }}
+      >
+        <ShellWindow>terminal</ShellWindow>
+      </ThemeProviderContext.Provider>,
+    );
+    const frame = container.querySelector("[data-shell-window]")!;
+    expect(frame).toHaveClass(...classes);
+    expect(frame.classList.contains("high-contrast")).toBe(highContrast);
   });
 });

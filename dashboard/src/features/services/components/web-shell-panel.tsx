@@ -4,6 +4,7 @@ import {
   ShellFrame,
   ShellOverlay,
   ShellStarting,
+  ShellWindow,
 } from "@/common/components/shell-frame";
 import {
   Select,
@@ -12,7 +13,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
-import { Separator } from "@/common/components/ui/separator";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { instanceSlug } from "@/common/lib/instance-slug";
@@ -108,22 +108,24 @@ export function WebShellPanel({
     return <ShellRefusalPanel reason={refused ? shell.reason : undefined} />;
   }
   return (
-    <div className="space-y-3">
-      <div className={cn("flex h-8 items-center gap-2", TOUCH_TARGET_HEIGHT)}>
-        <InstancePicker instance={instance} />
-        {canMaximize && !shown ? (
-          <MaximizeButton
-            surface="shell"
-            maximized={false}
-            disabled={!terminal}
-            onToggle={toggle}
-            className="ml-auto"
-          />
-        ) : null}
-      </div>
-      {/* Render's divider (w1/235). Maximized, it stays behind the overlay
-          with the row, as Render's maximized Shell draws none. */}
-      <Separator />
+    // Maximized, the row and its divider stay behind the overlay, as Render's
+    // maximized Shell draws neither.
+    <ShellWindow
+      controls={
+        <>
+          <InstancePicker instance={instance} />
+          {canMaximize && !shown ? (
+            <MaximizeButton
+              surface="shell"
+              maximized={false}
+              disabled={!terminal}
+              onToggle={toggle}
+              className="ml-auto"
+            />
+          ) : null}
+        </>
+      }
+    >
       <ShellOverlay
         maximized={shown}
         minimize={
@@ -157,7 +159,7 @@ export function WebShellPanel({
           />
         )}
       </ShellOverlay>
-    </div>
+    </ShellWindow>
   );
 }
 

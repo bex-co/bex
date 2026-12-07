@@ -190,6 +190,16 @@ const ruCommon: Record<string, TranslationEntry> = {
     message: "Поиск",
     description: "Open the workspace-wide topbar search",
   },
+  "common.copy": {
+    message: "Копировать",
+    description:
+      "Accessible name and tooltip of Render's copy control, as on the Shell's SSH command (w1/250)",
+  },
+  "common.copied": {
+    message: "Скопировано!",
+    description:
+      "Tooltip of Render's copy control for 2 s after a click (w1/250)",
+  },
   "common.copyCode": {
     message: "Копировать код",
     description: "Accessible name of the copy button on a code block",

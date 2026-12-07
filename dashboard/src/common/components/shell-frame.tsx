@@ -1,4 +1,5 @@
 import { type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
+import { Separator } from "@/common/components/ui/separator";
 import {
   type ShellBoxSize,
   useShellBoxHeight,
@@ -8,15 +9,20 @@ import {
   joinStartingClock,
   leaveStartingClock,
 } from "@/common/lib/shell-starting-clock";
+import { TOUCH_TARGET_HEIGHT } from "@/common/lib/touch-target";
 import { cn } from "@/common/lib/utils/utils";
+import { useTheme } from "@/common/providers/theme-provider/hooks";
+import { forcedThemeClass } from "@/common/providers/theme-provider/settings";
+import { ThemeScope } from "@/common/providers/theme-provider/theme-scope";
 
 // What the box draws until it is measured (the server render): Render's rule
-// in CSS, with the top the page has under the header's one-line bar (w1/198)
-// and the divider (w1/235), measured at 1440, 800 and 390 px, and Render's
-// 96 px under it. Below 1024 px, or on a touch screen, the instance row and
+// in CSS, with the top the page has under the header (w1/198, w1/250) and the
+// frame's row and divider, and Render's 96 px under it. The header's line is
+// two rows below 640 px and from 768 to 815 px, beside the sidebar, where it
+// is under 32rem. Below 1024 px, or on a touch screen, the instance row and
 // the Minimize row are 44 px tall.
 const ESTIMATE_CLASS: Record<ShellBoxSize, string> = {
-  page: "h-[max(300px,calc(100dvh-386px))] sm:max-lg:h-[max(300px,calc(100dvh-398px))] sm:pointer-coarse:h-[max(300px,calc(100dvh-398px))] max-sm:h-[max(300px,calc(100dvh-418px))]",
+  page: "h-[max(300px,calc(100dvh-374px))] lg:pointer-coarse:h-[max(300px,calc(100dvh-386px))] sm:max-md:h-[max(300px,calc(100dvh-390px))] md:max-[816px]:h-[max(300px,calc(100dvh-406px))] min-[816px]:max-lg:h-[max(300px,calc(100dvh-386px))] max-sm:h-[max(300px,calc(100dvh-426px))]",
   maximized:
     "h-[max(300px,calc(100dvh-76px))] max-lg:h-[max(300px,calc(100dvh-88px))] pointer-coarse:h-[max(300px,calc(100dvh-88px))]",
   sample: "h-[300px]",
@@ -186,6 +192,40 @@ export function ShellFrame({
 }
 
 /**
+ * Render's frame around the service Shell (w1/250): one dark box with a
+ * border, whatever the page's theme, holding the row of `controls` (the
+ * instance picker and Maximize), Render's divider (w1/235) and, right under
+ * it, the terminal's box, which draws no border of its own here. The page, a
+ * refusal and the loading frames all draw it, so they share one geometry. A
+ * maximized box stays inside it, so its overlay is dark too. High Contrast
+ * Mode keeps its dark twin.
+ */
+export function ShellWindow({
+  controls,
+  children,
+}: {
+  controls?: ReactNode;
+  children: ReactNode;
+}) {
+  const { highContrast } = useTheme();
+  return (
+    <ThemeScope
+      theme={forcedThemeClass("dark", highContrast)}
+      data-shell-window=""
+      className="overflow-hidden rounded-md border pt-3 [&_[data-shell-box]]:rounded-none [&_[data-shell-box]]:border-0"
+    >
+      <div
+        className={cn("flex h-8 items-center gap-2 px-3", TOUCH_TARGET_HEIGHT)}
+      >
+        {controls}
+      </div>
+      <Separator className="mt-3" />
+      {children}
+    </ThemeScope>
+  );
+}
+
+/**
  * Where the Shell's box sits (w1/m763): in the page, or, `maximized`, over
  * the whole window at the page's background, 16 px in from each edge, under
  * a right-aligned row holding `minimize`, as Render's maximized Shell is. The
@@ -204,10 +244,8 @@ export function ShellOverlay({
   return (
     <div
       data-shell-overlay={maximized ? "" : undefined}
-      // `m-0`: the panel's stack spacing would otherwise push the overlay
-      // off the window's top edge.
       className={cn(
-        maximized && "bg-background fixed inset-0 z-50 m-0 overflow-y-auto p-4",
+        maximized && "bg-background fixed inset-0 z-50 overflow-y-auto p-4",
       )}
     >
       {maximized ? (

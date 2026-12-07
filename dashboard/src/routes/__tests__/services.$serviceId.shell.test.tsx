@@ -39,17 +39,21 @@ vi.mock("@/features/ssh-keys/hooks/use-has-ssh-key", () => ({
 // What useServiceInstances reads, and what it was asked for.
 const instances = vi.hoisted(() => ({
   ids: [] as string[],
+  /** Whether the list's first read is still out. */
+  loading: false,
   asked: vi.fn(),
 }));
 vi.mock("@/features/services/hooks/use-service-instances", () => ({
   useServiceInstances: (id: string, options: { skip: boolean }) => {
     instances.asked(id, options);
     return {
-      listed: instances.ids.map((instance) => ({
-        id: instance,
-        acceptsShell: true,
-      })),
-      answered: !options.skip,
+      listed: instances.loading
+        ? []
+        : instances.ids.map((instance) => ({
+            id: instance,
+            acceptsShell: true,
+          })),
+      answered: !options.skip && !instances.loading,
       refetch: async () => undefined,
     };
   },
@@ -98,12 +102,10 @@ vi.mock("@/features/services/components/web-shell-panel", () => ({
   ),
 }));
 
-// The header's line (w1/198): the description under "Web Shell".
+// The header's line (w1/198): what sits under "Web Shell".
 const commandLine = () =>
-  screen
-    .getByRole("heading", { name: "Web Shell" })
-    .closest('[data-slot="card-header"]')!
-    .querySelector<HTMLElement>('[data-slot="card-description"]')!;
+  screen.getByRole("heading", { name: "Web Shell" })
+    .nextElementSibling as HTMLElement;
 
 const addKeyReturnTo = () => {
   const href = screen
@@ -157,6 +159,7 @@ beforeEach(() => {
   } as ServiceView;
   serverState.loading = false;
   instances.ids = ["srv-example-one"];
+  instances.loading = false;
   instances.asked.mockClear();
   Object.assign(keys, { hasKey: true, loading: false, error: false });
   onInstanceChange.mockClear();
@@ -208,7 +211,7 @@ describe("service Shell page", () => {
     ).not.toBeNull();
   });
 
-  it("opens with Render's Web Shell header, its one line holding the command, above the terminal", async () => {
+  it("opens with Render's bare Web Shell header, its line holding the command, above the terminal", async () => {
     renderPage();
 
     // The tab's name is the detail layout's heading; the page opens with
@@ -220,18 +223,21 @@ describe("service Shell page", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Shell" })).toBeNull();
     // Render's header: "Web Shell" over the line, then the terminal (w2/m55),
-    // in one card (w1/m763).
+    // with no card around them and no icon before the title (w1/250).
     const heading = screen.getByRole("heading", { name: "Web Shell" });
     const line = commandLine();
     expect(line).toHaveTextContent(
-      /^SSH command:ssh srv-example@ssh\.bex\.co$/,
+      /^SSH command: ssh srv-example@ssh\.bex\.co$/,
     );
+    // Render's copy control, and its command wraps where it doesn't fit, so
+    // all of it is on screen on a phone.
     expect(
-      within(line).getByRole("button", { name: "Copy SSH command" }),
+      within(line).getByRole("button", { name: "Copy" }),
     ).toBeInTheDocument();
-    // The line may shrink below the command's width, so the header keeps to
-    // the card on a phone and the command scrolls inside itself (w1/235).
-    expect(line).toHaveClass("min-w-0");
+    const code = within(line).getByText("ssh srv-example@ssh.bex.co");
+    expect(code).toHaveClass("wrap-anywhere");
+    expect(code).not.toHaveClass("whitespace-nowrap");
+    expect(heading.closest("header")!.querySelector("h2 svg")).toBeNull();
     const terminal = screen.getByTestId("web-shell-terminal");
     expect(terminal).toHaveTextContent("srv-example");
     expect(heading.compareDocumentPosition(line)).toBe(
@@ -240,10 +246,9 @@ describe("service Shell page", () => {
     expect(line.compareDocumentPosition(terminal)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(heading.closest('[data-slot="card"]')).toBe(
-      terminal.closest('[data-slot="card"]'),
-    );
-    // No second card under the terminal, and nothing pointing to one.
+    expect(heading.closest('[data-slot="card"]')).toBeNull();
+    expect(terminal.closest('[data-slot="card"]')).toBeNull();
+    // No card under the terminal, and nothing pointing to one.
     expect(screen.queryByText("Connect with SSH")).toBeNull();
     expect(screen.queryByText(/Use the SSH command below/)).toBeNull();
     expect(
@@ -291,14 +296,41 @@ describe("the Shell's header line (w1/198)", () => {
     Object.assign(keys, { hasKey: false, loading: true });
     renderPage();
     await screen.findByRole("heading", { name: "Web Shell" });
-    const page = commandLine().closest('[data-slot="card-header"]')!;
+    const page = commandLine().closest("header")!;
     const { container } = render(
       <ServiceShellSkeleton access={{ eligible: true }} />,
     );
     const frame = container.querySelector(
-      '[data-skeleton-region="web-terminal"] [data-slot="card-header"]',
+      '[data-skeleton-region="web-terminal"] > header',
     )!;
     expect(frame.outerHTML).toBe(page.outerHTML);
+  });
+
+  // w1/250: the command wraps, so one that named no instance and then gained
+  // its suffix would move its copy button after paint.
+  it("keeps the bar until the instance list says which instance the command names", async () => {
+    instances.ids = ["srv-example-one", "srv-example-two"];
+    instances.loading = true;
+    renderPage("two");
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(
+      commandLine().querySelector('[data-shell-line="pending"]'),
+    ).not.toBeNull();
+    expect(screen.queryByText(/^ssh /)).toBeNull();
+
+    instances.loading = false;
+    // Any render reads the list's answer.
+    await userEvent.click(screen.getByRole("button", { name: "pick two" }));
+    expect(commandLine()).toHaveTextContent("ssh srv-example-two@ssh.bex.co");
+  });
+
+  it("asks a caller with no key without waiting for the instance list", async () => {
+    keys.hasKey = false;
+    instances.loading = true;
+    renderPage();
+    expect(
+      await screen.findByRole("link", { name: "add an SSH public key." }),
+    ).toBeInTheDocument();
   });
 
   it("asks a caller with no key to add one, coming back to the instance on screen", async () => {
@@ -321,7 +353,7 @@ describe("the Shell's header line (w1/198)", () => {
     renderPage();
     await screen.findByRole("heading", { name: "Web Shell" });
     expect(commandLine()).toHaveTextContent(
-      /^SSH command:ssh srv-example@ssh\.bex\.co$/,
+      /^SSH command: ssh srv-example@ssh\.bex\.co$/,
     );
   });
 
@@ -448,7 +480,7 @@ describe("the Shell before the first release goes live (w1/201)", () => {
       <ServiceShellSkeleton access={{ eligible: true, unreleased: true }} />,
     );
     const frame = container.querySelector(
-      '[data-skeleton-region="web-terminal"] [data-slot="card-description"]',
+      '[data-skeleton-region="web-terminal"] > header > div',
     )!;
     expect(frame.querySelector('[data-shell-line="pending"]')).toBeNull();
     expect(frame.querySelector("span.invisible")?.textContent).toBe(

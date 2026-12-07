@@ -184,6 +184,16 @@ const ptCommon: Record<string, TranslationEntry> = {
     message: "Pesquisar",
     description: "Open the workspace-wide topbar search",
   },
+  "common.copy": {
+    message: "Copiar",
+    description:
+      "Accessible name and tooltip of Render's copy control, as on the Shell's SSH command (w1/250)",
+  },
+  "common.copied": {
+    message: "Copiado!",
+    description:
+      "Tooltip of Render's copy control for 2 s after a click (w1/250)",
+  },
   "common.copyCode": {
     message: "Copiar código",
     description: "Accessible name of the copy button on a code block",

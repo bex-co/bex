@@ -111,13 +111,13 @@ import {
   KeyValuePolicyPreview,
 } from "@/common/components/datastore-overview-previews";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
-import { Separator } from "@/common/components/ui/separator";
 import { formatDateLong } from "@/common/lib/format";
 import { MaximizeButton } from "@/common/components/maximize-button";
 import {
   ShellFrame,
   ShellOverlay,
   ShellStarting,
+  ShellWindow,
 } from "@/common/components/shell-frame";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
 import {
@@ -4120,7 +4120,7 @@ export function ServiceDiskSkeleton({
 
 /**
  * A service's Shell page: its description, then what the page will draw for
- * this service (w3/124): the Web Shell card, its header's line still a bar
+ * this service (w3/124): the Web Shell, its header's line still a bar
  * (w1/198) or, before the first release goes live, refused (w1/201),
  * Render's sample terminal on Free (w1/m693), or the one "Shell access isn't
  * available" card a suspended or shell-less service lands on.
@@ -4153,15 +4153,16 @@ export function ServiceShellSkeleton({
  * ServiceShellPage's cards on their ready geometry (w3/124): the copy is laid
  * out invisibly, so each description wraps where the ready one does, and the
  * unavailable card keeps the ready card's reading measure (`max-w-3xl`). The
- * Web Shell card opens with the page's own header and Render's placeholder
- * bar for its line (w1/198), as the page does until the shell decision and
- * the caller's SSH keys answer. The terminal's box is measured by the page's
- * rule, under a disabled Maximize and Render's divider (w1/235), or over the
- * whole window under a disabled Minimize (w1/m763), and shows Render's
- * starting spinner, whose clock the page's carries on (w1/203). Before the service's first release goes live,
- * the shell decision can only refuse, so the card is the page's refused one,
- * in the page whatever the URL's `mode`: the line's sentence, the empty
- * picker row and the refusal's box (w1/201).
+ * Web Shell opens with the page's own header and Render's placeholder bar for
+ * its line (w1/198), as the page does until the shell decision and the
+ * caller's SSH keys answer, over Render's frame (w1/250). The terminal's box
+ * is measured by the page's rule, under a disabled Maximize and Render's
+ * divider (w1/235), or over the whole window under a disabled Minimize
+ * (w1/m763), and shows Render's starting spinner, whose clock the page's
+ * carries on (w1/203). Before the service's first release goes live, the
+ * shell decision can only refuse, so the Shell is the page's refused one, in
+ * the page whatever the URL's `mode`: the line's sentence, the empty picker
+ * row and the refusal's box (w1/201).
  */
 export function ServiceShellCardsSkeleton({
   access = null,
@@ -4217,58 +4218,52 @@ export function ServiceShellCardsSkeleton({
   if (access?.eligible && access.unreleased) {
     return (
       <Region name="web-terminal">
-        <Card>
-          <ShellHeader>
-            <div className="relative">
-              <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
-            </div>
-          </ShellHeader>
-          <CardContent>
-            <ShellRefusalPanel />
-          </CardContent>
-        </Card>
+        <ShellHeader>
+          <div className="relative">
+            <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
+          </div>
+        </ShellHeader>
+        <ShellRefusalPanel />
       </Region>
     );
   }
   return (
     <Region name="web-terminal">
-      <Card>
-        {/* Render's frame draws its header with the placeholder bar. */}
-        <ShellHeader>
-          <ShellLinePending />
-        </ShellHeader>
-        <CardContent>
-          <div className="space-y-3">
-            {/* Render's frame draws the picker alone: its words are inside
-                the button (w1/199). */}
-            <div className="flex items-center gap-2">
-              <Skeleton
-                className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)}
+      {/* Render's frame draws its header with the placeholder bar. */}
+      <ShellHeader>
+        <ShellLinePending />
+      </ShellHeader>
+      <ShellWindow
+        controls={
+          // Render's frame draws the picker alone: its words are inside the
+          // button (w1/199).
+          <>
+            <Skeleton
+              className={cn("h-8 w-[220px] min-w-0", TOUCH_TARGET_HEIGHT)}
+            />
+            {maximized ? null : (
+              <MaximizeButton
+                surface="shell"
+                maximized={false}
+                disabled
+                className="ml-auto"
               />
-              {maximized ? null : (
-                <MaximizeButton
-                  surface="shell"
-                  maximized={false}
-                  disabled
-                  className="ml-auto"
-                />
-              )}
-            </div>
-            <Separator />
-            {/* The terminal's box as it starts, with Render's spinner and
-                "Connecting…" at its first cell and no status bar, as the
-                page draws it until the shell writes (w1/203). */}
-            <ShellOverlay
-              maximized={maximized}
-              minimize={<MaximizeButton surface="shell" maximized disabled />}
-            >
-              <ShellFrame size={maximized ? "maximized" : "page"}>
-                <ShellStarting />
-              </ShellFrame>
-            </ShellOverlay>
-          </div>
-        </CardContent>
-      </Card>
+            )}
+          </>
+        }
+      >
+        {/* The terminal's box as it starts, with Render's spinner and
+            "Connecting…" at its first cell and no status bar, as the page
+            draws it until the shell writes (w1/203). */}
+        <ShellOverlay
+          maximized={maximized}
+          minimize={<MaximizeButton surface="shell" maximized disabled />}
+        >
+          <ShellFrame size={maximized ? "maximized" : "page"}>
+            <ShellStarting />
+          </ShellFrame>
+        </ShellOverlay>
+      </ShellWindow>
     </Region>
   );
 }
