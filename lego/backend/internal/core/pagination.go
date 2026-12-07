@@ -522,6 +522,35 @@ func CheckLimitRange(n, max int64) error {
 	return nil
 }
 
+// ValidateOptionalPageLimit validates an explicit optional pagination limit
+// against Render's [1, MaxPageLimit] contract. A nil pointer means omitted and
+// returns (0, false, nil) so each surface keeps its own default (complete list
+// or DefaultPageLimit). A non-nil pointer outside [1, MaxPageLimit] fails with
+// ErrBadRequest ("limit must be an integer between 1 and 100"), matching REST's
+// OpenAPI limitParam validator.
+func ValidateOptionalPageLimit(limit *int) (int, bool, error) {
+	if limit == nil {
+		return 0, false, nil
+	}
+	if err := CheckLimitRange(int64(*limit), MaxPageLimit); err != nil {
+		return 0, true, err
+	}
+	return *limit, true, nil
+}
+
+// ValidatePageLimitOrDefault validates an optional pagination limit against
+// [1, MaxPageLimit], returning DefaultPageLimit when omitted (nil).
+func ValidatePageLimitOrDefault(limit *int) (int, error) {
+	n, set, err := ValidateOptionalPageLimit(limit)
+	if err != nil {
+		return 0, err
+	}
+	if !set {
+		return DefaultPageLimit, nil
+	}
+	return n, nil
+}
+
 // QueryLimitRange64 parses an optional `limit` query param and, when present,
 // enforces 1 <= limit <= max.
 func QueryLimitRange64(q url.Values, key string, max int64) (int64, error) {

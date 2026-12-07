@@ -19,62 +19,38 @@ package apps
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// limit_surface_test.go pins the explicit-zero limit contract of the custom
-// domain list and the build source list on all three surfaces. An omitted
-// limit keeps each surface's default, but an explicit limit=0 is a degenerate
-// page size and floors at one item everywhere — REST's `?limit=0` through
-// core.PageParams and GraphQL's limit: 0 through gqlutil.Page.
-//
-// The MCP tools used to conflate the two: their non-pointer Limit read an
-// explicit 0 as omitted and answered the complete list, while the GraphQL
-// buildSources resolver answered the default page, disagreeing with REST on
-// the same input.
+// limit_surface_test.go pins the pagination limit contract of custom domains,
+// build sources, and blueprint syncs across GraphQL and MCP (matching REST's
+// OpenAPI limitParam 1..100 check): omitted keeps each surface's default,
+// valid 1..100 pages as asked, and out-of-range values (<= 0 or > 100) fail
+// with ErrBadRequest.
 
 func limitTestCtx() context.Context {
 	return core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "oauth2"})
 }
 
-func TestExplicitZeroDomainLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeDomainLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
 	svc, _ := newService(nil, appWithHosts("web", "a.example.com", "b.example.com", "c.example.com"))
 	ctx := limitTestCtx()
-
-	mux := http.NewServeMux()
-	svc.RegisterREST(mux)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/web/custom-domains?limit=0", nil).WithContext(ctx))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("REST ?limit=0: status %d (%s)", rec.Code, rec.Body.String())
-	}
-	var restPage []renderCustomDomain
-	if err := json.Unmarshal(rec.Body.Bytes(), &restPage); err != nil {
-		t.Fatalf("decode REST page: %v (%s)", err, rec.Body.String())
-	}
-	if len(restPage) != 1 {
-		t.Errorf("REST ?limit=0 returned %d domains, want the 1-item floor", len(restPage))
-	}
 
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ customDomains(id: "web", limit: 0) { name } }`})
-	if len(res.Errors) > 0 {
-		t.Fatalf("GraphQL errors: %v", res.Errors)
-	}
-	if got := len(res.Data.(map[string]any)["customDomains"].([]any)); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d domains, want the 1-item floor", got)
-	}
-
 	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 	svc.RegisterMCP(server)
 	c1, c2 := mcp.NewInMemoryTransports()
@@ -87,28 +63,69 @@ func TestExplicitZeroDomainLimitAgreesOnEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_custom_domains", Arguments: map[string]any{"serviceId": "web", "limit": 0}})
-	if err != nil || out.IsError {
-		t.Fatalf("MCP list_custom_domains: %v isErr=%v", err, out != nil && out.IsError)
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ customDomains(id: "web", limit: %d) { name } }`, bad),
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL customDomains limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		}
+
+		out, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_custom_domains",
+			Arguments: map[string]any{"serviceId": "web", "limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP list_custom_domains limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(out.Content)
+		if !out.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP list_custom_domains limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, wantMsg)
+		}
 	}
-	var mcpRes domainListResult
-	payload, _ := json.Marshal(out.StructuredContent)
-	if err := json.Unmarshal(payload, &mcpRes); err != nil {
-		t.Fatalf("decode MCP result: %v", err)
-	}
-	if len(mcpRes.CustomDomains) != 1 {
-		t.Errorf("MCP limit 0 returned %d domains, want the 1-item floor", len(mcpRes.CustomDomains))
+
+	// Omitted keeps complete list; valid 1 and 100 succeed.
+	for _, tc := range []struct {
+		gql  string
+		args map[string]any
+		want int
+	}{
+		{`{ customDomains(id: "web") { name } }`, map[string]any{"serviceId": "web"}, 3},
+		{`{ customDomains(id: "web", limit: 1) { name } }`, map[string]any{"serviceId": "web", "limit": 1}, 1},
+		{`{ customDomains(id: "web", limit: 100) { name } }`, map[string]any{"serviceId": "web", "limit": 100}, 3},
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL %s errors: %v", tc.gql, res.Errors)
+		}
+		if got := len(res.Data.(map[string]any)["customDomains"].([]any)); got != tc.want {
+			t.Errorf("GraphQL %s = %d, want %d", tc.gql, got, tc.want)
+		}
+		out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_custom_domains", Arguments: tc.args})
+		if err != nil || out.IsError {
+			t.Fatalf("MCP %v: %v isErr=%v", tc.args, err, out != nil && out.IsError)
+		}
+		var mcpRes domainListResult
+		payload, _ := json.Marshal(out.StructuredContent)
+		if err := json.Unmarshal(payload, &mcpRes); err != nil {
+			t.Fatalf("decode MCP result: %v", err)
+		}
+		if len(mcpRes.CustomDomains) != tc.want {
+			t.Errorf("MCP %v = %d, want %d", tc.args, len(mcpRes.CustomDomains), tc.want)
+		}
 	}
 }
 
 func seedThreeBuildSources(t *testing.T) (*Service, context.Context) {
 	t.Helper()
 	svc, _, ctx := newBuildSourceService(t)
-	for i, name := range []string{"one", "two", "three"} {
+	for _, name := range []string{"one", "two", "three"} {
 		req := monorepoSource
 		req.Name = "Source " + name
 		req.Git = &BuildSourceGit{RepoURL: "https://github.com/acme/" + name, Branch: "main", Runtime: "node", BuildCommand: "make"}
-		_ = i
 		if _, err := svc.CreateBuildSource(ctx, req); err != nil {
 			t.Fatalf("create %s: %v", name, err)
 		}
@@ -116,36 +133,14 @@ func seedThreeBuildSources(t *testing.T) (*Service, context.Context) {
 	return svc, ctx
 }
 
-func TestExplicitZeroBuildSourceLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeBuildSourceLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
 	svc, ctx := seedThreeBuildSources(t)
-
-	mux := http.NewServeMux()
-	svc.RegisterREST(mux)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/build-sources?limit=0", nil).WithContext(ctx))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("REST ?limit=0: status %d (%s)", rec.Code, rec.Body.String())
-	}
-	var restPage []buildSourceWithCursor
-	if err := json.Unmarshal(rec.Body.Bytes(), &restPage); err != nil {
-		t.Fatalf("decode REST page: %v (%s)", err, rec.Body.String())
-	}
-	if len(restPage) != 1 {
-		t.Errorf("REST ?limit=0 returned %d build sources, want the 1-item floor", len(restPage))
-	}
 
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{ buildSources(limit: 0) { id } }`})
-	if len(res.Errors) > 0 {
-		t.Fatalf("GraphQL errors: %v", res.Errors)
-	}
-	if got := len(res.Data.(map[string]any)["buildSources"].([]any)); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d build sources, want the 1-item floor", got)
-	}
-
 	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 	svc.RegisterMCP(server)
 	c1, c2 := mcp.NewInMemoryTransports()
@@ -158,17 +153,141 @@ func TestExplicitZeroBuildSourceLimitAgreesOnEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_build_sources", Arguments: map[string]any{"limit": 0}})
-	if err != nil || out.IsError {
-		t.Fatalf("MCP list_build_sources: %v isErr=%v", err, out != nil && out.IsError)
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ buildSources(limit: %d) { id } }`, bad),
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL buildSources limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		}
+
+		out, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_build_sources",
+			Arguments: map[string]any{"limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP list_build_sources limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(out.Content)
+		if !out.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP list_build_sources limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, wantMsg)
+		}
 	}
-	var mcpRes listBuildSourcesResult
-	payload, _ := json.Marshal(out.StructuredContent)
-	if err := json.Unmarshal(payload, &mcpRes); err != nil {
-		t.Fatalf("decode MCP result: %v", err)
+
+	for _, tc := range []struct {
+		gql  string
+		args map[string]any
+		want int
+	}{
+		{`{ buildSources { id } }`, map[string]any{}, 3},
+		{`{ buildSources(limit: 1) { id } }`, map[string]any{"limit": 1}, 1},
+		{`{ buildSources(limit: 100) { id } }`, map[string]any{"limit": 100}, 3},
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL %s errors: %v", tc.gql, res.Errors)
+		}
+		if got := len(res.Data.(map[string]any)["buildSources"].([]any)); got != tc.want {
+			t.Errorf("GraphQL %s = %d, want %d", tc.gql, got, tc.want)
+		}
+		out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_build_sources", Arguments: tc.args})
+		if err != nil || out.IsError {
+			t.Fatalf("MCP %v: %v isErr=%v", tc.args, err, out != nil && out.IsError)
+		}
+		var mcpRes listBuildSourcesResult
+		payload, _ := json.Marshal(out.StructuredContent)
+		if err := json.Unmarshal(payload, &mcpRes); err != nil {
+			t.Fatalf("decode MCP result: %v", err)
+		}
+		if len(mcpRes.BuildSources) != tc.want {
+			t.Errorf("MCP %v = %d, want %d", tc.args, len(mcpRes.BuildSources), tc.want)
+		}
 	}
-	if len(mcpRes.BuildSources) != 1 {
-		t.Errorf("MCP limit 0 returned %d build sources, want the 1-item floor", len(mcpRes.BuildSources))
+}
+
+func TestOutOfRangeBlueprintSyncsLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
+	fs := newFakeBlueprintStore(store.Blueprint{ID: "bp-1", TenantID: "tea-a", Name: "stack"})
+	svc := newBlueprintService(fs, fakeWorkspace{"user-a": "tea-a"})
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	c1, c2 := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, c1, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, c2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		fs.gotSyncLimit = 0
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a", limit: %d) { id } }`, bad),
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL blueprintSyncs limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		}
+		if fs.gotSyncLimit != 0 {
+			t.Errorf("GraphQL blueprintSyncs limit=%d reached store with %d", bad, fs.gotSyncLimit)
+		}
+
+		fs.gotSyncLimit = 0
+		out, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_blueprint_syncs",
+			Arguments: map[string]any{"id": "bp-1", "limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP list_blueprint_syncs limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(out.Content)
+		if !out.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP list_blueprint_syncs limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, wantMsg)
+		}
+		if fs.gotSyncLimit != 0 {
+			t.Errorf("MCP list_blueprint_syncs limit=%d reached store with %d", bad, fs.gotSyncLimit)
+		}
+	}
+
+	// Omitted defaults to DefaultPageLimit (20); valid 1 and 100 reach the store.
+	for _, tc := range []struct {
+		gql  string
+		args map[string]any
+		want int
+	}{
+		{`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a") { id } }`, map[string]any{"id": "bp-1"}, core.DefaultPageLimit},
+		{`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a", limit: 1) { id } }`, map[string]any{"id": "bp-1", "limit": 1}, 1},
+		{`{ blueprintSyncs(id: "bp-1", ownerId: "tea-a", limit: 100) { id } }`, map[string]any{"id": "bp-1", "limit": 100}, 100},
+	} {
+		fs.gotSyncLimit = 0
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL %s errors: %v", tc.gql, res.Errors)
+		}
+		if fs.gotSyncLimit != tc.want {
+			t.Errorf("GraphQL %s store limit = %d, want %d", tc.gql, fs.gotSyncLimit, tc.want)
+		}
+
+		fs.gotSyncLimit = 0
+		out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprint_syncs", Arguments: tc.args})
+		if err != nil || out.IsError {
+			t.Fatalf("MCP %v: %v isErr=%v", tc.args, err, out != nil && out.IsError)
+		}
+		if fs.gotSyncLimit != tc.want {
+			t.Errorf("MCP %v store limit = %d, want %d", tc.args, fs.gotSyncLimit, tc.want)
+		}
 	}
 }
 

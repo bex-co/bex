@@ -19,23 +19,20 @@ package deploys
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// limit_surface_test.go pins the explicit-zero limit contract of the
-// build-source builds list on all three surfaces. An omitted limit keeps the
-// default page, but an explicit limit=0 is a degenerate page size and floors
-// at one item everywhere — REST's `?limit=0` through core.PageParams.
-//
-// The GraphQL and MCP adapters used to be presence-blind: a bare
-// core.PageLimitOrDefault(gqlutil.Int(...)) / PageLimitOrDefault(in.Limit)
-// read answered the default page for an explicit zero, disagreeing with REST
-// on the same input.
+// limit_surface_test.go pins the pagination limit contract of the build-source
+// builds list across GraphQL and MCP (matching REST's OpenAPI limitParam
+// 1..100 check): omitted keeps the default page, valid 1..100 pages as asked,
+// and out-of-range values (<= 0 or > 100) fail with ErrBadRequest.
 
 func seedThreeBuilds(t *testing.T) (*Service, string) {
 	t.Helper()
@@ -112,16 +109,60 @@ func countMCPBuilds(t *testing.T, svc *Service, args map[string]any) int {
 	return len(res.Builds)
 }
 
-func TestExplicitZeroBuildLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeBuildLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
 	svc, bdsID := seedThreeBuilds(t)
-	if got := countRESTBuilds(t, svc, "/v1/build-sources/"+bdsID+"/builds?limit=0"); got != 1 {
-		t.Errorf("REST ?limit=0 returned %d builds, want the 1-item floor", got)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := countGraphQLBuilds(t, svc, bdsID, `, limit: 0`); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d builds, want the 1-item floor", got)
+	ctx := context.Background()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	c1, c2 := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, c1, nil); err != nil {
+		t.Fatal(err)
 	}
-	if got := countMCPBuilds(t, svc, map[string]any{"buildSourceId": bdsID, "limit": 0}); got != 1 {
-		t.Errorf("MCP limit 0 returned %d builds, want the 1-item floor", got)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, c2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ builds(buildSourceId: %q, limit: %d) { id } }`, bdsID, bad),
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL builds limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		}
+
+		out, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_build_source_builds",
+			Arguments: map[string]any{"buildSourceId": bdsID, "limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP list_build_source_builds limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(out.Content)
+		if !out.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP list_build_source_builds limit=%d isErr=%v content=%s, want %q", bad, out.IsError, raw, wantMsg)
+		}
+	}
+
+	if got := countGraphQLBuilds(t, svc, bdsID, `, limit: 1`); got != 1 {
+		t.Errorf("GraphQL limit: 1 returned %d builds, want 1", got)
+	}
+	if got := countMCPBuilds(t, svc, map[string]any{"buildSourceId": bdsID, "limit": 1}); got != 1 {
+		t.Errorf("MCP limit 1 returned %d builds, want 1", got)
+	}
+	if got := countGraphQLBuilds(t, svc, bdsID, `, limit: 100`); got != 3 {
+		t.Errorf("GraphQL limit: 100 returned %d builds, want 3", got)
+	}
+	if got := countMCPBuilds(t, svc, map[string]any{"buildSourceId": bdsID, "limit": 100}); got != 3 {
+		t.Errorf("MCP limit 100 returned %d builds, want 3", got)
 	}
 }
 

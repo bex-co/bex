@@ -61,6 +61,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"projectId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+					return nil, err
+				}
 				out, err := s.List(p.Context, p.Args["projectId"].(string))
 				if err != nil {
 					return nil, err
@@ -77,6 +80,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.ReqArg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+					return nil, err
+				}
 				out, err := s.ListWorkspace(p.Context, p.Args["ownerId"].(string))
 				if err != nil {
 					return nil, err

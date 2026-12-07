@@ -201,9 +201,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				if err != nil {
+					return nil, err
+				}
 				// Through the verb REST and MCP call, so the history read records
 				// sandbox.ListExecutions, not this resolver's name (w21/093).
-				envelopes, err := s.ListExecutions(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
+				envelopes, err := s.ListExecutions(gqlutil.OwnerScoped(p), p.Args["id"].(string), gqlutil.Str(p.Args, "cursor"), limit)
 				if err != nil {
 					return nil, err
 				}

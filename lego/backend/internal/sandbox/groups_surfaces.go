@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -26,6 +27,20 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
+
+// validateSandboxPageLimit validates an optional pagination limit against
+// [1, core.MaxPageLimit], returning core.DefaultPageLimit when omitted and
+// Render's `invalid_limit` BadRequest error when out of range — matching
+// REST's refuseInvalidLimit on sandbox groups, images, and snapshots.
+func validateSandboxPageLimit(limit *int) (int, error) {
+	n, err := core.ValidatePageLimitOrDefault(limit)
+	if err != nil {
+		return 0, core.NewBadRequestError(CodeInvalidLimit,
+			fmt.Sprintf("limit must be an integer between 1 and %d", core.MaxPageLimit),
+			map[string]any{"field": "limit"})
+	}
+	return n, nil
+}
 
 // The GraphQL and MCP surfaces of sandbox groups (w22/m311). Both call the same
 // Service verbs as REST, so a refusal carries the same code on all three.
@@ -70,7 +85,11 @@ func (s *Service) groupQueryFields() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ListGroups(gqlutil.OwnerScoped(p), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
+				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
+				if err != nil {
+					return nil, err
+				}
+				return s.ListGroups(gqlutil.OwnerScoped(p), gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"sandboxGroup": &graphql.Field{
@@ -195,12 +214,9 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_groups", Title: "List sandbox groups", Description: "List the caller's workspace's sandbox groups, newest first, with each group's concurrencyLimit and whether it is the default. A sandbox is created in one group (spawn_sandbox sandboxGroupId, default: the workspace's default group); a group at its concurrencyLimit refuses a create or a resume with SANDBOX_GROUP_CONCURRENCY_LIMIT.",
 		InputSchema: mcputil.InputSchema[listGroupsArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listGroupsArgs) (*mcp.CallToolResult, listGroupsResult, error) {
-			// A pointer limit keeps an explicit 0 distinct from omitted:
-			// omitted (nil) keeps the default page, while an explicit 0
-			// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
-			limit := core.DefaultPageLimit
-			if in.Limit != nil {
-				limit = core.PageLimit(*in.Limit)
+			limit, err := validateSandboxPageLimit(in.Limit)
+			if err != nil {
+				return nil, listGroupsResult{}, err
 			}
 			out, err := s.ListGroups(ctx, in.Cursor, limit)
 			return nil, listGroupsResult{SandboxGroups: out}, err

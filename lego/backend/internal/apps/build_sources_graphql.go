@@ -175,11 +175,15 @@ func (s *Service) buildSourceGQLQueryFields() graphql.Fields {
 				"updatedAfter":  gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				if err != nil {
+					return nil, err
+				}
 				f, err := parseBuildSourceFilter(gqlutil.StringList(p.Args["name"]), func(k string) string { return gqlutil.Str(p.Args, k) })
 				if err != nil {
 					return nil, err
 				}
-				return s.listBuildSourcesPage(p.Context, gqlutil.Str(p.Args, "ownerId"), f, gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
+				return s.listBuildSourcesPage(p.Context, gqlutil.Str(p.Args, "ownerId"), f, gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"buildSource": gqlutil.IDVerb(buildSourceGQLType, s.GetBuildSource),
@@ -357,19 +361,16 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildSourcesArgs) (*mcp.CallToolResult, listBuildSourcesResult, error) {
+		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
+		if err != nil {
+			return nil, listBuildSourcesResult{}, err
+		}
 		f, err := parseBuildSourceFilter(in.Name, func(k string) string {
 			return map[string]string{"projectId": in.ProjectID, "createdBefore": in.CreatedBefore, "createdAfter": in.CreatedAfter,
 				"updatedBefore": in.UpdatedBefore, "updatedAfter": in.UpdatedAfter}[k]
 		})
 		if err != nil {
 			return nil, listBuildSourcesResult{}, err
-		}
-		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
-		// (nil) keeps the default page, while an explicit 0 floors at one
-		// like REST's `?limit=0` and GraphQL's limit: 0.
-		limit := core.DefaultPageLimit
-		if in.Limit != nil {
-			limit = core.PageLimit(*in.Limit)
 		}
 		page, err := s.listBuildSourcesPage(ctx, in.OwnerID, f, in.Cursor, limit)
 		return nil, listBuildSourcesResult{BuildSources: toBuildSourceList(page)}, err

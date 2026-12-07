@@ -171,7 +171,7 @@ func (s *Service) graphQLQuery() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				cursor := gqlutil.Str(p.Args, "cursor")
-				limit, err := gqlutil.PositiveLimit(p.Args)
+				limit, _, err := gqlutil.PageLimitRange(p.Args)
 				if err != nil {
 					return nil, err
 				}
@@ -197,7 +197,7 @@ func (s *Service) graphQLQuery() graphql.Fields {
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				cursor := gqlutil.Str(p.Args, "cursor")
-				limit, err := gqlutil.PositiveLimit(p.Args)
+				limit, _, err := gqlutil.PageLimitRange(p.Args)
 				if err != nil {
 					return nil, err
 				}

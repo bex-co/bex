@@ -123,8 +123,12 @@ func (s *Service) snapshotQueryFields() graphql.Fields {
 				"limit":          gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
+				if err != nil {
+					return nil, err
+				}
 				return s.ListSnapshots(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
-					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
+					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"sandboxSnapshot": &graphql.Field{
@@ -243,12 +247,9 @@ func (s *Service) registerSnapshotMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_snapshots", Title: "List sandbox snapshots", Description: "List the snapshots of a sandbox group, newest first, without deleted and expired ones. Optional name keeps one name's versions; optional status keeps creating, available or failed ones.",
 		InputSchema: mcputil.InputSchema[listSnapshotsArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listSnapshotsArgs) (*mcp.CallToolResult, listSnapshotsResult, error) {
-			// A pointer limit keeps an explicit 0 distinct from omitted:
-			// omitted (nil) keeps the default page, while an explicit 0
-			// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
-			limit := core.DefaultPageLimit
-			if in.Limit != nil {
-				limit = core.PageLimit(*in.Limit)
+			limit, err := validateSandboxPageLimit(in.Limit)
+			if err != nil {
+				return nil, listSnapshotsResult{}, err
 			}
 			out, err := s.ListSnapshots(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
 			return nil, listSnapshotsResult{SandboxSnapshots: out}, err

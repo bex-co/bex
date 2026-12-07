@@ -128,18 +128,18 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvGroupsArgs) (*mcp.CallToolResult, listEnvGroupsResult, error) {
+		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
+		if err != nil {
+			return nil, listEnvGroupsResult{}, err
+		}
+		if !limitSet {
+			limit = core.DefaultPageLimit
+		}
 		groups, err := s.ListEnvGroups(ctx, core.NamedWorkspace(ctx))
 		if err != nil {
 			return nil, listEnvGroupsResult{}, err
 		}
-		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
-		// (nil) preserves the historical complete list, while an explicit 0
-		// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
-		limit := core.DefaultPageLimit
-		if in.Limit != nil {
-			limit = core.PageLimit(*in.Limit)
-		}
-		page, err := s.renderEnvGroups(ctx, pageEnvGroups(groups, in.Cursor, limit, in.Cursor != "" || in.Limit != nil))
+		page, err := s.renderEnvGroups(ctx, pageEnvGroups(groups, in.Cursor, limit, in.Cursor != "" || limitSet))
 		return nil, listEnvGroupsResult{EnvGroups: page}, err
 	})
 

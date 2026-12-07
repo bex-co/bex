@@ -21,6 +21,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
@@ -36,7 +37,7 @@ import (
 
 type listJobsArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"page size (default: all)"`
+	Limit     *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default: all)"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"keyset cursor from the previous list_jobs call; omit for the first page"`
 }
 
@@ -62,8 +63,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_jobs",
 		Title:       "List one-off jobs",
 		Description: "bex extension: list one-off jobs for a service, newest first. Returns the full history unless `limit` is set; pass the returned `cursor` back to page.",
+		InputSchema: mcputil.InputSchema[listJobsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listJobsArgs) (*mcp.CallToolResult, listJobsResult, error) {
-		filter, err := FilterFromStrings(nil, "", "", "", "", "", "", in.Cursor, in.Limit)
+		limit, _, err := core.ValidateOptionalPageLimit(in.Limit)
+		if err != nil {
+			return nil, listJobsResult{}, err
+		}
+		filter, err := FilterFromStrings(nil, "", "", "", "", "", "", in.Cursor, limit)
 		if err != nil {
 			return nil, listJobsResult{}, err
 		}

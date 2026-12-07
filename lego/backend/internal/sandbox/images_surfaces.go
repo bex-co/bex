@@ -113,8 +113,12 @@ func (s *Service) imageQueryFields() graphql.Fields {
 				"limit":          gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				limit, err := validateSandboxPageLimit(gqlutil.IntPtr(p.Args, "limit"))
+				if err != nil {
+					return nil, err
+				}
 				return s.ListImages(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
-					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
+					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"sandboxImage": &graphql.Field{
@@ -212,12 +216,9 @@ func (s *Service) registerImageMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{Name: "list_sandbox_images", Title: "List sandbox images", Description: "List the images imported into a sandbox group, newest first. Optional name keeps one image's versions; optional status keeps pending, running, succeeded or failed ones.",
 		InputSchema: mcputil.InputSchema[listImagesArgs](mcputil.NonNullProps("limit"))},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listImagesArgs) (*mcp.CallToolResult, listImagesResult, error) {
-			// A pointer limit keeps an explicit 0 distinct from omitted:
-			// omitted (nil) keeps the default page, while an explicit 0
-			// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
-			limit := core.DefaultPageLimit
-			if in.Limit != nil {
-				limit = core.PageLimit(*in.Limit)
+			limit, err := validateSandboxPageLimit(in.Limit)
+			if err != nil {
+				return nil, listImagesResult{}, err
 			}
 			out, err := s.ListImages(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
 			return nil, listImagesResult{SandboxImages: out}, err

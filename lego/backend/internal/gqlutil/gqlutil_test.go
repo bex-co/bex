@@ -233,6 +233,33 @@ func TestClampedLimitFloorsAnExplicitZero(t *testing.T) {
 	}
 }
 
+func TestPageLimitRangeRejectsOutOfRangeValues(t *testing.T) {
+	if got, set, err := PageLimitRange(map[string]any{}); err != nil || set || got != 0 {
+		t.Fatalf("absent PageLimitRange = (%d, %v, %v), want (0, false, nil)", got, set, err)
+	}
+	if got, err := PageLimitOrDefault(map[string]any{}); err != nil || got != core.DefaultPageLimit {
+		t.Fatalf("absent PageLimitOrDefault = (%d, %v), want (%d, nil)", got, err, core.DefaultPageLimit)
+	}
+	for _, valid := range []int{1, 20, core.MaxPageLimit} {
+		got, set, err := PageLimitRange(map[string]any{"limit": valid})
+		if err != nil || !set || got != valid {
+			t.Errorf("PageLimitRange(%d) = (%d, %v, %v), want (%d, true, nil)", valid, got, set, err, valid)
+		}
+		gotDef, err := PageLimitOrDefault(map[string]any{"limit": valid})
+		if err != nil || gotDef != valid {
+			t.Errorf("PageLimitOrDefault(%d) = (%d, %v), want (%d, nil)", valid, gotDef, err, valid)
+		}
+	}
+	for _, invalid := range []int{-5, -1, 0, core.MaxPageLimit + 1, 500} {
+		if _, _, err := PageLimitRange(map[string]any{"limit": invalid}); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("PageLimitRange(%d) err = %v, want ErrBadRequest", invalid, err)
+		}
+		if _, err := PageLimitOrDefault(map[string]any{"limit": invalid}); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("PageLimitOrDefault(%d) err = %v, want ErrBadRequest", invalid, err)
+		}
+	}
+}
+
 // TestPageIsTheOnlyPagingBlockLeftInTheGraphQLFragments guards the dedupe: the
 // eight-line cursor/limit/StablePage block Page replaced existed in six
 // verbatim copies, and a new list query is far more likely to be written by

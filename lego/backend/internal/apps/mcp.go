@@ -599,7 +599,7 @@ type generateBlueprintArgs struct {
 type listBlueprintSyncsArgs struct {
 	ID     string `json:"id" jsonschema:"blueprint id (exs-…, or the legacy blp-…)"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"opaque cursor from a prior call for pagination"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"max runs to return (1–100, default 20)"`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"max runs to return (1–100, default 20)"`
 }
 
 // listBlueprintSyncsResult wraps the array.
@@ -1203,6 +1203,13 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCustomDomainsArgs) (*mcp.CallToolResult, domainListResult, error) {
+		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
+		if err != nil {
+			return nil, domainListResult{}, err
+		}
+		if !limitSet {
+			limit = core.DefaultPageLimit
+		}
 		domains, err := s.ListDomains(ctx, in.ServiceID)
 		if err != nil {
 			return nil, domainListResult{}, err
@@ -1211,14 +1218,7 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
-		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
-		// (nil) preserves the historical complete list, while an explicit 0
-		// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
-		limit := core.DefaultPageLimit
-		if in.Limit != nil {
-			limit = core.PageLimit(*in.Limit)
-		}
-		page := core.StablePage(domains, in.Cursor, limit, in.Cursor != "" || in.Limit != nil,
+		page := core.StablePage(domains, in.Cursor, limit, in.Cursor != "" || limitSet,
 			func(d DomainView) string { return d.Name })
 		out := make([]renderCustomDomain, 0, len(page))
 		for _, d := range page {
@@ -1388,8 +1388,15 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 		Name:        "list_blueprint_syncs",
 		Title:       "List Blueprint syncs",
 		Description: "List sync run history for a blueprint, newest first. Each run records state (running/success/error), commitId, startedAt, and completedAt. A sync planned but not yet approved (the `created` state) is not listed, as on Render; approve_blueprint applies it, and from then on it is listed under the same id. bex extension (w2/m62).",
+		InputSchema: mcputil.InputSchema[listBlueprintSyncsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBlueprintSyncsArgs) (*mcp.CallToolResult, listBlueprintSyncsResult, error) {
-		syncs, err := s.ListBlueprintSyncs(ctx, in.ID, core.NamedWorkspace(ctx), in.Cursor, in.Limit)
+		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
+		if err != nil {
+			return nil, listBlueprintSyncsResult{}, err
+		}
+		syncs, err := s.ListBlueprintSyncs(ctx, in.ID, core.NamedWorkspace(ctx), in.Cursor, limit)
 		return nil, listBlueprintSyncsResult{Syncs: syncs}, err
 	})
 

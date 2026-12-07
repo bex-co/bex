@@ -112,6 +112,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"status":     gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				if err != nil {
+					return nil, err
+				}
 				sentAfter, err := core.ParseTime("sentAfter", gqlutil.Str(p.Args, "sentAfter"))
 				if err != nil {
 					return nil, err
@@ -121,7 +125,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					return nil, err
 				}
 				return s.ListDeliveriesFiltered(p.Context, gqlutil.Str(p.Args, "ownerId"), p.Args["endpointId"].(string), DeliveryFilter{
-					Cursor: gqlutil.Str(p.Args, "cursor"), Limit: gqlutil.ClampedLimit(p.Args),
+					Cursor: gqlutil.Str(p.Args, "cursor"), Limit: limit,
 					SentAfter: sentAfter, SentBefore: sentBefore, Status: gqlutil.Str(p.Args, "status"),
 				})
 			},

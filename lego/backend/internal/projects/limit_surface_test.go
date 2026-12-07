@@ -19,6 +19,7 @@ package projects
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,16 +32,10 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// limit_surface_test.go pins the explicit-zero limit contract of the project
-// list on all three surfaces. An omitted limit keeps each surface's default
-// (REST: the first page; GraphQL: Page; MCP: Render's byte-bounded behavior),
-// but an explicit limit=0 is a degenerate page size and floors at one item
-// everywhere — REST's `?limit=0` through core.PageParams and GraphQL's
-// limit: 0 through gqlutil.Page.
-//
-// The MCP tool used to conflate the two: its non-pointer Limit read an
-// explicit 0 as omitted and answered Render's unbounded behavior, disagreeing
-// with both twins on the same input.
+// limit_surface_test.go pins the pagination limit contract of the project list
+// across GraphQL and MCP (matching REST's OpenAPI limitParam 1..100 check):
+// omitted keeps each surface's default, valid 1..100 pages as asked, and
+// out-of-range values (<= 0 or > 100) fail with ErrBadRequest.
 
 func seedThreeProjects(t *testing.T) *Service {
 	t.Helper()
@@ -129,15 +124,57 @@ func checkMCPProjects(t *testing.T, svc *Service, args map[string]any, want []st
 	}
 }
 
-func TestExplicitZeroProjectLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeProjectLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
 	svc := seedThreeProjects(t)
-	if got := countRESTProjects(t, svc, "?limit=0"); got != 1 {
-		t.Errorf("REST ?limit=0 returned %d projects, want the 1-item floor", got)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := countGraphQLProjects(t, svc, `, limit: 0`); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d projects, want the 1-item floor", got)
+	ctx := limitTestCtx()
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, serverT, nil); err != nil {
+		t.Fatal(err)
 	}
-	checkMCPProjects(t, svc, map[string]any{"limit": 0}, []string{"alpha"}, []string{"bravo", "charlie"})
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ projects(ownerId: "tea-a", limit: %d) { id } }`, bad),
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		}
+
+		mcpRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_projects",
+			Arguments: map[string]any{"limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(mcpRes.Content)
+		if !mcpRes.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, wantMsg)
+		}
+	}
+
+	if got := countGraphQLProjects(t, svc, `, limit: 1`); got != 1 {
+		t.Errorf("GraphQL limit: 1 returned %d projects, want 1", got)
+	}
+	checkMCPProjects(t, svc, map[string]any{"limit": 1}, []string{"alpha"}, []string{"bravo", "charlie"})
+	if got := countGraphQLProjects(t, svc, `, limit: 100`); got != 3 {
+		t.Errorf("GraphQL limit: 100 returned %d projects, want 3", got)
+	}
+	checkMCPProjects(t, svc, map[string]any{"limit": 100}, []string{"alpha", "bravo", "charlie"}, nil)
 }
 
 func TestOmittedProjectLimitKeepsEachSurfaceDefault(t *testing.T) {

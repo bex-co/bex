@@ -18,7 +18,9 @@ package environments
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -27,16 +29,10 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// limit_surface_test.go pins the explicit-zero limit contract of the
-// environment list on all three surfaces. An omitted limit keeps each
-// surface's default (REST: the first page; GraphQL/MCP: the historical
-// complete list), but an explicit limit=0 is a degenerate page size and
-// floors at one item everywhere — REST's `?limit=0` through core.PageParams
-// and GraphQL's limit: 0 through gqlutil.Page.
-//
-// The MCP tool used to conflate the two: its non-pointer Limit read an
-// explicit 0 as omitted and answered the complete list, disagreeing with both
-// twins on the same input.
+// limit_surface_test.go pins the pagination limit contract of the environment
+// list across GraphQL and MCP (matching REST's OpenAPI limitParam 1..100
+// check): omitted keeps each surface's default, valid 1..100 pages as asked,
+// and out-of-range values (<= 0 or > 100) fail with ErrBadRequest.
 
 func seedThreeEnvironments(t *testing.T) *Service {
 	t.Helper()
@@ -100,16 +96,51 @@ func countMCPEnvironments(t *testing.T, svc *Service, args map[string]any) int {
 	return len(out.Environments)
 }
 
-func TestExplicitZeroEnvironmentLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeEnvironmentLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
 	svc := seedThreeEnvironments(t)
-	if got := countRESTEnvironments(t, svc, "&limit=0"); got != 1 {
-		t.Errorf("REST ?limit=0 returned %d environments, want the 1-item floor", got)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := countGraphQLEnvironments(t, svc, `, limit: 0`); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d environments, want the 1-item floor", got)
+	ctx := ctxAs("user-a")
+	cs := newMCPClient(t, ctx, svc)
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		for _, q := range []string{
+			fmt.Sprintf(`{ environments(projectId: "prj-1", limit: %d) { id } }`, bad),
+			fmt.Sprintf(`{ workspaceEnvironments(ownerId: "tea-a", limit: %d) { id } }`, bad),
+		} {
+			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: q})
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+				t.Errorf("GraphQL %s errors = %v, want %q", q, res.Errors, wantMsg)
+			}
+		}
+
+		mcpRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_environments",
+			Arguments: map[string]any{"projectId": "prj-1", "limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(mcpRes.Content)
+		if !mcpRes.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, wantMsg)
+		}
 	}
-	if got := countMCPEnvironments(t, svc, map[string]any{"projectId": "prj-1", "limit": 0}); got != 1 {
-		t.Errorf("MCP limit 0 returned %d environments, want the 1-item floor", got)
+
+	if got := countGraphQLEnvironments(t, svc, `, limit: 1`); got != 1 {
+		t.Errorf("GraphQL limit: 1 returned %d environments, want 1", got)
+	}
+	if got := countMCPEnvironments(t, svc, map[string]any{"projectId": "prj-1", "limit": 1}); got != 1 {
+		t.Errorf("MCP limit 1 returned %d environments, want 1", got)
+	}
+	if got := countGraphQLEnvironments(t, svc, `, limit: 100`); got != 3 {
+		t.Errorf("GraphQL limit: 100 returned %d environments, want 3", got)
+	}
+	if got := countMCPEnvironments(t, svc, map[string]any{"projectId": "prj-1", "limit": 100}); got != 3 {
+		t.Errorf("MCP limit 100 returned %d environments, want 3", got)
 	}
 }
 

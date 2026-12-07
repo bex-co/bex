@@ -40,7 +40,7 @@ import (
 type serviceEnvArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the previous list_env_vars result); omit for the first page"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"maximum variables to return (1-100); omit for the complete list"`
+	Limit     *int   `json:"limit,omitempty" jsonschema:"maximum variables to return (1-100); omit for the complete list"`
 }
 
 type envVarKeyArgs struct {
@@ -177,10 +177,17 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_env_vars",
 		Title:       "List environment variables",
 		Description: "List a service's environment variables (key/value), sorted by key.",
+		InputSchema: mcputil.InputSchema[serviceEnvArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, mcputil.Scoped(s.envScope, func(in serviceEnvArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceEnvArgs) (*mcp.CallToolResult, envVarsResult, error) {
-		vars, err := s.ListEnvVarsPage(ctx, in.ServiceID, in.Cursor, in.Limit)
+		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
+		if err != nil {
+			return nil, envVarsResult{}, err
+		}
+		vars, err := s.ListEnvVarsPage(ctx, in.ServiceID, in.Cursor, limit)
 		result := envVarsResult{EnvVars: vars}
-		if (in.Limit > 0 || in.Cursor != "") && len(vars) > 0 {
+		if (limitSet || in.Cursor != "") && len(vars) > 0 {
 			result.Cursor = vars[len(vars)-1].Key
 		}
 		return nil, result, err
@@ -312,10 +319,17 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_secret_files",
 		Title:       "List secret files",
 		Description: "List a service's secret files (names only), sorted by name. Files are mounted read-only at /etc/secrets/<name>.",
+		InputSchema: mcputil.InputSchema[serviceEnvArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, mcputil.Scoped(s.envScope, func(in serviceEnvArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceEnvArgs) (*mcp.CallToolResult, secretFilesResult, error) {
-		files, err := s.ListSecretFilesPage(ctx, in.ServiceID, in.Cursor, in.Limit)
+		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
+		if err != nil {
+			return nil, secretFilesResult{}, err
+		}
+		files, err := s.ListSecretFilesPage(ctx, in.ServiceID, in.Cursor, limit)
 		result := secretFilesResult{SecretFiles: files}
-		if (in.Limit > 0 || in.Cursor != "") && len(files) > 0 {
+		if (limitSet || in.Cursor != "") && len(files) > 0 {
 			result.Cursor = files[len(files)-1].Name
 		}
 		return nil, result, err

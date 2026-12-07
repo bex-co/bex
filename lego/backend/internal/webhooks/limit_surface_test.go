@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,16 +31,10 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// limit_surface_test.go pins the explicit-zero limit contract of the webhook
-// delivery list on all three surfaces. An omitted limit keeps the default
-// page, but an explicit limit=0 is a degenerate page size and floors at one
-// item everywhere — REST's `?limit=0` through core.PageParams.
-//
-// The GraphQL and MCP adapters used to be presence-blind: a bare
-// gqlutil.Int / in.Limit read flowed into DeliveryFilter, whose store-side
-// PageLimitOrAbsent answered the default page for an explicit zero,
-// disagreeing with REST on the same input. The fake store below honors the
-// same cap, so the page sizes under test are the adapters', not the fake's.
+// limit_surface_test.go pins the pagination limit contract of the webhook
+// delivery list across GraphQL and MCP (matching REST's OpenAPI limitParam
+// 1..100 check): omitted keeps the default page, valid 1..100 pages as asked,
+// and out-of-range values (<= 0 or > 100) fail with ErrBadRequest.
 
 func seedThreeDeliveries(t *testing.T) (*Service, string) {
 	t.Helper()
@@ -111,16 +106,50 @@ func countMCPDeliveries(t *testing.T, svc *Service, args map[string]any) int {
 	return len(out.Deliveries)
 }
 
-func TestExplicitZeroDeliveryLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeDeliveryLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
 	svc, endpointID := seedThreeDeliveries(t)
-	if got := countRESTDeliveries(t, svc, endpointID, "?limit=0"); got != 1 {
-		t.Errorf("REST ?limit=0 returned %d deliveries, want the 1-item floor", got)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := countGraphQLDeliveries(t, svc, endpointID, `, limit: 0`); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d deliveries, want the 1-item floor", got)
+	ctx := context.Background()
+	client := webhookMCPClient(t, ctx, svc)
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ webhookDeliveries(endpointId: %q, limit: %d) { id } }`, endpointID, bad),
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		}
+
+		mcpRes, err := client.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_webhook_deliveries",
+			Arguments: map[string]any{"id": endpointID, "limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(mcpRes.Content)
+		if !mcpRes.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, wantMsg)
+		}
 	}
-	if got := countMCPDeliveries(t, svc, map[string]any{"id": endpointID, "limit": 0}); got != 1 {
-		t.Errorf("MCP limit 0 returned %d deliveries, want the 1-item floor", got)
+
+	if got := countGraphQLDeliveries(t, svc, endpointID, `, limit: 1`); got != 1 {
+		t.Errorf("GraphQL limit: 1 returned %d deliveries, want 1", got)
+	}
+	if got := countMCPDeliveries(t, svc, map[string]any{"id": endpointID, "limit": 1}); got != 1 {
+		t.Errorf("MCP limit 1 returned %d deliveries, want 1", got)
+	}
+	if got := countGraphQLDeliveries(t, svc, endpointID, `, limit: 100`); got != 3 {
+		t.Errorf("GraphQL limit: 100 returned %d deliveries, want 3", got)
+	}
+	if got := countMCPDeliveries(t, svc, map[string]any{"id": endpointID, "limit": 100}); got != 3 {
+		t.Errorf("MCP limit 100 returned %d deliveries, want 3", got)
 	}
 }
 

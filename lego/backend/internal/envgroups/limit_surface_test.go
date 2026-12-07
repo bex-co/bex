@@ -19,26 +19,19 @@ package envgroups
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// limit_surface_test.go pins the explicit-zero limit contract of the env-group
-// list on all three surfaces. An omitted limit keeps each surface's default
-// (REST: Render's first page of 20; GraphQL/MCP: the historical complete
-// list), but an explicit limit=0 is a degenerate page size and floors at one
-// item everywhere — REST's `?limit=0` through core.PageParams and GraphQL's
-// limit: 0 through gqlutil.Page.
-//
-// The MCP tool and the GraphQL resolver used to conflate the two: the tool's
-// non-pointer Limit read an explicit 0 as omitted and answered the complete
-// list, while the resolver's presence-blind PageLimitOrDefault read it as the
-// default page. Three seeds are enough to separate every outcome: explicit 0
-// must return exactly one group on every surface, while omitted keeps the
-// complete list on GraphQL/MCP and the (single, uncapped) page on REST.
+// limit_surface_test.go pins the pagination limit contract of the env-group
+// list across GraphQL and MCP (matching REST's OpenAPI limitParam 1..100
+// check): omitted keeps each surface's default, valid 1..100 pages as asked,
+// and out-of-range values (<= 0 or > 100) fail with ErrBadRequest.
 
 func seedThreeGroups(t *testing.T, svc *Service) {
 	t.Helper()
@@ -96,16 +89,10 @@ func countMCPGroups(t *testing.T, cs *mcp.ClientSession, args map[string]any) in
 	return len(out.EnvGroups)
 }
 
-func TestExplicitZeroLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeEnvGroupLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
 	svc := newService(newFakeStore())
 	seedThreeGroups(t, svc)
-
-	if got := countRESTGroups(t, svc, "/v1/env-groups?limit=0"); got != 1 {
-		t.Errorf("REST ?limit=0 returned %d groups, want the 1-item floor", got)
-	}
-	if got := countGraphQLGroups(t, svc, "(limit: 0)"); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d groups, want the 1-item floor", got)
-	}
 
 	ctx := testCtx()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "bex", Version: "0"}, nil)
@@ -119,8 +106,41 @@ func TestExplicitZeroLimitAgreesOnEverySurface(t *testing.T) {
 		t.Fatalf("client connect: %v", err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	if got := countMCPGroups(t, cs, map[string]any{"limit": 0}); got != 1 {
-		t.Errorf("MCP limit 0 returned %d groups, want the 1-item floor", got)
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		res := graphql.Do(graphql.Params{
+			Schema:        *envGroupSchema(t, svc),
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ envGroups(limit: %d) { id } }`, bad),
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		}
+
+		mcpRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "list_env_groups",
+			Arguments: map[string]any{"limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(mcpRes.Content)
+		if !mcpRes.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, wantMsg)
+		}
+	}
+
+	if got := countGraphQLGroups(t, svc, "(limit: 1)"); got != 1 {
+		t.Errorf("GraphQL limit: 1 returned %d groups, want 1", got)
+	}
+	if got := countMCPGroups(t, cs, map[string]any{"limit": 1}); got != 1 {
+		t.Errorf("MCP limit 1 returned %d groups, want 1", got)
+	}
+	if got := countGraphQLGroups(t, svc, "(limit: 100)"); got != 3 {
+		t.Errorf("GraphQL limit: 100 returned %d groups, want 3", got)
+	}
+	if got := countMCPGroups(t, cs, map[string]any{"limit": 100}); got != 3 {
+		t.Errorf("MCP limit 100 returned %d groups, want 3", got)
 	}
 }
 

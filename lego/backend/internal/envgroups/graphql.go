@@ -265,13 +265,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+					return nil, err
+				}
 				groups, err := s.ListEnvGroups(p.Context, gqlutil.Str(p.Args, "ownerId"))
 				if err != nil {
 					return nil, err
 				}
-				// gqlutil.Page, not pageEnvGroups: an explicit limit: 0 floors
-				// at one like REST's `?limit=0`, while pageEnvGroups keys on
-				// limit == 0 and answers the default page for it.
 				return gqlutil.Page(p, groups, func(group EnvGroupView) string { return group.ID }), nil
 			},
 		},

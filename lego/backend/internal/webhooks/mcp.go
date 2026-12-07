@@ -118,6 +118,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeliveriesArgs) (*mcp.CallToolResult, listDeliveriesResult, error) {
+		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
+		if err != nil {
+			return nil, listDeliveriesResult{}, err
+		}
 		sentAfter, err := core.ParseTime("sentAfter", in.SentAfter)
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
@@ -125,13 +129,6 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		sentBefore, err := core.ParseTime("sentBefore", in.SentBefore)
 		if err != nil {
 			return nil, listDeliveriesResult{}, err
-		}
-		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
-		// (nil) keeps the default page, while an explicit 0 floors at one
-		// like REST's `?limit=0` and GraphQL's limit: 0.
-		limit := core.DefaultPageLimit
-		if in.Limit != nil {
-			limit = core.PageLimit(*in.Limit)
 		}
 		views, err := s.ListDeliveriesFiltered(ctx, core.NamedWorkspace(ctx), in.ID, DeliveryFilter{
 			Cursor: in.Cursor, Limit: limit, SentAfter: sentAfter, SentBefore: sentBefore, Status: in.Status,

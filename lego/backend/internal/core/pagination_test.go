@@ -371,6 +371,48 @@ func TestPageLimitOrAbsentTreatsAnyNonPositiveAsAbsent(t *testing.T) {
 	}
 }
 
+func TestValidateOptionalPageLimit(t *testing.T) {
+	intPtr := func(v int) *int { return &v }
+	for _, tc := range []struct {
+		name    string
+		in      *int
+		want    int
+		wantSet bool
+		wantErr bool
+	}{
+		{"nil is omitted", nil, 0, false, false},
+		{"min bound accepted", intPtr(1), 1, true, false},
+		{"mid range accepted", intPtr(20), 20, true, false},
+		{"max bound accepted", intPtr(MaxPageLimit), MaxPageLimit, true, false},
+		{"explicit zero rejected", intPtr(0), 0, true, true},
+		{"negative rejected", intPtr(-1), 0, true, true},
+		{"above max rejected", intPtr(MaxPageLimit + 1), 0, true, true},
+		{"large value rejected", intPtr(500), 0, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, set, err := ValidateOptionalPageLimit(tc.in)
+			if tc.wantErr {
+				if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "limit must be an integer between 1 and 100") {
+					t.Fatalf("err = %v, want ErrBadRequest with 1..100 message", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected err = %v", err)
+			}
+			if got != tc.want || set != tc.wantSet {
+				t.Errorf("got (%d, %v), want (%d, %v)", got, set, tc.want, tc.wantSet)
+			}
+		})
+	}
+	if got, err := ValidatePageLimitOrDefault(nil); err != nil || got != DefaultPageLimit {
+		t.Errorf("ValidatePageLimitOrDefault(nil) = (%d, %v), want (%d, nil)", got, err, DefaultPageLimit)
+	}
+	if _, err := ValidatePageLimitOrDefault(intPtr(0)); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("ValidatePageLimitOrDefault(0) err = %v, want ErrBadRequest", err)
+	}
+}
+
 func TestTimestampLessIsChronological(t *testing.T) {
 	ordered := []string{
 		"2026-10-03T11:34:27.999999999Z",

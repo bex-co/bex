@@ -584,6 +584,19 @@ func PositiveLimit(args map[string]any) (int, error) {
 	return v, nil
 }
 
+// PageLimitRange reads an optional `limit` GraphQL argument and validates it
+// against [1, core.MaxPageLimit] when explicitly supplied. Absent returns
+// (0, false, nil) so resolvers that preserve an unpaged default keep it.
+func PageLimitRange(args map[string]any) (int, bool, error) {
+	return core.ValidateOptionalPageLimit(IntPtr(args, "limit"))
+}
+
+// PageLimitOrDefault reads an optional `limit` GraphQL argument and validates
+// it against [1, core.MaxPageLimit], returning core.DefaultPageLimit when absent.
+func PageLimitOrDefault(args map[string]any) (int, error) {
+	return core.ValidatePageLimitOrDefault(IntPtr(args, "limit"))
+}
+
 // ClampedLimit reads a `limit` GraphQL argument for a CLAMP-policy list — one
 // whose adapter substitutes a real default, so an explicit zero must page like
 // REST's `?limit=0` (the one-item PageLimit floor) rather than read as

@@ -1489,6 +1489,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"domainType":         gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
+					return nil, err
+				}
 				out, err := s.ListDomains(p.Context, p.Args["id"].(string))
 				if err != nil {
 					return nil, err
@@ -1626,7 +1629,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"ownerId": gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				limit := gqlutil.Int(p.Args, "limit")
+				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				if err != nil {
+					return nil, err
+				}
 				return s.dashboardBlueprintSyncs(p.Context, p.Args["id"].(string),
 					gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "cursor"), limit)
 			},

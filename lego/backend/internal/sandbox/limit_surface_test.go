@@ -17,9 +17,12 @@ limitations under the License.
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,15 +33,11 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// limit_surface_test.go pins the explicit-zero limit contract of the sandbox
-// execution history on all three surfaces. An omitted limit keeps the default
-// page, but an explicit limit=0 is a degenerate page size and floors at one
-// item everywhere — REST's `?limit=0` through core.PageParams.
-//
-// The GraphQL and MCP adapters used to be presence-blind: a bare
-// core.PageLimitOrDefault(gqlutil.Int(...)) / PageLimitOrDefault(in.Limit)
-// read answered the default page for an explicit zero, disagreeing with REST
-// on the same input.
+// limit_surface_test.go pins the pagination limit contract of sandbox
+// executions, groups, images, and snapshots across GraphQL and MCP (matching
+// REST's OpenAPI limitParam 1..100 check): omitted keeps the default page,
+// valid 1..100 pages as asked, and out-of-range values (<= 0 or > 100) fail
+// with ErrBadRequest (and CodeInvalidLimit on groups, images, and snapshots).
 
 func seedThreeExecutions(f *connectFixture) {
 	rows := []store.SandboxExecution{}
@@ -105,17 +104,62 @@ func countMCPExecutions(t *testing.T, f *connectFixture, args map[string]any) in
 	return len(out.Executions)
 }
 
-func TestExplicitZeroExecutionLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeExecutionLimitRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
 	f := newConnectFixture(t, "id-a", nil)
 	seedThreeExecutions(f)
-	if got := countRESTExecutions(t, f, "?limit=0"); got != 1 {
-		t.Errorf("REST ?limit=0 returned %d executions, want the 1-item floor", got)
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: f.svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := countGraphQLExecutions(t, f, `, limit: 0`); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d executions, want the 1-item floor", got)
+	ctx := identityCtx("id-a")
+	server := mcp.NewServer(&mcp.Implementation{Name: "sandbox-test", Version: "0"}, nil)
+	f.svc.RegisterMCP(server)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, serverTransport, nil); err != nil {
+		t.Fatal(err)
 	}
-	if got := countMCPExecutions(t, f, map[string]any{"id": "os-1", "limit": 0}); got != 1 {
-		t.Errorf("MCP limit 0 returned %d executions, want the 1-item floor", got)
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "sandbox-test", Version: "0"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ sandboxExecutions(id: "os-1", limit: %d) { id } }`, bad),
+		})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL sandboxExecutions limit=%d errors = %v, want %q", bad, res.Errors, wantMsg)
+		}
+
+		mcpRes, err := client.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "list_sandbox_executions",
+			Arguments: map[string]any{"id": "os-1", "limit": bad},
+		})
+		if err != nil {
+			t.Fatalf("MCP list_sandbox_executions limit=%d transport err: %v", bad, err)
+		}
+		raw, _ := json.Marshal(mcpRes.Content)
+		if !mcpRes.IsError || !strings.Contains(string(raw), wantMsg) {
+			t.Errorf("MCP list_sandbox_executions limit=%d isErr=%v content=%s, want %q", bad, mcpRes.IsError, raw, wantMsg)
+		}
+	}
+
+	if got := countGraphQLExecutions(t, f, `, limit: 1`); got != 1 {
+		t.Errorf("GraphQL limit: 1 returned %d executions, want 1", got)
+	}
+	if got := countMCPExecutions(t, f, map[string]any{"id": "os-1", "limit": 1}); got != 1 {
+		t.Errorf("MCP limit 1 returned %d executions, want 1", got)
+	}
+	if got := countGraphQLExecutions(t, f, `, limit: 100`); got != 3 {
+		t.Errorf("GraphQL limit: 100 returned %d executions, want 3", got)
+	}
+	if got := countMCPExecutions(t, f, map[string]any{"id": "os-1", "limit": 100}); got != 3 {
+		t.Errorf("MCP limit 100 returned %d executions, want 3", got)
 	}
 }
 
@@ -211,16 +255,164 @@ func countMCPGroups(t *testing.T, svc *Service, args map[string]any) int {
 	return len(out.SandboxGroups)
 }
 
-func TestExplicitZeroGroupLimitAgreesOnEverySurface(t *testing.T) {
+type fakeImageLimitStore struct {
+	ImageStore
+	rows []store.SandboxBuild
+}
+
+func (f fakeImageLimitStore) SandboxBuilds(_ context.Context, _, _, _ string, _ []string) ([]store.SandboxBuild, error) {
+	return f.rows, nil
+}
+
+type fakeSnapshotLimitStore struct {
+	SnapshotStore
+	rows []store.SandboxSnapshot
+}
+
+func (f fakeSnapshotLimitStore) SandboxSnapshots(_ context.Context, _, _, _ string, _ []string, _ time.Time) ([]store.SandboxSnapshot, error) {
+	return f.rows, nil
+}
+
+func TestOutOfRangeGroupImageSnapshotLimitsRejectedOnGraphQLAndMCP(t *testing.T) {
+	const wantMsg = "limit must be an integer between 1 and 100"
+	const groupID = "sbg-00000000000000000001"
 	svc := groupLimitService()
-	if got := countRESTGroups(t, svc, "&limit=0"); got != 1 {
-		t.Errorf("REST ?limit=0 returned %d groups, want the 1-item floor", got)
+	svc.Groups.(*fakeGroupStore).groups[groupID] = store.SandboxGroup{ID: groupID, WorkspaceID: "tea-a", Name: "images-group", ConcurrencyLimit: 2}
+	now := time.Now().UTC().Truncate(time.Second)
+	svc.Images = &Images{Store: fakeImageLimitStore{rows: []store.SandboxBuild{
+		{ID: "sbb-1", WorkspaceID: "tea-a", SandboxGroupID: groupID, Name: "img-a", Status: store.SandboxBuildSucceeded, CreatedAt: now},
+		{ID: "sbb-2", WorkspaceID: "tea-a", SandboxGroupID: groupID, Name: "img-b", Status: store.SandboxBuildSucceeded, CreatedAt: now},
+		{ID: "sbb-3", WorkspaceID: "tea-a", SandboxGroupID: groupID, Name: "img-c", Status: store.SandboxBuildSucceeded, CreatedAt: now},
+	}}}
+	svc.Snapshots = &Snapshots{Store: fakeSnapshotLimitStore{rows: []store.SandboxSnapshot{
+		{ID: "snp-1", WorkspaceID: "tea-a", SandboxGroupID: groupID, SourceSandboxID: "sbx-1", Kind: store.SandboxSnapshotFilesystem, Status: store.SandboxSnapshotAvailable, Plan: string(DefaultPlan), RequestedAt: now},
+		{ID: "snp-2", WorkspaceID: "tea-a", SandboxGroupID: groupID, SourceSandboxID: "sbx-1", Kind: store.SandboxSnapshotFilesystem, Status: store.SandboxSnapshotAvailable, Plan: string(DefaultPlan), RequestedAt: now},
+		{ID: "snp-3", WorkspaceID: "tea-a", SandboxGroupID: groupID, SourceSandboxID: "sbx-1", Kind: store.SandboxSnapshotFilesystem, Status: store.SandboxSnapshotAvailable, Plan: string(DefaultPlan), RequestedAt: now},
+	}}}
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := countGraphQLGroups(t, svc, "(limit: 0)"); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d groups, want the 1-item floor", got)
+	ctx := identityCtx("id-a")
+	server := mcp.NewServer(&mcp.Implementation{Name: "sandbox-test", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, serverTransport, nil); err != nil {
+		t.Fatal(err)
 	}
-	if got := countMCPGroups(t, svc, map[string]any{"limit": 0}); got != 1 {
-		t.Errorf("MCP limit 0 returned %d groups, want the 1-item floor", got)
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "sandbox-test", Version: "0"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		for _, tc := range []struct {
+			name string
+			gql  string
+			tool string
+			args map[string]any
+		}{
+			{
+				name: "groups",
+				gql:  fmt.Sprintf(`{ sandboxGroups(limit: %d) { id } }`, bad),
+				tool: "list_sandbox_groups",
+				args: map[string]any{"limit": bad},
+			},
+			{
+				name: "images",
+				gql:  fmt.Sprintf(`{ sandboxImages(sandboxGroupId: %q, limit: %d) { id } }`, groupID, bad),
+				tool: "list_sandbox_images",
+				args: map[string]any{"sandboxGroupId": groupID, "limit": bad},
+			},
+			{
+				name: "snapshots",
+				gql:  fmt.Sprintf(`{ sandboxSnapshots(sandboxGroupId: %q, limit: %d) { id } }`, groupID, bad),
+				tool: "list_sandbox_snapshots",
+				args: map[string]any{"sandboxGroupId": groupID, "limit": bad},
+			},
+		} {
+			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.gql})
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, wantMsg) {
+				t.Errorf("GraphQL %s limit=%d errors = %v, want %q", tc.name, bad, res.Errors, wantMsg)
+			} else if ext := res.Errors[0].Extensions; ext == nil || ext["code"] != CodeInvalidLimit {
+				t.Errorf("GraphQL %s limit=%d extensions = %v, want code=%q", tc.name, bad, ext, CodeInvalidLimit)
+			}
+
+			mcpRes, err := client.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("MCP %s limit=%d transport err: %v", tc.tool, bad, err)
+			}
+			raw, _ := json.Marshal(mcpRes.Content)
+			gotText := string(raw)
+			if !mcpRes.IsError || !strings.Contains(gotText, wantMsg) || !strings.Contains(gotText, CodeInvalidLimit) {
+				t.Errorf("MCP %s limit=%d isErr=%v content=%s, want %q + %q", tc.tool, bad, mcpRes.IsError, raw, CodeInvalidLimit, wantMsg)
+			}
+		}
+	}
+
+	// Valid limits 1, 100 and omitted keep working for groups, images, and snapshots.
+	if got := countGraphQLGroups(t, svc, "(limit: 1)"); got != 1 {
+		t.Errorf("GraphQL groups limit: 1 returned %d, want 1", got)
+	}
+	if got := countMCPGroups(t, svc, map[string]any{"limit": 1}); got != 1 {
+		t.Errorf("MCP groups limit 1 returned %d, want 1", got)
+	}
+	for _, q := range []struct {
+		field string
+		query string
+		want  int
+	}{
+		{"sandboxImages", fmt.Sprintf(`{ sandboxImages(sandboxGroupId: %q) { id } }`, groupID), 3},
+		{"sandboxImages", fmt.Sprintf(`{ sandboxImages(sandboxGroupId: %q, limit: 1) { id } }`, groupID), 1},
+		{"sandboxImages", fmt.Sprintf(`{ sandboxImages(sandboxGroupId: %q, limit: 100) { id } }`, groupID), 3},
+		{"sandboxSnapshots", fmt.Sprintf(`{ sandboxSnapshots(sandboxGroupId: %q) { id } }`, groupID), 3},
+		{"sandboxSnapshots", fmt.Sprintf(`{ sandboxSnapshots(sandboxGroupId: %q, limit: 1) { id } }`, groupID), 1},
+		{"sandboxSnapshots", fmt.Sprintf(`{ sandboxSnapshots(sandboxGroupId: %q, limit: 100) { id } }`, groupID), 3},
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: q.query})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL %s errors: %v", q.query, res.Errors)
+		}
+		if got := len(res.Data.(map[string]any)[q.field].([]any)); got != q.want {
+			t.Errorf("GraphQL %s = %d, want %d", q.query, got, q.want)
+		}
+	}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want int
+	}{
+		{"list_sandbox_images", map[string]any{"sandboxGroupId": groupID}, 3},
+		{"list_sandbox_images", map[string]any{"sandboxGroupId": groupID, "limit": 1}, 1},
+		{"list_sandbox_images", map[string]any{"sandboxGroupId": groupID, "limit": 100}, 3},
+		{"list_sandbox_snapshots", map[string]any{"sandboxGroupId": groupID}, 3},
+		{"list_sandbox_snapshots", map[string]any{"sandboxGroupId": groupID, "limit": 1}, 1},
+		{"list_sandbox_snapshots", map[string]any{"sandboxGroupId": groupID, "limit": 100}, 3},
+	} {
+		mcpRes, err := client.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if err != nil || mcpRes.IsError {
+			t.Fatalf("MCP %s(%v): %v isErr=%v", tc.tool, tc.args, err, mcpRes != nil && mcpRes.IsError)
+		}
+		payload, _ := json.Marshal(mcpRes.StructuredContent)
+		if tc.tool == "list_sandbox_images" {
+			var out listImagesResult
+			if err := json.Unmarshal(payload, &out); err != nil {
+				t.Fatalf("decode %s: %v", tc.tool, err)
+			}
+			if len(out.SandboxImages) != tc.want {
+				t.Errorf("MCP %s(%v) = %d, want %d", tc.tool, tc.args, len(out.SandboxImages), tc.want)
+			}
+		} else {
+			var out listSnapshotsResult
+			if err := json.Unmarshal(payload, &out); err != nil {
+				t.Fatalf("decode %s: %v", tc.tool, err)
+			}
+			if len(out.SandboxSnapshots) != tc.want {
+				t.Errorf("MCP %s(%v) = %d, want %d", tc.tool, tc.args, len(out.SandboxSnapshots), tc.want)
+			}
+		}
 	}
 }
 

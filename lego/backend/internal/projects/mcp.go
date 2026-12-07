@@ -163,16 +163,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 // from. A workspace with no projects, and a cursor with none after it, each
 // answer Render's sentence instead of an empty array.
 func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (string, error) {
+	limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
+	if err != nil {
+		return "", err
+	}
 	more := false
 	ps, err := s.List(ctx, core.NamedWorkspace(ctx), func(all []ProjectView) []ProjectView {
 		rest := core.StablePage(all, in.Cursor, len(all), true, func(p ProjectView) string { return p.ID })
-		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
-		// (nil) keeps Render's byte-bounded behavior, while an explicit 0
-		// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
-		if in.Limit != nil {
-			if limit := core.PageLimit(*in.Limit); len(rest) > limit {
-				rest, more = rest[:limit], true
-			}
+		if limitSet && len(rest) > limit {
+			rest, more = rest[:limit], true
 		}
 		return rest
 	})

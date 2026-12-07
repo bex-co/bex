@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -165,47 +166,61 @@ func TestNegativeLimitIsRejectedOnEverySurface(t *testing.T) {
 		assertRejectedForLimit(t, h, errors.New(rec.Body.String()))
 	})
 
-	t.Run("GraphQL", func(t *testing.T) {
-		h := newSurfaceHarness(t)
-		err := h.listJobsGraphQL(t, ", limit: -1")
-		if err == nil {
-			t.Fatal("limit: -1 was accepted; the store would clamp it to a full MaxPageLimit page")
-		}
-		assertRejectedForLimit(t, h, err)
-	})
+	for _, bad := range []int{-5, -1, 0, 101, 500} {
+		t.Run("GraphQL", func(t *testing.T) {
+			h := newSurfaceHarness(t)
+			err := h.listJobsGraphQL(t, ", limit: "+strconv.Itoa(bad))
+			if err == nil {
+				t.Fatalf("GraphQL limit: %d was accepted", bad)
+			}
+			assertRejectedForLimitRange(t, h, err)
+		})
 
-	t.Run("MCP", func(t *testing.T) {
-		h := newSurfaceHarness(t)
-		err := h.listJobsMCP(t, map[string]any{"serviceId": "web", "limit": -1})
-		if err == nil {
-			t.Fatal("limit -1 was accepted; the store would clamp it to a full MaxPageLimit page")
-		}
-		assertRejectedForLimit(t, h, err)
-	})
+		t.Run("MCP", func(t *testing.T) {
+			h := newSurfaceHarness(t)
+			err := h.listJobsMCP(t, map[string]any{"serviceId": "web", "limit": bad})
+			if err == nil {
+				t.Fatalf("MCP limit %d was accepted", bad)
+			}
+			assertRejectedForLimitRange(t, h, err)
+		})
+	}
 }
 
-// TestExplicitZeroLimitIsRejectedWhereItIsDistinguishable pins the deliberate
-// asymmetry: zero is how an omitted limit arrives at the translator, so only a
-// surface that can still see PRESENCE may reject it. REST (a query string) and
-// GraphQL (an argument map) can; MCP's `omitempty` int cannot, and there an
-// explicit 0 legitimately means "no cap".
-// REST's `?limit=0` arm lives in TestListJobsFilterEdgeCases, which already
-// tables it; only the surfaces that had no coverage are added here.
+// TestOmittedLimitKeepsFullHistoryOnGraphQLAndMCP pins that omitting limit
+// keeps the full history on GraphQL and MCP while explicit 0 is rejected.
 func TestExplicitZeroLimitIsRejectedWhereItIsDistinguishable(t *testing.T) {
 	t.Run("GraphQL rejects limit: 0", func(t *testing.T) {
 		h := newSurfaceHarness(t)
-		if err := h.listJobsGraphQL(t, ", limit: 0"); err == nil {
+		err := h.listJobsGraphQL(t, ", limit: 0")
+		if err == nil {
 			t.Fatal("explicit limit: 0 was accepted, but REST 400s the same input")
 		}
+		assertRejectedForLimitRange(t, h, err)
+	})
+
+	t.Run("MCP rejects limit: 0", func(t *testing.T) {
+		h := newSurfaceHarness(t)
+		err := h.listJobsMCP(t, map[string]any{"serviceId": "web", "limit": 0})
+		if err == nil {
+			t.Fatal("explicit MCP limit: 0 was accepted, but REST 400s the same input")
+		}
+		assertRejectedForLimitRange(t, h, err)
 	})
 
 	t.Run("an omitted limit is still the full history", func(t *testing.T) {
 		h := newSurfaceHarness(t)
 		if err := h.listJobsGraphQL(t, ""); err != nil {
-			t.Fatalf("omitted limit = %v, want accepted", err)
+			t.Fatalf("GraphQL omitted limit = %v, want accepted", err)
 		}
 		if h.store.filter.Limit != 0 {
-			t.Fatalf("Limit = %d, want 0 (absent ⇒ the store's own newest-first cap)", h.store.filter.Limit)
+			t.Fatalf("GraphQL Limit = %d, want 0 (absent ⇒ the store's own newest-first cap)", h.store.filter.Limit)
+		}
+		if err := h.listJobsMCP(t, map[string]any{"serviceId": "web"}); err != nil {
+			t.Fatalf("MCP omitted limit = %v, want accepted", err)
+		}
+		if h.store.filter.Limit != 0 {
+			t.Fatalf("MCP Limit = %d, want 0 (absent ⇒ the store's own newest-first cap)", h.store.filter.Limit)
 		}
 	})
 }
@@ -272,5 +287,16 @@ func assertRejectedForLimit(t *testing.T, h *surfaceHarness, err error) {
 	}
 	if h.store.filter.Limit < 0 {
 		t.Fatalf("store saw Limit = %d; a negative limit must never reach clampPageLimit", h.store.filter.Limit)
+	}
+}
+
+func assertRejectedForLimitRange(t *testing.T, h *surfaceHarness, err error) {
+	t.Helper()
+	const wantMsg = "limit must be an integer between 1 and 100"
+	if !strings.Contains(err.Error(), wantMsg) {
+		t.Fatalf("rejected with %q, want %q", err.Error(), wantMsg)
+	}
+	if h.store.filter.Limit != 0 {
+		t.Fatalf("store saw Limit = %d; an out-of-range limit must not reach the store", h.store.filter.Limit)
 	}
 }

@@ -778,7 +778,11 @@ func (s *Service) buildGQLQueryFields() graphql.Fields {
 			Type: graphql.NewList(buildGQLType),
 			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{"buildSourceId": gqlutil.ReqArg(graphql.String)}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.ListBuilds(p.Context, p.Args["buildSourceId"].(string), gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
+				limit, err := gqlutil.PageLimitOrDefault(p.Args)
+				if err != nil {
+					return nil, err
+				}
+				return s.ListBuilds(p.Context, p.Args["buildSourceId"].(string), gqlutil.Str(p.Args, "cursor"), limit)
 			},
 		},
 		"build": &graphql.Field{
@@ -880,12 +884,9 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildsArgs) (*mcp.CallToolResult, listBuildsResult, error) {
-		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
-		// (nil) keeps the default page, while an explicit 0 floors at one
-		// like REST's `?limit=0` and GraphQL's limit: 0.
-		limit := core.DefaultPageLimit
-		if in.Limit != nil {
-			limit = core.PageLimit(*in.Limit)
+		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
+		if err != nil {
+			return nil, listBuildsResult{}, err
 		}
 		builds, err := s.ListBuilds(ctx, in.BuildSourceID, in.Cursor, limit)
 		return nil, listBuildsResult{Builds: toBuildList(builds)}, err
