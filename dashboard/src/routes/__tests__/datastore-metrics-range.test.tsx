@@ -238,6 +238,7 @@ const MOUNTS = [
     path: "/keyvalue/$keyValueId/metrics",
     base: "/keyvalue/red-cache/metrics?",
     kind: "keyvalue",
+    defaultRange: "12h",
     keeps: {},
   },
   {
@@ -247,14 +248,17 @@ const MOUNTS = [
     path: "/databases/$databaseId/metrics",
     base: "/databases/dpg-main/metrics?",
     kind: "database",
+    defaultRange: "12h",
     keeps: {},
   },
   {
+    // Render's Disk tab Recent Metrics card defaults to 48 hours (2d, w35/m827).
     name: "service Disk tab",
     route: DiskRoute,
     path: "/services/$serviceId/disk",
     base: "/services/srv-disk/disk?",
     kind: "service",
+    defaultRange: "2d",
     keeps: {},
   },
 ] as const;
@@ -294,9 +298,11 @@ beforeEach(() => {
 });
 
 describe.each(MOUNTS)("$name range URL state (w4/703)", (mount) => {
-  it("opens on Render's 12-hour default when the URL names no range", async () => {
+  it("opens on Render's default window when the URL names no range", async () => {
     await renderAt(mount, mount.base);
-    expect(await shownRange()).toHaveTextContent(`${mount.kind}:12h`);
+    expect(await shownRange()).toHaveTextContent(
+      `${mount.kind}:${mount.defaultRange}`,
+    );
   });
 
   it("opens a copied ?range=4h link on that preset without rewriting the URL", async () => {

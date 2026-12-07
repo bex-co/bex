@@ -5228,8 +5228,20 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsDescription": {
     message:
-      "A snapshot of this disk is taken daily and kept for at least seven days.",
-    description: "Snapshots card description",
+      "Restore a disk to a previously captured state. bex captures a snapshot of each disk once every 24 hours. Snapshots are available for seven days after capture. {dataLoss}",
+    description:
+      "Snapshots card description; {dataLoss} is rendered bold as diskSnapshotsDataLossWarning (w35/m827)",
+  },
+  "services.diskSnapshotsDataLossWarning": {
+    message:
+      "All changes to your disk that occurred after the selected snapshot will be lost!",
+    description:
+      "Bold post-snapshot data-loss warning inside the Snapshots card description, Render's wording (w35/m827)",
+  },
+  "services.diskSnapshotsCadenceNotice": {
+    message: "Disk snapshots are taken every 24 hours.",
+    description:
+      "Info banner inside the Snapshots card stating the automatic snapshot cadence, Render's wording (w35/m827)",
   },
   "services.diskSnapshotsNotConfiguredTitle": {
     message: "Snapshots aren't set up",
@@ -5315,8 +5327,14 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestoreWarning": {
     message:
-      "The service stops, the disk is replaced with this snapshot, and the service restarts. Everything written after the snapshot is lost. This cannot be undone.",
-    description: "Restore confirmation body",
+      "The service stops, the disk is replaced with this snapshot, and the service restarts. {dataLoss} This cannot be undone.",
+    description:
+      "Restore confirmation body; {dataLoss} is rendered bold as diskRestoreDataLossClause (w35/m827)",
+  },
+  "services.diskRestoreDataLossClause": {
+    message: "Everything written after the snapshot is lost.",
+    description:
+      "Bold post-snapshot data-loss sentence inside the restore confirmation dialog (w35/m827)",
   },
   "services.diskRestoreConfirm": {
     message: "Restore disk",
@@ -5366,8 +5384,9 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Subtitle of the delete-disk card, stating what is lost.",
   },
   "services.diskUsageTitle": {
-    message: "Disk usage",
-    description: "Heading of the disk usage chart on a service's Disk tab.",
+    message: "Recent Metrics",
+    description:
+      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
   },
   "services.diskUsageDescription": {
     message:

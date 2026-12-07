@@ -5097,8 +5097,20 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Snapshots card title",
   },
   "services.diskSnapshotsDescription": {
-    message: "此磁盘每天会生成一次快照，并至少保留七天。",
-    description: "Snapshots card description",
+    message:
+      "将磁盘恢复到先前捕获的状态。bex 每 24 小时为每个磁盘创建一次快照，快照在创建后保留七天。{dataLoss}",
+    description:
+      "Snapshots card description; {dataLoss} is rendered bold as diskSnapshotsDataLossWarning (w35/m827)",
+  },
+  "services.diskSnapshotsDataLossWarning": {
+    message: "所选快照之后磁盘上的所有更改都将丢失！",
+    description:
+      "Bold post-snapshot data-loss warning inside the Snapshots card description, Render's wording (w35/m827)",
+  },
+  "services.diskSnapshotsCadenceNotice": {
+    message: "磁盘快照每 24 小时创建一次。",
+    description:
+      "Info banner inside the Snapshots card stating the automatic snapshot cadence, Render's wording (w35/m827)",
   },
   "services.diskSnapshotsNotConfiguredTitle": {
     message: "尚未启用快照",
@@ -5184,8 +5196,14 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestoreWarning": {
     message:
-      "服务将停止，磁盘会被替换为此快照，然后服务重新启动。快照之后写入的所有内容都将丢失。此操作无法撤销。",
-    description: "Restore confirmation body",
+      "服务将停止，磁盘会被替换为此快照，然后服务重新启动。{dataLoss}此操作无法撤销。",
+    description:
+      "Restore confirmation body; {dataLoss} is rendered bold as diskRestoreDataLossClause (w35/m827)",
+  },
+  "services.diskRestoreDataLossClause": {
+    message: "快照之后写入的所有内容都将丢失。",
+    description:
+      "Bold post-snapshot data-loss sentence inside the restore confirmation dialog (w35/m827)",
   },
   "services.diskRestoreConfirm": {
     message: "恢复磁盘",
@@ -5234,8 +5252,9 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Subtitle of the delete-disk card, stating what is lost.",
   },
   "services.diskUsageTitle": {
-    message: "磁盘用量",
-    description: "Heading of the disk usage chart on a service's Disk tab.",
+    message: "近期指标",
+    description:
+      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
   },
   "services.diskUsageDescription": {
     message:

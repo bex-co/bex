@@ -1,6 +1,7 @@
 import { ServiceTabDescription } from "@/features/services/components/service-tab-description";
-import { HardDrive, Pencil, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { HardDrive, Info, Pencil, TriangleAlert } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
 
 import {
   Alert,
@@ -36,7 +37,12 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { DatastoreMetricsPanel } from "@/features/metrics/components/datastore-metrics-panel";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
-import type { RangeSelection } from "@/features/metrics/lib/range";
+import {
+  DISK_DEFAULT_RANGE_PRESET,
+  type RangeSelection,
+} from "@/features/metrics/lib/range";
+import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { LocalDateTime } from "@/common/components/local-time";
 import { useLocalDateTime } from "@/common/hooks/use-local-date";
@@ -226,11 +232,23 @@ export function DiskSection({
             <DatastoreMetricsPanel
               kind="service"
               resource={serviceId}
+              defaultRange={DISK_DEFAULT_RANGE_PRESET}
               range={range}
               onRangeChange={onRangeChange}
               title={t("services.diskUsageTitle")}
-              description={t("services.diskUsageDescription")}
-              diskHeaderExtra={
+              description={
+                <>
+                  {t("services.diskUsageDescription")}{" "}
+                  <Link
+                    to="/services/$serviceId/metrics"
+                    params={{ serviceId }}
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
+                    {t("services.scalingMetricsViewAll")}
+                  </Link>
+                </>
+              }
+              diskCapacityLabel={
                 <span className="text-xs text-muted-foreground">
                   {t("services.diskProvisionedLabel", {
                     size: String(disk.sizeGB),
@@ -248,6 +266,7 @@ export function DiskSection({
             </CardHeader>
             <CardContent>
               <AttachedDisk
+                key={disk.id}
                 disk={disk}
                 mutations={mutations}
                 canCreate={canCreate}
@@ -443,18 +462,31 @@ function AttachedDisk({
   updateReason?: string;
 }) {
   const { t } = useTranslations();
-  const [size, setSize] = useState(disk.sizeGB);
+  // Null until the user edits the input, so out-of-band disk.sizeGB updates
+  // from polling stay live while clean without clobbering an active draft
+  // (w35/m827).
+  const [draftSize, setDraftSize] = useState<number | null>(null);
   // Render keeps both fields inert until you press Edit, so the size box is
   // never a live control you can nudge by accident on a page you opened to read.
   // Growing a volume is irreversible — you cannot shrink it back — so the extra
   // click is the point, not friction to design away.
   const [editing, setEditing] = useState(false);
+  const size = editing && draftSize !== null ? draftSize : disk.sizeGB;
+  const isDirty = editing && draftSize !== null && draftSize !== disk.sizeGB;
   // Render's Disk page stops a grow at 1 TB too, so a disk support raised
   // past it cannot be grown here at all.
   const overCap = editing && size > DISK_MAX_SIZE_GB;
 
-  const cancelEdit = () => {
-    setSize(disk.sizeGB);
+  const sizeInputRef = useRef<HTMLInputElement>(null);
+  const sizeControl = useCallback(() => sizeInputRef.current, []);
+  useUnsavedChangesWarning(
+    isDirty && !mutations.busy,
+    t("services.diskSizeLabel"),
+    sizeControl,
+  );
+
+  const stopEditing = () => {
+    setDraftSize(null);
     setEditing(false);
   };
 
@@ -484,6 +516,7 @@ function AttachedDisk({
       >
         <div className="flex items-center gap-2">
           <Input
+            ref={sizeInputRef}
             id="disk-grow"
             type="number"
             // Grow-only: the control cannot even express a shrink, which the
@@ -492,7 +525,10 @@ function AttachedDisk({
             max={DISK_MAX_SIZE_GB}
             disabled={!editing || mutations.busy}
             value={size}
-            onChange={(e) => setSize(Number(e.target.value))}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              setDraftSize(next === disk.sizeGB ? null : next);
+            }}
             aria-invalid={overCap}
             aria-describedby={overCap ? "disk-grow-error" : undefined}
           />
@@ -516,7 +552,7 @@ function AttachedDisk({
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={cancelEdit}
+                  onClick={stopEditing}
                   disabled={mutations.busy}
                 >
                   {t("common.cancel")}
@@ -527,7 +563,7 @@ function AttachedDisk({
                     onClick={async () => {
                       if (updateReason) return;
                       if (await mutations.growDisk(disk.id, size))
-                        setEditing(false);
+                        stopEditing();
                     }}
                     disabled={
                       mutations.busy ||
@@ -702,16 +738,38 @@ function SnapshotsCard({
     DISK_SNAPSHOTS_NOT_CONFIGURED,
   );
   const [pending, setPending] = useState<string | null>(null);
+  const withBoldDataLoss = (bodyKey: string, clauseKey: string) =>
+    withNodes(
+      {
+        dataLoss: (
+          <strong className="font-semibold text-foreground">
+            {t(clauseKey)}
+          </strong>
+        ),
+      },
+      (values) => t(bodyKey, values),
+    );
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t("services.diskSnapshotsTitle")}</CardTitle>
         <CardDescription>
-          {t("services.diskSnapshotsDescription")}
+          {withBoldDataLoss(
+            "services.diskSnapshotsDescription",
+            "services.diskSnapshotsDataLossWarning",
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* Render's 24-hour automatic snapshot cadence info banner
+            (docs/render-artifacts/disks.md:30, w35/m827). */}
+        <Alert role="note">
+          <Info aria-hidden="true" />
+          <AlertDescription className="text-foreground">
+            {t("services.diskSnapshotsCadenceNotice")}
+          </AlertDescription>
+        </Alert>
         {/* Render's own warning, and the most important thing on this page. */}
         <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm text-muted-foreground">
           {t("services.diskRestoreDatabaseWarning")}
@@ -837,7 +895,10 @@ function SnapshotsCard({
         open={pending !== null}
         onOpenChange={(next) => !next && setPending(null)}
         title={t("services.diskRestoreTitle")}
-        description={t("services.diskRestoreWarning")}
+        description={withBoldDataLoss(
+          "services.diskRestoreWarning",
+          "services.diskRestoreDataLossClause",
+        )}
         phrase={diskSudoPhrase("restore", disk)}
         confirmLabel={t("services.diskRestoreConfirm")}
         onConfirm={() => {

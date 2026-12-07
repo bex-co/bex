@@ -5,7 +5,11 @@ import { DatastoreMetricsPanel } from "../datastore-metrics-panel";
 import { DatastoreMetricsSkeleton } from "@/common/components/route-skeletons";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
-import { RANGE_PRESETS, type RangeBound } from "@/features/metrics/lib/range";
+import {
+  DISK_DEFAULT_RANGE_PRESET,
+  RANGE_PRESETS,
+  type RangeBound,
+} from "@/features/metrics/lib/range";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
   ACTIVITY_REASON,
@@ -329,6 +333,52 @@ describe("DatastoreMetricsPanel", () => {
       screen.queryByTestId("disk-capacity-pending"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/^Capacity /)).not.toBeInTheDocument();
+  });
+
+  // w35/m827: when a caller supplies an authoritative diskCapacityLabel (such
+  // as the Disk tab's Provisioned N GB from GraphQL), it replaces the
+  // metrics-derived Capacity label and its loading skeleton instead of
+  // printing both side by side.
+  it("replaces the metrics-derived Capacity label when diskCapacityLabel is supplied", () => {
+    const gib = 1024 * 1024 * 1024;
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) => {
+      if (metric === "disk") return seriesResult("bytes", [0.5 * gib]);
+      if (metric === "disk_capacity") return seriesResult("bytes", [10 * gib]);
+      return emptyResult();
+    });
+
+    const { rerender } = render(
+      <DatastoreMetricsPanel
+        kind="service"
+        resource="srv-x"
+        defaultRange={DISK_DEFAULT_RANGE_PRESET}
+        diskCapacityLabel={<span>Provisioned 10 GB</span>}
+      />,
+    );
+
+    expect(screen.getByText("Provisioned 10 GB")).toBeInTheDocument();
+    expect(screen.queryByText(/^Capacity /)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Time range" }),
+    ).toHaveTextContent("Last 2 days");
+
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      metric === "disk_capacity"
+        ? { ...emptyResult(), loading: true }
+        : emptyResult(),
+    );
+    rerender(
+      <DatastoreMetricsPanel
+        kind="service"
+        resource="srv-x"
+        defaultRange={DISK_DEFAULT_RANGE_PRESET}
+        diskCapacityLabel={<span>Provisioned 10 GB</span>}
+      />,
+    );
+    expect(screen.getByText("Provisioned 10 GB")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("disk-capacity-pending"),
+    ).not.toBeInTheDocument();
   });
 
   it("renders the active-connections chart for a database resource", () => {

@@ -5318,8 +5318,20 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsDescription": {
     message:
-      "Se toma un snapshot de este disco cada día y se conserva durante al menos siete días.",
-    description: "Snapshots card description",
+      "Restaura un disco a un estado capturado previamente. bex captura un snapshot de cada disco una vez cada 24 horas. Los snapshots permanecen disponibles durante siete días tras su captura. {dataLoss}",
+    description:
+      "Snapshots card description; {dataLoss} is rendered bold as diskSnapshotsDataLossWarning (w35/m827)",
+  },
+  "services.diskSnapshotsDataLossWarning": {
+    message:
+      "¡Se perderán todos los cambios en tu disco realizados después del snapshot seleccionado!",
+    description:
+      "Bold post-snapshot data-loss warning inside the Snapshots card description, Render's wording (w35/m827)",
+  },
+  "services.diskSnapshotsCadenceNotice": {
+    message: "Los snapshots del disco se toman cada 24 horas.",
+    description:
+      "Info banner inside the Snapshots card stating the automatic snapshot cadence, Render's wording (w35/m827)",
   },
   "services.diskSnapshotsNotConfiguredTitle": {
     message: "Los snapshots no están configurados",
@@ -5405,8 +5417,14 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestoreWarning": {
     message:
-      "El servicio se detiene, el disco se reemplaza por este snapshot y el servicio se reinicia. Todo lo escrito después del snapshot se pierde. Esta acción no se puede deshacer.",
-    description: "Restore confirmation body",
+      "El servicio se detiene, el disco se reemplaza por este snapshot y el servicio se reinicia. {dataLoss} Esta acción no se puede deshacer.",
+    description:
+      "Restore confirmation body; {dataLoss} is rendered bold as diskRestoreDataLossClause (w35/m827)",
+  },
+  "services.diskRestoreDataLossClause": {
+    message: "Todo lo escrito después del snapshot se pierde.",
+    description:
+      "Bold post-snapshot data-loss sentence inside the restore confirmation dialog (w35/m827)",
   },
   "services.diskRestoreConfirm": {
     message: "Restaurar disco",
@@ -5456,8 +5474,9 @@ const esServices: Record<string, TranslationEntry> = {
     description: "Subtitle of the delete-disk card, stating what is lost.",
   },
   "services.diskUsageTitle": {
-    message: "Uso del disco",
-    description: "Heading of the disk usage chart on a service's Disk tab.",
+    message: "Métricas recientes",
+    description:
+      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
   },
   "services.diskUsageDescription": {
     message:

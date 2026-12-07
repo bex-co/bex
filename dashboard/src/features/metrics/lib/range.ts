@@ -45,6 +45,11 @@ export const RANGE_LABEL_KEYS: Record<RangePreset["id"], keyof typeof en> = {
 
 export const DEFAULT_RANGE_PRESET = RANGE_PRESETS[3]; // "12h" — Render's own default
 
+// Render's Disk tab "Recent Metrics" card defaults to the past 48 hours
+// (docs/render-artifacts/disks.md, w35/m827), distinct from the 12h default on
+// the dedicated Metrics tabs.
+export const DISK_DEFAULT_RANGE_PRESET = RANGE_PRESETS[5]; // "2d" (48 hours)
+
 /**
  * The ladder of a bandwidth-only Metrics page (w4/766): a Free service's or
  * a static site's, whose only chart is Outbound Bandwidth. Render's

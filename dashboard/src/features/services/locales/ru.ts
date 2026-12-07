@@ -5301,8 +5301,20 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsDescription": {
     message:
-      "Снимок этого диска создаётся ежедневно и хранится не менее семи дней.",
-    description: "Snapshots card description",
+      "Восстановите диск до ранее сохранённого состояния. bex создаёт снимок каждого диска раз в 24 часа. Снимки доступны в течение семи дней после создания. {dataLoss}",
+    description:
+      "Snapshots card description; {dataLoss} is rendered bold as diskSnapshotsDataLossWarning (w35/m827)",
+  },
+  "services.diskSnapshotsDataLossWarning": {
+    message:
+      "Все изменения на диске, произошедшие после выбранного снимка, будут потеряны!",
+    description:
+      "Bold post-snapshot data-loss warning inside the Snapshots card description, Render's wording (w35/m827)",
+  },
+  "services.diskSnapshotsCadenceNotice": {
+    message: "Снимки диска создаются каждые 24 часа.",
+    description:
+      "Info banner inside the Snapshots card stating the automatic snapshot cadence, Render's wording (w35/m827)",
   },
   "services.diskSnapshotsNotConfiguredTitle": {
     message: "Снимки не настроены",
@@ -5388,8 +5400,14 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestoreWarning": {
     message:
-      "Сервис остановится, диск будет заменён этим снимком, и сервис перезапустится. Всё, что записано после снимка, будет потеряно. Это действие нельзя отменить.",
-    description: "Restore confirmation body",
+      "Сервис остановится, диск будет заменён этим снимком, и сервис перезапустится. {dataLoss} Это действие нельзя отменить.",
+    description:
+      "Restore confirmation body; {dataLoss} is rendered bold as diskRestoreDataLossClause (w35/m827)",
+  },
+  "services.diskRestoreDataLossClause": {
+    message: "Всё, что записано после снимка, будет потеряно.",
+    description:
+      "Bold post-snapshot data-loss sentence inside the restore confirmation dialog (w35/m827)",
   },
   "services.diskRestoreConfirm": {
     message: "Восстановить диск",
@@ -5439,8 +5457,9 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Subtitle of the delete-disk card, stating what is lost.",
   },
   "services.diskUsageTitle": {
-    message: "Использование диска",
-    description: "Heading of the disk usage chart on a service's Disk tab.",
+    message: "Недавние метрики",
+    description:
+      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
   },
   "services.diskUsageDescription": {
     message:

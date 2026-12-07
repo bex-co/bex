@@ -5251,8 +5251,20 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.diskSnapshotsDescription": {
     message:
-      "このディスクのスナップショットは毎日作成され、少なくとも 7 日間保持されます。",
-    description: "Snapshots card description",
+      "ディスクを以前取得した状態に復元します。bex は各ディスクのスナップショットを 24 時間ごとに 1 回作成し、作成後 7 日間保持します。{dataLoss}",
+    description:
+      "Snapshots card description; {dataLoss} is rendered bold as diskSnapshotsDataLossWarning (w35/m827)",
+  },
+  "services.diskSnapshotsDataLossWarning": {
+    message:
+      "選択したスナップショット以降にディスクへ加えられた変更はすべて失われます。",
+    description:
+      "Bold post-snapshot data-loss warning inside the Snapshots card description, Render's wording (w35/m827)",
+  },
+  "services.diskSnapshotsCadenceNotice": {
+    message: "ディスクのスナップショットは 24 時間ごとに作成されます。",
+    description:
+      "Info banner inside the Snapshots card stating the automatic snapshot cadence, Render's wording (w35/m827)",
   },
   "services.diskSnapshotsNotConfiguredTitle": {
     message: "スナップショットが設定されていません",
@@ -5338,8 +5350,14 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestoreWarning": {
     message:
-      "サービスが停止し、ディスクがこのスナップショットに置き換えられてから、サービスが再起動します。スナップショット以降に書き込まれた内容はすべて失われます。この操作は元に戻せません。",
-    description: "Restore confirmation body",
+      "サービスが停止し、ディスクがこのスナップショットに置き換えられてから、サービスが再起動します。{dataLoss}この操作は元に戻せません。",
+    description:
+      "Restore confirmation body; {dataLoss} is rendered bold as diskRestoreDataLossClause (w35/m827)",
+  },
+  "services.diskRestoreDataLossClause": {
+    message: "スナップショット以降に書き込まれた内容はすべて失われます。",
+    description:
+      "Bold post-snapshot data-loss sentence inside the restore confirmation dialog (w35/m827)",
   },
   "services.diskRestoreConfirm": {
     message: "ディスクを復元",
@@ -5389,8 +5407,9 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Subtitle of the delete-disk card, stating what is lost.",
   },
   "services.diskUsageTitle": {
-    message: "ディスク使用量",
-    description: "Heading of the disk usage chart on a service's Disk tab.",
+    message: "最近のメトリクス",
+    description:
+      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
   },
   "services.diskUsageDescription": {
     message:

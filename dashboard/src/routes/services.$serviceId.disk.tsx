@@ -7,7 +7,7 @@ import { useServer } from "@/features/services/hooks/use-server";
 import { ServiceDiskSkeleton } from "@/common/components/route-skeletons";
 import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 import {
-  DEFAULT_RANGE_PRESET,
+  DISK_DEFAULT_RANGE_PRESET,
   parseRangeSearch,
   rangeFromSearch,
   rangeToSearch,
@@ -56,7 +56,7 @@ function DiskRoute({ serviceId }: { serviceId: string }) {
       serviceId={serviceId}
       plan={service?.plan ?? null}
       serviceType={service?.type ?? null}
-      range={rangeFromSearch(search, DEFAULT_RANGE_PRESET)}
+      range={rangeFromSearch(search, DISK_DEFAULT_RANGE_PRESET)}
       onRangeChange={(range) =>
         // Functional form: committed verbatim, so rangeToSearch's explicit
         // undefineds clear stale custom bounds (w7/m42).

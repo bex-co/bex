@@ -5221,8 +5221,21 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Snapshots card title",
   },
   "services.diskSnapshotsDescription": {
-    message: "이 디스크의 스냅샷은 매일 생성되며 최소 7일간 보관됩니다.",
-    description: "Snapshots card description",
+    message:
+      "디스크를 이전에 캡처한 상태로 복원합니다. bex는 24시간마다 각 디스크의 스냅샷을 한 번씩 생성하며, 스냅샷은 생성 후 7일간 사용할 수 있습니다. {dataLoss}",
+    description:
+      "Snapshots card description; {dataLoss} is rendered bold as diskSnapshotsDataLossWarning (w35/m827)",
+  },
+  "services.diskSnapshotsDataLossWarning": {
+    message:
+      "선택한 스냅샷 이후에 디스크에 발생한 모든 변경 사항은 손실됩니다!",
+    description:
+      "Bold post-snapshot data-loss warning inside the Snapshots card description, Render's wording (w35/m827)",
+  },
+  "services.diskSnapshotsCadenceNotice": {
+    message: "디스크 스냅샷은 24시간마다 생성됩니다.",
+    description:
+      "Info banner inside the Snapshots card stating the automatic snapshot cadence, Render's wording (w35/m827)",
   },
   "services.diskSnapshotsNotConfiguredTitle": {
     message: "스냅샷이 설정되지 않았습니다",
@@ -5308,8 +5321,14 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.diskRestoreWarning": {
     message:
-      "서비스가 중지되고, 디스크가 이 스냅샷으로 교체된 뒤 서비스가 다시 시작됩니다. 스냅샷 이후에 기록된 모든 데이터는 사라집니다. 이 작업은 되돌릴 수 없습니다.",
-    description: "Restore confirmation body",
+      "서비스가 중지되고, 디스크가 이 스냅샷으로 교체된 뒤 서비스가 다시 시작됩니다. {dataLoss} 이 작업은 되돌릴 수 없습니다.",
+    description:
+      "Restore confirmation body; {dataLoss} is rendered bold as diskRestoreDataLossClause (w35/m827)",
+  },
+  "services.diskRestoreDataLossClause": {
+    message: "스냅샷 이후에 기록된 모든 데이터는 사라집니다.",
+    description:
+      "Bold post-snapshot data-loss sentence inside the restore confirmation dialog (w35/m827)",
   },
   "services.diskRestoreConfirm": {
     message: "디스크 복원",
@@ -5359,8 +5378,9 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Subtitle of the delete-disk card, stating what is lost.",
   },
   "services.diskUsageTitle": {
-    message: "디스크 사용량",
-    description: "Heading of the disk usage chart on a service's Disk tab.",
+    message: "최근 메트릭",
+    description:
+      "Heading of the disk metrics card on a service's Disk tab, matching Render's Recent Metrics (w35/m827).",
   },
   "services.diskUsageDescription": {
     message:

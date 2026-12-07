@@ -100,8 +100,14 @@ interface DatastoreMetricsPanelProps {
    * for keyvalue and service kinds.
    */
   hasReadReplicas?: boolean;
-  /** Database-only control rendered beside the disk chart heading. */
-  diskHeaderExtra?: ReactNode;
+  /**
+   * Authoritative capacity label for the Disk section (e.g. a service disk's
+   * provisioned size from GraphQL, w35/m827). Replaces the metrics-derived
+   * `Capacity N GB` label and its loading skeleton so capacity is never
+   * printed twice side by side; the `disk_capacity` series still supplies the
+   * chart's reference line.
+   */
+  diskCapacityLabel?: ReactNode;
   /**
    * The plan's connection limit, the "Limit" Render's Active Connections
    * chart reads beside its title for Key Value (w6/m459) and Postgres
@@ -116,7 +122,12 @@ interface DatastoreMetricsPanelProps {
    * prop. Default to the datastore copy.
    */
   title?: string;
-  description?: string;
+  description?: ReactNode;
+  /**
+   * Uncontrolled fallback range when `range` is omitted (e.g. 48h `2d` for the
+   * service Disk tab's Recent Metrics card, w35/m827). Defaults to 12h.
+   */
+  defaultRange?: RangeSelection;
   /**
    * The picked time range, threaded from the host route's URL in the w6/065
    * shape (`range`, `rangeStart`/`rangeEnd`) so it survives a reload and a
@@ -164,10 +175,11 @@ function DatastoreMetrics({
   resource,
   highAvailabilityEnabled,
   hasReadReplicas,
-  diskHeaderExtra,
+  diskCapacityLabel,
   connectionLimit,
   title,
   description,
+  defaultRange = DEFAULT_RANGE_PRESET,
   range: rangeProp,
   onRangeChange,
 }: DatastoreMetricsPanelProps) {
@@ -180,8 +192,7 @@ function DatastoreMetrics({
     highAvailabilityEnabled || hasReadReplicas,
   );
 
-  const [localRange, setLocalRange] =
-    useState<RangeSelection>(DEFAULT_RANGE_PRESET);
+  const [localRange, setLocalRange] = useState<RangeSelection>(defaultRange);
   const range = rangeProp ?? localRange;
   const setRange = onRangeChange ?? setLocalRange;
   const rangeBound = useMetricsRetentionBound(resource);
@@ -351,25 +362,28 @@ function DatastoreMetrics({
           title={t("metrics.diskTitle")}
           result={disk}
           headerExtra={
-            <div className="flex flex-wrap items-center justify-end gap-3">
-              {diskCapacityValue != null ? (
-                <span className="text-xs text-muted-foreground">
-                  {t("metrics.diskCapacityLabel", {
-                    value: formatDiskCapacity(diskCapacityValue),
-                  })}
-                </span>
-              ) : diskCapacity.loading ? (
-                // Hold the label's slot while it loads: beside the Postgres
-                // autoscaling box at phone width it takes a row of its own,
-                // so arriving late would push the chart down.
-                <Skeleton
-                  aria-hidden="true"
-                  data-testid="disk-capacity-pending"
-                  className="h-4 w-24"
-                />
-              ) : null}
-              {diskHeaderExtra}
-            </div>
+            diskCapacityLabel !== undefined ? (
+              diskCapacityLabel
+            ) : (
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {diskCapacityValue != null ? (
+                  <span className="text-xs text-muted-foreground">
+                    {t("metrics.diskCapacityLabel", {
+                      value: formatDiskCapacity(diskCapacityValue),
+                    })}
+                  </span>
+                ) : diskCapacity.loading ? (
+                  // Hold the label's slot while it loads: beside the Postgres
+                  // autoscaling box at phone width it takes a row of its own,
+                  // so arriving late would push the chart down.
+                  <Skeleton
+                    aria-hidden="true"
+                    data-testid="disk-capacity-pending"
+                    className="h-4 w-24"
+                  />
+                ) : null}
+              </div>
+            )
           }
         >
           <SvgLineChart

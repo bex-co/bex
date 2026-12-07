@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,14 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { ADMIN_ONLY_REASON, ROLE_REASON } from "@/test/mocks/admin-only";
 import { billingCapabilities, viewerCapabilities } from "@/test/mocks/capabilities";
+import { UnsavedChangesProvider } from "@/common/providers/unsaved-changes-provider";
+
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@tanstack/react-router")>();
+  const { PlainLink } = await import("@/test/mocks/router-link");
+  return { ...actual, Link: PlainLink };
+});
 
 const mockUseDisk = vi.fn();
 const mockUseDiskSnapshots = vi.fn();
@@ -46,9 +54,11 @@ import { DiskSection } from "@/features/services/components/disk-section";
 import { formatDateTime } from "@/common/lib/format";
 import type { ReactNode } from "react";
 import {
+  Outlet,
   RouterProvider,
   createMemoryHistory,
   createRootRoute,
+  createRoute,
   createRouter,
 } from "@tanstack/react-router";
 
@@ -60,6 +70,36 @@ function renderInRouter(ui: ReactNode) {
     context: { client: {} as never, session: null },
   });
   return render(<RouterProvider router={router} />);
+}
+
+/** Mounts DiskSection under the real UnsavedChangesProvider + TanStack Router. */
+function renderWithUnsavedGuard() {
+  const root = createRootRoute({
+    component: () => (
+      <UnsavedChangesProvider>
+        <Outlet />
+      </UnsavedChangesProvider>
+    ),
+  });
+  const diskRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/services/$serviceId/disk",
+    component: () => (
+      <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />
+    ),
+  });
+  const eventsRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/services/$serviceId/events",
+    component: () => <h1>Events</h1>,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([diskRoute, eventsRoute]),
+    history: createMemoryHistory({ initialEntries: ["/services/srv-1/disk"] }),
+    context: { client: {} as never, session: null },
+  });
+  const result = render(<RouterProvider router={router} />);
+  return { router, ...result };
 }
 
 const noDisk = { disk: null, loading: false, error: undefined, refetch: vi.fn() };
@@ -309,7 +349,7 @@ describe("DiskSection", () => {
     const titles = [...container.querySelectorAll('[data-slot="card-title"]')].map((el) =>
       el.textContent?.trim(),
     );
-    expect(titles).toEqual(["Disk usage", "Disk Configuration", "Snapshots", "Delete disk"]);
+    expect(titles).toEqual(["Recent Metrics", "Disk Configuration", "Snapshots", "Delete disk"]);
   });
 
   it("warns that deleting destroys the data", async () => {
@@ -331,10 +371,20 @@ describe("DiskSection", () => {
     await waitFor(() => expect(mockDeleteDisk).toHaveBeenCalledWith("dsk-1"));
   });
 
-  it("carries Render's database-recovery warning on the snapshots card", () => {
+  it("carries Render's database-recovery warning, bold data-loss clause, and 24-hour cadence banner on the snapshots card", () => {
     mockUseDisk.mockReturnValue(attached);
     render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
     expect(screen.getByText(/don't restore a disk to recover a database/i)).toBeInTheDocument();
+
+    // Render's 24-hour cadence info banner (docs/render-artifacts/disks.md:30, w35/m827).
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent("Disk snapshots are taken every 24 hours.");
+
+    // Render's bold post-snapshot data-loss warning inside the Snapshots card description.
+    const lossWarning = screen.getByText(
+      "All changes to your disk that occurred after the selected snapshot will be lost!",
+    );
+    expect(lossWarning.tagName).toBe("STRONG");
   });
 
   // w4/447: while snapshots load, the card holds the empty state's own box
@@ -370,9 +420,11 @@ describe("DiskSection", () => {
     render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
 
     await user.click(screen.getByRole("button", { name: /^restore$/i }));
-    expect(
-      await screen.findByText(/everything written after the snapshot is lost/i),
-    ).toBeInTheDocument();
+    const lossClause = await screen.findByText(
+      /everything written after the snapshot is lost/i,
+    );
+    expect(lossClause).toBeInTheDocument();
+    expect(lossClause.tagName).toBe("STRONG");
     expect(mockRestoreSnapshot).not.toHaveBeenCalled();
 
     // ADR082 D6: a restore is irreversible and, unlike a delete, leaves no
@@ -408,11 +460,61 @@ describe("DiskSection", () => {
 
   // The chart must ask for THIS service's disk, not a datastore's. Getting the
   // kind wrong would still render — it would just quietly graph nothing.
-  it("graphs the attached disk's usage against its capacity", () => {
+  it("graphs the attached disk's usage under Recent Metrics (48h default) with a View all metrics link and one capacity label", () => {
     mockUseDisk.mockReturnValue(attached);
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      metric === "disk_capacity"
+        ? {
+            series: [
+              {
+                unit: "bytes",
+                labels: {},
+                points: [
+                  {
+                    timestamp: "2026-08-23T02:00:00Z",
+                    value: 10 * 1024 * 1024 * 1024,
+                  },
+                ],
+              },
+            ],
+            loading: false,
+            unavailable: false,
+            storeUnavailable: false,
+            error: undefined,
+            degradedSources: [],
+          }
+        : {
+            series: [],
+            loading: false,
+            unavailable: false,
+            storeUnavailable: false,
+            error: undefined,
+            degradedSources: [],
+          },
+    );
     render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
 
-    expect(screen.getByText("Disk usage")).toBeInTheDocument();
+    expect(screen.getByText("Recent Metrics")).toBeInTheDocument();
+    const viewAll = screen.getByRole("link", { name: /view all metrics/i });
+    expect(viewAll).toHaveAttribute("href", "/services/srv-1/metrics");
+    expect(
+      screen.getByRole("combobox", { name: "Time range" }),
+    ).toHaveTextContent("Last 2 days");
+
+    // Single capacity label: Provisioned 10 GB is shown once, never duplicated
+    // beside metrics-derived "Capacity 10 GB".
+    expect(screen.getByText("Provisioned 10 GB")).toBeInTheDocument();
+    expect(screen.queryByText(/^Capacity /)).not.toBeInTheDocument();
+
+    const diskCall = mockUseDatastoreMetrics.mock.calls.find(
+      (c) => c[0] === "service" && c[1] === "srv-1" && c[2] === "disk",
+    );
+    expect(diskCall).toBeDefined();
+    const opts = diskCall![3] as { startTime: string; endTime: string };
+    expect(Date.parse(opts.endTime) - Date.parse(opts.startTime)).toBe(
+      48 * 60 * 60 * 1000,
+    );
+
     const kinds = mockUseDatastoreMetrics.mock.calls.map((c) => [c[0], c[1], c[2]]);
     expect(kinds).toContainEqual(["service", "srv-1", "disk"]);
     expect(kinds).toContainEqual(["service", "srv-1", "disk_capacity"]);
@@ -440,7 +542,7 @@ describe("DiskSection", () => {
       mockUseDisk.mockReturnValue(attached);
       const { container } = render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
 
-      expect(titles(container)).toEqual(["Disk usage", "Disk Configuration", "Snapshots"]);
+      expect(titles(container)).toEqual(["Recent Metrics", "Disk Configuration", "Snapshots"]);
       expect(mockUseDatastoreMetrics).toHaveBeenCalled();
     });
   });
@@ -448,7 +550,7 @@ describe("DiskSection", () => {
   it("shows no usage chart before a disk is attached", () => {
     render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
 
-    expect(screen.queryByText("Disk usage")).not.toBeInTheDocument();
+    expect(screen.queryByText("Recent Metrics")).not.toBeInTheDocument();
     expect(mockUseDatastoreMetrics).not.toHaveBeenCalled();
   });
 
@@ -658,6 +760,140 @@ describe("DiskSection", () => {
       expect(screen.getByRole("button", { name: /edit/i })).toBeEnabled();
       expect(screen.getByRole("button", { name: /^restore$/i })).toBeEnabled();
       expect(screen.getByRole("button", { name: /delete disk/i })).toBeEnabled();
+    });
+  });
+
+  // w35/m827 (t002): polled disk.sizeGB updates stay live while clean, active
+  // user drafts survive polling without being clobbered, and unsaved size edits
+  // register with useUnsavedChangesWarning until saved or canceled.
+  describe("live size sync and unsaved-changes guard (w35/m827)", () => {
+    it("updates the displayed size and mount path when polling brings out-of-band disk changes while clean", () => {
+      mockUseDisk.mockReturnValue(attached);
+      const { rerender } = render(
+        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      );
+      expect(screen.getByLabelText(/^size$/i)).toHaveValue(10);
+      expect(screen.getByDisplayValue("/var/data")).toBeInTheDocument();
+
+      mockUseDisk.mockReturnValue({
+        ...attached,
+        disk: { ...attached.disk, sizeGB: 25, mountPath: "/mnt/data" },
+      });
+      rerender(
+        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      );
+      expect(screen.getByLabelText(/^size$/i)).toHaveValue(25);
+      expect(screen.getByDisplayValue("/mnt/data")).toBeInTheDocument();
+    });
+
+    it("preserves an active dirty draft across polling updates and resets when disk.id changes", async () => {
+      const user = userEvent.setup();
+      mockUseDisk.mockReturnValue(attached);
+      const { rerender } = render(
+        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      );
+
+      await user.click(screen.getByRole("button", { name: /edit/i }));
+      const size = screen.getByLabelText(/^size$/i);
+      await user.clear(size);
+      await user.type(size, "40");
+      expect(size).toHaveValue(40);
+
+      // Out-of-band resize on the same disk must not clobber the active draft.
+      mockUseDisk.mockReturnValue({
+        ...attached,
+        disk: { ...attached.disk, sizeGB: 15 },
+      });
+      rerender(
+        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      );
+      expect(screen.getByLabelText(/^size$/i)).toHaveValue(40);
+      expect(screen.getByLabelText(/^size$/i)).toHaveAttribute("min", "15");
+
+      // A different disk id resets editing state cleanly to the new disk's size.
+      mockUseDisk.mockReturnValue({
+        ...attached,
+        disk: { ...attached.disk, id: "dsk-2", sizeGB: 50 },
+      });
+      rerender(
+        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      );
+      expect(screen.getByLabelText(/^size$/i)).toHaveValue(50);
+      expect(screen.getByLabelText(/^size$/i)).toBeDisabled();
+    });
+
+    it("warns on navigation while size has unsaved edits, focuses the input on Keep editing, and clears on Cancel", async () => {
+      const user = userEvent.setup();
+      mockUseDisk.mockReturnValue(attached);
+      const { router } = renderWithUnsavedGuard();
+
+      await user.click(await screen.findByRole("button", { name: /edit/i }));
+      const size = screen.getByLabelText(/^size$/i);
+      await user.clear(size);
+      await user.type(size, "30");
+
+      await act(async () => {
+        router.history.push("/services/srv-1/events");
+      });
+
+      const modal = await screen.findByRole("alertdialog");
+      expect(
+        within(modal).getByRole("heading", { name: "Discard unsaved changes?" }),
+      ).toBeInTheDocument();
+      expect(modal.querySelector("strong")).toHaveTextContent("the Size field");
+
+      await user.click(within(modal).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+      );
+      expect(size).toHaveFocus();
+
+      // Canceling clears the dirty guard so navigating away succeeds immediately.
+      await user.click(screen.getByRole("button", { name: /cancel/i }));
+      expect(size).toHaveValue(10);
+      await act(async () => {
+        router.history.push("/services/srv-1/events");
+      });
+      expect(
+        await screen.findByRole("heading", { name: "Events" }),
+      ).toBeInTheDocument();
+    });
+
+    it("clears the unsaved-changes guard after a successful grow and preserves it when grow fails", async () => {
+      const user = userEvent.setup();
+      mockUseDisk.mockReturnValue(attached);
+      mockGrowDisk.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      const { router } = renderWithUnsavedGuard();
+
+      await user.click(await screen.findByRole("button", { name: /edit/i }));
+      const size = screen.getByLabelText(/^size$/i);
+      await user.clear(size);
+      await user.type(size, "30");
+      await user.click(screen.getByRole("button", { name: /increase size/i }));
+
+      await waitFor(() => expect(mockGrowDisk).toHaveBeenCalledWith("dsk-1", 30));
+      // Failed grow keeps the draft and keeps protecting against accidental exit.
+      expect(size).toBeEnabled();
+      expect(size).toHaveValue(30);
+      await act(async () => {
+        router.history.push("/services/srv-1/events");
+      });
+      const modal = await screen.findByRole("alertdialog");
+      await user.click(within(modal).getByRole("button", { name: "Keep editing" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+      );
+
+      // Successful grow exits edit mode and clears the guard.
+      await user.click(screen.getByRole("button", { name: /increase size/i }));
+      await waitFor(() => expect(size).toBeDisabled());
+
+      await act(async () => {
+        router.history.push("/services/srv-1/events");
+      });
+      expect(
+        await screen.findByRole("heading", { name: "Events" }),
+      ).toBeInTheDocument();
     });
   });
 });
