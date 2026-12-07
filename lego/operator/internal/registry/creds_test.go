@@ -499,9 +499,46 @@ func TestBaseZotConfigBuilderAdminPolicy(t *testing.T) {
 // config, so this is the one place a field rename or an omitempty change would
 // otherwise slip through to a running registry unnoticed.
 func TestBaseZotConfigIsByteStable(t *testing.T) {
-	const want = `{"distSpecVersion":"1.1.0","storage":{"rootDirectory":"/var/lib/registry","dedupe":true,"gc":true,"gcDelay":"3h","gcInterval":"3h","retention":{"dryRun":false,"policies":[{"repositories":["**"],"deleteUntagged":true,"keepTags":[{"patterns":["^live-.*"],"mostRecentlyPushedCount":10},{"patterns":[".*"],"mostRecentlyPushedCount":5}]}]}},"http":{"address":"0.0.0.0","port":"5000","compat":["docker2s2"],"readTimeout":"60s","writeTimeout":"60s","auth":{"htpasswd":{"path":"/secret/htpasswd"}},"accessControl":{"repositories":{"**":{"policies":[{"users":["bex-builder"],"actions":["read","create","update","delete"]}]},"bex-cnb-builder":{"policies":null,"defaultPolicy":["read"]}},"adminPolicy":{"users":["bex-builder"],"actions":["read","create","update","delete"]}}},"log":{"level":"info"},"extensions":{"scrub":{"enable":true,"interval":"24h"}}}`
+	const want = `{"distSpecVersion":"1.1.0","storage":{"rootDirectory":"/var/lib/registry","dedupe":true,"gc":true,"gcDelay":"3h","gcInterval":"3h","retention":{"dryRun":false,"policies":[{"repositories":["**"],"deleteUntagged":true,"keepTags":[{"patterns":["^live-.*"],"mostRecentlyPushedCount":10},{"patterns":[".*"],"mostRecentlyPushedCount":5}]}]}},"http":{"address":"0.0.0.0","port":"5000","compat":["docker2s2"],"readTimeout":"10m","writeTimeout":"10m","auth":{"htpasswd":{"path":"/secret/htpasswd"}},"accessControl":{"repositories":{"**":{"policies":[{"users":["bex-builder"],"actions":["read","create","update","delete"]}]},"bex-cnb-builder":{"policies":null,"defaultPolicy":["read"]}},"adminPolicy":{"users":["bex-builder"],"actions":["read","create","update","delete"]}}},"log":{"level":"info"},"extensions":{"scrub":{"enable":true,"interval":"24h"}}}`
 	if got := string((&Creds{}).baseZotConfig()); got != want {
 		t.Errorf("canonical zot config drifted.\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestSetZotHTTPTimeoutsMigratesLegacy60sAndIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	legacy := []byte(`{"http":{"address":"0.0.0.0","port":"5000","readTimeout":"60s","writeTimeout":"60s","accessControl":{"repositories":{"**":{"defaultPolicy":[]},"bex-cnb-builder":{"defaultPolicy":["read"]}},"adminPolicy":{"users":["bex-builder"],"actions":["read","create","update","delete"]}}}}`)
+	c := newTestCreds(t, htpasswdSecret(), zotConfigSecret(legacy))
+
+	changed, err := c.ensureZotConfigEntry(ctx, ZotUsername("demo"), zotReadWriteActions, "demo")
+	if err != nil {
+		t.Fatalf("ensureZotConfigEntry failed: %v", err)
+	}
+	if !changed {
+		t.Fatal("expected legacy 60s timeouts to trigger a config update")
+	}
+	data := storedConfig(t, c)
+	httpBlock, _ := data["http"].(map[string]any)
+	if got := httpBlock["readTimeout"]; got != ZotHTTPReadTimeout {
+		t.Fatalf("readTimeout = %v, want %q", got, ZotHTTPReadTimeout)
+	}
+	if got := httpBlock["writeTimeout"]; got != ZotHTTPWriteTimeout {
+		t.Fatalf("writeTimeout = %v, want %q", got, ZotHTTPWriteTimeout)
+	}
+	if got := httpBlock["address"]; got != "0.0.0.0" {
+		t.Fatalf("sibling http field address was clobbered: %v", got)
+	}
+
+	rvBefore := readSecret(t, c, testZotNS, "zot-config").ResourceVersion
+	changedAgain, err := c.ensureZotConfigEntry(ctx, ZotUsername("demo"), zotReadWriteActions, "demo")
+	if err != nil {
+		t.Fatalf("second ensureZotConfigEntry failed: %v", err)
+	}
+	if changedAgain {
+		t.Fatal("converged timeouts must not report a change on re-reconcile")
+	}
+	if rvAfter := readSecret(t, c, testZotNS, "zot-config").ResourceVersion; rvAfter != rvBefore {
+		t.Fatalf("converged zot-config was rewritten (rv %s -> %s)", rvBefore, rvAfter)
 	}
 }
 
@@ -543,6 +580,12 @@ func TestBaseZotConfigContractValues(t *testing.T) {
 	httpBlock, _ := data["http"].(map[string]any)
 	if port, _ := httpBlock["port"].(string); port != zotHTTPPort {
 		t.Errorf("http.port = %q; want %q (contract with Helm chart)", port, zotHTTPPort)
+	}
+	if rt, _ := httpBlock["readTimeout"].(string); rt != ZotHTTPReadTimeout {
+		t.Errorf("http.readTimeout = %q; want %q", rt, ZotHTTPReadTimeout)
+	}
+	if wt, _ := httpBlock["writeTimeout"].(string); wt != ZotHTTPWriteTimeout {
+		t.Errorf("http.writeTimeout = %q; want %q", wt, ZotHTTPWriteTimeout)
 	}
 	auth, _ := httpBlock["auth"].(map[string]any)
 	htpasswd, _ := auth["htpasswd"].(map[string]any)

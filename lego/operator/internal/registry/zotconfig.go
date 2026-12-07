@@ -83,6 +83,16 @@ const (
 	// gcInterval is how often GC runs; equal to the delay by design, so a blob
 	// is examined at most one interval after it becomes eligible.
 	zotGCInterval = ZotGCDelay
+
+	// ZotHTTPReadTimeout and ZotHTTPWriteTimeout bound a single registry HTTP
+	// request/response (such as nerdctl push streaming a 10 GiB sandbox rootfs
+	// layer in one monolithic PUT, w3-routine/m807). Zot's 60s default cut a
+	// 10 GiB layer upload at ~8.5 GiB (~145 MiB/s) with "i/o timeout" -> HTTP
+	// 500. 10m matches opensandbox-controller's --commit-job-timeout and
+	// bex-api's LongResumeWait while keeping a finite bound for in-cluster
+	// clients.
+	ZotHTTPReadTimeout  = "10m"
+	ZotHTTPWriteTimeout = "10m"
 )
 
 var (
@@ -409,6 +419,27 @@ func setZotStorage(data, desired map[string]any) bool {
 	return true
 }
 
+// setZotHTTPTimeouts converges http.readTimeout and http.writeTimeout onto
+// existing zot-config Secrets without disturbing other http fields, returning
+// true only when either value moved.
+func setZotHTTPTimeouts(data map[string]any) bool {
+	httpBlock, ok := data["http"].(map[string]any)
+	if !ok {
+		httpBlock = map[string]any{}
+		data["http"] = httpBlock
+	}
+	changed := false
+	if got, _ := httpBlock["readTimeout"].(string); got != ZotHTTPReadTimeout {
+		httpBlock["readTimeout"] = ZotHTTPReadTimeout
+		changed = true
+	}
+	if got, _ := httpBlock["writeTimeout"].(string); got != ZotHTTPWriteTimeout {
+		httpBlock["writeTimeout"] = ZotHTTPWriteTimeout
+		changed = true
+	}
+	return changed
+}
+
 // -- canonical base config ----------------------------------------------------
 
 // The typed canonical document. Used only to PRODUCE config bytes — never to
@@ -523,8 +554,8 @@ func (c *Creds) buildBaseZotConfig() {
 			Address:      "0.0.0.0",
 			Port:         zotHTTPPort,
 			Compat:       []string{"docker2s2"},
-			ReadTimeout:  "60s",
-			WriteTimeout: "60s",
+			ReadTimeout:  ZotHTTPReadTimeout,
+			WriteTimeout: ZotHTTPWriteTimeout,
 			Auth:         zotAuth{HTPasswd: zotHTPasswdAuth{Path: zotHTPasswdPath}},
 			AccessControl: zotAccessControlBlock{
 				Repositories: map[string]zotRepoACL{

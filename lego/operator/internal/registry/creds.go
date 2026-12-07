@@ -513,6 +513,9 @@ func (c *Creds) ensureZotConfigEntryReleasing(ctx context.Context, zotUser strin
 				return nil, false, err
 			}
 			changed := storage != nil && setZotStorage(data, storage)
+			if setZotHTTPTimeouts(data) {
+				changed = true
+			}
 			if !zotHasBuilderAdminPolicy(data) {
 				setZotBuilderAdminPolicy(data)
 				changed = true
@@ -564,6 +567,9 @@ func (c *Creds) removeZotConfigEntryReleasing(ctx context.Context, zotUser strin
 				return nil, false, err
 			}
 			changed := storage != nil && setZotStorage(data, storage)
+			if setZotHTTPTimeouts(data) {
+				changed = true
+			}
 			for _, repo := range remove {
 				// A colliding App's deletion must not strip the platform rule.
 				if repo == platformBuilderRepository || !zotHasRepo(data, repo) {
