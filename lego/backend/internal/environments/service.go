@@ -1131,6 +1131,27 @@ func (c *ProjectMemberClearer) ClearMembersForProject(ctx context.Context, proje
 	return c.clearMembersForProject(ctx, projectID)
 }
 
+// AuthorizeProjectEnvironmentDeletes checks the uncached administrator gate
+// (RelCanManage) on every ACL-bearing environment under projectID ahead of
+// state checks such as PROJECT_NOT_EMPTY or default_sandbox_group_not_deletable,
+// recording a denied audit row under verb so a non-Admin Developer receives 403
+// instead of leaking occupancy or sandbox-group placement (w31/493).
+func (c *ProjectMemberClearer) AuthorizeProjectEnvironmentDeletes(ctx context.Context, verb, projectID string) error {
+	if c.Store == nil {
+		return nil
+	}
+	envs, err := c.Store.ListEnvironments(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	for _, e := range envs {
+		if err := c.authorizeACLBearingMutationAs(ctx, verb, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // EnvironmentsOccupied reports whether any environment under projectID holds a
 // resource — Render's precondition for deleting a project (w8/188). It reads
 // membership only; the caller (the REST delete) has already authorized the
@@ -1193,7 +1214,7 @@ func (s *Service) clearMembersForProject(ctx context.Context, projectID string) 
 // An environment holding the workspace's default sandbox group is refused
 // before anything is deleted, as Render refuses it (w22/030).
 func (s *Service) Delete(ctx context.Context, id string) error {
-	ctx, e, err := s.authorizedForDelete(ctx, id)
+	ctx, e, err := s.authorizedForDelete(ctx, "environments.Delete", id)
 	if err != nil {
 		return err
 	}
@@ -1204,13 +1225,16 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// authorizedForDelete authorizes an environment delete twice (the workspace
-// relation, then the environment's own) with their allowed rows deferred, so
-// the delete records one row once it has happened (w4/m321). The returned
-// context does not defer: a cascade's own verbs record as usual. It then
-// refuses a project's only environment before anything is deleted, as Render
-// does (w1/181); the store's delete refuses it again under the project's lock.
-func (s *Service) authorizedForDelete(ctx context.Context, id string) (context.Context, store.Environment, error) {
+// authorizedForDelete authorizes an environment delete (workspace relation,
+// the environment's own relation, and — for an ACL-bearing environment — the
+// uncached administrator relation ahead of every 409 state check, w31/488,
+// w31/493) with allowed rows deferred, so the delete records one row once it
+// has happened (w4/m321) while any refusal records its denied row under verb
+// and leaves state unleaked. The returned context does not defer: a cascade's
+// own verbs record as usual. It then refuses a project's only environment
+// before anything is deleted, as Render does (w1/181); the store's delete
+// refuses it again under the project's lock.
+func (s *Service) authorizedForDelete(ctx context.Context, verb, id string) (context.Context, store.Environment, error) {
 	ctx, err := s.scopeEnvironment(ctx, id)
 	if err != nil {
 		return ctx, store.Environment{}, err
@@ -1221,6 +1245,9 @@ func (s *Service) authorizedForDelete(ctx context.Context, id string) (context.C
 	}
 	e, err := s.requireEnvironment(deferred, core.RelCanCreate, id)
 	if err != nil {
+		return ctx, store.Environment{}, err
+	}
+	if err := s.authorizeACLBearingMutationAs(deferred, verb, e); err != nil {
 		return ctx, store.Environment{}, err
 	}
 	inProject, err := s.Store.ListEnvironments(ctx, e.ProjectID)
@@ -1234,24 +1261,53 @@ func (s *Service) authorizedForDelete(ctx context.Context, id string) (context.C
 }
 
 func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, deleteServices bool) error {
-	if err := s.refuseDefaultSandboxGroup(ctx, "environment", ids.EnvironmentPublicID(e.ID), e); err != nil {
-		return err
-	}
-	var doomed []string
+	var doomed, doomedPostgres, doomedKeyValues []string
 	if deleteServices {
+		var err error
 		if s.Services != nil {
-			var err error
 			if doomed, err = s.Store.ListEnvironmentServices(ctx, e.ID, e.ProjectID); err != nil {
 				return err
 			}
 		}
-		// The administrator gate is hoisted ahead of the first irreversible
-		// delete. Datastores go before the membership clear: a failed delete
-		// leaves them in the environment, so a retry still finds them.
+		if idx := s.databases(); idx != nil && s.PostgresDeleter != nil {
+			if doomedPostgres, err = listEnvironmentMemberIDs(ctx, idx, e); err != nil {
+				return err
+			}
+		}
+		if idx := s.keyValues(); idx != nil && s.KeyValueDeleter != nil {
+			if doomedKeyValues, err = listEnvironmentMemberIDs(ctx, idx, e); err != nil {
+				return err
+			}
+		}
+		// Scoped API-key cascade preflight (w31/059): a projects:read_write-only
+		// key may delete an empty environment, never cascade-delete services or
+		// datastores without the matching resource-family write grants.
+		var needed []core.KeyAction
+		if len(doomed) > 0 {
+			needed = append(needed, core.KeyServicesManage)
+		}
+		if len(doomedPostgres) > 0 {
+			needed = append(needed, core.KeyPostgresManage)
+		}
+		if len(doomedKeyValues) > 0 {
+			needed = append(needed, core.KeyKeyValueManage)
+		}
+		if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+			return err
+		}
+	}
+	if err := s.refuseDefaultSandboxGroup(ctx, "environment", ids.EnvironmentPublicID(e.ID), e); err != nil {
+		return err
+	}
+	if deleteServices {
+		// The administrator gate is re-checked ahead of the first irreversible
+		// delete (TOCTOU defense in depth alongside authorizedForDelete).
+		// Datastores go before the membership clear: a failed delete leaves
+		// them in the environment, so a retry still finds them.
 		if err := s.authorizeACLBearingMutation(core.WithDeferredAllowedWriteAudit(ctx), e); err != nil {
 			return err
 		}
-		if err := s.deleteDatastores(ctx, e); err != nil {
+		if err := s.deleteDatastores(ctx, doomedPostgres, doomedKeyValues); err != nil {
 			return err
 		}
 	}
@@ -1307,17 +1363,36 @@ func (s *Service) refuseDefaultSandboxGroup(ctx context.Context, kind, id string
 	return nil
 }
 
-// deleteDatastores deletes every Postgres and Key Value currently in e through
-// its own delete verb. A kind whose deleter is nil is left for the membership
-// clear to ungroup.
-func (s *Service) deleteDatastores(ctx context.Context, e store.Environment) error {
-	if idx := s.databases(); idx != nil && s.PostgresDeleter != nil {
-		if err := forEachMember(ctx, idx, e, ignoreNotFound(s.PostgresDeleter.DeletePostgres)); err != nil {
+func listEnvironmentMemberIDs(ctx context.Context, idx resourceIndex, e store.Environment) ([]string, error) {
+	var ids []string
+	err := forEachMember(ctx, idx, e, func(_ context.Context, id string) error {
+		ids = append(ids, id)
+		return nil
+	})
+	return ids, err
+}
+
+// deleteDatastores deletes the enumerated Postgres and Key Value members
+// through their own delete verbs. A kind whose deleter is nil was not
+// enumerated and is left for the membership clear to ungroup.
+func (s *Service) deleteDatastores(ctx context.Context, postgresIDs, keyValueIDs []string) error {
+	if len(postgresIDs) > 0 && s.PostgresDeleter != nil {
+		if err := deleteMemberIDs(ctx, postgresIDs, s.PostgresDeleter.DeletePostgres); err != nil {
 			return err
 		}
 	}
-	if idx := s.keyValues(); idx != nil && s.KeyValueDeleter != nil {
-		return forEachMember(ctx, idx, e, ignoreNotFound(s.KeyValueDeleter.DeleteKeyValue))
+	if len(keyValueIDs) > 0 && s.KeyValueDeleter != nil {
+		return deleteMemberIDs(ctx, keyValueIDs, s.KeyValueDeleter.DeleteKeyValue)
+	}
+	return nil
+}
+
+func deleteMemberIDs(ctx context.Context, ids []string, del func(context.Context, string) error) error {
+	fn := ignoreNotFound(del)
+	for _, id := range ids {
+		if err := fn(ctx, id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1335,7 +1410,7 @@ func ignoreNotFound(del func(context.Context, string) error) func(context.Contex
 // resources, otherwise the caller gets a 409 and nothing changes. Authorization
 // is Delete's, ahead of the occupancy answer.
 func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
-	ctx, e, err := s.authorizedForDelete(ctx, id)
+	ctx, e, err := s.authorizedForDelete(ctx, "environments.DeleteIfEmpty", id)
 	if err != nil {
 		return err
 	}
@@ -1957,6 +2032,17 @@ func (s *Service) authorizeACLBearingMutation(ctx context.Context, e store.Envir
 		return nil
 	}
 	return s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(e.TenantID))
+}
+
+// authorizeACLBearingMutationAs is authorizeACLBearingMutation with denial
+// auditing under verb (AuthorizeOnAs checks writeRelations uncached via
+// checkAuthzFresh and emits a denied row on refusal, while respecting
+// WithDeferredAllowedWriteAudit on allow; w31/488, w31/493).
+func (s *Service) authorizeACLBearingMutationAs(ctx context.Context, verb string, e store.Environment) error {
+	if !aclBearing(e) {
+		return nil
+	}
+	return s.AuthorizeOnAs(ctx, verb, core.RelCanManage, core.WorkspaceObject(e.TenantID))
 }
 
 // authorizeMembershipChange is authorizeACLBearingMutation for the Set*

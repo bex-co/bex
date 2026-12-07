@@ -4112,6 +4112,29 @@ func TestPGReclaimEmptyBlueprintGroupings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	buildSourced, err := s.CreateProject(ctx, tenant, "rc-build-sourced")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateEnvironment(ctx, buildSourced.ID, tenant, "staging"); err != nil {
+		t.Fatal(err)
+	}
+	bdsID := ids.New(ids.BuildSource)
+	bds, err := s.CreateApp(ctx, App{
+		ID:             bdsID,
+		TenantID:       tenant,
+		Name:           bdsID,
+		DisplayName:    "rc-builder",
+		Type:           TypeBuildSource,
+		Image:          "docker.io/traefik/whoami:latest",
+		ScopeProjectID: buildSourced.ID,
+		Port:           80,
+		Replicas:       1,
+		Tier:           "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	pairs := []GroupingPair{
 		{Project: "rc-empty", Environment: "staging"},
@@ -4119,6 +4142,7 @@ func TestPGReclaimEmptyBlueprintGroupings(t *testing.T) {
 		{Project: "rc-referenced", Environment: "production"},
 		{Project: "rc-grouped", Environment: "production"},
 		{Project: "rc-sandboxed", Environment: "production"},
+		{Project: "rc-build-sourced", Environment: "staging"},
 		{Project: "rc-missing", Environment: "gone"},
 	}
 	removedEnvs, removedProjects, err := s.ReclaimEmptyBlueprintGroupings(ctx, tenant, pairs,
@@ -4126,11 +4150,11 @@ func TestPGReclaimEmptyBlueprintGroupings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(removedEnvs) != 1 || removedEnvs[0] != "rc-empty/staging" {
+	if !slices.Equal(removedEnvs, []string{"rc-empty/staging", "rc-build-sourced/staging"}) {
 		t.Fatalf("removed environments = %v", removedEnvs)
 	}
 	if len(removedProjects) != 1 || removedProjects[0] != "rc-empty" {
-		t.Fatalf("removed projects = %v", removedProjects)
+		t.Fatalf("removed projects = %v, want only [rc-empty]", removedProjects)
 	}
 	// Survivors intact: the populated environment and the CR-referenced one.
 	if _, err := s.GetEnvironment(ctx, popEnv.ID); err != nil {
@@ -4141,6 +4165,24 @@ func TestPGReclaimEmptyBlueprintGroupings(t *testing.T) {
 	}
 	if _, err := s.GetProject(ctx, populated.ID); err != nil {
 		t.Fatalf("populated project must survive: %v", err)
+	}
+	if _, err := s.GetProject(ctx, buildSourced.ID); err != nil {
+		t.Fatalf("project scoping a build source must survive reclaim (w31/309): %v", err)
+	}
+	if got, err := s.GetApp(ctx, bds.ID); err != nil || got.ScopeProjectID != buildSourced.ID {
+		t.Fatalf("scoped build source = (%+v, %v), want ScopeProjectID %q preserved", got, err, buildSourced.ID)
+	}
+	if ids, err := s.ListBuildSourcesForProject(ctx, buildSourced.ID); err != nil || !slices.Equal(ids, []string{bds.ID}) {
+		t.Fatalf("ListBuildSourcesForProject = (%v, %v), want [%s]", ids, err, bds.ID)
+	}
+	if err := s.DeleteProject(ctx, buildSourced.ID); !errors.Is(err, ErrProjectHasBuildSources) {
+		t.Fatalf("DeleteProject while scoped build source exists = %v, want ErrProjectHasBuildSources", err)
+	}
+	if err := s.DeleteApp(ctx, bds.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteProject(ctx, buildSourced.ID); err != nil {
+		t.Fatalf("DeleteProject after scoped build source removed: %v", err)
 	}
 	if g, err := s.GetEnvGroup(ctx, group.ID); err != nil || g.EnvironmentID != groupEnv.ID {
 		t.Fatalf("an env group's environment must survive with the group in it: %+v, %v", g, err)

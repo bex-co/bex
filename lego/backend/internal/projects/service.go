@@ -130,6 +130,9 @@ type Service struct {
 	// Services deletes the project's services when the project is deleted, as
 	// Render does (w4/m264). nil keeps the former detach-only behavior.
 	Services core.ServiceDeleter
+	// BuildSourceDeleter deletes project-scoped build sources when the project
+	// is deleted (w31/309). When nil, Services is checked for the same method.
+	BuildSourceDeleter BuildSourceDeleter
 	// PostgresDeleter and KeyValueDeleter delete the project's datastores with
 	// it (w6/m290); nil unassigns them instead (test fakes).
 	PostgresDeleter core.PostgresDeleter
@@ -639,23 +642,159 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+// BuildSourceDeleter deletes a project-scoped build source when its owning
+// project is deleted (w31/309); *apps.Service satisfies this structurally.
+type BuildSourceDeleter interface {
+	DeleteBuildSource(ctx context.Context, id string) error
+}
+
+type projectBuildSourceLister interface {
+	ListBuildSourcesForProject(ctx context.Context, projectID string) ([]string, error)
+}
+
+type buildSourceLinkLister interface {
+	ListBuildSourceLinks(ctx context.Context, carrierID string) ([]store.App, error)
+}
+
+// projectEnvironmentDeleteAuthorizer is the optional capability on
+// s.Environments (*environments.ProjectMemberClearer satisfies it) that checks
+// every child ACL-bearing environment's uncached RelCanManage gate ahead of
+// state refusals such as PROJECT_NOT_EMPTY (w31/493).
+type projectEnvironmentDeleteAuthorizer interface {
+	AuthorizeProjectEnvironmentDeletes(ctx context.Context, verb, projectID string) error
+}
+
+func (s *Service) authorizeProjectEnvironmentDeletes(ctx context.Context, verb, projectID string) error {
+	if authz, ok := s.Environments.(projectEnvironmentDeleteAuthorizer); ok {
+		return authz.AuthorizeProjectEnvironmentDeletes(ctx, verb, projectID)
+	}
+	return nil
+}
+
+func (s *Service) buildSourceDeleter() BuildSourceDeleter {
+	if s.BuildSourceDeleter != nil {
+		return s.BuildSourceDeleter
+	}
+	del, _ := s.Services.(BuildSourceDeleter)
+	return del
+}
+
+func (s *Service) projectBuildSources(ctx context.Context, projectID string) ([]string, error) {
+	lister, ok := s.Store.(projectBuildSourceLister)
+	if !ok {
+		return nil, nil
+	}
+	return lister.ListBuildSourcesForProject(ctx, projectID)
+}
+
+func (s *Service) projectMemberIDs(ctx context.Context, idx resourceIndex, p store.Project) ([]string, error) {
+	if idx == nil {
+		return nil, nil
+	}
+	members, err := idx.list(ctx, p.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, member := range members {
+		if member.projectID == p.ID {
+			ids = append(ids, member.id)
+		}
+	}
+	return ids, nil
+}
+
+func (s *Service) preflightProjectBuildSourceDeletes(ctx context.Context, projectID string, buildSourceIDs, doomedServices []string) error {
+	if s.buildSourceDeleter() == nil {
+		return projectNotEmptyError(projectID,
+			"the project still contains scoped build sources; delete them first, then delete the project")
+	}
+	linkLister, ok := s.Store.(buildSourceLinkLister)
+	if !ok {
+		return nil
+	}
+	doomedSet := make(map[string]bool, len(doomedServices))
+	for _, id := range doomedServices {
+		doomedSet[id] = true
+	}
+	for _, bdsID := range buildSourceIDs {
+		links, err := linkLister.ListBuildSourceLinks(ctx, bdsID)
+		if err != nil {
+			return err
+		}
+		external := 0
+		for _, a := range links {
+			if !doomedSet[a.ID] {
+				external++
+			}
+		}
+		if external > 0 {
+			return core.NewConflictError("BUILD_SOURCE_LINKED",
+				fmt.Sprintf("build source %s is linked to %d service(s) outside this project; unlink them before deleting the project", bdsID, external),
+				map[string]any{"buildSourceId": bdsID, "serviceCount": external})
+		}
+	}
+	return nil
+}
+
 func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServices bool) error {
 	id := p.ID
+	if deleteServices {
+		if err := s.authorizeProjectEnvironmentDeletes(core.WithDeferredAllowedWriteAudit(ctx), "projects.Delete", p.ID); err != nil {
+			return err
+		}
+	}
 	isolated, err := s.hasIsolatedEnvironment(ctx, p.ID)
 	if err != nil {
 		return err
 	}
-	var doomed []string
-	if deleteServices && s.Services != nil {
-		byProject, err := s.Store.ListServicesForProjects(ctx, []string{p.ID})
-		if err != nil {
+	var doomed, doomedPostgres, doomedKeyValues, doomedBuildSources []string
+	if deleteServices {
+		if s.Services != nil {
+			byProject, err := s.Store.ListServicesForProjects(ctx, []string{p.ID})
+			if err != nil {
+				return err
+			}
+			doomed = byProject[p.ID]
+		}
+		if doomedPostgres, err = s.projectMemberIDs(ctx, s.databases(), p); err != nil {
 			return err
 		}
-		doomed = byProject[p.ID]
+		if doomedKeyValues, err = s.projectMemberIDs(ctx, s.keyValues(), p); err != nil {
+			return err
+		}
+		if doomedBuildSources, err = s.projectBuildSources(ctx, p.ID); err != nil {
+			return err
+		}
+		// Scoped API-key cascade preflight (w31/059): require the matching
+		// resource-family write grants before clearing memberships or deleting
+		// any child resource.
+		var needed []core.KeyAction
+		if len(doomed) > 0 {
+			needed = append(needed, core.KeyServicesManage)
+		}
+		if len(doomedPostgres) > 0 && s.PostgresDeleter != nil {
+			needed = append(needed, core.KeyPostgresManage)
+		}
+		if len(doomedKeyValues) > 0 && s.KeyValueDeleter != nil {
+			needed = append(needed, core.KeyKeyValueManage)
+		}
+		if len(doomedBuildSources) > 0 {
+			needed = append(needed, core.KeyBuildSourcesManage)
+		}
+		if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+			return err
+		}
+		if len(doomedBuildSources) > 0 {
+			if err := s.preflightProjectBuildSourceDeletes(ctx, p.ID, doomedBuildSources, doomed); err != nil {
+				return err
+			}
+		}
 	}
 	if s.Environments != nil {
-		// Preflights every child environment's administrator gate before the
-		// first write, so a refusal lands before any service is deleted.
+		// Preflights every child environment's administrator gate and default
+		// sandbox group before the first write, so a refusal lands before any
+		// service is deleted.
 		if err := s.Environments.ClearMembersForProject(core.WithDeferredAllowedWriteAudit(ctx), p.ID); err != nil {
 			return err
 		}
@@ -666,9 +805,13 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		}
 	}
 	kinds := []struct {
-		idx resourceIndex
-		del func(context.Context, string) error
-	}{{idx: s.databases()}, {idx: s.keyValues()}}
+		idx     resourceIndex
+		members []string
+		del     func(context.Context, string) error
+	}{
+		{idx: s.databases(), members: doomedPostgres},
+		{idx: s.keyValues(), members: doomedKeyValues},
+	}
 	if deleteServices && s.PostgresDeleter != nil {
 		kinds[0].del = s.PostgresDeleter.DeletePostgres
 	}
@@ -679,23 +822,29 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		if k.idx == nil {
 			continue
 		}
-		members, err := k.idx.list(ctx, p.TenantID)
-		if err != nil {
-			return err
-		}
-		for _, member := range members {
-			if member.projectID != p.ID {
-				continue
+		members := k.members
+		if !deleteServices {
+			if members, err = s.projectMemberIDs(ctx, k.idx, p); err != nil {
+				return err
 			}
+		}
+		for _, memberID := range members {
 			// A datastore keeps its project label until it is deleted, so a
 			// failure leaves the project row and a retry finds it again.
 			if k.del != nil {
-				if err := k.del(ctx, member.id); err != nil && !errors.Is(err, core.ErrNotFound) {
+				if err := k.del(ctx, memberID); err != nil && !errors.Is(err, core.ErrNotFound) {
 					return err
 				}
 				continue
 			}
-			if err := k.idx.ClearProjectID(ctx, member.id, p.ID); err != nil {
+			if err := k.idx.ClearProjectID(ctx, memberID, p.ID); err != nil {
+				return err
+			}
+		}
+	}
+	if bdsDel := s.buildSourceDeleter(); len(doomedBuildSources) > 0 && bdsDel != nil {
+		for _, bdsID := range doomedBuildSources {
+			if err := bdsDel.DeleteBuildSource(ctx, bdsID); err != nil && !errors.Is(err, core.ErrNotFound) {
 				return err
 			}
 		}
@@ -703,6 +852,10 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 	if err := s.Store.DeleteProject(ctx, id); err != nil {
 		if errors.Is(err, store.ErrContainsDefaultSandboxGroup) {
 			return core.ContainsDefaultSandboxGroup("project", id)
+		}
+		if errors.Is(err, store.ErrProjectHasBuildSources) {
+			return projectNotEmptyError(id,
+				"the project still contains scoped build sources; delete them first, then delete the project")
 		}
 		return store.MapError(err)
 	}
@@ -731,14 +884,31 @@ func (s *Service) hasIsolatedEnvironment(ctx context.Context, projectID string) 
 	return slices.ContainsFunc(environments, func(e store.Environment) bool { return e.NetworkIsolationEnabled }), err
 }
 
-// DeleteIfEmpty is Render's project delete (w8/188): every environment of the
-// project must be empty, otherwise the caller gets a 409 and nothing changes.
-// Authorization is Delete's, ahead of the occupancy answer.
+// DeleteIfEmpty is Render's project delete (w8/188): the project and every
+// environment under it must be empty (no services, datastores, env groups, or
+// project-scoped build sources, w31/309), otherwise the caller gets a 409 and
+// nothing changes. Authorization is Delete's, ahead of the occupancy answer.
 func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
-	p, err := s.authorizedProject(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, id)
+	deferred := core.WithDeferredAllowedWriteAudit(ctx)
+	p, err := s.authorizedProject(deferred, core.RelCanCreate, id)
 	if err != nil {
 		return err
 	}
+	if err := s.authorizeProjectEnvironmentDeletes(deferred, "projects.DeleteIfEmpty", p.ID); err != nil {
+		return err
+	}
+	if err := s.refuseOccupiedProject(ctx, p); err != nil {
+		return err
+	}
+	if err := s.deleteProject(ctx, p, false); err != nil {
+		return err
+	}
+	// A refused delete (the project is not empty) records nothing (w4/m321).
+	s.RecordAllowedWrite(ctx, "projects.DeleteIfEmpty", core.RelCanCreate, p.TenantID, core.ProjectTarget(p.ID), p.Name)
+	return nil
+}
+
+func (s *Service) refuseOccupiedProject(ctx context.Context, p store.Project) error {
 	if envs, ok := s.Environments.(interface {
 		EnvironmentsOccupied(context.Context, string) (bool, error)
 	}); ok {
@@ -747,17 +917,41 @@ func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
 			return err
 		}
 		if occupied {
-			return core.NewConflictError("PROJECT_NOT_EMPTY",
-				"the project's environments still contain resources; move or delete them first, then delete the project",
-				map[string]any{"id": p.ID})
+			return projectNotEmptyError(p.ID,
+				"the project's environments still contain resources; move or delete them first, then delete the project")
 		}
 	}
-	if err := s.deleteProject(ctx, p, false); err != nil {
+	byProject, err := s.Store.ListServicesForProjects(ctx, []string{p.ID})
+	if err != nil {
 		return err
 	}
-	// A refused delete (the project is not empty) records nothing (w4/m321).
-	s.RecordAllowedWrite(ctx, "projects.DeleteIfEmpty", core.RelCanCreate, p.TenantID, core.ProjectTarget(p.ID), p.Name)
+	if len(byProject[p.ID]) > 0 {
+		return projectNotEmptyError(p.ID,
+			"the project still contains resources; move or delete them first, then delete the project")
+	}
+	for _, idx := range []resourceIndex{s.databases(), s.keyValues()} {
+		members, err := s.projectMemberIDs(ctx, idx, p)
+		if err != nil {
+			return err
+		}
+		if len(members) > 0 {
+			return projectNotEmptyError(p.ID,
+				"the project still contains resources; move or delete them first, then delete the project")
+		}
+	}
+	buildSources, err := s.projectBuildSources(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	if len(buildSources) > 0 {
+		return projectNotEmptyError(p.ID,
+			"the project still contains scoped build sources; delete them first, then delete the project")
+	}
 	return nil
+}
+
+func projectNotEmptyError(id, msg string) error {
+	return core.NewConflictError("PROJECT_NOT_EMPTY", msg, map[string]any{"id": id})
 }
 
 // CodeProjectMemberNeedsEnvironment refuses a project membership write that

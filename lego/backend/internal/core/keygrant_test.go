@@ -403,3 +403,44 @@ func TestRequireGrantableKeyGrant(t *testing.T) {
 		t.Fatalf("All is whatever the role allows: %v", err)
 	}
 }
+
+func TestRequireMissingKeyGrants(t *testing.T) {
+	key := WithIdentity(context.Background(), Identity{Subject: "key-1", ClientID: "key-1", Method: MethodOAuth2})
+	person := WithIdentity(context.Background(), Identity{Subject: "person", Method: MethodSession})
+
+	b := &Base{KeyGrants: keyGrantsFunc(func(context.Context, string) (KeyGrant, error) {
+		return KeyGrantFromEntries([]string{"projects:read_write", "services:read_write"}), nil
+	})}
+	if err := b.RequireMissingKeyGrants(key); err != nil {
+		t.Fatalf("empty actions = %v, want nil", err)
+	}
+	if err := b.RequireMissingKeyGrants(person, KeyPostgresManage); err != nil {
+		t.Fatalf("person = %v, want nil", err)
+	}
+	if err := b.RequireMissingKeyGrants(key, KeyServicesManage); err != nil {
+		t.Fatalf("granted action = %v, want nil", err)
+	}
+	err := b.RequireMissingKeyGrants(key, KeyServicesManage, KeyPostgresManage, KeyKeyValueManage)
+	var coded *CodedError
+	if !errors.Is(err, ErrForbidden) || !errors.As(err, &coded) || coded.Code != KeyPermissionDeniedCode {
+		t.Fatalf("missing actions = %v, want 403 %s", err, KeyPermissionDeniedCode)
+	}
+	wantReq := []string{string(KeyPostgresManage), string(KeyKeyValueManage)}
+	if got, _ := coded.Params["required"].([]string); !slices.Equal(got, wantReq) {
+		t.Fatalf("params.required = %v, want only missing %v", got, wantReq)
+	}
+
+	b.KeyGrants = keyGrantsFunc(func(context.Context, string) (KeyGrant, error) {
+		return AllKeyGrant(), nil
+	})
+	if err := b.RequireMissingKeyGrants(key, KeyPostgresManage, KeyKeyValueManage); err != nil {
+		t.Fatalf("All key = %v, want nil", err)
+	}
+
+	b.KeyGrants = keyGrantsFunc(func(context.Context, string) (KeyGrant, error) {
+		return KeyGrant{}, errors.New("db down")
+	})
+	if err := b.RequireMissingKeyGrants(key, KeyServicesManage); !errors.Is(err, ErrAuthzUnavailable) {
+		t.Fatalf("unreadable grant = %v, want ErrAuthzUnavailable", err)
+	}
+}

@@ -73,11 +73,19 @@ func (s *PGStore) RenameProject(ctx context.Context, id, name string) error {
 	return nil
 }
 
+// ErrProjectHasBuildSources refuses deleting a project while a build source
+// carrier still scopes to it (apps.scope_project_id, w31/309), so PostgreSQL's
+// ON DELETE SET NULL FK can never silently promote a project-scoped build
+// source to workspace-wide scope (ADR097).
+var ErrProjectHasBuildSources = fmt.Errorf("%w: the project still has scoped build sources", ErrConflict)
+
 // DeleteProject deletes the project and, by the cascade, its environments. A
 // project one of whose environments holds the workspace's default sandbox
 // group is ErrContainsDefaultSandboxGroup (w22/030): its environments are
-// locked first, so the group cannot be moved into one of them meanwhile. The
-// project row is locked before them, the order DeleteEnvironment takes.
+// locked first, so the group cannot be moved into one of them meanwhile. A
+// project that still scopes a build source is ErrProjectHasBuildSources
+// (w31/309). The project row is locked before them, the order DeleteEnvironment
+// takes.
 func (s *PGStore) DeleteProject(ctx context.Context, id string) error {
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, id); err != nil {
@@ -89,6 +97,15 @@ func (s *PGStore) DeleteProject(ctx context.Context, id string) error {
 		if err := refuseDefaultSandboxGroup(ctx, tx, `SELECT EXISTS (SELECT 1 FROM sandbox_groups g
 			JOIN environments e ON e.id = g.environment_id WHERE g.is_default AND e.project_id = $1)`, id); err != nil {
 			return err
+		}
+		var hasBuildSources bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM apps WHERE scope_project_id = $1 AND type = '`+TypeBuildSource+`')`, id,
+		).Scan(&hasBuildSources); err != nil {
+			return err
+		}
+		if hasBuildSources {
+			return ErrProjectHasBuildSources
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $1`, id)
 		if err != nil {
@@ -500,4 +517,17 @@ func (s *PGStore) ListServicesForProjects(ctx context.Context, projectIDs []stri
 		out[projectID] = append(out[projectID], serviceID)
 	}
 	return out, rows.Err()
+}
+
+// ListBuildSourcesForProject returns the public ids (bds-...) of every build
+// source carrier scoped to projectID (apps.scope_project_id), ordered by name
+// (w31/309).
+func (s *PGStore) ListBuildSourcesForProject(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx,
+		`SELECT id FROM apps WHERE scope_project_id = $1 AND type = '`+TypeBuildSource+`' ORDER BY name`,
+		projectID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

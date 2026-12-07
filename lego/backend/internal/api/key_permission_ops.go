@@ -82,6 +82,16 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // GQL Query.logs, logLabelValues and logRetention, and MCP list_logs and
 // list_log_label_values.
 //
+// A cascading project or environment delete (GQL Mutation.deleteProject /
+// deleteEnvironment and MCP delete_project / delete_environment, w31/059) keeps
+// core.KeyProjectsManage here so an empty delete succeeds with projects:
+// read_write alone; when the target contains services, Postgres databases, Key
+// Value stores, or project-scoped build sources, projects.Service.deleteProject
+// and environments.Service.deleteEnvironment enforce core.KeyServicesManage,
+// core.KeyPostgresManage, core.KeyKeyValueManage, and core.KeyBuildSourcesManage
+// ahead of the first write (403 api_key_permission_denied naming the missing
+// actions).
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{

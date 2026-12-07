@@ -226,7 +226,8 @@ func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID s
 			if err := tx.QueryRow(ctx,
 				`SELECT
 				   (SELECT count(*) FROM environments WHERE project_id = $1),
-				   (SELECT count(*) FROM apps WHERE project_id = $1)`, projectID,
+				   (SELECT count(*) FROM apps WHERE project_id = $1)
+				     + (SELECT count(*) FROM apps WHERE scope_project_id = $1)`, projectID,
 			).Scan(&environments, &members); err != nil {
 				return err
 			}

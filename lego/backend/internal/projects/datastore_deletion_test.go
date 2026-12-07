@@ -129,11 +129,15 @@ func TestDeleteIfEmptyProjectLeavesServicesAlone(t *testing.T) {
 	del := &recordingServiceDeleter{}
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st, Services: del}
 
-	if err := svc.DeleteIfEmpty(ctxAs("user-a"), "prj-1"); err != nil {
-		t.Fatal(err)
+	var coded *core.CodedError
+	if err := svc.DeleteIfEmpty(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != "PROJECT_NOT_EMPTY" {
+		t.Fatalf("DeleteIfEmpty with direct project service = %v, want 409 PROJECT_NOT_EMPTY", err)
 	}
 	if len(del.deleted) != 0 {
 		t.Errorf("DeleteIfEmpty deleted services: %v", del.deleted)
+	}
+	if _, err := st.GetProject(t.Context(), "prj-1"); err != nil {
+		t.Fatalf("refused DeleteIfEmpty deleted project: %v", err)
 	}
 }
 
@@ -215,11 +219,18 @@ func TestDeleteIfEmptyProjectNeverDeletesDatastores(t *testing.T) {
 	del := &recordingDatastoreDeleter{}
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st, Databases: dbs, PostgresDeleter: del}
 
-	if err := svc.DeleteIfEmpty(ctxAs("user-a"), "prj-1"); err != nil {
-		t.Fatal(err)
+	var coded *core.CodedError
+	if err := svc.DeleteIfEmpty(ctxAs("user-a"), "prj-1"); !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != "PROJECT_NOT_EMPTY" {
+		t.Fatalf("DeleteIfEmpty with direct project datastore = %v, want 409 PROJECT_NOT_EMPTY", err)
 	}
 	if len(del.deleted) != 0 {
 		t.Errorf("DeleteIfEmpty deleted %v", del.deleted)
+	}
+	if _, err := st.GetProject(t.Context(), "prj-1"); err != nil {
+		t.Fatalf("refused DeleteIfEmpty deleted project: %v", err)
+	}
+	if got := dbs.byWorkspace["tea-a"][0].projectID; got != "prj-1" {
+		t.Errorf("refused DeleteIfEmpty stripped datastore projectID: %q", got)
 	}
 }
 

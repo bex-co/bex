@@ -628,6 +628,33 @@ func (b *Base) RequireKeyGrant(ctx context.Context, actions ...KeyAction) error 
 	return nil
 }
 
+// RequireMissingKeyGrants refuses (403 api_key_permission_denied) a scoped API
+// key lacking any of actions, naming only the missing actions, and fails closed
+// (ErrAuthzUnavailable) when the grant cannot be read. Empty actions succeed
+// without consulting KeyGrants.
+func (b *Base) RequireMissingKeyGrants(ctx context.Context, actions ...KeyAction) error {
+	if len(actions) == 0 {
+		return nil
+	}
+	g, err := b.KeyGrant(ctx)
+	if err != nil {
+		return err
+	}
+	if g.All {
+		return nil
+	}
+	var missing []KeyAction
+	for _, a := range actions {
+		if !g.Allows(a) {
+			missing = append(missing, a)
+		}
+	}
+	if len(missing) > 0 {
+		return NewKeyPermissionDeniedError(missing)
+	}
+	return nil
+}
+
 // KeyGrantAllows reports whether the caller's grant covers every action: the
 // form a field-level projection uses (does a read reveal a group's values)
 // beside its relation check, which already carries the creator ceiling. It
