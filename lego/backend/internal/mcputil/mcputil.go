@@ -228,9 +228,21 @@ func ServiceID(raw string) (string, error) {
 // get. A tool that sets its own Annotations keeps them; otherwise the verb in
 // its name decides, matching the values Render's MCP server sets on the tools
 // bex shares with it (TestMCPAnnotationsMatchUpstream).
+//
+// The Title a tool sets beside its Name is served as annotations.title
+// (w4/796), where Render's server sends its titles and where Anthropic's
+// connector directory reads one for every tool, and not a second time at the
+// top level. The annotations are copied first, so tools that share one
+// annotations value keep their own titles.
 func annotate(t *mcp.Tool) {
 	if t.Annotations == nil {
 		t.Annotations = DefaultAnnotations(t.Name)
+	} else {
+		own := *t.Annotations
+		t.Annotations = &own
+	}
+	if t.Title != "" {
+		t.Annotations.Title, t.Title = t.Title, ""
 	}
 }
 

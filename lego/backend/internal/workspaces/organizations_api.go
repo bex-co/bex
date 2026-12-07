@@ -307,6 +307,7 @@ type setWorkspacePrivacyArgs struct {
 func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_organizations",
+		Title:       "List organizations",
 		Description: "List the organizations (Scale and Enterprise) the caller belongs to, with the caller's org role (OWNER, MEMBER or GUEST) and the org's workspaces: primary, privacy (public or invite_only) and whether the caller is a member. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listOrganizationsResult, error) {
 		orgs, err := s.ListOrganizations(ctx)
@@ -317,6 +318,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_organization",
+		Title:       "Get organization",
 		Description: "Get one organization the caller belongs to: its plan, primary workspace, the caller's role, whether it requires two-factor authentication in all of its workspaces (requireTwoFactor), the login methods it allows (allowedLoginMethods: pwd for email and password, google; empty for any method; requireGoogleLogin is true while it is exactly google), and the workspaces the caller may see. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in organizationArgs) (*mcp.CallToolResult, OrganizationView, error) {
 		o, err := s.GetOrganization(ctx, in.OrganizationID)
@@ -324,6 +326,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_organization_workspace",
+		Title:       "Create organization workspace",
 		Description: "Create a workspace in an organization (Owner only). It takes the org's plan with no plan fee; privacy is public or invite_only (the default). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createOrganizationWorkspaceArgs) (*mcp.CallToolResult, WorkspaceView, error) {
 		w, err := s.CreateOrganizationWorkspace(ctx, in.OrganizationID, in.Name, in.Privacy)
@@ -331,6 +334,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_workspace_privacy",
+		Title:       "Set workspace privacy",
 		Description: "Set an organization workspace's privacy to public (any org Member may join it) or invite_only (workspace admins only). bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setWorkspacePrivacyArgs) (*mcp.CallToolResult, WorkspaceView, error) {

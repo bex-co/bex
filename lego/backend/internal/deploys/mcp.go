@@ -93,6 +93,7 @@ type serviceArgs struct {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_deploy_hook",
+		Title:       "Get deploy hook URL",
 		Description: "Get (or lazily create) a service's secret deploy-hook URL. Anyone holding the URL can trigger a deploy without an API key; treat it as a credential and do not log it. bex extension: Render exposes this only in its dashboard.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, DeployHookView, error) {
 		hook, err := s.GetDeployHook(ctx, in.ServiceID)
@@ -101,6 +102,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "regenerate_deploy_hook",
+		Title:       "Regenerate deploy hook URL",
 		Description: "Rotate a service's secret deploy-hook URL. The old URL stops working immediately, so update every CI system that used it. bex extension: Render exposes this only in its dashboard.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, DeployHookView, error) {
 		hook, err := s.RegenerateDeployHook(ctx, in.ServiceID)
@@ -109,6 +111,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_deploys",
+		Title:       "List deploys",
 		Description: "List a service's deploy history, newest first, with Render lifecycle status and created/updated/finished timestamp filters. Returns Render's text: a JSON array of up to `limit` deploys (default 10), then `cursor: <id>` — pass it back as cursor to fetch the next page; an empty page (`[]`, cursor \"\") means the end.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeploysArgs) (*mcp.CallToolResult, any, error) {
 		// Render's own tool's bounds: default 10 when unset, clamped to [1,100].
@@ -153,6 +156,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_deploy",
+		Title:       "Get deploy details",
 		Description: "Get one deploy by id — poll this after triggering a deploy until status is live (or a *_failed/canceled status).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		d, err := s.Get(ctx, in.ServiceID, in.DeployID)
@@ -164,6 +168,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "cancel_deploy",
+		Title:       "Cancel deploy",
 		Description: "bex extension: cancel a still-in-progress deploy — kills its in-flight build (if any) and marks it canceled. 409s once the deploy has already reached a final status (live/*_failed/canceled).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		d, err := s.Cancel(ctx, in.ServiceID, in.DeployID)
@@ -175,6 +180,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "rollback_deploy",
+		Title:       "Roll back deploy",
 		Description: "bex extension: roll back to a previously-live deploy's artifact and retained configuration without overwriting saved settings. Creates a new deploy; missing historical configuration falls back to image only. Leaves auto-deploy unchanged.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in rollbackDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
 		d, err := s.Rollback(core.WithConfirm(ctx, in.Confirm), in.ServiceID, in.DeployID)
@@ -190,6 +196,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	// the same semantics as the REST body.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "trigger_deploy",
+		Title:       "Trigger deploy",
 		Description: "Trigger a new deploy for a service. For image-backed services, imageUrl deploys another tag or digest of the configured image (host, repository and image name must match). For repo-backed services, commitId pins the build to a specific git ref (default: Branch HEAD). clearCache: true (Render's MCP boolean, or the REST string clear) rebuilds without importing prior layers when registry build caching is enabled (and still exports a fresh cache); with caching off it is a no-op. Returns the new deploy; poll with get_deploy until status is live. A deploy that waits behind the one in progress answers a sentence instead; find it with list_deploys (status queued).",
 		InputSchema: mcputil.InputSchema[triggerDeployArgs](
 			mcputil.PropTypes("clearCache", "boolean", "string"),

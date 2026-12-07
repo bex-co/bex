@@ -146,7 +146,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		"resource", "level", "type", "instance", "host", "statusCode", "method", "path", "text",
 	)
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "list_logs",
+		Name:  "list_logs",
+		Title: "List logs",
 		Description: "List log lines for one or more services, Build Sources (bds-), managed Postgres databases, or Key Value stores (Render's `resource` array), filtered by text, time range, and instance; service and Postgres logs also support level; service logs additionally support type, host, statusCode, method, and path; build logs support build ID filtering (dep- for services, bld- for Build Sources). " +
 			"A sandbox group (sbg-) resource reads the output of its sandboxes' commands, narrowed by sandbox (sbx- ids) and filtered by text, time range and level. " +
 			"Timestamp-sorted and aggregated across instances. Returns Render's paging envelope: hasMore, nextStartTime, nextEndTime, and logs. " +
@@ -213,7 +214,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "list_log_label_values",
+		Name:  "list_log_label_values",
+		Title: "List log label values",
 		Description: "List all values a given log label (host | instance | level | method | statusCode | type) takes in the logs matching the provided filters. " +
 			"Use it to discover what values are available for filtering with list_logs, instead of guessing. " +
 			"The label filters (type/level/instance/statusCode/method) and the time range narrow the search; the line filters (text/path/host) do not affect which values are returned.",

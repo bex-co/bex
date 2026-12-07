@@ -122,6 +122,7 @@ type okResult struct {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_env_groups",
+		Title:       "List environment groups",
 		Description: "List one workspace's environment groups with cursor paging (names, linked services, and env-var keys / secret-file names — no values); Render's name, environment, and timestamp filters are REST-only.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvGroupsArgs) (*mcp.CallToolResult, listEnvGroupsResult, error) {
 		groups, err := s.ListEnvGroups(ctx, core.NamedWorkspace(ctx))
@@ -134,6 +135,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_env_group",
+		Title:       "Get environment group",
 		Description: "Get one environment group by id (keys/names + linked services, no values).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
 		g, err := s.rendered(ctx)(s.GetEnvGroup(ctx, in.ID))
@@ -142,6 +144,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_env_group",
+		Title:       "Create environment group",
 		Description: "Create an environment group, optionally with initial variables, secret files, and service links in one atomic operation.",
 		InputSchema: mcputil.InputSchema[createEnvGroupArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
@@ -155,6 +158,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_env_group",
+		Title:       "Delete environment group",
 		Description: "Delete an environment group; it is unlinked from every service first, and linked services roll, except a repo-backed service with Auto-Deploy off, which drops the group at its next deploy.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupArgs) (*mcp.CallToolResult, okResult, error) {
 		err := s.DeleteEnvGroup(ctx, in.ID)
@@ -163,6 +167,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "rename_env_group",
+		Title:       "Rename environment group",
 		Description: "Rename an environment group without changing its id, contents, or service links.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in renameEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
@@ -172,6 +177,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "move_env_group",
+		Title:       "Move environment group",
 		Description: "Move an environment group to a compatible Environment or back to workspace scope without changing sibling memberships. As on Render, a group linked to a service in its environment cannot leave it (ENV_GROUP_MOVE_LINKED_SERVICES): unlink the service first, or clone the group into the other environment.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in moveEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
@@ -181,6 +187,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "clone_env_group",
+		Title:       "Clone environment group",
 		Description: "Clone variables and secret files server-side into a new group in the selected workspace without copying service links or returning values.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cloneEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
 		ownerID := in.OwnerID
@@ -195,6 +202,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_env_group_vars",
+		Title:       "Replace environment group variables",
 		Description: "Replace an environment group's whole env-var set (replace semantics); every linked service rolls when the set changes, and a set the group already holds rolls none.",
 		InputSchema: mcputil.InputSchema[setEnvGroupVarsArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupVarsArgs) (*mcp.CallToolResult, okResult, error) {
@@ -204,6 +212,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "patch_env_group_environment",
+		Title:       "Patch environment group variables and files",
 		Description: "Apply one revision-aware sparse patch to an environment group's variables and files, then optionally deploy or rebuild each linked service once. A repo-backed service with Auto-Deploy off, a suspended service and a build source take the change at their next deploy instead, listed in pendingServiceIds.",
 		InputSchema: mcputil.InputSchema[patchEnvGroupEnvironmentArgs](mcputil.NullableEnvVarValue("envVars")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in patchEnvGroupEnvironmentArgs) (*mcp.CallToolResult, EnvironmentPatchResult, error) {
@@ -215,6 +224,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_env_group_var",
+		Title:       "Get environment group variable",
 		Description: "Reveal one environment variable value in an environment group.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupVarArgs) (*mcp.CallToolResult, EnvVarView, error) {
 		v, err := s.GetEnvGroupVar(ctx, in.ID, in.Key)
@@ -223,6 +233,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_env_group_var",
+		Title:       "Set environment group variable",
 		Description: "Add, update, or generate one environment variable without replacing the group's other variables; linked services roll when the group changes, and a value it already holds rolls none.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupVarArgs) (*mcp.CallToolResult, EnvVarView, error) {
 		value := ""
@@ -235,6 +246,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_env_group_var",
+		Title:       "Delete environment group variable",
 		Description: "Remove one environment variable from an environment group; linked services roll.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupVarArgs) (*mcp.CallToolResult, okResult, error) {
 		err := s.DeleteEnvGroupVar(ctx, in.ID, in.Key)
@@ -243,6 +255,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_env_group_secret_file",
+		Title:       "Set environment group secret file",
 		Description: "Add or update one secret file in an environment group (mounted at /etc/secrets/<name> on linked services); linked services roll when the group changes, and content it already holds rolls none.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setEnvGroupFileArgs) (*mcp.CallToolResult, SecretFileView, error) {
 		f, err := s.SetEnvGroupFile(ctx, in.ID, in.Name, in.Content)
@@ -251,6 +264,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_env_group_secret_file",
+		Title:       "Delete environment group secret file",
 		Description: "Remove one secret file from an environment group; linked services roll.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupFileArgs) (*mcp.CallToolResult, okResult, error) {
 		err := s.DeleteEnvGroupFile(ctx, in.ID, in.Name)
@@ -259,6 +273,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_env_group_secret_file",
+		Title:       "Get environment group secret file",
 		Description: "Reveal one secret file's contents in an environment group.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupFileArgs) (*mcp.CallToolResult, SecretFileContent, error) {
 		f, err := s.revealEnvGroupFile(ctx, in.ID, in.Name)
@@ -268,6 +283,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	deployModeEnum := mcputil.PropEnum("deployMode", DeployModes...)
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "link_env_group",
+		Title:       "Link environment group",
 		Description: "Link an environment group to a service: the service gains the group's env vars + secret files, applied as deployMode says.",
 		InputSchema: mcputil.InputSchema[linkEnvGroupArgs](deployModeEnum),
 	}, mcputil.Scoped(s.ScopeBuildSourceID, func(in linkEnvGroupArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in linkEnvGroupArgs) (*mcp.CallToolResult, okResult, error) {
@@ -277,6 +293,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "unlink_env_group",
+		Title:       "Unlink environment group",
 		Description: "Unlink an environment group from a service: the group's vars + files are removed from the service, applied as deployMode says.",
 		InputSchema: mcputil.InputSchema[linkEnvGroupArgs](deployModeEnum),
 	}, mcputil.Scoped(s.ScopeBuildSourceID, func(in linkEnvGroupArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in linkEnvGroupArgs) (*mcp.CallToolResult, okResult, error) {

@@ -337,7 +337,8 @@ type restoreSnapshotResult struct {
 
 func (s *Service) registerDiskSnapshotTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "list_disk_snapshots",
+		Name:  "list_disk_snapshots",
+		Title: "List disk snapshots",
 		Description: "List a persistent disk's daily snapshots, newest first. Each snapshotKey expires " +
 			"after 24 hours; list again to get a fresh one.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in diskIDArgs) (*mcp.CallToolResult, listSnapshotsResult, error) {
@@ -348,7 +349,8 @@ func (s *Service) registerDiskSnapshotTools(srv *mcp.Server) {
 		return nil, listSnapshotsResult{Snapshots: snapshots}, nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "restore_disk_snapshot",
+		Name:  "restore_disk_snapshot",
+		Title: "Restore disk snapshot",
 		Description: "Restore a persistent disk to one of its snapshots. IRREVERSIBLE: everything written " +
 			"after the snapshot is lost and the service restarts. Do not use this to recover a database " +
 			"running on the disk — a file-level restore of live database files can produce a corrupted " +

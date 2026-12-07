@@ -101,7 +101,8 @@ type getServiceEventResult struct {
 // RegisterMCP adds the events tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "get_service_event",
+		Name:  "get_service_event",
+		Title: "Get service event",
 		Description: "Retrieve one authorized service, Postgres, or Key Value event by its evt-… id. " +
 			"Use the data.id from a Bex outbound webhook to hydrate its thin payload. This is a Bex extension; " +
 			"Render's official MCP server does not currently expose an event retrieval tool.",
@@ -113,7 +114,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		return nil, getServiceEventResult{Event: toRenderEvent(event)}, nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "list_events",
+		Name:  "list_events",
+		Title: "List service events",
 		Description: "List a service's event history, newest first: deploys and builds started/ended, " +
 			"server failures and recoveries, suspends and resumes, restarts, scaling, plan changes, " +
 			"env-var and config writes — each with who did it and when. The first page defaults to the LAST 7 DAYS; " +
@@ -152,7 +154,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		return mcputil.RenderListWithCursor(out, cursor)
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "list_service_events",
+		Name:  "list_service_events",
+		Title: "List service events (legacy alias)",
 		Description: "Alias of list_events kept for existing callers (bex's name for the tool before " +
 			"Render shipped list_events): same events, but filters with a single `type` string and " +
 			"defaults to the LAST HOUR; pass startTime to look further back. Page with cursor.",

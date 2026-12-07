@@ -50,7 +50,8 @@ type listConnectionsResult struct {
 // RegisterMCP adds the git-connect tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "list_repos",
+		Name:  "list_repos",
+		Title: "List GitHub repositories",
 		Description: "List the GitHub repositories the workspace's connected GitHub App installations can deploy (private repos included; " +
 			"each repo carries the accountLogin of the GitHub account it belongs to). " +
 			"Use this to answer \"which of my repos can you deploy?\" before creating a service from a repo. " +
@@ -62,7 +63,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "list_git_connections",
+		Name:  "list_git_connections",
+		Title: "List Git connections",
 		Description: "List the GitHub accounts/organizations this workspace has connected (account login + installation id per connection). " +
 			"An empty list means GitHub is not connected. Connecting is a browser step only the human can take: ask them to use " +
 			"\"Connect GitHub account\" in the bex dashboard (Account Settings → Integrations), which also reaches accounts that already have the App; " +
@@ -73,7 +75,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "get_git_connection",
+		Name:  "get_git_connection",
+		Title: "Get Git connection (deprecated)",
 		Description: "DEPRECATED (use list_git_connections): report whether this workspace has connected GitHub, returning its oldest " +
 			"connection only. A 503 means the GitHub App is not configured on this bex deployment.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, Connection, error) {

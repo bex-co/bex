@@ -269,6 +269,7 @@ type joinArgs struct {
 func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_organization_members",
+		Title:       "List organization members",
 		Description: "List an organization's people with their org role (OWNER, MEMBER or GUEST) and the org workspaces each belongs to. Owners and Members only. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgArgs) (*mcp.CallToolResult, orgMembersResult, error) {
 		ms, err := s.ListOrganizationMembers(ctx, in.OrganizationID)
@@ -276,6 +277,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_organization_invites",
+		Title:       "List organization invites",
 		Description: "List an organization's pending invites (Owner only). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgArgs) (*mcp.CallToolResult, orgInvitesResult, error) {
 		invs, err := s.ListOrganizationInvites(ctx, in.OrganizationID)
@@ -283,6 +285,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "invite_organization_member",
+		Title:       "Invite organization member",
 		Description: "Invite someone to an organization by email as OWNER or MEMBER (Owner only); the emailed link joins whoever opens it, and signing in with that email joins too. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgInviteArgs) (*mcp.CallToolResult, OrganizationInviteView, error) {
 		inv, err := s.InviteToOrganization(ctx, in.OrganizationID, in.Email, in.Role)
@@ -290,6 +293,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "preview_organization_invite",
+		Title:       "Preview organization invite",
 		Description: "Review an organization invitation's organization, role, inviter and your membership without accepting it. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteArgs) (*mcp.CallToolResult, OrganizationInvitePreview, error) {
 		preview, err := s.PreviewOrganizationInvite(ctx, in.Token)
@@ -297,6 +301,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "accept_organization_invite",
+		Title:       "Accept organization invite",
 		Description: "Redeem an organization invite token for the authenticated caller: joins the organization at the invited role even when the caller signed up under a different email. bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in acceptInviteArgs) (*mcp.CallToolResult, AcceptedOrganizationInviteView, error) {
@@ -305,6 +310,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "revoke_organization_invite",
+		Title:       "Revoke organization invite",
 		Description: "Revoke a pending organization invite (Owner only). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgInviteRefArgs) (*mcp.CallToolResult, okResult, error) {
 		err := s.RevokeOrganizationInvite(ctx, in.OrganizationID, in.InviteID)
@@ -312,6 +318,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "change_organization_member_role",
+		Title:       "Change organization member role",
 		Description: "Change a person's org role to OWNER, MEMBER or GUEST (Owner only). The last Owner cannot be demoted, and a Guest belongs to at most one org workspace. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgRoleArgs) (*mcp.CallToolResult, OrganizationMemberView, error) {
 		m, err := s.ChangeOrganizationRole(ctx, in.OrganizationID, in.Subject, in.Role)
@@ -319,6 +326,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "remove_organization_member",
+		Title:       "Remove organization member",
 		Description: "Remove a person from an organization and from every one of its workspaces (Owner only). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in orgMemberArgs) (*mcp.CallToolResult, okResult, error) {
 		err := s.RemoveFromOrganization(ctx, in.OrganizationID, in.Subject)
@@ -326,6 +334,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "join_workspace",
+		Title:       "Join workspace",
 		Description: "Join a Public workspace of your organization as a Developer. bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in joinArgs) (*mcp.CallToolResult, JoinedWorkspaceView, error) {
@@ -334,6 +343,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "join_workspace_as_admin",
+		Title:       "Join workspace as admin",
 		Description: "As an Owner of its organization, join any of the org's workspaces as admin. bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in joinArgs) (*mcp.CallToolResult, JoinedWorkspaceView, error) {

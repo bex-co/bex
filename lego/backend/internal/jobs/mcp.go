@@ -60,6 +60,7 @@ type jobIDArgs struct {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_jobs",
+		Title:       "List one-off jobs",
 		Description: "bex extension: list one-off jobs for a service, newest first. Returns the full history unless `limit` is set; pass the returned `cursor` back to page.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listJobsArgs) (*mcp.CallToolResult, listJobsResult, error) {
 		filter, err := FilterFromStrings(nil, "", "", "", "", "", "", in.Cursor, in.Limit)
@@ -83,6 +84,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_job",
+		Title:       "Create one-off job",
 		Description: "bex extension: Render's `jobs create`. One-off jobs are not supported on bex — this tool always refuses with ONE_OFF_JOBS_UNSUPPORTED; run the command as a pre-deploy command or a cron job, or over SSH on a paid instance, instead. list_jobs/get_job/cancel_job still serve existing jobs.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createJobArgs) (*mcp.CallToolResult, renderJob, error) {
 		v, err := s.Create(ctx, in.ServiceID, in.StartCommand, in.PlanID)
@@ -94,6 +96,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_job",
+		Title:       "Get one-off job",
 		Description: "bex extension: get an existing one-off job's current status (succeeded, failed, canceled, or still pending/running).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in jobIDArgs) (*mcp.CallToolResult, renderJob, error) {
 		v, err := s.Get(ctx, in.ServiceID, in.JobID)
@@ -105,6 +108,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "cancel_job",
+		Title:       "Cancel one-off job",
 		Description: "bex extension: cancel a pending or running one-off job. Returns 409 if the job is already in a terminal state (succeeded/failed/canceled).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in jobIDArgs) (*mcp.CallToolResult, renderJob, error) {
 		v, err := s.Cancel(ctx, in.ServiceID, in.JobID)

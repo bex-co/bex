@@ -192,24 +192,24 @@ type importImageArgs struct {
 }
 
 func (s *Service) registerImageMCP(server *mcp.Server) {
-	addTool(s, server, &mcp.Tool{Name: "import_sandbox_image", Description: "Import an OCI image (sourceImage, by tag or digest, e.g. python:3.13) into a sandbox group under a name, so sandboxes can start from it (spawn_sandbox buildId or buildName). Returns at once with status pending or running; poll get_sandbox_image until it is succeeded or failed (failureCode and failureReason say why). An image must be linux/amd64 and include /bin/sh, cat, mkdir, mount, pivot_root and umount: one that is not fails with unsupported_platform, one without them with missing_boot_tools, and one whose config or layers cannot be read with invalid_image. registryCredential {username, password} pulls from a private registry and is used for this import only, never stored. Importing a name and digest the group already has returns that image."},
+	addTool(s, server, &mcp.Tool{Name: "import_sandbox_image", Title: "Import sandbox image", Description: "Import an OCI image (sourceImage, by tag or digest, e.g. python:3.13) into a sandbox group under a name, so sandboxes can start from it (spawn_sandbox buildId or buildName). Returns at once with status pending or running; poll get_sandbox_image until it is succeeded or failed (failureCode and failureReason say why). An image must be linux/amd64 and include /bin/sh, cat, mkdir, mount, pivot_root and umount: one that is not fails with unsupported_platform, one without them with missing_boot_tools, and one whose config or layers cannot be read with invalid_image. registryCredential {username, password} pulls from a private registry and is used for this import only, never stored. Importing a name and digest the group already has returns that image."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in importImageArgs) (*mcp.CallToolResult, Build, error) {
 			b, err := s.ImportImage(ctx, in.SandboxGroupID, in.ImportImageRequest)
 			return nil, b, err
 		})
-	addTool(s, server, &mcp.Tool{Name: "get_sandbox_image", Description: "Get one image imported into a sandbox group, with its status."},
+	addTool(s, server, &mcp.Tool{Name: "get_sandbox_image", Title: "Get sandbox image", Description: "Get one image imported into a sandbox group, with its status."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in getImageArgs) (*mcp.CallToolResult, Build, error) {
 			b, err := s.GetImage(ctx, in.SandboxGroupID, in.ID)
 			return nil, b, err
 		})
-	addTool(s, server, &mcp.Tool{Name: "delete_sandbox_image", Description: "Delete an image imported into a sandbox group, as Render's delete-sandbox-build. It no longer lists, reads or starts sandboxes, by id or by name; deleting it again succeeds. Refused with image_in_use while what descends from it lives: sandboxes that have not terminated and were started from it or from a snapshot of it, and snapshots of it that have neither expired nor failed. Terminate the sandboxes and delete the snapshots, or wait for them to expire, first.", Annotations: mcputil.DestructiveAnnotations(true)},
+	addTool(s, server, &mcp.Tool{Name: "delete_sandbox_image", Title: "Delete sandbox image", Description: "Delete an image imported into a sandbox group, as Render's delete-sandbox-build. It no longer lists, reads or starts sandboxes, by id or by name; deleting it again succeeds. Refused with image_in_use while what descends from it lives: sandboxes that have not terminated and were started from it or from a snapshot of it, and snapshots of it that have neither expired nor failed. Terminate the sandboxes and delete the snapshots, or wait for them to expire, first.", Annotations: mcputil.DestructiveAnnotations(true)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in getImageArgs) (*mcp.CallToolResult, deleteResult, error) {
 			if err := s.DeleteImage(ctx, in.SandboxGroupID, in.ID); err != nil {
 				return nil, deleteResult{}, err
 			}
 			return nil, deleteResult{ID: in.ID, Deleted: true}, nil
 		})
-	addTool(s, server, &mcp.Tool{Name: "list_sandbox_images", Description: "List the images imported into a sandbox group, newest first. Optional name keeps one image's versions; optional status keeps pending, running, succeeded or failed ones."},
+	addTool(s, server, &mcp.Tool{Name: "list_sandbox_images", Title: "List sandbox images", Description: "List the images imported into a sandbox group, newest first. Optional name keeps one image's versions; optional status keeps pending, running, succeeded or failed ones."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listImagesArgs) (*mcp.CallToolResult, listImagesResult, error) {
 			out, err := s.ListImages(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, in.Limit)
 			return nil, listImagesResult{SandboxImages: out}, err

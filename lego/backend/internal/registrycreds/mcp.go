@@ -75,6 +75,7 @@ type deletedResult struct {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_registry_credentials",
+		Title:       "List registry credentials",
 		Description: "List the workspace's stored external image-registry credentials (host, username, expiry status — never the secret). Use this before create_registry_credential to check whether a host is already configured.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listCredentialsResult, error) {
 		views, err := s.List(ctx, core.NamedWorkspace(ctx))
@@ -86,6 +87,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_registry_credential",
+		Title:       "Get registry credential",
 		Description: "Get one stored registry credential by id (host, username, expiry status — never the secret).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getCredentialArgs) (*mcp.CallToolResult, credentialWire, error) {
 		v, err := s.Get(ctx, in.ID)
@@ -97,6 +99,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_registry_credential",
+		Title:       "Create registry credential",
 		Description: "Store a credential for a private external image registry (Docker Hub, GHCR, GitLab Container Registry, ECR, etc.), so a create_web_service call whose image references that host can pull successfully. bex extension — Render's own MCP server has no registry-credential tools.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createCredentialArgs) (*mcp.CallToolResult, credentialWire, error) {
 		host, err := createHost(in.Registry, in.Host)
@@ -119,6 +122,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_registry_credential",
+		Title:       "Update registry credential",
 		Description: "Change a stored registry credential's name/username/expiry, and/or rotate its secret. Omitted fields are left unchanged; pass expiresAt as an empty string to clear an expiry.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateCredentialArgs) (*mcp.CallToolResult, credentialWire, error) {
 		req := UpdateRequest{Name: in.Name, Username: in.Username, Secret: in.AuthToken}
@@ -139,6 +143,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_registry_credential",
+		Title:       "Delete registry credential",
 		Description: "Delete a stored registry credential. Services already using the credential's materialized pull secret are unaffected until their next deploy re-resolves it.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteCredentialArgs) (*mcp.CallToolResult, deletedResult, error) {
 		err := s.Delete(ctx, in.ID)

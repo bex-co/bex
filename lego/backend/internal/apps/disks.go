@@ -753,6 +753,7 @@ type updateDiskArgs struct {
 func (s *Service) registerDiskTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_disks",
+		Title:       "List disks",
 		Description: "List persistent disks in the workspace, optionally filtered to one service. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDisksArgs) (*mcp.CallToolResult, listDisksResult, error) {
 		disks, err := s.ListDisks(ctx, in.ServiceID)
@@ -763,12 +764,14 @@ func (s *Service) registerDiskTools(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_disk",
+		Title:       "Get disk",
 		Description: "Get one persistent disk by id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in diskIDArgs) (*mcp.CallToolResult, DiskView, error) {
 		return diskResult(s.GetDisk(ctx, in.DiskID))
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "add_disk",
+		Name:  "add_disk",
+		Title: "Add disk",
 		Description: "Attach a persistent disk to a paid web service, private service, or background worker. " +
 			"The service is redeployed, loses zero-downtime deploys, and can no longer run more than one instance. " +
 			"A custom maxShutdownDelaySeconds returns to the default 30, which a service with a disk keeps, as on Render.",
@@ -777,12 +780,14 @@ func (s *Service) registerDiskTools(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_disk",
+		Title:       "Update disk",
 		Description: "Rename a disk, change its mount path, or GROW it. A disk can never be shrunk.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateDiskArgs) (*mcp.CallToolResult, DiskView, error) {
 		return diskResult(s.UpdateDisk(ctx, in.DiskID, in.Name, in.MountPath, in.SizeGB))
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_disk",
+		Title:       "Delete disk",
 		Description: "Detach and permanently destroy a persistent disk. All data on it is lost immediately.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in diskIDArgs) (*mcp.CallToolResult, deleteDiskResult, error) {
 		if err := s.DeleteDisk(ctx, in.DiskID); err != nil {

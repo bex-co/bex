@@ -592,6 +592,8 @@ The pin (`lego/backend/internal/api/openapi/render-mcp-tools.json`, re-captured 
 
 Every tool carries behavior hints: `mcputil.AddTool` fills them from the verb when a tool sets none (reads are read-only and idempotent, creates additive, other writes destructive). `TestMCPAnnotationsMatchUpstream` requires them on all tools and agrees with upstream's read-only/destructive values on the shared ones. The one recorded exception is `list_workspaces`, a pure read in bex. Without hints, an MCP client treats every tool as a possibly destructive write and prompts before each read.
 
+Every tool has a title too (w4/796): a tool sets `Title` beside its `Name`, and `mcputil.AddTool` serves it as `annotations.title`, where Render's server (mark3labs/mcp-go) sends its titles, and not again at the top level. Anthropic's connector directory lists a remote server only when each tool has a title and a `readOnlyHint` or `destructiveHint` (`claude.com/docs/connectors/building/submission`, read 2026-12-06). The tools bex shares with Render carry Render's titles; `TestMCPToolsCarryDirectoryAnnotations` checks the listed `tools/list` for all of it.
+
 ## Logs — REST + GraphQL (Render logs-API compatible)
 
 MCP `list_logs` is the agent surface; the same `Core` logs read is also a Render-shaped **REST** and **GraphQL** query. Full design in [ADR010-observability.md](ADR010-observability.md).

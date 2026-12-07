@@ -862,6 +862,7 @@ type getBuildArgs struct {
 func (s *Service) registerBuildTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "trigger_build_source_build",
+		Title:       "Trigger build source build",
 		Description: "Build a git build source's branch head, even when an up-to-date build exists. clearCache: true (or the REST string clear) builds without prior cached layers, as Render's trigger-build-source-build. Optional deploy.serviceScope (autodeploy_only, none, or custom with serviceIds) chooses which linked services deploy; returns deploys and skippedServices. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerBuildArgs) (*mcp.CallToolResult, TriggerBuildResult, error) {
 		clearCache, err := mcputil.BoolOrEnum("clearCache", in.ClearCache, "clear", "do_not_clear")
@@ -873,6 +874,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_build_source_builds",
+		Title:       "List build source builds",
 		Description: "List a build source's builds, newest first, with a cursor per build for paging. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildsArgs) (*mcp.CallToolResult, listBuildsResult, error) {
 		builds, err := s.ListBuilds(ctx, in.BuildSourceID, in.Cursor, core.PageLimitOrDefault(in.Limit))
@@ -880,6 +882,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_build_source_build",
+		Title:       "Get build source build",
 		Description: "Get one build of a build source: its run status, commit and timing, or the image for an image-backed source. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getBuildArgs) (*mcp.CallToolResult, BuildView, error) {
 		b, err := s.GetBuild(ctx, in.BuildSourceID, in.BuildID)

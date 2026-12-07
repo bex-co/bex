@@ -256,6 +256,7 @@ func mcpMetricsError(err error, metricType string) error {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_metrics",
+		Title:       "Get resource metrics",
 		Description: "Get resource (cpu/memory/instance_count) and request (http_requests/http_latency/bandwidth) metrics for a service, Postgres or Key Value resource. Returns Render's answer: {resourceId, timeRange, metrics: [{type, data}]}, one metrics entry per requested type, each data being the REST time-series array (labels [{field, value}], unit, values). With the legacy multi-id resource array, a JSON array of those objects, one per resource. Prefer Render's resourceId/resolution/httpLatencyQuantile/httpHost/httpPath; legacy resource/resolutionSeconds/quantile/host/path aliases still work (Render spelling wins when both are set).",
 		InputSchema: mcputil.InputSchema[getMetricsArgs](
 			mcputil.PropEnum("aggregateHttpRequestCountsBy", "host", "statusCode"),
@@ -450,6 +451,7 @@ func (a getDatastoreMetricsArgs) resolution() (time.Duration, error) {
 func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_datastore_metrics",
+		Title:       "Get datastore metrics",
 		Description: "Get disk usage, disk activity and operations, cpu/memory and their limits, active-connections, replication-lag, network activity, transaction volume and lock-delayed queries (Postgres), and connections (Key Value) metrics for one managed Postgres or Key Value instance — or, with kind=service, the used/capacity bytes of the persistent disk attached to a service (ADR082) — as Render-shaped time-series. bex extension (no Render equivalent).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDatastoreMetricsArgs) (*mcp.CallToolResult, datastoreMetricsResult, error) {
 		if len(in.MetricTypes) == 0 {

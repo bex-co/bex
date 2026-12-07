@@ -268,6 +268,7 @@ type restoreGroupCredentialArgs struct {
 func (s *Service) registerCredentialMCP(server *mcp.Server) {
 	addTool(s, server, &mcp.Tool{
 		Name:        "list_sandbox_group_credentials",
+		Title:       "List sandbox group credentials",
 		Description: "List all credentials configured on a sandbox group, sorted lexicographically by id. Returns routing, injection settings, enabled state, and current version metadata; secret values are write-only and never returned.",
 		Annotations: mcputil.ReadOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listGroupCredentialsArgs) (*mcp.CallToolResult, listGroupCredentialsResult, error) {
@@ -277,6 +278,7 @@ func (s *Service) registerCredentialMCP(server *mcp.Server) {
 
 	addTool(s, server, &mcp.Tool{
 		Name:        "get_sandbox_group_credential",
+		Title:       "Get sandbox group credential",
 		Description: "Get one sandbox group credential's routing, injection settings, enabled state, and current version metadata by sandboxGroupId and credentialId. Secret values are write-only and never returned.",
 		Annotations: mcputil.ReadOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getGroupCredentialArgs) (*mcp.CallToolResult, GroupCredential, error) {
@@ -286,6 +288,7 @@ func (s *Service) registerCredentialMCP(server *mcp.Server) {
 
 	addTool(s, server, &mcp.Tool{
 		Name:        "list_sandbox_group_credential_versions",
+		Title:       "List sandbox group credential versions",
 		Description: "List retained versions of a sandbox group credential, newest version id first, including updatedAt, updatedBy, fingerprint, and restoredFromVersionId. Secret values are never returned.",
 		Annotations: mcputil.ReadOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getGroupCredentialArgs) (*mcp.CallToolResult, listGroupCredentialVersionsResult, error) {
@@ -295,6 +298,7 @@ func (s *Service) registerCredentialMCP(server *mcp.Server) {
 
 	addTool(s, server, &mcp.Tool{
 		Name:        "create_sandbox_group_credential",
+		Title:       "Create sandbox group credential",
 		Description: "Create a write-only outbound credential on a sandbox group (workspace Admin required). id is case-sensitive ([A-Za-z0-9._~-]+, never ., .., or rnd-*). domain must be a public DNS hostname. value is write-only (up to 5 KiB UTF-8) and never returned. injection.type is header, basic, cookie, or query (name is required for header/cookie/query and forbidden for basic; template defaults to ${SECRET}). methods and paths default to matching all requests.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createGroupCredentialArgs) (*mcp.CallToolResult, GroupCredential, error) {
@@ -304,6 +308,7 @@ func (s *Service) registerCredentialMCP(server *mcp.Server) {
 
 	addTool(s, server, &mcp.Tool{
 		Name:        "update_sandbox_group_credential",
+		Title:       "Update sandbox group credential",
 		Description: "Update a sandbox group credential. Omitted fields keep their current values; providing injection replaces the entire injection object; passing empty methods or paths clears that filter. Developers may update injection, methods, paths, and enabled; changing domain or value requires a workspace Admin. Creates a new version when configuration or value changes; secret values are never returned.",
 		Annotations: mcputil.DestructiveAnnotations(false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateGroupCredentialArgs) (*mcp.CallToolResult, GroupCredential, error) {
@@ -313,6 +318,7 @@ func (s *Service) registerCredentialMCP(server *mcp.Server) {
 
 	addTool(s, server, &mcp.Tool{
 		Name:        "delete_sandbox_group_credential",
+		Title:       "Delete sandbox group credential",
 		Description: "Delete a sandbox group credential and purge all of its retained versions and secret values (workspace Admin required). Idempotent: deleting an absent credential in an existing group succeeds.",
 		Annotations: mcputil.DestructiveAnnotations(true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getGroupCredentialArgs) (*mcp.CallToolResult, deleteResult, error) {
@@ -324,6 +330,7 @@ func (s *Service) registerCredentialMCP(server *mcp.Server) {
 
 	addTool(s, server, &mcp.Tool{
 		Name:        "restore_sandbox_group_credential",
+		Title:       "Restore sandbox group credential",
 		Description: "Restore a retained version of a sandbox group credential by versionId as a new current version with restoredFromVersionId set (workspace Admin required). Secret values are never returned.",
 		Annotations: mcputil.DestructiveAnnotations(false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in restoreGroupCredentialArgs) (*mcp.CallToolResult, GroupCredential, error) {

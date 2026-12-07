@@ -85,6 +85,7 @@ type deletedResult struct {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_webhook_endpoints",
+		Title:       "List webhook endpoints",
 		Description: "List the workspace's outbound webhook endpoints (URL, subscribed event types, enabled state, and the signing secret when the caller may manage webhooks) plus the subscribable event-type vocabulary. bex extension — Render's own MCP server has no webhook tools.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listEndpointsResult, error) {
 		views, err := s.List(ctx, core.NamedWorkspace(ctx))
@@ -96,6 +97,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_webhook_endpoint",
+		Title:       "Create webhook endpoint",
 		Description: "Register an outbound webhook: bex will POST a signed, thin JSON payload ({type, timestamp, data}) to the URL whenever a subscribed event happens (deploys, service lifecycle, scaling, cron runs, and sourceable Postgres/Key Value changes). The response includes the Standard-Webhooks signing secret; list_webhook_endpoints returns it again to callers who may manage webhooks.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createEndpointArgs) (*mcp.CallToolResult, endpointWire, error) {
 		v, err := s.Create(ctx, CreateRequest{
@@ -110,6 +112,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_webhook_deliveries",
+		Title:       "List webhook deliveries",
 		Description: "List every immutable send attempt for an endpoint with its request body, bounded response/transport evidence, exact send time, parent retry state, and opaque cursor. bex extension — Render's own MCP server has no webhook tools.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeliveriesArgs) (*mcp.CallToolResult, listDeliveriesResult, error) {
 		sentAfter, err := core.ParseTime("sentAfter", in.SentAfter)
@@ -131,6 +134,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resend_webhook_delivery",
+		Title:       "Resend webhook delivery",
 		Description: "Queue one immediate manual attempt using the source event's byte-identical request body. The endpoint must be enabled. Reusing the idempotency key returns the same reservation and never fans out another send. bex extension — Render exposes Resend only in its dashboard.",
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in resendDeliveryArgs) (*mcp.CallToolResult, DeliveryView, error) {
@@ -140,6 +144,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_webhook_endpoint",
+		Title:       "Update webhook endpoint",
 		Description: "Update an outbound webhook endpoint's name, destination URL, event subscription, or enabled state. Supply only the fields to change; omitted fields keep their current values.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateEndpointArgs) (*mcp.CallToolResult, endpointWire, error) {
 		var eventTypes *[]string
@@ -160,6 +165,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_webhook_endpoint",
+		Title:       "Delete webhook endpoint",
 		Description: "Delete an outbound webhook endpoint and its delivery history. No further events are sent to it.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteEndpointArgs) (*mcp.CallToolResult, deletedResult, error) {
 		err := s.Delete(ctx, core.NamedWorkspace(ctx), in.ID)

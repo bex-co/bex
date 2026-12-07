@@ -33,6 +33,7 @@ import (
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_workspaces",
+		Title:       "List workspaces",
 		Description: "List the workspaces the caller has access to, as Render's owner objects (id, name, email, type), each with its inbound IP rules (ipAllowList; the seeded allow-all when none were set). Pass a returned id as workspaceId on each resource-tool call.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		owners, err := s.ListOwners(ctx, OwnerFilter{})
@@ -53,6 +54,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	// attempting a create. Authorizes can_view on the workspace.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_workspace_limits",
+		Title:       "Get workspace limits",
 		Description: "Get the resource usage and limits for a workspace (services, Postgres, key-value). Used is the current count and gates creates (it includes any resource still finishing deletion, which keeps holding quota); terminating is how many of used are mid-deletion; limit 0 means unlimited. pipelineMinutesExceeded is true while the workspace's builds are stopped for the month: it used its plan's included pipeline minutes and cannot buy more (no payment method, or its pipeline spend limit reached), so a new build or pre-deploy command is refused until then.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, ResourceLimitsView, error) {
 		limits, err := s.ResourceLimits(ctx, core.NamedWorkspace(ctx))
@@ -66,6 +68,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	// the workspace's billing email, as the Billing page reads and sets it.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_billing_email",
+		Title:       "Get billing email",
 		Description: "Get where the workspace's invoices and billing notices go: email is its owner's account email on Hobby, and on Pro or higher until the workspace sets its own; configurable says whether its plan lets it set one. Requires the Admin, Developer or Billing role, as Render's View billing details does. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, BillingEmailView, error) {
 		out, err := s.BillingEmail(ctx, core.NamedWorkspace(ctx))
@@ -73,6 +76,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_billing_email",
+		Title:       "Update billing email",
 		Description: "Set the workspace's billing email, which its Stripe customer and bex's billing notices then use. Pro plan or higher (PLAN_FEATURE_REQUIRED on Hobby, whose billing email is its owner's account email); requires the Admin or Billing role. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in billingEmailArgs) (*mcp.CallToolResult, BillingEmailView, error) {
 		out, err := s.SetBillingEmail(ctx, core.NamedWorkspace(ctx), in.Email)

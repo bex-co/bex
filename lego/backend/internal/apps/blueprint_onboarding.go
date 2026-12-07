@@ -1138,6 +1138,7 @@ const planningGuidance = "Read planningOutcome to determine the next step: faile
 func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_blueprint",
+		Title:       "Create Blueprint",
 		Description: "Create a Blueprint from a Blueprint YAML file in a public repository or one reachable through the workspace's GitHub connection, and plan its first sync. Resource changes are applied only after approval with approve_blueprint; after the first approval, later pushes deploy automatically when autoSync is enabled. All Blueprint changes are read from the remote repository: push local changes first. Returns {blueprint, planningOutcome, sync, notices}. " + planningGuidance,
 		InputSchema: mcputil.InputSchema[createBlueprintArgs](
 			mcputil.PropEnum("existingResources", store.BlueprintExistingAdopt, store.BlueprintExistingCreateNew),
@@ -1149,6 +1150,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_blueprint",
+		Title:       "Get Blueprint details",
 		Description: "Retrieve a Blueprint's settings and status, with the IDs of the resources it manages (the REST GET /v1/blueprints/{blueprintId} object). The status stays \"created\" until the first sync is approved. Do not use the status alone to judge service health or whether infrastructure matches the file; use plan_blueprint for that. This tool creates no plan and applies nothing.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in blueprintIDArgs) (*mcp.CallToolResult, blueprintDetail, error) {
 		bpID, err := s.parseMCPBlueprintID(ctx, "apps.GetBlueprintByID", core.RelCanView, in.BlueprintID)
@@ -1163,6 +1165,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "plan_blueprint",
+		Title:       "Plan Blueprint sync",
 		Description: "Preview infrastructure changes for an existing Blueprint using its configured branch and Blueprint file path; push local changes first. Planning applies nothing: review the plan with the user before calling approve_blueprint, even when auto-sync is enabled. Returns {planningOutcome, sync, notices}. " + planningGuidance,
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in blueprintIDArgs) (*mcp.CallToolResult, BlueprintPlanResult, error) {
@@ -1175,6 +1178,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "approve_blueprint",
+		Title:       "Approve Blueprint sync",
 		Description: "Approve and apply the Blueprint's newest planned sync after confirming that planning succeeded; approval can update existing resources. Call it only after the user authorizes applying the reviewed plan. Supply a user-provided value in manualEnvVars for every entry in sync.requiredManualEnvVars; never invent a value (they appear as plaintext in the agent context — the user can instead approve through POST /v1/blueprints/{blueprintId}/approve or the dashboard). Pass the reviewed plan's sync.id as syncId, so a plan that replaced it meanwhile is refused rather than applied. Refused when the newest sync failed planning or is not awaiting approval. A planned sync not approved within 24 hours is deleted; call plan_blueprint again. Returns the approved sync, before its deployments finish.",
 		InputSchema: mcputil.InputSchema[approveBlueprintArgs](
 			mcputil.NonNullProps("manualEnvVars"),
@@ -1203,6 +1207,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_blueprint",
+		Title:       "Update Blueprint",
 		Description: "Update a Blueprint's name, Git branch, Blueprint file path, or auto-sync setting; omitted settings keep their values, and blank values are refused. If every supplied value already matches, the Blueprint is returned unchanged and no plan is created. Changing the branch or path also creates a plan (from the remote repository: push first); changing only the name or auto-sync does not. Returns {blueprint, planningOutcome, sync, notices, error}: planningOutcome and error both null means planning was skipped; a non-null error means the Blueprint was updated but no plan is available. " + planningGuidance,
 		InputSchema: mcputil.InputSchema[updateBlueprintArgs](
 			mcputil.NonNullProps("name", "branch", "path", "autoSync"),

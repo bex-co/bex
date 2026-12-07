@@ -121,6 +121,7 @@ type queryPostgresArgs struct {
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_instances",
+		Title:       "List Postgres instances",
 		Description: "List all managed Postgres databases in a workspace with their status.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ listPostgresArgs) (*mcp.CallToolResult, any, error) {
 		list, err := s.ListPostgres(ctx, core.NamedWorkspace(ctx))
@@ -138,6 +139,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres",
+		Title:       "Get Postgres instance details",
 		Description: "Get details about a specific managed Postgres database by id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.GetPostgres(ctx, in.PostgresID)
@@ -149,6 +151,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_postgres",
+		Title:       "Create Postgres instance",
 		Description: "Create a managed Postgres database. name is required; databaseName, databaseUser, plan, region, version, diskSizeGb (legacy alias diskSizeGB), public, ipAllowList/ipAllowListEntries, enableHighAvailability, readReplicas and connectionPool are optional. Free storage is fixed at 1 GB; autoscaling and connection pooling require paid plans. Pass dryRun:true to preview the resolved spec without any writes.",
 		InputSchema: mcputil.InputSchema[createPostgresArgs](
 			mcputil.PropEnum("plan", mcpPostgresPlans...),
@@ -194,6 +197,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	// through float64.
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "query_render_postgres",
+		Title:       "Query Postgres",
 		Description: "Run a read-only SQL query against a managed Postgres database and return its rows as a JSON array of objects keyed by column name. The statement runs inside a read-only transaction with a 10-second server-side timeout; writes, DDL and multi-statement input are rejected. At most 5 MB of JSON is returned: past it, the rows that fit come back followed by a notice saying how many.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in queryPostgresArgs) (*mcp.CallToolResult, any, error) {
 		res, err := s.Query(ctx, in.PostgresID, in.SQL)
@@ -238,6 +242,7 @@ type postgresLogsResult struct {
 func (s *Service) registerLogsMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres_logs",
+		Title:       "Get Postgres logs",
 		Description: "Return recent log lines from a managed Postgres database, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live CNPG pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent REST endpoint.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresLogsArgs) (*mcp.CallToolResult, postgresLogsResult, error) {
 		since, end, err := core.ParseTimeWindow(in.StartTime, in.EndTime)
@@ -272,6 +277,7 @@ func (s *Service) registerLogsMCP(srv *mcp.Server) {
 func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "failover_postgres",
+		Title:       "Fail over Postgres instance",
 		Description: "Trigger a planned failover (CNPG switchover) on an HA-enabled managed Postgres database. Promotes a standby to primary, dropping the current primary's connections. Mirrors Render's POST /postgres/{id}/failover. A database in a PROTECTED environment requires the exact confirmation phrase the refusal names.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendPostgresArgs) (*mcp.CallToolResult, struct {
 		Accepted bool `json:"accepted"`
@@ -283,6 +289,7 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "suspend_postgres",
+		Title:       "Suspend Postgres instance",
 		Description: "Suspend a managed Postgres database (hibernate: stop compute, keep the data volume). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendPostgresArgs) (*mcp.CallToolResult, PostgresView, error) {
 		v, err := s.Suspend(core.WithConfirm(ctx, in.Confirm), in.PostgresID)
@@ -290,6 +297,7 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resume_postgres",
+		Title:       "Resume Postgres instance",
 		Description: "Resume a suspended managed Postgres database (un-hibernate). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, PostgresView, error) {
 		v, err := s.Resume(ctx, in.PostgresID)
@@ -297,6 +305,7 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "restart_postgres",
+		Title:       "Restart Postgres instance",
 		Description: "Restart a managed Postgres database (rolling restart of the primary). bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, PostgresView, error) {
 		v, err := s.Restart(ctx, in.PostgresID)
@@ -325,6 +334,7 @@ type exportsResult struct {
 func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres_recovery_info",
+		Title:       "Get Postgres recovery info",
 		Description: "Get the point-in-time recovery window (earliest/latest restorable time) and backup list for a managed Postgres database. The window covers the workspace plan's retention (3 days on Hobby, 7 on Pro and higher) and starts at the newest base backup completed at or before it, and a recovery target must be at least ten minutes ago. recoveryPlans lists the plans a recovery may choose: the source's and every higher tier. Returns enabled=false for plans without backups.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, RecoveryInfoView, error) {
 		v, err := s.RecoveryInfo(ctx, in.PostgresID)
@@ -332,6 +342,7 @@ func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "recover_postgres",
+		Title:       "Recover Postgres instance",
 		Description: "Recover a managed Postgres database to a NEW instance restored to a point in time (the source is never modified).",
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in recoverPostgresArgs) (*mcp.CallToolResult, PostgresView, error) {
@@ -346,6 +357,7 @@ func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_exports",
+		Title:       "List Postgres exports",
 		Description: "List logical pg_dump exports for a managed Postgres database. An export contains the instance's primary database (databaseName) only; other databases created in the instance are not included. Available exports include a short-lived authenticated download URL.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, exportsResult, error) {
 		list, err := s.ListExports(ctx, in.PostgresID)
@@ -356,6 +368,7 @@ func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_postgres_export",
+		Title:       "Create Postgres export",
 		Description: "Trigger a logical pg_dump directory-format export of a managed Postgres database. It contains the instance's primary database (databaseName) only; other databases created in the instance are not included. The artifact is retained for seven days; only one export may run at once.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, ExportView, error) {
 		v, err := s.CreateExport(ctx, in.PostgresID)
@@ -422,6 +435,7 @@ type usersResult struct {
 func (s *Service) registerAccessMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres_ip_allow_list",
+		Title:       "Get Postgres IP allow list",
 		Description: "Get the CIDR allowlist that governs a managed Postgres database's external endpoint. An empty list means external connections are blocked; a public database with no saved rules lists 0.0.0.0/0 and ::/0. Writing the list back unchanged keeps access as it is; clearing it disables external connections unless an explicit public override is supplied.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, allowListResult, error) {
 		list, err := s.GetIPAllowList(ctx, in.PostgresID)
@@ -434,7 +448,8 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 		return nil, allowListResult{CIDRs: core.AllowListCIDRs(list), Entries: list}, nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "update_postgres",
+		Name:  "update_postgres",
+		Title: "Update Postgres instance",
 		// The disk-autoscaling cap is interpolated from the shared plan catalog
 		// rather than written out, so the number an agent reads cannot drift from
 		// the number the operator enforces (pinned by the adapter-parity test).
@@ -478,6 +493,7 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_users",
+		Title:       "List Postgres users",
 		Description: "List the additional managed login roles on a managed Postgres database (not the owner role).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, usersResult, error) {
 		users, err := s.ListUsers(ctx, in.PostgresID)
@@ -488,6 +504,7 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_postgres_user",
+		Title:       "Create Postgres user",
 		Description: "Create an additional managed login role on a managed Postgres database. Returns the generated password once.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in userArgs) (*mcp.CallToolResult, CreateUserResult, error) {
 		v, err := s.CreateUser(ctx, in.PostgresID, in.Name)
@@ -495,6 +512,7 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_postgres_user",
+		Title:       "Delete Postgres user",
 		Description: "Delete an additional managed login role from a managed Postgres database. Accepted asynchronously: the role is retired (NOLOGIN, NULL password) on the next reconcile, so its credential stops authenticating while its grants and owned objects are kept.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in userArgs) (*mcp.CallToolResult, deleteResult, error) {
 		err := s.DeleteUser(ctx, in.PostgresID, in.Name)
@@ -506,21 +524,22 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 func (s *Service) registerCredentialsMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_credentials",
+		Title:       "List Postgres credentials",
 		Description: "List a managed Postgres database's credentials (the owner, unless its login was retired, and every added login), marking which one is the default that connection info and Blueprint references use.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, credentialsResult, error) {
 		v, err := s.ListCredentials(ctx, in.PostgresID)
 		return nil, credentialsResult{Credentials: v}, err
 	})
-	addCredentialTool(srv, "create_postgres_credential",
+	addCredentialTool(srv, "create_postgres_credential", "Create Postgres credential",
 		"Rotate a managed Postgres database's credentials: add a login that becomes the default. Connection info then returns its password, and Blueprint fromDatabase references move to it on their next sync; earlier credentials keep working until deleted.",
 		s.CreateCredential)
-	addCredentialTool(srv, "delete_postgres_credential",
+	addCredentialTool(srv, "delete_postgres_credential", "Delete Postgres credential",
 		"Delete a managed Postgres credential that is not the default (add a new credential first). Deleting the original owner revokes its login; it keeps owning the database's objects.",
 		s.DeleteCredential)
 }
 
-func addCredentialTool(srv *mcp.Server, name, description string, op func(context.Context, string, string) ([]PostgresCredentialView, error)) {
-	mcputil.AddTool(srv, &mcp.Tool{Name: name, Description: description},
+func addCredentialTool(srv *mcp.Server, name, title, description string, op func(context.Context, string, string) ([]PostgresCredentialView, error)) {
+	mcputil.AddTool(srv, &mcp.Tool{Name: name, Title: title, Description: description},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in credentialArgs) (*mcp.CallToolResult, credentialsResult, error) {
 			v, err := op(ctx, in.PostgresID, in.Username)
 			return nil, credentialsResult{Credentials: v}, err
@@ -568,6 +587,7 @@ type parameterSpecResult struct {
 func (s *Service) registerInsightsMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_processes",
+		Title:       "List Postgres processes",
 		Description: "List active backend processes for a managed Postgres database (pg_stat_activity snapshot). Includes each process's pid, user, application name, state, current query, wait event, and how long it has been running. A row whose query PostgreSQL hid from the reading role reports masked=true with an empty query. Password values in query text are published as '<redacted>'.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, processesResult, error) {
 		out, err := s.Processes(ctx, in.PostgresID)
@@ -579,6 +599,7 @@ func (s *Service) registerInsightsMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_top_queries",
+		Title:       "List Postgres top queries",
 		Description: "List the top 25 queries by total execution time for a managed Postgres database (pg_stat_statements). Returns query text, call count, total/mean time in milliseconds, row count, and block hit/read stats. A row whose query PostgreSQL hid from the reading role reports masked=true with an empty query, its statistics still real. Password values in query text are published as '<redacted>'. Returns unavailable when the database or pg_stat_statements cannot be read.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, topQueriesResult, error) {
 		out, err := s.TopQueries(ctx, in.PostgresID)
@@ -590,6 +611,7 @@ func (s *Service) registerInsightsMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_postgres_sizes",
+		Title:       "Get Postgres database sizes",
 		Description: "Get the total database size and per-table and per-index sizes for a managed Postgres database. Returns the overall database size (bytes + human-readable), up to 50 tables and up to 50 indexes, each ordered by size descending. A table's size excludes its indexes, which are listed separately.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, SizesView, error) {
 		v, err := s.Sizes(ctx, in.PostgresID)
@@ -598,6 +620,7 @@ func (s *Service) registerInsightsMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_table_scans",
+		Title:       "List Postgres table scans",
 		Description: "List sequential vs index scan stats per table for a managed Postgres database (pg_stat_user_tables). High sequential scan counts on large tables indicate missing indexes.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, tableScansResult, error) {
 		out, err := s.TableScans(ctx, in.PostgresID)
@@ -609,6 +632,7 @@ func (s *Service) registerInsightsMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_parameter_overrides",
+		Title:       "List Postgres parameter overrides",
 		Description: "List non-default postgresql.conf parameters for a managed Postgres database (pg_settings where source is not 'default'). Shows name, current setting, unit, and source of each override. This is the OBSERVED effective configuration and is mostly set by the platform, not by you — a database nobody has configured still returns ~48 rows, including the operator's WAL archive/restore commands and TLS paths. It is read-only diagnostics. To see what this database itself declares, use list_postgres_parameters. To set a session default, run ALTER DATABASE <name> SET <parameter> = <value> (or ALTER ROLE ... SET) as the database owner over a regular connection.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, parameterOverridesResult, error) {
 		out, err := s.ParameterOverrides(ctx, in.PostgresID)
@@ -620,6 +644,7 @@ func (s *Service) registerInsightsMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_parameters",
+		Title:       "List Postgres parameters",
 		Description: "List the postgresql.conf parameters THIS database declares (Database.spec.parameters). Read-only: parameter overrides are no longer accepted, but any a database already declares keep applying. Empty for most databases. To set a session default instead, run ALTER DATABASE <name> SET <parameter> = <value> (or ALTER ROLE ... SET) as the database owner over a regular connection. Each declaration includes observationStatus (observed, not_observed, or unavailable), observedSetting and observedUnit. Observed means the name exists in non-default pg_settings, not that the requested value has applied; units may differ.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, parameterSpecResult, error) {
 		out, err := s.ParameterSpec(ctx, in.PostgresID)

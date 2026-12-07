@@ -58,6 +58,7 @@ type listAutomationRunsArgs struct {
 func (s *Service) registerAutomationMCP(server *mcp.Server) {
 	mcputil.AddTool(server, &mcp.Tool{
 		Name:        "list_agent_automations",
+		Title:       "List agent automations",
 		Description: "List a workspace's agent automations, newest first: a schedule plus a session template that starts a cloud agent session on each fire, as the member who created it. mine=true keeps only yours. Page with cursor (the previous nextCursor).",
 		InputSchema: mcputil.InputSchema[listAutomationsArgs](mcputil.NonNullProps("limit")),
 	},
@@ -69,50 +70,51 @@ func (s *Service) registerAutomationMCP(server *mcp.Server) {
 			out, err := s.AgentAutomations(ctx, in.OwnerID, in.Mine, in.Cursor, limit)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_automation", Description: "Read one agent automation by aut- id or name: its triggers, template, next and last fire, and pause reason."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_automation", Title: "Get agent automation", Description: "Read one agent automation by aut- id or name: its triggers, template, next and last fire, and pause reason."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in automationToolArgs) (*mcp.CallToolResult, AgentAutomation, error) {
 			out, err := s.AgentAutomation(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_automation", Description: "Add an agent automation: a name, exactly one schedule trigger and a session template (task, repo, agentConfig, and maxSpendUSD when the model is platform-metered). Every fire starts a session as you. notifications.email (always, on_failure by default, on_success or never) says which run outcomes email you; a platform auto-pause always does. At most 50 per workspace. template.agentConfig.githubCli binds its sessions' gh: omitted inherits the workspace's automations default, false turns gh off, true (workspace admins only, never under a mandatory off: AGENT_AUTOMATION_GITHUB_CLI_LOCKED) turns it on; its sessions read it live."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "create_agent_automation", Title: "Create agent automation", Description: "Add an agent automation: a name, exactly one schedule trigger and a session template (task, repo, agentConfig, and maxSpendUSD when the model is platform-metered). Every fire starts a session as you. notifications.email (always, on_failure by default, on_success or never) says which run outcomes email you; a platform auto-pause always does. At most 50 per workspace. template.agentConfig.githubCli binds its sessions' gh: omitted inherits the workspace's automations default, false turns gh off, true (workspace admins only, never under a mandatory off: AGENT_AUTOMATION_GITHUB_CLI_LOCKED) turns it on; its sessions read it live."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in createAutomationArgs) (*mcp.CallToolResult, AgentAutomation, error) {
 			out, err := s.CreateAgentAutomation(ctx, in.OwnerID, in.AgentAutomationInput)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "update_agent_automation", Description: "Change an agent automation (its creator only); omitted fields keep their value, triggers and template replace the stored ones whole. Pass ifVersion to refuse the write if someone changed it since you read it. Changing template.agentConfig.githubCli needs a workspace admin, and a change to true is refused under a mandatory gh off (AGENT_AUTOMATION_GITHUB_CLI_LOCKED); an unchanged value is kept."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "update_agent_automation", Title: "Update agent automation", Description: "Change an agent automation (its creator only); omitted fields keep their value, triggers and template replace the stored ones whole. Pass ifVersion to refuse the write if someone changed it since you read it. Changing template.agentConfig.githubCli needs a workspace admin, and a change to true is refused under a mandatory gh off (AGENT_AUTOMATION_GITHUB_CLI_LOCKED); an unchanged value is kept."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in updateAutomationArgs) (*mcp.CallToolResult, AgentAutomation, error) {
 			out, err := s.UpdateAgentAutomation(ctx, in.OwnerID, in.Automation, in.AgentAutomationInput)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "delete_agent_automation", Description: "Delete an agent automation and its run history (its creator or a workspace admin). Sessions it already started stay."},
+	mcputil.AddTool(server, &mcp.Tool{Name: "delete_agent_automation", Title: "Delete agent automation", Description: "Delete an agent automation and its run history (its creator or a workspace admin). Sessions it already started stay."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in automationToolArgs) (*mcp.CallToolResult, deleteResult, error) {
 			if err := s.DeleteAgentAutomation(ctx, in.OwnerID, in.Automation); err != nil {
 				return nil, deleteResult{}, err
 			}
 			return nil, deleteResult{Deleted: true}, nil
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "pause_agent_automation", Description: "Stop an agent automation firing (its creator or a workspace admin). Pausing a paused automation changes nothing.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
+	mcputil.AddTool(server, &mcp.Tool{Name: "pause_agent_automation", Title: "Pause agent automation", Description: "Stop an agent automation firing (its creator or a workspace admin). Pausing a paused automation changes nothing.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in automationToolArgs) (*mcp.CallToolResult, AgentAutomation, error) {
 			out, err := s.PauseAgentAutomation(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "resume_agent_automation", Description: "Re-enable a paused agent automation (its creator or a workspace admin): clears the pause reason and failure count and schedules the next fire.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
+	mcputil.AddTool(server, &mcp.Tool{Name: "resume_agent_automation", Title: "Resume agent automation", Description: "Re-enable a paused agent automation (its creator or a workspace admin): clears the pause reason and failure count and schedules the next fire.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in automationToolArgs) (*mcp.CallToolResult, AgentAutomation, error) {
 			out, err := s.ResumeAgentAutomation(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "run_agent_automation", Description: "Fire an agent automation now, as a normal run that starts a cloud agent session under the same authorization, overlap and spend rules as a scheduled fire. Each call is a new run.", Annotations: mcputil.NonDestructiveAnnotations(false, true)},
+	mcputil.AddTool(server, &mcp.Tool{Name: "run_agent_automation", Title: "Run agent automation now", Description: "Fire an agent automation now, as a normal run that starts a cloud agent session under the same authorization, overlap and spend rules as a scheduled fire. Each call is a new run.", Annotations: mcputil.NonDestructiveAnnotations(false, true)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in automationToolArgs) (*mcp.CallToolResult, AgentAutomationRun, error) {
 			out, err := s.RunAgentAutomationNow(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
 		})
-	mcputil.AddTool(server, &mcp.Tool{Name: "take_over_agent_automation", Description: "Make yourself (a workspace admin) the creator of an agent automation, so its fires run as you. Use it when the creator left or lost access.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
+	mcputil.AddTool(server, &mcp.Tool{Name: "take_over_agent_automation", Title: "Take over agent automation", Description: "Make yourself (a workspace admin) the creator of an agent automation, so its fires run as you. Use it when the creator left or lost access.", Annotations: mcputil.NonDestructiveAnnotations(true, false)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in automationToolArgs) (*mcp.CallToolResult, AgentAutomation, error) {
 			out, err := s.TakeOverAgentAutomation(ctx, in.OwnerID, in.Automation)
 			return nil, out, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{
 		Name:        "list_agent_automation_runs",
+		Title:       "List agent automation runs",
 		Description: "List an agent automation's runs, newest first: fire time, outcome, the session it started and any missed ticks. Page with cursor (the previous nextCursor).",
 		InputSchema: mcputil.InputSchema[listAutomationRunsArgs](mcputil.NonNullProps("limit")),
 	},

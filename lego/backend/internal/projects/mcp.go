@@ -90,7 +90,8 @@ type updateProjectArgs struct {
 // RegisterMCP adds the project management tools to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
-		Name: "list_projects",
+		Name:  "list_projects",
+		Title: "List projects",
 		Description: "List the projects in the workspace. A project groups related services and datastores into environments, such as production and staging. " +
 			"Each project returns its environmentIds. Services, Postgres instances, and Key Value instances report the environment they belong to as environmentId, " +
 			"so match those IDs against list_services, list_postgres_instances, and list_key_value to see what a project contains. " +
@@ -107,6 +108,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_project",
+		Title:       "Get project",
 		Description: "Get a single project by id. bex extension.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectIDArgs) (*mcp.CallToolResult, ProjectView, error) {
 		p, err := s.Get(ctx, in.ID)
@@ -115,6 +117,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_project",
+		Title:       "Create project",
 		Description: "Create a named project in a workspace to group services. Pass environmentName (e.g. Production) to create its first environment in the same transaction, as Render's create-project does. bex extension.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createProjectArgs) (*mcp.CallToolResult, ProjectView, error) {
 		var envs []EnvironmentInput
@@ -127,6 +130,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_project",
+		Title:       "Update project",
 		Description: "Update a project in one call: its name and/or which services, databases, and key-value instances it keeps. Only the fields you pass change — an omitted field is left alone, and a present membership list REPLACES that whole membership (pass [] to empty it). A resource joins a project only through one of its environments, as on Render: a list can keep or drop members, and naming one that is in none of the project's environments is refused (PROJECT_MEMBER_NEEDS_ENVIRONMENT) with nothing changed; add it with update_environment instead. A service an env group in its environment links cannot be dropped (SERVICE_MOVE_LINKED_ENV_GROUPS), as on Render: unlink it first. This tool replaces the retired set_project_services / set_project_databases / set_project_keyvalues (w1/m71) and rename_project (w1/m74 — pass name here instead). bex extension.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateProjectArgs) (*mcp.CallToolResult, ProjectView, error) {
 		p, err := s.applyProjectPatch(ctx, in)
@@ -135,6 +139,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "delete_project",
+		Title:       "Delete project",
 		Description: "Delete a project and all of its environments, services, databases and key-value stores, as Render's dashboard does (env groups are detached, not deleted). A project whose environments contain the workspace's default sandbox group cannot be deleted (default_sandbox_group_not_deletable): make another group the default first with set_default_sandbox_group. bex extension.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in projectIDArgs) (*mcp.CallToolResult, struct {
 		ID string `json:"id"`

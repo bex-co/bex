@@ -4,7 +4,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Archive agent session"
     },
     "description": "Archive a cloud coding-agent session: it leaves the working-set list (still viewable; resume/steer refused until unarchived) and any still-live sandbox is reclaimed at the next reaper tick without canceling an in-flight turn.",
     "inputSchema": {
@@ -648,7 +649,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Attach to agent session"
     },
     "description": "Mint a fresh attach ticket for a started cloud coding-agent session to (re)connect to its live or replayed conversation stream, without changing its lifecycle. Action 'read' for transcript replay (GET), 'turn' for live prompt execution (POST). Requires can_create for 'turn'.",
     "inputSchema": {
@@ -1295,7 +1297,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Build agent repository environment"
     },
     "description": "Build a repository environment now (workspace admins only): the setup steps run once with the repository's secrets (workspace- and repo-scoped), at most 3 hours, and the result becomes the image its sessions boot from with the steps already run. Files a step writes are kept in the image. A queued build is replaced; a running one finishes first. At most 12 builds start per repository in 24 hours (AGENT_REPO_ENVIRONMENT_BUILD_RATE_LIMITED).",
     "inputSchema": {
@@ -1421,7 +1424,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Cancel agent session"
     },
     "description": "Cancel a cloud coding-agent session and terminate its sandbox.",
     "inputSchema": {
@@ -2065,7 +2069,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Create agent automation"
     },
     "description": "Add an agent automation: a name, exactly one schedule trigger and a session template (task, repo, agentConfig, and maxSpendUSD when the model is platform-metered). Every fire starts a session as you. notifications.email (always, on_failure by default, on_success or never) says which run outcomes email you; a platform auto-pause always does. At most 50 per workspace. template.agentConfig.githubCli binds its sessions' gh: omitted inherits the workspace's automations default, false turns gh off, true (workspace admins only, never under a mandatory off: AGENT_AUTOMATION_GITHUB_CLI_LOCKED) turns it on; its sessions read it live.",
     "inputSchema": {
@@ -2590,7 +2595,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Create agent session"
     },
     "description": "Start a cloud coding-agent session on a repository. Returns the new session in phase creating; it does not return an attach ticket (call attach_agent_session for one). Pass outputSchema (a JSON Schema) to get a machine-readable result: the agent submits one that validates against it and outcome.result carries it, or the turn fails with failureReasonCode STRUCTURED_OUTPUT_MISSING. Pass secretNames (workspace agent secrets) and secrets (inline, this session only) to give the agent API keys as env vars; values are redacted from the transcript. Pass skills to make the turn follow workspace skills (list_agent_skills). agentConfig.model picks the model: on the platform model route one of the agent's models in get_agent_session_capabilities (else AGENT_SESSION_MODEL_NOT_OFFERED); omitted runs the agent's model there. agentConfig.template picks the sandbox's size: one of the capabilities' templates (else AGENT_SESSION_INPUT_INVALID); omitted runs the workspace's defaultTemplate, and the session's agentConfig.template reports the one it runs on. agentConfig.githubCli binds this session's gh: omitted inherits the workspace's GitHub CLI setting, false turns gh off for it, true (workspace admins only, never under a mandatory off: AGENT_SESSION_GITHUB_CLI_LOCKED) turns it on.",
     "inputSchema": {
@@ -3387,7 +3393,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Create agent skill"
     },
     "description": "Add a workspace skill (workspace admins only): name, description and body, or a whole SKILL.md as content. Skills are instructions, not secrets: every member can read them. triggers [\"user\"] applies it only when invoked. At most 100 per workspace; enabled skills total at most 1 MiB.",
     "inputSchema": {
@@ -3517,7 +3524,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Delete agent attachment"
     },
     "description": "Delete one of your unattached uploads. A file attached to a session cannot be deleted on its own; it is deleted with its session.",
     "inputSchema": {
@@ -3551,7 +3559,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Delete agent automation"
     },
     "description": "Delete an agent automation and its run history (its creator or a workspace admin). Sessions it already started stay.",
     "inputSchema": {
@@ -3589,7 +3598,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Delete agent repository environment"
     },
     "description": "Delete a repository's environment (workspace admins only); its sessions then run without setup steps or checks.",
     "inputSchema": {
@@ -3627,7 +3637,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Delete agent secret"
     },
     "description": "Delete a workspace agent secret (workspace admins only). A session that still references it fails its next turn with failureReasonCode AGENT_SESSION_SECRET_UNAVAILABLE.",
     "inputSchema": {
@@ -3665,7 +3676,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Delete agent session"
     },
     "description": "Permanently delete a finished cloud coding-agent session: its record and transcript are destroyed. Live sessions must be canceled first. Irreversible.",
     "inputSchema": {
@@ -3699,7 +3711,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Delete queued agent session message"
     },
     "description": "Remove a queued message so it never runs. AGENT_QUEUED_MESSAGE_DISPATCHED when it already ran, was dropped or is being started.",
     "inputSchema": {
@@ -3739,7 +3752,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Delete agent skill"
     },
     "description": "Delete a workspace skill (workspace admins only).",
     "inputSchema": {
@@ -3777,7 +3791,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Edit queued agent session message"
     },
     "description": "Replace a queued message's text. The turn then runs as you, so you need the access a send needs. AGENT_QUEUED_MESSAGE_DISPATCHED when it already ran, was dropped or is being started.",
     "inputSchema": {
@@ -3915,7 +3930,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent attachment"
     },
     "description": "Read one agent attachment: its metadata and a downloadUrl valid for 15 minutes. A PNG, JPEG, GIF or WebP image up to 5 MiB is also returned as an image, and a text, JSON, YAML or CSV file up to 256 KiB as text, so you can look at it directly.",
     "inputSchema": {
@@ -3988,7 +4004,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent automation"
     },
     "description": "Read one agent automation by aut- id or name: its triggers, template, next and last fire, and pause reason.",
     "inputSchema": {
@@ -4284,7 +4301,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent environment"
     },
     "description": "Read a workspace's agent environment: the sandbox network tier (registries = GitHub plus the built-in package registries for the whole session, the default; custom = registries plus customHosts; full = any public host over HTTP(S) through the bex egress proxy, with model providers blocked and no raw TCP or SSH), the custom hostnames, the default model, the default sandbox template (defaultTemplate: the template a session or automation run naming no agentConfig.template runs on) and the agent sandbox templates (templates: name, cpu cores and memoryGb, smallest first), the platform model catalog (models, its default first; empty on the workspace's own key, where any model id is accepted) whether the workspace allows all of it (allowAllModels: Devin's \"Allow all models\" mode, true while every catalog model is offered, one added to the catalog later included; false under an allowlist, which leaves a later model off even while it lists every current model, or a filter by provider; true on the workspace's own key) and the part of it the workspace's admins left on (enabledModels: the models a claude session, a message, an automation and defaultModel may name, the catalog's default always first; every catalog model while allowAllModels, else the allowlist or the filter by provider; a defaultModel not in it does not take effect and the catalog's default runs) with the catalog models off only because they joined the catalog after an admin narrowed the list (newModels), the catalog's providers (providers: a model's provider is its id's prefix before /) and the filter by provider in force (enabledProviders: every catalog model of a listed provider is offered, a later one included, plus the catalog's default, and newModels is empty; null while the list is by model), whether the platform model route pins each session to its chosen model, the model source (byo = the workspace's own model provider key, platform = bex-provided and billed at the provider's cost + 30%, none) with modelKeySet (the key itself is never returned), and the agent-model spend controls (billing details: null, apart from agentModelSpendCapReached and billingBalanceDue, for a caller who may not view billing: a Contributor, a Viewer, or an API key whose grant lacks Workspaces Read): the effective monthly spend cap in USD (min of the admin override or plan default and the billing trust tier's ceiling), the plan default, the override, month-to-date spend, the trust tier (T0..T4) and the next charge threshold (billing credits pay agent-model spend first; the card is charged when the spend they leave reaches it) with the credit counted (agentModelCreditUsd) and the spend a charge would collect now (agentModelUnbilledUsd), whether a failed or disputed payment holds the tier (trustTierLocked), whether the tier's ceiling sets the cap (agentModelSpendCapTierLimited), whether new platform-model requests are refused at the cap now (agentModelSpendCapReached: false while the next request would charge the card at the tier's threshold instead), whether reaching the next charge threshold charges the card and the workspace keeps working (agentModelChargesAtThreshold), whether an unpaid failed invoice refuses platform-model requests (billingBalanceDue), the agent profiles members can start sessions with (enabledAgents), each profile whose model provider may train on what its sessions send with the admin acknowledgement turning it on requires (agentDataUse), and whether repo sessions get a gh that reaches their repository through bex (githubCliEnabled, true unless an admin turned it off), the gh binding of the sessions automations start (automationsGithubCliEnabled: null inherits githubCliEnabled), whether the workspace's gh off is mandatory (githubCliMandatory: no automation or session turns gh back on under it), how long in minutes the sandbox of a session a person started stays up after its turn ends or its last editor disconnects (idleTimeoutMinutes: the workspace's own on Enterprise, else 5; automations' and child sessions' sandboxes close when their turn ends) and whether its plan lets admins set it (idleTimeoutConfigurable).",
     "inputSchema": {
@@ -4621,7 +4639,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent repository environment build"
     },
     "description": "Read one repository environment build with its redacted per-step log (exit code, duration and output tail of each setup step).",
     "inputSchema": {
@@ -4747,7 +4766,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent session"
     },
     "description": "Inspect one cloud coding-agent session.",
     "inputSchema": {
@@ -5391,7 +5411,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent session capabilities"
     },
     "description": "Report a workspace's selectable agent profiles and GitHub/model-key readiness for composing a cloud coding-agent session: each agent's model (what a session that names none runs) and models (what agentConfig.model or a message's model may name: on the platform model route the catalog models the workspace's admins left on; empty means any model the workspace's own provider serves), and the agent sandbox templates agentConfig.template may name (templates: name, cpu cores and memoryGb, smallest first) with defaultTemplate, the one a session that names none runs on. sshEnabled says sessions can be opened in an editor over SSH: every session that is neither canceled nor archived has an sshAddress, and connecting to it starts a sandbox that closed, as resume_agent_session does. terminalEnabled says a session's page in the dashboard can open a shell in its sandbox from the browser, which also starts a sandbox that closed. Never returns model endpoints, template images, egress, or credentials.",
     "inputSchema": {
@@ -5561,7 +5582,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent session model cost"
     },
     "description": "Read what a cloud coding-agent session's bex-provided model requests cost: the model source (platform = bex-billed, byo = billed by the workspace's own provider), the total in USD rounded to the cent (billed at the model provider's cost + 30%) and each turn's cost, request count, input/output/cache tokens and models. A session on the workspace's own model key has no requests here; its provider bills it.",
     "inputSchema": {
@@ -5668,7 +5690,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent session tool output"
     },
     "description": "Read the complete output of one tool call in a cloud coding-agent session. A transcript tool part flagged fullOutput: true stores only the head and tail of a long output inline (around a [bex: N chars clipped] marker); this returns the full text by field (output, errorText, terminal:\u003cterminalId\u003e), each capped at 1 MiB. Pass the session id, the part's turn and its toolCallId. Not found when no full copy was kept.",
     "inputSchema": {
@@ -5725,7 +5748,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent session transcript"
     },
     "description": "Read one page of a cloud coding-agent session's durable conversation transcript, seq-ordered: each part is a completed item (a UIMessage text, reasoning or dynamic-tool part; a data snapshot; or a start/finish chunk), partial when the live stream ended inside it (a later page may carry its complete copy under a new seq with the same turn and partIndex, which supersedes it; render parts in turn, partIndex order). Works for live, completed, and archived sessions; page by echoing nextAfterSeq as afterSeq until parts is empty. Each turn in turns carries interrupted (a person stopped it) and what became of its undelivered work. retention: What became of the work the turn's sandbox held undelivered (its disk, ADR047 D12): none (nothing was kept and nothing is owed: the turn left nothing undelivered, retention is off, or the session was archived), saving (being saved now), kept (until retainedUntil; the next message continues from it), continued (the next turn started from it) or lost (retentionLostReason says why, when it is known). A stopped turn's disk is always kept; a turn that failed, was left idle until its sandbox closed, or was followed by a message keeps its disk when its checkout held uncommitted changes or unpushed commits. retainedUntil: When the disk of a kept turn expires (RFC 3339); null for every other retention. retentionLostReason: Why a lost disk was lost: expired, storage_full (the workspace's storage cap was full), save_failed, editor_open (an editor was open on the sandbox when it was stopped or replaced), canceled, archived, not_restored (the next turn could not start from it) or sandbox_lost (the sandbox was gone before its disk could be kept). retentionCause: What ended the sandbox whose disk was kept or lost: stopped (a person stopped the turn), failed (the turn failed), replaced (the next message replaced the sandbox) or idle_closed (the sandbox was closed after the session sat idle). unpushedCommits: How many commits the turn's checkout held that were not on the remote session branch, for a turn whose disk was kept or lost. uncommittedChanges: Whether the turn's checkout held uncommitted changes, for a turn whose disk was kept or lost. Each of these but retention is absent when it does not apply or is unknown. startNote: Set on a turn that started from a fresh checkout although the turn before it left work undelivered: the sentence its delivery note begins with, saying that work could not be restored or was lost.",
     "inputSchema": {
@@ -5959,7 +5983,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent session tree"
     },
     "description": "Read the whole tree of cloud coding-agent sessions a session belongs to (ADR102): pass any session id in the tree, get its root (rootSessionId) and every session below it (sessions), the root first and then by depth and creation time, each with its parentSessionId, depth, phase, state and outcome. Use it to see every child a session started in one call; list_agent_sessions with parentSessionId lists just the direct children.",
     "inputSchema": {
@@ -6622,7 +6647,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent skill"
     },
     "description": "Read one workspace skill by skl- id or name, with its body and its whole SKILL.md (content).",
     "inputSchema": {
@@ -6707,7 +6733,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Get agent skill version"
     },
     "description": "Read one saved version of a workspace skill: its whole SKILL.md (content) and a unified line diff against the previous version. To restore a version, pass its content to update_agent_skill with ifVersion set to the skill's current version; that writes a new version.",
     "inputSchema": {
@@ -6786,7 +6813,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Interrupt agent session"
     },
     "description": "Stop the running turn of a cloud coding-agent session and nothing else: the session settles within seconds as succeeded with the turn interrupted (turns[].interrupted), stays steerable, keeps what the agent already streamed and pushed, and keeps its queued messages, the first of which then runs. Unlike cancel_agent_session, which ends the session. AGENT_SESSION_NO_TURN_RUNNING when the session is idle; AGENT_SESSION_TURN_STARTING while the turn's sandbox is still starting.",
     "inputSchema": {
@@ -7430,7 +7458,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent automation runs"
     },
     "description": "List an agent automation's runs, newest first: fire time, outcome, the session it started and any missed ticks. Page with cursor (the previous nextCursor).",
     "inputSchema": {
@@ -7555,7 +7584,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent automations"
     },
     "description": "List a workspace's agent automations, newest first: a schedule plus a session template that starts a cloud agent session on each fire, as the member who created it. mine=true keeps only yours. Page with cursor (the previous nextCursor).",
     "inputSchema": {
@@ -7877,7 +7907,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent repository environment builds"
     },
     "description": "List a repository environment's builds, newest first (the last 20): each build bakes the setup steps into the image the repository's sessions boot from, with its status (queued, building, success, failed, cancelled), failure code and the environment version it built.",
     "inputSchema": {
@@ -8026,7 +8057,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent repository environments"
     },
     "description": "List a workspace's repository environments: per repository, the setup steps bex runs from the repository root before the agent starts, and the checks (lint, test, build) the agent runs before it delivers.",
     "inputSchema": {
@@ -8241,7 +8273,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent secrets"
     },
     "description": "List a workspace's agent secrets with their scopes (values are never returned). A workspace-scoped secret reaches every session and a repo-scoped one every session on its repository, as env vars of the same name; pass an explicit secret's name in secretNames to create_agent_session or send_agent_session_message to expose it.",
     "inputSchema": {
@@ -8298,7 +8331,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent session attachments"
     },
     "description": "List a cloud coding-agent session's files, oldest first: inputs the users attached and outputs the agent shared, each with a downloadUrl valid for 15 minutes. Filter by direction (input or output) and turn; page with cursor (the previous page's last id) until a shorter page.",
     "inputSchema": {
@@ -8405,7 +8439,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List queued agent session messages"
     },
     "description": "List the messages queued on a cloud coding-agent session while its turn ran, next to run first, each with its id, place, author and, when its last attempt to run was refused (a spend or live-sandbox limit), blockedReason. A message runs as its own turn when the turn before it settles.",
     "inputSchema": {
@@ -8547,7 +8582,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent sessions"
     },
     "description": "List cloud coding-agent sessions in a workspace: one filtered page, newest first. Defaults to the unarchived working set; archived selects false|true|all; cursor is the prior page's last session id (a shorter/empty page is the end).",
     "inputSchema": {
@@ -9274,7 +9310,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent skill versions"
     },
     "description": "List a workspace skill's saved versions, newest first: version, short id, message, author, time and which one is current. Every save of the skill keeps a version (at most the newest 200). Read one with get_agent_skill_version; page with cursor (the previous nextCursor).",
     "inputSchema": {
@@ -9382,7 +9419,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "List agent skills"
     },
     "description": "List a workspace's skills for cloud agents: reusable SKILL.md instructions (the Agent Skills format) every session receives. Shows name, description, triggers and enabled; read one with get_agent_skill. Pass names in skills to create_agent_session or send_agent_session_message to make a turn follow one.",
     "inputSchema": {
@@ -9479,7 +9517,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Move queued agent session message"
     },
     "description": "Move a queued message to a place in the queue (1 runs next; past the end is last) and get the queue back. To run a message now: interrupt_agent_session, then move it to 1.",
     "inputSchema": {
@@ -9632,7 +9671,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Pause agent automation"
     },
     "description": "Stop an agent automation firing (its creator or a workspace admin). Pausing a paused automation changes nothing.",
     "inputSchema": {
@@ -9928,7 +9968,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Resume agent automation"
     },
     "description": "Re-enable a paused agent automation (its creator or a workspace admin): clears the pause reason and failure count and schedules the next fire.",
     "inputSchema": {
@@ -10224,7 +10265,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Resume agent session"
     },
     "description": "Give a cloud coding-agent session a sandbox an editor can open, as opening a sleeping Devin session wakes it; an SSH login to its sshAddress does the same. A completed or failed session whose sandbox closed at its idle timeout starts one from its kept disk, else its branch, with its secrets and egress and no agent turn: the session reads phase resuming until the sandbox is up, then its finished phase again, and the sandbox closes at a person's idle timeout after the last editor disconnects. One whose sandbox is still up keeps it for that timeout from now; one whose turn runs is returned unchanged. A canceled session is AGENT_SESSION_NOT_RESUMABLE, an archived one AGENT_SESSION_ARCHIVED. Returns the session; it does not mint an attach ticket (call attach_agent_session for one).",
     "inputSchema": {
@@ -10868,7 +10910,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Run agent automation now"
     },
     "description": "Fire an agent automation now, as a normal run that starts a cloud agent session under the same authorization, overlap and spend rules as a scheduled fire. Each call is a new run.",
     "inputSchema": {
@@ -10964,7 +11007,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Send agent session message"
     },
     "description": "Send a follow-up message to a cloud coding-agent session. On an idle session (state succeeded or failed) it runs a new turn, re-dispatches the sandbox on the same branch and updates the same pull request. While a turn is running, or behind messages already queued, it is queued instead: the answer carries queuedMessage (its id and place), and it runs as its own turn when the turn before it settles, one message per turn in order, at most 10 queued per session (AGENT_SESSION_QUEUE_FULL). The session must not be archived or canceled. Manage queued messages with list/edit/delete/move_agent_session_queued_message; interrupt_agent_session stops the running turn so a queued message runs now. Pass outputSchema to require a machine-readable result for this turn, read from outcome.result; inline secrets cannot be queued (name workspace secrets in secretNames).",
     "inputSchema": {
@@ -11709,7 +11753,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Set agent repository environment"
     },
     "description": "Create or replace a repository's environment (workspace admins only): setup steps run with bash from the repository root. A save that changes them queues a build that bakes them into the image the repository's sessions boot from; until a build of the current steps succeeds, each session runs them before its agent starts, with the session's secrets, at most 10 minutes each and 20 minutes in all, and a failing step fails the turn AGENT_SESSION_SETUP_FAILED. Checks are listed to the agent to run before it delivers. Sessions use it from their next turn.",
     "inputSchema": {
@@ -11958,7 +12003,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Set agent secret"
     },
     "description": "Create, rotate or rescope a workspace agent secret (workspace admins only). The value is write-only: no read returns it, and it is redacted from session transcripts. A new secret is workspace-wide unless scope says otherwise. Sessions read the new value and scope from their next turn. At most 50 per workspace.",
     "inputSchema": {
@@ -12018,7 +12064,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Set agent session tags"
     },
     "description": "Replace all tags on a cloud coding-agent session (tags filter list_agent_sessions). Pass the complete new set; [] clears them. Refused on an archived session.",
     "inputSchema": {
@@ -12670,7 +12717,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Spawn agent session"
     },
     "description": "Alias of create_agent_session. Start a cloud coding-agent session on a repository; it does not return an attach ticket (call attach_agent_session for one).",
     "inputSchema": {
@@ -13467,7 +13515,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Steer agent session"
     },
     "description": "Alias of send_agent_session_message. Run a follow-up prompt turn on a cloud coding-agent session; it re-dispatches the sandbox on the same branch and updates the same pull request.",
     "inputSchema": {
@@ -14212,7 +14261,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Take over agent automation"
     },
     "description": "Make yourself (a workspace admin) the creator of an agent automation, so its fires run as you. Use it when the creator left or lost access.",
     "inputSchema": {
@@ -14508,7 +14558,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Unarchive agent session"
     },
     "description": "Return an archived cloud coding-agent session to the working set, re-enabling resume/steer.",
     "inputSchema": {
@@ -15152,7 +15203,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Update agent automation"
     },
     "description": "Change an agent automation (its creator only); omitted fields keep their value, triggers and template replace the stored ones whole. Pass ifVersion to refuse the write if someone changed it since you read it. Changing template.agentConfig.githubCli needs a workspace admin, and a change to true is refused under a mandatory gh off (AGENT_AUTOMATION_GITHUB_CLI_LOCKED); an unchanged value is kept.",
     "inputSchema": {
@@ -15684,7 +15736,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Update agent environment"
     },
     "description": "Update a workspace's agent environment (workspace admins only). Omitted fields keep their value: networkTier registries|custom|full; customHosts replaces the list (exact public hostnames, at most 32; [] clears); defaultModel \"\" returns to the provider default (on the platform model route, the catalog's first model) and must be one of the environment's enabledModels there (AGENT_ENVIRONMENT_MODEL_NOT_OFFERED); defaultTemplate names one of the environment's templates (\"\" returns to agent), else AGENT_ENVIRONMENT_TEMPLATE_INVALID listing them. agentModelMonthlySpendCapUsd sets the monthly agent-model spend cap in USD (more than 0, at most 10x the plan default; null or resetAgentModelMonthlySpendCap: true returns to the plan default). modelApiKey (write-only) sets or rotates the workspace's own model provider key, which then wins over the bex-provided model (no token billing, no spend cap); clearModelApiKey: true removes it. enabledAgents replaces the agent profiles members can start sessions with (the others are turned off; running sessions keep running); a profile listed in agentDataUse can be enabled only with acknowledgeAgentDataUse naming it, now or earlier. githubCliEnabled false turns gh off for the workspace's sessions: turns dispatched afterwards get no gh configuration and a running session's next gh call is refused naming the setting, while Git pushes to the session branch and the bex MCP tools keep working; true turns it back on. automationsGithubCliEnabled binds the sessions automations start (false off, true on, null or resetAutomationsGithubCli: true inherits githubCliEnabled; an automation's own template.agentConfig.githubCli wins over it). githubCliMandatory true makes the workspace's gh off a floor: while githubCliEnabled is false no automations default, automation or session turns gh back on, and saving one that would is refused with AGENT_ENVIRONMENT_GITHUB_CLI_LOCKED, AGENT_AUTOMATION_GITHUB_CLI_LOCKED or AGENT_SESSION_GITHUB_CLI_LOCKED. allowAllModels is Devin's \"Allow all models\" mode: true offers every platform catalog model, one added to the catalog later included, from an allowlist or a filter by provider (refused beside enabledModels or enabledProviders); false alone keeps the models on now as an allowlist that leaves a model added to the catalog later off (newModels) until an admin turns it on, and changes nothing on an allowlist or a filter. enabledModels replaces the platform catalog models members may choose (the catalog's others are turned off) and keeps the mode: an allowlist stays one even when it lists every catalog model, and on a workspace that allows all, listing every model changes nothing while leaving any off makes it an allowlist; with allowAllModels false it stores that allowlist even when it lists every model. It must keep the catalog's default and name only catalog models, else AGENT_ENVIRONMENT_MODELS_INVALID. enabledProviders filters by provider instead, Devin's one filter type at a time: the workspace offers every catalog model whose id starts with \u003cprovider\u003e/ for a listed provider, one added to the catalog later included, plus the catalog's default; it lists at least one of the environment's providers, and a write naming enabledModels or allowAllModels true too, an empty list or another provider is AGENT_ENVIRONMENT_MODELS_INVALID; a later enabledModels write returns to the by-model list. Every model field is AGENT_ENVIRONMENT_MODELS_INVALID on the workspace's own key. A session, message or automation naming a turned-off model is then refused with AGENT_SESSION_MODEL_NOT_OFFERED, and a session or automation already on one runs the workspace default from its next turn (the catalog's default when the workspace default is off too). The network tier and hosts apply from each session's next turn; the default model and the default template apply to sessions created afterwards; allowAllModels, enabledModels and enabledProviders apply to new sessions, messages and automation saves at once and to a running session from its next turn; the spend cap applies within 20 seconds. idleTimeoutMinutes (Enterprise only, else PLAN_FEATURE_REQUIRED) sets how long the sandbox of a session a person started stays up after its turn ends or its last editor disconnects, 5 to 120 (else AGENT_ENVIRONMENT_IDLE_TIMEOUT_INVALID), from the next close on.",
     "inputSchema": {
@@ -16150,7 +16203,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Update agent session"
     },
     "description": "Change a cloud coding-agent session's settings after create, as Devin's session settings do: today its own gh binding, agentConfig.githubCli. Only a workspace admin changes it, in either direction (else AGENT_SESSION_GITHUB_CLI_LOCKED, reason admin_required); a call that keeps the stored binding is never refused. false turns gh off for the session, true turns it on against an inherited off, which nobody may while the workspace's gh off is mandatory (reason mandatory), and null or resetGithubCli: true returns it to inheriting. An off refuses the session's next gh call, and its child sessions'; gh returns from its next turn. A child's own true never turns gh on. Refused on an archived session.",
     "inputSchema": {
@@ -16815,7 +16869,8 @@
       "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Update agent skill"
     },
     "description": "Change a workspace skill (workspace admins only); omitted fields keep their value. Pass ifVersion to refuse the write if someone changed it since you read it. Sessions use the new version from their next turn.",
     "inputSchema": {
@@ -16952,7 +17007,8 @@
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": true,
-      "readOnlyHint": false
+      "readOnlyHint": false,
+      "title": "Upload agent attachment"
     },
     "description": "Upload a file (a screenshot, log, dataset) for a cloud coding agent: pass its name and its bytes as standard base64, at most 1 MiB decoded (use REST POST /v1/agent-attachments for up to 25 MiB). Returns an unattached attachment; pass its id in attachmentIds to create_agent_session or send_agent_session_message within 24 hours. The type is detected from the bytes.",
     "inputSchema": {
@@ -17034,7 +17090,8 @@
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
-      "readOnlyHint": true
+      "readOnlyHint": true,
+      "title": "Wait for agent sessions"
     },
     "description": "Block until cloud coding-agent sessions settle, instead of polling get_agent_session in a loop. ids: 1-20 sessions. until: all (default) returns when every session has left state working, any when the first does. timeoutSeconds: 1-25 (default 25). Returns each session's id, state and outcome, the ids that settled, and timedOut. When timedOut is true the sessions are still working: call again.",
     "inputSchema": {

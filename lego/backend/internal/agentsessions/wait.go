@@ -249,7 +249,8 @@ func (s *Service) attachOutcomeDetail(ctx context.Context, sessions []WaitSessio
 
 func (s *Service) registerWaitMCP(server *mcp.Server) {
 	mcputil.AddTool(server, &mcp.Tool{
-		Name: "wait_agent_sessions",
+		Name:  "wait_agent_sessions",
+		Title: "Wait for agent sessions",
 		Description: "Block until cloud coding-agent sessions settle, instead of polling get_agent_session in a loop. " +
 			"ids: 1-20 sessions. until: all (default) returns when every session has left state working, any when the first does. " +
 			"timeoutSeconds: 1-25 (default 25). Returns each session's id, state and outcome, the ids that settled, and timedOut. " +
