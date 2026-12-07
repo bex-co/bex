@@ -799,6 +799,9 @@ type keyGetter interface {
 
 // boundKey reads one key back from the registry (secret omitted).
 func (s *Service) boundKey(ctx context.Context, id string) (APIKey, error) {
+	if !validHydraClientID(id) {
+		return APIKey{}, core.ErrNotFound
+	}
 	if getter, ok := s.APIKeys.(keyGetter); ok {
 		return getter.Get(ctx, id)
 	}
@@ -1099,6 +1102,14 @@ func nextLink(values []string) string {
 	return ""
 }
 
+// validHydraClientID rejects empty and dot path segments ("", ".", "..") that
+// url.PathEscape leaves unescaped and would otherwise address Hydra's
+// collection (/admin/clients) or parent (/admin) endpoints instead of a single
+// client resource.
+func validHydraClientID(id string) bool {
+	return id != "" && id != "." && id != ".."
+}
+
 // hydraClientPath builds the Hydra admin path for one client id. The id is
 // caller-supplied (path value / GraphQL input / MCP tool arg), so it MUST be
 // path-escaped: a raw "/admin/clients/"+id concatenation lets '/', '?', and
@@ -1113,6 +1124,9 @@ func hydraClientPath(id string) string { return "/admin/clients/" + url.PathEsca
 // from an absent one, so no verb can list away, revoke, stamp, or resolve a
 // client bex didn't mint.
 func (h *hydraAPIKeys) getAPIKey(ctx context.Context, id string) (hydraClient, error) {
+	if !validHydraClientID(id) {
+		return hydraClient{}, core.ErrNotFound
+	}
 	var c hydraClient
 	if err := h.do(ctx, http.MethodGet, hydraClientPath(id), nil, http.StatusOK, &c); err != nil {
 		return hydraClient{}, err
@@ -1124,6 +1138,9 @@ func (h *hydraAPIKeys) getAPIKey(ctx context.Context, id string) (hydraClient, e
 }
 
 func (h *hydraAPIKeys) Delete(ctx context.Context, id string) error {
+	if !validHydraClientID(id) {
+		return core.ErrNotFound
+	}
 	// Only bex-minted keys are revocable here — deleting a platform client (e.g.
 	// bex-bootstrap) through this endpoint would brick its owner.
 	if _, err := h.getAPIKey(ctx, id); err != nil {
