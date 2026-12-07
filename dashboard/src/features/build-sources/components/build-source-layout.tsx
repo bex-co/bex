@@ -105,10 +105,16 @@ export function BuildSourceLayout({
     : (buildSource.image?.imageUrl ?? "");
 
   const basePath = `/build-sources/${buildSource.id}`;
+  const matchesTab = (segment: string) =>
+    pathname === `${basePath}/${segment}` ||
+    pathname.startsWith(`${basePath}/${segment}/`);
   const isBuildsTab =
     pathname === basePath ||
     pathname === `${basePath}/` ||
-    pathname.startsWith(`${basePath}/builds/`);
+    matchesTab("builds");
+  const isServicesTab = matchesTab("services");
+  const isEnvironmentTab = matchesTab("environment");
+  const isSettingsTab = matchesTab("settings");
 
   const contextValue = {
     buildSource,
@@ -227,6 +233,7 @@ export function BuildSourceLayout({
               <DetailTabLink
                 to="/build-sources/$buildSourceId/services"
                 buildSourceId={buildSource.id}
+                active={isServicesTab}
               >
                 <span>{t("buildSources.tabServices")}</span>
                 <Badge
@@ -240,6 +247,7 @@ export function BuildSourceLayout({
                 <DetailTabLink
                   to="/build-sources/$buildSourceId/environment"
                   buildSourceId={buildSource.id}
+                  active={isEnvironmentTab}
                 >
                   {t("buildSources.tabEnvironment")}
                 </DetailTabLink>
@@ -247,6 +255,7 @@ export function BuildSourceLayout({
               <DetailTabLink
                 to="/build-sources/$buildSourceId/settings"
                 buildSourceId={buildSource.id}
+                active={isSettingsTab}
               >
                 {t("buildSources.tabSettings")}
               </DetailTabLink>
@@ -270,6 +279,12 @@ export function BuildSourceLayout({
   );
 }
 
+const DETAIL_TAB_CLASS =
+  "-mb-px inline-flex shrink-0 items-center border-b-2 px-1 py-2.5 text-sm font-medium transition-colors";
+const ACTIVE_DETAIL_TAB_CLASS = "border-primary text-foreground";
+const INACTIVE_DETAIL_TAB_CLASS =
+  "border-transparent text-muted-foreground hover:text-foreground";
+
 function DetailTabLink({
   to,
   buildSourceId,
@@ -282,7 +297,7 @@ function DetailTabLink({
     | "/build-sources/$buildSourceId/environment"
     | "/build-sources/$buildSourceId/settings";
   buildSourceId: string;
-  active?: boolean;
+  active: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -290,13 +305,11 @@ function DetailTabLink({
       to={to}
       params={{ buildSourceId }}
       activeOptions={{ exact: to === "/build-sources/$buildSourceId" }}
+      aria-current={active ? "page" : undefined}
       className={cn(
-        "text-muted-foreground hover:text-foreground -mb-px inline-flex shrink-0 items-center border-b-2 border-transparent px-1 py-2.5 text-sm font-medium transition-colors",
-        active && "border-primary text-foreground",
+        DETAIL_TAB_CLASS,
+        active ? ACTIVE_DETAIL_TAB_CLASS : INACTIVE_DETAIL_TAB_CLASS,
       )}
-      activeProps={{
-        className: "border-primary text-foreground",
-      }}
     >
       {children}
     </Link>

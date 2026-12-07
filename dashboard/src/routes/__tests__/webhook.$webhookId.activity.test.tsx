@@ -87,6 +87,23 @@ async function open(url: string) {
   return router;
 }
 
+function expectTabState(tab: HTMLElement, active: boolean) {
+  const tokens = tab.className.split(/\s+/).filter(Boolean);
+  if (active) {
+    expect(tab).toHaveAttribute("aria-current", "page");
+    expect(tab).toHaveClass("border-primary", "text-foreground");
+    expect(tab).not.toHaveClass("border-transparent");
+    expect(tab).not.toHaveClass("text-muted-foreground");
+    expect(tokens.filter((t) => t === "border-primary")).toHaveLength(1);
+    expect(tokens.filter((t) => t === "text-foreground")).toHaveLength(1);
+  } else {
+    expect(tab).not.toHaveAttribute("aria-current");
+    expect(tab).toHaveClass("border-transparent", "text-muted-foreground");
+    expect(tab).not.toHaveClass("border-primary");
+    expect(tab).not.toHaveClass("text-foreground");
+  }
+}
+
 describe("a webhook's Activity at Render's path (w3/m707)", () => {
   it.each(["/webhook/whk-1/activity", "/webhook/whk-1"])(
     "opens Activity at %s, its tab selected and linking Render's path",
@@ -96,11 +113,9 @@ describe("a webhook's Activity at Render's path (w3/m707)", () => {
       expect(await screen.findByText("deliveries of whk-1")).toBeVisible();
       const activity = screen.getByRole("link", { name: "Activity" });
       expect(activity).toHaveAttribute("href", "/webhook/whk-1/activity");
-      expect(activity).toHaveAttribute("aria-current", "page");
-      expect(activity).toHaveClass("border-primary");
+      expectTabState(activity, true);
       const settings = screen.getByRole("link", { name: "Settings" });
-      expect(settings).not.toHaveAttribute("aria-current");
-      expect(settings).not.toHaveClass("border-primary");
+      expectTabState(settings, false);
       expect(router.state.location.pathname).toBe(url);
     },
   );
@@ -110,11 +125,8 @@ describe("a webhook's Activity at Render's path (w3/m707)", () => {
 
     expect(await screen.findByText("settings tab")).toBeVisible();
     const activity = screen.getByRole("link", { name: "Activity" });
-    expect(activity).not.toHaveAttribute("aria-current");
-    expect(activity).not.toHaveClass("border-primary");
-    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expectTabState(activity, false);
+    expectTabState(settings, true);
   });
 });

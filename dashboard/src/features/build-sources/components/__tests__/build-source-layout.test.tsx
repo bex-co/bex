@@ -93,7 +93,10 @@ const IMAGE_SOURCE: BuildSourceView = {
   cursor: "bds-img-1",
 };
 
-function renderLayout(buildSourceId: string) {
+function renderLayout(
+  buildSourceId: string,
+  initialPath = `/build-sources/${buildSourceId}`,
+) {
   const rootRoute = createRootRoute();
   const detailRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -119,6 +122,13 @@ function renderLayout(buildSourceId: string) {
       }),
       createRoute({
         getParentRoute: () => detailRoute,
+        path: "/builds/$buildId",
+        component: () => (
+          <div data-testid="outlet-build-detail">Build Detail Outlet</div>
+        ),
+      }),
+      createRoute({
+        getParentRoute: () => detailRoute,
         path: "/services",
         component: () => null,
       }),
@@ -137,7 +147,7 @@ function renderLayout(buildSourceId: string) {
   const router = createRouter({
     routeTree: rootRoute.addChildren(routes),
     history: createMemoryHistory({
-      initialEntries: [`/build-sources/${buildSourceId}`],
+      initialEntries: [initialPath],
     }),
     context: { client: {} as never, session: null },
   });
@@ -269,6 +279,70 @@ describe("BuildSourceLayout (w2/m614/t001)", () => {
     expect(screen.getByText(/could not be loaded\./)).toBeInTheDocument();
     expect(screen.queryByText("Page not found")).toBeNull();
   });
+
+  it.each([
+    { path: `/build-sources/${GIT_SOURCE.id}`, activeTab: "Builds" },
+    {
+      path: `/build-sources/${GIT_SOURCE.id}/builds/bld-1`,
+      activeTab: "Builds",
+    },
+    {
+      path: `/build-sources/${GIT_SOURCE.id}/services`,
+      activeTab: "Services",
+    },
+    {
+      path: `/build-sources/${GIT_SOURCE.id}/environment`,
+      activeTab: "Environment",
+    },
+    {
+      path: `/build-sources/${GIT_SOURCE.id}/settings`,
+      activeTab: "Settings",
+    },
+  ])(
+    "applies mutually exclusive active and inactive tab classes on $path (w3-routine/205)",
+    async ({ path, activeTab }) => {
+      sourceState.buildSource = GIT_SOURCE;
+      renderLayout(GIT_SOURCE.id, path);
+
+      await screen.findByRole("heading", { name: "shared-backend" });
+      const tabs: Array<{ name: string; link: HTMLElement }> = [
+        { name: "Builds", link: screen.getByRole("link", { name: "Builds" }) },
+        {
+          name: "Services",
+          link: screen.getByRole("link", { name: /Services/ }),
+        },
+        {
+          name: "Environment",
+          link: screen.getByRole("link", { name: "Environment" }),
+        },
+        {
+          name: "Settings",
+          link: screen.getByRole("link", { name: "Settings" }),
+        },
+      ];
+
+      for (const { name, link } of tabs) {
+        const tokens = link.className.split(/\s+/).filter(Boolean);
+        if (name === activeTab) {
+          expect(link).toHaveAttribute("aria-current", "page");
+          expect(link).toHaveClass("border-primary", "text-foreground");
+          expect(link).not.toHaveClass("border-transparent");
+          expect(link).not.toHaveClass("text-muted-foreground");
+          expect(tokens.filter((t) => t === "border-primary")).toHaveLength(1);
+          expect(tokens.filter((t) => t === "text-foreground")).toHaveLength(1);
+        } else {
+          expect(link).not.toHaveAttribute("aria-current");
+          expect(link).toHaveClass(
+            "border-transparent",
+            "text-muted-foreground",
+            "hover:text-foreground",
+          );
+          expect(link).not.toHaveClass("border-primary");
+          expect(link).not.toHaveClass("text-foreground");
+        }
+      }
+    },
+  );
 
   it("pending skeleton declares all regions in ROUTE_SKELETON_MANIFEST", () => {
     const { container } = render(<BuildSourceDetailRouteSkeleton />);

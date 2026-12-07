@@ -103,8 +103,22 @@ function WebhookDetailShell() {
     detail.endpoint?.ownerId,
   );
   const endpoint = adopting ? null : detail.endpoint;
-  const atBareUrl = Boolean(
-    useMatchRoute()({ to: "/webhook/$webhookId", params: { webhookId } }),
+  const matchRoute = useMatchRoute();
+  const isActivityTab =
+    Boolean(matchRoute({ to: "/webhook/$webhookId", params: { webhookId } })) ||
+    Boolean(
+      matchRoute({
+        to: "/webhook/$webhookId/activity",
+        params: { webhookId },
+        fuzzy: true,
+      }),
+    );
+  const isSettingsTab = Boolean(
+    matchRoute({
+      to: "/webhook/$webhookId/settings",
+      params: { webhookId },
+      fuzzy: true,
+    }),
   );
   const creator = useWorkspaceSubject(endpoint?.createdBy ?? "");
 
@@ -149,11 +163,15 @@ function WebhookDetailShell() {
             <TabLink
               to="/webhook/$webhookId/activity"
               webhookId={webhookId}
-              alsoActive={atBareUrl}
+              active={isActivityTab}
             >
               {t("webhooks.tabActivity")}
             </TabLink>
-            <TabLink to="/webhook/$webhookId/settings" webhookId={webhookId}>
+            <TabLink
+              to="/webhook/$webhookId/settings"
+              webhookId={webhookId}
+              active={isSettingsTab}
+            >
               {t("webhooks.tabSettings")}
             </TabLink>
           </nav>
@@ -172,29 +190,27 @@ function WebhookDetailShell() {
   );
 }
 
-const TAB_CLASS =
-  "text-muted-foreground -mb-px border-b-2 border-transparent px-1 py-2 text-sm font-medium";
+const TAB_CLASS = "-mb-px border-b-2 px-1 py-2 text-sm font-medium";
 const ACTIVE_TAB_CLASS = "border-primary text-foreground";
+const INACTIVE_TAB_CLASS = "border-transparent text-muted-foreground";
 
 function TabLink({
   to,
   webhookId,
-  alsoActive = false,
+  active,
   children,
 }: {
-  to: string;
+  to: "/webhook/$webhookId/activity" | "/webhook/$webhookId/settings";
   webhookId: string;
-  /** Selected on another URL too, beside the router's own match. */
-  alsoActive?: boolean;
+  active: boolean;
   children: React.ReactNode;
 }) {
   return (
     <Link
       to={to}
       params={{ webhookId }}
-      className={cn(TAB_CLASS, alsoActive && ACTIVE_TAB_CLASS)}
-      aria-current={alsoActive ? "page" : undefined}
-      activeProps={{ className: ACTIVE_TAB_CLASS }}
+      className={cn(TAB_CLASS, active ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS)}
+      aria-current={active ? "page" : undefined}
     >
       {children}
     </Link>
