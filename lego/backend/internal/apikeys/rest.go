@@ -51,10 +51,19 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// key in the workspace (w9/m539).
 	mux.HandleFunc("GET /v1/api-keys", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		// Authorize before judging the flag (w36/m836 t004): a caller who
+		// may not list is refused 403 even when allMembers is malformed —
+		// never 400. Check relOwnKeys directly on parse failure so an
+		// authorized caller gets 400 without hitting Hydra or Postgres just
+		// to discard the list.
 		allMembers := false
 		if raw := q.Get("allMembers"); raw != "" {
 			var err error
 			if allMembers, err = strconv.ParseBool(raw); err != nil {
+				if authErr := s.AuthorizeAs(core.WithWorkspace(r.Context(), q.Get("ownerId")), "apikeys.ListAPIKeys", relOwnKeys); authErr != nil {
+					core.WriteErr(w, authErr)
+					return
+				}
 				core.WriteErr(w, fmt.Errorf("%w: allMembers must be true or false", core.ErrBadRequest))
 				return
 			}
