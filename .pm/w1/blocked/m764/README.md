@@ -88,7 +88,7 @@ w1/176 offered a user decision: give every project-only resource an environment,
 - **Adding a resource through a project's membership writes is refused unless it is already in one of the project's environments.**
   - Render has no project membership write. A resource joins a project by joining one of its environments: its dashboard's Move picks a project's environment, and its API has `POST /v1/environments/{id}/resources`.
   - The refusal names that route. So the caller picks the environment, and with it the resource's protection, isolation and inbound IP rules.
-  - Not taken: placing the resource in the project's first environment. That is filed as the looser variant, [w1/236](../../236.md).
+  - Not taken: placing the resource in the project's first environment. That is filed as the looser variant, [w1/236](../../done/236.md).
 - **Production's existing project-only resources go to the first environment of their project, oldest first, that is not protected, isolated or IP-restricted. With none, they leave the project.**
   - Joining such an environment changes neither who may change the resource nor how it is reached. Its pods take the environment's label in place, without a restart (t004 confirms this for each kind).
   - A protected, isolated or IP-restricted environment would change one of those without its owner's say. So a resource whose project has only such environments, or none, is ungrouped instead, which changes nothing about how it runs.
