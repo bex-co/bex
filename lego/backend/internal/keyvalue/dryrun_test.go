@@ -27,12 +27,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -309,4 +314,252 @@ func TestMCPDryRunUpdateKeyValuePlan(t *testing.T) {
 	if cr.Spec.Plan != "free" {
 		t.Fatalf("dry-run must not modify CR, got plan=%q", cr.Spec.Plan)
 	}
+}
+
+// TestOmittedPlanAndOptionsDefaultsAcrossSurfaces pins w34-routine/037:
+// omitting plan, maxmemoryPolicy, or persistenceMode on Key Value create must
+// apply the CRD defaults (free, allkeys-lru, journal-snapshot on paid plans /
+// off on in-memory free plans) across REST, GraphQL, and MCP for both dryRun
+// previews and real creates, enforce FREE_INSTANCE_LIMIT under the tenant
+// free-slot lock when a free store exists, keep kvView untouched for legacy
+// pre-default CRs, and defend against empty spec.plan in CreateResource.
+func TestOmittedPlanAndOptionsDefaultsAcrossSurfaces(t *testing.T) {
+	t.Run("paid dryRun and real create default maxmemoryPolicy and persistenceMode across surfaces", func(t *testing.T) {
+		svc, cl := newService()
+
+		for _, path := range []string{"/v1/key-value?dryRun=true", "/v1/redis?dryRun=true"} {
+			rec := serveREST(svc, http.MethodPost, path, `{"name":"rest-paid-dry","plan":"starter"}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("POST %s => %d: %s", path, rec.Code, rec.Body.String())
+			}
+			var got renderKeyValue
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Plan != "starter" || got.Options.MaxmemoryPolicy != "allkeys_lru" || got.Options.PersistenceMode != "journal_snapshot" {
+				t.Fatalf("POST %s preview = %+v, want starter with options {allkeys_lru, journal_snapshot}", path, got)
+			}
+		}
+
+		schema, err := kvGQLSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			RequestString: `mutation { createKeyValue(name:"gql-paid-dry", plan:"starter", dryRun:true) { id name plan maxmemoryPolicy persistenceMode } }`,
+			Context:       context.Background(),
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL paid dryRun errors: %v", res.Errors)
+		}
+		gqlBody := res.Data.(map[string]any)["createKeyValue"].(map[string]any)
+		if gqlBody["plan"] != "starter" || gqlBody["maxmemoryPolicy"] != "allkeys_lru" || gqlBody["persistenceMode"] != "journal_snapshot" {
+			t.Fatalf("GraphQL paid dryRun = %+v, want starter / allkeys_lru / journal_snapshot", gqlBody)
+		}
+
+		call, cleanup := kvMCPClient(t, svc)
+		defer cleanup()
+		mcpBody := call("create_key_value", map[string]any{"name": "mcp-paid-dry", "plan": "starter", "dryRun": true})
+		opts, _ := mcpBody["options"].(map[string]any)
+		if mcpBody["plan"] != "starter" || opts["maxmemoryPolicy"] != "allkeys_lru" || opts["persistenceMode"] != "journal_snapshot" {
+			t.Fatalf("MCP paid dryRun = %+v, want starter with options {allkeys_lru, journal_snapshot}", mcpBody)
+		}
+
+		if n := countKeyValues(t, cl); n != 0 {
+			t.Fatalf("dryRun must create 0 KeyValues, got %d", n)
+		}
+
+		// Real paid create writes the same defaults to the CR spec.
+		created, err := svc.CreateKeyValue(context.Background(), CreateKeyValueRequest{Name: "paid-real", Plan: "starter"})
+		if err != nil {
+			t.Fatalf("real paid create: %v", err)
+		}
+		if created.MaxmemoryPolicy != "allkeys_lru" || created.PersistenceMode != "journal_snapshot" {
+			t.Fatalf("real paid view = %+v, want allkeys_lru / journal_snapshot", created)
+		}
+		cr := getKeyValueCR(t, cl, created.ID)
+		if cr.Spec.MaxmemoryPolicy != "allkeys-lru" || cr.Spec.PersistenceMode != "journal-snapshot" {
+			t.Fatalf("real paid spec = %+v, want allkeys-lru / journal-snapshot", cr.Spec)
+		}
+	})
+
+	t.Run("omitted plan dryRun and real create default to free, allkeys_lru, and off across surfaces", func(t *testing.T) {
+		svc, cl := newService()
+
+		rec := serveREST(svc, http.MethodPost, "/v1/key-value?dryRun=true", `{"name":"rest-noplan-dry"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST dryRun => %d: %s", rec.Code, rec.Body.String())
+		}
+		var restBody renderKeyValue
+		if err := json.Unmarshal(rec.Body.Bytes(), &restBody); err != nil {
+			t.Fatal(err)
+		}
+		if restBody.Plan != core.FreePlanID || restBody.Options.MaxmemoryPolicy != "allkeys_lru" || restBody.Options.PersistenceMode != "off" {
+			t.Fatalf("REST noplan dryRun = %+v, want free with options {allkeys_lru, off}", restBody)
+		}
+
+		schema, err := kvGQLSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			RequestString: `mutation { createKeyValue(name:"gql-noplan-dry", dryRun:true) { id name plan maxmemoryPolicy persistenceMode } }`,
+			Context:       context.Background(),
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL noplan dryRun errors: %v", res.Errors)
+		}
+		gqlBody := res.Data.(map[string]any)["createKeyValue"].(map[string]any)
+		if gqlBody["plan"] != core.FreePlanID || gqlBody["maxmemoryPolicy"] != "allkeys_lru" || gqlBody["persistenceMode"] != "off" {
+			t.Fatalf("GraphQL noplan dryRun = %+v, want free / allkeys_lru / off", gqlBody)
+		}
+
+		call, cleanup := kvMCPClient(t, svc)
+		defer cleanup()
+		mcpBody := call("create_key_value", map[string]any{"name": "mcp-noplan-dry", "dryRun": true})
+		opts, _ := mcpBody["options"].(map[string]any)
+		if mcpBody["plan"] != core.FreePlanID || opts["maxmemoryPolicy"] != "allkeys_lru" || opts["persistenceMode"] != "off" {
+			t.Fatalf("MCP noplan dryRun = %+v, want free with options {allkeys_lru, off}", mcpBody)
+		}
+
+		if n := countKeyValues(t, cl); n != 0 {
+			t.Fatalf("dryRun must create 0 KeyValues, got %d", n)
+		}
+
+		created, err := svc.CreateKeyValue(context.Background(), CreateKeyValueRequest{Name: "noplan-real"})
+		if err != nil {
+			t.Fatalf("real noplan create: %v", err)
+		}
+		cr := getKeyValueCR(t, cl, created.ID)
+		if cr.Spec.Plan != core.FreePlanID || cr.Spec.MaxmemoryPolicy != "allkeys-lru" || cr.Spec.PersistenceMode != "off" {
+			t.Fatalf("real noplan spec = %+v, want free / allkeys-lru / off", cr.Spec)
+		}
+	})
+
+	t.Run("legacy pre-default CR preserves empty spec fields in kvView", func(t *testing.T) {
+		legacy := &appv1alpha1.KeyValue{
+			ObjectMeta: metav1.ObjectMeta{Name: "red-legacy", Namespace: "default"},
+			Spec:       appv1alpha1.KeyValueSpec{Name: "legacy", Plan: "starter"},
+		}
+		v := kvView(legacy)
+		if v.MaxmemoryPolicy != "" || v.PersistenceMode != "" {
+			t.Fatalf("legacy kvView = %q/%q, want empty strings preserved", v.MaxmemoryPolicy, v.PersistenceMode)
+		}
+	})
+
+	t.Run("omitted plan refuses second free across REST, GraphQL, and MCP", func(t *testing.T) {
+		svc, cl := newService()
+		seedFreeKeyValue(t, svc, "red-holder")
+
+		for _, tc := range []struct {
+			name string
+			path string
+			body string
+		}{
+			{"REST key-value dryRun", "/v1/key-value?dryRun=true", `{"name":"rest-noplan-dry"}`},
+			{"REST key-value real", "/v1/key-value", `{"name":"rest-noplan-real"}`},
+			{"REST redis dryRun", "/v1/redis?dryRun=true", `{"name":"redis-noplan-dry"}`},
+		} {
+			rec := serveREST(svc, http.MethodPost, tc.path, tc.body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), core.FreeInstanceLimitCode) {
+				t.Fatalf("%s => %d %s, want 400 %s", tc.name, rec.Code, rec.Body.String(), core.FreeInstanceLimitCode)
+			}
+		}
+
+		schema, err := kvGQLSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []string{
+			`mutation { createKeyValue(name:"gql-noplan-dry", dryRun:true) { id plan } }`,
+			`mutation { createKeyValue(name:"gql-noplan-real") { id plan } }`,
+		} {
+			res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: context.Background()})
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "already has a free Key Value store") {
+				t.Fatalf("GraphQL %s => errors=%v, want FREE_INSTANCE_LIMIT", q, res.Errors)
+			}
+		}
+
+		cs := kvMCPSession(t, svc)
+		defer func() { _ = cs.Close() }()
+		for _, dryRun := range []bool{true, false} {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+				Name:      "create_key_value",
+				Arguments: map[string]any{"name": "mcp-noplan-blocked", "dryRun": dryRun},
+			})
+			if err != nil || !res.IsError {
+				t.Fatalf("MCP dryRun=%v => err=%v isError=%v, want error", dryRun, err, res != nil && res.IsError)
+			}
+			if got := rendertest.MCPText(t, res); !strings.Contains(got, core.FreeInstanceLimitCode) {
+				t.Fatalf("MCP dryRun=%v refusal = %q, want %s", dryRun, got, core.FreeInstanceLimitCode)
+			}
+		}
+
+		if n := countKeyValues(t, cl); n != 1 {
+			t.Fatalf("refused creates must leave only the holder, got %d KeyValues", n)
+		}
+	})
+
+	t.Run("omitted plan acquires tenant free-slot lock and serializes concurrent creates", func(t *testing.T) {
+		svc, _ := newService()
+		var locks atomic.Int32
+		baseLock := kvMutexLock()
+		svc.Workspace = &kvLockingWorkspace{
+			fakeWorkspace: fakeWorkspace{"user-a": "tea-a"},
+			lock: func(ctx context.Context, tenantID string, fn func() error) error {
+				locks.Add(1)
+				return baseLock(ctx, tenantID, fn)
+			},
+		}
+		var wg sync.WaitGroup
+		errs := make([]error, 4)
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, errs[i] = svc.CreateKeyValue(ctxAs("user-a"), CreateKeyValueRequest{Name: "noplan-race-" + string(rune('a'+i))})
+			}()
+		}
+		wg.Wait()
+		if locks.Load() == 0 {
+			t.Fatalf("omitted-plan create did not acquire tenant free-slot lock")
+		}
+		admitted := 0
+		for _, err := range errs {
+			if err == nil {
+				admitted++
+			} else if errorCode(err) != core.FreeInstanceLimitCode {
+				t.Fatalf("unexpected error = %v, want nil or %s", err, core.FreeInstanceLimitCode)
+			}
+		}
+		if admitted != 1 {
+			t.Fatalf("concurrent omitted-plan creates admitted %d, want 1 (errs=%v)", admitted, errs)
+		}
+	})
+
+	t.Run("CreateResource defaults empty plan and enforces free limit", func(t *testing.T) {
+		svc, cl := newService()
+		first := &appv1alpha1.KeyValue{
+			ObjectMeta: metav1.ObjectMeta{Name: "red-first-empty", Namespace: "default"},
+			Spec:       appv1alpha1.KeyValueSpec{Name: "first-empty"},
+		}
+		if err := CreateResource(context.Background(), svc.Base, "", first); err != nil {
+			t.Fatalf("first CreateResource with empty plan => %v, want admitted", err)
+		}
+		if first.Spec.Plan != core.FreePlanID {
+			t.Fatalf("first.Spec.Plan = %q, want %q", first.Spec.Plan, core.FreePlanID)
+		}
+		second := &appv1alpha1.KeyValue{
+			ObjectMeta: metav1.ObjectMeta{Name: "red-second-empty", Namespace: "default"},
+			Spec:       appv1alpha1.KeyValueSpec{Name: "second-empty"},
+		}
+		if err := CreateResource(context.Background(), svc.Base, "", second); errorCode(err) != core.FreeInstanceLimitCode {
+			t.Fatalf("second CreateResource with empty plan => %v, want %s", err, core.FreeInstanceLimitCode)
+		}
+		if n := countKeyValues(t, cl); n != 1 {
+			t.Fatalf("keyvalues = %d, want 1", n)
+		}
+	})
 }

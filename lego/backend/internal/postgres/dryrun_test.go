@@ -27,12 +27,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -321,4 +326,168 @@ func TestCreatePostgresAnswersTheMajorItWillRun(t *testing.T) {
 	if got := call("create_postgres", map[string]any{"name": "mcp-sixteen", "plan": "basic-256mb", "version": "16"}); got["version"] != "16" {
 		t.Fatalf("MCP create naming 16 answered version %v", got["version"])
 	}
+}
+
+// TestOmittedPlanDefaultsToFreeAndEnforcesFreeLimitAcrossSurfaces pins
+// w34-routine/037: omitting plan on Postgres create must resolve to "free"
+// across REST, GraphQL, and MCP on dryRun and real creates alike, acquire the
+// tenant free-slot lock, enforce FREE_INSTANCE_LIMIT when a free database is
+// held, and defend against empty spec.plan in CreateResource.
+func TestOmittedPlanDefaultsToFreeAndEnforcesFreeLimitAcrossSurfaces(t *testing.T) {
+	t.Run("dryRun preview resolves omitted plan to free across surfaces", func(t *testing.T) {
+		svc, cl := pgGQLNewService()
+
+		rec := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"rest-noplan"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST dryRun => %d: %s", rec.Code, rec.Body.String())
+		}
+		var restBody map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &restBody); err != nil {
+			t.Fatal(err)
+		}
+		if restBody["plan"] != core.FreePlanID {
+			t.Fatalf("REST dryRun plan = %v, want %q", restBody["plan"], core.FreePlanID)
+		}
+
+		schema, err := pgGQLSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			RequestString: `mutation { createDatabase(name:"gql-noplan", dryRun:true) { id name plan } }`,
+			Context:       context.Background(),
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL dryRun errors: %v", res.Errors)
+		}
+		gqlBody := res.Data.(map[string]any)["createDatabase"].(map[string]any)
+		if gqlBody["plan"] != core.FreePlanID {
+			t.Fatalf("GraphQL dryRun plan = %v, want %q", gqlBody["plan"], core.FreePlanID)
+		}
+
+		call, cleanup := pgMCPClient(t, svc)
+		defer cleanup()
+		mcpBody := call("create_postgres", map[string]any{"name": "mcp-noplan", "dryRun": true})
+		if mcpBody["plan"] != core.FreePlanID {
+			t.Fatalf("MCP dryRun plan = %v, want %q", mcpBody["plan"], core.FreePlanID)
+		}
+
+		if n := countDatabases(t, cl); n != 0 {
+			t.Fatalf("dryRun must create 0 Databases, got %d", n)
+		}
+	})
+
+	t.Run("omitted plan refuses second free across REST, GraphQL, and MCP", func(t *testing.T) {
+		svc, cl := pgGQLNewService()
+		seedDatabase(t, cl, "dpg-holder")
+
+		for _, tc := range []struct {
+			name string
+			path string
+			body string
+		}{
+			{"REST dryRun query", "/v1/postgres?dryRun=true", `{"name":"rest-noplan-dry"}`},
+			{"REST real", "/v1/postgres", `{"name":"rest-noplan-real"}`},
+		} {
+			rec := serveREST(svc, http.MethodPost, tc.path, tc.body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), core.FreeInstanceLimitCode) {
+				t.Fatalf("%s => %d %s, want 400 %s", tc.name, rec.Code, rec.Body.String(), core.FreeInstanceLimitCode)
+			}
+		}
+
+		schema, err := pgGQLSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []string{
+			`mutation { createDatabase(name:"gql-noplan-dry", dryRun:true) { id plan } }`,
+			`mutation { createDatabase(name:"gql-noplan-real") { id plan } }`,
+		} {
+			res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: context.Background()})
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "already has a free Postgres database") {
+				t.Fatalf("GraphQL %s => errors=%v, want FREE_INSTANCE_LIMIT", q, res.Errors)
+			}
+		}
+
+		cs, cleanup := pgMCPSession(t, svc)
+		defer cleanup()
+		for _, dryRun := range []bool{true, false} {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+				Name:      "create_postgres",
+				Arguments: map[string]any{"name": "mcp-noplan-blocked", "dryRun": dryRun},
+			})
+			if err != nil || !res.IsError {
+				t.Fatalf("MCP dryRun=%v => err=%v isError=%v, want error", dryRun, err, res != nil && res.IsError)
+			}
+			if got := rendertest.MCPText(t, res); !strings.Contains(got, core.FreeInstanceLimitCode) {
+				t.Fatalf("MCP dryRun=%v refusal = %q, want %s", dryRun, got, core.FreeInstanceLimitCode)
+			}
+		}
+
+		if n := countDatabases(t, cl); n != 1 {
+			t.Fatalf("refused creates must leave only the holder, got %d Databases", n)
+		}
+	})
+
+	t.Run("omitted plan acquires tenant free-slot lock and serializes concurrent creates", func(t *testing.T) {
+		svc, _ := newService()
+		var locks atomic.Int32
+		baseLock := mutexLock()
+		svc.Workspace = &lockingWorkspace{
+			fakeWorkspace: fakeWorkspace{"user-a": "tea-a"},
+			lock: func(ctx context.Context, tenantID string, fn func() error) error {
+				locks.Add(1)
+				return baseLock(ctx, tenantID, fn)
+			},
+		}
+		var wg sync.WaitGroup
+		errs := make([]error, 4)
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, errs[i] = svc.CreatePostgres(ctxAs("user-a"), CreatePostgresRequest{Name: "noplan-race-" + string(rune('a'+i))})
+			}()
+		}
+		wg.Wait()
+		if locks.Load() == 0 {
+			t.Fatalf("omitted-plan create did not acquire tenant free-slot lock")
+		}
+		admitted := 0
+		for _, err := range errs {
+			if err == nil {
+				admitted++
+			} else if errorCode(err) != core.FreeInstanceLimitCode {
+				t.Fatalf("unexpected error = %v, want nil or %s", err, core.FreeInstanceLimitCode)
+			}
+		}
+		if admitted != 1 {
+			t.Fatalf("concurrent omitted-plan creates admitted %d, want 1 (errs=%v)", admitted, errs)
+		}
+	})
+
+	t.Run("CreateResource defaults empty plan and enforces free limit", func(t *testing.T) {
+		svc, cl := newService()
+		first := &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: "dpg-first-empty", Namespace: "default"},
+			Spec:       appv1alpha1.DatabaseSpec{Name: "first-empty"},
+		}
+		if err := CreateResource(context.Background(), svc.Base, "", first); err != nil {
+			t.Fatalf("first CreateResource with empty plan => %v, want admitted", err)
+		}
+		if first.Spec.Plan != core.FreePlanID {
+			t.Fatalf("first.Spec.Plan = %q, want %q", first.Spec.Plan, core.FreePlanID)
+		}
+		second := &appv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Name: "dpg-second-empty", Namespace: "default"},
+			Spec:       appv1alpha1.DatabaseSpec{Name: "second-empty"},
+		}
+		if err := CreateResource(context.Background(), svc.Base, "", second); errorCode(err) != core.FreeInstanceLimitCode {
+			t.Fatalf("second CreateResource with empty plan => %v, want %s", err, core.FreeInstanceLimitCode)
+		}
+		if n := countDatabases(t, cl); n != 1 {
+			t.Fatalf("databases = %d, want 1", n)
+		}
+	})
 }

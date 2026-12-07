@@ -239,6 +239,10 @@ var validMaxmemoryPolicies = []string{
 	"volatile_lfu", "allkeys_random", "volatile_random", "volatile_ttl",
 }
 
+// defaultMaxmemoryPolicy mirrors KeyValueSpec.MaxmemoryPolicy's
+// +kubebuilder:default=allkeys-lru (Render's cache-oriented default).
+const defaultMaxmemoryPolicy = "allkeys-lru"
+
 var validPersistenceModes = []string{"journal_snapshot", "snapshot", "off"}
 
 // Render's wire format for these two enums is underscore-separated
@@ -762,6 +766,13 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if req.MaxmemoryPolicy != "" && !maxmemoryPolicyKnown(req.MaxmemoryPolicy) {
 		return KeyValueView{}, UnknownMaxmemoryPolicyError(req.MaxmemoryPolicy)
 	}
+	if maxmemoryPolicy == "" {
+		// Mirror KeyValueSpec.MaxmemoryPolicy's +kubebuilder:default=allkeys-lru
+		// so dryRun previews (which discard the API-server-defaulted probe) and
+		// stored specs match real cluster creates without synthesizing defaults
+		// in kvView for legacy pre-default CRs (w34-routine/037).
+		maxmemoryPolicy = defaultMaxmemoryPolicy
+	}
 	persistenceMode := renderToCRD(req.PersistenceMode)
 	if req.PersistenceMode != "" && !persistenceModeKnown(req.PersistenceMode) {
 		return KeyValueView{}, UnknownPersistenceModeError(req.PersistenceMode)
@@ -789,6 +800,14 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	// A new Free store is Render's in-memory one: persistence off (w4/m726).
 	if err := SettleFreeSpec(nil, &kv.Spec, false); err != nil {
 		return KeyValueView{}, err
+	}
+	// Mirror KeyValueSpec.PersistenceMode's +kubebuilder:default=journal-snapshot
+	// for paid creates that omit persistenceMode, after SettleFreeSpec has already
+	// settled Free stores to "off" (and refused durable modes on Free). This keeps
+	// dryRun previews and stored specs aligned with real cluster creates while
+	// leaving kvView untouched for legacy pre-default CRs (w34-routine/037).
+	if kv.Spec.PersistenceMode == "" {
+		kv.Spec.PersistenceMode = persistenceDurableDefault
 	}
 	// Stamp both the tenant label (ownerId scoping — kvView/ListKeyValues read
 	// this) and the workspace label (same-workspace NetworkPolicy selectors,
@@ -848,6 +867,9 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 func CreateResource(ctx context.Context, b *core.Base, tenantID string, kv *appv1alpha1.KeyValue) error {
 	if err := b.EnsureWorkspaceNamespace(ctx, tenantID); err != nil {
 		return err
+	}
+	if kv.Spec.Plan == "" {
+		kv.Spec.Plan = tiers.Valkey.Default().ID
 	}
 	if kv.Spec.Plan == core.FreePlanID {
 		if name, terminating, err := freeKeyValueHolderFor(ctx, b, tenantID, kv.Name); err != nil {

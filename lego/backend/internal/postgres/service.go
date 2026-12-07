@@ -1189,6 +1189,9 @@ func CreateResource(ctx context.Context, b *core.Base, tenantID string, d *appv1
 	if err := b.EnsureWorkspaceNamespace(ctx, tenantID); err != nil {
 		return err
 	}
+	if d.Spec.Plan == "" {
+		d.Spec.Plan = tiers.Postgres.Default().ID
+	}
 	// The one-free rule lives here as well as in CreatePostgres' pre-check so
 	// a Blueprint apply cannot bypass it (w4/m241).
 	if d.Spec.Plan == core.FreePlanID {
