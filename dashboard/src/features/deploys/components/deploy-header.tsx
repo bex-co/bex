@@ -11,9 +11,10 @@ import {
 import { Link } from "@tanstack/react-router";
 import { useId, type ReactNode } from "react";
 import { CopyButton } from "@/common/components/copy-button";
+import { ReservedLocalDateTime } from "@/common/components/local-time";
+import { isInstant } from "@/common/lib/format";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useLocalDateTime } from "@/common/hooks/use-local-date";
 import { cn } from "@/common/lib/utils/utils";
 import {
   deployStatusKey,
@@ -27,7 +28,7 @@ import {
   deployTitle,
 } from "@/features/deploys/lib/deploy-presentation";
 import { repoCommitUrl } from "@/features/services/lib/repo";
-import { CommitSha } from "./commit-sha";
+import { CommitSource } from "./commit-sha";
 import { DeployHeaderSkeleton } from "./deploy-page-skeletons";
 import { DeployImageValue } from "./deploy-image-value";
 import { DeployStatusIcon } from "./deploy-status-icon";
@@ -86,11 +87,6 @@ export function DeployHeader({
 }: DeployHeaderProps) {
   const { t } = useTranslations();
   const titleId = useId();
-  // Absolute deploy times are the viewer's local timezone, deferred past
-  // hydration (w6/m107). Read before the early `!deploy` return so the hook
-  // order stays stable.
-  const deployedAt = useLocalDateTime(deploy?.createdAt);
-  const commitCreatedAt = useLocalDateTime(deploy?.commitCreatedAt);
   if (!deploy) return frame ?? <DeployHeaderSkeleton />;
 
   const subject = deploySubject(deploy.commitMessage);
@@ -160,9 +156,12 @@ export function DeployHeader({
             {duration}
           </DeployFact>
         ) : null}
-        {deployedAt ? (
+        {/* Absolute times read the viewer's zone, which only the browser
+            knows (w6/m107): the server render holds their room, so the
+            facts under them do not move when they land (w1/237). */}
+        {isInstant(deploy.createdAt) ? (
           <DeployFact icon={<CalendarDays />} label={t("deploys.factDeployed")}>
-            {deployedAt}
+            <ReservedLocalDateTime value={deploy.createdAt} />
           </DeployFact>
         ) : null}
         <DeployFact icon={<Zap />} label={t("deploys.columnTrigger")}>
@@ -176,15 +175,11 @@ export function DeployHeader({
             icon={<GitCommitHorizontal />}
             label={t("deploys.factSource")}
           >
-            <CommitSha commitId={deploy.commitId} url={commitUrl} />
-            {commitCreatedAt ? (
-              // A real text separator, not a margin (w6/m45 t004): a
-              // screen reader and a copied line keep the two apart.
-              <span className="text-muted-foreground">
-                {" "}
-                · {commitCreatedAt}
-              </span>
-            ) : null}
+            <CommitSource
+              commitId={deploy.commitId}
+              url={commitUrl}
+              commitCreatedAt={deploy.commitCreatedAt}
+            />
           </DeployFact>
         ) : null}
         {deploy.buildId ? (

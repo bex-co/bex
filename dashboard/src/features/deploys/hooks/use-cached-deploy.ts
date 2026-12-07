@@ -21,6 +21,11 @@ export interface CachedDeploy {
    *  digest beside it (w1/179); "" when the deploy shows no image. */
   image: string;
   imageSha: string;
+  /** The commit the Source fact prints, "" when unresolved, and the instants
+   *  whose room the Deployed and Source facts hold (w1/237). */
+  commitId: string;
+  commitCreatedAt: string | null;
+  createdAt: string | null;
 }
 
 /**
@@ -46,5 +51,8 @@ export function useCachedDeploy(deployId: string): CachedDeploy | null {
     buildAvailable: data.buildAvailable ?? null,
     image: data.image ?? "",
     imageSha: data.imageSha ?? "",
+    commitId: data.commitId ?? "",
+    commitCreatedAt: data.commitCreatedAt ?? null,
+    createdAt: data.createdAt ?? null,
   };
 }

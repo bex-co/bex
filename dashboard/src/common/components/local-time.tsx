@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 
 import { cn } from "@/common/lib/utils/utils";
-import { SkeletonSpan } from "@/common/components/ui/skeleton";
+import { SkeletonSpan, SkeletonText } from "@/common/components/ui/skeleton";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
   formatDateTime,
   formatDateLong,
+  formatDateTimeShapes,
   formatDateTimeWithZone,
 } from "@/common/lib/format";
 
@@ -102,6 +103,59 @@ export function LocalDateTimeWithZone(props: LocalTimeProps) {
       format={formatDateTimeWithZone}
       placeholderClassName="w-56"
     />
+  );
+}
+
+/**
+ * `LocalDateTime` in a box that, from the server render on, takes the room the
+ * reading will once the browser draws it in the viewer's zone, so nothing
+ * under it moves when it does (w1/237). The room is every shape the reading
+ * can take in any zone (`formatDateTimeShapes`), laid out invisibly in one
+ * grid cell; until hydration a bar on each line stands where the time goes.
+ * Its digits are tabular, as wide as the shapes' figure spaces, and it wraps
+ * only between words, where the shapes do, in CJK too. `lead` comes before
+ * the time on the same lines, and `leadRoom` holds its place in the room: as
+ * wide, without repeating its text. `value` must be an instant (`isInstant`).
+ */
+export function ReservedLocalDateTime({
+  value,
+  lead,
+  leadRoom,
+  className,
+}: {
+  value: string;
+  lead?: ReactNode;
+  leadRoom?: ReactNode;
+  /** The time's own classes, which its room shares. */
+  className?: string;
+}) {
+  const hydrated = useIsHydrated();
+  const { i18n } = useTranslations();
+  const shapes = formatDateTimeShapes(value, i18n.language);
+  // The shapes are the runtime's CLDR text, which a browser's ICU may spell
+  // differently from the server's; either fills the room, so the server's
+  // text is kept.
+  return (
+    <span className="grid break-keep tabular-nums">
+      {shapes.map((shape) => (
+        <span key={shape} aria-hidden className="invisible [grid-area:1/1]">
+          {leadRoom}
+          <span className={className} suppressHydrationWarning>
+            {shape}
+          </span>
+        </span>
+      ))}
+      <span className="[grid-area:1/1]">
+        {lead}
+        <time dateTime={value} className={className}>
+          {hydrated ? (
+            (formatDateTime(value, i18n.language) ?? "—")
+          ) : (
+            <SkeletonText suppressHydrationWarning>{shapes[0]}</SkeletonText>
+          )}
+        </time>
+      </span>
+    </span>
   );
 }
 

@@ -289,6 +289,48 @@ describe("DeployHeaderFrame's Image fact (w1/179)", () => {
   });
 });
 
+// w1/237: the ready header holds the room of the Deployed and Source times
+// (ReservedLocalDateTime), which takes more lines on a phone than the frame's
+// one-line bars, so the frame lays the cached deploy's facts out in it too,
+// rather than the page pushing the log down when it lands.
+describe("DeployHeaderFrame's Deployed and Source facts (w1/237)", () => {
+  const roomOf = (frame: Element, fact: string) =>
+    frame.querySelector<HTMLElement>(`[data-skeleton-item="deploy-${fact}"]`);
+  const readyValue = (label: string) =>
+    screen.getByText(label, { selector: "dt" }).nextElementSibling!;
+
+  it("lays the cached times out in the ready facts' room, under a bar", () => {
+    const deploy = deployView({ commitCreatedAt: "2026-07-13T23:58:00Z" });
+    const frame = renderFrame([deploy]);
+    render(<DeployHeader deploy={deploy} />);
+    for (const [fact, label] of [
+      ["deployed", "Deployed"],
+      ["source", "Source"],
+    ]) {
+      const room = roomOf(frame, fact)!;
+      expect(room).not.toBeNull();
+      const ready = readyValue(label);
+      for (const name of ready.classList) expect(room).toHaveClass(name);
+      const laidOut = room.querySelector(":scope > .invisible")!;
+      expect(laidOut.textContent).toBe(ready.textContent);
+      expect(laidOut.innerHTML).toContain("grid break-keep tabular-nums");
+      expect(
+        room.querySelector(':scope > [data-slot="skeleton"]'),
+      ).not.toBeNull();
+    }
+    // Nothing in the frame can be followed.
+    expect(roomOf(frame, "source")!.querySelector("a")).toBeNull();
+  });
+
+  it("keeps the one-line bars on a cold cache", () => {
+    const frame = renderFrame([deployView()], { deployId: "dep-cold" });
+    expect(roomOf(frame, "deployed")).toBeNull();
+    expect(roomOf(frame, "source")).toBeNull();
+    expect(frame.querySelector(".w-40")).not.toBeNull();
+    expect(frame.querySelector(".w-16")).not.toBeNull();
+  });
+});
+
 describe("DeployDetailSkeleton (w1/172)", () => {
   it("lays the cached deploy's title and its Rollback out in the route's frame", async () => {
     cachedService.type = "web_service";

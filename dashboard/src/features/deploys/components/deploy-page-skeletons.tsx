@@ -9,6 +9,8 @@ import {
   ReservedButton,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
+import { ReservedLocalDateTime } from "@/common/components/local-time";
+import { isInstant } from "@/common/lib/format";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import {
@@ -42,6 +44,7 @@ import {
   offersDashboardRollback,
   type DeployStatusActions,
 } from "@/features/deploys/lib/deploy-status";
+import { CommitSource } from "./commit-sha";
 import { DeployImageValue } from "./deploy-image-value";
 
 // Status, Duration, Deployed, Trigger, Source, Pre-deploy and the full-width
@@ -49,16 +52,42 @@ import { DeployImageValue } from "./deploy-image-value";
 // common header (a repo-built image with a pre-deploy step), so a deploy with
 // less settles upward into place rather than shoving the log down. A service
 // that scales out puts its Scaling fact (w1/m661) in the sixth place, at the
-// same 36px; only one that also runs a pre-deploy step adds a row.
-const FACTS = [
+// same 36px; only one that also runs a pre-deploy step adds a row. A cached
+// deploy's Deployed and Source facts are laid out invisibly instead, so the
+// lines their times will take are held (w1/237).
+const FACTS: Array<{
+  value: string;
+  full?: boolean;
+  room?: "deployed" | "source";
+}> = [
   { value: "w-12" },
   { value: "w-14" },
-  { value: "w-40" },
+  { value: "w-40", room: "deployed" },
   { value: "w-24" },
-  { value: "w-16" },
+  { value: "w-16", room: "source" },
   { value: "w-20" },
   { value: "w-72", full: true },
 ];
+
+/** The cached deploy's value for a fact the frame lays out, or null. */
+function factRoom(
+  room: (typeof FACTS)[number]["room"],
+  deploy: CachedDeploy | null | undefined,
+) {
+  if (room === "deployed" && isInstant(deploy?.createdAt)) {
+    return <ReservedLocalDateTime value={deploy.createdAt} />;
+  }
+  if (room === "source" && deploy?.commitId) {
+    return (
+      <CommitSource
+        commitId={deploy.commitId}
+        url={null}
+        commitCreatedAt={deploy.commitCreatedAt}
+      />
+    );
+  }
+  return null;
+}
 
 /**
  * The deploy page's header while its deploy loads: the title and id lines,
@@ -79,7 +108,8 @@ const FACTS = [
  * (w1/172); a cold cache reserves one line. The Image fact is laid out the
  * same way from the cached reference and digest, so a reference that wraps
  * (a digest-pinned one takes several lines on a phone) does not push the log
- * down when the page lands (w1/179).
+ * down when the page lands (w1/179), and so are the Deployed and Source
+ * facts, in the room their times hold on the ready page (w1/237).
  */
 export function DeployHeaderSkeleton({
   deploy,
@@ -143,37 +173,48 @@ export function DeployHeaderSkeleton({
         ) : null}
       </div>
       <div className={DEPLOY_FACTS_GRID_CLASS}>
-        {FACTS.map((fact, i) => (
-          <div
-            key={i}
-            className={cn(
-              DEPLOY_FACT_CLASS,
-              fact.full && DEPLOY_FACT_FULL_CLASS,
-            )}
-          >
-            <Skeleton className={DEPLOY_FACT_ICON_CLASS} />
-            <div className="flex h-4 items-center">
-              <Skeleton className="h-2.5 w-14" />
+        {FACTS.map((fact, i) => {
+          const room = factRoom(fact.room, deploy);
+          return (
+            <div
+              key={i}
+              className={cn(
+                DEPLOY_FACT_CLASS,
+                fact.full && DEPLOY_FACT_FULL_CLASS,
+              )}
+            >
+              <Skeleton className={DEPLOY_FACT_ICON_CLASS} />
+              <div className="flex h-4 items-center">
+                <Skeleton className="h-2.5 w-14" />
+              </div>
+              {room ? (
+                <div
+                  className={cn("relative", DEPLOY_FACT_VALUE_CLASS)}
+                  data-skeleton-item={`deploy-${fact.room}`}
+                >
+                  <div className="invisible">{room}</div>
+                  <SkeletonSpan />
+                </div>
+              ) : fact.full && deploy?.image ? (
+                <div
+                  className={cn("relative", DEPLOY_FACT_VALUE_CLASS)}
+                  data-skeleton-item="deploy-image"
+                >
+                  <DeployImageValue
+                    image={deploy.image}
+                    imageSha={deploy.imageSha}
+                    reserved
+                  />
+                  <SkeletonSpan />
+                </div>
+              ) : (
+                <div className="flex h-5 items-center">
+                  <Skeleton className={`h-3.5 max-w-full ${fact.value}`} />
+                </div>
+              )}
             </div>
-            {fact.full && deploy?.image ? (
-              <div
-                className={cn("relative", DEPLOY_FACT_VALUE_CLASS)}
-                data-skeleton-item="deploy-image"
-              >
-                <DeployImageValue
-                  image={deploy.image}
-                  imageSha={deploy.imageSha}
-                  reserved
-                />
-                <SkeletonSpan />
-              </div>
-            ) : (
-              <div className="flex h-5 items-center">
-                <Skeleton className={`h-3.5 max-w-full ${fact.value}`} />
-              </div>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

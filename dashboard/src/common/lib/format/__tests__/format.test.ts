@@ -1,7 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { SUPPORTED_LANGUAGES } from "@/i18n/config";
 import {
   formatDateISO,
   formatDateTime,
+  formatDateTimeShapes,
   formatDateLong,
   formatNumber,
 } from "../";
@@ -75,6 +77,93 @@ describe("Format Utility", () => {
       expect(formatDateTime(undefined)).toBeNull();
       expect(formatDateTime("")).toBeNull();
       expect(formatDateTime("invalid-date")).toBeNull();
+    });
+  });
+
+  // w1/237: the deploy page's server render holds the room of a time only
+  // the browser can read. Every reading, in any zone, must fit one of the
+  // shapes: the same text around the numbers, and no number longer than the
+  // figure spaces standing for it.
+  describe("formatDateTimeShapes", () => {
+    const TZ = process.env.TZ;
+    afterEach(() => {
+      if (TZ === undefined) delete process.env.TZ;
+      else process.env.TZ = TZ;
+    });
+
+    // The ends of the zones' range, the half- and quarter-hour offsets
+    // between them, and the server's UTC.
+    const ZONES = [
+      "Etc/GMT+12",
+      "Pacific/Pago_Pago",
+      "America/St_Johns",
+      "UTC",
+      "Asia/Kathmandu",
+      "Asia/Shanghai",
+      "Pacific/Kiritimati",
+    ];
+    // A day both sides of a month's and a year's end, and both sides of the
+    // 9th, where the day gains a digit.
+    const INSTANTS = [
+      "2026-12-04T16:12:10Z",
+      "2026-02-28T23:30:00Z",
+      "2026-12-31T11:00:00Z",
+      "2026-07-09T13:00:00Z",
+      "2026-09-30T20:45:00Z",
+    ];
+    // The text split into runs of numbers and runs of everything else.
+    const runs = (text: string, number: string) =>
+      text.match(new RegExp(`[${number}]+|[^${number}]+`, "gu")) ?? [];
+    const fits = (reading: string, shape: string) => {
+      const read = runs(reading, "0-9");
+      const room = runs(shape, "\u2007");
+      return (
+        read.length === room.length &&
+        read.every((run, i) =>
+          /^[0-9]+$/.test(run)
+            ? /^\u2007+$/.test(room[i]) && run.length <= room[i].length
+            : run === room[i],
+        )
+      );
+    };
+
+    // A fresh module per zone, as each browser has: an Intl formatter keeps
+    // the zone it was made in.
+    const inZone = async (zone: string) => {
+      process.env.TZ = zone;
+      vi.resetModules();
+      return import("../format-date-time");
+    };
+
+    it.each(SUPPORTED_LANGUAGES)(
+      "holds every zone's reading in %s, without a digit",
+      async (language) => {
+        const server = await inZone("UTC");
+        for (const iso of INSTANTS) {
+          const shapes = server.formatDateTimeShapes(iso, language);
+          expect(shapes.length).toBeGreaterThan(0);
+          for (const shape of shapes) expect(shape).not.toMatch(/\d/);
+        }
+        for (const zone of ZONES) {
+          const browser = await inZone(zone);
+          for (const iso of INSTANTS) {
+            const shapes = server.formatDateTimeShapes(iso, language);
+            // The same shapes wherever the page renders.
+            expect(browser.formatDateTimeShapes(iso, language)).toEqual(shapes);
+            const reading = browser.formatDateTime(iso, language)!;
+            expect(
+              shapes.some((shape) => fits(reading, shape)),
+              `${language} ${iso} in ${zone}: "${reading}"`,
+            ).toBe(true);
+          }
+        }
+      },
+    );
+
+    it("has no shapes for a missing or invalid instant", () => {
+      expect(formatDateTimeShapes(null)).toEqual([]);
+      expect(formatDateTimeShapes("")).toEqual([]);
+      expect(formatDateTimeShapes("not-a-date")).toEqual([]);
     });
   });
 

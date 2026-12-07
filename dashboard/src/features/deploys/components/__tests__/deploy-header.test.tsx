@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { formatDateTime } from "@/common/lib/format";
 import { DeployHeader } from "@/features/deploys/components/deploy-header";
 import type { DeployView } from "@/features/deploys/hooks/use-deploy";
+import { hydrateAcrossEnvironments } from "@/test/hydration";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
@@ -437,5 +439,81 @@ describe("DeployHeader", () => {
       "Scaling",
       "Pre-deploy",
     ]);
+  });
+});
+
+// w1/237: the server render left out the Deployed fact and the Source's time,
+// which read the viewer's zone, so on a direct load at 390 px everything
+// under the title moved down 88 px when hydration drew them. The server render
+// now draws both facts with their times' room, still without a clock reading.
+describe("DeployHeader's server render (w1/237)", () => {
+  const repoDeploy = deploy({
+    commitId: "abc1234def5678",
+    commitMessage: "fix: Docker build context",
+    commitCreatedAt: "2026-07-13T23:58:00Z",
+  });
+  const factsOf = (root: ParentNode) =>
+    [...root.querySelectorAll("dt")].map((dt) => dt.textContent);
+  const valueOf = (root: ParentNode, label: string) =>
+    [...root.querySelectorAll("dt")].find((dt) => dt.textContent === label)
+      ?.nextElementSibling;
+
+  it("draws the Deployed fact and the Source's time in their room, with no clock reading", async () => {
+    // The page as the viewer sees it once hydrated, in the browser's zone
+    // (Shanghai, past the server's day).
+    let hydrated: {
+      facts: unknown[];
+      deployed: unknown;
+      source: unknown;
+      expected: unknown[];
+    } | null = null;
+    const probe = await hydrateAcrossEnvironments(
+      () => <DeployHeader deploy={repoDeploy} />,
+      {
+        inspect: (container) => {
+          hydrated = {
+            facts: factsOf(container),
+            deployed: valueOf(container, "Deployed")?.querySelector("time")
+              ?.textContent,
+            source: valueOf(container, "Source")?.querySelector("time")
+              ?.textContent,
+            expected: [
+              formatDateTime(repoDeploy.createdAt),
+              formatDateTime(repoDeploy.commitCreatedAt),
+            ],
+          };
+        },
+      },
+    );
+    const server = document.createElement("div");
+    server.innerHTML = probe.html;
+
+    const facts = [
+      "Status",
+      "Duration",
+      "Deployed",
+      "Trigger",
+      "Source",
+      "Image",
+    ];
+    expect(factsOf(server)).toEqual(facts);
+    for (const label of ["Deployed", "Source"]) {
+      const value = valueOf(server, label)!;
+      const time = value.querySelector("time")!;
+      expect(time.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+      // The room: the shapes the reading can take, none with a digit.
+      const room = value.querySelectorAll('[aria-hidden="true"].invisible');
+      expect(room.length).toBeGreaterThan(0);
+      expect(time.textContent).not.toMatch(/\d/);
+      for (const shape of room) expect(shape.textContent).not.toMatch(/\d/);
+    }
+    expect(valueOf(server, "Source")!.textContent).toContain("abc1234");
+    expect(server.querySelector("dl")!.textContent).not.toMatch(
+      /\d{1,2}:\d{2}/,
+    );
+    expect(hydrated!.facts).toEqual(facts);
+    expect([hydrated!.deployed, hydrated!.source]).toEqual(hydrated!.expected);
+    expect(probe.recovered).toEqual([]);
+    expect(probe.failed).toEqual([]);
   });
 });

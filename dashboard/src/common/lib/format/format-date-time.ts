@@ -6,6 +6,13 @@ import { dashboardLanguage, perLanguage } from "./language";
 // CLDR long date from Intl ("12. November 2026 um 07:06", "2026年11月12日
 // 7:06"), so no date-fns locale data ships for it.
 const longDateTime = perLanguage({ dateStyle: "long", timeStyle: "short" });
+// The same reading of a wall clock held in UTC, which formatDateTimeShapes
+// reads: an Intl formatter keeps the zone it was made in.
+const longDateTimeUtc = perLanguage({
+  dateStyle: "long",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
 const longDate = perLanguage({ dateStyle: "long" });
 
 /**
@@ -29,13 +36,64 @@ export const formatDateTime = (
   language?: string,
 ): string | null => {
   const date = parseDate(dateString);
-  if (!date) return null;
-  const lang = dashboardLanguage(language);
+  return date ? formatLocalDateTime(date, dashboardLanguage(language)) : null;
+};
+
+const formatLocalDateTime = (
+  date: Date,
+  lang: ReturnType<typeof dashboardLanguage>,
+): string => {
   if (lang === "en") return format(date, "MMMM d, yyyy 'at' h:mm a");
   if (lang === "zh") {
     return format(date, "yyyy年M月d日 ah:mm", { locale: zhCN });
   }
   return longDateTime(lang).format(date);
+};
+
+// As wide as a digit, and no digit itself.
+const FIGURE_SPACE = "\u2007";
+const HOUR_MS = 3_600_000;
+// The furthest a zone's clock runs behind and ahead of UTC.
+const ZONE_BEHIND_MS = 12 * HOUR_MS;
+const ZONE_AHEAD_MS = 14 * HOUR_MS;
+
+/**
+ * Every shape `formatDateTime` can give an instant in the dashboard language,
+ * whichever zone the viewer is in, with each digit a figure space: the dates
+ * the instant falls on from 12 hours behind UTC to 14 ahead, each before and
+ * after noon at a two-digit hour. A reading in any zone is no wider than one
+ * of them, so laid out invisibly together they hold its room at any width
+ * without carrying a clock reading, which only the browser can know (w6/m107,
+ * w1/237). The shapes come out the same in every zone. Empty when `iso` is
+ * missing or unparseable.
+ */
+export const formatDateTimeShapes = (
+  iso: string | null | undefined,
+  language?: string,
+): string[] => {
+  const date = parseDate(iso);
+  if (!date) return [];
+  const lang = dashboardLanguage(language);
+  const shapes = new Set<string>();
+  const last = new Date(date.getTime() + ZONE_AHEAD_MS);
+  const day = new Date(date.getTime() - ZONE_BEHIND_MS);
+  day.setUTCHours(0, 0, 0, 0);
+  for (; day <= last; day.setUTCDate(day.getUTCDate() + 1)) {
+    const [y, m, d] = [
+      day.getUTCFullYear(),
+      day.getUTCMonth(),
+      day.getUTCDate(),
+    ];
+    for (const hour of [10, 22]) {
+      // date-fns reads the runtime's clock as it formats.
+      const reading =
+        lang === "en" || lang === "zh"
+          ? formatLocalDateTime(new Date(y, m, d, hour, 59), lang)
+          : longDateTimeUtc(lang).format(Date.UTC(y, m, d, hour, 59));
+      shapes.add(reading.replace(/\d/g, FIGURE_SPACE));
+    }
+  }
+  return [...shapes];
 };
 
 /**
@@ -57,6 +115,10 @@ export const formatDateLong = (
   if (lang === "zh") return format(date, "yyyy年M月d日");
   return longDate(lang).format(date);
 };
+
+/** Whether `value` is an instant `formatDateTime` can read. */
+export const isInstant = (value: string | null | undefined): value is string =>
+  parseDate(value) !== null;
 
 const parseDate = (dateString: string | null | undefined): Date | null => {
   if (!dateString) return null;

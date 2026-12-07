@@ -3,8 +3,16 @@ import { act } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 
-import { LocalDateTime, LocalDate } from "@/common/components/local-time";
-import { formatDateTime, formatDateLong } from "@/common/lib/format";
+import {
+  LocalDateTime,
+  LocalDate,
+  ReservedLocalDateTime,
+} from "@/common/components/local-time";
+import {
+  formatDateTime,
+  formatDateLong,
+  formatDateTimeShapes,
+} from "@/common/lib/format";
 
 // A mid-day UTC instant: 20:28 UTC is a different clock reading (and, for the
 // date-only case below, a different calendar day) in every timezone west of the
@@ -101,6 +109,50 @@ describe("LocalDate", () => {
     );
     expect(html).toContain('data-slot="skeleton"');
     expect(afterHydrate).toBe(formatDateLong(INSTANT));
+    expect(recovered).toHaveLength(0);
+  });
+});
+
+// w1/237: the deploy page drew its Deployed fact only after hydration, so the
+// facts under it moved down when it landed. The reserved form holds the
+// reading's room from the server render on.
+describe("ReservedLocalDateTime", () => {
+  const textOf = (html: string) => html.replace(/<[^>]*>/g, "");
+
+  it("holds the room of every shape on the server render, with no clock reading", () => {
+    const { html } = ssrThenHydrate(
+      <ReservedLocalDateTime
+        value={INSTANT}
+        lead={<b>deadbee · </b>}
+        leadRoom={<i>deadbee · </i>}
+      />,
+    );
+    const shapes = formatDateTimeShapes(INSTANT);
+    expect(shapes.length).toBeGreaterThan(1);
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    // One invisible copy per shape in the box's one cell, hidden from
+    // assistive technology, then the bar on each line the time will take.
+    const room = container.querySelectorAll('[aria-hidden="true"].invisible');
+    expect([...room].map((node) => node.textContent)).toEqual(
+      shapes.map((shape) => `deadbee · ${shape}`),
+    );
+    expect(container.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+    expect(textOf(html)).not.toMatch(/\d/);
+    expect(html.toLowerCase()).toContain(`datetime="${INSTANT.toLowerCase()}"`);
+    // The lead is drawn once, on the visible layer, and its room in each
+    // invisible copy.
+    expect(container.querySelectorAll("b")).toHaveLength(1);
+    expect(container.querySelectorAll("i")).toHaveLength(shapes.length);
+  });
+
+  it("draws the viewer's reading after hydration, keeping the room, with no #418", () => {
+    const { afterHydrate, recovered } = ssrThenHydrate(
+      <ReservedLocalDateTime value={INSTANT} />,
+    );
+    expect(afterHydrate).toBe(
+      formatDateTimeShapes(INSTANT).join("") + formatDateTime(INSTANT),
+    );
     expect(recovered).toHaveLength(0);
   });
 });

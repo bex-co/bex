@@ -1,13 +1,17 @@
 # What the deploy page's frame reads from Apollo's cache (w1/172): the
 # Deploys list and the deploy's own read spread it, so a deploy either has
 # read is cached under its id with these fields, and the frame lays out its
-# title (the commit's subject, else its id), the controls beside it and its
-# image reference (w1/179) where the ready header will.
+# title (the commit's subject, else its id), the controls beside it, its
+# image reference (w1/179) and the room of its Deployed and Source times
+# (w1/237) where the ready header will.
 fragment CachedDeploy on Deploy {
   id
   status
   buildAvailable
   commitMessage
+  commitId
+  commitCreatedAt
+  createdAt
   image
   imageSha
 }

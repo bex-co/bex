@@ -13,7 +13,12 @@ export {
   formatTimeToMinute,
 } from "./format-clock-time";
 export { isValidTimeZone } from "./language";
-export { formatDateTime, formatDateLong } from "./format-date-time";
+export {
+  formatDateTime,
+  formatDateTimeShapes,
+  formatDateLong,
+  isInstant,
+} from "./format-date-time";
 export { formatDuration } from "./format-duration";
 export {
   formatDateTimeWithZone,

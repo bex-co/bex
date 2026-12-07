@@ -58,6 +58,31 @@ describe("useCachedDeploy (w1/172)", () => {
       buildAvailable: true,
       image: "",
       imageSha: "",
+      commitId: "",
+      commitCreatedAt: null,
+      createdAt: null,
+    });
+  });
+
+  // w1/237: the frame holds the room of the Deployed and Source times.
+  it("reads the commit and the instants whose room the frame holds", () => {
+    const read = setup((cache) =>
+      writeList(cache, [
+        {
+          id: "dep-1",
+          status: "live",
+          buildAvailable: true,
+          commitMessage: "fix: short",
+          commitId: "abc1234def5678",
+          commitCreatedAt: "2026-07-13T23:58:00Z",
+          createdAt: "2026-07-14T00:00:00Z",
+        },
+      ]),
+    );
+    expect(read("dep-1")).toMatchObject({
+      commitId: "abc1234def5678",
+      commitCreatedAt: "2026-07-13T23:58:00Z",
+      createdAt: "2026-07-14T00:00:00Z",
     });
   });
 

@@ -30,4 +30,25 @@ function SkeletonSpan({ className, ...props }: React.ComponentProps<"span">) {
   );
 }
 
-export { Skeleton, SkeletonSpan };
+/**
+ * Text laid out without its ink, under a bar on each line it takes: the bars
+ * wrap as the text does, for a placeholder that must take the lines the value
+ * it stands for will (a local time, w1/237). Phrasing content, like
+ * SkeletonSpan, and hidden from assistive technology.
+ */
+function SkeletonText({ className, ...props }: React.ComponentProps<"span">) {
+  return (
+    <span
+      aria-hidden
+      data-slot="skeleton"
+      className={cn(
+        skeletonClasses,
+        "box-decoration-clone text-transparent select-none",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export { Skeleton, SkeletonSpan, SkeletonText };
