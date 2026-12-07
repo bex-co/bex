@@ -21,6 +21,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
 	"strings"
 	"testing"
 )
@@ -231,5 +233,262 @@ func TestClientAcceptsGzip(t *testing.T) {
 		if got := clientAcceptsGzip(r); got != want {
 			t.Errorf("clientAcceptsGzip(%q) = %v, want %v", header, got, want)
 		}
+	}
+}
+
+func TestWithGzip_BodilessResponsesStayEmptyAndUncompressed(t *testing.T) {
+	cases := []struct {
+		name    string
+		method  string
+		path    string
+		headers map[string]string
+		handler http.Handler
+		want    int
+	}{
+		{
+			name:   "bodiless 200",
+			method: http.MethodPost,
+			path:   "/v1/services/srv-1/restart",
+			handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}),
+			want: http.StatusOK,
+		},
+		{
+			name:   "bodiless 202",
+			method: http.MethodPost,
+			path:   "/v1/sandboxes/sbx-1/suspend",
+			handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusAccepted)
+			}),
+			want: http.StatusAccepted,
+		},
+		{
+			name:   "bodiless 202 with empty write",
+			method: http.MethodDelete,
+			path:   "/v1/sandbox-groups/sbg-1/credentials/crd-1",
+			handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = w.Write(nil)
+				_, _ = w.Write([]byte{})
+			}),
+			want: http.StatusAccepted,
+		},
+		{
+			name:   "implicit empty 200",
+			method: http.MethodPost,
+			path:   "/empty",
+			handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				// writes neither header nor body
+			}),
+			want: http.StatusOK,
+		},
+		{
+			name:   "204 No Content",
+			method: http.MethodDelete,
+			path:   "/v1/env-groups/evg-1/env-vars/K",
+			handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			}),
+			want: http.StatusNoContent,
+		},
+		{
+			name:   "304 Not Modified",
+			method: http.MethodGet,
+			path:   "/resource",
+			handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotModified)
+			}),
+			want: http.StatusNotModified,
+		},
+		{
+			name:   "CORS OPTIONS preflight",
+			method: http.MethodOptions,
+			path:   "/graphql",
+			headers: map[string]string{
+				"Origin":                        "https://dash.example",
+				"Access-Control-Request-Method": http.MethodPost,
+			},
+			handler: withTestCORS("https://dash.example", "/graphql", jsonHandler(`{"ok":true}`)),
+			want:    http.StatusNoContent,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+
+			withGzip(tc.handler).ServeHTTP(rec, req)
+			res := rec.Result()
+
+			if res.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", res.StatusCode, tc.want)
+			}
+			if got := res.Header.Get("Content-Encoding"); got != "" {
+				t.Fatalf("Content-Encoding = %q, want empty", got)
+			}
+			if n := rec.Body.Len(); n != 0 {
+				t.Fatalf("body len = %d (%x), want 0", n, rec.Body.Bytes())
+			}
+		})
+	}
+}
+
+// TestWithGzip_WireBodilessAndHead verifies the real HTTP wire contract:
+// bodiless 202 arrives with Content-Length: 0 (required by @renderinc/sdk's
+// openapi-fetch to skip JSON parsing) and no Content-Encoding; 204 and HEAD
+// arrive with 0 bytes and no Content-Encoding.
+func TestWithGzip_WireBodilessAndHead(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /suspend", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("DELETE /item", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "ok\n")
+	})
+
+	ts := httptest.NewServer(withGzip(mux))
+	defer ts.Close()
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+
+	for _, tc := range []struct {
+		name           string
+		method         string
+		path           string
+		wantStatus     int
+		wantZeroLength bool
+	}{
+		{"202 suspend", http.MethodPost, "/suspend", http.StatusAccepted, true},
+		{"204 delete", http.MethodDelete, "/item", http.StatusNoContent, false},
+		{"HEAD healthz", http.MethodHead, "/healthz", http.StatusOK, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(tc.method, ts.URL+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Accept-Encoding", "gzip")
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
+			}
+			if got := resp.Header.Get("Content-Encoding"); got != "" {
+				t.Fatalf("Content-Encoding = %q, want empty", got)
+			}
+			if len(body) != 0 {
+				t.Fatalf("body len = %d (%x), want 0", len(body), body)
+			}
+			if tc.wantZeroLength && resp.Header.Get("Content-Length") != "0" {
+				t.Fatalf("Content-Length = %q, want 0", resp.Header.Get("Content-Length"))
+			}
+		})
+	}
+}
+
+func TestWithGzip_FlushBeforeWriteLeavesResponseUncompressed(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		writeHeader bool
+	}{
+		{"with WriteHeader", true},
+		{"without WriteHeader", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.writeHeader {
+					w.WriteHeader(http.StatusOK)
+				}
+				w.(http.Flusher).Flush()
+				_, _ = io.WriteString(w, "plain-chunk")
+			})
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/stream", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+
+			withGzip(h).ServeHTTP(rec, req)
+			res := rec.Result()
+
+			if got := res.Header.Get("Content-Encoding"); got != "" {
+				t.Fatalf("Content-Encoding = %q, want empty after early Flush", got)
+			}
+			if got := rec.Body.String(); got != "plain-chunk" {
+				t.Fatalf("body = %q, want plain-chunk", got)
+			}
+		})
+	}
+}
+
+func TestWithGzip_Informational1xxThenCompressedBody(t *testing.T) {
+	body := strings.Repeat(`{"hint":true},`, 100)
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Link", "</app.css>; rel=preload; as=style")
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, body)
+	})
+	ts := httptest.NewServer(withGzip(h))
+	defer ts.Close()
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+
+	var got1xx int
+	var got1xxEncoding string
+	trace := &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+			got1xx = code
+			got1xxEncoding = header.Get("Content-Encoding")
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http.MethodPost, ts.URL+"/page", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if got1xx != http.StatusEarlyHints {
+		t.Fatalf("1xx status = %d, want 103", got1xx)
+	}
+	if got1xxEncoding != "" {
+		t.Fatalf("1xx Content-Encoding = %q, want empty", got1xxEncoding)
+	}
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", got)
+	}
+	gr, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	decoded, err := io.ReadAll(gr)
+	if err != nil {
+		t.Fatalf("read gzip body: %v", err)
+	}
+	if string(decoded) != body {
+		t.Fatalf("decoded body mismatch: len %d vs %d", len(decoded), len(body))
 	}
 }

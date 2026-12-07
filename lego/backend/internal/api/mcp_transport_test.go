@@ -262,3 +262,37 @@ func TestMCPAsksForProgress(t *testing.T) {
 		}
 	}
 }
+
+// TestMCPNotificationReturnsEmpty202WithoutGzip ensures JSON-RPC notifications
+// on both /mcp and /mcp/cloud-agents return a 0-byte 202 Accepted without
+// Content-Encoding: gzip even when the client advertises gzip (w34-routine/421,
+// w22/033).
+func TestMCPNotificationReturnsEmpty202WithoutGzip(t *testing.T) {
+	srv := fullyWiredServer()
+	mounts := []struct {
+		name string
+		h    http.Handler
+	}{
+		{"/mcp", withGzip(mcpStreamableHandler(srv.MCPServer()))},
+		{"/mcp/cloud-agents", withGzip(mcpStreamableHandler(srv.MCPToolsetServer(ToolsetCloudAgents)))},
+	}
+	notifications := []string{
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`,
+	}
+
+	for _, mount := range mounts {
+		for _, body := range notifications {
+			rec := postMCP(t, mount.h, body, map[string]string{"Accept-Encoding": "gzip"})
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("%s notification => %d %q, want 202", mount.name, rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("Content-Encoding"); got != "" {
+				t.Fatalf("%s notification Content-Encoding = %q, want empty", mount.name, got)
+			}
+			if rec.Body.Len() != 0 {
+				t.Fatalf("%s notification body len = %d (%x), want 0", mount.name, rec.Body.Len(), rec.Body.Bytes())
+			}
+		}
+	}
+}

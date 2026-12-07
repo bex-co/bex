@@ -34,15 +34,16 @@ var gzipWriterPool = sync.Pool{
 }
 
 // withGzip compresses read-path responses (GraphQL/REST JSON compresses 70–85%)
-// when the client offers `Accept-Encoding: gzip`, while leaving streaming
-// responses untouched. The compress/skip decision is made from the response the
-// handler actually produced (its `Content-Type`), not a route allowlist, so a
-// future SSE route can never silently regress into a buffered, latency-added
-// stream — any `text/event-stream` (or already-encoded) response passes through
-// byte-for-byte with per-event flushing intact.
+// when the client offers `Accept-Encoding: gzip`, while leaving streaming and
+// bodiless responses untouched. The compress/skip decision is made from the
+// response the handler actually produces (its status code, `Content-Type`, and
+// whether it writes any bytes), not a route allowlist, so a future SSE route
+// can never silently regress into a buffered, latency-added stream and bodiless
+// `200`/`202`/`204`/`304`/`HEAD` responses never carry `Content-Encoding: gzip`
+// or an empty 23-byte gzip frame (w34-routine/421, w22/033).
 func withGzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !clientAcceptsGzip(r) {
+		if r.Method == http.MethodHead || !clientAcceptsGzip(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -68,16 +69,21 @@ func clientAcceptsGzip(r *http.Request) bool {
 	return false
 }
 
+func statusForbidsBody(code int) bool {
+	return code < 200 || code == http.StatusNoContent || code == http.StatusNotModified
+}
+
 type gzipResponseWriter struct {
 	http.ResponseWriter
 	gz          *gzip.Writer
+	status      int
 	decided     bool
 	compress    bool
 	wroteHeader bool
 }
 
-// decide runs exactly once, at the first WriteHeader/Write, and chooses whether
-// to compress from the headers the handler set.
+// decide runs once, at the first non-empty Write, and chooses whether to
+// compress from the headers the handler set.
 func (g *gzipResponseWriter) decide() {
 	if g.decided {
 		return
@@ -101,17 +107,37 @@ func (g *gzipResponseWriter) decide() {
 }
 
 func (g *gzipResponseWriter) WriteHeader(code int) {
-	if g.wroteHeader {
+	if g.wroteHeader || g.status != 0 {
 		return
 	}
-	g.wroteHeader = true
-	g.decide()
-	g.ResponseWriter.WriteHeader(code)
+	// Informational 1xx responses (other than 101 Switching Protocols) precede
+	// the final status and carry no body; forward them uncompressed without
+	// locking in the final status code.
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		g.ResponseWriter.WriteHeader(code)
+		return
+	}
+	g.status = code
+	h := g.Header()
+	if statusForbidsBody(code) || strings.HasPrefix(h.Get("Content-Type"), "text/event-stream") || h.Get("Content-Encoding") != "" {
+		g.decided = true
+		g.compress = false
+		g.wroteHeader = true
+		g.ResponseWriter.WriteHeader(code)
+	}
 }
 
 func (g *gzipResponseWriter) Write(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
 	if !g.wroteHeader {
-		g.WriteHeader(http.StatusOK)
+		if g.status == 0 {
+			g.status = http.StatusOK
+		}
+		g.decide()
+		g.wroteHeader = true
+		g.ResponseWriter.WriteHeader(g.status)
 	}
 	if g.compress {
 		return g.gz.Write(b)
@@ -119,10 +145,18 @@ func (g *gzipResponseWriter) Write(b []byte) (int, error) {
 	return g.ResponseWriter.Write(b)
 }
 
-// Flush keeps streaming responses live: for a compressed body it flushes the
-// gzip framing first; either way it forwards to the underlying flusher so SSE
-// events reach the client per message.
+// Flush keeps streaming responses live: if headers are still deferred, it sends
+// them uncompressed before flushing so the wire headers match subsequent writes;
+// for a compressed body it flushes the gzip framing first.
 func (g *gzipResponseWriter) Flush() {
+	if !g.wroteHeader {
+		g.decided = true
+		g.compress = false
+		g.wroteHeader = true
+		if g.status != 0 {
+			g.ResponseWriter.WriteHeader(g.status)
+		}
+	}
 	if g.compress && g.gz != nil {
 		_ = g.gz.Flush()
 	}
@@ -134,7 +168,13 @@ func (g *gzipResponseWriter) Flush() {
 // Hijack passes through so any hijacking handler (never compressed) still works.
 func (g *gzipResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if h, ok := g.ResponseWriter.(http.Hijacker); ok {
-		return h.Hijack()
+		conn, rw, err := h.Hijack()
+		if err == nil {
+			g.decided = true
+			g.compress = false
+			g.wroteHeader = true
+		}
+		return conn, rw, err
 	}
 	return nil, nil, http.ErrNotSupported
 }
@@ -145,13 +185,17 @@ func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
 	return g.ResponseWriter
 }
 
-// close finishes the gzip stream and returns the writer to the pool. Safe when
-// the response was never compressed (gz stays nil).
+// close finishes the gzip stream and returns the writer to the pool, or sends a
+// deferred bodiless status header uncompressed with 0 bytes.
 func (g *gzipResponseWriter) close() {
-	if g.gz == nil {
+	if g.gz != nil {
+		_ = g.gz.Close()
+		gzipWriterPool.Put(g.gz)
+		g.gz = nil
 		return
 	}
-	_ = g.gz.Close()
-	gzipWriterPool.Put(g.gz)
-	g.gz = nil
+	if !g.wroteHeader && g.status != 0 {
+		g.wroteHeader = true
+		g.ResponseWriter.WriteHeader(g.status)
+	}
 }
