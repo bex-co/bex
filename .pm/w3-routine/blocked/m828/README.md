@@ -1,6 +1,6 @@
 # w3-routine · m828 — An imported image whose `WORKDIR` is `/` starts its sandbox's commands in `/`, as on Render
 
-**Worker:** worker3 **Goal:** an imported sandbox image whose OCI config defines `WORKDIR /` starts commands and resolves relative file paths in `/`, matching Render's documented starting-directory rule, while an image with no `WORKDIR` (and pre-migration builds) still starts in `/root` and restored snapshots keep their recorded directory. **Status:** todo (t001, t002 done)
+**Worker:** worker3 **Goal:** an imported sandbox image whose OCI config defines `WORKDIR /` starts commands and resolves relative file paths in `/`, matching Render's documented starting-directory rule, while an image with no `WORKDIR` (and pre-migration builds) still starts in `/root` and restored snapshots keep their recorded directory. **Status:** blocked (t001, t002 done in `f5a8b259ed`; t003 waiting for deploy pin carrying `f5a8b259ed`)
 
 ## Tasks (in order)
 
@@ -24,7 +24,7 @@ Total: **8 tasks, ~3h35m**.
 3. **Compatibility preserved.** A build imported before the migration has `working_dir IS NULL` and keeps today's answer (`/root`); a sandbox restored from a snapshot keeps the starting directory already recorded in `/etc/bex/start-directory`; agent-session sandboxes are untouched.
 4. **No environment variable leak.** `WorkingDir` reaches the `base` entrypoint as a positional argument to `/bin/sh -c`, never as an environment variable visible to tenant commands (`env` contains no bex workdir variable).
 5. **Automated tests.** Real-Postgres store tests (`lego/backend/internal/store`), shell tests (`lego/backend/internal/sandboxdir`, `lego/backend/cmd/api`), and sandbox unit tests (`lego/backend/internal/sandbox`) cover saving `working_dir` on `sandbox_builds`, passing it on sandbox create (including through `wrapEntrypointWithBrokerCA`), and recording `/` vs `/root`.
-6. **Docs and parity ledgers in sync.** [ADR104 D2 "Starting directory"](../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), the exec row of [ADR018 `render-operation-omissions.md`](../../../docs/ADR018/render-operation-omissions.md), and the `sandboxes-creating`, `sandboxes-executing` and `sandboxes-files` rows of [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) lose their sentences and open owner citing `w3-routine/195`.
+6. **Docs and parity ledgers in sync.** [ADR104 D2 "Starting directory"](../../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), the exec row of [ADR018 `render-operation-omissions.md`](../../../../docs/ADR018/render-operation-omissions.md), and the `sandboxes-creating`, `sandboxes-executing` and `sandboxes-files` rows of [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) lose their sentences and open owner citing `w3-routine/195`.
 
 ## What triage found (2026-12-07, `/loopx w3-routine`, at `7b295d9968`)
 
@@ -40,7 +40,7 @@ Total: **8 tasks, ~3h35m**.
   - `cdParent` (`lego/backend/internal/sshgateway/sandboxfiles/sandboxfiles.go:347-364`) already has an explicit `elif [ "$home" = / ]; then dir=/$1` branch for `/`.
 - **Implementation detail caught during triage:**
   - `wrapEntrypointWithBrokerCA` (`lego/backend/internal/sandbox/broker_wiring.go:367-379`) special-cases `len(entry) == 3 && (entry[0] == "/bin/sh" || entry[0] == "sh") && entry[1] == "-c"`. When `create` appends `"_"` and `workingDir` so `len(entry) == 5`, `wrapEntrypointWithBrokerCA` should handle `len(entry) >= 3` preserving `entry[3:]` (and verify `brokerCABootstrapScript`'s `( ... )` subshell never disturbs `$1`).
-  - Save the full `WorkingDir` string (`working_dir TEXT`, nullable) rather than a boolean `workdir_is_root`: [w3-routine/196](../196.md) explicitly relies on `sandbox_builds.working_dir` holding the image's `WORKDIR` string.
+  - Save the full `WorkingDir` string (`working_dir TEXT`, nullable) rather than a boolean `workdir_is_root`: [w3-routine/196](../../196.md) explicitly relies on `sandbox_builds.working_dir` holding the image's `WORKDIR` string.
 - **Why promoted:** `w3-routine/195` spans a Postgres migration + store/importer wiring, entrypoint/create/broker-wrapper changes, a production check under gVisor behind a deploy pin, doc/ledger updates, and the standing closing tasks (8 tasks, ~3h35m, exceeding the ~1h inbox-note limit).
 
 ## Ship order
@@ -51,13 +51,13 @@ Total: **8 tasks, ~3h35m**.
 
 ## Out of scope
 
-- **A `WORKDIR` that names a regular file, or removing a `WORKDIR` directory at runtime** ([w3-routine/196](../196.md)): needs an OpenSandbox server patch forcing the Pod's `workingDir` to `/`. Saving the full `working_dir` text here prepares the build row for it.
-- **`USER` ignored, the eight TLS variables, and Render's six utilities** ([w3-routine/m765](../blocked/m765/README.md)): separate milestone; keep any changes to `images.go` and `baseEntrypoint` clean and easy to rebase with it.
+- **A `WORKDIR` that names a regular file, or removing a `WORKDIR` directory at runtime** ([w3-routine/196](../../196.md)): needs an OpenSandbox server patch forcing the Pod's `workingDir` to `/`. Saving the full `working_dir` text here prepares the build row for it.
+- **`USER` ignored, the eight TLS variables, and Render's six utilities** ([w3-routine/m765](../m765/README.md)): separate milestone; keep any changes to `images.go` and `baseEntrypoint` clean and easy to rebase with it.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3-routine/195](../done/195.md), filed by [w3-routine/m761](../done/m761/README.md#candidates) on 2026-12-04 (candidate B) and promoted 2026-12-07 by `/loopx w3-routine`.
-- **Goal linkage:** Render parity for sandboxes ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR104 D2 "Starting directory"](../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), [ADR018 `render-operation-omissions.md`](../../../docs/ADR018/render-operation-omissions.md)).
-- **Expected outcome:** an imported image whose Dockerfile sets `WORKDIR /` starts commands and resolves relative file transfers in `/` on bex, matching Render's documented rule instead of falling back to `/root`, and `sandbox_builds` persists the image's `WorkingDir` for [w3-routine/196](../196.md).
-- **Why now:** ADR104, ADR018, and three rows of `docs-pages.md` carry an unsigned Render-parity divergence for `WORKDIR /`, and [w3-routine/196](../196.md) explicitly waits on this build-row column.
+- **Source:** inbox note [w3-routine/195](../../done/195.md), filed by [w3-routine/m761](../../done/m761/README.md#candidates) on 2026-12-04 (candidate B) and promoted 2026-12-07 by `/loopx w3-routine`.
+- **Goal linkage:** Render parity for sandboxes ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR104 D2 "Starting directory"](../../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), [ADR018 `render-operation-omissions.md`](../../../../docs/ADR018/render-operation-omissions.md)).
+- **Expected outcome:** an imported image whose Dockerfile sets `WORKDIR /` starts commands and resolves relative file transfers in `/` on bex, matching Render's documented rule instead of falling back to `/root`, and `sandbox_builds` persists the image's `WorkingDir` for [w3-routine/196](../../196.md).
+- **Why now:** ADR104, ADR018, and three rows of `docs-pages.md` carry an unsigned Render-parity divergence for `WORKDIR /`, and [w3-routine/196](../../196.md) explicitly waits on this build-row column.
 - **Render parity task included (t005):** the starting directory affects every tenant-facing sandbox command and file-copy surface (REST `exec`, connect-token CLI/SDK `exec` and `copy_to`/`copy_from`, and MCP `sandbox_exec`).
