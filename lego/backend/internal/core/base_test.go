@@ -407,31 +407,108 @@ func TestMalformedWorkspaceIDsAreNot503(t *testing.T) {
 }
 
 // fgaRefusingChecker answers like OpenFGA does for an object id it cannot hold:
-// an error on both the cached and the fresh path.
-type fgaRefusingChecker struct{}
-
-func (fgaRefusingChecker) Check(context.Context, string, string, string) (bool, error) {
-	return false, errors.New("invalid object")
-}
-func (fgaRefusingChecker) CheckFresh(context.Context, string, string, string) (bool, error) {
-	return false, errors.New("invalid object")
+// an error on both the cached and the fresh path, counting every call that
+// reaches the checker.
+type fgaRefusingChecker struct {
+	calls int
 }
 
-// TestWriteRelationsRefuseMalformedObjectsAsForbidden is w4/518: write
-// relations (can_operate on an agent session) decide through checkAuthzFresh,
-// which skipped w4/481's object check, so a NUL id answered "authorization
-// service unavailable" where an unknown id answers forbidden.
+func (c *fgaRefusingChecker) Check(context.Context, string, string, string) (bool, error) {
+	c.calls++
+	return false, errors.New("invalid object")
+}
+func (c *fgaRefusingChecker) CheckFresh(context.Context, string, string, string) (bool, error) {
+	c.calls++
+	return false, errors.New("invalid object")
+}
+
+// TestValidFGAObject verifies validFGAObject enforces OpenFGA's non-empty
+// "type:id" grammar in addition to length, UTF-8, and character rules (w34-routine/022).
+func TestValidFGAObject(t *testing.T) {
+	for _, good := range []string{
+		"agent_session:ags-1",
+		"workspace:tea-d98210cbbpdc73dcrkvg",
+		"organization:org-1",
+	} {
+		if !validFGAObject(good) {
+			t.Errorf("validFGAObject(%q) = false, want true", good)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		":",
+		"no-colon",
+		"agent_session:",
+		"workspace:",
+		"organization:",
+		":id",
+		"agent_session:foo:bar",
+		"agent_session:a b",
+		"agent_session:a\nb",
+		"agent_session:a#b",
+		"agent_session:\x00",
+		"agent_session:a\xffb",
+		"agent session:ags-1",
+		"agent#session:ags-1",
+		"agent\x00session:ags-1",
+		"agent_session:" + strings.Repeat("x", 250),
+	} {
+		if validFGAObject(bad) {
+			t.Errorf("validFGAObject(%q) = true, want false", bad)
+		}
+	}
+}
+
+// TestWriteRelationsRefuseMalformedObjectsAsForbidden covers w4/518 and
+// w34-routine/022: malformed and empty-id OpenFGA objects (such as
+// "agent_session:") are refused as ErrForbidden on both cached and fresh paths
+// without ever calling OpenFGA, while WorkspaceObject("") keeps ErrBadRequest
+// and a real outage on a well-formed object stays ErrAuthzUnavailable.
 func TestWriteRelationsRefuseMalformedObjectsAsForbidden(t *testing.T) {
 	ctx := WithIdentity(context.Background(), Identity{Subject: "user", Method: "session"})
-	b := &Base{Authz: fgaRefusingChecker{}}
-	for _, bad := range []string{"\x00", "ags-\x00", "a\xffb"} {
-		object := "agent_session:" + bad
+	checker := &fgaRefusingChecker{}
+	b := &Base{Authz: checker}
+	badObjects := []string{
+		"agent_session:",
+		"organization:",
+		":id",
+		"no-colon",
+		"agent_session:\x00",
+		"agent_session:ags-\x00",
+		"agent_session:a\xffb",
+		"agent_session:foo:bar",
+	}
+	for _, object := range badObjects {
+		before := checker.calls
+		if err := b.checkAuthz(ctx, RelCanView, object); !errors.Is(err, ErrForbidden) {
+			t.Errorf("checkAuthz %q = %v, want forbidden", object, err)
+		}
+		if err := b.checkAuthzFresh(ctx, RelCanOperate, object); !errors.Is(err, ErrForbidden) {
+			t.Errorf("checkAuthzFresh %q = %v, want forbidden", object, err)
+		}
 		if err := b.AuthorizeOn(ctx, RelCanOperate, object); !errors.Is(err, ErrForbidden) {
 			t.Errorf("AuthorizeOn %q = %v, want forbidden", object, err)
 		}
 		if err := b.AuthorizeFreshOn(ctx, RelCanOperate, object); !errors.Is(err, ErrForbidden) {
 			t.Errorf("AuthorizeFreshOn %q = %v, want forbidden", object, err)
 		}
+		if ok, err := b.SubjectHoldsFresh(ctx, "user", RelCanOperate, object); ok || err != nil {
+			t.Errorf("SubjectHoldsFresh %q = (%v, %v), want (false, nil)", object, ok, err)
+		}
+		if checker.calls != before {
+			t.Errorf("malformed object %q reached OpenFGA (%d calls)", object, checker.calls-before)
+		}
+	}
+	// Empty workspace keeps its dedicated bad-request refusal without reaching OpenFGA.
+	before := checker.calls
+	if err := b.checkAuthz(ctx, RelCanView, WorkspaceObject("")); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("checkAuthz empty workspace = %v, want bad request", err)
+	}
+	if err := b.checkAuthzFresh(ctx, RelCanOperate, WorkspaceObject("")); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("checkAuthzFresh empty workspace = %v, want bad request", err)
+	}
+	if checker.calls != before {
+		t.Errorf("empty workspace reached OpenFGA (%d calls)", checker.calls-before)
 	}
 	// A real outage on a well-formed object stays unavailable.
 	if err := b.AuthorizeFreshOn(ctx, RelCanOperate, "agent_session:ags-ok"); !errors.Is(err, ErrAuthzUnavailable) {

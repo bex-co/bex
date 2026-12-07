@@ -2796,14 +2796,23 @@ func NewInvalidTextError(kind, name string) *CodedError {
 }
 
 // validFGAObject reports whether object ("type:id") is one OpenFGA accepts:
-// at most 256 bytes, valid UTF-8, and an id with no whitespace, control
-// characters, '#' or ':'. A caller-supplied id outside that can never be
-// granted anything, so the answer is a denial, not "authorization unavailable".
+// at most 256 bytes, valid UTF-8, a non-empty type and id separated by ':',
+// and no whitespace, control characters, '#' or ':' in either part. A
+// caller-supplied id outside that can never be granted anything, so the answer
+// is a denial, not "authorization unavailable".
 func validFGAObject(object string) bool {
 	if len(object) > 256 || !utf8.ValidString(object) {
 		return false
 	}
-	_, id, _ := strings.Cut(object, ":")
+	typ, id, found := strings.Cut(object, ":")
+	if !found || typ == "" || id == "" {
+		return false
+	}
+	for _, r := range typ {
+		if r == '#' || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
 	for _, r := range id {
 		if r == '#' || r == ':' || unicode.IsSpace(r) || unicode.IsControl(r) {
 			return false

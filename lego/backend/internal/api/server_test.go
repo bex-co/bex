@@ -1342,12 +1342,23 @@ func callMethod(m reflect.Method, args []reflect.Value) []reflect.Value {
 
 // callVerb invokes m on cv with ctx plus zero-valued remaining args (e.g.
 // FollowLogs' emit callback becomes a no-op func), returning its error result.
+// Verbs that authorize a named non-workspace OpenFGA object ("agent_session:<id>",
+// "organization:<id>") receive a placeholder ID ("sweep-id") in their object-ID
+// slot so validFGAObject does not short-circuit them before the checker runs
+// (w34-routine/022).
 func callVerb(cv reflect.Value, m reflect.Method, ctx context.Context) error {
 	mt := m.Func.Type()
 	args := []reflect.Value{cv, reflect.ValueOf(ctx)}
+	namedObjectVerb := cv.Type() == reflect.TypeFor[*agentsessions.Service]() ||
+		strings.Contains(m.Name, "Org") || m.Name == "EnforcedLoginCheck"
+	idArg := 2
+	if cv.Type() == reflect.TypeFor[*members.Service]() && m.Name == "OrgUserAuthStatus" {
+		idArg = 3
+	}
 	for a := 2; a < mt.NumIn(); a++ {
 		at := mt.In(a)
-		if at.Kind() == reflect.Func {
+		switch {
+		case at.Kind() == reflect.Func:
 			args = append(args, reflect.MakeFunc(at, func(_ []reflect.Value) []reflect.Value {
 				outs := make([]reflect.Value, at.NumOut())
 				for o := range outs {
@@ -1355,9 +1366,17 @@ func callVerb(cv reflect.Value, m reflect.Method, ctx context.Context) error {
 				}
 				return outs
 			}))
-			continue
+		case namedObjectVerb && a == idArg && at == reflect.TypeFor[string]():
+			args = append(args, reflect.ValueOf("sweep-id"))
+		case namedObjectVerb && a == idArg && at.Kind() == reflect.Struct:
+			v := reflect.New(at).Elem()
+			if f := v.FieldByName("SessionID"); f.IsValid() && f.CanSet() && f.Type() == reflect.TypeFor[string]() {
+				f.SetString("sweep-id")
+			}
+			args = append(args, v)
+		default:
+			args = append(args, reflect.Zero(at))
 		}
-		args = append(args, reflect.Zero(at))
 	}
 	out := callMethod(m, args)
 	err, _ := out[len(out)-1].Interface().(error)
