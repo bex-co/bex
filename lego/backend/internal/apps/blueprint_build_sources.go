@@ -691,6 +691,11 @@ func (s *Service) validateBlueprintBuildSources(ctx context.Context, st parsedSt
 			}
 		}
 		problems = append(problems, blueprintBuildSourceRegionProblems(st, carriers, existingServices)...)
+		capProblems, err := s.blueprintBuildSourceLinkCapProblems(ctx, st, carriers, existingServices)
+		if err != nil {
+			return err
+		}
+		problems = append(problems, capProblems...)
 	}
 	if len(problems) > 0 {
 		return problems
@@ -750,6 +755,66 @@ func blueprintBuildSourceRegionProblems(st parsedStack, carriers, existingServic
 		}
 	}
 	return problems
+}
+
+// blueprintBuildSourceLinkCapProblems checks Render's 150-linked-services
+// ceiling for every build source referenced in st.services, combining existing
+// workspace links with newly declared links before any write occurs.
+func (s *Service) blueprintBuildSourceLinkCapProblems(ctx context.Context, st parsedStack, carriers, existingServices map[string]*appv1alpha1.App) (blueprintResourceErrors, error) {
+	bySource := map[string][]parsedService{}
+	unlinkedByCarrierID := map[string][]string{}
+	var order []string
+	for _, svc := range st.services {
+		name := svc.req.blueprintBuildSource
+		if existing := existingServices[svc.req.Name]; existing != nil {
+			if prevID := core.BuildSourceIDOfLink(existing.Labels[core.LabelTenant], existing.Spec.BuildSource); prevID != "" {
+				targetCarrier := carriers[name]
+				if targetCarrier == nil || core.AppPublicID(targetCarrier) != prevID {
+					unlinkedByCarrierID[prevID] = append(unlinkedByCarrierID[prevID], core.AppPublicID(existing))
+				}
+			}
+		}
+		if name == "" {
+			continue
+		}
+		if _, seen := bySource[name]; !seen {
+			order = append(order, name)
+		}
+		bySource[name] = append(bySource[name], svc)
+	}
+	tenantID, _ := s.Tenant(ctx)
+	var problems blueprintResourceErrors
+	for _, bsName := range order {
+		resulting := map[string]bool{}
+		if carrier := carriers[bsName]; carrier != nil {
+			carrierID := core.AppPublicID(carrier)
+			linked, err := s.buildSourceLinkedServiceIDs(ctx, tenantID, carrier, carrierID)
+			if err != nil {
+				return nil, err
+			}
+			for id := range linked {
+				resulting[id] = true
+			}
+			for _, unlinkedID := range unlinkedByCarrierID[carrierID] {
+				delete(resulting, unlinkedID)
+			}
+		}
+		for _, svc := range bySource[bsName] {
+			if existing := existingServices[svc.req.Name]; existing != nil {
+				resulting[core.AppPublicID(existing)] = true
+			} else {
+				resulting["new:"+svc.req.Name] = true
+			}
+		}
+		if len(resulting) > MaxBuildSourceLinkedServices {
+			problems = append(problems, blueprintResourceError{
+				kind: BlueprintResourceBuildSource,
+				name: bsName,
+				err:  errBuildSourceLinkedServicesLimit(),
+			})
+		}
+	}
+	return problems, nil
 }
 
 // linksBuildSources reports whether any declared service names a build source.

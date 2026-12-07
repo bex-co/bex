@@ -2691,6 +2691,9 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 		if err != nil {
 			return AppView{}, err
 		}
+		if err := s.checkBuildSourceLinkedServicesCap(ctx, tenantID, linked, req.BuildSourceID, nil); err != nil {
+			return AppView{}, err
+		}
 		desired.BuildSource, carrier = link, linked
 		if desired.Type == appv1alpha1.TypeCronJob {
 			desired.Command = normalized

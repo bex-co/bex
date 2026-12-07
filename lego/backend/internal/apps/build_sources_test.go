@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -1959,5 +1960,190 @@ func TestBlueprintBuildSourceLinkClearsGitHubRepoIDCloneSecretAndReconcilesPortM
 	}
 	if len(rec.portCalls) == 0 || rec.portCalls[len(rec.portCalls)-1].mode != appv1alpha1.PortModeWebImageV1 {
 		t.Fatalf("Blueprint link SetAppPort calls = %+v, want last mode %q", rec.portCalls, appv1alpha1.PortModeWebImageV1)
+	}
+}
+
+// w36/m838 t001: Render caps a Build Source at 150 linked services across
+// LinkBuildSource (REST/GraphQL/MCP), CreateBuildSource, Service.Create, and
+// Blueprint validation/sync; re-linking an already-linked service stays allowed.
+func TestBuildSourceLinkedServicesLimit(t *testing.T) {
+	makeSvcApp := func(id, name, start string) *appv1alpha1.App {
+		return &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: "default",
+				Name:      "tea-a-" + name,
+				Labels: map[string]string{
+					core.LabelTenant:      "tea-a",
+					core.LabelAppID:       id,
+					core.LabelServiceName: name,
+				},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Type:         appv1alpha1.TypeWebService,
+				Repo:         "https://github.com/acme/mono",
+				Branch:       "main",
+				Runtime:      "node",
+				BuildCommand: "npm ci",
+				StartCommand: start,
+				Expose:       true,
+				Port:         10000,
+			},
+		}
+	}
+	svc, st, ctx := newBuildSourceService(t,
+		makeSvcApp("srv-150", "svc-150", "node a.js"),
+		makeSvcApp("srv-151", "svc-151", "node b.js"),
+	)
+
+	source, err := svc.CreateBuildSource(ctx, monorepoSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc150 := AppView{ID: "srv-150", Name: "svc-150"}
+	svc151 := AppView{ID: "srv-151", Name: "svc-151"}
+
+	// Seed 149 already-linked services on the source.
+	existingLinks := make([]store.App, MaxBuildSourceLinkedServices-1)
+	for i := range existingLinks {
+		existingLinks[i] = store.App{ID: fmt.Sprintf("srv-existing-%03d", i), Name: fmt.Sprintf("existing-%03d", i)}
+	}
+	st.links[source.ID] = existingLinks
+
+	// Linking the 150th service succeeds.
+	if _, err := svc.LinkBuildSource(ctx, svc150.ID, source.ID, strPtr("node a.js"), false); err != nil {
+		t.Fatalf("linking 150th service: %v", err)
+	}
+	st.links[source.ID] = append(st.links[source.ID], store.App{ID: svc150.ID, Name: svc150.Name})
+
+	// Re-linking an already-linked service (e.g. startCommand edit) stays allowed at 150.
+	if _, err := svc.LinkBuildSource(ctx, svc150.ID, source.ID, strPtr("node a-updated.js"), false); err != nil {
+		t.Fatalf("re-linking already-linked service at 150: %v", err)
+	}
+
+	assertLimitErr := func(t *testing.T, label string, err error) {
+		t.Helper()
+		if !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("%s: err = %v, want core.ErrBadRequest", label, err)
+		}
+		var ce *core.CodedError
+		if !errors.As(err, &ce) || ce.Code != BuildSourceLinkedServicesLimitCode {
+			t.Fatalf("%s: coded err = %v, want %s", label, err, BuildSourceLinkedServicesLimitCode)
+		}
+		if !strings.Contains(err.Error(), "A Build Source can have at most 150 linked services.") {
+			t.Fatalf("%s: message = %q, want Render 150-service cap message", label, err.Error())
+		}
+	}
+
+	// Linking a 151st distinct service is refused with 400.
+	_, err = svc.LinkBuildSource(ctx, svc151.ID, source.ID, strPtr("node b.js"), false)
+	assertLimitErr(t, "LinkBuildSource 151st", err)
+
+	// Creating a new service linked to the 150-service Build Source is refused with 400.
+	_, err = svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "svc-create-151", BuildSourceID: source.ID, StartCommand: "node c.js",
+	})
+	assertLimitErr(t, "Create with BuildSourceID 151st", err)
+
+	// REST PATCH /v1/services/{id} returns 400 with the cap message.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPatch, "/v1/services/"+svc151.ID,
+		strings.NewReader(`{"buildSourceId":"`+source.ID+`","serviceDetails":{"envSpecificDetails":{"startCommand":"node b.js"}}}`)).WithContext(ctx)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "A Build Source can have at most 150 linked services.") {
+		t.Fatalf("REST PATCH 151st = %d %s, want 400 with 150-service cap message", rec.Code, rec.Body.String())
+	}
+
+	// GraphQL linkBuildSource returns the 150-service cap error.
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       ctx,
+		RequestString: `mutation { linkBuildSource(serviceId: "` + svc151.ID + `", buildSourceId: "` + source.ID + `", startCommand: "node b.js") { id } }`,
+	})
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "A Build Source can have at most 150 linked services.") {
+		t.Fatalf("GraphQL linkBuildSource 151st errors = %v, want 150-service cap error", res.Errors)
+	}
+
+	// MCP link_service_to_build_source returns the 150-service cap error.
+	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(mcpSrv)
+	t1, t2 := mcp.NewInMemoryTransports()
+	if _, err := mcpSrv.Connect(ctx, t1, nil); err != nil {
+		t.Fatal(err)
+	}
+	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
+	mcpSession, err := mcpClient.Connect(context.Background(), t2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mcpSession.Close() }()
+	toolRes, err := mcpSession.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "link_service_to_build_source",
+		Arguments: map[string]any{
+			"serviceId":     svc151.ID,
+			"buildSourceId": source.ID,
+			"startCommand":  "node b.js",
+		},
+	})
+	if err != nil {
+		t.Fatalf("MCP CallTool transport error: %v", err)
+	}
+	if !toolRes.IsError || len(toolRes.Content) == 0 || !strings.Contains(toolRes.Content[0].(*mcp.TextContent).Text, "A Build Source can have at most 150 linked services.") {
+		t.Fatalf("MCP link_service_to_build_source 151st = isError:%v content:%+v, want 150-service cap error", toolRes.IsError, toolRes.Content)
+	}
+
+	// CreateBuildSource with 151 serviceIds is refused with 400 before creating a carrier.
+	tooManyIDs := make([]string, MaxBuildSourceLinkedServices+1)
+	for i := range tooManyIDs {
+		tooManyIDs[i] = fmt.Sprintf("srv-many-%03d", i)
+	}
+	req151 := monorepoSource
+	req151.Name = "TooMany"
+	req151.ServiceIDs = tooManyIDs
+	_, err = svc.CreateBuildSource(ctx, req151)
+	assertLimitErr(t, "CreateBuildSource 151 serviceIds", err)
+
+	// Blueprint validation refuses adding a 151st service to an existing Build Source
+	// and refuses declaring 151 services for a new Build Source.
+	manifest151Existing := "services:\n  - type: web\n    name: bp-extra\n    buildSource: Mono\n    startCommand: node extra.js\n"
+	vExisting, err := svc.ValidateBlueprint(ctx, "tea-a", manifest151Existing, "")
+	if err != nil {
+		t.Fatalf("ValidateBlueprint(existing at 150): %v", err)
+	}
+	if vExisting.Valid || len(vExisting.Errors) == 0 || vExisting.Errors[0].Code != BuildSourceLinkedServicesLimitCode {
+		t.Fatalf("Blueprint ValidateBlueprint 151st on existing source = %+v, want invalid with %s", vExisting, BuildSourceLinkedServicesLimitCode)
+	}
+	var b strings.Builder
+	b.WriteString("buildSources:\n  - name: huge-source\n    git:\n      repo: https://github.com/acme/mono\n      runtime: node\nservices:\n")
+	for i := range MaxBuildSourceLinkedServices + 1 {
+		fmt.Fprintf(&b, "  - type: web\n    name: huge-svc-%03d\n    buildSource: huge-source\n    startCommand: node index.js\n", i)
+	}
+	vNew, err := svc.ValidateBlueprint(ctx, "tea-a", b.String(), "")
+	if err != nil {
+		t.Fatalf("ValidateBlueprint(new 151): %v", err)
+	}
+	if vNew.Valid || len(vNew.Errors) == 0 || vNew.Errors[0].Code != BuildSourceLinkedServicesLimitCode {
+		t.Fatalf("Blueprint ValidateBlueprint 151 on new source = %+v, want invalid with %s", vNew, BuildSourceLinkedServicesLimitCode)
+	}
+
+	// Blueprint re-syncing an already-linked service at 150 stays valid, and
+	// swapping out an already-linked service while linking a new one keeps the net count at 150.
+	manifestResyncAtCap := "services:\n  - type: web\n    name: svc-150\n    buildSource: Mono\n    startCommand: node a.js\n"
+	vResync, err := svc.ValidateBlueprint(ctx, "tea-a", manifestResyncAtCap, "")
+	if err != nil || !vResync.Valid {
+		t.Fatalf("Blueprint ValidateBlueprint resync already-linked at 150 = %+v, err=%v; want valid", vResync, err)
+	}
+	manifestSwapAtCap := "services:\n  - type: web\n    name: svc-150\n    runtime: node\n    repo: https://github.com/acme/mono\n    buildCommand: npm ci\n    startCommand: node a.js\n  - type: web\n    name: bp-replacement\n    buildSource: Mono\n    startCommand: node replacement.js\n"
+	vSwap, err := svc.ValidateBlueprint(ctx, "tea-a", manifestSwapAtCap, "")
+	if err != nil || !vSwap.Valid {
+		t.Fatalf("Blueprint ValidateBlueprint swap 1-out 1-in at 150 = %+v, err=%v; want valid", vSwap, err)
 	}
 }

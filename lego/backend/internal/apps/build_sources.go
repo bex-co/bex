@@ -179,6 +179,20 @@ var buildSourceRuntimes = []string{"docker", "elixir", "go", "node", "python", "
 // BuildSourceLimitCode refuses a build source past the workspace's ceiling.
 const BuildSourceLimitCode = "BUILD_SOURCE_LIMIT"
 
+// MaxBuildSourceLinkedServices is Render's per-Build-Source ceiling on linked
+// services (index-C1TLYQNg.js, w36/m838).
+const MaxBuildSourceLinkedServices = 150
+
+// BuildSourceLinkedServicesLimitCode refuses linking another service to a build
+// source that already has MaxBuildSourceLinkedServices linked services.
+const BuildSourceLinkedServicesLimitCode = "BUILD_SOURCE_LINKED_SERVICES_LIMIT"
+
+func errBuildSourceLinkedServicesLimit() error {
+	return core.NewBadRequestError(BuildSourceLinkedServicesLimitCode,
+		fmt.Sprintf("A Build Source can have at most %d linked services.", MaxBuildSourceLinkedServices),
+		map[string]any{"limit": MaxBuildSourceLinkedServices})
+}
+
 // BuildSourceNameTakenCode refuses a name another build source in the
 // workspace has: Render's Blueprint schema makes it unique, and a sync finds a
 // carrier by it (ADR097 Blueprints §1, w9/m180 t004). A 409 conflict, as an
@@ -392,6 +406,9 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 // Render's git-source region match, plus Render's start-command rule for a
 // source that is native or not.
 func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantID string, serviceIDs []string, native, gitBacked bool, sourceRegion string) ([]string, error) {
+	if len(serviceIDs) > MaxBuildSourceLinkedServices {
+		return nil, errBuildSourceLinkedServicesLimit()
+	}
 	seen := map[string]bool{}
 	for i, id := range serviceIDs {
 		if seen[id] {
@@ -1274,6 +1291,57 @@ var buildSourceLinkTypes = []string{"", appv1alpha1.TypeWebService, appv1alpha1.
 //
 // It also returns the carrier, whose source fields the image rules read for
 // the linked service (sourceForImageRules).
+func (s *Service) buildSourceLinkedServiceIDs(ctx context.Context, tenantID string, carrier *appv1alpha1.App, buildSourceID string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if lister, ok := s.Store.(interface {
+		ListBuildSourceLinks(context.Context, string) ([]store.App, error)
+	}); ok {
+		links, err := lister.ListBuildSourceLinks(ctx, buildSourceID)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range links {
+			if l.ID != "" {
+				out[l.ID] = true
+			}
+		}
+		return out, nil
+	}
+	if s.Client == nil || carrier == nil {
+		return out, nil
+	}
+	var list appv1alpha1.AppList
+	if err := s.ListByTenant(ctx, &list, s.resolveCarrierTenant(ctx, tenantID)); err != nil {
+		return nil, err
+	}
+	for _, svc := range core.ServiceApps(list.Items) {
+		if svc.DeletionTimestamp.IsZero() && svc.Spec.BuildSource != nil && svc.Spec.BuildSource.Name == carrier.Name {
+			out[core.AppPublicID(&svc)] = true
+		}
+	}
+	return out, nil
+}
+
+// checkBuildSourceLinkedServicesCap enforces Render's 150-linked-services
+// ceiling per Build Source. A service already linked to buildSourceID is
+// allowed through (idempotent re-link or start-command edit).
+func (s *Service) checkBuildSourceLinkedServicesCap(ctx context.Context, tenantID string, carrier *appv1alpha1.App, buildSourceID string, existingApp *appv1alpha1.App) error {
+	if existingApp != nil && core.BuildSourceIDOfLink(existingApp.Labels[core.LabelTenant], existingApp.Spec.BuildSource) == buildSourceID {
+		return nil
+	}
+	linked, err := s.buildSourceLinkedServiceIDs(ctx, tenantID, carrier, buildSourceID)
+	if err != nil {
+		return err
+	}
+	if existingApp != nil && linked[core.AppPublicID(existingApp)] {
+		return nil
+	}
+	if len(linked) >= MaxBuildSourceLinkedServices {
+		return errBuildSourceLinkedServicesLimit()
+	}
+	return nil
+}
+
 func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType, serviceRegion string, start *string, docker bool, existing string) (*appv1alpha1.BuildSourceLink, string, *appv1alpha1.App, error) {
 	if err := linkableType(svcType); err != nil {
 		return nil, "", nil, err
@@ -1473,6 +1541,9 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
 	link, start, carrier, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, resourcemeta.ResourceRegion(a), startCommand, false, existing)
 	if err != nil {
+		return AppView{}, err
+	}
+	if err := s.checkBuildSourceLinkedServicesCap(ctx, a.Labels[core.LabelTenant], carrier, buildSourceID, a); err != nil {
 		return AppView{}, err
 	}
 	probe := a.Spec
