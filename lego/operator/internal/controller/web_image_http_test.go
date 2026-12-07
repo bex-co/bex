@@ -88,17 +88,31 @@ func TestWebImageWithoutEXPOSEUsesRuntimePortAndHonestStall(t *testing.T) {
 	}
 }
 
+// The fallback waits for the discovery window, then for a port to fall back
+// to (w8-routine/m818): the primary once it listens, or any port while the
+// pod's listeners cannot be read. A pod whose every listener was read and
+// found none keeps looking.
 func TestWebHTTPFallbackWaitsForStartupAndDoesNotChangePrivateOrExplicit(t *testing.T) {
-	for _, age := range []time.Duration{time.Minute, 2 * time.Minute} {
-		r, app, dep := detectFixture(t, age, &cannedScanner{}, func(a *appv1alpha1.App, pod *corev1.Pod) {
+	for _, tc := range []struct {
+		name    string
+		age     time.Duration
+		scanner portscan.Scanner
+		want    string
+	}{
+		{"inside the window", time.Minute, &cannedScanner{open: []int{1}}, ""},
+		{"the primary listens", 2 * time.Minute, &cannedScanner{open: []int{1}}, appv1alpha1.HTTPSelectionFallback},
+		{"no listener source", 2 * time.Minute, nil, appv1alpha1.HTTPSelectionFallback},
+		{"nothing listens", 2 * time.Minute, &cannedScanner{}, ""},
+	} {
+		r, app, dep := detectFixture(t, tc.age, tc.scanner, func(a *appv1alpha1.App, pod *corev1.Pod) {
 			a.Spec.Type = appv1alpha1.TypeWebService
 			a.Spec.PortMode = appv1alpha1.PortModeWebImageV1
 			a.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "image", PrimaryPort: 1, Ports: []int32{1}}
 			pod.Status.PodIP = "127.0.0.1"
 		})
 		r.selectWebImageHTTP(t.Context(), app, dep)
-		if got := app.Status.ImageNetwork.HTTPSelection; (age < webHTTPDiscoveryWindow && got != "") || (age > webHTTPDiscoveryWindow && got != "fallback") {
-			t.Fatalf("age=%s selection=%q", age, got)
+		if network := app.Status.ImageNetwork; network.HTTPSelection != tc.want || network.PrimaryPort != 1 {
+			t.Errorf("%s: selection=%q primary=%d, want %q on 1", tc.name, network.HTTPSelection, network.PrimaryPort, tc.want)
 		}
 	}
 	for _, spec := range []appv1alpha1.AppSpec{

@@ -1,18 +1,18 @@
 # w8-routine · m818 — An image web service that starts listening on `$PORT` after 90 seconds is served on that port, as on Render, and a redeploy looks for its port again
 
-**Worker:** worker8 **Goal:** a web service on a prebuilt image or a Docker build, with no port and no `PORT` of its own, is routed and health-checked on the port its process actually listens on, even when it starts listening after bex's 90-second HTTP discovery window, for as long as Render's port scan would still find it. A redeploy of the same image looks for the port again instead of keeping a fallback nothing listens on, and no release reads `live` while its routed port has no listener. **Status:** todo
+**Worker:** worker8 **Goal:** a web service on a prebuilt image or a Docker build, with no port and no `PORT` of its own, is routed and health-checked on the port its process actually listens on, even when it starts listening after bex's 90-second HTTP discovery window, for as long as Render's port scan would still find it. A redeploy of the same image looks for the port again instead of keeping a fallback nothing listens on, and no release reads `live` while its routed port has no listener. **Status:** todo (t001–t007 done 2026-12-06; t008 waits for production to carry the fix)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Keep looking for the HTTP port past the 90-second window while the release rolls out, and adopt a late listener | 1h15m | — |
-| [t002](t002.md) | A `fallback` choice is not kept by the next release of the same image | 30m | t001 |
-| [t003](t003.md) | A release never reads `live` while its routed port has no listener | 45m | t001 |
-| [t004](t004.md) | Blast radius: Docker-build web services, private services and the existing discovery cases | 30m | t001, t002, t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005, t006 |
+| [t001](done/t001.md) | Keep looking for the HTTP port past the 90-second window while the release rolls out, and adopt a late listener — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | A `fallback` choice is not kept by the next release of the same image — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | A release never reads `live` while its routed port has no listener — **DONE** | 45m | t001 |
+| [t004](done/t004.md) | Blast radius: Docker-build web services, private services and the existing discovery cases — **DONE** | 30m | t001, t002, t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005, t006 |
 | [t008](t008.md) | Closeout: production replay of the three fixtures | 30m | t007 |
 
 Total: **8 tasks, about 4h15m**.
@@ -24,6 +24,10 @@ Total: **8 tasks, about 4h15m**.
 3. After a deploy that ended on the fallback port (a service that never listened during the scan), `bex deploys create` on a release that listens on `$PORT` within seconds goes `live` on that port: the next release looks for its port again.
 4. No release of a web image service reads `live`, logs `==> Your service is live 🎉`, or sends `deploy_ended` `succeeded` while nothing listens on its routed port.
 5. The existing discovery cases still hold: RabbitMQ's management port (w8-routine/m141), nginx on 80, `traefik/whoami` on a port its env names (w9/072), an image with no `EXPOSE` that binds late (w8-routine/389), a listener only on localhost (w8-routine/388), a disk-bearing service (w6/162), and an explicit `PORT` or configured port, which turns detection off (w8-routine/416).
+
+## Production count (t004, 2026-12-06)
+
+A read-only count on production, before the fix: 36 Apps, 12 of them `web-image-v1`, and 1 with `httpSelection: fallback`, in a customer workspace (not first-party). It is Running with a Health Check Path that passes, on primary 3000 with no recorded `processPort`: it was resolved before w4/615, so its process was given `PORT=3000` and listens there. It serves, and its next deploy discovers its port again under `PORT=10000`. None is on 10000 and none serves nothing, so there is no follow-up.
 
 ## Source + Goal linkage
 

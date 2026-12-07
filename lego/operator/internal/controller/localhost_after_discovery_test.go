@@ -110,9 +110,9 @@ func TestStallKeepsTheLocalhostFindingAfterHTTPDiscovery(t *testing.T) {
 	}
 }
 
-// The finding is the reader's alone, and only past discovery: a reader that
-// sees nothing on loopback, a node without one, or a discovery still running
-// keeps the image's own port hint.
+// The finding is the reader's alone, and only for a discovery that found no
+// HTTP port: a reader that sees nothing on loopback, a node without one, or a
+// discovery that found a port keeps the image's own port hint.
 func TestStallWithoutALocalhostFindingKeepsTheImageHint(t *testing.T) {
 	plain := func(app *appv1alpha1.App) string {
 		return appv1alpha1.OpenPortProbeStallReason("startup", 0) + imageStallNote(app, 10000)
@@ -138,11 +138,18 @@ func TestStallWithoutALocalhostFindingKeepsTheImageHint(t *testing.T) {
 		}
 	}
 
-	// A discovery still inside its window never reaches this path: its own
-	// stall names the finding (http_port_localhost_only).
+	// A discovery still looking reaches this path only at its budget, while
+	// nothing listens on 0.0.0.0 (w8-routine/m818): its own stall named the
+	// finding until then (http_port_localhost_only), and the failure keeps it.
 	r, app, dep := fallbackImageFixture(t, &cannedListeners{loopback: []int{10000}})
 	app.Status.ImageNetwork.HTTPSelection = ""
+	localhost := " No open port was detected on 0.0.0.0, but ports are open on localhost (10000): the server must bind host 0.0.0.0 on the port in PORT (10000)."
+	if _, msg := r.rolloutStallDiagnosis(t.Context(), app, dep, 10000); !strings.HasSuffix(msg, localhost+" No port answered HTTP during startup discovery.") {
+		t.Fatalf("a discovery still looking at its budget: stall = %q", msg)
+	}
+	// A configured port does not discover, so it gets no such finding.
+	app.Status.EnvPort = 10000
 	if got := r.detectLocalhostAfterDiscovery(t.Context(), app, dep, 10000); got != "" {
-		t.Fatalf("a running discovery got %q", got)
+		t.Fatalf("a service with PORT got %q", got)
 	}
 }

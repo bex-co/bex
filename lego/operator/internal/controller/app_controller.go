@@ -7220,7 +7220,7 @@ func (r *AppReconciler) rolloutStallDiagnosis(ctx context.Context, app *appv1alp
 // (w21/059); the hint's own advice covers both.
 func imageStallNote(app *appv1alpha1.App, port int) string {
 	note := imagePortStallHint(app, port)
-	if network := app.Status.ImageNetwork; network != nil && network.HTTPSelection == appv1alpha1.HTTPSelectionFallback {
+	if webImageHTTPUnfound(app) {
 		note += appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHintNoHTTPDiscovered)
 	}
 	return note

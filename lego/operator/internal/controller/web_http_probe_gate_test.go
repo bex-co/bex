@@ -91,11 +91,11 @@ func TestWebImagePendingHTTPSelectionHoldsTheServingPods(t *testing.T) {
 		primary   int32
 		want      int32
 	}{
-		{"pending replacement with different ports", true, "", "image@sha256:new", []int32{80, 3000}, 3000, 150},
-		{"pending replacement with the same ports", true, "", "image@sha256:new", []int32{3000}, 3000, 150},
+		{"pending replacement with different ports", true, "", "image@sha256:new", []int32{80, 3000}, 3000, webImageHTTPSelectionHoldSeconds},
+		{"pending replacement with the same ports", true, "", "image@sha256:new", []int32{3000}, 3000, webImageHTTPSelectionHoldSeconds},
 		// A new image stays held after its port is chosen, until promotion
 		// (w4/m320); only the same image's port change or redeploy holds less.
-		{"resolved new image", true, "http", "image@sha256:new", []int32{3000}, 3000, 150},
+		{"resolved new image", true, "http", "image@sha256:new", []int32{3000}, 3000, webImageHTTPSelectionHoldSeconds},
 		{"resolved port change, same image", true, "http", "image@sha256:old", []int32{80, 3000}, 80, portChangeHoldSeconds},
 		{"resolved unchanged port, same image", true, "http", "image@sha256:old", []int32{3000}, 3000, 0},
 		{"first release", false, "", "image@sha256:new", []int32{4369, 15672}, 4369, 0},

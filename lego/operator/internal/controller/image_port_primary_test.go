@@ -255,15 +255,22 @@ func TestImagePortStallHintOffersABackgroundWorker(t *testing.T) {
 	}
 
 	// The assembled text for a service whose discovery found no HTTP listener
-	// says so, and says no more than it knows.
-	fallback := web(appv1alpha1.PortModeWebImageV1, 0, true, 10000)
-	fallback.Status.ImageNetwork.HTTPSelection = appv1alpha1.HTTPSelectionFallback
-	note := imageStallNote(fallback, 10000)
-	if !strings.Contains(note, "No port answered HTTP during startup discovery.") || strings.Contains(note, "set PORT to the HTTP listener") {
-		t.Errorf("fallback note = %q", note)
+	// says so, and says no more than it knows. One that fell back, and one
+	// still looking, which the diagnosis meets only at its budget
+	// (w8-routine/m818), found none; one that found a port, or that names its
+	// own, has nothing to say about it.
+	for selection, unfound := range map[string]bool{
+		appv1alpha1.HTTPSelectionFallback: true, "": true, appv1alpha1.HTTPSelectionDetected: false,
+	} {
+		app := web(appv1alpha1.PortModeWebImageV1, 0, true, 10000)
+		app.Status.ImageNetwork.HTTPSelection = selection
+		note := imageStallNote(app, 10000)
+		if said := strings.Contains(note, "No port answered HTTP during startup discovery."); said != unfound || strings.Contains(note, "set PORT to the HTTP listener") {
+			t.Errorf("selection %q: note = %q", selection, note)
+		}
 	}
-	if plain := imageStallNote(web(appv1alpha1.PortModeWebImageV1, 0, true, 10000), 10000); strings.Contains(plain, "startup discovery") {
-		t.Errorf("a service with no discovery verdict mentions it: %q", plain)
+	if plain := imageStallNote(web(appv1alpha1.PortModeWebImageConfiguredV1, 0, false, 10000), 10000); strings.Contains(plain, "startup discovery") {
+		t.Errorf("a configured port mentions discovery: %q", plain)
 	}
 	// A PORT the service sets is Render's PORT case, whose fix offers no
 	// background worker: the service means to serve on it (w8/416).

@@ -269,18 +269,17 @@ func (r *AppReconciler) scanForBoundPort(ctx context.Context, app *appv1alpha1.A
 }
 
 // detectLocalhostAfterDiscovery is the localhost finding of a web image service
-// whose HTTP discovery ended with no port (w8/394). Discovery names a listener
-// bound only to loopback while its window runs (http_port_localhost_only).
-// After it falls back, the release waits on the any-open-port check, and
-// detectBoundPort leaves an image's port alone, so the stall named only the
-// closed default port, and so did the failure reason at the budget. Only the
-// node's reader sees loopback, so a node without one adds nothing. Between
-// scans it replays the last scan's verdict, as detectBoundPort does. The
-// reader's answer also names an HTTP listener on a reserved port, which
-// discovery leaves out (w1/m659).
+// whose HTTP discovery found no port (w8/394). Discovery names a listener
+// bound only to loopback while it runs (http_port_localhost_only). A release
+// that fell back then waits on the any-open-port check, and one still looking
+// at its budget fails on that check's diagnosis (settleFailedRollout), where
+// detectBoundPort leaves an image's port alone: the stall and the failure
+// reason named only the closed default port. Only the node's reader sees
+// loopback, so a node without one adds nothing. Between scans it replays the last scan's verdict, as
+// detectBoundPort does. The reader's answer also names an HTTP listener on a
+// reserved port, which discovery leaves out (w1/m659).
 func (r *AppReconciler) detectLocalhostAfterDiscovery(ctx context.Context, app *appv1alpha1.App, dep *appsv1.Deployment, port int) string {
-	network := app.Status.ImageNetwork
-	if r.Listeners == nil || !discoversWebImagePort(app) || network == nil || network.HTTPSelection != appv1alpha1.HTTPSelectionFallback {
+	if r.Listeners == nil || !webImageHTTPUnfound(app) {
 		return ""
 	}
 	key, pod := r.dueUnreadyScan(ctx, app, dep)

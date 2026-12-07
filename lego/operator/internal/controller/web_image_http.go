@@ -37,9 +37,21 @@ import (
 )
 
 const (
+	// webHTTPDiscoveryWindow is how long a lower listener that accepted but has
+	// not answered HTTP is waited on (w8/m141). After it, a release that still
+	// finds no HTTP port falls back to its primary or to the port in PORT once
+	// either one listens.
 	webHTTPDiscoveryWindow = 90 * time.Second
-	// Keep the old release through final bounded probes and the next projection.
-	webImageHTTPSelectionHoldSeconds = int32((webHTTPDiscoveryWindow + time.Minute) / time.Second)
+	// webHTTPScanLength is Render's port scan: five "No open ports detected"
+	// lines a minute apart, then "Port scan timeout reached" (w8/385). Until it
+	// ends, a listener that answers no HTTP on any other port is not served;
+	// after it, the lowest such port is, as Render routes to the open port its
+	// scan found. A release with no open port keeps looking for one until its
+	// deploy budget runs out (w8-routine/m818).
+	webHTTPScanLength = 5 * time.Minute
+	// Keep the old release through the scan, its final bounded probes and the
+	// next projection. Kubernetes requires it below progressDeadlineSeconds.
+	webImageHTTPSelectionHoldSeconds = int32((webHTTPScanLength + time.Minute) / time.Second)
 	// webHTTPChosenRequeue follows the pass that chose a release's HTTP port
 	// with the one that projects and promotes it, once the informer can carry
 	// the choice's status write (w6/162).
@@ -54,6 +66,15 @@ func discoversWebImagePort(app *appv1alpha1.App) bool {
 
 func webImageHTTPSelectionPending(app *appv1alpha1.App) bool {
 	return discoversWebImagePort(app) && app.Status.ImageNetwork != nil && app.Status.ImageNetwork.HTTPSelection == ""
+}
+
+// webImageHTTPUnfound reports a web image release whose HTTP discovery found
+// no port answering HTTP: it fell back, or it is still looking, which a stall
+// diagnosis sees only at its budget (w8-routine/m818).
+func webImageHTTPUnfound(app *appv1alpha1.App) bool {
+	network := app.Status.ImageNetwork
+	return discoversWebImagePort(app) && network != nil &&
+		(network.HTTPSelection == "" || network.HTTPSelection == appv1alpha1.HTTPSelectionFallback)
 }
 
 // webImageHTTPSelectionGuardsServing reports a pending HTTP selection while an
@@ -117,10 +138,12 @@ func retainWebHTTPSelection(app *appv1alpha1.App, network *appv1alpha1.ImageNetw
 // known-unconfigured network may replace fresh ports. Exact metadata equality
 // preserves ordinary legacy upgrades without importing an ambiguous listener.
 // A choice made while the process had another PORT is not kept either: a
-// process that listens on $PORT has moved (w4/615).
+// process that listens on $PORT has moved (w4/615). Nor is a fallback: no port
+// answered HTTP for that release, so the next one looks for its port again, as
+// Render scans every deploy (w8-routine/m818).
 func retainableWebHTTPSelection(previous, network *appv1alpha1.ImageNetworkStatus) bool {
 	if previous == nil || previous.Image != network.Image || previous.HTTPSelection == appv1alpha1.HTTPSelectionConfigured ||
-		previous.ProcessPORT() != network.ProcessPORT() {
+		previous.HTTPSelection == appv1alpha1.HTTPSelectionFallback || previous.ProcessPORT() != network.ProcessPORT() {
 		return false
 	}
 	if previous.ConfiguredPort != nil {
@@ -149,6 +172,7 @@ func (r *AppReconciler) selectWebImageHTTP(ctx context.Context, app *appv1alpha1
 	found, err := httpport.Probe(ctx, ip, healthProbeHost(app, r.BaseDomain), network.Ports)
 	var open listeners.Answer
 	var candidates []int32
+	read := false // every listener of the pod is known
 	if found.Port == 0 && r.readsListeners() {
 		// Every listener of the pod, from its node's reader (w6/m530), or
 		// swept where the node has none.
@@ -160,6 +184,7 @@ func (r *AppReconciler) selectWebImageHTTP(ctx context.Context, app *appv1alpha1
 		if scanErr == nil || len(open.Ports) > 0 {
 			candidates = httpCandidates(open.Ports)
 			found, err = httpport.Probe(ctx, ip, healthProbeHost(app, r.BaseDomain), candidates)
+			read = scanErr == nil
 		} else {
 			err = scanErr
 		}
@@ -167,26 +192,24 @@ func (r *AppReconciler) selectWebImageHTTP(ctx context.Context, app *appv1alpha1
 	// A lower listener that accepted the connection but has not answered yet
 	// (a cold first request on a small CPU share) may still be the HTTP port:
 	// keep scanning it within the discovery window rather than commit a
-	// higher one. After the window the lowest answering port wins.
-	inWindow := time.Since(started) < webHTTPDiscoveryWindow
+	// higher one. After the window the lowest answering port wins, however
+	// late it starts to answer (w8-routine/m818).
+	age := time.Since(started)
+	inWindow := age < webHTTPDiscoveryWindow
 	if port := found.Port; port > 0 && (found.Unanswered == 0 || !inWindow) {
-		if !slices.Contains(network.Ports, port) {
-			if len(network.Ports) >= appv1alpha1.MaxImagePorts {
-				return true, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortLimit)
-			}
-			if network.NoDeclaredPorts {
-				network.Ports = nil
-			}
-			network.Ports = append(network.Ports, port)
-			slices.Sort(network.Ports)
+		if !chooseWebHTTPPort(network, port, appv1alpha1.HTTPSelectionDetected) {
+			return true, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortLimit)
 		}
 		r.portScanned.Delete(key)
-		network.PrimaryPort, network.HTTPSelection = port, appv1alpha1.HTTPSelectionDetected
 		message := appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortDetected, portParam(port))
 		logf.FromContext(ctx).Info(message, "app", app.Name)
 		return true, message // reproject probes and routing on the chosen port first
 	}
-	if inWindow {
+	fallback := int32(0)
+	if !inWindow {
+		fallback = webHTTPFallbackPort(network, candidates, read, found.Unanswered, age >= webHTTPScanLength)
+	}
+	if fallback == 0 {
 		// Waiting on a lower listener while a higher one answers HTTP, or on
 		// a declared port no listener read can put in context, names it. When
 		// the reader's every listener was probed and none answered, Render's
@@ -209,8 +232,56 @@ func (r *AppReconciler) selectWebImageHTTP(ctx context.Context, app *appv1alpha1
 		return true, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortNoneYet)
 	}
 	r.portScanned.Delete(key)
-	network.HTTPSelection = appv1alpha1.HTTPSelectionFallback
+	if !chooseWebHTTPPort(network, fallback, appv1alpha1.HTTPSelectionFallback) {
+		network.HTTPSelection = appv1alpha1.HTTPSelectionFallback // on the primary: the port found does not fit
+	}
 	return true, appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHTTPPortFallback, portParam(network.PrimaryPort))
+}
+
+// chooseWebHTTPPort makes port network's primary with selection, publishing
+// it beside the image's ports. False, changing nothing, when the network
+// already publishes MaxImagePorts others.
+func chooseWebHTTPPort(network *appv1alpha1.ImageNetworkStatus, port int32, selection string) bool {
+	if !slices.Contains(network.Ports, port) {
+		if len(network.Ports) >= appv1alpha1.MaxImagePorts {
+			return false
+		}
+		if network.NoDeclaredPorts {
+			network.Ports = nil
+		}
+		network.Ports = append(network.Ports, port)
+		slices.Sort(network.Ports)
+	}
+	network.PrimaryPort, network.HTTPSelection = port, selection
+	return true
+}
+
+// webHTTPFallbackPort is the port a web image release is served on when no
+// port answered HTTP after the discovery window, or 0 while it keeps looking
+// (w8-routine/m818). It is the primary or, failing that, the port in PORT,
+// whichever listens: an image that declares EXPOSE 3000 but listens on
+// $PORT, which bex sets to 10000 (w4/615), is served on 10000. A port listens
+// when the listener read names it (open, the read's HTTP candidates) or it
+// accepted HTTP discovery's connection without answering (unanswered). Once
+// Render's scan is over (scanOver), the lowest open port is served when
+// neither listens, as Render routes to the open port its scan detects. A
+// release with nothing open keeps looking: it cannot pass a check either, so
+// it fails at its budget unless a port opens first. Without a complete read
+// (read), which cannot tell a closed port from one it missed, the primary is
+// the fallback, as before.
+func webHTTPFallbackPort(network *appv1alpha1.ImageNetworkStatus, open []int32, read bool, unanswered int32, scanOver bool) int32 {
+	for _, port := range []int32{network.PrimaryPort, network.ProcessPORT()} {
+		if port > 0 && (port == unanswered || slices.Contains(open, port)) {
+			return port
+		}
+	}
+	if !read {
+		return network.PrimaryPort
+	}
+	if scanOver && len(open) > 0 {
+		return open[0]
+	}
+	return 0
 }
 
 // detectsAtReady reports a candidate whose HTTP port is looked for as soon as

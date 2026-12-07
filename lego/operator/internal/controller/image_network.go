@@ -239,13 +239,18 @@ func (r *AppReconciler) withLinkedSourcePullSecret(ctx context.Context, app *app
 // image's own port (w8/210). A web network resolved before w4/615 gave its
 // process the primary as PORT: its own release keeps it, but the next one
 // resolves afresh with Render's 10000 and discovers its HTTP port again under
-// that PORT.
+// that PORT. A web network whose release fell back is not reused by the next
+// release either: that one starts from the image's ports and looks for its
+// HTTP port again (w8-routine/m818).
 func reusableImageNetwork(app *appv1alpha1.App, cached *appv1alpha1.ImageNetworkStatus, image string, configuredPort int32, configured bool) bool {
 	if cached == nil || cached.ConfiguredPort == nil || *cached.ConfiguredPort != configuredPort ||
 		configured && cached.PrimaryPort != configuredPort {
 		return false
 	}
 	current := cached.Revision == releaseRevision(app)
+	if !current && cached.HTTPSelection == appv1alpha1.HTTPSelectionFallback {
+		return false
+	}
 	return (cached.Image == image || cached.Source == image && current) &&
 		(current || cached.ProcessPort == imageNetworkProcessPort(app, configured))
 }
