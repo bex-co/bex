@@ -176,6 +176,42 @@ function internalDatabasePath(database: string): string {
   return kept.length ? `${name}?${kept.join("&")}` : name;
 }
 
+function keyValueUsername(credentials: string): string {
+  const sep = credentials.indexOf(":");
+  return sep >= 0 ? credentials.slice(0, sep) : "";
+}
+
+/**
+ * Matches a Key Value store in scope against either its shared regional host
+ * (`<region>-keyvalue.<domain>`, disambiguated by the URL username `red-...`,
+ * w22/m822) or its legacy per-store SNI host (`<id>.<domain>`).
+ */
+function matchesKeyValueExternalUrl(
+  kv: KeyValueHosts,
+  host: string,
+  username: string,
+): boolean {
+  const extHost = kv.externalUrlHost?.toLowerCase();
+  if (!extHost) return false;
+  const idLower = kv.id.toLowerCase();
+  // Legacy per-store externalUrlHost (`<id>.<domain>`): unique per store.
+  if (extHost.startsWith(`${idLower}.`)) {
+    return host === extHost;
+  }
+  // Regional externalUrlHost (`<region>-keyvalue.<domain>`): shared by every
+  // store in the region, so match by username (`<id>`) on the regional host,
+  // or by `<id>.<domain>` for a legacy copied per-store URL.
+  if (host === extHost) {
+    return username === kv.id;
+  }
+  const dot = extHost.indexOf(".");
+  if (dot > 0) {
+    const domain = extHost.slice(dot + 1);
+    return host === `${idLower}.${domain}`;
+  }
+  return false;
+}
+
 /**
  * The value with its External URL replaced by the Internal URL, or null when
  * it holds none of a datastore in scope. Postgres keeps the pasted
@@ -205,9 +241,11 @@ export function internalUrlFix(
       internal = `postgresql://${url.credentials}@${target}/${internalDatabasePath(url.database)}`;
     }
   } else {
+    const username = keyValueUsername(url.credentials);
     const store = (datastores.keyValues ?? []).find(
       (kv) =>
-        inScope(kv, scope) && kv.externalUrlHost?.toLowerCase() === url.host,
+        inScope(kv, scope) &&
+        matchesKeyValueExternalUrl(kv, url.host, username),
     );
     if (store) {
       const credentialed = Boolean(store.internalAuth) || !store.internalAuthOptional;

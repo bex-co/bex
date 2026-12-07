@@ -204,6 +204,48 @@ describe("internalUrlFix", () => {
     expect(fix(url, undefined, { ownerId: "tea-own", region: "" })).toBeNull();
   });
 
+  it("matches regional Key Value hosts by username across multiple stores and keeps legacy per-store URLs working", () => {
+    const kvA: KeyValueHosts = {
+      ...keyValue,
+      id: "red-d0aaaaaaaaaaaaaaaaaa",
+      externalUrlHost: "oregon-keyvalue.kv.bex.test",
+    };
+    const kvB: KeyValueHosts = {
+      ...keyValue,
+      id: "red-d0bbbbbbbbbbbbbbbbbb",
+      externalUrlHost: "oregon-keyvalue.kv.bex.test",
+      internalAuth: true,
+    };
+    const stores = { keyValues: [kvA, kvB] };
+
+    // Shared regional host disambiguates by username (must pick kvB, not kvA).
+    expect(
+      fix(
+        `rediss://${kvB.id}:pw@oregon-keyvalue.kv.bex.test:6379`,
+        stores,
+      ),
+    ).toBe(`redis://${kvB.id}:pw@${kvB.id}:6379`);
+    expect(
+      fix(
+        `rediss://${kvA.id}:pw@oregon-keyvalue.kv.bex.test:6379`,
+        stores,
+      ),
+    ).toBe(`redis://${kvA.id}:6379`);
+
+    // A store outside the workspace on the same regional host must not match.
+    expect(
+      fix(
+        "rediss://red-d0cccccccccccccccccc:pw@oregon-keyvalue.kv.bex.test:6379",
+        stores,
+      ),
+    ).toBeNull();
+
+    // Legacy copied per-store SNI URL still matches even when externalUrlHost is regional.
+    expect(
+      fix(`rediss://${kvB.id}:pw@${kvB.id}.kv.bex.test:6379`, stores),
+    ).toBe(`redis://${kvB.id}:pw@${kvB.id}:6379`);
+  });
+
   it("offers nothing for a value that holds no datastore URL", () => {
     for (const value of [
       "",
