@@ -252,6 +252,17 @@ func (s *PGStore) SandboxSnapshot(ctx context.Context, workspaceID, groupID, id 
 // SandboxSnapshots lists a group's snapshots that are neither deleted nor
 // expired at now, newest first, optionally only those of one name and of the
 // given statuses.
+// SandboxSnapshotWorkspace is the by-id routing read: the workspace a snapshot
+// belongs to, or ErrNotFound. It only routes; every verb still authorizes and
+// loads the snapshot through SandboxSnapshot in that workspace.
+func (s *PGStore) SandboxSnapshotWorkspace(ctx context.Context, id string) (string, error) {
+	var workspace string
+	if err := s.Pool.QueryRow(ctx, `SELECT workspace_id FROM sandbox_snapshots WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&workspace); err != nil {
+		return "", classify("sandbox snapshot", err)
+	}
+	return workspace, nil
+}
+
 func (s *PGStore) SandboxSnapshots(ctx context.Context, workspaceID, groupID, name string, statuses []string, now time.Time) ([]SandboxSnapshot, error) {
 	return collectSandboxSnapshots(s.Pool.Query(ctx, `SELECT `+sandboxSnapshotColumns+` FROM sandbox_snapshots
 		WHERE `+sandboxSnapshotLiveSQL+` AND sandbox_group_id = $2 AND workspace_id = $3

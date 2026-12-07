@@ -68,7 +68,7 @@ describe("links to a sandbox or a snapshot by id (w1/m658)", () => {
     );
   });
 
-  it("lands a snapshot on its group's Snapshots page, read in the selected workspace", () => {
+  it("lands a snapshot on its group's Snapshots page, read by id alone", () => {
     query.result = {
       data: {
         sandboxSnapshot: {
@@ -79,9 +79,9 @@ describe("links to a sandbox or a snapshot by id (w1/m658)", () => {
       loading: false,
     };
     render(<SnapshotLinkRedirect snapshotId="snp-0000000000000000000a" />);
+    // Read with no workspace named: bex-api finds it in any the caller belongs to.
     expect(query.variables[0]).toEqual({
       id: "snp-0000000000000000000a",
-      ownerId: "tea-a",
     });
     expect(nav.navigate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -101,7 +101,7 @@ describe("links to a sandbox or a snapshot by id (w1/m658)", () => {
     ).toBeInTheDocument();
   });
 
-  it("finds nothing for a snapshot outside the workspace", () => {
+  it("finds nothing for an unknown snapshot", () => {
     query.result = { data: { sandboxSnapshot: null }, loading: false };
     render(<SnapshotLinkRedirect snapshotId="snp-0000000000000000000z" />);
     expect(nav.navigate).not.toHaveBeenCalled();

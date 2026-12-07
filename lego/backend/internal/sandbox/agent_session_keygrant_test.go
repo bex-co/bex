@@ -202,6 +202,10 @@ func (s *stubSnapshotStore) SandboxSnapshot(context.Context, string, string, str
 	return store.SandboxSnapshot{}, errSnapshotStoreReached
 }
 
+func (s *stubSnapshotStore) SandboxSnapshotWorkspace(context.Context, string) (string, error) {
+	return "", errSnapshotStoreReached
+}
+
 func (s *stubSnapshotStore) SandboxSnapshots(context.Context, string, string, string, []string, time.Time) ([]store.SandboxSnapshot, error) {
 	return nil, errSnapshotStoreReached
 }

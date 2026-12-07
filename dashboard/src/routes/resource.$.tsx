@@ -168,7 +168,7 @@ async function resolveResourceDestination(
         () =>
           client.query({
             query: ResourceTypeBySandboxSnapshotIdDocument,
-            variables: { id, ownerId: workspaceId ?? undefined },
+            variables: { id },
             fetchPolicy: "no-cache",
             errorPolicy: "all",
           }),

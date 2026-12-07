@@ -81,10 +81,15 @@ func (s *Service) SearchSnapshots(ctx context.Context, groupID string, q Snapsho
 	return page, nil
 }
 
-// GetSnapshotByID is a snapshot of the caller's workspace by its id alone,
-// whatever its group: what a link to a snapshot resolves, as Render's
-// `resourceTypeBySandboxSnapshotId`. Another workspace's id is not found.
+// GetSnapshotByID is a snapshot of any workspace the caller belongs to by its
+// id alone, whatever its group: what a link to a snapshot resolves, as Render's
+// `resourceTypeBySandboxSnapshotId`. An id held in no workspace they belong
+// to, like one that does not exist, is not found.
 func (s *Service) GetSnapshotByID(ctx context.Context, snapshotID string) (Snapshot, error) {
+	ctx, err := s.scopeSnapshot(ctx, snapshotID)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return Snapshot{}, err
 	}
