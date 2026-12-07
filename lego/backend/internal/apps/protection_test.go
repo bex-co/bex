@@ -20,8 +20,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -451,5 +456,198 @@ func TestProtectedMemberShellNeedsAdmin(t *testing.T) {
 	asAdmin(svc)
 	if _, err := svc.CreateShellSession(ctxAs("user-a"), "web", ""); errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("CreateShellSession by an admin was refused for protection: %v", err)
+	}
+}
+
+// Persistent disk create, delete, and snapshot restore on a protected
+// environment's service are Admin-only (w35/m823), while UpdateDisk (non-
+// destructive config/resize) stays open to Developers.
+func TestProtectedMemberDiskVerbsNeedAdmin(t *testing.T) {
+	t.Run("protected", func(t *testing.T) {
+		app := inProtectedEnvironment(diskEligibleApp("web"))
+		svc, cl, st := newDiskService(app)
+		st.protectedStatus = map[string]string{"srv-web": core.ProtectedStatusProtected}
+		svc.DiskSnapshots = &fakeSnapshotLister{objects: []DiskSnapshotObject{snapshotObject(1)}}
+		svc.SnapshotSecret = snapshotSecret
+
+		// Developer cannot attach a disk to a protected service.
+		asNonAdmin(svc)
+		if _, err := svc.AddDisk(ctxAs("user-a"), "web", "data", "/var/data", 10); !adminOnlyRefusal(err) {
+			t.Fatalf("AddDisk by non-admin = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+		}
+		if len(st.disks) != 0 || getApp(t, cl, "web").Spec.Disk != nil {
+			t.Fatalf("refused AddDisk mutated state: disks=%d spec=%+v", len(st.disks), getApp(t, cl, "web").Spec.Disk)
+		}
+
+		// Admin succeeds attaching the disk.
+		asAdmin(svc)
+		disk, err := svc.AddDisk(ctxAs("user-a"), "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk by admin: %v", err)
+		}
+		views, err := svc.ListDiskSnapshots(ctxAs("user-a"), disk.ID)
+		if err != nil || len(views) == 0 {
+			t.Fatalf("ListDiskSnapshots: %v (%d views)", err, len(views))
+		}
+
+		// Developer can update (grow) a disk on a protected service, matching
+		// Render's non-destructive settings policy, but cannot restore or delete.
+		asNonAdmin(svc)
+		newSize := int32(20)
+		if updated, err := svc.UpdateDisk(ctxAs("user-a"), disk.ID, nil, nil, &newSize); err != nil || updated.SizeGB != 20 {
+			t.Fatalf("UpdateDisk by non-admin = %+v, %v; want allowed resize to 20GB", updated, err)
+		}
+		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey); !adminOnlyRefusal(err) {
+			t.Fatalf("RestoreDiskSnapshot by non-admin = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+		}
+		if got := getApp(t, cl, "web"); got.Spec.Disk == nil || got.Spec.Disk.RestoreSnapshot != "" ||
+			got.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation] != "" {
+			t.Fatalf("refused RestoreDiskSnapshot mutated CR: disk=%+v annotations=%v", got.Spec.Disk, got.Annotations)
+		}
+		if err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); !adminOnlyRefusal(err) {
+			t.Fatalf("DeleteDisk by non-admin = %v, want PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", err)
+		}
+		if st.disks[disk.ID].DeletedAt != nil || getApp(t, cl, "web").Spec.Disk == nil {
+			t.Fatalf("refused DeleteDisk mutated state: deletedAt=%v spec=%+v", st.disks[disk.ID].DeletedAt, getApp(t, cl, "web").Spec.Disk)
+		}
+
+		// Admin succeeds restoring and deleting the disk.
+		asAdmin(svc)
+		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey); err != nil {
+			t.Fatalf("RestoreDiskSnapshot by admin: %v", err)
+		}
+		if err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); err != nil {
+			t.Fatalf("DeleteDisk by admin: %v", err)
+		}
+		if st.disks[disk.ID].DeletedAt == nil || getApp(t, cl, "web").Spec.Disk != nil {
+			t.Fatalf("admin DeleteDisk did not remove disk: deletedAt=%v spec=%+v", st.disks[disk.ID].DeletedAt, getApp(t, cl, "web").Spec.Disk)
+		}
+	})
+
+	t.Run("unprotected", func(t *testing.T) {
+		app := diskEligibleApp("web")
+		svc, _, st := newDiskService(app)
+		st.protectedStatus = map[string]string{"srv-web": core.ProtectedStatusUnprotected}
+		svc.DiskSnapshots = &fakeSnapshotLister{objects: []DiskSnapshotObject{snapshotObject(1)}}
+		svc.SnapshotSecret = snapshotSecret
+		asNonAdmin(svc)
+
+		disk, err := svc.AddDisk(ctxAs("user-a"), "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk on unprotected service by non-admin: %v", err)
+		}
+		views, err := svc.ListDiskSnapshots(ctxAs("user-a"), disk.ID)
+		if err != nil || len(views) == 0 {
+			t.Fatalf("ListDiskSnapshots: %v", err)
+		}
+		if _, err := svc.RestoreDiskSnapshot(ctxAs("user-a"), disk.ID, views[0].SnapshotKey); err != nil {
+			t.Fatalf("RestoreDiskSnapshot on unprotected service by non-admin: %v", err)
+		}
+		if err := svc.DeleteDisk(ctxAs("user-a"), disk.ID); err != nil {
+			t.Fatalf("DeleteDisk on unprotected service by non-admin: %v", err)
+		}
+	})
+}
+
+// Cross-surface parity (w35/m823 t005): REST, GraphQL, and MCP all return
+// PROTECTED_ENVIRONMENT_ADMIN_REQUIRED when a non-Admin Developer attempts
+// AddDisk, DeleteDisk, or RestoreDiskSnapshot on a protected service.
+func TestProtectedMemberDiskVerbsAcrossRESTGraphQLMCP(t *testing.T) {
+	app := inProtectedEnvironment(diskEligibleApp("web"))
+	svc, _, st := newDiskService(app)
+	st.protectedStatus = map[string]string{"srv-web": core.ProtectedStatusProtected}
+	svc.DiskSnapshots = &fakeSnapshotLister{objects: []DiskSnapshotObject{snapshotObject(1)}}
+	svc.SnapshotSecret = snapshotSecret
+
+	// Seed a disk + snapshot key as Admin so DeleteDisk and RestoreDiskSnapshot
+	// reach the protection check; also test AddDisk against a second protected app.
+	asAdmin(svc)
+	disk, err := svc.AddDisk(ctxAs("user-a"), "web", "data", "/var/data", 10)
+	if err != nil {
+		t.Fatalf("seed AddDisk: %v", err)
+	}
+	views, err := svc.ListDiskSnapshots(ctxAs("user-a"), disk.ID)
+	if err != nil || len(views) == 0 {
+		t.Fatalf("seed ListDiskSnapshots: %v", err)
+	}
+	snapKey := views[0].SnapshotKey
+
+	// Switch to non-Admin Developer.
+	asNonAdmin(svc)
+	ctx := ctxAs("user-a")
+	mux := diskRESTMux(t, svc)
+
+	// 1. REST: POST /v1/disks, DELETE /v1/disks/{id}, POST /v1/disks/{id}/snapshots/restore
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"POST /v1/disks", http.MethodPost, "/v1/disks", `{"serviceId":"web","name":"data","mountPath":"/var/data","sizeGB":10}`},
+		{"DELETE /v1/disks/{id}", http.MethodDelete, "/v1/disks/" + disk.ID, ""},
+		{"POST /v1/disks/{id}/snapshots/restore", http.MethodPost, "/v1/disks/" + disk.ID + "/snapshots/restore", fmt.Sprintf(`{"snapshotKey":%q}`, snapKey)},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)).WithContext(ctx)
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), core.ProtectedPlacementCode) {
+			t.Errorf("REST %s => %d %s, want 403 %s", tc.name, rec.Code, rec.Body.String(), core.ProtectedPlacementCode)
+		}
+	}
+
+	// 2. GraphQL: addDisk, deleteDisk, restoreDiskSnapshot
+	schema := mustSchema(t, svc)
+	for name, query := range map[string]string{
+		"addDisk":             `mutation { addDisk(serviceId: "web", name: "data", mountPath: "/var/data", sizeGB: 10) { id } }`,
+		"deleteDisk":          fmt.Sprintf(`mutation { deleteDisk(id: %q) }`, disk.ID),
+		"restoreDiskSnapshot": fmt.Sprintf(`mutation { restoreDiskSnapshot(id: %q, snapshotKey: %q) { id } }`, disk.ID, snapKey),
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+		if len(res.Errors) == 0 || res.Errors[0].Extensions["code"] != core.ProtectedPlacementCode {
+			t.Errorf("GraphQL %s errors = %+v, want code %s", name, res.Errors, core.ProtectedPlacementCode)
+		}
+	}
+
+	// 3. MCP: add_disk, delete_disk, restore_disk_snapshot
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "protection-test", Version: "0"}, nil)
+	mcpServer.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(c context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			return next(core.WithIdentity(c, core.Identity{Subject: "user-a", Method: "session"}), method, req)
+		}
+	})
+	svc.RegisterMCP(mcpServer)
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := mcpServer.Connect(context.Background(), serverT, nil); err != nil {
+		t.Fatalf("mcp server connect: %v", err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "protection-test", Version: "0"}, nil).Connect(context.Background(), clientT, nil)
+	if err != nil {
+		t.Fatalf("mcp client connect: %v", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"add_disk", map[string]any{"serviceId": "web", "name": "data", "mountPath": "/var/data", "sizeGB": 10}},
+		{"delete_disk", map[string]any{"diskId": disk.ID}},
+		{"restore_disk_snapshot", map[string]any{"diskId": disk.ID, "snapshotKey": snapKey}},
+	} {
+		res, callErr := session.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if callErr != nil {
+			t.Errorf("MCP %s transport err = %v", tc.tool, callErr)
+			continue
+		}
+		if !res.IsError {
+			t.Errorf("MCP %s succeeded for non-admin on protected service", tc.tool)
+			continue
+		}
+		var text string
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				text += tc.Text
+			}
+		}
+		if !strings.Contains(text, core.ProtectedPlacementCode) {
+			t.Errorf("MCP %s error = %q, want %s", tc.tool, text, core.ProtectedPlacementCode)
+		}
 	}
 }

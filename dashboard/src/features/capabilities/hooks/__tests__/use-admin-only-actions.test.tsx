@@ -114,4 +114,39 @@ describe("useAdminOnlyActions", () => {
     const { result } = renderHook(() => useAdminOnlyActions("envGroup", null));
     expect(result.current("delete")).toBeUndefined();
   });
+
+  // w35/m823: persistent disk actions read the service's serverActions rows.
+  it("reads a service's disk action decisions for a Developer in a protected environment", () => {
+    projection.state = ready("srv-1", [
+      {
+        action: "add_disk",
+        outcome: "denied",
+        reason: "protected_environment_admin_required",
+      },
+      { action: "update_disk", outcome: "allowed", reason: null },
+      {
+        action: "delete_disk",
+        outcome: "denied",
+        reason: "protected_environment_admin_required",
+      },
+      {
+        action: "restore_disk_snapshot",
+        outcome: "denied",
+        reason: "protected_environment_admin_required",
+      },
+    ]);
+    const { result } = renderHook(() =>
+      useAdminOnlyActions("service", "srv-1"),
+    );
+    expect(result.current("add_disk")).toBe(
+      "This action is limited to admins.",
+    );
+    expect(result.current("update_disk")).toBeUndefined();
+    expect(result.current("delete_disk")).toBe(
+      "This action is limited to admins.",
+    );
+    expect(result.current("restore_disk_snapshot")).toBe(
+      "This action is limited to admins.",
+    );
+  });
 });

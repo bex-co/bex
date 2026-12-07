@@ -126,6 +126,7 @@ func TestRestrictedDecisionAgreesWithRequireEnvironmentAdmin(t *testing.T) {
 func TestRequireEnvironmentAdminCodesTheRoleRefusal(t *testing.T) {
 	store := fakeProtection{protected: true}
 	for verb, want := range map[string]string{
+		"create":                  "only workspace Admins can create resources in a protected environment",
 		"delete":                  "only workspace Admins can delete resources in a protected environment",
 		"suspend":                 "only workspace Admins can suspend resources in a protected environment",
 		"resume":                  "only workspace Admins can resume resources in a protected environment",

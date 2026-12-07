@@ -179,7 +179,7 @@ func ProtectedAdminRefusal(environmentID, verb string) *CodedError {
 // caller did, and modifying the environment itself is not "in" one.
 func protectedVerbClause(verb string) string {
 	switch verb {
-	case "delete", "suspend", "resume":
+	case "create", "delete", "suspend", "resume":
 		return verb + " resources in a protected environment"
 	case "shell":
 		return "open a shell in a protected environment"

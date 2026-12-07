@@ -213,6 +213,9 @@ func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey s
 	if err != nil {
 		return DiskView{}, err
 	}
+	if err := s.requireUnprotected(ctx, a, "delete"); err != nil {
+		return DiskView{}, err
+	}
 	if len(s.SnapshotSecret) == 0 {
 		return DiskView{}, errDiskSnapshotsNotConfigured()
 	}
@@ -232,6 +235,15 @@ func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey s
 		return DiskView{}, fmt.Errorf("%w: that snapshot belongs to another disk", core.ErrBadRequest)
 	}
 	if _, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+		// Reconstruct spec.disk from the authoritative control-plane row if the
+		// CR has drifted or not yet converged, matching UpdateDisk.
+		if a.Spec.Disk == nil {
+			a.Spec.Disk = &appv1alpha1.DiskSpec{
+				Name:      disk.Name,
+				MountPath: disk.MountPath,
+				SizeGB:    disk.SizeGB,
+			}
+		}
 		// The intent is a verb-as-value on the spec, like restartedAt: the
 		// operator sees a request it has not served yet and runs the restore.
 		a.Spec.Disk.RestoreSnapshot = claims.Object

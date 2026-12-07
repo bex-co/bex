@@ -14,6 +14,10 @@ const ACTIONS = [
   "cron_cancel_run",
   "toggle_maintenance_mode",
   "update_ip_allow_list",
+  "add_disk",
+  "update_disk",
+  "delete_disk",
+  "restore_disk_snapshot",
 ];
 
 /** Every action allowed, unless `overrides` names its outcome or the

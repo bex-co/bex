@@ -3,6 +3,8 @@ import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import { ADMIN_ONLY_REASON, ROLE_REASON } from "@/test/mocks/admin-only";
 import { billingCapabilities, viewerCapabilities } from "@/test/mocks/capabilities";
 
 const mockUseDisk = vi.fn();
@@ -71,6 +73,7 @@ const noSnapshots = { snapshots: [], loading: false, error: undefined, refetch: 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(useAdminOnlyActions).mockReturnValue(() => undefined);
   mockUseDisk.mockReturnValue(noDisk);
   mockUseDiskSnapshots.mockReturnValue(noSnapshots);
   mockUseDiskSnapshotWarning.mockReturnValue(null);
@@ -568,6 +571,93 @@ describe("DiskSection", () => {
 
       expect(screen.getByRole("alert")).toHaveTextContent(/snapshots aren't running/i);
       expect(screen.getByRole("button", { name: /restore/i })).toBeInTheDocument();
+    });
+  });
+
+  // w35/m823: protected-environment Admin gating via serverActions. A Developer
+  // in a protected environment sees Add Disk, Delete Disk, and Restore disabled
+  // with Render's "This action is limited to admins." tooltip while Edit/Save
+  // stays enabled; an Admin sees all four enabled.
+  describe("serverActions gating (w35/m823)", () => {
+    const snapshot = {
+      createdAt: "2026-08-23T02:00:00Z",
+      snapshotKey: "key-1",
+      instanceId: "srv-1",
+    };
+
+    const protectedDeveloperActions = (action: string) =>
+      action === "update_disk" ? undefined : ADMIN_ONLY_REASON;
+
+    it("disables Add Disk with the admin-only tooltip for a Developer in a protected environment", async () => {
+      vi.mocked(useAdminOnlyActions).mockReturnValue(protectedDeveloperActions);
+      const user = userEvent.setup();
+      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+
+      expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "srv-1");
+      const addButton = screen.getByRole("button", { name: /add disk/i });
+      expect(addButton).toBeDisabled();
+      await user.hover(addButton.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(ADMIN_ONLY_REASON);
+      await user.click(addButton);
+      expect(screen.queryByLabelText(/mount path/i)).toBeNull();
+      expect(mockAddDisk).not.toHaveBeenCalled();
+    });
+
+    it("disables Delete Disk and Snapshot Restore while keeping Edit enabled for a protected Developer", async () => {
+      vi.mocked(useAdminOnlyActions).mockReturnValue(protectedDeveloperActions);
+      mockUseDisk.mockReturnValue(attached);
+      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+      const user = userEvent.setup();
+      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+
+      // UpdateDisk stays open to Developers in protected environments.
+      expect(screen.getByRole("button", { name: /edit/i })).toBeEnabled();
+
+      // Restore is disabled with the admin-only tooltip and opens no dialog.
+      const restoreButton = screen.getByRole("button", { name: /^restore$/i });
+      expect(restoreButton).toBeDisabled();
+      await user.hover(restoreButton.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(ADMIN_ONLY_REASON);
+      await user.click(restoreButton);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(mockRestoreSnapshot).not.toHaveBeenCalled();
+
+      // Delete Disk is disabled with the admin-only tooltip and opens no dialog.
+      const deleteButton = screen.getByRole("button", { name: /delete disk/i });
+      expect(deleteButton).toBeDisabled();
+      await user.hover(deleteButton.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(ADMIN_ONLY_REASON);
+      await user.click(deleteButton);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(mockDeleteDisk).not.toHaveBeenCalled();
+    });
+
+    it("disables Edit when update_disk is denied by serverActions", async () => {
+      vi.mocked(useAdminOnlyActions).mockReturnValue(() => ROLE_REASON);
+      mockUseDisk.mockReturnValue(attached);
+      const user = userEvent.setup();
+      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+
+      const editButton = screen.getByRole("button", { name: /edit/i });
+      expect(editButton).toBeDisabled();
+      await user.hover(editButton.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(ROLE_REASON);
+    });
+
+    it("keeps Add, Edit, Delete, and Restore enabled for an Admin in a protected environment", () => {
+      vi.mocked(useAdminOnlyActions).mockReturnValue(() => undefined);
+      const { unmount } = render(
+        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      );
+      expect(screen.getByRole("button", { name: /add disk/i })).toBeEnabled();
+      unmount();
+
+      mockUseDisk.mockReturnValue(attached);
+      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      expect(screen.getByRole("button", { name: /edit/i })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /^restore$/i })).toBeEnabled();
+      expect(screen.getByRole("button", { name: /delete disk/i })).toBeEnabled();
     });
   });
 });

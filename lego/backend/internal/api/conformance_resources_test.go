@@ -115,6 +115,10 @@ func newConformDiskStore() *conformDiskStore {
 	return &conformDiskStore{disks: map[string]store.Disk{}}
 }
 
+func (*conformDiskStore) GetAppProtectedStatus(context.Context, string) (string, error) {
+	return core.ProtectedStatusUnprotected, nil
+}
+
 func (s *conformDiskStore) CreateDisk(_ context.Context, tenantID, appID, name, mountPath string, sizeGB int32) (store.Disk, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

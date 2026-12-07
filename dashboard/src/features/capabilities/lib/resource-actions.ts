@@ -29,6 +29,13 @@ export const RESOURCE_ACTION_IDS = [
   // environment too.
   "shell",
   "toggle_maintenance_mode",
+  // Persistent disk actions (serverActions, w35/m823): attach, delete, and
+  // snapshot restore are Admin-only in a protected environment; update stays
+  // open to any member with can_create.
+  "add_disk",
+  "update_disk",
+  "delete_disk",
+  "restore_disk_snapshot",
 ] as const;
 
 export type ResourceActionId = (typeof RESOURCE_ACTION_IDS)[number];

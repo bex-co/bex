@@ -73,7 +73,11 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // which the client already reads. update_ip_allow_list reads the same way on
 // a web service or static site (can_create, VerbChangeAccessControl, w6/m815),
 // so a Contributor reads the role reason and a Developer on a protected member
-// reads the admin-only reason before saving. Restart reads with the wired verb's guards:
+// reads the admin-only reason before saving. Persistent disk actions
+// (add_disk, update_disk, delete_disk, restore_disk_snapshot; w35/m823) appear
+// on disk-eligible service types (web, private, background worker) with
+// can_create, and add/delete/restore carry the protected-environment Admin
+// gate while update stays open to Developers. Restart reads with the wired verb's guards:
 // a cron job has no restart so the row is absent there, a suspended service
 // reports suspended unless a saved paid plan waits for the deploy that lifts
 // it, an unmanaged service reports unavailable, and otherwise the billing
@@ -204,6 +208,13 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			}
 		}
 		out = append(out, core.DecideAction(core.ActionShell, shell, shellPre))
+		addDisk, _ := core.RestrictedDecision("create", create, protected, admin)
+		out = append(out,
+			core.DecideAction(core.ActionAddDisk, addDisk, ""),
+			core.DecideAction(core.ActionUpdateDisk, create, ""),
+			core.DecideAction(core.ActionDeleteDisk, remove, ""),
+			core.DecideAction(core.ActionRestoreDiskSnapshot, remove, ""),
+		)
 	}
 	if typ == appv1alpha1.TypeWebService {
 		toggle, _ := core.RestrictedDecision(core.VerbToggleMaintenanceMode, create, protected, admin)

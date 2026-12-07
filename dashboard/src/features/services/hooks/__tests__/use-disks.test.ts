@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, renderHook } from "@testing-library/react";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { toast } from "sonner";
 
 const mockUseQuery = vi.fn();
 const mockUseMutation = vi.fn();
@@ -177,5 +179,26 @@ describe("useDiskMutations.addDisk", () => {
     expect(mutate).toHaveBeenCalledWith({
       variables: { serviceId: "srv-1", name: "disk", mountPath: "/var/data", sizeGB: 10 },
     });
+  });
+
+  it("maps a raced PROTECTED_ENVIRONMENT_ADMIN_REQUIRED refusal to the admin-only reason", async () => {
+    const refusal = new CombinedGraphQLErrors({
+      errors: [
+        {
+          message: "only workspace Admins can create resources in a protected environment",
+          extensions: { code: "PROTECTED_ENVIRONMENT_ADMIN_REQUIRED" },
+        },
+      ],
+    } as never);
+    mockUseMutation.mockReturnValue([vi.fn().mockRejectedValue(refusal)]);
+    const refetch = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useDiskMutations("srv-1", refetch));
+
+    await act(async () => {
+      expect(await result.current.addDisk({ mountPath: "/var/data", sizeGB: 10 })).toBe(false);
+    });
+
+    expect(result.current.addError).toBe("capabilities.actionAdminOnly");
+    expect(toast.error).toHaveBeenCalledWith("capabilities.actionAdminOnly");
   });
 });

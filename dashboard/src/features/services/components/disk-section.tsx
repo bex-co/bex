@@ -23,6 +23,8 @@ import {
 } from "@/common/components/panel-states";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import {
   type DiskView,
   useDisk,
@@ -125,6 +127,18 @@ export function DiskSection({
   const ineligibleReason = wrongType
     ? t("services.diskUnsupportedType")
     : t("services.diskPaidOnly");
+  // Persistent disk actions follow the service's serverActions projection
+  // (w35/m823): in a protected environment a Developer sees Add Disk, Delete
+  // Disk, and Restore disabled with Render's "This action is limited to
+  // admins." while Edit/Increase size stays open.
+  const diskActions = useAdminOnlyActions(
+    "service",
+    upgrade || wrongType ? null : serviceId,
+  );
+  const addReason = eligible ? diskActions("add_disk") : undefined;
+  const updateReason = diskActions("update_disk");
+  const deleteReason = diskActions("delete_disk");
+  const restoreReason = diskActions("restore_disk_snapshot");
 
   if (upgrade) {
     return (
@@ -183,6 +197,7 @@ export function DiskSection({
                 eligible={eligible}
                 ineligibleReason={ineligibleReason}
                 canCreate={canCreate}
+                addReason={addReason}
                 busy={mutations.busy}
                 addError={mutations.addError}
                 clearAddError={mutations.clearAddError}
@@ -236,6 +251,7 @@ export function DiskSection({
                 disk={disk}
                 mutations={mutations}
                 canCreate={canCreate}
+                updateReason={updateReason}
               />
             </CardContent>
           </Card>
@@ -243,12 +259,14 @@ export function DiskSection({
             disk={disk}
             mutations={mutations}
             canCreate={canCreate}
+            restoreReason={restoreReason}
           />
           {canCreate ? (
             <DeleteDiskCard
               disk={disk}
               onDelete={mutations.deleteDisk}
               busy={mutations.busy}
+              deleteReason={deleteReason}
             />
           ) : null}
         </>
@@ -261,6 +279,7 @@ function AddDiskForm({
   eligible,
   ineligibleReason,
   canCreate,
+  addReason,
   busy,
   addError,
   clearAddError,
@@ -270,6 +289,7 @@ function AddDiskForm({
   /** Why the form is unavailable — shown in place of the invitation copy. */
   ineligibleReason: string;
   canCreate: boolean;
+  addReason?: string;
   busy: boolean;
   addError: string | null;
   clearAddError: () => void;
@@ -295,9 +315,16 @@ function AddDiskForm({
         body={eligible ? t("services.diskEmptyBody") : ineligibleReason}
         action={
           canCreate ? (
-            <Button onClick={() => setOpen(true)} disabled={!eligible || busy}>
-              {t("services.diskAddAction")}
-            </Button>
+            <PermissionTooltip reason={addReason}>
+              <Button
+                onClick={() => {
+                  if (!addReason) setOpen(true);
+                }}
+                disabled={!eligible || busy || !!addReason}
+              >
+                {t("services.diskAddAction")}
+              </Button>
+            </PermissionTooltip>
           ) : undefined
         }
       />
@@ -305,6 +332,7 @@ function AddDiskForm({
   }
 
   const submit = async () => {
+    if (addReason) return;
     const path = mountPath.trim();
     const problem = diskMountPathError(path);
     if (problem) {
@@ -393,9 +421,11 @@ function AddDiskForm({
         >
           {t("common.cancel")}
         </Button>
-        <Button onClick={() => void submit()} disabled={busy}>
-          {t("services.diskAddAction")}
-        </Button>
+        <PermissionTooltip reason={addReason}>
+          <Button onClick={() => void submit()} disabled={busy || !!addReason}>
+            {t("services.diskAddAction")}
+          </Button>
+        </PermissionTooltip>
       </div>
     </div>
   );
@@ -405,10 +435,12 @@ function AttachedDisk({
   disk,
   mutations,
   canCreate,
+  updateReason,
 }: {
   disk: DiskView;
   mutations: ReturnType<typeof useDiskMutations>;
   canCreate: boolean;
+  updateReason?: string;
 }) {
   const { t } = useTranslations();
   const [size, setSize] = useState(disk.sizeGB);
@@ -489,26 +521,39 @@ function AttachedDisk({
                 >
                   {t("common.cancel")}
                 </Button>
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    if (await mutations.growDisk(disk.id, size))
-                      setEditing(false);
-                  }}
-                  disabled={mutations.busy || size <= disk.sizeGB || overCap}
-                >
-                  {t("services.diskGrowAction")}
-                </Button>
+                <PermissionTooltip reason={updateReason}>
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      if (updateReason) return;
+                      if (await mutations.growDisk(disk.id, size))
+                        setEditing(false);
+                    }}
+                    disabled={
+                      mutations.busy ||
+                      size <= disk.sizeGB ||
+                      overCap ||
+                      !!updateReason
+                    }
+                  >
+                    {t("services.diskGrowAction")}
+                  </Button>
+                </PermissionTooltip>
               </>
             ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setEditing(true)}
-              >
-                <Pencil className="size-3.5" />
-                {t("services.diskEditAction")}
-              </Button>
+              <PermissionTooltip reason={updateReason}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!!updateReason}
+                  onClick={() => {
+                    if (!updateReason) setEditing(true);
+                  }}
+                >
+                  <Pencil className="size-3.5" />
+                  {t("services.diskEditAction")}
+                </Button>
+              </PermissionTooltip>
             )}
           </div>
         ) : null}
@@ -561,10 +606,12 @@ function DeleteDiskCard({
   disk,
   onDelete,
   busy,
+  deleteReason,
 }: {
   disk: DiskView;
   onDelete: (id: string) => Promise<boolean>;
   busy: boolean;
+  deleteReason?: string;
 }) {
   const { t } = useTranslations();
   return (
@@ -576,7 +623,12 @@ function DeleteDiskCard({
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <DeleteDiskButton disk={disk} onDelete={onDelete} busy={busy} />
+        <DeleteDiskButton
+          disk={disk}
+          onDelete={onDelete}
+          busy={busy}
+          deleteReason={deleteReason}
+        />
       </CardContent>
     </Card>
   );
@@ -586,24 +638,30 @@ function DeleteDiskButton({
   disk,
   onDelete,
   busy,
+  deleteReason,
 }: {
   disk: DiskView;
   onDelete: (id: string) => Promise<boolean>;
   busy: boolean;
+  deleteReason?: string;
 }) {
   const { t } = useTranslations();
   const [open, setOpen] = useState(false);
   const phrase = diskSudoPhrase("delete", disk);
   return (
     <>
-      <Button
-        variant="destructive"
-        size="sm"
-        onClick={() => setOpen(true)}
-        disabled={busy}
-      >
-        {t("services.diskDeleteAction")}
-      </Button>
+      <PermissionTooltip reason={deleteReason}>
+        <Button
+          variant="destructive"
+          size="sm"
+          onClick={() => {
+            if (!deleteReason) setOpen(true);
+          }}
+          disabled={busy || !!deleteReason}
+        >
+          {t("services.diskDeleteAction")}
+        </Button>
+      </PermissionTooltip>
       <ConfirmDialog
         open={open}
         onOpenChange={setOpen}
@@ -622,10 +680,12 @@ function SnapshotsCard({
   disk,
   mutations,
   canCreate,
+  restoreReason,
 }: {
   disk: DiskView;
   mutations: ReturnType<typeof useDiskMutations>;
   canCreate: boolean;
+  restoreReason?: string;
 }) {
   const { t } = useTranslations();
   const { snapshots, loading, error } = useDiskSnapshots(disk.id);
@@ -755,14 +815,18 @@ function SnapshotsCard({
                   as="span"
                 />
                 {canCreate ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPending(snapshot.snapshotKey)}
-                    disabled={mutations.busy}
-                  >
-                    {t("services.diskRestoreAction")}
-                  </Button>
+                  <PermissionTooltip reason={restoreReason}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        if (!restoreReason) setPending(snapshot.snapshotKey);
+                      }}
+                      disabled={mutations.busy || !!restoreReason}
+                    >
+                      {t("services.diskRestoreAction")}
+                    </Button>
+                  </PermissionTooltip>
                 ) : null}
               </li>
             ))}

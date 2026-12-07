@@ -118,6 +118,9 @@ func (s *Service) AddDisk(ctx context.Context, serviceID, name, mountPath string
 	if s.Store == nil {
 		return DiskView{}, errDisksUnavailable()
 	}
+	if err := s.requireUnprotected(ctx, a, "create"); err != nil {
+		return DiskView{}, err
+	}
 	tenantID := a.Labels[core.LabelTenant]
 	// A disk is a paid resource that starts billing the moment it exists, so it
 	// goes through the same payment gate a plan change does rather than the
@@ -267,6 +270,9 @@ func (s *Service) DeleteDisk(ctx context.Context, diskID string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.requireUnprotected(ctx, a, "delete"); err != nil {
+		return err
+	}
 	if err := s.Store.DeleteDisk(ctx, diskID); err != nil {
 		return store.MapError(err)
 	}
@@ -281,8 +287,9 @@ func (s *Service) DeleteDisk(ctx context.Context, diskID string) error {
 
 // authorizeDisk resolves a disk id to its row and its owning App, authorizing
 // against that App. The row lookup happens first because the disk id alone
-// carries no workspace — but nothing is returned to a caller that fails the
-// gate, so it cannot be used to probe for a disk's existence.
+// carries no workspace — on a miss we still authorize against the acting
+// workspace before returning ErrNotFound so an unauthorized caller receives
+// 403 + a denied audit row instead of a 404 existence oracle.
 func (s *Service) authorizeDisk(ctx context.Context, relation, diskID string) (store.Disk, *appv1alpha1.App, error) {
 	if s.Store == nil {
 		// Without a store no disk can exist, but an unauthorized caller must
@@ -297,6 +304,11 @@ func (s *Service) authorizeDisk(ctx context.Context, relation, diskID string) (s
 	}
 	disk, err := s.Store.GetDisk(ctx, diskID)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			if authErr := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), relation); authErr != nil {
+				return store.Disk{}, nil, authErr
+			}
+		}
 		return store.Disk{}, nil, store.MapError(err)
 	}
 	a, err := s.AuthorizeApp(ctx, relation, disk.AppID)
@@ -460,14 +472,6 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 		serviceIDs := core.QueryList(q, "serviceId")
 		diskIDs := core.QueryList(q, "diskId")
 		names := core.QueryNameList(r.URL, "name")
-		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
-		if err != nil {
-			return nil, err
-		}
-		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
-		if err != nil {
-			return nil, err
-		}
 
 		// serviceId stays in the verb rather than becoming a post-hoc predicate:
 		// it is an authorization boundary — ListDisks resolves the App and
@@ -484,8 +488,15 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 		// as Render's lists do (w8/m149 — it used to ignore ownerId and answer
 		// from the default workspace). With one, ownerId narrows the services'
 		// disks to the named workspaces below.
+		//
+		// Authorization runs before time-window parsing so unauthorized callers
+		// and nonexistent single-service queries get 403/404 instead of 400
+		// (matching GET /v1/services).
 		owners := core.QueryList(q, "ownerId")
-		var disks []DiskView
+		var (
+			disks []DiskView
+			err   error
+		)
 		if len(serviceIDs) == 0 {
 			if disks, err = core.ListForCaller(r.Context(), s.Base, owners, s.workspaceDisks); err != nil {
 				return nil, err
@@ -515,6 +526,14 @@ func (s *Service) registerDiskRoutes(mux *http.ServeMux) {
 					disks = append(disks, d)
 				}
 			}
+		}
+		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
+		if err != nil {
+			return nil, err
+		}
+		updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
+		if err != nil {
+			return nil, err
 		}
 		disks = core.Filter(disks, func(d DiskView) bool {
 			return (len(owners) == 0 || slices.Contains(owners, d.tenantID)) &&

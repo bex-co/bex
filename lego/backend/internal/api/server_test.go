@@ -1707,3 +1707,58 @@ func (f *fakeKeyStore) KeyOwner(_ context.Context, id string) (string, bool) {
 	k, ok := f.keys[id]
 	return k.CreatedBy, ok && k.CreatedBy != ""
 }
+
+// missDiskStore returns store.ErrNotFound for every disk lookup so the
+// role-ladder / negative-authz regression test exercises authorizeDisk's
+// Store != nil miss path (which sweepableServices skips because Store is nil).
+type missDiskStore struct{ apps.IntentStore }
+
+func (missDiskStore) GetDisk(context.Context, string) (store.Disk, error) {
+	return store.Disk{}, store.ErrNotFound
+}
+
+// TestDiskMissingIDRoleLadderAndAuthz (w35/m823): with a real disk store wired,
+// denied and under-privileged callers probing nonexistent dsk-... IDs receive
+// 403 ErrForbidden before 404 across every authorizeDisk-backed verb.
+func TestDiskMissingIDRoleLadderAndAuthz(t *testing.T) {
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-1", Method: "session", Human: true})
+	const missingID = "dsk-00000000000000000000"
+	name := "renamed"
+	verbs := []struct {
+		name     string
+		relation string
+		call     func(*apps.Service) error
+	}{
+		{"GetDisk", core.RelCanView, func(s *apps.Service) error { _, err := s.GetDisk(ctx, missingID); return err }},
+		{"UpdateDisk", core.RelCanCreate, func(s *apps.Service) error { _, err := s.UpdateDisk(ctx, missingID, &name, nil, nil); return err }},
+		{"DeleteDisk", core.RelCanCreate, func(s *apps.Service) error { return s.DeleteDisk(ctx, missingID) }},
+		{"ListDiskSnapshots", core.RelCanView, func(s *apps.Service) error { _, err := s.ListDiskSnapshots(ctx, missingID); return err }},
+		{"DiskSnapshotHealth", core.RelCanView, func(s *apps.Service) error { _, err := s.DiskSnapshotHealth(ctx, missingID); return err }},
+		{"RestoreDiskSnapshot", core.RelCanCreate, func(s *apps.Service) error { _, err := s.RestoreDiskSnapshot(ctx, missingID, "key"); return err }},
+	}
+	for _, tc := range []struct {
+		role   string
+		grants map[string]bool
+	}{
+		{"denied", map[string]bool{}},
+		{"viewer", roleGrants["viewer"]},
+		{"contributor", roleGrants["contributor"]},
+		{"billing", roleGrants["billing"]},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			chk := &recordingChecker{decide: func(rel string) bool { return tc.grants[rel] }}
+			base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: chk}
+			svc := &apps.Service{Base: base, Store: missDiskStore{}}
+			for _, v := range verbs {
+				err := v.call(svc)
+				wantDeny := !tc.grants[v.relation]
+				if wantDeny && !errors.Is(err, core.ErrForbidden) {
+					t.Errorf("%s/%s(missing) = %v, want ErrForbidden", tc.role, v.name, err)
+				}
+				if !wantDeny && !errors.Is(err, core.ErrNotFound) {
+					t.Errorf("%s/%s(missing) = %v, want ErrNotFound", tc.role, v.name, err)
+				}
+			}
+		})
+	}
+}

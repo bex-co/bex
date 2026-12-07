@@ -141,6 +141,14 @@ const (
 	// Turning a web service's maintenance mode on or off (serverActions,
 	// w4/725): Admin-only in a protected environment, as on Render.
 	ActionToggleMaintenanceMode = "toggle_maintenance_mode"
+	// Persistent disk operations on a service (serverActions, w35/m823):
+	// attach, delete and snapshot restore are Admin-only in a protected
+	// environment, while update (rename, mount path, grow) stays open to any
+	// member with can_create.
+	ActionAddDisk             = "add_disk"
+	ActionUpdateDisk          = "update_disk"
+	ActionDeleteDisk          = "delete_disk"
+	ActionRestoreDiskSnapshot = "restore_disk_snapshot"
 )
 
 // The bounded precondition vocabulary: why a PERMITTED action cannot execute

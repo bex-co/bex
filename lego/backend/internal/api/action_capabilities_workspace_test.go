@@ -187,7 +187,9 @@ func TestLifecycleProjectionsGraphQLProtectedAdminRule(t *testing.T) {
 				seen := 0
 				for _, row := range result.Data[field] {
 					switch row.Action {
-					case core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete:
+					case core.ActionSuspend, core.ActionResume, core.ActionShell,
+						core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete,
+						core.ActionAddDisk, core.ActionDeleteDisk, core.ActionRestoreDiskSnapshot:
 						seen++
 						if tc.wantReason == "" {
 							if row.Outcome != core.DecisionAllowed {
@@ -196,15 +198,15 @@ func TestLifecycleProjectionsGraphQLProtectedAdminRule(t *testing.T) {
 						} else if row.Outcome != core.DecisionDenied || row.Reason != tc.wantReason || row.Precondition != "" {
 							t.Errorf("%s %s = %+v, want denied/%s without a precondition", field, row.Action, row, tc.wantReason)
 						}
-					case core.ActionRestart:
+					case core.ActionRestart, core.ActionUpdateDisk:
 						if row.Outcome != core.DecisionAllowed {
-							t.Errorf("%s restart = %+v, want allowed", field, row)
+							t.Errorf("%s %s = %+v, want allowed", field, row.Action, row)
 						}
 					}
 				}
 				want := 4 // suspend, resume, update_ip_allow_list and delete
 				if field == "serverActions" {
-					want = 6 // and shell and the maintenance toggle
+					want = 9 // plus shell, maintenance toggle, add_disk, delete_disk, restore_disk_snapshot
 				}
 				if seen != want {
 					t.Errorf("%s: saw %d of its %d restricted rows in %+v", field, seen, want, result.Data[field])

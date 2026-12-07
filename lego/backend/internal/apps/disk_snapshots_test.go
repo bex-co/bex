@@ -278,3 +278,39 @@ func TestSnapshotNotConfiguredIsOneAnswerForEverySurface(t *testing.T) {
 		}
 	}
 }
+
+// A drifted or unconverged CR whose spec.disk is nil while the authoritative
+// control-plane disk row still exists must not panic on RestoreDiskSnapshot.
+func TestRestoreDiskSnapshotReconstructsNilSpecDisk(t *testing.T) {
+	svc, _, diskID := newSnapshotService(snapshotObject(1))
+	views, err := svc.ListDiskSnapshots(context.Background(), diskID)
+	if err != nil || len(views) == 0 {
+		t.Fatalf("ListDiskSnapshots: %v (%d)", err, len(views))
+	}
+
+	// Simulate CR drift: clear spec.disk while leaving the disks row intact.
+	stored := &appv1alpha1.App{}
+	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, stored); err != nil {
+		t.Fatalf("get app: %v", err)
+	}
+	stored.Spec.Disk = nil
+	if err := svc.Client.Update(context.Background(), stored); err != nil {
+		t.Fatalf("clear spec.disk: %v", err)
+	}
+
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey); err != nil {
+		t.Fatalf("RestoreDiskSnapshot with nil spec.disk: %v", err)
+	}
+	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, stored); err != nil {
+		t.Fatalf("get app after restore: %v", err)
+	}
+	if stored.Spec.Disk == nil {
+		t.Fatal("spec.disk stayed nil after RestoreDiskSnapshot")
+	}
+	if stored.Spec.Disk.Name != "data" || stored.Spec.Disk.MountPath != "/var/data" || stored.Spec.Disk.SizeGB != 10 {
+		t.Fatalf("reconstructed spec.disk = %+v, want data /var/data 10GB", stored.Spec.Disk)
+	}
+	if stored.Spec.Disk.RestoreSnapshot != snapshotObject(1).Key {
+		t.Fatalf("spec.disk.restoreSnapshot = %q, want %q", stored.Spec.Disk.RestoreSnapshot, snapshotObject(1).Key)
+	}
+}

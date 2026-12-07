@@ -446,10 +446,17 @@ func TestActionCapabilities_ProtectionReadFailureIsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ActionCapabilities: %v", err)
 	}
-	for _, id := range []string{core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete} {
+	for _, id := range []string{
+		core.ActionSuspend, core.ActionResume, core.ActionShell,
+		core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete,
+		core.ActionAddDisk, core.ActionDeleteDisk, core.ActionRestoreDiskSnapshot,
+	} {
 		if a := actionByID(t, acts, id); a.Outcome != core.DecisionUnavailable || a.Reason != core.ReasonAuthzUnavailable {
 			t.Errorf("%s with a failed protection read = %+v, want unavailable/authz_unavailable", id, a)
 		}
+	}
+	if upd := actionByID(t, acts, core.ActionUpdateDisk); upd.Outcome != core.DecisionAllowed {
+		t.Errorf("update_disk = %+v, want allowed (does not depend on protection)", upd)
 	}
 	if restart := actionByID(t, acts, core.ActionRestart); restart.Outcome != core.DecisionAllowed {
 		t.Errorf("restart = %+v, want allowed", restart)
@@ -519,7 +526,11 @@ func TestActionCapabilities_ViewerDeniedWithoutPreconditionLeak(t *testing.T) {
 	}
 	// Shell opens with can_view_sensitive and delete with can_create, which a
 	// Viewer lacks too.
-	for _, id := range []string{core.ActionRestart, core.ActionSuspend, core.ActionResume, core.ActionShell, core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete} {
+	for _, id := range []string{
+		core.ActionRestart, core.ActionSuspend, core.ActionResume, core.ActionShell,
+		core.ActionToggleMaintenanceMode, core.ActionUpdateIPAllowList, core.ActionDelete,
+		core.ActionAddDisk, core.ActionUpdateDisk, core.ActionDeleteDisk, core.ActionRestoreDiskSnapshot,
+	} {
 		a := actionByID(t, acts, id)
 		if a.Outcome != core.DecisionDenied || a.Reason != core.ReasonInsufficientPermission {
 			t.Errorf("viewer %s = %+v, want denied/insufficient_permission", id, a)
@@ -792,4 +803,106 @@ func TestActionCapabilities_ResumeNamesAllowanceSuspension(t *testing.T) {
 			t.Fatalf("Resume on a failed billing read = %v, want ErrBillingUnavailable", err)
 		}
 	})
+}
+
+// TestActionCapabilities_DiskActionsAgreeWithTheVerbs (w35/m823): across
+// Admin, Developer, Contributor, Viewer, and Billing roles in both protected
+// and unprotected environments, serverActions' add_disk, update_disk,
+// delete_disk, and restore_disk_snapshot rows match the exact rules enforced
+// by AddDisk, UpdateDisk, DeleteDisk, and RestoreDiskSnapshot.
+func TestActionCapabilities_DiskActionsAgreeWithTheVerbs(t *testing.T) {
+	roles := []struct {
+		name      string
+		authz     core.Checker
+		canCreate bool
+		isAdmin   bool
+	}{
+		{"admin", allowAllRelations{}, true, true},
+		{"developer", denyWorkspaceManage{}, true, false},
+		{"contributor", &relationChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanOperate: true}}, false, false},
+		{"viewer", &relationChecker{allow: map[string]bool{core.RelCanView: true}}, false, false},
+		{"billing", &relationChecker{allow: map[string]bool{core.RelCanView: true, core.RelCanViewBilling: true}}, false, false},
+	}
+	for _, role := range roles {
+		for _, protected := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/protected=%t", role.name, protected), func(t *testing.T) {
+				status := core.ProtectedStatusUnprotected
+				if protected {
+					status = core.ProtectedStatusProtected
+				}
+				app := inProtectedEnvironment(diskEligibleApp("web"))
+				svc, _, st := newDiskService(app)
+				st.protectedStatus = map[string]string{"srv-web": status}
+				svc.Workspace = fakeWorkspace{"user-a": "tea-disks"}
+				svc.DiskSnapshots = &fakeSnapshotLister{objects: []DiskSnapshotObject{snapshotObject(1)}}
+				svc.SnapshotSecret = snapshotSecret
+				svc.Authz = role.authz
+				ctx := ctxAs("user-a")
+
+				acts, err := svc.ActionCapabilities(ctx, "web")
+				if err != nil {
+					t.Fatalf("ActionCapabilities: %v", err)
+				}
+				// Protection is read at most once (and zero times for non-creators/non-operators).
+				if role.canCreate && st.protectedCalls != 1 {
+					t.Errorf("protectedCalls = %d, want 1", st.protectedCalls)
+				}
+
+				for _, tc := range []struct {
+					action     string
+					restricted bool
+				}{
+					{core.ActionAddDisk, true},
+					{core.ActionUpdateDisk, false},
+					{core.ActionDeleteDisk, true},
+					{core.ActionRestoreDiskSnapshot, true},
+				} {
+					got := actionByID(t, acts, tc.action)
+					wantAllowed := role.canCreate && (!tc.restricted || !protected || role.isAdmin)
+					if (got.Outcome == core.DecisionAllowed) != wantAllowed {
+						t.Errorf("%s = %+v, want allowed=%t", tc.action, got, wantAllowed)
+					}
+					if !wantAllowed {
+						wantReason := core.ReasonInsufficientPermission
+						if role.canCreate && tc.restricted && protected && !role.isAdmin {
+							wantReason = core.ReasonProtectedEnvironmentAdmin
+						}
+						if got.Outcome != core.DecisionDenied || got.Reason != wantReason || got.Precondition != "" {
+							t.Errorf("%s = %+v, want denied/%s without precondition", tc.action, got, wantReason)
+						}
+					} else if got.Precondition != "" {
+						t.Errorf("%s = %+v, want empty precondition", tc.action, got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestActionCapabilities_DiskActionsOnlyForDiskEligibleTypes: disk actions
+// exist for web_service, private_service, and background_worker (plus untyped,
+// which defaults to web_service), and are omitted for cron_job and static_site.
+func TestActionCapabilities_DiskActionsOnlyForDiskEligibleTypes(t *testing.T) {
+	diskActions := []string{
+		core.ActionAddDisk, core.ActionUpdateDisk,
+		core.ActionDeleteDisk, core.ActionRestoreDiskSnapshot,
+	}
+	for _, typ := range []string{
+		"", appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker,
+		appv1alpha1.TypeCronJob, appv1alpha1.TypeStaticSite,
+	} {
+		a := managedApp("svc", "srv-1")
+		a.Spec.Type = typ
+		svc, _ := newService(&recordingStore{}, a)
+		acts, err := svc.ActionCapabilities(context.Background(), "svc")
+		if err != nil {
+			t.Fatalf("ActionCapabilities(%s): %v", typ, err)
+		}
+		want := typ != appv1alpha1.TypeCronJob && typ != appv1alpha1.TypeStaticSite
+		for _, id := range diskActions {
+			if got := hasAction(acts, id); got != want {
+				t.Errorf("%s projects %s = %t, want %t", typ, id, got, want)
+			}
+		}
+	}
 }

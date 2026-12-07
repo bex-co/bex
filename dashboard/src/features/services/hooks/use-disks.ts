@@ -11,7 +11,7 @@ import {
   RestoreDiskSnapshotDocument,
   UpdateDiskDocument,
 } from "@/graphql/definitions";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import {
   RESOURCE_POLL_INTERVAL_MS,
   skipPollWhenHidden,
@@ -182,9 +182,10 @@ export function useDiskMutations(
         toast.success(t(successKey));
         return true;
       } catch (error) {
-        const message = mutationErrorMessage(
+        const message = adminOnlyErrorMessage(
           error,
           t("common.errorDefaultMessage"),
+          t,
         );
         onError?.(message);
         toast.error(message);

@@ -694,3 +694,189 @@ func TestServiceDetailsDiskCarriesItsID(t *testing.T) {
 		t.Fatalf("serviceDetails.disk.id = %q (%v), want %s: %s", got.ServiceDetails.Disk.ID, err, diskID, rec.Body)
 	}
 }
+
+// authorizeDisk must authorize the caller before returning 404 on a missing
+// disk ID so probing nonexistent dsk-... IDs cannot distinguish 404 from 403
+// or bypass denied-audit recording (w35/m823).
+func TestAuthorizeDiskMissingIDAuthorizesBeforeNotFound(t *testing.T) {
+	const missingID = "dsk-00000000000000000000"
+	type diskVerb struct {
+		name     string
+		verb     string
+		relation string
+		call     func(ctx context.Context, svc *Service, id string) error
+	}
+	verbs := []diskVerb{
+		{
+			name: "GetDisk", verb: "apps.GetDisk", relation: core.RelCanView,
+			call: func(ctx context.Context, svc *Service, id string) error { _, err := svc.GetDisk(ctx, id); return err },
+		},
+		{
+			name: "UpdateDisk", verb: core.AuditVerbUpdateDisk, relation: core.RelCanCreate,
+			call: func(ctx context.Context, svc *Service, id string) error {
+				_, err := svc.UpdateDisk(ctx, id, ptr.To("renamed"), nil, nil)
+				return err
+			},
+		},
+		{
+			name: "DeleteDisk", verb: core.AuditVerbDeleteDisk, relation: core.RelCanCreate,
+			call: func(ctx context.Context, svc *Service, id string) error { return svc.DeleteDisk(ctx, id) },
+		},
+		{
+			name: "ListDiskSnapshots", verb: "apps.ListDiskSnapshots", relation: core.RelCanView,
+			call: func(ctx context.Context, svc *Service, id string) error {
+				_, err := svc.ListDiskSnapshots(ctx, id)
+				return err
+			},
+		},
+		{
+			name: "DiskSnapshotHealth", verb: "apps.DiskSnapshotHealth", relation: core.RelCanView,
+			call: func(ctx context.Context, svc *Service, id string) error {
+				_, err := svc.DiskSnapshotHealth(ctx, id)
+				return err
+			},
+		},
+		{
+			name: "RestoreDiskSnapshot", verb: core.AuditVerbRestoreDiskSnapshot, relation: core.RelCanCreate,
+			call: func(ctx context.Context, svc *Service, id string) error {
+				_, err := svc.RestoreDiskSnapshot(ctx, id, "any-key")
+				return err
+			},
+		},
+	}
+
+	setup := func(allow map[string]bool) (*Service, *captureAuditSink) {
+		svc, _, _ := newDiskService(diskEligibleApp("web"))
+		svc.Workspace = fakeWorkspace{"user-a": "tea-disks"}
+		svc.Authz = &relationChecker{allow: allow}
+		svc.DiskSnapshots = &fakeSnapshotLister{}
+		svc.SnapshotSecret = snapshotSecret
+		sink := &captureAuditSink{}
+		svc.Audit = sink
+		return svc, sink
+	}
+
+	t.Run("denied caller gets 403 and denied audit row on every verb", func(t *testing.T) {
+		for _, v := range verbs {
+			t.Run(v.name, func(t *testing.T) {
+				svc, sink := setup(map[string]bool{})
+				err := v.call(ctxAs("user-a"), svc, missingID)
+				if !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("%s(missing) = %v, want ErrForbidden", v.name, err)
+				}
+				if len(sink.events) != 1 || sink.events[0].Outcome != core.AuditDenied || sink.events[0].Verb != v.verb {
+					t.Fatalf("%s audit = %+v, want one denied row for %s", v.name, sink.events, v.verb)
+				}
+			})
+		}
+	})
+
+	for _, role := range []struct {
+		name  string
+		allow map[string]bool
+	}{
+		{"viewer", map[string]bool{core.RelCanView: true}},
+		{"contributor", map[string]bool{core.RelCanView: true, core.RelCanOperate: true}},
+		{"billing", map[string]bool{core.RelCanView: true, core.RelCanViewBilling: true}},
+	} {
+		t.Run(role.name+" denied on missing write, 404 on missing read", func(t *testing.T) {
+			for _, v := range verbs {
+				t.Run(v.name, func(t *testing.T) {
+					svc, sink := setup(role.allow)
+					err := v.call(ctxAs("user-a"), svc, missingID)
+					if v.relation == core.RelCanCreate {
+						if !errors.Is(err, core.ErrForbidden) {
+							t.Fatalf("%s(%s, missing) = %v, want ErrForbidden", role.name, v.name, err)
+						}
+						if len(sink.events) != 1 || sink.events[0].Outcome != core.AuditDenied || sink.events[0].Verb != v.verb {
+							t.Fatalf("%s(%s) audit = %+v, want one denied row for %s", role.name, v.name, sink.events, v.verb)
+						}
+					} else {
+						if !errors.Is(err, core.ErrNotFound) {
+							t.Fatalf("%s(%s, missing) = %v, want ErrNotFound", role.name, v.name, err)
+						}
+						if len(sink.events) != 0 {
+							t.Fatalf("%s(%s) audit = %+v, want zero audit rows", role.name, v.name, sink.events)
+						}
+					}
+				})
+			}
+		})
+	}
+
+	t.Run("authorized caller gets 404 with zero bogus success audit rows", func(t *testing.T) {
+		for _, v := range verbs {
+			t.Run(v.name, func(t *testing.T) {
+				svc, sink := setup(map[string]bool{core.RelCanView: true, core.RelCanCreate: true})
+				err := v.call(ctxAs("user-a"), svc, missingID)
+				if !errors.Is(err, core.ErrNotFound) {
+					t.Fatalf("%s(missing) = %v, want ErrNotFound", v.name, err)
+				}
+				if len(sink.events) != 0 {
+					t.Fatalf("%s(missing) audit = %+v, want zero bogus audit rows", v.name, sink.events)
+				}
+			})
+		}
+	})
+
+	t.Run("existing foreign-workspace disk stays forbidden", func(t *testing.T) {
+		foreignApp := diskEligibleApp("foreign")
+		foreignApp.Labels[core.LabelTenant] = "tea-foreign"
+		foreignApp.Labels[store.LabelAppID] = "srv-foreign"
+		st := &recordingStore{disks: map[string]store.Disk{
+			"dsk-foreign": {
+				ID: "dsk-foreign", TenantID: "tea-foreign", AppID: "srv-foreign",
+				Name: "data", MountPath: "/var/data", SizeGB: 10,
+			},
+		}}
+		svc, _ := newService(st, foreignApp)
+		svc.Workspace = fakeWorkspace{"user-a": "tea-disks"}
+		svc.Authz = ownWorkspaceChecker{workspace: "workspace:tea-disks"}
+
+		if _, err := svc.GetDisk(ctxAs("user-a"), "dsk-foreign"); !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("GetDisk(foreign) = %v, want ErrForbidden", err)
+		}
+		if err := svc.DeleteDisk(ctxAs("user-a"), "dsk-foreign"); !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("DeleteDisk(foreign) = %v, want ErrForbidden", err)
+		}
+	})
+}
+
+type ownWorkspaceChecker struct{ workspace string }
+
+func (c ownWorkspaceChecker) Check(_ context.Context, _, _, object string) (bool, error) {
+	return object == c.workspace, nil
+}
+
+// GET /v1/disks must authorize workspaces and single serviceId targets before
+// validating createdBefore/createdAfter/updatedBefore/updatedAfter (w35/m823).
+func TestListDisksRESTAuthorizesBeforeTimeWindowValidation(t *testing.T) {
+	app := diskEligibleApp("web")
+	svc, _, _ := newDiskService(app)
+	svc.Workspace = fakeWorkspace{"user-a": "tea-disks"}
+	svc.Authz = ownWorkspaceChecker{workspace: "workspace:tea-disks"}
+	mux := diskRESTMux(t, svc)
+
+	reqWithUser := func(rawURL string) *http.Request {
+		return httptest.NewRequest("GET", rawURL, nil).WithContext(ctxAs("user-a"))
+	}
+
+	for _, tc := range []struct {
+		name     string
+		url      string
+		wantCode int
+	}{
+		{"foreign ownerId beats bad createdBefore", "/v1/disks?ownerId=tea-foreign&createdBefore=not-a-timestamp", http.StatusForbidden},
+		{"foreign ownerId beats bad updatedAfter", "/v1/disks?ownerId=tea-foreign&updatedAfter=not-a-timestamp", http.StatusForbidden},
+		{"nonexistent serviceId beats bad createdBefore", "/v1/disks?serviceId=srv-00000000000000000000&createdBefore=not-a-timestamp", http.StatusNotFound},
+		{"authorized existing service still validates createdBefore", "/v1/disks?serviceId=srv-web&createdBefore=not-a-timestamp", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, reqWithUser(tc.url))
+			if rec.Code != tc.wantCode {
+				t.Fatalf("GET %s => %d (%s), want %d", tc.url, rec.Code, rec.Body.String(), tc.wantCode)
+			}
+		})
+	}
+}
