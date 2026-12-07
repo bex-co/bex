@@ -15,6 +15,10 @@ import { useResourceNotFoundLinks } from "@/common/hooks/use-resource-state-link
 import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { CopyButton } from "@/common/components/copy-button";
+import {
+  ReservedBadge,
+  ReservedText,
+} from "@/common/components/reserved-skeleton";
 import { useLoaderErrorRetry } from "@/common/hooks/use-loader-error-retry";
 import { useMissingSandboxGroupContext } from "@/common/hooks/use-missing-resource-context";
 import {
@@ -33,7 +37,10 @@ import {
 } from "@/common/lib/document-head";
 import { SandboxGroupDocument } from "@/graphql/definitions";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
-import { useSandboxGroup } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
+import {
+  useCachedSandboxGroup,
+  useSandboxGroup,
+} from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 import { sandboxGroupPageLabelKey } from "@/features/sandbox-group-pages/lib/nav";
 import { SANDBOX_GROUP_STATE_TITLE_OPTIONS } from "@/features/sandbox-group-pages/lib/page-head";
 import {
@@ -164,13 +171,13 @@ function SandboxGroupLayout({
         >
           {group ? (
             <>
-              <div className="flex min-w-0 max-w-full items-center gap-2">
-                <h1 className="truncate text-xl font-semibold">{group.name}</h1>
+              <div className={HEADER_TITLE_CLASS}>
+                <h1 className={HEADER_NAME_CLASS}>{group.name}</h1>
                 {group.isDefault ? (
                   <Badge variant="secondary">{t("sandboxGroups.defaultBadge")}</Badge>
                 ) : null}
               </div>
-              <span className="text-muted-foreground inline-flex min-w-0 items-center gap-1.5 font-mono text-xs">
+              <span className={`text-muted-foreground ${HEADER_ID_CLASS}`}>
                 <span className="truncate">{group.id}</span>
                 <CopyButton
                   value={group.id}
@@ -181,18 +188,7 @@ function SandboxGroupLayout({
               </span>
             </>
           ) : (
-            <div
-              data-skeleton-region="resource-title"
-              className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1"
-            >
-              {/* The h1's text-xl line box is 28px; the id's line is the
-                  copy button's 32px (t009: a 16px bar left the header 4px
-                  short at 1440 and 16px at 390). */}
-              <Skeleton className="h-7 w-48" />
-              <div className="flex h-8 items-center">
-                <Skeleton className="h-4 w-56" />
-              </div>
-            </div>
+            <SandboxGroupHeaderFrame groupId={sandboxGroupId} />
           )}
         </div>
 
@@ -217,6 +213,54 @@ function SandboxGroupLayout({
         </PageScroll>
       </div>
     </DashboardLayout>
+  );
+}
+
+/** The header's two items, the name with its Default badge and the id with
+ *  its copy button, which the frame lays out in the same boxes. */
+const HEADER_TITLE_CLASS = "flex min-w-0 max-w-full items-center gap-2";
+const HEADER_NAME_CLASS = "truncate text-xl font-semibold";
+const HEADER_ID_CLASS =
+  "inline-flex min-w-0 items-center gap-1.5 font-mono text-xs";
+
+/**
+ * The header while the layout has no group: the ready header's two items in
+ * their own boxes, the id from the URL and the name and Default from the
+ * cache, laid out invisibly, so the frame wraps where the ready header does
+ * (w1/245). A group the cache has not seen gets a name bar that leaves a
+ * Render-length id room beside it at 390 px, as a short name does.
+ */
+function SandboxGroupHeaderFrame({ groupId }: { groupId: string }) {
+  const { t } = useTranslations();
+  const cached = useCachedSandboxGroup(groupId);
+  return (
+    <>
+      <div
+        data-skeleton-region="resource-title"
+        aria-hidden="true"
+        className={HEADER_TITLE_CLASS}
+      >
+        {cached ? (
+          <span className={`relative ${HEADER_NAME_CLASS}`}>
+            <ReservedText>{cached.name}</ReservedText>
+          </span>
+        ) : (
+          // The h1's text-xl line box is 28px.
+          <Skeleton className="h-7 w-32" />
+        )}
+        {cached?.isDefault ? (
+          <ReservedBadge variant="secondary">
+            {t("sandboxGroups.defaultBadge")}
+          </ReservedBadge>
+        ) : null}
+      </div>
+      <span aria-hidden="true" className={HEADER_ID_CLASS}>
+        <span className="relative truncate">
+          <ReservedText>{groupId}</ReservedText>
+        </span>
+        <Skeleton className="size-8 shrink-0 rounded-md" />
+      </span>
+    </>
   );
 }
 

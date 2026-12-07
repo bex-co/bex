@@ -1,7 +1,8 @@
 import { useMemo } from "react";
-import { useQuery } from "@apollo/client/react";
+import { useFragment, useQuery } from "@apollo/client/react";
 import {
   SandboxGroupDocument,
+  SandboxGroupFieldsFragmentDoc,
   SandboxGroupsDocument,
   type SandboxGroupQuery,
   type SandboxGroupsQuery,
@@ -65,4 +66,21 @@ export function useSandboxGroup(id: string) {
     notFound: isNotFoundError(error),
     refetch,
   };
+}
+
+/**
+ * A group's name and Default as the cache already holds them, without a
+ * request: a group opened from the Sandbox Groups list (or a project's
+ * environment cards) is cached under its id whichever read wrote it, so the
+ * page's frame lays the ready header out from it and wraps where the ready
+ * header does (w1/245). Null while no read has named the group: the frame
+ * then reserves a one-line header.
+ */
+export function useCachedSandboxGroup(id: string) {
+  const { data } = useFragment({
+    fragment: SandboxGroupFieldsFragmentDoc,
+    from: id ? { __typename: "SandboxGroup", id } : null,
+  });
+  const name = data?.name;
+  return name?.trim() ? { name, isDefault: data?.isDefault === true } : null;
 }
