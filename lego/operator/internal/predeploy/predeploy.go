@@ -542,10 +542,10 @@ func PermanentPullFailure(w *corev1.ContainerStateWaiting, created, now time.Tim
 	if w == nil {
 		return false
 	}
-	if w.Reason == "InvalidImageName" {
+	if w.Reason == appv1alpha1.ReasonInvalidImageName {
 		return true
 	}
-	if (w.Reason != "ErrImagePull" && w.Reason != "ImagePullBackOff") ||
+	if (w.Reason != "ErrImagePull" && w.Reason != appv1alpha1.ReasonImagePullBackOff) ||
 		created.IsZero() || now.Sub(created) < imagePullGrace {
 		return false
 	}
@@ -588,7 +588,7 @@ func BuildPullCause(build, kubelet string) (cause, advice string) {
 // hookWording.
 func pullFailureMessage(w *corev1.ContainerStateWaiting, image string, builds BuildImage, credentialed bool) string {
 	const neverRan = "; the pre-deploy command never ran"
-	if w.Reason == "InvalidImageName" {
+	if w.Reason == appv1alpha1.ReasonInvalidImageName {
 		return "image reference is invalid: " + w.Message + neverRan
 	}
 	if builds != nil {
@@ -613,7 +613,7 @@ func pullFailure(ctx context.Context, cl client.Reader, j *batchv1.Job) (*corev1
 	for _, p := range jobPods(ctx, cl, j) {
 		for _, cs := range p.Status.ContainerStatuses {
 			if w := cs.State.Waiting; cs.Name == containerName && w != nil &&
-				(w.Reason == "ErrImagePull" || w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName") {
+				(w.Reason == "ErrImagePull" || w.Reason == appv1alpha1.ReasonImagePullBackOff || w.Reason == appv1alpha1.ReasonInvalidImageName) {
 				return w, cs.Image, p.CreationTimestamp.Time
 			}
 		}

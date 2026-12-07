@@ -2214,12 +2214,14 @@ func IsImageAvailabilityFact(feedKey string) bool {
 }
 
 // imagePullFailure reports a Ready or Rollout reason that Render reports as
-// Image Pull Failed: the kubelet's ImagePullBackOff, or the operator's registry
-// refusal of a missing tag or a refused credential before any pod was
-// dispatched (appv1alpha1.ReasonImagePullFailed, w2/072). Either closes its
-// deploy with an image_pull_failed fact, and so the Image Pull Failed email.
+// Image Pull Failed: the kubelet's ImagePullBackOff or InvalidImageName, or the
+// operator's registry refusal of a missing tag or a refused credential before
+// any pod was dispatched (appv1alpha1.ReasonImagePullFailed, w2/072). Any of
+// them closes its deploy with an image_pull_failed fact, and so the Image Pull
+// Failed email.
 func imagePullFailure(reason string) bool {
-	return reason == "ImagePullBackOff" || reason == appv1alpha1.ReasonImagePullFailed
+	return reason == appv1alpha1.ReasonImagePullBackOff || reason == appv1alpha1.ReasonInvalidImageName ||
+		reason == appv1alpha1.ReasonImagePullFailed
 }
 
 // deployTimedOut applies the budget for the deploy row's last observed phase.
@@ -2967,8 +2969,9 @@ func parkReason(reason string) bool {
 // ReplicaSet inspection and names something the user can act on.
 func stallDiagnosis(reason string) bool {
 	switch reason {
-	case "HealthCheckFailing", appv1alpha1.ReasonHTTPPortDiscovery, "CrashLoopBackOff", "ImagePullBackOff",
-		"CreateContainerConfigError", "RolloutBlockedByQuota", appv1alpha1.ReasonUnschedulable,
+	case appv1alpha1.ReasonHealthCheckFailing, appv1alpha1.ReasonHTTPPortDiscovery, appv1alpha1.ReasonCrashLoopBackOff,
+		appv1alpha1.ReasonImagePullBackOff, appv1alpha1.ReasonInvalidImageName, appv1alpha1.ReasonCreateContainerConfigError,
+		appv1alpha1.ReasonRolloutBlockedByQuota, appv1alpha1.ReasonUnschedulable,
 		appv1alpha1.ReasonContainerCreating, appv1alpha1.ReasonServedReleaseCannotStart,
 		appv1alpha1.ReasonImageRegistryRateLimited, appv1alpha1.ReasonImageRegistryUnavailable,
 		appv1alpha1.ReasonDatastorePending, appv1alpha1.ReasonServicePending:
@@ -3009,15 +3012,18 @@ func abandonedDeployReason(status string) string {
 // ordinary progress. Only these count as a truthful failed-instance observation
 // while a deploy is still open and retrying.
 //
-// CreateContainerConfigError belongs here for the same reason the other two do:
+// CreateContainerConfigError belongs here for the same reason the others do:
 // a pod that cannot resolve its Secret/ConfigMap reference will never start, so
 // treating it as ordinary progress means the instance is silently unobserved
-// for the whole health-gate window. Transience is handled one layer up by
-// debounceUnhealthy, which requires two consecutive passes — so a Secret that
-// simply has not been materialised yet costs one tick, not a false alarm.
+// for the whole health-gate window — as does an image reference the kubelet
+// cannot even parse (InvalidImageName), which no retry will fix. Transience is
+// handled one layer up by debounceUnhealthy, which requires two consecutive
+// passes — so a Secret that simply has not been materialised yet costs one
+// tick, not a false alarm.
 func concreteContainerFailure(reason string) bool {
 	switch reason {
-	case "ImagePullBackOff", "CrashLoopBackOff", "CreateContainerConfigError":
+	case appv1alpha1.ReasonImagePullBackOff, appv1alpha1.ReasonInvalidImageName,
+		appv1alpha1.ReasonCrashLoopBackOff, appv1alpha1.ReasonCreateContainerConfigError:
 		return true
 	}
 	return false

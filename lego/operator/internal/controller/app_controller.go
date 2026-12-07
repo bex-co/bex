@@ -213,16 +213,18 @@ const kindReplicaSet = "ReplicaSet"
 
 // createContainerConfigError is the kubelet pod-condition reason the stuck-pod
 // classifier surfaces as its own App condition (a referenced Secret/ConfigMap
-// that cannot be resolved). Named once: it is matched and re-emitted.
-const createContainerConfigError = "CreateContainerConfigError"
+// that cannot be resolved). It aliases the canonical key in lego/types
+// (v1alpha1), which the backend also reads.
+const createContainerConfigError = appv1alpha1.ReasonCreateContainerConfigError
 
 // crashLoopBackOff is the kubelet's Waiting reason for a container it keeps
 // restarting; stuckPodMessage reuses it as the Ready reason bex-api admits.
 const crashLoopBackOff = appv1alpha1.ReasonCrashLoopBackOff
 
 // imagePullBackOff is the Ready reason for an image the kubelet cannot pull;
-// ErrImagePull is reported under it too.
-const imagePullBackOff = "ImagePullBackOff"
+// ErrImagePull is reported under it too. It aliases the canonical key in
+// lego/types (v1alpha1), which the backend also reads.
+const imagePullBackOff = appv1alpha1.ReasonImagePullBackOff
 
 // defaultAppsNamespace mirrors BEX_APPS_NAMESPACE's default: the shared
 // bootstrap apps namespace an unset field must never refuse.
@@ -7801,8 +7803,9 @@ func terminalStallMessage(reason, msg string) string {
 const reasonHealthCheckFailing = appv1alpha1.ReasonHealthCheckFailing
 
 // reasonInvalidImageName is kubelet's Waiting reason for an unparseable image
-// reference, passed through as the Ready-condition reason.
-const reasonInvalidImageName = "InvalidImageName"
+// reference, passed through as the Ready-condition reason. It aliases the
+// canonical key in lego/types (v1alpha1), which the backend also reads.
+const reasonInvalidImageName = appv1alpha1.ReasonInvalidImageName
 
 // stallingProbe picks which of the container's probes is the one currently
 // gating readiness, and what to call it. kubelet suspends readiness (and
@@ -7917,8 +7920,9 @@ func (r *AppReconciler) rolloutQuotaBlockMessage(ctx context.Context, dep *appsv
 }
 
 // reasonRolloutBlockedByQuota is rolloutQuotaBlockMessage's Ready reason, a
-// wire value bex-api lists among its stall diagnoses.
-const reasonRolloutBlockedByQuota = "RolloutBlockedByQuota"
+// wire value bex-api lists among its stall diagnoses. It aliases the canonical
+// key in lego/types (v1alpha1), which the backend also reads.
+const reasonRolloutBlockedByQuota = appv1alpha1.ReasonRolloutBlockedByQuota
 
 // quotaVerdictPattern parses the quota admission plugin's refusal:
 // "exceeded quota: <name>, requested: <r=q,…>, used: <r=q,…>, limited: <r=q,…>".

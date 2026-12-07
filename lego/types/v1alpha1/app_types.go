@@ -671,6 +671,28 @@ const (
 	ReasonCrashLoopBackOff   = "CrashLoopBackOff"
 	ReasonHealthCheckFailing = "HealthCheckFailing"
 
+	// ReasonImagePullBackOff is the kubelet's Waiting reason for a container
+	// whose image cannot be pulled, passed through as the Ready and Rollout
+	// reasons. ReasonInvalidImageName is the kubelet's Waiting reason for an
+	// image reference it cannot even parse, passed through the same way.
+	// ReasonCreateContainerConfigError is the kubelet's Waiting reason for a
+	// container whose Secret/ConfigMap reference cannot be resolved, passed
+	// through as the Ready reason. The operator writes all three; bex-api's
+	// availability, stall and image-pull projections read them
+	// (lego/backend/internal/store/reconciler.go imagePullFailure,
+	// stallDiagnosis, concreteContainerFailure). They live here, the one
+	// module both sides import, so the stamp and the reads can never drift
+	// apart: an operator-side reason the backend does not classify closes
+	// with the generic health-gate line and records no image_pull_failed
+	// event, although the operator already named the exact defect.
+	ReasonImagePullBackOff           = "ImagePullBackOff"
+	ReasonInvalidImageName           = "InvalidImageName"
+	ReasonCreateContainerConfigError = "CreateContainerConfigError"
+	// ReasonRolloutBlockedByQuota is the operator's Ready reason for a rollout
+	// whose surge pod a workspace ResourceQuota rejects, read back by bex-api's
+	// stall projection under the same spelling.
+	ReasonRolloutBlockedByQuota = "RolloutBlockedByQuota"
+
 	// ReasonNodeLost is Ready=False because an instance was lost with its
 	// node — the node went NotReady or away, or Kubernetes evicted the pod for
 	// it — not because the service's own container failed. The control plane
