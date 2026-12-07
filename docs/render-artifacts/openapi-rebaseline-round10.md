@@ -1,4 +1,4 @@
-# OpenAPI drift re-baseline round 10 (2026-12-03, w3/m746)
+# OpenAPI drift re-baseline round 10 (2026-12-03, w3-routine/m746)
 
 Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/render-public-api-1.json`) against round 9 (`d075b0cb…`, 265 operations, `w4/m596`). The Blueprint schema and the MCP tools pin moved in the same round; the webhook enum (68 values) is unchanged. `render-schema-drift.yml` had been red on `main` since 2026-11-27, and the other ledgers it checks were brought level with it ([surface pins § round 10](../ADR018/surface-pins-and-corrections.md)).
 
@@ -8,7 +8,7 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 - **Guard counts:** 168 paths, 170 schemas, 267 operations (+2 added, 0 removed), 75 request bodies (+1 extension)
 - **Blueprint schema digest:** `cd87c5fb74d74772a590c0c540acf9d5d80f541c676d945b876bed61e92a25dc` (was `6c6721a6…`)
 - **MCP tools pin:** `render-oss/render-mcp-server` `main@e67b4a073655` (2026-12-03), 51 tools (was `a18ef3ee`, 50)
-- **CLI pin:** `render-oss/cli` v2.40.0 (2026-12-01 UTC) was newer than bex's v2.38.0 pin, the one line `scripts/render-schema-drift.sh` still reported; `w3/m747` moved the pin to v2.40.0 on 2026-12-03.
+- **CLI pin:** `render-oss/cli` v2.40.0 (2026-12-01 UTC) was newer than bex's v2.38.0 pin, the one line `scripts/render-schema-drift.sh` still reported; `w3-routine/m747` moved the pin to v2.40.0 on 2026-12-03.
 
 ## Operation and schema dispositions
 
@@ -20,7 +20,7 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 ### 2. Added operation: `POST /v1/sandboxes/{sandboxId}/execs/{execId}/stop` (`stop-sandbox-execution`)
 
 - **Render:** `204`, "Stop a running command without terminating the sandbox. This operation is idempotent when the command has already finished. File-transfer executions cannot be stopped with this endpoint." The public OpenAPI is its only source: Render CLI v2.40.0, SDK v1.12.0 and render.com/docs/sandboxes-executing do not have it (read 2026-12-03).
-- **bex:** a gap with an owner at the pin, when the call answered the router's 404 and `renderOperationOmissions` listed it under "Render sandbox execution stop (gap, w3/m749)". **Served since `w3/m749` (2026-12-03)** on REST, GraphQL (`stopSandboxExecution`) and MCP (`stop_sandbox_execution`), with that entry removed: [ADR018 § Render operation omissions](../ADR018/render-operation-omissions.md), [ADR104 D2 § How a command is stopped](../ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension).
+- **bex:** a gap with an owner at the pin, when the call answered the router's 404 and `renderOperationOmissions` listed it under "Render sandbox execution stop (gap, w3-routine/m749)". **Served since `w3-routine/m749` (2026-12-03)** on REST, GraphQL (`stopSandboxExecution`) and MCP (`stop_sandbox_execution`), with that entry removed: [ADR018 § Render operation omissions](../ADR018/render-operation-omissions.md), [ADR104 D2 § How a command is stopped](../ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension).
 
 ### 3. `POST /v1/sandboxes` (`create-sandbox`): the `idleTimeoutSeconds` description
 
@@ -37,11 +37,11 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 
 ## The Blueprint schema
 
-- `postgresMajorVersion`'s enum gains `"19"`. bex provisions 13 through 18 until `w3/m748`, so the value is classified `unsupported` in `lego/backend/internal/apps/schema/capabilities.json` and a Blueprint declaring it is refused at `databases[i].postgresMajorVersion` with the create API's sentence and list, on validate (REST, GraphQL, MCP) and on sync, with nothing created (the test of that name, now `TestBlueprintPostgres19CreatesADatabase`). Without that classification the file validated and priced, and failed only when the database was provisioned. **Since `w3/m748` (2026-12-03)** bex provisions 19, the value is `translated`, and a Blueprint declaring it validates and creates the database on 19; one that raises an existing database to 19 is refused, as every change to an existing database's `postgresMajorVersion` is since w8-routine/422 (`TestBlueprintMoveToPostgres19IsRefused`).
+- `postgresMajorVersion`'s enum gains `"19"`. bex provisions 13 through 18 until `w3-routine/m748`, so the value is classified `unsupported` in `lego/backend/internal/apps/schema/capabilities.json` and a Blueprint declaring it is refused at `databases[i].postgresMajorVersion` with the create API's sentence and list, on validate (REST, GraphQL, MCP) and on sync, with nothing created (the test of that name, now `TestBlueprintPostgres19CreatesADatabase`). Without that classification the file validated and priced, and failed only when the database was provisioned. **Since `w3-routine/m748` (2026-12-03)** bex provisions 19, the value is `translated`, and a Blueprint declaring it validates and creates the database on 19; one that raises an existing database to 19 is refused, as every change to an existing database's `postgresMajorVersion` is since w8-routine/422 (`TestBlueprintMoveToPostgres19IsRefused`).
 - `dockerfilePath` ("relative to rootDir"), `dockerContext` ("relative to rootDir. Defaults to rootDir.") and `staticPublishPath` ("relative to rootDir") replace "relative to the repo root". bex already read all three that way ([ADR006](../ADR006-bex-api.md), w8-routine/m128): `TestBlueprintPathsAreRelativeToRootDir` pins the Blueprint half, and the operator's `TestDockerfileBuildContextIsItsRootDirectory`, `TestBuildJobDockerContextMovesOnlyTheContext` and `TestNativeBuildLogNamesAMissingPublishDirectory` the build half.
 
 ## The MCP tools
 
 - `list_projects` (render-mcp-server #290) is new upstream. bex's same-named extension became the shared tool: Render's `cursor`, Render's text (a JSON array of `{id, name, ownerId, environmentIds, createdAt, updatedAt}`, at most 32 KB, then Render's sentence naming the next cursor), and Render's two sentences for an empty workspace and for a cursor with nothing after it. `limit` and each project's `serviceIds`, `databaseIds` and `keyValueIds` are bex's additions. The result form is recorded as `arrayMore` in `render-mcp-results.json`.
 - `create_workflow`'s `runtime` enum narrowed to `node` and `python` (#283): a Workflows tool, declined.
-- The commits in between, each with its disposition, are in [surface pins § round 10](../ADR018/surface-pins-and-corrections.md): empty lists as `[]` (matched), TLS for `query_render_postgres` (`w3/178`), `submit_feedback` (n/a) and the sole-workspace default (matched).
+- The commits in between, each with its disposition, are in [surface pins § round 10](../ADR018/surface-pins-and-corrections.md): empty lists as `[]` (matched), TLS for `query_render_postgres` (`w3-routine/178`), `submit_feedback` (n/a) and the sole-workspace default (matched).

@@ -21,4 +21,4 @@ Public docs describe delete as removing the instance; there is no documented "ge
 
 ## Decision
 
-**Option 1 confirmed** — fold bex Postgres/Key Value by-id reads onto consistent-absence (`core.NotFoundIfDeleting`), matching services (`w3/m81`) and Render's documented 404 on retrieve. Option 2 (deliberate visible `deleting`) is not warranted by the documented evidence.
+**Option 1 confirmed** — fold bex Postgres/Key Value by-id reads onto consistent-absence (`core.NotFoundIfDeleting`), matching services (`w3-routine/m81`) and Render's documented 404 on retrieve. Option 2 (deliberate visible `deleting`) is not warranted by the documented evidence.

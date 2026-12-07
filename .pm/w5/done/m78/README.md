@@ -20,7 +20,7 @@ On a live `dev-5` dashboard (`http://localhost:50050/agents`): a signed-in user 
 ## Source + Goal linkage
 
 - **Source:** Playwright QA on local `dev-5` agent sessions, 2026-08-22 (session transcript + `.playwright-mcp/qa-agents-*.png`); env gaps (502 model proxy, OpenBao k8s auth, sandbox quota) were repaired out of band — this milestone tracks **product** bugs only.
-- **Goal linkage:** pillar 5 / ADR047 D9 dashboard surface (`w1/m64`, `w3/m44`); closes UX defects that block or mislead on the primary agent-session inner loop.
+- **Goal linkage:** pillar 5 / ADR047 D9 dashboard surface (`w1/m64`, `w3-routine/m44`); closes UX defects that block or mislead on the primary agent-session inner loop.
 - **Expected outcome:** local and prod `/agents` QA no longer flags these three issues; chat-only sessions match capabilities (`modelKeyReady` without `gitHubConnected`).
 - **Why now:** m77 hot-path work shipped; the QA pass is the first structured regression list against the live dev-5 overlay — fix before the next agent-session milestone batch.
 - **Render parity omitted:** dashboard-only UX (no REST/GraphQL/MCP field or semantics change).

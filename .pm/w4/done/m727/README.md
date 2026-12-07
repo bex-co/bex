@@ -34,7 +34,7 @@ Total: **10 tasks, about 5h45m**.
 - **Expected outcome:** a Free user learns that the service sleeps and how much Free usage is left before either surprises them.
 - **Why now:** signup is open (2026-11-21); Free users are the largest new group and today get no such notice.
 - **Divergence for the user's sign-off:** the web note leaves out "one-off jobs" because they are an anti-goal ([`.pm/DO_NOT_DO.md`](../../../DO_NOT_DO.md)), the same choice `w1/m693` records. The Render parity task records it in ADR018.
-- **Not a duplicate of:** `w1/m693` (the Shell and Disk upgrade dialog), `w3/125` (the suspended notices), `w8-routine/m126` (free database expiry notices).
+- **Not a duplicate of:** `w1/m693` (the Shell and Disk upgrade dialog), `w3-routine/125` (the suspended notices), `w8-routine/m126` (free database expiry notices).
 - **Render parity task:** included (t007): dashboard pages change; REST, GraphQL and MCP do not.
 
 ## Render's three Free surfaces and their bex targets (t001, 2026-12-01)

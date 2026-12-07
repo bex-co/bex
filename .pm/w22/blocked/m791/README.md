@@ -39,7 +39,7 @@ The note's premise holds.
 - **Render answers at once.** The pinned CLI (`render-oss/cli` `3b196c743abf`) describes `--wait` as "Wait until the sandbox is running, up to 60 seconds, instead of returning while it's still creating" (`cmd/sandboxcreate.go:234`), prints the create's `creating` once for both (`:250`), and polls `GetSandbox` from 250 ms, doubling to 2 s, for 60 s, failing early on a status that cannot lead to `running` (`pkg/sandbox/wait.go`).
 - **Reads already have a fallback to build on.** `Get` answers from the sandbox's record when OpenSandbox no longer lists it (`orEnded`, `records.go:155`), and `TestACanceledSDKCreateEndsTheCreatingSandbox` (`sdk_compat_test.go:840`) already terminates a sandbox OpenSandbox lists as `Pending`. What does not exist is a sandbox bex has answered for that OpenSandbox does not list yet.
 - **Exec does not wait for a creating sandbox.** `ensureRunning` (`idle.go:260`) waits for `suspending` and `resuming` (`:295`) but passes `creating` through (`default`), so an exec sent right after an at-once create would reach a pod that is not running. Today that cannot happen through the create, because it returns only once the pod runs.
-- **Agent-session sandboxes keep their synchronous create.** `createAgentSandbox` (`service.go:1280`) calls `createResolved` from the session's own dispatch, which already repeats a create the server did not serve (ADR042 D2, w3/m405). It is outside the request budget and outside this milestone.
+- **Agent-session sandboxes keep their synchronous create.** `createAgentSandbox` (`service.go:1280`) calls `createResolved` from the session's own dispatch, which already repeats a create the server did not serve (ADR042 D2, w3-routine/m405). It is outside the request budget and outside this milestone.
 
 ## Implementation (t001–t004, 2026-12-05)
 
@@ -62,7 +62,7 @@ The design is [ADR104 § The create answers at once](../../../../docs/ADR104-san
 - **Expected outcome:** a create never fails for a slow pull. The CLI, both SDKs and the MCP tool get a sandbox id at once and wait for it as on Render, and a retry no longer makes a second sandbox.
 - **Why now:** w22/047 made imports of 1 GB+ images work (`625e0d7171`), so the create is now the step that fails for them. Every first create from such an image on each sandbox node answers `503`, and the sandbox it leaves behind is misplaced, unnamed and, with an allow-list, cut off.
 - **Render parity task:** included. The create's answer and the statuses a sandbox reads are tenant-facing on REST, GraphQL, MCP, the CLI, both SDKs and the dashboard's sandbox list.
-- **Related:** w3/196 asks what a create answers for an image whose `WORKDIR` cannot be created ("an error, or a sandbox that never leaves `creating`"). After t003 it is an `errored` sandbox.
+- **Related:** w3-routine/196 asks what a create answers for an image whose `WORKDIR` cannot be created ("an error, or a sandbox that never leaves `creating`"). After t003 it is an `errored` sandbox.
 
 ## Parked (2026-12-05)
 

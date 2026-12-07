@@ -35,7 +35,7 @@ All on production, workspace `bex-canary`. Create a webhook with `eventFilter: [
 - **Source:** live `/qa-find-bugs w4` loop, round 300, 2026-11-13 14:52–15:05 UTC (`muse.env`, workspace `bex-canary`; pin `5de3d5bcce8e`). The probes are under § Finding.
 - **Governing docs:**
   - [ADR018](../../../docs/ADR018-render-parity.md) and [docs/render-artifacts/webhooks-api.md](../../../docs/render-artifacts/webhooks-api.md), the advertised webhook vocabulary;
-  - w3/m82 (done), which projected datastore events. Its t003 step 3 required "the event index's `details` carry the resulting value (Render's payload shape per the pinned artifact)". The events service does record those values. The REST mapper never renders them.
+  - w3-routine/m82 (done), which projected datastore events. Its t003 step 3 required "the event index's `details` carry the resulting value (Render's payload shape per the pinned artifact)". The events service does record those values. The REST mapper never renders them.
 - **Goal linkage:** Render parity: Render's webhook payload is thin, and its docs send consumers to Retrieve event for `details`. Managed data ([ADR009](../../../docs/ADR009-postgresql-management.md), [ADR021](../../../docs/ADR021-keyvalue-management.md)).
 - **Expected outcome:** a consumer of a Postgres or Key Value event, for example a Slack relay that says who restarted the database, reads Render's fields on bex.
 - **Why now:** the cause is one missing set of `case` arms plus three from-values. Nothing guards it, because Render's `details` is a `oneOf` in which several variants (for example "Postgres Available") have no required properties. `{}` therefore validates against the schema for every type.
@@ -90,7 +90,7 @@ All on production, workspace `bex-canary`. Create a webhook with `eventFilter: [
   - **Restart status.** `POST /v1/postgres/{id}/restart` answers `200` with the database object (`lego/backend/internal/postgres/rest.go:276`, whose comment says "restart 200 — same as services"). Render's pinned spec answers `202` with no body for Postgres restart, as for suspend, resume and failover, while services restart is `200`. It is a one-line status change, to make in t003.
   - **Extra types.** `postgres_credentials_created`/`_deleted` are recorded bex extensions (webhooks-api.md).
 - **Dedupe:**
-  - w3/m82 (done) built the projection and named this requirement. Its DoD covered availability and backup delivery, not `details`.
+  - w3-routine/m82 (done) built the projection and named this requirement. Its DoD covered availability and backup delivery, not `details`.
   - w2/m171 (done) is the leader event only.
   - w5/m138 (done) added the replica and autoscaling types "with no value".
   - `grep -rln "fromDiskSize\|fromReplicas\|fromStatus" .pm` finds nothing.

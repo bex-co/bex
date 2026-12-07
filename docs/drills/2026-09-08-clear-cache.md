@@ -14,7 +14,7 @@ Lifecycle: retry of the same clear release keeps the marker; success consumes it
 
 ## Failure mode (pre-fix)
 
-w3/m46 accepted the Render enum and documented it as a no-op because builds were cache-free. w7/m86 added registry import/export behind `BEX_BUILD_CACHE=registry`, so `clear` became an accepted and silently ignored promise: warm rebuilds still imported `<app>-cache:cache`.
+w3-routine/m46 accepted the Render enum and documented it as a no-op because builds were cache-free. w7/m86 added registry import/export behind `BEX_BUILD_CACHE=registry`, so `clear` became an accepted and silently ignored promise: warm rebuilds still imported `<app>-cache:cache`.
 
 ## Fix
 

@@ -354,12 +354,12 @@ Fresh plugin backups and explicit point-in-time restores passed for both a dispo
 
 ## Alerting
 
-- **`BackupCronJobStale`** (prometheus.yaml `bex` group): fires if active `etcd-backup`, `openbao-backup`, `kvbak-*`, or `dskbak-*` (tenant disks, added by w3/m174) CronJobs have no success in >26h, including never-successful CronJobs older than 26h. Deliberately suspended KeyValue CronJobs are excluded. Severity: critical.
+- **`BackupCronJobStale`** (prometheus.yaml `bex` group): fires if active `etcd-backup`, `openbao-backup`, `kvbak-*`, or `dskbak-*` (tenant disks, added by w3-routine/m174) CronJobs have no success in >26h, including never-successful CronJobs older than 26h. Deliberately suspended KeyValue CronJobs are excluded. Severity: critical.
 - **`PlatformDatabaseBackupStale`** (prometheus.yaml `bex` group): one alert instance per `bex-db`, `kratos-db`, `hydra-db`, or `openfga-db` if its Barman Cloud plugin-backed WAL archiver (`cnpg_pg_stat_archiver_last_archived_time` from the primary-only `cnpg-platform-db` scrape) has not archived in >26h. The scrape stamps namespace and cluster labels from Kubernetes discovery. Debugging starts with `pg_stat_archiver`, the cluster's ObjectStore, the `barman-cloud` deployment and instance-sidecar logs; credential presence is checked without printing Secret data. Severity: critical.
 - **`PlatformDatabaseBackupTargetMissing`**: an expected platform database has no successfully scraped primary for 10m. Severity: warning.
 - **`PlatformDatabaseBackupTelemetryMissing`**: a primary scrape succeeds but its archiver timestamp is missing for 10m. Severity: warning.
 
-- **`PostgresBaseBackupStale`** (critical) / **`TenantPostgresBaseBackupStale`** (warning): the newest completed CNPG `Backup` for a platform / existing tenant cluster is more than 26h old (w3/m174). See [Base-backup age](#base-backup-age).
+- **`PostgresBaseBackupStale`** (critical) / **`TenantPostgresBaseBackupStale`** (warning): the newest completed CNPG `Backup` for a platform / existing tenant cluster is more than 26h old (w3-routine/m174). See [Base-backup age](#base-backup-age).
 
 ### Base-backup age
 

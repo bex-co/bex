@@ -49,7 +49,7 @@ None needing the user.
 
 ### Board validator (t004)
 
-`scripts/pm-board-validate.py` fails a milestone directory a change adds under a number another workstream uses, and an open or blocked task whose `id:` differs from its path. On the tree it found four blocked tasks with no frontmatter at all (`w3/m174/t007`, `w3/m175/t005`, `w3/m244/t008`, `w3/m248/t001`): the loopx park commits `029ed4ae9`, `5d684f694` and `670993de2` appended a gate note to a task path whose file was already gone, leaving only the note. Each was restored from the parent of its park commit with the note kept after it.
+`scripts/pm-board-validate.py` fails a milestone directory a change adds under a number another workstream uses, and an open or blocked task whose `id:` differs from its path. On the tree it found four blocked tasks with no frontmatter at all (`w3-routine/m174/t007`, `w3-routine/m175/t005`, `w3-routine/m244/t008`, `w3-routine/m248/t001`): the loopx park commits `029ed4ae9`, `5d684f694` and `670993de2` appended a gate note to a task path whose file was already gone, leaving only the note. Each was restored from the parent of its park commit with the note kept after it.
 
 ### Simplify (t006)
 

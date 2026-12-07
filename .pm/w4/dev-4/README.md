@@ -89,7 +89,7 @@ This matters because namespace *provisioning* is namespaced but the orphan
 `BEX_CP_DB_URI` deleted every managed `tea-*` namespace absent from **its own**
 database, so two `dev-N` stacks on the shared cluster wiped each other's
 tenants within one 60-second resync (observed live in both directions,
-`.pm/w3/017.md`). **Running several `dev-N` control planes against the shared
+`.pm/w3-routine/017.md`). **Running several `dev-N` control planes against the shared
 cluster at once is now safe.**
 
 `dev-env.sh 4 status` prints every managed tenant namespace with its owner — if a row

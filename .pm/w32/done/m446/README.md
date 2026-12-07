@@ -46,7 +46,7 @@
 - **Dedupe:**
   - No open or done item covers this production symptom.
   - w8-routine/m38, m40 and m41 walkthroughs retried around the same message on local dev stacks with broken Postgres.
-  - w3/m305 t005 saw it on dev-3 after a Docker restart.
+  - w3-routine/m305 t005 saw it on dev-3 after a Docker restart.
   - `.pm/FUTURE-MAYBE.md` (046 F17) is about invite-accept projection, not this path.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Render's API does not fail a signed-in read because the workspace is busy, and the unmodified Render CLI and SDKs, which bex serves, do not retry.
 - **Expected outcome:** CLI commands, `--wait` loops, SDK scripts and dashboard reads stop failing at random while the person is creating or deploying. A real onboarding fault leaves a log line that names its cause.

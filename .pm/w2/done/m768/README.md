@@ -25,10 +25,10 @@
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity to w2` (2026-12-04, Web Service Edge Caching parity, item 3). Render's live `https://render.com/docs/web-service-caching.md` § Default-cacheable status codes explicitly lists `206` at 120 minutes, and `lego/operator/internal/edgecache/edgecache.go:117` already lists `http.StatusPartialContent` in `defaultTTL`, yet `edgecache.go:514` (`requestEligible`) unconditionally rejects any request with a `Range` header (`DYNAMIC`). Meanwhile, `w6/215` (2026-12-02) already captured Render/Cloudflare's exact byte-range parser in `lego/operator/internal/staticserver/ranges.go`.
-- **Goal linkage:** ADR008 § Render parity first, [ADR018 § Services & lifecycle](../../../../docs/ADR018/services-lifecycle.md) (`Edge caching (serviceDetails.cache.profile)`), and `w3/done/m488/README.md:32` (*"Range has little effect under today's 6 MiB object cap; revisit with `w3/m489`"*).
+- **Goal linkage:** ADR008 § Render parity first, [ADR018 § Services & lifecycle](../../../../docs/ADR018/services-lifecycle.md) (`Edge caching (serviceDetails.cache.profile)`), and `w3-routine/done/m488/README.md:32` (*"Range has little effect under today's 6 MiB object cap; revisit with `w3-routine/m489`"*).
 - **Evidence boundary:** Byte-range syntax, 499-spec cap, and `416`/fallback behavior come from `w6/215`'s live Render capture; serving `206` slices from a cached `200` object and filling misses with a full `GET` up to `MaxObjectBytes` follows Cloudflare's documented Range caching model.
 - **Expected outcome:** Media players, PDF viewers, and resumable download clients receive fast `206 Partial Content` (`CF-Cache-Status: HIT`, `Age`, `Content-Range`, `Accept-Ranges: bytes`) straight from cached disk objects without hitting the web service, while >128 MiB or uncacheable ranges stream cleanly from origin.
-- **Why now:** `w3/m489` raised the per-object limit 21× to 128 MiB on disk and `w6/215` already built the Render-calibrated range parser in `lego/operator` — sharing it removes the last reason `Range` was bypassed.
+- **Why now:** `w3-routine/m489` raised the per-object limit 21× to 128 MiB on disk and `w6/215` already built the Render-calibrated range parser in `lego/operator` — sharing it removes the last reason `Range` was bypassed.
 - **Render parity included:** aligns `Range` and `206` edge caching behavior with Render's documented `206` table and captured Cloudflare byte-range semantics, updating ADR004 and ADR018.
 
 ## Render parity (`t005`, 2026-12-04)

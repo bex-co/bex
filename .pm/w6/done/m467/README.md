@@ -55,7 +55,7 @@
 
 - **Affected:** w6/m467 t006, then t010.
 - **Source:** verified evidence, the gate's own check. The production pins `1ec5007be0fa` (`c7f44bd87`, 2026-11-18 14:44Z) and `1db506777e17` (`e5ace7826`, 21:22Z) both contain this milestone's commit `936b61bab` (`git merge-base --is-ancestor`). Production's `bex-system` Deployments and DaemonSets (controller, bex-api, pg-sni-proxy, kv-sni-proxy) run `bex-operator@sha256:62e7ab56…`, the digest `deploy/gitops/base/bex.yaml` pins at `1db506777e17`, and `kubectl get crd databases.app.bex.co -o yaml | grep -c ReadReplicaServiceName` reads 2.
-- **Remaining gates:** none. Production access works through `scripts/fetch-app-kubeconfig.sh` with the control-plane host key pinned from `~/.ssh/bex_cp_host_ed25519.pub` (w3/m472).
+- **Remaining gates:** none. Production access works through `scripts/fetch-app-kubeconfig.sh` with the control-plane host key pinned from `~/.ssh/bex_cp_host_ed25519.pub` (w3-routine/m472).
 - **Next:** t006's probe in `bex-canary` as its steps say, record the evidence in ADR009 and ADR018, then t010.
 
 ## Production — 2026-11-18 (t006, pin `1db506777e17`)

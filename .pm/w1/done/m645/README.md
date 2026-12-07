@@ -44,7 +44,7 @@
   - The hook records "Experiment Exposed" with `experiment_group: treatment/control`.
   - Render's Workspace Settings Early Access list, "Opt in to new features before General Availability (GA)", is empty (`[]`), so no workspace can turn the flag on itself.
   - So an ordinary Render workspace has no editor, and the user's D2=A on [w2/066](../../../w2/done/066.md) ("与 Render 一致") still matches Render. The ledger's flag row and t004's removed-gate check are what reopen it.
-- **Prior use of the technique:** w3 has read the bundle many times, one feature at a time (w3/m641, w3/115–118, w3/122, w3/m528), as have w2/m87, w3/m531 and w22/m603. None of these read it as a complete inventory, and nothing notices when Render adds an operation.
+- **Prior use of the technique:** w3-routine has read the bundle many times, one feature at a time (w3-routine/m641, w3-routine/115–118, w3-routine/122, w3-routine/m528), as have w2/m87, w3-routine/m531 and w22/m603. None of these read it as a complete inventory, and nothing notices when Render adds an operation.
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). This is the dashboard counterpart of the changelog ledger (w4/m553, `scripts/render-changelog-drift.sh`), which by its own comment cannot see "a feature Render ships only in its dashboard" unless the changelog announces it.
 - **Expected outcome:**
   - Render's dashboard-only behaviors become a closed list with owners. The first pass already found the three features filed beside this milestone: [m646](../m646/README.md) (rollback comparison), [m647](../m647/README.md) (2FA reminders) and [m648](../../m648/README.md) (avatars).

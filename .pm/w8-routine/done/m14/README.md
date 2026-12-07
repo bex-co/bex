@@ -22,6 +22,6 @@ A Database with autoscaling enabled whose PVC crosses the captured usage thresho
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm more milestones for each worker` round 7, 2026-07-14 — systematic field-diff of Render's pinned OpenAPI (`enableDiskAutoscaling` on postgresPOSTInput/PATCHInput, `diskAutoscalingEnabled` on the postgres object). Zero hits in `lego/`.
-- **Goal linkage:** GOAL #4 (PostgreSQL) + Render parity. Every ingredient exists: `spec.storageGB` is grow-only by design (`database_types.go:40`), and kubelet's `kubelet_volume_stats_{used,capacity}_bytes` are already scraped (w3/m10's disk metrics) — this milestone is the control loop between them.
+- **Goal linkage:** GOAL #4 (PostgreSQL) + Render parity. Every ingredient exists: `spec.storageGB` is grow-only by design (`database_types.go:40`), and kubelet's `kubelet_volume_stats_{used,capacity}_bytes` are already scraped (w3-routine/m10's disk metrics) — this milestone is the control loop between them.
 - **Expected outcome:** a busy tenant DB stops hitting disk-full at 3am; the field pair leaves w7/m30's future allowlist.
 - **Why now:** spec-verified gap whose mechanism is two existing pieces plus a loop; w8-routine's datastore thread (m12/m13 siblings). Render parity task included — all-surface change.

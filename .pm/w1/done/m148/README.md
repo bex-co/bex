@@ -129,7 +129,7 @@ A repo-backed **cron job** also restarts on its live commit: the `commitId` refu
 
 - `w2/done/m30` built `commitId` (`App.spec.BuildCommit`) and consolidated restart into `triggerDeploy`. Its restart shape (`deploy_only`) was never shippable for repo-backed services, and its "honest rebuild copy" criterion never landed. This finishes that intent and does not reopen a closed decision.
 - `docs/ADR018-render-parity.md` marks **Restart** (line 75) and **Trigger a deploy** (line 96) ✅ on all four surfaces, without the commit semantics.
-- `w3/done/m46/done/t003` added **Clear build cache & deploy** to the same menu, and does not cover restart or a specific commit.
+- `w3-routine/done/m46/done/t003` added **Clear build cache & deploy** to the same menu, and does not cover restart or a specific commit.
 - No open or done board item names restart picking up new code.
 - `.pm/DO_NOT_DO.md`: no conflict.
 - Not fixed on `main` as of `dd5082002`.

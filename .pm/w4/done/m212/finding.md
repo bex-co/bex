@@ -60,7 +60,7 @@ No dashboard pre-settle fix is required: this is accepted backend state and late
 
 Whole-board open/blocked/done searches for disabled replay, re-enable, watermark and backfill found no owner. Reviewed all 78 active milestone titles (excluding evidence directories), DO_NOT_DO, the last 40 dashboard/lego commits, target-file history and origin/main through `c84c348b0e4a2248ee0f80a09cc15165275e14d7`.
 
-Related guarantees remain: w3/done/m11's CreatedAt guard excludes pre-creation events, not disabled intervals; w1/done/m58 owns worker dedupe; w2/done/m70 owns the event/filter contract; w8-routine/done/m25 owns immutable attempts/resend; w4/done/m83 owns fair bounded admission. None records this interval behavior. The unrelated ServerRestarted observation was rejected against w4/done/m122's explicit store-less-only design. No anti-goal matches.
+Related guarantees remain: w3-routine/done/m11's CreatedAt guard excludes pre-creation events, not disabled intervals; w1/done/m58 owns worker dedupe; w2/done/m70 owns the event/filter contract; w8-routine/done/m25 owns immutable attempts/resend; w4/done/m83 owns fair bounded admission. None records this interval behavior. The unrelated ServerRestarted observation was rejected against w4/done/m122's explicit store-less-only design. No anti-goal matches.
 
 [Render's current webhook documentation](https://render.com/docs/webhooks) supports 2xx/15-second acknowledgment and retry/re-enable behavior. It does not settle disabled-interval replay; no authenticated Render comparison was run. This finding establishes a bex consistency defect, not an unsupported claim of exact Render semantics.
 

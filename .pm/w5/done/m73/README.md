@@ -29,7 +29,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `w5/044` (promoted 2026-08-17 at user direction; the note records the full root-cause chain: the page has passed the display name since the panel's introduction in `a5cf1f75`/w3/m10, `findKeyValue` matches CR `metadata.name` only, and the panel's `errorPolicy: "all"` swallows the resulting NotFound into "No data in range"). Sizing note: promoted to a milestone by explicit user direction although the implementation is small, so the backend hardening + verification + closing tasks travel with the one-line fix.
+- **Source:** `w5/044` (promoted 2026-08-17 at user direction; the note records the full root-cause chain: the page has passed the display name since the panel's introduction in `a5cf1f75`/w3-routine/m10, `findKeyValue` matches CR `metadata.name` only, and the panel's `errorPolicy: "all"` swallows the resulting NotFound into "No data in range"). Sizing note: promoted to a milestone by explicit user direction although the implementation is small, so the backend hardening + verification + closing tasks travel with the one-line fix.
 - **Goal linkage:** [docs/ADR010-observability.md](../../../docs/ADR010-observability.md) (metrics over every surface) and the [docs/ADR018-render-parity.md](../../../docs/ADR018-render-parity.md) ledger — a shipped, user-facing observability surface is broken on prod.
 - **Expected outcome:** `/keyvalue/<red-…>` metrics charts populate (verified live or against a dev stack); no silent-empty failure mode remains for identifier-shaped mistakes.
 - **Why now:** reported broken on prod 2026-08-17 (`red-d9p49kdrtmes73c34ovg`); the bug has existed since the panel shipped, so every Key Value metrics view is empty.

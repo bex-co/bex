@@ -24,8 +24,8 @@ On disposable CAPD nodes, interrupt an update after only one node receives the n
 - **Gap:** September 2's fix reloads images changed during the current invocation. AGENT_RELOAD_IMAGES resets on the next invocation; a node retaining an old same-named tag can then be skipped. This is code-derived evidence, not a claimed live reproduction; t002 reproduces it and t004 supplies live proof.
 - **Goal linkage:** ADR008 agent capabilities through a trustworthy local verification environment for ADR047 agent sessions.
 - **Expected outcome:** developers can retry interrupted updates without unknowingly testing stale binaries.
-- **Why now:** completes the recently shipped stale-image fix; w1 has capacity and the original fix's provenance. Does not duplicate w3/m79's remaining GitHub draft-PR proof.
-- **Dependencies and coordination:** no unfinished implementation prerequisite; coordinate shared script and local cluster use with w3/m79. Use disposable nodes for fault injection. An unavailable live drill remains an explicit closeout blocker.
+- **Why now:** completes the recently shipped stale-image fix; w1 has capacity and the original fix's provenance. Does not duplicate w3-routine/m79's remaining GitHub draft-PR proof.
+- **Dependencies and coordination:** no unfinished implementation prerequisite; coordinate shared script and local cluster use with w3-routine/m79. Use disposable nodes for fault injection. An unavailable live drill remains an explicit closeout blocker.
 - **Sizing:** 180m implementation + 60m standing tasks, 7 tasks total.
 - **Render parity omitted:** local development scripts and runbook only; no REST/GraphQL/MCP/UI contract change.
 - **Scope:** recover image distribution after interruptions. Preserve current build-source freshness policy; no new registry, production rollout, or broad local-stack redesign.

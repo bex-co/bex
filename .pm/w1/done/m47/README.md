@@ -31,5 +31,5 @@
 - **Source:** User research (2026-07-16, playwright research + Render comparison)
 - **Goal linkage:** Render parity (ADR018, w1/m45–m46 surface-consolidation sequence)
 - **Expected outcome:** Dashboard Events tab matches Render's `/events` behavior: unified timeline of deployments + service activity
-- **Why now:** w1/m45–m46 completed route and navigation parity; Events API backend exists (w3/m7); this closes the Render-parity feature surface for service management
+- **Why now:** w1/m45–m46 completed route and navigation parity; Events API backend exists (w3-routine/m7); this closes the Render-parity feature surface for service management
 

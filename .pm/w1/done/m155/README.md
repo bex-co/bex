@@ -75,7 +75,7 @@ Run every call from a signed-in dashboard page (`fetch(…, {credentials:'includ
   - The strict Render request validator refuses `groupBy`, because it is not in Render's spec: `hasUnknownRenderQuery` → `400 "request contains an unsupported query parameter"` (`lego/backend/internal/api/render_openapi.go:386-388`). The only REST group-by path is therefore unreachable.
   - Render's `aggregateBy` passes validation (the validator even enum-checks it) and reaches a handler that drops it.
   - `docs/ADR010-observability.md:188` still documents `statusCode`/`groupBy` as the REST params.
-  - The group-by predates the strict validator: `w3/done/m4.5` mapped GraphQL `aggregateBy` "exactly like REST's `groupBy` param".
+  - The group-by predates the strict validator: `w3-routine/done/m4.5` mapped GraphQL `aggregateBy` "exactly like REST's `groupBy` param".
 - **The limit metrics have no REST route.** `metricPaths` (`rest.go:35-47`) maps eight App segments: `cpu`, `memory`, `instance-count`, `http-requests`, `http-latency`, `bandwidth`, `cpu-target`, `memory-target`. `MetricCPULimit`/`MetricMemoryLimit` exist (`metrics/service.go:46`, `:48`) and GraphQL maps `CPU_LIMIT`/`MEMORY_LIMIT` (`graphql.go:40`, `:42`), but `cpu-limit`/`memory-limit` are unmapped.
 - **Other Render paths fall through to a plain 404.** `datastoreMetricPaths` (`rest.go:49-56`) uses bex names: `disk`, `disk-capacity`, `db-connections`, `replication-lag`, `kv-memory`, `kv-connections`. A Render path with no bex handler falls through the validator to the mux's plain `404` (`render_openapi.go:361-366`), the same mechanism as `w1/093`.
 - **Filters exist only on GraphQL.** `metricsFilters` (`graphql.go:345`) and `metricsPathFilterSuggestions` (`:362`) have no REST route.
@@ -98,7 +98,7 @@ Run every call from a signed-in dashboard page (`fetch(…, {credentials:'includ
 - **`host` breakdown.** Traefik counters and the Loki request path have no host axis (`mcp.go:124-135`), so REST must refuse `aggregateBy=host` with the same coded message rather than answer as if it were ungrouped.
 - **Label vocabulary.** GraphQL relabels status to `code` (`lokisource.go:143-155`); Render's REST label name for the breakdown must be confirmed from the spec and captures. Do not copy GraphQL's name onto REST.
 - **Filters that need the log store.** Without Loki these answer `503`, as the logs filters do, never an empty list presented as "no values".
-- **Tenancy.** Filters scope to the caller's workspace (`w3/done/m18/t004`'s `ownerId` decision). A resource in another workspace is `403`/`404` under the existing authz seam, never an existence oracle.
+- **Tenancy.** Filters scope to the caller's workspace (`w3-routine/done/m18/t004`'s `ownerId` decision). A resource in another workspace is `403`/`404` under the existing authz seam, never an existence oracle.
 - **Datastore resources.** Render's `active-connections` and `disk-usage` take a Postgres or Key Value id with no `kind`, so a mapping must infer the kind from the id prefix (`dpg-`/`red-`) or refuse clearly.
 
 ## Unverified (reasoned, not probed this run)
@@ -186,9 +186,9 @@ MCP get_metrics {metricTypes:["cpu"]} → series                                
 ## Dedupe
 
 - `grep -rli 'aggregateBy|cpu-limit|cpu_usage|http_request_count|filters/http' .pm` hits only done items:
-  - `w3/done/m18/t004` (GraphQL `aggregateBy` instance decision);
-  - `w3/done/m4.5` (GraphQL group-by mapped "like REST's `groupBy`", before the strict validator);
-  - `w3/done/m4` (cAdvisor);
+  - `w3-routine/done/m18/t004` (GraphQL `aggregateBy` instance decision);
+  - `w3-routine/done/m4.5` (GraphQL group-by mapped "like REST's `groupBy`", before the strict validator);
+  - `w3-routine/done/m4` (cAdvisor);
   - `w2/done/028` (dashboard CPU-limit visibility deferred).
 - `w4/086` states that "the four read families (logs, metrics, usage/billing, service events) were not walked"; this fills that gap for metrics.
 - `w1/093` is the same validator-to-plain-404 mechanism on a different route.

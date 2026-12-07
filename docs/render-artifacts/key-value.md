@@ -33,11 +33,11 @@ Render's KV detail is a single "Info" page (plus separate Logs/Metrics tabs, out
 - **Log Stream**: third-party log-stream forwarding config — unrelated to this milestone, omit.
 - **Danger zone** (bottom, unlabeled buttons resolved via DOM `data-test-id`): **"Delete Key Value Instance"** (destructive, red) and **"Suspend Key Value Instance"** (critical ghost). Delete opens a **type-to-confirm** dialog: "Type `sudo delete key value <name>` below to confirm," a single text input, and a Delete button that's disabled until the typed string matches exactly. Suspend uses the parallel `sudo suspend key value <name>` confirmation; Resume replaces it while suspended and runs immediately. The live bundle was reverified on 2026-07-17, and bex now mirrors these exact phrases and the shared bottom-row placement. Here `sudo` is confirmation copy, not a local privilege boundary.
 
-## Pages: sidebar, routes and Info (w3/m649, 2026-11-25)
+## Pages: sidebar, routes and Info (w3-routine/m649, 2026-11-25)
 
-Read 2026-11-25 for w3/m649 from Render's public dashboard bundle, without sign-in. Not walked signed in: the bundle is the evidence, as it was for the Postgres pages ([postgres-dashboard.md](postgres-dashboard.md)).
+Read 2026-11-25 for w3-routine/m649 from Render's public dashboard bundle, without sign-in. Not walked signed in: the bundle is the evidence, as it was for the Postgres pages ([postgres-dashboard.md](postgres-dashboard.md)).
 
-**Evidence.** `https://dashboard.render.com/` loads `assets/index-D5V4ZgbE.js` (sha256 `8d15889ace2d…`), which holds the Key Value layout, its route table, its Info, Logs and Metrics pages and the `/plan` page. The note that filed this read `index-BPMVVQol.js` (`4eb3557f6970…`) the same day. The hashes change with every Render deploy, so find the layout by its frozen title map, `Object.freeze({"":"Info","/info":"Info","/logs":"Logs","/metrics":"Metrics","/plan":null})`, as [metrics-page.md § Status-code label](metrics-page.md#status-code-label-w3080-2026-11-20) describes the method.
+**Evidence.** `https://dashboard.render.com/` loads `assets/index-D5V4ZgbE.js` (sha256 `8d15889ace2d…`), which holds the Key Value layout, its route table, its Info, Logs and Metrics pages and the `/plan` page. The note that filed this read `index-BPMVVQol.js` (`4eb3557f6970…`) the same day. The hashes change with every Render deploy, so find the layout by its frozen title map, `Object.freeze({"":"Info","/info":"Info","/logs":"Logs","/metrics":"Metrics","/plan":null})`, as [metrics-page.md § Status-code label](metrics-page.md#status-code-label-w3-routine080-2026-11-20) describes the method.
 
 ### Sidebar
 
@@ -77,7 +77,7 @@ In order: the title "Info", then
 
 **Logs** is the shared log viewer. **Metrics** is the metric groups, with an upgrade link to `/plan` where a free instance's disk chart has no data.
 
-### Page map (bex, w3/m649)
+### Page map (bex, w3-routine/m649)
 
 Every card of bex's former single Key Value page goes to Info, in the order of its Render counterpart. Render's General holds the Maxmemory Policy and Persistence Mode fields; bex keeps them as their own cards, with their confirmations, right after Details.
 
@@ -93,28 +93,28 @@ Every card of bex's former single Key Value page goes to Info, in the order of i
 | the Logs tab (`?tab=logs`) | Logs | Logs |
 | the Metrics tab (`?tab=metrics`) | Metrics | Metrics |
 
-### What bex does (w3/m649)
+### What bex does (w3-routine/m649)
 
 - A Key Value instance's pages swap the workspace nav for this sidebar: the back link (Dashboard), the name, Info / Monitor: Logs, Metrics. A Viewer or a Billing member (denied `can_view_logs`) gets no Logs, a Billing member (denied `can_view_activity`) no Metrics, and an emptied group goes. Unlike Render's, the loading sidebar draws all three entries, so nothing shifts once the instance resolves.
 - `/keyvalue/<id>` and `/keyvalue/<id>/info` show Info; `/logs` and `/metrics` show their pages, each with its sidebar label as its heading and a document title led by it ("Logs ・ sessions-cache ・ Key Value ・ bex Dashboard"). Render's `/r/<id>/<page>` reaches them through the `/r/` alias, query and hash kept, and bex-api's `dashboardUrl` (`/r/<id>`) opens Info.
-- `/plan` (and Render's `/r/<id>/plan`) opens the full-page plan chooser (`KeyValuePlanPage`, [w3/127](../../.pm/w3/done/127.md)) under the Key Value layout, with no sidebar entry open and no page heading (`"/plan": null` on Render), whose Cancel and whose confirmed plan change both return to `/keyvalue/<id>`. Info's own plan card stays, `#compute` still scrolls to it, `/metrics/<period>` lands on `/metrics`, and any other sub-path on Info.
+- `/plan` (and Render's `/r/<id>/plan`) opens the full-page plan chooser (`KeyValuePlanPage`, [w3-routine/127](../../.pm/w3-routine/done/127.md)) under the Key Value layout, with no sidebar entry open and no page heading (`"/plan": null` on Render), whose Cancel and whose confirmed plan change both return to `/keyvalue/<id>`. Info's own plan card stays, `#compute` still scrolls to it, `/metrics/<period>` lands on `/metrics`, and any other sub-path on Info.
 - The old single page's links land on their page: `?tab=logs` on `/logs` and `?tab=metrics` on `/metrics`, with their range and filter keys; each section anchor stays on Info, its card scrolled into view.
-- Logs and Metrics draw no instance header, as Render's do ([w3/128](../../.pm/w3/done/128.md), 2026-11-29, matching Postgres [w3/117](../../.pm/w3/done/117.md)): each opens on its heading, then the log viewer's toolbar or the charts, and so does its loading frame. Render's Key Value layout passes `hideResourceHeader` from the same fluid-layout hook the Postgres layout uses (`index-D5V4ZgbE.js` + `CronJob-DioyV2Vf.js`), confirmed signed in on 2026-11-25 ([w3/106](../../.pm/w3/done/106.md)). The sidebar and the breadcrumb still name the instance there. Info and Plan keep the header.
+- Logs and Metrics draw no instance header, as Render's do ([w3-routine/128](../../.pm/w3-routine/done/128.md), 2026-11-29, matching Postgres [w3-routine/117](../../.pm/w3-routine/done/117.md)): each opens on its heading, then the log viewer's toolbar or the charts, and so does its loading frame. Render's Key Value layout passes `hideResourceHeader` from the same fluid-layout hook the Postgres layout uses (`index-D5V4ZgbE.js` + `CronJob-DioyV2Vf.js`), confirmed signed in on 2026-11-25 ([w3-routine/106](../../.pm/w3-routine/done/106.md)). The sidebar and the breadcrumb still name the instance there. Info and Plan keep the header.
 
 ### Still apart
 
 - Render folds Maxmemory Policy and Persistence Mode into General; bex keeps them as cards of their own beside it.
 - Render's document title has no page name; bex's names the page first, as its service tabs do.
 
-## Plan review (w3/m674, 2026-11-26)
+## Plan review (w3-routine/m674, 2026-11-26)
 
-Read from Render's public dashboard bundle `index-D5V4ZgbE.js` (sha256 `8d15889ace2d…`), without sign-in. Info's Compute section opens Render's one review component ([postgres-dashboard.md § Plan review](postgres-dashboard.md#plan-review-w3m674)) on Save:
+Read from Render's public dashboard bundle `index-D5V4ZgbE.js` (sha256 `8d15889ace2d…`), without sign-in. Info's Compute section opens Render's one review component ([postgres-dashboard.md § Plan review](postgres-dashboard.md#plan-review-w3-routinem674)) on Save:
 
 - Lead "Review your compute selection."; one line, **Compute plan**: the new plan's CPU, RAM and connection limit, Edit "Edit compute plan" back to the picker, and its monthly price. Total is the plan's price: Render lists no Key Value storage line.
 - Warning "Your Key Value instance will be unavailable while updating.", followed by " Free instances have no persistence, so all existing data will be deleted." when the instance has no disk (`planSpec.diskGiB === 0`, a Free instance).
 - Button **Upgrade compute**. Smaller plans are disabled in the picker ("Currently, we don't support downgrading Key Value instances.").
 
-### What bex does (w3/m674)
+### What bex does (w3-routine/m674)
 
 - Info's plan card opens `ReviewChangesDialog` with Render's lead, the Compute plan line (CPU, RAM, connections and the catalogue's `monthlyUsd`), the Total, Render's warning and Upgrade compute. A refused change shows its error in the dialog and keeps it open.
 - The data-loss sentence follows Render's condition for an in-memory Free store (w4/m726): Render's " Free instances have no persistence, so all existing data will be deleted." after the unavailable warning. A Free store created since w4/m726 has no disk ([ADR021](../ADR021-keyvalue-management.md)), so its upgrade deletes its data. Every other store loses data on a plan change only when Persistence is Off (or unread), whatever the plan; then the warning adds bex's sentence ("Persistence is Off, so the restart deletes every key in ‹name›. This cannot be undone."). A Free store created before w4/m726 keeps its disk and persistence, so it gets that rule too. Whenever the change deletes data, Upgrade compute waits for `sudo clear key value <name>`, as every bex confirmation that deletes data does (dashboard AGENTS.md § Destructive confirmations, w4/m263). A persisted store keeps its data, so its review has Render's warning alone.
@@ -131,7 +131,7 @@ Read from Render's docs and their screenshots on 2026-11-17; no live Render sess
 | Metrics page, Active Connections chart | Yes: "Limit 250" beside the title | render.com/docs/key-value § Metrics, screenshot `kv-active-connections.png` ("Key Value active connections metric") |
 | REST, MCP, Blueprint | No plan catalog at all | render.com/docs/compute-plans lists the limits; the API has no catalog endpoint |
 
-bex shows it in the same four dashboard places since w6/m459, read from GraphQL `keyValueInstanceTypes.connectionLimit` (lego/types/tiers, Render's figures since w6/m456): each plan card's own line, the Details card's Connection limit row beside Instance type (bex's Info page carries the instance facts in its Details card), the plan picker's cards, and "Limit N" beside the Metrics page's Active Connections chart (a tab until w3/m649). Postgres is in [postgres-connection-limit.md](postgres-connection-limit.md).
+bex shows it in the same four dashboard places since w6/m459, read from GraphQL `keyValueInstanceTypes.connectionLimit` (lego/types/tiers, Render's figures since w6/m456): each plan card's own line, the Details card's Connection limit row beside Instance type (bex's Info page carries the instance facts in its Details card), the plan picker's cards, and "Limit N" beside the Metrics page's Active Connections chart (a tab until w3-routine/m649). Postgres is in [postgres-connection-limit.md](postgres-connection-limit.md).
 
 ## No live "list" page — unified Services table
 
@@ -157,17 +157,17 @@ This is a real change from what informed bex's own Databases page (w5/m8), which
 
 Render: `Type sudo delete key value <name> below to confirm.` Bex mirrors the exact phrase so the destructive flow and button labels match the reference page; the command-like text is only a confirmation token.
 
-## Header (w3/m675, 2026-11-26)
+## Header (w3-routine/m675, 2026-11-26)
 
-Read from the same bundle and chunks as [postgres-dashboard.md § Header](postgres-dashboard.md#header-w3m675). The Key Value header is the Postgres one with these differences:
+Read from the same bundle and chunks as [postgres-dashboard.md § Header](postgres-dashboard.md#header-w3-routinem675). The Key Value header is the Postgres one with these differences:
 
 - The eyebrow reads `KEY VALUE`. The plan badge links `/r/<id>/info#compute`, and View docs opens render.com/docs/key-value.
 - Connect's rows are **Internal Redis URL**, **External Redis URL** and **Redis CLI Command**, with `render kv-cli <id>` as the command: the copy takes the resource's type name, `Redis`. Info's Connections card names the same values Internal Key Value URL, External Key Value URL and Valkey CLI Command.
 - The values are read once per visit to the instance's pages. The gate is `viewRedisConnectionInfo`.
 
-### What bex does (w3/m675, w3/133)
+### What bex does (w3-routine/m675, w3-routine/133)
 
-- Info and Plan have the shared datastore header ([postgres-dashboard.md § What bex does](postgres-dashboard.md#what-bex-does-w3m675-w3133)): the `KEY VALUE` eyebrow, the name, the plan badge (plus "Upgrade your instance" on a Free plan, both opening `/keyvalue/<id>/info#compute`), View docs (https://bex.co/docs/platform/key-value) and Connect, and the **Service ID** row (`red-…`) with its copy button, with no status badge. Logs and Metrics have none, as on Render ([w3/128](../../.pm/w3/done/128.md)).
+- Info and Plan have the shared datastore header ([postgres-dashboard.md § What bex does](postgres-dashboard.md#what-bex-does-w3-routinem675-w3-routine133)): the `KEY VALUE` eyebrow, the name, the plan badge (plus "Upgrade your instance" on a Free plan, both opening `/keyvalue/<id>/info#compute`), View docs (https://bex.co/docs/platform/key-value) and Connect, and the **Service ID** row (`red-…`) with its copy button, with no status badge. Logs and Metrics have none, as on Render ([w3-routine/128](../../.pm/w3-routine/done/128.md)).
 - Connect's rows are Render's Internal Redis URL, External Redis URL and Redis CLI Command, with `bex kv-cli <id>`. While the instance is private the External tab shows Render's note, linking Info's Networking card (`#networking`). The URLs come from the Info card's `keyValueConnectionInfo` query.
 
 ### Still apart

@@ -18,7 +18,7 @@
 
 - `openssl s_client -servername notfound.onbex.co` returns a publicly trusted certificate whose SAN covers `*.onbex.co`, never `CN=TRAEFIK DEFAULT CERT`.
 - `https://notfound.onbex.co/` still returns the platform's intentional 404; the fix changes TLS trust, not routing unknown hosts to a tenant or dashboard.
-- Active App hosts continue serving their own cert/routes, and the managed-cert behavior for suspended static sites in `w3/m46` is not regressed.
+- Active App hosts continue serving their own cert/routes, and the managed-cert behavior for suspended static sites in `w3-routine/m46` is not regressed.
 - The wildcard certificate and private key are supplied from the protected deploy environment, never committed or logged; bex does not call Cloudflare or any other DNS provider to issue or renew it.
 - Expiry, missing-secret, untrusted-chain, wrong-SAN, and fallback-routing failures are observable through fail-closed installation, structural validation, and the scheduled public-edge synthetic.
 
@@ -42,4 +42,4 @@ The existing `*.onbex.co` DNS wildcard already sends traffic to the Terraform-ow
 - **Expected outcome:** unknown first-level hosts fail safely at HTTP with a normal 404 over trusted TLS; existing routed hosts remain unchanged.
 - **Why now:** the defect is live, user-visible before any HTTP response can be trusted, and the certificate warning makes an intentional 404 look like a platform compromise.
 - **Certificate ownership:** user decision, reaffirmed 2026-08-31 — `*.onbex.co` traffic is already routed to bex; the platform must not depend on Cloudflare for certificate or routing operations. The certificate source is external to bex, while Secret installation, Traefik use, and live expiry/trust monitoring are bex-owned.
-- **Render parity:** **omitted** — this is platform-edge TLS plumbing with no REST, GraphQL, MCP, or dashboard contract change. `w3/m46` remains the owner of suspended static-site routing semantics; this milestone covers the no-route TLS fallback.
+- **Render parity:** **omitted** — this is platform-edge TLS plumbing with no REST, GraphQL, MCP, or dashboard contract change. `w3-routine/m46` remains the owner of suspended static-site routing semantics; this milestone covers the no-route TLS fallback.

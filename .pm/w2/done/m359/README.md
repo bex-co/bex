@@ -34,7 +34,7 @@
   - `cmd/sandboxgroupsdefaultset.go`: "Make a sandbox group the default for its workspace."
   - `pkg/sandboxgroup/repo.go`: delete maps 409 `default_sandbox_group_not_deletable` and 409 `sandbox_group_suspended`. Set-default maps 409 `sandbox_group_suspended` and expects the group back (200). Neither route is in Render's public OpenAPI.
 - **bex today:**
-  - `lego/backend/internal/sandbox/notoffered.go` refuses both routes with `SANDBOX_GROUP_OPERATION_UNSUPPORTED`. w3/m303 owns only that refusal.
+  - `lego/backend/internal/sandbox/notoffered.go` refuses both routes with `SANDBOX_GROUP_OPERATION_UNSUPPORTED`. w3-routine/m303 owns only that refusal.
   - w22/m311 shipped groups with one lazily created default per workspace (`lego/backend/internal/store/sandbox_groups.go`, `is_default`).
   - bex has no suspended groups, so `sandbox_group_suspended` has no producer. t001 records that.
 - **Goal linkage:** ADR008 Render parity first and pillar 5, ADR104 (groups, D7).

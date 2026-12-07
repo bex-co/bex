@@ -47,8 +47,8 @@ The result supports **19 of the 31 supplied labels** truthfully: 10 existing sou
 | Maintenance | Maintenance Ended | — | Omitted: same provider-maintenance source boundary |
 | Maintenance | Maintenance Deploy Started | — | Omitted: same provider-maintenance source boundary |
 | Maintenance | Maintenance Deploy Finished | — | Omitted: same provider-maintenance source boundary |
-| Maintenance Mode | Config Changed | `maintenance_mode_enabled` | Existing: typed accepted maintenance-mode toggle; details carry Render's `enabled` (w3/m317) |
-| Maintenance Mode | URI Updated | `maintenance_mode_uri_updated` | Existing: accepted URI update; since w3/m317 details carry Render's required `fromURI`/`toURI` (the service's own `maintenanceMode.uri`, readable on the service) |
+| Maintenance Mode | Config Changed | `maintenance_mode_enabled` | Existing: typed accepted maintenance-mode toggle; details carry Render's `enabled` (w3-routine/m317) |
+| Maintenance Mode | URI Updated | `maintenance_mode_uri_updated` | Existing: accepted URI update; since w3-routine/m317 details carry Render's required `fromURI`/`toURI` (the service's own `maintenanceMode.uri`, readable on the service) |
 | Edge Cache | Enabled | `edge_cache_enabled` | Added (w9/m345): an `apps.SetCacheProfile` save that turned caching on (edge caching, w5/m151); details `trigger` `{manual, user, system}`. Since w9/088 also a plan change from Free to a paid plan that restarted a saved profile's cache (`system: true`) |
 | Edge Cache | Disabled | `edge_cache_disabled` | Added (w9/m345): a save that turned caching off; a save that keeps caching on records no event. Since w9/088 also a plan change to Free that stopped a saved profile's cache (`system: true`) |
 | Edge Cache | Purged | `edge_cache_purged` | Added (w9/m345): `apps.PurgeCache` on a caching web service |

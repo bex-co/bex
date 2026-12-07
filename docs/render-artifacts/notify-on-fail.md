@@ -26,7 +26,7 @@ Neither `POST /v1/services` (create) nor `PATCH /v1/services/{id}` (update) acce
 
 ### Composition (from the docs, since the OpenAPI spec doesn't encode precedence)
 
-Two tiers: workspace/owner defaults, and a per-service override that can defer to them (`notificationsToSend: "default"`) or replace them (`none`/`failure`/`all`). Render's docs don't describe a third, per-member tier — Render's notification settings are workspace/service-scoped, not individual-member-scoped (unlike bex's own w3/m9 model, see below).
+Two tiers: workspace/owner defaults, and a per-service override that can defer to them (`notificationsToSend: "default"`) or replace them (`none`/`failure`/`all`). Render's docs don't describe a third, per-member tier — Render's notification settings are workspace/service-scoped, not individual-member-scoped (unlike bex's own w3-routine/m9 model, see below).
 
 ## bex parity decisions
 

@@ -25,18 +25,18 @@ These sources establish the observable outcome—remain on the deploy-specific p
 - [Deploying on Render — Manual deploys and canceling a deploy](https://render.com/docs/deploys)
 - [Logs in the Render Dashboard — individual deploy logs and Live tail](https://render.com/docs/logging)
 
-## bex comparison (before w3/m14)
+## bex comparison (before w3-routine/m14)
 
 - Deploy detail already polled all non-terminal statuses every three seconds and stopped at every terminal status.
 - Manual Deploy already navigated to the returned deploy id.
 - The detail log pane polled Loki history; `GET /v1/logs/subscribe?type=build` refused build logs as store-only.
 - Create navigated to the service overview even though store-managed create opened its first deploy row transactionally.
 
-w3/m14 closes the last two gaps: build SSE follows the active build pod, and create returns/navigates to the first deploy with an honest service-page fallback when no deploy id is available.
+w3-routine/m14 closes the last two gaps: build SSE follows the active build pod, and create returns/navigates to the first deploy with an honest service-page fallback when no deploy id is available.
 
 ## bex live verification (2026-07-15)
 
-Verified on the local CAPD cluster through w3's isolated `dev-3` identity/API stack and a real headless Chrome session against the dashboard:
+Verified on the local CAPD cluster through w3-routine's isolated `dev-3` identity/API stack and a real headless Chrome session against the dashboard:
 
 - a create-triggered git build produced 128 `type=build` SSE frames and transitioned `build_in_progress` → `live`; the App reached `Running`;
 - the dashboard Manual Deploy confirmation navigated directly to `/services/<service>/deploys/<deploy>`; its build panel visibly appended BuildKit lines while Chrome remained on that page;

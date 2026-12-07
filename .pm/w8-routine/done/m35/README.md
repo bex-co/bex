@@ -1,6 +1,6 @@
 # w8-routine · m35 — Datastore deleting-read parity: fold Postgres/Key Value onto consistent-absence
 
-**Worker:** worker8 **Goal:** a deleting Postgres or Key Value reads `not found` by id the instant deletion starts — the same contract services got in w3/m81, matching List and Render's 404 **Status:** done
+**Worker:** worker8 **Goal:** a deleting Postgres or Key Value reads `not found` by id the instant deletion starts — the same contract services got in w3-routine/m81, matching List and Render's 404 **Status:** done
 
 ## Tasks (in order)
 
@@ -17,11 +17,11 @@
 
 ## Definition of done
 
-The instant a `Database` or `KeyValue` App carries a `DeletionTimestamp`, every by-id read surface (REST get + connection-info and sibling by-id reads, GraphQL, MCP) returns `not found`, consistent with `List` (which already omits deleting rows) and with the w3/m81 service contract — no family answers `deleting` by id while absent from its list. The finalizer window remains bounded/observable for datastores (w6/m129 `terminating` reconciliation confirmed, or a gap filed). ADR006/ADR009/ADR021 and the ADR018 rows record the decision with its evidence boundary.
+The instant a `Database` or `KeyValue` App carries a `DeletionTimestamp`, every by-id read surface (REST get + connection-info and sibling by-id reads, GraphQL, MCP) returns `not found`, consistent with `List` (which already omits deleting rows) and with the w3-routine/m81 service contract — no family answers `deleting` by id while absent from its list. The finalizer window remains bounded/observable for datastores (w6/m129 `terminating` reconciliation confirmed, or a gap filed). ADR006/ADR009/ADR021 and the ADR018 rows record the decision with its evidence boundary.
 
 ## Source + Goal linkage
 
-- **Source:** `w3/034` (filed by `w3/m81/t005` as the deliberately-scoped-out datastore half; retired to `w3/done/034.md` pointing here). Ratified as `/pm-brainstorm for w8-routine` 2026-09-07 #3 (option 1 — fold onto consistent-absence), approved same day.
+- **Source:** `w3-routine/034` (filed by `w3-routine/m81/t005` as the deliberately-scoped-out datastore half; retired to `w3-routine/done/034.md` pointing here). Ratified as `/pm-brainstorm for w8-routine` 2026-09-07 #3 (option 1 — fold onto consistent-absence), approved same day.
 - **Goal linkage:** Render parity + one coherent cross-family read contract (ADR006). Render's datastore delete reaches `GET` 404; bex services already match, and the datastores are the odd ones out.
 - **Expected outcome:** no tenant-observable services-vs-datastores split; the current unbounded, undocumented `deleting`-by-id + list-drop incoherence — the same shape as the m81 incident — is gone rather than latent.
 - **Why now:** the fix shape and precedent (`core.NotFoundIfDeleting`, m81's call-site pattern) are fresh and cheap to apply; leaving it stands the incoherence on two more families as an accident, not a decision.

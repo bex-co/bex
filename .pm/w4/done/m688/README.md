@@ -26,7 +26,7 @@ Total: **6 tasks, about 6h10m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity for w6`, 2026-11-26 (the aspect: what Render publishes outside its API pins that bex's parity ledger never read — its docs pages, its pricing page, and the Cloudflare headers its docs tell apps to use), filed to w4 by `/pm them to w4 and ship`. Re-checked at `origin/main` `f32c8164fb` before filing: no open, blocked or done item on any workstream owns it. Item 2.
-- **Evidence:** 227 pages on 2026-11-26; 12 product pages had no reference anywhere in the repository and 31 at most one. Render changes behavior on docs pages without a changelog entry: ADR018's method paragraph lists six silent changes on the runtime version pages alone (2026-09-09 to 11-20), which is why w3/m637 watches those seven pages. The other pages have no monitor.
+- **Evidence:** 227 pages on 2026-11-26; 12 product pages had no reference anywhere in the repository and 31 at most one. Render changes behavior on docs pages without a changelog entry: ADR018's method paragraph lists six silent changes on the runtime version pages alone (2026-09-09 to 11-20), which is why w3-routine/m637 watches those seven pages. The other pages have no monitor.
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first): parity reached stays parity when Render changes a page.
 - **Expected outcome:** a Render docs change reaches the board within a week, with the ADR018 row to re-read, instead of surfacing in a customer report.
 - **Why now:** the changelog (w4/m553) and dashboard bundle (w1/m645) ledgers are done, so the docs pages are the last Render source no job reads; one brainstorm's reading of three unread pages found two gaps.

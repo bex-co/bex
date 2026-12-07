@@ -9,7 +9,7 @@
 | [t001](done/t001.md) | Each environment section's New menu: "Add services to environment" and the table's trailing New row, with Render's items and gates — **DONE** | 1h30m | w1/m682 t005 |
 | [t002](done/t002.md) | Render's environment-scoped create URLs open the create forms with the project and environment chosen — **DONE** | 1h15m | — |
 | [t003](done/t003.md) | New Environment Group is Render's page at `/new/env-group` and `/project/<id>/environment/<envId>/new/env-group` — **DONE** | 2h | t002 |
-| [t004](done/t004.md) | One Generate Blueprint item in the New menu, shared with w3/m681 t003 — **DONE** | 15m | t001 |
+| [t004](done/t004.md) | One Generate Blueprint item in the New menu, shared with w3-routine/m681 t003 — **DONE** | 15m | t001 |
 | [t005](done/t005.md) | Walk the New menu and the create URLs on dev-1 and production — **DONE** | 45m | t003, t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
@@ -27,11 +27,11 @@ Total: **9 tasks, about 7h**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w3` (2026-11-26), filed to w1 by `/pm` the same day after re-reading Render's dashboard bundle. Render's public dashboard bundle, read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`; chunk hashes change with every Render deploy, so find the code by the strings quoted here): the `Project` chunk's New menu ("Add services to environment", "Create new", "Env Group", "Move existing services", "Generate Blueprint", `source: "project environment menu"`), `index`'s five `/project/:projId/environment/:envId/…` create routes and `/new/env-group`, and the `NewEnvGroup` chunk ("New Environment Group", "Create Environment Group").
+- **Source:** `/pm-brainstorm one aspect of render parity to w3-routine` (2026-11-26), filed to w1 by `/pm` the same day after re-reading Render's dashboard bundle. Render's public dashboard bundle, read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`; chunk hashes change with every Render deploy, so find the code by the strings quoted here): the `Project` chunk's New menu ("Add services to environment", "Create new", "Env Group", "Move existing services", "Generate Blueprint", `source: "project environment menu"`), `index`'s five `/project/:projId/environment/:envId/…` create routes and `/new/env-group`, and the `NewEnvGroup` chunk ("New Environment Group", "Create Environment Group").
 - **bex today (checked 2026-11-26):** one New Service link per environment; Render's environment create URLs and `/new/env-group` answer NotFound; env groups are created in a dialog.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** every resource type, and env groups, start from the environment they will live in, at Render's URLs.
-- **Why now:** w1/m682's section has the slot; w3/m681 t003 is about to add Generate Blueprint to this same menu, so building the menu now keeps one menu instead of two.
+- **Why now:** w1/m682's section has the slot; w3-routine/m681 t003 is about to add Generate Blueprint to this same menu, so building the menu now keeps one menu instead of two.
 - **Render parity task:** included (t006): dashboard UI.
 
 ## Walks (t005)
@@ -51,7 +51,7 @@ Total: **9 tasks, about 7h**.
     - **Plan and service counts, simulated the same way.** Hobby with 25 services read `New 25/25` and opened the paywall on screen, not the menu. Hobby with 24 and Scale with 25 opened the menu.
   - **DoD 2.** All nine creates opened from the menu. The chooser's eight cards linked inside the environment.
     - **Chosen project and environment:** the five service forms, Postgres and Key Value had both chosen, from the menu and from their URLs. Sandbox Group's dialog had its environment chosen from the menu, the chooser and its URL, and read `No environment` without one. Nothing was submitted except one free web service, made from Production's form: the request and the server both had it in Production.
-    - **Other URLs:** aliases, `WEB/new?x=1`, unknown types (the chooser) and an environment the project does not have (the project) behaved as in the local walk. `/project/prj-nope/…` now shows Page not found: w3/m706 changed that, so the local walk's "a dead project `/`" no longer holds.
+    - **Other URLs:** aliases, `WEB/new?x=1`, unknown types (the chooser) and an environment the project does not have (the project) behaved as in the local walk. `/project/prj-nope/…` now shows Page not found: w3-routine/m706 changed that, so the local walk's "a dead project `/`" no longer holds.
     - **`?projectId&environmentId`** still works on the five service forms. `/new/database` and `/new/redis` never read it, before m684 or after it (`new.database.tsx` is the same on both sides of `fb80cde92b`), so t002's context was wrong about those two.
     - At 1440 px the trail was project › environment, then the type on a form. At 390 px it left out the environment.
   - **DoD 3.** At each width, one group was created from Staging and one from Environment Groups' New button. The first came from Staging's empty Env Groups view at 1440 px, and from a client navigation to its URL at 390. Create stayed disabled until the group had a name, and the page started with one empty variable row.

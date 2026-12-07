@@ -133,7 +133,7 @@ Read 2026-12-05 for w1/191 from Render's public dashboard bundle (entry `index-N
 The dashboard's project page draws this page, with these differences:
 
 - **Every project resource is in one of its environments**, as on Render ([w1/m764](../../.pm/w1/blocked/m764/README.md)), so the page has only its environments' sections. A resource that a read still returns in the project but in none of its environments is not drawn.
-- **Plan.** bex's environment limit is Hobby's two (ADR030); the paywall's Upgrade opens Render's plan page on Pro, `/billing/update-plan?plan=professional&next=<page>` (w3/m708), and Learn more opens bex's projects and environments docs.
+- **Plan.** bex's environment limit is Hobby's two (ADR030); the paywall's Upgrade opens Render's plan page on Pro, `/billing/update-plan?plan=professional&next=<page>` (w3-routine/m708), and Learn more opens bex's projects and environments docs.
 - **Old links.** `?env=<id>` redirects to the environment's URL, and `?q=` and `?kind=` are dropped. An id the project has no environment for, the retired `unassigned` included, lands on the project's page.
 
 ## What bex does (w1/m683)
@@ -152,11 +152,11 @@ The New row and its menu, the create URLs, the chooser and the New Environment G
 
 - **Reasons.** A non-Admin in a protected environment reads the reason under the menu's `Create new` header, beside Render's protected icons. A Viewer has no New row, as on Render.
 - **No Workflow** (a non-goal), and Sandbox Group is in every workspace's menu, where Render's is behind its `sandboxes` flag.
-- **Sandbox Group** opens `NewSandboxGroupPage` directly at `/project/<id>/environment/<envId>/sandbox-group/new` with the project and environment chosen (w3/156).
+- **Sandbox Group** opens `NewSandboxGroupPage` directly at `/project/<id>/environment/<envId>/sandbox-group/new` with the project and environment chosen (w3-routine/156).
 - **Slugs** are Render's since w1/183: a service type's own slug, in any case, opens its page in the environment, an alias its page outside it (`…/postgres/new` on `/new/database`), and any other name `/new` (`environmentSlugCreatePath`). The query and hash are kept, as at bex's other create aliases, where Render keeps only the query and only for a type's own slug ([w1/244](../../.pm/w1/244.md)). `…/new/<type>` has no route, as on Render, and draws the home page (`routes/$.tsx`). An environment the project does not have lands on the project's page.
-- **The chooser** serves both `/new` (`routes/new.index.tsx`, w3/154) and `/project/<id>/environment/<envId>/new`. Its links and the heading's words on hover are Render's in all eight languages, `New Worker` and `New Key Value Instance` included (w1/183). The Private Services card says `your other bex services`, with bex's name where Render's names Render, as bex's other copies of Render's words do.
+- **The chooser** serves both `/new` (`routes/new.index.tsx`, w3-routine/154) and `/project/<id>/environment/<envId>/new`. Its links and the heading's words on hover are Render's in all eight languages, `New Worker` and `New Key Value Instance` included (w1/183). The Private Services card says `your other bex services`, with bex's name where Render's names Render, as bex's other copies of Render's words do.
 - **The paywall** counts the workspace's listed services against Hobby's 25 (ADR030), and its Learn more opens bex's pricing page. Its title and body both name the plan Pro, the name bex's plans and Render's plans page give it, where Render's body keeps the former name, `all Professional plan features` (w1/183).
-- **Env groups.** The page keeps bex's Generate, `.env` import and row editors. A service's Environment page keeps its quick-create dialog, which links the new group to that service; the list and the environment settings page use the page. A `?new=env-group` link to the list (w3/m705) redirects to it.
+- **Env groups.** The page keeps bex's Generate, `.env` import and row editors. A service's Environment page keeps its quick-create dialog, which links the new group to that service; the list and the environment settings page use the page. A `?new=env-group` link to the list (w3-routine/m705) redirects to it.
 
 ## What bex does (w1/m685)
 
@@ -190,7 +190,7 @@ Each service, Postgres and Key Value row's Move is Render's, as read above, on t
 - **Submenus, and no Move button.** The projects are a submenu of the row menu's Move, and each project's environments a submenu of it. Choosing an environment moves at once. Render's panel takes a project, then an environment, then `Move service`, with `Close` to cancel.
 - **The current environment is listed**, disabled and checked, so a project whose only environment holds the resource still lists one. Render leaves it out.
 - **No New project or New environment entries**, nor their plan-limit upsells. A project with no environment lists `No environments`.
-- **Who may move.** Move is disabled with the role's reason for a role without `can_create`, which bex-api checks. A non-Admin can neither move a resource out of a protected environment nor into one (w3/m281): Move, or that environment, is disabled with the reason. Render reads each environment's `moveEnvironmentResources` permission.
+- **Who may move.** Move is disabled with the role's reason for a role without `can_create`, which bex-api checks. A non-Admin can neither move a resource out of a protected environment nor into one (w3-routine/m281): Move, or that environment, is disabled with the reason. Render reads each environment's `moveEnvironmentResources` permission.
 - **No Build Source confirmation** before a service that uses one moves into a protected environment.
 - **Env groups left behind.** A service that an env group in its environment links is refused with Render's words, as in Move Services (w1/191).
 - **The workspace item** reads `Remove from project` when the workspace's name is unknown, where Render's reads `No project`.

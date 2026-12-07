@@ -30,10 +30,10 @@ Total: **10 tasks, about 6h10m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm for w10` (2026-11-12/13), filed by `/pmx them all to w10` on 2026-11-13, re-checked at filing against `origin/main` `3c6f11dde`, item 2. Absorbs [w4/626](../../w4/done/626.md), [w4/621](../../w4/done/621.md) and [w4/606](../../w4/done/606.md) (`/qa-find-bugs w4` rounds 248-260, 2026-11-12/13), plus the brainstorm's count of the allowlist: 109 entries, of which 66 cite "Resource metadata omitted when unknown", 34 "Partial serviceDetails projection", 6 event details and 3 dry-run previews.
-- **Render:** the pinned `render-public-api-1.json` (refreshed by w3/m367, `d8c71580b`): `webServiceDetails` requires `buildPlan` and `healthCheckPath`; every other member requires `buildPlan`; `cronJobDetails` and `staticSiteDetails` declare no `numInstances`; `deploy.image` is "Not present for Git-backed deploys".
+- **Render:** the pinned `render-public-api-1.json` (refreshed by w3-routine/m367, `d8c71580b`): `webServiceDetails` requires `buildPlan` and `healthCheckPath`; every other member requires `buildPlan`; `cronJobDetails` and `staticSiteDetails` declare no `numInstances`; `deploy.image` is "Not present for Git-backed deploys".
 - **Goal linkage:** Render parity first (ADR008); bex-api's Render-compatible REST contract (ADR006, ADR018).
 - **Expected outcome:** a schema-strict Render client reads bex services and deploys without errors, and the allowlist again guards production's shape instead of excusing fixture gaps.
-- **Why now:** the QA loop filed three schema findings in 24 hours that the validator could not catch because the allowlist excused them; the "Partial serviceDetails projection" row has no user sign-off, so the root AGENTS.md rule says amend it; and w3/m367 has just re-pinned Render's 2026-11-13 contract, so the burn-down runs on the current spec.
+- **Why now:** the QA loop filed three schema findings in 24 hours that the validator could not catch because the allowlist excused them; the "Partial serviceDetails projection" row has no user sign-off, so the root AGENTS.md rule says amend it; and w3-routine/m367 has just re-pinned Render's 2026-11-13 contract, so the burn-down runs on the current spec.
 - **Open decision (recorded as the proposal's recommendation, not a user decision):** any serviceDetails entry t003 cannot make conform needs the user's sign-off in ADR018 before it stands; the recommendation is to conform every one.
 - **Render parity:** included (REST, GraphQL, MCP and dashboard reads change).
 

@@ -36,7 +36,7 @@ Older-page accumulation, hidden-tab behavior, absolute Metrics ranges and siblin
 
 ## Dedupe and limits
 
-No open milestone covers this after scanning 36 open/blocked milestone READMEs, inbox notes and completed history. w4/073 fixed the Deploys list; this route does not use that hook. w3/m19 supplied historical windows/cursors, w6/m122 fixed catalog filtering, and w7/m66 supplied lifecycle facts. Their producer/history guarantees are preserved; this is an uncovered live freshness gap, not evidence those source fixes regressed. The finding walks their relevant complete DoDs. Product code is unchanged by this filing.
+No open milestone covers this after scanning 36 open/blocked milestone READMEs, inbox notes and completed history. w4/073 fixed the Deploys list; this route does not use that hook. w3-routine/m19 supplied historical windows/cursors, w6/m122 fixed catalog filtering, and w7/m66 supplied lifecycle facts. Their producer/history guarantees are preserved; this is an uncovered live freshness gap, not evidence those source fixes regressed. The finding walks their relevant complete DoDs. Product code is unchanged by this filing.
 
 ## Blocked closeout — 2026-10-02
 

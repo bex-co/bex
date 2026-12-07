@@ -17,7 +17,7 @@
 
 ## Definition of done
 
-- A new ADR023 meter kind `sandbox_compute_seconds` accrues per-second sandbox lifecycle compute, weighted by the sandbox's vCPU/GB shape (AgentCore-style, ADR047 D6); hibernated/suspended time does **not** accrue (idle-free, keyed off the accurate phase signal — w3/m42 contract).
+- A new ADR023 meter kind `sandbox_compute_seconds` accrues per-second sandbox lifecycle compute, weighted by the sandbox's vCPU/GB shape (AgentCore-style, ADR047 D6); hibernated/suspended time does **not** accrue (idle-free, keyed off the accurate phase signal — w3-routine/m42 contract).
 - Rows land in `usage_hourly` with per-meter cursors, seal on the `BEX_STRIPE_SEAL_HOURS` horizon, and export through the existing durable `emitted_at` outbox to a Stripe meter event — no new pipeline, one new kind (ADR040 mechanics).
 - Sandbox create (and any future paid sandbox tier change) passes through the ADR046 `PaymentGate` under `BEX_REQUIRE_PAYMENT_METHOD=1`: cardless paid intent → 402/`PAYMENT_REQUIRED` across REST/GraphQL/MCP; cardless meter rows stay pending per ADR046's bounded write-off.
 - `pricing.yaml` + the Stripe catalog (`scripts/stripe-billing-setup.py`) carry the new meter/price; the runbook (`docs/runbooks/stripe-billing-setup.md`) notes the addition.
@@ -26,6 +26,6 @@
 ## Source + Goal linkage
 
 - **Source:** [docs/ADR047-cloud-coding-agent-sessions.md](../../../docs/ADR047-cloud-coding-agent-sessions.md) D6 meter 1 + gap 3 ("sandboxes are the one resource not yet metered"); `/pm-brainstorm` decomposition 2026-08-01. Pipeline: docs/ADR023-usage-metering.md + docs/ADR040-billing-metronome.md + docs/ADR046 (PaymentGate).
-- **Goal linkage:** pillar 5 economics + billing correctness (w7's charter: platform integrity). Valuable regardless of ADR047's later waves — the w3/m32 sandbox surface has been billing-invisible since it shipped.
+- **Goal linkage:** pillar 5 economics + billing correctness (w7's charter: platform integrity). Valuable regardless of ADR047's later waves — the w3-routine/m32 sandbox surface has been billing-invisible since it shipped.
 - **Expected outcome:** every sandbox-second is either metered, hibernation-excluded, or pending-by-gate — observable in `usage_hourly`, the usage API, and (Stripe-enabled) meter events.
-- **Why now:** ADR047 wave 1 and an existing revenue-leak closure; agent sessions (w3/m41) must not launch compute that nothing meters. Render parity included (t005): the usage surface is tenant-facing across REST/GraphQL/MCP (bex extension — Render has no usage API; consistency per the ADR023 precedent).
+- **Why now:** ADR047 wave 1 and an existing revenue-leak closure; agent sessions (w3-routine/m41) must not launch compute that nothing meters. Render parity included (t005): the usage surface is tenant-facing across REST/GraphQL/MCP (bex extension — Render has no usage API; consistency per the ADR023 precedent).

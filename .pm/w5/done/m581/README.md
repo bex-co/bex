@@ -28,7 +28,7 @@ Total: **8 tasks, about 6h20m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm one aspect of render parity in backend for w5` (2026-11-23, round 11 item 2), verified against `main@3854adf442`: `lego/backend/internal/apps/build_sources.go:861` (the sole `core.HandleJSON(http.StatusNoContent, …)` call in the repo, with zero REST tests hitting it), `lego/backend/internal/rendertest/rendertest.go:199-203` (does not reject bodies on 204), and `lego/backend/internal/api/conformance_test.go:263-530` (explicitly tests only 34 of 219 served Render operations).
-- **Goal linkage:** Advances Render API parity ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)) and hardens [ADR018 § Allowlisted response-schema divergences](../../../../docs/ADR018-render-parity.md#allowlisted-response-schema-divergences-w3m272).
+- **Goal linkage:** Advances Render API parity ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first)) and hardens [ADR018 § Allowlisted response-schema divergences](../../../../docs/ADR018-render-parity.md#allowlisted-response-schema-divergences-w3-routinem272).
 - **Expected outcome:** Every served Render REST family is continuously verified for status-code and response-schema parity, eliminating silent wire drift on the ~85% of operations outside `TestRenderConformance`.
 - **Why now:** Closing the conformance blind spot ahead of `w4/722` (the 2026-11 OpenAPI re-pin) ensures upstream response schema changes are caught across every served family rather than only the 34 core operations.
 - **Render parity:** Included (`t005`). Fixes REST response status/body behavior and updates `ADR018`.

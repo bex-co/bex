@@ -27,10 +27,10 @@
 
 - **Source:** `/pm-brainstorm for one aspect of render parity` (the Deploys aspect), 2026-11-16, item 1; filed by `/pmx them all to w4` the same day.
 - **Render reference:** render.com/docs/deploys § Manual deploys, read 2026-11-16: "Deploying a specific commit through the Dashboard or a deploy hook disables auto-deploys. The CLI and API don't."
-- **bex today:** the deploy hook's `ref` (`lego/backend/internal/deploys/deployhook.go:378`) leaves auto-deploy on. The dashboard pin (w1/m148 t002) triggers, then turns auto-deploy off in a second write (`manual-deploy-button.tsx:188-191`), so the event reads `setting_change` and a push between the writes can still deploy the branch head. `core/audit.go:636-638`: "bex has no path that turns auto-deploy off on a manual deploy, so Render's manual_deploy is never written" (w3/m317).
+- **bex today:** the deploy hook's `ref` (`lego/backend/internal/deploys/deployhook.go:378`) leaves auto-deploy on. The dashboard pin (w1/m148 t002) triggers, then turns auto-deploy off in a second write (`manual-deploy-button.tsx:188-191`), so the event reads `setting_change` and a push between the writes can still deploy the branch head. `core/audit.go:636-638`: "bex has no path that turns auto-deploy off on a manual deploy, so Render's manual_deploy is never written" (w3-routine/m317).
 - **Goal linkage:** ADR008 Render parity first; ADR018 § Deploys (Trigger a deploy, Secret deploy hook) and the Service event types row.
 - **Expected outcome:** a CI job that pins a commit through a deploy hook is not overwritten by the next push, and the event reads as it does on Render.
-- **Why now:** w3/m317 left this as the one Render reason bex never writes, and rollback already has the same one-write mechanism to reuse.
+- **Why now:** w3-routine/m317 left this as the one Render reason bex never writes, and rollback already has the same one-write mechanism to reuse.
 - **Render parity:** included: the change touches the deploy-hook REST route, GraphQL, the events read on REST/GraphQL/MCP, and the dashboard.
 
 ## Unblock record (2026-11-16, loopx worker)

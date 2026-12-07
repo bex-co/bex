@@ -29,7 +29,7 @@ Accepted minor inefficiency: on a mid-build supersession the idempotent Argo-syn
 
 ## Source + Goal linkage
 
-- **Source:** directly observed 2026-07-30 while shipping w3/m35 (`c87dafe3`): the in-flight deploy run for `2fc94bd7` **failed noisily** at `pin image digests in GitOps (write-back)` with *"production inputs advanced … refusing stale digest write-back"* (because the newer push touched `lego/`), then cascaded `failure` through `wait for the bex operator`/`roll bex` — after already building + signing three images that were discarded. The guard is correct (don't pin stale images); the *signal* and the wasted build are the problem.
+- **Source:** directly observed 2026-07-30 while shipping w3-routine/m35 (`c87dafe3`): the in-flight deploy run for `2fc94bd7` **failed noisily** at `pin image digests in GitOps (write-back)` with *"production inputs advanced … refusing stale digest write-back"* (because the newer push touched `lego/`), then cascaded `failure` through `wait for the bex operator`/`roll bex` — after already building + signing three images that were discarded. The guard is correct (don't pin stale images); the *signal* and the wasted build are the problem.
 - **Goal linkage:** platform reliability / CI signal quality — the w1/m28 ("gate deploys on real CI test runs") lineage.
 - **Expected outcome:** a superseded deploy run concludes `neutral` with a clear "superseded by newer run" message and skips the image build; only the newest run's images are built and pinned.
 - **Why now:** observed this session; with the current ship cadence (multiple `lego/`-touching ships per week) superseded runs are a routine source of red `deploy (bex via Argo)` entries that look like prod failures and waste build minutes.

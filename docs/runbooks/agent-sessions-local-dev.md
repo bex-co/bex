@@ -1,6 +1,6 @@
 # Runbook: run the full agent-session stack locally on `dev-N`
 
-**Status:** written 2026-08-21 (`w3/m79/t001`), executed across `w3/m79`. **Applies to:** any developer who needs the [ADR047](../ADR047-cloud-coding-agent-sessions.md) cloud coding-agent session feature working end to end on the shared local kind/CAPD `bex` cluster via `scripts/dev-env.sh N` — not just the control-plane UI, but a live sandbox whose driver streams a real turn and delivers a draft PR.
+**Status:** written 2026-08-21 (`w3-routine/m79/t001`), executed across `w3-routine/m79`. **Applies to:** any developer who needs the [ADR047](../ADR047-cloud-coding-agent-sessions.md) cloud coding-agent session feature working end to end on the shared local kind/CAPD `bex` cluster via `scripts/dev-env.sh N` — not just the control-plane UI, but a live sandbox whose driver streams a real turn and delivers a draft PR.
 
 ## Why this exists
 
@@ -127,7 +127,7 @@ These bit during the first real bring-up and are not obvious from the code:
   - **Durable (preferred):** upgrade the workspace's plan so the projector reprojects the generous paid quota (`limits.cpu: 100`, ~50 sandboxes) — a local data change, no billing locally. `psql "$BEX_CP_DB_URI" -c "UPDATE tenants SET plan='pro' WHERE id='<ws>'"`; the projector reconciles the quota within ~30s (it reverts any direct `kubectl patch` to the plan value, so patch the plan, not the quota).
   - **Quick:** free capacity with `kubectl -n <ws>-sandbox delete bsbx --all` (use the `bsbx` short name / `batchsandboxes.sandbox.opensandbox.io` — the singular `batchsandbox` intermittently fails API discovery here). The controller backs off exponentially, so a sandbox already stuck won't retry the instant quota frees — nudge it: `kubectl -n <ws>-sandbox annotate bsbx <id> bex.co/nudge="$(date +%s)" --overwrite`.
 
-## Draft-PR delivery smoke (w3/m79 t012, verified 2026-10-30 on dev-3)
+## Draft-PR delivery smoke (w3-routine/m79 t012, verified 2026-10-30 on dev-3)
 
 The full delivery leg — App OAuth connection, installation token, private clone, push and draft PR — runs locally without a real model:
 

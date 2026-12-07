@@ -19,7 +19,7 @@ A dated walk artifact covers every shipped page pair (service overview / setting
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm` round 10 (2026-07-15). UI cells in `docs/ADR018-render-parity.md` flip ✅ when a page ships, but no systematic page-level side-by-side has run since the early captures (w3/m4.5 metrics, w6/m5 workspaces) — and the API-level wells are dry, so UI depth is where unrecorded parity debt hides.
+- **Source:** `/pm-brainstorm` round 10 (2026-07-15). UI cells in `docs/ADR018-render-parity.md` flip ✅ when a page ships, but no systematic page-level side-by-side has run since the early captures (w3-routine/m4.5 metrics, w6/m5 workspaces) — and the API-level wells are dry, so UI depth is where unrecorded parity debt hides.
 - **Goal linkage:** Render parity (pillar 1), UI column integrity; the m13 audit precedent (its output ordered two weeks of the parity queue).
 - **Expected outcome:** the next polish rounds draw from verified evidence instead of re-censusing dry wells; ledger UI claims become trustworthy at page depth.
 - **Why now:** ten brainstorm rounds exhausted the API-level sources; this is the designated backlog-refill, and it's cheapest while the Playwright harness and mock cluster are warm from the m31 work.
@@ -32,7 +32,7 @@ walk across every required service, datastore, project/environment, and
 workspace page family. The tracked artifact records the route inventory,
 screenshot names, seeded fixtures, per-page verdicts, limitations, and exact
 reproduction method. Six bounded UI gaps were filed as `w5/015`–`020`; the
-cross-layer Postgres Logs gap was sized as `w3/m28`; Env Group creation and
+cross-layer Postgres Logs gap was sized as `w3-routine/m28`; Env Group creation and
 metrics host/path work were linked to their existing owners instead of
 duplicated. Every other divergence is explicitly classified as a functional
 match, deliberate superset, information-architecture difference, configured

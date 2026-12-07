@@ -31,7 +31,7 @@
 - **Goal linkage:** ADR008 reliable self-hosted hosting and deterministic platform operation. Hosted workloads need actionable infrastructure pressure signals before eviction escalates. A healthy current snapshot must not erase the evidence of a recent incident.
 - **Expected outcome:** The alert fires under sustained pressure, resolves on recovery, does not silently declare missing telemetry healthy, and recent transient pressure remains diagnosable.
 - **Why now:** Hosted workloads need actionable infrastructure pressure signals before eviction escalates. A healthy current snapshot must not erase the evidence of a recent incident.
-- **Deduplication:** Extends shipped w3/m6 alerting. Node-local ephemeral storage is separate from PVC capacity and m160 control-plane latency; do not duplicate Zot PVC alerts or w7/m72 build storage bounds.
+- **Deduplication:** Extends shipped w3-routine/m6 alerting. Node-local ephemeral storage is separate from PVC capacity and m160 control-plane latency; do not duplicate Zot PVC alerts or w7/m72 build storage bounds.
 - **Render parity omitted:** internal registry/platform monitoring only; no tenant-facing REST/GraphQL/MCP/UI contract change.
 
 ## Scheduling and boundaries

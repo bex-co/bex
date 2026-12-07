@@ -25,10 +25,10 @@ Total: **8 tasks, about 5h30m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for w5` round 7 item 4 (2026-11-07); w3/m248 findings (handlers running 3 600 s, ending 502 at the 30 s write timeout).
+- **Source:** `/pm-brainstorm for w5` round 7 item 4 (2026-11-07); w3-routine/m248 findings (handlers running 3 600 s, ending 502 at the 30 s write timeout).
 - **Goal linkage:** basic obs and reliable operation (V0 roadmap 2); Render CLI/API clients (ADR006).
 - **Expected outcome:** slow REST/MCP calls fail fast with a clear, retryable error instead of a 502 while the change keeps running and may apply twice on retry.
-- **Why now:** w3/m140 and m211 fixed this for GraphQL only; REST and MCP still have no deadline. The git webhook stays with w3/m248, which owns its acknowledgement.
+- **Why now:** w3-routine/m140 and m211 fixed this for GraphQL only; REST and MCP still have no deadline. The git webhook stays with w3-routine/m248, which owns its acknowledgement.
 - **Render parity:** included — the change alters REST/MCP error responses, which must keep Render's error envelope.
 
 ## Findings and closeout (2026-11-08, loopx w5)
@@ -39,7 +39,7 @@ Total: **8 tasks, about 5h30m**.
 - **t002 mount:**
   - **REST:** `Server.withRequestBudget` wraps the REST validator innermost, so the time spent in auth is not counted. It exempts, through an explicit list, the routes that already extend their own write deadline or stream: `GET /v1/logs/subscribe`, `/v1/sandboxes/` (exec streams, long resume waits) and `/v1/agent-attachments`. The platform rebuild hook is mounted outside `/v1`.
   - **MCP:** `mcputil.AddTool` bounds every tool call, which covers `AddExactJSONTool` too.
-  - **Git webhook:** `POST /v1/webhooks/git` mounts outside the REST chain and stays with `w3/blocked/m248`.
+  - **Git webhook:** `POST /v1/webhooks/git` mounts outside the REST chain and stays with `w3-routine/blocked/m248`.
 - **t003 mutations:** every write path runs on the request context (pgx, controller-runtime), so the budget stops it. The create paths' own rollback and cleanup deliberately use `context.WithoutCancel` (`apps/service.go:2668-2973`), so a timed-out create still undoes its partial resources. The timeout message tells the caller that a commit may have landed before the stop.
 - **t004 proof:** proven in-process rather than on dev-5 (the CAPD cluster's certificate mismatch is noted in m283). `TestRequestBudgetStopsASlowRESTHandler` shows a handler blocked on its dependency stopped at the budget with a coded 503 and no leaked host. `TestAddToolBoundsTheCallWithTheRequestBudget` covers the same for an MCP tool. A production slow path is not induced on purpose.
 - **t005 Render parity:** the timeout keeps Render's error envelope on REST and the MCP tool-error shape. GraphQL already had its own budget.

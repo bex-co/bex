@@ -31,7 +31,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for w4`, 2026-08-18, materializing `.pm/w3/015.md`; sequenced after `w5/m66` because that milestone replaces the exact ACP→typed-part mapping seam this work extends.
+- **Source:** `/pm-brainstorm for w4`, 2026-08-18, materializing `.pm/w3-routine/015.md`; sequenced after `w5/m66` because that milestone replaces the exact ACP→typed-part mapping seam this work extends.
 - **Goal linkage:** ADR008 pillar 5 and ADR047/ADR051: the agent conversation is a durable product deliverable, and persisted evidence should retain the timing context visible during live execution.
 - **Expected outcome:** reopening a completed session shows meaningful persisted durations instead of degrading every activity group to a timeless `Worked`/`Thought` label.
 - **Why now:** transcript persistence and replay are shipped, while `w5/m66` is consolidating typed part creation into one source. Adding timestamps immediately after that closeout avoids parallel edits and gives the new single mapping seam a complete durable contract.

@@ -65,6 +65,6 @@ Fixture: `qa-20261018-7d3e19-egress` (`srv-dbalnfu804hs73aaebm0`), a Free web se
 - Searched `.pm` open and done for `server_available`, "Service recovered", `service_woken` and `woken` with wake or hibernate.
   - `w4/196` and `w4/207` (done) fixed edge timing and debounce for real outages; neither covers a wake.
   - `w4/068` and `w4/m147` (done) recorded wake behavior and accepted the 503 + `Retry-After` wake response, which this finding does not dispute.
-  - `w3/m78` and `w6/m47` (done) define the push semantics this finding relies on.
+  - `w3-routine/m78` and `w6/m47` (done) define the push semantics this finding relies on.
 - `DO_NOT_DO.md:34` forbids filing self-waking without traffic. Every wake here was triggered by this pass's own request, so it does not apply.
 - `git log` on `store/reconciler.go` and `store/event_facts.go` up to `origin/main` `5e75de920`: no fix landed.

@@ -1,6 +1,6 @@
 # ADR103: Security review — the static-site external-rewrite proxy
 
-- **Status**: Accepted (2026-11-10, w3/m304)
+- **Status**: Accepted (2026-11-10, w3-routine/m304)
 - **Trigger**: w8-routine/184 (2026-10-22) made a static-site rewrite to a public URL a server-side fetch from the platform's static-server, the tenant-controlled outbound request of the product. It shipped with "a dedicated review sign-off is still owed" (`.pm/w8-routine/done/184.md`); this is that review.
 - **Lineage**: a focused pass after [ADR085](ADR085-security-review-round23.md); the residuals it re-confirms (onbex.co PSL, ADR019's auth-only `:22`/`:6443`) are unchanged.
 
@@ -31,4 +31,4 @@
 
 ## Sign-off
 
-Reviewed and accepted on 2026-11-10 by the w3/m304 worker against `main`; F1–F3 ship with regression tests, items 8–11 are recorded residuals with the reason they stand. A production probe of the boundary is recorded in `.pm/w3/m304` (t004).
+Reviewed and accepted on 2026-11-10 by the w3-routine/m304 worker against `main`; F1–F3 ship with regression tests, items 8–11 are recorded residuals with the reason they stand. A production probe of the boundary is recorded in `.pm/w3-routine/m304` (t004).

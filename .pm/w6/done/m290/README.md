@@ -46,5 +46,5 @@ Probed on the maintainer's render.com workspace via the public API (Render CLI t
 - **Source:** `/pm-brainstorm for w6` 2026-11-08, proposal 1; ADR018 row 225; `w4/done/m264` README lines 48 and 83 ("file any wider cascade as a follow-up", never filed).
 - **Goal linkage:** ADR008 Render parity first — customer-facing delete semantics must match render.com.
 - **Expected outcome:** a customer deleting an environment or project on bex gets the same result as on Render, with no orphaned, still-billed datastores if Render deletes them.
-- **Why now:** w4/m264 just reworked the same delete path, nobody owns the follow-up, and w3/m281 (protected environments) is changing the adjacent gate.
+- **Why now:** w4/m264 just reworked the same delete path, nobody owns the follow-up, and w3-routine/m281 (protected environments) is changing the adjacent gate.
 - **Render parity:** included — changes REST, GraphQL, MCP and dashboard behavior.

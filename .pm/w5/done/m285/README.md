@@ -1,6 +1,6 @@
 # w5 · m285 — A webhook's signing secret is readable after create, as on Render
 
-**Worker:** worker5 **Goal:** `GET /webhooks/{id}` (and GraphQL, MCP, dashboard) returns the webhook's signing secret, as Render's webhook object does, to the roles Render lets read it, with each read audited. **Status:** done — already met by w3/m282
+**Worker:** worker5 **Goal:** `GET /webhooks/{id}` (and GraphQL, MCP, dashboard) returns the webhook's signing secret, as Render's webhook object does, to the roles Render lets read it, with each read audited. **Status:** done — already met by w3-routine/m282
 
 ## Tasks (in order)
 
@@ -34,17 +34,17 @@ Total: **8 tasks, about 5h15m**.
 
 ## Overlap record (2026-11-08)
 
-- **Affected:** w5/m285 (all tasks todo) and `w3/done/m282`.
-- **Source:** verified evidence at `c258f408f`. w3/m282 shipped the same row-300 change: `ade2f62aa` "the signing secret is readable on list, get and patch, as on Render" and `b8f3d90cb` (store suite). Found by `/pm-brainstorm for w6` 2026-11-08.
-- **Next step for worker5:** before t002, diff w3/m282's shipped behavior against this milestone's DoD. Keep only what m282 did not deliver (t001's Render role check, the per-read audit event, any surface m282 skipped). If nothing is left, archive m285 to `w5/done/` as superseded by w3/m282, with that diff as evidence.
+- **Affected:** w5/m285 (all tasks todo) and `w3-routine/done/m282`.
+- **Source:** verified evidence at `c258f408f`. w3-routine/m282 shipped the same row-300 change: `ade2f62aa` "the signing secret is readable on list, get and patch, as on Render" and `b8f3d90cb` (store suite). Found by `/pm-brainstorm for w6` 2026-11-08.
+- **Next step for worker5:** before t002, diff w3-routine/m282's shipped behavior against this milestone's DoD. Keep only what m282 did not deliver (t001's Render role check, the per-read audit event, any surface m282 skipped). If nothing is left, archive m285 to `w5/done/` as superseded by w3-routine/m282, with that diff as evidence.
 - This record does not mark any m285 task done.
 
 ## Closed as already met — 2026-11-08 (loopx w5)
 
-`w3/m282` (`ade2f62aa`, done 2026-11-08) shipped this milestone's whole Definition of done while it waited in the queue:
+`w3-routine/m282` (`ade2f62aa`, done 2026-11-08) shipped this milestone's whole Definition of done while it waited in the queue:
 
 - REST list, get and patch return the `secret` create returned, validated against the pinned schema. A manager gets it on GraphQL and MCP; a member gets neither the secret nor the exact URL (`lego/backend/internal/webhooks/service.go` `toView`, `rest.go` `endpointWire`).
 - Webhook Settings reveals and copies the secret.
 - ADR018 row 300 and `webhooks-api.md` no longer describe the secret as mint-once.
 
-Render's rule ([render.com/docs/webhooks](https://render.com/docs/webhooks): "Only workspace admins can create and modify webhooks"; the secret is shown on the webhook's Settings page) is the same manager gate `w3/m282` applies. The one item here that `w3/m282` lacks is an audit-log event per secret read, which is not Render behavior, so it is dropped rather than filed. No code change in this milestone.
+Render's rule ([render.com/docs/webhooks](https://render.com/docs/webhooks): "Only workspace admins can create and modify webhooks"; the secret is shown on the webhook's Settings page) is the same manager gate `w3-routine/m282` applies. The one item here that `w3-routine/m282` lacks is an audit-log event per secret read, which is not Render behavior, so it is dropped rather than filed. No code change in this milestone.

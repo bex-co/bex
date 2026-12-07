@@ -2,17 +2,17 @@
 
 ## Sources
 
-Read without signing in, on 2026-11-20, from Render's public dashboard bundle (`https://dashboard.render.com/` → `assets/index-bOVEr6Yr.js`) and the chunks it imports, for w3/m531. The hashes change with every Render deploy, so find the chunks by the strings quoted below:
+Read without signing in, on 2026-11-20, from Render's public dashboard bundle (`https://dashboard.render.com/` → `assets/index-bOVEr6Yr.js`) and the chunks it imports, for w3-routine/m531. The hashes change with every Render deploy, so find the chunks by the strings quoted below:
 
-- `UserSettings-BJ_9xILH.js` (loaded through `AsyncComponents-BcVUJzxn.js`): the account settings page and its **Appearance** block. w3/m528 read the same component as `UserSettings-3jrn6Tc2.js`.
+- `UserSettings-BJ_9xILH.js` (loaded through `AsyncComponents-BcVUJzxn.js`): the account settings page and its **Appearance** block. w3-routine/m528 read the same component as `UserSettings-3jrn6Tc2.js`.
 - `RowInput-1UX5LqZi.js`: the editable row the two theme choices use.
 - `Button-C53p1QQg.js`: the theme provider (`currentThemeSettingOptions`, `effectiveLogViewerTheme`), the `Theme` wrapper, and the tooltip theme.
 - `theme-utils-BCizDnCG.js`: the two enums and the mapping between a setting, a theme and its high-contrast twin.
 - `user-DPFug-8R.js`: the GraphQL documents. `updateThemeSetting-BxAhuW7U.js`: the account menu's writer.
 - `localStorage-CPWZs5nN.js`: the browser copy.
 - `Logs-kRP_JevQ.js`, `Dropdown-D1gIrxMU.js`, `OverflowMenuItem-BCKAanA3.js`: how the log explorer, its dropdowns and its menus take a theme.
-- Re-read on 2026-11-25 for w3/097: `RowInput-vO6wbvrA.js`, `UserSettings-ZjtY3qzf.js` and `useUnsavedChangesWarning-DVhBkOwh.js`, whose provider `index-BPMVVQol.js` mounts at the app's root.
-- Re-read on 2026-11-27 for w3/118 from `index-D5V4ZgbE.js`: `useUnsavedChangesWarning-CWnYFoGn.js` and `RowInput-TR9ESeRp.js`. A `RowInput` registers under its label while `editing && isDirty && !isSubmitting`. The provider holds a client navigation only when the `pathname` changes, names the registered fields `the A field`, `the A and B fields` or `the A, B, and C fields` in bold, and goes on by itself when a held navigation's rows have all unregistered. **Keep editing** and the modal's close reset the blocker and focus the first registered field (`document.getElementById(id)`); **Discard** (`kind: critical`) proceeds. `beforeunload` is prevented while any field is registered.
+- Re-read on 2026-11-25 for w3-routine/097: `RowInput-vO6wbvrA.js`, `UserSettings-ZjtY3qzf.js` and `useUnsavedChangesWarning-DVhBkOwh.js`, whose provider `index-BPMVVQol.js` mounts at the app's root.
+- Re-read on 2026-11-27 for w3-routine/118 from `index-D5V4ZgbE.js`: `useUnsavedChangesWarning-CWnYFoGn.js` and `RowInput-TR9ESeRp.js`. A `RowInput` registers under its label while `editing && isDirty && !isSubmitting`. The provider holds a client navigation only when the `pathname` changes, names the registered fields `the A field`, `the A and B fields` or `the A, B, and C fields` in bold, and goes on by itself when a held navigation's rows have all unregistered. **Keep editing** and the modal's close reset the blocker and focus the first registered field (`document.getElementById(id)`); **Discard** (`kind: critical`) proceeds. `beforeunload` is prevented while any field is registered.
 
 ## Render's behaviour
 
@@ -32,7 +32,7 @@ The account settings list Profile, **Appearance**, Account Security, Stripe, CLI
 2. **Log Explorer Theme**: the same editable row with **Match Dashboard (Default)** (`MATCH_APP`), **Light** (`ALWAYS_LIGHT`) and **Dark** (`ALWAYS_DARK`). Save sends `updateUserLogThemeSetting` and stores the returned value on the cached user.
 3. **High Contrast Mode**: a row headed **High Contrast Mode** with the description _"Increase the visibility of interactive elements."_ and a toggle labelled **Enabled** or **Disabled** after its state. Turning it on writes the current setting's twin, off writes its base, both through the account menu's writer (`updateUserThemeSetting`). The toggle is disabled while the Dashboard Theme row is being edited, and while it is off on a theme with no twin (`currentThemeSupportsHighContrast` is false; every theme Render offers has one).
 
-The two theme rows in detail (w3/097): before Edit, a row's select shows the saved value read-only, and the ghost **Edit** (a pencil and the word) sits under it on the right. Edit opens the select and puts a secondary **Cancel** and a primary **Save changes** in Edit's place. Save changes is off until the pick differs from the saved value, and reads **Saving**, spinning, while the account answers; Cancel is off meanwhile. A save that fails keeps the row open. While a row is open with an unsaved pick, the root provider blocks a navigation to another path with **Discard unsaved changes?** (_"You've edited the … field but haven't saved your changes. If you leave now, your changes will be lost."_, **Keep editing** and **Discard**), and a reload gets the browser's `beforeunload` prompt.
+The two theme rows in detail (w3-routine/097): before Edit, a row's select shows the saved value read-only, and the ghost **Edit** (a pencil and the word) sits under it on the right. Edit opens the select and puts a secondary **Cancel** and a primary **Save changes** in Edit's place. Save changes is off until the pick differs from the saved value, and reads **Saving**, spinning, while the account answers; Cancel is off meanwhile. A save that fails keeps the row open. While a row is open with an unsaved pick, the root provider blocks a navigation to another path with **Discard unsaved changes?** (_"You've edited the … field but haven't saved your changes. If you leave now, your changes will be lost."_, **Keep editing** and **Discard**), and a reload gets the browser's `beforeunload` prompt.
 
 ### High Contrast's twins
 
@@ -54,12 +54,12 @@ The two theme rows in detail (w3/097): before Edit, a row's select shows the sav
 - The provider listens to `storage` events on `render-user-settings`. When another tab writes it, the provider applies the new `themeSetting` and `logThemeSetting`, so every open tab follows a change.
 - The provider sets `<meta name="theme-color">` from the current theme's page colour.
 
-## What bex had before w3/m531
+## What bex had before w3-routine/m531
 
-- Appearance (w3/m528, `dashboard/src/features/auth/pages/settings-page/appearance-card.tsx`) held only Dashboard Theme (System (Default), Light, Dark), an instant select with no Edit, Cancel or Save step.
+- Appearance (w3-routine/m528, `dashboard/src/features/auth/pages/settings-page/appearance-card.tsx`) held only Dashboard Theme (System (Default), Light, Dark), an instant select with no Edit, Cancel or Save step.
 - The theme was kept in the browser (`localStorage["vite-ui-theme"]` and a cookie of the same name), read by the pre-paint script `theme-script.js.txt`; `?theme=light|dark` won over it. The account menu's theme submenu set the same value. Nothing was stored on the account, and bex-api had no `user` query.
 - There was no high-contrast token set, no Log Explorer Theme, and no way to force one explorer into a theme other than the page's: the stylesheet's dark variant was `&:is(.dark *)`, so a light subtree inside a dark page still matched it.
 
-## What bex has since w3/m531
+## What bex has since w3-routine/m531
 
-All three settings, stored on the account in Render's enums and served by Render's GraphQL documents, with a REST extension; the account's settings follow it to every browser, High Contrast Mode is a token twin of each theme, and Log Explorer Theme reaches every explorer and what it opens. Since w3/097 the two themes are Render's Edit, Cancel and Save changes rows, Dashboard Theme previewing each pick until it is saved, and since w3/098 `<meta name="theme-color">` carries the shown theme's page colour (`--background`), set before the first paint. The behaviour and what is still built differently are recorded in [ADR018](../ADR018-render-parity.md)'s Identity section, row _Account Appearance_.
+All three settings, stored on the account in Render's enums and served by Render's GraphQL documents, with a REST extension; the account's settings follow it to every browser, High Contrast Mode is a token twin of each theme, and Log Explorer Theme reaches every explorer and what it opens. Since w3-routine/097 the two themes are Render's Edit, Cancel and Save changes rows, Dashboard Theme previewing each pick until it is saved, and since w3-routine/098 `<meta name="theme-color">` carries the shown theme's page colour (`--background`), set before the first paint. The behaviour and what is still built differently are recorded in [ADR018](../ADR018-render-parity.md)'s Identity section, row _Account Appearance_.

@@ -19,7 +19,7 @@ Each bullet is a click the next person can repeat on production and watch succee
 
 - **The stall names the probe.** On a throwaway web service: set Health Check Path to a path that 404s. Within ~2 minutes of the new pod logging `listening` while the deploy sits `update_in_progress`, the deploy detail page states the rollout is waiting on the health check, names the path, and gives the observed probe result — instead of a bare "In Progress" with a log stream that just stops.
 - **The events feed carries the same reason.** The same window shows a reason on the in-progress deploy's event rows (a `reasonCode`-family value rendered through the existing `services.eventsReason.*` locale keys), so the feed and the detail page agree.
-- **Existing stall signals unchanged.** CrashLoopBackOff / ImagePullBackOff stalls keep their current messages (the `stuckPodMessage` Waiting-container cases), and the `RolloutSettling` exclusion still suppresses phantom outage pages (w3/m78 control).
+- **Existing stall signals unchanged.** CrashLoopBackOff / ImagePullBackOff stalls keep their current messages (the `stuckPodMessage` Waiting-container cases), and the `RolloutSettling` exclusion still suppresses phantom outage pages (w3-routine/m78 control).
 - **The settle itself is untouched.** At `progressDeadlineSeconds` the rollout still settles exactly as today (Running over the prior release when one served, Failed with reason otherwise) — this milestone adds diagnosis, not new settle behavior.
 
 ## Source + Goal linkage

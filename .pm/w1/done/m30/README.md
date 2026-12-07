@@ -29,7 +29,7 @@ bex-api exits promptly on SIGTERM (verified by the new regression test) instead 
 
 ## Source + Goal linkage
 
-- **Source:** `.pm/w1/018.md` (Dependabot residual triage, 2026-07-12) and `.pm/w1/019.md` (SIGTERM bug, found via `w3/m7`'s E2E 2026-07-12) — both sub-hour on their own, grouped per the sizing rule, same pattern as `w1/m23`/`w6/m15`/`w7/m10`.
+- **Source:** `.pm/w1/018.md` (Dependabot residual triage, 2026-07-12) and `.pm/w1/019.md` (SIGTERM bug, found via `w3-routine/m7`'s E2E 2026-07-12) — both sub-hour on their own, grouped per the sizing rule, same pattern as `w1/m23`/`w6/m15`/`w7/m10`.
 - **Goal linkage:** platform reliability (w1's founding charter) — the SIGTERM bug directly affects every rollout's zero-downtime-deploy guarantee that `w1/m3`'s elastic substrate and `w1/m20`'s autoscaling depend on.
 - **Expected outcome:** no in-flight request is ever served by a bex-api pod whose control-plane context has already been cancelled; Dependabot's residual count only includes genuinely-unfixable items.
 - **Why now:** the SIGTERM bug has been flagged across two prior `/pm-brainstorm` rounds without being picked up; grouping it with the adjacent Dependabot re-check clears both remaining w1 loose notes in one pass.

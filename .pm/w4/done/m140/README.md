@@ -41,7 +41,7 @@ query ($r: String!, $t: String, $s: String, $e: String) {
   - bex-api's `http.Server` has `WriteTimeout: 30 * time.Second` (`lego/backend/cmd/api/main.go:1389`).
   - The GraphQL handler bounds execution with the *same* 30s (`gqlExecTimeout`, `lego/backend/internal/api/graphql_cost.go:30`, applied at `internal/api/server.go:1494`). When the resolver runs to the deadline, the write deadline expires at the same moment, the connection is cut before the handler can serialize the deadline error, and Cloudflare substitutes its 502. That explains the missing CORS header (the browser therefore reports only "Failed to fetch"), and the measured 30 218 ms matches it exactly.
   - The REST log *stream* already clears its write deadline for this reason (`internal/logs/rest.go:383-386`), which shows the hazard is known on one surface.
-  - This is the same timeout-inversion class as `w3/011` (a 30s client under a 60s server wait).
+  - This is the same timeout-inversion class as `w3-routine/011` (a 30s client under a 60s server wait).
 - **Why the query is slow is unverified** (t002): a line-filter over 7 days of a busy service's Loki streams with zero matches must scan everything. Whether bex-api issues one 7-day LogQL range or splits it, and whether Loki's own limits apply, was not read from production.
 - **Goal linkage:** ADR010 (observability), ADR006 (one contract across surfaces), `w4/m107` (history reachability).
 - **Expected outcome:** a user searching a week of logs gets either results or a clear "too broad, narrow the range" within the server's budget, never a 90-second spinner that ends in a transport error.

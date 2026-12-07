@@ -72,11 +72,11 @@ This is an uncovered live freshness gap. No evidence shows the old producer, cat
 
 | Earlier DoD | This sweep / required preservation |
 | --- | --- |
-| w3/m19: quiet services retain history beyond the API's default hour | Fixture is only minutes old; long history unprobed. Keep explicit bounded history and test older windows in t002. |
-| w3/m19: cursor older pages without duplicate/gap; Render-shaped filtering | Not live-paged or filter-toggled here. These are required sibling regressions because head refresh can disturb pageRef and exclusions. |
-| w3/m19: Metrics selected range | Relative 30-minute range passed; custom absolute selection remains an explicit test task. |
-| w3/m19: REST/GQL/MCP/UI/markers/webhooks agree across all 19 sourceable transitions | Seven event rows agree across API list surfaces at one cutoff; final UI has eight after a later sleep. Webhooks and the full 19-transition sequence were not run. No producer change proposed. |
-| w3/m19: at most once per real edge; retries/resyncs no duplicates; secret/env values cannot enter facts; unsupported labels absent | This fixture's repeated sleep rows represent different real edges. Full retry/19-type/redaction/non-goal matrix was not rerun; keep existing producer and schema guards. |
+| w3-routine/m19: quiet services retain history beyond the API's default hour | Fixture is only minutes old; long history unprobed. Keep explicit bounded history and test older windows in t002. |
+| w3-routine/m19: cursor older pages without duplicate/gap; Render-shaped filtering | Not live-paged or filter-toggled here. These are required sibling regressions because head refresh can disturb pageRef and exclusions. |
+| w3-routine/m19: Metrics selected range | Relative 30-minute range passed; custom absolute selection remains an explicit test task. |
+| w3-routine/m19: REST/GQL/MCP/UI/markers/webhooks agree across all 19 sourceable transitions | Seven event rows agree across API list surfaces at one cutoff; final UI has eight after a later sleep. Webhooks and the full 19-transition sequence were not run. No producer change proposed. |
+| w3-routine/m19: at most once per real edge; retries/resyncs no duplicates; secret/env values cannot enter facts; unsupported labels absent | This fixture's repeated sleep rows represent different real edges. Full retry/19-type/redaction/non-goal matrix was not rerun; keep existing producer and schema guards. |
 | w7/m66 #1: build lifecycle pair, including no pair on image-only deploys | Repo-backed build pair and terminal status present in APIs and after reload. Image-only negative unprobed. |
 | w7/m66 #2–4: pre-deploy pair, one-off-job completion, branch-deleted decision | No such operations in this fixture; do not infer defects or change their sources. |
 | w7/m66 #5: new types visible/filterable/localized/marked and adapter-compatible | Build pair visible after reload; API event identities agree and Metrics refresh works. Full filter/locale/type matrix unprobed; preserve tests. |

@@ -1,8 +1,8 @@
 # Render upstream drift re-baseline history (rounds 2–7)
 
-Archived verbatim from [ADR018-render-parity.md](../ADR018-render-parity.md) to keep the main parity ledger under the repository's 1 MiB blob ceiling. Round 8 stays in ADR018; round 9 lives in [openapi-rebaseline-round9.md](openapi-rebaseline-round9.md) and round 10 (2026-12-03, w3/m746: 267 operations, the Blueprint schema's PostgreSQL 19 and `rootDir` wording, MCP `list_projects`) in [openapi-rebaseline-round10.md](openapi-rebaseline-round10.md).
+Archived verbatim from [ADR018-render-parity.md](../ADR018-render-parity.md) to keep the main parity ledger under the repository's 1 MiB blob ceiling. Round 8 stays in ADR018; round 9 lives in [openapi-rebaseline-round9.md](openapi-rebaseline-round9.md) and round 10 (2026-12-03, w3-routine/m746: 267 operations, the Blueprint schema's PostgreSQL 19 and `rootDir` wording, MCP `list_projects`) in [openapi-rebaseline-round10.md](openapi-rebaseline-round10.md).
 
-**Upstream drift re-baseline round 7 (2026-11-13, w3/m367).** Render's live contracts moved again, so all three pins were refreshed together.
+**Upstream drift re-baseline round 7 (2026-11-13, w3-routine/m367).** Render's live contracts moved again, so all three pins were refreshed together.
 
 - **OpenAPI** (sha256 `6229bc62…`): **263** operations, eight more than round 6 and none removed.
   - `delete-sandbox-build` is served on REST, GraphQL `deleteSandboxImage` and MCP `delete_sandbox_image`. A deleted build leaves every read and the create by id or name, its registry image is deleted, and a repeat answers 204. `409 image_in_use` (the new `errorCode` value) names up to ten sandboxes that have not terminated or errored and started from it. bex had no snapshots then, Render's other dependents. It has had filesystem snapshots since w32/m285, and since `w22/025` (2026-12-04) one that has neither expired nor failed keeps the image it descends from, as round 8's 409 describes, and so does a sandbox restored from one ([ADR104 § Images](../ADR104-sandbox-render-parity.md#images-w2m358)).

@@ -46,7 +46,7 @@ Create "starts converting an OCI image into a sandbox image, and returns the bui
 
 ## Image requirements
 
-Render's [sandboxes-creating](https://render.com/docs/sandboxes-creating) § Image requirements, added after this file was first captured (read 2026-12-03 by `w3/m746`, page hash `b4cf31dd961b`; re-read unchanged 2026-12-05 for `w22/m785`):
+Render's [sandboxes-creating](https://render.com/docs/sandboxes-creating) § Image requirements, added after this file was first captured (read 2026-12-03 by `w3-routine/m746`, page hash `b4cf31dd961b`; re-read unchanged 2026-12-05 for `w22/m785`):
 
 - Platform: "`linux/amd64`".
 - "Custom images must include the following:" `/bin/sh`, `cat`, `mkdir`, `mount`, `pivot_root`, `umount`.

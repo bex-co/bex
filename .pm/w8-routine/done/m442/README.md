@@ -31,13 +31,13 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/qa-find-bugs-cli` sweep `f50c` (2026-11-16 18:20 UTC). The `render-schema-drift.yml` run at 15:59 UTC failed with "operations bex serves changed inside their schemas upstream", and nothing on the board picked it up. A field-level diff of the pinned spec (vendored at `d8c71580b`, round 7, `w3/m367`) against the live one leaves 8 substantive differences; the other 70 are rewrapped descriptions:
+- **Source:** `/qa-find-bugs-cli` sweep `f50c` (2026-11-16 18:20 UTC). The `render-schema-drift.yml` run at 15:59 UTC failed with "operations bex serves changed inside their schemas upstream", and nothing on the board picked it up. A field-level diff of the pinned spec (vendored at `d8c71580b`, round 7, `w3-routine/m367`) against the live one leaves 8 substantive differences; the other 70 are rewrapped descriptions:
   - **`envGroup`:** `envVars` and `secretFiles` lost `required`, and each now reads "Omitted if the caller doesn't have the permission to read the environment group's secret values."
   - **`/logs`:** gains query parameter `build`: `{"in":"query","required":false,"description":"Filter logs by build ID, such as a service build or a sandbox image build.","schema":{"type":"array","items":{"type":"string"}}}`.
   - **`/logs/subscribe` and `/logs/values`:** gain the same parameter (by `$ref`).
   - **The `/logs/subscribe` 101 label-name enum:** gains `build`.
   - **The sandbox build create `name`:** now reads "Can't start with `sbb-`, the prefix reserved for build IDs."
-- **Goal linkage:** ADR008 § Render parity first. ADR018's Render-contract rounds keep bex's REST surface on Render's current contract (round 7 was `w3/m367`).
+- **Goal linkage:** ADR008 § Render parity first. ADR018's Render-contract rounds keep bex's REST surface on Render's current contract (round 7 was `w3-routine/m367`).
 - **Expected outcome:**
   - A Render client that starts sending `build` (the next Render CLI with a logs `--build` flag, or the SDKs) works on bex instead of getting 400.
   - A developer-role member can open an env group's metadata, as on Render.
@@ -109,7 +109,7 @@ GET /v1/logs/values?ownerId=<tea>&resource=<srv>&label=build             → 400
 
 - **Affected:** w8-routine/m442 (t008); former gate owner `w22/m444`.
 - **Source:** verified evidence, `/loopx w8-routine` (no new user decision).
-  - `w22/m444` is done (`.pm/w22/done/m444`), and the CLI pin has since moved twice, to render-oss/cli v2.40.0 (`e3077de40c`, `w3/m747`).
+  - `w22/m444` is done (`.pm/w22/done/m444`), and the CLI pin has since moved twice, to render-oss/cli v2.40.0 (`e3077de40c`, `w3-routine/m747`).
   - Production pin `ff009a4e12d5` carries m442's code commit `9c58dd1ac` (`git merge-base --is-ancestor`).
   - `bash scripts/render-schema-drift.sh` on `4a818e609d` (2026-12-05 03:45 UTC): the Blueprint schema matches pinned `cd87c5fb…`, the 68-value webhook enum matches, all 267 REST operations match, and the schemas of the 221 operations bex serves match. It exits 1 only on `render-oss/cli v2.41.1 is newer than bex's pin v2.40.0`. The latest `render-schema-drift.yml` run (`47077981043`, dispatched 2026-12-03) failed on that check alone, then naming v2.40.0 against v2.38.0.
 - **Chosen scope:** the definition of done's spec bullet is met for m442's three contract changes: the pinned spec matches Render's. The CLI release check is a separate watch that goes red on every upstream CLI release. v2.37.0 was `w22/m444`, and v2.41.1 is filed as its own inbox note, [w8-routine/423](../423.md), through `/pm add`. It is not m442's work, and m442 does not wait for it.

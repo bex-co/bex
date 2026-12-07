@@ -24,7 +24,7 @@ OpenSandbox ships a purpose-built answer ([open-sandbox.ai/guides/credential-vau
 
 It is the textbook mechanism for this threat — and it is **unusable on bex's substrate**:
 
-- **The gVisor blocker.** The egress sidecar's `dns+nft` interception needs the iptables `nat` table, which gVisor (runsc) does not implement. This is not a new discovery: it is the recorded reason w3/m35/t003 built sandbox egress on **Cilium DNS-L7 + `toFQDNs` outside the guest**, with "no OpenSandbox egress sidecar dependency" as an explicit acceptance criterion. bex's sandbox pool is gVisor (ADR042) and stays gVisor.
+- **The gVisor blocker.** The egress sidecar's `dns+nft` interception needs the iptables `nat` table, which gVisor (runsc) does not implement. This is not a new discovery: it is the recorded reason w3-routine/m35/t003 built sandbox egress on **Cilium DNS-L7 + `toFQDNs` outside the guest**, with "no OpenSandbox egress sidecar dependency" as an explicit acceptance criterion. bex's sandbox pool is gVisor (ADR042) and stays gVisor.
 - **Parallel enforcement stack.** Adopting the vault means running OpenSandbox's egress sidecar alongside (or instead of) the Cilium policies `internal/sessionegress` renders — two allowlists to keep coherent, or a migration off the stack m35 hardened and verified on gVisor.
 - **Integration surface we don't have.** Only SDK access is documented (no REST contract for the vault write path); our Go client (`internal/sandbox/client.go`) is a deliberate minimal REST subset, and our controller is a pinned bex fork (`v0.2.0-bex-snapjobns`). MITM CA distribution into the sandbox image is undocumented.
 - **Lifecycle friction.** In-memory-only entries must be re-provisioned on every pod recreation — every ADR059 rehydration and every OpenSandbox-side restart adds a host-side re-write step that fails open to "agent silently unauthenticated."
@@ -100,6 +100,6 @@ The OpenSandbox Credential Vault is the right design on a substrate its egress s
 ## References
 
 - ADR047 D2 (Git credential proxy — the reused pattern), D5 (egress), D6 (metering proxy reservation), D7 (BYO key).
-- `.pm/w3/done/m35/done/t003.md` — the gVisor/nat blocker and the recorded residual risk this ADR closes.
+- `.pm/w3-routine/done/m35/done/t003.md` — the gVisor/nat blocker and the recorded residual risk this ADR closes.
 - `lego/backend/internal/sessionegress/policy.go` `ModelEndpointHost` — the pre-existing forward note this ADR implements.
 - OpenSandbox Credential Vault guide: <https://open-sandbox.ai/guides/credential-vault> (surveyed 2026-08-15; server 0.2.2 deployed, egress sidecar not deployed).

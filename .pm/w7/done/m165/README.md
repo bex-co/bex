@@ -27,7 +27,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** User-approved `$pm-brainstorm for w7` proposal 5, materialized by `$pm all for w7` on 2026-09-28. Brainstorm source revision: `7f1e49986`; materialization checkout: `97b70fad0`. `deploy/gitops/base/loki.yaml`, `deploy/gitops/base/log-shipper.yaml`, `deploy/gitops/base/prometheus.yaml`, [w7/m157](../m157/README.md), [w3/m83](../../../w3/done/m83/README.md), and [Loki/Alloy native monitoring](https://grafana.com/docs/loki/latest/operations/meta-monitoring/).
+- **Source:** User-approved `$pm-brainstorm for w7` proposal 5, materialized by `$pm all for w7` on 2026-09-28. Brainstorm source revision: `7f1e49986`; materialization checkout: `97b70fad0`. `deploy/gitops/base/loki.yaml`, `deploy/gitops/base/log-shipper.yaml`, `deploy/gitops/base/prometheus.yaml`, [w7/m157](../m157/README.md), [w3-routine/m83](../../../w3-routine/done/m83/README.md), and [Loki/Alloy native monitoring](https://grafana.com/docs/loki/latest/operations/meta-monitoring/).
 - **Evidence:** Loki's checked-in values disable bundled self-monitoring and Prometheus has no Loki/Alloy scrape at brainstorm/materialization. w7/m157 added API/operator retention. Existing periodic tenant-view/request-log probes verify some end-to-end results but do not directly identify rejected ingestion, exhausted delivery retries or absent collectors. This is a coverage gap, not evidence of a current ingestion outage.
 - **Goal linkage:** ADR008 reliable hosting and agent-readable state require trustworthy diagnostic history; ADR010 supplies the durable logging contract.
 - **Expected outcome:** Unexpected ingestion loss, delivery failures and missing collectors become distinct actionable signals even when workload readiness remains green.

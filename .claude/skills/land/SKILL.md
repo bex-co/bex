@@ -125,7 +125,7 @@ git push origin main
 
 If the push is rejected (non-fast-forward), re-run Step 3, resolve any conflicts using its procedure, run the gates again, and retry push. Do not force-push to `main`.
 
-If the push is rejected by **push protection** (`GH013: Repository rule violations found` naming `GITHUB PUSH PROTECTION` and a secret type, w3/m365), a commit carries a credential in a format GitHub recognizes. Never follow the "allow the secret" URL, and never bypass it any other way.
+If the push is rejected by **push protection** (`GH013: Repository rule violations found` naming `GITHUB PUSH PROTECTION` and a secret type, w3-routine/m365), a commit carries a credential in a format GitHub recognizes. Never follow the "allow the secret" URL, and never bypass it any other way.
 
 1. Find the commit and path the refusal names. Do not print the value.
 2. Rewrite your **unpushed** commits so the value is gone (for example `git reset --soft origin/main`, remove the value, and commit again). Never rewrite commits that are already on `origin/main`.

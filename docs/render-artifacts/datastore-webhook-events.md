@@ -71,16 +71,16 @@ The official list contains no managed-datastore suspend, resume, or delete event
 | `postgres_credentials_deleted` | Successful managed-role deletion |
 | `postgres_backup_started` | Successful export/backup-request write |
 | `plan_changed` | Successful changed plan write for a service, Postgres, or KV |
-| `postgres_ha_status_changed` | Successful PATCH that changed high availability (w3/m82) |
-| `postgres_connection_pool_enabled_changed` | Successful PATCH that toggled the PgBouncer pooler (w3/m82) |
-| `postgres_disk_size_changed` | Successful PATCH that changed the disk size (w3/m82) |
+| `postgres_ha_status_changed` | Successful PATCH that changed high availability (w3-routine/m82) |
+| `postgres_connection_pool_enabled_changed` | Successful PATCH that toggled the PgBouncer pooler (w3-routine/m82) |
+| `postgres_disk_size_changed` | Successful PATCH that changed the disk size (w3-routine/m82) |
 | `postgres_read_replicas_changed` | Successful PATCH that changed the read replica set (w5/m138) |
 | `postgres_disk_autoscaling_enabled_changed` | Successful PATCH that toggled disk autoscaling (w5/m138) |
-| `key_value_config_restart` | Successful PATCH of `persistenceMode`, which the operator folds into the Valkey StatefulSet's args and therefore rolls the pod (w3/m82). A `maxmemoryPolicy` change alone is applied with `CONFIG SET`, restarts nothing, and is no config restart (w4/m330) |
+| `key_value_config_restart` | Successful PATCH of `persistenceMode`, which the operator folds into the Valkey StatefulSet's args and therefore rolls the pod (w3-routine/m82). A `maxmemoryPolicy` change alone is applied with `CONFIG SET`, restarts nothing, and is no config restart (w4/m330) |
 
-Each successful write records one fixed, typed audit effect after the Kubernetes mutation succeeds. The existing durable webhook worker projects that row, so the delivery queue, retry behavior, and signing path remain shared with service events. The payload's `serviceId` is the immutable `dpg-…` or `red-…` resource id; `serviceName` is captured in the same audit row so a later rename cannot rewrite historical deliveries. The four w3/m82 configuration events additionally carry the value the field was set **to** in `GET /v1/events/{id}`'s `details`.
+Each successful write records one fixed, typed audit effect after the Kubernetes mutation succeeds. The existing durable webhook worker projects that row, so the delivery queue, retry behavior, and signing path remain shared with service events. The payload's `serviceId` is the immutable `dpg-…` or `red-…` resource id; `serviceName` is captured in the same audit row so a later rename cannot rewrite historical deliveries. The four w3-routine/m82 configuration events additionally carry the value the field was set **to** in `GET /v1/events/{id}`'s `details`.
 
-## Observed datastore facts (w3/m82)
+## Observed datastore facts (w3-routine/m82)
 
 The status-transition types below are no longer omitted. `datastore_event_facts` (migration 0107) is the Database/KeyValue twin of `service_event_facts`: the control-plane reconciler derives a small typed snapshot from `Database`/`KeyValue` status on each pass and records only the edges it crossed, against a per-datastore checkpoint. That is what makes a level-triggered 30-second poll emit one event per transition rather than one per tick, and it keeps the operator mechanism-only — bex-api observes the CR, the operator never writes to the control plane.
 

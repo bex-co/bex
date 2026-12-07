@@ -33,7 +33,7 @@
 - **Expected outcome:** The official Render CLI and SDKs can create and list sandbox groups against bex, and a group at its limit refuses new work as on Render
 - **Why now:** Groups are the largest unscheduled parity gap (ADR104 D7): snapshots (w32/m285, blocked) are scoped to a group and need at least a default group per workspace before m285 t002.
 - **Render parity:** included, sandbox REST/GraphQL/MCP surfaces change. Added 2026-11-10 during triage: Render's docs show a Dashboard "+ New > Sandbox Group" menu, so ADR104 D1's "dashboard N/A" was wrong for groups; t012 covers it (the optional project environment is a recorded gap, see t012).
-- **Not duplicated:** w3/m303 owns the CLI pin bump, the Hobby timeout contract and the named refusals for `sandbox-groups delete`, `default set` and `credentials`.
+- **Not duplicated:** w3-routine/m303 owns the CLI pin bump, the Hobby timeout contract and the named refusals for `sandbox-groups delete`, `default set` and `credentials`.
 - **Open decisions:** none new. The over-10-groups error and `environmentId` are decided in t001 from Render's docs as a recommendation, not a user decision.
 
 ## 解阻记录 2026-11-14（/unblock w22）

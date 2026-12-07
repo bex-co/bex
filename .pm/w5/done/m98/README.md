@@ -18,7 +18,7 @@
 
 ## Definition of done
 
-- Every residual named in t002–t005 has a dated **PASS** or **FAIL** line in this README's Evidence section with the exact command/verb, the surface exercised, and the observed result; "reasoned from code shape" is not evidence. A residual that is blocked by credentials this environment cannot supply gets a **BLOCKED** line naming the exact missing input (same standard as `w3/m79` t012).
+- Every residual named in t002–t005 has a dated **PASS** or **FAIL** line in this README's Evidence section with the exact command/verb, the surface exercised, and the observed result; "reasoned from code shape" is not evidence. A residual that is blocked by credentials this environment cannot supply gets a **BLOCKED** line naming the exact missing input (same standard as `w3-routine/m79` t012).
 - Every **FAIL** is fixed inside its task (≤ ~30m, with a regression test) or filed as a `w5/NNN` inbox note carrying `file:line`, and the source milestone's deferred bullet is annotated with the outcome and pointer.
 - No w5 closeout under `done/` still reads "deferred", "not verified live", or "awaiting live verification" without an annotation pointing here.
 
@@ -76,7 +76,7 @@ Evidence files: `/tmp/m98-t002-evidence.txt`, `/tmp/m98-t002-evidence2.txt`.
 Missing inputs (exact):
 
 1. `touch .pm/w5/dev-5/.agent/enabled` then `bash scripts/dev-env.sh 5 agent-up` (wires `BEX_OPENSANDBOX_URL` / gateway; without it `bex_agent_session_*` series are not registered).
-2. A real model API key in OpenBao for a repo-less turn (same class of credential `w3/m79` waits on — never print `.env`).
+2. A real model API key in OpenBao for a repo-less turn (same class of credential `w3-routine/m79` waits on — never print `.env`).
 
 Control-plane `:56050/metrics` on a non-agent `dev-5` correctly shows **no** `bex_agent_session_*` vectors until a first observation. Annotated on `done/m88/README.md`.
 
@@ -85,7 +85,7 @@ Control-plane `:56050/metrics` on a non-agent `dev-5` correctly shows **no** `be
 Missing inputs (exact):
 
 1. Same agent opt-in as t003 (`dev-5/.agent/enabled` + `agent-up` + healthy OpenSandbox).
-2. For `scripts/agent-session-verify.sh` **leg 1b** only: a developer-supplied GitHub App installation on the workspace — identical blocker to `w3/m79` t012.
+2. For `scripts/agent-session-verify.sh` **leg 1b** only: a developer-supplied GitHub App installation on the workspace — identical blocker to `w3-routine/m79` t012.
 3. For m66's real `claude-code-acp` turn: model key (same as t003).
 
 Repo-less legs and the ACP typed-parts check were not faked. Annotated on `done/m65/README.md` and `done/m66/README.md`.

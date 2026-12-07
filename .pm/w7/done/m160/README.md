@@ -31,7 +31,7 @@
 - **Goal linkage:** ADR008 reliable self-hosted hosting and deterministic platform operation. Deterministic deployment reconciliation depends on a responsive Kubernetes control plane. Monitor degraded latency before it becomes an opaque hosting failure.
 - **Expected outcome:** All members are scraped; alerts fire and resolve for their tested conditions, and missing monitoring is visible independently of etcd health.
 - **Why now:** Deterministic deployment reconciliation depends on a responsive Kubernetes control plane. Monitor degraded latency before it becomes an opaque hosting failure.
-- **Deduplication:** Complements w3/m6 node readiness alerts and existing etcd backup work. m159 handles tenant-node pressure; this milestone covers etcd members, latency and quorum/scrape health only.
+- **Deduplication:** Complements w3-routine/m6 node readiness alerts and existing etcd backup work. m159 handles tenant-node pressure; this milestone covers etcd members, latency and quorum/scrape health only.
 - **Render parity omitted:** internal registry/platform monitoring only; no tenant-facing REST/GraphQL/MCP/UI contract change.
 
 ## Scheduling and boundaries

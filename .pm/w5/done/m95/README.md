@@ -26,7 +26,7 @@
 - **Facts verified 2026-09-10:** `lego/backend/internal/sandbox/{rest,service}.go` emit no Prometheus series; no `bex_sandbox_*` name exists in the backend or in `deploy/gitops/base/prometheus.yaml`; the sibling pattern is `lego/backend/internal/agentsessions/completion_metrics.go` (`bex_agent_session_provision_seconds`, registered on `metricRegistry` in `cmd/api/main.go:170`) with the `AgentSessionProvisionFailing` rule at `prometheus.yaml:~1215` and its promtool tests at `rules/alerts_test.yml:~1108-1139`.
 - **Goal linkage:** pillar 5 (E2B-compatible sandboxes) is shipped and this is its only unwatched tenant surface; ADR088's "falsifiable green" principle; ADR008 § What's next, "keep SLIs honest".
 - **Expected outcome:** a `/v1/sandboxes` regression (runtime down, capacity exhausted, image pull failing) pages within one evaluation window and is visible on the ops board next to the agent-session view, instead of being discovered by a tenant.
-- **Why now:** the alert/panel/coverage-check pattern was built two days ago in `w3/m83`, so the marginal cost is lowest now; the coverage table explicitly leaves this row unowned, which the board's own rule says should not persist.
+- **Why now:** the alert/panel/coverage-check pattern was built two days ago in `w3-routine/m83`, so the marginal cost is lowest now; the coverage table explicitly leaves this row unowned, which the board's own rule says should not persist.
 - **Render parity omitted:** no REST/GraphQL/MCP/dashboard contract changes — instrumentation, an alert rule, and an ops panel only.
 
 ## Evidence (2026-09-10)

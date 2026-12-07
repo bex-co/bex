@@ -94,7 +94,7 @@ All on production:
 
 - w4/269 (done) fixed the Try again action, and named the immutable header on the missing-chunk response without fixing it.
 - w4/526 (done) set the page and asset cache policy (`buildRouteRules`).
-- w3/m244 (QUIC idle) and w9/m60 (bundle size) are other dashboard-delivery items.
+- w3-routine/m244 (QUIC idle) and w9/m60 (bundle size) are other dashboard-delivery items.
 - `grep -rlnE "dynamically imported module|preloadError|stale chunk|max-age=31536000, immutable" .pm` finds only those and static-site items.
 - Not deploy lag: `git log a5be11e4e517..origin/main -- dashboard/server dashboard/vite.config.ts dashboard/deploy` is empty.
 

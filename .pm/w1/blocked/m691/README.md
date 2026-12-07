@@ -45,7 +45,7 @@ Total: **10 tasks, about 6h15m**.
   - The gateway already takes a complete instance id as the SSH user ([ADR035](../../../../docs/ADR035-ssh.md) step 5).
 - **Not a duplicate of:**
   - w2/m55, which built the picker with "any" as its default.
-  - w3/m528, which added the log line's SSH into instance link.
+  - w3-routine/m528, which added the log line's SSH into instance link.
   - w4/501, which gave the picker its accessible name.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** the Shell chooses, shows and remembers an instance as Render's does, and Render's own deep links to an instance work on bex.
@@ -58,7 +58,7 @@ Render's bundle was read again on 2026-11-30. Its entry chunk was still the one 
 
 - **t001:** Render also re-reads the list when the tab is shown again, at most once every 30 seconds, and has no timer. `docs/AGENTS.md` has no list of artifacts, so [shell-page.md](../../../../docs/render-artifacts/shell-page.md) is linked from ADR018's SSH row, ADR035, `dashboard-routes.md` and `dashboard-operations.md` instead.
 - **t002:** with no running instance, Render draws no picker, and its shell names no instance. bex does the same, so the server still says why, such as "wait for the current deploy to go live". "The first running instance" means the first one that a shell opens on. During a rollout, the new release's pods are `running` before the SSH gateway accepts them, and bex lists newest first. So GraphQL `serviceInstances` gained `acceptsShell`, which follows the gateway's own rule, and the SSH into instance links use it too. REST and MCP are unchanged.
-- **t003:** since this was filed, w3/m707 had pointed Render's path at `?instance=`. The path now has its own route, under the Shell route. It draws nothing itself, so the page and its open session stay mounted while the URL changes. `?instance=` moves into the path. The tab's heading and the hidden service header both depended on the exact path `/shell`, so both now cover the new one.
+- **t003:** since this was filed, w3-routine/m707 had pointed Render's path at `?instance=`. The path now has its own route, under the Shell route. It draws nothing itself, so the page and its open session stay mounted while the URL changes. `?instance=` moves into the path. The tab's heading and the hidden service header both depended on the exact path `/shell`, so both now cover the new one.
 - **t004:** asking for a ticket does not check that the instance's pod exists. The gateway checks that, and when it refused at connect it gave no reason, so the browser could not have known. It now gives `instance_gone`, only after its authorization checks and only when the ticket names an instance ([ADR035](../../../../docs/ADR035-ssh.md#sessions-across-a-deploy-w4m352)). Render announces nothing when the instance that stopped was the last in the list, so DoD 4 now says so.
 - **t005:** Render's command takes the instance from the URL, and with one instance the URL names none. DoD 5 now says so.
 - **Found by the review and fixed:** if a second instance was found gone before the first one's list read returned, Apollo answered both with the first read. The new list was never read, and the Shell fell back to a shell that named no instance. Each read now starts after the one before it, with a test that fails without the fix.

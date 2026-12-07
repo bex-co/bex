@@ -34,7 +34,7 @@ Two independent faults, one per job, which is why the workflow has never been gr
 - **`render-schema`** — `scripts/render-schema-drift.sh` exits 1 with `Render webhook vocabulary fixture is internally inconsistent: docs/render-artifacts/fixtures/render-webhook-vocabulary-2026-08-17.json`. It never reaches the upstream comparison, so the REST half of the watchdog has asserted nothing since it shipped. This is the failure mode issue #74 predicted in the abstract ("the assertion is wrong … failing regardless of the manifest") and the reason a five-week streak carried no information.
 - **`render-mcp`** — `scripts/render-mcp-drift.sh` exits 1 with `upstream ref=main added=[list_events] removed=[none]`. This half works: Render's MCP server genuinely registers a tool bex has not decided about. `list_events` appears nowhere in `docs/ADR018-render-parity.md`, `lego/backend/internal/api/mcp_parity.go`, or the pinned `render-mcp-tools.json` (22 tools, pinned `2026-08-18` at upstream commit `89c1f01b4`).
 
-bex already owns the substance `list_events` would expose — the three-source durable events feed (`w3/m7`, `w3/m16`, `w3/m19`, `w7/m66`) and owner-scoped `GET /v1/events/{eventId}` hydration (`w8-routine/m24`) — so t002 is a surface decision, not a feature build.
+bex already owns the substance `list_events` would expose — the three-source durable events feed (`w3-routine/m7`, `w3-routine/m16`, `w3-routine/m19`, `w7/m66`) and owner-scoped `GET /v1/events/{eventId}` hydration (`w8-routine/m24`) — so t002 is a surface decision, not a feature build.
 
 ## t001 result — the fixture was innocent; the script's literal was stale (2026-09-28)
 
@@ -52,7 +52,7 @@ bex already owns the substance `list_events` would expose — the three-source d
 | **`bexSupported \| length`** | **35** | **53** ❌ |
 
 So the fixture is faithful and current; the **script** was wrong. bex's advertised
-webhook vocabulary grew `35 → 42 → 53` as `w3/m82` and its siblings shipped
+webhook vocabulary grew `35 → 42 → 53` as `w3-routine/m82` and its siblings shipped
 (ADR018 records the 42 → 53 step), the fixture tracked it, and the hardcoded
 literal did not.
 

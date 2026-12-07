@@ -32,7 +32,7 @@ No REST/GraphQL/MCP/UI surface change (the outbound-webhook contract is unchange
 
 ## Source + Goal linkage
 
-- **Source:** `.pm/FUTURE-MAYBE.md` "Durable/shared state for bex-api's replica-local in-memory buckets" (w1 brainstorm round 12, 2026-07-15), whose trigger — "bex-api scales past one replica" — **fired** when w1/m52 (2026-07-18) rolled bex-api to two replicas for zero-downtime deploys (reconfirmed 2026-07-30 in the w3/m35 ship's `roll bex onto the freshly-pushed image`).
+- **Source:** `.pm/FUTURE-MAYBE.md` "Durable/shared state for bex-api's replica-local in-memory buckets" (w1 brainstorm round 12, 2026-07-15), whose trigger — "bex-api scales past one replica" — **fired** when w1/m52 (2026-07-18) rolled bex-api to two replicas for zero-downtime deploys (reconfirmed 2026-07-30 in the w3-routine/m35 ship's `roll bex onto the freshly-pushed image`).
 - **Goal linkage:** platform reliability + the control-plane source-of-truth ([docs/ADR003-control-plane.md](../../docs/ADR003-control-plane.md)). bex-api is HA; its replica-local state must not corrupt tenant-facing event delivery.
 - **Expected outcome:** zero duplicate outbound-webhook deliveries and zero duplicate failure-notice emails under two replicas and across restarts; the deploy-hook rate limit behaves identically at one or two replicas.
 - **Why now:** the trigger fired ~2 weeks ago and the bug is latent-but-live: `lego/backend/internal/webhooks/worker.go:55` records that two bex-api replicas double-deliver every event, and `worker.go:160`'s `emittedAt` map re-emails on restart / double-emails on the second replica. This is a tenant-facing correctness defect, not a hypothetical.

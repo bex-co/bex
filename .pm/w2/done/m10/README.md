@@ -28,4 +28,4 @@ An agent can cancel a building deploy (build Job terminated, deploy record reads
 - **Goal linkage:** pillar 1 (Render deploy-surface parity) + pillars 3/4 — an agent that can watch a deploy converge must also be able to abort or undo it.
 - **Expected outcome:** the Deploys matrix section is fully ✅/—; "roll back the bad deploy" becomes one MCP call.
 - **Why now:** the deploys schema is fresh (m5, 3 days old) — extending it with a rollback target is a cheap migration now and a backfill problem later; every deploy recorded without target data is un-rollback-able forever.
-- **Render parity closing task: included** — REST/GraphQL/MCP surface change. Dashboard deploy list (with Rollback/Cancel buttons) is deliberately out — no Deploys tab exists yet; filed as `w5/007` alongside the w3/m7 Events tab.
+- **Render parity closing task: included** — REST/GraphQL/MCP surface change. Dashboard deploy list (with Rollback/Cancel buttons) is deliberately out — no Deploys tab exists yet; filed as `w5/007` alongside the w3-routine/m7 Events tab.

@@ -43,7 +43,7 @@
 - **No repository evidence authorizes a bex `/loopx` worker to push to the adapter's `main` or to publish it.**
   - The adapter's `.agents/skills/release/SKILL.md` says: "A request only to edit this skill or ship code does not authorize publication."
   - The adapter's own `.agents/skills/loopx/SKILL.md` ships to its `main`, but says: "This skill does not authorize package publication, deployment or paid-provider runs."
-  - Each earlier adapter release that its board records was approved by the user for that release. 0.8.0 and 0.9.0 both say "User approved … on 2026-10-08" (adapter `.pm/w3/done/m3/done/t003.md`, `.pm/w3/done/m5/done/t003.md`).
+  - Each earlier adapter release that its board records was approved by the user for that release. 0.8.0 and 0.9.0 both say "User approved … on 2026-10-08" (adapter `.pm/w3-routine/done/m3/done/t003.md`, `.pm/w3-routine/done/m5/done/t003.md`).
   - No commit in the adapter's history came from a bex worker, and nothing on the bex board records one.
 - **Nothing is implementable in bex first.** t005 pins t004's release and negotiates the capability that t001 names. t006–t011 depend on t005.
 - **Gate:** the user authorizes either path below. Run `/unblock w6` to record the decision.

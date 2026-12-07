@@ -70,7 +70,7 @@ Filed from a continuous `/qa-find-bugs-cli` sweep for w7 on 2026-09-14 UTC. Live
 - `repo.go:298-324`: `connect()` sends `ConnectSandboxRunWithResponse(ctx, id, "stream", {OwnerId}, {command})`. The generated path is `pkg/client/client_gen.go:20227`, `POST /sandboxes/{id}/runs/{operation}/token`. It requires `JSON201` of type `SandboxConnectResponse` (`pkg/client/sandboxes/sandboxes_gen.go:310`): `{executionId, expiresAt, method, token, uri}`. A 201 without that body is its own error: `connect sandbox: success response missing connect token`.
 - The client then sends `{"command":…}` with `conn.Method` to `conn.Uri`. Headers: `Authorization: Bearer <conn.Token>`, `Content-Type: application/json`, `Accept: text/event-stream`. It requires 200 and parses SSE. Any other status goes through `errFromStreamResponse`: 401/403 become sentinels, otherwise `received response code N: <message>`.
 - The handshake is also in the v2.24.0 (`fe8a618`) and v2.26.0 (`6c0f561`) module caches. v2.21.0 (`d8fd7c2`) used single-step `ExecSandboxSync`. So `ea sandbox exec` has been broken for launcher users since the w2/m79 pin bump (2026-08-19). The v2.26/v2.27 re-baselines were help-graded only and did not catch it.
-- bex registers only `POST /v1/sandboxes/{id}/exec` (`lego/backend/internal/sandbox/rest.go:97`), plus create/list/get/terminate/pause/resume. Nothing under `runs/` exists in `lego/`, `deploy/`, or `infra/`, and `internal/api/scope_matrix_ops.go:693` lists only `/exec`. `w3/m33/t002` designed exactly this endpoint and was **DEFERRED** (`.pm/w3/done/m33/README.md:10,21`) because v2.21.0 did not use it.
+- bex registers only `POST /v1/sandboxes/{id}/exec` (`lego/backend/internal/sandbox/rest.go:97`), plus create/list/get/terminate/pause/resume. Nothing under `runs/` exists in `lego/`, `deploy/`, or `infra/`, and `internal/api/scope_matrix_ops.go:693` lists only `/exec`. `w3-routine/m33/t002` designed exactly this endpoint and was **DEFERRED** (`.pm/w3-routine/done/m33/README.md:10,21`) because v2.21.0 did not use it.
 
 **Defect B (major, predates the pin bump): the exit and error payloads do not match the consumer.**
 
@@ -78,7 +78,7 @@ Filed from a continuous `/qa-find-bugs-cli` sweep for w7 on 2026-09-14 UTC. Live
 - The bex gateway emits `exitEvent{ExitCode int "json:\"exitCode\""}` and `errorEvent{Error string "json:\"error\""; Code string "json:\"code\""}` (`lego/backend/internal/sshgateway/sandboxsse/sandboxsse.go:257-263`). Its comment at `:250-253` claims to mirror the CLI exactly, which is false.
 - A non-zero remote exit decodes as `0`. `cmd/sandboxexec.go:106-114` `exitSandboxExec` then returns nil, so **a failing sandbox command reports success**.
 - An error event decodes as `status 0` with an empty message, printed as `sandbox exec stream error status 0: `.
-- m33's live acceptance (`.pm/w3/done/m33/done/t005.md:40`) only ran exit-0 commands (`echo`, `uname -r`), which hid this. The backend tests pin the wrong key: `sandboxsse_test.go:111-115`, and `sandbox/exec_test.go:72,89,138,209,241,306`.
+- m33's live acceptance (`.pm/w3-routine/done/m33/done/t005.md:40`) only ran exit-0 commands (`echo`, `uname -r`), which hid this. The backend tests pin the wrong key: `sandboxsse_test.go:111-115`, and `sandbox/exec_test.go:72,89,138,209,241,306`.
 
 ## Shipped 2026-09-15 (t002–t009)
 
@@ -91,7 +91,7 @@ Filed from a continuous `/qa-find-bugs-cli` sweep for w7 on 2026-09-14 UTC. Live
 
 ## Source + Goal linkage
 
-- **Source:** continuous `/qa-find-bugs-cli` for w7, 2026-09-14 (sweep 2, static research while live auth was blocked). Checkout `0442e9063`; launcher build `bex vdev-34d0fa153` (Render v2.27.0). Deduped against open and done `.pm/` across all workstreams, w4 included: no open item covers the `runs/{operation}/token` handshake, `exit_code`, or the error-event shape. `w3/m33` (done) is the original exec work whose deferred t002 this revives.
+- **Source:** continuous `/qa-find-bugs-cli` for w7, 2026-09-14 (sweep 2, static research while live auth was blocked). Checkout `0442e9063`; launcher build `bex vdev-34d0fa153` (Render v2.27.0). Deduped against open and done `.pm/` across all workstreams, w4 included: no open item covers the `runs/{operation}/token` handshake, `exit_code`, or the error-event shape. `w3-routine/m33` (done) is the original exec work whose deferred t002 this revives.
 - **Goal linkage:** Render-CLI compatibility of the imported launcher (ADR006, ADR018, `docs/bex-cli.md`) and pillar-5 sandboxes, reopened 2026-07-27 ([ADR042](../../../docs/ADR042-sandbox-cluster-substrate.md), [ADR014](../../../docs/ADR014-sandboxes.md)). The ledger grades `ea sandbox exec` as `[x]`.
 - **Expected outcome:** the only CLI path to run a command in a bex sandbox works with the shipped launcher, and scripts and agents can trust its exit status.
 - **Why now:** the launcher is distributed (install script, Homebrew tap) with this pin, so every current user hits Defect A. Defect B silently turns failures into successes for anything that gates on exit status. Both are cheap to prove once auth is available, and the ledger currently certifies the broken behavior.

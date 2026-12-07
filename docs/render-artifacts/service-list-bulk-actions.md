@@ -81,9 +81,9 @@ The 2025-08-27 changelog entry ("Suspend and resume services in bulk from the Re
 - Move is disabled for a role without `can_create` (a Viewer), with the role's reason, as Render disables it without `moveResource`. bex-api refuses that role's placement write.
 - The toolbar offers Resume and Suspend under Render's rules: when they show, the kinds they act on, the modals' copy, Render's typed phrase on Suspend, one call per resource with 10 at a time, per-row states and Retry, and **This action is limited to admins.** for a non-Admin in a protected environment.
 - What bex builds differently is recorded in [ADR018](../ADR018-render-parity.md)'s Suspend / Resume row.
-- Since w3/m681 the toolbar also offers **Generate Blueprint** after Move, as Render's bar does, while a resource it can export is selected (a sandbox group alone is not one), disabled with the role's reason without `can_create`. It opens the Create Blueprint page with the selection ([blueprint-pages.md § Create Blueprint](blueprint-pages.md#create-blueprint-w3m681)); each service, Postgres and Key Value row's menu offers it for that resource.
+- Since w3-routine/m681 the toolbar also offers **Generate Blueprint** after Move, as Render's bar does, while a resource it can export is selected (a sandbox group alone is not one), disabled with the role's reason without `can_create`. It opens the Create Blueprint page with the selection ([blueprint-pages.md § Create Blueprint](blueprint-pages.md#create-blueprint-w3-routinem681)); each service, Postgres and Key Value row's menu offers it for that resource.
 
-## Resource table, row menu and Env Groups table (w3/m721)
+## Resource table, row menu and Env Groups table (w3-routine/m721)
 
 Read 2026-11-29 without sign-in from Render's public dashboard bundle (`https://dashboard.render.com/` → `assets/index-D5V4ZgbE.js`, `assets/submit-Dltz6kNl.js`, `assets/DataTable-DNu53DH5.js`, `assets/resource-table-utils-RZQuZlK4.js`, `assets/page-templates-TTlbtDSy.js`, `assets/localStorage-BZvcZ8QJ.js`, `assets/ServicesForUserList-B_bH_OQM.js`, `assets/Project-C36VVmJD.js`, and `assets/EnvGroupsForUser-CaQ_RAkR.js`). Find the code by `ServicesTable` (`eL`), the row menu (`yxe`), `EnvGroupsTable` (`JI`), `render-services-table-sort-options`, and `render-env-group-table-sort-options`.
 
@@ -151,7 +151,7 @@ Used on `/env-groups`, Blueprint Resources, and project environments (`hiddenCol
 - **Conditional count columns:** **Env Vars** is omitted whenever every listed group has 0 env vars (`envVarKeys.length === 0`); **Secret Files** is omitted whenever every listed group has 0 secret files (`secretFileNames.length === 0`).
 - **Sorting:** All visible columns are sortable (`name`, `environment`, `varKeys`, `fileKeys`, `updatedAt`), defaulting to `updatedAt` `descending`, persisted in `localStorage` (`render-env-group-table-sort-options` in Render; `bex-env-group-table-sort-options` in bex).
 
-## What bex has since w3/m721
+## What bex has since w3-routine/m721
 
 - Overview (`/`), every project environment (`/project/<id>`), and every Blueprint's Resources page (`/blueprints/<id>/resources`) share one `ResourceTable` layout matching Render's `ServicesTable` (`eL`): select checkbox, leading resource type icon with localized tooltip (`role="img"` + `aria-label`), **Service Name** with inline `Default` (default Sandbox Group) and linked **Blueprint** badge (linking to `/blueprints/<id>` whenever `blueprintId` is present; shows the compact icon pill below 640 px and icon + `Blueprint` label from 640 px), **Status**, **Runtime** rounded pill (`PostgreSQL <major>`, `Valkey <major>`, `Static`, runtime label, or `—`), **Region**, **Updated**, and row **Actions**.
 - GraphQL `Services`, `Databases`, `PostgresAdminApps`, and `KeyValues` list queries select `blueprintId`, matching REST and MCP without backend schema changes (`EnvGroup` has no `blueprintId` field in bex's schema yet).

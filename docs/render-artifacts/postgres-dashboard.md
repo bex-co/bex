@@ -1,8 +1,8 @@
 # Render Postgres dashboard: sidebar, routes and pages
 
-Read 2026-11-25 for w3/m641 from Render's public dashboard bundle, without sign-in. Not walked signed in: the bundle is the evidence, as it was for w3/m555 and w3/m556.
+Read 2026-11-25 for w3-routine/m641 from Render's public dashboard bundle, without sign-in. Not walked signed in: the bundle is the evidence, as it was for w3-routine/m555 and w3-routine/m556.
 
-**Evidence.** `https://dashboard.render.com/` loads `assets/index-BPMVVQol.js` (sha256 `4eb3557f6970…`), which holds the Postgres layout, its route table and most of its pages. Its imports `AsyncComponents-iAj2RoG_.js` (`40cc59e5dee5…`), `DatabaseMetrics-BTF8-Jmy.js` (`7b9afc7cb5a3…`) and `VersionUpgrade-DGn9cPAO.js` (`e108aafc2e6d…`) hold the Metrics and version-upgrade pages. The hashes change with every Render deploy, so find the layout by its title map, the frozen object holding `"/recovery":"Recovery"`, as [metrics-page.md § Status-code label](metrics-page.md#status-code-label-w3080-2026-11-20) describes the method.
+**Evidence.** `https://dashboard.render.com/` loads `assets/index-BPMVVQol.js` (sha256 `4eb3557f6970…`), which holds the Postgres layout, its route table and most of its pages. Its imports `AsyncComponents-iAj2RoG_.js` (`40cc59e5dee5…`), `DatabaseMetrics-BTF8-Jmy.js` (`7b9afc7cb5a3…`) and `VersionUpgrade-DGn9cPAO.js` (`e108aafc2e6d…`) hold the Metrics and version-upgrade pages. The hashes change with every Render deploy, so find the layout by its title map, the frozen object holding `"/recovery":"Recovery"`, as [metrics-page.md § Status-code label](metrics-page.md#status-code-label-w3-routine080-2026-11-20) describes the method.
 
 ## Title map
 
@@ -54,7 +54,7 @@ Each page's cards, in Render's order:
 
 **The two open points, settled.** Read Replicas render on Info, as a field of the General card. High Availability's controls render on Plan, as its last card.
 
-## Page map (bex, w3/m641)
+## Page map (bex, w3-routine/m641)
 
 Each card of bex's former single Postgres page goes to the page whose Render counterpart holds it:
 
@@ -70,26 +70,26 @@ Each card of bex's former single Postgres page goes to the page whose Render cou
 | Plan (`#plan`) with its Storage row | Plan | Compute, Storage |
 | Disk autoscaling (was in the Metrics card's disk header) | Plan, a row under Storage | Storage Autoscaling |
 | High availability (`#high-availability`): the switch and failover | Plan | High Availability |
-| Read replicas (in High availability until [w3/116](../../.pm/w3/done/116.md)) | Info, the Details card's last field | General's Read Replicas |
+| Read replicas (in High availability until [w3-routine/116](../../.pm/w3-routine/done/116.md)) | Info, the Details card's last field | General's Read Replicas |
 | Apps (`#apps`) | Apps | Apps |
 | Recovery (`#recovery`) | Recovery | Point-in-Time Recovery, Export |
 
-## What bex does (w3/m641)
+## What bex does (w3-routine/m641)
 
 - A Postgres database's pages swap the workspace nav for this sidebar: the back link (Dashboard), the name, Info / Monitor: Logs, Metrics / Manage: Plan, Apps, Recovery. A Viewer or a Billing member (denied `can_view_logs`) gets no Logs, a Billing member (denied `can_view_activity`) no Metrics, and an emptied group goes.
 - `/databases/<id>` and `/databases/<id>/info` show Info; `/logs`, `/metrics`, `/plan`, `/apps` and `/recovery` show their pages, each with its sidebar label as its heading and a document title led by it ("Recovery ・ orders ・ Database ・ bex Dashboard"). Render's `/d/<id>/<page>` reaches them through the `/d/` alias, query and hash kept.
 - `/upgrade` lands on `/plan`, `/high-availability-upgrade` on `/plan#high-availability`, `/metrics/<period>` on `/metrics`, and `/version-upgrade`, `/sharing` and any other sub-path on Info.
 - The old single page's links land on their page: `?tab=logs` on `/logs` with its range and filter keys, and each anchor of a card that left Info on that card's page, the hash kept.
-- A database's read replicas, with Add read replica and each replica's Remove, are the Details card's last field on Info, under its facts, as Render's General card ends with Read Replicas ([w3/116](../../.pm/w3/done/116.md), 2026-11-27). Plan's High Availability card holds only the switch and failover.
-- Logs and Metrics draw no database header, as Render's do ([w3/117](../../.pm/w3/done/117.md), 2026-11-27): each opens on its heading, then the log viewer's toolbar or the charts, and so does its loading frame. Render's Postgres layout passes `hideResourceHeader` on those two pages (`index-D5V4ZgbE.js`, through the fluid-layout hook of `CronJob-DioyV2Vf.js`), and a signed-in, read-only walk on 2026-11-25 confirmed it: Info draws the header, Logs (at 1440 and 390) and Metrics (at 1440) do not ([w3/106](../../.pm/w3/done/106.md)). The sidebar and the breadcrumb still name the database there. The clone banner stays above every page, Logs and Metrics included, since Render draws it in the layout's body, not under its header. Every other page keeps the header.
+- A database's read replicas, with Add read replica and each replica's Remove, are the Details card's last field on Info, under its facts, as Render's General card ends with Read Replicas ([w3-routine/116](../../.pm/w3-routine/done/116.md), 2026-11-27). Plan's High Availability card holds only the switch and failover.
+- Logs and Metrics draw no database header, as Render's do ([w3-routine/117](../../.pm/w3-routine/done/117.md), 2026-11-27): each opens on its heading, then the log viewer's toolbar or the charts, and so does its loading frame. Render's Postgres layout passes `hideResourceHeader` on those two pages (`index-D5V4ZgbE.js`, through the fluid-layout hook of `CronJob-DioyV2Vf.js`), and a signed-in, read-only walk on 2026-11-25 confirmed it: Info draws the header, Logs (at 1440 and 390) and Metrics (at 1440) do not ([w3-routine/106](../../.pm/w3-routine/done/106.md)). The sidebar and the breadcrumb still name the database there. The clone banner stays above every page, Logs and Metrics included, since Render draws it in the layout's body, not under its header. Every other page keeps the header.
 
 ## Still apart
 
-- A Key Value instance keeps its single page ([w3/115](../../.pm/w3/done/115.md), promoted to w3/m649).
+- A Key Value instance keeps its single page ([w3-routine/115](../../.pm/w3-routine/done/115.md), promoted to w3-routine/m649).
 - Render's document title has no page name; bex's names the page first, as its service tabs do.
 - Render's Sharing page (legacy, flagged) and its log stream override (a [`DO_NOT_DO.md`](../../.pm/DO_NOT_DO.md) non-goal) have no bex counterpart.
 
-## Almost-full warning (w3/m656)
+## Almost-full warning (w3-routine/m656)
 
 Read 2026-11-25 from Render's public dashboard bundle, without sign-in: `index-D5V4ZgbE.js` (sha256 `8d15889ace2d…`) holds the rule and the banner, `database-BZ7Tvd7O.js` (`a0a69cc0775a…`) the query, and three of its imports the helpers: `urls-ubVUii_6.js` (`830179d15f15…`) the plan URL, `IntercomHandler-CwplQFZP.js` (`3ad80ad016f2…`) the support link and `plans-wgP2-MCL.js` (`852fd70ad525…`) the custom-plan test. Find the rule by `storageUsedPercent` beside `1073741824`.
 
@@ -106,7 +106,7 @@ Read 2026-11-25 from Render's public dashboard bundle, without sign-in: `index-D
 - **Look and placement.** An inline warning. Info draws it after the clone and expiry banners, above the title "Info"; a primary's Plan draws it first, above Compute; Recovery draws it under Point-in-Time Recovery, above Export.
 - **Beside it.** Recovery's Create export is disabled when `Number(storageUsed) > 1099511627776`: "Exports are disabled for databases exceeding 1TB disk used."
 
-### What bex does (w3/m656)
+### What bex does (w3-routine/m656)
 
 - GraphQL's `Database` carries the three fields: `storageTotal` and `storageUsed` as decimal strings, `storageUsedPercent` as a Float. REST and MCP do not carry them, since Render's public `postgres` objects (`diskSizeGB`, `diskAutoscalingEnabled`) and its MCP have no usage field.
 - `storageTotal` is the database's logical size, `diskSizeGB` × 2^30 bytes, which is the capacity its Metrics page draws (w4/m91). `storageUsed` is the fullest instance volume's newest `kubelet_volume_stats_used_bytes` sample in the last ten minutes, from the series the Metrics page's disk graph reads: the primary's, the HA standby's and each read replica's volume, since each holds a full copy. `storageUsedPercent` is used over total.
@@ -115,14 +115,14 @@ Read 2026-11-25 from Render's public dashboard bundle, without sign-in: `index-D
 - The dashboard reads the three in a query of their own (`DatabaseStorage`), so a database page never waits on the usage read. The warning appears once they answer and Render's rule holds.
 - The endings: a plan whose storage is fixed (Free) gets "upgrade to a compute plan with more storage", linking `/databases/<id>/plan`. Storage already at its plan's maximum, which no plan grows further, gets "contact support to create a custom compute plan" as plain text. Any other database gets "increase its storage", linking `/databases/<id>/plan#storage`, the Plan page's Storage row. Render's `/d/<id>/plan#storage` lands there through the `/d/` alias, and so does `/databases/<id>#storage`.
 - Placement: above Info's and Plan's headings, and on Recovery under its heading, above its one card. bex's Recovery card holds both point-in-time recovery and exports, so the warning cannot sit between them.
-- Recovery's Create export reads the same `DatabaseStorage` query and disables the button when `Number(storageUsed) > 1099511627776` (1 TiB) with Render's tooltip ("Exports are disabled for databases exceeding 1TB disk used.") in all eight languages ([w3/130](../../.pm/w3/done/130.md)); null or smaller usage leaves it enabled. Render's REST `POST /postgres/{postgresId}/export` OpenAPI (`create-postgres-export`) and Postgres backup docs specify no 1 TB limit, so the dashboard rule is the whole parity.
+- Recovery's Create export reads the same `DatabaseStorage` query and disables the button when `Number(storageUsed) > 1099511627776` (1 TiB) with Render's tooltip ("Exports are disabled for databases exceeding 1TB disk used.") in all eight languages ([w3-routine/130](../../.pm/w3-routine/done/130.md)); null or smaller usage leaves it enabled. Render's REST `POST /postgres/{postgresId}/export` OpenAPI (`create-postgres-export`) and Postgres backup docs specify no 1 TB limit, so the dashboard rule is the whole parity.
 
 ### Still apart
 
 - Render's "update your custom compute plan": bex has no custom plans.
 - Render's "contact support" opens its chat; bex's is text, as bex has no support channel to link.
 
-## Plan review (w3/m674)
+## Plan review (w3-routine/m674)
 
 Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D5V4ZgbE.js` (sha256 `8d15889ace2d…`) holds the review component and the three pages that open it, `PlanPickerAddOns__Repricing-qgrymlMa.js` (`c8f0ec934566…`) the add-on price ratios, and `PlanSpec-DBr3UJW1.js` (`c0767418c043…`) the price format. Find the component by "Review your compute and storage selections." and its arithmetic by `billedInstances`.
 
@@ -131,9 +131,9 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 - **Storage change** (the Storage section, Save): lead "Review your storage selection."; the same lines priced at the new size, Compute plan without Edit, Storage with Edit "Edit storage" back to the field; button **Update storage**; no warning.
 - **Arithmetic** (`WP`): billed instances = 1 + (HA ? 1 : 0) + replicas. The HA line is ⌊plan price × the HA ratio⌋, 1 in that chunk; replicas are count × plan price; storage is GB × the storage ratio ($0.30 per GB) × billed instances; the total is their sum. Prices print as `$<amount> / month`, with two decimals only when the amount has cents.
 
-### What bex does (w3/m674)
+### What bex does (w3-routine/m674)
 
-- `ReviewChangesDialog` (`dashboard/src/common/components/review-changes-dialog.tsx`) draws Render's component on the dashboard's `ConfirmDialog`. A Postgres plan change, a Postgres storage change, a Key Value plan change, and a service or cron job compute plan change (w3/132) open it in place of the old confirm and the old direct Save. A service running multiple fixed paid instances lists **Additional instances** and multiplies Total by every running instance, while an autoscaled or Free service lists Compute plan alone; a cron job lists Compute plan alone priced per minute, and neither shows a warning. A failed change shows its error in the dialog and keeps it open.
+- `ReviewChangesDialog` (`dashboard/src/common/components/review-changes-dialog.tsx`) draws Render's component on the dashboard's `ConfirmDialog`. A Postgres plan change, a Postgres storage change, a Key Value plan change, and a service or cron job compute plan change (w3-routine/132) open it in place of the old confirm and the old direct Save. A service running multiple fixed paid instances lists **Additional instances** and multiplies Total by every running instance, while an autoscaled or Free service lists Compute plan alone; a cron job lists Compute plan alone priced per minute, and neither shows a warning. A failed change shows its error in the dialog and keeps it open.
 - Every price comes from bex-api's price sheet through the plan catalogue: `monthlyUsd` for Compute plan, and `storageMonthlyUsdPerGB`, added to GraphQL's `DatabaseInstanceType` for this, for Storage ($0.21, ADR030; "0.00" for Free's included storage). An HA standby is priced like the primary because it meters like one (ADR030), and each read replica's instance and volume meter like the primary's (ADR009), which is Render's arithmetic at bex's prices. `dashboard/src/features/databases/lib/plan-review.ts` computes the lines in whole cents, so they add up to the total they show.
 - A compute change's Storage line is the size the change leaves: the larger of the database's storage and the new plan's floor (`EffectiveStorageGB`), so moving from a 5 GB plan to a 10 GB one prices 10 GB. Like every other bex storage estimate, it prices the provisioned size while bex meters used bytes (ADR030).
 - Render's copy, buttons, warnings and Edit targets, in all eight languages. Cancel on the storage review returns to the size field with the size kept, as Render's does.
@@ -143,7 +143,7 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 - Render's prices print as `$55 / month`; bex's as `$55.00/month`, as its plan cards do.
 - Render shows the plan picker read-only until Edit; bex's picker is always open, with its own Cancel and Save.
 
-## Header (w3/m675)
+## Header (w3-routine/m675)
 
 Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D5V4ZgbE.js` (sha256 `8d15889ace2d…`) holds the Postgres and Key Value layouts' header props and the Connect menu, `page-templates-TTlbtDSy.js` (`9e445c27098e…`) the resource header every resource page shares, `CronJob-DioyV2Vf.js` (`24992a6b22d2…`) the tabbed dropdown and its sections, `CodeSnippet-OVIRl2YL.js` (`0b982ada9d15…`) the value row, and `freeTierPlans-PE7Ufc9i.js` (`bdeec4934132…`) the Free-plan test. Find the Connect menu by "External traffic not allowed" beside "PSQL Command", and the header by `badge-link-upgrade-instance-path`.
 
@@ -159,12 +159,12 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
   - A member without `viewDatabaseConnectionInfo` gets the button disabled, with the permission's message in a tooltip.
 - **Suspended.** The header does not change: View docs and Connect stay, and the suspension notice is a banner under it.
 
-### What bex does (w3/m675, w3/133)
+### What bex does (w3-routine/m675, w3-routine/133)
 
-- Info, Plan, Apps and Recovery have the header (`DatastoreHeader`, `dashboard/src/common/components/datastore-header.tsx`): the `POSTGRESQL` eyebrow with the database icon, then one row with the name, the plan badge (plus "Upgrade your instance" with a forward arrow on a Free plan, linking `/databases/<id>/plan`), and View docs and Connect at the row's end, then the **Service ID** row (`dpg-…`) with its copy button — and no status badge (status lives in Info's Details card). At 390 the actions wrap under the name. Logs and Metrics have none, as on Render (w3/117).
+- Info, Plan, Apps and Recovery have the header (`DatastoreHeader`, `dashboard/src/common/components/datastore-header.tsx`): the `POSTGRESQL` eyebrow with the database icon, then one row with the name, the plan badge (plus "Upgrade your instance" with a forward arrow on a Free plan, linking `/databases/<id>/plan`), and View docs and Connect at the row's end, then the **Service ID** row (`dpg-…`) with its copy button — and no status badge (status lives in Info's Details card). At 390 the actions wrap under the name. Logs and Metrics have none, as on Render (w3-routine/117).
 - The plan badge shows the plan's catalogue name and opens `/databases/<id>/plan`. View docs opens https://bex.co/docs/platform/postgres in a new tab.
 - Connect (`dashboard/src/common/components/datastore-connect-menu.tsx`) has Render's two tabs, titles and lines, with bex's name where Render names itself. Its links go to bex's docs and CLI page. The command is `bex psql <id>`, the CLI's Render-compatible `psql` command.
-- The external endpoint admits traffic once the database is public, bex's counterpart of a non-empty allow list. Until then the External tab shows Render's note, linking Info's Access control card (`#access-control`), which holds the IP rules. Render's `/databases/<id>/info#networking` hash is aliased to `#access-control` (`DATABASE_HASH_ALIASES`, w3/133).
+- The external endpoint admits traffic once the database is public, bex's counterpart of a non-empty allow list. Until then the External tab shows Render's note, linking Info's Access control card (`#access-control`), which holds the IP rules. Render's `/databases/<id>/info#networking` hash is aliased to `#access-control` (`DATABASE_HASH_ALIASES`, w3-routine/133).
 - Opening the menu reads the URLs with the Info card's `databaseConnectionInfo` query, every time it opens. Closing it drops them. A failed read shows Render's retry on each value.
 - A member who cannot reveal secrets (`can_view_sensitive`, or an Admin-only verb in a protected environment) gets Connect disabled, with the reason the Info card's Reveal gives.
 - The header has no kebab. Suspend, Resume, Restart and Delete stay in Info's danger zone, and the list rows keep their menu.
@@ -175,7 +175,7 @@ Read 2026-11-26 from Render's public dashboard bundle, without sign-in: `index-D
 - Render reads the values once per page and keeps them. bex reads them each time Connect opens and drops them when it closes, as its Info card's Reveal does.
 - Render's network note says "Networking section"; bex names its own card, "Access control section".
 
-## New Postgres form: the version picker (w3/m748)
+## New Postgres form: the version picker (w3-routine/m748)
 
 Read 2026-12-03 from Render's public dashboard bundle, without signing in: `NewDatabase-BzpwgafQ.js` (sha256 `ff06ed5aafb1…`) and the operations in `database-DTOyNJ9G.js` (`1744b660bd52…`). Chunk names change with every deploy, so find the form by its `PostgreSQL Version` label.
 
@@ -183,13 +183,13 @@ Read 2026-12-03 from Render's public dashboard bundle, without signing in: `NewD
 - **The picker.** A select labelled "PostgreSQL Version" with one option per returned version, titled with the bare number. It preselects the version marked `default` (the first one when none is), and there is no separate "default" or "latest" entry, so the form always sends the version it shows.
 - **Warnings.** Under the select, a warning notice lists the selected version's `warnings`, as bullets when there are several. The strings come from the API, so what Render shows for 19, if anything, is not in the bundle. Its changelog and docs recommend 18 "for sensitive workloads until PostgreSQL 19's first minor release is published upstream and applied by Render".
 
-### What bex does (w3/m748)
+### What bex does (w3-routine/m748)
 
 - The picker lists 19, 18, 17, 16, 15, 14 and 13 as "PostgreSQL {n}" with 18 preselected, and the form sends the version shown. Its earlier "Default (latest)" entry, which sent no version, is gone: with 19 offered it would have named the wrong major.
 - The list is the dashboard's own (`features/databases/lib/versions.ts`), held to the CRD's enum and the API's default major by `versions.test.ts`; bex-api has no `databasesMajorVersionsForNewInstance`.
 
 ### Still apart
 
-- Render's per-version warnings. bex shows none for 19, because Render's wording is served by its API and was not read (`w3/186`).
+- Render's per-version warnings. bex shows none for 19, because Render's wording is served by its API and was not read (`w3-routine/186`).
 - Render titles an option with the bare number; bex writes "PostgreSQL {n}".
 - Versions 11 and 12, which Render offers a workspace that already runs one, are not offered on bex.

@@ -66,6 +66,6 @@ dependency (`docs/ADR006-bex-api.md`, `docs/ADR010-observability.md`). Documente
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm for w5 to work on dashboard` (2026-07-06) + user directive "all apis and uis should be consistent with render.com". Backend live per `docs/ADR010-observability.md` / `docs/ADR006-bex-api.md`: GraphQL `logs(...)` + REST `GET /v1/logs` and SSE `GET /v1/logs/subscribe` (Render logs-API compatible; bex sources application logs only).
-- **Goal linkage:** `docs/ADR008-vision.md` dashboard pillar + `GOAL.md` #2 (obs) — logs are the other half of Render-parity observability alongside metrics (shipped w3/m3); pillar-1 API-first (logs already exposed via REST/GraphQL/MCP).
+- **Goal linkage:** `docs/ADR008-vision.md` dashboard pillar + `GOAL.md` #2 (obs) — logs are the other half of Render-parity observability alongside metrics (shipped w3-routine/m3); pillar-1 API-first (logs already exposed via REST/GraphQL/MCP).
 - **Expected outcome:** operators tail their App's logs in the dashboard, Render-style, without `kubectl` — completing the metrics + logs obs pair.
 - **Why now:** the tab shell lands in m5, so logs slots in as a tab rather than a bare route; SSE live-tail is the one genuinely new client capability (a stream, not another Apollo query), worth isolating in its own milestone so its integration risk doesn't leak into the simpler query pages.

@@ -4,7 +4,7 @@
 
 ## Context
 
-Render added seven sandbox-group credential operations to its Public OpenAPI specification in round-7 drift (2026-11-13, `w3/m367`) and exposed `render sandbox-groups credentials {list,create,get,update,delete,versions,restore}` in `render-oss/cli` v2.36:
+Render added seven sandbox-group credential operations to its Public OpenAPI specification in round-7 drift (2026-11-13, `w3-routine/m367`) and exposed `render sandbox-groups credentials {list,create,get,update,delete,versions,restore}` in `render-oss/cli` v2.36:
 
 - `GET /v1/sandbox-groups/{sandboxGroupId}/credentials` (`list-sandbox-group-credentials`)
 - `POST /v1/sandbox-groups/{sandboxGroupId}/credentials` (`create-sandbox-group-credential`)

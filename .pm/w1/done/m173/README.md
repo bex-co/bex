@@ -9,7 +9,7 @@
 | t001 | Diagnose why the canary never slept (2026-10-07 → 10-15) — **DONE**                                       | 45m | —          |
 | t002 | Local clusters sign their own certificates: no ACME, so no self-check traffic against production — **DONE** | 30m | t001       |
 | t003 | Guard: `gitops-validate.sh` fails if the local render carries an ACME ClusterIssuer — **DONE**             | 20m | t002       |
-| t004 | Canary stage 4 names the never-slept cause; FUTURE-MAYBE w3/040 records the finding — **DONE**             | 20m | t003       |
+| t004 | Canary stage 4 names the never-slept cause; FUTURE-MAYBE w3-routine/040 records the finding — **DONE**             | 20m | t003       |
 | t005 | Production: the canary sleeps between requests; three green canary runs; issue #87 closed — **DONE**                 | 30m | t004       |
 | t009 | Canary stage 4 requires this run's own service_woken after a wake — **DONE** | 30m | t004 |
 | t006 | Simplify — **DONE**                                                                                                 | 15m | t005       |
@@ -39,4 +39,4 @@
 - **Expected outcome:** the canary sleeps and alarms correctly; no developer machine can keep a production service awake or poll production hosts through cert-manager.
 - **Why now:** the leak recurs every time the local cluster runs (it did again today), and a canary red for the wrong reason hides real failures.
 - **Render parity omitted:** no REST/GraphQL/MCP/UI change; this is local GitOps configuration and a probe script.
-- **Related:** `.pm/FUTURE-MAYBE.md` w3/040 (unexplained canary wakes) gains this as a confirmed traffic source. `w4/blocked/m164` and `w1/blocked/124` are unrelated to the cause.
+- **Related:** `.pm/FUTURE-MAYBE.md` w3-routine/040 (unexplained canary wakes) gains this as a confirmed traffic source. `w4/blocked/m164` and `w1/blocked/124` are unrelated to the cause.

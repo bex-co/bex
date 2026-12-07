@@ -1,6 +1,6 @@
 # w10 · m375 — Auto-deploy reads what will actually happen, as on Render
 
-**Worker:** worker10 **Goal:** a service or Blueprint whose repo cannot deliver pushes to bex is never stored or shown as auto-deploying, an explicit request to turn it on is refused with the reason and the way out, and the Deploys page's auto-deploy-off banner (w3/064) tells such a service that deploys are manual. **Status:** blocked (t001, t003, t005–t008 done 2026-11-14; t002 and t004 wait on the user's decision in § Findings; t009 also waits for the production deploy)
+**Worker:** worker10 **Goal:** a service or Blueprint whose repo cannot deliver pushes to bex is never stored or shown as auto-deploying, an explicit request to turn it on is refused with the reason and the way out, and the Deploys page's auto-deploy-off banner (w3-routine/064) tells such a service that deploys are manual. **Status:** blocked (t001, t003, t005–t008 done 2026-11-14; t002 and t004 wait on the user's decision in § Findings; t009 also waits for the production deploy)
 
 ## Tasks (in order)
 
@@ -25,17 +25,17 @@ On production, after the deploy that carries this milestone, as the QA user in `
 1. `POST /v1/services` for a public repo the workspace's GitHub App does not cover returns `autoDeploy: "no"`; `PATCH {"autoDeploy":"yes"}` returns 400 naming the reason on REST, and GraphQL `setAutoDeploy` and MCP `update_service` refuse alike.
 2. A rollback on that service records no `auto_deploy_disabled` and its dialog promises no auto-deploy change.
 3. A Blueprint preview for such a repo shows the manual-sync copy and the created Blueprint reads `autoSync: false`.
-4. The service's Deploys page shows w3/064's auto-deploy-off banner in its manual-deploy form, without a turn-on link; a covered repo's service with auto-deploy off shows it with the link; an image service shows none; desktop and narrow-mobile.
+4. The service's Deploys page shows w3-routine/064's auto-deploy-off banner in its manual-deploy form, without a turn-on link; a covered repo's service with auto-deploy off shows it with the link; an image service shows none; desktop and narrow-mobile.
 5. A covered repo's new service still defaults to `autoDeploy: "yes"`.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for w10` (2026-11-12/13), filed by `/pmx them all to w10` on 2026-11-13, re-checked at filing against `origin/main` `3c6f11dde`, item 4. Absorbs [w4/622](../../w4/done/622.md) (rounds 248 and 258, 2026-11-13). The proposal also named [w3/064](../../../w3/done/064.md), but w3's worker shipped its banner in `162cb9302` while this was being filed, so w3/064 stays in w3 and t005 only adds the uncovered-repo variant its coordination clause asked for.
-- **Render:** [deploys](https://render.com/docs/deploys): "Auto-deploys require a connected Git provider. Services that use a prebuilt Docker image or a public Git repository URL must be deployed manually." [infrastructure-as-code](https://render.com/docs/infrastructure-as-code): Blueprint syncs follow pushes to a connected repository. Render changelog 2026-09-03: the new Deploys page has "A banner flagging when auto-deploys are disabled" (wording not published; w3/064 § Progress).
+- **Source:** `/pm-brainstorm for w10` (2026-11-12/13), filed by `/pmx them all to w10` on 2026-11-13, re-checked at filing against `origin/main` `3c6f11dde`, item 4. Absorbs [w4/622](../../w4/done/622.md) (rounds 248 and 258, 2026-11-13). The proposal also named [w3-routine/064](../../../w3-routine/done/064.md), but w3-routine's worker shipped its banner in `162cb9302` while this was being filed, so w3-routine/064 stays in w3-routine and t005 only adds the uncovered-repo variant its coordination clause asked for.
+- **Render:** [deploys](https://render.com/docs/deploys): "Auto-deploys require a connected Git provider. Services that use a prebuilt Docker image or a public Git repository URL must be deployed manually." [infrastructure-as-code](https://render.com/docs/infrastructure-as-code): Blueprint syncs follow pushes to a connected repository. Render changelog 2026-09-03: the new Deploys page has "A banner flagging when auto-deploys are disabled" (wording not published; w3-routine/064 § Progress).
 - **Open decision (recorded as the proposal's recommendation, not a user decision):** Render's API answer to an explicit `autoDeploy: "yes"` on a public-URL service was never captured (it needs a Render account, w10/002's gate). The recommendation is to refuse it with 400, following the prebuilt-image refusal (w4/418), because storing a value that can never take effect is what Render's rule forbids; t002 switches to Render's shape if t001 captures a different answer. The stored value is off either way.
 - **Goal linkage:** Render parity first (ADR008); git push to deploy (`.pm/GOAL.md` item 3); ADR026 GitHub integration.
 - **Expected outcome:** no service or Blueprint claims pushes will deploy when they cannot, on any surface.
-- **Why now:** w4/622 was extended twice in one day (Blueprints too), and w3/064's banner (now live in code) would otherwise link those users to a setting they cannot use.
+- **Why now:** w4/622 was extended twice in one day (Blueprints too), and w3-routine/064's banner (now live in code) would otherwise link those users to a setting they cannot use.
 - **Render parity:** included (REST, GraphQL, MCP and dashboard change).
 
 ## Findings

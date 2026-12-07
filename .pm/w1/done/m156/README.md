@@ -255,7 +255,7 @@ Repeat on a throwaway free web service (`bex-co/bex` `examples/hello-go`, docker
 
 - **Board search.** `grep -rliE hibernat .pm | xargs grep -liE 'pre-?deploy|failed build|build fail'` finds these, and none covers waking over a failed release:
   - `w4/done/m103`: a first deploy's rollout phase;
-  - `w3/done/m19`: the activity timeline;
+  - `w3-routine/done/m19`: the activity timeline;
   - `w6/done/040`: live verification of `m94`'s hibernate routing;
   - `w6/done/m97`: the protected-secret guard;
   - `w6/done/m124`: the build phase rule;

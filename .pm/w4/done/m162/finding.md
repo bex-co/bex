@@ -78,7 +78,7 @@ Precedents reviewed:
 | w6/done/m94 DoD1 app-or-wake response | Healthz produces neither actual app bytes nor wake503; control wakes normally. The transition-race timing trial itself was not repeated. |
 | m94 DoD2 resume-race disposition | Existing readiness-gated implementation is retained; this finding is outside that race. |
 | m94 DoD3 suspend/maintenance controls | Suspension root control passes but healthz fails; maintenance unverified live. |
-| w3/done/m46 DoD1 suspended cert/copy + resume | Updated by w4/160; current root503 and resumed content pass. Exact certificate identity unmeasured. |
+| w3-routine/done/m46 DoD1 suspended cert/copy + resume | Updated by w4/160; current root503 and resumed content pass. Exact certificate identity unmeasured. |
 | m46 DoD2 deletion list | By-id/public/cluster removal verified; Overview lingering-row timing not measured. |
 | m46 DoD3 clear-cache menu/MCP | Not exercised or changed. |
 | m46 DoD4 documented SPA fallback | Root and trailing-slash fallback pass; exact healthz is intercepted before that correct behavior. |

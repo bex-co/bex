@@ -31,7 +31,7 @@ Re-baseline of Render's live public API (`https://api-docs.render.com/openapi/re
 - **Parameters:** `project` makes `resource` optional and covers the project's services, cron jobs, Postgres, and Key Value instances (skipping static sites when `resource` is omitted). `environment` and `region` each require `project` (400 otherwise). Explicit `resource` narrows `project` and refuses any resource outside the scope (400).
 - **Region & `multiple_regions`:** `region` is validated against Render's five regions (`frankfurt`, `ohio`, `oregon`, `singapore`, `virginia`, per w8-routine/415) and normalized to single-region `BEX_REGION`. Because bex runs one physical region, `multiple_regions` never fires and stays in `notApplicableRenderErrorCodes` with updated rationale.
 - **Cap:** Exceeding 20 resources returns `400` with `"code": "too_many_resources"` (`savedsearch.TooManyResourcesCode`).
-- **Backwards compatibility:** Preserves w3/m505's dashboard project-view tail (`filterDocument` + `textMode`).
+- **Backwards compatibility:** Preserves w3-routine/m505's dashboard project-view tail (`filterDocument` + `textMode`).
 - **GraphQL & MCP:** Mirrored on GraphQL `logs`/`logLabelValues` (`environment`, `region`, and `resource` narrowing `project` when `filterDocument` is omitted) and MCP `list_logs`/`list_log_label_values` (bex extensions over Render's pinned MCP tools).
 
 ### 4. Project-scoped metrics: all 18 served `GET /v1/metrics/*` operations

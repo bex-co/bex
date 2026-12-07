@@ -25,4 +25,4 @@ A git-sourced deploy's build output is queryable via `GET /v1/logs?type=build`, 
 - **Source:** `/pm-brainstorm more milestones for each worker to work on until feature parity` 2026-07-14 (item 1); `docs/ADR018-render-parity.md` §Logs — "`type=build` stays empty by design (bex builds run in a separate plane — no shipper)".
 - **Goal linkage:** GOAL #2 (basic obs) + vision pillar 4 — an agent debugging a failed deploy needs the build log; Render's deploy experience is substantially watching the build log stream.
 - **Expected outcome:** `type=build` returns real build lines on all three API surfaces; the ADR018 divergence is closed; w5/m29's build-log pane has a backend.
-- **Why now:** w7's queue is empty and this unblocks w5/m29. Placed under w7 (topical owner w3 has 4 open milestones) per the w7/m27 capacity-placement precedent. Render parity task included — REST/GraphQL/MCP surface change.
+- **Why now:** w7's queue is empty and this unblocks w5/m29. Placed under w7 (topical owner w3-routine has 4 open milestones) per the w7/m27 capacity-placement precedent. Render parity task included — REST/GraphQL/MCP surface change.

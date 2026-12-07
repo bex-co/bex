@@ -28,7 +28,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** user-approved 2026-09-08 pm-brainstorm proposal 2 and `$pm` handoff; [w3/m46](../../../w3/done/m46/README.md) shipped clear-cache controls, and [w7/m86](../m86/README.md) shipped the cache whose effect those controls must now reset.
+- **Source:** user-approved 2026-09-08 pm-brainstorm proposal 2 and `$pm` handoff; [w3-routine/m46](../../../w3-routine/done/m46/README.md) shipped clear-cache controls, and [w7/m86](../m86/README.md) shipped the cache whose effect those controls must now reset.
 - **Goal linkage:** [ADR008](../../../../docs/ADR008-vision.md) Render-compatible, agent-operable hosting and [.pm/GOAL.md](../../../GOAL.md) #3 (git push to deploy).
 - **Expected outcome:** a user or agent requesting a clean rebuild gets recomputed artifacts, with later ordinary builds able to reuse the fresh cache.
 - **Why now:** the existing UI/API recovery control promises an effect that enabled registry caching currently ignores. Complete this integration before evaluating production enablement.

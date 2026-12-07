@@ -39,7 +39,7 @@ The main layout is collection coverage → services/datastores → workspace rea
 | Hosting workspaces | Distinct workspaces with a live sample on a UTC day touching the selected range, including customers taking no interactive action. A daily bucket remembers whether any sample was live; it is not uptime, traffic, continuous availability or a count of active people. Apps require current-generation Ready=True and Running; intentionally suspended/hibernated services are not live. |
 | Repeat creation | First observed creation/adoption calendar-week cohort returning for another creation/adoption in the next week. Only mature next-week windows appear. It is not general product retention; read-only use and redeploy-only visits are not collected as creator activity. |
 
-Known gaps are intentional labels, not synthetic zero data: failed pre-creation attempts, every configuration write, business-level traffic, second-service funnels and general interaction retention are not collected. Creation-surface attribution was a gap in the first version and is now collected (w5/m97); Blueprint-created managed Postgres and Key Value use the same successful-effect hooks as interactive creates (w5/056). Agent sessions, automations and sandboxes record their creations since w3/m441; how each one ended is not on this board. Existing operational request/error dashboards remain the view of API failures.
+Known gaps are intentional labels, not synthetic zero data: failed pre-creation attempts, every configuration write, business-level traffic, second-service funnels and general interaction retention are not collected. Creation-surface attribution was a gap in the first version and is now collected (w5/m97); Blueprint-created managed Postgres and Key Value use the same successful-effect hooks as interactive creates (w5/056). Agent sessions, automations and sandboxes record their creations since w3-routine/m441; how each one ended is not on this board. Existing operational request/error dashboards remain the view of API failures.
 
 ## Data, provenance and privacy
 
@@ -68,7 +68,7 @@ INSERT INTO product_analytics_audiences (workspace_id, audience) VALUES ('<tea-�
 ON CONFLICT (workspace_id) DO UPDATE SET audience = EXCLUDED.audience;
 ```
 
-bex's own production workspaces, as reviewed on 2026-11-16 (w3/m439). The QA user and the CLI telemetry identity are the same account, an admin of the first three:
+bex's own production workspaces, as reviewed on 2026-11-16 (w3-routine/m439). The QA user and the CLI telemetry identity are the same account, an admin of the first three:
 
 | Workspace | ID | Audience | Used by |
 | --- | --- | --- | --- |

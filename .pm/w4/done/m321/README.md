@@ -132,13 +132,13 @@ Signed in as the `bex-canary` admin on `dashboard.bex.co`, after the release pin
   - An admin exporting the log for an audit sees who viewed which secret and which database password.
   - They no longer see hundreds of dashboard-generated billing reads.
 - **Why now:**
-  - w3/m305 just shipped Render's CSV export, which carries the noise straight into compliance exports.
+  - w3-routine/m305 just shipped Render's CSV export, which carries the noise straight into compliance exports.
   - Secret reveals stay invisible on every surface until this lands.
 - **Render parity:** included. REST, GraphQL, the CSV export and the dashboard table all change, and MCP's reads that reveal values gain the event.
 - **Dedupe:**
   - w4/m10, w4/m20 and w4/m26 (done) built the log, the denied-read rule and the event mapping. Their rule is the cause here, not a regression.
   - w5/m285 (done) audits webhook secret reads. It is the precedent for an audited reveal.
-  - w3/m305 (blocked; awaiting its own live check) covers placement and CSV. Its DoD rows would pass with or without this fix.
+  - w3-routine/m305 (blocked; awaiting its own live check) covers placement and CSV. Its DoD rows would pass with or without this fix.
   - w2/blocked/070 covers Stripe-portal payment changes. w10/blocked/002 is a live Render capture.
   - `grep -rn "ViewEnvVarValues\|ViewConnectionInfo" .pm docs lego/backend` finds only the pinned spec. No open item.
   - **Not deploy lag:** `git log a0d5802594e9..origin/main -- lego/backend/internal/core/audit.go lego/backend/internal/audit` is empty.

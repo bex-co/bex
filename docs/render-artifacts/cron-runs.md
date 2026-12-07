@@ -58,7 +58,7 @@ The bex list extension uses Render's standard array item envelope:
 
 `cursor` is the last run's stable derived ID, and `limit` follows the shared 1–100/default-20 REST rule. Unknown cursors return an empty tail. GraphQL and MCP return the same run fields; their clients page by echoing the final run ID.
 
-The derived ID deliberately hides the Kubernetes Job name while remaining stable across reads and after Job garbage collection. `App.status.runs` retains terminal history, capped at ten entries. The run reads go past it: finished runs that status has evicted are read back from their durable `cron_job_run_started`/`_ended` facts (w3/m366), so list, get and cancel reach any run recorded since 2026-08-16.
+The derived ID deliberately hides the Kubernetes Job name while remaining stable across reads and after Job garbage collection. `App.status.runs` retains terminal history, capped at ten entries. The run reads go past it: finished runs that status has evicted are read back from their durable `cron_job_run_started`/`_ended` facts (w3-routine/m366), so list, get and cancel reach any run recorded since 2026-08-16.
 
 ## Service field
 
@@ -66,7 +66,7 @@ Render's cron service details include `lastSuccessfulRunAt` as an RFC3339 date-t
 
 ## MCP
 
-Render's official MCP server added `run_cron_job` and `cancel_cron_job_run` on 2026-11-16 (render-mcp-server #268, pinned at `a18ef3e` by w3/068). Its `run_cron_job` takes `serviceId` and an optional `cancelActiveRun`: it reads the cron job's recent `cron_job_run_started`/`_ended` events and refuses while the latest run has not ended unless `cancelActiveRun` is true, then calls `POST .../runs` and answers `{run, canceledRun?, warning?}`. Its `cancel_cron_job_run` takes only `serviceId`, calls `DELETE .../runs` and answers `{serviceId, canceled: true}`; with no run in progress it returns whatever the API returns. bex's tools of those names take that contract over the same service-layer verbs REST and GraphQL use: `run_cron_job` refuses with `CRON_RUN_ACTIVE` unless `cancelActiveRun` is true, and `cancel_cron_job_run` given only `serviceId` cancels the run in progress, a conflict when none is, as bex's `DELETE` answers. Its optional `runId` (cancel one pending run) and the canceled `run` in its answer are bex extensions. `list_cron_job_runs` and `get_cron_job_run` remain extensions; Render's server has no run reads.
+Render's official MCP server added `run_cron_job` and `cancel_cron_job_run` on 2026-11-16 (render-mcp-server #268, pinned at `a18ef3e` by w3-routine/068). Its `run_cron_job` takes `serviceId` and an optional `cancelActiveRun`: it reads the cron job's recent `cron_job_run_started`/`_ended` events and refuses while the latest run has not ended unless `cancelActiveRun` is true, then calls `POST .../runs` and answers `{run, canceledRun?, warning?}`. Its `cancel_cron_job_run` takes only `serviceId`, calls `DELETE .../runs` and answers `{serviceId, canceled: true}`; with no run in progress it returns whatever the API returns. bex's tools of those names take that contract over the same service-layer verbs REST and GraphQL use: `run_cron_job` refuses with `CRON_RUN_ACTIVE` unless `cancelActiveRun` is true, and `cancel_cron_job_run` given only `serviceId` cancels the run in progress, a conflict when none is, as bex's `DELETE` answers. Its optional `runId` (cancel one pending run) and the canceled `run` in its answer are bex extensions. `list_cron_job_runs` and `get_cron_job_run` remain extensions; Render's server has no run reads.
 
 ## Dashboard (w5/m60)
 

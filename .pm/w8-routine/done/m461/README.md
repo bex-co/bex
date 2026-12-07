@@ -40,7 +40,7 @@ The fix: `core.EffectiveRuntime` reads an image with no repo as runtime `image` 
 | GraphQL `setImage` (dashboard Settings → Source → Existing Image) | `SetSourceAndRegistryCredential` | rule holds |
 | MCP `update_service` `image` | the same patch table as REST | rule holds |
 | Blueprint sync to `runtime: image` | its own appliers (`probeBlueprintServiceSpec`); `runtime: image` is declared, since render.yaml requires a runtime | the same rule for a service that builds itself (w8-routine/m70); a declared command wins. A sync does not read a linked service's carrier, so it keeps a linked command |
-| Build source link → image | `applyTo` clears `spec.buildSource`; `checkSourcePatch` reads the carrier (`linksNativeBuildSource`) | a native source's start command (and a linked cron's `command`) is dropped; a Docker or image source's `dockerCommand` (w3/069) carries over |
+| Build source link → image | `applyTo` clears `spec.buildSource`; `checkSourcePatch` reads the carrier (`linksNativeBuildSource`) | a native source's start command (and a linked cron's `command`) is dropped; a Docker or image source's `dockerCommand` (w3-routine/069) carries over |
 
 | Source left | web, private, worker | cron |
 | --- | --- | --- |

@@ -19,7 +19,7 @@ All six charts on the service Metrics tab (Memory, CPU, Total Instances, Total R
 
 ## Source + Goal linkage
 
-- **Source:** user request 2026-07-17 — "research how event is marked and displayed in dashboard.render.com/…/metrics and add similar to dashboard.bex.co"; built on the m36-shipped Event timeline card and the `serviceEvents` GraphQL read (`w3/m7`).
+- **Source:** user request 2026-07-17 — "research how event is marked and displayed in dashboard.render.com/…/metrics and add similar to dashboard.bex.co"; built on the m36-shipped Event timeline card and the `serviceEvents` GraphQL read (`w3-routine/m7`).
 - **Goal linkage:** pillar 1 (Render dashboard parity) — Render overlays events on every metrics chart; bex's metrics page had the timeline card but bare charts, so metric anomalies weren't attributable in place.
 - **Expected outcome:** deploys/restarts are visually correlated with metric changes on the charts themselves, matching Render's UX (captured evidence: uPlot overlay structure, `chart-event-*` treatments, cluster badge, hover popover).
 - **Why now:** direct user request; the enabling pieces (events feed, timeline card, deploy detail page `w5/m29`) had all shipped, leaving this a pure-UI, dependency-free close.

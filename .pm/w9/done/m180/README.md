@@ -41,7 +41,7 @@ On production:
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); hosting reliability.
 - **Expected outcome:** monorepo users relying on one build feeding several services never end up with a stale service or a wrong port, and Render clients' create bodies work unchanged.
 - **Why now:** w2/m254 closed on its happy path. These gaps surface only on restarts, image sources and Blueprints, which are exactly where users will hit them next.
-- **Overlap:** w3/057 already tracks two ADR018 corrections (line 82's unexplained ◐ and line 420's stale `w2/m254` "open"); this milestone does not repeat them. t006 fixes only the "16 operations" count.
+- **Overlap:** w3-routine/057 already tracks two ADR018 corrections (line 82's unexplained ◐ and line 420's stale `w2/m254` "open"); this milestone does not repeat them. t006 fixes only the "16 operations" count.
 - **Parity:** included, because these are user-facing REST/GraphQL/MCP/Blueprint behaviors with Render as the reference.
 
 ## Live check (2026-11-08, production 548af90d4)

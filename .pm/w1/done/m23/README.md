@@ -18,7 +18,7 @@
 
 - `healthCheckPath`: either the operator sets an HTTP `ReadinessProbe` from `spec.healthCheckPath` (so replica-readiness gating becomes real health gating) with an envtest asserting it, or the field is removed from the contract — decided and reflected in `docs/ADR004-app-deployment.md`.
 - Dependabot: the findings triaged (ecosystem + reachability of the 2 criticals documented); safe upgrades batched and merged; any needing breaking bumps filed as a follow-up note.
-- Mock cluster: `scripts/mock-cluster.sh` labels its worker nodes `bex.co/pool=platform` at create, so the platform GitOps stack (kratos/hydra/openfga/openbao, CNPG, prometheus/loki, operator/api/dashboard) schedules on the mock instead of going Pending — unblocking w4/m7, w4/m11, parts of w3/m5–m6 locally.
+- Mock cluster: `scripts/mock-cluster.sh` labels its worker nodes `bex.co/pool=platform` at create, so the platform GitOps stack (kratos/hydra/openfga/openbao, CNPG, prometheus/loki, operator/api/dashboard) schedules on the mock instead of going Pending — unblocking w4/m7, w4/m11, parts of w3-routine/m5–m6 locally.
 - Comment sweep: the stale local-path/single-node/data-loss claims in `deploy/gitops/base/{loki,prometheus,log-shipper}.yaml`, `docs/ADR010-observability.md:42`, the dead `10.0.0.0/16` in `traefik.values.yaml`, and the `docs/ADR002-architecture.md` §Data-layering line are corrected to the post-m19 reality (hcloud-csi network volumes survive node loss; network is `10.10.0.0/16`). Zero behavior change.
 
 ## Outcome (2026-07-12)

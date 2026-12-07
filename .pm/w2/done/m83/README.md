@@ -26,7 +26,7 @@
 - **Source:** `/pm-brainstorm` 2026-08-28, findings 5 and 6 — observed directly in `dev-1`. The composer's rendered controls are `Agent`, an unlabeled model select, `Add repository`, `Mention a repository or session`, `Advanced`, `Start session`, plus the hint "Enter to start · Shift+Enter for a new line · @ for a repo".
 - **Goal linkage:** pillar 5 (ADR008) and ADR047 D9a, which established the **one-rail** convention for this page; the page-level list is the leftover D9a did not remove.
 - **Expected outcome:** a first-time user has one obvious way to attach a repo, and does not see the same session list rendered twice on one screen.
-- **Why now:** this surface accreted across `w1/m64` (list + composer + detail), `w4/m36` (`@` mention), `w3/m44` (full-page chat) and `w5/m64` (the rail). Each addition was reasonable alone; the consolidation pass is the cheapest it will ever be, and doing it before pillar 5 opens up avoids teaching the redundancy to more users.
+- **Why now:** this surface accreted across `w1/m64` (list + composer + detail), `w4/m36` (`@` mention), `w3-routine/m44` (full-page chat) and `w5/m64` (the rail). Each addition was reasonable alone; the consolidation pass is the cheapest it will ever be, and doing it before pillar 5 opens up avoids teaching the redundancy to more users.
 - **Render parity:** **included** — this changes a tenant-facing UI surface. Render has no agent-session product, so the task is bex's own cross-surface discipline: confirm no API/GraphQL/MCP capability becomes unreachable from the UI as controls are merged.
 
 ## Implementation decisions (2026-08-29)

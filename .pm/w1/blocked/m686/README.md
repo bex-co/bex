@@ -25,7 +25,7 @@ Total: **8 tasks, about 5h30m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w3` (2026-11-26), filed to w1 by `/pm` the same day after re-reading Render's dashboard bundle. Render's public dashboard bundle, read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`; chunk hashes change with every Render deploy, so find the code by the strings quoted here): `index` defines "My project" and "Production" and the hook that creates them when `firstServiceCreationCompleted === false` and the workspace has no projects; `NewServiceSourceCode`, `NewDatabase` and `NewRedis` call it, and the Key Value form hides its Project/Environment fields while it applies; `owner` holds the query. No flag gates it. render.com's docs do not describe it.
+- **Source:** `/pm-brainstorm one aspect of render parity to w3-routine` (2026-11-26), filed to w1 by `/pm` the same day after re-reading Render's dashboard bundle. Render's public dashboard bundle, read 2026-11-26 without sign-in (entry `index-D5V4ZgbE.js`; chunk hashes change with every Render deploy, so find the code by the strings quoted here): `index` defines "My project" and "Production" and the hook that creates them when `firstServiceCreationCompleted === false` and the workspace has no projects; `NewServiceSourceCode`, `NewDatabase` and `NewRedis` call it, and the Key Value form hides its Project/Environment fields while it applies; `owner` holds the query. No flag gates it. render.com's docs do not describe it.
 - **Reverses a disposition:** [w1/m645](../../done/m645/README.md)'s ledger called this query a growth experiment (n/a). The bundle shows it is neither flagged nor limited to one form, and where a new customer's first resource lives is visible behavior, so parity applies; the user may drop this milestone to keep the n/a.
 - **bex today (checked 2026-11-26):** no first-service fact and no default project; a new workspace's first resource has no project.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
@@ -94,7 +94,7 @@ Total: **8 tasks, about 5h30m**.
       | Action bar, Postgres | 22 taller, or 0 in zh |
       | Action bar, Key Value | 22 taller, or 50 in ja and 0 in zh |
 
-      The Postgres rows and both action bars are what w1/m684 measured on `9444905dee6d`. **Key Value's plan list is not.** w3/127 (`62d32a44f3`) has since made the frame's list 80 px taller in every language, and the page did not change. So w1/182's numbers for that row are out of date: six languages now match, and in Korean and Japanese the frame is too tall.
+      The Postgres rows and both action bars are what w1/m684 measured on `9444905dee6d`. **Key Value's plan list is not.** w3-routine/127 (`62d32a44f3`) has since made the frame's list 80 px taller in every language, and the page did not change. So w1/182's numbers for that row are out of date: six languages now match, and in Korean and Japanese the frame is too tall.
   - **After the page mounted, reported on its own:**
     - **Opened from a link (128 runs):** nothing moved.
     - **Direct loads at 390 px:** the last row shrank 4 px in all 32 (w1/190). This is now measured on production in all eight languages, and at `/new/…` too.
@@ -153,7 +153,7 @@ Once a pin carries the commit, a worker can check the rest without that decision
 
 ## Parked (2026-11-29)
 
-Shipped in `928c9bd2fc`. The rebases before that push changed one line of it: w3/140 also took the swept-verb count in `lego/backend/internal/api/server_test.go` from 532 to 533, so it is 534 and its history names both verbs. The ship gates passed on `928c9bd2fc` itself. The dev-1 walks and frame runs above are from before those rebases and were not repeated.
+Shipped in `928c9bd2fc`. The rebases before that push changed one line of it: w3-routine/140 also took the swept-verb count in `lego/backend/internal/api/server_test.go` from 532 to 533, so it is 534 and its history names both verbs. The ship gates passed on `928c9bd2fc` itself. The dev-1 walks and frame runs above are from before those rebases and were not repeated.
 
 Two gates:
 

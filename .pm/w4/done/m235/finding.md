@@ -56,5 +56,5 @@ Unchanged:
 ## Dedupe
 
 - No board item covers the pre-first-release window. The `404 page not found` mentions in `w4/done/*` are post-delete probes.
-- w2/m98 (suspended), w6/m94 (wake race), w1/m179 and w1/132 (failed/canceled first release) and w3/m46 (suspended static TLS) each closed a neighbouring state.
+- w2/m98 (suspended), w6/m94 (wake race), w1/m179 and w1/132 (failed/canceled first release) and w3-routine/m46 (suspended static TLS) each closed a neighbouring state.
 - Nothing in `.pm/DO_NOT_DO.md` matches.

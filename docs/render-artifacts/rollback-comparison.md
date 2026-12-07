@@ -2,7 +2,7 @@
 
 Captured 2026-11-26 for w1/m646 from Render's public dashboard bundle (read without sign-in), and checked the same day in a headed browser signed in to a Render Pro workspace: a rollback confirmation was opened on a web service and cancelled. Nothing that acts was clicked. Names, ids, commands and env var keys from that workspace are not recorded here.
 
-**Evidence.** Render's dashboard bundle: the `server-*.js` chunk holds the query (`rollbackComparison`, `fragment snapshotFields on ServiceConfigSnapshot`), `DeployContainer-*.js` the page section (`Confirm Rollback`), `Diff-*.js` the diff rows, and `event-timeline-utils-*.js` the env-group set difference. The hashes change with every Render deploy, so find the chunks by name from `https://dashboard.render.com/`'s `assets/index-*.js` ([metrics-page.md § Status-code label](metrics-page.md#status-code-label-w3080-2026-11-20) describes the method). Neither chunk imports Render's `featureflags` hooks: every Render workspace has this page.
+**Evidence.** Render's dashboard bundle: the `server-*.js` chunk holds the query (`rollbackComparison`, `fragment snapshotFields on ServiceConfigSnapshot`), `DeployContainer-*.js` the page section (`Confirm Rollback`), `Diff-*.js` the diff rows, and `event-timeline-utils-*.js` the env-group set difference. The hashes change with every Render deploy, so find the chunks by name from `https://dashboard.render.com/`'s `assets/index-*.js` ([metrics-page.md § Status-code label](metrics-page.md#status-code-label-w3-routine080-2026-11-20) describes the method). Neither chunk imports Render's `featureflags` hooks: every Render workspace has this page.
 
 ## Not a modal: a page section on the deploy's `/rollback` route
 

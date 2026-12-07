@@ -1,6 +1,6 @@
 # w5 · m58 — Metrics Network card Host/Path filters
 
-**Worker:** worker5 **Goal:** close the last parity drift w5/m42 recorded on the service Metrics page: the Network Metrics card gains Render's Host and Path filters, backed by a request-metrics read that accepts `host`/`path` filters (today it rejects them — w3/m12) and by label discovery that offers real values, with store-gated honest states instead of silent ignoring. **Status:** done
+**Worker:** worker5 **Goal:** close the last parity drift w5/m42 recorded on the service Metrics page: the Network Metrics card gains Render's Host and Path filters, backed by a request-metrics read that accepts `host`/`path` filters (today it rejects them — w3-routine/m12) and by label discovery that offers real values, with store-gated honest states instead of silent ignoring. **Status:** done
 
 ## Tasks (in order)
 
@@ -25,7 +25,7 @@ On a live bex dashboard (dev-5 or prod), `/services/<id>/metrics` shows Host and
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm for w5` 2026-07-30 (proposal 1), re-surfacing the accepted-drift list in `.pm/w5/done/m42/README.md` ("Host/Path network filters — bex's metrics API rejects those filters — w3/m12 — and discovery offers no values"). Sibling of `w5/m56`, which closed the other two m42 drifts (percentile "All" overlay, Custom/30d ranges) with the same backend-read-plus-UI shape.
+- **Source:** `/pm-brainstorm for w5` 2026-07-30 (proposal 1), re-surfacing the accepted-drift list in `.pm/w5/done/m42/README.md` ("Host/Path network filters — bex's metrics API rejects those filters — w3-routine/m12 — and discovery offers no values"). Sibling of `w5/m56`, which closed the other two m42 drifts (percentile "All" overlay, Custom/30d ranges) with the same backend-read-plus-UI shape.
 - **Goal linkage:** Render parity (`docs/ADR018-render-parity.md`) — observability surface completeness on the service Metrics page; the "open-source Render alternative" pillar (`docs/ADR008-vision.md`).
 - **Expected outcome:** the metrics page's last recorded parity drift is closed; per-host and per-path traffic investigation works from the dashboard, and the same filters are available to agents over MCP and to REST/GraphQL clients.
 - **Why now:** it is the only ungated, concretely-recorded w5 gap left after m50–m57 drained the settings/static walks; m56 just built the multi-quantile read this extends, so the metrics core (`lego/backend/internal/metrics/`) context is fresh.

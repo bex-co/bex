@@ -63,7 +63,7 @@ The restored instance carried the source's own database name, confirming the arc
 
 **Excluded from the migration set:** `red-da4086iii7bs73drbqh0` (`blockeden-forum-redis`, plan standard) was created independently on 2026-08-21 and is **already** in the tenant namespace, `Ready`. It needs no cutover, and is incidental evidence that provisioning into `<ws>` now works.
 
-**Quota headroom in the target namespace:** `count/databases 0/25`, `count/keyvalues 1/25`, `persistentvolumeclaims 1/200`, `requests.storage 10Gi/5Ti`. Ample. Note that `databases` reads 0 precisely because the three still live in `default` — the w3/010 gap this cutover closes.
+**Quota headroom in the target namespace:** `count/databases 0/25`, `count/keyvalues 1/25`, `persistentvolumeclaims 1/200`, `requests.storage 10Gi/5Ti`. Ample. Note that `databases` reads 0 precisely because the three still live in `default` — the w3-routine/010 gap this cutover closes.
 
 ## Multisite: resolved before the window, not during it
 
@@ -234,5 +234,5 @@ Aligned with its two correctly-owned siblings: the four URI keys rewritten to th
 
 - No hand-made NetworkPolicy or CiliumNetworkPolicy remains — only the six platform policies plus the two operator-owned Key Value backup policies.
 - No datastore Secret without an owner remains.
-- All five datastore CRs are `Ready` in `<ws>`; the quota charges `count/databases.app.bex.co = 3`, `count/keyvalues.app.bex.co = 2` — the `w3/010` gap, closed by observation.
+- All five datastore CRs are `Ready` in `<ws>`; the quota charges `count/databases.app.bex.co = 3`, `count/keyvalues.app.bex.co = 2` — the `w3-routine/010` gap, closed by observation.
 - All three Postgres clusters report `ContinuousArchiving=True` under workspace-scoped archive prefixes.

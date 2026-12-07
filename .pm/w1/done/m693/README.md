@@ -47,7 +47,7 @@ Total: **11 tasks, about 6h30m**.
 - **Divergence for the user's sign-off:** the list omits "One-off jobs", because one-off jobs are an anti-goal ([`.pm/DO_NOT_DO.md`](../../../DO_NOT_DO.md), "One-off jobs … and ephemeral shell instances"). Listing a feature bex will not ship would be false. t007 records it in ADR018. If the user wants it listed, that needs the anti-goal reversed first.
 - **Not a duplicate of:**
   - w4/143, which shows the Free and suspended reasons and remedy links that this dialog replaces on Free.
-  - w3/124, which fixes the Shell and Metrics loading frames. t005 coordinates with it.
+  - w3-routine/124, which fixes the Shell and Metrics loading frames. t005 coordinates with it.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
 - **Expected outcome:** a Free user who opens Shell or Disk sees what Render shows: why the feature is unavailable, what Starter adds, and one click to the plan picker.
 - **Why now:** every Free service's Shell and Disk tabs differ from Render's today, and this is independent of w1/m691–m692.

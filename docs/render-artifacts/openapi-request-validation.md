@@ -93,7 +93,7 @@ Render leaves its object schemas open, so the existing Go request structs remain
 | Key Value create | `storageGB`, `public`, body `dryRun` (no `version`: a new instance always runs Valkey 8, as on Render, w4/743) |
 | Key Value update | body `dryRun` |
 | Sandbox group create | `environmentId` (nullable, w22/m412) |
-| Sandbox run connect | optional JSON body `{command, ownerId}` (`renderRequestBodyExtensions`, w3/065) |
+| Sandbox run connect | optional JSON body `{command, ownerId}` (`renderRequestBodyExtensions`, w3-routine/065) |
 | Blueprint validate | JSON adapter `{bexYaml, ownerId, blueprintId}` alongside Render's multipart upload |
 | service, Postgres, Key Value create/update query | `dryRun` |
 | protected service/Postgres/Key Value update, delete, lifecycle and failover query | `confirm` on the operation IDs listed in `renderQueryExtensions`, including `update-key-value`, `update-postgres` and `failover-postgres` (w4/362). `TestRenderValidatorAdmitsProtectedConfirm` routes every handler that reads `confirm` through the validator and cross-checks the allowlist; `TestEveryConfirmReaderIsListed` counts the call sites that read it, so a new one must join that table |
@@ -126,7 +126,7 @@ Unknown-field rejection is a deliberate bex security extension. Render's public 
 | --- | --- | --- | --- |
 | 2026-07-20 | `2d27d583…` | 207 | initial pin (w7/m49) |
 | 2026-09-11 | `c6851bc8…` | 208 | w6/073 — see below |
-| 2026-11-13 | `6229bc62…` | 263 | w3/m367 — round 7 ([ADR018](../ADR018-render-parity.md)) |
+| 2026-11-13 | `6229bc62…` | 263 | w3-routine/m367 — round 7 ([ADR018](../ADR018-render-parity.md)) |
 | 2026-11-16 | `77508de0…` | 264 | w8-routine/m442 — round 8 ([ADR018](../ADR018-render-parity.md)) |
 
 ### 2026-09-11 (w6/073)
@@ -163,6 +163,6 @@ Render describes the source as unversioned, so refresh is deliberate and review-
    go test ./...
    ```
 
-6. Run the relevant lint target and the official CLI compatibility fixtures. Every Render-shaped response the `internal/api` and `internal/apps` suites produce is validated against the new pin (`internal/rendertest`, w3/m272): fix each new response failure. The allowlist only shrinks, each entry citing a row of ADR018's "Allowlisted response-schema divergences" table, and a full `go test ./...` with the test database fails a stale entry. Do not add runtime response validation.
+6. Run the relevant lint target and the official CLI compatibility fixtures. Every Render-shaped response the `internal/api` and `internal/apps` suites produce is validated against the new pin (`internal/rendertest`, w3-routine/m272): fix each new response failure. The allowlist only shrinks, each entry citing a row of ADR018's "Allowlisted response-schema divergences" table, and a full `go test ./...` with the test database fails a stale entry. Do not add runtime response validation.
 
 The digest/count/ref/intersection tests intentionally fail after replacement until the review metadata is updated. That failure is the refresh gate, not a reason to loosen the tests.

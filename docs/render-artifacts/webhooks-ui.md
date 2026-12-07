@@ -49,7 +49,7 @@ Two sections + delete:
 
 - `dashboard.bex.co/webhooks/new` → **404**. Creation was a modal on `/webhooks` (`create-webhook-dialog.tsx`): Name, Destination URL, and a **flat alphabetical checkbox list of 17 raw snake_case keys** in monospace — no search, no groups, no labels, no counter, no all-events master.
 - Two-screen modal flow ending in the one-time `whsec_…` secret reveal (copy button + "you won't be able to see it again").
-- List rows: name/URL, raw-key event chips, Enabled switch, a **delivery-history modal**, delete behind a simple confirm. **No edit surface at all** — even though `PATCH /v1/webhooks/{id}`, GraphQL `updateWebhookEndpoint`, and MCP `update_webhook_endpoint` had all shipped in w3/m11; the backend audit (2026-07-17) found the verb store-to-adapter complete and simply never wired into the dashboard.
+- List rows: name/URL, raw-key event chips, Enabled switch, a **delivery-history modal**, delete behind a simple confirm. **No edit surface at all** — even though `PATCH /v1/webhooks/{id}`, GraphQL `updateWebhookEndpoint`, and MCP `update_webhook_endpoint` had all shipped in w3-routine/m11; the backend audit (2026-07-17) found the verb store-to-adapter complete and simply never wired into the dashboard.
 
 ### The create-modal bug (blocking, found live)
 
@@ -59,9 +59,9 @@ Two sections + delete:
 
 | Surface | Render | bex | Disposition |
 | --- | --- | --- | --- |
-| Signing secret | Retrievable anytime in Settings (masked, Show/Copy) | Retrievable in Settings, masked with Show/Copy, for workspace admins | **Matched (w3/m282, 2026-11-08)** — the 2026-07-17 mint-once decision (w1/m49/t006) is withdrawn under the parity-first rule |
+| Signing secret | Retrievable anytime in Settings (masked, Show/Copy) | Retrievable in Settings, masked with Show/Copy, for workspace admins | **Matched (w3-routine/m282, 2026-11-08)** — the 2026-07-17 mint-once decision (w1/m49/t006) is withdrawn under the parity-first rule |
 | Event vocabulary | 67 OpenAPI values (the dashboard/prose grouping differs slightly) | 32 truthful values: 29 API overlaps plus `branch_changed` and two prose-documented Postgres credential events | Remaining provider/anti-goal/source-bound families are enumerated in [webhooks-api.md](webhooks-api.md); the picker degrades an unknown future key to "Other" rather than hiding it |
-| Post-create landing | Straight to the detail page | Straight to the detail page; admins read the secret in Settings | **Matched (w3/058, 2026-11-08)** — the in-page secret step is removed now that the secret is re-readable (w3/m282) |
+| Post-create landing | Straight to the detail page | Straight to the detail page; admins read the secret in Settings | **Matched (w3-routine/058, 2026-11-08)** — the in-page secret step is removed now that the secret is re-readable (w3-routine/m282) |
 | `plan_changed` | Named "Instance Type Changed" | bex's plans replace instance types (w1/m8) | Label bex's `plan_changed` as "Plan Changed"; same semantic slot |
 | Per-webhook sidebar | Dedicated sidebar nav on the detail page | In-page tab nav (Activity/Settings), global sidebar retained | Accepted — bex's detail pages (services, env-groups) use in-page navigation |
 | Created-by identity | Email + avatar | "Created by", the creator's avatar at Render's `small` (20 px) and email, then "on \<date>": the stored subject resolved through the workspace roster, the avatar their upload, else their Gravatar, else their monogram | **Matched (w1/m756, 2026-12-03)**. A subject the roster no longer resolves (a removed member) still reads as its raw subject with no avatar and no Gravatar request, as before (w4/069); Render keeps the creator's email |

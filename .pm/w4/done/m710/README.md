@@ -30,7 +30,7 @@ Total: **8 tasks, about 6h05m**.
 
 - **Source:** `/pm-brainstorm one aspect other than postgresql to w4`, 2026-11-27 (the aspect: networking, as Render's Inbound IP rules, Outbound IP addresses, Private network and Regions docs describe), item 1. Before filing it was re-checked by hand at `origin/main` `d3ee03af17`, against Render's dashboard bundle `index-D5V4ZgbE.js`, which was read the same day. No open, blocked or done item owns it.
   - w4/m28 made the levels compose in enforcement. w9/m388 added the workspace level. Neither shows the levels together.
-  - w3/155 moves the workspace's own rules to a Network Access page. That is a separate change. This milestone's workspace View rules link goes to `/network-access`, which redirects to Workspace Settings until w3/155 makes it the page.
+  - w3-routine/155 moves the workspace's own rules to a Network Access page. That is a separate change. This milestone's workspace View rules link goes to `/network-access`, which redirects to Workspace Settings until w3-routine/155 makes it the page.
 - **Render docs:** [render.com/docs/inbound-ip-rules](https://render.com/docs/inbound-ip-rules) says "an inbound IP must be allowed by _each level's_ rules to successfully connect" and "When you view a service's inbound IP rules, you can see each level of rules that apply to it".
 - **Render's dashboard bundle:** one Networking component serves web and static services, primary Postgres, Key Value and environments. Find it by the strings "Affected by:", "View rules" and "Validate IP address".
   - It reads the owner's list, except on the workspace itself, and the environment's list, except on an environment.
