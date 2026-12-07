@@ -110,6 +110,13 @@ func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, st
 // tool sees it. A caller-scoped tool (one that answers about the caller rather
 // than a workspace) passes straight through, as does any request shape that
 // isn't a tool call.
+//
+// The order is capability before existence on every path: the scope check runs
+// before the workspace is bound or validated, so a narrowed token reads
+// insufficient_scope without probing workspace membership, and the answer never
+// depends on which workspace was named. REST (withScopeClassREST ahead of
+// withCLIWorkspace) and GraphQL (the pre-execution scope gate) already order it
+// this way.
 func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, req mcp.Request, next mcp.MethodHandler, checkScope func(context.Context, string) error) (mcp.Result, error) {
 	call, ok := req.(*mcp.CallToolRequest)
 	if !ok || call.Params == nil {
@@ -118,10 +125,10 @@ func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, r
 	if name, bad := invalidMCPText(call.Params.Arguments); bad {
 		return mcpCallError(ctx, core.NewInvalidTextError("argument", name)), nil
 	}
+	if err := mcpRequireScope(ctx, checkScope, call.Params.Name); err != nil {
+		return mcpCallError(ctx, err), nil
+	}
 	if _, callerScoped := mcpCallerScopedTools[call.Params.Name]; callerScoped {
-		if err := mcpRequireScope(ctx, checkScope, call.Params.Name); err != nil {
-			return mcpCallError(ctx, err), nil
-		}
 		return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, req)
 	}
 	resolved, workspaceID, err := takeMCPWorkspaceID(call)
@@ -133,9 +140,6 @@ func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, r
 		if err := base.ValidateNamedWorkspace(ctx); err != nil {
 			return mcpCallError(ctx, fmt.Errorf("cannot access workspace %s: %w", workspaceID, err)), nil
 		}
-	}
-	if err := mcpRequireScope(ctx, checkScope, call.Params.Name); err != nil {
-		return mcpCallError(ctx, err), nil
 	}
 	return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
 }
