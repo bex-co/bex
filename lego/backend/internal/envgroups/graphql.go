@@ -269,9 +269,10 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				cursor, cursorSet := p.Args["cursor"].(string)
-				limit, limitSet := p.Args["limit"].(int)
-				return pageEnvGroups(groups, cursor, limit, cursorSet || limitSet), nil
+				// gqlutil.Page, not pageEnvGroups: an explicit limit: 0 floors
+				// at one like REST's `?limit=0`, while pageEnvGroups keys on
+				// limit == 0 and answers the default page for it.
+				return gqlutil.Page(p, groups, func(group EnvGroupView) string { return group.ID }), nil
 			},
 		},
 		"envGroup": gqlutil.IDVerb(envGroupGQLType, s.GetEnvGroup),

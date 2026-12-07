@@ -40,7 +40,7 @@ type envGroupArgs struct {
 
 type listEnvGroupsArgs struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"opaque cursor from the last group in the previous page"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"maximum groups to return (1-100); omitted returns the complete list for compatibility"`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"maximum groups to return (1-100); omitted returns the complete list for compatibility"`
 }
 
 type createEnvGroupArgs struct {
@@ -124,12 +124,22 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_env_groups",
 		Title:       "List environment groups",
 		Description: "List one workspace's environment groups with cursor paging (names, linked services, and env-var keys / secret-file names — no values); Render's name, environment, and timestamp filters are REST-only.",
+		InputSchema: mcputil.InputSchema[listEnvGroupsArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEnvGroupsArgs) (*mcp.CallToolResult, listEnvGroupsResult, error) {
 		groups, err := s.ListEnvGroups(ctx, core.NamedWorkspace(ctx))
 		if err != nil {
 			return nil, listEnvGroupsResult{}, err
 		}
-		page, err := s.renderEnvGroups(ctx, pageEnvGroups(groups, in.Cursor, in.Limit, in.Cursor != "" || in.Limit != 0))
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) preserves the historical complete list, while an explicit 0
+		// floors at one like REST's `?limit=0` and GraphQL's limit: 0.
+		limit := core.DefaultPageLimit
+		if in.Limit != nil {
+			limit = core.PageLimit(*in.Limit)
+		}
+		page, err := s.renderEnvGroups(ctx, pageEnvGroups(groups, in.Cursor, limit, in.Cursor != "" || in.Limit != nil))
 		return nil, listEnvGroupsResult{EnvGroups: page}, err
 	})
 
