@@ -23,6 +23,7 @@ import {
   Plus,
   Rocket,
   Settings,
+  Shield,
   UserRound,
   Webhook,
   type LucideIcon,
@@ -1137,6 +1138,11 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     match: (path) => path.startsWith("/notifications"),
     labelKey: "common.navNotifications",
     icon: Bell,
+  },
+  {
+    match: (path) => path.startsWith("/network-access"),
+    labelKey: "common.navNetworkAccess",
+    icon: Shield,
   },
   {
     match: (path) => path.startsWith("/i/"),
