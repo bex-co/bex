@@ -234,15 +234,18 @@ func (s *Service) ActionCapabilities(ctx context.Context, service string) ([]cor
 	// only for an allowed decision: a viewer's projection pays no deploy-row
 	// scan or billing read for actions it will never enable.
 	object := core.WorkspaceObject(s.WorkspaceOrDefault(ctx))
+	keyGrant := s.KeyGrantIntersector(ctx)
 	operate := s.CanDecisionOn(ctx, core.RelCanOperate, object)
+	deployRun := keyGrant(operate, core.KeyDeploysRun)
+	rollback := keyGrant(operate, core.KeyDeploysRollback)
 	deployPre, cancelPre, rollbackPre := "", "", ""
-	if operate.Allowed() {
+	if deployRun.Allowed() || rollback.Allowed() {
 		deployPre, cancelPre, rollbackPre = s.deployPreconditions(ctx, a)
 	}
 	return []core.ActionDecision{
-		core.DecideAction(core.ActionDeploy, operate, deployPre),
-		core.DecideAction(core.ActionCancelDeploy, operate, cancelPre),
-		core.DecideAction(core.ActionRollback, operate, rollbackPre),
+		core.DecideAction(core.ActionDeploy, deployRun, deployPre),
+		core.DecideAction(core.ActionCancelDeploy, deployRun, cancelPre),
+		core.DecideAction(core.ActionRollback, rollback, rollbackPre),
 	}, nil
 }
 

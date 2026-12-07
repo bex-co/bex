@@ -146,6 +146,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 		return nil, err
 	}
 	workspace := core.WorkspaceObject(g.TenantID)
+	keyGrant := s.KeyGrantIntersector(ctx)
 	protected := sync.OnceValues(func() (bool, error) {
 		return core.EnvironmentProtected(ctx, s.Protection, g.EnvironmentID)
 	})
@@ -158,9 +159,10 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 	})
 	admin := sync.OnceValue(func() error { return s.AuthorizeFreshOn(ctx, core.RelCanManage, workspace) })
 	create := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
-	view, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), protected, admin)
-	update, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, create, protected, admin)
-	remove, _ := core.RestrictedDecision("delete", create, deleteProtected, admin)
+	viewBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyEnvGroupsValues)
+	view, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, viewBase, protected, admin)
+	update, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, keyGrant(create, core.KeyEnvGroupsValuesSet), protected, admin)
+	remove, _ := core.RestrictedDecision("delete", keyGrant(create, core.KeyEnvGroupsManage), deleteProtected, admin)
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionViewEnvVars, view, ""),
 		core.DecideAction(core.ActionUpdateEnvVars, update, ""),

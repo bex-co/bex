@@ -395,3 +395,153 @@ func TestViewerCapabilitiesTriState(t *testing.T) {
 		assertBooleansMatchGrants(t, caps)
 	})
 }
+
+type staticKeyGrantResolver struct {
+	grant core.KeyGrant
+	err   error
+	reads int
+}
+
+func (r *staticKeyGrantResolver) APIKeyGrant(context.Context, string) (core.KeyGrant, error) {
+	r.reads++
+	if r.err != nil {
+		return core.KeyGrant{}, r.err
+	}
+	return r.grant, nil
+}
+
+// TestViewerCapabilitiesScopedAPIKeys (w34-routine/038): Capabilities must
+// intersect the creator's workspace role with a scoped API key's grant across
+// all 10 workspace capabilities (including can_view for a Clear-All key),
+// while leaving All keys and non-API-key sessions unchanged.
+func TestViewerCapabilitiesScopedAPIKeys(t *testing.T) {
+	st := newFakeStore("pro")
+	st.seedMember("admin-key", "admin")
+	st.seedMember("admin-1", "admin")
+
+	apiKeyCtx := core.WithIdentity(context.Background(), core.Identity{
+		Subject:  "admin-key",
+		ClientID: "admin-key",
+		Method:   core.MethodOAuth2,
+	})
+
+	checkCaps := func(t *testing.T, caps Capabilities, wantAllowed map[string]bool, wantDeniedOutcome, wantDeniedReason string) {
+		t.Helper()
+		bools := map[string]bool{
+			core.RelCanView:          caps.CanView,
+			core.RelCanViewLogs:      caps.CanViewLogs,
+			core.RelCanOperate:       caps.CanOperate,
+			core.RelCanCreate:        caps.CanCreate,
+			core.RelCanViewSensitive: caps.CanViewSensitive,
+			core.RelCanManageKeys:    caps.CanManageKeys,
+			core.RelCanManage:        caps.CanManage,
+			core.RelCanManageBilling: caps.CanManageBilling,
+			core.RelCanViewBilling:   caps.CanViewBilling,
+			core.RelCanViewActivity:  caps.CanViewActivity,
+		}
+		for rel, gotBool := range bools {
+			want := wantAllowed[rel]
+			if gotBool != want {
+				t.Errorf("%s boolean = %v, want %v", rel, gotBool, want)
+			}
+			g := grantFor(t, caps, rel)
+			if want {
+				if g.Outcome != core.DecisionAllowed || g.Reason != "" {
+					t.Errorf("%s grant = %+v, want allowed", rel, g)
+				}
+			} else {
+				if g.Outcome != wantDeniedOutcome || g.Reason != wantDeniedReason {
+					t.Errorf("%s grant = %+v, want %s/%s", rel, g, wantDeniedOutcome, wantDeniedReason)
+				}
+			}
+		}
+	}
+
+	t.Run("Clear-All zero-grant key denies all 10 capabilities including can_view", func(t *testing.T) {
+		for _, fresh := range []bool{false, true} {
+			resolver := &staticKeyGrantResolver{grant: core.KeyGrantFromEntries([]string{})}
+			s := svc(st, newFakeGranter(), nil, roleChecker{relation: "admin"})
+			s.Base.KeyGrants = resolver
+			caps, err := s.Capabilities(apiKeyCtx, "tea-1", fresh)
+			if err != nil {
+				t.Fatalf("Capabilities(fresh=%v): %v", fresh, err)
+			}
+			checkCaps(t, caps, map[string]bool{}, core.DecisionDenied, core.ReasonInsufficientPermission)
+			if resolver.reads != 1 {
+				t.Errorf("fresh=%v: APIKeyGrant reads = %d, want 1", fresh, resolver.reads)
+			}
+		}
+	})
+
+	t.Run("services:read key allows only can_view and denies the other 9", func(t *testing.T) {
+		resolver := &staticKeyGrantResolver{grant: core.KeyGrantFromEntries([]string{"services:read"})}
+		s := svc(st, newFakeGranter(), nil, roleChecker{relation: "admin"})
+		s.Base.KeyGrants = resolver
+		caps, err := s.Capabilities(apiKeyCtx, "tea-1", false)
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		checkCaps(t, caps, map[string]bool{core.RelCanView: true}, core.DecisionDenied, core.ReasonInsufficientPermission)
+		if resolver.reads != 1 {
+			t.Errorf("APIKeyGrant reads = %d, want 1", resolver.reads)
+		}
+	})
+
+	t.Run("workspaces:read_write + monitoring:read + services_env:read never grants can_manage_keys", func(t *testing.T) {
+		resolver := &staticKeyGrantResolver{grant: core.KeyGrantFromEntries([]string{"workspaces:read_write", "monitoring:read", "services_env:read"})}
+		s := svc(st, newFakeGranter(), nil, roleChecker{relation: "admin"})
+		s.Base.KeyGrants = resolver
+		caps, err := s.Capabilities(apiKeyCtx, "tea-1", false)
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		checkCaps(t, caps, map[string]bool{
+			core.RelCanView:          true,
+			core.RelCanViewLogs:      true,
+			core.RelCanViewSensitive: true,
+			core.RelCanManage:        true,
+			core.RelCanManageBilling: true,
+			core.RelCanViewBilling:   true,
+			core.RelCanViewActivity:  true,
+		}, core.DecisionDenied, core.ReasonInsufficientPermission)
+	})
+
+	t.Run("All key and human session preserve admin role-ladder behavior", func(t *testing.T) {
+		allWant := map[string]bool{
+			core.RelCanView: true, core.RelCanViewLogs: true, core.RelCanOperate: true,
+			core.RelCanCreate: true, core.RelCanViewSensitive: true, core.RelCanManageKeys: true,
+			core.RelCanManage: true, core.RelCanManageBilling: true, core.RelCanViewBilling: true,
+			core.RelCanViewActivity: true,
+		}
+		resolver := &staticKeyGrantResolver{grant: core.AllKeyGrant()}
+		s := svc(st, newFakeGranter(), nil, roleChecker{relation: "admin"})
+		s.Base.KeyGrants = resolver
+		for _, tc := range []struct {
+			name string
+			ctx  context.Context
+		}{
+			{"All API key", apiKeyCtx},
+			{"human session", ctxWith("admin-1")},
+		} {
+			caps, err := s.Capabilities(tc.ctx, "tea-1", false)
+			if err != nil {
+				t.Fatalf("%s Capabilities: %v", tc.name, err)
+			}
+			checkCaps(t, caps, allWant, core.DecisionDenied, core.ReasonInsufficientPermission)
+		}
+	})
+
+	t.Run("unreadable key grant fails closed as unavailable/authz_unavailable", func(t *testing.T) {
+		resolver := &staticKeyGrantResolver{err: errors.New("grant store down")}
+		s := svc(st, newFakeGranter(), nil, roleChecker{relation: "admin"})
+		s.Base.KeyGrants = resolver
+		caps, err := s.Capabilities(apiKeyCtx, "tea-1", false)
+		if err != nil {
+			t.Fatalf("Capabilities: %v", err)
+		}
+		checkCaps(t, caps, map[string]bool{}, core.DecisionUnavailable, core.ReasonAuthzUnavailable)
+		if resolver.reads != 1 {
+			t.Errorf("APIKeyGrant reads = %d, want 1", resolver.reads)
+		}
+	})
+}

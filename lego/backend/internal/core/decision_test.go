@@ -199,3 +199,65 @@ func TestLifecyclePreconditions(t *testing.T) {
 		})
 	}
 }
+
+func TestKeyGrantIntersectors(t *testing.T) {
+	keyCtx := WithIdentity(context.Background(), Identity{Subject: "key-1", ClientID: "key-1", Method: MethodOAuth2})
+	personCtx := WithIdentity(context.Background(), Identity{Subject: "user-1", Method: MethodSession})
+	allowed := Decision{Outcome: DecisionAllowed}
+	scopeDenied := Decision{Outcome: DecisionDenied, Reason: ReasonMissingOAuthScope}
+
+	t.Run("action intersector narrows scoped key and memoizes lookup", func(t *testing.T) {
+		reads := 0
+		b := &Base{KeyGrants: keyGrantsFunc(func(context.Context, string) (KeyGrant, error) {
+			reads++
+			return KeyGrantFromEntries([]string{"services:read"}), nil
+		})}
+		inter := b.KeyGrantIntersector(keyCtx)
+		// Already-denied decision skips KeyGrants lookup and preserves its reason.
+		if d := inter(scopeDenied, KeyServicesManage); d != scopeDenied {
+			t.Fatalf("already-denied = %+v, want %+v", d, scopeDenied)
+		}
+		if reads != 0 {
+			t.Fatalf("reads after non-allowed decision = %d, want 0", reads)
+		}
+		if d := inter(allowed, KeyServicesView); !d.Allowed() || d.Reason != "" {
+			t.Fatalf("granted action = %+v, want allowed", d)
+		}
+		if d := inter(allowed, KeyServicesManage); d.Outcome != DecisionDenied || d.Reason != ReasonInsufficientPermission {
+			t.Fatalf("ungranted action = %+v, want denied/insufficient_permission", d)
+		}
+		if reads != 1 {
+			t.Fatalf("APIKeyGrant reads = %d, want 1 (memoized)", reads)
+		}
+	})
+
+	t.Run("relation intersector narrows scoped key and fails closed on store outage", func(t *testing.T) {
+		reads := 0
+		b := &Base{KeyGrants: keyGrantsFunc(func(context.Context, string) (KeyGrant, error) {
+			reads++
+			return KeyGrantFromEntries([]string{"services:read"}), nil
+		})}
+		inter := b.KeyGrantRelationIntersector(keyCtx)
+		if d := inter(allowed, RelCanView); !d.Allowed() {
+			t.Fatalf("can_view = %+v, want allowed", d)
+		}
+		if d := inter(allowed, RelCanCreate); d.Outcome != DecisionDenied || d.Reason != ReasonInsufficientPermission {
+			t.Fatalf("can_create = %+v, want denied/insufficient_permission", d)
+		}
+		if reads != 1 {
+			t.Fatalf("APIKeyGrant reads = %d, want 1", reads)
+		}
+
+		b.KeyGrants = keyGrantsFunc(func(context.Context, string) (KeyGrant, error) {
+			return KeyGrant{}, errors.New("postgres down")
+		})
+		outageInter := b.KeyGrantRelationIntersector(keyCtx)
+		if d := outageInter(allowed, RelCanView); d.Outcome != DecisionUnavailable || d.Reason != ReasonAuthzUnavailable {
+			t.Fatalf("outage = %+v, want unavailable/authz_unavailable", d)
+		}
+		// Non-API-key caller never hits KeyGrants and stays allowed.
+		if d := b.KeyGrantRelationIntersector(personCtx)(allowed, RelCanCreate); !d.Allowed() {
+			t.Fatalf("person = %+v, want allowed", d)
+		}
+	})
+}

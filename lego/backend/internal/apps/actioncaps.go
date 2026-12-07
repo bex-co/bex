@@ -114,18 +114,14 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	// protection read and the admin check each run at most once per request
 	// however many actions consult them.
 	workspace := core.WorkspaceObject(s.WorkspaceOrDefault(ctx))
+	keyGrant := s.KeyGrantIntersector(ctx)
 	operate := s.CanDecisionOn(ctx, core.RelCanOperate, workspace)
+	manageOperate := keyGrant(operate, core.KeyServicesManage)
 	billing := sync.OnceValue(func() string { return s.BillingPreconditionFor(ctx, a.Labels[core.LabelTenant]) })
 	protected := sync.OnceValues(func() (bool, error) { return s.appProtected(ctx, a) })
 	admin := sync.OnceValue(func() error { return s.AuthorizeAppFresh(ctx, core.RelCanManage, a) })
-	suspend, isProtected := core.RestrictedDecision("suspend", operate, protected, admin)
-	resume, _ := core.RestrictedDecision("resume", operate, protected, admin)
-	precond := func(compute func() string) string {
-		if !operate.Allowed() {
-			return ""
-		}
-		return compute()
-	}
+	suspend, isProtected := core.RestrictedDecision("suspend", manageOperate, protected, admin)
+	resume, _ := core.RestrictedDecision("resume", manageOperate, protected, admin)
 	suspendPre, resumePre := core.LifecyclePreconditions(a.Spec.Suspended, a.UserSuspended(), isProtected, resume, billing)
 	if resume.Allowed() && resumePre == "" {
 		// The billing holds Resume enforces after dunning, in the same
@@ -144,10 +140,10 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 			resumePre = core.PrecondHighEgress
 		}
 	}
-	create := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
+	create := keyGrant(s.CanDecisionOn(ctx, core.RelCanCreate, workspace), core.KeyServicesManage)
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
 	restartPre := ""
-	if operate.Allowed() && s.RestartDeploy != nil {
+	if manageOperate.Allowed() && s.RestartDeploy != nil {
 		// The wired restart (deploys.Restart — what GraphQL restartServer,
 		// REST and MCP run) refuses a suspended service, an unmanaged one,
 		// a billing-blocked workspace, and a service with no live release;
@@ -178,7 +174,7 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		// No restart exists for a cron job — the verb refuses it 400 in both
 		// modes — so there is no row: absent means "not offered here", as for
 		// the shell and the maintenance toggle on the types they do not serve.
-		out = append(out, core.DecideAction(core.ActionRestart, operate, restartPre))
+		out = append(out, core.DecideAction(core.ActionRestart, manageOperate, restartPre))
 	}
 	out = append(out,
 		core.DecideAction(core.ActionSuspend, suspend, suspendPre),
@@ -187,7 +183,8 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	)
 	typ := effectiveType(a.Spec.Type)
 	if sshTypeHasInstances(typ) {
-		shell, _ := core.RestrictedDecision("shell", s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), protected, admin)
+		shellBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyServicesJobs)
+		shell, _ := core.RestrictedDecision("shell", shellBase, protected, admin)
 		// The runtime gates CreateShellSession and ResolveSSHSession enforce
 		// on top of sshEligible (sshSessionReady), in the same order: a
 		// suspended service, a Free or unknown plan, and a service whose
@@ -225,14 +222,21 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		out = append(out, core.DecideAction(core.ActionUpdateIPAllowList, accessControl, ""))
 	}
 	if a.Spec.Type == appv1alpha1.TypeCronJob {
+		jobsOperate := keyGrant(operate, core.KeyServicesJobs)
+		cronPrecond := func(compute func() string) string {
+			if !jobsOperate.Allowed() {
+				return ""
+			}
+			return compute()
+		}
 		out = append(out,
-			core.DecideAction(core.ActionCronRunNow, operate, precond(func() string {
+			core.DecideAction(core.ActionCronRunNow, jobsOperate, cronPrecond(func() string {
 				if a.Spec.Suspended { // TriggerCronRun's guard order: state, then billing
 					return core.PrecondSuspended
 				}
 				return billing()
 			})),
-			core.DecideAction(core.ActionCronCancelRun, operate, precond(func() string {
+			core.DecideAction(core.ActionCronCancelRun, jobsOperate, cronPrecond(func() string {
 				if _, ok := pendingCronRun(a, s.Now()); !ok { // CancelCurrentCronRun's scan
 					return core.PrecondNoActiveRun
 				}

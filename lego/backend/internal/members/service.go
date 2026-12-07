@@ -478,16 +478,21 @@ func (s *Service) Capabilities(ctx context.Context, workspaceID string, fresh bo
 	// workspace object is resolved once here; per-probe resolution would cost
 	// an unbound caller a store round trip per relation.
 	object := core.WorkspaceObject(s.WorkspaceOrDefault(ctx))
+	keyGrant := s.KeyGrantRelationIntersector(ctx)
 	decide := func(relation string) core.Decision {
+		var d core.Decision
 		if fresh {
-			return core.ClassifyDecision(s.AuthorizeFreshOn(ctx, relation, object))
+			d = core.ClassifyDecision(s.AuthorizeFreshOn(ctx, relation, object))
+		} else {
+			d = s.CanDecisionOn(ctx, relation, object)
 		}
-		return s.CanDecisionOn(ctx, relation, object)
+		return keyGrant(d, relation)
 	}
+	canView := keyGrant(core.Decision{Outcome: core.DecisionAllowed}, core.RelCanView)
 	caps := Capabilities{
-		CanView: true,
+		CanView: canView.Allowed(),
 		Fresh:   fresh,
-		Grants:  append(make([]CapabilityGrant, 0, 10), CapabilityGrant{Action: core.RelCanView, Outcome: core.DecisionAllowed}),
+		Grants:  append(make([]CapabilityGrant, 0, 10), CapabilityGrant{Action: core.RelCanView, Outcome: canView.Outcome, Reason: canView.Reason}),
 	}
 	probe := func(relation string, allowed *bool) {
 		d := decide(relation)

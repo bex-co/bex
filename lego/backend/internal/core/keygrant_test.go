@@ -444,3 +444,55 @@ func TestRequireMissingKeyGrants(t *testing.T) {
 		t.Fatalf("unreadable grant = %v, want ErrAuthzUnavailable", err)
 	}
 }
+
+func TestKeyGrantCoversRelation(t *testing.T) {
+	allRels := []string{
+		RelCanView, RelCanViewLogs, RelCanOperate, RelCanCreate, RelCanViewSensitive,
+		RelCanManageKeys, RelCanManage, RelCanManageBilling, RelCanViewBilling, RelCanViewActivity,
+	}
+	wantSet := func(rels ...string) map[string]bool {
+		m := make(map[string]bool, len(rels))
+		for _, r := range rels {
+			m[r] = true
+		}
+		return m
+	}
+	cases := []struct {
+		name string
+		g    KeyGrant
+		want map[string]bool
+	}{
+		{"All covers every relation", AllKeyGrant(), wantSet(allRels...)},
+		{"Organization key covers none", OrganizationKeyGrant("org-1"), wantSet()},
+		{"Clear-All covers none", KeyGrantFromEntries([]string{}), wantSet()},
+		{"services:read covers only can_view", KeyGrantFromEntries([]string{"services:read"}), wantSet(RelCanView)},
+		{"services:read_write covers view/operate/create", KeyGrantFromEntries([]string{"services:read_write"}), wantSet(RelCanView, RelCanOperate, RelCanCreate)},
+		{"deploys:read covers only can_view_activity", KeyGrantFromEntries([]string{"deploys:read"}), wantSet(RelCanViewActivity)},
+		{"deploys_run:run covers only can_operate", KeyGrantFromEntries([]string{"deploys_run:run"}), wantSet(RelCanOperate)},
+		{"monitoring:read covers logs and activity", KeyGrantFromEntries([]string{"monitoring:read"}), wantSet(RelCanViewLogs, RelCanViewActivity)},
+		{"workspaces:read covers view and view_billing", KeyGrantFromEntries([]string{"workspaces:read"}), wantSet(RelCanView, RelCanViewBilling)},
+		{"workspaces:read_write covers view/manage/billing but never manage_keys",
+			KeyGrantFromEntries([]string{"workspaces:read_write"}),
+			wantSet(RelCanView, RelCanManage, RelCanViewBilling, RelCanManageBilling)},
+		{"services_env:read covers only can_view_sensitive", KeyGrantFromEntries([]string{"services_env:read"}), wantSet(RelCanViewSensitive)},
+		{"services_env:write covers only can_create", KeyGrantFromEntries([]string{"services_env:write"}), wantSet(RelCanCreate)},
+		{"read-only datastore/deploy/env-group key covers view and activity only",
+			KeyGrantFromEntries([]string{"deploys:read", "postgres:read", "key_value:read", "env_groups:read"}),
+			wantSet(RelCanView, RelCanViewActivity)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, rel := range allRels {
+				if got, want := tc.g.CoversRelation(rel), tc.want[rel]; got != want {
+					t.Errorf("CoversRelation(%q) = %v, want %v", rel, got, want)
+				}
+			}
+			if tc.g.All {
+				return
+			}
+			if tc.g.CoversRelation("can_unknown") {
+				t.Errorf("scoped grant covered unknown relation")
+			}
+		})
+	}
+}

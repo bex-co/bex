@@ -19,6 +19,7 @@ package core
 import (
 	"context"
 	"errors"
+	"sync"
 )
 
 // The bounded tri-state outcome vocabulary for a capability probe (ADR087,
@@ -107,6 +108,44 @@ func (b *Base) CanDecision(ctx context.Context, relation string) Decision {
 // probes). Same non-auditing, fail-closed contract as CanDecision.
 func (b *Base) CanDecisionOn(ctx context.Context, relation, object string) Decision {
 	return ClassifyDecision(b.checkAuthz(ctx, relation, object))
+}
+
+func intersectDecisionWithKeyGrant(d Decision, read func() (KeyGrant, error), allows func(KeyGrant) bool) Decision {
+	if !d.Allowed() {
+		return d
+	}
+	g, err := read()
+	if err != nil {
+		return Decision{Outcome: DecisionUnavailable, Reason: ReasonAuthzUnavailable}
+	}
+	if !allows(g) {
+		return Decision{Outcome: DecisionDenied, Reason: ReasonInsufficientPermission}
+	}
+	return d
+}
+
+// KeyGrantIntersector returns a memoized function that narrows an allowed
+// capability decision by the caller's scoped API key grant for the given
+// catalog actions (w34-routine/038). The uncached KeyGrant lookup runs at most
+// once per intersector and is skipped when no allowed decision is checked (or
+// for non-API-key callers). Non-allowed decisions pass through unchanged; an
+// unreadable grant fails closed as unavailable/authz_unavailable; a missing
+// grant action fails closed as denied/insufficient_permission.
+func (b *Base) KeyGrantIntersector(ctx context.Context) func(d Decision, actions ...KeyAction) Decision {
+	read := sync.OnceValues(func() (KeyGrant, error) { return b.KeyGrant(ctx) })
+	return func(d Decision, actions ...KeyAction) Decision {
+		return intersectDecisionWithKeyGrant(d, read, func(g KeyGrant) bool { return g.Allows(actions...) })
+	}
+}
+
+// KeyGrantRelationIntersector returns a memoized function that narrows an
+// allowed workspace-relation capability decision by the caller's scoped API
+// key grant via KeyGrant.CoversRelation (w34-routine/038).
+func (b *Base) KeyGrantRelationIntersector(ctx context.Context) func(d Decision, relation string) Decision {
+	read := sync.OnceValues(func() (KeyGrant, error) { return b.KeyGrant(ctx) })
+	return func(d Decision, relation string) Decision {
+		return intersectDecisionWithKeyGrant(d, read, func(g KeyGrant) bool { return g.CoversRelation(relation) })
+	}
 }
 
 // The bounded action-id vocabulary for resource-scoped capability projections

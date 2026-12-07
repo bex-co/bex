@@ -518,6 +518,71 @@ func (g KeyGrant) has(a KeyAction) bool {
 	return false
 }
 
+// CoversRelation reports whether a scoped API key grant includes any
+// capability corresponding to the given workspace OpenFGA relation
+// (w34-routine/038).
+//
+// An All grant covers every relation (organization audit-log keys cover none).
+// A Clear-All grant (grants: []) covers no relation, including can_view.
+// For a scoped grant:
+//   - can_manage_keys is never covered: every API key verb is KeyNoGrant.
+//   - can_view_logs requires KeyMonitoringLogs.
+//   - can_view_billing requires KeyWorkspaceSettings.
+//   - can_manage_billing requires KeyWorkspaceSettingsManage.
+//   - can_operate is covered when any granted level declares can_operate in
+//     KeyPermissionCatalog or grants a runtime-operate action whose catalog
+//     level lists only its stronger can_create creator relation.
+//   - can_view, can_create, can_view_sensitive, can_manage, and
+//     can_view_activity check whether any granted level declares that
+//     relation in KeyPermissionCatalog.
+//   - An unknown relation returns false (fail closed).
+func (g KeyGrant) CoversRelation(relation string) bool {
+	if g.Organization != "" {
+		return false
+	}
+	if g.All {
+		return true
+	}
+	switch relation {
+	case RelCanManageKeys:
+		return false
+	case RelCanViewLogs:
+		return g.Allows(KeyMonitoringLogs)
+	case RelCanViewBilling:
+		return g.Allows(KeyWorkspaceSettings)
+	case RelCanManageBilling:
+		return g.Allows(KeyWorkspaceSettingsManage)
+	case RelCanOperate:
+		if g.hasRelation(RelCanOperate) {
+			return true
+		}
+		for _, a := range []KeyAction{
+			KeyServicesManage, KeyServicesJobs,
+			KeyPostgresManage, KeyKeyValueManage,
+			KeySandboxesManage, KeyBuildSourcesBuild,
+			KeyAgentsManage,
+		} {
+			if g.has(a) {
+				return true
+			}
+		}
+		return false
+	case RelCanView, RelCanCreate, RelCanViewSensitive, RelCanManage, RelCanViewActivity:
+		return g.hasRelation(relation)
+	default:
+		return false
+	}
+}
+
+func (g KeyGrant) hasRelation(relation string) bool {
+	for _, e := range g.Grants {
+		if l, ok := LookupKeyPermissionLevel(e.Permission, e.Level); ok && slices.Contains(l.Relations, relation) {
+			return true
+		}
+	}
+	return false
+}
+
 // Entries is the grant's storage form, "permission:level" sorted; nil for All.
 func (g KeyGrant) Entries() []string {
 	if g.All {

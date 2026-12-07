@@ -52,7 +52,8 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 	// preconditions only for an allowed decision (a viewer pays no protection
 	// or billing reads, and learns nothing from them).
 	workspace := core.WorkspaceObject(s.WorkspaceOrDefault(ctx))
-	operate := s.CanDecisionOn(ctx, core.RelCanOperate, workspace)
+	keyGrant := s.KeyGrantIntersector(ctx)
+	operate := keyGrant(s.CanDecisionOn(ctx, core.RelCanOperate, workspace), core.KeyPostgresManage)
 	// Every row but restart is a restricted verb: on a protected member each
 	// reads as the verb's own fresh workspace-manage check, one protection
 	// read and one check shared by all (w4/m578, w4/m594).
@@ -79,8 +80,9 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		// checks dunning before expiry.
 		resumePre = core.PrecondExpired
 	}
-	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), protected, admin)
-	create := s.CanDecisionOn(ctx, core.RelCanCreate, workspace)
+	credentialsBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyPostgresCredentials)
+	credentials, _ := core.RestrictedDecision(core.VerbViewCredentials, credentialsBase, protected, admin)
+	create := keyGrant(s.CanDecisionOn(ctx, core.RelCanCreate, workspace), core.KeyPostgresManage)
 	accessControl, _ := core.RestrictedDecision(core.VerbChangeAccessControl, create, protected, admin)
 	remove, _ := core.RestrictedDecision("delete", create, protected, admin)
 	return []core.ActionDecision{
