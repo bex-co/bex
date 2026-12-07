@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -312,5 +313,62 @@ func TestRestoreDiskSnapshotReconstructsNilSpecDisk(t *testing.T) {
 	}
 	if stored.Spec.Disk.RestoreSnapshot != snapshotObject(1).Key {
 		t.Fatalf("spec.disk.restoreSnapshot = %q, want %q", stored.Spec.Disk.RestoreSnapshot, snapshotObject(1).Key)
+	}
+}
+
+// Renaming, remounting, or growing a disk while a snapshot restore intent is
+// recorded on App.Spec.Disk must preserve RestoreSnapshot and its requested-at
+// annotation so an active restore is never cancelled (w35/m824).
+func TestUpdateDiskPreservesRestoreSnapshot(t *testing.T) {
+	svc, _, diskID := newSnapshotService(snapshotObject(1))
+	views, err := svc.ListDiskSnapshots(context.Background(), diskID)
+	if err != nil || len(views) == 0 {
+		t.Fatalf("ListDiskSnapshots: %v (%d)", err, len(views))
+	}
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey); err != nil {
+		t.Fatalf("RestoreDiskSnapshot: %v", err)
+	}
+
+	readApp := func() *appv1alpha1.App {
+		t.Helper()
+		var stored appv1alpha1.App
+		if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, &stored); err != nil {
+			t.Fatalf("get app: %v", err)
+		}
+		return &stored
+	}
+	before := readApp()
+	wantKey := snapshotObject(1).Key
+	wantStamp := before.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation]
+	if before.Spec.Disk.RestoreSnapshot != wantKey || wantStamp == "" {
+		t.Fatalf("restore precondition failed: disk=%+v stamp=%q", before.Spec.Disk, wantStamp)
+	}
+
+	for _, tc := range []struct {
+		label     string
+		name      *string
+		mountPath *string
+		sizeGB    *int32
+		wantName  string
+		wantPath  string
+		wantSize  int32
+	}{
+		{"rename", ptr.To("data-renamed"), nil, nil, "data-renamed", "/var/data", 10},
+		{"remount", nil, ptr.To("/var/data-2"), nil, "data-renamed", "/var/data-2", 10},
+		{"grow", nil, nil, ptr.To(int32(25)), "data-renamed", "/var/data-2", 25},
+	} {
+		if _, err := svc.UpdateDisk(context.Background(), diskID, tc.name, tc.mountPath, tc.sizeGB); err != nil {
+			t.Fatalf("UpdateDisk(%s): %v", tc.label, err)
+		}
+		after := readApp()
+		if after.Spec.Disk == nil || after.Spec.Disk.Name != tc.wantName || after.Spec.Disk.MountPath != tc.wantPath || after.Spec.Disk.SizeGB != tc.wantSize {
+			t.Fatalf("after %s: spec.disk = %+v, want %s %s %dGB", tc.label, after.Spec.Disk, tc.wantName, tc.wantPath, tc.wantSize)
+		}
+		if after.Spec.Disk.RestoreSnapshot != wantKey {
+			t.Fatalf("after %s: spec.disk.restoreSnapshot = %q, want %q preserved", tc.label, after.Spec.Disk.RestoreSnapshot, wantKey)
+		}
+		if after.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation] != wantStamp {
+			t.Fatalf("after %s: DiskRestoreRequestedAtAnnotation = %q, want %q preserved", tc.label, after.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation], wantStamp)
+		}
 	}
 }

@@ -1583,7 +1583,10 @@ type AutoscalingSpec struct {
 // the directory that breaks, not mounting inside it.
 // +kubebuilder:validation:XValidation:rule="self.mountPath.startsWith('/')",message="disk.mountPath must be an absolute path"
 // +kubebuilder:validation:XValidation:rule="!self.mountPath.endsWith('/')",message="disk.mountPath must not be the root directory or end with a slash"
+// +kubebuilder:validation:XValidation:rule="!self.mountPath.contains(':') && !self.mountPath.matches('[\\x00-\\x1f\\x7f]')",message="disk.mountPath must not contain ':' or control characters"
+// +kubebuilder:validation:XValidation:rule="!self.mountPath.contains('//') && self.mountPath.split('/').all(s, s != '.' && s != '..')",message="disk.mountPath must be a canonical path without '//', '.', or '..' segments"
 // +kubebuilder:validation:XValidation:rule="!(self.mountPath in ['/etc','/etc/secrets','/home','/home/render','/opt','/opt/render','/opt/render/project','/opt/render/project/src','/bex-health'])",message="disk.mountPath is a reserved platform path; mount a subdirectory of it instead"
+// +kubebuilder:validation:XValidation:rule="!self.name.matches('[\\x00-\\x1f\\x7f]')",message="disk.name must not contain control characters"
 type DiskSpec struct {
 	// Name labels the disk. Render accepts any string here and does not display
 	// it in its dashboard, so it is identity for the Blueprint/API contract

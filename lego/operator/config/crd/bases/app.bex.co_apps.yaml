@@ -375,9 +375,17 @@ spec:
                 - message: disk.mountPath must not be the root directory or end with
                     a slash
                   rule: '!self.mountPath.endsWith(''/'')'
+                - message: disk.mountPath must not contain ':' or control characters
+                  rule: '!self.mountPath.contains('':'') && !self.mountPath.matches(''[\x00-\x1f\x7f]'')'
+                - message: disk.mountPath must be a canonical path without '//', '.',
+                    or '..' segments
+                  rule: '!self.mountPath.contains(''//'') && self.mountPath.split(''/'').all(s,
+                    s != ''.'' && s != ''..'')'
                 - message: disk.mountPath is a reserved platform path; mount a subdirectory
                     of it instead
                   rule: '!(self.mountPath in [''/etc'',''/etc/secrets'',''/home'',''/home/render'',''/opt'',''/opt/render'',''/opt/render/project'',''/opt/render/project/src'',''/bex-health''])'
+                - message: disk.name must not contain control characters
+                  rule: '!self.name.matches(''[\x00-\x1f\x7f]'')'
               displayName:
                 description: |-
                   DisplayName is the free-form, human-facing label for this App. It is

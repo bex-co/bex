@@ -20,6 +20,8 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +31,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -694,4 +697,123 @@ func TestMCPEmptyListsAreEmptyArrays(t *testing.T) {
 			t.Errorf("empty %s = %q, want []", tc.tool, got)
 		}
 	}
+}
+
+// TestMCPServiceResultIncludesDiskIDAndRegistryCredential verifies through the
+// full composed Server (MCP + REST) that get_service and list_services emit
+// serviceDetails.disk.id (dsk-...) and registryCredential: {id, name} matching
+// REST GET /v1/services/{id} while omitting nested owner and passing
+// rendertest.AssertRenderMCPResult (w35/m824).
+func TestMCPServiceResultIncludesDiskIDAndRegistryCredential(t *testing.T) {
+	const (
+		subject = "user-mcp-disk-rc"
+		webID   = "srv-mcp-disk-rc"
+		credID  = "rgc-mcp-disk-rc"
+		credNm  = "Private Docker"
+	)
+
+	wsStore := newFakeWSStore()
+	ws := mustCreate(t, wsStore, "Acme", store.PlanPro, subject)
+
+	rcStore := newFakeRCStore()
+	rcStore.rows[credID] = store.RegistryCredential{
+		ID: credID, WorkspaceID: ws.ID, Name: credNm, Host: "registry-1.docker.io", Username: "bot",
+		CreatedAt: conformEpoch, UpdatedAt: conformEpoch,
+	}
+
+	diskStore := newConformDiskStore()
+	disk, err := diskStore.CreateDisk(context.Background(), ws.ID, webID, "data", "/var/data", 25)
+	if err != nil {
+		t.Fatalf("CreateDisk: %v", err)
+	}
+
+	base := &core.Base{
+		Namespace: "default",
+		Workspace: &apiFakeResolver{store: wsStore},
+		Clock:     func() time.Time { return conformEpoch },
+		Plans:     proPlan(),
+	}
+
+	web := conformApp("web", webID)
+	web.Namespace = base.AppNamespace(ws.ID)
+	web.Labels[core.LabelTenant] = ws.ID
+	web.Spec = appv1alpha1.AppSpec{
+		Type: appv1alpha1.TypeWebService, Image: "nginx:1.27", Tier: "starter", Replicas: 1, Port: 8080,
+		RegistryCredentialID: ptr.To(credID),
+		Disk:                 &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 25},
+	}
+	base.Client = fakeClient(web)
+
+	srv := NewServer(
+		base,
+		Deps{
+			Store:              diskStore,
+			WorkspaceStore:     wsStore,
+			RegistryCredsStore: rcStore,
+			Identities:         metadataIdentities{},
+			Secrets:            newMemSecretStore(),
+			BaseDomain:         "onbex.co",
+			Region:             "fsn1",
+			DashboardURL:       "https://dashboard.bex.co",
+		},
+	)
+
+	// REST GET /v1/services/{id}
+	mux := http.NewServeMux()
+	srv.Apps.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/v1/services/"+webID, nil).
+		WithContext(core.WithIdentity(core.WithWorkspace(context.Background(), ws.ID), core.Identity{Subject: subject, Method: "session"}))
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST GET /v1/services/%s => %d: %s", webID, rec.Code, rec.Body.String())
+	}
+	var restObj map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &restObj); err != nil {
+		t.Fatalf("decode REST: %v", err)
+	}
+	if _, hasOwner := restObj["owner"]; !hasOwner {
+		t.Fatalf("REST response missing owner: %s", rec.Body.String())
+	}
+
+	cs := mcpSessionAs(t, srv, subject)
+
+	check := func(t *testing.T, label string, obj map[string]any) {
+		t.Helper()
+		if _, hasOwner := obj["owner"]; hasOwner {
+			t.Errorf("%s included REST-only owner: %v", label, obj["owner"])
+		}
+		rc, _ := obj["registryCredential"].(map[string]any)
+		if rc == nil || rc["id"] != credID || rc["name"] != credNm {
+			t.Errorf("%s registryCredential = %v, want {id:%s name:%s}", label, rc, credID, credNm)
+		}
+		details, _ := obj["serviceDetails"].(map[string]any)
+		diskObj, _ := details["disk"].(map[string]any)
+		if diskObj == nil || diskObj["id"] != disk.ID {
+			t.Errorf("%s serviceDetails.disk = %v, want id %s", label, diskObj, disk.ID)
+		}
+	}
+
+	getRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "get_service", Arguments: map[string]any{"serviceId": webID},
+	})
+	if err != nil || getRes.IsError {
+		t.Fatalf("MCP get_service: err=%v res=%+v", err, getRes)
+	}
+	rendertest.AssertRenderMCPResult(t, "get_service", getRes)
+	var getObj map[string]any
+	rendertest.DecodeMCPText(t, getRes, &getObj)
+	check(t, "MCP get_service", getObj)
+
+	listRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_services"})
+	if err != nil || listRes.IsError {
+		t.Fatalf("MCP list_services: err=%v res=%+v", err, listRes)
+	}
+	rendertest.AssertRenderMCPResult(t, "list_services", listRes)
+	var listObjs []map[string]any
+	rendertest.DecodeMCPText(t, listRes, &listObjs)
+	if len(listObjs) != 1 {
+		t.Fatalf("MCP list_services returned %d services, want 1", len(listObjs))
+	}
+	check(t, "MCP list_services", listObjs[0])
 }

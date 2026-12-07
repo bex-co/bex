@@ -269,8 +269,12 @@ var blueprintServiceFieldAppliers = []struct {
 			return // omission preserves; see BlueprintServiceFieldPolicies
 		}
 		// A shrink was already refused above, so this only ever grows or
-		// remounts.
+		// remounts. Preserve any in-flight or recorded RestoreSnapshot intent
+		// from the live CR, matching store/reconciler.go (w35/m824).
 		next := *want.Disk
+		if dst.Disk != nil {
+			next.RestoreSnapshot = dst.Disk.RestoreSnapshot
+		}
 		dst.Disk = &next
 		// A service with a disk keeps the default shutdown delay, so a custom
 		// one returns to 30 s, as AddDisk does (w6/m548). The file cannot also

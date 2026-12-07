@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -247,13 +248,24 @@ func (s *Service) UpdateDisk(ctx context.Context, diskID string, name, mountPath
 				core.ErrBadRequest, disk.SizeGB, *sizeGB)
 		}
 	}
+	unchanged := (name == nil || *name == disk.Name) &&
+		(mountPath == nil || *mountPath == disk.MountPath) &&
+		(sizeGB == nil || *sizeGB == disk.SizeGB)
+	if unchanged {
+		return diskView(disk), nil
+	}
 	updated, err := s.Store.UpdateDisk(ctx, diskID, name, mountPath, sizeGB)
 	if err != nil {
 		return DiskView{}, store.MapError(err)
 	}
 	if _, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+		var restoreSnapshot string
+		if a.Spec.Disk != nil {
+			restoreSnapshot = a.Spec.Disk.RestoreSnapshot
+		}
 		a.Spec.Disk = &appv1alpha1.DiskSpec{
 			Name: updated.Name, MountPath: updated.MountPath, SizeGB: updated.SizeGB,
+			RestoreSnapshot: restoreSnapshot,
 		}
 	}); err != nil {
 		return DiskView{}, fmt.Errorf("update disk: %w", err)
@@ -413,26 +425,42 @@ func validateDisk(a *appv1alpha1.App, name, mountPath string, sizeGB, currentGB 
 	return name, mountPath, sizeGB, nil
 }
 
+func hasControlChar(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0
+}
+
 func validateDiskName(name string) error {
 	if name == "" || len(name) > 63 {
 		return fmt.Errorf("%w: disk name must be 1-63 characters", core.ErrBadRequest)
 	}
+	if hasControlChar(name) {
+		return fmt.Errorf("%w: disk name must not contain control characters", core.ErrBadRequest)
+	}
 	return nil
 }
 
-func validateDiskMountPath(path string) error {
+func validateDiskMountPath(p string) error {
 	switch {
-	case path == "":
+	case p == "":
 		return fmt.Errorf("%w: mountPath is required", core.ErrBadRequest)
-	case !strings.HasPrefix(path, "/"):
+	case !strings.HasPrefix(p, "/"):
 		return fmt.Errorf("%w: mountPath must be an absolute path", core.ErrBadRequest)
-	case len(path) > 255:
+	case len(p) > 255:
 		return fmt.Errorf("%w: mountPath must be at most 255 characters", core.ErrBadRequest)
-	case strings.HasSuffix(path, "/"):
+	case strings.HasSuffix(p, "/"):
 		return fmt.Errorf("%w: mountPath must not be the root directory or end with a slash", core.ErrBadRequest)
-	case slices.Contains(diskReservedMountPaths, path):
+	case hasControlChar(p) || strings.Contains(p, ":"):
+		return fmt.Errorf("%w: mountPath must not contain ':' or control characters", core.ErrBadRequest)
+	}
+	cleaned := path.Clean(p)
+	switch {
+	case cleaned == "/":
+		return fmt.Errorf("%w: mountPath must not be the root directory or end with a slash", core.ErrBadRequest)
+	case slices.Contains(diskReservedMountPaths, cleaned):
 		return fmt.Errorf("%w: mountPath %q is reserved by the platform; mount a subdirectory of it instead",
-			core.ErrBadRequest, path)
+			core.ErrBadRequest, cleaned)
+	case cleaned != p:
+		return fmt.Errorf("%w: mountPath must be a canonical path without '//', '.', or '..' segments", core.ErrBadRequest)
 	}
 	return nil
 }

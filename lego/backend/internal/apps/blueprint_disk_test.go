@@ -224,6 +224,80 @@ func TestBlueprintAcceptsRenderTemplateOneGBDisk(t *testing.T) {
 	}
 }
 
+// Blueprint planning and syncing an existing service with an active or recorded
+// Spec.Disk.RestoreSnapshot must plan noop on an unchanged disk block and
+// preserve RestoreSnapshot when growing the disk (w35/m824).
+func TestBlueprintDiskPreservesRestoreSnapshot(t *testing.T) {
+	const snapKey = "tea-snap/prometheus/2026-12-06T02:00:00Z.tar.gz.age"
+
+	// Direct ApplyBlueprintServiceSpec check: unchanged disk -> changed=false;
+	// grown disk -> changed=true with RestoreSnapshot preserved.
+	existing := appv1alpha1.AppSpec{
+		Image: "nginx:1", Tier: "starter",
+		Disk: &appv1alpha1.DiskSpec{
+			Name: "data", MountPath: "/var/data", SizeGB: 10, RestoreSnapshot: snapKey,
+		},
+	}
+	same := *existing.DeepCopy()
+	changed, err := ApplyBlueprintServiceSpec(&same,
+		appv1alpha1.AppSpec{Disk: &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 10}},
+		map[string]BlueprintField{"disk": {}})
+	if err != nil {
+		t.Fatalf("unchanged apply: %v", err)
+	}
+	if changed {
+		t.Fatal("unchanged Blueprint disk reported changed=true when RestoreSnapshot was set")
+	}
+	if same.Disk.RestoreSnapshot != snapKey {
+		t.Fatalf("unchanged apply clobbered RestoreSnapshot: %q", same.Disk.RestoreSnapshot)
+	}
+
+	grown := *existing.DeepCopy()
+	changed, err = ApplyBlueprintServiceSpec(&grown,
+		appv1alpha1.AppSpec{Disk: &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 25}},
+		map[string]BlueprintField{"disk": {}})
+	if err != nil {
+		t.Fatalf("grow apply: %v", err)
+	}
+	if !changed || grown.Disk.SizeGB != 25 || grown.Disk.RestoreSnapshot != snapKey {
+		t.Fatalf("grow apply = changed:%v disk:%+v, want changed=true sizeGB=25 RestoreSnapshot=%q", changed, grown.Disk, snapKey)
+	}
+
+	// Full DeployStack + ValidateBlueprint round trip.
+	rec := &recordingStore{}
+	svc, ctx := ownSourceService(newFakeBlueprintStore(), rec)
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: templateSmallDisk(1)}); err != nil {
+		t.Fatalf("initial deploy: %v", err)
+	}
+	var list appv1alpha1.AppList
+	if err := svc.Client.List(ctx, &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("list apps: %d, %v", len(list.Items), err)
+	}
+	app := list.Items[0].DeepCopy()
+	app.Spec.Disk.RestoreSnapshot = snapKey
+	if err := svc.Client.Update(ctx, app); err != nil {
+		t.Fatalf("stamp RestoreSnapshot: %v", err)
+	}
+
+	v, err := svc.ValidateBlueprint(ctx, connOwner, templateSmallDisk(1), "")
+	if err != nil || !v.Valid || v.Plan == nil || len(v.Plan.Actions) != 1 {
+		t.Fatalf("ValidateBlueprint(unchanged) = valid:%v plan:%+v err:%v", v.Valid, v.Plan, err)
+	}
+	if v.Plan.Actions[0].Operation != BlueprintPlanNoop {
+		t.Fatalf("plan operation = %q, want %q when only RestoreSnapshot differs", v.Plan.Actions[0].Operation, BlueprintPlanNoop)
+	}
+
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: templateSmallDisk(5)}); err != nil {
+		t.Fatalf("grow DeployStack: %v", err)
+	}
+	if err := svc.Client.List(ctx, &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("list apps after grow: %d, %v", len(list.Items), err)
+	}
+	if got := list.Items[0].Spec.Disk; got == nil || got.SizeGB != 5 || got.RestoreSnapshot != snapKey {
+		t.Fatalf("spec.disk after Blueprint grow = %+v, want sizeGB=5 and RestoreSnapshot=%q", got, snapKey)
+	}
+}
+
 // The registry is the contract the compiler enforces; a stale "unsupported"
 // entry would fail-close a field the compiler now handles.
 func TestBlueprintDiskCapabilitiesAreTranslated(t *testing.T) {

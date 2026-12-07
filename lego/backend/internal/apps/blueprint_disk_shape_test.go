@@ -315,9 +315,18 @@ var appRuleBlueprintCover = map[string]struct{ manifest, refusal, elsewhere stri
 	"disk.mountPath must not be the root directory or end with a slash": {
 		manifest: diskRuleWeb + strings.Replace(diskRuleDisk, "/var/data", "/var/data/", 1),
 		refusal:  "mountPath"},
+	"disk.mountPath must not contain ':' or control characters": {
+		manifest: diskRuleWeb + strings.Replace(diskRuleDisk, "/var/data", "/data:bad", 1),
+		refusal:  "mountPath"},
+	"disk.mountPath must be a canonical path without '//', '.', or '..' segments": {
+		manifest: diskRuleWeb + strings.Replace(diskRuleDisk, "/var/data", "/var//data", 1),
+		refusal:  "mountPath"},
 	"disk.mountPath is a reserved platform path; mount a subdirectory of it instead": {
 		manifest: diskRuleWeb + strings.Replace(diskRuleDisk, "/var/data", "/etc/secrets", 1),
 		refusal:  "mountPath"},
+	"disk.name must not contain control characters": {
+		manifest: diskRuleWeb + strings.Replace(diskRuleDisk, "name: data", "name: \"data\\nbad\"", 1),
+		refusal:  "disk name"},
 }
 
 const diskRuleBuildSource = "buildSources:\n  - name: mono\n    git:\n      repo: https://github.com/acme/mono\n" +

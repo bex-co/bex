@@ -744,15 +744,20 @@ func (s *Service) renderService(a AppView) renderService {
 	return toRenderServiceWithMetadata(a, s.Metadata)
 }
 
-// restServices enriches a whole page through one owner batch lookup (one
-// ResolveResourceOwners call), one registry-credential batch query and one
-// read per linked build source (linkedBuildView).
-func (s *Service) restServices(ctx context.Context, apps []AppView) []renderService {
-	ownerIDs := make([]string, 0, len(apps))
-	for _, app := range apps {
-		ownerIDs = append(ownerIDs, app.OwnerID)
+// renderServices enriches a page of services through one registry-credential
+// batch query, one read per linked build source (linkedBuildView), metadata
+// projection, and per-service disk id lookup — plus one owner batch lookup when
+// includeOwner is true (REST includes nested owner; MCP omits it to match
+// Render's pinned MCP result contract).
+func (s *Service) renderServices(ctx context.Context, apps []AppView, includeOwner bool) []renderService {
+	var owners map[string]resourcemeta.Owner
+	if includeOwner {
+		ownerIDs := make([]string, 0, len(apps))
+		for _, app := range apps {
+			ownerIDs = append(ownerIDs, app.OwnerID)
+		}
+		owners = resourcemeta.ResolveOwners(ctx, s.Owners, ownerIDs)
 	}
-	owners := resourcemeta.ResolveOwners(ctx, s.Owners, ownerIDs)
 	credNames := s.resolveCredentialNames(ctx, apps)
 	carriers := map[string]*appv1alpha1.App{}
 	out := make([]renderService, 0, len(apps))
@@ -771,6 +776,10 @@ func (s *Service) restServices(ctx context.Context, apps []AppView) []renderServ
 		out = append(out, rendered)
 	}
 	return out
+}
+
+func (s *Service) restServices(ctx context.Context, apps []AppView) []renderService {
+	return s.renderServices(ctx, apps, true)
 }
 
 // addServiceDiskID sets Render's serviceDetails.disk.id from the disk's

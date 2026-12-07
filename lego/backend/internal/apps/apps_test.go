@@ -794,9 +794,10 @@ func TestCreateConflictsOnExistingUnmanagedApp(t *testing.T) {
 // --- Single writer of intent (store-managed vs hand-applied) ---
 
 type recordingStore struct {
-	disks       map[string]store.Disk
-	policyCalls []string
-	portCalls   []struct {
+	disks           map[string]store.Disk
+	diskUpdateCalls int
+	policyCalls     []string
+	portCalls       []struct {
 		id   string
 		port int32
 		mode string
@@ -2532,6 +2533,7 @@ func (r *recordingStore) ListDisks(_ context.Context, tenantID, appID string) ([
 }
 
 func (r *recordingStore) UpdateDisk(_ context.Context, id string, name, mountPath *string, sizeGB *int32) (store.Disk, error) {
+	r.diskUpdateCalls++
 	d, ok := r.disks[id]
 	if !ok || d.DeletedAt != nil {
 		return store.Disk{}, store.ErrNotFound

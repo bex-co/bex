@@ -1429,16 +1429,11 @@ func (s *Service) serviceTool(fn func(context.Context, string) (AppView, error))
 	}
 }
 
-// mcpServices projects apps as MCP's service results. A service linked to a
-// build source reads the source's runtime and build settings, as REST's
-// restServices does (linkedBuildView, one read per build source; w3/071).
+// mcpServices projects apps as MCP's service results, sharing REST's
+// renderServices enrichments (metadata, linked build source, registryCredential,
+// and serviceDetails.disk.id) while omitting REST-only nested owner (w35/m824).
 func (s *Service) mcpServices(ctx context.Context, apps []AppView) []renderService {
-	carriers := map[string]*appv1alpha1.App{}
-	out := make([]renderService, 0, len(apps))
-	for _, app := range apps {
-		out = append(out, toRenderService(s.linkedBuildView(ctx, app, carriers)))
-	}
-	return out
+	return s.renderServices(ctx, apps, false)
 }
 
 func (s *Service) mcpService(ctx context.Context, app AppView) renderService {

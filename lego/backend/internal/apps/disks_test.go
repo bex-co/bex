@@ -35,6 +35,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -153,8 +154,25 @@ func TestAddDiskRefusesReservedAndMalformedMountPaths(t *testing.T) {
 		// w9/090: the health-probe volume's mount; a disk there makes the
 		// Deployment Invalid, which reaches the customer only as a platform error.
 		{"health probe", "/bex-health", "reserved"},
+		// w35/m824: non-canonical paths, colons, and control chars must not
+		// bypass the reserved-mount or root guards or fail K8s pod admission.
+		{"duplicate slash over reserved", "/etc//secrets", "reserved"},
+		{"dot segment over reserved", "/etc/./secrets", "reserved"},
+		{"parent traversal over reserved", "/data/../etc/secrets", "reserved"},
+		{"parent traversal to root", "/bex-health/..", "root directory"},
+		{"dot segment over health probe", "/bex-health/.", "reserved"},
+		{"duplicate slash non-reserved", "/var//data", "canonical"},
+		{"dot segment non-reserved", "/var/./data", "canonical"},
+		{"parent traversal non-reserved", "/var/a/../data", "canonical"},
+		{"colon in mount path", "/data:bad", "control characters"},
+		{"newline in mount path", "/data\nfoo", "control characters"},
+		{"null byte in mount path", "/data\x00foo", "control characters"},
+		{"del char in mount path", "/data\x7ffoo", "control characters"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if err := validateDiskMountPath(tc.path); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), tc.wantMsg) {
+				t.Fatalf("validateDiskMountPath(%q) = %v, want bad request containing %q", tc.path, err, tc.wantMsg)
+			}
 			svc, _, _ := newDiskService(diskEligibleApp("web"))
 			_, err := svc.AddDisk(context.Background(), "web", "data", tc.path, 10)
 			if !errors.Is(err, core.ErrBadRequest) {
@@ -165,12 +183,80 @@ func TestAddDiskRefusesReservedAndMalformedMountPaths(t *testing.T) {
 			}
 		})
 	}
-	// A subdirectory of a reserved path is legal — it is mounting OVER the
-	// directory that breaks the platform, not mounting inside it.
-	svc, _, _ := newDiskService(diskEligibleApp("web"))
-	if _, err := svc.AddDisk(context.Background(), "web", "data", "/opt/render/project/src/uploads", 10); err != nil {
-		t.Fatalf("subdirectory of a reserved path refused: %v", err)
+	// Subdirectories of reserved paths and valid canonical paths remain legal.
+	for _, validPath := range []string{
+		"/opt/render/project/src/uploads",
+		"/etc/secrets/sub",
+		"/var/data",
+		"/var/.hidden",
+		"/var/a..b",
+	} {
+		svc, _, _ := newDiskService(diskEligibleApp("web"))
+		if _, err := svc.AddDisk(context.Background(), "web", "data", validPath, 10); err != nil {
+			t.Fatalf("valid mount path %q refused: %v", validPath, err)
+		}
 	}
+
+	// UpdateDisk, CreateApp (via REST POST /v1/services and validateCreateDisk),
+	// and Blueprint validation must all apply the same canonical mount-path and
+	// control-char guards.
+	t.Run("UpdateDisk CreateApp and Blueprint reject non-canonical paths", func(t *testing.T) {
+		svc, _, _ := newDiskService(diskEligibleApp("web"))
+		disk, err := svc.AddDisk(context.Background(), "web", "data", "/var/data", 10)
+		if err != nil {
+			t.Fatalf("AddDisk: %v", err)
+		}
+		createSvc, _ := newService(nil)
+		createMux := diskRESTMux(t, createSvc)
+		for _, badPath := range []string{
+			"/etc//secrets", "/etc/./secrets", "/data/../etc/secrets",
+			"/bex-health/..", "/bex-health/.", "/data:bad", "/data\nfoo",
+		} {
+			if _, err := svc.UpdateDisk(context.Background(), disk.ID, nil, ptr.To(badPath), nil); !errors.Is(err, core.ErrBadRequest) {
+				t.Errorf("UpdateDisk(%q) = %v, want ErrBadRequest", badPath, err)
+			}
+			if _, err := validateCreateDisk(appv1alpha1.TypeWebService, "starter", 1, false,
+				&ServiceDiskView{Name: "data", MountPath: badPath, SizeGB: 10}, 0); !errors.Is(err, core.ErrBadRequest) {
+				t.Errorf("validateCreateDisk(%q) = %v, want ErrBadRequest", badPath, err)
+			}
+			body, _ := json.Marshal(map[string]any{
+				"name": "web-bad", "type": "web_service", "repo": "https://github.com/o/r",
+				"serviceDetails": map[string]any{
+					"plan": "starter",
+					"disk": map[string]any{"name": "data", "mountPath": badPath, "sizeGB": 10},
+				},
+			})
+			rec := httptest.NewRecorder()
+			createMux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services", strings.NewReader(string(body))))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("POST /v1/services with mountPath=%q => %d (%s), want 400", badPath, rec.Code, rec.Body.String())
+			}
+		}
+
+		// Blueprint validation uses validateCreateDisk for render.yaml services.
+		for _, badPath := range []string{"/etc//secrets", "/bex-health/..", "/data:bad"} {
+			manifest := fmt.Sprintf("services:\n  - type: web\n    name: web\n    runtime: image\n    image:\n      url: nginx:1\n    plan: starter\n    disk:\n      name: data\n      mountPath: %q\n      sizeGB: 1\n", badPath)
+			v, err := workspaceValidator(t).ValidateBlueprint(ownershipCtx(), connOwner, manifest, "")
+			if err != nil {
+				t.Fatalf("ValidateBlueprint(%q): %v", badPath, err)
+			}
+			if v.Valid {
+				t.Errorf("ValidateBlueprint(%q) valid = true, want false", badPath)
+			}
+		}
+	})
+
+	t.Run("validateDiskName rejects control characters", func(t *testing.T) {
+		for _, badName := range []string{"data\nfoo", "data\rfoo", "data\x00foo", "data\tfoo", "data\x7ffoo"} {
+			if err := validateDiskName(badName); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "control characters") {
+				t.Errorf("validateDiskName(%q) = %v, want ErrBadRequest naming control characters", badName, err)
+			}
+		}
+		svc, _, _ := newDiskService(diskEligibleApp("web"))
+		if _, err := svc.AddDisk(context.Background(), "web", "data\nfoo", "/var/data", 10); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("AddDisk with control char in name = %v, want ErrBadRequest", err)
+		}
+	})
 }
 
 // TestAddDiskMountPathLengthBoundary pins the length half of the
@@ -879,4 +965,239 @@ func TestListDisksRESTAuthorizesBeforeTimeWindowValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Empty ({}) and unchanged UpdateDisk requests must be idempotent no-ops across
+// direct service calls, REST, GraphQL, and MCP: zero Postgres updates, zero App
+// CR patches (ResourceVersion and updatedAt unchanged), and zero audit/event rows
+// (w35/m824).
+func TestUpdateDiskNoOpLeavesStoreCRAndAuditUntouched(t *testing.T) {
+	svc, cl, st := newDiskService(diskEligibleApp("web"))
+	sink := &captureAuditSink{}
+	svc.Audit = sink
+	ctx := context.Background()
+
+	created, err := svc.AddDisk(ctx, "web", "data", "/var/data", 10)
+	if err != nil {
+		t.Fatalf("AddDisk: %v", err)
+	}
+	beforeApp := getApp(t, cl, "web")
+	beforeRV := beforeApp.ResourceVersion
+	beforeUpdatedAt := beforeApp.Annotations[resourcemeta.UpdatedAtAnnotation]
+	beforeDiskUpdatedAt := st.disks[created.ID].UpdatedAt
+	sink.events = nil
+
+	assertNoSideEffects := func(t *testing.T, label string, got DiskView) {
+		t.Helper()
+		if got.ID != created.ID || got.Name != "data" || got.MountPath != "/var/data" || got.SizeGB != 10 {
+			t.Fatalf("%s returned %+v, want %+v", label, got, created)
+		}
+		if st.diskUpdateCalls != 0 {
+			t.Fatalf("%s wrote store %d times, want 0", label, st.diskUpdateCalls)
+		}
+		if !st.disks[created.ID].UpdatedAt.Equal(beforeDiskUpdatedAt) {
+			t.Fatalf("%s changed store disk.UpdatedAt", label)
+		}
+		afterApp := getApp(t, cl, "web")
+		if afterApp.ResourceVersion != beforeRV {
+			t.Fatalf("%s patched App CR ResourceVersion %q -> %q", label, beforeRV, afterApp.ResourceVersion)
+		}
+		if afterApp.Annotations[resourcemeta.UpdatedAtAnnotation] != beforeUpdatedAt {
+			t.Fatalf("%s changed App updatedAt %q -> %q", label, beforeUpdatedAt, afterApp.Annotations[resourcemeta.UpdatedAtAnnotation])
+		}
+		if len(sink.events) != 0 {
+			t.Fatalf("%s emitted audit events %+v, want 0", label, sink.events)
+		}
+	}
+
+	// Direct calls: empty, identical, and whitespace-padded identical.
+	for _, tc := range []struct {
+		label     string
+		name      *string
+		mountPath *string
+		sizeGB    *int32
+	}{
+		{"empty", nil, nil, nil},
+		{"identical all fields", ptr.To("data"), ptr.To("/var/data"), ptr.To(int32(10))},
+		{"whitespace-padded identical", ptr.To(" data "), ptr.To(" /var/data "), nil},
+	} {
+		got, err := svc.UpdateDisk(ctx, created.ID, tc.name, tc.mountPath, tc.sizeGB)
+		if err != nil {
+			t.Fatalf("UpdateDisk(%s): %v", tc.label, err)
+		}
+		assertNoSideEffects(t, "UpdateDisk/"+tc.label, got)
+	}
+
+	// REST PATCH /v1/disks/{diskId} with {} and identical fields.
+	mux := diskRESTMux(t, svc)
+	for _, body := range []string{`{}`, `{"name":"data","mountPath":"/var/data","sizeGB":10}`} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("PATCH", "/v1/disks/"+created.ID, strings.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST PATCH %s => %d: %s", body, rec.Code, rec.Body.String())
+		}
+		var got DiskView
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode REST PATCH: %v", err)
+		}
+		assertNoSideEffects(t, "REST/"+body, got)
+	}
+
+	// GraphQL updateDisk with omitted and identical fields.
+	schema := mustSchema(t, svc)
+	for _, query := range []string{
+		`mutation { updateDisk(id: "` + created.ID + `") { id name mountPath sizeGB } }`,
+		`mutation { updateDisk(id: "` + created.ID + `", name: "data", mountPath: "/var/data", sizeGB: 10) { id name mountPath sizeGB } }`,
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL %s: %v", query, res.Errors)
+		}
+		row := res.Data.(map[string]any)["updateDisk"].(map[string]any)
+		assertNoSideEffects(t, "GraphQL", DiskView{
+			ID:        row["id"].(string),
+			Name:      row["name"].(string),
+			MountPath: row["mountPath"].(string),
+			SizeGB:    int32(row["sizeGB"].(int)),
+		})
+	}
+
+	// MCP update_disk with empty and identical fields.
+	session := displayNameMCPSession(t, svc)
+	for _, args := range []map[string]any{
+		{"diskId": created.ID},
+		{"diskId": created.ID, "name": "data", "mountPath": "/var/data", "sizeGB": 10},
+	} {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "update_disk", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("MCP update_disk %v: err=%v res=%+v", args, err, res)
+		}
+		raw, _ := json.Marshal(res.StructuredContent)
+		var got DiskView
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("decode MCP update_disk: %v", err)
+		}
+		assertNoSideEffects(t, "MCP", got)
+	}
+
+	// Invalid patches still fail validation with 400 before the no-op check.
+	if _, err := svc.UpdateDisk(ctx, created.ID, nil, ptr.To("/etc//secrets"), nil); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("invalid mountPath = %v, want ErrBadRequest", err)
+	}
+	if _, err := svc.UpdateDisk(ctx, created.ID, ptr.To("data\nbad"), nil, nil); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("invalid name = %v, want ErrBadRequest", err)
+	}
+	if _, err := svc.UpdateDisk(ctx, created.ID, nil, nil, ptr.To(int32(5))); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("shrink = %v, want ErrBadRequest", err)
+	}
+
+	// Positive control: a real change persists, patches the CR, and emits one audit row.
+	updated, err := svc.UpdateDisk(ctx, created.ID, ptr.To("renamed"), ptr.To("/var/data-2"), ptr.To(int32(20)))
+	if err != nil {
+		t.Fatalf("real UpdateDisk: %v", err)
+	}
+	if updated.Name != "renamed" || updated.MountPath != "/var/data-2" || updated.SizeGB != 20 {
+		t.Fatalf("real UpdateDisk = %+v, want renamed /var/data-2 20GB", updated)
+	}
+	if st.diskUpdateCalls != 1 {
+		t.Fatalf("store update calls = %d, want 1", st.diskUpdateCalls)
+	}
+	if after := getApp(t, cl, "web"); after.ResourceVersion == beforeRV || after.Spec.Disk.Name != "renamed" || after.Spec.Disk.MountPath != "/var/data-2" || after.Spec.Disk.SizeGB != 20 {
+		t.Fatalf("CR after real update = RV %q spec %+v", after.ResourceVersion, after.Spec.Disk)
+	}
+	if len(sink.events) != 1 || sink.events[0].Verb != core.AuditVerbUpdateDisk {
+		t.Fatalf("audit events after real update = %+v, want one %s", sink.events, core.AuditVerbUpdateDisk)
+	}
+}
+
+// MCP get_service and list_services share renderServices with REST, so they
+// emit serviceDetails.disk.id (dsk-...) and registryCredential: {id, name}
+// matching REST GET /v1/services/{id} while keeping nested owner REST-only
+// (w35/m824).
+func TestMCPServicesIncludeDiskIDAndRegistryCredentialMatchingREST(t *testing.T) {
+	const credID = "rgc-mcp-parity-1"
+	const credName = "Docker Hub Prod"
+
+	app := diskEligibleApp("web")
+	app.Spec.RegistryCredentialID = ptr.To(credID)
+	svc, _, _ := newDiskService(app)
+	svc.RegistryCreds = &fakePullSecrets{credNames: map[string]string{credID: credName}}
+	svc.Owners = fixedOwnerResolver{
+		"tea-disks": {ID: "tea-disks", Name: "Disks WS", Email: "ops@example.com", Type: "team"},
+	}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
+	ctx := core.WithWorkspace(context.Background(), "tea-disks")
+
+	disk, err := svc.AddDisk(ctx, "web", "data", "/var/data", 25)
+	if err != nil {
+		t.Fatalf("AddDisk: %v", err)
+	}
+
+	// REST baseline.
+	mux := diskRESTMux(t, svc)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/services/srv-web", nil).WithContext(ctx))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST GET /v1/services/srv-web => %d: %s", rec.Code, rec.Body.String())
+	}
+	var restObj map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &restObj); err != nil {
+		t.Fatalf("decode REST: %v", err)
+	}
+	if _, hasOwner := restObj["owner"]; !hasOwner {
+		t.Fatalf("REST response missing nested owner: %s", rec.Body.String())
+	}
+
+	assertServiceEnrichment := func(t *testing.T, label string, obj map[string]any) {
+		t.Helper()
+		if _, hasOwner := obj["owner"]; hasOwner {
+			t.Errorf("%s included REST-only nested owner: %v", label, obj["owner"])
+		}
+		if got, want := obj["dashboardUrl"], restObj["dashboardUrl"]; got != want {
+			t.Errorf("%s dashboardUrl = %v, want %v", label, got, want)
+		}
+		rc, _ := obj["registryCredential"].(map[string]any)
+		restRC, _ := restObj["registryCredential"].(map[string]any)
+		if rc == nil || rc["id"] != credID || rc["name"] != credName || rc["id"] != restRC["id"] || rc["name"] != restRC["name"] {
+			t.Errorf("%s registryCredential = %v, want %v", label, rc, restRC)
+		}
+		details, _ := obj["serviceDetails"].(map[string]any)
+		diskObj, _ := details["disk"].(map[string]any)
+		restDetails, _ := restObj["serviceDetails"].(map[string]any)
+		restDisk, _ := restDetails["disk"].(map[string]any)
+		if diskObj == nil || diskObj["id"] != disk.ID || diskObj["id"] != restDisk["id"] {
+			t.Errorf("%s serviceDetails.disk = %v, want id %q matching REST %v", label, diskObj, disk.ID, restDisk)
+		}
+	}
+
+	session := displayNameMCPSession(t, svc)
+
+	// MCP get_service.
+	getRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_service", Arguments: map[string]any{"serviceId": "srv-web"},
+	})
+	if err != nil || getRes.IsError {
+		t.Fatalf("MCP get_service: err=%v res=%+v", err, getRes)
+	}
+	var mcpGet map[string]any
+	raw, _ := json.Marshal(getRes.StructuredContent)
+	if err := json.Unmarshal(raw, &mcpGet); err != nil {
+		t.Fatalf("decode MCP get_service: %v", err)
+	}
+	assertServiceEnrichment(t, "MCP get_service", mcpGet)
+
+	// MCP list_services (text payload is JSON array).
+	listRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_services"})
+	if err != nil || listRes.IsError {
+		t.Fatalf("MCP list_services: err=%v res=%+v", err, listRes)
+	}
+	var mcpList []map[string]any
+	tc, ok := listRes.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("list_services content[0] = %T, want *mcp.TextContent", listRes.Content[0])
+	}
+	if err := json.Unmarshal([]byte(tc.Text), &mcpList); err != nil || len(mcpList) != 1 {
+		t.Fatalf("decode MCP list_services: err=%v items=%d text=%s", err, len(mcpList), tc.Text)
+	}
+	assertServiceEnrichment(t, "MCP list_services", mcpList[0])
 }
