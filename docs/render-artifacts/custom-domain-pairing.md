@@ -98,6 +98,7 @@ Not explicitly demonstrated in Render's docs, but implied by the general behavio
 | Non-www subdomain pairing (`app.example.com`) | none | none — mirrored (no sibling, no redirect) |
 | Public-suffix apex (`example.co.uk`) | (inferred) correctly paired via eTLD+1 | mirrored via `golang.org/x/net/publicsuffix` (t002) |
 | Cross-app collision guard covers the sibling | (Render's collision guard is unspecified but the pairing implies the sibling is "claimed" the moment the pair is created) | ✅ mirrored: registering `www.foo.com` on app A reserves `foo.com` against app B too (t004) — closes the blind spot documented in `docs/ADR005-custom-domain.md` § www↔apex sibling pairing and the ADR018 domains row |
+| Blueprint `domains:` & service create `hosts` | ✅ declaring apex or `www` auto-adds its redirecting sibling; declaring both explicitly serves both directly ([blueprint-spec](https://render.com/docs/blueprint-spec)) | ✅ mirrored by w22/m830 (`expandPairedDomains`, `configuredDomainSpec`, `sameDomainDeclarations`): create-time and Blueprint declarations pair identically, repeat plans/syncs stay `noop` across pending/half-verified/verified states (preserving API-added pairs), and `GenerateBlueprint` omits auto-paired redirecting siblings so exports round-trip as `noop` |
 
 ## Sources
 

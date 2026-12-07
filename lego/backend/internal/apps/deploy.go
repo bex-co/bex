@@ -4535,21 +4535,24 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 	if err != nil {
 		return AppView{}, fmt.Errorf("%w: service %q %w", core.ErrBadRequest, req.Name, err)
 	}
+	s.pruneUnpairableSiblings(&final.Spec, s.ownPlatformHost(existing))
 	// A key this file now copies into the store must not stay on spec.Env from
 	// an earlier apply: the container env would shadow the copy (w1/m175).
 	if n := len(final.Spec.Env); len(req.storeEnvKeys) > 0 {
 		final.Spec.Env = slices.DeleteFunc(final.Spec.Env, func(e appv1alpha1.EnvVar) bool { return slices.Contains(req.storeEnvKeys, e.Name) })
 		specChanged = specChanged || len(final.Spec.Env) != n
 	}
-	domainsChanged := existing.Spec.Host != final.Spec.Host ||
-		!slices.Equal(existing.Spec.Hosts, final.Spec.Hosts) ||
-		!maps.Equal(existing.Spec.HostRedirects, final.Spec.HostRedirects)
+	domainsChanged := !sameSpecDomains(existing.Spec, final.Spec)
+	_, hasDomains := fields["domains"]
+	_, hasDomain := fields["domain"]
+	domainsDeclared := fields == nil || hasDomains || hasDomain
 	// A pending declaration is intentionally absent from serving spec. Compare
 	// the Blueprint's declaration set to durable claims before deciding a repeat
 	// sync changed anything; otherwise every re-apply would spuriously require a
-	// protected-environment confirmation and open a deploy.
+	// protected-environment confirmation and open a deploy. Also reconcile when
+	// domains is explicitly declared (e.g. clearing pending claims with domains: []).
 	var domainClaims []store.Domain
-	if domainsChanged {
+	if domainsChanged || domainsDeclared {
 		if claims, appID, ok := s.managedDomainClaims(existing); ok {
 			rows, claimErr := claims.ListDomainClaims(ctx, appID)
 			if claimErr != nil {
@@ -4560,6 +4563,8 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 				applyVerifiedDomainClaims(&final.Spec, rows)
 				domainsChanged = false
 				specChanged = !reflect.DeepEqual(existing.Spec, final.Spec)
+			} else {
+				domainsChanged = true
 			}
 			domainClaims = rows
 		}
@@ -4581,7 +4586,7 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 	}
 	// Idempotent update: short-circuit when both create-owned spec and explicit
 	// Blueprint grouping already match and no ran-once annotation needs writing.
-	if !specChanged && !environmentChanged && !markHookRan && !initialHookChanged {
+	if !specChanged && !domainsChanged && !environmentChanged && !markHookRan && !initialHookChanged {
 		return s.view(existing), nil
 	}
 	// Member-authenticated Blueprint deploys enforce Render's protected-environment

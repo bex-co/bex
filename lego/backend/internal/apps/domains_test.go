@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -199,6 +200,28 @@ func (m *memoryDomainClaimStore) CountWorkspaceDomainClaims(_ context.Context, w
 		}
 	}
 	return n, nil
+}
+
+func (m *memoryDomainClaimStore) DomainHostsClaimed(ctx context.Context, hosts []string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, h := range hosts {
+		if _, ok := m.claims[h]; ok && !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	more, err := m.recordingStore.DomainHostsClaimed(ctx, hosts)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range more {
+		if !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	return out, nil
 }
 
 func (m *memoryDomainClaimStore) AddDomainClaim(_ context.Context, appID, host, redirect string) (store.Domain, bool, error) {
@@ -1202,12 +1225,313 @@ func TestWwwSibling(t *testing.T) {
 		"app.example.com":         "", // deep subdomain — no pairing
 		"api.staging.example.com": "",
 		"www.app.example.com":     "", // "www" not immediately below the registrable domain
+		"*.example.com":           "", // wildcard — no pairing
 	}
 	for host, want := range cases {
 		if got := wwwSibling(host); got != want {
 			t.Errorf("wwwSibling(%q) = %q, want %q", host, got, want)
 		}
 	}
+}
+
+func TestExpandPairedDomains(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name          string
+		input         []string
+		wantPrimary   string
+		wantExtra     []string
+		wantRedirects map[string]string
+		wantErr       bool
+	}{
+		{
+			name: "empty",
+		},
+		{
+			name:          "apex auto-pairs www redirecting to apex",
+			input:         []string{"example.com"},
+			wantPrimary:   "example.com",
+			wantExtra:     []string{"www.example.com"},
+			wantRedirects: map[string]string{"www.example.com": "example.com"},
+		},
+		{
+			name:          "www auto-pairs apex redirecting to www",
+			input:         []string{"www.example.com"},
+			wantPrimary:   "www.example.com",
+			wantExtra:     []string{"example.com"},
+			wantRedirects: map[string]string{"example.com": "www.example.com"},
+		},
+		{
+			name:        "explicit both apex then www serves both directly",
+			input:       []string{"example.com", "www.example.com"},
+			wantPrimary: "example.com",
+			wantExtra:   []string{"www.example.com"},
+		},
+		{
+			name:        "explicit both www then apex serves both directly",
+			input:       []string{"www.example.com", "example.com"},
+			wantPrimary: "www.example.com",
+			wantExtra:   []string{"example.com"},
+		},
+		{
+			name:          "public suffix apex pairs via eTLD+1",
+			input:         []string{"example.co.uk"},
+			wantPrimary:   "example.co.uk",
+			wantExtra:     []string{"www.example.co.uk"},
+			wantRedirects: map[string]string{"www.example.co.uk": "example.co.uk"},
+		},
+		{
+			name:          "public suffix www pairs via eTLD+1",
+			input:         []string{"www.example.co.uk"},
+			wantPrimary:   "www.example.co.uk",
+			wantExtra:     []string{"example.co.uk"},
+			wantRedirects: map[string]string{"example.co.uk": "www.example.co.uk"},
+		},
+		{
+			name:        "non-www subdomain stays unpaired",
+			input:       []string{"app.example.com"},
+			wantPrimary: "app.example.com",
+		},
+		{
+			name:        "wildcard stays unpaired",
+			input:       []string{"*.example.com"},
+			wantPrimary: "*.example.com",
+		},
+		{
+			name:          "duplicates and case/trailing-dot variants collapse before pairing",
+			input:         []string{"Example.COM.", "example.com", "  EXAMPLE.com. "},
+			wantPrimary:   "example.com",
+			wantExtra:     []string{"www.example.com"},
+			wantRedirects: map[string]string{"www.example.com": "example.com"},
+		},
+		{
+			name:        "case/trailing-dot explicit dual declaration serves both directly",
+			input:       []string{"WWW.EXAMPLE.COM.", "example.com"},
+			wantPrimary: "www.example.com",
+			wantExtra:   []string{"example.com"},
+		},
+		{
+			name:          "mixed explicit list preserves deterministic order",
+			input:         []string{"app.example.com", "example.com", "*.other.org", "www.second.net"},
+			wantPrimary:   "app.example.com",
+			wantExtra:     []string{"example.com", "*.other.org", "www.second.net", "www.example.com", "second.net"},
+			wantRedirects: map[string]string{"www.example.com": "example.com", "second.net": "www.second.net"},
+		},
+		{
+			name:    "invalid hostname returns error",
+			input:   []string{"localhost"},
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			primary, extra, redirects, err := expandPairedDomains(tc.input)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expandPairedDomains(%v) = nil err, want error", tc.input)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expandPairedDomains(%v): %v", tc.input, err)
+			}
+			if primary != tc.wantPrimary || !slices.Equal(extra, tc.wantExtra) || !maps.Equal(redirects, tc.wantRedirects) {
+				t.Fatalf("expandPairedDomains(%v) = (%q, %v, %v), want (%q, %v, %v)",
+					tc.input, primary, extra, redirects, tc.wantPrimary, tc.wantExtra, tc.wantRedirects)
+			}
+		})
+	}
+}
+
+// TestCreateServiceAutoPairsDomains verifies w22/m830 DoD 3: creating a service
+// with custom domains applies Render's www<->apex pairing across Service.Create,
+// REST POST /v1/services, and MCP create_web_service, honoring per-service and
+// per-workspace quotas, reserved-sibling rules, and cross-app collisions.
+func TestCreateServiceAutoPairsDomains(t *testing.T) {
+	t.Run("Service.Create pairs apex and projects HostRedirects once verified", func(t *testing.T) {
+		claims := newMemoryDomainClaimStore()
+		svc, cl := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, claims)
+		svc.DomainTraffic = allowDomainTraffic{}
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+
+		created, err := svc.Create(ctx, CreateRequest{
+			Name:  "web",
+			Type:  appv1alpha1.TypeWebService,
+			Image: "nginx:1",
+			Hosts: []string{"example.com"},
+		})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		rows, err := claims.ListDomainClaims(ctx, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, r := range rows {
+			got[r.Host] = r.RedirectForName
+		}
+		want := map[string]string{"example.com": "", "www.example.com": "example.com"}
+		if !maps.Equal(got, want) {
+			t.Fatalf("create claims = %v, want %v", got, want)
+		}
+		app := getTenantApp(t, cl, "tea-a", "web")
+		if app.Spec.Host != "" || len(app.Spec.Hosts) != 0 || len(app.Spec.HostRedirects) != 0 {
+			t.Fatalf("unverified create domains must not reach serving spec: host=%q hosts=%v redirects=%v",
+				app.Spec.Host, app.Spec.Hosts, app.Spec.HostRedirects)
+		}
+		if _, err := svc.VerifyDomain(ctx, created.ID, "example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.VerifyDomain(ctx, created.ID, "www.example.com"); err != nil {
+			t.Fatal(err)
+		}
+		app = getTenantApp(t, cl, "tea-a", "web")
+		if !maps.Equal(app.Spec.HostRedirects, map[string]string{"www.example.com": "example.com"}) {
+			t.Fatalf("verified HostRedirects = %v, want map[www.example.com:example.com]", app.Spec.HostRedirects)
+		}
+	})
+
+	t.Run("REST POST /v1/services and MCP create_static_site auto-pair identically", func(t *testing.T) {
+		restClaims := newMemoryDomainClaimStore()
+		restSvc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, restClaims)
+		restSvc.DomainTraffic = allowDomainTraffic{}
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+
+		mux := http.NewServeMux()
+		restSvc.RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		body := `{"type":"web_service","name":"rest-web","image":{"imagePath":"nginx:1"},"domains":["www.rest-demo.com"]}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/services", strings.NewReader(body)).WithContext(ctx)
+		validated(t, mux).ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("REST create: %d %s", rec.Code, rec.Body)
+		}
+		var restResp struct {
+			Service struct {
+				ID string `json:"id"`
+			} `json:"service"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &restResp); err != nil {
+			t.Fatalf("decode REST create: %v", err)
+		}
+		assertClaimRedirects(t, restClaims, restResp.Service.ID, map[string]string{
+			"www.rest-demo.com": "",
+			"rest-demo.com":     "www.rest-demo.com",
+		})
+
+		mcpClaims := newMemoryDomainClaimStore()
+		mcpSvc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, mcpClaims)
+		mcpSvc.DomainTraffic = allowDomainTraffic{}
+		server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+		mcpSvc.RegisterMCP(server)
+		clientTransport, serverTransport := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(ctx, serverTransport, nil); err != nil {
+			t.Fatal(err)
+		}
+		mcpClient := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"}, nil)
+		session, err := mcpClient.Connect(ctx, clientTransport, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = session.Close() }()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name: "create_static_site",
+			Arguments: map[string]any{
+				"name":    "mcp-site",
+				"repo":    "https://github.com/acme/site",
+				"domains": []string{"mcp-demo.co.uk"},
+			},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("MCP create_static_site: err=%v res=%+v", err, res)
+		}
+		raw, _ := json.Marshal(res.StructuredContent)
+		var mcpResp struct {
+			Service struct {
+				ID string `json:"id"`
+			} `json:"service"`
+		}
+		if err := json.Unmarshal(raw, &mcpResp); err != nil || mcpResp.Service.ID == "" {
+			t.Fatalf("decode MCP create: err=%v raw=%s", err, raw)
+		}
+		assertClaimRedirects(t, mcpClaims, mcpResp.Service.ID, map[string]string{
+			"mcp-demo.co.uk":     "",
+			"www.mcp-demo.co.uk": "mcp-demo.co.uk",
+		})
+	})
+
+	t.Run("explicit dual, quotas, reserved sibling, and pending sibling collision at create", func(t *testing.T) {
+		claims := newMemoryDomainClaimStore()
+		claims.workspaces["srv-other"] = "tea-a"
+		if _, _, err := claims.AddDomainClaim(context.Background(), "srv-other", "www.taken-pending.com", ""); err != nil {
+			t.Fatal(err)
+		}
+		svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, claims)
+		svc.DomainTraffic = allowDomainTraffic{}
+		svc.ReservedDomains = []string{"www.reserved-sib.com"}
+		ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+
+		// Explicit dual declaration serves both directly.
+		dual, err := svc.Create(ctx, CreateRequest{
+			Name: "dual", Type: appv1alpha1.TypeWebService, Image: "nginx:1",
+			Hosts: []string{"dual.com", "www.dual.com"},
+		})
+		if err != nil {
+			t.Fatalf("Create(dual): %v", err)
+		}
+		assertClaimRedirects(t, claims, dual.ID, map[string]string{"dual.com": "", "www.dual.com": ""})
+
+		// Reserved sibling is skipped best-effort, matching addDomainPair.
+		resSib, err := svc.Create(ctx, CreateRequest{
+			Name: "res-sib", Type: appv1alpha1.TypeWebService, Image: "nginx:1",
+			Hosts: []string{"reserved-sib.com"},
+		})
+		if err != nil {
+			t.Fatalf("Create(reserved sibling): %v", err)
+		}
+		assertClaimRedirects(t, claims, resSib.ID, map[string]string{"reserved-sib.com": ""})
+
+		// Explicit reserved host is still refused.
+		if _, err := svc.Create(ctx, CreateRequest{
+			Name: "res-explicit", Type: appv1alpha1.TypeWebService, Image: "nginx:1",
+			Hosts: []string{"www.reserved-sib.com"},
+		}); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("Create(explicit reserved) = %v, want ErrBadRequest", err)
+		}
+
+		// Cross-app collision on auto-paired pending sibling is refused on dry-run and real create.
+		for _, dryRun := range []bool{true, false} {
+			_, err := svc.Create(ctx, CreateRequest{
+				Name: "collide", Type: appv1alpha1.TypeWebService, Image: "nginx:1",
+				Hosts: []string{"taken-pending.com"}, DryRun: dryRun,
+			})
+			if !errors.Is(err, core.ErrConflict) {
+				t.Fatalf("Create(dryRun=%v, sibling collision) = %v, want ErrConflict", dryRun, err)
+			}
+		}
+
+		// Per-service quota counts auto-paired sibling.
+		svc.MaxCustomDomainsPerService = 1
+		if _, err := svc.Create(ctx, CreateRequest{
+			Name: "over-svc-cap", Type: appv1alpha1.TypeWebService, Image: "nginx:1",
+			Hosts: []string{"quota-apex.com"}, DryRun: true,
+		}); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("Create(per-service cap=1, apex) = %v, want ErrBadRequest", err)
+		}
+		svc.MaxCustomDomainsPerService = 0
+
+		// Per-workspace quota counts auto-paired sibling (1 existing on srv-other + 2 new = 3 > 2).
+		svc.MaxCustomDomainsPerWorkspace = 2
+		_, err = svc.Create(ctx, CreateRequest{
+			Name: "over-ws-cap", Type: appv1alpha1.TypeWebService, Image: "nginx:1",
+			Hosts: []string{"ws-quota-apex.com"}, DryRun: true,
+		})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != "CUSTOM_DOMAIN_LIMIT" {
+			t.Fatalf("Create(workspace cap=2, 1 existing + 2 new) = %v, want CUSTOM_DOMAIN_LIMIT", err)
+		}
+	})
 }
 
 // --- DNS record (post-add instructions) ---

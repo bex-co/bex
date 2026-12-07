@@ -2928,6 +2928,11 @@ func (s *Service) planNewApp(ctx context.Context, req CreateRequest, a *appv1alp
 			}
 		}
 	}
+	ownHost := s.ownPlatformHost(a)
+	if managed {
+		ownHost = ""
+	}
+	s.pruneUnpairableSiblings(&a.Spec, ownHost)
 	if err := s.previewHostsClaimable(ctx, a, req.Name); err != nil {
 		return err
 	}
@@ -3478,6 +3483,7 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 			return AppView{}, rollbackStoreRow(fmt.Errorf("make room for the build source: %w", err))
 		}
 	}
+	s.pruneUnpairableSiblings(&a.Spec, s.ownPlatformHost(a))
 	if err := s.ensureHostsClaimable(ctx, a); err != nil {
 		return AppView{}, rollbackStoreRow(err)
 	}
@@ -4375,12 +4381,13 @@ func applyOptionalCreateSpec(spec *appv1alpha1.AppSpec, svcType string, req Crea
 		spec.Headers = headersFromViews(req.Headers)
 	}
 	if len(req.Hosts) > 0 {
-		hosts, err := canonicalHosts(req.Hosts)
+		host, hosts, redirects, err := expandPairedDomains(req.Hosts)
 		if err != nil {
 			return err
 		}
-		spec.Host = hosts[0]
-		spec.Hosts = hosts[1:]
+		spec.Host = host
+		spec.Hosts = hosts
+		spec.HostRedirects = redirects
 	}
 	if req.Autoscaling != nil {
 		as, err := autoscalingSpec(*req.Autoscaling, svcType, spec.Tier)
@@ -4579,6 +4586,7 @@ func applyCreateToSpec(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) {
 	dst.Expose = want.Expose
 	dst.Host = want.Host
 	dst.Hosts = want.Hosts
+	dst.HostRedirects = canonicalStringMap(want.HostRedirects)
 	dst.PublishPath = want.PublishPath
 	dst.Routes = want.Routes
 	dst.Headers = want.Headers

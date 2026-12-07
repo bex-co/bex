@@ -119,11 +119,15 @@ func buildFilterConfigured(filter *appv1alpha1.BuildFilterSpec) string {
 }
 
 func joinServiceDomains(spec appv1alpha1.AppSpec) string {
-	domains := make([]string, 0, len(spec.Hosts)+1)
-	if spec.Host != "" {
-		domains = append(domains, spec.Host)
+	raw := blueprintDomainList(spec)
+	domains := make([]string, 0, len(raw))
+	for _, host := range raw {
+		if target := effectiveHostRedirect(spec, host); target != "" {
+			domains = append(domains, host+" -> "+target)
+		} else {
+			domains = append(domains, host)
+		}
 	}
-	domains = append(domains, spec.Hosts...)
 	return strings.Join(domains, ", ")
 }
 

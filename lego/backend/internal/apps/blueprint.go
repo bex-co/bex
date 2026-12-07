@@ -1188,18 +1188,26 @@ var blueprintQuotedRE = regexp.MustCompile(`"([^"]+)"`)
 
 // blueprintDomainIndex resolves a hostname refusal to the domains entry it
 // quotes (w8/055) — compared case- and trailing-dot-insensitively, as hosts
-// are canonicalized before the check that quotes them.
+// are canonicalized before the check that quotes them. Falls back to matching
+// an entry whose auto-paired www<->apex sibling is quoted (w22/m830).
 func blueprintDomainIndex(resource BlueprintResourceIR, msg string) (int, bool) {
 	domains, _ := resource.Fields["domains"].Value.([]any)
-	for _, match := range blueprintQuotedRE.FindAllStringSubmatch(msg, -1) {
-		quoted := strings.TrimSuffix(strings.ToLower(match[1]), ".")
-		for i, raw := range domains {
-			if host, _ := raw.(string); strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".") == quoted {
-				return i, true
+	matches := blueprintQuotedRE.FindAllStringSubmatch(msg, -1)
+	find := func(pred func(host, quoted string) bool) (int, bool) {
+		for _, match := range matches {
+			quoted := normalizeHostname(match[1])
+			for i, raw := range domains {
+				if host, _ := raw.(string); pred(normalizeHostname(host), quoted) {
+					return i, true
+				}
 			}
 		}
+		return 0, false
 	}
-	return 0, false
+	if i, ok := find(func(host, quoted string) bool { return host == quoted }); ok {
+		return i, true
+	}
+	return find(func(host, quoted string) bool { return wwwSibling(host) == quoted })
 }
 
 func blueprintIRResource(ir BlueprintIR, kind BlueprintResourceKind, name string) (BlueprintResourceIR, bool) {

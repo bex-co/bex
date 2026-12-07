@@ -504,6 +504,9 @@ func errOwnPlatformHost(host string) error {
 // any other host (a non-www subdomain, or a host with no registrable domain)
 // has no sibling and returns "".
 func wwwSibling(host string) string {
+	if _, wild := wildcardBase(host); wild {
+		return ""
+	}
 	reg := registrableDomain(host)
 	if reg == "" {
 		return ""
@@ -517,6 +520,52 @@ func wwwSibling(host string) string {
 	default:
 		return ""
 	}
+}
+
+// expandPairedDomains canonicalizes raw declared custom domains and applies
+// Render's www<->apex auto-pairing rule (render.com/docs/blueprint-spec,
+// docs/render-artifacts/custom-domain-pairing.md):
+//   - Declaring an apex ("example.com") auto-adds "www.example.com" redirecting to "example.com".
+//   - Declaring a "www" host ("www.example.com") auto-adds "example.com" redirecting to "www.example.com".
+//   - Declaring both explicitly (in either order) serves both directly with no redirect.
+//   - Non-www subdomains ("app.example.com") and wildcards ("*.example.com") are left unpaired.
+//
+// Explicitly declared hosts come first in canonicalized declaration order
+// (deduplicated), followed by auto-paired siblings in declaration order.
+func expandPairedDomains(raw []string) (primary string, extra []string, redirects map[string]string, err error) {
+	explicit, err := canonicalHosts(raw)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if len(explicit) == 0 {
+		return "", nil, nil, nil
+	}
+	seen := make(map[string]struct{}, len(explicit)*2)
+	for _, h := range explicit {
+		seen[h] = struct{}{}
+	}
+	expanded := make([]string, len(explicit), len(explicit)*2)
+	copy(expanded, explicit)
+	for _, h := range explicit {
+		sib := wwwSibling(h)
+		if sib == "" {
+			continue
+		}
+		if _, exists := seen[sib]; exists {
+			continue
+		}
+		seen[sib] = struct{}{}
+		expanded = append(expanded, sib)
+		if redirects == nil {
+			redirects = map[string]string{}
+		}
+		redirects[sib] = h
+	}
+	primary = expanded[0]
+	if len(expanded) > 1 {
+		extra = expanded[1:]
+	}
+	return primary, extra, redirects, nil
 }
 
 // platformHost returns the App's platform hostname `<subdomain>.<base-domain>`
@@ -843,13 +892,61 @@ func (s *Service) managedDomainClaims(app *appv1alpha1.App) (domainClaimStore, s
 }
 
 // claimDeclarations is app's declared domains as managed claims, less its own
-// platform subdomain: a create or Blueprint may re-state that host in hosts,
-// but as a claim it could never verify and its DNS row would ask for a CNAME
-// to itself (w4/558). It already serves without one.
+// platform subdomain (and any auto-paired sibling of it): a create or Blueprint
+// may re-state that host in hosts, but as a claim it could never verify and its
+// DNS row would ask for a CNAME to itself (w4/558). It already serves without one.
 func (s *Service) claimDeclarations(app *appv1alpha1.App) []store.DomainDeclaration {
 	declarations := domainDeclarations(app.Spec.Host, app.Spec.Hosts, app.Spec.HostRedirects)
 	own := s.ownPlatformHost(app)
-	return slices.DeleteFunc(declarations, func(d store.DomainDeclaration) bool { return d.Host == own })
+	return slices.DeleteFunc(declarations, func(d store.DomainDeclaration) bool {
+		return d.Host == own || (own != "" && d.RedirectForName == own)
+	})
+}
+
+// pruneUnpairableSiblings drops any auto-paired redirecting sibling from spec
+// whose canonical target is the service's own platform host or whose own
+// hostname is platform-reserved. Explicitly declared hosts (those not in
+// spec.HostRedirects) are never dropped, so reserved explicit hosts are still
+// refused by checkHostsClaimable. This mirrors addDomainPair's best-effort
+// rule for reserved siblings without weakening checks on declared hosts.
+func (s *Service) pruneUnpairableSiblings(spec *appv1alpha1.AppSpec, ownHost string) {
+	if len(spec.HostRedirects) == 0 {
+		return
+	}
+	var dropped map[string]bool
+	for host, target := range spec.HostRedirects {
+		if target == "" || target == host {
+			continue
+		}
+		if (ownHost != "" && target == ownHost) || s.reservedHost(ownHost, host) {
+			if dropped == nil {
+				dropped = map[string]bool{}
+			}
+			dropped[host] = true
+		}
+	}
+	if len(dropped) == 0 {
+		return
+	}
+	for host := range dropped {
+		delete(spec.HostRedirects, host)
+	}
+	if len(spec.HostRedirects) == 0 {
+		spec.HostRedirects = nil
+	}
+	spec.Hosts = slices.DeleteFunc(slices.Clone(spec.Hosts), func(h string) bool { return dropped[h] })
+	if len(spec.Hosts) == 0 {
+		spec.Hosts = nil
+	}
+	if dropped[spec.Host] {
+		spec.Host = ""
+		if len(spec.Hosts) > 0 {
+			spec.Host, spec.Hosts = spec.Hosts[0], spec.Hosts[1:]
+			if len(spec.Hosts) == 0 {
+				spec.Hosts = nil
+			}
+		}
+	}
 }
 
 func domainDeclarations(primary string, hosts []string, redirects map[string]string) []store.DomainDeclaration {
@@ -865,6 +962,11 @@ func domainDeclarations(primary string, hosts []string, redirects map[string]str
 	return out
 }
 
+// sameDomainDeclarations reports whether durable claims and declared domains
+// describe the same set of hosts and redirect targets. The internal Primary
+// flag is ignored because API-added domains (AddDomain) store Primary=false
+// while create/Blueprint declarations mark spec.Host Primary=true for the same
+// logical custom-domain configuration.
 func sameDomainDeclarations(claims []store.Domain, declarations []store.DomainDeclaration) bool {
 	if len(claims) != len(declarations) {
 		return false
@@ -875,11 +977,105 @@ func sameDomainDeclarations(claims []store.Domain, declarations []store.DomainDe
 	}
 	for _, declaration := range declarations {
 		claim, ok := byHost[declaration.Host]
-		if !ok || claim.Primary != declaration.Primary || claim.RedirectForName != declaration.RedirectForName {
+		if !ok || claim.RedirectForName != declaration.RedirectForName {
 			return false
 		}
 	}
 	return true
+}
+
+// effectiveHostRedirect returns the redirect target for host when spec
+// redirects host to a different canonical host, or "" when host is served
+// directly.
+func effectiveHostRedirect(spec appv1alpha1.AppSpec, host string) string {
+	target := spec.HostRedirects[host]
+	if target == "" || target == host {
+		return ""
+	}
+	return target
+}
+
+// canonicalStringMap clones m and normalizes an empty map to nil so CR diffs
+// never see a spurious change between nil and empty map[string]string{}.
+func canonicalStringMap(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	return maps.Clone(m)
+}
+
+// sameSpecDomains reports whether a and b declare the same set of custom
+// domains with identical redirect targets, regardless of the internal
+// Spec.Host / Spec.Hosts split or slice order.
+func sameSpecDomains(a, b appv1alpha1.AppSpec) bool {
+	toMap := func(spec appv1alpha1.AppSpec) map[string]string {
+		hosts := blueprintDomainList(spec)
+		out := make(map[string]string, len(hosts))
+		for _, h := range hosts {
+			out[h] = effectiveHostRedirect(spec, h)
+		}
+		return out
+	}
+	return maps.Equal(toMap(a), toMap(b))
+}
+
+// configuredDomainSpec returns a copy of a.Spec populated with all configured
+// custom domains — verified and pending managed claims alike, including each
+// claim's RedirectForName — so the Blueprint planner and exporter observe the
+// same domain set regardless of DNS verification state.
+func (s *Service) configuredDomainSpec(ctx context.Context, a *appv1alpha1.App) (appv1alpha1.AppSpec, error) {
+	spec := *a.Spec.DeepCopy()
+	claims, appID, ok := s.managedDomainClaims(a)
+	if !ok {
+		return spec, nil
+	}
+	rows, err := claims.ListDomainClaims(ctx, appID)
+	if err != nil {
+		return appv1alpha1.AppSpec{}, err
+	}
+	if len(rows) == 0 {
+		return spec, nil
+	}
+	var primary string
+	var extra []string
+	redirects := map[string]string{}
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if row.Host == "" {
+			continue
+		}
+		seen[row.Host] = true
+		if row.Primary && primary == "" {
+			primary = row.Host
+		} else {
+			extra = append(extra, row.Host)
+		}
+		if row.RedirectForName != "" && row.RedirectForName != row.Host {
+			redirects[row.Host] = row.RedirectForName
+		}
+	}
+	for _, host := range appDomains(a) {
+		if host != "" && !seen[host] {
+			seen[host] = true
+			extra = append(extra, host)
+			if target := effectiveHostRedirect(a.Spec, host); target != "" {
+				redirects[host] = target
+			}
+		}
+	}
+	if primary == "" && len(extra) > 0 {
+		primary, extra = extra[0], extra[1:]
+	}
+	if len(extra) == 0 {
+		extra = nil
+	}
+	if len(redirects) == 0 {
+		redirects = nil
+	}
+	spec.Host = primary
+	spec.Hosts = extra
+	spec.HostRedirects = redirects
+	return spec, nil
 }
 
 func applyVerifiedDomainClaims(spec *appv1alpha1.AppSpec, claims []store.Domain) {
@@ -1637,18 +1833,6 @@ func (s *Service) previewHostsClaimable(ctx context.Context, app *appv1alpha1.Ap
 // that already exists (a Blueprint re-sync): its immutable slug is known, so
 // its own `<slug>.<base>` stays exempt as it would on the real apply.
 func (s *Service) checkHostsClaimable(ctx context.Context, app *appv1alpha1.App, preview, existing bool) error {
-	// Round-18: the per-service cardinality cap AddDomain enforces, applied to a
-	// create/blueprint-declared host set BEFORE any claim or CR write (a 400 like
-	// the round-12 #3 routes/headers surface validators; the CRD schema's
-	// MaxItems on spec.hosts/spec.hostRedirects is the admission backstop).
-	if s.MaxCustomDomainsPerService > 0 && claimedHostCount(app) > s.MaxCustomDomainsPerService {
-		return fmt.Errorf("%w: a service may declare at most %d custom domains", core.ErrBadRequest, s.MaxCustomDomainsPerService)
-	}
-	// Per-workspace cap over the whole declared host set — the aggregate AddDomain
-	// enforces per host but the declarative paths bypassed (round-21 finding 2).
-	if err := s.checkWorkspaceDomainQuotaForApp(ctx, app); err != nil {
-		return err
-	}
 	ownHost := s.ownPlatformHost(app)
 	_, _, managedClaims := s.managedDomainClaims(app)
 	if preview {
@@ -1657,11 +1841,28 @@ func (s *Service) checkHostsClaimable(ctx context.Context, app *appv1alpha1.App,
 		}
 		managedClaims = true // skip the storeless traffic proof (see previewHostsClaimable)
 	}
+	probe := app
+	if len(app.Spec.HostRedirects) > 0 {
+		probe = app.DeepCopy()
+		s.pruneUnpairableSiblings(&probe.Spec, ownHost)
+	}
+	// Round-18: the per-service cardinality cap AddDomain enforces, applied to a
+	// create/blueprint-declared host set BEFORE any claim or CR write (a 400 like
+	// the round-12 #3 routes/headers surface validators; the CRD schema's
+	// MaxItems on spec.hosts/spec.hostRedirects is the admission backstop).
+	if s.MaxCustomDomainsPerService > 0 && claimedHostCount(probe) > s.MaxCustomDomainsPerService {
+		return fmt.Errorf("%w: a service may declare at most %d custom domains", core.ErrBadRequest, s.MaxCustomDomainsPerService)
+	}
+	// Per-workspace cap over the whole declared host set — the aggregate AddDomain
+	// enforces per host but the declarative paths bypassed (round-21 finding 2).
+	if err := s.checkWorkspaceDomainQuotaForApp(ctx, probe); err != nil {
+		return err
+	}
 	// One cluster-wide index serves every host in the set, built on first need
 	// so a hostless create still Lists nothing and a reserved first host still
 	// fails before any List.
 	var claims hostClaims
-	for _, h := range append([]string{app.Spec.Host}, app.Spec.Hosts...) {
+	for _, h := range append([]string{probe.Spec.Host}, probe.Spec.Hosts...) {
 		if h == "" {
 			continue
 		}
@@ -1677,13 +1878,13 @@ func (s *Service) checkHostsClaimable(ctx context.Context, app *appv1alpha1.App,
 				return err
 			}
 		}
-		if claims.claimedElsewhere(app, s.claimWorkspace(app), h) {
+		if claims.claimedElsewhere(probe, s.claimWorkspace(probe), h) {
 			// Names the caller's own host so a Blueprint refusal can be located
 			// at its domains entry (w8/055) — never the site that holds it.
 			return fmt.Errorf("%w: %q", errDomainInUse(), h)
 		}
 		if !managedClaims {
-			if err := s.requireDomainTraffic(ctx, app, h); err != nil {
+			if err := s.requireDomainTraffic(ctx, probe, h); err != nil {
 				return err
 			}
 		}

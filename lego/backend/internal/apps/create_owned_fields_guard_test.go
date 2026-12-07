@@ -149,7 +149,7 @@ func createProbeRequests() []CreateRequest {
 			MaxShutdownDelaySeconds: &shutdown,
 			Env:                     []appv1alpha1.EnvVar{{Name: "PROBE", Value: "1"}},
 			SecretFiles:             []core.SecretFile{{ID: "sf-probe", Name: "probe.txt", Content: "x"}},
-			Hosts:                   []string{"www.probe.example.com", "probe.example.com"},
+			Hosts:                   []string{"probe-apex.com", "sub.probe.example.com"},
 			AutoDeploy:              &autoDeploy,
 			AutoDeployChecksPass:    &autoDeploy,
 			NotifyOnFail:            "notify",

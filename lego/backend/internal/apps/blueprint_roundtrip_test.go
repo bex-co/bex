@@ -45,9 +45,13 @@ func roundTripFixture() (*Service, GenerateBlueprintRequest) {
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
 		Spec:       svcSpec(appv1alpha1.TypeWebService),
 	}
-	// The primary custom domain lives in Spec.Host, the shape the exporter
-	// flattens and the planner used to move into Hosts on every re-plan.
+	// The primary custom domain lives in Spec.Host with its Render-paired www
+	// redirect sibling in Spec.Hosts/Spec.HostRedirects (w4/m124, w22/m830):
+	// export emits only `blockeden.xyz` and re-planning expands the pair back
+	// to match as noop.
 	web.Spec.Host = "blockeden.xyz"
+	web.Spec.Hosts = []string{"www.blockeden.xyz"}
+	web.Spec.HostRedirects = map[string]string{"www.blockeden.xyz": "blockeden.xyz"}
 	web.Spec.HealthCheckPath = "/healthz"
 
 	// The MIRROR shape, and the ordinary one: AddDomain appends to Spec.Hosts

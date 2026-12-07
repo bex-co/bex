@@ -489,20 +489,19 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			return BlueprintPlanAction{}, err
 		}
 		// served is the live spec as the plan compares against it, the whole
-		// apply and each field's probe alike. Pending domain claims are
-		// configured domains the serving spec does not carry yet (w4/411):
-		// compare against the same union the exporter writes, or a generated
-		// manifest re-plans as an update against its own source and would
-		// promote a pending domain into serving.
+		// apply and each field's probe alike. Pending domain claims — and their
+		// auto-paired redirect metadata — are configured domains the serving
+		// spec does not carry yet (w4/411, w22/m830): compare against the full
+		// configured set so repeat plans report noop across pending, half-
+		// verified, and verified states while redirect changes still plan an update.
 		served := r.services[resource.Name].Spec
 		if r.service != nil {
-			domains, err := r.service.exportedDomains(ctx, r.services[resource.Name])
+			var err error
+			served, err = r.service.configuredDomainSpec(ctx, r.services[resource.Name])
 			if err != nil {
 				return BlueprintPlanAction{}, err
 			}
-			if len(domains) > 0 {
-				served.Host, served.Hosts = domains[0], domains[1:]
-			}
+			r.service.pruneUnpairableSiblings(&want, r.service.ownPlatformHost(r.services[resource.Name]))
 		}
 		dropServedPortEnv(&want, r.services[resource.Name])
 		probe := *served.DeepCopy()

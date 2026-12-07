@@ -311,11 +311,17 @@ var blueprintServiceFieldAppliers = []struct {
 		} else {
 			rest = want.Hosts
 		}
-		if slices.Equal(blueprintDomainList(*dst), blueprintDomainList(appv1alpha1.AppSpec{Host: declared, Hosts: rest})) {
+		target := appv1alpha1.AppSpec{
+			Host:          declared,
+			Hosts:         rest,
+			HostRedirects: want.HostRedirects,
+		}
+		if sameSpecDomains(*dst, target) {
 			return
 		}
 		dst.Host = declared
 		dst.Hosts = canonicalSlice(rest)
+		dst.HostRedirects = canonicalStringMap(want.HostRedirects)
 	}},
 	{names: []string{"staticPublishPath"}, apply: func(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) { dst.PublishPath = want.PublishPath }},
 	{names: []string{"routes"}, apply: func(dst *appv1alpha1.AppSpec, want appv1alpha1.AppSpec) {

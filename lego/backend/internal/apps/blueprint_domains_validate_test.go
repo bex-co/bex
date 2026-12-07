@@ -34,7 +34,7 @@ func domainsManifest(host string) string {
 func TestBlueprintValidateRefusesUnclaimableDomains(t *testing.T) {
 	other := &appv1alpha1.App{}
 	other.Name, other.Namespace = "elsewhere", "default"
-	other.Spec.Hosts = []string{"taken.example.com"}
+	other.Spec.Hosts = []string{"taken.example.com", "www.claimed-apex.com", "claimed-www.com"}
 	svc, _ := newBaseDomainService("onbex.co", "dashboard.bex.co", other)
 
 	refused := map[string]string{
@@ -49,6 +49,8 @@ func TestBlueprintValidateRefusesUnclaimableDomains(t *testing.T) {
 		"qa.example.123":                         "the top-level domain cannot be numeric",
 		"'*.*.example.com'":                      "a wildcard is a single leading *. label",
 		"taken.example.com":                      "this domain already exists on another site",
+		"claimed-apex.com":                       "this domain already exists on another site",
+		"www.claimed-www.com":                    "this domain already exists on another site",
 	}
 	for host, want := range refused {
 		v, err := svc.ValidateBlueprint(context.Background(), "", domainsManifest(host), "")
@@ -85,4 +87,58 @@ func TestBlueprintValidateKeepsAnExistingServicesOwnHosts(t *testing.T) {
 			t.Errorf("%s: %+v, %v", host, v, err)
 		}
 	}
+}
+
+// TestBlueprintValidatePairedDomainEdgeCases checks sibling quota boundaries,
+// own platform host "www.<base>", and reserved-sibling skipping.
+func TestBlueprintValidatePairedDomainEdgeCases(t *testing.T) {
+	t.Run("per-service quota counts auto-paired sibling", func(t *testing.T) {
+		svc, _ := newBaseDomainService("onbex.co", "dashboard.bex.co")
+		svc.MaxCustomDomainsPerService = 1
+		v, err := svc.ValidateBlueprint(context.Background(), "", domainsManifest("example.com"), "")
+		if err != nil {
+			t.Fatalf("ValidateBlueprint: %v", err)
+		}
+		if v.Valid || len(v.Errors) != 1 || !strings.Contains(v.Errors[0].Error, "at most 1 custom domains") {
+			t.Fatalf("cap=1 apex validate = %+v, want quota refusal", v)
+		}
+		svc.MaxCustomDomainsPerService = 2
+		if v, err := svc.ValidateBlueprint(context.Background(), "", domainsManifest("example.com"), ""); err != nil || !v.Valid {
+			t.Fatalf("cap=2 apex validate = %+v err=%v, want valid", v, err)
+		}
+	})
+
+	t.Run("existing service with www platform host does not auto-pair reserved base domain", func(t *testing.T) {
+		current := &appv1alpha1.App{}
+		current.Name, current.Namespace = "qa-bp15", "default"
+		current.Spec.Subdomain = "www"
+		svc, _ := newBaseDomainService("onbex.co", "dashboard.bex.co", current)
+		if v, err := svc.ValidateBlueprint(context.Background(), "", domainsManifest("www.onbex.co"), ""); err != nil || !v.Valid {
+			t.Fatalf("own www.onbex.co validate = %+v err=%v, want valid", v, err)
+		}
+	})
+
+	t.Run("reserved auto-paired sibling is skipped while explicit reserved host is refused", func(t *testing.T) {
+		svc, _ := newBaseDomainService("onbex.co", "dashboard.bex.co")
+		svc.ReservedDomains = []string{"www.acme.com"}
+		if v, err := svc.ValidateBlueprint(context.Background(), "", domainsManifest("acme.com"), ""); err != nil || !v.Valid {
+			t.Fatalf("acme.com with reserved www.acme.com = %+v err=%v, want valid", v, err)
+		}
+		v, err := svc.ValidateBlueprint(context.Background(), "", domainsManifest("www.acme.com"), "")
+		if err != nil || v.Valid || len(v.Errors) != 1 || v.Errors[0].Path == nil || *v.Errors[0].Path != "services[0].domains[0]" {
+			t.Fatalf("explicit www.acme.com = %+v err=%v, want refusal at services[0].domains[0]", v, err)
+		}
+	})
+
+	t.Run("blueprintDomainIndex maps quoted sibling error back to declared domains entry", func(t *testing.T) {
+		resource := BlueprintResourceIR{
+			Fields: map[string]BlueprintField{
+				"domains": {Value: []any{"example.com"}},
+			},
+		}
+		idx, ok := blueprintDomainIndex(resource, `this domain already exists on another site: "www.example.com"`)
+		if !ok || idx != 0 {
+			t.Fatalf("blueprintDomainIndex(sibling) = (%d, %v), want (0, true)", idx, ok)
+		}
+	})
 }

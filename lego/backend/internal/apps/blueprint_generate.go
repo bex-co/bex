@@ -741,29 +741,31 @@ func exportedBuilder(spec appv1alpha1.AppSpec) string {
 // appDomains is the primary custom domain plus the additional ones.
 func appDomains(a *appv1alpha1.App) []string { return blueprintDomainList(a.Spec) }
 
-// exportedDomains is appDomains plus the service's pending domain claims
-// (w4/411): a claimed-but-unverified domain is configured, so Render's
-// domains: lists it, and the planner compares against this same union so a
-// generated manifest re-plans as noop against its own source.
+// exportedDomains returns the service's declared custom domains (verified and
+// pending claims alike, w4/411), omitting auto-paired redirecting siblings
+// whose canonical host is present in the same set (w22/m830). Including an
+// auto-paired sibling in `domains:` would turn it into an explicit dual
+// declaration on re-sync and drop its redirect; omitting it lets the exported
+// manifest re-plan as noop and re-create the exact same redirect pair.
 func (s *Service) exportedDomains(ctx context.Context, a *appv1alpha1.App) ([]string, error) {
-	out := appDomains(a)
-	claims, appID, ok := s.managedDomainClaims(a)
-	if !ok {
-		return out, nil
-	}
-	rows, err := claims.ListDomainClaims(ctx, appID)
+	spec, err := s.configuredDomainSpec(ctx, a)
 	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]bool, len(out))
-	for _, host := range out {
-		seen[host] = true
+	all := blueprintDomainList(spec)
+	if len(all) == 0 {
+		return nil, nil
 	}
-	for _, row := range rows {
-		if row.Host != "" && !seen[row.Host] {
-			seen[row.Host] = true
-			out = append(out, row.Host)
+	present := make(map[string]bool, len(all))
+	for _, host := range all {
+		present[host] = true
+	}
+	out := make([]string, 0, len(all))
+	for _, host := range all {
+		if target := effectiveHostRedirect(spec, host); target != "" && present[target] {
+			continue
 		}
+		out = append(out, host)
 	}
 	return out, nil
 }

@@ -1,19 +1,19 @@
 # w22 · m830 — Blueprint and create-time custom domains auto-pair `www`↔apex siblings and redirects, as on Render
 
-**Worker:** worker22 **Goal:** declaring an apex or `www` custom domain in a Blueprint (`render.yaml` `domains:`) or at service create automatically creates its paired `www`↔apex sibling with `redirectForName` / `HostRedirects` (while explicit dual declarations serve both directly), and repeat Blueprint plans/syncs stay idempotent without deleting the paired sibling. **Status:** todo
+**Worker:** worker22 **Goal:** declaring an apex or `www` custom domain in a Blueprint (`render.yaml` `domains:`) or at service create automatically creates its paired `www`↔apex sibling with `redirectForName` / `HostRedirects` (while explicit dual declarations serve both directly), and repeat Blueprint plans/syncs stay idempotent without deleting the paired sibling. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Extract shared `expandPairedDomainDeclarations` helper for apex/`www` pairing and explicit dual declarations | 1h30m | — |
-| [t002](t002.md) | Wire paired declarations through `applyOptionalCreateSpec`, Blueprint `parseService` / `replaceBlueprintDomains`, and `checkHostsClaimable` | 1h30m | t001 |
-| [t003](t003.md) | Align Blueprint plan/diff (`sameDomainDeclarations` in `deploy.go`) and `ValidateBlueprint` so repeat syncs of a paired domain plan `no_changes` and preserve auto-paired siblings | 1h30m | t002 |
-| [t004](t004.md) | Add Blueprint create/plan/sync and create-service tests and update `ADR018` (`custom-domains.md`, `deployment-sources-iac.md`) | 1h | t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t001](done/t001.md) | Extract shared `expandPairedDomainDeclarations` helper for apex/`www` pairing and explicit dual declarations — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Wire paired declarations through `applyOptionalCreateSpec`, Blueprint `parseService` / `replaceBlueprintDomains`, and `checkHostsClaimable` — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | Align Blueprint plan/diff (`sameDomainDeclarations` in `deploy.go`) and `ValidateBlueprint` so repeat syncs of a paired domain plan `no_changes` and preserve auto-paired siblings — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | Add Blueprint create/plan/sync and create-service tests and update `ADR018` (`custom-domains.md`, `deployment-sources-iac.md`) — **DONE** | 1h | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~7h15m**.
 
