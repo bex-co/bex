@@ -4189,7 +4189,7 @@ export function ServiceShellCardsSkeleton({
   if (access?.eligible && access.unreleased) {
     return (
       <Region name="web-terminal">
-        <Card data-shell-card="">
+        <Card>
           <ShellHeader>
             <div className="relative">
               <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
@@ -4204,7 +4204,7 @@ export function ServiceShellCardsSkeleton({
   }
   return (
     <Region name="web-terminal">
-      <Card data-shell-card="">
+      <Card>
         {/* Render's frame draws its header with the placeholder bar. */}
         <ShellHeader>
           <ShellLinePending />

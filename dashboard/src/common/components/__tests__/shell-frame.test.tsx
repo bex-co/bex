@@ -7,14 +7,11 @@ import {
 } from "@/common/hooks/use-shell-box-height";
 
 // w1/m763: Render's terminal height (`useSSHAddress`), measured on jsdom's
-// layout stubbed. The page is a scroller, the Web Shell card with the box in
-// it and some copy under the box, and the window `innerHeight` tall.
+// layout stubbed. The page is a scroller with the box in it, and the window
+// `innerHeight` tall.
 const layout = vi.hoisted(() => ({
   boxTop: 0,
-  /** Card bottom less box bottom: the SSH line and the card's padding. */
-  tail: 53,
   scrollTop: 0,
-  wide: true,
   observed: [] as ResizeObserverCallback[],
 }));
 
@@ -34,19 +31,8 @@ function rect(top: number, height: number): DOMRect {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(layout, {
-    boxTop: 277,
-    tail: 53,
-    scrollTop: 0,
-    wide: true,
-    observed: [],
-  });
+  Object.assign(layout, { boxTop: 277, scrollTop: 0, observed: [] });
   vi.stubGlobal("innerHeight", 900);
-  vi.stubGlobal(
-    "matchMedia",
-    (query: string) =>
-      ({ matches: layout.wide, media: query }) as MediaQueryList,
-  );
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -65,11 +51,6 @@ beforeEach(() => {
         ? Number.parseFloat(this.style.height) || 0
         : 0;
       if (this.hasAttribute("data-shell-box")) return rect(top, height);
-      if (this.hasAttribute("data-shell-card")) {
-        const box = this.querySelector<HTMLElement>("[data-shell-box]")!;
-        const boxHeight = Number.parseFloat(box.style.height) || 0;
-        return rect(top - 120, 120 + boxHeight + layout.tail);
-      }
       return rect(0, 0);
     },
   );
@@ -89,14 +70,12 @@ function Page({ maximized = false }: { maximized?: boolean }) {
       }}
     >
       <div>
-        <div data-shell-card="">
-          <ShellOverlay
-            maximized={maximized}
-            minimize={<button>Minimize</button>}
-          >
-            <ShellFrame testId="box" size={maximized ? "maximized" : "page"} />
-          </ShellOverlay>
-        </div>
+        <ShellOverlay
+          maximized={maximized}
+          minimize={<button>Minimize</button>}
+        >
+          <ShellFrame testId="box" size={maximized ? "maximized" : "page"} />
+        </ShellOverlay>
       </div>
     </div>
   );
@@ -106,24 +85,18 @@ const height = () => screen.getByTestId("box").style.height;
 
 describe("the Shell's box height (w1/m763)", () => {
   it("is Render's rule: the room under its top, less the gap, at least 300", () => {
-    expect(shellBoxHeight({ top: 277, windowHeight: 900, gap: 77 })).toBe(546);
-    expect(shellBoxHeight({ top: 277, windowHeight: 600, gap: 77 })).toBe(300);
+    expect(shellBoxHeight({ top: 277, windowHeight: 900, gap: 96 })).toBe(527);
+    expect(shellBoxHeight({ top: 277, windowHeight: 600, gap: 96 })).toBe(300);
     expect(shellBoxHeight({ top: 60, windowHeight: 900, gap: 16 })).toBe(824);
   });
 
-  it("ends its card at the window's bottom less the page's padding", () => {
+  // w1/235: Render's `windowHeight − top − 48 − 48`, whatever follows the
+  // box in its card, at every width.
+  it("ends 96 px above the window's bottom, as Render's terminal does", () => {
     render(<Page />);
-    // 900 − 277 − (53 + 24)
-    expect(height()).toBe("546px");
+    // 900 − 277 − 96
+    expect(height()).toBe("527px");
     expect(screen.getByTestId("box")).toHaveAttribute("data-shell-box", "page");
-  });
-
-  it("leaves 16 px of padding on a phone, and more room for a longer tail", () => {
-    layout.wide = false;
-    layout.tail = 73;
-    render(<Page />);
-    // 900 − 277 − (73 + 16)
-    expect(height()).toBe("534px");
   });
 
   it("is never shorter than 300 px", () => {
@@ -135,7 +108,7 @@ describe("the Shell's box height (w1/m763)", () => {
   it("measures a scrolled page as an unscrolled one", () => {
     layout.scrollTop = 200;
     render(<Page />);
-    expect(height()).toBe("546px");
+    expect(height()).toBe("527px");
   });
 
   it("reaches 16 px above the window's bottom when maximized", () => {
@@ -150,13 +123,13 @@ describe("the Shell's box height (w1/m763)", () => {
 
   it("follows a window resize after Render's debounce, not before", () => {
     render(<Page />);
-    expect(height()).toBe("546px");
+    expect(height()).toBe("527px");
     vi.stubGlobal("innerHeight", 800);
     act(() => void window.dispatchEvent(new Event("resize")));
     act(() => void vi.advanceTimersByTime(SHELL_RESIZE_DEBOUNCE_MS - 1));
-    expect(height()).toBe("546px");
+    expect(height()).toBe("527px");
     act(() => void vi.advanceTimersByTime(1));
-    expect(height()).toBe("446px");
+    expect(height()).toBe("427px");
   });
 
   it("follows what sits above it when the page's content resizes", () => {
@@ -167,9 +140,9 @@ describe("the Shell's box height (w1/m763)", () => {
       for (const callback of layout.observed)
         callback([], {} as ResizeObserver);
     });
-    expect(height()).toBe("546px");
+    expect(height()).toBe("527px");
     act(() => void vi.advanceTimersByTime(SHELL_RESIZE_DEBOUNCE_MS));
-    expect(height()).toBe("526px");
+    expect(height()).toBe("507px");
   });
 
   it("keeps its CSS estimate until it is measured", () => {
@@ -178,7 +151,7 @@ describe("the Shell's box height (w1/m763)", () => {
     render(<ShellFrame testId="box" />);
     const box = screen.getByTestId("box");
     expect(box.style.height).toBe("");
-    expect(box.className).toContain("h-[max(300px,calc(100dvh-335px))]");
+    expect(box.className).toContain("h-[max(300px,calc(100dvh-386px))]");
   });
 
   it("is Render's fixed 300 px for the Free sample", () => {

@@ -169,13 +169,11 @@ beforeEach(() => {
 });
 
 describe("service Shell page", () => {
-  // w1/m763: the box measures what follows it in its card, and `?mode=
-  // maximize` reaches the panel and the frame.
+  // w1/m763: `?mode=maximize` reaches the panel and the frame.
   it("hands the panel the URL's Maximize, and its toggle", async () => {
     renderPage(undefined, { maximized: true });
     const panel = await screen.findByTestId("web-shell-terminal");
     expect(panel).toHaveAttribute("data-maximized", "true");
-    expect(panel.closest("[data-shell-card]")).not.toBeNull();
     await userEvent.click(
       screen.getByRole("button", { name: "toggle maximize" }),
     );
@@ -222,7 +220,7 @@ describe("service Shell page", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Shell" })).toBeNull();
     // Render's header: "Web Shell" over the line, then the terminal (w2/m55),
-    // in the one card the box measures (w1/m763).
+    // in one card (w1/m763).
     const heading = screen.getByRole("heading", { name: "Web Shell" });
     const line = commandLine();
     expect(line).toHaveTextContent(
@@ -242,8 +240,8 @@ describe("service Shell page", () => {
     expect(line.compareDocumentPosition(terminal)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(heading.closest("[data-shell-card]")).toBe(
-      terminal.closest("[data-shell-card]"),
+    expect(heading.closest('[data-slot="card"]')).toBe(
+      terminal.closest('[data-slot="card"]'),
     );
     // No second card under the terminal, and nothing pointing to one.
     expect(screen.queryByText("Connect with SSH")).toBeNull();

@@ -8,9 +8,8 @@ import { useTranslations } from "@/common/hooks/use-translations";
  * - **`logs`**, a log explorer's (w9/003): an icon whose hints name its `M`
  *   key, leaving full screen as "Exit full screen" (`M` or `Esc`).
  * - **`shell`**, a service Shell's (w1/m763): Render's secondary "Maximize"
- *   and ghost "Minimize", with their icons. Below 640 px it shows only its
- *   icon, and its label stays its accessible name and tooltip, as "Start a
- *   new shell" does (w1/m692).
+ *   and ghost "Minimize", with their icons and their label at every width
+ *   (w1/235).
  */
 export function MaximizeButton({
   maximized,
@@ -49,12 +48,11 @@ export function MaximizeButton({
       variant={maximized ? "ghost" : "secondary"}
       size="sm"
       className={className}
-      title={label}
       disabled={disabled}
       onClick={onToggle}
     >
       {icon}
-      <span className="max-sm:sr-only">{label}</span>
+      {label}
     </Button>
   );
 }

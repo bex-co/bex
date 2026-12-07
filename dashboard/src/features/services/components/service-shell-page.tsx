@@ -147,8 +147,7 @@ export function ServiceShellPage({
       ) : null}
 
       {eligible ? (
-        // The terminal's box measures what follows it in this card.
-        <Card data-shell-card="">
+        <Card>
           <ShellHeader>
             <ShellSshLine
               command={command}

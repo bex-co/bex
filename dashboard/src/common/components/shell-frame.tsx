@@ -11,12 +11,12 @@ import {
 import { cn } from "@/common/lib/utils/utils";
 
 // What the box draws until it is measured (the server render): Render's rule
-// in CSS, with the top and the gap under it that the page has under the
-// header's one-line bar (w1/198) and the divider (w1/235), measured at 1440,
-// 800 and 390 px. Below 1024 px, or on a touch screen, the instance row and
+// in CSS, with the top the page has under the header's one-line bar (w1/198)
+// and the divider (w1/235), measured at 1440, 800 and 390 px, and Render's
+// 96 px under it. Below 1024 px, or on a touch screen, the instance row and
 // the Minimize row are 44 px tall.
 const ESTIMATE_CLASS: Record<ShellBoxSize, string> = {
-  page: "h-[max(300px,calc(100dvh-335px))] sm:max-lg:h-[max(300px,calc(100dvh-347px))] sm:pointer-coarse:h-[max(300px,calc(100dvh-347px))] max-sm:h-[max(300px,calc(100dvh-359px))]",
+  page: "h-[max(300px,calc(100dvh-386px))] sm:max-lg:h-[max(300px,calc(100dvh-398px))] sm:pointer-coarse:h-[max(300px,calc(100dvh-398px))] max-sm:h-[max(300px,calc(100dvh-418px))]",
   maximized:
     "h-[max(300px,calc(100dvh-76px))] max-lg:h-[max(300px,calc(100dvh-88px))] pointer-coarse:h-[max(300px,calc(100dvh-88px))]",
   sample: "h-[300px]",
@@ -138,9 +138,8 @@ export function ShellStarting({
  * so each has the same outer size. It imports no xterm.js, so the loading
  * frame can draw it.
  *
- * Its height is Render's (w1/m763, `useShellBoxHeight`): in the page, down to
- * the window's bottom less what follows it in its card (`data-shell-card`)
- * and the page's padding; maximized, to 16 px above the window's bottom;
+ * Its height is Render's (w1/m763, `useShellBoxHeight`): in the page, to
+ * 96 px above the window's bottom (w1/235); maximized, to 16 px above it;
  * never under 300 px. A Free service's sample terminal is Render's fixed
  * 300 px.
  *

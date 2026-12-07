@@ -1571,15 +1571,14 @@ describe("service shell frame (w3/124)", () => {
     expect(divider).toHaveAttribute("data-orientation", "horizontal");
     // The terminal's box as it starts, Render's spinner and "Connecting…" at
     // its first cell and no status bar (w1/203), in the page's own box
-    // (w1/m692), measured as the page's is, in a card marked for it
-    // (w1/m763), with nothing under it in the card.
+    // (w1/m692), measured as the page's is (w1/m763), last in its card.
     const box = terminal.querySelector('[data-shell-box="page"]');
     expect(box?.querySelector("[data-shell-starting]")).toHaveTextContent(
       en["services.shellConnecting"],
     );
     expect(box?.querySelector(':scope > [role="status"]')).toBeNull();
     expect(box?.querySelector('[data-slot="skeleton"]')).toBeNull();
-    const card = box?.closest("[data-shell-card]");
+    const card = box?.closest('[data-slot="card"]');
     expect(card).not.toBeNull();
     expect(
       card?.querySelector('[data-slot="card-content"]')?.lastElementChild,
@@ -1618,7 +1617,7 @@ describe("service shell frame (w3/124)", () => {
       expect(box.querySelector('[role="status"]')).toBeNull();
       expect(box.closest(".space-y-3")!.firstElementChild).toHaveClass("h-8");
       expect(terminal.querySelector("[data-shell-overlay]")).toBeNull();
-      expect(box.closest("[data-shell-card]")).not.toBeNull();
+      expect(box.closest('[data-slot="card"]')).not.toBeNull();
     },
   );
 

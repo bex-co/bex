@@ -671,7 +671,7 @@ describe("WebShellPanel before the first release goes live (w1/201)", () => {
       <ServiceShellSkeleton access={{ eligible: true, unreleased: true }} />,
     );
     const content = frame.container.querySelector(
-      '[data-skeleton-region="web-terminal"] [data-shell-card] [data-slot="card-content"]',
+      '[data-skeleton-region="web-terminal"] [data-slot="card"] [data-slot="card-content"]',
     )!;
     expect(content.children).toHaveLength(1);
     expect(content.firstElementChild!.outerHTML).toBe(panel.outerHTML);
@@ -733,9 +733,9 @@ describe("WebShellPanel's Maximize", () => {
     expect(button).toBeEnabled();
     expect(button.parentElement).toBe(picker().parentElement);
     expect(button).toHaveClass("ml-auto");
-    // Its label hides below 640 px, and stays its name and tooltip.
-    expect(button).toHaveAttribute("title", "Maximize");
-    expect(button.querySelector("span")).toHaveClass("max-sm:sr-only");
+    // Its label shows at every width, as Render's does (w1/235).
+    expect(button).toHaveTextContent(/^Maximize$/);
+    expect(button.querySelector(".sr-only, .max-sm\\:sr-only")).toBeNull();
     expect(overlay()).toBeNull();
 
     await userEvent.click(button);
