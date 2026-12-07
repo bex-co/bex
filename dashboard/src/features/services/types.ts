@@ -539,6 +539,12 @@ export interface CustomDomainView {
   domainType: string;
   /** Traffic DNS points at this service (Render's verification); false means not routed yet. */
   dnsVerified: boolean;
+  /**
+   * Plain-language DNS conflict reason when traffic-DNS verification rejected
+   * conflicting AAAA or extra A records (w22/m831). Null once verified or when
+   * DNS is simply unpointed.
+   */
+  verificationReason: string | null;
   /** TLS certificate issued after DNS verification. */
   certificateVerified: boolean;
   active: boolean;

@@ -64,6 +64,7 @@ const verifiedDomain: CustomDomainView = {
   name: "www.example.com",
   domainType: "subdomain",
   dnsVerified: true,
+  verificationReason: null,
   certificateVerified: true,
   active: true,
   redirectForName: null,
@@ -75,6 +76,7 @@ const pendingDomain: CustomDomainView = {
   name: "api.example.com",
   domainType: "subdomain",
   dnsVerified: false,
+  verificationReason: null,
   certificateVerified: false,
   active: false,
   redirectForName: null,
@@ -88,6 +90,7 @@ const apexDomain: CustomDomainView = {
   name: "foo.com",
   domainType: "apex",
   dnsVerified: false,
+  verificationReason: null,
   certificateVerified: false,
   active: false,
   redirectForName: null,
@@ -110,6 +113,7 @@ const wwwSiblingDomain: CustomDomainView = {
   name: "www.foo.com",
   domainType: "subdomain",
   dnsVerified: false,
+  verificationReason: null,
   certificateVerified: false,
   active: false,
   redirectForName: "foo.com",
@@ -402,6 +406,7 @@ describe("CustomDomainsSection", () => {
           name: "example.com",
           domainType: "apex",
           dnsVerified: false,
+          verificationReason: null,
           certificateVerified: false,
           active: false,
           redirectForName: null,
@@ -426,6 +431,7 @@ describe("CustomDomainsSection", () => {
           name: "example.com",
           domainType: "apex",
           dnsVerified: false,
+          verificationReason: null,
           certificateVerified: false,
           active: false,
           redirectForName: null,
@@ -759,6 +765,62 @@ describe("CustomDomainsSection", () => {
 
     expect(screen.queryByText(/Certificate blocked/)).not.toBeInTheDocument();
     expect(screen.queryByText(/must be DNS-only/)).not.toBeInTheDocument();
+  });
+
+  // w22/m831: conflicting AAAA or extra A records surface an accessible
+  // inline conflict hint on unverified rows and clear once verified.
+  it("shows the DNS verification conflict hint on an unverified row and clears it once verified", () => {
+    const reason =
+      "Conflicting AAAA DNS records detected. Remove AAAA records for this domain at your DNS provider so traffic and TLS verification route over IPv4.";
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([
+        {
+          ...apexDomain,
+          verificationReason: reason,
+        },
+      ]),
+    );
+    const { rerender } = render(<CustomDomainsSection serviceId="web" />);
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("DNS conflict:");
+    expect(alert).toHaveTextContent(reason);
+
+    // Once DNS verifies (even if a stale string were passed), the conflict hint disappears.
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([
+        {
+          ...verifiedPair(apexDomain),
+          verificationReason: null,
+        },
+      ]),
+    );
+    rerender(<CustomDomainsSection serviceId="web" />);
+    expect(screen.queryByText(/DNS conflict:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+  });
+
+  it("renders verificationReason as plain text without interpreting HTML", () => {
+    const hostile = "<img src=x onerror=alert(1)> AAAA conflict";
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([
+        {
+          ...pendingDomain,
+          verificationReason: hostile,
+        },
+      ]),
+    );
+    const { container } = render(<CustomDomainsSection serviceId="web" />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(hostile);
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("omits the DNS conflict hint on ordinary unpointed pending domains", () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
+    render(<CustomDomainsSection serviceId="web" />);
+
+    expect(screen.queryByText(/DNS conflict:/)).not.toBeInTheDocument();
   });
 });
 

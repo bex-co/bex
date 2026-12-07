@@ -618,6 +618,7 @@ type Domain struct {
 	Primary              bool       `json:"primary"`
 	RedirectForName      string     `json:"redirectForName,omitempty"`
 	ClaimState           string     `json:"claimState"`
+	VerificationReason   string     `json:"verificationReason,omitempty"`
 	VerificationAttempts int64      `json:"verificationAttempts"`
 	LastVerificationAt   *time.Time `json:"lastVerificationAt,omitempty"`
 	VerifiedAt           *time.Time `json:"verifiedAt,omitempty"`
@@ -1856,13 +1857,13 @@ func (s *PGStore) CreateDomain(ctx context.Context, appID, host string, primary 
 const expiredPendingClaim = `claim_state = 'pending' AND created_at < now() - interval '48 hours'`
 
 const domainClaimColumns = `id, app_id, host, is_primary, COALESCE(redirect_for_name, ''),
-	claim_state, verification_attempts,
+	claim_state, verification_reason, verification_attempts,
 	last_verification_at, verified_at, created_at`
 
 func scanDomainClaim(row rowScanner) (Domain, error) {
 	var d Domain
 	err := row.Scan(&d.ID, &d.AppID, &d.Host, &d.Primary, &d.RedirectForName,
-		&d.ClaimState, &d.VerificationAttempts,
+		&d.ClaimState, &d.VerificationReason, &d.VerificationAttempts,
 		&d.LastVerificationAt, &d.VerifiedAt, &d.CreatedAt)
 	return d, err
 }
@@ -1993,12 +1994,16 @@ func (s *PGStore) ListPendingDomainClaims(ctx context.Context, limit int) ([]Dom
 		 ORDER BY last_verification_at ASC NULLS FIRST, created_at, id LIMIT $1`, limit))
 }
 
-// RecordDomainVerificationAttempt records a conservative failed-or-successful
-// resolver attempt without changing claim state.
-func (s *PGStore) RecordDomainVerificationAttempt(ctx context.Context, appID, id string, at time.Time) error {
+// RecordDomainVerificationAttempt records a failed resolver attempt and its
+// bounded conflict reason (empty for ordinary unpointed DNS) without changing
+// claim state.
+func (s *PGStore) RecordDomainVerificationAttempt(ctx context.Context, appID, id string, at time.Time, reason string) error {
 	_, err := s.Pool.Exec(ctx,
-		`UPDATE domains SET verification_attempts = verification_attempts + 1, last_verification_at = $3
-		 WHERE app_id = $1 AND id = $2 AND claim_state = 'pending'`, appID, id, at)
+		`UPDATE domains
+		 SET verification_attempts = verification_attempts + 1,
+		     last_verification_at = $3,
+		     verification_reason = $4
+		 WHERE app_id = $1 AND id = $2 AND claim_state = 'pending'`, appID, id, at, reason)
 	return err
 }
 
@@ -2043,7 +2048,8 @@ func (s *PGStore) PromoteDomainClaim(ctx context.Context, appID, id string, at t
 		d, err = scanDomainClaim(tx.QueryRow(ctx,
 			`UPDATE domains
 			 SET claim_state = 'verified', verified_at = $3,
-			     verification_attempts = verification_attempts + 1, last_verification_at = $3
+			     verification_attempts = verification_attempts + 1, last_verification_at = $3,
+			     verification_reason = ''
 			 WHERE app_id = $1 AND id = $2 AND claim_state = 'pending'
 			 RETURNING `+domainClaimColumns, appID, id, at))
 		if err == nil {

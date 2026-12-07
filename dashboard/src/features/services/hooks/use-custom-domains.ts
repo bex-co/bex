@@ -50,6 +50,7 @@ function mapDomain(
     name: d.name,
     domainType: d.domainType ?? "subdomain",
     dnsVerified: d.verificationStatus === "verified",
+    verificationReason: d.verificationReason ?? null,
     certificateVerified: d.certificateStatus === "verified",
     active: d.serverStatus === "active",
     redirectForName: d.redirectForName,

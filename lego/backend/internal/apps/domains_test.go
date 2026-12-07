@@ -267,11 +267,12 @@ func (m *memoryDomainClaimStore) ListDomainClaims(_ context.Context, appID strin
 	return out, nil
 }
 
-func (m *memoryDomainClaimStore) RecordDomainVerificationAttempt(_ context.Context, appID, id string, at time.Time) error {
+func (m *memoryDomainClaimStore) RecordDomainVerificationAttempt(_ context.Context, appID, id string, at time.Time, reason string) error {
 	for host, claim := range m.claims {
 		if claim.AppID == appID && claim.ID == id && claim.ClaimState == "pending" {
 			claim.VerificationAttempts++
 			claim.LastVerificationAt = &at
+			claim.VerificationReason = reason
 			m.claims[host] = claim
 		}
 	}
@@ -331,6 +332,7 @@ func (m *memoryDomainClaimStore) PromoteDomainClaim(_ context.Context, appID, id
 		claim.VerifiedAt = &at
 		claim.VerificationAttempts++
 		claim.LastVerificationAt = &at
+		claim.VerificationReason = ""
 		m.claims[host] = claim
 		return claim, true, nil
 	}
@@ -3333,6 +3335,303 @@ func TestHalfVerifiedRedirectingSiblingProjectsRedirect(t *testing.T) {
 			if got := getApp(t, cl, "web").Spec.HostRedirects; len(got) != 0 {
 				t.Fatalf("after explicit re-add spec.HostRedirects = %v, want empty", got)
 			}
+		})
+	}
+}
+
+// w22/m831: storeless AddDomain surfaces the specific conflicting A/AAAA reason
+// when DNS points at the edge alongside a conflicting record, while ordinary
+// unpointed DNS keeps the standard setup instruction.
+func TestStorelessAddDomainSurfacesConflictReason(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name     string
+		addrs    []string
+		wantSub  string
+		wantFail bool
+	}{
+		{"conflicting AAAA", []string{"49.12.20.236", "2001:db8::1"}, "AAAA", true},
+		{"conflicting extra A", []string{"49.12.20.236", "198.51.100.9"}, "extra A records", true},
+		{"ordinary unpointed", []string{"198.51.100.9"}, "create ALIAS @ with value web.onbex.co", true},
+		{"clean edge IPv4", []string{"49.12.20.236"}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newService(nil, sampleApp("web"))
+			svc.BaseDomain = "onbex.co"
+			svc.DomainTraffic = systemDomainTrafficChecker{resolver: fakeDomainResolver{
+				addrs: map[string][]string{
+					"example.com":  tc.addrs,
+					"web.onbex.co": {"49.12.20.236"},
+				},
+			}}
+			_, err := svc.AddDomain(ctx, "web", "example.com")
+			if !tc.wantFail {
+				if err != nil {
+					t.Fatalf("AddDomain: unexpected error %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, core.ErrConflict) {
+				t.Fatalf("AddDomain err = %v, want core.ErrConflict", err)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Errorf("AddDomain err = %q, want substring %q", err.Error(), tc.wantSub)
+			}
+		})
+	}
+}
+
+// assertVerificationReasonOnEverySurface reads host's verificationStatus and
+// verificationReason across REST (get + list), GraphQL (customDomain +
+// customDomains), and MCP (get_custom_domain + list_custom_domains).
+func assertVerificationReasonOnEverySurface(t *testing.T, svc *Service, serviceID, host, wantStatus, wantReason string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	handler := validated(t, mux)
+
+	// REST GET single
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/services/"+serviceID+"/custom-domains/"+host, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST get = %d: %s", rec.Code, rec.Body)
+	}
+	if wantReason == "" && strings.Contains(rec.Body.String(), "verificationReason") {
+		t.Errorf("REST get must omit verificationReason when empty/verified: %s", rec.Body)
+	}
+	var restOne renderCustomDomain
+	if err := json.Unmarshal(rec.Body.Bytes(), &restOne); err != nil {
+		t.Fatal(err)
+	}
+	if restOne.VerificationStatus != wantStatus || restOne.VerificationReason != wantReason {
+		t.Errorf("REST get = (%q, %q), want (%q, %q)", restOne.VerificationStatus, restOne.VerificationReason, wantStatus, wantReason)
+	}
+
+	// REST GET list
+	listRec := httptest.NewRecorder()
+	handler.ServeHTTP(listRec, httptest.NewRequest("GET", "/v1/services/"+serviceID+"/custom-domains", nil))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("REST list = %d: %s", listRec.Code, listRec.Body)
+	}
+	var restList []customDomainWithCursor
+	if err := json.Unmarshal(listRec.Body.Bytes(), &restList); err != nil {
+		t.Fatal(err)
+	}
+	foundREST := false
+	for _, item := range restList {
+		if item.CustomDomain.Name == host {
+			foundREST = true
+			if item.CustomDomain.VerificationStatus != wantStatus || item.CustomDomain.VerificationReason != wantReason {
+				t.Errorf("REST list = (%q, %q), want (%q, %q)", item.CustomDomain.VerificationStatus, item.CustomDomain.VerificationReason, wantStatus, wantReason)
+			}
+		}
+	}
+	if !foundREST {
+		t.Fatalf("REST list missing host %q: %s", host, listRec.Body)
+	}
+	if wantReason == "" {
+		var rawList []map[string]any
+		if err := json.Unmarshal(listRec.Body.Bytes(), &rawList); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range rawList {
+			cd := item["customDomain"].(map[string]any)
+			if cd["name"] == host {
+				if _, present := cd["verificationReason"]; present {
+					t.Errorf("REST list must omit verificationReason for %q: %v", host, cd)
+				}
+			}
+		}
+	}
+
+	// GraphQL customDomain + customDomains
+	gqlSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gql := graphql.Do(graphql.Params{Schema: gqlSchema, Context: context.Background(), RequestString: `{
+		customDomain(id: "` + serviceID + `", name: "` + host + `") { verificationStatus verificationReason }
+		customDomains(id: "` + serviceID + `") { name verificationStatus verificationReason }
+	}`})
+	if len(gql.Errors) != 0 {
+		t.Fatalf("GraphQL query: %v", gql.Errors)
+	}
+	data := gql.Data.(map[string]any)
+	checkGQLObj := func(label string, obj map[string]any) {
+		if obj["verificationStatus"] != wantStatus {
+			t.Errorf("GraphQL %s verificationStatus = %v, want %q", label, obj["verificationStatus"], wantStatus)
+		}
+		if wantReason == "" {
+			if obj["verificationReason"] != nil {
+				t.Errorf("GraphQL %s verificationReason = %v, want nil", label, obj["verificationReason"])
+			}
+		} else if obj["verificationReason"] != wantReason {
+			t.Errorf("GraphQL %s verificationReason = %v, want %q", label, obj["verificationReason"], wantReason)
+		}
+	}
+	checkGQLObj("customDomain", data["customDomain"].(map[string]any))
+	foundGQL := false
+	for _, raw := range data["customDomains"].([]any) {
+		obj := raw.(map[string]any)
+		if obj["name"] == host {
+			foundGQL = true
+			checkGQLObj("customDomains", obj)
+		}
+	}
+	if !foundGQL {
+		t.Fatalf("GraphQL customDomains missing host %q", host)
+	}
+
+	// MCP get_custom_domain + list_custom_domains
+	call, cleanup := appsMCPClient(t, svc)
+	defer cleanup()
+	checkMCPObj := func(label string, obj map[string]any) {
+		if obj["verificationStatus"] != wantStatus {
+			t.Errorf("MCP %s verificationStatus = %v, want %q", label, obj["verificationStatus"], wantStatus)
+		}
+		if wantReason == "" {
+			if _, present := obj["verificationReason"]; present {
+				t.Errorf("MCP %s must omit verificationReason when empty/verified: %v", label, obj)
+			}
+		} else if obj["verificationReason"] != wantReason {
+			t.Errorf("MCP %s verificationReason = %v, want %q", label, obj["verificationReason"], wantReason)
+		}
+	}
+	checkMCPObj("get_custom_domain", call("get_custom_domain", map[string]any{"serviceId": serviceID, "name": host}))
+	mcpList := call("list_custom_domains", map[string]any{"serviceId": serviceID})
+	foundMCP := false
+	for _, raw := range mcpList["customDomains"].([]any) {
+		obj := raw.(map[string]any)
+		if obj["name"] == host {
+			foundMCP = true
+			checkMCPObj("list_custom_domains", obj)
+		}
+	}
+	if !foundMCP {
+		t.Fatalf("MCP list_custom_domains missing host %q", host)
+	}
+}
+
+// w22/m831: conflicting AAAA and foreign A records are rejected on Verify with
+// an identical additive verificationReason across REST, GraphQL, and MCP,
+// cleared on unpointed checks, and cleared upon clean recovery to verified.
+func TestVerificationConflictCrossSurfaceAndRecovery(t *testing.T) {
+	const platform = "web.onbex.co"
+	for _, tc := range []struct {
+		name           string
+		conflictAddrs  []string
+		recoveredAddrs []string
+		platformAddrs  []string
+		wantReason     string
+	}{
+		{
+			name:           "conflicting AAAA",
+			conflictAddrs:  []string{"49.12.20.236", "2001:db8::1"},
+			recoveredAddrs: []string{"49.12.20.236"},
+			platformAddrs:  []string{"49.12.20.236"},
+			wantReason:     verificationReasonConflictingAAAA,
+		},
+		{
+			name:           "conflicting extra A",
+			conflictAddrs:  []string{"49.12.20.236", "198.51.100.9"},
+			recoveredAddrs: []string{"49.12.20.236", "49.12.20.237"},
+			platformAddrs:  []string{"49.12.20.236", "49.12.20.237"},
+			wantReason:     verificationReasonConflictingA,
+		},
+		{
+			name:           "conflicting A and AAAA",
+			conflictAddrs:  []string{"49.12.20.236", "198.51.100.9", "2001:db8::1"},
+			recoveredAddrs: []string{"49.12.20.236"},
+			platformAddrs:  []string{"49.12.20.236"},
+			wantReason:     verificationReasonConflictingAAndAAAA,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			claims := newMemoryDomainClaimStore()
+			svc, cl := newService(claims, managedApp("web", "srv-1"))
+			svc.BaseDomain = "onbex.co"
+			resolver := &fakeDomainResolver{
+				addrs: map[string][]string{
+					platform:          tc.platformAddrs,
+					"app.example.com": {"198.51.100.50"}, // initially unpointed
+				},
+			}
+			svc.DomainTraffic = systemDomainTrafficChecker{resolver: resolver}
+
+			if _, err := svc.AddDomain(ctx, "web", "app.example.com"); err != nil {
+				t.Fatalf("AddDomain: %v", err)
+			}
+
+			// 1. Ordinary unpointed DNS stays unverified with no verificationReason.
+			if view, err := svc.VerifyDomain(ctx, "web", "app.example.com"); err != nil || view.VerificationStatus != "unverified" || view.VerificationReason != "" {
+				t.Fatalf("ordinary unpointed VerifyDomain = %+v err=%v", view, err)
+			}
+			assertVerificationReasonOnEverySurface(t, svc, "web", "app.example.com", "unverified", "")
+
+			// 2. Conflicting record alongside edge IPv4 fails verification and surfaces verificationReason on every surface.
+			resolver.addrs["app.example.com"] = tc.conflictAddrs
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/services/web/custom-domains/app.example.com/verify", nil))
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("REST verify = %d: %s", rec.Code, rec.Body)
+			}
+			if hosts := getApp(t, cl, "web").Spec.Hosts; len(hosts) != 0 {
+				t.Fatalf("conflicting domain must not project to spec.hosts: %v", hosts)
+			}
+			assertVerificationReasonOnEverySurface(t, svc, "web", "app.example.com", "unverified", tc.wantReason)
+
+			// GraphQL verifyCustomDomain and MCP verify_custom_domain return the fresh verificationReason directly.
+			gqlSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+				Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gqlRes := graphql.Do(graphql.Params{Schema: gqlSchema, Context: ctx, RequestString: `mutation {
+				verifyCustomDomain(id: "web", name: "app.example.com") { verificationStatus verificationReason }
+			}`})
+			if len(gqlRes.Errors) != 0 {
+				t.Fatalf("GraphQL verifyCustomDomain: %v", gqlRes.Errors)
+			}
+			gqlVerified := gqlRes.Data.(map[string]any)["verifyCustomDomain"].(map[string]any)
+			if gqlVerified["verificationStatus"] != "unverified" || gqlVerified["verificationReason"] != tc.wantReason {
+				t.Fatalf("GraphQL verifyCustomDomain = %v, want unverified + %q", gqlVerified, tc.wantReason)
+			}
+
+			call, cleanup := appsMCPClient(t, svc)
+			defer cleanup()
+			mcpVerified := call("verify_custom_domain", map[string]any{"serviceId": "web", "name": "app.example.com"})
+			if mcpVerified["verificationStatus"] != "unverified" || mcpVerified["verificationReason"] != tc.wantReason {
+				t.Fatalf("MCP verify_custom_domain = %v, want unverified + %q", mcpVerified, tc.wantReason)
+			}
+
+			// 3. Reverting DNS to ordinary unpointed clears the stale conflict reason.
+			resolver.addrs["app.example.com"] = []string{"198.51.100.50"}
+			if view, err := svc.VerifyDomain(ctx, "web", "app.example.com"); err != nil || view.VerificationReason != "" {
+				t.Fatalf("unpointed VerifyDomain must clear reason: %+v err=%v", view, err)
+			}
+			assertVerificationReasonOnEverySurface(t, svc, "web", "app.example.com", "unverified", "")
+
+			// 4. Re-introduce conflict, then remove it: Verify promotes to verified and clears verificationReason everywhere.
+			resolver.addrs["app.example.com"] = tc.conflictAddrs
+			if _, err := svc.VerifyDomain(ctx, "web", "app.example.com"); err != nil {
+				t.Fatalf("re-conflict VerifyDomain: %v", err)
+			}
+			resolver.addrs["app.example.com"] = tc.recoveredAddrs
+			if view, err := svc.VerifyDomain(ctx, "web", "app.example.com"); err != nil || view.VerificationStatus != "verified" || view.VerificationReason != "" {
+				t.Fatalf("recovered VerifyDomain = %+v err=%v, want verified + empty reason", view, err)
+			}
+			if hosts := getApp(t, cl, "web").Spec.Hosts; !slices.Equal(hosts, []string{"app.example.com"}) {
+				t.Fatalf("recovered spec.hosts = %v, want [app.example.com]", hosts)
+			}
+			assertVerificationReasonOnEverySurface(t, svc, "web", "app.example.com", "verified", "")
 		})
 	}
 }

@@ -6,6 +6,7 @@ const base: CustomDomainView = {
   name: "api.example.com",
   domainType: "subdomain",
   dnsVerified: false,
+  verificationReason: null,
   certificateVerified: false,
   active: false,
   redirectForName: null,

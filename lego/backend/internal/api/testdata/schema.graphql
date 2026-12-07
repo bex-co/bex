@@ -1318,6 +1318,7 @@ type CustomDomain {
   redirectForName: String
   server: CustomDomainServer
   serverStatus: String
+  verificationReason: String
   verificationStatus: String
 }
 

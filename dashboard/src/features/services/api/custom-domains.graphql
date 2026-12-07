@@ -5,8 +5,10 @@
 # the one record the tenant creates (CNAME/ALIAS -> the app's platform host,
 # w5/m10). `certificateStatus` is "verified"/"pending" (TLS cert issued?);
 # `serverStatus` is "active"/"pending" (cert issued and not suspended).
-# `domainType` is "apex"/"subdomain". `certificateReason` is cert-manager's own
-# explanation of a stalled TLS issuance (w3/m85) — null once issued.
+# `domainType` is "apex"/"subdomain". `verificationReason` explains conflicting
+# DNS records (e.g. leftover AAAA or foreign A records, w22/m831) — null once
+# verified or when no conflict is detected. `certificateReason` is cert-manager's
+# own explanation of a stalled TLS issuance (w3/m85) — null once issued.
 # Mutations are Render-dashboard-shaped: addCustomDomain returns the new domain;
 # deleteCustomDomain returns a success boolean; verifyCustomDomain re-checks the
 # domain's traffic DNS now and returns its fresh status (still "unverified",
@@ -17,6 +19,7 @@ fragment CustomDomainFields on CustomDomain {
   name
   domainType
   verificationStatus
+  verificationReason
   certificateStatus
   serverStatus
   redirectForName

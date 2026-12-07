@@ -70,17 +70,24 @@ func (f fakeDomainResolver) LookupHost(_ context.Context, host string) ([]string
 func TestTrafficPredicate(t *testing.T) {
 	const platform = "web.onbex.co"
 	cases := []struct {
-		name     string
-		host     string
-		resolver fakeDomainResolver
-		want     bool
+		name       string
+		host       string
+		resolver   fakeDomainResolver
+		want       bool
+		wantReason string
 	}{
 		{
-			name: "direct CNAME to the platform host",
+			name: "direct CNAME to the platform host bypasses address branch",
 			host: "www.example.com",
-			resolver: fakeDomainResolver{cnames: map[string]string{
-				"www.example.com": "web.onbex.co.",
-			}},
+			resolver: fakeDomainResolver{
+				cnames: map[string]string{
+					"www.example.com": "web.onbex.co.",
+				},
+				addrs: map[string][]string{
+					"www.example.com": {"49.12.20.236", "2001:db8::1"},
+					"web.onbex.co":    {"49.12.20.236"},
+				},
+			},
 			want: true,
 		},
 		{
@@ -102,13 +109,99 @@ func TestTrafficPredicate(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "apex A equal to one edge address among several",
+			name: "apex A equal to one edge address among several platform addresses",
 			host: "example.com",
 			resolver: fakeDomainResolver{addrs: map[string][]string{
-				"example.com":  {"49.12.20.236", "203.0.113.9"},
+				"example.com":  {"49.12.20.236"},
+				"web.onbex.co": {"49.12.20.236", "203.0.113.9"},
+			}},
+			want: true,
+		},
+		{
+			name: "apex A with extra foreign IPv4 rejected",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"49.12.20.236", "198.51.100.9"},
+				"web.onbex.co": {"49.12.20.236"},
+			}},
+			want:       false,
+			wantReason: verificationReasonConflictingA,
+		},
+		{
+			name: "apex A with leftover AAAA rejected while edge is IPv4-only",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"49.12.20.236", "2001:db8::1"},
+				"web.onbex.co": {"49.12.20.236"},
+			}},
+			want:       false,
+			wantReason: verificationReasonConflictingAAAA,
+		},
+		{
+			name: "apex A with both foreign A and leftover AAAA rejected",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"49.12.20.236", "198.51.100.9", "2001:db8::1"},
+				"web.onbex.co": {"49.12.20.236"},
+			}},
+			want:       false,
+			wantReason: verificationReasonConflictingAAndAAAA,
+		},
+		{
+			name: "dual-stack edge accepts matching IPv4 and IPv6",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"49.12.20.236", "2001:0db8::1"},
+				"web.onbex.co": {"49.12.20.236", "2001:db8::1"},
+			}},
+			want: true,
+		},
+		{
+			name: "dual-stack edge rejects foreign AAAA",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"49.12.20.236", "2001:db8::2"},
+				"web.onbex.co": {"49.12.20.236", "2001:db8::1"},
+			}},
+			want:       false,
+			wantReason: verificationReasonConflictingExtraAAAA,
+		},
+		{
+			name: "IPv4-mapped IPv6 matching edge verifies via Unmap",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"::ffff:49.12.20.236"},
 				"web.onbex.co": {"49.12.20.236"},
 			}},
 			want: true,
+		},
+		{
+			name: "IPv4-mapped IPv6 foreign address reports conflicting A, not AAAA",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"49.12.20.236", "::ffff:198.51.100.9"},
+				"web.onbex.co": {"49.12.20.236"},
+			}},
+			want:       false,
+			wantReason: verificationReasonConflictingA,
+		},
+		{
+			name: "unpointed IPv6-only host returns ordinary empty reason",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"2001:db8::1"},
+				"web.onbex.co": {"49.12.20.236"},
+			}},
+			want: false,
+		},
+		{
+			name: "unpointed dual-stack host on old provider returns ordinary empty reason",
+			host: "example.com",
+			resolver: fakeDomainResolver{addrs: map[string][]string{
+				"example.com":  {"198.51.100.9", "2001:db8::1"},
+				"web.onbex.co": {"49.12.20.236"},
+			}},
+			want: false,
 		},
 		{
 			name: "CNAME to a different service's platform host",
@@ -170,6 +263,10 @@ func TestTrafficPredicate(t *testing.T) {
 			checker := systemDomainTrafficChecker{resolver: tc.resolver}
 			if got := checker.PointsAtService(context.Background(), tc.host, platform); got != tc.want {
 				t.Errorf("PointsAtService(%q, %q) = %v, want %v", tc.host, platform, got, tc.want)
+			}
+			gotOK, gotReason := checker.DiagnoseTraffic(context.Background(), tc.host, platform)
+			if gotOK != tc.want || gotReason != tc.wantReason {
+				t.Errorf("DiagnoseTraffic(%q, %q) = (%v, %q), want (%v, %q)", tc.host, platform, gotOK, gotReason, tc.want, tc.wantReason)
 			}
 		})
 	}
@@ -284,6 +381,90 @@ func TestDomainVerificationSweepPromotesWithoutAClick(t *testing.T) {
 	}
 	if hosts := servingHosts(t, svc); !slices.Equal(hosts, []string{"app.example.com"}) {
 		t.Fatalf("serving hosts = %v, want only the pointed domain", hosts)
+	}
+}
+
+// w22/m831: the background sweep refuses conflicting AAAA and foreign A
+// records, persists their verificationReason, promotes clean edge IPv4 and
+// direct CNAME hosts, clears the reason upon recovery, and never demotes
+// already-verified claims.
+func TestDomainVerificationSweepRefusesConflictsAndRecovers(t *testing.T) {
+	svc, claims, _ := auditedDomainService(t)
+	svc.BaseDomain = "onbex.co"
+	resolver := &fakeDomainResolver{
+		cnames: map[string]string{
+			"cname.example.com": "web.onbex.co.",
+		},
+		addrs: map[string][]string{
+			"web.onbex.co":        {"49.12.20.236"},
+			"clean.example.com":   {"49.12.20.236"},
+			"aaaa.example.com":    {"49.12.20.236", "2001:db8::1"},
+			"extra-a.example.com": {"49.12.20.236", "198.51.100.9"},
+		},
+	}
+	svc.DomainTraffic = systemDomainTrafficChecker{resolver: resolver}
+	worker := &DomainVerificationWorker{Svc: svc}
+	ctx := context.Background()
+
+	for _, host := range []string{"clean.example.com", "cname.example.com", "aaaa.example.com", "extra-a.example.com"} {
+		if _, err := svc.AddDomain(ctx, "web", host); err != nil {
+			t.Fatalf("AddDomain(%s): %v", host, err)
+		}
+	}
+
+	if err := worker.tick(ctx); err != nil {
+		t.Fatalf("first tick: %v", err)
+	}
+	for _, host := range []string{"clean.example.com", "cname.example.com"} {
+		got, err := claims.GetDomainClaim(ctx, "srv-1", host)
+		if err != nil || got.ClaimState != "verified" || got.VerificationReason != "" {
+			t.Fatalf("%s after tick 1 = %+v err=%v, want verified + empty reason", host, got, err)
+		}
+	}
+	if got, err := claims.GetDomainClaim(ctx, "srv-1", "aaaa.example.com"); err != nil || got.ClaimState != "pending" || got.VerificationReason != verificationReasonConflictingAAAA {
+		t.Fatalf("aaaa.example.com after tick 1 = %+v err=%v, want pending + AAAA reason", got, err)
+	}
+	if got, err := claims.GetDomainClaim(ctx, "srv-1", "extra-a.example.com"); err != nil || got.ClaimState != "pending" || got.VerificationReason != verificationReasonConflictingA {
+		t.Fatalf("extra-a.example.com after tick 1 = %+v err=%v, want pending + A reason", got, err)
+	}
+	hosts := servingHosts(t, svc)
+	if slices.Contains(hosts, "aaaa.example.com") || slices.Contains(hosts, "extra-a.example.com") {
+		t.Fatalf("conflicting hosts entered serving spec: %v", hosts)
+	}
+
+	// Removing conflicting records lets the next sweep promote them and clear
+	// verificationReason; adding an AAAA to an already-verified claim never demotes it.
+	resolver.addrs["aaaa.example.com"] = []string{"49.12.20.236"}
+	resolver.addrs["extra-a.example.com"] = []string{"49.12.20.236"}
+	resolver.addrs["clean.example.com"] = []string{"49.12.20.236", "2001:db8::99"}
+
+	if err := worker.tick(ctx); err != nil {
+		t.Fatalf("second tick: %v", err)
+	}
+	for _, host := range []string{"clean.example.com", "cname.example.com", "aaaa.example.com", "extra-a.example.com"} {
+		got, err := claims.GetDomainClaim(ctx, "srv-1", host)
+		if err != nil || got.ClaimState != "verified" || got.VerificationReason != "" {
+			t.Fatalf("%s after tick 2 = %+v err=%v, want verified + empty reason", host, got, err)
+		}
+	}
+	if view, err := svc.VerifyDomain(ctx, "web", "clean.example.com"); err != nil || view.VerificationStatus != "verified" || view.VerificationReason != "" {
+		t.Fatalf("already-verified claim after manual Verify = %+v err=%v, must stay verified with no reason", view, err)
+	}
+}
+
+func TestBoundVerificationReasonUTF8(t *testing.T) {
+	short := "  Conflicting AAAA record  "
+	if got := boundVerificationReason(short); got != "Conflicting AAAA record" {
+		t.Fatalf("boundVerificationReason(short) = %q", got)
+	}
+	// Multi-byte runes crossing the 256-byte cap must truncate on a valid UTF-8 boundary.
+	long := strings.Repeat("é", 200) // 400 bytes
+	got := boundVerificationReason(long)
+	if len(got) > maxVerificationReasonLen || len(got) == 0 {
+		t.Fatalf("len(boundVerificationReason(long)) = %d, want (0, %d]", len(got), maxVerificationReasonLen)
+	}
+	if !strings.HasPrefix(long, got) {
+		t.Fatalf("truncated string is not a clean UTF-8 prefix: %q", got)
 	}
 }
 

@@ -24,9 +24,11 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/publicsuffix"
 	corev1 "k8s.io/api/core/v1"
@@ -60,7 +62,7 @@ type domainClaimStore interface {
 	AddDomainClaim(ctx context.Context, appID, host, redirectForName string) (store.Domain, bool, error)
 	GetDomainClaim(ctx context.Context, appID, host string) (store.Domain, error)
 	ListDomainClaims(ctx context.Context, appID string) ([]store.Domain, error)
-	RecordDomainVerificationAttempt(ctx context.Context, appID, id string, at time.Time) error
+	RecordDomainVerificationAttempt(ctx context.Context, appID, id string, at time.Time, reason string) error
 	PromoteDomainClaim(ctx context.Context, appID, id string, at time.Time) (store.Domain, bool, error)
 	ReplaceDomainClaims(ctx context.Context, appID string, declarations []store.DomainDeclaration) ([]store.Domain, error)
 }
@@ -105,6 +107,112 @@ type cnameProof interface {
 	CNAMEsToService(ctx context.Context, host, platformHost string) bool
 }
 
+// domainTrafficDiagnoser is an optional extension of DomainTrafficChecker that
+// returns a bounded, plain-language conflict reason when a domain resolves to
+// at least one platform edge address alongside conflicting A or AAAA records
+// (w22/m831). Existing test doubles that implement only DomainTrafficChecker
+// continue to work unchanged (returning an empty reason).
+type domainTrafficDiagnoser interface {
+	DiagnoseTraffic(ctx context.Context, host, platformHost string) (ok bool, reason string)
+}
+
+const (
+	// Static, bounded conflict explanations persisted on pending claims and
+	// surfaced across REST, GraphQL, MCP, and the dashboard (w22/m831). They
+	// never echo attacker-controlled resolver values.
+	verificationReasonConflictingAAAA      = "Conflicting AAAA DNS records detected. Remove AAAA records for this domain at your DNS provider so traffic and TLS verification route over IPv4."
+	verificationReasonConflictingExtraAAAA = "Conflicting AAAA DNS records detected. Remove extra AAAA records not pointing to this service at your DNS provider."
+	verificationReasonConflictingA         = "Conflicting A DNS records detected. Remove extra A records not pointing to this service at your DNS provider."
+	verificationReasonConflictingAAndAAAA  = "Conflicting A and AAAA DNS records detected. Remove extra A and AAAA records not pointing to this service at your DNS provider."
+	maxVerificationReasonLen               = 256
+)
+
+func boundVerificationReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if len(reason) <= maxVerificationReasonLen {
+		return reason
+	}
+	cut := maxVerificationReasonLen
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(reason[:cut])
+}
+
+func parsePlatformAddrs(raw []string) (v4, v6 map[netip.Addr]bool) {
+	v4 = make(map[netip.Addr]bool, len(raw))
+	v6 = make(map[netip.Addr]bool)
+	for _, s := range raw {
+		addr, err := netip.ParseAddr(strings.TrimSpace(s))
+		if err != nil {
+			continue
+		}
+		addr = addr.Unmap()
+		if addr.Is4() {
+			v4[addr] = true
+		} else if addr.Is6() {
+			v6[addr] = true
+		}
+	}
+	return v4, v6
+}
+
+// classifyTrafficAddrs compares host's resolved IPv4 and IPv6 addresses
+// against platformHost's sets. Verification requires at least one matching
+// edge address and zero addresses outside platformHost's sets:
+//   - Any AAAA not in platformHost's IPv6 set (including any AAAA while the
+//     edge is IPv4-only) is rejected with a conflicting-AAAA reason.
+//   - Any non-edge A alongside an edge address is rejected with a
+//     conflicting-A reason.
+//   - A host with zero matching edge addresses is ordinary unpointed DNS and
+//     returns an empty reason.
+func classifyTrafficAddrs(hostAddrs, platformAddrs []string) (bool, string) {
+	platformV4, platformV6 := parsePlatformAddrs(platformAddrs)
+	if len(platformV4) == 0 && len(platformV6) == 0 {
+		return false, ""
+	}
+	var matchedAny, foreignV4, foreignV6, hostInvalid bool
+	for _, raw := range hostAddrs {
+		addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err != nil {
+			hostInvalid = true
+			continue
+		}
+		addr = addr.Unmap()
+		if addr.Is4() {
+			if platformV4[addr] {
+				matchedAny = true
+			} else {
+				foreignV4 = true
+			}
+		} else if addr.Is6() {
+			if platformV6[addr] {
+				matchedAny = true
+			} else {
+				foreignV6 = true
+			}
+		}
+	}
+	if !matchedAny {
+		return false, ""
+	}
+	switch {
+	case foreignV4 && foreignV6:
+		return false, verificationReasonConflictingAAndAAAA
+	case foreignV6:
+		if len(platformV6) == 0 {
+			return false, verificationReasonConflictingAAAA
+		}
+		return false, verificationReasonConflictingExtraAAAA
+	case foreignV4:
+		return false, verificationReasonConflictingA
+	case hostInvalid:
+		return false, ""
+	default:
+		return true, ""
+	}
+}
+
 // DelegatesChallenge reports whether name's CNAME chain ends at target, which
 // the platform's wildcard record resolves directly.
 func (c systemDomainTrafficChecker) DelegatesChallenge(ctx context.Context, name, target string) bool {
@@ -119,6 +227,11 @@ func (c systemDomainTrafficChecker) DelegatesChallenge(ctx context.Context, name
 }
 
 func (c systemDomainTrafficChecker) PointsAtService(ctx context.Context, host, platformHost string) bool {
+	ok, _ := c.pointsAt(ctx, host, platformHost, true)
+	return ok
+}
+
+func (c systemDomainTrafficChecker) DiagnoseTraffic(ctx context.Context, host, platformHost string) (bool, string) {
 	return c.pointsAt(ctx, host, platformHost, true)
 }
 
@@ -126,13 +239,14 @@ func (c systemDomainTrafficChecker) PointsAtService(ctx context.Context, host, p
 // CNAME chain reaches platformHost. An answer of edge addresses, as an A
 // record, ALIAS or flattening gives, is not proof.
 func (c systemDomainTrafficChecker) CNAMEsToService(ctx context.Context, host, platformHost string) bool {
-	return c.pointsAt(ctx, host, platformHost, false)
+	ok, _ := c.pointsAt(ctx, host, platformHost, false)
+	return ok
 }
 
-func (c systemDomainTrafficChecker) pointsAt(ctx context.Context, host, platformHost string, addresses bool) bool {
+func (c systemDomainTrafficChecker) pointsAt(ctx context.Context, host, platformHost string, addresses bool) (bool, string) {
 	host, platformHost = normalizeHostname(host), normalizeHostname(platformHost)
 	if host == "" || platformHost == "" || host == platformHost {
-		return false
+		return false, ""
 	}
 	resolver := c.resolver
 	if resolver == nil {
@@ -147,42 +261,39 @@ func (c systemDomainTrafficChecker) pointsAt(ctx context.Context, host, platform
 	if cname, err := resolver.LookupCNAME(lookupCtx, host); err == nil {
 		cname = normalizeHostname(cname)
 		if cname == platformHost {
-			return true
+			return true, ""
 		}
 		if cname != "" && cname != host {
 			if platformCNAME, err := resolver.LookupCNAME(lookupCtx, platformHost); err == nil && normalizeHostname(platformCNAME) == cname {
-				return true
+				return true, ""
 			}
 			// A CNAME to another service's platform host points at that
 			// service, though it reaches the same edge addresses. A name
 			// under someone's wildcard record resolves exactly so, at any
 			// depth, and must never verify for another service (w4/m326).
 			if _, platformZone, _ := strings.Cut(platformHost, "."); platformZone != "" && strings.HasSuffix(cname, "."+platformZone) {
-				return false
+				return false, ""
 			}
 		}
 	}
-	// (b) ALIAS/ANAME/flattening or a direct apex A: the host resolves to an
-	// address the platform host resolves to. This proves "points at the bex
-	// edge"; the globally unique claim row binds the host to this service —
-	// Render's apex-A structure (ADR005 §Tenant workflow). A proxied record
-	// (Cloudflare anycast) satisfies neither branch, as on Render.
+	// (b) ALIAS/ANAME/flattening or a direct apex A: every address the host
+	// resolves to (both A and AAAA) must belong to the platform host's edge
+	// address set, with at least one matching address. Leftover AAAA or
+	// foreign A records fail verification with a conflict reason instead of
+	// promoting and stalling Let's Encrypt HTTP-01 (w22/m831). A proxied
+	// record (Cloudflare anycast) satisfies neither branch, as on Render.
 	if !addresses {
-		return false
+		return false, ""
 	}
 	hostAddrs, err := resolver.LookupHost(lookupCtx, host)
 	if err != nil || len(hostAddrs) == 0 {
-		return false
+		return false, ""
 	}
 	platformAddrs, err := resolver.LookupHost(lookupCtx, platformHost)
 	if err != nil || len(platformAddrs) == 0 {
-		return false
+		return false, ""
 	}
-	edge := make(map[string]bool, len(platformAddrs))
-	for _, addr := range platformAddrs {
-		edge[addr] = true
-	}
-	return slices.ContainsFunc(hostAddrs, func(addr string) bool { return edge[addr] })
+	return classifyTrafficAddrs(hostAddrs, platformAddrs)
 }
 
 // edgeAddressesFor returns an apex domain's A-record fallback, the record a
@@ -204,27 +315,33 @@ func (s *Service) domainTrafficChecker() DomainTrafficChecker {
 	return systemDomainTrafficChecker{}
 }
 
-// domainPointsAtService is verification's DNS check. A concrete host's
-// traffic record points at the service. A wildcard's `*` record is a CNAME to
-// the service, checked on a fresh name below its base so no resolver's
-// negative cache answers for it, and its `_acme-challenge` delegation is in
-// place, as Render requires both records of a wildcard (w4/m326).
-func (s *Service) domainPointsAtService(ctx context.Context, app *appv1alpha1.App, host string) bool {
+// diagnoseDomainTraffic is verification's DNS check. A concrete host's
+// traffic record points at the service (returning a bounded conflict reason
+// when conflicting A or AAAA records coexist with an edge address). A
+// wildcard's `*` record is a CNAME to the service, checked on a fresh name
+// below its base so no resolver's negative cache answers for it, and its
+// `_acme-challenge` delegation is in place, as Render requires both records of
+// a wildcard (w4/m326).
+func (s *Service) diagnoseDomainTraffic(ctx context.Context, app *appv1alpha1.App, host string) (bool, string) {
 	checker := s.domainTrafficChecker()
 	platformHost := s.platformHost(app)
 	cname, cnameOK := checker.(cnameProof)
 	base, wild := wildcardBase(host)
 	if !wild {
 		if s.verifiesOnlyThroughCNAME(ctx, app, host) {
-			return cnameOK && cname.CNAMEsToService(ctx, host, platformHost)
+			return cnameOK && cname.CNAMEsToService(ctx, host, platformHost), ""
 		}
-		return checker.PointsAtService(ctx, host, platformHost)
+		if diagnoser, ok := checker.(domainTrafficDiagnoser); ok {
+			ok, reason := diagnoser.DiagnoseTraffic(ctx, host, platformHost)
+			return ok, boundVerificationReason(reason)
+		}
+		return checker.PointsAtService(ctx, host, platformHost), ""
 	}
 	delegation, ok := checker.(challengeDelegation)
 	target := s.challengeTarget(app)
 	return ok && cnameOK && target != "" &&
 		cname.CNAMEsToService(ctx, "bex-check-"+strings.ToLower(rand.Text()[:12])+"."+base, platformHost) &&
-		delegation.DelegatesChallenge(ctx, acmeChallengeLabel+"."+base, target)
+		delegation.DelegatesChallenge(ctx, acmeChallengeLabel+"."+base, target), ""
 }
 
 // foreignWildcardReader is the claim store's read of the wildcards other
@@ -305,8 +422,12 @@ func (s *Service) challengeRecordFor(app *appv1alpha1.App, host string) *DNSReco
 // before the host may enter the App spec (fail-closed).
 func (s *Service) requireDomainTraffic(ctx context.Context, app *appv1alpha1.App, host string) error {
 	platformHost := s.platformHost(app)
-	if s.domainPointsAtService(ctx, app, host) {
+	ok, reason := s.diagnoseDomainTraffic(ctx, app, host)
+	if ok {
 		return nil
+	}
+	if reason != "" {
+		return fmt.Errorf("%w: domain is unverified; %s", core.ErrConflict, reason)
 	}
 	record := dnsRecordFor(host, domainType(host), platformHost)
 	if challenge := s.challengeRecordFor(app, host); challenge != nil {
@@ -334,6 +455,12 @@ type DomainView struct {
 	// VerificationStatus is Render's field with Render's meaning: traffic-DNS
 	// verification ("unverified" until the record points at this service).
 	VerificationStatus string // "unverified" or "verified"
+	// VerificationReason explains why traffic-DNS verification rejected a
+	// domain whose DNS partially points at the edge (e.g. leftover AAAA or
+	// extra foreign A records, w22/m831). Populated ONLY while
+	// VerificationStatus is "unverified" and a conflict was detected; empty
+	// for ordinary unpointed DNS and for verified domains.
+	VerificationReason string
 	// CertificateStatus is the bex-visible TLS axis the dashboard's
 	// Certificate column reads (Render's API folds this into its UI only).
 	CertificateStatus string // "pending" or "verified" (TLS cert issued?)
@@ -868,6 +995,7 @@ func (s *Service) domainClaimView(ctx context.Context, app *appv1alpha1.App, cla
 	view.ChallengeRecord = s.challengeRecordFor(app, claim.Host)
 	view.EdgeAddresses = s.edgeAddressesFor(view.DomainType)
 	if claim.ClaimState != "verified" {
+		view.VerificationReason = boundVerificationReason(claim.VerificationReason)
 		return view
 	}
 	if s.domainCertificateIssued(ctx, app, claim.Host) {
@@ -1289,9 +1417,13 @@ func (s *Service) checkAndPromoteClaim(ctx context.Context, app *appv1alpha1.App
 	if claim.ClaimState == "verified" {
 		return claim, nil
 	}
-	if !s.domainPointsAtService(ctx, app, claim.Host) {
-		_ = claims.RecordDomainVerificationAttempt(ctx, appID, claim.ID, s.Now())
+	recordFailed := func(reason string) (store.Domain, error) {
+		_ = claims.RecordDomainVerificationAttempt(ctx, appID, claim.ID, s.Now(), reason)
+		claim.VerificationReason = reason
 		return claim, nil
+	}
+	if ok, reason := s.diagnoseDomainTraffic(ctx, app, claim.Host); !ok {
+		return recordFailed(reason)
 	}
 	// A claim added while the claim it overlaps was still pending saw nothing
 	// to refuse. Whichever verifies second stays unverified, so another
@@ -1302,13 +1434,11 @@ func (s *Service) checkAndPromoteClaim(ctx context.Context, app *appv1alpha1.App
 	if covered, err := s.hostCoveredElsewhere(ctx, app, claim.Host); err != nil {
 		return claim, err
 	} else if covered {
-		_ = claims.RecordDomainVerificationAttempt(ctx, appID, claim.ID, s.Now())
-		return claim, nil
+		return recordFailed("")
 	}
 	promoted, didPromote, err := claims.PromoteDomainClaim(ctx, appID, claim.ID, s.Now())
 	if errors.Is(err, store.ErrDomainCovered) {
-		_ = claims.RecordDomainVerificationAttempt(ctx, appID, claim.ID, s.Now())
-		return claim, nil
+		return recordFailed("")
 	}
 	if err == nil && !didPromote {
 		return promoted, nil // another replica promoted it; its side effects stand
@@ -2228,6 +2358,11 @@ type renderCustomDomain struct {
 	DomainType         string `json:"domainType"`
 	PublicSuffix       string `json:"publicSuffix"`       // Render-required: the host's public suffix ("com", "co.uk")
 	VerificationStatus string `json:"verificationStatus"` // Render: traffic-DNS "unverified" | "verified"
+	// VerificationReason is a bex extension (no Render equivalent): explains
+	// why traffic-DNS verification rejected a domain with conflicting AAAA or
+	// extra A records (w22/m831). omitempty keeps verified and ordinary
+	// unpointed domains byte-identical to Render's schema.
+	VerificationReason string `json:"verificationReason,omitempty"`
 	CreatedAt          string `json:"createdAt"`
 	// CertificateStatus is a bex extension (Render folds certificate progress
 	// into its dashboard, not this schema): "pending" until the TLS cert is
@@ -2282,6 +2417,7 @@ func toRenderCustomDomain(d DomainView) renderCustomDomain {
 		DomainType:         d.DomainType,
 		PublicSuffix:       suffix,
 		VerificationStatus: d.VerificationStatus,
+		VerificationReason: d.VerificationReason,
 		CreatedAt:          d.CreatedAt,
 		CertificateStatus:  d.CertificateStatus,
 		ServerStatus:       d.ServerStatus,

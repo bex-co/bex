@@ -2107,6 +2107,11 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Custom-domains status badge: certificate issued and serving traffic",
   },
+  "services.domainVerificationBlockedLabel": {
+    message: "DNS 冲突：",
+    description:
+      "Label before the server-observed reason a custom domain's DNS verification is blocked by conflicting AAAA or extra A records",
+  },
   "services.domainCertBlockedLabel": {
     message: "证书签发受阻：",
     description:

@@ -2162,6 +2162,11 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Custom-domains status badge: certificate issued and serving traffic",
   },
+  "services.domainVerificationBlockedLabel": {
+    message: "DNS conflict:",
+    description:
+      "Label before the server-observed reason a custom domain's DNS verification is blocked by conflicting AAAA or extra A records",
+  },
   "services.domainCertBlockedLabel": {
     message: "Certificate blocked:",
     description:

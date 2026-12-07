@@ -358,10 +358,25 @@ function CustomDomainRow({
           />
         </TableCell>
       </TableRow>
+      {!domain.dnsVerified && domain.verificationReason && (
+        <TableRow className="hover:bg-transparent">
+          <TableCell colSpan={COLUMN_COUNT} className="max-lg:w-full pt-0">
+            <DomainReasonHint
+              role="alert"
+              label={t("services.domainVerificationBlockedLabel")}
+              reason={domain.verificationReason}
+            />
+          </TableCell>
+        </TableRow>
+      )}
       {domain.certificateReason && (
         <TableRow className="hover:bg-transparent">
           <TableCell colSpan={COLUMN_COUNT} className="max-lg:w-full pt-0">
-            <CertificateReasonHint reason={domain.certificateReason} />
+            <DomainReasonHint
+              label={t("services.domainCertBlockedLabel")}
+              reason={domain.certificateReason}
+              hint={t("services.domainCertBlockedHint")}
+            />
           </TableCell>
         </TableRow>
       )}
@@ -573,24 +588,36 @@ function StatusBadge({
   );
 }
 
-/** Why a certificate is still pending, in cert-manager's words, plus the ADR005
- *  fix-it text. Rendered only when the backend supplies a reason — a pending row
- *  without one looks exactly as it did before w3/m85. `reason` is operational
- *  text about the tenant's OWN DNS; it is interpolated as a plain string (React
- *  escapes it), never as HTML. */
-function CertificateReasonHint({ reason }: { reason: string }) {
-  const { t } = useTranslations();
+/** Inline diagnostic callout for a blocked custom domain — either a DNS
+ *  verification conflict (conflicting AAAA / extra A records, w22/m831) or a
+ *  stalled TLS certificate (cert-manager's reason + ADR005 fix-it text, w3/m85).
+ *  `reason` is operational text about the tenant's own DNS; it is interpolated
+ *  as a plain string (React escapes it), never as HTML. */
+function DomainReasonHint({
+  label,
+  reason,
+  hint,
+  role,
+}: {
+  label: string;
+  reason: string;
+  hint?: string;
+  role?: "alert";
+}) {
   return (
-    <div className="text-muted-foreground flex items-start gap-2 text-xs">
-      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-      <div className="space-y-1">
+    <div
+      role={role}
+      className="text-muted-foreground flex items-start gap-2 text-xs"
+    >
+      <TriangleAlert
+        aria-hidden="true"
+        className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+      />
+      <div className="min-w-0 space-y-1 break-words">
         <p>
-          <span className="font-medium">
-            {t("services.domainCertBlockedLabel")}
-          </span>{" "}
-          {reason}
+          <span className="text-foreground font-medium">{label}</span> {reason}
         </p>
-        <p>{t("services.domainCertBlockedHint")}</p>
+        {hint && <p>{hint}</p>}
       </div>
     </div>
   );

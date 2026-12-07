@@ -1,19 +1,19 @@
 # w22 · m831 — Reject conflicting `AAAA` and foreign `A` records during custom-domain DNS verification and surface the conflict reason
 
-**Worker:** worker22 **Goal:** custom-domain DNS verification refuses domains that carry conflicting `AAAA` records (while the edge publishes no IPv6) or non-edge `A` records, persists and exposes an additive `verificationReason` across REST, GraphQL, MCP, and the dashboard, and clears it automatically once the conflicting record is removed. **Status:** todo
+**Worker:** worker22 **Goal:** custom-domain DNS verification refuses domains that carry conflicting `AAAA` records (while the edge publishes no IPv6) or non-edge `A` records, persists and exposes an additive `verificationReason` across REST, GraphQL, MCP, and the dashboard, and clears it automatically once the conflicting record is removed. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Split IPv4 (`ip4`) and IPv6 (`ip6`) checks in `systemDomainTrafficChecker` to reject conflicting `AAAA` and non-edge `A` records with a typed conflict diagnosis | 1h15m | — |
-| [t002](t002.md) | Persist bounded verification conflict reason on failed attempts and expose additive `verificationReason` on REST, GraphQL, and MCP | 1h30m | t001 |
-| [t003](t003.md) | Render verification conflict hints inline on unverified rows in `custom-domains-section.tsx` across all 8 locales | 1h | t002 |
-| [t004](t004.md) | Add cross-surface verification conflict tests and update `ADR005` / `ADR018` (`custom-domains.md`) | 45m | t003 |
-| [t005](t005.md) | Render parity | 30m | t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t001](done/t001.md) | Split IPv4 (`ip4`) and IPv6 (`ip6`) checks in `systemDomainTrafficChecker` to reject conflicting `AAAA` and non-edge `A` records with a typed conflict diagnosis — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Persist bounded verification conflict reason on failed attempts and expose additive `verificationReason` on REST, GraphQL, and MCP — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | Render verification conflict hints inline on unverified rows in `custom-domains-section.tsx` across all 8 locales — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | Add cross-surface verification conflict tests and update `ADR005` / `ADR018` (`custom-domains.md`) — **DONE** | 45m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~6h15m**.
 

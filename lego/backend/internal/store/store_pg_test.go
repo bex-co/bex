@@ -2409,9 +2409,37 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 	if _, _, err := s.PromoteDomainClaim(ctx, claim.AppID, "cdm-nonexistent", time.Now()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("unknown-id promotion = %v", err)
 	}
+	// w22/m831: failed verification attempts persist/replace/clear the bounded
+	// conflict reason on pending claims, and promotion clears it.
+	const conflictReason = "Conflicting AAAA DNS records detected."
+	if err := s.RecordDomainVerificationAttempt(ctx, claim.AppID, claim.ID, time.Now(), conflictReason); err != nil {
+		t.Fatalf("RecordDomainVerificationAttempt(conflict): %v", err)
+	}
+	gotClaim, err := s.GetDomainClaim(ctx, claim.AppID, claim.Host)
+	if err != nil || gotClaim.VerificationReason != conflictReason || gotClaim.VerificationAttempts != 1 {
+		t.Fatalf("after conflict attempt = %+v err=%v, want reason=%q attempts=1", gotClaim, err, conflictReason)
+	}
+	if err := s.RecordDomainVerificationAttempt(ctx, claim.AppID, claim.ID, time.Now(), ""); err != nil {
+		t.Fatalf("RecordDomainVerificationAttempt(clear): %v", err)
+	}
+	gotClaim, err = s.GetDomainClaim(ctx, claim.AppID, claim.Host)
+	if err != nil || gotClaim.VerificationReason != "" || gotClaim.VerificationAttempts != 2 {
+		t.Fatalf("after unpointed attempt = %+v err=%v, want empty reason attempts=2", gotClaim, err)
+	}
+	if err := s.RecordDomainVerificationAttempt(ctx, claim.AppID, claim.ID, time.Now(), conflictReason); err != nil {
+		t.Fatalf("RecordDomainVerificationAttempt(re-set): %v", err)
+	}
 	verified, didPromote, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now())
-	if err != nil || verified.ClaimState != "verified" || !didPromote {
+	if err != nil || verified.ClaimState != "verified" || !didPromote || verified.VerificationReason != "" {
 		t.Fatalf("correct promotion = %+v promoted=%v err=%v", verified, didPromote, err)
+	}
+	// Recording a late failed attempt on an already-verified row must never re-populate verification_reason.
+	if err := s.RecordDomainVerificationAttempt(ctx, claim.AppID, claim.ID, time.Now(), conflictReason); err != nil {
+		t.Fatalf("RecordDomainVerificationAttempt(verified): %v", err)
+	}
+	gotClaim, err = s.GetDomainClaim(ctx, claim.AppID, claim.Host)
+	if err != nil || gotClaim.VerificationReason != "" || gotClaim.ClaimState != "verified" {
+		t.Fatalf("verified claim after late attempt = %+v err=%v, want verified + empty reason", gotClaim, err)
 	}
 	if again, didPromote, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now()); err != nil || didPromote || again.ClaimState != "verified" {
 		t.Fatalf("second promotion must be a no-op: %+v promoted=%v err=%v", again, didPromote, err)

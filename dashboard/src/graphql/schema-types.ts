@@ -1625,6 +1625,7 @@ export type CustomDomain = {
   redirectForName: Maybe<Scalars['String']['output']>;
   server: Maybe<CustomDomainServer>;
   serverStatus: Maybe<Scalars['String']['output']>;
+  verificationReason: Maybe<Scalars['String']['output']>;
   verificationStatus: Maybe<Scalars['String']['output']>;
 };
 
