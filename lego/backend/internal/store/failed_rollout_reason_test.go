@@ -208,3 +208,51 @@ func TestImagePullRefusedBeforeDispatchClosesAsAnImagePullFailure(t *testing.T) 
 		t.Errorf("ImageMetadataUnavailable code = %q, want none", code)
 	}
 }
+
+// The operator passes an unparseable image reference through as the Ready and
+// Rollout reason InvalidImageName (stuckPodMessage, permanentRolloutPullFailure):
+// an image pull failure the backend must classify as one. While the backend
+// did not know the spelling, the row closed with the generic health-gate line
+// and recorded no image_pull_failed event, although the operator had already
+// named the exact defect.
+func TestInvalidImageNameClosesAsAnImagePullFailure(t *testing.T) {
+	const invalid = "image reference is invalid: invalid reference format: repository name must be lowercase"
+	open := Deploy{ID: "dep-badref", AppID: "srv-badref", Image: "example.org/Web:latest", Generation: 3, Status: DeployUpdateInProgress}
+
+	t.Run("over a served release", func(t *testing.T) {
+		app := servingAppWithFailedRollout(3, appv1alpha1.ReasonInvalidImageName, invalid)
+		if got := observedDeployStatus(open, app, false); got != DeployUpdateFailed {
+			t.Fatalf("status = %q, want %q", got, DeployUpdateFailed)
+		}
+		for _, matches := range []bool{true, false} {
+			if got, code := deployCloseFailureReason(app, open, DeployUpdateFailed, matches); got != invalid || code != EventReasonImagePullBackoff {
+				t.Errorf("matches=%v: reason = (%q, %q), want (%q, %q)", matches, got, code, invalid, EventReasonImagePullBackoff)
+			}
+		}
+	})
+
+	t.Run("with nothing served", func(t *testing.T) {
+		app := &appv1alpha1.App{}
+		app.Generation = 3
+		app.Spec.Image = open.Image
+		app.Status.Phase = appv1alpha1.PhaseDeploying
+		app.Status.ReleaseGeneration = 3
+		app.Status.Conditions = []metav1.Condition{{
+			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonInvalidImageName,
+			Message: invalid, ObservedGeneration: 3, LastTransitionTime: metav1.Now(),
+		}}
+		if !stallDiagnosis(appv1alpha1.ReasonInvalidImageName) {
+			t.Errorf("stallDiagnosis(InvalidImageName) = false, want the in-flight stall surfaced")
+		}
+		if !concreteContainerFailure(appv1alpha1.ReasonInvalidImageName) {
+			t.Errorf("concreteContainerFailure(InvalidImageName) = false, want the failed instance observed")
+		}
+		fact, ok := observedImagePullFailure(open, app)
+		if !ok || fact.Type != EventFactImagePullFailed || fact.SourceKey != "deploy:dep-badref:image_pull_failed" {
+			t.Errorf("image-pull fact = %+v, %v; want image_pull_failed for the invalid reference", fact, ok)
+		}
+		if got, code, ok := currentFailureReason(app); !ok || got != invalid || code != EventReasonImagePullBackoff {
+			t.Errorf("current reason = (%q, %q, %v), want (%q, %q, true)", got, code, ok, invalid, EventReasonImagePullBackoff)
+		}
+	})
+}

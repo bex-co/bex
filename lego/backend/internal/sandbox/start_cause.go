@@ -30,6 +30,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // StartCause is why a sandbox's pod did not become ready within the
@@ -108,10 +109,14 @@ var startPoll = 10 * time.Second
 const startReadTimeout = 5 * time.Second
 
 // imagePullReasons and runtimeReasons are the container waiting reasons that
-// name a cause.
+// name a cause. The kubelet spellings alias the canonical App-CR-boundary
+// vocabulary in lego/types (v1alpha1), so a renamed reason cannot strand one
+// reader; the pod-domain-only reasons (ErrImagePull, ErrImageNeverPull,
+// CreateContainerError, RunContainerError) stay literals, as only this
+// classifier reads them.
 var (
-	imagePullReasons = map[string]bool{"ErrImagePull": true, "ImagePullBackOff": true, "InvalidImageName": true, "ErrImageNeverPull": true}
-	runtimeReasons   = map[string]bool{"CreateContainerError": true, "CreateContainerConfigError": true, "RunContainerError": true}
+	imagePullReasons = map[string]bool{"ErrImagePull": true, appv1alpha1.ReasonImagePullBackOff: true, appv1alpha1.ReasonInvalidImageName: true, "ErrImageNeverPull": true}
+	runtimeReasons   = map[string]bool{"CreateContainerError": true, appv1alpha1.ReasonCreateContainerConfigError: true, "RunContainerError": true}
 )
 
 // podStartCause names why pod is not running from the pod alone: its
