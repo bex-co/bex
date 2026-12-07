@@ -170,9 +170,9 @@ func TestPageClampsTheLimitToRendersBounds(t *testing.T) {
 		{name: "at max", query: `{ items(limit: 100) { id } }`, want: core.MaxPageLimit},
 		// limit:0 is a degenerate input. core.PageLimit floors it at 1 rather
 		// than treating it as "unset", so an explicit zero yields one item, not
-		// the default page. Pinned because it is exactly where internal/
-		// envgroups' own paging helper still disagrees (it keys on limit == 0
-		// and returns the default 20 instead).
+		// the default page. Pinned because internal/envgroups' own paging
+		// helper once disagreed here (it keyed on limit == 0 and returned the
+		// default 20 instead); the env-group list now goes through Page.
 		{name: "explicit zero floors at one", query: `{ items(limit: 0) { id } }`, want: 1},
 		{name: "negative floors at one", query: `{ items(limit: -7) { id } }`, want: 1},
 	} {
@@ -201,6 +201,35 @@ func TestPageWalksTheListWithSuccessiveCursors(t *testing.T) {
 	// An unknown cursor yields an empty page — Render's end-of-list signal.
 	if got := queryIDs(t, schema, `{ items(limit: 10, cursor: "id-999") { id } }`); len(got) != 0 {
 		t.Fatalf("unknown cursor returned %d items, want an empty page", len(got))
+	}
+}
+
+// TestClampedLimitFloorsAnExplicitZero pins the clamp-policy reading of an
+// explicit limit: 0: absent means the caller named nothing and keeps the
+// default page; an explicit zero is a degenerate page size and floors at one,
+// exactly like REST's `?limit=0` through core.PageParams. The presence-blind
+// core.PageLimitOrDefault(gqlutil.Int(...)) composition answers the default
+// page for both, which is how the GraphQL twins of the clamp-policy lists
+// disagreed with their REST twins.
+func TestClampedLimitFloorsAnExplicitZero(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want int
+	}{
+		{name: "absent keeps the default page", args: map[string]any{}, want: core.DefaultPageLimit},
+		{name: "in range passes through", args: map[string]any{"limit": 7}, want: 7},
+		{name: "explicit zero floors at one", args: map[string]any{"limit": 0}, want: 1},
+		{name: "negative floors at one", args: map[string]any{"limit": -3}, want: 1},
+		{name: "at max passes through", args: map[string]any{"limit": core.MaxPageLimit}, want: core.MaxPageLimit},
+		{name: "above max clamps down", args: map[string]any{"limit": core.MaxPageLimit + 50}, want: core.MaxPageLimit},
+		{name: "foreign type reads as absent", args: map[string]any{"limit": "7"}, want: core.DefaultPageLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ClampedLimit(tc.args); got != tc.want {
+				t.Fatalf("ClampedLimit(%v) = %d, want %d", tc.args, got, tc.want)
+			}
+		})
 	}
 }
 
