@@ -5016,6 +5016,16 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "该路径由平台保留。请改为挂载到它的某个子目录。",
     description: "Client-side validation: reserved mount path",
   },
+  "services.diskMountPathInvalidChars": {
+    message: "挂载路径不能包含冒号（:）或控制字符。",
+    description:
+      "Client-side validation: mount path contains a colon or ASCII control character",
+  },
+  "services.diskMountPathNotCanonical": {
+    message: "挂载路径必须是规范路径，不能包含 '//'、'.' 或 '..' 路径段。",
+    description:
+      "Client-side validation: mount path contains duplicate slashes or relative dot segments",
+  },
   "services.diskSizeLabel": {
     message: "容量",
     description: "Add-disk size field label",

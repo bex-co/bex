@@ -64,6 +64,28 @@ const RESERVED_MOUNT_PATHS = [
   "/bex-health",
 ];
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** POSIX `path.Clean` for an absolute path, matching Go's `path.Clean`. */
+function cleanPosixPath(path: string): string {
+  const segments: string[] = [];
+  for (const segment of path.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      segments.pop();
+    } else {
+      segments.push(segment);
+    }
+  }
+  return `/${segments.join("/")}`;
+}
+
 /**
  * The mount-path rules the CRD enforces, for a trimmed path. The length cap
  * counts UTF-8 bytes, as Go's `len` does on bex-api, so a short-looking
@@ -77,9 +99,14 @@ export function diskMountPathError(path: string): Reason | null {
   if (new TextEncoder().encode(path).length > DISK_MOUNT_PATH_MAX_BYTES)
     return "services.diskMountPathTooLong";
   if (path.endsWith("/")) return "services.diskMountPathNotRoot";
-  if (RESERVED_MOUNT_PATHS.includes(path)) {
+  if (hasControlChar(path) || path.includes(":"))
+    return "services.diskMountPathInvalidChars";
+  const cleaned = cleanPosixPath(path);
+  if (cleaned === "/") return "services.diskMountPathNotRoot";
+  if (RESERVED_MOUNT_PATHS.includes(cleaned)) {
     return "services.diskMountPathReserved";
   }
+  if (cleaned !== path) return "services.diskMountPathNotCanonical";
   return null;
 }
 

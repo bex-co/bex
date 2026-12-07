@@ -5137,6 +5137,17 @@ const koServices: Record<string, TranslationEntry> = {
       "해당 경로는 플랫폼에서 예약되어 있습니다. 대신 그 하위 디렉터리를 마운트하세요.",
     description: "Client-side validation: reserved mount path",
   },
+  "services.diskMountPathInvalidChars": {
+    message: "마운트 경로에는 콜론(:)이나 제어 문자를 포함할 수 없습니다.",
+    description:
+      "Client-side validation: mount path contains a colon or ASCII control character",
+  },
+  "services.diskMountPathNotCanonical": {
+    message:
+      "마운트 경로는 '//', '.', '..' 세그먼트가 없는 정규화된 경로여야 합니다.",
+    description:
+      "Client-side validation: mount path contains duplicate slashes or relative dot segments",
+  },
   "services.diskSizeLabel": {
     message: "크기",
     description: "Add-disk size field label",

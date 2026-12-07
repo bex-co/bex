@@ -5228,6 +5228,18 @@ const deServices: Record<string, TranslationEntry> = {
       "Dieser Pfad ist von der Plattform reserviert. Binde stattdessen ein Unterverzeichnis davon ein.",
     description: "Client-side validation: reserved mount path",
   },
+  "services.diskMountPathInvalidChars": {
+    message:
+      "Der Mount-Pfad darf keine Doppelpunkte (:) oder Steuerzeichen enthalten.",
+    description:
+      "Client-side validation: mount path contains a colon or ASCII control character",
+  },
+  "services.diskMountPathNotCanonical": {
+    message:
+      "Der Mount-Pfad muss kanonisch sein und darf keine '//'-, '.'- oder '..'-Segmente enthalten.",
+    description:
+      "Client-side validation: mount path contains duplicate slashes or relative dot segments",
+  },
   "services.diskSizeLabel": {
     message: "Größe",
     description: "Add-disk size field label",

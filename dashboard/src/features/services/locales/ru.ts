@@ -5215,6 +5215,18 @@ const ruServices: Record<string, TranslationEntry> = {
       "Этот путь зарезервирован платформой. Смонтируйте вместо него его подкаталог.",
     description: "Client-side validation: reserved mount path",
   },
+  "services.diskMountPathInvalidChars": {
+    message:
+      "Путь монтирования не может содержать двоеточия (:) или управляющие символы.",
+    description:
+      "Client-side validation: mount path contains a colon or ASCII control character",
+  },
+  "services.diskMountPathNotCanonical": {
+    message:
+      "Путь монтирования должен быть каноническим и не содержать сегментов '//', '.' или '..'.",
+    description:
+      "Client-side validation: mount path contains duplicate slashes or relative dot segments",
+  },
   "services.diskSizeLabel": {
     message: "Размер",
     description: "Add-disk size field label",

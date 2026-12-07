@@ -1237,6 +1237,16 @@ describe("Disk at create (w4/m652)", () => {
     ["/var/data/", "services.diskMountPathNotRoot"],
     ["/etc/secrets", "services.diskMountPathReserved"],
     ["/bex-health", "services.diskMountPathReserved"],
+    ["/etc//secrets", "services.diskMountPathReserved"],
+    ["/etc/./secrets", "services.diskMountPathReserved"],
+    ["/data/../etc/secrets", "services.diskMountPathReserved"],
+    ["/bex-health/..", "services.diskMountPathNotRoot"],
+    ["/bex-health/.", "services.diskMountPathReserved"],
+    ["/var//data", "services.diskMountPathNotCanonical"],
+    ["/var/./data", "services.diskMountPathNotCanonical"],
+    ["/var/a/../data", "services.diskMountPathNotCanonical"],
+    ["/data:bad", "services.diskMountPathInvalidChars"],
+    ["/data\nfoo", "services.diskMountPathInvalidChars"],
   ] as const)(
     "holds Submit on the mount path %j, as bex-api would refuse it",
     (mountPath, reason) => {

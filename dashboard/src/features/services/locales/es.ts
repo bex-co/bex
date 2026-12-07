@@ -5232,6 +5232,18 @@ const esServices: Record<string, TranslationEntry> = {
       "Esa ruta está reservada por la plataforma. Monta en su lugar un subdirectorio de ella.",
     description: "Client-side validation: reserved mount path",
   },
+  "services.diskMountPathInvalidChars": {
+    message:
+      "La ruta de montaje no puede contener dos puntos (:) ni caracteres de control.",
+    description:
+      "Client-side validation: mount path contains a colon or ASCII control character",
+  },
+  "services.diskMountPathNotCanonical": {
+    message:
+      "La ruta de montaje debe ser canónica, sin segmentos '//', '.' ni '..'.",
+    description:
+      "Client-side validation: mount path contains duplicate slashes or relative dot segments",
+  },
   "services.diskSizeLabel": {
     message: "Tamaño",
     description: "Add-disk size field label",

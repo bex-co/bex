@@ -5166,6 +5166,17 @@ const jaServices: Record<string, TranslationEntry> = {
       "このパスはプラットフォームで予約されています。代わりにそのサブディレクトリをマウントしてください。",
     description: "Client-side validation: reserved mount path",
   },
+  "services.diskMountPathInvalidChars": {
+    message: "マウントパスにコロン（:）や制御文字は含められません。",
+    description:
+      "Client-side validation: mount path contains a colon or ASCII control character",
+  },
+  "services.diskMountPathNotCanonical": {
+    message:
+      "マウントパスは '//'、'.'、'..' を含まない正規化されたパスである必要があります。",
+    description:
+      "Client-side validation: mount path contains duplicate slashes or relative dot segments",
+  },
   "services.diskSizeLabel": {
     message: "サイズ",
     description: "Add-disk size field label",

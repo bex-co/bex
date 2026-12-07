@@ -5144,6 +5144,17 @@ const enServices: Record<string, TranslationEntry> = {
       "That path is reserved by the platform. Mount a subdirectory of it instead.",
     description: "Client-side validation: reserved mount path",
   },
+  "services.diskMountPathInvalidChars": {
+    message: "The mount path cannot contain colons (:) or control characters.",
+    description:
+      "Client-side validation: mount path contains a colon or ASCII control character",
+  },
+  "services.diskMountPathNotCanonical": {
+    message:
+      "The mount path must be canonical without '//', '.', or '..' segments.",
+    description:
+      "Client-side validation: mount path contains duplicate slashes or relative dot segments",
+  },
   "services.diskSizeLabel": {
     message: "Size",
     description: "Add-disk size field label",

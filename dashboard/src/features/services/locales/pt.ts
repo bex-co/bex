@@ -5225,6 +5225,18 @@ const ptServices: Record<string, TranslationEntry> = {
       "Esse caminho é reservado pela plataforma. Monte um subdiretório dele.",
     description: "Client-side validation: reserved mount path",
   },
+  "services.diskMountPathInvalidChars": {
+    message:
+      "O caminho de montagem não pode conter dois-pontos (:) nem caracteres de controle.",
+    description:
+      "Client-side validation: mount path contains a colon or ASCII control character",
+  },
+  "services.diskMountPathNotCanonical": {
+    message:
+      "O caminho de montagem deve ser canônico, sem segmentos '//', '.' ou '..'.",
+    description:
+      "Client-side validation: mount path contains duplicate slashes or relative dot segments",
+  },
   "services.diskSizeLabel": {
     message: "Tamanho",
     description: "Add-disk size field label",
