@@ -115,7 +115,7 @@ t001 to t004, the simplify pass and the tests are one change; the three open tas
 
 - **File transfer on an image with only the six utilities.** The file gateway's scripts call `tar`, `wc`, `tr`, `chmod`, `mv` and `rm` (`lego/backend/internal/sshgateway/sandboxfiles/sandboxfiles.go:396-431`, `:575-578`). Render lists no utility for it. t006 files it with what the check shows.
 - **Refusing an image that lacks a required utility at the import**, with Render's `missing_boot_tools`: [w22/032](../../../w22/done/032.md).
-- **An image's `WORKDIR` of `/`, or one that names a file:** [w3-routine/195](../../done/195.md) and [w3-routine/196](../../196.md). 195 reads the same image config at the import that candidate A rewrites.
+- **An image's `WORKDIR` of `/`, or one that names a file:** [w3-routine/195](../../done/195.md) and [w3-routine/196](../../done/196.md). 195 reads the same image config at the import that candidate A rewrites.
 - **Interception without `HTTPS_PROXY`.** A client that ignores the proxy variables is the open divergence ADR104 § Images already records under Credentials.
 - **Agent-session sandboxes.** They follow Devin and keep their own user, entrypoint and environment ([ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md)).
 
