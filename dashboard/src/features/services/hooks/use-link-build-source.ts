@@ -15,13 +15,20 @@ export interface UseLinkBuildSourceResult {
   lastError: string | null;
 }
 
+export interface UseLinkBuildSourceOptions {
+  /** Suppress per-call toasts when orchestrating batch links (w36/m838). */
+  silent?: boolean;
+}
+
 /**
  * Links a service to a build source (Render's Update Source → build source,
  * w2/m254, w4/m593): clears the service's own repo/image and, when `deploy` is
  * true (default), triggers one deploy when the build source already has a
  * succeeded build (otherwise saves cleanly and waits for the first build).
  */
-export function useLinkBuildSource(): UseLinkBuildSourceResult {
+export function useLinkBuildSource(
+  options?: UseLinkBuildSourceOptions,
+): UseLinkBuildSourceResult {
   const { run, busy, lastError } = useSourceMutation(
     LinkBuildSourceDocument,
     (
@@ -36,7 +43,7 @@ export function useLinkBuildSource(): UseLinkBuildSourceResult {
       deploy: deploy ?? true,
     }),
     (data) => data?.linkBuildSource?.latestDeployId ?? null,
-    { withConfirm: false },
+    { withConfirm: false, silent: options?.silent },
   );
   return { linkBuildSource: run, busy, lastError };
 }

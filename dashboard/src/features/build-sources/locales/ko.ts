@@ -813,6 +813,146 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "배포 {count}개를 시작했습니다",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
   },
+  "buildSources.linkServices": {
+    message: "서비스 연결",
+    description: "Button opening Render's multi-select Link services modal on the Build Source Services tab (w36/m838)",
+  },
+  "buildSources.linkCapReachedTooltip": {
+    message: "빌드 소스에는 최대 {max}개의 서비스만 연결할 수 있습니다.",
+    description: "Tooltip when a Build Source has reached Render's 150-linked-services limit",
+  },
+  "buildSources.linkServicesModalTitle": {
+    message: "서비스 연결",
+    description: "Heading of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesModalDescription": {
+    message: '"{name}"에 연결할 서비스를 선택하세요.',
+    description: "Description of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesLoadError": {
+    message: "워크스페이스 서비스를 불러올 수 없습니다.",
+    description: "Error alert when the Link services modal fails to load workspace services",
+  },
+  "buildSources.linkServicesSearchPlaceholder": {
+    message: "서비스 검색…",
+    description: "Search input placeholder in the Build Source Link services modal",
+  },
+  "buildSources.linkServicesClearSearch": {
+    message: "검색 지우기",
+    description: "Accessible label for the button that clears the Link services search box",
+  },
+  "buildSources.linkTableSelectAll": {
+    message: "연결 가능한 서비스 모두 선택",
+    description: "Accessible label for the header checkbox in the Link services table",
+  },
+  "buildSources.linkTableSelectService": {
+    message: "{name} 선택",
+    description: "Accessible label for a service row checkbox in the Link services table",
+  },
+  "buildSources.linkTableService": {
+    message: "서비스",
+    description: "Service column header in the Link services modal table",
+  },
+  "buildSources.linkTableEnvironment": {
+    message: "환경",
+    description: "Environment column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeploy": {
+    message: "자동 배포",
+    description: "Auto-deploy column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOn": {
+    message: "켜짐",
+    description: "Auto-deploy enabled badge in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOff": {
+    message: "꺼짐",
+    description: "Auto-deploy disabled badge in the Link services modal table",
+  },
+  "buildSources.linkServicesNoEligible": {
+    message: "연결할 수 있는 서비스가 없습니다.",
+    description: "Empty state in the unsearched Link services modal when no eligible services exist",
+  },
+  "buildSources.linkServicesNoSearchResults": {
+    message: "일치하는 서비스가 없습니다.",
+    description: "Empty state when search matches no services in the Link services modal",
+  },
+  "buildSources.linkNotSeeingService": {
+    message: "서비스가 보이지 않나요? {summary}",
+    description: "Summary sentence below the unsearched Link services table counting ineligible service reasons",
+  },
+  "buildSources.ineligibleAlreadyLinkedThis": {
+    message: "이미 이 빌드 소스에 연결됨",
+    description: "Ineligibility reason when a service is already linked to the current Build Source",
+  },
+  "buildSources.ineligibleAlreadyLinkedOther": {
+    message: "이미 다른 빌드 소스에 연결됨",
+    description: "Ineligibility reason when a service is already linked to another Build Source",
+  },
+  "buildSources.ineligibleDifferentProject": {
+    message: "다른 프로젝트에 있음",
+    description: "Ineligibility reason when a service belongs to a different project than a project-scoped Build Source",
+  },
+  "buildSources.ineligibleNotInProject": {
+    message: "프로젝트에 속하지 않음",
+    description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
+  },
+  "buildSources.ineligibleDifferentRegion": {
+    message: "다른 리전에 있음",
+    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
+  },
+  "buildSources.ineligibleDifferentRuntime": {
+    message: "이 빌드 소스와 다른 런타임을 사용함",
+    description: "Ineligibility reason when a service's runtime is incompatible with the Build Source's runtime",
+  },
+  "buildSources.ineligibleNoStartCommand": {
+    message: "시작 명령어가 없음",
+    description: "Ineligibility reason when a service has no start command for a native Git Build Source",
+  },
+  "buildSources.ineligibleStaticSite": {
+    message: "정적 사이트는 빌드 소스에 연결할 수 없음",
+    description: "Ineligibility reason for static site services in the Link services modal",
+  },
+  "buildSources.ineligibleNoPermission": {
+    message: "이 서비스를 변경할 권한이 없습니다",
+    description: "Ineligibility reason when the caller lacks permission to modify a service (including non-Admins on a Protected Environment)",
+  },
+  "buildSources.linkProtectedEnvWarning": {
+    message: "빌드 소스는 보호된 환경 제어 밖에 있습니다. 이 소스에 접근할 수 있는 사람은 {environments}에 배포되는 내용에 영향을 줄 수 있습니다.",
+    description: "Inline warning banner in Link services modal when one or more selected services belong to a Protected Environment",
+  },
+  "buildSources.linkFooterDeploy_other": {
+    message: "서비스 {count}개가 즉시 배포됩니다",
+    description: "Footer status in Link services modal when selected services will deploy immediately",
+  },
+  "buildSources.linkFooterDeployNone": {
+    message: "즉시 배포되는 서비스가 없습니다",
+    description: "Footer status in Link services modal when no selected service will deploy immediately",
+  },
+  "buildSources.linkServicesSubmit_other": {
+    message: "서비스 {count}개 연결",
+    description: "Submit button label in Link services modal when services are selected",
+  },
+  "buildSources.linkBatchLinked_other": {
+    message: "서비스 {count}개를 연결했습니다",
+    description: "Toast title after batch-linking services to a Build Source",
+  },
+  "buildSources.linkBatchDeploying_other": {
+    message: "{count}개 배포 중",
+    description: "Batch link summary clause when linked services started deploying",
+  },
+  "buildSources.linkBatchAutoDeployOff_other": {
+    message: "{count}개 자동 배포 꺼짐",
+    description: "Batch link summary clause when linked services have auto-deploy disabled",
+  },
+  "buildSources.linkBatchSuspended_other": {
+    message: "{count}개 일시 중지됨",
+    description: "Batch link summary clause when linked services are suspended",
+  },
+  "buildSources.linkBatchFailedTitle_other": {
+    message: "서비스 {count}개를 연결하지 못했습니다",
+    description: "Inline error alert title when services failed to link in a batch",
+  },
 };
 
 export default koBuildSources;

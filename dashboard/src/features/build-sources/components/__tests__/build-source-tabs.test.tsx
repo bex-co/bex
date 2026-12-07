@@ -68,6 +68,102 @@ vi.mock("@apollo/client/react", () => ({
     refetchQueries: vi.fn(async () => []),
   }),
   useMutation: () => [graphQLMutate],
+  useQuery: () => ({
+    data: {
+      projects: [{ id: "prj-1", name: "Core" }],
+      workspaceEnvironments: [
+        {
+          id: "env-1",
+          projectId: "prj-1",
+          name: "staging",
+          protectedStatus: "unprotected",
+          serviceIds: [
+            "srv-linked",
+            "srv-eligible",
+            "srv-other-region",
+            "srv-static",
+          ],
+        },
+      ],
+      services: [
+        {
+          id: "srv-linked",
+          name: "api-web",
+          displayName: null,
+          type: "web_service",
+          region: "frankfurt",
+          runtime: "node",
+          builder: null,
+          startCommand: "npm start",
+          command: null,
+          autoDeploy: true,
+          autoDeployTrigger: "commit",
+          suspended: "not_suspended",
+          suspenders: [],
+          buildSourceId: "bds-git-1",
+          projectId: "prj-1",
+          environmentId: "env-1",
+        },
+        {
+          id: "srv-eligible",
+          name: "worker-eligible",
+          displayName: null,
+          type: "background_worker",
+          region: "frankfurt",
+          runtime: "node",
+          builder: null,
+          startCommand: "npm run worker",
+          command: null,
+          autoDeploy: false,
+          autoDeployTrigger: "off",
+          suspended: "not_suspended",
+          suspenders: [],
+          buildSourceId: null,
+          projectId: "prj-1",
+          environmentId: "env-1",
+        },
+        {
+          id: "srv-other-region",
+          name: "oregon-svc",
+          displayName: null,
+          type: "web_service",
+          region: "oregon",
+          runtime: "node",
+          builder: null,
+          startCommand: "npm start",
+          command: null,
+          autoDeploy: true,
+          autoDeployTrigger: "commit",
+          suspended: "not_suspended",
+          suspenders: [],
+          buildSourceId: null,
+          projectId: "prj-1",
+          environmentId: "env-1",
+        },
+        {
+          id: "srv-static",
+          name: "docs-site",
+          displayName: null,
+          type: "static_site",
+          region: "frankfurt",
+          runtime: null,
+          builder: null,
+          startCommand: null,
+          command: null,
+          autoDeploy: true,
+          autoDeployTrigger: "commit",
+          suspended: "not_suspended",
+          suspenders: [],
+          buildSourceId: null,
+          projectId: "prj-1",
+          environmentId: "env-1",
+        },
+      ],
+    },
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(async () => ({})),
+  }),
 }));
 vi.mock("@/features/workspaces/context/hooks", () =>
   mockWorkspaceContext("tea-1"),
@@ -342,44 +438,37 @@ describe("BuildSourceServicesTab (w2/m614/t005)", () => {
     ).toHaveAttribute("href", "/services/srv-linked/settings");
   });
 
-  it("disables Link existing service button for viewers", async () => {
+  it("disables Link services button for viewers", async () => {
     capabilitiesState.canCreate = false;
     renderTab(<BuildSourceServicesTab />);
     expect(
-      await screen.findByRole("button", { name: "Link existing service" }),
+      await screen.findByRole("button", { name: "Link services" }),
     ).toBeDisabled();
   });
 
-  it("links an eligible service with required startCommand for native git build sources", async () => {
+  it("links an eligible service with its startCommand from the Link services modal", async () => {
     const user = userEvent.setup();
     renderTab(<BuildSourceServicesTab />);
 
     await user.click(
-      await screen.findByRole("button", { name: "Link existing service" }),
+      await screen.findByRole("button", { name: "Link services" }),
     );
-    await user.click(screen.getByRole("combobox", { name: "Service" }));
-    // Static sites and already-linked services are excluded; different-region service is marked.
-    expect(screen.queryByRole("option", { name: /docs-site/ })).toBeNull();
-    expect(screen.queryByRole("option", { name: /api-web/ })).toBeNull();
-    expect(
-      screen.getByRole("option", { name: /oregon-svc/ }),
-    ).toBeInTheDocument();
+    // Static sites, already-linked, and different-region services are excluded unsearched.
+    expect(screen.queryByText("docs-site")).toBeNull();
+    expect(screen.queryByText("oregon-svc")).toBeNull();
+    expect(screen.getByText("worker-eligible")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("option", { name: /worker-eligible/ }));
-    const startInput = screen.getByLabelText("Start Command");
-    expect(startInput).toHaveValue("npm run worker");
-    await user.clear(startInput);
-    const submit = screen.getByRole("button", { name: "Link service" });
-    expect(submit).toBeDisabled();
-
-    await user.type(startInput, "node dist/worker.js");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Select worker-eligible" }),
+    );
+    const submit = screen.getByRole("button", { name: "Link 1 service" });
     expect(submit).toBeEnabled();
     await user.click(submit);
 
     expect(linkMock).toHaveBeenCalledWith(
       "srv-eligible",
       "bds-git-1",
-      "node dist/worker.js",
+      "npm run worker",
       false,
     );
   });

@@ -938,6 +938,230 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Запущено {count} развёртывания",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
   },
+  "buildSources.linkServices": {
+    message: "Привязать сервисы",
+    description: "Button opening Render's multi-select Link services modal on the Build Source Services tab (w36/m838)",
+  },
+  "buildSources.linkCapReachedTooltip": {
+    message: "К одному источнику сборки можно привязать не более {max} сервисов.",
+    description: "Tooltip when a Build Source has reached Render's 150-linked-services limit",
+  },
+  "buildSources.linkServicesModalTitle": {
+    message: "Привязать сервисы",
+    description: "Heading of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesModalDescription": {
+    message: "Выберите сервисы для привязки к «{name}».",
+    description: "Description of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesLoadError": {
+    message: "Не удалось загрузить сервисы рабочего пространства.",
+    description: "Error alert when the Link services modal fails to load workspace services",
+  },
+  "buildSources.linkServicesSearchPlaceholder": {
+    message: "Поиск сервисов…",
+    description: "Search input placeholder in the Build Source Link services modal",
+  },
+  "buildSources.linkServicesClearSearch": {
+    message: "Очистить поиск",
+    description: "Accessible label for the button that clears the Link services search box",
+  },
+  "buildSources.linkTableSelectAll": {
+    message: "Выбрать все доступные сервисы",
+    description: "Accessible label for the header checkbox in the Link services table",
+  },
+  "buildSources.linkTableSelectService": {
+    message: "Выбрать {name}",
+    description: "Accessible label for a service row checkbox in the Link services table",
+  },
+  "buildSources.linkTableService": {
+    message: "Сервис",
+    description: "Service column header in the Link services modal table",
+  },
+  "buildSources.linkTableEnvironment": {
+    message: "Окружение",
+    description: "Environment column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeploy": {
+    message: "Авторазвёртывание",
+    description: "Auto-deploy column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOn": {
+    message: "Вкл",
+    description: "Auto-deploy enabled badge in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOff": {
+    message: "Выкл",
+    description: "Auto-deploy disabled badge in the Link services modal table",
+  },
+  "buildSources.linkServicesNoEligible": {
+    message: "Нет подходящих сервисов для привязки.",
+    description: "Empty state in the unsearched Link services modal when no eligible services exist",
+  },
+  "buildSources.linkServicesNoSearchResults": {
+    message: "Подходящих сервисов не найдено.",
+    description: "Empty state when search matches no services in the Link services modal",
+  },
+  "buildSources.linkNotSeeingService": {
+    message: "Не видите сервис? {summary}",
+    description: "Summary sentence below the unsearched Link services table counting ineligible service reasons",
+  },
+  "buildSources.ineligibleAlreadyLinkedThis": {
+    message: "Уже привязан к этому источнику сборки",
+    description: "Ineligibility reason when a service is already linked to the current Build Source",
+  },
+  "buildSources.ineligibleAlreadyLinkedOther": {
+    message: "Уже привязан к другому источнику сборки",
+    description: "Ineligibility reason when a service is already linked to another Build Source",
+  },
+  "buildSources.ineligibleDifferentProject": {
+    message: "Находится в другом проекте",
+    description: "Ineligibility reason when a service belongs to a different project than a project-scoped Build Source",
+  },
+  "buildSources.ineligibleNotInProject": {
+    message: "Не состоит ни в одном проекте",
+    description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
+  },
+  "buildSources.ineligibleDifferentRegion": {
+    message: "Находится в другом регионе",
+    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
+  },
+  "buildSources.ineligibleDifferentRuntime": {
+    message: "Использует другую среду выполнения, чем этот источник сборки",
+    description: "Ineligibility reason when a service's runtime is incompatible with the Build Source's runtime",
+  },
+  "buildSources.ineligibleNoStartCommand": {
+    message: "Нет команды запуска",
+    description: "Ineligibility reason when a service has no start command for a native Git Build Source",
+  },
+  "buildSources.ineligibleStaticSite": {
+    message: "Статические сайты нельзя привязать к источнику сборки",
+    description: "Ineligibility reason for static site services in the Link services modal",
+  },
+  "buildSources.ineligibleNoPermission": {
+    message: "У вас нет прав на изменение этого сервиса",
+    description: "Ineligibility reason when the caller lacks permission to modify a service (including non-Admins on a Protected Environment)",
+  },
+  "buildSources.linkProtectedEnvWarning": {
+    message: "Источники сборки находятся вне контроля защищённых окружений. Любой, у кого есть доступ к этому источнику, может повлиять на то, что разворачивается в {environments}.",
+    description: "Inline warning banner in Link services modal when one or more selected services belong to a Protected Environment",
+  },
+  "buildSources.linkFooterDeploy_one": {
+    message: "{count} сервис развернётся сразу",
+    description: "Footer status in Link services modal when 1 selected service will deploy immediately",
+  },
+  "buildSources.linkFooterDeploy_few": {
+    message: "{count} сервиса развернутся сразу",
+    description: "Footer status in Link services modal when a few selected services will deploy immediately",
+  },
+  "buildSources.linkFooterDeploy_many": {
+    message: "{count} сервисов развернутся сразу",
+    description: "Footer status in Link services modal when many selected services will deploy immediately",
+  },
+  "buildSources.linkFooterDeploy_other": {
+    message: "{count} сервисов развернутся сразу",
+    description: "Footer status in Link services modal when selected services will deploy immediately",
+  },
+  "buildSources.linkFooterDeployNone": {
+    message: "Ни один сервис не развернётся сразу",
+    description: "Footer status in Link services modal when no selected service will deploy immediately",
+  },
+  "buildSources.linkServicesSubmit_one": {
+    message: "Привязать {count} сервис",
+    description: "Submit button label in Link services modal when 1 service is selected",
+  },
+  "buildSources.linkServicesSubmit_few": {
+    message: "Привязать {count} сервиса",
+    description: "Submit button label in Link services modal when a few services are selected",
+  },
+  "buildSources.linkServicesSubmit_many": {
+    message: "Привязать {count} сервисов",
+    description: "Submit button label in Link services modal when many services are selected",
+  },
+  "buildSources.linkServicesSubmit_other": {
+    message: "Привязать {count} сервисов",
+    description: "Submit button label in Link services modal when services are selected",
+  },
+  "buildSources.linkBatchLinked_one": {
+    message: "Привязан {count} сервис",
+    description: "Toast title after batch-linking 1 service to a Build Source",
+  },
+  "buildSources.linkBatchLinked_few": {
+    message: "Привязаны {count} сервиса",
+    description: "Toast title after batch-linking a few services to a Build Source",
+  },
+  "buildSources.linkBatchLinked_many": {
+    message: "Привязано {count} сервисов",
+    description: "Toast title after batch-linking many services to a Build Source",
+  },
+  "buildSources.linkBatchLinked_other": {
+    message: "Привязано {count} сервисов",
+    description: "Toast title after batch-linking services to a Build Source",
+  },
+  "buildSources.linkBatchDeploying_one": {
+    message: "{count} разворачивается",
+    description: "Batch link summary clause when 1 linked service started deploying",
+  },
+  "buildSources.linkBatchDeploying_few": {
+    message: "{count} разворачиваются",
+    description: "Batch link summary clause when a few linked services started deploying",
+  },
+  "buildSources.linkBatchDeploying_many": {
+    message: "{count} разворачиваются",
+    description: "Batch link summary clause when many linked services started deploying",
+  },
+  "buildSources.linkBatchDeploying_other": {
+    message: "{count} разворачиваются",
+    description: "Batch link summary clause when linked services started deploying",
+  },
+  "buildSources.linkBatchAutoDeployOff_one": {
+    message: "{count} с выключенным авторазвёртыванием",
+    description: "Batch link summary clause when 1 linked service has auto-deploy disabled",
+  },
+  "buildSources.linkBatchAutoDeployOff_few": {
+    message: "{count} с выключенным авторазвёртыванием",
+    description: "Batch link summary clause when a few linked services have auto-deploy disabled",
+  },
+  "buildSources.linkBatchAutoDeployOff_many": {
+    message: "{count} с выключенным авторазвёртыванием",
+    description: "Batch link summary clause when many linked services have auto-deploy disabled",
+  },
+  "buildSources.linkBatchAutoDeployOff_other": {
+    message: "{count} с выключенным авторазвёртыванием",
+    description: "Batch link summary clause when linked services have auto-deploy disabled",
+  },
+  "buildSources.linkBatchSuspended_one": {
+    message: "{count} приостановлен",
+    description: "Batch link summary clause when 1 linked service is suspended",
+  },
+  "buildSources.linkBatchSuspended_few": {
+    message: "{count} приостановлены",
+    description: "Batch link summary clause when a few linked services are suspended",
+  },
+  "buildSources.linkBatchSuspended_many": {
+    message: "{count} приостановлено",
+    description: "Batch link summary clause when many linked services are suspended",
+  },
+  "buildSources.linkBatchSuspended_other": {
+    message: "{count} приостановлено",
+    description: "Batch link summary clause when linked services are suspended",
+  },
+  "buildSources.linkBatchFailedTitle_one": {
+    message: "Не удалось привязать {count} сервис",
+    description: "Inline error alert title when 1 service failed to link in a batch",
+  },
+  "buildSources.linkBatchFailedTitle_few": {
+    message: "Не удалось привязать {count} сервиса",
+    description: "Inline error alert title when a few services failed to link in a batch",
+  },
+  "buildSources.linkBatchFailedTitle_many": {
+    message: "Не удалось привязать {count} сервисов",
+    description: "Inline error alert title when many services failed to link in a batch",
+  },
+  "buildSources.linkBatchFailedTitle_other": {
+    message: "Не удалось привязать {count} сервисов",
+    description: "Inline error alert title when services failed to link in a batch",
+  },
 };
 
 export default ruBuildSources;

@@ -898,6 +898,202 @@ const esBuildSources: Record<string, TranslationEntry> = {
     message: "Se iniciaron {count} despliegues",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
   },
+  "buildSources.linkServices": {
+    message: "Vincular servicios",
+    description: "Button opening Render's multi-select Link services modal on the Build Source Services tab (w36/m838)",
+  },
+  "buildSources.linkCapReachedTooltip": {
+    message: "Una fuente de compilación puede tener como máximo {max} servicios vinculados.",
+    description: "Tooltip when a Build Source has reached Render's 150-linked-services limit",
+  },
+  "buildSources.linkServicesModalTitle": {
+    message: "Vincular servicios",
+    description: "Heading of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesModalDescription": {
+    message: 'Selecciona servicios para vincular a "{name}".',
+    description: "Description of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesLoadError": {
+    message: "No se pudieron cargar los servicios del espacio de trabajo.",
+    description: "Error alert when the Link services modal fails to load workspace services",
+  },
+  "buildSources.linkServicesSearchPlaceholder": {
+    message: "Buscar servicios…",
+    description: "Search input placeholder in the Build Source Link services modal",
+  },
+  "buildSources.linkServicesClearSearch": {
+    message: "Borrar búsqueda",
+    description: "Accessible label for the button that clears the Link services search box",
+  },
+  "buildSources.linkTableSelectAll": {
+    message: "Seleccionar todos los servicios elegibles",
+    description: "Accessible label for the header checkbox in the Link services table",
+  },
+  "buildSources.linkTableSelectService": {
+    message: "Seleccionar {name}",
+    description: "Accessible label for a service row checkbox in the Link services table",
+  },
+  "buildSources.linkTableService": {
+    message: "Servicio",
+    description: "Service column header in the Link services modal table",
+  },
+  "buildSources.linkTableEnvironment": {
+    message: "Entorno",
+    description: "Environment column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeploy": {
+    message: "Despliegue automático",
+    description: "Auto-deploy column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOn": {
+    message: "Activado",
+    description: "Auto-deploy enabled badge in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOff": {
+    message: "Desactivado",
+    description: "Auto-deploy disabled badge in the Link services modal table",
+  },
+  "buildSources.linkServicesNoEligible": {
+    message: "No hay servicios elegibles para vincular.",
+    description: "Empty state in the unsearched Link services modal when no eligible services exist",
+  },
+  "buildSources.linkServicesNoSearchResults": {
+    message: "No hay servicios que coincidan.",
+    description: "Empty state when search matches no services in the Link services modal",
+  },
+  "buildSources.linkNotSeeingService": {
+    message: "¿No ves un servicio? {summary}",
+    description: "Summary sentence below the unsearched Link services table counting ineligible service reasons",
+  },
+  "buildSources.ineligibleAlreadyLinkedThis": {
+    message: "Ya está vinculado a esta fuente de compilación",
+    description: "Ineligibility reason when a service is already linked to the current Build Source",
+  },
+  "buildSources.ineligibleAlreadyLinkedOther": {
+    message: "Ya está vinculado a otra fuente de compilación",
+    description: "Ineligibility reason when a service is already linked to another Build Source",
+  },
+  "buildSources.ineligibleDifferentProject": {
+    message: "Está en un proyecto diferente",
+    description: "Ineligibility reason when a service belongs to a different project than a project-scoped Build Source",
+  },
+  "buildSources.ineligibleNotInProject": {
+    message: "No está en ningún proyecto",
+    description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
+  },
+  "buildSources.ineligibleDifferentRegion": {
+    message: "Está en una región diferente",
+    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
+  },
+  "buildSources.ineligibleDifferentRuntime": {
+    message: "Usa un entorno de ejecución diferente al de esta fuente de compilación",
+    description: "Ineligibility reason when a service's runtime is incompatible with the Build Source's runtime",
+  },
+  "buildSources.ineligibleNoStartCommand": {
+    message: "No tiene comando de inicio",
+    description: "Ineligibility reason when a service has no start command for a native Git Build Source",
+  },
+  "buildSources.ineligibleStaticSite": {
+    message: "Los sitios estáticos no se pueden vincular a una fuente de compilación",
+    description: "Ineligibility reason for static site services in the Link services modal",
+  },
+  "buildSources.ineligibleNoPermission": {
+    message: "No tienes permiso para cambiar este servicio",
+    description: "Ineligibility reason when the caller lacks permission to modify a service (including non-Admins on a Protected Environment)",
+  },
+  "buildSources.linkProtectedEnvWarning": {
+    message: "Las fuentes de compilación están fuera de los controles de entorno protegido. Cualquier persona con acceso a esta fuente puede influir en lo que se despliega en {environments}.",
+    description: "Inline warning banner in Link services modal when one or more selected services belong to a Protected Environment",
+  },
+  "buildSources.linkFooterDeploy_one": {
+    message: "{count} servicio se desplegará de inmediato",
+    description: "Footer status in Link services modal when 1 selected service will deploy immediately",
+  },
+  "buildSources.linkFooterDeploy_many": {
+    message: "{count} servicios se desplegarán de inmediato",
+    description: "Footer status in Link services modal when many selected services will deploy immediately",
+  },
+  "buildSources.linkFooterDeploy_other": {
+    message: "{count} servicios se desplegarán de inmediato",
+    description: "Footer status in Link services modal when multiple selected services will deploy immediately",
+  },
+  "buildSources.linkFooterDeployNone": {
+    message: "Ningún servicio se desplegará de inmediato",
+    description: "Footer status in Link services modal when no selected service will deploy immediately",
+  },
+  "buildSources.linkServicesSubmit_one": {
+    message: "Vincular {count} servicio",
+    description: "Submit button label in Link services modal when 1 service is selected",
+  },
+  "buildSources.linkServicesSubmit_many": {
+    message: "Vincular {count} servicios",
+    description: "Submit button label in Link services modal when many services are selected",
+  },
+  "buildSources.linkServicesSubmit_other": {
+    message: "Vincular {count} servicios",
+    description: "Submit button label in Link services modal when multiple services are selected",
+  },
+  "buildSources.linkBatchLinked_one": {
+    message: "{count} servicio vinculado",
+    description: "Toast title after batch-linking 1 service to a Build Source",
+  },
+  "buildSources.linkBatchLinked_many": {
+    message: "{count} servicios vinculados",
+    description: "Toast title after batch-linking many services to a Build Source",
+  },
+  "buildSources.linkBatchLinked_other": {
+    message: "{count} servicios vinculados",
+    description: "Toast title after batch-linking multiple services to a Build Source",
+  },
+  "buildSources.linkBatchDeploying_one": {
+    message: "{count} desplegándose",
+    description: "Batch link summary clause when 1 linked service started deploying",
+  },
+  "buildSources.linkBatchDeploying_many": {
+    message: "{count} desplegándose",
+    description: "Batch link summary clause when many linked services started deploying",
+  },
+  "buildSources.linkBatchDeploying_other": {
+    message: "{count} desplegándose",
+    description: "Batch link summary clause when multiple linked services started deploying",
+  },
+  "buildSources.linkBatchAutoDeployOff_one": {
+    message: "{count} con despliegue automático desactivado",
+    description: "Batch link summary clause when 1 linked service has auto-deploy disabled",
+  },
+  "buildSources.linkBatchAutoDeployOff_many": {
+    message: "{count} con despliegue automático desactivado",
+    description: "Batch link summary clause when many linked services have auto-deploy disabled",
+  },
+  "buildSources.linkBatchAutoDeployOff_other": {
+    message: "{count} con despliegue automático desactivado",
+    description: "Batch link summary clause when multiple linked services have auto-deploy disabled",
+  },
+  "buildSources.linkBatchSuspended_one": {
+    message: "{count} suspendido",
+    description: "Batch link summary clause when 1 linked service is suspended",
+  },
+  "buildSources.linkBatchSuspended_many": {
+    message: "{count} suspendidos",
+    description: "Batch link summary clause when many linked services are suspended",
+  },
+  "buildSources.linkBatchSuspended_other": {
+    message: "{count} suspendidos",
+    description: "Batch link summary clause when multiple linked services are suspended",
+  },
+  "buildSources.linkBatchFailedTitle_one": {
+    message: "No se pudo vincular {count} servicio",
+    description: "Inline error alert title when 1 service failed to link in a batch",
+  },
+  "buildSources.linkBatchFailedTitle_many": {
+    message: "No se pudieron vincular {count} servicios",
+    description: "Inline error alert title when many services failed to link in a batch",
+  },
+  "buildSources.linkBatchFailedTitle_other": {
+    message: "No se pudieron vincular {count} servicios",
+    description: "Inline error alert title when multiple services failed to link in a batch",
+  },
 };
 
 export default esBuildSources;

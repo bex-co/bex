@@ -225,3 +225,39 @@ query LinkedServiceRunningBuild($serviceId: String!) {
     buildId
   }
 }
+
+# Render's LinkableServices read (w36/m838): every workspace service with the
+# fields needed to classify Build Source link eligibility, plus workspace
+# projects and environments (including protectedStatus) for project scope,
+# environment labels, and Protected Environment warnings.
+query LinkableServices($ownerId: String!) {
+  services(ownerId: $ownerId) {
+    id
+    name
+    displayName
+    type
+    region
+    runtime
+    builder
+    startCommand
+    command
+    autoDeploy
+    autoDeployTrigger
+    suspended
+    suspenders
+    buildSourceId
+    projectId
+    environmentId
+  }
+  projects(ownerId: $ownerId) {
+    id
+    name
+  }
+  workspaceEnvironments(ownerId: $ownerId) {
+    id
+    projectId
+    name
+    protectedStatus
+    serviceIds
+  }
+}

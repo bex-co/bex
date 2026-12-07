@@ -815,6 +815,146 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "{count} 件のデプロイを開始しました",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
   },
+  "buildSources.linkServices": {
+    message: "サービスをリンク",
+    description: "Button opening Render's multi-select Link services modal on the Build Source Services tab (w36/m838)",
+  },
+  "buildSources.linkCapReachedTooltip": {
+    message: "ビルドソースにリンクできるサービスは最大 {max} 件です。",
+    description: "Tooltip when a Build Source has reached Render's 150-linked-services limit",
+  },
+  "buildSources.linkServicesModalTitle": {
+    message: "サービスをリンク",
+    description: "Heading of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesModalDescription": {
+    message: "「{name}」にリンクするサービスを選択してください。",
+    description: "Description of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesLoadError": {
+    message: "ワークスペースのサービスを読み込めませんでした。",
+    description: "Error alert when the Link services modal fails to load workspace services",
+  },
+  "buildSources.linkServicesSearchPlaceholder": {
+    message: "サービスを検索…",
+    description: "Search input placeholder in the Build Source Link services modal",
+  },
+  "buildSources.linkServicesClearSearch": {
+    message: "検索をクリア",
+    description: "Accessible label for the button that clears the Link services search box",
+  },
+  "buildSources.linkTableSelectAll": {
+    message: "対象サービスをすべて選択",
+    description: "Accessible label for the header checkbox in the Link services table",
+  },
+  "buildSources.linkTableSelectService": {
+    message: "{name} を選択",
+    description: "Accessible label for a service row checkbox in the Link services table",
+  },
+  "buildSources.linkTableService": {
+    message: "サービス",
+    description: "Service column header in the Link services modal table",
+  },
+  "buildSources.linkTableEnvironment": {
+    message: "環境",
+    description: "Environment column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeploy": {
+    message: "自動デプロイ",
+    description: "Auto-deploy column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOn": {
+    message: "オン",
+    description: "Auto-deploy enabled badge in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOff": {
+    message: "オフ",
+    description: "Auto-deploy disabled badge in the Link services modal table",
+  },
+  "buildSources.linkServicesNoEligible": {
+    message: "リンク可能なサービスがありません。",
+    description: "Empty state in the unsearched Link services modal when no eligible services exist",
+  },
+  "buildSources.linkServicesNoSearchResults": {
+    message: "一致するサービスがありません。",
+    description: "Empty state when search matches no services in the Link services modal",
+  },
+  "buildSources.linkNotSeeingService": {
+    message: "サービスが表示されませんか？ {summary}",
+    description: "Summary sentence below the unsearched Link services table counting ineligible service reasons",
+  },
+  "buildSources.ineligibleAlreadyLinkedThis": {
+    message: "このビルドソースにリンク済み",
+    description: "Ineligibility reason when a service is already linked to the current Build Source",
+  },
+  "buildSources.ineligibleAlreadyLinkedOther": {
+    message: "別のビルドソースにリンク済み",
+    description: "Ineligibility reason when a service is already linked to another Build Source",
+  },
+  "buildSources.ineligibleDifferentProject": {
+    message: "別のプロジェクトに所属",
+    description: "Ineligibility reason when a service belongs to a different project than a project-scoped Build Source",
+  },
+  "buildSources.ineligibleNotInProject": {
+    message: "プロジェクトに未所属",
+    description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
+  },
+  "buildSources.ineligibleDifferentRegion": {
+    message: "別のリージョンにあります",
+    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
+  },
+  "buildSources.ineligibleDifferentRuntime": {
+    message: "このビルドソースとは異なるランタイムを使用",
+    description: "Ineligibility reason when a service's runtime is incompatible with the Build Source's runtime",
+  },
+  "buildSources.ineligibleNoStartCommand": {
+    message: "起動コマンドがありません",
+    description: "Ineligibility reason when a service has no start command for a native Git Build Source",
+  },
+  "buildSources.ineligibleStaticSite": {
+    message: "静的サイトはビルドソースにリンクできません",
+    description: "Ineligibility reason for static site services in the Link services modal",
+  },
+  "buildSources.ineligibleNoPermission": {
+    message: "このサービスを変更する権限がありません",
+    description: "Ineligibility reason when the caller lacks permission to modify a service (including non-Admins on a Protected Environment)",
+  },
+  "buildSources.linkProtectedEnvWarning": {
+    message: "ビルドソースは保護された環境の制御外にあります。このソースにアクセスできる人は {environments} にデプロイされる内容に影響を与えられます。",
+    description: "Inline warning banner in Link services modal when one or more selected services belong to a Protected Environment",
+  },
+  "buildSources.linkFooterDeploy_other": {
+    message: "{count} 件のサービスがすぐにデプロイされます",
+    description: "Footer status in Link services modal when selected services will deploy immediately",
+  },
+  "buildSources.linkFooterDeployNone": {
+    message: "すぐにデプロイされるサービスはありません",
+    description: "Footer status in Link services modal when no selected service will deploy immediately",
+  },
+  "buildSources.linkServicesSubmit_other": {
+    message: "{count} 件のサービスをリンク",
+    description: "Submit button label in Link services modal when services are selected",
+  },
+  "buildSources.linkBatchLinked_other": {
+    message: "{count} 件のサービスをリンクしました",
+    description: "Toast title after batch-linking services to a Build Source",
+  },
+  "buildSources.linkBatchDeploying_other": {
+    message: "{count} 件デプロイ中",
+    description: "Batch link summary clause when linked services started deploying",
+  },
+  "buildSources.linkBatchAutoDeployOff_other": {
+    message: "{count} 件は自動デプロイがオフ",
+    description: "Batch link summary clause when linked services have auto-deploy disabled",
+  },
+  "buildSources.linkBatchSuspended_other": {
+    message: "{count} 件は一時停止中",
+    description: "Batch link summary clause when linked services are suspended",
+  },
+  "buildSources.linkBatchFailedTitle_other": {
+    message: "{count} 件のサービスをリンクできませんでした",
+    description: "Inline error alert title when services failed to link in a batch",
+  },
 };
 
 export default jaBuildSources;

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
 import { toast } from "sonner";
@@ -12,7 +12,7 @@ import {
 
 export type SourceMutationResult =
   | { ok: true; deployId: string | null }
-  | { ok: false };
+  | { ok: false; error?: string };
 
 /**
  * Shared mutation runner for Settings → Update Source (w4/m593): executes a
@@ -31,6 +31,8 @@ export function useSourceMutation<
   extractDeployId: (data: TData | null | undefined) => string | null,
   options?: {
     withConfirm?: boolean;
+    /** Suppress per-call success/error toasts (used for batch linking, w36/m838). */
+    silent?: boolean;
   },
 ): {
   run: (...args: TArgs) => Promise<SourceMutationResult>;
@@ -39,16 +41,21 @@ export function useSourceMutation<
 } {
   const { t } = useTranslations();
   const [mutate] = useMutation(document);
+  const inFlightRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const askForConfirmation = useAskForProtectedConfirmation();
   const withConfirm = options?.withConfirm ?? true;
+  const silent = options?.silent ?? false;
 
   const run = useCallback(
     async (...args: TArgs): Promise<SourceMutationResult> => {
       const variables = toVariables(...args);
+      inFlightRef.current += 1;
       setBusy(true);
-      setLastError(null);
+      if (!silent) {
+        setLastError(null);
+      }
       try {
         const res = withConfirm
           ? await withProtectedRetry(askForConfirmation, (confirm) =>
@@ -56,27 +63,33 @@ export function useSourceMutation<
             )
           : await mutate({ variables });
         const deployId = extractDeployId(res.data);
-        toast.success(
-          t(
-            deployId
-              ? "services.sourceUpdateDeploying"
-              : "services.sourceUpdateSuccess",
-          ),
-        );
+        if (!silent) {
+          toast.success(
+            t(
+              deployId
+                ? "services.sourceUpdateDeploying"
+                : "services.sourceUpdateSuccess",
+            ),
+          );
+        }
         return { ok: true, deployId };
       } catch (err) {
         if (err instanceof ProtectedConfirmationDismissed) return { ok: false };
         const fallback = t("services.sourceUpdateError");
-        setLastError(mutationErrorMessage(err, fallback));
-        toast.error(mutationErrorMessage(err, fallback));
-        return { ok: false };
+        const message = mutationErrorMessage(err, fallback);
+        if (!silent) {
+          setLastError(message);
+          toast.error(mutationErrorMessage(err, fallback));
+        }
+        return { ok: false, error: message };
       } finally {
-        setBusy(false);
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+        setBusy(inFlightRef.current > 0);
       }
     },
     // toVariables and extractDeployId are fixed call-site definitions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mutate, t, askForConfirmation, withConfirm],
+    [mutate, t, askForConfirmation, withConfirm, silent],
   );
 
   return { run, busy, lastError };

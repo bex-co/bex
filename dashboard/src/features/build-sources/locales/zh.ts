@@ -807,6 +807,146 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "已开始 {count} 个部署",
     description: "Rebuild and deploy dialog (w3/177, Render's Rebuild and deploy): toast after every selected service's deploy started, counting them",
   },
+  "buildSources.linkServices": {
+    message: "关联服务",
+    description: "Button opening Render's multi-select Link services modal on the Build Source Services tab (w36/m838)",
+  },
+  "buildSources.linkCapReachedTooltip": {
+    message: "一个构建源最多可关联 {max} 个服务。",
+    description: "Tooltip when a Build Source has reached Render's 150-linked-services limit",
+  },
+  "buildSources.linkServicesModalTitle": {
+    message: "关联服务",
+    description: "Heading of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesModalDescription": {
+    message: "选择要关联到“{name}”的服务。",
+    description: "Description of the Build Source Link services modal",
+  },
+  "buildSources.linkServicesLoadError": {
+    message: "无法加载工作区服务。",
+    description: "Error alert when the Link services modal fails to load workspace services",
+  },
+  "buildSources.linkServicesSearchPlaceholder": {
+    message: "搜索服务…",
+    description: "Search input placeholder in the Build Source Link services modal",
+  },
+  "buildSources.linkServicesClearSearch": {
+    message: "清除搜索",
+    description: "Accessible label for the button that clears the Link services search box",
+  },
+  "buildSources.linkTableSelectAll": {
+    message: "全选符合条件的服务",
+    description: "Accessible label for the header checkbox in the Link services table",
+  },
+  "buildSources.linkTableSelectService": {
+    message: "选择 {name}",
+    description: "Accessible label for a service row checkbox in the Link services table",
+  },
+  "buildSources.linkTableService": {
+    message: "服务",
+    description: "Service column header in the Link services modal table",
+  },
+  "buildSources.linkTableEnvironment": {
+    message: "环境",
+    description: "Environment column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeploy": {
+    message: "自动部署",
+    description: "Auto-deploy column header in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOn": {
+    message: "开启",
+    description: "Auto-deploy enabled badge in the Link services modal table",
+  },
+  "buildSources.linkTableAutoDeployOff": {
+    message: "关闭",
+    description: "Auto-deploy disabled badge in the Link services modal table",
+  },
+  "buildSources.linkServicesNoEligible": {
+    message: "没有可关联的服务。",
+    description: "Empty state in the unsearched Link services modal when no eligible services exist",
+  },
+  "buildSources.linkServicesNoSearchResults": {
+    message: "没有匹配的服务。",
+    description: "Empty state when search matches no services in the Link services modal",
+  },
+  "buildSources.linkNotSeeingService": {
+    message: "没有看到某个服务？{summary}",
+    description: "Summary sentence below the unsearched Link services table counting ineligible service reasons",
+  },
+  "buildSources.ineligibleAlreadyLinkedThis": {
+    message: "已关联到此构建源",
+    description: "Ineligibility reason when a service is already linked to the current Build Source",
+  },
+  "buildSources.ineligibleAlreadyLinkedOther": {
+    message: "已关联到其他构建源",
+    description: "Ineligibility reason when a service is already linked to another Build Source",
+  },
+  "buildSources.ineligibleDifferentProject": {
+    message: "位于其他项目中",
+    description: "Ineligibility reason when a service belongs to a different project than a project-scoped Build Source",
+  },
+  "buildSources.ineligibleNotInProject": {
+    message: "不在任何项目中",
+    description: "Ineligibility reason when a service is not in any project while the Build Source is project-scoped",
+  },
+  "buildSources.ineligibleDifferentRegion": {
+    message: "位于不同区域",
+    description: "Ineligibility reason when a service is in a different region than a Git Build Source",
+  },
+  "buildSources.ineligibleDifferentRuntime": {
+    message: "使用的运行时与此构建源不同",
+    description: "Ineligibility reason when a service's runtime is incompatible with the Build Source's runtime",
+  },
+  "buildSources.ineligibleNoStartCommand": {
+    message: "没有启动命令",
+    description: "Ineligibility reason when a service has no start command for a native Git Build Source",
+  },
+  "buildSources.ineligibleStaticSite": {
+    message: "静态站点无法关联到构建源",
+    description: "Ineligibility reason for static site services in the Link services modal",
+  },
+  "buildSources.ineligibleNoPermission": {
+    message: "你没有权限更改此服务",
+    description: "Ineligibility reason when the caller lacks permission to modify a service (including non-Admins on a Protected Environment)",
+  },
+  "buildSources.linkProtectedEnvWarning": {
+    message: "构建源不受受保护环境控制约束。任何有权访问此构建源的成员都可以影响 {environments} 中的部署内容。",
+    description: "Inline warning banner in Link services modal when one or more selected services belong to a Protected Environment",
+  },
+  "buildSources.linkFooterDeploy_other": {
+    message: "{count} 个服务将立即部署",
+    description: "Footer status in Link services modal when selected services will deploy immediately",
+  },
+  "buildSources.linkFooterDeployNone": {
+    message: "没有服务会立即部署",
+    description: "Footer status in Link services modal when no selected service will deploy immediately",
+  },
+  "buildSources.linkServicesSubmit_other": {
+    message: "关联 {count} 个服务",
+    description: "Submit button label in Link services modal when services are selected",
+  },
+  "buildSources.linkBatchLinked_other": {
+    message: "已关联 {count} 个服务",
+    description: "Toast title after batch-linking services to a Build Source",
+  },
+  "buildSources.linkBatchDeploying_other": {
+    message: "{count} 个正在部署",
+    description: "Batch link summary clause when linked services started deploying",
+  },
+  "buildSources.linkBatchAutoDeployOff_other": {
+    message: "{count} 个未开启自动部署",
+    description: "Batch link summary clause when linked services have auto-deploy disabled",
+  },
+  "buildSources.linkBatchSuspended_other": {
+    message: "{count} 个已暂停",
+    description: "Batch link summary clause when linked services are suspended",
+  },
+  "buildSources.linkBatchFailedTitle_other": {
+    message: "{count} 个服务未能关联",
+    description: "Inline error alert title when services failed to link in a batch",
+  },
 };
 
 export default zhBuildSources;

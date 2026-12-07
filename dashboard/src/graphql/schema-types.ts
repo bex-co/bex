@@ -1622,6 +1622,7 @@ export type CustomDomain = {
   edgeAddresses: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   id: Maybe<Scalars['String']['output']>;
   name: Maybe<Scalars['String']['output']>;
+  publicSuffix: Maybe<Scalars['String']['output']>;
   redirectForName: Maybe<Scalars['String']['output']>;
   server: Maybe<CustomDomainServer>;
   serverStatus: Maybe<Scalars['String']['output']>;

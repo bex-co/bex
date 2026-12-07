@@ -1,19 +1,19 @@
 # w36 · m838 — Dashboard Build Source Services tab: multi-select `Link services` modal with eligibility reasons, Protected Environment warning, 150-service cap, and auto-deploy on link
 
-**Worker:** worker36 **Goal:** Promote `w3-routine/200` and upgrade the Build Source Services tab from a single-service dropdown (`deploy: false`) to Render's searchable multi-select **Link services** modal with per-service eligibility classification, Protected Environment warning banner, 150-linked-services cap, and auto-deploy-on-link batch orchestration, closing the last three `partial` Build Sources operations in `docs/render-artifacts/dashboard-operations.md`. **Status:** todo
+**Worker:** worker36 **Goal:** Promote `w3-routine/200` and upgrade the Build Source Services tab from a single-service dropdown (`deploy: false`) to Render's searchable multi-select **Link services** modal with per-service eligibility classification, Protected Environment warning banner, 150-linked-services cap, and auto-deploy-on-link batch orchestration, closing the last three `partial` Build Sources operations in `docs/render-artifacts/dashboard-operations.md`. **Status:** done
 
 ## Tasks (in order)
 
-| id   | title                                                                                                                                             | est   | depends_on |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ---------- |
-| t001 | Enforce Render's 150-linked-services cap per Build Source in backend link paths and expose required GraphQL eligibility fields                    | 45m   | —          |
-| t002 | Implement client eligibility classifier and searchable multi-select `LinkServicesModal` (`Service`, `Environment`, `Auto-deploy`) with 150-cap UI | 1h15m | t001       |
-| t003 | Wire Protected Environment warning banner, footer deploy count, and Render's batch auto-deploy-on-link orchestration                              | 1h    | t002       |
-| t004 | Add 8-locale translations, `build-source-services-tab.test.tsx` coverage, and flip `dashboard-operations.md` rows to `matched`                    | 45m   | t003       |
-| t005 | Render parity                                                                                                                                     | 25m   | t004       |
-| t006 | Simplify                                                                                                                                          | 20m   | t005       |
-| t007 | Test coverage                                                                                                                                     | 35m   | t005, t006 |
-| t008 | Closeout                                                                                                                                          | 15m   | t007       |
+| id   | title                                                                                                                                                        | est   | depends_on |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | ---------- |
+| t001 | Enforce Render's 150-linked-services cap per Build Source in backend link paths and expose required GraphQL eligibility fields — **DONE**                    | 45m   | —          |
+| t002 | Implement client eligibility classifier and searchable multi-select `LinkServicesModal` (`Service`, `Environment`, `Auto-deploy`) with 150-cap UI — **DONE** | 1h15m | t001       |
+| t003 | Wire Protected Environment warning banner, footer deploy count, and Render's batch auto-deploy-on-link orchestration — **DONE**                              | 1h    | t002       |
+| t004 | Add 8-locale translations, `build-source-services-tab.test.tsx` coverage, and flip `dashboard-operations.md` rows to `matched` — **DONE**                    | 45m   | t003       |
+| t005 | Render parity — **DONE**                                                                                                                                     | 25m   | t004       |
+| t006 | Simplify — **DONE**                                                                                                                                          | 20m   | t005       |
+| t007 | Test coverage — **DONE**                                                                                                                                     | 35m   | t005, t006 |
+| t008 | Closeout — **DONE**                                                                                                                                          | 15m   | t007       |
 
 ## Definition of done
 
@@ -26,7 +26,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** Promotes [`w3-routine/200`](../../w3-routine/done/200.md) (captured from Render's `index-C1TLYQNg.js` bundle, 2026-12-06); closes the last three `partial` Build Sources rows in [docs/render-artifacts/dashboard-operations.md](../../../docs/render-artifacts/dashboard-operations.md) and [docs/ADR018/services-lifecycle.md](../../../docs/ADR018/services-lifecycle.md).
+- **Source:** Promotes [`w3-routine/200`](../../../w3-routine/done/200.md) (captured from Render's `index-C1TLYQNg.js` bundle, 2026-12-06); closes the last three `partial` Build Sources rows in [docs/render-artifacts/dashboard-operations.md](../../../../docs/render-artifacts/dashboard-operations.md) and [docs/ADR018/services-lifecycle.md](../../../../docs/ADR018/services-lifecycle.md).
 - **Goal linkage:** Render parity first (`docs/ADR008-vision.md#render-parity-first`) and dashboard UX parity.
 - **Expected outcome:** Users migrating multiple services onto a shared Build Source can search, see exact eligibility reasons and Protected Environment warnings, and batch-link + deploy in one Render-parity flow.
 - **Why now:** Render shipped these three operations in its 2026-12-03 bundle; they are the only remaining `partial` Build Sources entries in `dashboard-operations.md`.
