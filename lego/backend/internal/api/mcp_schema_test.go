@@ -253,3 +253,85 @@ func assertApproveBlueprintManualEnvVarsSchema(t *testing.T, raw []byte) {
 		t.Errorf("approve_blueprint.manualEnvVars.items.properties.serviceType.enum = %v, want %v", m.Items.Properties.ServiceType.Enum, wantEnum)
 	}
 }
+
+// TestMCPSchemasHaveNoUntypedInputProperties guards w34-routine/546 (w36/m836):
+// every input property advertised by every MCP tool on /mcp and
+// /mcp/cloud-agents must declare a JSON Schema type constraint (type, anyOf,
+// oneOf, allOf, enum, const, or $ref), and trigger_build_source_build.clearCache
+// must declare ["boolean", "string"] matching trigger_deploy.
+func TestMCPSchemasHaveNoUntypedInputProperties(t *testing.T) {
+	srv := fullyWiredServer()
+	cloudAgents, err := toolsetSession(t, srv, ToolsetCloudAgents).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list cloud-agents tools: %v", err)
+	}
+	sawTriggerBuild := false
+	for endpoint, tools := range map[string][]*mcp.Tool{
+		"/mcp":              listBexTools(t, srv).Tools,
+		"/mcp/cloud-agents": cloudAgents.Tools,
+	} {
+		for _, tool := range tools {
+			raw, err := json.Marshal(tool.InputSchema)
+			if err != nil {
+				t.Fatalf("%s %s: marshal: %v", endpoint, tool.Name, err)
+			}
+			var tree any
+			if err := json.Unmarshal(raw, &tree); err != nil {
+				t.Fatalf("%s %s: parse: %v", endpoint, tool.Name, err)
+			}
+			for _, hit := range untypedSchemaProps(tree, "") {
+				t.Errorf("%s %s: input schema property %s has no JSON Schema type constraint", endpoint, tool.Name, hit)
+			}
+			if endpoint == "/mcp" && tool.Name == "trigger_build_source_build" {
+				sawTriggerBuild = true
+				root, _ := tree.(map[string]any)
+				props, _ := root["properties"].(map[string]any)
+				cc, _ := props["clearCache"].(map[string]any)
+				types, _ := cc["type"].([]any)
+				if len(types) != 2 || types[0] != "boolean" || types[1] != "string" {
+					t.Errorf("trigger_build_source_build.clearCache.type = %#v, want [\"boolean\", \"string\"]", cc["type"])
+				}
+			}
+		}
+	}
+	if !sawTriggerBuild {
+		t.Fatal("trigger_build_source_build was not found on /mcp")
+	}
+}
+
+func untypedSchemaProps(node any, path string) []string {
+	m, ok := node.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var found []string
+	if props, ok := m["properties"].(map[string]any); ok {
+		for name, child := range props {
+			childPath := path + "/properties/" + name
+			if cm, ok := child.(map[string]any); ok {
+				if !hasSchemaTypeConstraint(cm) {
+					found = append(found, childPath)
+				}
+			}
+			found = append(found, untypedSchemaProps(child, childPath)...)
+		}
+	}
+	if items, ok := m["items"]; ok {
+		found = append(found, untypedSchemaProps(items, path+"/items")...)
+	}
+	if defs, ok := m["$defs"].(map[string]any); ok {
+		for name, child := range defs {
+			found = append(found, untypedSchemaProps(child, path+"/$defs/"+name)...)
+		}
+	}
+	return found
+}
+
+func hasSchemaTypeConstraint(m map[string]any) bool {
+	for _, key := range []string{"type", "anyOf", "oneOf", "allOf", "enum", "const", "$ref"} {
+		if _, ok := m[key]; ok {
+			return true
+		}
+	}
+	return false
+}

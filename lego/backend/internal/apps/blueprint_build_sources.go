@@ -19,6 +19,7 @@ package apps
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -357,13 +358,16 @@ func (s *Service) applyStackBuildSource(ctx context.Context, b parsedBuildSource
 	// move, like a service's do.
 	req.initialEnvGroups = withoutMovingGroups(b.svc.groupLinks, moving)
 	if current == nil {
-		id, err := s.createBuildSourceCarrier(ctx, req, b.name, projectID)
+		id, created, err := s.createBuildSourceCarrier(ctx, req, b.name, projectID)
 		if err != nil {
 			return nil, err
 		}
 		_, carrier, err := s.buildSourceApp(ctx, core.RelCanView, id)
 		if err != nil {
-			return nil, err
+			if !errors.Is(err, core.ErrNotFound) || created == nil {
+				return nil, err
+			}
+			carrier = created
 		}
 		verbCtx, ref := stackServiceTarget(core.WithBuildSources(ctx), carrier)
 		for _, g := range b.svc.groupLinks {

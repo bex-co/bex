@@ -58,7 +58,6 @@ var appEnumerationsThatMayIncludeBuildSources = map[string]string{
 	"apps/workspace_snapshot.go:workspaceSnapshot.allApps":      "the one listing that apps (services) and buildSources (carriers) each filter",
 	"apps/checks_pass.go:serveCheckSuite":                       "a carrier opens no checked deploy",
 	"apps/checks_worker.go:tick":                                "a carrier opens no checked deploy",
-	"apps/nameavailable.go:tenantNames":                         "carrier names are bds- ids, never a service's",
 	"billing/enforcement.go:Enforce":                            "an unpaid workspace's build sources stop too",
 	"apps/build_minutes.go:List":                                "a carrier builds, so it stops when the workspace is out of build minutes",
 	"apps/build_minutes.go:buildMinutesStopForTenant":           "a carrier builds, so its stop mark stops a newborn service too",

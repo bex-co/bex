@@ -175,15 +175,11 @@ func (s *Service) buildSourceGQLQueryFields() graphql.Fields {
 				"updatedAfter":  gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				limit, err := gqlutil.PageLimitOrDefault(p.Args)
-				if err != nil {
-					return nil, err
-				}
-				f, err := parseBuildSourceFilter(gqlutil.StringList(p.Args["name"]), func(k string) string { return gqlutil.Str(p.Args, k) })
-				if err != nil {
-					return nil, err
-				}
-				return s.listBuildSourcesPage(p.Context, gqlutil.Str(p.Args, "ownerId"), f, gqlutil.Str(p.Args, "cursor"), limit)
+				return s.listBuildSourcesPageRaw(p.Context, gqlutil.Str(p.Args, "ownerId"),
+					gqlutil.StringList(p.Args["name"]),
+					func(k string) string { return gqlutil.Str(p.Args, k) },
+					gqlutil.Str(p.Args, "cursor"),
+					func() (int, error) { return gqlutil.PageLimitOrDefault(p.Args) })
 			},
 		},
 		"buildSource": gqlutil.IDVerb(buildSourceGQLType, s.GetBuildSource),
@@ -191,13 +187,6 @@ func (s *Service) buildSourceGQLQueryFields() graphql.Fields {
 }
 
 func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
-	source := func(p graphql.ResolveParams) (git *BuildSourceGit, image *BuildSourceImage, err error) {
-		if git, err = gqlDecodeArg[*BuildSourceGit](p.Args, "git"); err != nil {
-			return nil, nil, err
-		}
-		image, err = gqlDecodeArg[*BuildSourceImage](p.Args, "image")
-		return git, image, err
-	}
 	return graphql.Fields{
 		"createBuildSource": &graphql.Field{
 			Type: buildSourceGQLType,
@@ -213,7 +202,11 @@ func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
 				"envGroupIds": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				git, image, err := source(p)
+				git, err := gqlDecodeArg[*BuildSourceGit](p.Args, "git")
+				if err != nil {
+					return nil, err
+				}
+				image, err := gqlDecodeArg[*BuildSourceImage](p.Args, "image")
 				if err != nil {
 					return nil, err
 				}
@@ -249,7 +242,11 @@ func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
 				"image": gqlutil.Arg(buildSourceImageInputType),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				git, image, err := source(p)
+				git, err := gqlDecodeArg[*BuildSourceGitPatch](p.Args, "git")
+				if err != nil {
+					return nil, err
+				}
+				image, err := gqlDecodeArg[*BuildSourceImage](p.Args, "image")
 				if err != nil {
 					return nil, err
 				}
@@ -340,10 +337,10 @@ type buildSourceIDArgs struct {
 }
 
 type updateBuildSourceArgs struct {
-	BuildSourceID string            `json:"buildSourceId" jsonschema:"the build source id (bds-…)"`
-	Name          *string           `json:"name,omitempty" jsonschema:"a new name"`
-	Git           *BuildSourceGit   `json:"git,omitempty" jsonschema:"git settings to change (a git source only)"`
-	Image         *BuildSourceImage `json:"image,omitempty" jsonschema:"image settings to change (an image source only)"`
+	BuildSourceID string               `json:"buildSourceId" jsonschema:"the build source id (bds-…)"`
+	Name          *string              `json:"name,omitempty" jsonschema:"a new name"`
+	Git           *BuildSourceGitPatch `json:"git,omitempty" jsonschema:"git settings to change or switch an image source to git (git.region is honored only on an image->git switch)"`
+	Image         *BuildSourceImage    `json:"image,omitempty" jsonschema:"image settings to change or switch a git source to an image"`
 }
 
 type linkBuildSourceArgs struct {
@@ -366,18 +363,13 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildSourcesArgs) (*mcp.CallToolResult, listBuildSourcesResult, error) {
-		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
-		if err != nil {
-			return nil, listBuildSourcesResult{}, err
-		}
-		f, err := parseBuildSourceFilter(in.Name, func(k string) string {
-			return map[string]string{"projectId": in.ProjectID, "createdBefore": in.CreatedBefore, "createdAfter": in.CreatedAfter,
-				"updatedBefore": in.UpdatedBefore, "updatedAfter": in.UpdatedAfter}[k]
-		})
-		if err != nil {
-			return nil, listBuildSourcesResult{}, err
-		}
-		page, err := s.listBuildSourcesPage(ctx, in.OwnerID, f, in.Cursor, limit)
+		page, err := s.listBuildSourcesPageRaw(ctx, in.OwnerID, in.Name,
+			func(k string) string {
+				return map[string]string{"projectId": in.ProjectID, "createdBefore": in.CreatedBefore, "createdAfter": in.CreatedAfter,
+					"updatedBefore": in.UpdatedBefore, "updatedAfter": in.UpdatedAfter}[k]
+			},
+			in.Cursor,
+			func() (int, error) { return core.ValidatePageLimitOrDefault(in.Limit) })
 		return nil, listBuildSourcesResult{BuildSources: toBuildSourceList(page)}, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

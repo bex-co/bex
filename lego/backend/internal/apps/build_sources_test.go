@@ -138,6 +138,8 @@ func newBuildSourceService(t *testing.T, apps ...*appv1alpha1.App) (*Service, *b
 	return svc, st, ctx
 }
 
+func strPtr(s string) *string { return &s }
+
 var monorepoSource = CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Mono", Git: &BuildSourceGit{
 	RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "node", BuildCommand: "npm ci && npm run build",
 }}
@@ -183,7 +185,7 @@ func TestBuildSourceLifecycle(t *testing.T) {
 	before := crs.Items[0]
 	renamed, branch := "Monorepo", "release"
 	updated, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{Name: &renamed,
-		Git: &BuildSourceGit{Branch: branch, BuildCommand: "make", DockerfilePath: "./web/Dockerfile"}})
+		Git: &BuildSourceGitPatch{Branch: &branch, BuildCommand: strPtr("make"), DockerfilePath: strPtr("./web/Dockerfile")}})
 	if err != nil || updated.Name != renamed || updated.Git.Branch != branch || updated.Git.BuildCommand != "make" {
 		t.Fatalf("update = %+v (git %+v) err=%v", updated, updated.Git, err)
 	}
@@ -198,7 +200,7 @@ func TestBuildSourceLifecycle(t *testing.T) {
 		t.Fatalf("edit rolled out: restartedAt %q→%q, pending source %q", before.Spec.RestartedAt, after.Spec.RestartedAt,
 			after.Annotations[appv1alpha1.AnnotationPendingSourceGeneration])
 	}
-	if _, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{Git: &BuildSourceGit{Runtime: "static"}}); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{Git: &BuildSourceGitPatch{Runtime: strPtr("static")}}); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("bad runtime patch: err = %v, want bad request", err)
 	}
 	if again, _ := svc.GetBuildSource(ctx, created.ID); again.Git.Runtime != "node" {
@@ -574,10 +576,10 @@ func TestBuildSourceUpdateJudgesAndStoresDockerPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for field, git := range map[string]BuildSourceGit{
-		"git.dockerContext":  {DockerContext: "../x"},
-		"git.dockerfilePath": {DockerfilePath: "../Dockerfile"},
-		"git.rootDir":        {RootDir: "../x"},
+	for field, git := range map[string]BuildSourceGitPatch{
+		"git.dockerContext":  {DockerContext: strPtr("../x")},
+		"git.dockerfilePath": {DockerfilePath: strPtr("../Dockerfile")},
+		"git.rootDir":        {RootDir: strPtr("../x")},
 	} {
 		if _, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{Git: &git}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), field) {
 			t.Errorf("%s outside the repository: err = %v, want a bad request naming it", field, err)
@@ -592,13 +594,13 @@ func TestBuildSourceUpdateJudgesAndStoresDockerPaths(t *testing.T) {
 		return apps.Items[0].Spec
 	}
 	for _, step := range []struct {
-		git                    BuildSourceGit
+		git                    BuildSourceGitPatch
 		rootDir, dockerContext string
 	}{
-		{BuildSourceGit{DockerContext: "./"}, "backend", ""},
-		{BuildSourceGit{DockerContext: "ctx/"}, "backend", "backend/ctx"},
-		{BuildSourceGit{RootDir: "api"}, "api", "api/ctx"},
-		{BuildSourceGit{RootDir: "web", DockerContext: "docker"}, "web", "web/docker"},
+		{BuildSourceGitPatch{DockerContext: strPtr("./")}, "backend", ""},
+		{BuildSourceGitPatch{DockerContext: strPtr("ctx/")}, "backend", "backend/ctx"},
+		{BuildSourceGitPatch{RootDir: strPtr("api")}, "api", "api/ctx"},
+		{BuildSourceGitPatch{RootDir: strPtr("web"), DockerContext: strPtr("docker")}, "web", "web/docker"},
 	} {
 		if _, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{Git: &step.git}); err != nil {
 			t.Fatalf("%+v: %v", step.git, err)

@@ -39,7 +39,8 @@ func TestRESTRefusesBuildSourceID(t *testing.T) {
 		{http.MethodPost, `{"name":"new","type":"web_service","image":{"imagePath":"nginx"},"serviceDetails":{"buildSourceId":""}}`, ""},
 		{http.MethodPatch, `{"buildSourceId":"bds-missing","serviceDetails":{"envSpecificDetails":{"startCommand":"x"}}}`, "names no build source"},
 		{http.MethodPatch, `{"buildSourceId":null}`, ""},
-		{http.MethodPatch, `{"buildSourceId":""}`, ""},
+		{http.MethodPatch, `{"buildSourceId":""}`, "buildSourceId is required"},
+		{http.MethodPatch, `{"buildSourceId":"","name":"renamed"}`, "name cannot be combined with buildSourceId"},
 	} {
 		t.Run(tc.method+tc.body, func(t *testing.T) {
 			original := sampleApp("web")

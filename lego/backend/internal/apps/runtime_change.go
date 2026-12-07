@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -35,8 +36,18 @@ func checkRuntime(a *appv1alpha1.App, runtime string) (string, string, error) {
 	if a.Spec.Type == appv1alpha1.TypeStaticSite {
 		return "", "", fmt.Errorf("%w: a static site has no runtime to change", core.ErrBadRequest)
 	}
+	if a.Spec.BuildSource != nil {
+		return "", "", fmt.Errorf("%w: a service linked to a build source gets its runtime from the build source", core.ErrBadRequest)
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(runtime))
+	if trimmed == "" {
+		return "", "", fmt.Errorf("%w: runtime is required", core.ErrBadRequest)
+	}
+	if trimmed == "docker" && a.Spec.Repo == "" {
+		return "", "", fmt.Errorf("%w: runtime docker requires repo and no image", core.ErrBadRequest)
+	}
 	return resolveBuildStrategy(a.Spec.Type, CreateRequest{
-		Repo: a.Spec.Repo, Image: a.Spec.Image, Runtime: runtime,
+		Repo: a.Spec.Repo, Image: a.Spec.Image, Runtime: trimmed,
 		BuildCommand: a.Spec.BuildCommand, StartCommand: a.Spec.StartCommand,
 	})
 }
@@ -57,6 +68,15 @@ func applyRuntimeChange(spec *appv1alpha1.AppSpec, runtime, builder string, drop
 	}
 }
 
+// isNoopRuntimeChange reports whether setting (runtime, builder) leaves spec
+// unchanged: echoing "image" on a prebuilt-image service (retaining prior
+// git build fields for switch-back, w4/m202, w32/103), or echoing the
+// already-configured (runtime, builder) on a repo service (w34-routine/131).
+func isNoopRuntimeChange(spec appv1alpha1.AppSpec, runtime, builder string) bool {
+	return (prebuiltImageSource(spec) && runtime == "image") ||
+		(spec.Runtime == runtime && spec.Builder == builder)
+}
+
 // SetRuntime changes a service's runtime and rebuilds it with the builder the
 // runtime selects, as Render does when a service's runtime changes.
 func (s *Service) SetRuntime(ctx context.Context, name, runtime string) (AppView, error) {
@@ -68,10 +88,7 @@ func (s *Service) SetRuntime(ctx context.Context, name, runtime string) (AppView
 	if err != nil {
 		return AppView{}, err
 	}
-	// Echoing the read runtime ("image") of a prebuilt-image service changes
-	// nothing: the retained runtime and builder stay for a switch back to Git
-	// (w4/m202, w32/103).
-	if prebuiltImageSource(a.Spec) && runtime == "image" {
+	if isNoopRuntimeChange(a.Spec, runtime, builder) {
 		return s.view(a), nil
 	}
 	dropNativeStart := !patchHasExplicitStart(ctx)

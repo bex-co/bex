@@ -47,6 +47,7 @@ import (
 // buildSourceCreate is a carrier create's internal half of a CreateRequest.
 type buildSourceCreate struct {
 	id, name, scopeProjectID string
+	created                  *appv1alpha1.App
 }
 
 // shape turns the background-worker spec the create path derived into a
@@ -148,12 +149,28 @@ type CreateBuildSourceRequest struct {
 	EnvGroupIDs []string `json:"envGroupIds,omitempty" jsonschema:"environment group ids (evg-…) to link into the build-time environment; git sources only, and not groups scoped to an environment"`
 }
 
+// BuildSourceGitPatch is Render's PATCH /build-sources/{id} git body:
+// omitted (nil) preserves the stored value, while an explicit "" clears or
+// resets optional fields, matching ServicePatch (w36/m836).
+type BuildSourceGitPatch struct {
+	RepoURL              *string          `json:"repoUrl,omitempty"`
+	Branch               *string          `json:"branch,omitempty"`
+	BuildCommand         *string          `json:"buildCommand,omitempty"`
+	BuildFilter          *BuildFilterView `json:"buildFilter,omitempty"`
+	DockerContext        *string          `json:"dockerContext,omitempty"`
+	DockerfilePath       *string          `json:"dockerfilePath,omitempty"`
+	Runtime              *string          `json:"runtime,omitempty"`
+	RegistryCredentialID *string          `json:"registryCredentialId,omitempty"`
+	Region               *string          `json:"region,omitempty"`
+	RootDir              *string          `json:"rootDir,omitempty"`
+}
+
 // UpdateBuildSourceRequest is Render's update-build-source body: each
 // top-level field is a true patch.
 type UpdateBuildSourceRequest struct {
-	Name  *string           `json:"name,omitempty"`
-	Git   *BuildSourceGit   `json:"git,omitempty"`
-	Image *BuildSourceImage `json:"image,omitempty"`
+	Name  *string              `json:"name,omitempty"`
+	Git   *BuildSourceGitPatch `json:"git,omitempty"`
+	Image *BuildSourceImage    `json:"image,omitempty"`
 }
 
 // buildSourceRuntimes is Render's git build source runtime enum.
@@ -195,12 +212,20 @@ func errBuildSourceNameTaken(name string) error {
 		fmt.Sprintf("a build source named %q already exists in this workspace", name), map[string]any{"name": name})
 }
 
+func (s *Service) resolveCarrierTenant(ctx context.Context, tenantID string) string {
+	if tenantID != "" {
+		return tenantID
+	}
+	resolved, _ := s.Tenant(ctx)
+	return resolved
+}
+
 // checkBuildSourceName refuses name when another build source than selfID in
-// the acting workspace has it, so a rename is refused before its CR patch. A
-// create relies on the store's locked check (store.ErrBuildSourceNameTaken),
-// which refuses before the row is written.
-func (s *Service) checkBuildSourceName(ctx context.Context, name, selfID string) error {
-	tenantID, _ := s.Tenant(ctx)
+// tenantID has it, so a rename is refused before its CR patch. A create relies
+// on the store's locked check (store.ErrBuildSourceNameTaken), which refuses
+// before the row is written.
+func (s *Service) checkBuildSourceName(ctx context.Context, tenantID, name, selfID string) error {
+	tenantID = s.resolveCarrierTenant(ctx, tenantID)
 	var list appv1alpha1.AppList
 	if err := s.ListByTenant(ctx, &list, tenantID); err != nil {
 		return err
@@ -238,7 +263,18 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
 		return BuildSourceView{}, err
 	}
-	req.Name = strings.TrimSpace(req.Name)
+	targetTenantID, _ := s.Tenant(ctx)
+	if targetTenantID != "" {
+		ctx = core.WithWorkspace(ctx, targetTenantID)
+	}
+	if err := s.RequireBillingMutation(ctx, targetTenantID); err != nil {
+		return BuildSourceView{}, err
+	}
+	trimmedName, err := core.TrimmedLabel(req.Name)
+	if err != nil {
+		return BuildSourceView{}, err
+	}
+	req.Name = trimmedName
 	switch {
 	case req.Name == "":
 		return BuildSourceView{}, fmt.Errorf("%w: name is required", core.ErrBadRequest)
@@ -253,7 +289,7 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	if err != nil {
 		return BuildSourceView{}, err
 	}
-	create := CreateRequest{OwnerID: req.OwnerID, Type: appv1alpha1.TypeBackgroundWorker, Env: env}
+	create := CreateRequest{OwnerID: cmp.Or(req.OwnerID, targetTenantID), Type: appv1alpha1.TypeBackgroundWorker, Env: env}
 	for _, f := range req.SecretFiles {
 		create.SecretFiles = append(create.SecretFiles, core.SecretFile{Name: f.Name, Content: f.Content})
 	}
@@ -283,8 +319,13 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	if err := resourcemeta.CheckRequestedRegion(create.Region); err != nil {
 		return BuildSourceView{}, err
 	}
+	if req.Git != nil {
+		// Record the effective build region on every git build source so a
+		// later git->image->git switch still knows the prior build region.
+		create.Region = resourcemeta.EffectiveRegion(create.Region)
+	}
 	native := req.Git != nil && blueprintNativeRuntime(req.Git.Runtime)
-	links, err := s.checkBuildSourceCreateLinks(ctx, req.ServiceIDs, native, req.Git != nil, resourcemeta.EffectiveRegion(create.Region))
+	links, err := s.checkBuildSourceCreateLinks(ctx, targetTenantID, req.ServiceIDs, native, req.Git != nil, resourcemeta.EffectiveRegion(create.Region))
 	if err != nil {
 		return BuildSourceView{}, err
 	}
@@ -292,7 +333,7 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	if err != nil {
 		return BuildSourceView{}, err
 	}
-	id, err := s.createBuildSourceCarrier(ctx, create, req.Name, req.ProjectID)
+	id, carrier, err := s.createBuildSourceCarrier(ctx, create, req.Name, req.ProjectID)
 	if err != nil {
 		return BuildSourceView{}, err
 	}
@@ -335,23 +376,34 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 		}
 	}
 	recordCreated()
-	return s.GetBuildSource(ctx, id)
+	if view, err := s.GetBuildSource(ctx, id); err == nil {
+		return view, nil
+	} else if !errors.Is(err, core.ErrNotFound) || carrier == nil {
+		return BuildSourceView{}, err
+	}
+	// The carrier is already stored in Postgres and Kubernetes; a post-create
+	// informer cache miss must still return 201 with the created view rather
+	// than 404 (w33/018, w36/m836 t001).
+	return s.buildSourceView(ctx, carrier)
 }
 
 // checkBuildSourceCreateLinks checks each service a create links before the
 // carrier exists, so a refused link writes nothing: linkableService's checks,
 // Render's git-source region match, plus Render's start-command rule for a
 // source that is native or not.
-func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, serviceIDs []string, native, gitBacked bool, sourceRegion string) ([]string, error) {
+func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantID string, serviceIDs []string, native, gitBacked bool, sourceRegion string) ([]string, error) {
 	seen := map[string]bool{}
-	for _, id := range serviceIDs {
+	for i, id := range serviceIDs {
 		if seen[id] {
-			return nil, fmt.Errorf("%w: serviceIds lists %s twice", core.ErrBadRequest, id)
+			return nil, fmt.Errorf("%w: serviceIds contains a duplicate service id at index %d", core.ErrBadRequest, i)
 		}
 		seen[id] = true
 		a, err := s.linkableService(ctx, id)
 		if err != nil {
 			return nil, err
+		}
+		if targetTenantID != "" && a.Labels[core.LabelTenant] != targetTenantID {
+			return nil, fmt.Errorf("%w: serviceIds[%d] does not name a service in this workspace", core.ErrBadRequest, i)
 		}
 		if err := checkBuildSourceRegion(gitBacked, sourceRegion, resourcemeta.ResourceRegion(a), "being created"); err != nil {
 			return nil, fmt.Errorf("service %s: %w", id, err)
@@ -415,10 +467,10 @@ func (s *Service) buildSourceCreateGroups(ctx context.Context, groupIDs []string
 		names[id] = name
 	}
 	var out []string
-	for _, id := range groupIDs {
+	for i, id := range groupIDs {
 		name, ok := names[id]
 		if !ok {
-			return nil, fmt.Errorf("%w: envGroupIds: env group %s is not in this workspace", core.ErrBadRequest, id)
+			return nil, fmt.Errorf("%w: envGroupIds[%d] does not name an env group in this workspace", core.ErrBadRequest, i)
 		}
 		if !slices.Contains(out, name) {
 			out = append(out, name)
@@ -428,24 +480,25 @@ func (s *Service) buildSourceCreateGroups(ctx context.Context, groupIDs []string
 }
 
 // createBuildSourceCarrier creates the carrier of build source name, scoped to
-// projectID, from create's source and build fields, and returns its id.
-func (s *Service) createBuildSourceCarrier(ctx context.Context, create CreateRequest, name, projectID string) (string, error) {
+// projectID, from create's source and build fields, and returns its id and
+// stored App snapshot.
+func (s *Service) createBuildSourceCarrier(ctx context.Context, create CreateRequest, name, projectID string) (string, *appv1alpha1.App, error) {
 	id := ids.New(ids.BuildSource)
 	create.Name = id
 	create.buildSource = &buildSourceCreate{id: id, name: name, scopeProjectID: projectID}
 	if err := resourcemeta.CheckRequestedRegion(create.Region); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := s.checkBuildSourceProject(ctx, projectID); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if _, err := s.create(ctx, create); err != nil {
 		if errors.Is(err, store.ErrBuildSourceNameTaken) {
-			return "", errBuildSourceNameTaken(name)
+			return "", nil, errBuildSourceNameTaken(name)
 		}
-		return "", err
+		return "", nil, err
 	}
-	return id, nil
+	return id, create.buildSource.created, nil
 }
 
 // checkBuildSourceProject refuses a project scope outside the workspace.
@@ -460,8 +513,12 @@ func (s *Service) checkBuildSourceProject(ctx context.Context, projectID string)
 		return fmt.Errorf("%w: projectId is not supported without the control plane", core.ErrBadRequest)
 	}
 	tenantID, _ := s.Tenant(ctx)
-	if p, err := getter.GetProject(ctx, projectID); err != nil || p.TenantID != tenantID {
-		return fmt.Errorf("%w: project %s is not in this workspace", core.ErrBadRequest, projectID)
+	p, err := getter.GetProject(ctx, projectID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return store.MapError(err)
+	}
+	if err != nil || p.TenantID != tenantID {
+		return fmt.Errorf("%w: projectId does not name a project in this workspace", core.ErrBadRequest)
 	}
 	return nil
 }
@@ -510,6 +567,17 @@ func (s *Service) GetBuildSource(ctx context.Context, id string) (BuildSourceVie
 	return s.buildSourceView(ctx, a)
 }
 
+// validateBuildSourceFilter rejects inverted RFC3339 time bounds.
+func validateBuildSourceFilter(f BuildSourceFilter) error {
+	if !f.CreatedAfter.IsZero() && !f.CreatedBefore.IsZero() && f.CreatedAfter.After(f.CreatedBefore) {
+		return fmt.Errorf("%w: createdAfter must be before or equal to createdBefore", core.ErrBadRequest)
+	}
+	if !f.UpdatedAfter.IsZero() && !f.UpdatedBefore.IsZero() && f.UpdatedAfter.After(f.UpdatedBefore) {
+		return fmt.Errorf("%w: updatedAfter must be before or equal to updatedBefore", core.ErrBadRequest)
+	}
+	return nil
+}
+
 // parseBuildSourceFilter reads Render's list-build-sources filters, get
 // returning each by its Render name (projectId, createdBefore, …).
 func parseBuildSourceFilter(names []string, get func(string) string) (BuildSourceFilter, error) {
@@ -524,13 +592,42 @@ func parseBuildSourceFilter(names []string, get func(string) string) (BuildSourc
 		}
 		*dst = t
 	}
+	if err := validateBuildSourceFilter(f); err != nil {
+		return BuildSourceFilter{}, err
+	}
 	return f, nil
 }
 
-// listBuildSourcesPage is one page of ListBuildSources, after the build
-// source id after.
-func (s *Service) listBuildSourcesPage(ctx context.Context, ownerID string, f BuildSourceFilter, after string, limit int) ([]BuildSourceView, error) {
-	views, err := s.ListBuildSources(ctx, ownerID, f)
+// listBuildSourcesRaw authorizes the workspace first, then parses and validates
+// the caller's query filters so unauthorized callers receive 403 before 400.
+func (s *Service) listBuildSourcesRaw(ctx context.Context, ownerID string, names []string, get func(string) string) ([]BuildSourceView, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	if err := s.AuthorizeAs(ctx, "apps.ListBuildSources", core.RelCanView); err != nil {
+		return nil, err
+	}
+	f, err := parseBuildSourceFilter(names, get)
+	if err != nil {
+		return nil, err
+	}
+	return s.listBuildSourcesAuthorized(ctx, f)
+}
+
+// listBuildSourcesPageRaw is one page of listBuildSourcesRaw, authorizing the
+// workspace before validating limit or filter parameters.
+func (s *Service) listBuildSourcesPageRaw(ctx context.Context, ownerID string, names []string, get func(string) string, after string, parseLimit func() (int, error)) ([]BuildSourceView, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	if err := s.AuthorizeAs(ctx, "apps.ListBuildSources", core.RelCanView); err != nil {
+		return nil, err
+	}
+	limit, err := parseLimit()
+	if err != nil {
+		return nil, err
+	}
+	f, err := parseBuildSourceFilter(names, get)
+	if err != nil {
+		return nil, err
+	}
+	views, err := s.listBuildSourcesAuthorized(ctx, f)
 	if err != nil {
 		return nil, err
 	}
@@ -558,6 +655,13 @@ func (s *Service) ListBuildSources(ctx context.Context, ownerID string, f BuildS
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return nil, err
 	}
+	if err := validateBuildSourceFilter(f); err != nil {
+		return nil, err
+	}
+	return s.listBuildSourcesAuthorized(ctx, f)
+}
+
+func (s *Service) listBuildSourcesAuthorized(ctx context.Context, f BuildSourceFilter) ([]BuildSourceView, error) {
 	tenantID, _ := s.Tenant(ctx)
 	var list appv1alpha1.AppList
 	if err := s.ListByTenant(ctx, &list, tenantID); err != nil {
@@ -739,35 +843,41 @@ func buildSourceLatestBuild(a *appv1alpha1.App, d store.Deploy) *BuildSourceLate
 // UpdateBuildSource is Render's update: each top-level field is a true patch,
 // saved without building (a build is triggered separately). Every field is
 // validated before anything is written, and the edit lands as one untracked
-// patch marked source-pending, so the operator keeps the current build until
-// a build is triggered — no deploy row, no build.
+// patch marked source-pending when source/build settings change, so the
+// operator keeps the current build until a build is triggered — no deploy row,
+// no build.
 func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBuildSourceRequest) (BuildSourceView, error) {
-	if req.Git != nil && req.Image != nil {
-		return BuildSourceView{}, fmt.Errorf("%w: git and image are mutually exclusive", core.ErrBadRequest)
-	}
 	ctx, a, err := s.buildSourceApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, id)
 	if err != nil {
 		return BuildSourceView{}, err
 	}
+	tenantID := a.Labels[core.LabelTenant]
+	if tenantID != "" {
+		ctx = core.WithWorkspace(ctx, tenantID)
+	}
+	if req.Git != nil && req.Image != nil {
+		return BuildSourceView{}, fmt.Errorf("%w: git and image are mutually exclusive", core.ErrBadRequest)
+	}
+	oldName := buildSourceName(a)
 	var name string
 	if req.Name != nil {
-		if name = strings.TrimSpace(*req.Name); name == "" {
+		name, err = core.TrimmedLabel(*req.Name)
+		if err != nil {
+			return BuildSourceView{}, err
+		}
+		if name == "" {
 			return BuildSourceView{}, fmt.Errorf("%w: name cannot be empty", core.ErrBadRequest)
 		}
-		if name != buildSourceName(a) {
-			if err := s.checkBuildSourceName(ctx, name, a.Name); err != nil {
+		if name != oldName {
+			if err := s.checkBuildSourceName(ctx, tenantID, name, a.Name); err != nil {
 				return BuildSourceView{}, err
 			}
 		}
 	}
-	patch, build, err := buildSourcePatch(a, req)
+	nameChanged := name != "" && name != oldName
+	patch, build, targetRegion, err := buildSourcePatch(a, req)
 	if err != nil {
 		return BuildSourceView{}, err
-	}
-	if req.Git != nil && req.Git.Region != "" {
-		if err := resourcemeta.CheckRequestedRegion(req.Git.Region); err != nil {
-			return BuildSourceView{}, err
-		}
 	}
 	next, sourceChanged, err := s.checkSourcePatch(ctx, a, patch)
 	if err != nil {
@@ -780,27 +890,39 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 	if err := build.apply(probe); err != nil {
 		return BuildSourceView{}, err
 	}
-	if !sourceChanged && probe.Spec.DisplayName == a.Spec.DisplayName && name == "" &&
-		equalBuildSettings(probe.Spec, a.Spec) {
+	if targetRegion != "" {
+		resourcemeta.StampRegion(probe, targetRegion)
+	}
+	switchingToGit := a.Spec.Image != "" && req.Git != nil
+	if switchingToGit || buildSourceNative(probe.Spec) != buildSourceNative(a.Spec) {
+		if err := s.checkBuildSourceUpdateLinks(ctx, a, probe, tenantID, id, switchingToGit, targetRegion); err != nil {
+			return BuildSourceView{}, err
+		}
+	}
+	regionChanged := targetRegion != "" && targetRegion != a.GetAnnotations()[resourcemeta.AnnotRegion]
+	buildChanged := sourceChanged || !equalBuildSettings(probe.Spec, a.Spec) || regionChanged
+	if !nameChanged && !buildChanged {
 		return s.buildSourceView(ctx, a)
 	}
-	if err := s.markSourcePending(ctx, a); err != nil {
-		return BuildSourceView{}, err
+	// Commit a rename before mutating live source or marking source-pending so
+	// a concurrent 409 BUILD_SOURCE_NAME_TAKEN leaves the source intact.
+	if nameChanged && s.Store != nil {
+		if err := s.Store.SetAppDisplayName(ctx, id, name); err != nil {
+			if errors.Is(err, store.ErrBuildSourceNameTaken) {
+				return BuildSourceView{}, errBuildSourceNameTaken(name)
+			}
+			return BuildSourceView{}, err
+		}
 	}
-	if s.Store != nil {
-		if sourceChanged {
+	if buildChanged {
+		if err := s.markSourcePending(ctx, a); err != nil {
+			return BuildSourceView{}, err
+		}
+		if sourceChanged && s.Store != nil {
 			if _, err := s.Store.SetAppSource(ctx, id, next.repo, next.image, next.branch, clonePtr(next.registryCredentialID)); err != nil {
 				return BuildSourceView{}, fmt.Errorf("update source of truth: %w", err)
 			}
 			s.recordGitHubRepoID(ctx, id, next)
-		}
-		if name != "" {
-			if err := s.Store.SetAppDisplayName(ctx, id, name); err != nil {
-				if errors.Is(err, store.ErrBuildSourceNameTaken) {
-					return BuildSourceView{}, errBuildSourceNameTaken(name)
-				}
-				return BuildSourceView{}, err
-			}
 		}
 	}
 	oldCloneSecret, repoChanged := a.Spec.CloneSecret, sourceChanged && next.repo != a.Spec.Repo
@@ -811,8 +933,13 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 			// auto-builds); keep spec.autoDeploy aligned across image↔git switches.
 			app.Spec.AutoDeploy = app.Spec.Repo != ""
 		}
-		_ = build.apply(app) // validated on the probe above
-		if name != "" {
+		if buildChanged {
+			_ = build.apply(app) // validated on the probe above
+			if targetRegion != "" {
+				resourcemeta.StampRegion(app, targetRegion)
+			}
+		}
+		if nameChanged {
 			app.Spec.DisplayName = name
 		}
 	}); err != nil {
@@ -823,8 +950,42 @@ func (s *Service) UpdateBuildSource(ctx context.Context, id string, req UpdateBu
 			log.Printf("apps: clear stale clone secret for build source %s: %v", id, err)
 		}
 	}
-	s.RecordAppConfigChanged(ctx, a, core.AuditVerbSetSourceAndRegistryCredential)
+	if buildChanged {
+		s.RecordAppConfigChanged(ctx, a, core.AuditVerbSetSourceAndRegistryCredential)
+	} else if nameChanged {
+		s.RecordDisplayNameChanged(ctx, a, oldName, name)
+	}
 	return s.GetBuildSource(ctx, id)
+}
+
+// checkBuildSourceUpdateLinks verifies every service currently linked to build
+// source a remains compatible after an image→git switch (region match) or a
+// native↔Docker/image runtime transition (start/docker command rule).
+func (s *Service) checkBuildSourceUpdateLinks(ctx context.Context, a, probe *appv1alpha1.App, tenantID, id string, switchingToGit bool, targetRegion string) error {
+	tenantID = s.resolveCarrierTenant(ctx, tenantID)
+	var list appv1alpha1.AppList
+	if err := s.ListByTenant(ctx, &list, tenantID); err != nil {
+		return err
+	}
+	prevNative := buildSourceNative(a.Spec)
+	nextNative := buildSourceNative(probe.Spec)
+	for _, svc := range core.ServiceApps(list.Items) {
+		if !svc.DeletionTimestamp.IsZero() || svc.Spec.BuildSource == nil || svc.Spec.BuildSource.Name != a.Name {
+			continue
+		}
+		if switchingToGit {
+			if err := checkBuildSourceRegion(true, targetRegion, resourcemeta.ResourceRegion(&svc), id); err != nil {
+				return fmt.Errorf("service %s: %w", core.AppPublicID(&svc), err)
+			}
+		}
+		if nextNative != prevNative {
+			cmd := strings.TrimSpace(linkStartCommand(svc.Spec.Type, svc.Spec.StartCommand, svc.Spec.Command))
+			if err := buildSourceStartRule(nextNative, cmd, !prevNative && cmd != "", id); err != nil {
+				return fmt.Errorf("service %s: %w", core.AppPublicID(&svc), err)
+			}
+		}
+	}
+	return nil
 }
 
 // buildSettings are the git build fields a build source patch may change.
@@ -895,11 +1056,13 @@ func equalBuildSettings(a, b appv1alpha1.AppSpec) bool {
 }
 
 // buildSourcePatch splits a patch into its source change (repo/image/branch/
-// credential, switching backing when git or image is supplied) and its build
-// settings, refusing what Render refuses.
-func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourcePatch, buildSettings, error) {
+// credential, switching backing when git or image is supplied), its build
+// settings, and any region to stamp on image↔git transitions, refusing what
+// Render refuses.
+func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourcePatch, buildSettings, string, error) {
 	var patch sourcePatch
 	var build buildSettings
+	var targetRegion string
 	opt := func(v string) *string {
 		if v == "" {
 			return nil
@@ -907,30 +1070,54 @@ func buildSourcePatch(a *appv1alpha1.App, req UpdateBuildSourceRequest) (sourceP
 		return &v
 	}
 	imageBacked := a.Spec.Image != ""
+	priorBuildRegion := a.GetAnnotations()[resourcemeta.AnnotRegion]
 	if g := req.Git; g != nil {
-		if g.Runtime != "" && !slices.Contains(buildSourceRuntimes, g.Runtime) {
-			return patch, build, fmt.Errorf("%w: git.runtime must be one of %s", core.ErrBadRequest, strings.Join(buildSourceRuntimes, "|"))
+		if g.Runtime != nil && !slices.Contains(buildSourceRuntimes, *g.Runtime) {
+			return patch, build, "", fmt.Errorf("%w: git.runtime must be one of %s", core.ErrBadRequest, strings.Join(buildSourceRuntimes, "|"))
 		}
-		if g.Region != "" && !imageBacked {
-			return patch, build, fmt.Errorf("%w: git.region can only be set when switching an image build source to git", core.ErrBadRequest)
+		if g.Region != nil {
+			if !imageBacked {
+				return patch, build, "", fmt.Errorf("%w: git.region can only be set when switching an image build source to git", core.ErrBadRequest)
+			}
+			region := strings.TrimSpace(*g.Region)
+			if region == "" {
+				return patch, build, "", resourcemeta.UnknownRegionError()
+			}
+			if err := resourcemeta.CheckRequestedRegion(region); err != nil {
+				return patch, build, "", err
+			}
+			if priorBuildRegion != "" && region != priorBuildRegion {
+				return patch, build, "", fmt.Errorf("%w: git.region must match the prior build region %q when switching back to git", core.ErrBadRequest, priorBuildRegion)
+			}
+			targetRegion = region
 		}
-		if g.RepoURL == "" && imageBacked {
-			return patch, build, fmt.Errorf("%w: git.repoUrl is required to switch an image build source to git", core.ErrBadRequest)
+		if imageBacked {
+			if g.RepoURL == nil || strings.TrimSpace(*g.RepoURL) == "" {
+				return patch, build, "", fmt.Errorf("%w: git.repoUrl is required to switch an image build source to git", core.ErrBadRequest)
+			}
+			if targetRegion == "" {
+				targetRegion = cmp.Or(priorBuildRegion, resourcemeta.DefaultRegion)
+			}
 		}
-		patch.Repo, patch.Branch, patch.RegistryCredentialID = opt(g.RepoURL), opt(g.Branch), g.RegistryCredentialID
-		build = buildSettings{runtime: opt(g.Runtime), buildCommand: opt(g.BuildCommand), dockerfilePath: opt(g.DockerfilePath),
-			dockerContext: opt(g.DockerContext), rootDir: opt(g.RootDir), buildFilter: g.BuildFilter}
+		patch.Repo, patch.Branch, patch.RegistryCredentialID = g.RepoURL, g.Branch, g.RegistryCredentialID
+		build = buildSettings{runtime: g.Runtime, buildCommand: g.BuildCommand, dockerfilePath: g.DockerfilePath,
+			dockerContext: g.DockerContext, rootDir: g.RootDir, buildFilter: g.BuildFilter}
 	}
 	if img := req.Image; img != nil {
 		if err := checkBuildSourceImageOwner(img.OwnerID, a.Labels[core.LabelTenant]); err != nil {
-			return patch, build, err
+			return patch, build, "", err
 		}
-		if img.ImageURL == "" && !imageBacked {
-			return patch, build, fmt.Errorf("%w: image.imageUrl is required to switch a git build source to an image", core.ErrBadRequest)
+		if strings.TrimSpace(img.ImageURL) == "" && !imageBacked {
+			return patch, build, "", fmt.Errorf("%w: image.imageUrl is required to switch a git build source to an image", core.ErrBadRequest)
+		}
+		if !imageBacked && priorBuildRegion == "" {
+			// Preserve the prior build region on legacy git carriers so a
+			// later switch back to git still enforces the same build region.
+			targetRegion = resourcemeta.ResourceRegion(a)
 		}
 		patch.Image, patch.RegistryCredentialID = opt(img.ImageURL), img.RegistryCredentialID
 	}
-	return patch, build, nil
+	return patch, build, targetRegion, nil
 }
 
 func checkBuildSourceImageOwner(imageOwnerID, effectiveOwnerID string) error {
@@ -975,7 +1162,7 @@ func (s *Service) DeleteBuildSource(ctx context.Context, id string) error {
 			cmp.Or(a.Labels[core.LabelTenant], core.DefaultTenant), core.ServiceTarget(core.AppPublicID(a)), buildSourceName(a))
 	}
 	if s.EnsureNamespaces != nil {
-		if tenantID, _ := s.Tenant(ctx); tenantID != "" {
+		if tenantID := s.resolveCarrierTenant(ctx, a.Labels[core.LabelTenant]); tenantID != "" {
 			// Give the carrier's App quota room back (roomForBuildSources).
 			_ = s.EnsureNamespaces(ctx, tenantID)
 		}
@@ -1000,12 +1187,9 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /v1/build-sources", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		f, err := parseBuildSourceFilter(core.QueryNameList(r.URL, "name"), q.Get)
-		if err != nil {
-			return nil, err
-		}
+		names := core.QueryNameList(r.URL, "name")
 		views, err := core.ListForCaller(r.Context(), s.Base, core.QueryList(q, "ownerId"), func(ctx context.Context, owner string) ([]BuildSourceView, error) {
-			return s.ListBuildSources(ctx, owner, f)
+			return s.listBuildSourcesRaw(ctx, owner, names, q.Get)
 		})
 		if err != nil {
 			return nil, err
@@ -1077,6 +1261,9 @@ func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType, se
 	if err := linkableType(svcType); err != nil {
 		return nil, "", nil, err
 	}
+	if strings.TrimSpace(id) == "" {
+		return nil, "", nil, fmt.Errorf("%w: buildSourceId is required", core.ErrBadRequest)
+	}
 	_, carrier, err := s.buildSourceApp(ctx, core.RelCanView, id)
 	// A narrowed token's scope shortfall (and a login-gate refusal) is the
 	// caller's, not the id's: it passes through, never the 400 below, as
@@ -1085,13 +1272,13 @@ func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType, se
 		return nil, "", nil, err
 	}
 	if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) {
-		return nil, "", nil, fmt.Errorf("%w: buildSourceId %s names no build source in this workspace", core.ErrBadRequest, id)
+		return nil, "", nil, fmt.Errorf("%w: buildSourceId names no build source in this workspace", core.ErrBadRequest)
 	}
 	if err != nil {
 		return nil, "", nil, err
 	}
 	if tenantID != "" && carrier.Labels[core.LabelTenant] != tenantID {
-		return nil, "", nil, fmt.Errorf("%w: buildSourceId %s names no build source in this workspace", core.ErrBadRequest, id)
+		return nil, "", nil, fmt.Errorf("%w: buildSourceId names no build source in this workspace", core.ErrBadRequest)
 	}
 	if err := checkBuildSourceRegion(carrier.Spec.Image == "", resourcemeta.ResourceRegion(carrier), serviceRegion, id); err != nil {
 		return nil, "", nil, err
@@ -1282,8 +1469,29 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	if id != "" && !ok {
 		return AppView{}, fmt.Errorf("%w: build sources need the control plane", core.ErrUnavailable)
 	}
-	if dryRun || (a.Spec.BuildSource != nil && *a.Spec.BuildSource == *link && existing == start && !portChanged && core.GitHubRepoID(a) == 0) {
+	applyLink := func(app *appv1alpha1.App) {
+		spec := &app.Spec
+		linkBuildSourceSpec(spec, *link)
+		core.SetGitHubRepoID(app, 0)
+		if portChanged {
+			spec.Port, spec.PortMode = nextPort, nextPortMode
+		}
+		forgetSwitchBackCommands(app)
+		if cron {
+			// A cron's command lives in Command; a startCommand left from a
+			// Blueprint would read as its command again (linkStartCommand).
+			spec.Command, spec.StartCommand = start, ""
+		} else {
+			spec.StartCommand = start
+		}
+	}
+	if a.Spec.BuildSource != nil && *a.Spec.BuildSource == *link && existing == start && !portChanged && core.GitHubRepoID(a) == 0 {
 		return s.view(a), nil
+	}
+	if dryRun {
+		preview := a.DeepCopy()
+		applyLink(preview)
+		return s.view(preview), nil
 	}
 	if err := s.markSourcePending(ctx, a); err != nil {
 		return AppView{}, err
@@ -1300,22 +1508,7 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	}
 	oldCloneSecret := a.Spec.CloneSecret
 	fromBuildSourceID := core.BuildSourceIDOfLink(a.Labels[core.LabelTenant], a.Spec.BuildSource)
-	updated, err := s.patchUntracked(ctx, a, func(app *appv1alpha1.App) {
-		spec := &app.Spec
-		linkBuildSourceSpec(spec, *link)
-		core.SetGitHubRepoID(app, 0)
-		if portChanged {
-			spec.Port, spec.PortMode = nextPort, nextPortMode
-		}
-		forgetSwitchBackCommands(app)
-		if cron {
-			// A cron's command lives in Command; a startCommand left from a
-			// Blueprint would read as its command again (linkStartCommand).
-			spec.Command, spec.StartCommand = start, ""
-		} else {
-			spec.StartCommand = start
-		}
-	})
+	updated, err := s.patchUntracked(ctx, a, applyLink)
 	if err != nil {
 		return AppView{}, err
 	}

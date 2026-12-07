@@ -885,6 +885,9 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 		Name:        "trigger_build_source_build",
 		Title:       "Trigger build source build",
 		Description: "Build a git build source's branch head, even when an up-to-date build exists. clearCache: true (or the REST string clear) builds without prior cached layers, as Render's trigger-build-source-build. Optional deploy.serviceScope (autodeploy_only, none, or custom with serviceIds) chooses which linked services deploy; returns deploys and skippedServices. bex extension over Render's MCP.",
+		InputSchema: mcputil.InputSchema[triggerBuildArgs](
+			mcputil.PropTypes("clearCache", "boolean", "string"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerBuildArgs) (*mcp.CallToolResult, TriggerBuildResult, error) {
 		clearCache, err := mcputil.BoolOrEnum("clearCache", in.ClearCache, "clear", "do_not_clear")
 		if err != nil {

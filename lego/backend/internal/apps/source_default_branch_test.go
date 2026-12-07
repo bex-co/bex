@@ -435,7 +435,7 @@ func TestBuildSourceUnlinkAndUpdateResolveDefaultBranch(t *testing.T) {
 		svc.GitHub = gh
 
 		view, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{
-			Git: &BuildSourceGit{RepoURL: targetRepo},
+			Git: &BuildSourceGitPatch{RepoURL: strPtr(targetRepo)},
 		})
 		if err != nil {
 			t.Fatalf("UpdateBuildSource: %v", err)

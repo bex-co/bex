@@ -393,7 +393,7 @@ func TestWebhookBuildSourceUpdateImageToGitSetsAutoDeploy(t *testing.T) {
 	}
 
 	if _, err := svc.UpdateBuildSource(ctx, created.ID, UpdateBuildSourceRequest{
-		Git: &BuildSourceGit{RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "docker"},
+		Git: &BuildSourceGitPatch{RepoURL: strPtr("https://github.com/acme/mono"), Branch: strPtr("main"), Runtime: strPtr("docker")},
 	}); err != nil {
 		t.Fatalf("UpdateBuildSource image->git: %v", err)
 	}

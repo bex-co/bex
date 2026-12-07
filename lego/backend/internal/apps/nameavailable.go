@@ -86,7 +86,9 @@ func (s *Service) tenantNames(ctx context.Context) (map[string]bool, error) {
 	for i := range list.Items {
 		// A deleted service's name is free at once, as on Render: a create
 		// runs beside its teardown under a suffixed object name (w2/m365).
-		if !list.Items[i].DeletionTimestamp.IsZero() {
+		// Build source carriers have their own name uniqueness namespace and
+		// never reserve a service name (w34-routine/242, w36/m836).
+		if !list.Items[i].DeletionTimestamp.IsZero() || core.IsBuildSource(&list.Items[i]) {
 			continue
 		}
 		// The name a service is shown as is what is taken (w8/m47, w8/367):

@@ -1040,3 +1040,57 @@ func TestBuildSourceBuildsRequireViewActivity(t *testing.T) {
 		}
 	}
 }
+
+// TestTriggerBuildSourceBuildClearCacheSchemaRejectsInvalidType pins
+// w34-routine/546 (w36/m836 t004): trigger_build_source_build.clearCache
+// advertises JSON Schema type ["boolean", "string"], so an integer argument is
+// rejected by MCP SDK schema validation before reaching the handler.
+func TestTriggerBuildSourceBuildClearCacheSchemaRejectsInvalidType(t *testing.T) {
+	ctx := context.Background()
+	carrier := sampleBuildSource("bds-cc", "https://github.com/acme/repo")
+	ds := newFakeStore()
+	ds.mintIDs = true
+	svc, _ := newService(ds, carrier)
+
+	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
+	svc.RegisterMCP(mcpSrv)
+	t1, t2 := mcp.NewInMemoryTransports()
+	if _, err := mcpSrv.Connect(ctx, t1, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "client"}, nil).Connect(ctx, t2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	// Integer clearCache must fail at MCP SDK schema validation.
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "trigger_build_source_build",
+		Arguments: map[string]any{"buildSourceId": "bds-cc", "clearCache": 12345},
+	})
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("clearCache=12345 unexpectedly succeeded: %+v", res)
+	}
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	} else {
+		raw, _ := json.Marshal(res.Content)
+		errText = string(raw)
+	}
+	if !strings.Contains(errText, "clearCache") || !strings.Contains(errText, "boolean") {
+		t.Fatalf("clearCache=12345 error = %q, want SDK schema validation error mentioning clearCache/boolean", errText)
+	}
+
+	// Boolean and REST string clearCache continue to pass SDK schema validation.
+	for _, val := range []any{true, "clear"} {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "trigger_build_source_build",
+			Arguments: map[string]any{"buildSourceId": "bds-cc", "clearCache": val, "deploy": map[string]any{"serviceScope": "none"}},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("clearCache=%v failed: res=%+v err=%v", val, res, err)
+		}
+	}
+}

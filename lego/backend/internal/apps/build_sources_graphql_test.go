@@ -182,8 +182,10 @@ func TestBuildSourceGraphQLLink(t *testing.T) {
 	if res := link(`, dryRun:true`); !res.HasErrors() || !strings.Contains(res.Errors[0].Message, "startCommand") {
 		t.Fatalf("a dryRun link still refuses bad input: got %+v", res.Errors)
 	}
-	if res := link(`, startCommand:"node server.js", dryRun:true`); res.HasErrors() || res.Data.(map[string]any)["linkBuildSource"].(map[string]any)["buildSourceId"] != nil {
-		t.Fatalf("dryRun link = %+v %v, want the service unchanged", res.Data, res.Errors)
+	if res := link(`, startCommand:"node server.js", dryRun:true`); res.HasErrors() {
+		t.Fatalf("dryRun link errors = %v", res.Errors)
+	} else if got := res.Data.(map[string]any)["linkBuildSource"].(map[string]any); got["buildSourceId"] != source.ID || (got["imagePath"] != "" && got["imagePath"] != nil) {
+		t.Fatalf("dryRun link = %+v, want previewed buildSourceId %s and cleared imagePath", got, source.ID)
 	}
 	if got := getTenantApp(t, svc.Client, "tea-a", "web"); got.Spec.BuildSource != nil {
 		t.Fatalf("a dryRun link wrote the link: %+v", got.Spec.BuildSource)

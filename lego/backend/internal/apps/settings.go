@@ -484,10 +484,7 @@ var servicePatchTable = []servicePatchOp{
 			if err != nil {
 				return err
 			}
-			// Echoing the read runtime ("image") of a prebuilt-image service
-			// changes nothing: the retained runtime and builder stay for a
-			// switch back to Git (w4/m202, w32/103).
-			if prebuiltImageSource(probe.Spec) && runtime == "image" {
+			if isNoopRuntimeChange(probe.Spec, runtime, builder) {
 				return nil
 			}
 			applyRuntimeChange(&probe.Spec, runtime, builder, !patchHasExplicitStart(ctx))

@@ -2724,6 +2724,8 @@ func (s *Service) create(ctx context.Context, req CreateRequest) (AppView, error
 		if err := s.requireFreeHoursLeft(ctx, tenantID, desired, nil); err != nil {
 			return AppView{}, err
 		}
+	} else if err := s.RequireBillingMutation(ctx, tenantID); err != nil {
+		return AppView{}, err
 	}
 
 	// Duplicate check, scoped to exactly the target workspace (w4/m19) —
@@ -3588,6 +3590,9 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 	// port; report the one a literal PORT selects, as the next read will
 	// (w8/169). Local to this response: status is the operator's to write.
 	a.Status.EnvPort = provisionalEnvPort(a, seed)
+	if req.buildSource != nil {
+		req.buildSource.created = a.DeepCopy()
+	}
 	v := s.view(a)
 	v.LatestDeployID = firstDeployID
 	// A build source is not a service (w2/m254).

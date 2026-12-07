@@ -1255,7 +1255,7 @@ func (s *Service) patchService(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, fmt.Errorf("%w: %v", core.ErrBadRequest, err))
 		return
 	}
-	if req.BuildSourceID != nil && *req.BuildSourceID != "" {
+	if req.BuildSourceID != nil {
 		s.linkBuildSourcePatch(w, r, raw, *req.BuildSourceID)
 		return
 	}
