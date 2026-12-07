@@ -74,7 +74,6 @@ type LookupTarget = Extract<ResourceRedirectTarget, { outcome: "lookup" }>;
  */
 async function resolveResourceDestination(
   client: RouterContext["client"],
-  workspaceId: string | null | undefined,
   target: LookupTarget,
 ): Promise<RouteResource<string>> {
   const { id, prefix, rest, path } = target;
@@ -237,11 +236,7 @@ export const Route = createFileRoute("/resource/$")({
     if (target.outcome !== "lookup") {
       throw redirect({ to: "/", replace: true });
     }
-    const result = await resolveResourceDestination(
-      context.client,
-      context.workspaceId,
-      target,
-    );
+    const result = await resolveResourceDestination(context.client, target);
     if (result.state === "ready") {
       redirectPreservingSuffix(result.resource, location);
     }
