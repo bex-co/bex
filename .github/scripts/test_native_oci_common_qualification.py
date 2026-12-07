@@ -10,6 +10,7 @@ import json
 import os
 import re
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1696,7 +1697,72 @@ sys.exit(int(os.environ['CONTROL_EXIT']))
         self.assertIn('RUN --network=none', smoke)
         self.assertIn('= aarch64', smoke)
         self.assertIn('VERSION_CODENAME=bookworm', smoke)
+        self.assertIn('command -v redis-cli', smoke)
+        self.assertIn('! command -v redis-server', smoke)
+        self.assertIn('redis-cli --version', smoke)
         self.assertNotIn('check-tools.py', smoke)
+
+
+class CheckToolsRedisCLITests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.check_tools = load("bex_native_check_tools", HERE.parents[1] / "deploy/native-base/check-tools.py")
+
+    @staticmethod
+    def _fake_which(cli="/usr/bin/redis-cli", server=None):
+        def which(name):
+            if name == "redis-cli":
+                return cli
+            if name == "redis-server":
+                return server
+            return None
+        return which
+
+    @staticmethod
+    def _fake_run(version=b"redis-cli 7.0.15\n", help_text=b"Usage: redis-cli --tls --sni\n",
+                  pong_override=None, err_override=None, send_req=b"*1\r\n$4\r\nPING\r\n"):
+        def run_cmd(*args, data=None, fails=False):
+            if args == ("redis-cli", "--version"):
+                return version
+            if args == ("redis-cli", "--help"):
+                return help_text
+            if "PING" in args:
+                port = int(args[args.index("-p") + 1])
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                    sock.sendall(send_req)
+                    reply = sock.recv(1024)
+                if reply == b"+PONG\r\n":
+                    return pong_override if pong_override is not None else b"PONG\n"
+                if reply.startswith(b"-"):
+                    return err_override if err_override is not None else b"(error) " + reply[1:]
+                return reply
+            if args == ("redis-cli", "--bex-unsupported-flag"):
+                if not fails:
+                    raise AssertionError("unsupported flag check must expect failure")
+                return b""
+            raise AssertionError(f"unexpected command: {args!r}")
+        return run_cmd
+
+    def test_check_redis_cli_passes_real_loopback_resp_exchange(self):
+        self.check_tools.check_redis_cli(run_cmd=self._fake_run(), which=self._fake_which())
+
+    def test_check_redis_cli_rejects_missing_or_shadowed_cli_and_present_server(self):
+        with self.assertRaisesRegex(RuntimeError, "redis-cli on PATH"):
+            self.check_tools.check_redis_cli(run_cmd=self._fake_run(), which=self._fake_which(cli=None))
+        with self.assertRaisesRegex(RuntimeError, "redis-cli on PATH"):
+            self.check_tools.check_redis_cli(run_cmd=self._fake_run(), which=self._fake_which(cli="/usr/local/bin/redis-cli"))
+        with self.assertRaisesRegex(RuntimeError, "unexpected redis-server"):
+            self.check_tools.check_redis_cli(run_cmd=self._fake_run(), which=self._fake_which(server="/usr/bin/redis-server"))
+
+    def test_check_redis_cli_rejects_bad_version_missing_tls_flags_and_bad_resp_replies(self):
+        with self.assertRaisesRegex(RuntimeError, "unexpected redis-cli --version"):
+            self.check_tools.check_redis_cli(run_cmd=self._fake_run(version=b"other 1.0\n"), which=self._fake_which())
+        with self.assertRaisesRegex(RuntimeError, "missing --tls or --sni"):
+            self.check_tools.check_redis_cli(run_cmd=self._fake_run(help_text=b"Usage: redis-cli --tls\n"), which=self._fake_which())
+        with self.assertRaisesRegex(RuntimeError, "unexpected redis-cli PING exchange"):
+            self.check_tools.check_redis_cli(run_cmd=self._fake_run(pong_override=b"NOPE\n"), which=self._fake_which())
+        with self.assertRaisesRegex(RuntimeError, "unexpected redis-cli error reply"):
+            self.check_tools.check_redis_cli(run_cmd=self._fake_run(err_override=b"OK\n"), which=self._fake_which())
 
 
 if __name__ == "__main__":
