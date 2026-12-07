@@ -6,8 +6,9 @@
  * on `server_failed`: its process crashed or was killed for memory and the
  * instance was restarted, or the instance was evicted and replaced (w10/m780).
  * Those get their own sentences. `early_exit` (the process ended on its own)
- * happens only to a running service, so its one sentence sits at the plain key
- * every reason code must have.
+ * and `health_check_restart` (the platform restarted an instance whose health
+ * check kept failing, w5/m816) happen only to a running service, so each one's
+ * sentence sits at the plain key every reason code must have.
  */
 const INSTANCE_EXIT_REASONS = ["non_zero_exit", "oom_killed", "evicted"];
 
@@ -17,6 +18,13 @@ const INSTANCE_EXIT_REASONS = ["non_zero_exit", "oom_killed", "evicted"];
  * own sentence already says as much.
  */
 export const UNHEALTHY_WITHOUT_RESULT = "The instance failed its health check";
+
+/**
+ * The reason codes of a `server_failed` whose `unhealthy` says what the failing
+ * health check got back: the service's outage (w6/m634) and an instance the
+ * platform restarted for it (w5/m816).
+ */
+const HEALTH_CHECK_REASONS = ["readiness_failed", "health_check_restart"];
 
 /**
  * What a `server_failed` instance's failing health check got back, in
@@ -31,13 +39,37 @@ export function healthCheckResult(
 ): string | null {
   if (
     type !== "server_failed" ||
-    reasonCode !== "readiness_failed" ||
+    !HEALTH_CHECK_REASONS.includes(reasonCode ?? "") ||
     !unhealthy ||
     unhealthy === UNHEALTHY_WITHOUT_RESULT
   ) {
     return null;
   }
   return unhealthy;
+}
+
+/**
+ * The translation key for how an instance restarted for its failing health
+ * check answered the restart (w5/m816), or null when it exited with 0 or the
+ * event is no such restart. 137 gets Render's own reading of it
+ * (render.com/docs/troubleshooting-deploys): the process did not shut down
+ * gracefully when it was restarted.
+ */
+export function restartExitKey(
+  type: string,
+  reasonCode: string | null,
+  exitCode: number | null | undefined,
+): string | null {
+  if (
+    type !== "server_failed" ||
+    reasonCode !== "health_check_restart" ||
+    !exitCode
+  ) {
+    return null;
+  }
+  return exitCode === 137
+    ? "services.eventsReason.instance.health_check_restart_137"
+    : "services.eventsReason.instance.health_check_restart_exit";
 }
 
 /**
@@ -74,8 +106,11 @@ export function eventReasonKey(
       : "services.eventsReason.build.oom_killed_no_limit";
   }
   if (result) {
-    return reasonCode === "evicted"
-      ? "services.eventsReason.instance.evicted_reason"
+    if (reasonCode === "evicted") {
+      return "services.eventsReason.instance.evicted_reason";
+    }
+    return reasonCode === "health_check_restart"
+      ? "services.eventsReason.instance.health_check_restart_result"
       : "services.eventsReason.instance.readiness_failed_result";
   }
   if (type !== "server_failed" || !INSTANCE_EXIT_REASONS.includes(reasonCode)) {

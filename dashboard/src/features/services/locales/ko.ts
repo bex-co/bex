@@ -5950,6 +5950,28 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: its process ended with status 0 (w8/m158)",
   },
+  "services.eventsReason.health_check_restart": {
+    message: "인스턴스가 헬스 체크에 계속 실패하여 다시 시작되었습니다.",
+    description:
+      "Instance failed reason for a running service: the platform restarted an instance that had been serving because its health check kept failing (w5/m816)",
+  },
+  "services.eventsReason.instance.health_check_restart_result": {
+    message:
+      "인스턴스가 헬스 체크에 계속 실패하여 다시 시작되었습니다. 마지막 결과: {result}.",
+    description:
+      'Instance failed reason for a running service restarted for its failing health check, naming what the check last got back (w5/m816); {result} is Render\'s English message ("HTTP health check failed with status code 500"), shown verbatim in every language as Render shows it',
+  },
+  "services.eventsReason.instance.health_check_restart_137": {
+    message:
+      "종료 코드 137 (SIGKILL): 반복된 헬스 체크 실패로 다시 시작될 때 인스턴스가 정상적으로 종료되지 않았습니다.",
+    description:
+      "How an instance restarted for its failing health check answered the restart when it exited with 137 (w5/m816): Render's own reading of exit code 137 on render.com/docs/troubleshooting-deploys",
+  },
+  "services.eventsReason.instance.health_check_restart_exit": {
+    message: "다시 시작될 때 프로세스가 상태 {exitCode}(으)로 종료되었습니다.",
+    description:
+      "How an instance restarted for its failing health check answered the restart when it exited with a status other than 0 or 137 (w5/m816)",
+  },
   "services.eventsReason.evicted": {
     message: "실행이 완료되기 전에 노드에서 축출되었습니다.",
     description: "Cron run failure reason: the run's pod was evicted (w4/m114)",

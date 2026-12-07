@@ -190,10 +190,11 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// reasonCode oom_killed: the container's memory limit when killed, as a
 		// Kubernetes quantity ("512Mi", "2Gi").
 		"memoryLimit": gqlutil.StrField(func(d Details) any { return d.MemoryLimit }),
-		// server_failed with reasonCode readiness_failed (w6/m634): REST's and
-		// MCP's failureReason.unhealthy, what the failing health check last got
+		// server_failed with reasonCode readiness_failed (w6/m634) or
+		// health_check_restart (w5/m816): REST's and MCP's
+		// failureReason.unhealthy, what the failing health check last got
 		// back in Render's words, or the generic sentence when none was
-		// recorded.
+		// recorded. A restart's exitCode is its failureReason.nonZeroExit.
 		"unhealthy": gqlutil.StrField(func(d Details) any { return d.unhealthy }),
 		// server_failed with reasonCode evicted (w10/m780): REST's and MCP's
 		// failureReason.evictionReason, why the kubelet evicted the instance,

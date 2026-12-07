@@ -1997,9 +1997,14 @@ func artifactFetchFailedMessage(msg string) string {
 // through its deploy.
 //
 // An exit of an instance that had already stopped being ready is not an
-// event: it did not take the service down. That is the platform restarting an
-// instance that kept failing its health check, whose outage reads unhealthy,
-// and every exit of a crash loop after its first.
+// event: it did not take the service down. That is every exit of a crash loop
+// after its first. The platform restarting an instance that had been serving
+// because its health check kept failing is one (w5/m816): Render restarts the
+// instance "and notifies you according to your settings", whether or not its
+// other instances kept serving. Its server_failed names the instance and
+// reads Render's reason.unhealthy; while the whole service is down, the
+// outage already has its event and the restart adds none
+// (InsertServiceEventFacts).
 func instanceExitFacts(appID string, app *appv1alpha1.App) []ServiceEventFact {
 	// A cron job's runs end through cron_job_run_ended, never as an instance
 	// failure (w10/m420).
@@ -2008,7 +2013,7 @@ func instanceExitFacts(appID string, app *appv1alpha1.App) []ServiceEventFact {
 	}
 	facts := make([]ServiceEventFact, 0, len(app.Status.InstanceExits))
 	for _, e := range app.Status.InstanceExits {
-		if e.AfterUnready {
+		if e.AfterUnready && !e.Unhealthy {
 			continue
 		}
 		// The event names the instance by its public id, the one `bex
@@ -2028,6 +2033,16 @@ func instanceExitFacts(appID string, app *appv1alpha1.App) []ServiceEventFact {
 			// of its own that the alert email and the push read it by.
 			fact.SourceKey = fmt.Sprintf("%s%s:%s:%d", evictionKeyPrefix, appID, e.Instance, e.RestartCount)
 			fact.ReasonCode, fact.Message = EventReasonEvicted, EvictionReason(e.EvictionMessage)
+		case e.Unhealthy:
+			// Render's unhealthy with what the check got back, and the
+			// process's answer to the restart (w5/m816), under a key of its
+			// own that the alert email and the push read it by.
+			fact.SourceKey = fmt.Sprintf("%s%s:%s:%d", healthCheckRestartKeyPrefix, appID, e.Instance, e.RestartCount)
+			fact.ReasonCode, fact.Message = EventReasonHealthCheckRestart, e.HealthCheckResult
+			if e.ExitCode != 0 {
+				code := e.ExitCode
+				fact.ExitCode = &code
+			}
 		case e.OOMKilled:
 			fact.ReasonCode = EventReasonOOMKilled
 		case e.ExitCode != 0:
@@ -2049,6 +2064,16 @@ const evictionKeyPrefix = "evict:"
 // instance's server_failed.
 func IsEvictionFact(feedKey string) bool {
 	return strings.HasPrefix(factSourceKey(feedKey), evictionKeyPrefix)
+}
+
+// healthCheckRestartKeyPrefix starts the source key of a health-check
+// restart's server_failed (w5/m816).
+const healthCheckRestartKeyPrefix = "unhealthy:"
+
+// IsHealthCheckRestartFact reports whether the feed row keyed feedKey is the
+// server_failed of an instance restarted for its failing health check.
+func IsHealthCheckRestartFact(feedKey string) bool {
+	return strings.HasPrefix(factSourceKey(feedKey), healthCheckRestartKeyPrefix)
 }
 
 // EvictionReason is Render's evictionReason for an eviction the kubelet

@@ -1432,3 +1432,32 @@ func TestPushWorkerSaysAnInstanceWasEvictedAndWhy(t *testing.T) {
 		t.Fatalf("push bodies = %q, want %q", bodies, want)
 	}
 }
+
+// w5/m816: an instance restarted for its failing health check says so in its
+// push; the service it belongs to may still be serving.
+func TestPushWorkerSaysAnInstanceWasRestartedForItsHealthCheck(t *testing.T) {
+	now := time.Date(2026, time.December, 6, 9, 2, 10, 0, time.UTC)
+	eventAt := now.Add(-5 * time.Second)
+	queue := newFakePushWorkerStore()
+	queue.watermarkAt = eventAt.Add(-time.Second)
+	queue.destinations = []store.ActivePushSubscription{
+		{TenantID: "tea-one", Subject: "alice", Role: "admin", DeviceID: "alice-ios", Provider: "expo", Platform: "ios", Token: "token-alice-ios", CreatedAt: eventAt.Add(-time.Hour)},
+	}
+	queue.events = []store.WebhookEventRow{
+		{CursorAt: eventAt, Key: "fact:unhealthy:srv-c185th5c2rvvnhbfiltg:web-a:1", At: eventAt, TenantID: "tea-one", ServiceName: "api",
+			AppID: "srv-c185th5c2rvvnhbfiltg", Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed)},
+	}
+	worker := &PushWorker{Store: queue, Sender: &fakePushSender{}, Clock: func() time.Time { return now }}
+	if err := worker.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	var bodies []string
+	for _, n := range queue.notifications {
+		bodies = append(bodies, n.Body)
+	}
+	if want := []string{"api restarted an instance that failed its health check."}; !slices.Equal(bodies, want) {
+		t.Fatalf("push bodies = %q, want %q", bodies, want)
+	}
+}

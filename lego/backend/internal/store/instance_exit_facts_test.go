@@ -85,6 +85,25 @@ func TestInstanceExitFactsCarryTheCauseAndTheInstance(t *testing.T) {
 		got[0].ExitCode != nil || !got[0].isInstanceExit() || !IsEvictionFact("fact:"+got[0].SourceKey) || validateServiceEventFact(got[0]) != nil {
 		t.Errorf("an eviction produced %+v", got)
 	}
+	// w5/m816: a health-check restart of an instance that had been serving is
+	// Render's unhealthy with what the check got back, and its exit status
+	// when that was not 0, under a key of its own, though it followed the
+	// instance's own outage.
+	restarted := &appv1alpha1.App{}
+	restarted.Status.InstanceExits = []appv1alpha1.InstanceExit{
+		{Instance: "web-e", RestartCount: 2, ExitCode: 137, Unhealthy: true, AfterUnready: true,
+			HealthCheckResult: "HTTP health check failed with status code 500", FinishedAt: metav1.NewTime(at)},
+		{Instance: "web-f", RestartCount: 1, ExitCode: 0, Unhealthy: true, AfterUnready: true, FinishedAt: metav1.NewTime(at)},
+	}
+	got := instanceExitFacts("srv-1", restarted)
+	if len(got) != 2 || got[0].SourceKey != "unhealthy:srv-1:web-e:2" || got[0].ReasonCode != EventReasonHealthCheckRestart ||
+		got[0].InstanceID != id.ServiceInstanceID("srv-1", "web-e") || got[0].Message != "HTTP health check failed with status code 500" ||
+		got[0].ExitCode == nil || *got[0].ExitCode != 137 || !got[0].isInstanceExit() || !IsHealthCheckRestartFact("fact:"+got[0].SourceKey) ||
+		IsEvictionFact("fact:"+got[0].SourceKey) || validateServiceEventFact(got[0]) != nil {
+		t.Errorf("a health-check restart produced %+v", got)
+	} else if got[1].ExitCode != nil || got[1].Message != "" || got[1].ReasonCode != EventReasonHealthCheckRestart {
+		t.Errorf("a health-check restart the process answered with 0 produced %+v, want no exit status", got[1])
+	}
 	// An exit that followed the outage is not an event.
 	followed := &appv1alpha1.App{}
 	followed.Status.InstanceExits = []appv1alpha1.InstanceExit{{Instance: "web-a", RestartCount: 2, ExitCode: 3, AfterUnready: true, FinishedAt: metav1.NewTime(at)}}
@@ -148,6 +167,13 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 	evicted := func(after time.Duration) appv1alpha1.InstanceExit {
 		return appv1alpha1.InstanceExit{Instance: "web-a", RestartCount: 1, Evicted: true,
 			EvictionMessage: "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi.", FinishedAt: metav1.NewTime(time.Now().Add(after))}
+	}
+	// restart is the kubelet restarting the instance, which had been serving,
+	// because its health check kept failing (w5/m816).
+	restart := func(code int32, after time.Duration) appv1alpha1.InstanceExit {
+		e := exit(1, code, after, true)
+		e.Unhealthy, e.HealthCheckResult = true, "HTTP health check failed with status code 500"
+		return e
 	}
 	tableBuilt := time.Now()
 	first := exit(1, 3, 0, false)
@@ -240,6 +266,22 @@ func TestPGAnInstanceExitIsTheOutagesOnlyServerFailed(t *testing.T) {
 		{"an eviction the sampler never saw",
 			[]step{{false, []appv1alpha1.InstanceExit{evicted(-30 * time.Second)}, false}, {false, []appv1alpha1.InstanceExit{evicted(-30 * time.Second)}, false}},
 			[]string{EventReasonEvicted}, 1},
+		// w5/m816: the kubelet restarted one instance for its failing health
+		// check while the others kept serving. The restart is the event, and
+		// it gets its server_available like a crash the sampler never saw.
+		{"a health-check restart of one instance among serving ones",
+			[]step{{false, []appv1alpha1.InstanceExit{restart(137, -time.Minute)}, false}, {false, []appv1alpha1.InstanceExit{restart(137, -time.Minute)}, false}},
+			[]string{EventReasonHealthCheckRestart}, 1},
+		// An outage that already recovered does not take in a later restart.
+		// (The only instance's restart during its outage is
+		// TestPGAHealthCheckRestartDuringItsOutageAddsNothing.)
+		{"a health-check restart after an outage recovered",
+			[]step{
+				{true, nil, false},
+				{false, nil, false},
+				{false, []appv1alpha1.InstanceExit{restart(137, time.Minute)}, false},
+			},
+			[]string{EventReasonReadinessFailed, EventReasonHealthCheckRestart}, 2},
 		// The exit dated a few seconds before the Ready transition it caused.
 		{"an exit just before its outage's Ready transition",
 			[]step{
@@ -488,5 +530,105 @@ func TestPGAnEvictionKeepsItsReason(t *testing.T) {
 	messages, err := st.AlertFactMessages(ctx, []WebhookEventRow{{Key: rows[0].Key, Source: EventSourceFact, FactType: string(EventFactServerFailed)}})
 	if err != nil || messages[rows[0].Key] != reason {
 		t.Fatalf("alert messages = %v (%v), want %q", messages, err, reason)
+	}
+}
+
+// w5/m816: the only instance failed its health check, so the service was down
+// from its Ready transition on, and that outage is the one event. The kubelet
+// restarts the instance about two minutes later (45 s of failed checks, then
+// the drain), and the replacement is ready a few seconds after that. The
+// restart adds no second server_failed, then or on any later replay.
+func TestPGAHealthCheckRestartDuringItsOutageAddsNothing(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	if err := Migrate(uri); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	st := NewPGStore(pool)
+
+	appCR := func(ready metav1.ConditionStatus, since time.Time, exits ...appv1alpha1.InstanceExit) *appv1alpha1.App {
+		cr := &appv1alpha1.App{}
+		cr.Status.Phase, cr.Status.ActiveRevision = appv1alpha1.PhaseRunning, "rev-1"
+		reason := "Deployed"
+		if ready != metav1.ConditionTrue {
+			cr.Status.Phase, reason = appv1alpha1.PhaseDeploying, "HealthCheckFailing"
+		}
+		cr.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: ready, Reason: reason, LastTransitionTime: metav1.NewTime(since)}}
+		cr.Status.InstanceExits = exits
+		return cr
+	}
+	for _, tc := range []struct {
+		name string
+		// the outage's start and the restart, before now; the recovery is now.
+		outage, restart time.Duration
+		code            int32
+		want            []string
+	}{
+		{"the restart two minutes into the outage", -150 * time.Second, -15 * time.Second, 143, []string{EventReasonReadinessFailed}},
+		{"the restart after the longest drain and shutdown delay", -8 * time.Minute, -10 * time.Second, 137, []string{EventReasonReadinessFailed}},
+		// An outage that began long before is not this restart's: the
+		// instance served in between, and the sampler missed it.
+		{"an outage older than any restart's", -20 * time.Minute, -10 * time.Second, 137, []string{EventReasonReadinessFailed, EventReasonHealthCheckRestart}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stamp := fmt.Sprintf("%d", time.Now().UnixNano())
+			tenant, err := st.CreateWorkspace(ctx, "hc-"+stamp, PlanHobby, "hc-owner-"+stamp)
+			if err != nil {
+				t.Fatalf("create workspace: %v", err)
+			}
+			t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), tenant.ID) })
+			app, err := st.CreateApp(ctx, App{TenantID: tenant.ID, Name: "web-" + stamp, Image: "traefik/whoami", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
+			if err != nil {
+				t.Fatalf("create app: %v", err)
+			}
+			// observe is three passes made at at, the reconciler's order: the
+			// exits first, then the sampled state.
+			observe := func(cr *appv1alpha1.App, at time.Time) {
+				t.Helper()
+				for range 3 {
+					if err := st.InsertServiceEventFacts(ctx, instanceExitFacts(app.ID, cr)); err != nil {
+						t.Fatalf("record exits: %v", err)
+					}
+					obs := observedServiceStateFor(app.ID, cr, false)
+					obs.At = at
+					if _, err := st.RecordObservedServiceState(ctx, obs); err != nil {
+						t.Fatalf("record observed state: %v", err)
+					}
+				}
+			}
+			now := time.Now().Truncate(time.Second)
+			restart := appv1alpha1.InstanceExit{Instance: "web-a", RestartCount: 1, ExitCode: tc.code, Unhealthy: true, AfterUnready: true,
+				FinishedAt: metav1.NewTime(now.Add(tc.restart))}
+			observe(appCR(metav1.ConditionTrue, now.Add(tc.outage-time.Hour)), now.Add(tc.outage-time.Hour))
+			observe(appCR(metav1.ConditionFalse, now.Add(tc.outage)), now.Add(tc.outage+10*time.Second))
+			observe(appCR(metav1.ConditionFalse, now.Add(tc.outage), restart), now.Add(tc.restart+2*time.Second))
+			observe(appCR(metav1.ConditionTrue, now.Add(-5*time.Second), restart), now)
+			observe(appCR(metav1.ConditionTrue, now.Add(-5*time.Second), restart), now.Add(30*time.Second))
+
+			rows, err := pool.Query(ctx, `SELECT reason_code FROM service_event_facts WHERE app_id = $1 AND fact_type = 'server_failed' ORDER BY at`, app.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var failed []string
+			for rows.Next() {
+				var reason string
+				if err := rows.Scan(&reason); err != nil {
+					t.Fatal(err)
+				}
+				failed = append(failed, reason)
+			}
+			if fmt.Sprint(failed) != fmt.Sprint(tc.want) {
+				t.Errorf("server_failed reasons = %v, want %v", failed, tc.want)
+			}
+		})
 	}
 }

@@ -2139,6 +2139,23 @@ type InstanceExit struct {
 	// +optional
 	AfterUnready bool `json:"afterUnready,omitempty"`
 
+	// Unhealthy is true when the kubelet restarted an instance that had been
+	// serving because its health check kept failing (w5/m816): Render's
+	// "If an instance fails consecutive health checks for 60 seconds, Render
+	// automatically restarts the instance". ExitCode is the process's answer
+	// to that restart, 137 or 143 included. Such an exit always follows the
+	// outage (AfterUnready), and bex-api still records it, naming the
+	// instance, unless the whole service was already down.
+	// +optional
+	Unhealthy bool `json:"unhealthy,omitempty"`
+
+	// HealthCheckResult is what the failing health check last got back
+	// before an Unhealthy restart, in Render's words ("HTTP health check
+	// failed with status code 503"); empty when the kubelet recorded none.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	HealthCheckResult string `json:"healthCheckResult,omitempty"`
+
 	// Evicted is true when the kubelet evicted the instance (pod phase
 	// Failed, reason Evicted, w10/m780), most often for writing past its
 	// ephemeral-storage limit, rather than its process exiting. ExitCode is

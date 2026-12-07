@@ -6066,6 +6066,29 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: its process ended with status 0 (w8/m158)",
   },
+  "services.eventsReason.health_check_restart": {
+    message:
+      "Инстанс раз за разом не проходил проверку работоспособности и был перезапущен.",
+    description:
+      "Instance failed reason for a running service: the platform restarted an instance that had been serving because its health check kept failing (w5/m816)",
+  },
+  "services.eventsReason.instance.health_check_restart_result": {
+    message:
+      "Инстанс раз за разом не проходил проверку работоспособности и был перезапущен. Последний результат: {result}.",
+    description:
+      'Instance failed reason for a running service restarted for its failing health check, naming what the check last got back (w5/m816); {result} is Render\'s English message ("HTTP health check failed with status code 500"), shown verbatim in every language as Render shows it',
+  },
+  "services.eventsReason.instance.health_check_restart_137": {
+    message:
+      "Код выхода 137 (SIGKILL): инстанс не завершился корректно при перезапуске из-за повторяющихся сбоев проверки работоспособности.",
+    description:
+      "How an instance restarted for its failing health check answered the restart when it exited with 137 (w5/m816): Render's own reading of exit code 137 on render.com/docs/troubleshooting-deploys",
+  },
+  "services.eventsReason.instance.health_check_restart_exit": {
+    message: "При перезапуске его процесс завершился с кодом {exitCode}.",
+    description:
+      "How an instance restarted for its failing health check answered the restart when it exited with a status other than 0 or 137 (w5/m816)",
+  },
   "services.eventsReason.evicted": {
     message: "Запуск был вытеснен с узла до завершения.",
     description: "Cron run failure reason: the run's pod was evicted (w4/m114)",

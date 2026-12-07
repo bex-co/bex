@@ -159,6 +159,14 @@ const (
 	// earlyExit reason of Render's "Server Failed" event (w8/m158). A crash
 	// and a memory kill of a running service use non_zero_exit and oom_killed.
 	EventReasonEarlyExit = "early_exit"
+	// EventReasonHealthCheckRestart is a running service's instance that had
+	// been serving and that the platform restarted because its health check
+	// kept failing (w5/m816): Render's "If an instance fails consecutive
+	// health checks for 60 seconds, Render automatically restarts the
+	// instance". Its server_failed reads Render's reason.unhealthy with what
+	// the check got back, and reason.nonZeroExit with the process's answer to
+	// the restart when that was not 0 (ExitCode).
+	EventReasonHealthCheckRestart = "health_check_restart"
 	// Why drain-guard handed an App off a node (w4/m504), mapped to Render's
 	// zero_downtime_redeploy_started details.trigger.
 	EventReasonNodeReplacement   = appv1alpha1.PlatformRedeployTriggerNodeReplacement
@@ -166,23 +174,24 @@ const (
 )
 
 var serviceEventReasonCodes = map[string]bool{
-	"":                           true,
-	EventReasonImagePullBackoff:  true,
-	EventReasonReadinessFailed:   true,
-	EventReasonRootDirectory:     true,
-	EventReasonBuildFilter:       true,
-	EventReasonSkipPhrase:        true,
-	EventReasonSuperseded:        true,
-	EventReasonNonZeroExit:       true,
-	EventReasonOOMKilled:         true,
-	EventReasonEvicted:           true,
-	EventReasonTimedOut:          true,
-	EventReasonEarlyExit:         true,
-	EventReasonNodeReplacement:   true,
-	EventReasonNodeConsolidation: true,
-	core.SuspenderBilling:        true,
-	core.SuspenderCrashLoop:      true,
-	core.SuspenderUser:           true,
+	"":                            true,
+	EventReasonImagePullBackoff:   true,
+	EventReasonReadinessFailed:    true,
+	EventReasonRootDirectory:      true,
+	EventReasonBuildFilter:        true,
+	EventReasonSkipPhrase:         true,
+	EventReasonSuperseded:         true,
+	EventReasonNonZeroExit:        true,
+	EventReasonOOMKilled:          true,
+	EventReasonEvicted:            true,
+	EventReasonTimedOut:           true,
+	EventReasonEarlyExit:          true,
+	EventReasonHealthCheckRestart: true,
+	EventReasonNodeReplacement:    true,
+	EventReasonNodeConsolidation:  true,
+	core.SuspenderBilling:         true,
+	core.SuspenderCrashLoop:       true,
+	core.SuspenderUser:            true,
 }
 
 // PlatformSuspenderFacts are the suspender_added / suspender_removed facts for
@@ -349,7 +358,13 @@ func (s *PGStore) InsertServiceEventFacts(ctx context.Context, facts []ServiceEv
 		if fact.isInstanceExit() {
 			// An exit read after its outage was already recorded is that
 			// outage's cause, and the outage has its event (w8/m158 t009).
-			args := append(fact.insertArgs(), fact.At.Add(-instanceExitOutageLag), fact.At.Add(instanceExitOutageFallbackLead))
+			// A health-check restart comes long after the outage it belongs
+			// to began, and adds nothing while that outage lasts (w5/m816).
+			from, to := fact.At.Add(-instanceExitOutageLag), fact.At.Add(instanceExitOutageFallbackLead)
+			if fact.ReasonCode == EventReasonHealthCheckRestart {
+				from, to = fact.At.Add(-healthCheckRestartOutageLead), fact.At.Add(instanceExitOutageLag)
+			}
+			args := append(fact.insertArgs(), from, to)
 			batch.Queue(insertInstanceExitFactSQL, args...)
 			exits[i] = true
 			continue
@@ -898,16 +913,26 @@ const (
 	instanceExitOutageLag          = 5 * time.Second
 )
 
+// healthCheckRestartOutageLead is how long before a health-check restart
+// (w5/m816) the sampled outage it belongs to may have begun. The instance left
+// rotation after 15 s of failed checks, the restart comes 45 s later, and the
+// process may take its shutdown delay (at most 300 s) to exit. While the whole
+// service is down that outage is the event, as one outage is one event; a
+// restart of one instance among serving ones has none open and is its own.
+const healthCheckRestartOutageLead = 15 * time.Minute
+
 // isInstanceExit reports whether f is an exit-caused server_failed of a
 // running service (instanceExitFacts), not the sampled outage. An eviction
 // is one too (w10/m780): the instance ended, and the start of its
-// replacement is the outage.
+// replacement is the outage; so is a health-check restart (w5/m816), which
+// is never the cause of a sampled outage (instanceExitExplainsOutageSQL): it
+// follows one.
 func (f ServiceEventFact) isInstanceExit() bool {
 	if f.Type != EventFactServerFailed || f.InstanceID == "" {
 		return false
 	}
 	switch f.ReasonCode {
-	case EventReasonNonZeroExit, EventReasonOOMKilled, EventReasonEarlyExit, EventReasonEvicted:
+	case EventReasonNonZeroExit, EventReasonOOMKilled, EventReasonEarlyExit, EventReasonEvicted, EventReasonHealthCheckRestart:
 		return true
 	}
 	return false

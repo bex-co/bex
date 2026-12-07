@@ -222,7 +222,12 @@ const unhealthyMessage = "The instance failed its health check"
 // run's deadline, the only failure that records it. early_exit is a running
 // service's process that ended on its own with status 0 (w8/m158). evicted
 // is a cron run's evicted pod, or a running instance the kubelet evicted,
-// which carries why (w10/m780).
+// which carries why (w10/m780). health_check_restart is an instance restarted
+// because its health check kept failing (w5/m816): Render's unhealthy, and
+// its nonZeroExit when the process answered the restart with one, as
+// Render's troubleshooting page reads 137: "Your service did not shut down
+// gracefully when Render restarted it because of repeated health check
+// failures."
 func toFailureReason(d Details) *FailureReason {
 	switch d.ReasonCode {
 	case store.EventReasonNonZeroExit:
@@ -239,6 +244,8 @@ func toFailureReason(d Details) *FailureReason {
 		return &FailureReason{TimedOutSeconds: &timeout}
 	case store.EventReasonReadinessFailed:
 		return &FailureReason{Unhealthy: cmp.Or(d.HealthCheckResult, unhealthyMessage)}
+	case store.EventReasonHealthCheckRestart:
+		return &FailureReason{Unhealthy: cmp.Or(d.HealthCheckResult, unhealthyMessage), NonZeroExit: d.ExitCode}
 	}
 	return nil
 }

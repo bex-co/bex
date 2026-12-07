@@ -5977,6 +5977,28 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: its process ended with status 0 (w8/m158)",
   },
+  "services.eventsReason.health_check_restart": {
+    message: "The instance kept failing its health check and was restarted.",
+    description:
+      "Instance failed reason for a running service: the platform restarted an instance that had been serving because its health check kept failing (w5/m816)",
+  },
+  "services.eventsReason.instance.health_check_restart_result": {
+    message:
+      "The instance kept failing its health check and was restarted. Last result: {result}.",
+    description:
+      'Instance failed reason for a running service restarted for its failing health check, naming what the check last got back (w5/m816); {result} is Render\'s English message ("HTTP health check failed with status code 500"), shown verbatim in every language as Render shows it',
+  },
+  "services.eventsReason.instance.health_check_restart_137": {
+    message:
+      "Exit code 137 (SIGKILL): the instance did not shut down gracefully when it was restarted because of repeated health check failures.",
+    description:
+      "How an instance restarted for its failing health check answered the restart when it exited with 137 (w5/m816): Render's own reading of exit code 137 on render.com/docs/troubleshooting-deploys",
+  },
+  "services.eventsReason.instance.health_check_restart_exit": {
+    message: "Its process exited with status {exitCode} when it was restarted.",
+    description:
+      "How an instance restarted for its failing health check answered the restart when it exited with a status other than 0 or 137 (w5/m816)",
+  },
   "services.eventsReason.evicted": {
     message: "The run was evicted from its node before it finished.",
     description: "Cron run failure reason: the run's pod was evicted (w4/m114)",

@@ -40,7 +40,8 @@ const containerReasonOOMKilled = "OOMKilled"
 // SIGTERM. The kubelet ends a container that way for a failed liveness check,
 // a rollout or a drain, none of which is the application exiting, so they are
 // not recorded as its exits. An out-of-memory kill also reports 137 and is
-// told apart by its reason.
+// told apart by its reason, and a restart for a failed health check by the
+// kubelet's event (InstanceExit.Unhealthy, w5/m816).
 const (
 	exitStatusSIGKILL = 137
 	exitStatusSIGTERM = 143
@@ -80,7 +81,10 @@ func (r *AppReconciler) recordInstanceExits(ctx context.Context, app *appv1alpha
 	}
 	now := time.Now()
 	r.unreadyRuns.note(pods.Items, app.Status.ActiveRevision, now)
-	app.Status.InstanceExits = withInstanceExits(&r.unreadyRuns, app.Status.InstanceExits, pods.Items, app.Status.ActiveRevision, settled, now)
+	killed := func(pod *corev1.Pod, cs corev1.ContainerStatus, t *corev1.ContainerStateTerminated, restarts int32) healthCheckKill {
+		return r.healthCheckRestart(ctx, pod, cs, t, restarts, now)
+	}
+	app.Status.InstanceExits = withInstanceExits(&r.unreadyRuns, killed, app.Status.InstanceExits, pods.Items, app.Status.ActiveRevision, settled, now)
 }
 
 // rolloutSettledAt is when dep's current rollout completed: the time
@@ -236,7 +240,7 @@ func lastExit(cs corev1.ContainerStatus) (*corev1.ContainerStateTerminated, int3
 // before since, the time the release's rollout settled, is a start-up crash
 // of the rollout and is left out. It returns recorded itself when the pods
 // show nothing new, so an unchanged status is not rewritten.
-func withInstanceExits(runs *unreadyRuns, recorded []appv1alpha1.InstanceExit, pods []corev1.Pod, revision string, since, now time.Time) []appv1alpha1.InstanceExit {
+func withInstanceExits(runs *unreadyRuns, killed killedForHealth, recorded []appv1alpha1.InstanceExit, pods []corev1.Pod, revision string, since, now time.Time) []appv1alpha1.InstanceExit {
 	var found []appv1alpha1.InstanceExit
 	for i := range pods {
 		pod := &pods[i]
@@ -250,7 +254,7 @@ func withInstanceExits(runs *unreadyRuns, recorded []appv1alpha1.InstanceExit, p
 			if cs.Name != appContainerName {
 				continue
 			}
-			exit, ok := instanceExit(runs, pod, cs, since, now)
+			exit, ok := instanceExit(runs, killed, pod, cs, since, now)
 			// The same exit is never recorded under two counts: it is known by
 			// its instance and either its count or its finish time.
 			if !ok || slices.ContainsFunc(recorded, func(e appv1alpha1.InstanceExit) bool {
@@ -285,7 +289,14 @@ func withInstanceExits(runs *unreadyRuns, recorded []appv1alpha1.InstanceExit, p
 // pod's eviction (w10/m780). A pod that finished any other way is stopped by
 // the platform, and the kubelet does not restart it, so its container stays
 // Terminated with its answer to SIGTERM.
-func instanceExit(runs *unreadyRuns, pod *corev1.Pod, cs corev1.ContainerStatus, since, now time.Time) (appv1alpha1.InstanceExit, bool) {
+//
+// An exit of a run that had been serving is asked of killed, which reads the
+// pod's events, whether the kubelet restarted it for a failed health check
+// (w5/m816); such an exit is recorded whatever its status. One that followed
+// the outage while killed cannot tell yet waits for a later pass: recorded
+// as a plain exit, it would stay one. An exit of a run that never became
+// ready is the outage an earlier run began, never its own restart.
+func instanceExit(runs *unreadyRuns, killed killedForHealth, pod *corev1.Pod, cs corev1.ContainerStatus, since, now time.Time) (appv1alpha1.InstanceExit, bool) {
 	if podEvicted(pod) {
 		return instanceEviction(runs, pod, cs, since, now)
 	}
@@ -296,14 +307,41 @@ func instanceExit(runs *unreadyRuns, pod *corev1.Pod, cs corev1.ContainerStatus,
 	if t == nil || restarts <= 0 || t.FinishedAt.Time.Before(since) || now.Sub(t.FinishedAt.Time) > instanceExitMaxAge {
 		return appv1alpha1.InstanceExit{}, false
 	}
-	oom := t.Reason == containerReasonOOMKilled
-	if !oom && (t.ExitCode == exitStatusSIGKILL || t.ExitCode == exitStatusSIGTERM) {
+	exit := appv1alpha1.InstanceExit{
+		Instance: pod.Name, RestartCount: restarts, ExitCode: t.ExitCode, OOMKilled: t.Reason == containerReasonOOMKilled,
+		FinishedAt: t.FinishedAt, AfterUnready: unreadyBefore(runs, pod, restarts, t.FinishedAt.Time),
+	}
+	if !exit.OOMKilled && killed != nil && servedInRun(runs, pod, restarts, t.StartedAt.Time) {
+		switch kill := killed(pod, cs, t, restarts); {
+		case kill.killed:
+			exit.Unhealthy, exit.HealthCheckResult = true, kill.result
+			return exit, true
+		case !kill.final && exit.AfterUnready:
+			return appv1alpha1.InstanceExit{}, false
+		}
+	}
+	if !exit.OOMKilled && (t.ExitCode == exitStatusSIGKILL || t.ExitCode == exitStatusSIGTERM) {
 		return appv1alpha1.InstanceExit{}, false
 	}
-	return appv1alpha1.InstanceExit{
-		Instance: pod.Name, RestartCount: restarts, ExitCode: t.ExitCode, OOMKilled: oom, FinishedAt: t.FinishedAt,
-		AfterUnready: unreadyBefore(runs, pod, restarts, t.FinishedAt.Time),
-	}, true
+	return exit, true
+}
+
+// servedInRun reports whether pod's run that started at started, whose exit is
+// recorded under restarts, had been ready: it stopped being ready only after
+// it started. A run that never became ready was unready since an earlier run,
+// or since the pod started. Readiness needs a passing check and is lost only
+// after three failing ones, so a run that served went unready well after
+// instanceExitUnreadySlack. With nothing seen (the pod is ready again and the
+// operator has restarted since), true.
+func servedInRun(runs *unreadyRuns, pod *corev1.Pod, restarts int32, started time.Time) bool {
+	after := started.Add(instanceExitUnreadySlack)
+	if since, ok := runs.since(pod, restarts); ok {
+		return since.After(after)
+	}
+	if c := podReadyCondition(pod); c != nil && c.Status != corev1.ConditionTrue {
+		return c.LastTransitionTime.After(after)
+	}
+	return true
 }
 
 // podReasonEvicted is the reason the kubelet gives a pod it evicted: for

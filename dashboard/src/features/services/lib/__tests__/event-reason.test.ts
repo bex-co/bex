@@ -6,6 +6,7 @@ import {
   eventReasonKey,
   evictionReason,
   healthCheckResult,
+  restartExitKey,
   UNHEALTHY_WITHOUT_RESULT,
 } from "@/features/services/lib/event-reason";
 import en from "@/features/services/locales/en";
@@ -154,6 +155,64 @@ describe("evictionReason", () => {
     const keys = [
       eventReasonKey("server_failed", "evicted"),
       eventReasonKey("server_failed", "evicted", null, reason),
+    ];
+    for (const locale of ["de", "en", "es", "ja", "ko", "pt", "ru", "zh"]) {
+      const catalog = (await import(`@/features/services/locales/${locale}.ts`))
+        .default;
+      for (const key of keys) {
+        expect(catalog, `${locale} ${key}`).toHaveProperty([key]);
+      }
+    }
+  });
+});
+
+// w5/m816: an instance the platform restarted for its failing health check
+// says so, with what the check got back, and how the process answered the
+// restart; 137 reads as Render's troubleshooting page explains it.
+describe("a health-check restart", () => {
+  const result = "HTTP health check failed with status code 500";
+
+  it("words the restart, naming the check's result when there is one", () => {
+    expect(
+      healthCheckResult("server_failed", "health_check_restart", result),
+    ).toBe(result);
+    expect(
+      healthCheckResult(
+        "server_failed",
+        "health_check_restart",
+        UNHEALTHY_WITHOUT_RESULT,
+      ),
+    ).toBeNull();
+    expect(
+      eventReasonKey("server_failed", "health_check_restart", null, result),
+    ).toBe("services.eventsReason.instance.health_check_restart_result");
+    expect(eventReasonKey("server_failed", "health_check_restart")).toBe(
+      "services.eventsReason.health_check_restart",
+    );
+  });
+
+  it("explains 137 and names any other status the restart ended with", () => {
+    expect(restartExitKey("server_failed", "health_check_restart", 137)).toBe(
+      "services.eventsReason.instance.health_check_restart_137",
+    );
+    expect(restartExitKey("server_failed", "health_check_restart", 143)).toBe(
+      "services.eventsReason.instance.health_check_restart_exit",
+    );
+    for (const code of [0, null, undefined]) {
+      expect(
+        restartExitKey("server_failed", "health_check_restart", code),
+      ).toBeNull();
+    }
+    // A crash's status is in its own sentence already.
+    expect(restartExitKey("server_failed", "non_zero_exit", 137)).toBeNull();
+  });
+
+  it("has its sentences in every locale", async () => {
+    const keys = [
+      eventReasonKey("server_failed", "health_check_restart"),
+      eventReasonKey("server_failed", "health_check_restart", null, result),
+      restartExitKey("server_failed", "health_check_restart", 137)!,
+      restartExitKey("server_failed", "health_check_restart", 143)!,
     ];
     for (const locale of ["de", "en", "es", "ja", "ko", "pt", "ru", "zh"]) {
       const catalog = (await import(`@/features/services/locales/${locale}.ts`))

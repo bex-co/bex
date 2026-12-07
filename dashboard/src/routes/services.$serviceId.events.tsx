@@ -83,6 +83,7 @@ import {
   evictionReason,
   healthCheckResult,
   redeployTriggerKey,
+  restartExitKey,
 } from "@/features/services/lib/event-reason";
 import { formatInstanceMemory } from "@/features/services/lib/instance-type";
 import { DeployFailureReason } from "@/features/deploys/components/deploy-failure-reason";
@@ -621,6 +622,9 @@ function EventRow({
     healthCheckResult(type, reasonCode, details?.unhealthy) ??
     evictionReason(type, reasonCode, details?.evictionReason);
   const exitCode = details?.exitCode ?? null;
+  // w5/m816: how an instance restarted for its health check answered the
+  // restart; 137 reads as Render explains it.
+  const restartExit = restartExitKey(type, reasonCode, exitCode);
   const instanceId = details?.instanceId || null;
   // An autoscaling start/end's replica pair, or an instance-count change's
   // (w3/m16): the audit-sourced type carries its values in its own fields.
@@ -802,6 +806,9 @@ function EventRow({
               ? ` · ${t("services.eventsInstanceReference", { id: instanceId })}`
               : ""}
           </p>
+        ) : null}
+        {restartExit ? (
+          <p>{t(restartExit, { exitCode: exitCode ?? "" })}</p>
         ) : null}
         {fromCount != null && toCount != null ? (
           <p>

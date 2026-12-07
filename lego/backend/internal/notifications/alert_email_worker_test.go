@@ -501,3 +501,49 @@ func TestAnEvictionEmailSaysTheInstanceWasEvictedAndWhy(t *testing.T) {
 		t.Fatalf("items = %+v, want one Instance Failed alert with %q", items, want)
 	}
 }
+
+// w5/m816: an instance the platform restarted for its failing health check is
+// a failure email under the failure setting: it says so under the lead, with
+// what the check got back when that was recorded. A service on "none" mails
+// nobody, and a member who turned failure email off gets none.
+func TestAHealthCheckRestartEmailSaysTheInstanceWasRestarted(t *testing.T) {
+	const withResult, bare = "fact:unhealthy:srv-web:web-a:1", "fact:unhealthy:srv-web:web-b:3"
+	byTenant := map[string][]store.AlertEmailRecipient{"tea-a": {
+		{TenantID: "tea-a", Subject: "alice", DeployFailed: true},
+		{TenantID: "tea-a", Subject: "bob", DeployFailed: false},
+	}}
+	row := func(key string) store.WebhookEventRow {
+		return store.WebhookEventRow{TenantID: "tea-a", ServiceID: "tea-a-web", AppID: "srv-web", ServiceName: "web",
+			Key: key, Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed)}
+	}
+	for _, tc := range []struct {
+		level string
+		want  []string
+	}{
+		{appv1alpha1.NotificationsToSendDefault, []string{
+			"An instance failed its health check and was restarted. HTTP health check failed with status code 500",
+			"An instance failed its health check and was restarted.",
+		}},
+		{appv1alpha1.NotificationsToSendNone, nil},
+	} {
+		level := tc.level
+		w := &AlertEmailWorker{
+			Store:  &fakeAlertStore{results: map[string]string{withResult: "HTTP health check failed with status code 500"}},
+			Policy: func(context.Context, string, string) (string, error) { return level, nil },
+		}
+		items, err := w.projectFeed(t.Context(), []store.WebhookEventRow{row(withResult), row(bare)}, byTenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, item := range items {
+			if item.Event != store.AlertEmailServerFailed || item.Subject != "alice" {
+				t.Errorf("level %s: item %+v, want an Instance Failed alert to alice only", level, item)
+			}
+			got = append(got, item.Detail)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("level %s: details = %q, want %q", level, got, tc.want)
+		}
+	}
+}

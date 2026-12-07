@@ -266,11 +266,15 @@ func (w *AlertEmailWorker) factMessages(ctx context.Context, rows []store.Webhoo
 // unpunctuated to follow "failed: " on every API, so it gains a capital and a
 // period (w4/m669); a health check's result is a sentence already, and an
 // evicted instance's reason follows the sentence that says it was evicted
-// (w10/m780).
+// (w10/m780). An instance restarted for its failing health check says so,
+// with what the check got back when that was recorded (w5/m816).
 func alertDetail(row store.WebhookEventRow, msg string) string {
 	msg = strings.TrimSpace(msg)
 	if msg != "" && store.IsEvictionFact(row.Key) {
 		return "An instance was evicted and replaced. " + msg
+	}
+	if store.IsHealthCheckRestartFact(row.Key) {
+		return strings.TrimSpace("An instance failed its health check and was restarted. " + msg)
 	}
 	if msg == "" || row.FactType != string(store.EventFactImagePullFailed) {
 		return msg

@@ -848,6 +848,11 @@ func projectPushEvent(row store.WebhookEventRow, serviceID, factStatus string) (
 			if store.IsEvictionFact(row.Key) {
 				return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" lost an instance to an eviction."), true
 			}
+			// The platform restarted one instance for its failing health
+			// check (w5/m816); the service itself may still be serving.
+			if store.IsHealthCheckRestartFact(row.Key) {
+				return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" restarted an instance that failed its health check."), true
+			}
 			return newProjectedPush(DeliveryEventServerFailed, "Service unavailable", serviceName+" is unavailable."), true
 		// A node failure is the same outage to the owner, so it shares the
 		// server_failed push category (and its saved preference); the copy

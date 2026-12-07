@@ -427,6 +427,9 @@ type AppReconciler struct {
 	// unreadyRuns remembers when a serving instance stopped being ready while
 	// its process still ran, for the exit that follows (recordInstanceExits).
 	unreadyRuns unreadyRuns
+	// healthCheckKills remembers what a pod's events said about whether an
+	// exit was the kubelet's restart for a failed health check (w5/m816).
+	healthCheckKills healthCheckKills
 	// AppsNamespace is the shared/bootstrap tenant namespace (BEX_APPS_NAMESPACE,
 	// default "default"). Together with each App's own workspace namespace it
 	// defines the canonical set the reconciler will act on — see canonicalNamespace

@@ -982,8 +982,9 @@ type Details struct {
 	// an OOM-killed build_ended (w33/m590).
 	MemoryLimit string
 	// HealthCheckResult is what the failing health check of a server_failed
-	// whose ReasonCode is readiness_failed last got back, in Render's words
-	// (w6/m634); empty when none was recorded.
+	// whose ReasonCode is readiness_failed or health_check_restart last got
+	// back, in Render's words (w6/m634, w5/m816); empty when none was
+	// recorded.
 	HealthCheckResult string
 	// EvictionReason is why the kubelet evicted a server_failed instance whose
 	// ReasonCode is evicted, in Render's words (w10/m780).

@@ -5817,6 +5817,27 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: its process ended with status 0 (w8/m158)",
   },
+  "services.eventsReason.health_check_restart": {
+    message: "实例持续未通过健康检查，已重新启动。",
+    description:
+      "Instance failed reason for a running service: the platform restarted an instance that had been serving because its health check kept failing (w5/m816)",
+  },
+  "services.eventsReason.instance.health_check_restart_result": {
+    message: "实例持续未通过健康检查，已重新启动。最后结果：{result}。",
+    description:
+      'Instance failed reason for a running service restarted for its failing health check, naming what the check last got back (w5/m816); {result} is Render\'s English message ("HTTP health check failed with status code 500"), shown verbatim in every language as Render shows it',
+  },
+  "services.eventsReason.instance.health_check_restart_137": {
+    message:
+      "退出码 137 (SIGKILL)：因健康检查反复失败而重启时，实例未能正常关闭。",
+    description:
+      "How an instance restarted for its failing health check answered the restart when it exited with 137 (w5/m816): Render's own reading of exit code 137 on render.com/docs/troubleshooting-deploys",
+  },
+  "services.eventsReason.instance.health_check_restart_exit": {
+    message: "重启时，其进程以状态 {exitCode} 退出。",
+    description:
+      "How an instance restarted for its failing health check answered the restart when it exited with a status other than 0 or 137 (w5/m816)",
+  },
   "services.eventsReason.evicted": {
     message: "运行在完成前被从节点驱逐。",
     description: "定时任务运行失败原因：运行的 Pod 被驱逐（w4/m114）",

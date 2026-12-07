@@ -553,6 +553,65 @@ describe("ServiceEventsPage — deploy rows link to the deploy page (w9/m1/t004)
     ).not.toBeInTheDocument();
   });
 
+  // w5/m816: an instance the platform restarted for its failing health check
+  // says so with what the check got back, and how its process answered the
+  // restart: 137 as Render's troubleshooting page reads it.
+  it("words a health-check restart and explains exit 137", async () => {
+    const restarted = (
+      id: string,
+      exitCode: number | null,
+      unhealthy: string,
+    ) => ({
+      ...deployEvent({ details: {} }),
+      id,
+      type: "server_failed",
+      details: {
+        instanceId: "srv-d0cjkelq67qs70c2pugg-sbpkm",
+        reasonCode: "health_check_restart",
+        exitCode,
+        unhealthy,
+      },
+    });
+    mockUseQuery.mockReturnValue({
+      data: {
+        serviceEvents: [
+          restarted(
+            "evt-137",
+            137,
+            "HTTP health check failed with status code 500",
+          ),
+          restarted("evt-143", 143, "The instance failed its health check"),
+          restarted("evt-0", null, "The instance failed its health check"),
+        ],
+      },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    renderEvents("app");
+
+    expect(
+      await screen.findByText(
+        /^The instance kept failing its health check and was restarted\. Last result: HTTP health check failed with status code 500\. · Instance srv-d0cjkelq67qs70c2pugg-sbpkm/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText(
+        /^The instance kept failing its health check and was restarted\. · /,
+      ),
+    ).toHaveLength(2);
+    expect(
+      screen.getByText(
+        "Exit code 137 (SIGKILL): the instance did not shut down gracefully when it was restarted because of repeated health check failures.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Its process exited with status 143 when it was restarted.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/exited with status|Exit code/)).toHaveLength(2);
+  });
+
   // w10/m780: an instance the kubelet evicted says so and why, in Render's
   // words, never as a failed health check or a cron run's eviction.
   it("names why an instance was evicted", async () => {
