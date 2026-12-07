@@ -207,7 +207,9 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 	case strings.Contains(op, "get_env_group_var") || strings.Contains(op, "get_env_group_secret_file") ||
 		strings.Contains(op, "envGroupVar") || strings.Contains(op, "envGroupSecretFile"):
 		return core.OpClassSensitive, true
-	case op == "REST POST /v1/env-groups/{id}/services/{serviceId}" || op == "GQL Mutation.linkEnvGroup" || op == "MCP link_env_group":
+	case op == "REST POST /v1/env-groups/{id}/services/{serviceId}" ||
+		op == "REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}" ||
+		op == "GQL Mutation.linkEnvGroup" || op == "MCP link_env_group":
 		return core.OpClassSensitive, true
 	case strings.Contains(op, "blueprintPreview") || strings.Contains(op, "generateBlueprint") ||
 		strings.Contains(op, "preview_blueprint") || strings.Contains(op, "generate_blueprint") ||

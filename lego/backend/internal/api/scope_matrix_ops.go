@@ -1084,7 +1084,7 @@ var classifiedOps = map[string]string{
 	"REST POST /v1/blueprints/{id}/syncs":                                              core.OpClassWrite,
 	"REST POST /v1/build-sources":                                                      core.OpClassWrite,
 	"REST POST /v1/build-sources/{buildSourceId}/builds":                               core.OpClassWrite,
-	"REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}":              core.OpClassWrite,
+	"REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}":              core.OpClassSensitive,
 	"REST POST /v1/cli-telemetry-events":                                               core.OpClassWrite,
 	"REST POST /v1/cron-jobs/{id}/runs":                                                core.OpClassWrite,
 	"REST POST /v1/cron-jobs/{id}/runs/{runId}/cancel":                                 core.OpClassWrite,

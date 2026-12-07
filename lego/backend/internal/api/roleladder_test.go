@@ -371,6 +371,8 @@ var representativeVerbRelations = map[string]string{
 	// moved back to can_view turns this red.
 	"*deploys.Service.List":                  core.RelCanViewActivity,
 	"*deploys.Service.Get":                   core.RelCanViewActivity,
+	"*deploys.Service.ListBuilds":            core.RelCanViewActivity,
+	"*deploys.Service.GetBuild":              core.RelCanViewActivity,
 	"*events.Service.List":                   core.RelCanViewActivity,
 	"*events.Service.Get":                    core.RelCanViewActivity,
 	"*metrics.Service.Metrics":               core.RelCanViewActivity,

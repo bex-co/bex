@@ -83,8 +83,9 @@ func ownerMode(a *appv1alpha1.App, requested DeployMode) DeployMode {
 		return DeployModeNoDeploy
 	case core.IsBuildSource(a):
 		// A build source has nothing to deploy: "Link and rebuild" builds
-		// it, and anything else waits for its next build (w2/m254).
-		if requested == DeployModeBuildAndDeploy {
+		// a git build source, and anything else (or an image-backed carrier
+		// during legacy unlink cleanup) waits without building (w2/m254, w36/m835).
+		if requested == DeployModeBuildAndDeploy && !core.IsImageBuildSource(a) {
 			return requested
 		}
 		return DeployModeNoDeploy

@@ -225,6 +225,19 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return BuildSourceView{}, err
 	}
+	var needed []core.KeyAction
+	if len(req.EnvVars) > 0 || len(req.SecretFiles) > 0 {
+		needed = append(needed, core.KeyBuildSourcesEnvSet)
+	}
+	if len(req.EnvGroupIDs) > 0 {
+		needed = append(needed, core.KeyEnvGroupsManage)
+	}
+	if len(req.ServiceIDs) > 0 {
+		needed = append(needed, core.KeyServicesManage)
+	}
+	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+		return BuildSourceView{}, err
+	}
 	req.Name = strings.TrimSpace(req.Name)
 	switch {
 	case req.Name == "":
@@ -569,6 +582,9 @@ func (s *Service) ListBuildSources(ctx context.Context, ownerID string, f BuildS
 	if len(views) == 0 {
 		return views, nil
 	}
+	if !s.CanDecisionOn(ctx, core.RelCanViewActivity, core.WorkspaceObject(s.WorkspaceOrDefault(ctx))).Allowed() {
+		return views, nil
+	}
 	appIDs := make([]string, len(views))
 	for i, v := range views {
 		appIDs[i] = v.ID
@@ -605,11 +621,14 @@ func buildSourceMatches(v BuildSourceView, f BuildSourceFilter) bool {
 }
 
 // buildSourceView renders a carrier as Render's build source object, including
-// its latest build for GraphQL reads.
+// its latest build for callers with activity visibility (w36/m835 t004).
 func (s *Service) buildSourceView(ctx context.Context, a *appv1alpha1.App) (BuildSourceView, error) {
 	out, err := s.buildSourceViewBase(ctx, a)
 	if err != nil {
 		return BuildSourceView{}, err
+	}
+	if !s.CanDecisionOn(ctx, core.RelCanViewActivity, core.WorkspaceObject(cmp.Or(a.Labels[core.LabelTenant], s.WorkspaceOrDefault(ctx)))).Allowed() {
+		return out, nil
 	}
 	latest, err := s.latestDeploysByApp(ctx, []string{out.ID})
 	if err != nil {
@@ -1239,6 +1258,9 @@ func buildSourceLinkImage(link *appv1alpha1.BuildSourceLink) string {
 // the link is saved without deploying: a deploy picks it up. dryRun runs every
 // check and writes nothing.
 func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID string, startCommand *string, dryRun bool) (AppView, error) {
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyBuildSourcesManage, core.KeyServicesManage); err != nil {
+		return AppView{}, err
+	}
 	a, err := s.linkableService(ctx, name)
 	if err != nil {
 		return AppView{}, err

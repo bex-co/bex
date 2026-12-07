@@ -36,6 +36,9 @@ func TestADeployingSaveOnASuspendedServiceStagesAndSaysWhy(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			store := newFakeSecretStore()
 			app := sampleApp("web")
+			if mode == SaveModeRebuild {
+				app.Spec.Repo, app.Spec.Image = "https://github.com/acme/web", ""
+			}
 			app.Spec.Suspended = true
 			svc := newService(store, app)
 			rebuilt := 0
@@ -68,7 +71,9 @@ func TestADeployingSaveOnASuspendedServiceStagesAndSaysWhy(t *testing.T) {
 // sentence, not the trigger's raw "conflict: service \"srv-…\" is suspended".
 func TestARebuildRefusedByARacingSuspendSaysTheSameSentence(t *testing.T) {
 	store := newFakeSecretStore()
-	svc := newService(store, sampleApp("web"))
+	app := sampleApp("web")
+	app.Spec.Repo, app.Spec.Image = "https://github.com/acme/web", ""
+	svc := newService(store, app)
 	svc.RebuildService = func(ctx context.Context, _ string) (string, json.RawMessage, error) {
 		a := getApp(t, svc.Client, "web")
 		a.Spec.Suspended = true

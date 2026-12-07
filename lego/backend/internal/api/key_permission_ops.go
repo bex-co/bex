@@ -1274,3 +1274,33 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST PUT /v1/services/{id}/secret-files":                                          {core.KeyServicesEnvSet},
 	"REST PUT /v1/services/{id}/secret-files/{name}":                                   {core.KeyServicesEnvSet},
 }
+
+// buildSourceKeyPermissionOps maps the MCP and GraphQL operations whose
+// serviceId argument may name a build source (bds-…) to the build-source
+// key grants REST enforces on /v1/build-sources/{id}/… (w36/m835 t003,
+// w34-routine/051). When serviceId does not name a build source,
+// keyPermissionOps's service grants apply as before.
+var buildSourceKeyPermissionOps = map[string][]core.KeyAction{
+	"MCP list_env_vars":                    {core.KeyBuildSourcesEnv},
+	"MCP get_env_var":                      {core.KeyBuildSourcesEnv},
+	"MCP list_secret_files":                {core.KeyBuildSourcesEnv},
+	"MCP get_secret_file":                  {core.KeyBuildSourcesEnv},
+	"MCP set_env_var":                      {core.KeyBuildSourcesEnvSet},
+	"MCP update_env_vars":                  {core.KeyBuildSourcesEnvSet},
+	"MCP delete_env_var":                   {core.KeyBuildSourcesEnvSet},
+	"MCP set_secret_file":                  {core.KeyBuildSourcesEnvSet},
+	"MCP delete_secret_file":               {core.KeyBuildSourcesEnvSet},
+	"MCP patch_service_environment":        {core.KeyBuildSourcesEnvSet},
+	"MCP link_env_group":                   {core.KeyEnvGroupsManage, core.KeyBuildSourcesManage},
+	"MCP unlink_env_group":                 {core.KeyEnvGroupsManage, core.KeyBuildSourcesManage},
+	"GQL Query.envVars":                    {core.KeyBuildSourcesEnv},
+	"GQL Query.secretFiles":                {core.KeyBuildSourcesEnv},
+	"GQL Mutation.setEnvVar":               {core.KeyBuildSourcesEnvSet},
+	"GQL Mutation.setEnvVars":              {core.KeyBuildSourcesEnvSet},
+	"GQL Mutation.deleteEnvVar":            {core.KeyBuildSourcesEnvSet},
+	"GQL Mutation.setSecretFile":           {core.KeyBuildSourcesEnvSet},
+	"GQL Mutation.deleteSecretFile":        {core.KeyBuildSourcesEnvSet},
+	"GQL Mutation.patchServiceEnvironment": {core.KeyBuildSourcesEnvSet},
+	"GQL Mutation.linkEnvGroup":            {core.KeyEnvGroupsManage, core.KeyBuildSourcesManage},
+	"GQL Mutation.unlinkEnvGroup":          {core.KeyEnvGroupsManage, core.KeyBuildSourcesManage},
+}

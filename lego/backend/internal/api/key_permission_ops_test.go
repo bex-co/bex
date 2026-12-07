@@ -90,6 +90,20 @@ func TestKeyPermissionEntriesAreWellFormed(t *testing.T) {
 			}
 		}
 	}
+	for op, need := range buildSourceKeyPermissionOps {
+		if _, ok := keyPermissionOps[op]; !ok {
+			t.Errorf("buildSourceKeyPermissionOps[%q] has no base entry in keyPermissionOps", op)
+		}
+		if len(need) == 0 {
+			t.Errorf("buildSourceKeyPermissionOps[%q]: no actions", op)
+			continue
+		}
+		for _, a := range need {
+			if !core.KnownKeyAction(a) {
+				t.Errorf("buildSourceKeyPermissionOps[%q]: unknown action %q", op, a)
+			}
+		}
+	}
 }
 
 // readLevelActions are the actions some permission grants at its Read level:

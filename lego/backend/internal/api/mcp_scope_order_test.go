@@ -42,10 +42,10 @@ func mcpScopeOrderRequest(tool, workspaceID string) *mcp.CallToolRequest {
 // never an existence answer).
 func TestMCPWorkspaceScopeBeforeMembership(t *testing.T) {
 	scopeErr := core.MCPError(core.NewInsufficientScopeError(core.ScopeWrite))
-	denyScope := func(context.Context, string) error { return scopeErr }
-	allowScope := func(context.Context, string) error { return nil }
+	denyScope := func(context.Context, string, json.RawMessage) error { return scopeErr }
+	allowScope := func(context.Context, string, json.RawMessage) error { return nil }
 
-	bind := func(probes *int, checkScope func(context.Context, string) error, tool, workspaceID string) (result *mcp.CallToolResult, nextCalled bool) {
+	bind := func(probes *int, checkScope func(context.Context, string, json.RawMessage) error, tool, workspaceID string) (result *mcp.CallToolResult, nextCalled bool) {
 		base := &core.Base{Workspace: scopeOrderWorkspace{memberOf: map[string]bool{"tea-home": true}, probes: probes}}
 		id := oauthID(core.ScopeRead)
 		ctx := core.WithIdentity(context.Background(), id)

@@ -1356,6 +1356,16 @@ func NewServer(base *core.Base, d Deps) *Server {
 		deploy, err := deploys.RenderJSON(d)
 		return d.ID, deploy, err
 	}
+	secretsSvc.DeployJSON = func(ctx context.Context, serviceID, deployID string) (json.RawMessage, error) {
+		d, err := deploysSvc.Get(ctx, serviceID, deployID)
+		if err != nil {
+			return nil, err
+		}
+		if d.Status == store.DeployQueued {
+			return nil, nil
+		}
+		return deploys.RenderJSON(d)
+	}
 	// REST and MCP restart (in apps) run the same deploys verb as GraphQL
 	// restartServer, so every surface keeps the running commit (w1/m148).
 	// Without a deploy store there is no live commit, so apps keeps its CR-only
@@ -2392,7 +2402,7 @@ func (s *Server) executeGraphQL(parent context.Context, body graphqlRequestBody,
 		if err := countGraphQLIntrospection(&s.schema, fragments, ops, body.Variables, budget); err != nil {
 			return operation, opType, gqlOutcomeInvalid, graphqlErrorResult(err)
 		}
-		if err := s.requireGraphQLScopeFrom(parent, fragments, ops, body.OperationName); err != nil {
+		if err := s.requireGraphQLScopeFrom(parent, fragments, ops, body.OperationName, body.Variables); err != nil {
 			return operation, opType, graphqlOutcome(err), graphqlErrorResult(err)
 		}
 		if name, bad := invalidGraphQLText(fragments, ops, body.Variables); bad {

@@ -1333,6 +1333,9 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	if err := mode.validate(); err != nil {
 		return LinkStarted{}, err
 	}
+	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
+		return LinkStarted{}, err
+	}
 	if owner {
 		mode = ownerMode(a, mode)
 	}

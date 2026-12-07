@@ -48,7 +48,7 @@ func (m staticKeyGrants) APIKeyGrant(_ context.Context, clientID string) (core.K
 // Render's triggered-deploy sentence with deploy JSON.
 func TestMCPUpdateEnvironmentVariablesQueuedDeployWiring(t *testing.T) {
 	web := sampleApp("web")
-	web.Spec.Image = "nginx:1.27"
+	web.Spec.Repo, web.Spec.Image = "https://github.com/acme/web", ""
 	web.Labels = map[string]string{
 		core.LabelTenant:      "tea-a",
 		core.LabelAppID:       "srv-web",
@@ -159,6 +159,60 @@ func TestMCPListEnvironmentVariablesServicesEnvKeyRefusesBuildSource(t *testing.
 	text := mcpText(res)
 	if !res.IsError || strings.Contains(text, "BDS_SECRET_NAME") || !strings.Contains(text, "list_env_vars") {
 		t.Fatalf("list_environment_variables(%s) with services_env:read key = isError=%v %q, want refusal without leaking keys", bdsID, res.IsError, text)
+	}
+}
+
+// TestMCPUpdateEnvironmentVariablesServicesEnvKeyNoBuildSourceOracle pins
+// w36/m835 t001 (w34-routine/540): a services_env:write-only key receives the
+// exact same 400 refusal for existing, nonexistent, and whitespace-padded bds-
+// IDs (zero existence oracle, no BuildSourceScope lookup).
+func TestMCPUpdateEnvironmentVariablesServicesEnvKeyNoBuildSourceOracle(t *testing.T) {
+	existingBDS := ids.New(ids.BuildSource)
+	nonexistentBDS := ids.New(ids.BuildSource)
+	carrier := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      existingBDS,
+			Namespace: "default",
+			UID:       types.UID("uid-" + existingBDS),
+			Labels: map[string]string{
+				core.LabelTenant:      "tea-a",
+				core.LabelAppID:       existingBDS,
+				core.LabelServiceName: existingBDS,
+			},
+		},
+		Spec: appv1alpha1.AppSpec{
+			Type: appv1alpha1.TypeBuildSource,
+			Repo: "https://github.com/acme/mono",
+		},
+	}
+	kv := newMemSecretStore()
+	base := &core.Base{
+		Client:    fakeClient(carrier),
+		Namespace: "default",
+		Workspace: twoWorkspaceResolver{},
+		KeyGrants: staticKeyGrants{
+			"key-svc-env-write": core.KeyGrantFromEntries([]string{"services_env:write"}),
+		},
+	}
+	srv := NewServer(base, Deps{Secrets: kv})
+	id := core.Identity{Subject: "key-svc-env-write", Method: core.MethodOAuth2, ClientID: "key-svc-env-write"}
+
+	var want string
+	for _, target := range []string{existingBDS, nonexistentBDS, " " + existingBDS + " ", "bds-short"} {
+		res := mcpCall(t, srv, id, "update_environment_variables", map[string]any{
+			"serviceId": target,
+			"envVars":   []map[string]any{{"key": "QA_PROBE", "value": "1"}},
+			"deploy":    false,
+		})
+		text := mcpText(res)
+		if !res.IsError || !strings.Contains(text, "patch_service_environment") {
+			t.Fatalf("update_environment_variables(%q) = isError=%v %q, want 400 pointing to patch_service_environment", target, res.IsError, text)
+		}
+		if want == "" {
+			want = text
+		} else if text != want {
+			t.Fatalf("existence oracle on %q: got %q, want identical %q", target, text, want)
+		}
 	}
 }
 

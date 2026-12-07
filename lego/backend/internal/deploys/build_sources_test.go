@@ -27,12 +27,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -903,4 +905,138 @@ func TestBuildSourceHistoricalProvenanceAcrossSourceSwitches(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertViews(t, "after git->image switch")
+}
+
+type roleAuthzChecker struct {
+	// allowed maps subject ("user:billing", "user:viewer", "user:key-billing") -> set of relations.
+	allowed map[string]map[string]bool
+}
+
+func (c roleAuthzChecker) Check(_ context.Context, user, relation, _ string) (bool, error) {
+	return c.allowed[user][relation], nil
+}
+
+// TestBuildSourceBuildsRequireViewActivity pins w36/m835 t004
+// (w34-routine/297): callers without core.RelCanViewActivity (Render's Billing
+// role, or a Billing-minted API key via creator ceiling) receive 403 FORBIDDEN
+// on ListBuilds and GetBuild across REST, GraphQL, and MCP, while Viewer and
+// higher roles keep full build-history access.
+func TestBuildSourceBuildsRequireViewActivity(t *testing.T) {
+	carrier := sampleBuildSource("bds-act", "https://github.com/acme/repo")
+	carrier.Labels[core.LabelTenant] = "tea-a"
+	ds := newFakeStore()
+	dep := store.Deploy{
+		ID:        "dep-0123456789abcdefghij",
+		AppID:     "bds-act",
+		Status:    store.DeployLive,
+		Commit:    "1111111",
+		Repo:      "https://github.com/acme/repo",
+		Runtime:   "docker",
+		Trigger:   store.TriggerAPI,
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	ds.byApp["bds-act"] = []store.Deploy{dep}
+	buildID := BuildID(dep.ID)
+
+	authz := roleAuthzChecker{
+		allowed: map[string]map[string]bool{
+			"user:billing":     {core.RelCanView: true},
+			"user:key-billing": {core.RelCanView: true, core.RelCanViewActivity: true},
+			"user:viewer":      {core.RelCanView: true, core.RelCanViewActivity: true},
+		},
+	}
+	svc := &Service{
+		Base: &core.Base{
+			Client:      fakeClient(carrier),
+			Namespace:   "default",
+			Authz:       authz,
+			KeyCreators: coretest.KeyCreators{"key-billing": "billing"},
+		},
+		Store: ds,
+	}
+
+	billingCtx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "billing", Method: core.MethodSession}), "tea-a")
+	billingKeyCtx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "key-billing", ClientID: "key-billing", Method: core.MethodOAuth2}), "tea-a")
+	viewerCtx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "viewer", Method: core.MethodSession}), "tea-a")
+
+	// 1. Billing and Billing-minted API key are refused 403 on ListBuilds and GetBuild.
+	for name, ctx := range map[string]context.Context{"billing": billingCtx, "billing-key": billingKeyCtx} {
+		if _, err := svc.ListBuilds(ctx, "bds-act", "", 20); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s ListBuilds = %v, want ErrForbidden", name, err)
+		}
+		if _, err := svc.GetBuild(ctx, "bds-act", buildID); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s GetBuild = %v, want ErrForbidden", name, err)
+		}
+	}
+
+	// 2. REST returns 403 for Billing and 200 for Viewer.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	for _, path := range []string{"/v1/build-sources/bds-act/builds", "/v1/build-sources/bds-act/builds/" + buildID} {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil).WithContext(billingCtx))
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("Billing REST GET %s = %d %s, want 403", path, rr.Code, rr.Body.String())
+		}
+		rr = httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil).WithContext(viewerCtx))
+		if rr.Code != http.StatusOK {
+			t.Errorf("Viewer REST GET %s = %d %s, want 200", path, rr.Code, rr.Body.String())
+		}
+	}
+
+	// 3. GraphQL Query.builds / Query.build return FORBIDDEN for Billing and succeed for Viewer.
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`query { builds(buildSourceId:"bds-act") { id } }`,
+		`query { build(buildSourceId:"bds-act", id:"` + buildID + `") { id } }`,
+	} {
+		if res := graphql.Do(graphql.Params{Schema: schema, Context: billingCtx, RequestString: q}); !res.HasErrors() || !strings.Contains(res.Errors[0].Message, "forbidden") {
+			t.Errorf("Billing GQL %s = %+v, want forbidden", q, res.Errors)
+		}
+		if res := graphql.Do(graphql.Params{Schema: schema, Context: viewerCtx, RequestString: q}); res.HasErrors() {
+			t.Errorf("Viewer GQL %s = %+v, want no error", q, res.Errors)
+		}
+	}
+
+	// 4. MCP list_build_source_builds / get_build_source_build return FORBIDDEN for Billing and succeed for Viewer.
+	callMCP := func(ctx context.Context, tool string, args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
+		svc.RegisterMCP(mcpSrv)
+		t1, t2 := mcp.NewInMemoryTransports()
+		go func() { _ = mcpSrv.Run(ctx, t1) }()
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "client"}, nil).Connect(ctx, t2, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("MCP %s: %v", tool, err)
+		}
+		return res
+	}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_build_source_builds", map[string]any{"buildSourceId": "bds-act"}},
+		{"get_build_source_build", map[string]any{"buildSourceId": "bds-act", "buildId": buildID}},
+	} {
+		res := callMCP(billingCtx, tc.tool, tc.args)
+		raw, _ := json.Marshal(res.Content)
+		if !res.IsError || !strings.Contains(string(raw), "FORBIDDEN") {
+			t.Errorf("Billing MCP %s = isError=%v %s, want FORBIDDEN", tc.tool, res.IsError, raw)
+		}
+		resV := callMCP(viewerCtx, tc.tool, tc.args)
+		if resV.IsError {
+			rawV, _ := json.Marshal(resV.Content)
+			t.Errorf("Viewer MCP %s = isError=true %s, want success", tc.tool, rawV)
+		}
+	}
 }

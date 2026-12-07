@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -943,5 +944,107 @@ func TestBuildSourceGraphQLServiceLinkedBuildView(t *testing.T) {
 	}
 	if !reflect.DeepEqual(reads, wantPagedReads) {
 		t.Errorf("services(limit:1) carrier reads = %v, want %v (off-page carriers must not be read)", reads, wantPagedReads)
+	}
+}
+
+type buildSourceRoleAuthz struct {
+	allowed map[string]map[string]bool
+}
+
+func (c buildSourceRoleAuthz) Check(_ context.Context, user, relation, _ string) (bool, error) {
+	return c.allowed[user][relation], nil
+}
+
+// TestBuildSourceLatestBuildRedactedWithoutViewActivity pins w36/m835 t004
+// (w34-routine/297): Billing callers (and Billing-minted API keys) retain
+// inventory access on ListBuildSources / GetBuildSource, while LatestBuild is
+// redacted (nil / GraphQL null) without querying latestDeploysByApp; Viewer
+// and higher roles continue seeing LatestBuild.
+func TestBuildSourceLatestBuildRedactedWithoutViewActivity(t *testing.T) {
+	svc, st, adminCtx := newBuildSourceService(t)
+	gitSrc, err := svc.CreateBuildSource(adminCtx, CreateBuildSourceRequest{
+		Name: "act-git",
+		Git:  &BuildSourceGit{RepoURL: "https://github.com/acme/repo", Runtime: "docker"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	depID := "dep-0123456789abcdefghij"
+	st.latestDeploys[gitSrc.ID] = store.Deploy{
+		ID: depID, AppID: gitSrc.ID, Status: store.DeployLive,
+		Repo: "https://github.com/acme/repo", Runtime: "docker",
+		CreatedAt: t1, UpdatedAt: t1,
+	}
+
+	svc.Base.Workspace = fakeWorkspace{
+		"user-a":      "tea-a",
+		"billing":     "tea-a",
+		"key-billing": "tea-a",
+		"viewer":      "tea-a",
+	}
+	svc.Authz = buildSourceRoleAuthz{
+		allowed: map[string]map[string]bool{
+			"user:billing":     {core.RelCanView: true},
+			"user:key-billing": {core.RelCanView: true, core.RelCanViewActivity: true},
+			"user:viewer":      {core.RelCanView: true, core.RelCanViewActivity: true},
+		},
+	}
+	svc.KeyCreators = coretest.KeyCreators{"key-billing": "billing"}
+
+	billingCtx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "billing", Method: core.MethodSession}), "tea-a")
+	billingKeyCtx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "key-billing", ClientID: "key-billing", Method: core.MethodOAuth2}), "tea-a")
+	viewerCtx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "viewer", Method: core.MethodSession}), "tea-a")
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Billing and Billing-minted API key see inventory entry with latestBuild: null and zero deploy reads.
+	for name, ctx := range map[string]context.Context{"billing": billingCtx, "billing-key": billingKeyCtx} {
+		st.latestDeploysCalls = 0
+		got, err := svc.GetBuildSource(ctx, gitSrc.ID)
+		if err != nil {
+			t.Fatalf("%s GetBuildSource: %v", name, err)
+		}
+		if got.ID != gitSrc.ID || got.LatestBuild != nil {
+			t.Fatalf("%s GetBuildSource = %+v, want inventory entry with LatestBuild == nil", name, got)
+		}
+		list, err := svc.ListBuildSources(ctx, "tea-a", BuildSourceFilter{})
+		if err != nil || len(list) != 1 || list[0].LatestBuild != nil {
+			t.Fatalf("%s ListBuildSources = %+v (%v), want 1 entry with LatestBuild == nil", name, list, err)
+		}
+		gqlRes := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: `{ buildSource(id:"` + gitSrc.ID + `") { id latestBuild { id status } } buildSources(ownerId:"tea-a") { id latestBuild { id status } } }`,
+		})
+		if gqlRes.HasErrors() {
+			t.Fatalf("%s GraphQL: %v", name, gqlRes.Errors)
+		}
+		data := gqlRes.Data.(map[string]any)
+		if data["buildSource"].(map[string]any)["latestBuild"] != nil {
+			t.Fatalf("%s GraphQL buildSource.latestBuild = %#v, want nil", name, data["buildSource"])
+		}
+		if data["buildSources"].([]any)[0].(map[string]any)["latestBuild"] != nil {
+			t.Fatalf("%s GraphQL buildSources[0].latestBuild = %#v, want nil", name, data["buildSources"])
+		}
+		if st.latestDeploysCalls != 0 {
+			t.Fatalf("%s called LatestDeploysByApp %d times, want 0", name, st.latestDeploysCalls)
+		}
+	}
+
+	// Viewer retains full latestBuild visibility.
+	st.latestDeploysCalls = 0
+	gotV, err := svc.GetBuildSource(viewerCtx, gitSrc.ID)
+	if err != nil || gotV.LatestBuild == nil || gotV.LatestBuild.ID != "bld-0123456789abcdefghij" {
+		t.Fatalf("Viewer GetBuildSource = %+v (%v), want LatestBuild populated", gotV, err)
+	}
+	listV, err := svc.ListBuildSources(viewerCtx, "tea-a", BuildSourceFilter{})
+	if err != nil || len(listV) != 1 || listV[0].LatestBuild == nil {
+		t.Fatalf("Viewer ListBuildSources = %+v (%v), want LatestBuild populated", listV, err)
 	}
 }

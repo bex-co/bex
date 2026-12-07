@@ -25,7 +25,6 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
@@ -158,6 +157,21 @@ func envVarKeysServiceID(raw string) (string, error) {
 	return id, nil
 }
 
+// updateEnvVarsServiceID trims raw and refuses, before any lookup, a blank id
+// or a build-source id (bds-…): Render's update_environment_variables updates
+// a service, matching list_environment_variables and REST
+// PUT /v1/services/{id}/env-vars (w36/m835 t001).
+func updateEnvVarsServiceID(raw string) (string, error) {
+	id, err := mcputil.ServiceID(raw)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(id, "bds-") {
+		return "", fmt.Errorf("%w: update_environment_variables updates a service; save a build source's variables with patch_service_environment", core.ErrBadRequest)
+	}
+	return id, nil
+}
+
 // environmentMCPError keeps the same stable domain code visible when the MCP
 // SDK serializes an error to text. REST exposes code and GraphQL exposes
 // extensions.code; without this wrapper MCP would retain only Error().
@@ -261,18 +275,21 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		InputSchema: mcputil.InputSchema[updateEnvironmentVariablesArgs](
 			mcputil.NonNullProps("deploy"),
 		),
-	}, mcputil.Scoped(s.envScope, func(in updateEnvironmentVariablesArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in updateEnvironmentVariablesArgs) (*mcp.CallToolResult, any, error) {
-		// Render's tool updates a service and deploys it. A build source's
-		// variables, which build rather than deploy, are patch_service_environment's.
-		if k, ok := ids.KindOf(in.ServiceID); ok && k == ids.BuildSource {
-			return nil, nil, fmt.Errorf("%w: update_environment_variables updates a service; save a build source's variables with patch_service_environment", core.ErrBadRequest)
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateEnvironmentVariablesArgs) (*mcp.CallToolResult, any, error) {
+		id, err := updateEnvVarsServiceID(in.ServiceID)
+		if err != nil {
+			if authErr := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "secrets.PatchEnvironment", core.RelCanCreate); authErr != nil {
+				return nil, nil, authErr
+			}
+			return nil, nil, err
 		}
 		saveMode := SaveModeRebuild
 		if in.Deploy != nil && !*in.Deploy {
 			saveMode = SaveModeOnly
 		}
-		result, err := s.PatchEnvironment(ctx, in.ServiceID, EnvironmentPatch{
+		result, err := s.PatchEnvironment(ctx, id, EnvironmentPatch{
 			EnvVars: lastWins(in.EnvVars), Replace: in.Replace, SaveMode: saveMode,
+			clampNonBuildableRebuild: saveMode == SaveModeRebuild,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -295,7 +312,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				"Use list_deploys to check on the service's deploys."
 		}
 		return &mcp.CallToolResult{IsError: isError, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
-	}))
+	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "set_env_var",

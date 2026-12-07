@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -121,9 +122,35 @@ const keyGrantDenialClass = "api_key_permission"
 
 // keyGrantPseudoOps are the checks a scoped key's GraphQL document can need
 // beyond its root fields, which are not live operations: a nested secret
-// field (graphQLSensitiveNestedFields, a service's envVar or secretFile).
+// field (graphQLSensitiveNestedFields, a service's or build source's envVar
+// or secretFile).
 var keyGrantPseudoOps = map[string][]core.KeyAction{
-	graphQLSensitiveNestedOp: {core.KeyServicesEnv},
+	graphQLSensitiveNestedOp:            {core.KeyServicesEnv},
+	graphQLBuildSourceSensitiveNestedOp: {core.KeyBuildSourcesEnv},
+}
+
+type keyGrantCheck struct {
+	op   string
+	need []core.KeyAction
+}
+
+func keyGrantActionsForOp(op string, buildSource bool) []core.KeyAction {
+	if buildSource {
+		if need, ok := buildSourceKeyPermissionOps[op]; ok {
+			return need
+		}
+	}
+	if need, ok := keyPermissionOps[op]; ok {
+		return need
+	}
+	if need, ok := keyGrantPseudoOps[op]; ok {
+		return need
+	}
+	return []core.KeyAction{core.KeyNoGrant}
+}
+
+func isBuildSourceTargetID(raw string) bool {
+	return strings.HasPrefix(strings.TrimSpace(raw), "bds-")
 }
 
 // requireKeyGrant holds an API key to its grant (w9/m496, I6, I7): every op
@@ -133,6 +160,14 @@ var keyGrantPseudoOps = map[string][]core.KeyAction{
 // own tuples and its creator ceiling (core keyCeiling) decide the rest, as
 // for every key. The grant is read once per call, uncached (I8).
 func (s *Server) requireKeyGrant(ctx context.Context, ops ...string) error {
+	checks := make([]keyGrantCheck, len(ops))
+	for i, op := range ops {
+		checks[i] = keyGrantCheck{op: op, need: keyGrantActionsForOp(op, false)}
+	}
+	return s.requireKeyGrantChecks(ctx, checks)
+}
+
+func (s *Server) requireKeyGrantChecks(ctx context.Context, checks []keyGrantCheck) error {
 	grant, err := s.scopeBase().KeyGrant(ctx)
 	if err != nil {
 		return err
@@ -140,22 +175,16 @@ func (s *Server) requireKeyGrant(ctx context.Context, ops ...string) error {
 	if grant.All {
 		return nil
 	}
-	for _, op := range ops {
-		if grant.Organization != "" && organizationKeyOps[op] {
+	for _, c := range checks {
+		if grant.Organization != "" && organizationKeyOps[c.op] {
 			continue
 		}
-		need, mapped := keyPermissionOps[op]
-		if !mapped {
-			if need, mapped = keyGrantPseudoOps[op]; !mapped {
-				need = []core.KeyAction{core.KeyNoGrant}
-			}
-		}
-		if !grant.Allows(need...) {
-			s.recordScopeClassDenial(ctx, op, keyGrantDenialClass)
+		if !grant.Allows(c.need...) {
+			s.recordScopeClassDenial(ctx, c.op, keyGrantDenialClass)
 			if grant.Organization != "" {
-				return organizationKeyRefusal(need)
+				return organizationKeyRefusal(c.need)
 			}
-			return core.NewKeyPermissionDeniedError(need)
+			return core.NewKeyPermissionDeniedError(c.need)
 		}
 	}
 	return nil
@@ -301,33 +330,10 @@ func graphQLOperationKind(op *ast.OperationDefinition) string {
 // with the document's size. It runs before the cost gate, so it must not
 // depend on it for its own bound.
 func collectGraphQLTopLevel(sel *ast.SelectionSet, fragments map[string]*ast.FragmentDefinition, kind string, read map[string]bool, out *[]string) {
-	if sel == nil {
-		return
-	}
-	for _, s := range sel.Selections {
-		switch n := s.(type) {
-		case *ast.Field:
-			if n.Name == nil || strings.HasPrefix(n.Name.Value, "__") {
-				continue
-			}
-			*out = append(*out, "GQL "+kind+"."+n.Name.Value)
-		case *ast.InlineFragment:
-			collectGraphQLTopLevel(n.SelectionSet, fragments, kind, read, out)
-		case *ast.FragmentSpread:
-			if n.Name == nil {
-				continue
-			}
-			name := n.Name.Value
-			if read[name] {
-				continue
-			}
-			frag, ok := fragments[name]
-			if !ok {
-				continue
-			}
-			read[name] = true
-			collectGraphQLTopLevel(frag.SelectionSet, fragments, kind, read, out)
-		}
+	var fields []*ast.Field
+	collectGraphQLTopLevelFields(sel, fragments, read, &fields)
+	for _, f := range fields {
+		*out = append(*out, "GQL "+kind+"."+f.Name.Value)
 	}
 }
 
@@ -398,9 +404,12 @@ var graphQLSensitiveNestedFields = map[string]struct{}{
 // graphQLSensitiveNestedOp is the audit target when a nested sensitive
 // selection escalates the document. It is not a live classifiedOps key —
 // RequireOpClass is called directly for OpClassSensitive.
-const graphQLSensitiveNestedOp = "GQL Nested.sensitiveSelection"
+const (
+	graphQLSensitiveNestedOp            = "GQL Nested.sensitiveSelection"
+	graphQLBuildSourceSensitiveNestedOp = "GQL Nested.buildSourceSensitiveSelection"
+)
 
-func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, operationName string) error {
+func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, operationName string, variables map[string]any) error {
 	id, ok := core.IdentityFrom(ctx)
 	if !ok {
 		return nil
@@ -408,12 +417,11 @@ func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[stri
 	if id.IsAPIKey() {
 		// Every top-level field of every selected operation, and a nested
 		// secret anywhere in them, against one read of the grant: a batch
-		// cannot slip a refused field past a permitted one.
-		keyOps := graphqlTopLevelOpsFrom(fragments, ops, operationName)
-		if graphQLSelectsSensitiveNested(fragments, ops, operationName) {
-			keyOps = append(keyOps, graphQLSensitiveNestedOp)
-		}
-		return s.requireKeyGrant(ctx, keyOps...)
+		// cannot slip a refused field past a permitted one. Operations whose
+		// serviceId targets a bds-… build source require buildsources.* grants
+		// (w36/m835 t003, w34-routine/051).
+		checks := graphqlKeyGrantChecksFrom(fragments, ops, operationName, variables)
+		return s.requireKeyGrantChecks(ctx, checks)
 	}
 	if id.CapabilityExempt() {
 		return nil
@@ -431,6 +439,111 @@ func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[stri
 		return err
 	}
 	return nil
+}
+
+func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, operationName string, variables map[string]any) []keyGrantCheck {
+	var checks []keyGrantCheck
+	var needsServiceNested, needsBuildSourceNested bool
+	for _, op := range selectedGraphQLOperations(ops, operationName) {
+		defaults := graphqlVarDefaultStrings(op)
+		kind := graphQLOperationKind(op)
+		var fields []*ast.Field
+		collectGraphQLTopLevelFields(op.SelectionSet, fragments, map[string]bool{}, &fields)
+		for _, f := range fields {
+			opName := "GQL " + kind + "." + f.Name.Value
+			targetBDS := false
+			if _, multiplexed := buildSourceKeyPermissionOps[opName]; multiplexed {
+				if sid, ok := graphqlFieldStringArg(f, "serviceId", variables, defaults); ok && isBuildSourceTargetID(sid) {
+					targetBDS = true
+				}
+			}
+			checks = append(checks, keyGrantCheck{op: opName, need: keyGrantActionsForOp(opName, targetBDS)})
+			// envVars/secretFiles return {envVar}/{secretFile} envelope wrappers
+			// whose root op already enforces the target-kind env-view grant;
+			// skip nested escalation so a bds- target is not also charged services.env.view.
+			if f.Name.Value != "envVars" && f.Name.Value != "secretFiles" && walkGraphQLSensitiveNested(f.SelectionSet, fragments, map[string]bool{}, 0) {
+				if f.Name.Value == "buildSource" || f.Name.Value == "buildSources" {
+					needsBuildSourceNested = true
+				} else {
+					needsServiceNested = true
+				}
+			}
+		}
+	}
+	if needsServiceNested {
+		checks = append(checks, keyGrantCheck{op: graphQLSensitiveNestedOp, need: keyGrantActionsForOp(graphQLSensitiveNestedOp, false)})
+	}
+	if needsBuildSourceNested {
+		checks = append(checks, keyGrantCheck{op: graphQLBuildSourceSensitiveNestedOp, need: keyGrantActionsForOp(graphQLBuildSourceSensitiveNestedOp, false)})
+	}
+	return checks
+}
+
+func collectGraphQLTopLevelFields(sel *ast.SelectionSet, fragments map[string]*ast.FragmentDefinition, read map[string]bool, out *[]*ast.Field) {
+	if sel == nil {
+		return
+	}
+	for _, s := range sel.Selections {
+		switch n := s.(type) {
+		case *ast.Field:
+			if n.Name == nil || strings.HasPrefix(n.Name.Value, "__") {
+				continue
+			}
+			*out = append(*out, n)
+		case *ast.InlineFragment:
+			collectGraphQLTopLevelFields(n.SelectionSet, fragments, read, out)
+		case *ast.FragmentSpread:
+			if n.Name == nil || read[n.Name.Value] {
+				continue
+			}
+			frag, ok := fragments[n.Name.Value]
+			if !ok {
+				continue
+			}
+			read[n.Name.Value] = true
+			collectGraphQLTopLevelFields(frag.SelectionSet, fragments, read, out)
+		}
+	}
+}
+
+func graphqlVarDefaultStrings(op *ast.OperationDefinition) map[string]string {
+	if op == nil || len(op.VariableDefinitions) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for _, vd := range op.VariableDefinitions {
+		if vd == nil || vd.Variable == nil || vd.Variable.Name == nil {
+			continue
+		}
+		if sv, ok := vd.DefaultValue.(*ast.StringValue); ok {
+			out[vd.Variable.Name.Value] = sv.Value
+		}
+	}
+	return out
+}
+
+func graphqlFieldStringArg(f *ast.Field, argName string, variables map[string]any, defaults map[string]string) (string, bool) {
+	for _, arg := range f.Arguments {
+		if arg == nil || arg.Name == nil || arg.Name.Value != argName {
+			continue
+		}
+		switch v := arg.Value.(type) {
+		case *ast.StringValue:
+			return v.Value, true
+		case *ast.Variable:
+			if v.Name == nil {
+				return "", false
+			}
+			if raw, ok := variables[v.Name.Value]; ok {
+				s, ok := raw.(string)
+				return s, ok
+			}
+			if def, ok := defaults[v.Name.Value]; ok {
+				return def, true
+			}
+		}
+	}
+	return "", false
 }
 
 // graphQLSelectsSensitiveNested reports whether any selected operation's
@@ -506,11 +619,32 @@ func walkGraphQLSensitiveNested(sel *ast.SelectionSet, fragments map[string]*ast
 	return false
 }
 
-func (s *Server) requireMCPScope(ctx context.Context, tool string) error {
+func (s *Server) requireMCPScope(ctx context.Context, tool string, args json.RawMessage) error {
 	if tool == "" {
 		return nil
 	}
-	return s.requireScopeClass(ctx, "MCP "+tool)
+	op := "MCP " + tool
+	if id, ok := core.IdentityFrom(ctx); ok && id.IsAPIKey() {
+		targetBDS := false
+		if _, multiplexed := buildSourceKeyPermissionOps[op]; multiplexed {
+			targetBDS = isBuildSourceTargetID(mcpServiceIDArg(args))
+		}
+		return s.requireKeyGrantChecks(ctx, []keyGrantCheck{{op: op, need: keyGrantActionsForOp(op, targetBDS)}})
+	}
+	return s.requireScopeClass(ctx, op)
+}
+
+func mcpServiceIDArg(args json.RawMessage) string {
+	if len(args) == 0 {
+		return ""
+	}
+	var obj struct {
+		ServiceID string `json:"serviceId"`
+	}
+	if err := json.Unmarshal(args, &obj); err != nil {
+		return ""
+	}
+	return obj.ServiceID
 }
 
 // cloudAgentsScopeCovers reports whether bex.cloud_agents (ADR094 D9) satisfies

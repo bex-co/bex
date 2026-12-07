@@ -225,6 +225,11 @@ func (s *Service) TriggerBuild(ctx context.Context, id, clearCache string, deplo
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
+	if scope != BuildDeployScopeNone {
+		if err := s.RequireMissingKeyGrants(origCtx, core.KeyDeploysRun); err != nil {
+			return TriggerBuildResult{}, err
+		}
+	}
 	if err := s.RequireBillingMutation(ctx, carrier.Labels[core.LabelTenant]); err != nil {
 		return TriggerBuildResult{}, err
 	}
@@ -341,7 +346,7 @@ func (s *Service) resolveBuildDeployTargets(origCtx context.Context, carrier *ap
 // ListBuilds lists a page of a build source's builds, newest first. cursor
 // is the last page's final cursor (that build's carrier deploy id).
 func (s *Service) ListBuilds(ctx context.Context, id, cursor string, limit int) ([]BuildView, error) {
-	ctx, carrier, err := s.buildSourceApp(ctx, core.RelCanView, id)
+	ctx, carrier, err := s.buildSourceApp(ctx, core.RelCanViewActivity, id)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +364,7 @@ func (s *Service) ListBuilds(ctx context.Context, id, cursor string, limit int) 
 
 // GetBuild returns one build of a build source.
 func (s *Service) GetBuild(ctx context.Context, id, buildID string) (BuildView, error) {
-	ctx, carrier, err := s.buildSourceApp(ctx, core.RelCanView, id)
+	ctx, carrier, err := s.buildSourceApp(ctx, core.RelCanViewActivity, id)
 	if err != nil {
 		return BuildView{}, err
 	}

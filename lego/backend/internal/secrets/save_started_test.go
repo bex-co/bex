@@ -42,6 +42,15 @@ func TestAnEnvironmentSaveAnswersWhatItStarted(t *testing.T) {
 		}
 		return svc
 	}
+	gitService := func() *Service {
+		svc, _ := imageService()
+		a := readWeb(t, svc)
+		a.Spec.Repo, a.Spec.Image = "https://github.com/acme/web", ""
+		if err := svc.Client.Update(context.Background(), a); err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
 	cases := []struct {
 		name string
 		// service is a fresh Service holding the App id names.
@@ -58,9 +67,9 @@ func TestAnEnvironmentSaveAnswersWhatItStarted(t *testing.T) {
 			deploys.inFlight = true
 			return svc
 		}, id: "web", mode: SaveModeDeploy, deployID: "dep-waiting"},
-		{name: "save, rebuild, and deploy", service: func() *Service { svc, _ := imageService(); return rebuilds(svc) }, id: "web", mode: SaveModeRebuild, deployID: "dep-rebuild"},
+		{name: "save, rebuild, and deploy", service: func() *Service { return rebuilds(gitService()) }, id: "web", mode: SaveModeRebuild, deployID: "dep-rebuild"},
 		{name: "a refused rebuild", service: func() *Service {
-			svc, _ := imageService()
+			svc := gitService()
 			svc.RebuildService = func(context.Context, string) (string, json.RawMessage, error) {
 				return "", nil, errors.New("refused")
 			}

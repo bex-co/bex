@@ -168,6 +168,9 @@ func (s *Service) SetSecretFile(ctx context.Context, service, name, content stri
 	if err != nil {
 		return SecretFileView{}, err
 	}
+	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
+		return SecretFileView{}, err
+	}
 	name = strings.TrimSpace(name)
 	if err := core.CheckSecretFileName(name); err != nil {
 		// Name only in the error — never the content.
@@ -222,6 +225,9 @@ func (s *Service) SetSecretFile(ctx context.Context, service, name, content stri
 func (s *Service) SetSecretFiles(ctx context.Context, service string, in []SecretFileView) ([]SecretFileView, error) {
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return nil, err
+	}
+	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
 		return nil, err
 	}
 	named := make(map[string]bool, len(in))

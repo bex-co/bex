@@ -130,6 +130,10 @@ type Service struct {
 	// returns that deploy's id and Render JSON (nil when unknown). Nil makes
 	// that save mode unavailable while save_only/deploy still work.
 	RebuildService func(ctx context.Context, serviceID string) (deployID string, deploy json.RawMessage, err error)
+	// DeployJSON returns the Render-shaped JSON for a non-queued deploy opened
+	// by SaveModeDeploy (used by Render's MCP update_environment_variables on
+	// non-buildable services, w36/m835 t002).
+	DeployJSON func(ctx context.Context, serviceID, deployID string) (json.RawMessage, error)
 	// BuildBuildSource starts one build of a build source, as its own Trigger
 	// build does (deploys.Service.TriggerBuild), for its Environment's "Save
 	// and rebuild" (w1/m700), and returns the build's id. Nil makes that save
@@ -697,6 +701,9 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	if err != nil {
 		return nil, err
 	}
+	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
+		return nil, err
+	}
 	env := make(map[string]string, len(vars))
 	for _, v := range vars {
 		key := strings.TrimSpace(v.Key)
@@ -785,6 +792,9 @@ func resolveValue(key string, write EnvVarWrite) (string, error) {
 func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvVarWrite) (EnvVarView, error) {
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return EnvVarView{}, err
+	}
+	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
 		return EnvVarView{}, err
 	}
 	key = strings.TrimSpace(key)
@@ -904,6 +914,9 @@ func (s *Service) DeleteEnvVar(ctx context.Context, service, key string) error {
 func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[string]string, generates []string) error {
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return err
+	}
+	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
 		return err
 	}
 	var seedErr, quota error

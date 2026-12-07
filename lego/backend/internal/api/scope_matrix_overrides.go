@@ -108,9 +108,10 @@ var scopeClassOverrides = map[string]string{
 	"MCP list_environment_variables": core.OpClassSensitive,
 
 	// Linking materializes every environment-group value in App workload code.
-	"REST POST /v1/env-groups/{id}/services/{serviceId}": core.OpClassSensitive,
-	"GQL Mutation.linkEnvGroup":                          core.OpClassSensitive,
-	"MCP link_env_group":                                 core.OpClassSensitive,
+	"REST POST /v1/env-groups/{id}/services/{serviceId}":                  core.OpClassSensitive,
+	"REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}": core.OpClassSensitive,
+	"GQL Mutation.linkEnvGroup":                                           core.OpClassSensitive,
+	"MCP link_env_group":                                                  core.OpClassSensitive,
 
 	// Datastore connection info, SQL text, dump URLs, live query text.
 	"REST GET /v1/postgres/{id}/connection-info": core.OpClassSensitive,

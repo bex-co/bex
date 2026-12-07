@@ -1,0 +1,439 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+func graphqlDoVars(t *testing.T, srv *Server, id core.Identity, query string, vars map[string]any) map[string]any {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{"query": query, "variables": vars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/graphql", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(core.WithIdentity(req.Context(), id))
+	rec := httptest.NewRecorder()
+	srv.graphqlHandler().ServeHTTP(rec, req)
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode graphql: %v (%s)", err, rec.Body.String())
+	}
+	return out
+}
+
+func graphqlRequiredGrants(out map[string]any) []string {
+	errs, _ := out["errors"].([]any)
+	if len(errs) == 0 {
+		return nil
+	}
+	first, _ := errs[0].(map[string]any)
+	ext, _ := first["extensions"].(map[string]any)
+	raw, _ := ext["required"].([]any)
+	outList := make([]string, 0, len(raw))
+	for _, r := range raw {
+		if s, ok := r.(string); ok {
+			outList = append(outList, s)
+		}
+	}
+	slices.Sort(outList)
+	return outList
+}
+
+func restRequiredGrants(body map[string]any) []string {
+	params, _ := body["params"].(map[string]any)
+	raw, _ := params["required"].([]any)
+	outList := make([]string, 0, len(raw))
+	for _, r := range raw {
+		if s, ok := r.(string); ok {
+			outList = append(outList, s)
+		}
+	}
+	slices.Sort(outList)
+	return outList
+}
+
+func buildSourceScopeTestServer(t *testing.T) (*Server, *grantStore, string, string) {
+	t.Helper()
+	bdsID := ids.New(ids.BuildSource)
+	srvID := ids.New(ids.Service)
+	carrier := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      bdsID,
+			Namespace: "default",
+			UID:       types.UID("uid-" + bdsID),
+			Labels: map[string]string{
+				core.LabelTenant:      "tea-a",
+				core.LabelAppID:       bdsID,
+				core.LabelServiceName: bdsID,
+			},
+		},
+		Spec: appv1alpha1.AppSpec{
+			Type: appv1alpha1.TypeBuildSource,
+			Repo: "https://github.com/acme/mono",
+		},
+	}
+	web := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      srvID,
+			Namespace: "default",
+			UID:       types.UID("uid-" + srvID),
+			Labels: map[string]string{
+				core.LabelTenant:      "tea-a",
+				core.LabelAppID:       srvID,
+				core.LabelServiceName: "web",
+			},
+		},
+		Spec: appv1alpha1.AppSpec{
+			Type:  appv1alpha1.TypeWebService,
+			Image: "nginx:1.27",
+		},
+	}
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	kv := newMemSecretStore()
+	deployStore := &conformMCPDeployStore{conformMutableDeployStore: newConformMutableDeployStore()}
+	base := &core.Base{
+		Client:    fakeClient(carrier, web),
+		Namespace: "default",
+		Workspace: twoWorkspaceResolver{},
+		KeyGrants: grants,
+	}
+	srv := NewServer(base, Deps{
+		Secrets:     kv,
+		DeployStore: deployStore,
+	})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	return srv, grants, bdsID, srvID
+}
+
+// TestBuildSourceEnvAndGroupScopedKeyParity pins w36/m835 t003
+// (w34-routine/051): MCP and GraphQL env-var, secret-file, and env-group-link
+// ops targeting bds-… require buildsources.* grants matching REST, while
+// targeting srv-… keeps services.* grants.
+func TestBuildSourceEnvAndGroupScopedKeyParity(t *testing.T) {
+	srv, grants, bdsID, srvID := buildSourceScopeTestServer(t)
+
+	svcEnvKey := keyOf("key-svc-env")
+	grants.set(svcEnvKey.Subject, grantOf("services_env:read_write"))
+	bdsEnvKey := keyOf("key-bds-env")
+	grants.set(bdsEnvKey.Subject, grantOf("build_source_env:read_write"))
+	svcLinkKey := keyOf("key-svc-link")
+	grants.set(svcLinkKey.Subject, grantOf("env_groups:read_write", "services:read_write"))
+	bdsLinkKey := keyOf("key-bds-link")
+	grants.set(bdsLinkKey.Subject, grantOf("env_groups:read_write", "build_sources:read_write"))
+	bdsReadEnvKey := keyOf("key-bds-read-env")
+	grants.set(bdsReadEnvKey.Subject, grantOf("build_sources:read", "build_source_env:read"))
+	bdsReadSvcEnvKey := keyOf("key-bds-read-svcenv")
+	grants.set(bdsReadSvcEnvKey.Subject, grantOf("build_sources:read", "services_env:read"))
+
+	// 1. services_env:read_write succeeds on srv-… and is denied on bds-… across MCP and GraphQL.
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_env_vars", map[string]any{"serviceId": bdsID}},
+		{"get_env_var", map[string]any{"serviceId": bdsID, "key": "K"}},
+		{"set_env_var", map[string]any{"serviceId": bdsID, "key": "K", "value": "1"}},
+		{"update_env_vars", map[string]any{"serviceId": bdsID, "envVars": []map[string]any{{"key": "K", "value": "1"}}}},
+		{"delete_env_var", map[string]any{"serviceId": bdsID, "key": "K"}},
+		{"list_secret_files", map[string]any{"serviceId": bdsID}},
+		{"get_secret_file", map[string]any{"serviceId": bdsID, "name": "a.txt"}},
+		{"set_secret_file", map[string]any{"serviceId": bdsID, "name": "a.txt", "content": "x"}},
+		{"delete_secret_file", map[string]any{"serviceId": bdsID, "name": "a.txt"}},
+		{"patch_service_environment", map[string]any{"serviceId": bdsID, "saveMode": "save_only"}},
+	} {
+		res := mcpCall(t, srv, svcEnvKey, tc.tool, tc.args)
+		if !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("services_env key on MCP %s(bds) = isError=%v %q, want %s", tc.tool, res.IsError, mcpText(res), core.KeyPermissionDeniedCode)
+		}
+		resBds := mcpCall(t, srv, bdsEnvKey, tc.tool, tc.args)
+		if resBds.IsError && strings.Contains(mcpText(resBds), core.KeyPermissionDeniedCode) {
+			t.Errorf("build_source_env key refused on MCP %s(bds): %s", tc.tool, mcpText(resBds))
+		}
+	}
+
+	// Reverse direction on MCP: build_source_env key is denied on srv-…, while services_env key passes.
+	if res := mcpCall(t, srv, bdsEnvKey, "list_env_vars", map[string]any{"serviceId": srvID}); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+		t.Errorf("build_source_env key on MCP list_env_vars(srv) = isError=%v %q, want %s", res.IsError, mcpText(res), core.KeyPermissionDeniedCode)
+	}
+	if res := mcpCall(t, srv, svcEnvKey, "list_env_vars", map[string]any{"serviceId": srvID}); res.IsError && strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+		t.Errorf("services_env key refused on MCP list_env_vars(srv): %s", mcpText(res))
+	}
+
+	// 2. GraphQL (both literal and variable serviceId) matches MCP and REST.
+	gqlEnvQueries := []struct {
+		name  string
+		query string
+		vars  map[string]any
+		want  []string
+	}{
+		{"envVars literal", `query { envVars(serviceId: "` + bdsID + `") { envVar { key } } }`, nil, []string{"buildsources.env.view"}},
+		{"envVars variable", `query($s: String!) { envVars(serviceId: $s) { envVar { key } } }`, map[string]any{"s": bdsID}, []string{"buildsources.env.view"}},
+		{"secretFiles variable", `query($s: String!) { secretFiles(serviceId: $s) { secretFile { name } } }`, map[string]any{"s": bdsID}, []string{"buildsources.env.view"}},
+		{"setEnvVar variable", `mutation($s: String!) { setEnvVar(serviceId: $s, key: "K", value: "1") }`, map[string]any{"s": bdsID}, []string{"buildsources.env.set"}},
+		{"patchServiceEnvironment variable", `mutation($s: String!) { patchServiceEnvironment(serviceId: $s, saveMode: "save_only") { rolledOut } }`, map[string]any{"s": bdsID}, []string{"buildsources.env.set"}},
+	}
+	for _, tc := range gqlEnvQueries {
+		out := graphqlDoVars(t, srv, svcEnvKey, tc.query, tc.vars)
+		if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), tc.want) {
+			t.Errorf("services_env key on GQL %s = %v (required=%v), want %s %v", tc.name, out, graphqlRequiredGrants(out), core.KeyPermissionDeniedCode, tc.want)
+		}
+		outBds := graphqlDoVars(t, srv, bdsEnvKey, tc.query, tc.vars)
+		if graphqlCode(outBds) == core.KeyPermissionDeniedCode {
+			t.Errorf("build_source_env key refused on GQL %s: %v", tc.name, outBds)
+		}
+	}
+	// Reverse check on GraphQL: build_source_env key denied on srv-…
+	outSrv := graphqlDoVars(t, srv, bdsEnvKey, `query($s: String!) { envVars(serviceId: $s) { envVar { key } } }`, map[string]any{"s": srvID})
+	if graphqlCode(outSrv) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(outSrv), []string{"services.env.view"}) {
+		t.Errorf("build_source_env key on GQL envVars(srv) = %v, want services.env.view denial", outSrv)
+	}
+	// Nested buildSource { envVar } requires buildsources.env.view, not services.env.view.
+	nestedQuery := `query($id: String!) { buildSource(id: $id) { envVar(key: "K") { key value } } }`
+	if out := graphqlDoVars(t, srv, bdsReadSvcEnvKey, nestedQuery, map[string]any{"id": bdsID}); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{"buildsources.env.view"}) {
+		t.Errorf("services_env key on nested buildSource.envVar = %v, want buildsources.env.view denial", out)
+	}
+	if out := graphqlDoVars(t, srv, bdsReadEnvKey, nestedQuery, map[string]any{"id": bdsID}); graphqlCode(out) == core.KeyPermissionDeniedCode {
+		t.Errorf("build_source_env key refused on nested buildSource.envVar: %v", out)
+	}
+	// Batched GraphQL query targeting both srv- and bds- requires BOTH grants.
+	batchQuery := `query($s: String!, $b: String!) { svc: envVars(serviceId: $s) { envVar { key } } bds: envVars(serviceId: $b) { envVar { key } } }`
+	batchVars := map[string]any{"s": srvID, "b": bdsID}
+	if out := graphqlDoVars(t, srv, svcEnvKey, batchQuery, batchVars); graphqlCode(out) != core.KeyPermissionDeniedCode {
+		t.Errorf("services_env-only key on batched srv+bds envVars = %v, want denial", out)
+	}
+	if out := graphqlDoVars(t, srv, bdsEnvKey, batchQuery, batchVars); graphqlCode(out) != core.KeyPermissionDeniedCode {
+		t.Errorf("build_source_env-only key on batched srv+bds envVars = %v, want denial", out)
+	}
+	bothEnvKey := keyOf("key-both-env")
+	grants.set(bothEnvKey.Subject, grantOf("services_env:read", "build_source_env:read"))
+	if out := graphqlDoVars(t, srv, bothEnvKey, batchQuery, batchVars); graphqlCode(out) == core.KeyPermissionDeniedCode {
+		t.Errorf("combined services_env+build_source_env key refused on batched srv+bds envVars: %v", out)
+	}
+
+	// 3. link_env_group / unlink_env_group on MCP and GraphQL enforce buildsources.manage on bds-… and services.manage on srv-….
+	for _, tool := range []string{"link_env_group", "unlink_env_group"} {
+		if res := mcpCall(t, srv, svcLinkKey, tool, map[string]any{"id": "evg-1", "serviceId": bdsID}); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("svcLinkKey on MCP %s(bds) = isError=%v %q, want denial", tool, res.IsError, mcpText(res))
+		}
+		if res := mcpCall(t, srv, bdsLinkKey, tool, map[string]any{"id": "evg-1", "serviceId": bdsID}); res.IsError && strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("bdsLinkKey refused on MCP %s(bds): %s", tool, mcpText(res))
+		}
+		if res := mcpCall(t, srv, bdsLinkKey, tool, map[string]any{"id": "evg-1", "serviceId": srvID}); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("bdsLinkKey on MCP %s(srv) = isError=%v %q, want denial", tool, res.IsError, mcpText(res))
+		}
+	}
+	for _, field := range []string{"linkEnvGroup", "unlinkEnvGroup"} {
+		q := `mutation($s: String!) { ` + field + `(id: "evg-1", serviceId: $s) { buildId } }`
+		if out := graphqlDoVars(t, srv, svcLinkKey, q, map[string]any{"s": bdsID}); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{"buildsources.manage", "envgroups.manage"}) {
+			t.Errorf("svcLinkKey on GQL %s(bds) = %v, want buildsources.manage+envgroups.manage denial", field, out)
+		}
+		if out := graphqlDoVars(t, srv, bdsLinkKey, q, map[string]any{"s": bdsID}); graphqlCode(out) == core.KeyPermissionDeniedCode {
+			t.Errorf("bdsLinkKey refused on GQL %s(bds): %v", field, out)
+		}
+		if out := graphqlDoVars(t, srv, bdsLinkKey, q, map[string]any{"s": srvID}); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{"envgroups.manage", "services.manage"}) {
+			t.Errorf("bdsLinkKey on GQL %s(srv) = %v, want envgroups.manage+services.manage denial", field, out)
+		}
+	}
+}
+
+// TestCreateBuildSourceCompositeScopedKeyGrants pins w36/m835 t003
+// (w34-routine/060): a build_sources:read_write-only key is refused 403
+// api_key_permission_denied naming only the missing grants when passing
+// envVars/secretFiles, envGroupIds, or serviceIds across REST, GraphQL, and
+// MCP, while a plain CreateBuildSource passes the grant gate.
+func TestCreateBuildSourceCompositeScopedKeyGrants(t *testing.T) {
+	srv, grants, _, srvID := buildSourceScopeTestServer(t)
+
+	bdsOnly := keyOf("key-bds-only")
+	grants.set(bdsOnly.Subject, grantOf("build_sources:read_write"))
+
+	// Plain create without composite fields passes the key-grant gate.
+	status, body := restAs(t, srv, bdsOnly, http.MethodPost, "/v1/build-sources", `{"ownerId":"tea-a","name":"plain-src","image":{"imageUrl":"nginx:1.27"}}`)
+	if grantRefused(status, body) {
+		t.Fatalf("plain CreateBuildSource refused build_sources:read_write key: %d %v", status, body)
+	}
+
+	// Composite fields refused on REST, GraphQL, and MCP naming only the missing grants.
+	cases := []struct {
+		name     string
+		restBody string
+		gqlArgs  string
+		mcpArgs  map[string]any
+		want     []string
+	}{
+		{
+			name:     "envVars requires buildsources.env.set",
+			restBody: `{"ownerId":"tea-a","name":"src-env","git":{"repoUrl":"https://github.com/acme/repo","runtime":"docker"},"envVars":[{"key":"K","value":"1"}]}`,
+			gqlArgs:  `ownerId:"tea-a", name:"src-env", git:{repoUrl:"https://github.com/acme/repo", runtime:"docker"}, envVars:[{key:"K", value:"1"}]`,
+			mcpArgs:  map[string]any{"name": "src-env", "git": map[string]any{"repoUrl": "https://github.com/acme/repo", "runtime": "docker"}, "envVars": []map[string]any{{"key": "K", "value": "1"}}},
+			want:     []string{"buildsources.env.set"},
+		},
+		{
+			name:     "secretFiles requires buildsources.env.set",
+			restBody: `{"ownerId":"tea-a","name":"src-sf","git":{"repoUrl":"https://github.com/acme/repo","runtime":"docker"},"secretFiles":[{"name":"a.txt","content":"x"}]}`,
+			gqlArgs:  `ownerId:"tea-a", name:"src-sf", git:{repoUrl:"https://github.com/acme/repo", runtime:"docker"}, secretFiles:[{name:"a.txt", content:"x"}]`,
+			mcpArgs:  map[string]any{"name": "src-sf", "git": map[string]any{"repoUrl": "https://github.com/acme/repo", "runtime": "docker"}, "secretFiles": []map[string]any{{"name": "a.txt", "content": "x"}}},
+			want:     []string{"buildsources.env.set"},
+		},
+		{
+			name:     "envGroupIds requires envgroups.manage",
+			restBody: `{"ownerId":"tea-a","name":"src-eg","git":{"repoUrl":"https://github.com/acme/repo","runtime":"docker"},"envGroupIds":["evg-1"]}`,
+			gqlArgs:  `ownerId:"tea-a", name:"src-eg", git:{repoUrl:"https://github.com/acme/repo", runtime:"docker"}, envGroupIds:["evg-1"]`,
+			mcpArgs:  map[string]any{"name": "src-eg", "git": map[string]any{"repoUrl": "https://github.com/acme/repo", "runtime": "docker"}, "envGroupIds": []string{"evg-1"}},
+			want:     []string{"envgroups.manage"},
+		},
+		{
+			name:     "serviceIds requires services.manage",
+			restBody: `{"ownerId":"tea-a","name":"src-svc","git":{"repoUrl":"https://github.com/acme/repo","runtime":"docker"},"serviceIds":["` + srvID + `"]}`,
+			gqlArgs:  `ownerId:"tea-a", name:"src-svc", git:{repoUrl:"https://github.com/acme/repo", runtime:"docker"}, serviceIds:["` + srvID + `"]`,
+			mcpArgs:  map[string]any{"name": "src-svc", "git": map[string]any{"repoUrl": "https://github.com/acme/repo", "runtime": "docker"}, "serviceIds": []string{srvID}},
+			want:     []string{"services.manage"},
+		},
+		{
+			name:     "all three name all three missing grants",
+			restBody: `{"ownerId":"tea-a","name":"src-all","git":{"repoUrl":"https://github.com/acme/repo","runtime":"docker"},"envVars":[{"key":"K","value":"1"}],"envGroupIds":["evg-1"],"serviceIds":["` + srvID + `"]}`,
+			gqlArgs:  `ownerId:"tea-a", name:"src-all", git:{repoUrl:"https://github.com/acme/repo", runtime:"docker"}, envVars:[{key:"K", value:"1"}], envGroupIds:["evg-1"], serviceIds:["` + srvID + `"]`,
+			mcpArgs:  map[string]any{"name": "src-all", "git": map[string]any{"repoUrl": "https://github.com/acme/repo", "runtime": "docker"}, "envVars": []map[string]any{{"key": "K", "value": "1"}}, "envGroupIds": []string{"evg-1"}, "serviceIds": []string{srvID}},
+			want:     []string{"buildsources.env.set", "envgroups.manage", "services.manage"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, b := restAs(t, srv, bdsOnly, http.MethodPost, "/v1/build-sources", tc.restBody)
+			if !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), tc.want) {
+				t.Errorf("REST CreateBuildSource = %d %v (required=%v), want 403 %v", st, b, restRequiredGrants(b), tc.want)
+			}
+			out := graphqlDo(t, srv, bdsOnly, `mutation { createBuildSource(`+tc.gqlArgs+`) { id } }`)
+			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), tc.want) {
+				t.Errorf("GQL createBuildSource = %v (required=%v), want %s %v", out, graphqlRequiredGrants(out), core.KeyPermissionDeniedCode, tc.want)
+			}
+			res := mcpCall(t, srv, bdsOnly, "create_build_source", tc.mcpArgs)
+			if !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+				t.Errorf("MCP create_build_source = isError=%v %q, want %s", res.IsError, mcpText(res), core.KeyPermissionDeniedCode)
+			}
+		})
+	}
+}
+
+// TestLinkBuildSourceAndTriggerBuildScopedKeyGrants pins w36/m835 t003
+// (w34-routine/076 and w34-routine/071): REST PATCH /v1/services/{id} with
+// buildSourceId requires buildsources.manage, GQL linkBuildSource(deploy:true)
+// requires deploys.run, and TriggerBuild with serviceScope != "none" requires
+// deploys.run while serviceScope == "none" passes with build_sources alone.
+func TestLinkBuildSourceAndTriggerBuildScopedKeyGrants(t *testing.T) {
+	srv, grants, bdsID, srvID := buildSourceScopeTestServer(t)
+
+	svcOnly := keyOf("key-svc-only")
+	grants.set(svcOnly.Subject, grantOf("services:read_write"))
+	bdsAndSvc := keyOf("key-bds-svc")
+	grants.set(bdsAndSvc.Subject, grantOf("build_sources:read_write", "services:read_write"))
+	bdsOnly := keyOf("key-bds-only")
+	grants.set(bdsOnly.Subject, grantOf("build_sources:read_write"))
+	bdsAndDeploy := keyOf("key-bds-deploy")
+	grants.set(bdsAndDeploy.Subject, grantOf("build_sources:read_write", "deploys_run:run"))
+
+	// 1. REST PATCH /v1/services/{id} with buildSourceId refuses services:read_write-only key (dryRun and live).
+	for _, path := range []string{"/v1/services/" + srvID + "?dryRun=true", "/v1/services/" + srvID} {
+		st, b := restAs(t, srv, svcOnly, http.MethodPatch, path, `{"buildSourceId":"`+bdsID+`"}`)
+		if !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), []string{"buildsources.manage"}) {
+			t.Errorf("services-only PATCH %s = %d %v (required=%v), want 403 buildsources.manage", path, st, b, restRequiredGrants(b))
+		}
+	}
+	// Ordinary PATCH without buildSourceId still passes the grant gate for services:read_write-only key.
+	if st, b := restAs(t, srv, svcOnly, http.MethodPatch, "/v1/services/"+srvID, `{"name":"web-renamed"}`); grantRefused(st, b) {
+		t.Errorf("ordinary PATCH /v1/services/{id} refused services-only key: %d %v", st, b)
+	}
+	// With both services + build_sources, PATCH buildSourceId passes the grant gate.
+	if st, b := restAs(t, srv, bdsAndSvc, http.MethodPatch, "/v1/services/"+srvID+"?dryRun=true", `{"buildSourceId":"`+bdsID+`"}`); grantRefused(st, b) {
+		t.Errorf("services+build_sources PATCH buildSourceId refused: %d %v", st, b)
+	}
+
+	// 2. GraphQL linkBuildSource(deploy: true) requires deploys.run before linking.
+	gqlLinkDeploy := `mutation { linkBuildSource(serviceId: "` + srvID + `", buildSourceId: "` + bdsID + `", deploy: true) { id } }`
+	if out := graphqlDo(t, srv, bdsAndSvc, gqlLinkDeploy); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{"deploys.run"}) {
+		t.Errorf("bds+svc key on linkBuildSource(deploy:true) = %v, want deploys.run denial", out)
+	}
+	gqlLinkNoDeploy := `mutation { linkBuildSource(serviceId: "` + srvID + `", buildSourceId: "` + bdsID + `", deploy: false, dryRun: true) { id } }`
+	if out := graphqlDo(t, srv, bdsAndSvc, gqlLinkNoDeploy); graphqlCode(out) == core.KeyPermissionDeniedCode {
+		t.Errorf("bds+svc key refused on linkBuildSource(deploy:false): %v", out)
+	}
+
+	// 3. TriggerBuild with serviceScope == "none" succeeds with build_sources:read_write alone,
+	//    while serviceScope == "autodeploy_only" (or omitted) and "custom" require deploys.run.
+	if st, b := restAs(t, srv, bdsOnly, http.MethodPost, "/v1/build-sources/"+bdsID+"/builds", `{"deploy":{"serviceScope":"none"}}`); grantRefused(st, b) {
+		t.Errorf("bds-only key refused TriggerBuild(none): %d %v", st, b)
+	}
+	for _, body := range []string{`{}`, `{"deploy":{"serviceScope":"autodeploy_only"}}`, `{"deploy":{"serviceScope":"custom","serviceIds":["` + srvID + `"]}}`} {
+		st, b := restAs(t, srv, bdsOnly, http.MethodPost, "/v1/build-sources/"+bdsID+"/builds", body)
+		if !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), []string{"deploys.run"}) {
+			t.Errorf("bds-only key REST TriggerBuild(%s) = %d %v, want 403 deploys.run", body, st, b)
+		}
+	}
+	if out := graphqlDo(t, srv, bdsOnly, `mutation { triggerBuild(buildSourceId: "`+bdsID+`", deploy: {serviceScope: "custom", serviceIds: ["`+srvID+`"]}) { id } }`); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{"deploys.run"}) {
+		t.Errorf("bds-only key GQL triggerBuild(custom) = %v, want deploys.run denial", out)
+	}
+	if res := mcpCall(t, srv, bdsOnly, "trigger_build_source_build", map[string]any{"buildSourceId": bdsID, "deploy": map[string]any{"serviceScope": "custom", "serviceIds": []string{srvID}}}); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+		t.Errorf("bds-only key MCP trigger_build_source_build(custom) = isError=%v %q, want %s", res.IsError, mcpText(res), core.KeyPermissionDeniedCode)
+	}
+	// Adding deploys_run:run allows TriggerBuild with autodeploy_only.
+	if st, b := restAs(t, srv, bdsAndDeploy, http.MethodPost, "/v1/build-sources/"+bdsID+"/builds", `{}`); grantRefused(st, b) {
+		t.Errorf("bds+deploy key refused TriggerBuild(default): %d %v", st, b)
+	}
+}
+
+// TestBuildSourceEnvGroupLinkIsSensitiveOpClass pins w36/m835 t003
+// (w34-routine/177): REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}
+// is OpClassSensitive like its sibling env-group link routes, so a bex.write-only
+// OAuth token is refused at the scope gate with insufficient_scope.
+func TestBuildSourceEnvGroupLinkIsSensitiveOpClass(t *testing.T) {
+	const op = "REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}"
+	if got := classifiedOps[op]; got != core.OpClassSensitive {
+		t.Fatalf("classifiedOps[%q] = %q, want %q", op, got, core.OpClassSensitive)
+	}
+	srv, _, bdsID, _ := buildSourceScopeTestServer(t)
+	writeOnly := core.Identity{
+		Subject:         "user-oauth",
+		Method:          core.MethodOAuth2,
+		Human:           true,
+		CanonicalScopes: core.ScopeWrite,
+	}
+	st, body := restAs(t, srv, writeOnly, http.MethodPost, "/v1/build-sources/"+bdsID+"/env-groups/evg-1", `{}`)
+	if st != http.StatusForbidden || body["code"] != core.InsufficientScopeCode {
+		t.Fatalf("write-only OAuth token on %s = %d %v, want 403 %s", op, st, body, core.InsufficientScopeCode)
+	}
+}

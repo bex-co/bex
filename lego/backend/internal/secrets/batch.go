@@ -69,6 +69,13 @@ type EnvironmentPatch struct {
 	// same CAS write (Render's replace-all, as SetEnvVars). Not on the wire:
 	// only Render's MCP update_environment_variables asks for it.
 	Replace bool `json:"-"`
+	// clampNonBuildableRebuild is set only by Render's MCP
+	// update_environment_variables tool (which exposes deploy: bool, not
+	// saveMode): a non-buildable service (image-backed or build-source-linked)
+	// deploys its served artifact via SaveModeDeploy instead of failing with
+	// 400 or calling RebuildService (which would wipe imageUrl overrides,
+	// w36/m835 t002).
+	clampNonBuildableRebuild bool
 }
 
 // EnvironmentPatchResult contains names and an opaque revision, never secret material.
@@ -119,11 +126,20 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	// only and then starts one build of the build source, which reaches its
 	// linked services as any of its builds does (ADR097).
 	buildSource := core.IsBuildSource(a)
-	if buildSource && patch.SaveMode == SaveModeDeploy {
-		return EnvironmentPatchResult{}, fmt.Errorf("%w: a build source has nothing to deploy; use saveMode %q, or %q to save and start one build", core.ErrBadRequest, SaveModeOnly, SaveModeRebuild)
-	}
-	if buildSource && rebuild && a.Spec.Repo == "" {
-		return EnvironmentPatchResult{}, fmt.Errorf("%w: only a git build source can be built; this build source is image-backed, so save it with saveMode %q", core.ErrBadRequest, SaveModeOnly)
+	if buildSource {
+		if core.IsImageBuildSource(a) {
+			if patch.SaveMode != SaveModeOnly || patchWritesEnvironment(patch) {
+				return EnvironmentPatchResult{}, core.CheckBuildSourceEnvWrite(a)
+			}
+		} else if patch.SaveMode == SaveModeDeploy {
+			return EnvironmentPatchResult{}, fmt.Errorf("%w: a build source has nothing to deploy; use saveMode %q, or %q to save and start one build", core.ErrBadRequest, SaveModeOnly, SaveModeRebuild)
+		}
+	} else if rebuild && !isBuildableService(a) {
+		if patch.clampNonBuildableRebuild {
+			patch.SaveMode, rebuild = SaveModeDeploy, false
+		} else {
+			return EnvironmentPatchResult{}, fmt.Errorf("%w: only a git-backed service can be rebuilt; use saveMode %q or %q", core.ErrBadRequest, SaveModeDeploy, SaveModeOnly)
+		}
 	}
 	// A suspended service cannot deploy (Trigger and Rollback refuse it), so a
 	// deploying save stages like Save only and says why instead of claiming a
@@ -153,6 +169,13 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 		result.RolloutError = suspendedSaveMessage
 	}
 	if err != nil || !rebuild {
+		if err == nil && result.RolledOut && result.DeployID != "" && result.Deploy == nil && s.DeployJSON != nil {
+			if deployJSON, jsonErr := s.DeployJSON(callerCtx, core.AppPublicID(a), result.DeployID); jsonErr == nil {
+				result.Deploy = deployJSON
+			} else {
+				log.Printf("secrets: read deploy JSON after environment save for %s (%s): %v", service, result.DeployID, jsonErr)
+			}
+		}
 		return result, err
 	}
 	// By id: service is now the name label, which a rename can hand to
@@ -180,6 +203,30 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	}
 	result.RolledOut, result.DeployID, result.BuildID, result.Deploy = true, deployID, buildID, deploy
 	return result, nil
+}
+
+// isBuildableService matches Render's Environment save-choice matrix
+// (envgroups.buildable / deploy-choices.ts): only a service that builds its
+// own repository (neither image-backed nor build-source-linked) supports
+// saveMode "rebuild".
+func isBuildableService(a *appv1alpha1.App) bool {
+	return a.Spec.Repo != "" && a.Spec.BuildSource == nil
+}
+
+// patchWritesEnvironment reports whether patch sets or generates any env var
+// or secret file (as opposed to a delete-only cleanup patch).
+func patchWritesEnvironment(patch EnvironmentPatch) bool {
+	for _, op := range patch.EnvVars {
+		if !op.Delete {
+			return true
+		}
+	}
+	for _, op := range patch.SecretFiles {
+		if !op.Delete {
+			return true
+		}
+	}
+	return false
 }
 
 // buildAfterSave starts the one build a build source's rebuild save asks
@@ -434,7 +481,7 @@ func (s *Service) patchEnvironmentSparse(ctx context.Context, service string, a 
 	}
 
 	result := environmentPatchResult(env, files, false)
-	if !envWrite.changed && !filesWrite.changed {
+	if !envWrite.changed && !filesWrite.changed && !(patch.clampNonBuildableRebuild && patch.SaveMode == SaveModeDeploy) {
 		return result, nil
 	}
 	txn := envPatchTxn{service: service, originalApp: a.DeepCopy(), env: envWrite, files: filesWrite, moved: moved}

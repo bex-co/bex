@@ -38,6 +38,7 @@ func TestRebuildSaveStagesThenRebuildsOnce(t *testing.T) {
 	// Addressed by name, rebuilt by id: a rename can hand the name to another
 	// App, so the rebuild must name this one.
 	app := sampleApp("web")
+	app.Spec.Repo, app.Spec.Image = "https://github.com/acme/web", ""
 	app.Labels = map[string]string{core.LabelAppID: "srv-c185th5c2rvvnhbfiltg"}
 	svc := newService(store, app)
 	var rebuilt []string
@@ -92,7 +93,9 @@ func TestRebuildFailureKeepsTheSaveAndSaysWhy(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := newFakeSecretStore()
-			svc := newService(store, sampleApp("web"))
+			app := sampleApp("web")
+			app.Spec.Repo, app.Spec.Image = "https://github.com/acme/web", ""
+			svc := newService(store, app)
 			svc.RebuildService = func(context.Context, string) (string, json.RawMessage, error) { return "", nil, tc.err }
 
 			result, err := svc.PatchEnvironment(context.Background(), "web", EnvironmentPatch{
@@ -114,7 +117,9 @@ func TestRebuildFailureKeepsTheSaveAndSaysWhy(t *testing.T) {
 
 func TestRebuildSaveUnavailableWithoutDeploysWritesNothing(t *testing.T) {
 	store := newFakeSecretStore()
-	svc := newService(store, sampleApp("web"))
+	app := sampleApp("web")
+	app.Spec.Repo, app.Spec.Image = "https://github.com/acme/web", ""
+	svc := newService(store, app)
 	_, err := svc.PatchEnvironment(context.Background(), "web", EnvironmentPatch{
 		SaveMode: SaveModeRebuild,
 		EnvVars:  []EnvVarPatch{{Key: "GREETING", Value: "hello"}},

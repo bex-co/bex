@@ -26,6 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
 
@@ -45,7 +46,9 @@ func newRenderEnvService(t *testing.T, env map[string]string, rebuildErr error) 
 	if env != nil {
 		store.m[envPath("web")] = maps.Clone(env)
 	}
-	r := &renderEnvService{Service: newService(store, blueprintApp("web")), store: store,
+	app := blueprintApp("web")
+	app.Spec.Repo, app.Spec.Image = "https://github.com/acme/web", ""
+	r := &renderEnvService{Service: newService(store, app), store: store,
 		deploy: json.RawMessage(`{"id":"dep-abc","status":"created","trigger":"service_updated"}`)}
 	r.RebuildService = func(context.Context, string) (string, json.RawMessage, error) {
 		r.rebuilds++
@@ -245,4 +248,137 @@ func TestUpdateEnvironmentVariablesTrimsDuplicateKeys(t *testing.T) {
 	if !res.IsError || !strings.Contains(toolText(res), "ENVIRONMENT_VARIABLE_INVALID") {
 		t.Fatalf("blank key = isError=%v %q, want ENVIRONMENT_VARIABLE_INVALID", res.IsError, toolText(res))
 	}
+}
+
+// TestUpdateEnvironmentVariablesAuthzAndBuildSourceIsolation pins w36/m835
+// t001 (w34-routine/540): update_environment_variables is service-only, refuses
+// existing/nonexistent/padded/short bds-… IDs uniformly without querying
+// Kubernetes (zero existence oracle) and without recording allowed-write audit
+// rows, refuses blank IDs with mcputil.ServiceID's 400 sentence, and enforces
+// RelCanCreate (with a denied audit row) before bad-ID refusals.
+func TestUpdateEnvironmentVariablesAuthzAndBuildSourceIsolation(t *testing.T) {
+	existingBDS := ids.New(ids.BuildSource)
+	nonexistentBDS := ids.New(ids.BuildSource)
+
+	t.Run("uniform bds- refusal without existence oracle or allowed audit row", func(t *testing.T) {
+		st := newFakeSecretStore()
+		st.m[envPath(existingBDS)] = map[string]string{"KEEP": "v1"}
+		sink := &recordingAuditSink{}
+		svc := newService(st, gitBuildSource(existingBDS), blueprintApp("web"))
+		svc.Audit = sink
+		rebuilds := 0
+		svc.RebuildService = func(context.Context, string) (string, json.RawMessage, error) {
+			rebuilds++
+			return "dep-1", json.RawMessage(`{"id":"dep-1"}`), nil
+		}
+
+		ctx := auditCtx()
+		srv := mcp.NewServer(&mcp.Implementation{Name: "bex", Version: "0"}, nil)
+		svc.RegisterMCP(srv)
+		serverT, clientT := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+			t.Fatal(err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+
+		var firstText string
+		for _, id := range []string{existingBDS, nonexistentBDS, " " + existingBDS + " ", "bds-short"} {
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "update_environment_variables",
+				Arguments: map[string]any{"serviceId": id, "envVars": vars("A", "1"), "deploy": false},
+			})
+			if err != nil {
+				t.Fatalf("update_environment_variables(%q): %v", id, err)
+			}
+			text := toolText(res)
+			if !res.IsError || !strings.Contains(text, "patch_service_environment") {
+				t.Fatalf("update_environment_variables(%q) = isError=%v %q, want 400 pointing to patch_service_environment", id, res.IsError, text)
+			}
+			if firstText == "" {
+				firstText = text
+			} else if text != firstText {
+				t.Fatalf("existence oracle: %q returned %q, want identical %q", id, text, firstText)
+			}
+		}
+
+		// Blank IDs return mcputil.ServiceID's 400 sentence, never internal error.
+		for _, id := range []string{"", "   "} {
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "update_environment_variables",
+				Arguments: map[string]any{"serviceId": id, "envVars": vars("A", "1"), "deploy": false},
+			})
+			if err != nil {
+				t.Fatalf("update_environment_variables(%q): %v", id, err)
+			}
+			const want = "serviceId is empty. Pass the ID of the service; list_services returns it"
+			if !res.IsError || toolText(res) != want {
+				t.Fatalf("update_environment_variables(%q) = isError=%v %q, want %q", id, res.IsError, toolText(res), want)
+			}
+		}
+
+		// Zero allowed-write audit rows and zero mutations on any refused call.
+		for _, ev := range sink.events {
+			if ev.Outcome == core.AuditAllowed {
+				t.Fatalf("refused 400 call recorded allowed audit row: %+v", ev)
+			}
+		}
+		if !maps.Equal(st.m[envPath(existingBDS)], map[string]string{"KEEP": "v1"}) || rebuilds != 0 {
+			t.Fatalf("refused bds calls mutated state: env=%v rebuilds=%d", st.m[envPath(existingBDS)], rebuilds)
+		}
+
+		// Padded valid service ID continues to work unchanged.
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "update_environment_variables",
+			Arguments: map[string]any{"serviceId": " web ", "envVars": vars("A", "1"), "deploy": false},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("padded valid serviceId: err=%v result=%q", err, toolText(res))
+		}
+		if st.m[envPath("web")]["A"] != "1" {
+			t.Fatalf("padded valid serviceId did not save: %v", st.m[envPath("web")])
+		}
+	})
+
+	t.Run("viewer gets 403 FORBIDDEN with denied audit row before bad-ID refusal", func(t *testing.T) {
+		st := newFakeSecretStore()
+		sink := &recordingAuditSink{}
+		svc := newService(st, gitBuildSource(existingBDS))
+		svc.Authz = denyingChecker{deny: core.RelCanCreate}
+		svc.Audit = sink
+
+		ctx := auditCtx()
+		srv := mcp.NewServer(&mcp.Implementation{Name: "bex", Version: "0"}, nil)
+		svc.RegisterMCP(srv)
+		serverT, clientT := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+			t.Fatal(err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+
+		for _, id := range []string{existingBDS, nonexistentBDS, " " + existingBDS + " ", "", "   "} {
+			before := len(sink.events)
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "update_environment_variables",
+				Arguments: map[string]any{"serviceId": id, "envVars": vars("A", "1"), "deploy": false},
+			})
+			if err != nil {
+				t.Fatalf("viewer update_environment_variables(%q): %v", id, err)
+			}
+			text := toolText(res)
+			if !res.IsError || !strings.Contains(text, "FORBIDDEN") {
+				t.Errorf("viewer update_environment_variables(%q) = isError=%v %q, want FORBIDDEN", id, res.IsError, text)
+			}
+			if len(sink.events) <= before || sink.events[len(sink.events)-1].Outcome != core.AuditDenied {
+				t.Errorf("viewer update_environment_variables(%q) recorded no denied audit row", id)
+			}
+		}
+	})
 }

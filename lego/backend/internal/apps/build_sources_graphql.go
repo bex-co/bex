@@ -276,6 +276,11 @@ func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
 				buildSourceID := p.Args["buildSourceId"].(string)
 				dryRun, _ := p.Args["dryRun"].(bool)
 				deploy, _ := p.Args["deploy"].(bool)
+				if deploy && !dryRun {
+					if err := s.RequireMissingKeyGrants(p.Context, core.KeyDeploysRun); err != nil {
+						return nil, err
+					}
+				}
 				updated, err := s.LinkBuildSource(p.Context, serviceID, buildSourceID, gqlutil.StrPtr(p.Args, "startCommand"), dryRun)
 				if err != nil {
 					return nil, err

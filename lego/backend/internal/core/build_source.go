@@ -18,6 +18,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,6 +38,22 @@ func IsBuildSource(app *appv1alpha1.App) bool {
 	return app.Spec.Type == appv1alpha1.TypeBuildSource
 }
 
+// IsImageBuildSource reports whether a is an image-backed build source carrier
+// (no git repo to build, so it has no build-time environment).
+func IsImageBuildSource(a *appv1alpha1.App) bool {
+	return a != nil && IsBuildSource(a) && a.Spec.Repo == ""
+}
+
+// CheckBuildSourceEnvWrite refuses build-time environment writes and env-group
+// links on an image-backed build source: Render only supports build-time env
+// vars, secret files, and env groups on git build sources (w36/m835 t002).
+func CheckBuildSourceEnvWrite(a *appv1alpha1.App) error {
+	if IsImageBuildSource(a) {
+		return fmt.Errorf("%w: image-backed build sources do not support build-time environment", ErrBadRequest)
+	}
+	return nil
+}
+
 // IsRegionlessApp reports whether a is a global resource with no Render region:
 // a static site (served from the global CDN) or an image-backed Build Source
 // (region-independent per ADR097 §7). Git-backed Build Sources and all regional
@@ -45,7 +62,7 @@ func IsRegionlessApp(a *appv1alpha1.App) bool {
 	if a == nil {
 		return false
 	}
-	return a.Spec.Type == appv1alpha1.TypeStaticSite || (IsBuildSource(a) && a.Spec.Repo == "")
+	return a.Spec.Type == appv1alpha1.TypeStaticSite || IsImageBuildSource(a)
 }
 
 // ServiceApps drops build source carriers from items, in place.

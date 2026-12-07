@@ -81,7 +81,7 @@ var mcpCallerScopedTools = map[string]struct{}{
 	"list_workspaces":                 {},
 }
 
-func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, string) error) mcp.Middleware {
+func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, string, json.RawMessage) error) mcp.Middleware {
 	listing := &mcpToolListing{tools: map[*mcp.Tool]*mcp.Tool{}}
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -117,7 +117,7 @@ func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, st
 // depends on which workspace was named. REST (withScopeClassREST ahead of
 // withCLIWorkspace) and GraphQL (the pre-execution scope gate) already order it
 // this way.
-func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, req mcp.Request, next mcp.MethodHandler, checkScope func(context.Context, string) error) (mcp.Result, error) {
+func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, req mcp.Request, next mcp.MethodHandler, checkScope func(context.Context, string, json.RawMessage) error) (mcp.Result, error) {
 	call, ok := req.(*mcp.CallToolRequest)
 	if !ok || call.Params == nil {
 		return next(ctx, method, req)
@@ -125,7 +125,7 @@ func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, r
 	if name, bad := invalidMCPText(call.Params.Arguments); bad {
 		return mcpCallError(ctx, core.NewInvalidTextError("argument", name)), nil
 	}
-	if err := mcpRequireScope(ctx, checkScope, call.Params.Name); err != nil {
+	if err := mcpRequireScope(ctx, checkScope, call.Params.Name, call.Params.Arguments); err != nil {
 		return mcpCallError(ctx, err), nil
 	}
 	if _, callerScoped := mcpCallerScopedTools[call.Params.Name]; callerScoped {
@@ -144,11 +144,11 @@ func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, r
 	return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
 }
 
-func mcpRequireScope(ctx context.Context, checkScope func(context.Context, string) error, tool string) error {
+func mcpRequireScope(ctx context.Context, checkScope func(context.Context, string, json.RawMessage) error, tool string, args json.RawMessage) error {
 	if checkScope == nil {
 		return nil
 	}
-	if err := checkScope(ctx, tool); err != nil {
+	if err := checkScope(ctx, tool, args); err != nil {
 		return core.MCPError(err)
 	}
 	return nil
