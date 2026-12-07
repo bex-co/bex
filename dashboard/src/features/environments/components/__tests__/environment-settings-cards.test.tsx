@@ -161,6 +161,26 @@ describe("EnvironmentNameCard (w1/m683)", () => {
     );
     expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
   });
+
+  it("shows Render's admin-only sentence on a raced PROTECTED_ENVIRONMENT_ADMIN_REQUIRED refusal (w6/m815)", async () => {
+    const user = userEvent.setup();
+    update.mockResolvedValue({
+      ok: false,
+      error: refusal(
+        "PROTECTED_ENVIRONMENT_ADMIN_REQUIRED",
+        "only workspace Admins can modify a protected environment",
+      ),
+    });
+    render(<EnvironmentNameCard environment={staging} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "Environment name" }),
+      "-2{Enter}",
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This action is limited to admins.",
+    );
+  });
 });
 
 describe("EnvironmentPermissionsCard (w1/m683)", () => {

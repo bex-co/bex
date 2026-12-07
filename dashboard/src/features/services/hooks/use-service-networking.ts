@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { SetServiceIpAllowListDocument } from "@/graphql/definitions";
 import type { IPAllowListEntryDraft } from "@/common/lib/ip-allow-list";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 
 /**
  * Edits a web service's or static site's inbound IP allowlist (w7/m32,
@@ -25,7 +25,7 @@ export function useServiceNetworking() {
         toast.success(t("services.networkingSaved"));
         return true;
       } catch (e) {
-        toast.error(mutationErrorMessage(e, t("services.networkingError")));
+        toast.error(adminOnlyErrorMessage(e, t("services.networkingError"), t));
         return false;
       }
     },

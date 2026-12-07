@@ -13,6 +13,7 @@ const ACTIONS = [
   "cron_run_now",
   "cron_cancel_run",
   "toggle_maintenance_mode",
+  "update_ip_allow_list",
 ];
 
 /** Every action allowed, unless `overrides` names its outcome or the

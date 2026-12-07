@@ -49,8 +49,14 @@ export function EnvironmentSettingsPage() {
     (loaded.environment.state === "ready"
       ? loaded.environment.resource
       : undefined);
-  const { sections, createReason, deleteReason, connectionsGated, belowScale } =
-    useEnvironmentSettingsAccess(environment);
+  const {
+    sections,
+    createReason,
+    renameReason,
+    deleteReason,
+    connectionsGated,
+    belowScale,
+  } = useEnvironmentSettingsAccess(environment);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   useScrollToHashedCard(pathname, environment !== undefined);
 
@@ -71,7 +77,7 @@ export function EnvironmentSettingsPage() {
     (placement.restricts(environment) ? placement.reason : undefined);
   const cards: Record<EnvironmentSettingsSection, ReactNode> = {
     name: (
-      <EnvironmentNameCard environment={environment} reason={createReason} />
+      <EnvironmentNameCard environment={environment} reason={renameReason} />
     ),
     permissions: (
       <EnvironmentPermissionsCard

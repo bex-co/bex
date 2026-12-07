@@ -1,8 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { mockCapabilities } from "@/test/mocks/capabilities";
+import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
+import {
+  ADMIN_ONLY_REASON,
+  ROLE_REASON,
+  adminOnlyAs,
+} from "@/test/mocks/admin-only";
 
 const mocks = vi.hoisted(() => ({
   saveAllowList: vi.fn(async () => true),
@@ -312,18 +316,25 @@ describe("ServiceNetworkingPanel", () => {
   });
 });
 
-// Render's role table gives a Contributor no "Manage inbound IP rules": the
-// service's rules are can_create (w9/m619).
-describe("ServiceNetworkingPanel role gating (w9/m619)", () => {
+// Render's role table gives a Contributor no "Manage inbound IP rules", and in
+// a protected environment only an Admin changes them (w9/m619, w6/m815).
+describe("ServiceNetworkingPanel role and protected-environment gating (w9/m619, w6/m815)", () => {
   afterEach(() => {
-    vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+    adminOnlyAs("admin");
   });
 
-  it("holds the rules for a contributor, on Scale and below", async () => {
-    vi.mocked(useCapabilities).mockReturnValue(
-      mockCapabilities({ role: "CONTRIBUTOR", canCreate: false }),
-    );
+  async function tooltipOf(
+    user: ReturnType<typeof userEvent.setup>,
+    control: HTMLElement,
+  ) {
+    await user.hover(control.parentElement!);
+    return (await screen.findByRole("tooltip")).textContent;
+  }
+
+  it("holds the rules for a member without can_create, on Scale and below", async () => {
+    adminOnlyAs("viewer");
     mocks.plan = "scale";
+    const user = userEvent.setup();
     const { unmount } = render(
       <ServiceNetworkingPanel
         serviceId="srv-web"
@@ -331,19 +342,19 @@ describe("ServiceNetworkingPanel role gating (w9/m619)", () => {
         currentAllowList={allowAll}
       />,
     );
+    expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "srv-web");
     expect(
       screen.getByRole("button", { name: "Add allowlist entry" }),
     ).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Save allowlist" }),
-    ).toBeDisabled();
+    const save = screen.getByRole("button", { name: "Save allowlist" });
+    expect(save).toBeDisabled();
+    expect(await tooltipOf(user, save)).toBe(ROLE_REASON);
     expect(
       screen.getByRole("textbox", { name: "CIDR block for rule 1" }),
     ).toBeDisabled();
     unmount();
 
     mocks.plan = "hobby";
-    const user = userEvent.setup();
     render(
       <ServiceNetworkingPanel
         serviceId="srv-web"
@@ -357,10 +368,32 @@ describe("ServiceNetworkingPanel role gating (w9/m619)", () => {
     expect(mocks.saveAllowList).not.toHaveBeenCalled();
   });
 
-  it("leaves the rules editable for a developer", () => {
-    vi.mocked(useCapabilities).mockReturnValue(
-      mockCapabilities({ role: "DEVELOPER", canManage: false }),
+  it("disables the rules for a Developer in a protected environment with Render's reason", async () => {
+    adminOnlyAs("developer");
+    mocks.plan = "scale";
+    const user = userEvent.setup();
+    render(
+      <ServiceNetworkingPanel
+        serviceId="srv-web"
+        serviceType="web_service"
+        currentAllowList={[
+          { cidrBlock: "203.0.113.0/24", description: "office" },
+        ]}
+      />,
     );
+    expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "srv-web");
+    expect(screen.getByDisplayValue("203.0.113.0/24")).toBeDisabled();
+    const save = screen.getByRole("button", { name: "Save allowlist" });
+    expect(save).toBeDisabled();
+    expect(await tooltipOf(user, save)).toBe(ADMIN_ONLY_REASON);
+    await user.click(
+      screen.getByRole("button", { name: "Remove 203.0.113.0/24" }),
+    );
+    expect(mocks.saveAllowList).not.toHaveBeenCalled();
+  });
+
+  it("leaves the rules editable when the projection allows update_ip_allow_list", () => {
+    adminOnlyAs("admin");
     mocks.plan = "scale";
     render(
       <ServiceNetworkingPanel

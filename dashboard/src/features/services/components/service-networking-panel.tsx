@@ -15,7 +15,7 @@ import {
   type IPAllowListEntryDraft,
 } from "@/common/lib/ip-allow-list";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
+import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useServiceNetworking } from "@/features/services/hooks/use-service-networking";
 import { isStaticSiteType } from "@/features/services/lib/service-type";
 import { useWorkspace } from "@/features/workspaces/context";
@@ -65,12 +65,10 @@ export function ServiceNetworkingPanel({
   const networking = useServiceNetworking();
   const { currentWorkspace } = useWorkspace();
   const belowScale = !inboundIpRulesPlan(currentWorkspace?.plan);
-  // Render's role table gives a Contributor no "Manage inbound IP rules".
-  // Until the capability is known the editor is held without claiming a role.
-  const create = useCapabilityGate("canCreate");
-  const disabledReason = create.denied
-    ? (create.reason ?? t("capabilities.actionChecking"))
-    : undefined;
+  // Render's role table gives a Contributor no "Manage inbound IP rules", and
+  // in a protected environment only an Admin changes them (w9/m619, w6/m815).
+  const adminOnly = useAdminOnlyActions("service", serviceId);
+  const disabledReason = adminOnly("update_ip_allow_list");
 
   // Not loaded yet is not "no rules": an empty list means the service is
   // blocked, so nothing is claimed until the list is known.

@@ -26,6 +26,7 @@ import { isInvalidLabel } from "@/common/lib/utils/resource-label";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
+import { adminOnlyErrorMessage } from "@/features/capabilities/lib/admin-only";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import {
   useUpdateEnvironment,
@@ -163,9 +164,10 @@ export function EnvironmentNameCard({
       setFieldError(t("environments.nameInUse"));
     } else {
       setCardError(
-        mutationErrorMessage(
+        adminOnlyErrorMessage(
           result.error,
           t("environments.settingsUpdateError"),
+          t,
         ),
       );
     }

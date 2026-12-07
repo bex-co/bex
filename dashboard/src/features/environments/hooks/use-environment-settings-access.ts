@@ -1,7 +1,10 @@
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
-import { aclBearing } from "@/features/environments/lib/placement";
+import {
+  aclBearing,
+  protectedEnvironment,
+} from "@/features/environments/lib/placement";
 import {
   environmentSettingsSections,
   isolationGated,
@@ -14,6 +17,8 @@ export interface EnvironmentSettingsAccess {
   sections: EnvironmentSettingsSection[];
   /** Why the caller may not change or create anything here, when they may not. */
   createReason?: string;
+  /** Why the caller may not rename the environment, when they may not. */
+  renameReason?: string;
   /** Why the caller may not delete the environment, when they may not. */
   deleteReason?: string;
   /** The Connections card shows Render's plan gate in place of Edit. */
@@ -43,6 +48,11 @@ export function useEnvironmentSettingsAccess(
   return {
     sections: environmentSettingsSections(adminDenied),
     createReason,
+    renameReason:
+      createReason ??
+      (adminDenied && protectedEnvironment(environment)
+        ? t("capabilities.actionAdminOnly")
+        : undefined),
     deleteReason:
       createReason ??
       (adminDenied && environment !== undefined && aclBearing(environment)

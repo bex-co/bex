@@ -1,17 +1,17 @@
 # w6 · m815 — In a protected environment only an Admin changes a service's inbound IP rules or the environment itself, as on Render
 
-**Worker:** worker6 **Goal:** a Developer is refused when changing a web service's or static site's inbound IP rules, or renaming or otherwise modifying an environment, inside a protected environment, as Render reserves both to Admins. Unprotected environments and Blueprint syncs are unchanged. **Status:** todo
+**Worker:** worker6 **Goal:** a Developer is refused when changing a web service's or static site's inbound IP rules, or renaming or otherwise modifying an environment, inside a protected environment, as Render reserves both to Admins. Unprotected environments and Blueprint syncs are unchanged. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [A change to a service's inbound IP rules in a protected environment needs an Admin](t001.md) | 1h15m | — |
-| t002 | [Renaming or modifying a protected environment needs an Admin](t002.md) | 45m | — |
-| t003 | [Render parity](t003.md) | 20m | t001, t002 |
-| t004 | [Simplify](t004.md) | 20m | t003 |
-| t005 | [Test coverage](t005.md) | 45m | t003 |
-| t006 | [Closeout](t006.md) | 10m | t004, t005 |
+| t001 | [A change to a service's inbound IP rules in a protected environment needs an Admin](done/t001.md) — **DONE** | 1h15m | — |
+| t002 | [Renaming or modifying a protected environment needs an Admin](done/t002.md) — **DONE** | 45m | — |
+| t003 | [Render parity](done/t003.md) — **DONE** | 20m | t001, t002 |
+| t004 | [Simplify](done/t004.md) — **DONE** | 20m | t003 |
+| t005 | [Test coverage](done/t005.md) — **DONE** | 45m | t003 |
+| t006 | [Closeout](done/t006.md) — **DONE** | 10m | t004, t005 |
 
 ## Definition of done
 
@@ -37,7 +37,7 @@
   - `model.fga:92` gives `can_create` to developer and admin, with no protection condition.
   - Tests: `acl_test.go:279-287` renames only an unprotected environment, and `api/protected_admin_transport_test.go:76` covers datastores only.
   - Nothing in ADR018 or ADR032 signs off either difference, and no board item owns them.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and protected environments' purpose of keeping destructive changes to Admins (ADR032).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), and protected environments' purpose of keeping destructive changes to Admins (ADR032).
 - **Expected outcome:** in a protected (production) environment, a Developer can no longer open or close a service's inbound firewall or relabel the environment, as on Render.
 - **Why now:** both are access-control gaps in the feature meant to guard production, and the dashboard and API currently offer them to Developers.
 - **Render parity included:** the change touches REST, GraphQL, MCP and the dashboard.
