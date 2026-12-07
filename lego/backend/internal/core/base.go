@@ -1587,8 +1587,8 @@ func (b *Base) resolveAuthorizedApp(ctx context.Context, verb, relation, name st
 	// that public id in LabelAppID while metadata.Name may be tenant-prefixed,
 	// so resolve the unique id before trying the name-compatible fallbacks.
 	// Legacy CR names may exceed a label's length limit. Skip only the label
-	// lookups for invalid values; direct name resolution and authz still apply.
-	validLabel := len(validation.IsValidLabelValue(name)) == 0
+	// lookups for empty or invalid values; direct name resolution and authz still apply.
+	validLabel := validLabelLookupValue(name)
 	var byID appv1alpha1.AppList
 	if validLabel {
 		if err := b.Client.List(ctx, &byID,
@@ -1627,8 +1627,8 @@ func (b *Base) resolveAuthorizedApp(ctx context.Context, verb, relation, name st
 	}
 	var a appv1alpha1.App
 	for _, candidate := range appCandidateNames(acting, name) {
-		if len(pathvalidation.IsValidPathSegmentName(candidate)) != 0 {
-			continue // client-go rejects these names before reaching the apiserver
+		if !validCRLookupName(candidate) {
+			continue // client-go rejects empty or invalid path segment names before reaching the apiserver
 		}
 		getErr := notServiceAppFor(ctx, b.Client.Get(ctx, client.ObjectKey{Namespace: b.AppNamespace(acting), Name: candidate}, &a), &a)
 		if getErr == nil {
@@ -1851,7 +1851,7 @@ func (b *Base) refuseAmbiguousName(ctx context.Context, name string, chosen *app
 	if _, named := WorkspaceFrom(ctx); named || b.Workspace == nil {
 		return nil
 	}
-	if _, ok := IdentityFrom(ctx); !ok || len(validation.IsValidLabelValue(name)) != 0 {
+	if _, ok := IdentityFrom(ctx); !ok || !validLabelLookupValue(name) {
 		return nil
 	}
 	var list appv1alpha1.AppList
@@ -2038,6 +2038,9 @@ func authorizeDatastore[PT client.Object](b *Base, ctx context.Context, relation
 // Returns a NotFound error when no CR matches, so callers keep their existing
 // 403-before-404 handling unchanged.
 func (b *Base) findDatabase(ctx context.Context, name string) (*appv1alpha1.Database, error) {
+	if !validCRLookupName(name) {
+		return nil, notFoundFor("databases", name)
+	}
 	var d appv1alpha1.Database
 	found, err := b.getInDatastoreNamespaces(ctx, name, &d)
 	if err != nil {
@@ -2060,6 +2063,9 @@ func (b *Base) findDatabase(ctx context.Context, name string) (*appv1alpha1.Data
 
 // findKeyValue is findDatabase for a managed KeyValue — see its doc.
 func (b *Base) findKeyValue(ctx context.Context, name string) (*appv1alpha1.KeyValue, error) {
+	if !validCRLookupName(name) {
+		return nil, notFoundFor("keyvalues", name)
+	}
 	var kv appv1alpha1.KeyValue
 	found, err := b.getInDatastoreNamespaces(ctx, name, &kv)
 	if err != nil {
@@ -2090,8 +2096,8 @@ func (b *Base) findKeyValue(ctx context.Context, name string) (*appv1alpha1.KeyV
 // keeping it there is what makes the "indexed reads first, unindexed sweep
 // last" ordering visible at the call site where the cost lives.
 func (b *Base) getInDatastoreNamespaces(ctx context.Context, name string, out client.Object) (bool, error) {
-	if len(pathvalidation.IsValidPathSegmentName(name)) > 0 {
-		return false, nil // not a name any object can carry (w4/482): absent, as AuthorizeApp treats it
+	if !validCRLookupName(name) {
+		return false, nil // not a name any object can carry (w4/482, w34-routine/021): absent, as AuthorizeApp treats it
 	}
 	acting, _ := b.resolveWorkspace(ctx)
 	for _, ns := range b.DatastoreNamespaces(acting) {
@@ -2194,6 +2200,20 @@ func (b *Base) resourceWorkspaceFor(ctx context.Context, acting string, actingEr
 // a different name by whichever side reconciles it first.
 func CRName(tenant, name string) string { return tenant + "-" + name }
 
+// validCRLookupName reports whether name can be passed to client-go's Get
+// without failing client-side path validation. IsValidPathSegmentName allows
+// "", which client-go rejects with "resource name may not be empty".
+func validCRLookupName(name string) bool {
+	return name != "" && len(pathvalidation.IsValidPathSegmentName(name)) == 0
+}
+
+// validLabelLookupValue reports whether name is a non-empty valid Kubernetes
+// label value suitable for MatchingLabels lookups (IsValidLabelValue allows
+// "", which would match empty-valued labels instead of skipping).
+func validLabelLookupValue(name string) bool {
+	return name != "" && len(validation.IsValidLabelValue(name)) == 0
+}
+
 // appCandidateNames lists the direct object names an App might be stored
 // under (w4/m19), tried in order: CRName(acting, name) — a store-managed App
 // created after this scheme shipped — then the bare name — a hand-applied CR
@@ -2202,6 +2222,9 @@ func CRName(tenant, name string) string { return tenant + "-" + name }
 // identical to before this milestone. Shared by GetApp and AuthorizeApp so
 // the two can't drift on how a name resolves to an object.
 func appCandidateNames(acting, name string) []string {
+	if name == "" {
+		return nil
+	}
 	if acting == "" {
 		return []string{name}
 	}
@@ -2229,7 +2252,7 @@ func preferLive(items []appv1alpha1.App) []appv1alpha1.App {
 // found under the name's CRName, is the deleted predecessor still tearing
 // down (w2/m365); otherwise a itself.
 func (b *Base) LiveSuccessor(ctx context.Context, acting, name string, a *appv1alpha1.App) (*appv1alpha1.App, error) {
-	if a.DeletionTimestamp.IsZero() || len(validation.IsValidLabelValue(name)) != 0 {
+	if a.DeletionTimestamp.IsZero() || !validLabelLookupValue(name) {
 		return a, nil
 	}
 	labels := client.MatchingLabels{LabelServiceName: name}
@@ -2314,7 +2337,7 @@ func (b *Base) GetApp(ctx context.Context, relation, name string) (*appv1alpha1.
 	}
 	// Prefer an exact public id match. Name lookup remains below for backwards
 	// compatibility with bex-native callers and hand-applied legacy CRs.
-	validLabel := len(validation.IsValidLabelValue(name)) == 0
+	validLabel := validLabelLookupValue(name)
 	var byID appv1alpha1.AppList
 	if validLabel {
 		if err := b.Client.List(ctx, &byID,
@@ -2348,7 +2371,7 @@ func (b *Base) GetApp(ctx context.Context, relation, name string) (*appv1alpha1.
 	}
 	var a appv1alpha1.App
 	for _, candidate := range appCandidateNames(acting, name) {
-		if len(pathvalidation.IsValidPathSegmentName(candidate)) != 0 {
+		if !validCRLookupName(candidate) {
 			continue
 		}
 		err := notServiceAppFor(ctx, b.Client.Get(ctx, client.ObjectKey{Namespace: b.AppNamespace(acting), Name: candidate}, &a), &a)

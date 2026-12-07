@@ -331,10 +331,14 @@ func (getFailsClient) Get(context.Context, client.ObjectKey, client.Object, ...c
 // `/` (or `..`) can name no object, so it is a not-found, never the client
 // library's refusal rendered as a 500.
 func TestDatastoreSeamsTreatUnaddressableNamesAsAbsent(t *testing.T) {
-	for _, seam := range datastoreSeams() {
-		for _, bad := range []string{"a/b", "../../etc", "a%b"} {
-			b := resolvingBase()
-			b.Client = getFailsClient{b.Client}
+	for _, bad := range []string{"", "a/b", "../../etc", "a%b"} {
+		b := resolvingBase()
+		b.Client = getFailsClient{b.Client}
+		var d appv1alpha1.Database
+		if found, err := b.getInDatastoreNamespaces(actingCtx(), bad, &d); found || err != nil {
+			t.Errorf("getInDatastoreNamespaces(%q) = (%v, %v), want (false, nil)", bad, found, err)
+		}
+		for _, seam := range datastoreSeams() {
 			if _, err := seam.call(b, actingCtx(), RelCanView, bad); !errors.Is(err, ErrNotFound) {
 				t.Errorf("%s(%q) = %v, want not found", seam.name, bad, err)
 			}
