@@ -198,9 +198,15 @@ func lifetimeExpired(raw osSandbox, now time.Time) bool {
 // BatchSandbox controller deletes a sandbox at spec.expireTime whatever its
 // pause state, so without this a paused sandbox would still be deleted at
 // createdAt + timeout. Both writes come first so a failure leaves the
-// sandbox running, never paused under the old expiry. A no-timeout sandbox
-// has no expireTime to move (OpenSandbox answers 409); the reconcile reaps
-// it at the end of the window.
+// sandbox running, never paused under the old expiry; the carried controller
+// patch (controller-pause-generation-race.patch, w3-routine/m820) ensures the
+// spec.expireTime write on a resumed (spec.pause=false) sandbox never triggers
+// a spurious resume or swallows the immediately following pause generation. If
+// Client.Suspend still fails afterwards, afterSuspend and recordLifecycle do
+// not run, and lifetimeDeadline ignores bex.co/suspended-at while Running so
+// inventory reconcile still reaps the sandbox at its runtime timeout. A
+// no-timeout sandbox has no expireTime to move (OpenSandbox answers 409); the
+// reconcile reaps it at the end of the window.
 func (s *Service) beforeSuspend(ctx context.Context, key string, raw osSandbox) error {
 	if !idleTracked(raw) || mapOpenSandboxStatus(raw.Status.State) != StatusRunning {
 		return nil

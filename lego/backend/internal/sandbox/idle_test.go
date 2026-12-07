@@ -61,13 +61,16 @@ type fakeBox struct {
 // answers, plus the metadata merge patch and renew-expiration (409 for a
 // sandbox without an expiry) the lifetime stamps use.
 type fakeOpenSandbox struct {
-	t        *testing.T
-	mu       sync.Mutex
-	boxes    map[string]*fakeBox
-	calls    []string
-	renewals []string // "<id> <expiresAt>", in order
-	pauseOK  bool
-	patchOK  bool
+	t           *testing.T
+	mu          sync.Mutex
+	boxes       map[string]*fakeBox
+	calls       []string
+	writes      []string // ordered mutating calls (patch/renew/pause/resume/terminate)
+	renewals    []string // "<id> <expiresAt>", in order
+	pauseOK     bool
+	pauseStatus int
+	patchOK     bool
+	renewStatus int
 
 	// Create (w22/m311): POST /sandboxes adds a Running box carrying the request's
 	// metadata. createDelay slows it (outside the lock, like a real pod start),
@@ -175,6 +178,12 @@ func (f *fakeOpenSandbox) lifecycleCalls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.calls)
+}
+
+func (f *fakeOpenSandbox) writeOrder() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.writes)
 }
 
 func (f *fakeOpenSandbox) view(id string, b *fakeBox) osSandbox {
@@ -325,6 +334,11 @@ func (f *fakeOpenSandbox) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(f.view(parts[0], b))
 	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "pause":
 		f.calls = append(f.calls, "pause "+parts[0])
+		f.writes = append(f.writes, "pause "+parts[0])
+		if f.pauseStatus != 0 {
+			w.WriteHeader(f.pauseStatus)
+			return
+		}
 		if !f.pauseOK {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -397,6 +411,7 @@ func (f *fakeOpenSandbox) serve(w http.ResponseWriter, r *http.Request) {
 		delete(f.boxes, parts[0])
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPatch && len(parts) == 2 && parts[1] == "metadata":
+		f.writes = append(f.writes, "patch "+parts[0])
 		if !f.patchOK {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -409,6 +424,11 @@ func (f *fakeOpenSandbox) serve(w http.ResponseWriter, r *http.Request) {
 		maps.Copy(b.metadata, patch)
 		_ = json.NewEncoder(w).Encode(f.view(parts[0], b))
 	case r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "renew-expiration":
+		f.writes = append(f.writes, "renew "+parts[0])
+		if f.renewStatus != 0 {
+			w.WriteHeader(f.renewStatus)
+			return
+		}
 		var body struct {
 			ExpiresAt time.Time `json:"expiresAt"`
 		}

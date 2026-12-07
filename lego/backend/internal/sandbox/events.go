@@ -56,7 +56,13 @@ const (
 	LifecycleErrored    = "ERRORED"
 )
 
-// phaseLifecycle is the event a lifecycle verb's phase records.
+// phaseLifecycle is the event a lifecycle verb's phase records once
+// OpenSandbox accepts the transition (202/204). Recording SUSPENDED at 202
+// time keeps the exact caller trigger (DASHBOARD/API/CLI/SDK/IDLE_TIMEOUT)
+// without a separate BatchSandbox informer and matches RESUMING/TERMINATED;
+// with controller-pause-generation-race.patch (w3-routine/m820) and
+// freeze-first pause (w3-routine/m807), an accepted pause cannot be silently
+// swallowed back to Running.
 var phaseLifecycle = map[Status]string{
 	StatusSuspended:  LifecycleSuspended,
 	StatusResuming:   LifecycleResuming,
