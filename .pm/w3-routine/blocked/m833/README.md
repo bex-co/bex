@@ -1,6 +1,6 @@
 # w3-routine · m833 — A sandbox from an image whose `WORKDIR` names a file starts, and runs its commands in `/root`, as on Render
 
-**Worker:** worker3 **Goal:** force the OpenSandbox Pod's main container `workingDir` to `/` so a custom image whose `WORKDIR` names a regular file boots and runs commands and relative file transfers in `/root`, removing a sandbox's `WORKDIR` directory at runtime no longer breaks exec or file transfer, `sandboxdir.Decide` tests `[ -d ]` directly without its 10-second heuristic, and agent-session sandboxes still start commands and shells in `/workspace`. **Status:** todo (t001–t002 done)
+**Worker:** worker3 **Goal:** force the OpenSandbox Pod's main container `workingDir` to `/` so a custom image whose `WORKDIR` names a regular file boots and runs commands and relative file transfers in `/root`, removing a sandbox's `WORKDIR` directory at runtime no longer breaks exec or file transfer, `sandboxdir.Decide` tests `[ -d ]` directly without its 10-second heuristic, and agent-session sandboxes still start commands and shells in `/workspace`. **Status:** blocked (t001–t002 done in `ced6637bcd`; waiting for deploy pin carrying `ced6637bcd` for t003)
 
 ## Tasks (in order)
 
@@ -24,7 +24,7 @@ Total: **8 tasks, ~4h20m**.
 3. **Direct `[ -d ]` decision without runtime-made directories.** Creating a sandbox from an image whose `WORKDIR` does not exist in its filesystem no longer causes the container runtime to create that directory on disk; `sandboxdir.Decide` tests `[ -d "$wd" ]` directly and drops the 10-second `stat`/`ls -A` heuristic. Held `WORKDIR`, `WORKDIR /`, no-`WORKDIR`, default image, pre-m828 `working_dir IS NULL` builds, and restored snapshots all resolve to the expected directory before and after suspend/resume.
 4. **Agent sessions stay in `/workspace`.** Agent-session `exec` (`agentExecArgv`), native SSH (`shell`/`exec`), and browser WebShell (`bridgeShell`) still start in `/workspace` (and `TestAgentSessionExecKeepsItsWorkingDirectory` passes).
 5. **Server patch and isolation matrix green.** The carried `opensandbox-server` patch applies and self-checks cleanly during `deploy/opensandbox/server.Dockerfile` build, `scripts/opensandbox-server-image.sh` hashes it into the reuse key, and the real gVisor + Cilium adversarial isolation matrix (`isolation-matrix.yml`, required by `deploy/opensandbox/requirements.lock` on any server change) finishes green against production running the patched image.
-6. **Docs and parity ledgers in sync.** [ADR104 D2 "Starting directory"](../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), the exec row of [ADR018 `render-operation-omissions.md`](../../../docs/ADR018/render-operation-omissions.md), and the `sandboxes-creating` and `sandboxes-executing` rows of [docs-pages.md](../../../docs/render-artifacts/docs-pages.md) lose their sentences and open owner citing `w3-routine/196`.
+6. **Docs and parity ledgers in sync.** [ADR104 D2 "Starting directory"](../../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), the exec row of [ADR018 `render-operation-omissions.md`](../../../../docs/ADR018/render-operation-omissions.md), and the `sandboxes-creating` and `sandboxes-executing` rows of [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) lose their sentences and open owner citing `w3-routine/196`.
 
 ## What triage found (2026-12-07, `/loopx w3-routine`, at `15600623e1`)
 
@@ -49,14 +49,14 @@ Total: **8 tasks, ~4h20m**.
 
 ## Out of scope
 
-- **`WORKDIR /` production walk and `w3-routine/195` ledger cleanup:** tracked in [w3-routine/m828](../blocked/m828/README.md) (though t003 re-verifies `WORKDIR /` under the new forced-`/` mechanism).
-- **`USER` ignored, the eight TLS variables, and Render's six utilities:** tracked in [w3-routine/m765](../blocked/m765/README.md).
+- **`WORKDIR /` production walk and `w3-routine/195` ledger cleanup:** tracked in [w3-routine/m828](../m828/README.md) (though t003 re-verifies `WORKDIR /` under the new forced-`/` mechanism).
+- **`USER` ignored, the eight TLS variables, and Render's six utilities:** tracked in [w3-routine/m765](../m765/README.md).
 - **Upgrading `opensandbox-server` past 0.2.2:** stay on reviewed `0.2.2` with a minimal, self-checking carried patch matching `server-execd-installer-bex-exec.py`.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w3-routine/196](../done/196.md), filed by [w3-routine/m761](../done/m761/README.md#candidates) on 2026-12-04 (candidate C) and promoted 2026-12-07 by `/loopx w3-routine`.
-- **Goal linkage:** Render parity for sandboxes ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR104 D2 "Starting directory"](../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), [ADR018 `render-operation-omissions.md`](../../../docs/ADR018/render-operation-omissions.md)).
+- **Source:** inbox note [w3-routine/196](../../done/196.md), filed by [w3-routine/m761](../../done/m761/README.md#candidates) on 2026-12-04 (candidate C) and promoted 2026-12-07 by `/loopx w3-routine`.
+- **Goal linkage:** Render parity for sandboxes ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR104 D2 "Starting directory"](../../../../docs/ADR104-sandbox-render-parity.md#d2--lifecycle-timeouts-and-suspension), [ADR018 `render-operation-omissions.md`](../../../../docs/ADR018/render-operation-omissions.md)).
 - **Expected outcome:** custom images whose `WORKDIR` is a regular file start and run commands/relative transfers in `/root` as Render documents, removing an image's `WORKDIR` directory never bricks a running sandbox's exec or file transfer, and `sandboxdir.Decide` becomes an exact `[ -d ]` check with no timing heuristic.
 - **Why now:** ADR104, ADR018, and two rows of `docs-pages.md` carry an unsigned Render-parity divergence (`w3-routine/196`), its prerequisite build-row column (`sandbox_builds.working_dir`) just landed in `w3-routine/m828` (`f5a8b259ed`), and `deploy/opensandbox/patches/server-*.py` already establishes the carried-patch pattern and reuse-key plumbing.
 - **Render parity task included (t005):** the change directly governs customer-facing sandbox boot, command execution, and relative file transfers across REST, connect-token CLI/SDK, file gateway, and MCP (Render reference), plus agent-session exec/SSH/WebShell working directory (Devin reference).
