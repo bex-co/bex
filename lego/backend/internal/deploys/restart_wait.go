@@ -17,6 +17,7 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -266,6 +267,9 @@ func (s *Service) runDeferredDeploy(ctx context.Context, queue DeferredDeployQue
 	}
 	a := &list.Items[0]
 	ctx = store.WithDeferredDeploy(ctx, r.ID)
+	if scope := cmp.Or(r.BuildDeployScope, r.Request.BuildDeployScope); scope != "" {
+		ctx = store.WithBuildDeployScope(ctx, scope)
+	}
 	service := core.AppPublicName(a)
 	var err error
 	switch {

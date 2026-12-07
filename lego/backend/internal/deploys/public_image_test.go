@@ -66,6 +66,8 @@ func TestGitBackedDeployViewHasNoImage(t *testing.T) {
 		{"config change on a repo service, with its commit", repo, store.Deploy{ID: "dep-c", Image: built, ImageSHA: "sha256:1", Commit: "abc"}, false},
 		{"rollback row of a repo service without a commit", repo, store.Deploy{ID: "dep-r", Image: built, ImageSHA: "sha256:1", Trigger: "rollback"}, false},
 		{"image service deploy", image, store.Deploy{ID: "dep-i", Image: "docker.io/traefik/whoami:v1.10", ImageSHA: "sha256:2"}, true},
+		{"historical image deploy after service switched to git", repo, store.Deploy{ID: "dep-img-hist", Image: "traefik/whoami:v1.10", ImageSHA: "sha256:1699"}, true},
+		{"recorded git repo deploy after service switched to image", image, store.Deploy{ID: "dep-git-hist", Repo: "https://github.com/bex-co/bex", Image: "docker.io/traefik/whoami:v1.10"}, false},
 	}
 	for _, c := range cases {
 		got := view(c.app, c.row)

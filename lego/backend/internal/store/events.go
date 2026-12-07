@@ -120,6 +120,11 @@ type ServiceEventRow struct {
 	// (deploys.build_id, w2/m254, w4/710); attached with End by attachDeployEnds
 	// for deploy rows, empty for deploys not from a build source.
 	DeployBuildID string
+	// DeployRepo is the Git repository recorded on the deploy row when it
+	// opened (deploys.repo, w36/m834 t004); attached with End by
+	// attachDeployEnds so deploy events classify Git vs image from row
+	// provenance instead of the service's mutable current Spec.
+	DeployRepo string
 	// CanceledBy is who asked for the deploy's cancel (w1/m762); attached
 	// with End to the ended phase of a deploy row, the zero value otherwise.
 	CanceledBy DeployCanceler
@@ -777,16 +782,16 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 		ids = append(ids, id)
 	}
 	found, err := s.Pool.Query(ctx,
-		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, COALESCE(build_id, ''), canceled_by, canceled_with_api_key FROM deploys WHERE id = ANY($1)`, ids)
+		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, COALESCE(build_id, ''), repo, canceled_by, canceled_with_api_key FROM deploys WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return fmt.Errorf("read deploy end reasons: %w", err)
 	}
 	defer found.Close()
 	for found.Next() {
-		var id, buildID string
+		var id, buildID, repo string
 		var end DeployEnd
 		var by DeployCanceler
-		if err := found.Scan(&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason, &buildID, &by.Subject, &by.APIKey); err != nil {
+		if err := found.Scan(&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason, &buildID, &repo, &by.Subject, &by.APIKey); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
 		}
 		for _, i := range at[id] {
@@ -794,6 +799,7 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 				rows[i].End, rows[i].CanceledBy = end, by
 			}
 			rows[i].DeployBuildID = buildID
+			rows[i].DeployRepo = repo
 		}
 	}
 	return found.Err()

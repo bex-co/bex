@@ -697,7 +697,7 @@ func buildSourceLatestBuild(a *appv1alpha1.App, d store.Deploy) *BuildSourceLate
 		return nil
 	}
 	status := store.BuildRunStatus(d.Status)
-	if a.Spec.Repo == "" {
+	if !store.DeployGitBacked(d.Repo, d.Commit, d.Runtime, d.Image, a != nil && a.Spec.Repo != "") {
 		status = store.BuildRunSucceeded
 	}
 	createdAt := ""
@@ -1245,7 +1245,13 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	}
 	cron := a.Spec.Type == appv1alpha1.TypeCronJob
 	existing := linkStartCommand(a.Spec.Type, a.Spec.StartCommand, a.Spec.Command)
-	link, start, _, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, resourcemeta.ResourceRegion(a), startCommand, false, existing)
+	link, start, carrier, err := s.buildSourceLink(ctx, a.Labels[core.LabelTenant], buildSourceID, a.Spec.Type, resourcemeta.ResourceRegion(a), startCommand, false, existing)
+	if err != nil {
+		return AppView{}, err
+	}
+	probe := a.Spec
+	linkBuildSourceSpec(&probe, *link)
+	nextPort, nextPortMode, portChanged, err := reconcilePortMode(&probe, sourceForImageRules(probe, carrier), s.PrivateImagePortsDisabled)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -1254,7 +1260,7 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 	if id != "" && !ok {
 		return AppView{}, fmt.Errorf("%w: build sources need the control plane", core.ErrUnavailable)
 	}
-	if dryRun || (a.Spec.BuildSource != nil && *a.Spec.BuildSource == *link && existing == start) {
+	if dryRun || (a.Spec.BuildSource != nil && *a.Spec.BuildSource == *link && existing == start && !portChanged && core.GitHubRepoID(a) == 0) {
 		return s.view(a), nil
 	}
 	if err := s.markSourcePending(ctx, a); err != nil {
@@ -1264,12 +1270,21 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 		if _, err := linker.SetAppBuildSource(ctx, id, buildSourceID, link.Image); err != nil {
 			return AppView{}, fmt.Errorf("update source of truth: %w", err)
 		}
+		if portChanged && s.Store != nil {
+			if err := s.Store.SetAppPort(ctx, id, nextPort, nextPortMode); err != nil {
+				return AppView{}, fmt.Errorf("update source of truth: %w", err)
+			}
+		}
 	}
 	oldCloneSecret := a.Spec.CloneSecret
 	fromBuildSourceID := core.BuildSourceIDOfLink(a.Labels[core.LabelTenant], a.Spec.BuildSource)
 	updated, err := s.patchUntracked(ctx, a, func(app *appv1alpha1.App) {
 		spec := &app.Spec
 		linkBuildSourceSpec(spec, *link)
+		core.SetGitHubRepoID(app, 0)
+		if portChanged {
+			spec.Port, spec.PortMode = nextPort, nextPortMode
+		}
 		forgetSwitchBackCommands(app)
 		if cron {
 			// A cron's command lives in Command; a startCommand left from a

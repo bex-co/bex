@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -423,9 +424,9 @@ func TestBuildViewCarriesTheCommitURL(t *testing.T) {
 	if none.BuildRun.CommitURL != "" {
 		t.Fatalf("a build with no commit has commitUrl %q", none.BuildRun.CommitURL)
 	}
-	image := buildView(sampleBuildSource("bds-img", ""), "bds-img", DeployView{ID: "dep-3", CommitID: "abc123"})
-	if image.BuildRun != nil {
-		t.Fatalf("an image-source build has a buildRun: %+v", image.BuildRun)
+	image := buildView(sampleBuildSource("bds-img", ""), "bds-img", DeployView{ID: "dep-3", Image: "docker.io/library/nginx:1"})
+	if image.BuildRun != nil || image.Image == nil {
+		t.Fatalf("an image-source build must render image and no buildRun: %+v", image)
 	}
 }
 
@@ -540,4 +541,366 @@ func TestTriggerBuildHonorsClearCache(t *testing.T) {
 			t.Errorf("REST trigger with %q = %d %s, want %d", body, rr.Code, rr.Body.String(), want)
 		}
 	}
+}
+
+// w36/m834 t001: a service linked to a build source rejects imageUrl, commitId,
+// and deployMode: "deploy_only" across REST, GraphQL, MCP, and deploy hooks,
+// sameImageRepository fails closed on an empty configured image, and Rollback
+// and Restart still succeed.
+func TestBuildSourceLinkedServiceRefusesInvalidTriggerParams(t *testing.T) {
+	if err := sameImageRepository("", "traefik/whoami:v1.10"); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("sameImageRepository(\"\", ...) = %v, want core.ErrBadRequest", err)
+	}
+
+	ctx := context.Background()
+	ds := newFakeStore()
+	ds.mintIDs = true
+	bds := builtCarrier("bds-1", "docker.io/library/nginx:1.27")
+	bds.Spec.Image = "docker.io/library/nginx:1.27"
+	bds.Spec.Repo = ""
+	web := linkedService("web", "srv-1", "bds-1", "docker.io/library/nginx:1.27", false)
+	svc, cl := newService(ds, bds, web)
+	svc.DeployHookLimiter = NewDeployHookRateLimiter(6000, 10)
+	hookInfo, err := svc.GetDeployHook(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hookToken := deployHookTokenFromURL(t, hookInfo.URL)
+
+	cases := []struct {
+		name string
+		args map[string]string
+		want string
+	}{
+		{"imageUrl", map[string]string{"imageUrl": "traefik/whoami:v1.10"}, "use buildId instead"},
+		{"commitId", map[string]string{"commitId": "deadbeef"}, "build the commit on the build source"},
+		{"deploy_only", map[string]string{"deployMode": "deploy_only"}, `deployMode "deploy_only" is not supported`},
+	}
+	for _, tc := range cases {
+		for _, adapter := range []string{"REST", "GraphQL", "MCP"} {
+			t.Run(tc.name+"/"+adapter, func(t *testing.T) {
+				ok, msg := triggerVia(t, svc, adapter, tc.args)
+				if ok || !strings.Contains(msg, tc.want) {
+					t.Fatalf("%s/%s: ok=%v msg=%q, want refusal containing %q", tc.name, adapter, ok, msg, tc.want)
+				}
+			})
+		}
+	}
+
+	hook := svc.DeployHookHandler()
+	for _, tc := range []struct {
+		name, query, want string
+	}{
+		{"imgURL", "imgURL=traefik/whoami:v1.10", "imgURL is not supported for services linked to a build source"},
+		{"ref", "ref=deadbeef", "ref is not supported for services linked to a build source"},
+	} {
+		t.Run("hook/"+tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/v1/deploy-hooks?key="+url.QueryEscape(hookToken)+"&"+tc.query, nil)
+			hook.ServeHTTP(rr, req)
+			if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), tc.want) {
+				t.Fatalf("hook %s = %d %s, want 400 containing %q", tc.name, rr.Code, rr.Body.String(), tc.want)
+			}
+		})
+	}
+	if len(ds.byApp["srv-1"]) != 0 {
+		t.Fatalf("refused triggers opened %d deploys", len(ds.byApp["srv-1"]))
+	}
+	if got := getApp(t, cl, "web").Spec.ReleaseConfig; got != nil {
+		t.Fatalf("refused triggers wrote ReleaseConfig %+v", got)
+	}
+
+	// Positive controls: Restart and Rollback still work on a build-source-linked service.
+	live, err := ds.CreateDeploy(ctx, "srv-1", store.TriggerAPI, "docker.io/library/nginx:1.27", 1, store.CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if won, err := ds.CloseDeploy(ctx, live.ID, store.DeployLive, "docker.io/library/nginx@sha256:"+strings.Repeat("a", 64)); err != nil || !won {
+		t.Fatalf("close live: won=%v err=%v", won, err)
+	}
+	if _, err := svc.Restart(ctx, "web"); err != nil {
+		t.Fatalf("Restart on build-source-linked service failed: %v", err)
+	}
+	failed, err := ds.CreateDeploy(ctx, "srv-1", store.TriggerAPI, "docker.io/library/nginx:1.28", 3, store.CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if won, err := ds.CloseDeploy(ctx, failed.ID, store.DeployUpdateFailed, ""); err != nil || !won {
+		t.Fatalf("close failed: won=%v err=%v", won, err)
+	}
+	if _, err := svc.Rollback(ctx, "web", live.ID); err != nil {
+		t.Fatalf("Rollback on build-source-linked service failed: %v", err)
+	}
+}
+
+// w36/m834 t003: a deferred TriggerBuild preserves deploy.serviceScope ("none",
+// "custom", "autodeploy_only") across CreateDeferredDeploy, runDeferredDeploy,
+// and BuildSucceeded: "none" triggers zero deploys, and "custom" /
+// "autodeploy_only" promote only their planned awaiting_build rows without
+// stranding them or triggering duplicate deploys.
+func TestDeferredTriggerBuildPreservesBuildDeployScope(t *testing.T) {
+	const tenant = "tea-defer"
+	cr := func(name string) string { return store.CRName(tenant, name) }
+	ctx := context.Background()
+
+	newFixture := func() (*Service, deferringStore, string, string, string) {
+		ds := newDeferringStore()
+		ds.mintIDs = true
+		bdsID := ids.New(ids.BuildSource)
+		autoID := ids.New(ids.Service)
+		manualID := ids.New(ids.Service)
+		carrier := sampleBuildSource(bdsID, "https://github.com/acme/mono")
+		auto := linkedService(cr("auto"), autoID, bdsID, "registry.local/mono:old", true)
+		manual := linkedService(cr("manual"), manualID, bdsID, "registry.local/mono:old", false)
+		ds.links = []store.App{
+			{ID: autoID, TenantID: tenant, Name: "auto", BuildSourceID: bdsID, BuildSourceImage: "registry.local/mono:old"},
+			{ID: manualID, TenantID: tenant, Name: "manual", BuildSourceID: bdsID, BuildSourceImage: "registry.local/mono:old"},
+		}
+		svc, _ := newService(ds, carrier, auto, manual)
+		// Open an unadopted carrier build ahead so the next TriggerBuild takes CreateDeferredDeploy.
+		ahead, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: BuildDeployScopeNone})
+		if err != nil {
+			t.Fatalf("ahead TriggerBuild: %v", err)
+		}
+		if ahead.BuildRun == nil {
+			t.Fatalf("ahead build missing BuildRun: %+v", ahead)
+		}
+		return svc, ds, bdsID, autoID, manualID
+	}
+
+	closeAheadAndRunDeferred := func(t *testing.T, svc *Service, ds deferringStore, bdsID, deferredDeployID string) store.Deploy {
+		t.Helper()
+		for _, row := range ds.byApp[bdsID] {
+			if row.ID != deferredDeployID && store.IsOpenDeployStatus(row.Status) {
+				if won, err := ds.CloseDeploy(ctx, row.ID, store.DeployLive, "registry.local/mono:ahead"); err != nil || !won {
+					t.Fatalf("close ahead %s: won=%v err=%v", row.ID, won, err)
+				}
+			}
+		}
+		waiting, err := ds.ListDeferredDeploys(ctx, 10)
+		if err != nil || len(waiting) != 1 || waiting[0].ID != deferredDeployID || !waiting[0].Ready {
+			t.Fatalf("ListDeferredDeploys = %+v, %v; want %s ready", waiting, err, deferredDeployID)
+		}
+		svc.runDeferredDeploy(ctx, ds, waiting[0])
+		promoted, err := ds.GetDeploy(ctx, bdsID, deferredDeployID)
+		if err != nil {
+			t.Fatalf("GetDeploy promoted %s: %v", deferredDeployID, err)
+		}
+		if promoted.Deferred || promoted.Status != store.DeployCreated {
+			t.Fatalf("promoted deploy = %+v, want non-deferred created", promoted)
+		}
+		return promoted
+	}
+
+	t.Run("none", func(t *testing.T) {
+		svc, ds, bdsID, autoID, manualID := newFixture()
+		res, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: BuildDeployScopeNone})
+		if err != nil {
+			t.Fatalf("deferred TriggerBuild none: %v", err)
+		}
+		promoted := closeAheadAndRunDeferred(t, svc, ds, bdsID, res.BuildRun.ID)
+		if promoted.BuildDeployScope != store.BuildDeployScopeNone {
+			t.Fatalf("promoted BuildDeployScope = %q, want %q", promoted.BuildDeployScope, store.BuildDeployScopeNone)
+		}
+		if err := svc.BuildSucceeded(ctx, store.BuiltSource{
+			TenantID: tenant, CarrierID: bdsID, DeployID: promoted.ID,
+			Namespace: "default", Carrier: bdsID, Image: "registry.local/mono:sha-none",
+			BuildDeployScope: promoted.BuildDeployScope,
+		}); err != nil {
+			t.Fatalf("BuildSucceeded: %v", err)
+		}
+		if len(ds.byApp[autoID]) != 0 || len(ds.byApp[manualID]) != 0 {
+			t.Fatalf("scope=none deployed auto=%d manual=%d, want 0/0", len(ds.byApp[autoID]), len(ds.byApp[manualID]))
+		}
+	})
+
+	t.Run("custom", func(t *testing.T) {
+		svc, ds, bdsID, autoID, manualID := newFixture()
+		customIDs := []string{manualID}
+		res, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: BuildDeployScopeCustom, ServiceIDs: &customIDs})
+		if err != nil {
+			t.Fatalf("deferred TriggerBuild custom: %v", err)
+		}
+		if len(res.Deploys) != 1 || res.Deploys[0].ServiceID != manualID {
+			t.Fatalf("custom deploys = %+v, want [%s]", res.Deploys, manualID)
+		}
+		promoted := closeAheadAndRunDeferred(t, svc, ds, bdsID, res.BuildRun.ID)
+		if promoted.BuildDeployScope != store.BuildDeployScopeCustom {
+			t.Fatalf("promoted BuildDeployScope = %q, want %q", promoted.BuildDeployScope, store.BuildDeployScopeCustom)
+		}
+		if err := svc.BuildSucceeded(ctx, store.BuiltSource{
+			TenantID: tenant, CarrierID: bdsID, DeployID: promoted.ID,
+			Namespace: "default", Carrier: bdsID, Image: "registry.local/mono:sha-custom",
+			BuildDeployScope: promoted.BuildDeployScope,
+		}); err != nil {
+			t.Fatalf("BuildSucceeded: %v", err)
+		}
+		if len(ds.byApp[autoID]) != 0 {
+			t.Fatalf("scope=custom unexpectedly deployed autoID (%d deploys)", len(ds.byApp[autoID]))
+		}
+		planned, err := ds.GetDeploy(ctx, manualID, res.Deploys[0].DeployID)
+		if err != nil || planned.AwaitingBuild || planned.BuildID != res.ID {
+			t.Fatalf("planned manual deploy = %+v, %v; want promoted (awaiting_build=false)", planned, err)
+		}
+	})
+
+	t.Run("autodeploy_only", func(t *testing.T) {
+		svc, ds, bdsID, autoID, manualID := newFixture()
+		res, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: BuildDeployScopeAutoDeployOnly})
+		if err != nil {
+			t.Fatalf("deferred TriggerBuild autodeploy_only: %v", err)
+		}
+		if len(res.Deploys) != 1 || res.Deploys[0].ServiceID != autoID {
+			t.Fatalf("autodeploy_only deploys = %+v, want [%s]", res.Deploys, autoID)
+		}
+		promoted := closeAheadAndRunDeferred(t, svc, ds, bdsID, res.BuildRun.ID)
+		if promoted.BuildDeployScope != store.BuildDeployScopeAutoDeployOnly {
+			t.Fatalf("promoted BuildDeployScope = %q, want %q", promoted.BuildDeployScope, store.BuildDeployScopeAutoDeployOnly)
+		}
+		if err := svc.BuildSucceeded(ctx, store.BuiltSource{
+			TenantID: tenant, CarrierID: bdsID, DeployID: promoted.ID,
+			Namespace: "default", Carrier: bdsID, Image: "registry.local/mono:sha-auto",
+			BuildDeployScope: promoted.BuildDeployScope,
+		}); err != nil {
+			t.Fatalf("BuildSucceeded: %v", err)
+		}
+		if len(ds.byApp[autoID]) != 1 || len(ds.byApp[manualID]) != 0 {
+			t.Fatalf("scope=autodeploy_only deploys auto=%d manual=%d, want 1/0 (no duplicates)", len(ds.byApp[autoID]), len(ds.byApp[manualID]))
+		}
+		planned, err := ds.GetDeploy(ctx, autoID, res.Deploys[0].DeployID)
+		if err != nil || planned.AwaitingBuild || planned.BuildID != res.ID {
+			t.Fatalf("planned auto deploy = %+v, %v; want promoted (awaiting_build=false)", planned, err)
+		}
+	})
+}
+
+// w36/m834 t004: historical build-source builds are classified from immutable
+// deploy-row provenance rather than the carrier's mutable current Spec across
+// image -> git, git.runtime, git.repoUrl, and git -> image transitions on REST,
+// GraphQL, and MCP.
+func TestBuildSourceHistoricalProvenanceAcrossSourceSwitches(t *testing.T) {
+	ctx := context.Background()
+	ds := newFakeStore()
+	ds.mintIDs = true
+
+	// Start as an image build source, record an image build row, then mutate
+	// the carrier to Git (runtime=node, then runtime=python, then a new repoUrl).
+	carrier := sampleBuildSource("bds-prov", "")
+	carrier.Spec.Image = "docker.io/traefik/whoami:v1.10"
+	imgDep, err := ds.CreateDeploy(ctx, "bds-prov", store.TriggerCreate, "docker.io/traefik/whoami:v1.10", 1, store.CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgDep.Status = store.DeployLive
+	imgDep.ImageSHA = "sha256:" + strings.Repeat("1", 64)
+	ds.byApp["bds-prov"][0] = imgDep
+
+	// Switch carrier to Git (node, repo A) and record a Git build row.
+	carrier.Spec.Image = ""
+	carrier.Spec.Repo = "https://github.com/acme/repo-a"
+	carrier.Spec.Branch = "main"
+	carrier.Spec.Runtime = "node"
+	gitDep, err := ds.CreateDeploy(store.WithDeployRuntime(ctx, "node"), "bds-prov", store.TriggerAPI, "", 2, store.CommitInfo{Hash: "1111111"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitDep.Repo = "https://github.com/acme/repo-a"
+	gitDep.Status = store.DeployBuildFailed
+	ds.byApp["bds-prov"][0] = gitDep
+
+	// Now mutate carrier git.runtime -> python and git.repoUrl -> repo-b.
+	carrier.Spec.Runtime = "python"
+	carrier.Spec.Repo = "https://github.com/acme/repo-b"
+	svc, cl := newService(ds, carrier)
+
+	imgBuildID := BuildID(imgDep.ID)
+	gitBuildID := BuildID(gitDep.ID)
+
+	assertViews := func(t *testing.T, label string) {
+		t.Helper()
+		list, err := svc.ListBuilds(ctx, "bds-prov", "", 10)
+		if err != nil || len(list) != 2 {
+			t.Fatalf("%s: ListBuilds = %+v, %v", label, list, err)
+		}
+		byID := map[string]BuildView{}
+		for _, b := range list {
+			byID[b.ID] = b
+		}
+		imgGot := byID[imgBuildID]
+		if imgGot.Image == nil || imgGot.BuildRun != nil || imgGot.Image.ImageURL != "docker.io/traefik/whoami:v1.10" || imgGot.Image.Ref != "v1.10" || imgGot.Image.SHA != imgDep.ImageSHA {
+			t.Fatalf("%s: historical image build corrupted: %+v", label, imgGot)
+		}
+		gitGot := byID[gitBuildID]
+		if gitGot.BuildRun == nil || gitGot.Image != nil || gitGot.BuildRun.Status != store.BuildRunFailed || gitGot.BuildRun.Runtime != "node" || gitGot.BuildRun.CommitURL != "https://github.com/acme/repo-a/commit/1111111" {
+			t.Fatalf("%s: historical git build corrupted: %+v", label, gitGot)
+		}
+		// REST check for GetBuild.
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/build-sources/bds-prov/builds/"+imgBuildID, nil))
+		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"imageUrl":"docker.io/traefik/whoami:v1.10"`) || strings.Contains(rr.Body.String(), `"buildRun"`) {
+			t.Fatalf("%s: REST GetBuild(image) = %d %s", label, rr.Code, rr.Body.String())
+		}
+		rr = httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/build-sources/bds-prov/builds/"+gitBuildID, nil))
+		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"runtime":"node"`) || !strings.Contains(rr.Body.String(), `https://github.com/acme/repo-a/commit/1111111`) {
+			t.Fatalf("%s: REST GetBuild(git) = %d %s", label, rr.Code, rr.Body.String())
+		}
+		// GraphQL check for Query.build.
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gqlRes := graphql.Do(graphql.Params{
+			Schema: schema, Context: ctx,
+			RequestString: `query { img: build(buildSourceId:"bds-prov", id:"` + imgBuildID + `") { id image { imageUrl ref sha } buildRun { id } } git: build(buildSourceId:"bds-prov", id:"` + gitBuildID + `") { id image { imageUrl } buildRun { id status runtime commitUrl } } }`,
+		})
+		rawGQL, _ := json.Marshal(gqlRes)
+		if len(gqlRes.Errors) > 0 || !strings.Contains(string(rawGQL), `"imageUrl":"docker.io/traefik/whoami:v1.10"`) || !strings.Contains(string(rawGQL), `"runtime":"node"`) || !strings.Contains(string(rawGQL), `https://github.com/acme/repo-a/commit/1111111`) {
+			t.Fatalf("%s: GraphQL build query = %s", label, rawGQL)
+		}
+		// MCP check for get_build_source_build.
+		mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
+		svc.RegisterMCP(mcpSrv)
+		t1, t2 := mcp.NewInMemoryTransports()
+		go func() { _ = mcpSrv.Run(ctx, t1) }()
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "client"}, nil).Connect(ctx, t2, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		mcpImg, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_build_source_build", Arguments: map[string]any{"buildSourceId": "bds-prov", "buildId": imgBuildID}})
+		if err != nil || mcpImg.IsError {
+			t.Fatalf("%s: MCP get_build_source_build(image) = %+v, %v", label, mcpImg, err)
+		}
+		rawMCPImg, _ := json.Marshal(mcpImg.Content)
+		if !strings.Contains(string(rawMCPImg), `docker.io/traefik/whoami:v1.10`) || strings.Contains(string(rawMCPImg), `buildRun`) {
+			t.Fatalf("%s: MCP image build corrupted: %s", label, rawMCPImg)
+		}
+		mcpGit, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_build_source_build", Arguments: map[string]any{"buildSourceId": "bds-prov", "buildId": gitBuildID}})
+		if err != nil || mcpGit.IsError {
+			t.Fatalf("%s: MCP get_build_source_build(git) = %+v, %v", label, mcpGit, err)
+		}
+		rawMCPGit, _ := json.Marshal(mcpGit.Content)
+		if !strings.Contains(string(rawMCPGit), `\"runtime\":\"node\"`) || !strings.Contains(string(rawMCPGit), `https://github.com/acme/repo-a/commit/1111111`) {
+			t.Fatalf("%s: MCP git build corrupted: %s", label, rawMCPGit)
+		}
+	}
+
+	assertViews(t, "after image->git and runtime/repoUrl edits")
+
+	// Switch carrier back git -> image and verify historical git build still
+	// stays a failed buildRun with original runtime and commitUrl.
+	var updated appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: "bds-prov"}, &updated); err != nil {
+		t.Fatal(err)
+	}
+	updated.Spec.Repo = ""
+	updated.Spec.Runtime = ""
+	updated.Spec.Image = "nginx:1.27-alpine"
+	if err := cl.Update(ctx, &updated); err != nil {
+		t.Fatal(err)
+	}
+	assertViews(t, "after git->image switch")
 }

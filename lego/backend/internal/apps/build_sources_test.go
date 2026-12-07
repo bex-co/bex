@@ -29,10 +29,14 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -1714,5 +1718,244 @@ func TestBuildSourceImageOwnerValidationAcrossSurfaces(t *testing.T) {
 		if img["imageUrl"] != "docker.io/traefik/whoami:v1.12" || img["ownerId"] != "tea-a" || got["git"] != nil {
 			t.Fatalf("GraphQL git->image = %+v", got)
 		}
+	}
+}
+
+// w36/m834 t004: buildSourceLatestBuild classifies the latest build from row
+// provenance rather than current Spec, so switching git -> image never masks a
+// failed/canceled Git build as succeeded, and switching image -> git keeps a
+// historical image build succeeded.
+func TestBuildSourceLatestBuildUsesRowProvenance(t *testing.T) {
+	depID := ids.New(ids.Deploy)
+	imgCarrier := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Image: "nginx:1.27"}}
+	gitCarrier := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "https://github.com/acme/web", Runtime: "node"}}
+
+	for _, tc := range []struct {
+		name    string
+		carrier *appv1alpha1.App
+		row     store.Deploy
+		want    string
+	}{
+		{
+			name:    "failed git build after git->image switch stays failed",
+			carrier: imgCarrier,
+			row:     store.Deploy{ID: depID, Repo: "https://github.com/acme/web", Runtime: "node", Status: store.DeployBuildFailed},
+			want:    store.BuildRunFailed,
+		},
+		{
+			name:    "canceled git build after git->image switch stays canceled",
+			carrier: imgCarrier,
+			row:     store.Deploy{ID: depID, Commit: "deadbeef", Status: store.DeployCanceled},
+			want:    store.BuildRunCanceled,
+		},
+		{
+			name:    "historical image build after image->git switch stays succeeded",
+			carrier: gitCarrier,
+			row:     store.Deploy{ID: depID, Image: "docker.io/traefik/whoami:v1.10", Status: store.DeployCreated},
+			want:    store.BuildRunSucceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildSourceLatestBuild(tc.carrier, tc.row)
+			if got == nil || got.Status != tc.want {
+				t.Fatalf("buildSourceLatestBuild = %+v, want status %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// w36/m834 t005: LinkBuildSource clears stale AnnotationGitHubRepoID and
+// <app>-clone Secrets and reconciles spec.PortMode + Store.SetAppPort for
+// native, Docker, and image build sources.
+func TestLinkBuildSourceClearsGitHubRepoIDCloneSecretAndReconcilesPortMode(t *testing.T) {
+	svc, rec, ctx := newBuildSourceService(t)
+
+	imgSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		Name: "img-src", Image: &BuildSourceImage{ImageURL: "docker.io/traefik/whoami:v1.10"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		Name: "docker-src", Git: &BuildSourceGit{RepoURL: "https://github.com/acme/docker", Branch: "main", Runtime: "docker"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		Name: "native-src", Git: &BuildSourceGit{RepoURL: "https://github.com/acme/node", Branch: "main", Runtime: "node", BuildCommand: "yarn"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Native repo-backed web service with GitHub repo ID + clone Secret -> linked to image build source.
+	created, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "web-native", Repo: "https://github.com/acme/private",
+		Runtime: "node", BuildCommand: "npm ci", StartCommand: "node server.js",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web, err := svc.GetApp(ctx, core.RelCanView, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core.SetGitHubRepoID(web, 12345)
+	web.Spec.CloneSecret = web.Name + "-clone"
+	if err := svc.Client.Update(ctx, web); err != nil {
+		t.Fatal(err)
+	}
+	cloneSec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: web.Namespace, Name: web.Name + "-clone"}, Data: map[string][]byte{"token": []byte("tok")}}
+	if err := svc.Client.Create(ctx, cloneSec); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.LinkBuildSource(ctx, created.ID, imgSrc.ID, nil, false); err != nil {
+		t.Fatalf("LinkBuildSource(native -> image): %v", err)
+	}
+	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: web.Namespace, Name: web.Name}, web); err != nil {
+		t.Fatal(err)
+	}
+	if got := core.GitHubRepoID(web); got != 0 {
+		t.Fatalf("GitHubRepoID after link = %d, want 0", got)
+	}
+	if web.Spec.CloneSecret != "" {
+		t.Fatalf("Spec.CloneSecret after link = %q, want empty", web.Spec.CloneSecret)
+	}
+	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: web.Namespace, Name: web.Name + "-clone"}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("stale clone Secret still exists after link: err=%v", err)
+	}
+	if web.Spec.PortMode != appv1alpha1.PortModeWebImageV1 {
+		t.Fatalf("PortMode after native -> image build source = %q, want %q", web.Spec.PortMode, appv1alpha1.PortModeWebImageV1)
+	}
+	if len(rec.portCalls) == 0 || rec.portCalls[len(rec.portCalls)-1].mode != appv1alpha1.PortModeWebImageV1 {
+		t.Fatalf("SetAppPort calls = %+v, want last mode %q", rec.portCalls, appv1alpha1.PortModeWebImageV1)
+	}
+
+	// 2. Link the now image-mode web service (simulating discovered port 80) to a native build source.
+	web.Spec.Port = 80
+	if err := svc.Client.Update(ctx, web); err != nil {
+		t.Fatal(err)
+	}
+	startCmd := "node app.js"
+	if _, err := svc.LinkBuildSource(ctx, created.ID, nativeSrc.ID, &startCmd, false); err != nil {
+		t.Fatalf("LinkBuildSource(image -> native): %v", err)
+	}
+	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: web.Namespace, Name: web.Name}, web); err != nil {
+		t.Fatal(err)
+	}
+	if web.Spec.PortMode != "" || web.Spec.Port != appv1alpha1.DefaultPort {
+		t.Fatalf("after image -> native build source: port=%d mode=%q, want %d and empty", web.Spec.Port, web.Spec.PortMode, appv1alpha1.DefaultPort)
+	}
+	lastPort := rec.portCalls[len(rec.portCalls)-1]
+	if lastPort.port != appv1alpha1.DefaultPort || lastPort.mode != "" {
+		t.Fatalf("SetAppPort(image -> native) = %+v, want port=%d mode=\"\"", lastPort, appv1alpha1.DefaultPort)
+	}
+
+	// 3. Native web service with explicit custom port 8080 linked to Docker build source -> configured image port mode.
+	customWeb, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "web-custom", Repo: "https://github.com/acme/custom",
+		Runtime: "node", BuildCommand: "npm ci", StartCommand: "node server.js", Port: 8080,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LinkBuildSource(ctx, customWeb.ID, dockerSrc.ID, nil, false); err != nil {
+		t.Fatalf("LinkBuildSource(custom port -> docker): %v", err)
+	}
+	customCR, err := svc.GetApp(ctx, core.RelCanView, customWeb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if customCR.Spec.Port != 8080 || customCR.Spec.PortMode != appv1alpha1.PortModeWebImageConfiguredV1 {
+		t.Fatalf("custom port -> docker: port=%d mode=%q, want 8080/%q", customCR.Spec.Port, customCR.Spec.PortMode, appv1alpha1.PortModeWebImageConfiguredV1)
+	}
+
+	// 4. Native private service linked to image build source -> PortModeImageV1.
+	priv, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "priv-native", Type: appv1alpha1.TypePrivateService, Repo: "https://github.com/acme/priv",
+		Runtime: "node", BuildCommand: "npm ci", StartCommand: "node priv.js", Plan: "starter",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LinkBuildSource(ctx, priv.ID, imgSrc.ID, nil, false); err != nil {
+		t.Fatalf("LinkBuildSource(private native -> image): %v", err)
+	}
+	privCR, err := svc.GetApp(ctx, core.RelCanView, priv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if privCR.Spec.PortMode != appv1alpha1.PortModeImageV1 {
+		t.Fatalf("private native -> image: mode=%q, want %q", privCR.Spec.PortMode, appv1alpha1.PortModeImageV1)
+	}
+}
+
+// w36/m834 t005: Blueprint build-source link transitions clear stale
+// AnnotationGitHubRepoID and <app>-clone Secrets and reconcile spec.PortMode.
+func TestBlueprintBuildSourceLinkClearsGitHubRepoIDCloneSecretAndReconcilesPortMode(t *testing.T) {
+	svc, rec, ctx := newBuildSourceService(t)
+
+	imgSrc, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{
+		Name: "bp-img-src", Image: &BuildSourceImage{ImageURL: "docker.io/traefik/whoami:v1.10"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "bp-web", Repo: "https://github.com/acme/private",
+		Runtime: "node", BuildCommand: "npm ci", StartCommand: "node server.js",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	existing, err := svc.GetApp(ctx, core.RelCanView, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core.SetGitHubRepoID(existing, 54321)
+	existing.Spec.CloneSecret = existing.Name + "-clone"
+	if err := svc.Client.Update(ctx, existing); err != nil {
+		t.Fatal(err)
+	}
+	cloneSec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: existing.Namespace, Name: existing.Name + "-clone"}, Data: map[string][]byte{"token": []byte("tok")}}
+	if err := svc.Client.Create(ctx, cloneSec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build final spec matching Blueprint linking existing to imgSrc.
+	_, carrier, err := svc.buildSourceApp(ctx, core.RelCanView, imgSrc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := existing.DeepCopy()
+	linkBuildSourceSpec(&final.Spec, appv1alpha1.BuildSourceLink{
+		Name:  carrier.Name,
+		Image: "docker.io/traefik/whoami:v1.10",
+	})
+	final.Spec.StartCommand = ""
+
+	if _, err := svc.patchChangedStackService(ctx, CreateRequest{Name: created.Name}, existing, final, stackChanges{}); err != nil {
+		t.Fatalf("patchChangedStackService(repo -> buildSource): %v", err)
+	}
+	var after appv1alpha1.App
+	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: existing.Namespace, Name: existing.Name}, &after); err != nil {
+		t.Fatal(err)
+	}
+	if got := core.GitHubRepoID(&after); got != 0 {
+		t.Fatalf("Blueprint link GitHubRepoID = %d, want 0", got)
+	}
+	if after.Spec.CloneSecret != "" {
+		t.Fatalf("Blueprint link Spec.CloneSecret = %q, want empty", after.Spec.CloneSecret)
+	}
+	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: existing.Namespace, Name: existing.Name + "-clone"}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("Blueprint link left stale clone Secret: err=%v", err)
+	}
+	if after.Spec.PortMode != appv1alpha1.PortModeWebImageV1 {
+		t.Fatalf("Blueprint link PortMode = %q, want %q", after.Spec.PortMode, appv1alpha1.PortModeWebImageV1)
+	}
+	if len(rec.portCalls) == 0 || rec.portCalls[len(rec.portCalls)-1].mode != appv1alpha1.PortModeWebImageV1 {
+		t.Fatalf("Blueprint link SetAppPort calls = %+v, want last mode %q", rec.portCalls, appv1alpha1.PortModeWebImageV1)
 	}
 }

@@ -380,11 +380,23 @@ func (s *Service) GetBuild(ctx context.Context, id, buildID string) (BuildView, 
 func buildView(carrier *appv1alpha1.App, sourceID string, d DeployView) BuildView {
 	v := BuildView{ID: BuildID(d.ID), BuildSourceID: sourceID, deployID: d.ID,
 		CreatedAt: formatTime(d.CreatedAt), UpdatedAt: formatTime(d.UpdatedAt)}
-	if carrier.Spec.Repo == "" {
-		v.Image = &BuildImageView{ImageURL: d.Image, SHA: d.ImageSHA, Ref: imageRef(d.Image), RegistryCredentialID: carrier.Spec.RegistryCredentialID}
+	if !store.DeployGitBacked(d.Repo, d.CommitID, d.Runtime, d.Image, carrier != nil && carrier.Spec.Repo != "") {
+		var credID *string
+		if carrier != nil {
+			credID = carrier.Spec.RegistryCredentialID
+		}
+		v.Image = &BuildImageView{ImageURL: d.Image, SHA: d.ImageSHA, Ref: imageRef(d.Image), RegistryCredentialID: credID}
 		return v
 	}
-	v.BuildRun = &BuildRunView{ID: d.ID, Status: store.BuildRunStatus(d.Status), Runtime: core.EffectiveRuntime(carrier.Spec, carrier.Spec.Type), CommitID: d.CommitID, CommitURL: core.CommitURL(carrier.Spec.Repo, d.CommitID),
+	runtime := d.Runtime
+	if runtime == "" && carrier != nil && carrier.Spec.Repo != "" {
+		runtime = core.EffectiveRuntime(carrier.Spec, carrier.Spec.Type)
+	}
+	repo := d.Repo
+	if repo == "" && carrier != nil {
+		repo = carrier.Spec.Repo
+	}
+	v.BuildRun = &BuildRunView{ID: d.ID, Status: store.BuildRunStatus(d.Status), Runtime: runtime, CommitID: d.CommitID, CommitURL: core.CommitURL(repo, d.CommitID),
 		BuildStartedAt: formatTimePtr(d.StartedAt), BuildFinishedAt: formatTimePtr(d.FinishedAt)}
 	return v
 }

@@ -1201,6 +1201,9 @@ func (r *AppReconciler) resolveDeployImage(ctx context.Context, app *appv1alpha1
 		return "", res, true, err
 	}
 	image, artifactResolved := reusableArtifactImage(app, decision)
+	if res, halted, err := r.checkLinkedSelectedImage(ctx, app); halted {
+		return "", res, true, err
+	}
 	// Direct static publish (w9/010): a repo-backed static_site with no
 	// Dockerfile path, no build command, and no native runtime has nothing to
 	// build — Render publishes the repo's publish directory as-is. Skip the

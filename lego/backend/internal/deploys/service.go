@@ -136,6 +136,11 @@ type DeployView struct {
 	// BuildID is the build source build this deploy shipped (Render's
 	// deploy.buildId), "" for any other deploy.
 	BuildID string
+	// Repo and Runtime carry the Git provenance recorded on the deploy row
+	// when it opened (w36/m834 t004), internal-only so public deploy DTOs stay
+	// Render-compatible while buildView renders immutable build history.
+	Repo    string
+	Runtime string
 	// BuildGone reports that the build this deploy ran on is no longer kept,
 	// so it cannot be rolled back to: the registry does not hold it
 	// (BuildStored, w8/m156), or the service is a Free web service and the
@@ -234,8 +239,10 @@ type DeployView struct {
 func view(a *appv1alpha1.App, d store.Deploy) DeployView {
 	image, sha := store.PublicImageRef(d.Image), imageSHA(d)
 	// Including a config-change or rollback deploy that reuses a built image;
-	// the stored ref stays, because rollback runs it.
-	if core.GitBacked(a, d.Commit) {
+	// the stored ref stays, because rollback runs it. Classify from the row's
+	// recorded provenance so switching an image service to Git never strips
+	// historical image.{ref,sha} (w36/m834 t004).
+	if store.DeployGitBacked(d.Repo, d.Commit, d.Runtime, d.Image, a != nil && a.Spec.Repo != "") {
 		image, sha = "", ""
 	}
 	hookStatus, hookFinishedAt := initialDeployHookRun(a, d)
@@ -254,6 +261,8 @@ func view(a *appv1alpha1.App, d store.Deploy) DeployView {
 		CommitID:                    d.Commit,
 		CommitMessage:               d.CommitMessage,
 		BuildID:                     d.BuildID,
+		Repo:                        d.Repo,
+		Runtime:                     d.Runtime,
 		CommitAuthorAt:              d.CommitAuthorAt,
 		CreatedAt:                   d.CreatedAt,
 		UpdatedAt:                   d.UpdatedAt,
@@ -950,6 +959,20 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 			return fmt.Errorf("%w: buildId cannot be combined with commitId, imageUrl or deployMode", core.ErrBadRequest)
 		}
 	}
+	// A service linked to a build source has both Spec.Repo and Spec.Image
+	// empty; it deploys only builds from its linked build source (optionally
+	// naming buildId), never an ad-hoc imageUrl, commitId, or deploy_only mode.
+	if a.Spec.BuildSource != nil {
+		if p.ImageURL != "" {
+			return fmt.Errorf("%w: imageUrl is not supported for services linked to a build source; use buildId instead", core.ErrBadRequest)
+		}
+		if p.CommitID != "" && !p.restart {
+			return fmt.Errorf("%w: commitId is not supported for services linked to a build source; build the commit on the build source and deploy with buildId", core.ErrBadRequest)
+		}
+		if p.DeployMode == "deploy_only" {
+			return fmt.Errorf("%w: deployMode \"deploy_only\" is not supported for services linked to a build source", core.ErrBadRequest)
+		}
+	}
 	// Render's create-deploy contract: "deploy_only cannot be combined with
 	// commitId, imageUrl, or clearCache, as those are build related fields"
 	// (w8/377). clearCache defaults to do_not_clear there, so only an explicit
@@ -1023,7 +1046,7 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 // with the service's environment and secret files.
 func sameImageRepository(configured, requested string) error {
 	if configured == "" {
-		return nil
+		return fmt.Errorf("%w: imageUrl is only supported for image-backed services with a configured image", core.ErrBadRequest)
 	}
 	want, err := store.ImageRepository(configured)
 	if err != nil {
@@ -1120,7 +1143,7 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	// adopted, the fan-out waits too and then ships the build it named
 	// (w8/390).
 	if !p.restart && !p.firstBuild && p.resume == nil {
-		req := store.DeferredRequest{ImageURL: p.ImageURL, CommitID: p.CommitID, BuildID: p.BuildID, DeployMode: p.DeployMode, ClearCache: p.ClearCache,
+		req := store.DeferredRequest{ImageURL: p.ImageURL, CommitID: p.CommitID, BuildID: p.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), DeployMode: p.DeployMode, ClearCache: p.ClearCache,
 			DisableAutoDeploy: p.DisableAutoDeploy, Rebuild: trigger == store.TriggerConfigChange}
 		waits := func(a *appv1alpha1.App) (bool, error) {
 			if p.ImageURL != "" || a.ActiveReleaseConfig() != nil {
@@ -1131,6 +1154,9 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		if p.build != nil {
 			req = store.DeferredRequest{BuildID: p.build.id}
 			waits = func(a *appv1alpha1.App) (bool, error) { return s.deployAheadUnadopted(ctx, a) }
+		}
+		if a.Spec.Repo != "" {
+			ctx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
 		}
 		d, deferred, err := s.deferDeploy(ctx, a, store.Deploy{Trigger: trigger, Image: p.ImageURL, TriggeredBy: triggeredBy}, req, waits)
 		if deferred || err != nil {
@@ -1255,6 +1281,9 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 		}
 		if build != nil {
 			commit.BuildID = build.id
+		}
+		if a.Spec.Repo != "" {
+			ctx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
 		}
 		return s.Store.CreateDeploy(ctx, appID, trigger, image, release, commit, triggeredBy, p.ClearCache == "clear")
 	})
@@ -1505,10 +1534,15 @@ func (s *Service) cancelerFrom(ctx context.Context) store.DeployCanceler {
 // image of its own, so both requested the saved spec, and the operator rolls the
 // survivor again under its own generation (redispatchSurvivor).
 func (s *Service) cancelSurvivor(ctx context.Context, a *appv1alpha1.App, appID string, d store.Deploy) (*store.Deploy, error) {
-	// A saved-image service records its saved image on every row (Trigger), so
-	// a row "selects an image of its own" only when it differs from that (w8/m117).
-	selectsImage := func(row store.Deploy) bool { return row.Image != "" && row.Image != a.Spec.Image }
-	if (a.Spec.Repo == "" && a.Spec.Image == "") || !d.OverlapPending || selectsImage(d) || !sourceOnly(d) {
+	// A saved-image or build-source-linked service records its configured image
+	// on standard deploy rows, so a row "selects an image of its own" only when
+	// it differs from that (w8/m117, w36/m834).
+	savedImage := a.Spec.Image
+	if a.Spec.BuildSource != nil {
+		savedImage = a.Spec.BuildSource.Image
+	}
+	selectsImage := func(row store.Deploy) bool { return row.Image != "" && row.Image != savedImage }
+	if (a.Spec.Repo == "" && a.Spec.Image == "" && a.Spec.BuildSource == nil) || !d.OverlapPending || selectsImage(d) || !sourceOnly(d) {
 		return nil, nil
 	}
 	open, err := s.Store.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses()})

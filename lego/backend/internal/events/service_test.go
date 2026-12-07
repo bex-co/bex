@@ -1043,29 +1043,34 @@ func TestDeployTriggerNamesTheCauseItActuallyHad(t *testing.T) {
 	}
 }
 
-// w4/621: a deploy event's details carry no image when the deploy was built
-// from source, as Render's deploy omits it for a Git-backed deploy, whether
-// the row has the commit or only its service names a repo. An image service's
-// deploy event keeps the image.
+// w4/621 + w36/m834 t004: a deploy event's details carry no image when the
+// deploy was built from source (recorded DeployRepo, CommitID, or cluster-internal
+// built image), while a historical image deploy keeps its image even after the
+// service switches to Git.
 func TestDeployEventImageOnlyForImageServices(t *testing.T) {
-	const built = "ws/ws-svc:gen-1@sha256:abc"
+	const rawBuilt = "zot.bex-registry.svc:5000/ws/ws-svc:gen-1@sha256:abc"
+	const pubBuilt = "ws/ws-svc:gen-1@sha256:abc"
+	const extImg = "docker.io/traefik/whoami:v1.10"
 	repo := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Repo: "https://github.com/bex-co/bex"}}
-	image := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Image: "docker.io/traefik/whoami:v1.10"}}
+	image := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Image: extImg}}
 	cases := []struct {
 		name      string
 		app       *appv1alpha1.App
-		commit    string
+		row       store.ServiceEventRow
 		wantImage bool
 	}{
-		{"repo service, commit on the row", repo, "abc123", false},
-		{"repo service, commit-less row", repo, "", false},
-		{"service gone, commit on the row", nil, "abc123", false},
-		{"image service", image, "", true},
+		{"repo service, commit on the row", repo, store.ServiceEventRow{Image: rawBuilt, CommitID: "abc123"}, false},
+		{"repo service, commit-less internal rollback row", repo, store.ServiceEventRow{Image: rawBuilt}, false},
+		{"repo service, recorded DeployRepo on the row", repo, store.ServiceEventRow{Image: extImg, DeployRepo: "https://github.com/bex-co/bex"}, false},
+		{"service gone, commit on the row", nil, store.ServiceEventRow{Image: rawBuilt, CommitID: "abc123"}, false},
+		{"image service", image, store.ServiceEventRow{Image: extImg}, true},
+		{"historical image deploy after service switched to git", repo, store.ServiceEventRow{Image: extImg}, true},
+		{"recorded git deploy after service switched to image", image, store.ServiceEventRow{Image: rawBuilt, DeployRepo: "https://github.com/bex-co/bex"}, false},
 	}
 	for _, c := range cases {
 		for _, typ := range []string{TypeDeployStarted, TypeDeployEnded} {
-			ev := Event{Type: typ, Details: Details{Image: built, CommitID: c.commit}}
-			withoutGitImage(&ev, c.app)
+			ev := Event{Type: typ, Details: Details{Image: store.PublicImageRef(c.row.Image), CommitID: c.row.CommitID}}
+			withoutGitImage(&ev, c.row, c.app)
 			if got := ev.Details.Image != ""; got != c.wantImage {
 				t.Errorf("%s %s: image present = %v, want %v", typ, c.name, got, c.wantImage)
 			}
@@ -1073,9 +1078,10 @@ func TestDeployEventImageOnlyForImageServices(t *testing.T) {
 	}
 	// Another event's image is a different fact: image_pull_failed's
 	// imageURL, which Render requires, survives on a repo service.
-	pull := Event{Type: TypeImagePullFailed, Details: Details{Image: built, CommitID: "abc123"}}
-	withoutGitImage(&pull, repo)
-	if pull.Details.Image != built {
+	pullRow := store.ServiceEventRow{Image: rawBuilt, CommitID: "abc123"}
+	pull := Event{Type: TypeImagePullFailed, Details: Details{Image: pubBuilt, CommitID: "abc123"}}
+	withoutGitImage(&pull, pullRow, repo)
+	if pull.Details.Image != pubBuilt {
 		t.Errorf("image_pull_failed lost its image: %+v", pull.Details)
 	}
 }

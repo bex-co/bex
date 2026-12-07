@@ -4838,6 +4838,16 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 			return AppView{}, err
 		}
 	}
+	// Reconcile spec.PortMode when a Blueprint sync links a service to a build
+	// source (w36/m834 t005) before diffing and persisting intent.
+	if blueprintSourceChangeOf(&existing.Spec, &final.Spec) == blueprintSourceLinked && final.Spec.BuildSource != nil {
+		var carrier appv1alpha1.App
+		if err := s.Client.Get(ctx, client.ObjectKey{Namespace: existing.Namespace, Name: final.Spec.BuildSource.Name}, &carrier); err == nil {
+			if _, _, _, err := reconcilePortMode(&final.Spec, sourceForImageRules(final.Spec, &carrier), s.PrivateImagePortsDisabled); err != nil {
+				return AppView{}, err
+			}
+		}
+	}
 	actualSpecChanged := !reflect.DeepEqual(existing.Spec, final.Spec)
 	maintenanceOnly := actualSpecChanged && serviceSpecChangedOnlyByMaintenance(existing.Spec, final.Spec)
 	if maintenanceOnly && !changes.environmentChanged {
@@ -4881,6 +4891,7 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		}
 	}
 	base := client.MergeFrom(existing.DeepCopy())
+	oldCloneSecret := existing.Spec.CloneSecret
 	if deploySpecChanged {
 		if suspendedHold {
 			metav1.SetMetaDataAnnotation(&existing.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration, strconv.FormatInt(existing.Generation+1, 10))
@@ -4890,6 +4901,11 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		// final already holds desired applied over existing (the change probe
 		// above), so adopt it instead of running a second apply pass.
 		existing.Spec = final.Spec
+		// Linking a service to a build source clears its own repo, so drop any
+		// stale GitHub repo ID before ensureCloneSecret runs (w36/m834 t005).
+		if existing.Spec.BuildSource != nil {
+			core.SetGitHubRepoID(existing, 0)
+		}
 		// The annotation tracks the current manifest: a re-sync that drops
 		// every fromService reference clears the wait rather than stalling
 		// the next release on an unreferenced service (w6/189).
@@ -4956,6 +4972,11 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	resourcemeta.Touch(existing, s.Now())
 	if err := s.Client.Patch(ctx, existing, base); err != nil {
 		return AppView{}, err
+	}
+	if deploySpecChanged && existing.Spec.BuildSource != nil && oldCloneSecret != "" && existing.Spec.CloneSecret == "" {
+		if err := s.deleteCloneSecret(ctx, existing.Namespace, existing.Name); err != nil {
+			log.Printf("apps: clear clone secret for %s after Blueprint build-source link: %v", existing.Name, err)
+		}
 	}
 	if deploySpecChanged && !suspendedHold {
 		noteBlueprintDeploy(ctx, existing)
@@ -5024,6 +5045,11 @@ func (s *Service) persistBlueprintIntent(ctx context.Context, a *appv1alpha1.App
 		}
 		if changed {
 			s.recordBlueprintSourceChange(ctx, a, change, &cur, &want)
+		}
+	}
+	if cur.Port != want.Port || cur.PortMode != want.PortMode {
+		if err := s.Store.SetAppPort(ctx, id, want.Port, want.PortMode); err != nil {
+			return err
 		}
 	}
 	if cur.Tier != want.Tier {
@@ -5113,7 +5139,7 @@ func (s *Service) recordBlueprintRedeploy(ctx context.Context, existing *appv1al
 		return nil
 	}
 	if id := managedAppID(existing); id != "" {
-		if _, err := s.Store.CreateDeploy(store.WithAdoptedRelease(ctx, existing), id, store.TriggerBlueprintSync, existing.Spec.Image, existing.Generation+1, commit, core.SubjectFrom(ctx), false); err != nil {
+		if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(store.WithAdoptedRelease(ctx, existing), core.EffectiveRuntime(existing.Spec, existing.Spec.Type)), id, store.TriggerBlueprintSync, existing.Spec.Image, existing.Generation+1, commit, core.SubjectFrom(ctx), false); err != nil {
 			return fmt.Errorf("recording redeploy: %w", err)
 		}
 	}

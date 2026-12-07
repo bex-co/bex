@@ -661,3 +661,95 @@ func TestStaticRestoreInFlightHeldAcrossSavesAndDeploys(t *testing.T) {
 		})
 	}
 }
+
+// buildSourceOverlapApp is a build-source-linked App whose generation-2 deploy
+// is in flight in phase, with a newer rolling write (generation 3) requested
+// behind it (w36/m834 t002).
+func buildSourceOverlapApp(phase appv1alpha1.AppPhase, activeRevision string) *appv1alpha1.App {
+	executing := appv1alpha1.AppSpec{
+		Type:         appv1alpha1.TypeWebService,
+		BuildSource:  &appv1alpha1.BuildSourceLink{Name: "src", Image: "docker.io/library/nginx:1.27"},
+		Port:         10000,
+		StartCommand: "/http-echo -listen=:9999 -text=slow",
+	}
+	pinned := desiredAppReleaseIdentity(executing)
+	newer := executing
+	newer.StartCommand = "/http-echo -listen=:10000 -text=v3"
+	return &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Generation:  3,
+			Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "3"},
+		},
+		Spec: newer,
+		Status: appv1alpha1.AppStatus{
+			Phase:                      phase,
+			ArtifactFingerprint:        pinned.artifact,
+			ReleaseArtifactFingerprint: pinned.artifact,
+			ReleaseFingerprint:         pinned.release,
+			ReleaseGeneration:          2,
+			ActiveRevision:             activeRevision,
+			ArtifactImage:              "docker.io/library/nginx:1.27",
+			Image:                      "docker.io/library/nginx:1.27",
+		},
+	}
+}
+
+// w36/m834 t002: build-source-linked services follow Render's Wait overlap
+// policy, held-release tracking, and cancel-survivor preservation just like
+// repo-backed and saved-image services.
+func TestBuildSourceLinkedReleasePinsUnderWaitAndPreservesSurvivor(t *testing.T) {
+	inFlight := buildSourceOverlapApp(appv1alpha1.PhaseDeploying, "rev-1")
+	if !buildSourceRelease(inFlight) || !pinnableRelease(inFlight) || !releaseInFlight(inFlight) || !heldRelease(inFlight) {
+		t.Fatalf("in-flight build-source release flags: buildSource=%v pinnable=%v inFlight=%v held=%v, want all true",
+			buildSourceRelease(inFlight), pinnableRelease(inFlight), releaseInFlight(inFlight), heldRelease(inFlight))
+	}
+	decision := prepareAppReleaseDecision(inFlight, nil)
+	if !decision.pinned || decision.releaseChanged || inFlight.Status.ReleaseGeneration != 2 || inFlight.Status.PendingReleaseGeneration != 3 {
+		t.Fatalf("Wait decision = %+v release=%d pending=%d, want release 2 pinned with 3 pending",
+			decision, inFlight.Status.ReleaseGeneration, inFlight.Status.PendingReleaseGeneration)
+	}
+	firstRollout := buildSourceOverlapApp(appv1alpha1.PhaseDeploying, "")
+	if dec := prepareAppReleaseDecision(firstRollout, nil); !dec.pinned || firstRollout.Status.PendingReleaseGeneration != 3 {
+		t.Fatalf("first-release Wait decision = %+v pending=%d, want release 2 pinned with 3 pending", dec, firstRollout.Status.PendingReleaseGeneration)
+	}
+
+	// Override policy and Suspended never pin.
+	override := buildSourceOverlapApp(appv1alpha1.PhaseDeploying, "rev-1")
+	override.Labels = map[string]string{appv1alpha1.LabelOverlappingDeployPolicy: appv1alpha1.OverlappingDeployPolicyOverride}
+	if releaseInFlight(override) {
+		t.Fatal("Override policy pinned a build-source release")
+	}
+	if dec := prepareAppReleaseDecision(override, nil); dec.pinned || override.Status.ReleaseGeneration != 3 {
+		t.Fatalf("Override decision = %+v release=%d, want release 3 adopted", dec, override.Status.ReleaseGeneration)
+	}
+
+	suspended := buildSourceOverlapApp(appv1alpha1.PhaseDeploying, "rev-1")
+	suspended.Spec.Suspended = true
+	if buildSourceRelease(suspended) || pinnableRelease(suspended) || releaseInFlight(suspended) {
+		t.Fatal("suspended build-source release must not be pinnable or in flight")
+	}
+
+	// Cancel of a pending deploy behind an in-flight build-source deploy keeps
+	// the survivor pinned, and redispatches it if the canceled deploy replaced
+	// it before adoption.
+	surviving := buildSourceOverlapApp(appv1alpha1.PhaseDeploying, "rev-1")
+	surviving.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "3"
+	surviving.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration] = "2"
+	if !survivorInFlight(surviving) {
+		t.Fatal("survivorInFlight = false for build-source survivor, want true")
+	}
+	if dec := prepareAppReleaseDecision(surviving, nil); !dec.pinned || dec.canceled || surviving.Status.ReleaseGeneration != 2 {
+		t.Fatalf("surviving decision = %+v release=%d, want release 2 pinned", dec, surviving.Status.ReleaseGeneration)
+	}
+
+	unadoptedSurvivor := buildSourceOverlapApp(appv1alpha1.PhaseRunning, "rev-1")
+	unadoptedSurvivor.Status.ReleaseGeneration = 1
+	unadoptedSurvivor.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "3"
+	unadoptedSurvivor.Annotations[appv1alpha1.AnnotationSurvivingReleaseGeneration] = "2"
+	if !survivorInFlight(unadoptedSurvivor) {
+		t.Fatal("survivorInFlight = false for unadopted build-source survivor, want true")
+	}
+	if dec := prepareAppReleaseDecision(unadoptedSurvivor, nil); dec.canceled || !dec.releaseChanged || unadoptedSurvivor.Status.ReleaseGeneration != 2 {
+		t.Fatalf("unadopted survivor decision = %+v release=%d, want redispatch of generation 2", dec, unadoptedSurvivor.Status.ReleaseGeneration)
+	}
+}

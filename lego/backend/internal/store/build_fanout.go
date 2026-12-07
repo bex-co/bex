@@ -53,6 +53,20 @@ func BuildDeployScopeFrom(ctx context.Context) string {
 	return s
 }
 
+type deployRuntimeKey struct{}
+
+// WithDeployRuntime stamps the effective Git runtime on the deploy row created
+// or promoted under ctx (w36/m834 t004).
+func WithDeployRuntime(ctx context.Context, runtime string) context.Context {
+	return context.WithValue(ctx, deployRuntimeKey{}, runtime)
+}
+
+// DeployRuntimeFrom returns the runtime set by WithDeployRuntime, or "".
+func DeployRuntimeFrom(ctx context.Context) string {
+	s, _ := ctx.Value(deployRuntimeKey{}).(string)
+	return s
+}
+
 type awaitingBuildDeployKey struct{}
 
 // WithAwaitingBuildDeploy makes the deploy opened under ctx promote the

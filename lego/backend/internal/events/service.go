@@ -1205,7 +1205,7 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 		// The service's own id, not the name that addressed it: an event lists
 		// the serviceId GET /v1/events/{id} answers (w8/380).
 		ev := view(r, appID)
-		withoutGitImage(&ev, a)
+		withoutGitImage(&ev, r, a)
 		withMemoryLimit(&ev, a.Spec.Tier)
 		out = append(out, ev)
 	}
@@ -1300,7 +1300,7 @@ func (s *Service) Get(ctx context.Context, eventID string) (Event, error) {
 			a = got
 		}
 	}
-	withoutGitImage(&event, a)
+	withoutGitImage(&event, lookup.Event, a)
 	if a != nil {
 		withMemoryLimit(&event, a.Spec.Tier)
 	}
@@ -1346,10 +1346,12 @@ func (s *Service) checkWindow(since, until time.Time) error {
 }
 
 // withoutGitImage drops a deploy event's image when the deploy was built from
-// source (core.GitBacked). Only deploy events: another event's image, such as
-// image_pull_failed's imageURL, is a different fact Render requires.
-func withoutGitImage(ev *Event, a *appv1alpha1.App) {
-	if isDeployEvent(*ev) && core.GitBacked(a, ev.Details.CommitID) {
+// source, judged from the deploy row's recorded provenance rather than the
+// service's mutable current Spec (w36/m834 t004). Only deploy events: another
+// event's image, such as image_pull_failed's imageURL, is a different fact
+// Render requires.
+func withoutGitImage(ev *Event, r store.ServiceEventRow, a *appv1alpha1.App) {
+	if isDeployEvent(*ev) && store.DeployGitBacked(r.DeployRepo, cmp.Or(r.CommitID, ev.Details.CommitID), "", cmp.Or(r.Image, ev.Details.Image), a != nil && a.Spec.Repo != "") {
 		ev.Details.Image = ""
 	}
 }

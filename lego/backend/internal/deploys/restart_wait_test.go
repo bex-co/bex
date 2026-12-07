@@ -17,12 +17,14 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -37,7 +39,7 @@ func newDeferringStore() deferringStore {
 	return deferringStore{fakeStore: newFakeStore(), requests: map[string]store.DeferredRequest{}}
 }
 
-func (f deferringStore) CreateDeferredDeploy(_ context.Context, d store.Deploy, req store.DeferredRequest) (store.Deploy, bool, error) {
+func (f deferringStore) CreateDeferredDeploy(ctx context.Context, d store.Deploy, req store.DeferredRequest) (store.Deploy, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	busy := false
@@ -54,6 +56,13 @@ func (f deferringStore) CreateDeferredDeploy(_ context.Context, d store.Deploy, 
 	}
 	f.nextID++
 	d.ID, d.Status, d.OverlapPending, d.Deferred, d.CreatedAt = fmt.Sprintf("dep-%d", f.nextID), store.DeployQueued, true, true, time.Now()
+	if f.mintIDs {
+		d.ID = ids.New(ids.Deploy)
+	}
+	d.BuildDeployScope = cmp.Or(d.BuildDeployScope, req.BuildDeployScope, store.BuildDeployScopeFrom(ctx))
+	if req.BuildDeployScope == "" {
+		req.BuildDeployScope = d.BuildDeployScope
+	}
 	f.requests[d.ID] = req
 	f.byApp[d.AppID] = append([]store.Deploy{d}, f.byApp[d.AppID]...)
 	return d, true, nil
@@ -108,7 +117,7 @@ func (f deferringStore) CreateDeploy(ctx context.Context, appID, trigger, image 
 	if id == "" {
 		return f.fakeStore.CreateDeploy(ctx, appID, trigger, image, generation, commit, triggeredBy, clearCache...)
 	}
-	return f.promote(id, image, generation, commit)
+	return f.promote(ctx, id, image, generation, commit)
 }
 
 // CreateRollbackDeploy promotes the deferred rollback its context names.
@@ -117,13 +126,16 @@ func (f deferringStore) CreateRollbackDeploy(ctx context.Context, appID, image, 
 	if id == "" {
 		return f.fakeStore.CreateRollbackDeploy(ctx, appID, image, rollbackOf, generation, commit, triggeredBy)
 	}
-	return f.promote(id, image, generation, commit)
+	return f.promote(ctx, id, image, generation, commit)
 }
 
-func (f deferringStore) promote(id, image string, generation int64, commit store.CommitInfo) (store.Deploy, error) {
+func (f deferringStore) promote(ctx context.Context, id, image string, generation int64, commit store.CommitInfo) (store.Deploy, error) {
 	var promoted store.Deploy
 	f.set(id, func(d *store.Deploy) {
 		d.Status, d.OverlapPending, d.Deferred, d.Generation, d.Image, d.Commit = store.DeployCreated, false, false, generation, image, commit.Hash
+		if d.BuildDeployScope == "" {
+			d.BuildDeployScope = store.BuildDeployScopeFrom(ctx)
+		}
 		promoted = *d
 	})
 	if promoted.ID == "" {

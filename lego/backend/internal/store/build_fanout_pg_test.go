@@ -182,3 +182,180 @@ func TestPGBuildSourceDeployScopeAwaitingDeploys(t *testing.T) {
 		t.Fatalf("after failed build, planned2 = %+v, want build_failed and awaiting_build=false", got2)
 	}
 }
+
+// w36/m834 t003: CreateDeferredDeploy persists build_deploy_scope and
+// promoteDeferredDeploy preserves it across promotion for "none", "custom",
+// and "autodeploy_only"; superseding a deferred carrier build reaps its
+// awaiting_build service deploys.
+func TestPGStoreDeferredBuildDeployScopeRoundTripAndSupersededReap(t *testing.T) {
+	s, _, tenant := agentSessionPGStore(t, "defer-scope")
+	ctx := context.Background()
+	carrierID := ids.New(ids.BuildSource)
+	carrier, err := s.CreateApp(ctx, App{
+		ID: carrierID, TenantID: tenant.ID, Name: carrierID, DisplayName: "defer-scope",
+		Type: TypeBuildSource, Repo: "https://github.com/acme/mono", Branch: "main", Port: 80, Replicas: 1, Tier: "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.TransitionDeploy(ctx, carrier.FirstDeployID, DeployLive, RanImage{Ref: "img:init"}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("close initial build: ok=%v err=%v", ok, err)
+	}
+	web, err := s.CreateApp(ctx, App{TenantID: tenant.ID, Name: "web-defer-scope", Image: "img:1", Branch: "main", Port: 80, Replicas: 1, Tier: "free"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gen := int64(2)
+	for _, scope := range []string{BuildDeployScopeNone, BuildDeployScopeCustom, BuildDeployScopeAutoDeployOnly} {
+		// Open an active carrier build so CreateDeferredDeploy queues behind it.
+		ahead, err := s.CreateDeploy(ctx, carrier.ID, TriggerAPI, "", gen, CommitInfo{}, "")
+		if err != nil {
+			t.Fatalf("ahead build (%s): %v", scope, err)
+		}
+		gen++
+		def, deferred, err := s.CreateDeferredDeploy(WithBuildDeployScope(ctx, scope), Deploy{AppID: carrier.ID, Trigger: TriggerAPI}, DeferredRequest{})
+		if err != nil || !deferred {
+			t.Fatalf("CreateDeferredDeploy(%s) = (%+v, %v, %v)", scope, def, deferred, err)
+		}
+		if def.BuildDeployScope != scope {
+			t.Fatalf("CreateDeferredDeploy(%s) returned BuildDeployScope=%q, want %q", scope, def.BuildDeployScope, scope)
+		}
+		stored, err := s.GetDeploy(ctx, carrier.ID, def.ID)
+		if err != nil || stored.BuildDeployScope != scope {
+			t.Fatalf("stored deferred deploy (%s) = %+v, %v; want scope %q", scope, stored, err, scope)
+		}
+		// Finish the ahead build and promote the deferred build.
+		if ok, err := s.TransitionDeploy(ctx, ahead.ID, DeployLive, RanImage{Ref: "img:ahead"}, "", "", "", nil); err != nil || !ok {
+			t.Fatalf("close ahead (%s): ok=%v err=%v", scope, ok, err)
+		}
+		promoted, err := s.CreateDeploy(WithDeferredDeploy(ctx, def.ID), carrier.ID, TriggerAPI, "", gen, CommitInfo{}, "")
+		if err != nil {
+			t.Fatalf("promote deferred (%s): %v", scope, err)
+		}
+		gen++
+		if promoted.BuildDeployScope != scope {
+			t.Fatalf("promoted deferred deploy (%s) BuildDeployScope=%q, want %q", scope, promoted.BuildDeployScope, scope)
+		}
+		if ok, err := s.TransitionDeploy(ctx, promoted.ID, DeployLive, RanImage{Ref: "img:done"}, "", "", "", nil); err != nil || !ok {
+			t.Fatalf("close promoted (%s): ok=%v err=%v", scope, ok, err)
+		}
+	}
+
+	// Superseding a deferred carrier build cancels it, and ReapTerminalBuildAwaitingDeploys
+	// closes the superseded build's pre-created awaiting_build service deploy rows.
+	ahead, err := s.CreateDeploy(ctx, carrier.ID, TriggerAPI, "", gen, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen++
+	def1, deferred, err := s.CreateDeferredDeploy(WithBuildDeployScope(ctx, BuildDeployScopeCustom), Deploy{AppID: carrier.ID, Trigger: TriggerAPI}, DeferredRequest{})
+	if err != nil || !deferred {
+		t.Fatalf("def1 = (%+v, %v, %v)", def1, deferred, err)
+	}
+	buildID1 := "bld-" + def1.ID[len("dep-"):]
+	planned1, err := s.CreateAwaitingBuildDeploy(ctx, web.ID, TriggerAPI, buildID1, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def2, deferred, err := s.CreateDeferredDeploy(WithBuildDeployScope(ctx, BuildDeployScopeNone), Deploy{AppID: carrier.ID, Trigger: TriggerAPI}, DeferredRequest{})
+	if err != nil || !deferred {
+		t.Fatalf("def2 = (%+v, %v, %v)", def2, deferred, err)
+	}
+	if def2.BuildDeployScope != BuildDeployScopeNone {
+		t.Fatalf("def2 scope = %q, want %q", def2.BuildDeployScope, BuildDeployScopeNone)
+	}
+	if _, err := s.ReapTerminalBuildAwaitingDeploys(ctx); err != nil {
+		t.Fatalf("ReapTerminalBuildAwaitingDeploys: %v", err)
+	}
+	reaped, err := s.GetDeploy(ctx, web.ID, planned1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reaped.Status != DeployCanceled || reaped.AwaitingBuild {
+		t.Fatalf("superseded awaiting deploy = %+v, want canceled and awaiting_build=false", reaped)
+	}
+	_ = ahead
+}
+
+// w36/m834 t004 + t005: deploy.runtime persists across CreateApp, CreateDeploy,
+// CreateDeferredDeploy, and promoteDeferredDeploy; attachDeployEnds populates
+// DeployRepo on ListServiceEvents and GetServiceEvent; SetAppBuildSource zeroes
+// apps.github_repo_id.
+func TestPGStoreDeployRuntimeDeployRepoAndBuildSourceClearsGitHubRepoID(t *testing.T) {
+	s, _, tenant := agentSessionPGStore(t, "prov-t004-t005")
+	ctx := context.Background()
+
+	// 1. CreateApp records runtime on initial Git deploy row and leaves it empty on image row.
+	carrierID := ids.New(ids.BuildSource)
+	carrier, err := s.CreateApp(WithDeployRuntime(ctx, "node"), App{
+		ID: carrierID, TenantID: tenant.ID, Name: carrierID, DisplayName: "git-src",
+		Type: TypeBuildSource, Repo: "https://github.com/acme/repo-a", Branch: "main", Port: 80, Replicas: 1, Tier: "free",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstBuild, err := s.GetDeploy(ctx, carrier.ID, carrier.FirstDeployID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstBuild.Runtime != "node" || firstBuild.Repo != "https://github.com/acme/repo-a" {
+		t.Fatalf("initial git build = runtime %q repo %q, want node / repo-a", firstBuild.Runtime, firstBuild.Repo)
+	}
+
+	// 2. CreateDeferredDeploy + promoteDeferredDeploy preserve/record runtime.
+	def, deferred, err := s.CreateDeferredDeploy(WithDeployRuntime(ctx, "python"), Deploy{AppID: carrier.ID, Trigger: TriggerAPI}, DeferredRequest{})
+	if err != nil || !deferred || def.Runtime != "python" {
+		t.Fatalf("deferred git build = (%+v, %v, %v), want deferred with runtime=python", def, deferred, err)
+	}
+	if ok, err := s.TransitionDeploy(ctx, firstBuild.ID, DeployLive, RanImage{Ref: "img:1"}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("close firstBuild: ok=%v err=%v", ok, err)
+	}
+	promoted, err := s.CreateDeploy(WithDeployRuntime(WithDeferredDeploy(ctx, def.ID), "python"), carrier.ID, TriggerAPI, "", 2, CommitInfo{Hash: "abc1234"}, "")
+	if err != nil || promoted.Runtime != "python" || promoted.Repo != "https://github.com/acme/repo-a" {
+		t.Fatalf("promoted git build = %+v, %v; want runtime=python repo=repo-a", promoted, err)
+	}
+
+	// 3. ListServiceEvents + GetServiceEvent populate DeployRepo on deploy events.
+	evRows, err := s.ListServiceEvents(ctx, carrier.ID, tenant.ID, ServiceEventFilter{
+		Phases: []string{EventPhaseStarted, EventPhaseEnded},
+		Limit:  10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deployEv *ServiceEventRow
+	for i := range evRows {
+		if evRows[i].Source == EventSourceDeploy && evRows[i].DeployID == promoted.ID {
+			deployEv = &evRows[i]
+			break
+		}
+	}
+	if deployEv == nil || deployEv.DeployRepo != "https://github.com/acme/repo-a" {
+		t.Fatalf("ListServiceEvents deploy event = %+v, want DeployRepo repo-a", deployEv)
+	}
+	gotEv, err := s.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, deployEv.Key))
+	if err != nil || gotEv.Event.DeployRepo != "https://github.com/acme/repo-a" {
+		t.Fatalf("GetServiceEvent = %+v, %v; want DeployRepo repo-a", gotEv, err)
+	}
+
+	// 4. SetAppBuildSource clears apps.github_repo_id = 0.
+	svcApp, err := s.CreateApp(WithDeployRuntime(ctx, "node"), App{
+		TenantID: tenant.ID, Name: "gh-svc", Repo: "https://github.com/acme/priv", Branch: "main",
+		Port: 10000, Replicas: 1, Tier: "free", GitHubRepoID: 987654,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrote, err := s.SetAppBuildSource(ctx, svcApp.ID, carrier.ID, "img:1")
+	if err != nil || !wrote {
+		t.Fatalf("SetAppBuildSource = (%v, %v), want (true, nil)", wrote, err)
+	}
+	reloaded, err := s.GetApp(ctx, svcApp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.GitHubRepoID != 0 || reloaded.Repo != "" || reloaded.BuildSourceID != carrier.ID {
+		t.Fatalf("reloaded app after SetAppBuildSource = %+v, want github_repo_id=0 repo=\"\" build_source_id=%s", reloaded, carrier.ID)
+	}
+}

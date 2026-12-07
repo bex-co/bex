@@ -133,6 +133,27 @@ func PlatformImage(v string) bool {
 	return ok
 }
 
+// DeployGitBacked reports whether a deploy row represents a Git-backed build
+// or deploy from the row's own recorded provenance rather than the resource's
+// mutable current Spec (w36/m834 t004).
+//
+//   - Recorded repo, commit, or runtime is always Git-backed.
+//   - On a currently repo-backed service (appHasRepo), a cluster-internal
+//     built image (PlatformImage) is a Git rollback/config-change artifact and
+//     omits image, whereas an external image (with empty repo, commit, and
+//     runtime) is a historical image deploy and keeps its image even after the
+//     service or build source switches to Git.
+//   - When no image is recorded on the row, fall back to appHasRepo.
+func DeployGitBacked(repo, commit, runtime, image string, appHasRepo bool) bool {
+	if repo != "" || commit != "" || runtime != "" {
+		return true
+	}
+	if image != "" {
+		return appHasRepo && PlatformImage(image)
+	}
+	return appHasRepo
+}
+
 func platformImageRest(v string) (string, bool) {
 	segment, rest, ok := registrySegment(v)
 	if !ok {

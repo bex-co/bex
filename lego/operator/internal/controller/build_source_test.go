@@ -39,6 +39,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/bex-co/bex/lego/operator/internal/registry"
@@ -655,5 +656,223 @@ func TestLinkedServiceCopyRefusalFailsFast(t *testing.T) {
 				t.Fatalf("a refused copy has a Deployment (err %v)", err)
 			}
 		})
+	}
+}
+
+// w36/m834 t001: defense in depth in the operator — when a build-source-linked
+// worker carries spec.releaseConfig.image, foreign external images, other
+// platform repositories, and unpinned platform tags are refused before
+// dispatch, while Rollback/Restart to the App's own copied digest or the
+// image-backed build source's repository still succeed.
+func TestLinkedServiceSelectedReleaseImageVerification(t *testing.T) {
+	const registryHost = "zot.test:5000"
+	linkedWithReleaseConfig := func(linkImage, selectedImage string) *appv1alpha1.App {
+		app := workerLinkedTo(linkImage)
+		app.Generation = 2
+		app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{
+			Generation: 2,
+			Image:      selectedImage,
+		}
+		return app
+	}
+
+	ownRepo := appIdentity(workerLinkedTo("")).Repo()
+	carrierGit := carrierApp("")
+	carrierImg := carrierApp("docker.io/library/nginx:1.27")
+
+	for name, tc := range map[string]struct {
+		carrier       *appv1alpha1.App
+		linkImage     string
+		selectedImage string
+		wantAllowed   bool
+	}{
+		"foreign external on image source": {
+			carrier: carrierImg, linkImage: "docker.io/library/nginx:1.27",
+			selectedImage: "traefik/whoami:v1.10", wantAllowed: false,
+		},
+		"foreign external on git source": {
+			carrier: carrierGit, linkImage: registryHost + "/" + appIdentity(carrierGit).Repo() + "@" + digestA,
+			selectedImage: "traefik/whoami:v1.10", wantAllowed: false,
+		},
+		"other tenant platform repo": {
+			carrier: carrierGit, linkImage: registryHost + "/" + appIdentity(carrierGit).Repo() + "@" + digestA,
+			selectedImage: registryHost + "/tea-other/secret@" + digestA, wantAllowed: false,
+		},
+		"unpinned own platform repo": {
+			carrier: carrierGit, linkImage: registryHost + "/" + appIdentity(carrierGit).Repo() + "@" + digestA,
+			selectedImage: registryHost + "/" + ownRepo + ":latest", wantAllowed: false,
+		},
+		"own copied digest rollback or restart": {
+			carrier: carrierGit, linkImage: registryHost + "/" + appIdentity(carrierGit).Repo() + "@" + digestB,
+			selectedImage: registryHost + "/" + ownRepo + "@" + digestA, wantAllowed: true,
+		},
+		"same external image repo tag rollback": {
+			carrier: carrierImg, linkImage: "docker.io/library/nginx:1.27",
+			selectedImage: "nginx:1.26", wantAllowed: true,
+		},
+		"same external image repo digest restart": {
+			carrier: carrierImg, linkImage: "docker.io/library/nginx:1.27",
+			selectedImage: "docker.io/library/nginx@" + digestA, wantAllowed: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := linkedWithReleaseConfig(tc.linkImage, tc.selectedImage)
+			r, cl, nn := buildSourceReconciler(t, app, tc.carrier)
+			r.Registry = registryHost
+			reconcileTwice(t, r, nn)
+
+			live := liveApp(t, cl, nn)
+			var dep appsv1.Deployment
+			err := cl.Get(context.Background(), nn, &dep)
+			if tc.wantAllowed {
+				if err != nil {
+					t.Fatalf("allowed selected release has no Deployment: %v (phase=%s conditions=%+v)", err, live.Status.Phase, live.Status.Conditions)
+				}
+				if got := dep.Spec.Template.Spec.Containers[0].Image; got != tc.selectedImage {
+					t.Fatalf("Deployment image = %q, want %q", got, tc.selectedImage)
+				}
+				return
+			}
+			if !apierrors.IsNotFound(err) {
+				t.Fatalf("refused selected release created a Deployment (err %v)", err)
+			}
+			if live.Status.Phase != appv1alpha1.PhaseFailed {
+				t.Fatalf("phase = %s, want Failed", live.Status.Phase)
+			}
+		})
+	}
+}
+
+// w36/m834 t002: adopting a build-source-linked release records its adopted
+// release snapshot (adoptedSpec), and an overlapping rolling write while that
+// release is still Deploying queues in status.pendingReleaseGeneration instead
+// of superseding the in-flight Deployment.
+func TestLinkedServiceRecordsAdoptedReleaseAndQueuesOverlappingDeploy(t *testing.T) {
+	const image = "docker.io/library/nginx:1.27"
+	carrier := carrierApp(image)
+	app := workerLinkedTo(image)
+	app.Generation = 1
+	app.Spec.StartCommand = "serve-v1"
+	app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}
+
+	r, cl, nn := buildSourceReconciler(t, app, carrier)
+	reconcileTwice(t, r, nn)
+
+	adopted := liveApp(t, cl, nn)
+	if adopted.Status.Phase != appv1alpha1.PhaseDeploying || adopted.Status.ReleaseGeneration != 1 {
+		t.Fatalf("adopted status = phase %s releaseGen %d, want Deploying gen 1", adopted.Status.Phase, adopted.Status.ReleaseGeneration)
+	}
+	var rec corev1.Secret
+	if err := cl.Get(context.Background(), types.NamespacedName{
+		Namespace: adopted.Namespace,
+		Name:      appv1alpha1.ReleaseRecordName(adopted.Name, 1),
+	}, &rec); err != nil {
+		t.Fatalf("recordAdoptedRelease did not write release record Secret: %v", err)
+	}
+	if len(rec.Data[appv1alpha1.ReleaseRecordAdoptedSpecKey]) == 0 {
+		t.Fatalf("release record Secret missing %s", appv1alpha1.ReleaseRecordAdoptedSpecKey)
+	}
+
+	// While generation 1 is still Deploying, a newer rolling write arrives.
+	adopted.Generation = 2
+	adopted.Spec.StartCommand = "serve-v2"
+	adopted.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "2"
+	if err := cl.Update(context.Background(), &adopted); err != nil {
+		t.Fatal(err)
+	}
+	reconcileTwice(t, r, nn)
+
+	pinned := liveApp(t, cl, nn)
+	if pinned.Status.ReleaseGeneration != 1 || pinned.Status.PendingReleaseGeneration != 2 {
+		t.Fatalf("overlapping write: releaseGen=%d pendingGen=%d, want 1 pinned with 2 pending",
+			pinned.Status.ReleaseGeneration, pinned.Status.PendingReleaseGeneration)
+	}
+	var dep appsv1.Deployment
+	if err := cl.Get(context.Background(), nn, &dep); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := strings.Join(dep.Spec.Template.Spec.Containers[0].Command, " "); !strings.Contains(cmd, "serve-v1") {
+		t.Fatalf("Deployment command = %q, want in-flight serve-v1 preserved under Wait", cmd)
+	}
+}
+
+// w36/m834 t002 + w22/m787: a build-source-linked deploy stamped before a
+// save-only update runs on its requested spec across pass 1 (adoption) and
+// pass 2 (PhaseDeploying), keeping the newer saved startCommand held until
+// the next deploy.
+func TestLinkedServiceRequestedReleaseSurvivesHeldSaveAcrossPasses(t *testing.T) {
+	const image = "docker.io/library/nginx:1.27"
+	carrier := carrierApp(image)
+	app := workerLinkedTo(image)
+	app.Generation = 1
+	app.Spec.StartCommand = "serve-v1"
+	app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}
+
+	scheme := wakeScheme()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(carrier, app).WithStatusSubresource(&appv1alpha1.App{}).
+		WithInterceptorFuncs(interceptor.Funcs{Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if dep, ok := obj.(*appsv1.Deployment); ok {
+				dep.Generation++
+			}
+			return c.Update(ctx, obj, opts...)
+		}}).Build()
+	r := wakeReconciler(cl, scheme)
+	nn := types.NamespacedName{Name: app.Name, Namespace: app.Namespace}
+	reconcileTwice(t, r, nn)
+	setDeploymentStatus(t, cl, nn, statusRolledOut)
+	reconcileTwice(t, r, nn)
+
+	live := liveApp(t, cl, nn)
+	if live.Status.Phase != appv1alpha1.PhaseRunning || live.Status.ActiveRevision != "rev-1" {
+		t.Fatalf("precondition: phase=%s activeRevision=%q", live.Status.Phase, live.Status.ActiveRevision)
+	}
+
+	// Deploy 2 was requested with "serve-v2", then a save-only update changed
+	// the saved spec to "serve-v3" (PendingSourceGeneration=3) before the
+	// operator adopted generation 2.
+	requestedSpec := live.Spec.DeepCopy()
+	requestedSpec.StartCommand = "serve-v2"
+	live.Generation = 3
+	live.Spec.StartCommand = "serve-v3"
+	live.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "2"
+	live.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] = "3"
+	if err := appv1alpha1.SetRequestedRelease(&live, 2, *requestedSpec); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Update(context.Background(), &live); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass 1 (adoption) rolls the Deployment to requested "serve-v2" without
+	// leaking held save "serve-v3" and stays Deploying while the new template
+	// rolls out.
+	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("pass 1 reconcile: %v", err)
+	}
+	mid1 := liveApp(t, cl, nn)
+	if mid1.Status.ReleaseGeneration != 2 || mid1.Status.Phase != appv1alpha1.PhaseDeploying {
+		t.Fatalf("after pass 1: phase=%s releaseGen=%d, want Deploying gen 2", mid1.Status.Phase, mid1.Status.ReleaseGeneration)
+	}
+	var dep appsv1.Deployment
+	if err := cl.Get(context.Background(), nn, &dep); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := strings.Join(dep.Spec.Template.Spec.Containers[0].Command, " "); !strings.Contains(cmd, "serve-v2") || strings.Contains(cmd, "serve-v3") {
+		t.Fatalf("pass 1 Deployment command = %q, want requested serve-v2 and not held save serve-v3", cmd)
+	}
+	// Pass 2 (in-flight PhaseDeploying): the adopted view must keep holding
+	// "serve-v2" and never leak "serve-v3".
+	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: nn}); err != nil {
+		t.Fatalf("pass 2 reconcile: %v", err)
+	}
+	mid2 := liveApp(t, cl, nn)
+	if mid2.Status.ReleaseGeneration != 2 || mid2.Status.Phase != appv1alpha1.PhaseDeploying {
+		t.Fatalf("after pass 2: phase=%s releaseGen=%d, want Deploying gen 2", mid2.Status.Phase, mid2.Status.ReleaseGeneration)
+	}
+	if err := cl.Get(context.Background(), nn, &dep); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := strings.Join(dep.Spec.Template.Spec.Containers[0].Command, " "); !strings.Contains(cmd, "serve-v2") || strings.Contains(cmd, "serve-v3") {
+		t.Fatalf("pass 2 Deployment command = %q, want requested serve-v2 and not held save serve-v3", cmd)
 	}
 }

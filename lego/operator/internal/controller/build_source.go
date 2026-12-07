@@ -135,6 +135,75 @@ func (r *AppReconciler) verifiedLinkedImage(ctx context.Context, app *appv1alpha
 	return linkedImage{ref: r.Registry + "/" + own + "@" + reference, copyFrom: repo, digest: reference}, nil
 }
 
+// checkLinkedSelectedImage gates spec.releaseConfig.image on a
+// build-source-linked App before reusableArtifactImage can dispatch it.
+func (r *AppReconciler) checkLinkedSelectedImage(ctx context.Context, app *appv1alpha1.App) (ctrl.Result, bool, error) {
+	ref := app.ActiveReleaseConfig()
+	if ref == nil || app.Spec.BuildSource == nil {
+		return ctrl.Result{}, false, nil
+	}
+	if err := r.verifyLinkedSelectedImage(ctx, app, ref.Image); err != nil {
+		res, failErr := r.fail(ctx, app, appv1alpha1.ReasonBuildFailedUserError, fmt.Errorf("build source %s: %w", app.Spec.BuildSource.Name, err))
+		if !apierrors.IsConflict(failErr) {
+			failErr = nil
+		}
+		return res, true, failErr
+	}
+	return ctrl.Result{}, false, nil
+}
+
+// verifyLinkedSelectedImage checks spec.releaseConfig.image on a
+// build-source-linked App before reusableArtifactImage can dispatch it.
+// Rollbacks and Restarts of platform builds run an already-copied digest in
+// the service's own repository; Rollbacks and Restarts of an image-backed
+// build source run an image from the linked carrier's image repository. Any
+// other platform repository, unpinned platform ref, or foreign external image
+// is refused.
+func (r *AppReconciler) verifyLinkedSelectedImage(ctx context.Context, app *appv1alpha1.App, selectedImage string) error {
+	if selectedImage == "" {
+		return fmt.Errorf("selected release image is empty")
+	}
+	repo, reference, platform := r.platformRepoReference(selectedImage)
+	if platform {
+		if repo == appIdentity(app).Repo() && registry.IsDigest(reference) {
+			return nil
+		}
+		return fmt.Errorf("image %s is not an approved digest in this service's repository", selectedImage)
+	}
+	carrier, err := r.linkedCarrier(ctx, app)
+	if err != nil {
+		return err
+	}
+	if carrier.Spec.Image == "" {
+		return fmt.Errorf("image %s is not allowed for a git-backed build source", selectedImage)
+	}
+	if selectedImage != carrier.Spec.Image && !sameExternalImageRepo(carrier.Spec.Image, selectedImage) {
+		return fmt.Errorf("image %s is not in the build source's image repository", selectedImage)
+	}
+	return nil
+}
+
+func sameExternalImageRepo(a, b string) bool {
+	hostA, repoA, okA := canonicalExternalImageRepo(a)
+	hostB, repoB, okB := canonicalExternalImageRepo(b)
+	return okA && okB && hostA == hostB && repoA == repoB
+}
+
+func canonicalExternalImageRepo(image string) (host, repo string, ok bool) {
+	host, repo, _, _, ok = parseExternalImageReference(image)
+	if !ok {
+		return "", "", false
+	}
+	host = strings.ToLower(host)
+	if host == "index.docker.io" {
+		host = dockerHubAPIHost
+		if !strings.Contains(repo, "/") {
+			repo = "library/" + repo
+		}
+	}
+	return host, repo, true
+}
+
 // copyLinkedBuild copies the carrier build into the service's repository. The
 // copy is also tagged, so registry retention (which reaps untagged manifests)
 // keeps it while the release has not served yet.

@@ -3263,7 +3263,11 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 	if s.Store != nil && tenantID != "" {
 		// The branch tip this create will build, resolved best-effort.
 		firstCommit := s.resolveDeployCommit(ctx, tenantID, req.Repo, a.Spec.Branch)
-		row, err := s.Store.CreateApp(ctx, store.App{
+		createCtx := ctx
+		if req.Repo != "" {
+			createCtx = store.WithDeployRuntime(ctx, core.EffectiveRuntime(a.Spec, a.Spec.Type))
+		}
+		row, err := s.Store.CreateApp(createCtx, store.App{
 			ID:               req.buildSource.rowID(),
 			DisplayName:      req.buildSource.displayName(),
 			ScopeProjectID:   req.buildSource.scope(),
@@ -3350,32 +3354,42 @@ func (s *Service) configureNewImageCompatibility(ctx context.Context, spec *appv
 	if runsContainerPolicy(source) && s.imageCompatibilityAdmits(ctx) {
 		spec.ContainerPolicy = appv1alpha1.ContainerPolicyRenderV1
 	}
-	if !followsImagePortRules(source) {
+	if !followsImagePortRules(source) || (source.Repo == "" && source.Image == "") || s.PrivateImagePortsDisabled {
 		return nil
 	}
-	if spec.Type == appv1alpha1.TypePrivateService && (source.Repo != "" || source.Image != "") && !s.PrivateImagePortsDisabled {
-		spec.PortMode = appv1alpha1.PortModeImageV1
-		if explicitPort {
-			spec.PortMode = appv1alpha1.PortModeImageConfiguredV1
-			if appv1alpha1.IsReservedImagePort(spec.Port) {
-				return fmt.Errorf("%w: private image port %d is reserved", core.ErrBadRequest, spec.Port)
-			}
-		}
+	mode, err := imagePortModeFor(spec.Type, spec.Port, explicitPort)
+	if err != nil {
+		return err
 	}
-	// A new Docker/image web service serves on its image's exposed port, as
-	// on Render (w4/m243): the operator resolves it from image metadata.
-	// Git-built and prebuilt images both qualify; a PORT env still wins at
-	// reconcile, and an explicit port selects the configured variant.
-	if spec.Type == appv1alpha1.TypeWebService && (source.Repo != "" || source.Image != "") && !s.PrivateImagePortsDisabled {
-		spec.PortMode = appv1alpha1.PortModeWebImageV1
-		if explicitPort {
-			spec.PortMode = appv1alpha1.PortModeWebImageConfiguredV1
-			if appv1alpha1.IsReservedImagePort(spec.Port) {
-				return fmt.Errorf("%w: web image port %d is reserved", core.ErrBadRequest, spec.Port)
-			}
-		}
+	if mode != "" {
+		spec.PortMode = mode
 	}
 	return nil
+}
+
+// imagePortModeFor selects the image-port mode for a web or private service
+// and refuses reserved explicit ports (ADR089, w4/m243, w36/m834).
+func imagePortModeFor(svcType string, port int32, explicitPort bool) (string, error) {
+	switch svcType {
+	case appv1alpha1.TypePrivateService:
+		if explicitPort {
+			if appv1alpha1.IsReservedImagePort(port) {
+				return "", fmt.Errorf("%w: private image port %d is reserved", core.ErrBadRequest, port)
+			}
+			return appv1alpha1.PortModeImageConfiguredV1, nil
+		}
+		return appv1alpha1.PortModeImageV1, nil
+	case appv1alpha1.TypeWebService:
+		if explicitPort {
+			if appv1alpha1.IsReservedImagePort(port) {
+				return "", fmt.Errorf("%w: web image port %d is reserved", core.ErrBadRequest, port)
+			}
+			return appv1alpha1.PortModeWebImageConfiguredV1, nil
+		}
+		return appv1alpha1.PortModeWebImageV1, nil
+	default:
+		return "", nil
+	}
 }
 
 // runsContainerPolicy is the one predicate for which services a widened
@@ -3394,6 +3408,33 @@ func runsContainerPolicy(spec appv1alpha1.AppSpec) bool {
 func followsImagePortRules(spec appv1alpha1.AppSpec) bool {
 	return spec.Type != appv1alpha1.TypeStaticSite &&
 		(spec.Image != "" || spec.Runtime == "docker" || spec.Builder == "dockerfile")
+}
+
+// reconcilePortMode transitions spec.PortMode (and spec.Port when clearing an
+// unconfigured image-discovered port) when a web or private service moves
+// between a native runtime and a Docker/image source (w36/m834 t005,
+// mirroring configureNewImageCompatibility's create-time rules).
+func reconcilePortMode(spec *appv1alpha1.AppSpec, source appv1alpha1.AppSpec, privateImagePortsDisabled bool) (port int32, mode string, changed bool, err error) {
+	if spec.Type != appv1alpha1.TypeWebService && spec.Type != appv1alpha1.TypePrivateService {
+		return spec.Port, spec.PortMode, false, nil
+	}
+	beforePort, beforeMode := spec.Port, spec.PortMode
+	if followsImagePortRules(source) && (source.Repo != "" || source.Image != "") && !privateImagePortsDisabled {
+		if !spec.HasImagePorts() {
+			explicit := spec.Port != 0 && spec.Port != appv1alpha1.DefaultPort
+			nextMode, err := imagePortModeFor(spec.Type, spec.Port, explicit)
+			if err != nil {
+				return spec.Port, spec.PortMode, false, err
+			}
+			spec.PortMode = nextMode
+		}
+	} else if !followsImagePortRules(source) && spec.HasImagePorts() {
+		spec.PortMode = ""
+		if !appv1alpha1.IsConfiguredPortMode(beforeMode) {
+			spec.Port = appv1alpha1.DefaultPort
+		}
+	}
+	return spec.Port, spec.PortMode, spec.Port != beforePort || spec.PortMode != beforeMode, nil
 }
 
 func (s *Service) imageCompatibilityAdmits(ctx context.Context) bool {
@@ -4887,7 +4928,7 @@ func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commi
 			// make the git host redeliver the push, re-bumping every matched App.
 			// The reconciler's superseded-row cancel is the backstop for the
 			// open row this row would have replaced.
-			if _, err := s.Store.CreateDeploy(store.WithAdoptedRelease(ctx, a), appID, store.TriggerNewCommit, a.Spec.Image, releaseGeneration, commit, "", false); err != nil {
+			if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(store.WithAdoptedRelease(ctx, a), core.EffectiveRuntime(a.Spec, a.Spec.Type)), appID, store.TriggerNewCommit, a.Spec.Image, releaseGeneration, commit, "", false); err != nil {
 				log.Printf("webhook: recording redeploy of %s: %v", a.Name, err)
 			}
 		}

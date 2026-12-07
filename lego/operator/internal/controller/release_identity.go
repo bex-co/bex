@@ -550,11 +550,11 @@ func releaseSourceFixed(app *appv1alpha1.App) bool {
 }
 
 // pinnableRelease reports whether the App's release is one a pin can carry
-// through: a source build, a saved prebuilt image or a selected release, whose
-// build and runtime come from its adopted spec and the pinned fingerprints
-// alone.
+// through: a source build, a saved prebuilt image, a build-source-linked
+// release, or a selected release, whose build and runtime come from its
+// adopted spec and the pinned fingerprints alone.
 func pinnableRelease(app *appv1alpha1.App) bool {
-	return pinnableSourceRelease(app) || savedImageRelease(app) || selectedRelease(app)
+	return pinnableSourceRelease(app) || savedImageRelease(app) || buildSourceRelease(app) || selectedRelease(app)
 }
 
 // selectedRelease reports that the App's adopted release is the one its
@@ -605,9 +605,10 @@ func prepareAppReleaseDecision(app *appv1alpha1.App, view *appv1alpha1.AppSpec) 
 	}
 	if survivorInFlight(held) {
 		app.Status.PendingReleaseGeneration = 0
-		// A saved-image survivor still rolling out keeps its pin (w4/635); one
-		// the canceled request replaced before it was adopted rolls again.
-		if savedImageRelease(held) && !releaseInFlight(held) {
+		// A saved-image or build-source survivor still rolling out keeps its pin
+		// (w4/635, w36/m834); one the canceled request replaced before it was
+		// adopted rolls again.
+		if (savedImageRelease(held) || buildSourceRelease(held)) && !releaseInFlight(held) {
 			return redispatchSurvivor(app)
 		}
 		return pinnedReleaseDecision(app)
@@ -849,7 +850,7 @@ func survivorInFlight(app *appv1alpha1.App) bool {
 		// view the saved spec would roll in its name, so the cancel ends it.
 		return survivor == app.Status.ReleaseGeneration && app.Status.ReleaseFingerprint != "" && selectedRelease(app)
 	}
-	if savedImageRelease(app) {
+	if savedImageRelease(app) || buildSourceRelease(app) {
 		return true
 	}
 	return survivor == app.Status.ReleaseGeneration && app.Status.ReleaseFingerprint != "" && pinnableSourceRelease(app)
@@ -859,6 +860,14 @@ func survivorInFlight(app *appv1alpha1.App) bool {
 // no selected (Rollback, Restart, deploy --image) release configuration.
 func savedImageRelease(app *appv1alpha1.App) bool {
 	return app.ActiveReleaseConfig() == nil && app.Spec.Image != "" && app.Spec.Repo == "" && !app.Spec.Suspended
+}
+
+// buildSourceRelease reports a release of a service linked to a build source:
+// no build of its own, and no selected (Rollback, Restart) release
+// configuration. A TypeBuildSource carrier uses Spec.Repo or Spec.Image rather
+// than Spec.BuildSource and is unaffected.
+func buildSourceRelease(app *appv1alpha1.App) bool {
+	return app.ActiveReleaseConfig() == nil && app.Spec.BuildSource != nil && app.Spec.Repo == "" && app.Spec.Image == "" && !app.Spec.Suspended
 }
 
 // redispatchSurvivor makes the cancel's surviving saved-image release the one in
@@ -934,7 +943,7 @@ func reusableArtifactImage(app *appv1alpha1.App, decision appReleaseDecision) (s
 	if decision.sourcePending && app.Status.Image != "" {
 		return app.Status.Image, true
 	}
-	if app.Spec.Image != "" {
+	if app.Spec.Image != "" && app.Spec.BuildSource == nil {
 		return app.Spec.Image, true
 	}
 	if app.Status.ArtifactImage != "" && !decision.artifactChanged {

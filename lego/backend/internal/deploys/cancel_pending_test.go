@@ -46,6 +46,13 @@ func TestCancelOfThePendingDeployLeavesTheOlderOneRunning(t *testing.T) {
 		a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "2"}
 		return a
 	}
+	buildSourceApp := func() *appv1alpha1.App {
+		a := sampleApp("web", "srv-1")
+		a.Spec.Image, a.Spec.Repo = "", ""
+		a.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "bds-1", Image: "docker.io/library/nginx:1.27"}
+		a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "2"}
+		return a
+	}
 	for name, tc := range map[string]struct {
 		app                    *appv1alpha1.App
 		olderTrigger, olderImg string
@@ -55,22 +62,30 @@ func TestCancelOfThePendingDeployLeavesTheOlderOneRunning(t *testing.T) {
 		wantCanceled, wantKept string
 		wantCommit             string
 	}{
-		"a duplicate deploy":                                  {repoApp(), store.TriggerCreate, "", store.TriggerAPI, false, false, "2", "1", "aaa"},
-		"a pushed commit":                                     {repoApp(), store.TriggerAPI, "", store.TriggerNewCommit, false, false, "2", "1", "aaa"},
-		"the older deploy itself":                             {repoApp(), store.TriggerCreate, "", store.TriggerAPI, true, false, "1", "", "bbb"},
-		"a configuration change":                              {repoApp(), store.TriggerCreate, "", store.TriggerConfigChange, false, false, "2", "", "bbb"},
-		"a blueprint sync":                                    {repoApp(), store.TriggerCreate, "", store.TriggerBlueprintSync, false, false, "2", "", "bbb"},
-		"a deploy behind a rollback":                          {repoApp(), store.TriggerRollback, "web@sha256:old", store.TriggerAPI, false, false, "2", "", "bbb"},
-		"an image-backed service":                             {imageApp(), store.TriggerCreate, "web:v1", store.TriggerAPI, false, false, "2", "1", ""},
-		"an image service's deploy behind an --image deploy":  {imageApp(), store.TriggerAPI, "web@sha256:pinned", store.TriggerAPI, false, false, "2", "", ""},
-		"a pushed commit behind an adopted rollback":          {repoApp(), store.TriggerRollback, "web@sha256:old", store.TriggerNewCommit, false, true, "2", "1", "bbb"},
-		"an image service's deploy behind an adopted --image": {imageApp(), store.TriggerAPI, "web@sha256:pinned", store.TriggerAPI, false, true, "2", "1", ""},
+		"a duplicate deploy":                                        {repoApp(), store.TriggerCreate, "", store.TriggerAPI, false, false, "2", "1", "aaa"},
+		"a pushed commit":                                           {repoApp(), store.TriggerAPI, "", store.TriggerNewCommit, false, false, "2", "1", "aaa"},
+		"the older deploy itself":                                   {repoApp(), store.TriggerCreate, "", store.TriggerAPI, true, false, "1", "", "bbb"},
+		"a configuration change":                                    {repoApp(), store.TriggerCreate, "", store.TriggerConfigChange, false, false, "2", "", "bbb"},
+		"a blueprint sync":                                          {repoApp(), store.TriggerCreate, "", store.TriggerBlueprintSync, false, false, "2", "", "bbb"},
+		"a deploy behind a rollback":                                {repoApp(), store.TriggerRollback, "web@sha256:old", store.TriggerAPI, false, false, "2", "", "bbb"},
+		"an image-backed service":                                   {imageApp(), store.TriggerCreate, "web:v1", store.TriggerAPI, false, false, "2", "1", ""},
+		"an image service's deploy behind an --image deploy":        {imageApp(), store.TriggerAPI, "web@sha256:pinned", store.TriggerAPI, false, false, "2", "", ""},
+		"a pushed commit behind an adopted rollback":                {repoApp(), store.TriggerRollback, "web@sha256:old", store.TriggerNewCommit, false, true, "2", "1", "bbb"},
+		"an image service's deploy behind an adopted --image":       {imageApp(), store.TriggerAPI, "web@sha256:pinned", store.TriggerAPI, false, true, "2", "1", ""},
+		"a build-source-linked service":                             {buildSourceApp(), store.TriggerCreate, "docker.io/library/nginx:1.27", store.TriggerAPI, false, false, "2", "1", ""},
+		"a build-source-linked service with empty row image":        {buildSourceApp(), store.TriggerCreate, "", store.TriggerNewCommit, false, false, "2", "1", ""},
+		"a build-source-linked deploy behind an unadopted rollback": {buildSourceApp(), store.TriggerRollback, "docker.io/library/nginx:1.26", store.TriggerAPI, false, false, "2", "", ""},
+		"a build-source-linked deploy behind an adopted rollback":   {buildSourceApp(), store.TriggerRollback, "docker.io/library/nginx:1.26", store.TriggerAPI, false, true, "2", "1", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ds := newFakeStore()
 			older, _ := ds.CreateDeploy(ctx, "srv-1", tc.olderTrigger, tc.olderImg, 1, store.CommitInfo{Hash: "aaa"}, "")
-			// Trigger records a saved-image service's image on every row (w8/m117).
-			pending, _ := ds.CreateDeploy(ctx, "srv-1", tc.pendingTrigger, tc.app.Spec.Image, 2, store.CommitInfo{Hash: "bbb"}, "")
+			// Trigger records a saved-image or build-source service's image on every row (w8/m117, w36/m834).
+			pendingImg := tc.app.Spec.Image
+			if tc.app.Spec.BuildSource != nil {
+				pendingImg = tc.app.Spec.BuildSource.Image
+			}
+			pending, _ := ds.CreateDeploy(ctx, "srv-1", tc.pendingTrigger, pendingImg, 2, store.CommitInfo{Hash: "bbb"}, "")
 			if !pending.OverlapPending {
 				t.Fatalf("precondition: the newer deploy waits in the pending slot, got %+v", pending)
 			}
