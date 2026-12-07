@@ -328,6 +328,36 @@ describe("CustomDomainsSection", () => {
     ).toBeDefined();
   });
 
+  // w22/051: https://*.example.com is an invalid browser URL; wildcard rows
+  // render as plain text while concrete hosts stay linked.
+  it("renders wildcard domains without an anchor tag while keeping concrete domains linked", () => {
+    const wildcardDomain: CustomDomainView = {
+      ...verifiedDomain,
+      name: "*.example.com",
+      dnsRecord: { type: "CNAME", name: "*", value: "web.onbex.co" },
+      challengeRecord: {
+        type: "CNAME",
+        name: "_acme-challenge",
+        value: "web.verify.onbex.co",
+      },
+    };
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([wildcardDomain, verifiedDomain]),
+    );
+    render(<CustomDomainsSection serviceId="web" />);
+
+    expect(screen.getByText("*.example.com")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /\*\.example\.com/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("*.example.com").closest("a")).toBeNull();
+
+    const concreteLink = screen.getByRole("link", {
+      name: /www\.example\.com/,
+    });
+    expect(concreteLink).toHaveAttribute("href", "https://www.example.com");
+  });
+
   it("shows exactly one traffic record for an unverified domain — no TXT step", () => {
     mockUseCustomDomains.mockReturnValue(domainsResult([pendingDomain]));
     render(<CustomDomainsSection serviceId="web" />);

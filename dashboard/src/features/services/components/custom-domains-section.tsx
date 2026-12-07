@@ -257,18 +257,28 @@ function CustomDomainRow({
     <>
       <TableRow>
         <TableCell className="font-medium max-lg:min-w-0 max-lg:grow max-lg:basis-[calc(100%-6rem)] max-lg:pb-0">
-          <a
-            href={`https://${domain.name}`}
-            target="_blank"
-            rel="noreferrer"
-            title={domain.name}
-            className="inline-flex max-w-full items-center gap-1 hover:underline"
-          >
-            {/* One line, ellipsized: wrapped at its hyphen ("www.eden-" /
-                "cms.com") the name read as two hosts. */}
-            <span className="min-w-0 truncate">{domain.name}</span>
-            <ExternalLink className="text-muted-foreground size-3 shrink-0" />
-          </a>
+          {domain.name.startsWith("*.") ? (
+            <span
+              title={domain.name}
+              className="inline-flex max-w-full items-center"
+            >
+              {/* Wildcard domains have no clickable browser URL (https://*.example.com is invalid). */}
+              <span className="min-w-0 truncate">{domain.name}</span>
+            </span>
+          ) : (
+            <a
+              href={`https://${domain.name}`}
+              target="_blank"
+              rel="noreferrer"
+              title={domain.name}
+              className="inline-flex max-w-full items-center gap-1 hover:underline"
+            >
+              {/* One line, ellipsized: wrapped at its hyphen ("www.eden-" /
+                  "cms.com") the name read as two hosts. */}
+              <span className="min-w-0 truncate">{domain.name}</span>
+              <ExternalLink className="text-muted-foreground size-3 shrink-0" />
+            </a>
+          )}
           {domain.redirectForName && (
             <p className="text-muted-foreground text-xs font-normal">
               {t("services.domainRedirectsTo", {
