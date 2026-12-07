@@ -541,7 +541,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `ownerLogStreamEligability` | query | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `savedSearch` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
 | `savedSearches` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
-| `ServerVerifiedDomains` | query | partial | ADR018 § Logs: Request / HTTP logs + structured filters: bex filters request logs by `host` (`w4/538`) and derives verified domains via `logLabelValues(label: "host")`, while hinting those verified domains in the Log Explorer's Request host filter is owned by `w3-routine/201` |
+| `ServerVerifiedDomains` | query | matched | ADR018 § Logs: Request / HTTP logs + structured filters (`w4/538`, `w3-routine/201`: `logLabelValues(label: "host")` feeds the Log Explorer's Request host placeholder) |
 | `updateLogStream` | mutation | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `updateOtelIntegration` | mutation | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
 | `updateSavedSearch` | mutation | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |

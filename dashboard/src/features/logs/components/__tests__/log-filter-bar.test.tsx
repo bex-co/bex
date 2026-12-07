@@ -25,17 +25,27 @@ beforeAll(() => {
 });
 
 // The dropdowns discover values over Apollo — stub the hook.
-const discovered = vi.fn((_label: string) => [] as string[]);
+const discovered = vi.fn(
+  (_label: string, _options?: { skip?: boolean }) => [] as string[],
+);
 // Whether discovery ANSWERED. Default false = the store is unavailable, which
 // is the state the pre-existing cases were written against (fallbacks shown).
 let discoveryResolved = false;
 const resolvedDiscovery = () => discoveryResolved;
 vi.mock("../../hooks/use-log-label-values", () => ({
-  useLogLabelDiscovery: (_resource: string, label: string) => ({
-    values: discovered(label),
+  useLogLabelDiscovery: (
+    _resource: string,
+    label: string,
+    options?: { skip?: boolean },
+  ) => ({
+    values: options?.skip ? [] : discovered(label, options),
     resolved: resolvedDiscovery(),
   }),
-  useLogLabelValues: (_resource: string, label: string) => discovered(label),
+  useLogLabelValues: (
+    _resource: string,
+    label: string,
+    options?: { skip?: boolean },
+  ) => (options?.skip ? [] : discovered(label, options)),
 }));
 
 // The locked Request logs tooltip links to the plan page (w3/122); render the
@@ -473,5 +483,68 @@ describe("LogFilterBar Filters panel", () => {
     expect(
       screen.getByRole("button", { name: "Clear filters" }),
     ).toBeDisabled();
+  });
+});
+
+// w3-routine/201: Render's `ServerVerifiedDomains` hints the web service's own
+// verified domains in the Request host filter instead of a generic placeholder.
+describe("LogFilterBar Request host placeholder (w3-routine/201)", () => {
+  it("falls back to the generic placeholder when no verified domains are available", async () => {
+    const user = userEvent.setup();
+    renderBar();
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByLabelText("Request host")).toHaveAttribute(
+      "placeholder",
+      "Filter by host",
+    );
+  });
+
+  it("shows a single verified domain as the placeholder", async () => {
+    const user = userEvent.setup();
+    discovered.mockImplementation((label: string) =>
+      label === "host" ? ["web.onbex.co"] : [],
+    );
+    renderBar();
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByLabelText("Request host")).toHaveAttribute(
+      "placeholder",
+      "web.onbex.co",
+    );
+  });
+
+  it("joins two verified domains with a comma and ignores blank/duplicate entries", async () => {
+    const user = userEvent.setup();
+    discovered.mockImplementation((label: string) =>
+      label === "host"
+        ? ["", "web.onbex.co", "web.onbex.co", "api.example.com"]
+        : [],
+    );
+    renderBar();
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByLabelText("Request host")).toHaveAttribute(
+      "placeholder",
+      "web.onbex.co, api.example.com",
+    );
+  });
+
+  it("shows the first two verified domains followed by ', ...' when more than two exist", async () => {
+    const user = userEvent.setup();
+    discovered.mockImplementation((label: string) =>
+      label === "host"
+        ? ["web.onbex.co", "api.example.com", "www.example.com"]
+        : [],
+    );
+    renderBar();
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByLabelText("Request host")).toHaveAttribute(
+      "placeholder",
+      "web.onbex.co, api.example.com, ...",
+    );
+  });
+
+  it("skips host discovery for services that do not serve public requests", () => {
+    discovered.mockClear();
+    renderBar({ servesRequests: false });
+    expect(discovered).not.toHaveBeenCalledWith("host", expect.anything());
   });
 });

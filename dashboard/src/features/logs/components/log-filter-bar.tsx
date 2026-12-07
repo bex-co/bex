@@ -47,11 +47,13 @@ import { DEFAULT_LOG_RANGE, type LogRange } from "../lib/log-range";
 import { LogRangeSelect } from "./log-range-select";
 import {
   useLogLabelDiscovery,
+  useLogLabelValues,
   type LogLabelDiscovery,
 } from "../hooks/use-log-label-values";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
 import {
   APP_LOG_LEVELS,
+  LOG_LABEL_HOST,
   LOG_LABEL_INSTANCE,
   LOG_LABEL_LEVEL,
   LOG_LABEL_METHOD,
@@ -121,6 +123,26 @@ function mergeOptions(
   if (discovery.resolved && discovery.values.length === 0) return [];
   const extra = discovery.values.filter((v) => !fallback.includes(v)).sort();
   return [...fallback, ...extra];
+}
+
+// Render's `ServerVerifiedDomains` / `formatLabelValue` hint (w3-routine/201):
+// show the web service's verified domains in the Request host placeholder —
+// first domain, first two joined by ", ", or first two plus ", ..." when more
+// than two — falling back to the generic placeholder when none are available.
+function formatHostPlaceholder(
+  hosts: readonly string[],
+  fallback: string,
+): string {
+  const unique: string[] = [];
+  for (const host of hosts) {
+    const trimmed = host.trim();
+    if (trimmed !== "" && !unique.includes(trimmed)) {
+      unique.push(trimmed);
+    }
+  }
+  if (unique.length === 0) return fallback;
+  if (unique.length <= 2) return unique.join(", ");
+  return `${unique[0]}, ${unique[1]}, ...`;
 }
 
 interface LogFilterBarProps {
@@ -194,6 +216,13 @@ export function LogFilterBar({
   const instances = mergeOptions(
     [],
     useLogLabelDiscovery(resource, LOG_LABEL_INSTANCE),
+  );
+  const hosts = useLogLabelValues(resource, LOG_LABEL_HOST, {
+    skip: !servesRequests,
+  });
+  const hostPlaceholder = formatHostPlaceholder(
+    hosts,
+    t("logs.hostPlaceholder"),
   );
 
   const rangeBound = useLogRetentionBound(resource);
@@ -287,7 +316,7 @@ export function LogFilterBar({
             <Input
               value={filters.host}
               onChange={(e) => onChange({ host: e.target.value })}
-              placeholder={t("logs.hostPlaceholder")}
+              placeholder={hostPlaceholder}
               aria-label={t("logs.hostLabel")}
               className="h-8"
             />

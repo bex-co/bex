@@ -103,6 +103,7 @@ export const LOG_LABEL_LEVEL = "level";
 export const LOG_LABEL_INSTANCE = "instance";
 export const LOG_LABEL_METHOD = "method";
 export const LOG_LABEL_STATUS_CODE = "statusCode";
+export const LOG_LABEL_HOST = "host";
 
 // The Logs-tab filter state. Each structured filter is single-valued in the UI
 // ("" = no filter) and sent to bex-api as a single-element list — the same
