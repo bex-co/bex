@@ -179,7 +179,7 @@ func (s *Service) buildSourceGQLQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.listBuildSourcesPage(p.Context, gqlutil.Str(p.Args, "ownerId"), f, gqlutil.Str(p.Args, "cursor"), core.PageLimitOrDefault(gqlutil.Int(p.Args, "limit")))
+				return s.listBuildSourcesPage(p.Context, gqlutil.Str(p.Args, "ownerId"), f, gqlutil.Str(p.Args, "cursor"), gqlutil.ClampedLimit(p.Args))
 			},
 		},
 		"buildSource": gqlutil.IDVerb(buildSourceGQLType, s.GetBuildSource),
@@ -319,7 +319,7 @@ type listBuildSourcesArgs struct {
 	UpdatedBefore string   `json:"updatedBefore,omitempty" jsonschema:"RFC3339; only build sources updated before this time"`
 	UpdatedAfter  string   `json:"updatedAfter,omitempty" jsonschema:"RFC3339; only build sources updated after this time"`
 	Cursor        string   `json:"cursor,omitempty" jsonschema:"the cursor of the previous page's last build source"`
-	Limit         int      `json:"limit,omitempty" jsonschema:"page size, default 20, at most 100"`
+	Limit         *int     `json:"limit,omitempty" jsonschema:"page size, default 20, at most 100"`
 }
 
 type listBuildSourcesResult struct {
@@ -353,6 +353,9 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 		Name:        "list_build_sources",
 		Title:       "List build sources",
 		Description: "List the workspace's build sources: one build feeding the services linked to it, as on Render. bex extension over Render's MCP.",
+		InputSchema: mcputil.InputSchema[listBuildSourcesArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildSourcesArgs) (*mcp.CallToolResult, listBuildSourcesResult, error) {
 		f, err := parseBuildSourceFilter(in.Name, func(k string) string {
 			return map[string]string{"projectId": in.ProjectID, "createdBefore": in.CreatedBefore, "createdAfter": in.CreatedAfter,
@@ -361,7 +364,14 @@ func (s *Service) registerBuildSourceTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, listBuildSourcesResult{}, err
 		}
-		page, err := s.listBuildSourcesPage(ctx, in.OwnerID, f, in.Cursor, core.PageLimitOrDefault(in.Limit))
+		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
+		// (nil) keeps the default page, while an explicit 0 floors at one
+		// like REST's `?limit=0` and GraphQL's limit: 0.
+		limit := core.DefaultPageLimit
+		if in.Limit != nil {
+			limit = core.PageLimit(*in.Limit)
+		}
+		page, err := s.listBuildSourcesPage(ctx, in.OwnerID, f, in.Cursor, limit)
 		return nil, listBuildSourcesResult{BuildSources: toBuildSourceList(page)}, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
