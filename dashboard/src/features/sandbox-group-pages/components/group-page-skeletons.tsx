@@ -22,6 +22,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { SandboxGroupCredentialsPanelSkeleton } from "@/features/sandbox-groups/components/sandbox-group-skeletons";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
 import { DetailRowsFrame } from "./drawer-frames";
+import { SandboxGroupLimitRow } from "./group-limit-row";
 
 /**
  * The pending frames of a sandbox group's pages (w1/m658), each the ready
@@ -290,6 +291,10 @@ export function SandboxGroupSettingsSkeleton() {
               hint={t("sandboxGroupPages.nameHelp")}
             />
           </div>
+          {/* The limit's read-only row (w1/229), itself with no value. */}
+          <div className="border-b py-3">
+            <SandboxGroupLimitRow />
+          </div>
           <DetailRowsFrame
             rows={[
               { label: "sandboxGroups.fieldRegion" },
@@ -297,19 +302,6 @@ export function SandboxGroupSettingsSkeleton() {
               { label: "sandboxGroups.fieldDefault", tall: true },
             ]}
           />
-          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="flex flex-1 flex-col gap-1 text-sm">
-              <span className="relative w-fit">
-                <ReservedText>
-                  {t("sandboxGroups.fieldConcurrencyLimit")}
-                </ReservedText>
-              </span>
-              <Skeleton className="h-8 w-full rounded-md sm:max-w-40" />
-            </div>
-            <ReservedButton variant="default" size="sm">
-              {t("sandboxGroupPages.save")}
-            </ReservedButton>
-          </div>
         </CardContent>
       </Card>
       <SandboxGroupCredentialsPanelSkeleton />

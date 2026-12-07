@@ -990,7 +990,6 @@ const zh: Record<string, TranslationEntry> = {
     message: "{name} 现在是默认沙箱组",
     description: "Toast",
   },
-  "sandboxGroupPages.save": { message: "保存", description: "Button" },
   "sandboxGroupPages.nameHelp": {
     message: "沙箱组的唯一名称。",
     description:
@@ -1013,9 +1012,10 @@ const zh: Record<string, TranslationEntry> = {
     message: "已保存名称",
     description: "Toast after a sandbox group was renamed",
   },
-  "sandboxGroupPages.limitSaved": {
-    message: "已保存并发上限",
-    description: "Toast",
+  "sandboxGroupPages.limitHelp": {
+    message: "此组中可同时运行的沙箱数量上限。",
+    description:
+      "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "代理凭据",

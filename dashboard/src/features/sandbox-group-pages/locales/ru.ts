@@ -1133,7 +1133,6 @@ const ru: Record<string, TranslationEntry> = {
     message: "{name} теперь группа песочниц по умолчанию",
     description: "Toast",
   },
-  "sandboxGroupPages.save": { message: "Сохранить", description: "Button" },
   "sandboxGroupPages.nameHelp": {
     message: "Уникальное название вашей группы песочниц.",
     description:
@@ -1156,9 +1155,11 @@ const ru: Record<string, TranslationEntry> = {
     message: "Название сохранено",
     description: "Toast after a sandbox group was renamed",
   },
-  "sandboxGroupPages.limitSaved": {
-    message: "Лимит параллельных песочниц сохранён",
-    description: "Toast",
+  "sandboxGroupPages.limitHelp": {
+    message:
+      "Максимальное число песочниц, которые могут работать в этой группе одновременно.",
+    description:
+      "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "Исходящие учётные данные",

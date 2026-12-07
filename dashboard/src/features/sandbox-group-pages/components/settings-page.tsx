@@ -9,7 +9,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
-import { Input } from "@/common/components/ui/input";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { refusalReason } from "@/common/lib/graphql-error";
 import { regionLabel } from "@/common/lib/region-label";
@@ -18,34 +17,30 @@ import {
   DeleteSandboxGroupDocument,
   SandboxGroupsDocument,
   SetDefaultSandboxGroupDocument,
-  UpdateSandboxGroupLimitDocument,
 } from "@/graphql/definitions";
 import { SandboxGroupCredentialsPanel } from "@/features/sandbox-groups/components/sandbox-group-credentials-panel";
 import { useSandboxGroupDetail } from "@/features/sandbox-group-pages/lib/group-detail";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
+import { SandboxGroupLimitRow } from "./group-limit-row";
 import { SandboxGroupNameRow } from "./group-name-row";
 import { DetailRow } from "./parts";
 
 /**
  * A sandbox group's Settings page (w1/m658), as Render's holds the group's
  * settings and its delete: the group's name, edited in place as Render's is
- * (w1/m760), its region, concurrency limit and default flag, its brokered
- * credentials, and Delete sandbox group with Render's list of what goes with
- * it. A member who cannot change the group sees the name row's reason and the
- * other changes held.
+ * (w1/m760), then its concurrency limit, read-only as Render's is (w1/229),
+ * its region and default flag, its brokered credentials, and Delete sandbox
+ * group with Render's list of what goes with it. A member who cannot change
+ * the group sees the name row's reason and the other changes held.
  */
 export function SandboxGroupSettingsPage() {
   const { t } = useTranslations();
   const { group, refetch } = useSandboxGroupDetail();
   const navigate = useNavigate();
-  const [limit, setLimit] = useState(String(group.concurrencyLimit));
   const [confirming, setConfirming] = useState(false);
   const { denied } = useCapabilityGate("canCreate");
   // errorPolicy "all": a refusal resolves as { error } for its toast, where
   // the default would reject the call.
-  const [saveLimit, saving] = useMutation(UpdateSandboxGroupLimitDocument, {
-    errorPolicy: "all",
-  });
   const [makeDefault, defaulting] = useMutation(
     SetDefaultSandboxGroupDocument,
     {
@@ -57,28 +52,6 @@ export function SandboxGroupSettingsPage() {
     errorPolicy: "all",
     refetchQueries: [SandboxGroupsDocument],
   });
-  const parsed = Number(limit);
-  const limitValid = Number.isInteger(parsed) && parsed >= 1;
-
-  const onSaveLimit = async () => {
-    const { data, error } = await saveLimit({
-      variables: {
-        id: group.id,
-        ownerId: group.ownerId,
-        concurrencyLimit: parsed,
-      },
-    });
-    if (error) {
-      toast.error(refusalReason(error));
-      return;
-    }
-    // The API answers the limit the group is held to, which the workspace's
-    // per-group number caps (100 on Hobby, w22/039); show that, not the typed one.
-    const effective = data?.updateSandboxGroup?.concurrencyLimit;
-    if (effective != null) setLimit(String(effective));
-    toast.success(t("sandboxGroupPages.limitSaved"));
-    refetch();
-  };
 
   const onMakeDefault = async () => {
     const { error } = await makeDefault({
@@ -128,6 +101,9 @@ export function SandboxGroupSettingsPage() {
               name={group.name}
             />
           </div>
+          <div className="border-b py-3">
+            <SandboxGroupLimitRow limit={group.concurrencyLimit} />
+          </div>
           <dl className="divide-y">
             <DetailRow label={t("sandboxGroups.fieldRegion")}>
               {regionLabel(group.region, t)}
@@ -150,37 +126,6 @@ export function SandboxGroupSettingsPage() {
               </span>
             </DetailRow>
           </dl>
-          <form
-            className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (limitValid && !denied) void onSaveLimit();
-            }}
-          >
-            <label className="flex flex-1 flex-col gap-1 text-sm">
-              {t("sandboxGroups.fieldConcurrencyLimit")}
-              <Input
-                type="number"
-                min={1}
-                value={limit}
-                disabled={denied}
-                onChange={(e) => setLimit(e.target.value)}
-                className="h-8 sm:max-w-40"
-              />
-            </label>
-            <Button
-              type="submit"
-              size="sm"
-              disabled={
-                denied ||
-                !limitValid ||
-                saving.loading ||
-                parsed === group.concurrencyLimit
-              }
-            >
-              {t("sandboxGroupPages.save")}
-            </Button>
-          </form>
         </CardContent>
       </Card>
 

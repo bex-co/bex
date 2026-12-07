@@ -1053,7 +1053,6 @@ const de: Record<string, TranslationEntry> = {
     message: "{name} ist jetzt die Standard-Sandbox-Gruppe",
     description: "Toast",
   },
-  "sandboxGroupPages.save": { message: "Speichern", description: "Button" },
   "sandboxGroupPages.nameHelp": {
     message: "Ein eindeutiger Name für deine Sandbox-Gruppe.",
     description:
@@ -1076,9 +1075,11 @@ const de: Record<string, TranslationEntry> = {
     message: "Name gespeichert",
     description: "Toast after a sandbox group was renamed",
   },
-  "sandboxGroupPages.limitSaved": {
-    message: "Parallelitätslimit gespeichert",
-    description: "Toast",
+  "sandboxGroupPages.limitHelp": {
+    message:
+      "Die maximale Anzahl an Sandboxes, die in dieser Gruppe gleichzeitig laufen können.",
+    description:
+      "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "Vermittelte Zugangsdaten",

@@ -8,7 +8,6 @@ import { apolloCacheConfig } from "@/common/apollo/cache";
 import {
   SandboxGroupDocument,
   SandboxGroupsDocument,
-  UpdateSandboxGroupLimitDocument,
   UpdateSandboxGroupNameDocument,
 } from "@/graphql/definitions";
 import {
@@ -293,62 +292,44 @@ describe("SandboxGroupSettingsPage: the name row (w1/m760)", () => {
       screen.getByText("Your role can view this workspace but not change it."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Make default" })).toBeDisabled();
-    expect(screen.getByRole("spinbutton")).toBeDisabled();
+    // The limit reads as it does for everyone.
+    expect(
+      screen.getByRole("textbox", { name: "Concurrency limit" }),
+    ).toHaveValue("20");
+  });
+});
+
+describe("SandboxGroupSettingsPage: the concurrency limit (w1/229)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    gate.denied = false;
+    gate.reason = undefined;
   });
 
-  it("shows the limit the API answered when it caps the one typed", async () => {
-    // w22/039: a Hobby group is held to Render's 100 per group, so a 500
-    // saves as 100 and the field says so.
-    const user = userEvent.setup();
-    setup([
-      {
-        request: {
-          query: UpdateSandboxGroupLimitDocument,
-          variables: { id: GROUP.id, ownerId: "tea-a", concurrencyLimit: 500 },
-        },
-        result: {
-          data: {
-            updateSandboxGroup: {
-              __typename: "SandboxGroup",
-              id: GROUP.id,
-              concurrencyLimit: 100,
-            },
-          },
-        },
-      },
-    ]);
-    const limit = await screen.findByRole("spinbutton");
-    await user.clear(limit);
-    await user.type(limit, "500");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(toasts.success).toHaveBeenCalledWith(
-        "Saved the concurrency limit",
-      ),
+  it("shows the limit as Render's read-only row, with its help, right under the name", async () => {
+    setup([]);
+    const limit = await screen.findByRole("textbox", {
+      name: "Concurrency limit",
+    });
+    expect(limit).toHaveValue("20");
+    expect(limit).toHaveAttribute("readonly");
+    // Read-only, not disabled: it can be focused and its value selected.
+    expect(limit).toBeEnabled();
+    expect(limit).toHaveAccessibleDescription(
+      "The maximum number of sandboxes that can run at the same time in this group.",
     );
-    expect(limit).toHaveValue(100);
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  });
-
-  it("shows a refused limit as a toast", async () => {
-    const user = userEvent.setup();
-    setup([
-      {
-        request: {
-          query: UpdateSandboxGroupLimitDocument,
-          variables: { id: GROUP.id, ownerId: "tea-a", concurrencyLimit: 5 },
-        },
-        result: {
-          errors: [{ message: "forbidden", extensions: { code: "FORBIDDEN" } }],
-        },
-      },
-    ]);
-    const limit = await screen.findByRole("spinbutton");
-    await user.clear(limit);
-    await user.type(limit, "5");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("Forbidden"));
+    // Render's order: the name row, then the limit.
+    const name = screen.getByRole("textbox", { name: "Name" });
+    const rows = [name, limit, screen.getByText("Region")];
+    for (let k = 1; k < rows.length; k++) {
+      expect(
+        rows[k - 1].compareDocumentPosition(rows[k]) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
   });
 });

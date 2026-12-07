@@ -275,21 +275,6 @@ query ResourceTypeBySandboxSnapshotId($id: String!, $ownerId: String) {
   }
 }
 
-mutation UpdateSandboxGroupLimit(
-  $id: String!
-  $concurrencyLimit: Int!
-  $ownerId: String
-) {
-  updateSandboxGroup(
-    id: $id
-    concurrencyLimit: $concurrencyLimit
-    ownerId: $ownerId
-  ) {
-    id
-    concurrencyLimit
-  }
-}
-
 # Render's updateSandboxGroupName (w1/m760): the Settings page's rename, with
 # the workspace bex-api scopes every group verb by.
 mutation UpdateSandboxGroupName(

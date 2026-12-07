@@ -1002,7 +1002,6 @@ const ko: Record<string, TranslationEntry> = {
     message: "이제 {name}이(가) 기본 샌드박스 그룹입니다",
     description: "Toast",
   },
-  "sandboxGroupPages.save": { message: "저장", description: "Button" },
   "sandboxGroupPages.nameHelp": {
     message: "샌드박스 그룹의 고유한 이름입니다.",
     description:
@@ -1025,9 +1024,10 @@ const ko: Record<string, TranslationEntry> = {
     message: "이름을 저장했습니다",
     description: "Toast after a sandbox group was renamed",
   },
-  "sandboxGroupPages.limitSaved": {
-    message: "동시 실행 한도를 저장했습니다",
-    description: "Toast",
+  "sandboxGroupPages.limitHelp": {
+    message: "이 그룹에서 동시에 실행할 수 있는 샌드박스의 최대 개수입니다.",
+    description:
+      "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "브로커 자격 증명",

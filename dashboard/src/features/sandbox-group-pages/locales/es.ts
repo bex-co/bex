@@ -1092,7 +1092,6 @@ const es: Record<string, TranslationEntry> = {
     message: "{name} es ahora el grupo de sandbox predeterminado",
     description: "Toast",
   },
-  "sandboxGroupPages.save": { message: "Guardar", description: "Button" },
   "sandboxGroupPages.nameHelp": {
     message: "Un nombre único para tu grupo de sandbox.",
     description:
@@ -1115,9 +1114,11 @@ const es: Record<string, TranslationEntry> = {
     message: "Nombre guardado",
     description: "Toast after a sandbox group was renamed",
   },
-  "sandboxGroupPages.limitSaved": {
-    message: "Límite de concurrencia guardado",
-    description: "Toast",
+  "sandboxGroupPages.limitHelp": {
+    message:
+      "El número máximo de sandboxes que pueden ejecutarse al mismo tiempo en este grupo.",
+    description:
+      "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "Credenciales intermediadas",

@@ -1021,7 +1021,6 @@ const ja: Record<string, TranslationEntry> = {
     message: "{name} がデフォルトのサンドボックスグループになりました",
     description: "Toast",
   },
-  "sandboxGroupPages.save": { message: "保存", description: "Button" },
   "sandboxGroupPages.nameHelp": {
     message: "サンドボックスグループの一意の名前です。",
     description:
@@ -1044,9 +1043,10 @@ const ja: Record<string, TranslationEntry> = {
     message: "名前を保存しました",
     description: "Toast after a sandbox group was renamed",
   },
-  "sandboxGroupPages.limitSaved": {
-    message: "同時実行数の上限を保存しました",
-    description: "Toast",
+  "sandboxGroupPages.limitHelp": {
+    message: "このグループで同時に実行できるサンドボックスの最大数です。",
+    description:
+      "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "アウトバウンド認証情報",

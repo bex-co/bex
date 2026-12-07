@@ -1045,7 +1045,6 @@ const en: Record<string, TranslationEntry> = {
     message: "{name} is now the default sandbox group",
     description: "Toast",
   },
-  "sandboxGroupPages.save": { message: "Save", description: "Button" },
   "sandboxGroupPages.nameHelp": {
     message: "A unique name for your sandbox group.",
     description:
@@ -1068,9 +1067,11 @@ const en: Record<string, TranslationEntry> = {
     message: "Saved the name",
     description: "Toast after a sandbox group was renamed",
   },
-  "sandboxGroupPages.limitSaved": {
-    message: "Saved the concurrency limit",
-    description: "Toast",
+  "sandboxGroupPages.limitHelp": {
+    message:
+      "The maximum number of sandboxes that can run at the same time in this group.",
+    description:
+      "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "Brokered credentials",
