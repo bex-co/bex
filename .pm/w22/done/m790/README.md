@@ -1,6 +1,6 @@
 # w22 · m790 — A sandbox exec costs its sandbox at most half of today's CPU: one static helper runs the command, and the shell wrapper stays for pods without it
 
-**Worker:** worker22 **Goal:** a command run through the exec API costs its sandbox at most half of the CPU it costs today, before the command's own work: 40 ms or less on a throwaway gVisor node (77–84 ms today) and 0.084 s or less on production (0.168 s in rate leg run 47569980105). Today bex's exec wrapper (`homeExecScript`, `lego/backend/internal/sandbox/exec.go`) starts about 14 processes for one command, so a `1c-2g` sandbox runs about 355 short commands a minute and the user pays for the wrapper's CPU (ADR104 D7 § What one command costs the sandbox, D8). **Status:** todo (t001–t005 done; production pin `3709f51a9c45` carries `19c0022f40`, ready for t006–t010)
+**Worker:** worker22 **Goal:** a command run through the exec API costs its sandbox at most half of the CPU it costs today, before the command's own work: 40 ms or less on a throwaway gVisor node (77–84 ms today) and 0.084 s or less on production (0.168 s in rate leg run 47569980105). Today bex's exec wrapper (`homeExecScript`, `lego/backend/internal/sandbox/exec.go`) starts about 14 processes for one command, so a `1c-2g` sandbox runs about 355 short commands a minute and the user pays for the wrapper's CPU (ADR104 D7 § What one command costs the sandbox, D8). **Status:** done
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | [t003](done/t003.md) | Every new sandbox pod gets the helper beside OpenSandbox's execd, whatever its image — **DONE** | 2h | t002 |
 | [t004](done/t004.md) | The wrapper hands the command to the helper when the pod has it, and the wrapper tests run on both paths — **DONE** | 1h | t001, t002 |
 | [t005](done/t005.md) | Measured on a throwaway gVisor node: 40 ms or less an exec, and ADR104 D7 and D8 say what a command costs now — **DONE** | 1h | t003, t004 |
-| [t006](t006.md) | Production: the one-sandbox rate leg reads 0.084 s or less an exec | 30m | t005 |
-| [t007](t007.md) | Render parity | 30m | t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 45m | t007, t008 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t006](done/t006.md) | Production: the one-sandbox rate leg reads 0.084 s or less an exec — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007, t008 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, about 10h**.
 
@@ -53,7 +53,7 @@ The note's premise holds: `homeExecScript` (`exec.go:146`), `logCopyStart` (`exe
 
 ## Source + Goal linkage
 
-- **Source:** promoted from [w22/048](../done/048.md) (found by [w22/040](../done/040.md), 2026-12-05), with the measurements above. ADR104 D7 § What one command costs the sandbox and D8.
+- **Source:** promoted from [w22/048](../048.md) (found by [w22/040](../040.md), 2026-12-05), with the measurements above. ADR104 D7 § What one command costs the sandbox and D8.
 - **Goal linkage:** Render parity for sandboxes (ADR104, pillar 5). An exec's CPU is metered to the user (D8, m314), and a sandbox's command rate is bounded by it. Render documents 1,000 execs a minute per user ([render.com/docs/sandboxes-limits](https://render.com/docs/sandboxes-limits)) and no per-sandbox command throughput. Today a `1c-2g` sandbox reaches its CPU at about 355.
 - **Expected outcome:** about a quarter of today's CPU per command for every sandbox created after the change, with the prototype's 20–22 ms against 72–84 ms. That is about 1,000 or more short commands a minute on `1c-2g`, and a user pays about a quarter as much for the wrapper. A pod created earlier still gets about a fifth off through the shell trims.
 - **Why now:** w22/040 has just measured where the CPU goes, and the rate leg now prints `MEASURE execCpu` with `rate_exec_sandboxes` (`d31edf1536`), so the result is checkable on production. Agent templates that run many short commands, like Render's own, meet the CPU wall before Render's rate limit.
@@ -75,3 +75,20 @@ t001–t005 are done.
 - **路径与范围：** 原计划与 DoD 不变；对标 Render 文档 1,000 execs/min，通过减少单次 exec 包装器 CPU 开销使 `1c-2g` 沙箱可达到目标吞吐且降低用户计费开销。
 - **剩余条件：** 无人工闸门；已移回 `w22/m790/` 恢复待办。
 - **worker 下一步：** 按 `t006` 在生产环境跑 `sandbox-measure.yml` 的 `rate` leg（`rate_exec_sandboxes=1`），验证 `MEASURE execCpu <= 0.084 s`、全部 exec 退出 0 且无限流、沙箱内存在 `/opt/opensandbox/bex-exec`，随后完成 `t007`–`t010`。
+
+## Render parity (2026-12-07, t007)
+
+Verified on production (pin `3709f51a9c45`) in a disposable sandbox in `bex-canary` (created and terminated with 204; zero sandboxes left; temporary API key revoked; QA Kratos session logged out):
+
+- **Helper active:** `/opt/opensandbox/bex-exec` present and executable (1,843,362 bytes), command parent `PPID_COMM=bex-exec`, starting directory `/root`, shell `bash`.
+- **REST direct (`POST /v1/sandboxes/{id}/exec`) and connect token (`POST /v1/sandboxes/{id}/runs/stream/token` → redeem):** both streams with unterminated tails, exit 7, `kill -9 $$` (exit 137), and stdin-reading `cat` (immediate EOF, exit 0) matched byte-for-byte.
+- **Stop and execution history:** `POST /v1/sandboxes/{id}/execs/{execId}/stop` answered 204, the live stream received `exit_code: 143`, and REST `GET /v1/sandboxes/{id}/execs/{execId}` and GraphQL `sandboxExecution` / `sandboxExecutions` read `exitCode: 143` and `stoppedAt`.
+- **MCP (`sandbox_exec`, `list_sandbox_executions`) and CLI (`bex sandboxes exec` v0.9.0):** identical streams, unterminated tails, exit 7, exit 137, stdin EOF and execution records.
+- **Mid-command client disconnect:** client killed after receiving the pre-sleep line; 4 s later both post-disconnect stdout and stderr lines arrived in `GET /v1/logs?resource=<group>&sandbox=<sbx>` (`type=sandbox`, Logs tab backend), and the idle sweeper reconciled the registry and closed the execution record with `exitCode: 42`.
+- **Shell-path comparison:** no sandbox created before the change existed in `bex-canary`; every wrapper test runs identically on both `shell` and `helper` paths in Linux (`golang:1.26.11`). No drift found.
+
+## Done (2026-12-07, `/loopx w22`)
+
+- **Production measurement (t006):** [sandbox-measure run 47748989519](https://github.com/bex-co/bex/actions/runs/47748989519) (`leg=rate`, `rate_exec_sandboxes=1`, pin `3709f51a9c45`, carrying `19c0022f40`): 600 of 600 `true` execs completed exit 0 in 40 s (0 rate limited), using 39.133 pod CPU-seconds (0.98 core), **`MEASURE execCpu` `perExecCpuSeconds: 0.0652`** (down 61% from 0.168 s in run 47569980105, under the 0.084 s target; ~920 short commands/min per CPU; ~$0.0015 per 1,000 commands).
+- **Render parity, simplify, test coverage (t007–t009):** parity verified across REST, GraphQL, MCP, CLI and Logs API in `bex-canary`; simplify audit found no code changes worth diverging source from the pinned execd image; 6 compiled mutations of `cmd/bex-exec/main.go` each failed their helper-path tests in Linux (`golang:1.26.11`).
+- **Docs:** `docs/ADR104-sandbox-render-parity.md` D7 and D8 updated with production's 0.0652 s figure and sizing.
