@@ -365,8 +365,10 @@ func (r *AppReconciler) diskSnapshotJobSpec(app *appv1alpha1.App, labels map[str
 		}
 		// That node may be one of the App's dedicated serving pool (a large
 		// tier, w2/m250), whose taint would otherwise strand the snapshot
-		// beside a volume it can never reach.
-		execution.TolerateServingPool(&podSpec, tiers.Compute.ServingPool(app.Spec.Tier))
+		// beside a volume it can never reach. Use App.RunningTier() so a
+		// save-only compute plan change targeting another pool does not strand
+		// backup or restore Jobs Pending before the deploy moves the service.
+		execution.TolerateServingPool(&podSpec, tiers.Compute.ServingPool(app.RunningTier()))
 	}
 	podSpec.Containers = []corev1.Container{container}
 

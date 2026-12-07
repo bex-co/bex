@@ -30,6 +30,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -646,6 +648,36 @@ var _ = Describe("Persistent disk snapshots", func() {
 		// it attached, so a running service's snapshot pod must sit there.
 		Expect(pod.Affinity).NotTo(BeNil())
 		Expect(pod.Affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution).To(HaveLen(1))
+	})
+
+	It("schedules backup CronJob and restore Job on Status.ServedTier serving pool across save-only plan changes", func() {
+		reconciler, app := newSnapshotApp("snap-save-only-pool")
+		defer func() { Expect(k8sClient.Delete(ctx, app)).To(Succeed()) }()
+
+		// Running on pro-plus (xl pool) with a save-only Spec.Tier change to pro (default pool).
+		app.Spec.Tier = "pro"
+		app.Spec.Disk.RestoreSnapshot = "tea-snap/snap-save-only-pool/2026-12-06T020000Z.tar.gz.age"
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		app.Status.ServedTier = "pro-plus"
+		Expect(k8sClient.Status().Update(ctx, app)).To(Succeed())
+
+		Expect(reconciler.reconcileDiskBackup(ctx, app)).To(Succeed())
+		cron, err := getCronJob(app)
+		Expect(err).NotTo(HaveOccurred())
+		wantTol := []corev1.Toleration{{
+			Key:      execution.ServingPoolKey,
+			Operator: corev1.TolerationOpEqual,
+			Value:    tiers.Compute.ServingPool("pro-plus"),
+			Effect:   corev1.TaintEffectNoSchedule,
+		}}
+		Expect(cron.Spec.JobTemplate.Spec.Template.Spec.Tolerations).To(Equal(wantTol))
+
+		restoring, err := reconciler.reconcileDiskRestore(ctx, app)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restoring).To(BeTrue())
+		job := &batchv1.Job{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: diskRestoreName(app.Name)}, job)).To(Succeed())
+		Expect(job.Spec.Template.Spec.Tolerations).To(Equal(wantTol))
 	})
 
 	It("takes no snapshot at all when the store is not configured", func() {

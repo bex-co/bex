@@ -117,6 +117,46 @@ func TestDiskSnapshotToleratesTheAppServingPool(t *testing.T) {
 			}
 		}
 	}
+
+	// w35/m825 t003: save-only plan changes leave the PVC on the currently
+	// running serving pool (Status.ServedTier), so backup and restore Jobs
+	// must tolerate App.RunningTier()'s pool rather than the undeployed
+	// Spec.Tier, and fall back to Spec.Tier when Status.ServedTier is empty.
+	for _, tc := range []struct {
+		name       string
+		servedTier string
+		specTier   string
+		wantPool   string
+	}{
+		{"dedicated running with save-only default pool", "pro-plus", "pro", wantServingPool["pro-plus"]},
+		{"default running with save-only dedicated pool", "pro", "pro-plus", ""},
+		{"dedicated xl running with save-only xxl pool", "pro-plus", "pro-ultra", wantServingPool["pro-plus"]},
+		{"dedicated xxl running with save-only xl pool", "pro-ultra", "pro-plus", wantServingPool["pro-ultra"]},
+		{"empty servedTier falls back to Spec.Tier", "", "pro-plus", wantServingPool["pro-plus"]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := projectionApp(func(a *appv1alpha1.App) {
+				a.Spec.Tier = tc.specTier
+				a.Status.ServedTier = tc.servedTier
+			})
+			r := &AppReconciler{}
+			for _, command := range []string{"backup", "restore", "purge"} {
+				spec := r.diskSnapshotJobSpec(app, nil, command, nil).Template.Spec
+				var want []corev1.Toleration
+				if tc.wantPool != "" && command != "purge" {
+					want = []corev1.Toleration{{
+						Key:      execution.ServingPoolKey,
+						Operator: corev1.TolerationOpEqual,
+						Value:    tc.wantPool,
+						Effect:   corev1.TaintEffectNoSchedule,
+					}}
+				}
+				if !equality.Semantic.DeepEqual(spec.Tolerations, want) {
+					t.Errorf("%s (%s): tolerations = %v, want %v", tc.name, command, spec.Tolerations, want)
+				}
+			}
+		})
+	}
 }
 
 // A plan change in either direction re-projects the placement: moving down to
