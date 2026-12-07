@@ -20,19 +20,22 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// defaultCredentialRequeue paces the wait for a rotation's source Secrets.
+// defaultCredentialRequeue paces the fallback poll while waiting for a
+// rotation's source Secrets or for CNPG to finish reconciling the new role.
 const defaultCredentialRequeue = 10 * time.Second
 
 // reconcileDefaultConnectionSecret projects a non-owner default credential
@@ -43,10 +46,16 @@ const defaultCredentialRequeue = 10 * time.Second
 //
 // It returns the Secret current for the default credential, or "" while a
 // source Secret does not exist yet (CNPG has not generated "-app", or
-// bex-api's user Secret is still being written); the caller then keeps the
-// previous status.secretName rather than falling back to the owner, whose
-// login may already be retired.
-func (r *DatabaseReconciler) reconcileDefaultConnectionSecret(ctx context.Context, db *appv1alpha1.Database) (string, error) {
+// bex-api's user Secret is still being written) or while CNPG has not yet
+// reconciled spec.defaultUser and its password Secret into PostgreSQL. When it
+// returns "", DefaultConnectionSecretName is left untouched and the caller
+// keeps the previous status.secretName, so consumers never switch to a role
+// PostgreSQL cannot authenticate yet.
+func (r *DatabaseReconciler) reconcileDefaultConnectionSecret(
+	ctx context.Context,
+	db *appv1alpha1.Database,
+	cluster *unstructured.Unstructured,
+) (string, error) {
 	target := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 		Name: appv1alpha1.DefaultConnectionSecretName(db.Name), Namespace: db.Namespace,
 	}}
@@ -81,6 +90,9 @@ func (r *DatabaseReconciler) reconcileDefaultConnectionSecret(ctx context.Contex
 	if len(password) == 0 {
 		return "", fmt.Errorf("credential Secret %q lacks a password", userSecretName)
 	}
+	if !managedRoleReconciled(cluster, db.Spec.DefaultUser, userSecret.ResourceVersion) {
+		return "", nil
+	}
 	data, err := defaultConnectionData(source.Data, db.Spec.DefaultUser, string(password))
 	if err != nil {
 		return "", err
@@ -93,6 +105,32 @@ func (r *DatabaseReconciler) reconcileDefaultConnectionSecret(ctx context.Contex
 		return "", err
 	}
 	return target.Name, nil
+}
+
+// managedRoleReconciled reports whether CNPG has reconciled role into
+// PostgreSQL, including the current password Secret revision when one is known.
+// Checking both byStatus.reconciled and passwordStatus.<role>.resourceVersion
+// (CNPG api/v1 PasswordState.SecretResourceVersion) gates both brand-new roles
+// and re-issued names that were previously retired as NOLOGIN (which stay in
+// byStatus.reconciled with an empty or older passwordStatus.resourceVersion
+// until CNPG applies the new Secret).
+func managedRoleReconciled(cluster *unstructured.Unstructured, role, secretResourceVersion string) bool {
+	if cluster == nil {
+		return false
+	}
+	reconciled, found, err := unstructured.NestedStringSlice(
+		cluster.Object, "status", "managedRolesStatus", "byStatus", "reconciled",
+	)
+	if err != nil || !found || !slices.Contains(reconciled, role) {
+		return false
+	}
+	if secretResourceVersion == "" {
+		return true
+	}
+	recordedRV, found, err := unstructured.NestedString(
+		cluster.Object, "status", "managedRolesStatus", "passwordStatus", role, "resourceVersion",
+	)
+	return err == nil && found && recordedRV == secretResourceVersion
 }
 
 func (r *DatabaseReconciler) optionalSecret(ctx context.Context, namespace, name string) (*corev1.Secret, bool, error) {

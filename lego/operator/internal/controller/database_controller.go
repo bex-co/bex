@@ -1192,7 +1192,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonNetworkPolicyFailed, err)
 	}
 
-	connectionSecret, err := r.reconcileDefaultConnectionSecret(ctx, &db)
+	connectionSecret, err := r.reconcileDefaultConnectionSecret(ctx, &db, cluster)
 	if err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
 	}
@@ -1241,7 +1241,8 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	requeue := soonerRequeue(exportRequeue, diskRequeue, tlsRequeue, r.walArchiveStallRequeue(backups.enabled), replicas.requeue,
 		preloadRequeue(preloadHeld))
 	if connectionSecret == "" {
-		// Nothing watches Secrets: poll for the rotation's source Secrets.
+		// Nothing watches Secrets, and CNPG may still be reconciling the new
+		// default role: poll as a fallback alongside the Cluster watch.
 		requeue = soonerRequeue(requeue, defaultCredentialRequeue)
 	}
 	return r.reconcileDatabaseReadiness(ctx, &db, cluster, desiredInstances, replicas.ready, backups.enabled, backups.targetServerName, requeue)

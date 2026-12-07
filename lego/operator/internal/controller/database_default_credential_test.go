@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -126,9 +127,137 @@ func TestDatabaseIDFromSecretName(t *testing.T) {
 	}
 }
 
-// w5/m265: a rotation projects the default user's credentials into
-// "<id>-default-app" and status.secretName moves only once that Secret is
-// current; clearing the default removes it and returns to CNPG's Secret.
+func cnpgClusterWithManagedRoles(reconciled []string, passwordRVs map[string]string) *unstructured.Unstructured {
+	reconciledAny := make([]any, len(reconciled))
+	for i, role := range reconciled {
+		reconciledAny[i] = role
+	}
+	passwordStatus := make(map[string]any, len(passwordRVs))
+	for role, rv := range passwordRVs {
+		entry := map[string]any{"transactionID": int64(1)}
+		if rv != "" {
+			entry["resourceVersion"] = rv
+		}
+		passwordStatus[role] = entry
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{
+			"managedRolesStatus": map[string]any{
+				"byStatus": map[string]any{
+					"reconciled": reconciledAny,
+				},
+				"passwordStatus": passwordStatus,
+			},
+		},
+	}}
+}
+
+func TestManagedRoleReconciled(t *testing.T) {
+	if managedRoleReconciled(nil, "rotated", "10") {
+		t.Fatal("nil cluster must not report role reconciled")
+	}
+	if managedRoleReconciled(&unstructured.Unstructured{Object: map[string]any{}}, "rotated", "10") {
+		t.Fatal("empty cluster status must not report role reconciled")
+	}
+	// Present only in pending-reconciliation.
+	pending := &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{
+			"managedRolesStatus": map[string]any{
+				"byStatus": map[string]any{
+					"pending-reconciliation": []any{"rotated"},
+					"reconciled":             []any{"owner"},
+				},
+			},
+		},
+	}}
+	if managedRoleReconciled(pending, "rotated", "10") {
+		t.Fatal("pending role must not report reconciled")
+	}
+	// Reconciled list contains the role, but passwordStatus still holds a stale or empty RV
+	// (e.g. a retired NOLOGIN role re-issued with a new Secret before CNPG reconciles).
+	if managedRoleReconciled(cnpgClusterWithManagedRoles([]string{"rotated"}, map[string]string{"rotated": ""}), "rotated", "10") {
+		t.Fatal("empty passwordStatus.resourceVersion must not match non-empty Secret RV")
+	}
+	if managedRoleReconciled(cnpgClusterWithManagedRoles([]string{"rotated"}, map[string]string{"rotated": "9"}), "rotated", "10") {
+		t.Fatal("stale passwordStatus.resourceVersion must not match newer Secret RV")
+	}
+	if !managedRoleReconciled(cnpgClusterWithManagedRoles([]string{"rotated"}, map[string]string{"rotated": "10"}), "rotated", "10") {
+		t.Fatal("reconciled role with matching passwordStatus.resourceVersion must report reconciled")
+	}
+	if !managedRoleReconciled(cnpgClusterWithManagedRoles([]string{"rotated"}, nil), "rotated", "") {
+		t.Fatal("reconciled role with empty Secret RV must report reconciled")
+	}
+}
+
+func assertDefaultSecretMissing(t *testing.T, cl client.Client, ns, name string) {
+	t.Helper()
+	var got corev1.Secret
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, &got); !apierrors.IsNotFound(err) {
+		t.Fatalf("Secret %s/%s unexpectedly exists: err=%v", ns, name, err)
+	}
+}
+
+func assertDefaultSecretCreds(t *testing.T, cl client.Client, ns, name, wantUser, wantPass, wantURI string) {
+	t.Helper()
+	var got corev1.Secret
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.Data["username"]) != wantUser || string(got.Data["password"]) != wantPass {
+		t.Fatalf("Secret %s = user:%q pass:%q, want %q/%q", name, got.Data["username"], got.Data["password"], wantUser, wantPass)
+	}
+	if wantURI != "" && string(got.Data["uri"]) != wantURI {
+		t.Fatalf("Secret %s uri = %q, want %q", name, got.Data["uri"], wantURI)
+	}
+}
+
+func assertPoolerURIPrefix(t *testing.T, r *DatabaseReconciler, cl client.Client, db *appv1alpha1.Database, wantPrefix string) {
+	t.Helper()
+	ctx := context.Background()
+	if ok, err := r.reconcilePoolerConnectionSecret(ctx, db); err != nil || !ok {
+		t.Fatalf("pooler reconcile: ok=%v err=%v", ok, err)
+	}
+	var pooler corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: db.Name + "-pooler-app"}, &pooler); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(pooler.Data["uri"]), wantPrefix) {
+		t.Fatalf("pooler uri = %s, want prefix %s", pooler.Data["uri"], wantPrefix)
+	}
+}
+
+func setClusterManagedRolesStatus(
+	t *testing.T,
+	cl client.Client,
+	key client.ObjectKey,
+	reconciled []any,
+	passwordStatus map[string]any,
+) {
+	t.Helper()
+	ctx := context.Background()
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := cl.Get(ctx, key, cluster); err != nil {
+		t.Fatal(err)
+	}
+	status := map[string]any{
+		"byStatus": map[string]any{"reconciled": reconciled},
+	}
+	if passwordStatus != nil {
+		status["passwordStatus"] = passwordStatus
+	}
+	if err := unstructured.SetNestedMap(cluster.Object, status, "status", "managedRolesStatus"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Update(ctx, cluster); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// w5/m265 + w34-routine/036: a rotation projects the default user's credentials
+// into "<id>-default-app" and status.secretName moves only once CNPG has
+// reconciled that role (and its password Secret revision) into PostgreSQL;
+// clearing the default removes it and returns to CNPG's Secret.
 func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	scheme := datastoreSecretScheme(t)
 	const ns = "tea-rotate"
@@ -136,6 +265,7 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	db.Spec.Users = []appv1alpha1.DatabaseUser{{Name: "rotated", SecretName: "dpg-r-user-1", OwnerPrivileges: true}}
 	db.Spec.DefaultUser = "rotated"
 	db.Status.SecretName = "dpg-r-app"
+	db.Status.PoolerHost = "dpg-r-pooler." + ns + ".svc"
 	app := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "dpg-r-app", Namespace: ns}, Data: map[string][]byte{
 		"username": []byte("dpg_r_user"), "password": []byte("ownerpw"), "dbname": []byte("d"),
 		"uri": []byte("postgresql://dpg_r_user:ownerpw@dpg-r-rw." + ns + ".svc:5432/d"),
@@ -146,61 +276,231 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	r := &DatabaseReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Scheme: scheme, SecretClient: uncached}
 	ctx := context.Background()
 
-	// The user's Secret is not written yet: not ready, and the status keeps
-	// naming the previous Secret instead of falling back mid-rotation.
-	current, err := r.reconcileDefaultConnectionSecret(ctx, db)
+	// 1. Missing user Secret: keep the previous status.secretName.
+	unreconciledCluster := cnpgClusterWithManagedRoles([]string{"dpg_r_user"}, nil)
+	current, err := r.reconcileDefaultConnectionSecret(ctx, db, unreconciledCluster)
 	if err != nil || current != "" {
 		t.Fatalf("missing user Secret: current=%q err=%v", current, err)
 	}
-	db.Status.SecretName = "dpg-r-default-app" // an earlier rotation's Secret
+	db.Status.SecretName = "dpg-r-default-app"
 	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
 	if db.Status.SecretName != "dpg-r-default-app" {
 		t.Fatalf("status.secretName = %q, want the previous value kept", db.Status.SecretName)
 	}
 
+	// 2. First rotation (owner -> rotated): userSecret exists, but CNPG has not
+	// reconciled "rotated" yet. Keep dpg-r-app, leave dpg-r-default-app uncreated.
+	db.Status.SecretName = "dpg-r-app"
 	if err := uncached.Create(ctx, userSecret); err != nil {
 		t.Fatal(err)
 	}
-	current, err = r.reconcileDefaultConnectionSecret(ctx, db)
-	if err != nil || current != "dpg-r-default-app" {
-		t.Fatalf("current=%q err=%v", current, err)
+	current, err = r.reconcileDefaultConnectionSecret(ctx, db, unreconciledCluster)
+	if err != nil || current != "" {
+		t.Fatalf("unreconciled first rotation: current=%q err=%v, want empty", current, err)
+	}
+	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
+	if db.Status.SecretName != "dpg-r-app" {
+		t.Fatalf("status.secretName = %q, want dpg-r-app kept while CNPG reconciles", db.Status.SecretName)
+	}
+	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-app")
+	assertPoolerURIPrefix(t, r, uncached, db, "postgresql://dpg_r_user:ownerpw@dpg-r-pooler.")
+
+	// Reconciled name with a mismatched password Secret RV still holds back cutover.
+	staleRVCluster := cnpgClusterWithManagedRoles([]string{"dpg_r_user", "rotated"}, map[string]string{"rotated": "stale-rv"})
+	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, staleRVCluster); err != nil || current != "" {
+		t.Fatalf("stale password RV: current=%q err=%v, want empty", current, err)
+	}
+	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-app")
+
+	// 3. Once CNPG reconciles "rotated" with userSecret's RV, cut over.
+	reconciled1 := cnpgClusterWithManagedRoles(
+		[]string{"dpg_r_user", "rotated"},
+		map[string]string{"rotated": userSecret.ResourceVersion},
+	)
+	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled1); err != nil || current != "dpg-r-default-app" {
+		t.Fatalf("reconciled first rotation: current=%q err=%v", current, err)
 	}
 	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
 	if db.Status.SecretName != "dpg-r-default-app" {
 		t.Fatalf("status.secretName = %q", db.Status.SecretName)
 	}
-	var got corev1.Secret
-	if err := uncached.Get(ctx, client.ObjectKey{Namespace: ns, Name: "dpg-r-default-app"}, &got); err != nil {
+	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-app", "rotated", "newpw",
+		"postgresql://rotated:newpw@dpg-r-rw."+ns+".svc:5432/d")
+	assertPoolerURIPrefix(t, r, uncached, db, "postgresql://rotated:newpw@dpg-r-pooler.")
+
+	// 4. Second rotation (rotated -> rotated2): keep dpg-r-default-app on
+	// rotated/newpw until CNPG reconciles rotated2.
+	userSecret2 := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "dpg-r-user-2", Namespace: ns},
+		Data: map[string][]byte{"username": []byte("rotated2"), "password": []byte("newpw2")}}
+	if err := uncached.Create(ctx, userSecret2); err != nil {
 		t.Fatal(err)
 	}
-	if string(got.Data["username"]) != "rotated" || string(got.Data["password"]) != "newpw" ||
-		string(got.Data["uri"]) != "postgresql://rotated:newpw@dpg-r-rw."+ns+".svc:5432/d" {
-		t.Fatalf("default Secret = %v", got.Data)
-	}
+	db.Spec.Users = append(db.Spec.Users, appv1alpha1.DatabaseUser{Name: "rotated2", SecretName: "dpg-r-user-2", OwnerPrivileges: true})
+	db.Spec.DefaultUser = "rotated2"
 
-	// The pooler Secret now projects the default credential.
-	db.Status.PoolerHost = "dpg-r-pooler." + ns + ".svc"
-	if ok, err := r.reconcilePoolerConnectionSecret(ctx, db); err != nil || !ok {
-		t.Fatalf("pooler: ok=%v err=%v", ok, err)
+	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled1); err != nil || current != "" {
+		t.Fatalf("unreconciled second rotation: current=%q err=%v, want empty", current, err)
 	}
-	var pooler corev1.Secret
-	if err := uncached.Get(ctx, client.ObjectKey{Namespace: ns, Name: "dpg-r-pooler-app"}, &pooler); err != nil {
-		t.Fatal(err)
+	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
+	if db.Status.SecretName != "dpg-r-default-app" {
+		t.Fatalf("status.secretName = %q, want dpg-r-default-app kept", db.Status.SecretName)
 	}
-	if !strings.HasPrefix(string(pooler.Data["uri"]), "postgresql://rotated:newpw@dpg-r-pooler.") {
-		t.Fatalf("pooler uri = %s", pooler.Data["uri"])
-	}
+	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-app", "rotated", "newpw", "")
+	assertPoolerURIPrefix(t, r, uncached, db, "postgresql://rotated:newpw@dpg-r-pooler.")
 
+	// 5. Once CNPG reconciles rotated2, update dpg-r-default-app and the pooler.
+	reconciled2 := cnpgClusterWithManagedRoles(
+		[]string{"dpg_r_user", "rotated", "rotated2"},
+		map[string]string{"rotated": userSecret.ResourceVersion, "rotated2": userSecret2.ResourceVersion},
+	)
+	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled2); err != nil || current != "dpg-r-default-app" {
+		t.Fatalf("reconciled second rotation: current=%q err=%v", current, err)
+	}
+	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-app", "rotated2", "newpw2",
+		"postgresql://rotated2:newpw2@dpg-r-rw."+ns+".svc:5432/d")
+	assertPoolerURIPrefix(t, r, uncached, db, "postgresql://rotated2:newpw2@dpg-r-pooler.")
+
+	// 6. Clearing spec.defaultUser removes dpg-r-default-app and returns to CNPG's Secret.
 	db.Spec.DefaultUser = ""
-	current, err = r.reconcileDefaultConnectionSecret(ctx, db)
-	if err != nil || current != "dpg-r-app" {
+	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, unreconciledCluster); err != nil || current != "dpg-r-app" {
 		t.Fatalf("clear: current=%q err=%v", current, err)
 	}
 	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
 	if db.Status.SecretName != "dpg-r-app" {
 		t.Fatalf("status.secretName = %q, want CNPG's", db.Status.SecretName)
 	}
-	if err := uncached.Get(ctx, client.ObjectKey{Namespace: ns, Name: "dpg-r-default-app"}, &got); !apierrors.IsNotFound(err) {
-		t.Fatalf("default Secret survived clearing: %v", err)
+	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-app")
+}
+
+// w34-routine/036: full Reconcile pass of a live credential rotation.
+// bex-api creates the user Secret before patching spec.defaultUser; Reconcile
+// must project the role into Cluster.spec.managed.roles while keeping
+// status.secretName and "<id>-default-app" on the previous working credential
+// (and scheduling a fallback requeue) until CNPG updates
+// cluster.status.managedRolesStatus.
+func TestDatabaseReconcileHoldsDefaultCredentialCutoverUntilCNPGReconcilesRole(t *testing.T) {
+	ctx := context.Background()
+	appSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "upgrade-db-app", Namespace: "default"},
+		Data: map[string][]byte{
+			"username": []byte("upgrade_db_user"),
+			"password": []byte("ownerpw"),
+			"dbname":   []byte("upgrade_db"),
+			"uri":      []byte("postgresql://upgrade_db_user:ownerpw@upgrade-db-rw.default.svc:5432/upgrade_db"),
+		},
 	}
+	userSecret1 := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "upgrade-db-user-1", Namespace: "default"},
+		Data:       map[string][]byte{"username": []byte("qa_rot_user"), "password": []byte("rotpw1")},
+	}
+	r, cl, req := newMajorUpgradeReconciler(t, "Cluster in healthy state", appSecret, userSecret1)
+	r.Backup = BackupStore{}
+	r.SecretClient = cl
+
+	var db appv1alpha1.Database
+	if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.Plan = "free"
+	db.Spec.Version = "16"
+	db.Spec.Users = []appv1alpha1.DatabaseUser{{Name: "qa_rot_user", SecretName: userSecret1.Name, OwnerPrivileges: true}}
+	db.Spec.DefaultUser = "qa_rot_user"
+	db.Status.SecretName = appSecret.Name
+	db.Status.BackupsEnabled = false
+	if err := cl.Update(ctx, &db); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Status().Update(ctx, &db); err != nil {
+		t.Fatal(err)
+	}
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := cl.Get(ctx, req.NamespacedName, cluster); err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedField(cluster.Object, int64(1), "status", "readyInstances"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Update(ctx, cluster); err != nil {
+		t.Fatal(err)
+	}
+	setClusterManagedRolesStatus(t, cl, req.NamespacedName, []any{"upgrade_db_user"}, nil)
+
+	// Pass 1: Cluster spec receives qa_rot_user, but CNPG has not reconciled it yet.
+	res, err := r.Reconcile(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter != defaultCredentialRequeue {
+		t.Fatalf("unreconciled rotation RequeueAfter = %v, want %v", res.RequeueAfter, defaultCredentialRequeue)
+	}
+	if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+		t.Fatal(err)
+	}
+	if db.Status.SecretName != appSecret.Name {
+		t.Fatalf("status.secretName = %q, want %q kept before CNPG reconciles", db.Status.SecretName, appSecret.Name)
+	}
+	assertDefaultSecretMissing(t, cl, "default", "upgrade-db-default-app")
+	if err := cl.Get(ctx, req.NamespacedName, cluster); err != nil {
+		t.Fatal(err)
+	}
+	specMap, _, _ := unstructured.NestedMap(cluster.Object, "spec")
+	if _, projected := managedRoleIndex(t, specMap)["qa_rot_user"]; !projected {
+		t.Fatalf("Cluster.spec.managed.roles missing qa_rot_user after reconcile: %v", specMap["managed"])
+	}
+
+	// Pass 2: CNPG reconciles qa_rot_user -> Reconcile cuts over default-app and status.secretName.
+	var storedUser1 corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(userSecret1), &storedUser1); err != nil {
+		t.Fatal(err)
+	}
+	setClusterManagedRolesStatus(t, cl, req.NamespacedName, []any{"upgrade_db_user", "qa_rot_user"}, map[string]any{
+		"qa_rot_user": map[string]any{"resourceVersion": storedUser1.ResourceVersion, "transactionID": int64(10)},
+	})
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+		t.Fatal(err)
+	}
+	if db.Status.SecretName != "upgrade-db-default-app" {
+		t.Fatalf("status.secretName = %q, want upgrade-db-default-app after CNPG reconciled", db.Status.SecretName)
+	}
+	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-app", "qa_rot_user", "rotpw1", "")
+
+	// Pass 3: Second rotation keeps upgrade-db-default-app on qa_rot_user/rotpw1
+	// until CNPG reconciles qa_rot_user2.
+	userSecret2 := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "upgrade-db-user-2", Namespace: "default"},
+		Data:       map[string][]byte{"username": []byte("qa_rot_user2"), "password": []byte("rotpw2")},
+	}
+	if err := cl.Create(ctx, userSecret2); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.Users = append(db.Spec.Users, appv1alpha1.DatabaseUser{Name: "qa_rot_user2", SecretName: userSecret2.Name, OwnerPrivileges: true})
+	db.Spec.DefaultUser = "qa_rot_user2"
+	if err := cl.Update(ctx, &db); err != nil {
+		t.Fatal(err)
+	}
+	if res, err = r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter != defaultCredentialRequeue {
+		t.Fatalf("unreconciled second rotation RequeueAfter = %v, want %v", res.RequeueAfter, defaultCredentialRequeue)
+	}
+	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-app", "qa_rot_user", "rotpw1", "")
+
+	// Pass 4: CNPG reconciles qa_rot_user2 -> Reconcile updates default-app.
+	var storedUser2 corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(userSecret2), &storedUser2); err != nil {
+		t.Fatal(err)
+	}
+	setClusterManagedRolesStatus(t, cl, req.NamespacedName, []any{"upgrade_db_user", "qa_rot_user", "qa_rot_user2"}, map[string]any{
+		"qa_rot_user":  map[string]any{"resourceVersion": storedUser1.ResourceVersion, "transactionID": int64(10)},
+		"qa_rot_user2": map[string]any{"resourceVersion": storedUser2.ResourceVersion, "transactionID": int64(11)},
+	})
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-app", "qa_rot_user2", "rotpw2", "")
 }
