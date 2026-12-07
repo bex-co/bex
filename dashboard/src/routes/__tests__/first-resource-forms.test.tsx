@@ -330,6 +330,7 @@ async function open(form: Form, chosen?: Parameters<Form["page"]>[0]) {
         component: () => form.page(chosen),
       }),
       landing("/services/$serviceId"),
+      landing("/static/$serviceId"),
       landing("/databases/$databaseId"),
       landing("/keyvalue/$keyValueId"),
     ]),

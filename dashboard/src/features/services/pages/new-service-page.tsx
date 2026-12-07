@@ -88,6 +88,7 @@ import {
 } from "@/features/services/lib/instance-type";
 import { FreePlanNote } from "@/common/components/free-plan-note";
 import { useImageCheck } from "@/features/services/hooks/use-image-check";
+import { serviceBaseForType } from "@/features/services/lib/service-base";
 
 /**
  * Render's service create page (render.com/web/new and its siblings, live
@@ -288,13 +289,16 @@ export function NewServicePage({
       () => dryRun(input()),
     );
     if (!result) return;
+    // A static site lands in its own tree: through `/services/…` the loader
+    // would redirect it, a second address change (w1/240).
+    const base = serviceBaseForType(form.serviceType);
     void (result.deployId
       ? navigate({
-          to: "/services/$serviceId/deploys/$deployId",
+          to: `${base}/$serviceId/deploys/$deployId`,
           params: { serviceId: result.id, deployId: result.deployId },
         })
       : navigate({
-          to: "/services/$serviceId",
+          to: `${base}/$serviceId`,
           params: { serviceId: result.id },
         }));
   }

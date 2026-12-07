@@ -23,6 +23,10 @@ import { mockAllowedResourceActions } from "@/test/mocks/resource-actions";
 import type { DeployRow, UseDeploysResult } from "../../hooks/use-deploys";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
 import { stubGravatar } from "@/test/gravatar";
+import {
+  ServiceBaseProvider,
+  type ServiceBase,
+} from "@/features/services/lib/service-base";
 
 vi.mock("@/config/config", async (importOriginal) => ({
   config: {
@@ -130,22 +134,28 @@ function row(overrides: Partial<DeployRow> = {}): DeployRow {
 // The signed-in viewer (w1/220): a row they triggered reads "by you".
 const VIEWER = "me@example.com";
 
-function pageRouter() {
+/** The list under the tree its service renders in: `/static` is a static
+ *  site's, provided by ServiceDetailLayout as in the app. */
+function pageRouter(base: ServiceBase = "/services") {
   const root = createRootRoute();
   const list = createRoute({
     getParentRoute: () => root,
-    path: "/services/$serviceId/deploys",
-    component: () => <DeploysListPage serviceId="web" />,
+    path: `${base}/$serviceId/deploys`,
+    component: () => (
+      <ServiceBaseProvider value={base}>
+        <DeploysListPage serviceId="web" />
+      </ServiceBaseProvider>
+    ),
   });
   const detail = createRoute({
     getParentRoute: () => root,
-    path: "/services/$serviceId/deploys/$deployId",
+    path: `${base}/$serviceId/deploys/$deployId`,
     component: () => <p>deploy detail</p>,
   });
   const router = createRouter({
     routeTree: root.addChildren([list, detail]),
     history: createMemoryHistory({
-      initialEntries: ["/services/web/deploys"],
+      initialEntries: [`${base}/web/deploys`],
     }),
     context: {
       client: {} as never,
@@ -1060,6 +1070,25 @@ describe("DeploysListPage on a cron job", () => {
     expect(
       await screen.findByRole("button", { name: "Rollback dep-previous" }),
     ).toBeInTheDocument();
+  });
+});
+
+// w1/240: a static site's rows open its deploy under /static, as its Rollback
+// does. Through /services the loader redirected the open to /static, so the
+// address changed twice and the hover's warm-up went to the wrong route.
+describe("DeploysListPage on a static site", () => {
+  it("opens each row's deploy in the service's own tree", async () => {
+    serverState.type = "static_site";
+    state.deploys = [row({ id: "dep-live", status: "live" })];
+    const router = pageRouter("/static");
+    const user = userEvent.setup();
+    render(<RouterProvider router={router} />);
+
+    const link = await screen.findByRole("link", { name: /dep-live/ });
+    expect(link).toHaveAttribute("href", "/static/web/deploys/dep-live");
+    await user.click(link);
+    expect(await screen.findByText("deploy detail")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/static/web/deploys/dep-live");
   });
 });
 

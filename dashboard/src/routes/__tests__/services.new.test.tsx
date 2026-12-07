@@ -376,8 +376,18 @@ function renderPage(initialEntry = "/") {
     path: "/services/$serviceId/deploys/$deployId",
     component: () => <div>deploy landing</div>,
   });
+  const staticDeployRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/static/$serviceId/deploys/$deployId",
+    component: () => <div>deploy landing</div>,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([newRoute, serviceRoute, deployRoute]),
+    routeTree: rootRoute.addChildren([
+      newRoute,
+      serviceRoute,
+      deployRoute,
+      staticDeployRoute,
+    ]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
     context: { client: {} as never, session: null },
   });
@@ -2247,6 +2257,22 @@ describe("NewServicePage", () => {
       expect(await screen.findByText("deploy landing")).toBeInTheDocument();
       expect(router.state.location.pathname).toBe(
         "/services/srv-abc123/deploys/dep-first",
+      );
+    });
+
+    // w1/240: a static site lives under /static, where the service loader
+    // would otherwise redirect a /services landing, a second address change.
+    it("lands a new static site on its first deploy under /static", async () => {
+      const user = userEvent.setup();
+      const { router } = renderPage();
+      await pickRepo(user);
+      await chooseType(router, "static_site");
+      await user.type(screen.getByLabelText("Publish Directory"), "dist");
+      await user.click(screen.getByRole("button", { name: /^Deploy / }));
+
+      expect(await screen.findByText("deploy landing")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(
+        "/static/srv-abc123/deploys/dep-first",
       );
     });
 

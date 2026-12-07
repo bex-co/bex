@@ -35,6 +35,7 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { useServer } from "@/features/services/hooks/use-server";
+import { useServiceBase } from "@/features/services/lib/service-base";
 import { useDeployActions } from "@/features/capabilities/hooks/use-resource-actions";
 import { repoCommitUrl } from "@/features/services/lib/repo";
 import { DeployStatusIcon } from "@/features/deploys/components/deploy-status-icon";
@@ -140,6 +141,11 @@ export function DeploysListPage({
   // a secondary, non-polling read of the document the layout already owns.
   const { service } = useServer(serviceId, { poll: false });
   const repo = service?.repo ?? null;
+  // A row opens its deploy in the tree the list renders under, as its
+  // Rollback does: a static site's `/services/…` link would be redirected to
+  // `/static/…`, a second address change that discards the hover's warm-up
+  // (w1/240).
+  const base = useServiceBase();
   // A repo-backed cron job builds from here, as on Render; an image-backed
   // one has nothing to build (w3/m555).
   const manualBuild = Boolean(service && isCron(service) && repo);
@@ -332,7 +338,7 @@ export function DeploysListPage({
                       an anchor. Its ::after covers the row, so the whole row
                       opens the deploy; the other controls sit above it. */}
                   <Link
-                    to="/services/$serviceId/deploys/$deployId"
+                    to={`${base}/$serviceId/deploys/$deployId`}
                     params={{ serviceId, deployId: d.id }}
                     title={d.id}
                     className={cn(
