@@ -298,8 +298,7 @@ type createOrganizationWorkspaceArgs struct {
 }
 
 type setWorkspacePrivacyArgs struct {
-	WorkspaceID string `json:"workspaceId" jsonschema:"the organization workspace's id, tea-…"`
-	Privacy     string `json:"privacy" jsonschema:"public or invite_only"`
+	Privacy string `json:"privacy" jsonschema:"public or invite_only"`
 }
 
 // registerOrganizationMCP adds the org tools RegisterMCP registers: the same
@@ -338,7 +337,7 @@ func (s *Service) registerOrganizationMCP(srv *mcp.Server) {
 		Description: "Set an organization workspace's privacy to public (any org Member may join it) or invite_only (workspace admins only). bex extension over Render's MCP.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in setWorkspacePrivacyArgs) (*mcp.CallToolResult, WorkspaceView, error) {
-		w, err := s.SetWorkspacePrivacy(ctx, in.WorkspaceID, in.Privacy)
+		w, err := s.SetWorkspacePrivacy(ctx, core.NamedWorkspace(ctx), in.Privacy)
 		return nil, w, err
 	})
 }

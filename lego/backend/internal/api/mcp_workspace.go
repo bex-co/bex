@@ -46,10 +46,13 @@ import (
 // their descriptions, and the string appeared nowhere in it.
 const mcpWorkspaceIDDescription = "The ID of the bex workspace to use. Reuse the workspaceId the user confirmed from list_workspaces."
 
-// MCP tools that operate on the caller rather than on a workspace do not
-// expose workspaceId. Every other registered tool is a workspace resource
-// operation and is scoped uniformly here instead of growing adapter-specific
-// ownerId or transport-session state in each feature package.
+// MCP tools that operate on the caller or an organization rather than on a
+// workspace do not expose workspaceId (join_workspace and
+// join_workspace_as_admin declare their own required target workspaceId, which
+// the caller is not yet a member of so mcpBindCallWorkspace must neither strip
+// it nor run ValidateNamedWorkspace). Every other registered tool is a
+// workspace resource operation and is scoped uniformly here instead of growing
+// adapter-specific ownerId or transport-session state in each feature package.
 // The notification tools are deliberately NOT here. They read like caller
 // state, but the row they read and write is keyed (tenant_id, subject) and the
 // mail fan-out joins on that pair, so "the caller's preferences" is not a
@@ -57,14 +60,25 @@ const mcpWorkspaceIDDescription = "The ID of the bex workspace to use. Reuse the
 // caller-scoped made two of an account's three rows unreachable while all
 // three still decided whether it got mail.
 var mcpCallerScopedTools = map[string]struct{}{
-	"preview_workspace_invite":    {},
-	"accept_workspace_invite":     {},
-	"preview_organization_invite": {},
-	"accept_organization_invite":  {},
-	"add_ssh_key":                 {},
-	"delete_ssh_key":              {},
-	"list_ssh_keys":               {},
-	"list_workspaces":             {},
+	"preview_workspace_invite":        {},
+	"accept_workspace_invite":         {},
+	"preview_organization_invite":     {},
+	"accept_organization_invite":      {},
+	"list_organizations":              {},
+	"get_organization":                {},
+	"create_organization_workspace":   {},
+	"list_organization_members":       {},
+	"list_organization_invites":       {},
+	"invite_organization_member":      {},
+	"revoke_organization_invite":      {},
+	"change_organization_member_role": {},
+	"remove_organization_member":      {},
+	"join_workspace":                  {},
+	"join_workspace_as_admin":         {},
+	"add_ssh_key":                     {},
+	"delete_ssh_key":                  {},
+	"list_ssh_keys":                   {},
+	"list_workspaces":                 {},
 }
 
 func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, string) error) mcp.Middleware {

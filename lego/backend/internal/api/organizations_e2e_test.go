@@ -31,6 +31,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -246,12 +247,13 @@ func TestOrganizationsE2E(t *testing.T) {
 	if out := e.gql(bob, fmt.Sprintf(`mutation { joinWorkspace(workspaceId: %q) { role } }`, priv.ID)); graphqlCode(out) == "" && out["errors"] == nil {
 		t.Fatalf("bob joined an Invite-only workspace: %v", out)
 	}
-	if res := mcpCall(t, e.srv, bob, "join_workspace", map[string]any{"workspaceId": priv.ID}); !res.IsError {
-		t.Fatalf("MCP join of an Invite-only workspace succeeded: %s", mcpText(res))
+	wantForbidden := core.MCPError(core.ErrForbidden).Error()
+	if res := mcpCall(t, e.srv, bob, "join_workspace", map[string]any{"workspaceId": priv.ID}); !res.IsError || mcpText(res) != wantForbidden {
+		t.Fatalf("MCP join of an Invite-only workspace = %q (error %v), want %q", mcpText(res), res.IsError, wantForbidden)
 	}
 	// bob is no Owner: no joining as admin.
-	if res := mcpCall(t, e.srv, bob, "join_workspace_as_admin", map[string]any{"workspaceId": priv.ID}); !res.IsError {
-		t.Fatalf("a Member joined as admin: %s", mcpText(res))
+	if res := mcpCall(t, e.srv, bob, "join_workspace_as_admin", map[string]any{"workspaceId": priv.ID}); !res.IsError || mcpText(res) != wantForbidden {
+		t.Fatalf("a Member joined as admin = %q (error %v), want %q", mcpText(res), res.IsError, wantForbidden)
 	}
 
 	// dave enters the org as an Owner through an org invite redeemed at his
@@ -800,5 +802,201 @@ func TestOrganizationDowngradeNamesPeopleE2E(t *testing.T) {
 	}
 	if plan := e.ok(alice, fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: "hobby") { plan } }`, acme.ID))["changeWorkspacePlan"].(map[string]any)["plan"]; plan != "hobby" {
 		t.Fatalf("Hobby downgrade with the Owner alone = %v", plan)
+	}
+}
+
+// TestOrganizationsMCPWorkspaceToolsE2E guards w34-routine/020: over MCP,
+// set_workspace_privacy (workspace-scoped via core.NamedWorkspace) and
+// join_workspace / join_workspace_as_admin (caller/org-scoped in
+// mcpCallerScopedTools) must succeed on valid calls, enforce exact handler
+// refusals (never "missing properties" or middleware "cannot access
+// workspace" on join verbs), and enforce workspace-scoped API key boundaries.
+func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
+	keys := &creatorKeys{run: uniqueRunSuffix(), keys: map[string]apikeys.APIKey{}}
+	e := newOrgE2E(t, func(base *core.Base, deps *Deps) {
+		tenants := base.Workspace.(*tenancy.Service)
+		base.KeyCreators = keys
+		base.KeyGrants = tenants
+		deps.APIKeys = keys
+		deps.KeyBinder = tenants
+	})
+	ctx := context.Background()
+
+	alice, bob, dave := e.person("alice"), e.person("bob"), e.person("dave")
+	acme, err := e.st.CreateWorkspace(ctx, "mcp-org-"+e.stamp, store.PlanPro, alice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), acme.ID) })
+	if err := e.fga.(workspaces.WorkspaceGranter).GrantWorkspaceAdmin(ctx, acme.ID, "user:"+alice.Subject); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.Pool.Exec(ctx, `INSERT INTO tenant_members (tenant_id, subject, role) VALUES ($1, $2, 'developer')`, acme.ID, bob.Subject); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.fga.(members.RoleGranter).GrantWorkspaceRole(ctx, acme.ID, "user:"+bob.Subject, "developer"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Upgrade acme to Scale (creates org: alice=Owner, bob=Member), invite
+	// dave as Owner (in no org workspace yet), and create a second workspace.
+	orgID := e.ok(alice, fmt.Sprintf(`mutation { changeWorkspacePlan(id: %q, plan: "scale") { organization { id } } }`, acme.ID))["changeWorkspacePlan"].(map[string]any)["organization"].(map[string]any)["id"].(string)
+	e.ok(alice, fmt.Sprintf(`mutation { inviteOrganizationMember(organizationId: %q, email: %q, role: "OWNER") { id } }`, orgID, dave.Subject+"@example.com"))
+	e.signInAgain(dave)
+
+	sec := e.ok(alice, fmt.Sprintf(`mutation { createOrganizationWorkspace(organizationId: %q, name: "sec-%s", privacy: "invite_only") { id } }`, orgID, e.stamp))["createOrganizationWorkspace"].(map[string]any)
+	secID := sec["id"].(string)
+	t.Cleanup(func() { _ = e.st.DeleteTenant(context.Background(), secID) })
+
+	// 1. Negative MCP join_workspace while sec is invite_only: handler refuses
+	// with FORBIDDEN, never SDK "missing properties" or middleware
+	// "cannot access workspace".
+	wantForbidden := core.MCPError(core.ErrForbidden).Error()
+	res := mcpCall(t, e.srv, bob, "join_workspace", map[string]any{"workspaceId": secID})
+	if !res.IsError || mcpText(res) != wantForbidden {
+		t.Fatalf("MCP join_workspace on invite_only = %q (error %v), want %q", mcpText(res), res.IsError, wantForbidden)
+	}
+	res = mcpCall(t, e.srv, bob, "join_workspace_as_admin", map[string]any{"workspaceId": secID})
+	if !res.IsError || mcpText(res) != wantForbidden {
+		t.Fatalf("MCP join_workspace_as_admin as Member = %q (error %v), want %q", mcpText(res), res.IsError, wantForbidden)
+	}
+
+	// 2. Positive MCP set_workspace_privacy with explicit workspaceId flips
+	// sec from invite_only -> public.
+	res = mcpCall(t, e.srv, alice, "set_workspace_privacy", map[string]any{"workspaceId": secID, "privacy": "public"})
+	if res.IsError {
+		t.Fatalf("MCP set_workspace_privacy(public): %s", mcpText(res))
+	}
+	var wsView workspaces.WorkspaceView
+	raw, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(raw, &wsView); err != nil || wsView.ID != secID {
+		t.Fatalf("MCP set_workspace_privacy = %+v %v, want id=%s", wsView, err, secID)
+	}
+	if got, err := e.st.GetTenant(ctx, secID); err != nil || got.Privacy != store.PrivacyPublic {
+		t.Fatalf("stored privacy after MCP set_workspace_privacy = %+v %v, want public", got, err)
+	}
+
+	// 3. Positive MCP join_workspace: bob (org Member, not yet in sec) joins
+	// the now-public workspace via MCP and gains developer membership.
+	res = mcpCall(t, e.srv, bob, "join_workspace", map[string]any{"workspaceId": secID})
+	if res.IsError {
+		t.Fatalf("MCP join_workspace(public): %s", mcpText(res))
+	}
+	var joined members.JoinedWorkspaceView
+	raw, _ = json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(raw, &joined); err != nil || joined.WorkspaceID != secID || joined.Role != "DEVELOPER" || !joined.Joined {
+		t.Fatalf("MCP join_workspace = %+v %v, want {WorkspaceID:%s Role:DEVELOPER Joined:true}", joined, err, secID)
+	}
+	if m, err := e.st.GetTenantMember(ctx, secID, bob.Subject); err != nil || m.Role != "developer" {
+		t.Fatalf("bob membership after MCP join_workspace = %+v %v, want developer", m, err)
+	}
+
+	// 4. Negative MCP set_workspace_privacy as a Developer (member, not admin)
+	// reaches SetWorkspacePrivacy and refuses with FORBIDDEN (never
+	// "missing properties" or "cannot access workspace").
+	res = mcpCall(t, e.srv, bob, "set_workspace_privacy", map[string]any{"workspaceId": secID, "privacy": "invite_only"})
+	if !res.IsError || mcpText(res) != wantForbidden {
+		t.Fatalf("MCP set_workspace_privacy as developer = %q (error %v), want %q", mcpText(res), res.IsError, wantForbidden)
+	}
+
+	// 5. Standalone workspace refusal on MCP set_workspace_privacy (with
+	// omitted workspaceId, resolving alice's default personal Hobby workspace).
+	e.mcpRefused(alice, "set_workspace_privacy", map[string]any{"privacy": "public"}, core.CodeOrganizationWorkspaceRequired)
+
+	// 6. Flip sec back to invite_only via MCP, then positive MCP
+	// join_workspace_as_admin: dave (org Owner, not yet in sec) joins as admin.
+	res = mcpCall(t, e.srv, alice, "set_workspace_privacy", map[string]any{"workspaceId": secID, "privacy": "invite_only"})
+	if res.IsError {
+		t.Fatalf("MCP set_workspace_privacy(invite_only): %s", mcpText(res))
+	}
+	res = mcpCall(t, e.srv, dave, "join_workspace_as_admin", map[string]any{"workspaceId": secID})
+	if res.IsError {
+		t.Fatalf("MCP join_workspace_as_admin: %s", mcpText(res))
+	}
+	var joinedAdmin members.JoinedWorkspaceView
+	raw, _ = json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(raw, &joinedAdmin); err != nil || joinedAdmin.WorkspaceID != secID || joinedAdmin.Role != "ADMIN" || !joinedAdmin.Joined {
+		t.Fatalf("MCP join_workspace_as_admin = %+v %v, want {WorkspaceID:%s Role:ADMIN Joined:true}", joinedAdmin, err, secID)
+	}
+	if m, err := e.st.GetTenantMember(ctx, secID, dave.Subject); err != nil || m.Role != "admin" {
+		t.Fatalf("dave membership after MCP join_workspace_as_admin = %+v %v, want admin", m, err)
+	}
+
+	// 7. Workspace-scoped API key bound to acme with workspaces:read_write
+	// may toggle acme's privacy (explicit or omitted workspaceId), must NOT
+	// toggle sec's privacy, and must NOT call join_workspace / join_workspace_as_admin.
+	minted, err := e.srv.APIKeys.CreateAPIKey(core.WithIdentity(ctx, alice), acme.ID, "settings-key", &core.KeyGrant{
+		Grants: []core.KeyGrantEntry{{Permission: "workspaces", Level: core.KeyLevelReadWrite}},
+	})
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	keyID := core.Identity{Subject: minted.ID, ClientID: minted.ID, Method: core.MethodOAuth2}
+
+	res = mcpCall(t, e.srv, keyID, "set_workspace_privacy", map[string]any{"workspaceId": acme.ID, "privacy": "public"})
+	if res.IsError {
+		t.Fatalf("API key set_workspace_privacy on bound workspace = %s", mcpText(res))
+	}
+	res = mcpCall(t, e.srv, keyID, "set_workspace_privacy", map[string]any{"privacy": "invite_only"})
+	if res.IsError {
+		t.Fatalf("API key set_workspace_privacy with omitted workspaceId = %s", mcpText(res))
+	}
+	if got, err := e.st.GetTenant(ctx, acme.ID); err != nil || got.Privacy != store.PrivacyInviteOnly {
+		t.Fatalf("acme privacy after API key toggle = %+v %v, want invite_only", got, err)
+	}
+	res = mcpCall(t, e.srv, keyID, "set_workspace_privacy", map[string]any{"workspaceId": secID, "privacy": "public"})
+	if !res.IsError || !strings.Contains(mcpText(res), core.ErrForbidden.Error()) {
+		t.Fatalf("API key set_workspace_privacy on unbound workspace = %q (error %v), want forbidden", mcpText(res), res.IsError)
+	}
+	if got, err := e.st.GetTenant(ctx, secID); err != nil || got.Privacy != store.PrivacyInviteOnly {
+		t.Fatalf("sec privacy mutated by acme-bound API key: %+v %v", got, err)
+	}
+	for _, tool := range []string{"join_workspace", "join_workspace_as_admin"} {
+		res = mcpCall(t, e.srv, keyID, tool, map[string]any{"workspaceId": secID})
+		if !res.IsError {
+			t.Fatalf("API key %s unexpectedly succeeded: %s", tool, mcpText(res))
+		}
+	}
+
+	// 8. Org-scoped MCP tools (list_organizations, get_organization, etc.)
+	// do not advertise a bogus workspaceId in tools/list, while join_workspace
+	// and join_workspace_as_admin keep their required workspaceId.
+	cs := mcpSessionIdentity(t, e.srv, dave)
+	listed, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	schemas := map[string]struct {
+		Properties map[string]any `json:"properties"`
+		Required   []string       `json:"required"`
+	}{}
+	for _, tl := range listed.Tools {
+		b, _ := json.Marshal(tl.InputSchema)
+		var s struct {
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
+		}
+		if err := json.Unmarshal(b, &s); err != nil {
+			t.Fatalf("%s schema: %v", tl.Name, err)
+		}
+		schemas[tl.Name] = s
+	}
+	for _, orgTool := range []string{
+		"list_organizations", "get_organization", "create_organization_workspace",
+		"list_organization_members", "list_organization_invites", "invite_organization_member",
+		"revoke_organization_invite", "change_organization_member_role", "remove_organization_member",
+	} {
+		if schemas[orgTool].Properties["workspaceId"] != nil {
+			t.Errorf("org-scoped tool %s unexpectedly advertises workspaceId", orgTool)
+		}
+	}
+	for _, joinTool := range []string{"join_workspace", "join_workspace_as_admin"} {
+		if !slices.Contains(schemas[joinTool].Required, "workspaceId") {
+			t.Errorf("%s must require workspaceId, got required=%v", joinTool, schemas[joinTool].Required)
+		}
+	}
+	if schemas["set_workspace_privacy"].Properties["workspaceId"] == nil || slices.Contains(schemas["set_workspace_privacy"].Required, "workspaceId") {
+		t.Errorf("set_workspace_privacy should advertise optional workspaceId, got props=%v required=%v",
+			schemas["set_workspace_privacy"].Properties, schemas["set_workspace_privacy"].Required)
 	}
 }

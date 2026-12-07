@@ -27,12 +27,15 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// The MCP gateway strips ownerId from every advertised schema and refuses it
-// on a call (mcp_workspace.go), but the SDK validates a call against the
-// schema the tool registered. A registered schema that still requires ownerId
-// therefore makes the tool impossible to call: create_build_source failed on
-// production with "missing properties: [ownerId]" (w9/m180). Read the
-// registered schemas, before the gateway rewrites them.
+// The MCP gateway strips ownerId and workspaceId from every workspace-scoped
+// tool before the SDK validates arguments against the schema the tool
+// registered (mcp_workspace.go). A workspace-scoped tool whose registered
+// schema requires ownerId or declares workspaceId is therefore uncallable or
+// dead-arg: create_build_source failed on production with "missing properties:
+// [ownerId]" (w9/m180), and set_workspace_privacy / join_workspace /
+// join_workspace_as_admin failed with "missing properties: [workspaceId]" or
+// ValidateNamedWorkspace non-member refusal (w34-routine/020). Read the
+// registered schemas before the gateway rewrites them.
 func TestNoMCPToolRegistersARequiredOwnerID(t *testing.T) {
 	s := NewServer(&core.Base{}, Deps{})
 	raw := mcp.NewServer(&mcp.Implementation{Name: "registered", Version: "0"}, nil)
@@ -63,13 +66,17 @@ func TestNoMCPToolRegistersARequiredOwnerID(t *testing.T) {
 		}
 		encoded, _ := json.Marshal(tool.InputSchema)
 		var schema struct {
-			Required []string `json:"required"`
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
 		}
 		if err := json.Unmarshal(encoded, &schema); err != nil {
 			t.Fatalf("%s schema: %v", tool.Name, err)
 		}
 		if slices.Contains(schema.Required, "ownerId") || slices.Contains(schema.Required, "ownerID") {
 			t.Errorf("%s registers a required ownerId, which the gateway refuses: bind an args type without it and read core.NamedWorkspace", tool.Name)
+		}
+		if schema.Properties["workspaceId"] != nil || schema.Properties["workspaceID"] != nil {
+			t.Errorf("%s registers workspaceId on a workspace-scoped tool, which mcpBindCallWorkspace strips before SDK validation: remove workspaceId from its args struct and read core.NamedWorkspace, or add %q to mcpCallerScopedTools", tool.Name, tool.Name)
 		}
 	}
 }
