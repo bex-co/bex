@@ -11,7 +11,7 @@ Find copies of one piece of logic that have drifted apart or will, fix the bug t
 
 ## Routine ground rules
 
-Follow the shared contract in [`../../rt-shared-contract.md`](../../rt-shared-contract.md) (execution, tidy-routine value bar, batch cleanup & ≤15-line minimum threshold, **never opening ledger-only PRs**, board isolation, freshness check, `scripts/rt-pre-pr-check.sh` pre-PR fast gate, and report format).
+Follow the shared contract in [`../../rt-shared-contract.md`](../../rt-shared-contract.md) (execution, tidy-routine value bar, batch cleanup & ≤15-line minimum threshold, git-history deduplication with no `ledger.md`, board isolation, freshness check, `scripts/rt-pre-pr-check.sh` pre-PR fast gate, and report format).
 
 - **Scope:** parse `$ARGUMENTS` per Phase 1. Empty = whole repo; the backend↔operator pair is the hot spot.
 

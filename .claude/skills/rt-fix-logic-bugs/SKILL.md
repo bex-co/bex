@@ -7,16 +7,16 @@ description: "Model a tricky logic unit (billing math, authz, preview-vs-execute
 
 # Routine: Logic Bugfixer
 
-Model tricky business logic explicitly, then let the model find the bugs. The tests written here persist as durable property coverage.
+Model tricky business logic explicitly, then let the model surface real bugs. Keep the regression tests alongside the fixes they prove.
 
 ## Routine ground rules
 
-Follow the shared contract in [`../../rt-shared-contract.md`](../../rt-shared-contract.md) (execution, anti-noise value bar, **never opening ledger-only PRs**, board isolation, freshness check, `scripts/rt-pre-pr-check.sh` pre-PR fast gate, and report format).
+Follow the shared contract in [`../../rt-shared-contract.md`](../../rt-shared-contract.md) (execution, anti-noise value bar, git-history deduplication with no `ledger.md`, board isolation, freshness check, `scripts/rt-pre-pr-check.sh` pre-PR fast gate, and report format).
 
 Logic-bugfixer additions:
 
-- **Scope:** parse `$ARGUMENTS` per Phase 1. Empty = pick the highest-priority domain from Phase 1.
-- **No-bug = no PR (hard stop on test-only padding):** if the audit finds **no real, user- or caller-observable behavioral bug**, leave the working tree clean, make **no commit**, and open **no PR** — report the audited invariants in your summary only. Do **not** open `test-only` PRs, doc/comment-only PRs, ledger-only PRs, or fixes for unconsumed fields / synthetic edge cases with no real user, security, or crash/DoS impact.
+- **Scope:** parse `$ARGUMENTS` per Phase 1. Empty = pick a high-priority domain from Phase 1.
+- **No-bug = no PR (hard stop on test-only padding):** if the audit finds **no real, user- or caller-observable behavioral bug**, discard any exploratory tests, leave the working tree clean, make **no commit**, and open **no PR** — report the audited invariants in your summary only. Do **not** open `test-only` PRs, doc/comment-only PRs, routine `ledger.md` edits, or fixes for unconsumed fields / synthetic edge cases with no real user, security, or crash/DoS impact.
 - **Cover the whole invariant surface:** whenever you fix a logic invariant (rounding/total agreement, plan-vs-apply gating, redaction, authz enforcement), audit and fix **every sibling projection, caller, and client consumer** (including `dashboard/`, `mobile/`, CLI, MCP, and sibling auth/validation helpers) in the same PR so one invariant never splits across follow-up PRs. Never mirror a sibling implementation without checking whether the sibling itself has the same bug.
 - **Guard-ordering & lifecycle checklist (mandatory before editing):**
   1. **Auth / OAuth capability first:** OAuth scope/capability checks (`checkCapability` / `RequireCapability`) MUST run before OpenFGA or DB existence lookups so narrowed tokens get `insufficient_scope` without probing resource existence; resource authorization MUST run before query-param / body validation so unauthorized callers get `401`/`403`/`404` instead of `400`.
@@ -32,11 +32,12 @@ Logic-bugfixer additions:
 
 Parse `$ARGUMENTS`: any path, directory, package, or logic topic. Scope is **all production code in the repository** (Go services/plugins, JS/TS apps and drivers, Python/shell scripts, and any future language or module) — exclude only non-production trees (`examples/`, `**/testdata/**`, `**/fixtures/**`, `docs/`, `.pm/`, `.internal/`, `external/`, generated files).
 
-When `$ARGUMENTS` is empty, discover the target dynamically:
+When `$ARGUMENTS` is empty, discover the target dynamically from git history:
 
-1. **Prefer recently changed production logic:** run `git log origin/main --since=7.days --name-only --diff-filter=AMCR` across the whole repo, exclude tests and non-production trees above, group by package/feature directory, and pick the highest-risk logic unit that was least recently audited in [`ledger.md`](ledger.md).
-2. **Fallback when quiet:** if no logic-bearing production code changed in the past 7 days, survey the repo's production source trees (excluding non-production trees above) and pick the least-recently-audited high-risk logic unit.
-3. Announce the chosen target and invariant before modeling.
+1. **Check recent routine history:** run `git log origin/main --since=14.days --author='bex agent' --stat --oneline` (and optionally `gh pr list --state all --author "app/bex-co" --limit 20 --json number,state,title` if `gh` is available and authenticated) to see which packages and invariants were recently fixed or rejected.
+2. **Prefer recently changed production logic:** run `git log origin/main --since=7.days --name-only --diff-filter=AMCR` across the whole repo, exclude tests and non-production trees above, group by package/feature directory, and filter out units already fixed by `bex agent` unless their production code changed _after_ that fix. Among the remaining high-risk logic units, pick by UTC time slot (`$(date -u +%H) % N`) so consecutive empty runs rotate across packages instead of re-auditing the same clean unit.
+3. **Fallback when quiet:** if no logic-bearing production code changed in the past 7 days, survey the repo's production source trees (excluding non-production trees above), skip units touched by `bex agent` in the past 14 days, and pick a high-risk logic unit by UTC time slot.
+4. Announce the chosen target and invariant before modeling.
 
 High-value logic shapes to prioritize (examples, not a closed list):
 
@@ -45,7 +46,7 @@ High-value logic shapes to prioritize (examples, not a closed list):
 - **Authz, scopes, credentials & tenant isolation** — deny-by-default matrices, grant/scope narrowing, expiry, redaction, and cross-tenant boundaries.
 - **State machines, lifecycle & scheduling** — deploy/rollback eligibility, session/automation scheduling and overlap policies, UI/mobile form and workflow state, queues, retries, idempotence, and storage/ACL rules.
 
-Within the chosen package/unit, take one resource kind or one invariant per run, and check [`ledger.md`](ledger.md) for what earlier runs covered so each run digs somewhere new. Record what this run covered in the ledger's Skipped section (`<path or unit>/<kind or invariant> — audited, holds`) **only when shipping a code or qualifying property-test change**; otherwise report it without committing.
+Within the chosen package/unit, take one resource kind or one invariant per run, and check `git log origin/main --since=14.days --oneline -- <unit>` so each run digs somewhere new.
 
 ## Phase 2 — Model the logic
 
@@ -53,7 +54,7 @@ Before hunting bugs, state the intended invariants in the conversation: e.g. "pr
 
 ## Phase 3 — Encode the model as tests
 
-Write property or table-driven tests beside the code using that tree's native test framework (e.g., `*_test.go` with `testing/quick` or hand-rolled generators for Go; `*.test.ts(x)` for JS/TS apps and drivers; `test_*.py` for Python; `*.test.sh` for shell scripts). These tests persist as durable coverage.
+Write property or table-driven tests beside the code using that tree's native test framework (e.g., `*_test.go` with `testing/quick` or hand-rolled generators for Go; `*.test.ts(x)` for JS/TS apps and drivers; `test_*.py` for Python; `*.test.sh` for shell scripts). Keep these tests only when they prove a real behavioral bug fixed in this run; if every invariant holds, discard the scratch tests and exit cleanly with zero commits.
 
 ## Phase 4 — Judge each failure
 
@@ -64,7 +65,7 @@ A failing property is one of:
 
 ## Phase 5 — Verify and report
 
-Run the targeted checks (ground rules); report per the standard format, listing invariants encoded, bugs fixed, and model errors learned. Tests, `ledger.md`, commit messages and PRs are public ([rule](../../../AGENTS.md)): when a case comes from production data, use synthetic ids and names, never another tenant's.
+Run the targeted checks (ground rules); report per the standard format, listing invariants encoded, bugs fixed, and model errors learned. Tests, commit messages and PRs are public ([rule](../../../AGENTS.md)): when a case comes from production data, use synthetic ids and names, never another tenant's.
 
 ## Final phase — Ship
 

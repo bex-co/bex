@@ -12,7 +12,6 @@ init_repo() {
   git -C "$dir" init -q -b main
   git -C "$dir" config user.email test@example.com
   git -C "$dir" config user.name test
-  printf '# ledger\n' >"$dir/.claude/skills/rt-fix-logic-bugs/ledger.md"
   printf 'module example.com/types\n\ngo 1.24\n' >"$dir/lego/types/go.mod"
   printf 'package types\n\nconst X = 1\n' >"$dir/lego/types/x.go"
   git -C "$dir" add .
@@ -40,12 +39,14 @@ d1="$tmp/empty"
 init_repo "$d1"
 assert_rc "empty diff rejected" 1 "$d1" "no changed files"
 
-# 2. Ledger-only diff is rejected (even when committed).
-d2="$tmp/ledger-only"
+# 2. Any retired routine ledger.md addition/edit is rejected (alone or alongside code).
+d2="$tmp/retired-ledger"
 init_repo "$d2"
-printf -- '- 2026-11-22 foo — deferred\n' >>"$d2/.claude/skills/rt-fix-logic-bugs/ledger.md"
-git -C "$d2" commit -q -am "chore(ledger): deferred only"
-assert_rc "ledger-only rejected" 1 "$d2" "ledger.md"
+printf 'package types\n\nconst X = 2\n' >"$d2/lego/types/x.go"
+printf -- '- 2026-11-22 foo — deferred\n' >"$d2/.claude/skills/rt-fix-logic-bugs/ledger.md"
+git -C "$d2" add .
+git -C "$d2" commit -q -m "fix(types): update X with retired ledger"
+assert_rc "retired ledger.md rejected" 1 "$d2" "ledger.md"
 
 # 3. Unformatted Go file is rejected.
 d3="$tmp/bad-gofmt"
@@ -53,13 +54,12 @@ init_repo "$d3"
 printf 'package types\n\nconst   X =   2\n' >"$d3/lego/types/x.go"
 assert_rc "unformatted go rejected" 1 "$d3" "gofmt needed"
 
-# 4. Formatted Go file + ledger update passes.
+# 4. Formatted Go file passes.
 d4="$tmp/good-go"
 init_repo "$d4"
 printf 'package types\n\nconst X = 2\n' >"$d4/lego/types/x.go"
-printf -- '- 2026-11-22 foo — skipped\n' >>"$d4/.claude/skills/rt-fix-logic-bugs/ledger.md"
 git -C "$d4" commit -q -am "fix(types): update X"
-assert_rc "formatted go + ledger passes" 0 "$d4" "rt-pre-pr-check: OK"
+assert_rc "formatted go passes" 0 "$d4" "rt-pre-pr-check: OK"
 
 # 5. Any newly added Go module is discovered automatically via its go.mod.
 d5="$tmp/new-module"
