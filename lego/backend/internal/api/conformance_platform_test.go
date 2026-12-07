@@ -385,7 +385,7 @@ func (s *conformSandboxStore) CreateSandboxBuild(_ context.Context, in store.New
 		ID: ids.New(ids.SandboxBuild), WorkspaceID: in.WorkspaceID, SandboxGroupID: in.SandboxGroupID,
 		Name: in.Name, SourceRepository: in.SourceRepository, SourceImage: in.SourceImage,
 		SourceReference: in.SourceReference, SourceDigest: in.SourceDigest,
-		Status: store.SandboxBuildPending, SizeBytes: &sz,
+		Status: store.SandboxBuildPending, SizeBytes: &sz, WorkingDir: in.WorkingDir,
 		CreatedAt: conformEpoch, UpdatedAt: conformEpoch,
 	}
 	s.builds[b.ID] = b

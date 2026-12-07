@@ -111,7 +111,7 @@ import (
 // /root on the default image, and an imported image's WORKDIR when the image
 // holds it. It then makes sure /root exists, Render's fallback, and keeps
 // creating baseHome and the caller's own HOME.
-const baseEntrypoint = sandboxdir.Decide + `decide_start_dir ` + sandboxdir.Record + `
+const baseEntrypoint = sandboxdir.Decide + `decide_start_dir ` + sandboxdir.Record + ` "${1:-}"
 if [ ! -e /bin/bash ] && [ -x /usr/local/bin/bash ]; then ln -s /usr/local/bin/bash /bin/bash; fi
 mkdir -p -- /root ` + baseHome + ` "${HOME:-/root}"
 exec sleep infinity`

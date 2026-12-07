@@ -369,6 +369,62 @@ func TestShellResolvesRelativePathsFromTheRecordedDirectory(t *testing.T) {
 	}
 }
 
+// w3-routine/m828: when /etc/bex/start-directory records "/", relative paths
+// resolve under "/" (never under HOME, and without a double leading slash).
+func TestShellResolvesRelativePathsUnderRecordedRoot(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	relDir := strings.TrimPrefix(dir, "/")
+	topEntry := strings.SplitN(relDir, "/", 2)[0]
+	line := "/\n"
+	useStartDirRecord(t, &line)
+
+	run := func(stdin []byte, command []string) (int, []byte) {
+		cmd := exec.Command(command[0], command[1:]...)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		cmd.Dir = home // neither / nor dir
+		cmd.Stdin = bytes.NewReader(stdin)
+		out, err := cmd.Output()
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode(), out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return 0, out
+	}
+
+	// Staging and downloading a relative path resolves under "/" into dir.
+	if code, out := run([]byte("root-ok"), shell(stageScript, relDir, "probe.txt", ".bex-copy-root", "file")); code != 0 {
+		t.Fatalf("stage under /%s = exit %d %s", relDir, code, out)
+	}
+	staged := filepath.Join(dir, ".bex-copy-root", "data")
+	if got, err := os.ReadFile(staged); err != nil || string(got) != "root-ok" {
+		t.Fatalf("%s = %q, %v; want upload staged under /", staged, got, err)
+	}
+	if err := os.Rename(staged, filepath.Join(dir, "probe.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := run(nil, shell(downloadScript, relDir, "probe.txt")); code != 0 || string(out) != "file\nroot-ok" {
+		t.Fatalf("download of %s/probe.txt = exit %d %q", relDir, code, out)
+	}
+	// "." resolves to "/" itself: checking an existing top-level entry under /
+	// answers 73 (already exists), not 0 (free in HOME).
+	if code, _ := run(nil, shell(checkScript, ".", topEntry, "file")); code != 73 {
+		t.Fatalf("check . %s under recorded / = exit %d, want 73 (exists under /)", topEntry, code)
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Fatalf("HOME holds %v (%v); want nothing written under it", entries, err)
+	}
+}
+
 // A recorded directory that is gone resolves a relative path from /root,
 // Render's fallback, as a command starts there; where that cannot be entered
 // either, the parent does not exist (exit 66). It never resolves from HOME.

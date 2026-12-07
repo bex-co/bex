@@ -25,6 +25,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -553,5 +554,164 @@ func TestAnImageNameMayNotStartWithTheBuildIDPrefix(t *testing.T) {
 		case refused && (!errors.As(err, &coded) || coded.Code != CodeSandboxImageInvalid || !strings.Contains(err.Error(), `"sbb-"`)):
 			t.Errorf("validateImageName(%q) = %v, want %s naming the reserved prefix", name, err, CodeSandboxImageInvalid)
 		}
+	}
+}
+
+// pushImageWithWorkdir pushes a linux/amd64 image with boot tools and an
+// explicit OCI Config.WorkingDir ("" for no WORKDIR).
+func pushImageWithWorkdir(t *testing.T, ref, workdir string) string {
+	t.Helper()
+	img := mustRandom(t, linuxAMD64)
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = cfg.DeepCopy()
+	cfg.Config.WorkingDir = workdir
+	if img, err = mutate.ConfigFile(img, cfg); err != nil {
+		t.Fatal(err)
+	}
+	return pushTo(t, ref, img)
+}
+
+// w3-routine/m828: withImageWorkingDir appends `_ <cleaned-workdir>` to a
+// `sh -c <script>` template entrypoint without mutating the caller's slice,
+// and leaves non-shell templates, nil, and empty WorkingDir untouched.
+func TestWithImageWorkingDir(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	base := []string{"/bin/sh", "-c", "decide_start_dir /etc/bex/start-directory \"${1:-}\"\nexec sleep infinity"}
+	baseSnapshot := slices.Clone(base)
+
+	for _, tc := range []struct {
+		name  string
+		entry []string
+		wd    *string
+		want  []string
+	}{
+		{"nil legacy build", base, nil, base},
+		{"empty workdir", base, strPtr(""), base},
+		{"workdir root", base, strPtr("/"), []string{base[0], base[1], base[2], "_", "/"}},
+		{"workdir redundant slashes", base, strPtr("//"), []string{base[0], base[1], base[2], "_", "/"}},
+		{"workdir dot slash", base, strPtr("/."), []string{base[0], base[1], base[2], "_", "/"}},
+		{"workdir app", base, strPtr("/app/"), []string{base[0], base[1], base[2], "_", "/app"}},
+		{"relative workdir", base, strPtr("app"), []string{base[0], base[1], base[2], "_", "app"}},
+		{"non-shell agent entrypoint", []string{"bex-agent-driver"}, strPtr("/"), []string{"bex-agent-driver"}},
+		{"already has args", append(slices.Clone(base), "_", "/old"), strPtr("/"), append(slices.Clone(base), "_", "/old")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := withImageWorkingDir(tc.entry, tc.wd)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("withImageWorkingDir = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if !slices.Equal(base, baseSnapshot) {
+		t.Fatalf("base template entrypoint was mutated: %q", base)
+	}
+}
+
+// w3-routine/m828: ImportImage persists cfg.Config.WorkingDir on sandbox_builds
+// (without exposing it on the public Render Build response), and Create passes
+// it as a positional arg to `sh -c` (preserved through Broker.Inject, with zero
+// env vars added) while leaving no-WORKDIR, pre-migration nil, and snapshot
+// restores unchanged.
+func TestImportImagePersistsWorkingDirAndPassesItToCreate(t *testing.T) {
+	f := newImageFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	caPEM, _, _, _ := generateTestCA(t, "broker-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	const script = `decide_start_dir /etc/bex/start-directory "${1:-}"` + "\nexec sleep infinity"
+	f.svc.Templates = map[string]Template{
+		"base": {Image: "alpine:3", Entrypoint: []string{"/bin/sh", "-c", script}, CPU: "500m", Memory: "512Mi"},
+	}
+	f.svc.DefaultTemplate = "base"
+	f.svc.Broker = &BrokerConfig{ProxyURL: "http://bex-ssh-gateway.bex-system.svc.cluster.local:8086", CACertPEM: caPEM}
+
+	for _, tc := range []struct {
+		name, workdir string
+		wantArgs      []string // trailing args after entry[:3]; nil means len == 3
+	}{
+		{"wd-root", "/", []string{"_", "/"}},
+		{"wd-slashes", "//", []string{"_", "/"}},
+		{"wd-app", "/app", []string{"_", "/app"}},
+		{"wd-empty", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := hostOf(f.source) + "/acme/" + tc.name + ":1"
+			pushImageWithWorkdir(t, ref, tc.workdir)
+			code, rawBody := f.importImage(t, fmt.Sprintf(`{"name":%q,"sourceImage":%q}`, tc.name, ref))
+			if code != http.StatusCreated {
+				t.Fatalf("import = %d %s", code, rawBody)
+			}
+			// Public Build schema must stay Render-identical (no workingDir field).
+			if strings.Contains(rawBody, "workingDir") || strings.Contains(rawBody, "working_dir") {
+				t.Fatalf("import response leaked workingDir: %s", rawBody)
+			}
+			var b Build
+			if err := json.Unmarshal([]byte(rawBody), &b); err != nil {
+				t.Fatal(err)
+			}
+			if done := f.waitBuild(t, b.ID); done.Status != store.SandboxBuildSucceeded {
+				t.Fatalf("settled build = %+v", done)
+			}
+			row, err := f.st.SandboxBuild(ctx, f.ws, f.group.ID, b.ID)
+			if err != nil || row.WorkingDir == nil || *row.WorkingDir != tc.workdir {
+				t.Fatalf("stored WorkingDir = %v, %v; want %q", row.WorkingDir, err, tc.workdir)
+			}
+
+			// Allow-all create (exercises Broker.Inject / wrapEntrypointWithBrokerCA).
+			code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q}`, f.ws, f.group.ID, b.ID))
+			var sb Sandbox
+			if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {
+				t.Fatalf("create allow-all = %d %s", code, body)
+			}
+			box := f.os.boxes[f.os.idOf(sb.ID)]
+			wantLen := 3 + len(tc.wantArgs)
+			if len(box.entrypoint) != wantLen || box.entrypoint[0] != "/bin/sh" || box.entrypoint[1] != "-c" || !slices.Equal(box.entrypoint[3:], tc.wantArgs) {
+				t.Fatalf("allow-all entrypoint = %q, want len %d trailing %q", box.entrypoint, wantLen, tc.wantArgs)
+			}
+			if !strings.Contains(box.entrypoint[2], "BEX_SANDBOX_BROKER_CA_EOF") || !strings.Contains(box.entrypoint[2], script) {
+				t.Fatalf("allow-all script missing broker CA or base script: %q", box.entrypoint[2])
+			}
+			for k := range box.env {
+				if strings.Contains(strings.ToUpper(k), "WORKDIR") || strings.Contains(strings.ToUpper(k), "START_DIR") {
+					t.Fatalf("unexpected workdir env var leaked into sandbox: %s=%q", k, box.env[k])
+				}
+			}
+
+			// Deny-all create (skips Broker.Inject): zero env vars added.
+			code, body = f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q,"networkPolicy":{"default":"deny-all"}}`, f.ws, f.group.ID, b.ID))
+			if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {
+				t.Fatalf("create deny-all = %d %s", code, body)
+			}
+			box = f.os.boxes[f.os.idOf(sb.ID)]
+			if len(box.entrypoint) != wantLen || !slices.Equal(box.entrypoint[3:], tc.wantArgs) || len(box.env) != 0 {
+				t.Fatalf("deny-all entrypoint=%q env=%v, want trailing %q and empty env", box.entrypoint, box.env, tc.wantArgs)
+			}
+		})
+	}
+
+	// Pre-migration build (working_dir IS NULL) leaves entrypoint unchanged.
+	legacy, _, err := f.st.CreateSandboxBuild(ctx, store.NewSandboxBuild{
+		WorkspaceID: f.ws, SandboxGroupID: f.group.ID, Name: "legacy",
+		SourceRepository: "docker.io", SourceImage: "library/legacy", SourceReference: "1",
+		SourceDigest: "sha256:" + strings.Repeat("1", 64),
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.StartSandboxBuild(ctx, legacy.ID); err != nil || !ok {
+		t.Fatalf("start legacy = %v, %v", ok, err)
+	}
+	if ok, err := f.st.SucceedSandboxBuild(ctx, legacy.ID, "sha256:"+strings.Repeat("2", 64), 128); err != nil || !ok {
+		t.Fatalf("succeed legacy = %v, %v", ok, err)
+	}
+	code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"sandboxGroupId":%q,"buildId":%q,"networkPolicy":{"default":"deny-all"}}`, f.ws, f.group.ID, legacy.ID))
+	var sb Sandbox
+	if err := json.Unmarshal([]byte(body), &sb); code != http.StatusCreated || err != nil {
+		t.Fatalf("create legacy = %d %s", code, body)
+	}
+	if got := f.os.boxes[f.os.idOf(sb.ID)].entrypoint; len(got) != 3 {
+		t.Fatalf("legacy build entrypoint = %q, want 3 args unchanged", got)
 	}
 }

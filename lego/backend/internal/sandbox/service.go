@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -935,13 +936,18 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 		tmpl.CPU, tmpl.Memory = size.CPU, size.Memory
 	}
 	// An imported image replaces the template's image and keeps its entrypoint,
-	// environment and size, so the sandbox behaves as a base one does.
-	image, err := s.createImage(ctx, ws, req.SandboxGroupID, req.BuildID, req.BuildName)
+	// environment and size, so the sandbox behaves as a base one does. Its saved
+	// WorkingDir travels to the base sh -c entrypoint as $1 (never as an env var)
+	// so WORKDIR / is distinguished from an image with no WORKDIR (w3-routine/m828).
+	image, workingDir, err := s.createImage(ctx, ws, req.SandboxGroupID, req.BuildID, req.BuildName)
 	if err != nil {
 		return Sandbox{}, err
 	}
 	if image != "" {
 		tmpl.Image = image
+		if restoredImage == "" {
+			tmpl.Entrypoint = withImageWorkingDir(tmpl.Entrypoint, workingDir)
+		}
 	}
 	// A snapshot's image replaces it the same way: the snapshot holds the
 	// source's whole root filesystem.
@@ -968,6 +974,28 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 		return s.createNow(ctx, p)
 	}
 	return s.answerCreate(ctx, p)
+}
+
+// withImageWorkingDir passes a build's saved OCI Config.WorkingDir to a
+// `sh -c <script>` template entrypoint as its first positional parameter
+// (`_ <workdir>`), never as an environment variable visible to tenant commands
+// (w3-routine/m828). Absolute paths are cleaned (e.g. `//` or `/.` becomes `/`)
+// while nil or empty WorkingDir leaves the entrypoint untouched.
+func withImageWorkingDir(entry []string, workingDir *string) []string {
+	if workingDir == nil || *workingDir == "" {
+		return entry
+	}
+	if len(entry) != 3 || (entry[0] != "/bin/sh" && entry[0] != "sh") || entry[1] != "-c" {
+		return entry
+	}
+	wd := *workingDir
+	if strings.HasPrefix(wd, "/") {
+		wd = path.Clean(wd)
+	}
+	out := make([]string, 0, len(entry)+2)
+	out = append(out, entry...)
+	out = append(out, "_", wd)
+	return out
 }
 
 // maxConcurrentRuleReads bounds a list's parallel policy reads against the

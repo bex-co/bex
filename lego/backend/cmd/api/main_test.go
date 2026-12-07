@@ -147,7 +147,7 @@ func TestSandboxTemplateRegistryIncludesPluggableAgentDriver(t *testing.T) {
 	if len(base.Env) != 0 {
 		t.Fatalf("base template env = %v, want none: HOME is the image's", base.Env)
 	}
-	decision := sandboxdir.Decide + "decide_start_dir " + sandboxdir.Record + "\n"
+	decision := sandboxdir.Decide + "decide_start_dir " + sandboxdir.Record + " \"${1:-}\"\n"
 	if !strings.HasPrefix(baseEntrypoint, decision) || !strings.Contains(baseEntrypoint, "\n"+`mkdir -p -- /root /home/render "${HOME:-/root}"`+"\n") {
 		t.Fatalf("base entrypoint = %q; want the starting-directory decision first, then /root, /home/render and $HOME created", baseEntrypoint)
 	}
@@ -172,6 +172,11 @@ func TestSandboxTemplateRegistryIncludesPluggableAgentDriver(t *testing.T) {
 // sleep replaced by an exit, as a sandbox's first or later boot.
 func runBaseEntrypoint(t *testing.T, root, dir string, env ...string) {
 	t.Helper()
+	runBaseEntrypointArgs(t, root, dir, env)
+}
+
+func runBaseEntrypointArgs(t *testing.T, root, dir string, env []string, args ...string) {
+	t.Helper()
 	script := strings.NewReplacer(
 		"/etc/bex", filepath.Join(root, "etc", "bex"),
 		"/usr/local/bin/bash", filepath.Join(root, "usr", "local", "bin", "bash"),
@@ -180,7 +185,7 @@ func runBaseEntrypoint(t *testing.T, root, dir string, env ...string) {
 		"/home/render", filepath.Join(root, "home", "render"),
 		"exec sleep infinity", "exit 0",
 	).Replace(baseEntrypoint)
-	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd := exec.Command("/bin/sh", append([]string{"-c", script}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(env, "PATH="+os.Getenv("PATH"))
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -261,6 +266,34 @@ func TestBaseEntrypointRecordsTheStartingDirectoryOnce(t *testing.T) {
 	}
 	if target, err := os.Readlink(filepath.Join(root, "bin", "bash")); err != nil || target != filepath.Join(local, "bash") {
 		t.Fatalf("/bin/bash link = %q, %v", target, err)
+	}
+
+	// w3-routine/m828: an imported image with WORKDIR / passes "_" "/" as
+	// positional arguments to sh -c so / is recorded; an explicit empty $1
+	// still records /root.
+	root, err = filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = filepath.Join(root, "etc", "bex", "start-directory")
+	runBaseEntrypointArgs(t, root, "/", nil, "_", "/")
+	if got := recorded(); got != "/\n" {
+		t.Fatalf("record for WORKDIR / = %q, want /\\n", got)
+	}
+	// A later boot (resume) without args keeps /.
+	runBaseEntrypoint(t, root, "/")
+	if got := recorded(); got != "/\n" {
+		t.Fatalf("record after resume = %q, want /\\n", got)
+	}
+
+	root, err = filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = filepath.Join(root, "etc", "bex", "start-directory")
+	runBaseEntrypointArgs(t, root, "/", nil, "_", "")
+	if got, want := recorded(), filepath.Join(root, "root")+"\n"; got != want {
+		t.Fatalf("record for empty $1 = %q, want %q", got, want)
 	}
 }
 

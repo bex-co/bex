@@ -463,6 +463,43 @@ printf 'reached-the-end %s' "$(pwd)"`}, caPEM)
 	}
 }
 
+// w3-routine/m828: when an imported image passes its WorkingDir as trailing
+// positional arguments (`_ /`) to `sh -c <script>`, wrapEntrypointWithBrokerCA
+// keeps a single `sh -c` invocation and preserves `$1` across the CA bootstrap
+// subshell so decide_start_dir records `/` when started in `/`.
+func TestWrapEntrypointWithBrokerCAPreservesWorkingDirArg(t *testing.T) {
+	now := time.Now().UTC()
+	caPEM, _, _, _ := generateTestCA(t, "broker-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))
+	root := fileRoundtripTempDir(t)
+	record := filepath.Join(root, "record", "start-directory")
+	orig := []string{
+		"/bin/sh", "-c",
+		sandboxdir.Decide + `decide_start_dir "` + record + `" "${1:-}"` + "\n" + `printf 'reached-the-end %s' "$1"`,
+		"_", "/",
+	}
+	entry := wrapEntrypointWithBrokerCA(orig, caPEM)
+	if len(entry) != 5 || entry[0] != "/bin/sh" || entry[1] != "-c" || entry[3] != "_" || entry[4] != "/" {
+		t.Fatalf("wrapped entrypoint = %q, want 5-arg sh -c preserving _ /", entry)
+	}
+	script := entry[2]
+	for _, dir := range []string{"bex", "ssl", "pki"} {
+		script = strings.ReplaceAll(script, "/etc/"+dir, filepath.Join(root, "etc", dir))
+	}
+	args := append([]string{entry[1], script}, entry[3:]...)
+	cmd := exec.Command(entry[0], args...)
+	cmd.Dir = "/"
+	out, err := cmd.Output()
+	if err != nil || string(out) != "reached-the-end /" {
+		t.Fatalf("wrapped entrypoint = %q, %v; want reached-the-end /", out, err)
+	}
+	if got, err := os.ReadFile(record); err != nil || string(got) != "/\n" {
+		t.Fatalf("record = %q, %v; want /\\n", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "etc", "bex", "sandbox-broker-ca-bundle.crt")); err != nil {
+		t.Fatalf("the CA script did not run: %v", err)
+	}
+}
+
 func TestBrokerConfigResolveCAPEMFromPath(t *testing.T) {
 	now := time.Now().UTC()
 	caPEM, keyPEM, _, _ := generateTestCA(t, "disk-broker-ca", true, now.Add(-time.Hour), now.Add(24*time.Hour))

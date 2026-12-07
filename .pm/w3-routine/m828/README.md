@@ -1,13 +1,13 @@
 # w3-routine · m828 — An imported image whose `WORKDIR` is `/` starts its sandbox's commands in `/`, as on Render
 
-**Worker:** worker3 **Goal:** an imported sandbox image whose OCI config defines `WORKDIR /` starts commands and resolves relative file paths in `/`, matching Render's documented starting-directory rule, while an image with no `WORKDIR` (and pre-migration builds) still starts in `/root` and restored snapshots keep their recorded directory. **Status:** todo
+**Worker:** worker3 **Goal:** an imported sandbox image whose OCI config defines `WORKDIR /` starts commands and resolves relative file paths in `/`, matching Render's documented starting-directory rule, while an image with no `WORKDIR` (and pre-migration builds) still starts in `/root` and restored snapshots keep their recorded directory. **Status:** todo (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Save the image config's `WorkingDir` on `sandbox_builds` at import (migration, store, and importer) | 40m | — |
-| [t002](t002.md) | Pass `WorkingDir` as an entrypoint positional argument and record `/` in `sandboxdir.Decide` | 45m | t001 |
+| [t001](done/t001.md) | Save the image config's `WorkingDir` on `sandbox_builds` at import (migration, store, and importer) — **DONE** | 40m | — |
+| [t002](done/t002.md) | Pass `WorkingDir` as an entrypoint positional argument and record `/` in `sandboxdir.Decide` — **DONE** | 45m | t001 |
 | [t003](t003.md) | Production check under gVisor: `WORKDIR /` and no-`WORKDIR` images across REST `exec`, connect-token CLI/SDK, file copy and MCP `sandbox_exec` | 40m | t002 |
 | [t004](t004.md) | Update ADR104 D2, ADR018 `render-operation-omissions.md` and `docs/render-artifacts/docs-pages.md` | 20m | t003 |
 | [t005](t005.md) | Render parity — starting directory across REST `exec`, connect-token CLI/SDK, file copy and MCP `sandbox_exec` | 20m | t004 |

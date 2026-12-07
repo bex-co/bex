@@ -59,9 +59,14 @@ type SandboxBuild struct {
 	FailureCode *string
 	ImageDigest *string
 	SizeBytes   *int64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	FinishedAt  *time.Time
+	// WorkingDir is the imported image's OCI Config.WorkingDir (w3-routine/m828):
+	// nil for builds imported before the column existed or failed before config
+	// parse, "" for a parsed image with no WORKDIR, or the raw config value
+	// (such as "/" or "/app").
+	WorkingDir *string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	FinishedAt *time.Time
 }
 
 // ErrSandboxImportBudget is a new import refused because the imported image
@@ -102,6 +107,9 @@ type NewSandboxBuild struct {
 	// WorkspaceShareBytes bounds one workspace's imported image bytes within
 	// that budget (0: none); past it a new build is ErrSandboxImportShare.
 	WorkspaceShareBytes int64
+	// WorkingDir is the source image's OCI Config.WorkingDir (nil when the
+	// source failed before its config could be parsed).
+	WorkingDir *string
 }
 
 // SandboxStorageLimitError refuses a new build that would take its workspace
@@ -113,13 +121,13 @@ func (e *SandboxStorageLimitError) Error() string {
 }
 
 const sandboxBuildColumns = `id, workspace_id, sandbox_group_id, name, source_repository, source_image,
-	source_reference, source_digest, status, failure_reason, failure_code, image_digest, size_bytes, created_at, updated_at, finished_at`
+	source_reference, source_digest, status, failure_reason, failure_code, image_digest, size_bytes, working_dir, created_at, updated_at, finished_at`
 
 func scanSandboxBuild(row pgx.Row) (SandboxBuild, error) {
 	var b SandboxBuild
 	err := row.Scan(&b.ID, &b.WorkspaceID, &b.SandboxGroupID, &b.Name, &b.SourceRepository, &b.SourceImage,
 		&b.SourceReference, &b.SourceDigest, &b.Status, &b.FailureReason, &b.FailureCode, &b.ImageDigest, &b.SizeBytes,
-		&b.CreatedAt, &b.UpdatedAt, &b.FinishedAt)
+		&b.WorkingDir, &b.CreatedAt, &b.UpdatedAt, &b.FinishedAt)
 	return b, err
 }
 
@@ -189,11 +197,11 @@ func (s *PGStore) CreateSandboxBuild(ctx context.Context, in NewSandboxBuild, ma
 			}
 		}
 		b, err = scanSandboxBuild(tx.QueryRow(ctx, `
-			INSERT INTO sandbox_builds (id, workspace_id, sandbox_group_id, name, source_repository, source_image, source_reference, source_digest, size_bytes)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, 0))
+			INSERT INTO sandbox_builds (id, workspace_id, sandbox_group_id, name, source_repository, source_image, source_reference, source_digest, size_bytes, working_dir)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, 0), $10)
 			RETURNING `+sandboxBuildColumns,
 			ids.New(ids.SandboxBuild), in.WorkspaceID, in.SandboxGroupID, in.Name,
-			in.SourceRepository, in.SourceImage, in.SourceReference, in.SourceDigest, in.SizeBytes))
+			in.SourceRepository, in.SourceImage, in.SourceReference, in.SourceDigest, in.SizeBytes, in.WorkingDir))
 		created = err == nil
 		return err
 	})

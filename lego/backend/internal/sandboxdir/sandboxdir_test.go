@@ -90,6 +90,21 @@ func decide(t *testing.T, dir, record string, env ...string) string {
 	return string(got)
 }
 
+// decideWithWorkdir runs the entrypoint's decision from dir with an optional
+// second image_workdir argument and returns what the record then holds.
+func decideWithWorkdir(t *testing.T, dir, record, workdir string, env ...string) string {
+	t.Helper()
+	out, code := sh(t, dir, env, Decide+`decide_start_dir "$1" "$2"; echo went-on`, record, workdir)
+	if code != 0 || out != "went-on\n" {
+		t.Fatalf("the decision stopped the entrypoint: exit %d, %q", code, out)
+	}
+	got, err := os.ReadFile(record)
+	if err != nil {
+		return ""
+	}
+	return string(got)
+}
+
 // needStat skips a case that rests on the directory's modification time on a
 // host whose stat has no -c (macOS): the sandbox's own userland is Linux's.
 func needStat(t *testing.T) {
@@ -113,6 +128,48 @@ func TestAnImageWithNoWorkdirStartsInRoot(t *testing.T) {
 	record := filepath.Join(tempDir(t), "etc", "bex", "start-directory")
 	if got := decide(t, "/", record); got != "/root\n" {
 		t.Fatalf("record = %q, want /root for an entrypoint started in /", got)
+	}
+	recordEmpty := filepath.Join(tempDir(t), "etc", "bex", "start-directory")
+	if got := decideWithWorkdir(t, "/", recordEmpty, ""); got != "/root\n" {
+		t.Fatalf("record with empty workdir = %q, want /root", got)
+	}
+}
+
+// w3-routine/m828: an imported image whose OCI config explicitly sets
+// WORKDIR / passes "/" (or "//") as the second argument so the entrypoint
+// distinguishes it from an image with no WORKDIR and records "/".
+func TestAnImageWithWorkdirRootStartsInRoot(t *testing.T) {
+	home := tempDir(t)
+	for _, tc := range []struct {
+		name, workdir, want string
+	}{
+		{"explicit slash", "/", "/\n"},
+		{"redundant slashes", "//", "/\n"},
+		{"empty workdir", "", "/root\n"},
+		{"non-root workdir when cwd is slash", "/app", "/root\n"},
+		{"relative workdir", "app", "/root\n"},
+		{"slash with space", " /", "/root\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := filepath.Join(tempDir(t), "etc", "bex", "start-directory")
+			if got := decideWithWorkdir(t, "/", record, tc.workdir); got != tc.want {
+				t.Fatalf("decide_start_dir record %q from / = %q, want %q", tc.workdir, got, tc.want)
+			}
+			if tc.want == "/\n" {
+				if resolved := resolve(t, record, "HOME="+home); resolved != "/" {
+					t.Fatalf("Resolve(%q) = %q, want /", record, resolved)
+				}
+			}
+		})
+	}
+	// An existing record (resume or restored snapshot) is never overwritten
+	// even when WORKDIR / is passed.
+	record := filepath.Join(tempDir(t), "start-directory")
+	if err := os.WriteFile(record, []byte("/app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := decideWithWorkdir(t, "/", record, "/"); got != "/app\n" {
+		t.Fatalf("existing record overwritten: got %q, want /app\\n", got)
 	}
 }
 

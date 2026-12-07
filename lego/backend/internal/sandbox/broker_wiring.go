@@ -369,8 +369,11 @@ func wrapEntrypointWithBrokerCA(entry []string, caPEM []byte) []string {
 	if len(entry) == 0 {
 		return []string{"/bin/sh", "-c", bootstrap + "\nexec sleep infinity"}
 	}
-	if len(entry) == 3 && (entry[0] == "/bin/sh" || entry[0] == "sh") && entry[1] == "-c" {
-		return []string{entry[0], "-c", bootstrap + "\n" + entry[2]}
+	if len(entry) >= 3 && (entry[0] == "/bin/sh" || entry[0] == "sh") && entry[1] == "-c" {
+		out := make([]string, 0, len(entry))
+		out = append(out, entry[0], "-c", bootstrap+"\n"+entry[2])
+		out = append(out, entry[3:]...)
+		return out
 	}
 	out := make([]string, 0, 4+len(entry))
 	out = append(out, "/bin/sh", "-c", bootstrap+"\nexec \"$@\"", "--")

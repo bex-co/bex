@@ -35,14 +35,17 @@ package sandboxdir
 // it, as it could set HOME at create before, so Resolve reads it as input.
 const Record = "/etc/bex/start-directory"
 
-// Decide defines decide_start_dir <record>, which the base entrypoint runs
-// from the directory the container runtime started it in. With no record it
-// writes one; with one, whatever it holds, it does nothing, so a resume and a
-// restored snapshot keep the first boot's answer.
+// Decide defines decide_start_dir <record> [image_workdir], which the base
+// entrypoint runs from the directory the container runtime started it in. With
+// no record it writes one; with one, whatever it holds, it does nothing, so a
+// resume and a restored snapshot keep the first boot's answer.
 //
 // The entrypoint's own directory is the image's WORKDIR: OpenSandbox's create
 // has no working-directory field, so the runtime uses the image's, and "/"
-// for an image that defines none. "/" therefore reads as no WORKDIR.
+// for an image that defines none. An explicit WORKDIR / (passed as the optional
+// second argument from sandbox_builds.working_dir, w3-routine/m828) therefore
+// records "/"; when the second argument is absent or not "/", "/" reads as no
+// WORKDIR and records "/root".
 //
 // The runtime also creates a WORKDIR the image does not hold, before the
 // entrypoint runs (runc measured 2026-12-04; gVisor's runsc/boot/vfs.go does
@@ -68,9 +71,13 @@ const Decide = `decide_start_dir() {
   *'
 '*) start= ;;
   /?*) ;;
+  /)
+    case ${2:-} in
+    "" | *[!/]*) start= ;;
+    esac ;;
   *) start= ;;
   esac
-  if [ -n "$start" ] && [ -z "$(ls -A . 2>/dev/null)" ]; then
+  if [ -n "$start" ] && [ "$start" != / ] && [ -z "$(ls -A . 2>/dev/null)" ]; then
     now=$(date +%s 2>/dev/null) made=$(stat -c %Y . 2>/dev/null)
     case $now:$made in
     *[!0-9:]* | :* | *:) ;;

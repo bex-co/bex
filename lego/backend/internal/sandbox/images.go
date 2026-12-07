@@ -466,10 +466,11 @@ func imageBytes(img v1.Image) (int64, error) {
 // resolvedSource is a source reference resolved to the digest an import
 // copies, pinned so a tag that moves during the copy does not change it.
 type resolvedSource struct {
-	source BuildSource
-	ref    name.Digest // repository@digest (an index's digest, when it is one)
-	image  v1.Hash     // the linux/amd64 image checked here, which the copy must write
-	size   int64       // the linux/amd64 image's compressed size, as its manifest declares
+	source     BuildSource
+	ref        name.Digest // repository@digest (an index's digest, when it is one)
+	image      v1.Hash     // the linux/amd64 image checked here, which the copy must write
+	size       int64       // the linux/amd64 image's compressed size, as its manifest declares
+	workingDir *string     // OCI Config.WorkingDir parsed here; nil when failed before config parse
 	// failed is how a source Render accepts and then fails to convert
 	// settles, right after its 201 and with nothing copied: no linux/amd64
 	// image (unsupported_platform), or a config that is not an image's
@@ -548,6 +549,8 @@ func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryC
 	if err != nil {
 		return failed(buildFailedInvalid, fmt.Sprintf("source image config is not an image config: %v", err))
 	}
+	wd := cfg.Config.WorkingDir
+	src.workingDir = &wd
 	if cfg.OS != linuxAMD64.OS || cfg.Architecture != linuxAMD64.Architecture {
 		return failed(buildFailedPlatform, unsupportedPlatform(platformName(v1.Platform{OS: cfg.OS, Architecture: cfg.Architecture, Variant: cfg.Variant})))
 	}
@@ -669,6 +672,7 @@ func (s *Service) ImportImage(ctx context.Context, groupID string, req ImportIma
 		SourceRepository: src.source.Repository, SourceImage: src.source.Image, SourceReference: src.source.Reference,
 		SourceDigest: src.ref.DigestStr(), SizeBytes: src.size, MaxStorageBytes: s.MaxStorageBytes,
 		PlatformBudgetBytes: s.Images.PlatformBudgetBytes, WorkspaceShareBytes: s.Images.workspaceShare(),
+		WorkingDir: src.workingDir,
 	}, s.Images.maxInFlight())
 	var limit *store.SandboxStorageLimitError
 	switch {
@@ -888,51 +892,52 @@ func (s *Service) ListImages(ctx context.Context, groupID, imageName string, sta
 }
 
 // createImage resolves a create's buildId or buildName, in the group the
-// sandbox is created in, to the stored image the sandbox starts from. A name is
+// sandbox is created in, to the stored image the sandbox starts from and the
+// image config's saved WorkingDir (nil for pre-migration builds). A name is
 // the group's newest succeeded build of it, as on Render.
-func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, buildName string) (string, error) {
+func (s *Service) createImage(ctx context.Context, workspace, groupID, buildID, buildName string) (string, *string, error) {
 	if buildID == "" && buildName == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	if err := s.requireImages(); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if buildID != "" && buildName != "" {
-		return "", core.NewBadRequestError(CodeSandboxImageInvalid, "name an image by buildId or by buildName, not both",
+		return "", nil, core.NewBadRequestError(CodeSandboxImageInvalid, "name an image by buildId or by buildName, not both",
 			map[string]any{"fields": []string{"buildId", "buildName"}})
 	}
 	group, err := s.resolveGroup(ctx, workspace, groupID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var b store.SandboxBuild
 	if buildID != "" {
 		if err := validateBuildID(buildID); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		b, err = s.Images.Store.SandboxBuild(ctx, workspace, group.ID, buildID)
 		if errors.Is(err, store.ErrNotFound) {
-			return "", buildNotFound(buildID)
+			return "", nil, buildNotFound(buildID)
 		}
 	} else {
 		b, err = s.Images.Store.NewestSucceededSandboxBuild(ctx, workspace, group.ID, buildName)
 		if errors.Is(err, store.ErrNotFound) {
-			return "", s.noSucceededBuild(ctx, workspace, group.ID, buildName)
+			return "", nil, s.noSucceededBuild(ctx, workspace, group.ID, buildName)
 		}
 	}
 	if err != nil {
-		return "", store.MapError(err)
+		return "", nil, store.MapError(err)
 	}
 	if b.Status != store.SandboxBuildSucceeded || b.ImageDigest == nil {
-		return "", core.NewConflictError(CodeBuildNotSucceeded,
+		return "", nil, core.NewConflictError(CodeBuildNotSucceeded,
 			fmt.Sprintf("image %s is %s; a sandbox can start from it once it has succeeded", b.ID, b.Status),
 			map[string]any{"buildId": b.ID, "status": b.Status})
 	}
 	repo, err := s.Images.imageRepository(workspace, b.ID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return repo.Digest(*b.ImageDigest).String(), nil
+	return repo.Digest(*b.ImageDigest).String(), b.WorkingDir, nil
 }
 
 // noSucceededBuild is Render's answer for a buildName with no succeeded build:

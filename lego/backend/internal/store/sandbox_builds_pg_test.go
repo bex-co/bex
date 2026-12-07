@@ -242,3 +242,73 @@ func TestSandboxBuildDeletePG(t *testing.T) {
 		t.Fatalf("failed build = %+v, %v", got, err)
 	}
 }
+
+// w3-routine/m828: sandbox_builds persists the imported image's OCI
+// Config.WorkingDir across nil (pre-migration / failed before config parse),
+// "" (no WORKDIR), "/", and "/app", and returns it on every read path.
+func TestSandboxBuildWorkingDirPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-build-workdir").ID
+	group, err := st.EnsureDefaultSandboxGroup(ctx, ws, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strPtr := func(s string) *string { return &s }
+	samePtr := func(a, b *string) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return *a == *b
+	}
+	for _, tc := range []struct {
+		name, digest string
+		wd           *string
+	}{
+		{"legacy-nil", "sha256:01", nil},
+		{"no-workdir", "sha256:02", strPtr("")},
+		{"root-workdir", "sha256:03", strPtr("/")},
+		{"app-workdir", "sha256:04", strPtr("/app")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, created, err := st.CreateSandboxBuild(ctx, NewSandboxBuild{
+				WorkspaceID: ws, SandboxGroupID: group.ID, Name: tc.name,
+				SourceRepository: "docker.io", SourceImage: "library/" + tc.name, SourceReference: "1",
+				SourceDigest: tc.digest, WorkingDir: tc.wd,
+			}, 0)
+			if err != nil || !created {
+				t.Fatalf("create = %+v, created %v, %v", b, created, err)
+			}
+			if !samePtr(b.WorkingDir, tc.wd) {
+				t.Fatalf("created WorkingDir = %v, want %v", b.WorkingDir, tc.wd)
+			}
+			// Dedupe returns the same row with its saved working_dir intact.
+			again, created, err := st.CreateSandboxBuild(ctx, NewSandboxBuild{
+				WorkspaceID: ws, SandboxGroupID: group.ID, Name: tc.name,
+				SourceRepository: "docker.io", SourceImage: "library/" + tc.name, SourceReference: "1",
+				SourceDigest: tc.digest, WorkingDir: strPtr("/ignored"),
+			}, 0)
+			if err != nil || created || again.ID != b.ID || !samePtr(again.WorkingDir, tc.wd) {
+				t.Fatalf("dedupe = %+v (created %v), %v; want %s with %v", again, created, err, b.ID, tc.wd)
+			}
+			got, err := st.SandboxBuild(ctx, ws, group.ID, b.ID)
+			if err != nil || !samePtr(got.WorkingDir, tc.wd) {
+				t.Fatalf("SandboxBuild WorkingDir = %v, %v; want %v", got.WorkingDir, err, tc.wd)
+			}
+			list, err := st.SandboxBuilds(ctx, ws, group.ID, tc.name, nil)
+			if err != nil || len(list) != 1 || !samePtr(list[0].WorkingDir, tc.wd) {
+				t.Fatalf("SandboxBuilds = %+v, %v; want WorkingDir %v", list, err, tc.wd)
+			}
+			if ok, err := st.StartSandboxBuild(ctx, b.ID); err != nil || !ok {
+				t.Fatalf("start = %v, %v", ok, err)
+			}
+			if ok, err := st.SucceedSandboxBuild(ctx, b.ID, tc.digest, 128); err != nil || !ok {
+				t.Fatalf("succeed = %v, %v", ok, err)
+			}
+			newest, err := st.NewestSucceededSandboxBuild(ctx, ws, group.ID, tc.name)
+			if err != nil || !samePtr(newest.WorkingDir, tc.wd) {
+				t.Fatalf("NewestSucceededSandboxBuild WorkingDir = %v, %v; want %v", newest.WorkingDir, err, tc.wd)
+			}
+		})
+	}
+}
