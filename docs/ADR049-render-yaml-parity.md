@@ -14,7 +14,7 @@ bex calls its application manifest `bex.yml` while describing it as “render.ya
 - `autoDeployTrigger: checksPass` currently becomes the same boolean as `commit`, even though bex does not implement a branch-check gate;
 - adapter gaps remain for capabilities that bex already has elsewhere, including registry credentials, platform-subdomain policy, static routes and headers, Postgres disk autoscaling, and PgBouncer;
 - `scripts/app-apply.sh` is a second manifest compiler that bypasses the Blueprint store, authorization, validation plan, sync history, and several canonical resource shapes;
-- validation reports the first semantic error, its plan counts declarations instead of current-state actions, and its multipart request limit is 2 MiB rather than Render's documented 10 MB;
+- validation reports the first semantic error, its plan counts declarations instead of current-state actions, and its multipart request limit is 4 MiB (`MaxBlueprintValidationBodyBytes`, with a 512 KiB decoded manifest cap; `POST /v1/blueprints` uses 2 MiB) rather than Render's documented 10 MB;
 - `docs/ADR006-bex-api.md` and the Blueprint row in `docs/ADR018-render-parity.md` contain claims that no longer match either the implementation or Render's current behavior.
 
 This creates a dangerous false-success mode: a user can submit a valid Render Blueprint, receive a successful bex validation or sync, and end up with materially different infrastructure. An explicit “unsupported” error is incomplete parity; a successful no-op is incorrect behavior.
