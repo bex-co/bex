@@ -18,6 +18,7 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -172,6 +173,23 @@ func (f *fakeExecutions) snapshot() []store.SandboxExecution {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.rows)
+}
+
+// SandboxExecutionsUntil is the events read's: started at or before until,
+// newest first.
+func (f *fakeExecutions) SandboxExecutionsUntil(_ context.Context, ws, box string, until *time.Time, limit int) ([]store.SandboxExecution, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.SandboxExecution
+	for _, r := range f.rows {
+		if r.WorkspaceID == ws && r.SandboxID == box && (until == nil || !r.StartedAt.After(*until)) {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.SandboxExecution) int {
+		return cmp.Or(b.StartedAt.Compare(a.StartedAt), strings.Compare(b.ID, a.ID))
+	})
+	return out[:min(limit, len(out))], nil
 }
 
 type fakeUserIDs map[string]string

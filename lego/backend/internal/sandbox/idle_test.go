@@ -565,6 +565,9 @@ type idleFixture struct {
 	gwStates []string   // the sandbox's state each time the exec gateway was dialed
 	gwArgv   [][]string // the argv of each command the exec gateway was asked to run
 	mu       sync.Mutex
+	// clientGone ends each command's stream before its exit, as when its
+	// client left while it runs (commands_test.go).
+	clientGone bool
 	// The command registry probe's answer (commands_test.go): its stdout and
 	// exit code, and the ids each probe asked about.
 	probeOut     string
@@ -627,9 +630,13 @@ func newIdleFixture(t *testing.T) *idleFixture {
 		}
 		f.gwStates = append(f.gwStates, f.os.state(claims.SandboxID))
 		f.gwArgv = append(f.gwArgv, slices.Clone(claims.Command))
+		gone := f.clientGone
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("event: output\ndata: {\"stream\":\"stdout\",\"data\":\"marker\\n\"}\n\nevent: exit\ndata: {\"exit_code\":0}\n\n"))
+		_, _ = w.Write([]byte("event: output\ndata: {\"stream\":\"stdout\",\"data\":\"marker\\n\"}\n\n"))
+		if !gone {
+			_, _ = w.Write([]byte("event: exit\ndata: {\"exit_code\":0}\n\n"))
+		}
 	}))
 	t.Cleanup(gw.Close)
 	f.svc = &Service{

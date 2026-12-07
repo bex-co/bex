@@ -128,10 +128,14 @@ func (s *Service) recordExecutionCommand(ctx context.Context, ws, executionID, c
 // executionStaleAfter is how long a record may go unrefreshed before a read
 // closes it. It outlasts LongResumeWait: a record minted with its connect
 // token is first refreshed only once a resume wait ends and the stream opens
-// (w8/m151).
+// (w8/m151). executionProbeAfter is how long one may go unrefreshed before a
+// read asks the command registry about it: two missed heartbeats mean its
+// stream is gone, and the registry ends a record only at its command's own
+// exit, so asking before executionStaleAfter closes nothing still running.
 const (
 	executionHeartbeat  = 30 * time.Second
 	executionStaleAfter = LongResumeWait + 2*time.Minute
+	executionProbeAfter = 2 * executionHeartbeat
 )
 
 // keepExecutionAlive refreshes an open record every executionHeartbeat until
@@ -169,15 +173,17 @@ func (s *Service) touchExecution(ctx context.Context, workspace, executionID str
 }
 
 // closeStaleExecutions ends the sandbox's records whose stream stopped
-// refreshing them, before a history read reports them (w8/m151). In a running
-// sandbox it first asks the command registry about them (w32/m381): a command
-// still running keeps its record open, and one that ended closes it at its
-// own exit with its exit code. Only the rest end at their last refresh, with
-// no exit code. live is the sandbox, nil once it has ended.
+// refreshing them, before a history or events read reports them (w8/m151,
+// w1/228). In a running sandbox it first asks the command registry about the
+// records past executionProbeAfter (w32/m381): a command still running keeps
+// its record open, and one that ended closes it at its own exit with its exit
+// code. Only the rest end at their last refresh, with no exit code, once past
+// executionStaleAfter. live is the sandbox, nil once it has ended.
 func (s *Service) closeStaleExecutions(ctx context.Context, h historyTarget) {
-	staleBefore := s.Now().Add(-executionStaleAfter)
+	now := s.Now()
+	staleBefore := now.Add(-executionStaleAfter)
 	if live := h.live; live != nil && idleTracked(*live) && mapOpenSandboxStatus(live.Status.State) == StatusRunning && s.execEnabled() {
-		open, err := s.Executions.OpenSandboxExecutions(ctx, h.workspace, h.sandboxID, staleBefore, maxProbedCommands)
+		open, err := s.Executions.OpenSandboxExecutions(ctx, h.workspace, h.sandboxID, now.Add(-executionProbeAfter), maxProbedCommands)
 		if err != nil {
 			log.Printf("sandbox: open executions of %s: %v", h.sandboxID, err)
 		} else if len(open) > 0 {

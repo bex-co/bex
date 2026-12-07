@@ -427,6 +427,59 @@ func TestAHistoryReadAsksTheRegistryAboutStaleRecords(t *testing.T) {
 	}
 }
 
+// The drawer's Events read asks the registry about a command whose stream
+// ended before its exit, as the history read does (w1/228): it reads in
+// progress while it runs, then succeeded at the end it logged, with its exit
+// code, rather than running until its sandbox ends and an error after. The
+// registry is asked once the stream has missed two heartbeats, well before
+// the record could close as abandoned.
+func TestTheEventsReadAsksTheRegistryAboutACommandWhoseStreamEndedBeforeItsExit(t *testing.T) {
+	f := newIdleFixture(t)
+	f.os.add("os-1", "Running", f.now.Add(-time.Hour), "300", nil)
+	execs := &fakeExecutions{}
+	f.svc.Executions = execs
+	f.clientGone = true
+	rr := httptest.NewRecorder()
+	if err := f.svc.StreamExec(callerCtx(), ExecRequest{OwnerID: "tea-a", SandboxID: "os-1", Command: "for i in $(seq 1 25); do echo $i; sleep 1; done"}, rr, rr.Flush); err != nil {
+		t.Fatal(err)
+	}
+	rows := execs.snapshot()
+	if len(rows) != 1 || rows[0].StoppedAt != nil {
+		t.Fatalf("records = %+v, want one its stream left open", rows)
+	}
+	id := rows[0].ID
+	event := func() Event {
+		t.Helper()
+		page, err := f.svc.ListEvents(callerCtx(), "os-1", nil, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(page.Events, func(e Event) bool { return e.ID == id })
+		if i < 0 {
+			t.Fatalf("events %+v, want %s among them", page.Events, id)
+		}
+		return page.Events[i]
+	}
+	if got := event(); got.Outcome != OutcomeInProgress || len(f.probes()) != 0 {
+		t.Fatalf("right after its stream ended the command reads %+v after %d probes, want in progress and none", got, len(f.probes()))
+	}
+	f.now = f.now.Add(executionProbeAfter + time.Second)
+	f.answerProbe("running "+id+"\n", 0)
+	if got := event(); got.Outcome != OutcomeInProgress || got.Execution.StoppedAt != nil {
+		t.Fatalf("a running command reads %+v %+v, want in progress", got, got.Execution)
+	}
+	ended := rows[0].StartedAt.Add(26 * time.Second)
+	f.now = f.now.Add(executionProbeAfter + time.Second)
+	f.answerProbe(fmt.Sprintf("exited %s 0 %d\n", id, ended.Unix()), 0)
+	got := event()
+	if got.Outcome != OutcomeSuccess || got.Execution.StoppedAt == nil || !got.Execution.StoppedAt.Equal(ended) || got.Execution.ExitCode == nil || *got.Execution.ExitCode != 0 {
+		t.Fatalf("an ended command reads %+v %+v, want succeeded at %v with exit 0", got, got.Execution, ended)
+	}
+	if probes := f.probes(); len(probes) != 2 || !slices.Equal(probes[1], []string{id}) {
+		t.Fatalf("probes = %v, want one about %s per read after two missed heartbeats", probes, id)
+	}
+}
+
 // A suspended sandbox's registry is not asked: its commands died with the
 // pause, so their records end at their last refresh, as before.
 func TestASuspendedSandboxsStaleRecordsEndAtTheirLastRefresh(t *testing.T) {

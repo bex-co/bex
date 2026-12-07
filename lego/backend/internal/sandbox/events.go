@@ -223,11 +223,16 @@ func (s *Service) ListEvents(ctx context.Context, sandboxID string, before *time
 	if err != nil {
 		return EventPage{}, err
 	}
-	box, err := s.Get(ctx, sandboxID)
+	box, live, err := s.getLive(ctx, sandboxID)
 	if err != nil {
 		return EventPage{}, err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
+	if s.Executions != nil {
+		// As a history read does (w1/228): a command whose stream ended
+		// without its exit reads as the registry has it, not as stored.
+		s.closeStaleExecutions(ctx, historyTarget{workspace: ws, sandboxID: box.ID, live: live})
+	}
 	if limit <= 0 {
 		limit = defaultEventPage
 	}

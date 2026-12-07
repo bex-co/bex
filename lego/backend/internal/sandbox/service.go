@@ -1917,41 +1917,49 @@ func newestFirst(a, b Sandbox) int {
 // Get returns one sandbox's status. With no workspace named in ctx it acts in
 // the sandbox's own workspace when the caller is a member there (w4/m172).
 func (s *Service) Get(ctx context.Context, id string) (Sandbox, error) {
+	box, _, err := s.getLive(ctx, id)
+	return box, err
+}
+
+// getLive is Get, with the live sandbox it read: nil for one still being
+// created or already ended.
+func (s *Service) getLive(ctx context.Context, id string) (Sandbox, *osSandbox, error) {
 	ctx, err := s.scopeSandbox(ctx, "", id)
 	if err != nil {
-		return Sandbox{}, err
+		return Sandbox{}, nil, err
 	}
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
-		return Sandbox{}, err
+		return Sandbox{}, nil, err
 	}
 	if !s.enabled() {
-		return Sandbox{}, core.ErrSandboxesUnavailable
+		return Sandbox{}, nil, core.ErrSandboxesUnavailable
 	}
 	key, err := s.workspaceKey(ctx)
 	if err != nil {
-		return Sandbox{}, err
+		return Sandbox{}, nil, err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
 	raw, err := s.ownedSandbox(ctx, key, ws, id)
 	if err != nil {
 		if box, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil || creating {
-			return box, cerr
+			return box, nil, cerr
 		}
-		return s.orEnded(ctx, ws, id, err)
+		box, err := s.orEnded(ctx, ws, id, err)
+		return box, nil, err
 	}
 	box, err := s.withRules(ctx, ws, s.sandboxView(raw, ws))
 	if err != nil {
-		return Sandbox{}, err
+		return Sandbox{}, nil, err
 	}
 	named, err := s.withNames(ctx, ws, []Sandbox{box})
 	if err != nil {
-		return Sandbox{}, err
+		return Sandbox{}, nil, err
 	}
 	grouped, err := s.withGroups(ctx, ws, named)
 	if err != nil {
-		return Sandbox{}, err
+		return Sandbox{}, nil, err
 	}
-	return grouped[0], nil
+	return grouped[0], &raw, nil
 }
 
 // Suspend/Resume/Terminate are the lifecycle verbs; suspend/resume need operate,
