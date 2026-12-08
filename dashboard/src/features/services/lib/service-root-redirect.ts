@@ -6,6 +6,7 @@ import {
 import { ServerDocument } from "@/graphql/definitions";
 import type { RouterContext } from "@/common/types/router-context";
 import { isCronType } from "@/features/services/lib/service-type";
+import { isSuspended } from "@/features/services/lib/status";
 import { redirectPreservingSuffix } from "@/common/lib/render-alias";
 import {
   serviceBaseForType,
@@ -164,7 +165,7 @@ export async function redirectPlanByType(
   if (!server?.type || !isCronType(server.type)) {
     redirectToComputePage(serviceId, location);
   }
-  if (server.suspended) {
+  if (isSuspended(server.suspended ?? null)) {
     throw redirect({
       to: "/services/$serviceId/settings",
       params: { serviceId },

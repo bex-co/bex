@@ -57,10 +57,10 @@ describe("redirectServiceRoot", () => {
   });
 });
 
-/** A router client whose ServerDocument read answers `type`. */
+/** A router client whose ServerDocument read answers `type` and wire `suspended`. */
 function clientFor(
   type: string | null,
-  suspended = false,
+  suspended: string | null = "not_suspended",
 ): RouterContext["client"] {
   return {
     query: async () => ({
@@ -244,11 +244,12 @@ describe("a Plan URL (w3/105)", () => {
     thrown(redirectPlanByType(client, "srv-1", { hash }));
 
   it("renders a cron job's plan page, Render's /cron/<id>/plan", async () => {
-    expect(await plan(clientFor("cron_job"))).toBeNull();
+    expect(await plan(clientFor("cron_job", "not_suspended"))).toBeNull();
+    expect(await plan(clientFor("cron_job", null))).toBeNull();
   });
 
   it("sends a suspended cron job's to Settings with its query, as Render's redirects", async () => {
-    const error = await plan(clientFor("cron_job", true));
+    const error = await plan(clientFor("cron_job", "suspended"));
     expect(isRedirect(error)).toBe(true);
     expect(error).toMatchObject({
       options: {
@@ -265,7 +266,13 @@ describe("a Plan URL (w3/105)", () => {
   });
 
   it("sends every other type's, and an unknown one's, to its Compute page", async () => {
-    for (const type of ["web_service", "background_worker", null]) {
+    for (const type of [
+      "web_service",
+      "background_worker",
+      "private_service",
+      "static_site",
+      null,
+    ]) {
       expect(await plan(clientFor(type), "top")).toMatchObject({
         options: {
           to: "/services/$serviceId/compute",

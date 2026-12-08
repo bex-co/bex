@@ -37,7 +37,10 @@ import { Route as RunsRoute } from "../services.$serviceId.runs";
  * the files call (the compute-redirects test's pattern), and the files are
  * checked to call them.
  */
-function clientFor(type: string, suspended = false): RouterContext["client"] {
+function clientFor(
+  type: string,
+  suspended: string | null = "not_suspended",
+): RouterContext["client"] {
   return {
     query: async () => ({ data: { server: { type, suspended } } }),
   } as unknown as RouterContext["client"];
@@ -50,7 +53,7 @@ function page(text: string) {
 async function landingFor(
   type: string,
   initialPath: string,
-  suspended = false,
+  suspended: string | null = "not_suspended",
 ) {
   const rootRoute = createRootRouteWithContext<RouterContext>()();
   const cronAlias = createRoute({
@@ -188,10 +191,20 @@ describe("a cron job's URLs (w3/m554)", () => {
   });
 
   it.each([
+    ["/services/srv-1/plan", "/services/srv-1/plan"],
+    ["/cron/srv-1/plan?lang=de", "/services/srv-1/plan?lang=de"],
+  ])("a cron job with suspended=null keeps %s on %s", async (from, href) => {
+    expect(await landingFor("cron_job", from, null)).toEqual({
+      href,
+      page: "plan page",
+    });
+  });
+
+  it.each([
     ["/services/srv-1/plan", "/services/srv-1/settings"],
     ["/cron/srv-1/plan?lang=de", "/services/srv-1/settings?lang=de"],
   ])("a suspended cron job's %s lands on %s", async (from, href) => {
-    expect(await landingFor("cron_job", from, true)).toEqual({
+    expect(await landingFor("cron_job", from, "suspended")).toEqual({
       href,
       page: "settings page",
     });
