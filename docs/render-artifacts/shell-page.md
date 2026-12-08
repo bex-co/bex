@@ -123,6 +123,39 @@ The tab's "Shell" heading and description stay above the header, as on every bex
 
 Unchanged: the command's text and its instance (w1/m691), REST, GraphQL, MCP, the gateway and native SSH.
 
+## The permission block (w1/253)
+
+### Render
+
+**Read** 2026-12-07 from Render's public dashboard bundle, without signing in: the entry chunk `index-oEQgs4-r.js` (the block), `ServiceShellStarter-vccnOy5U.js` (its two uses) and `app-icons-CEeFQVzN.js` (its icons). The copy was read as text, never run. No flag gates it.
+
+One component draws it, in a dark block at least 300 px tall with 16 px of padding: a centred column at most 384 px wide, with a 20 px icon in a secondary colour, then a title in the medium weight, then the message in a secondary colour. The permission level picks the icon and the title:
+
+| Level | Icon: its name in Render's set, and what it draws | Title |
+| --- | --- | --- |
+| `DENY_PROTECTED_ENVIRONMENT` | `ProtectedEnvironment`: a dashed hexagon with a small padlock | "Protected environment" |
+| `DENY_INSUFFICIENT_ROLE`, any other, or none | `Protected`: a padlock (not a shield, whatever its name suggests) | "Shell access is limited" |
+
+The message is the server's, or "You don't have permission to open a shell." when it gives none. The Shell draws the block in two places:
+
+- **A caller whose `accessShell` is anything but `ALLOWED`** (`DENY_INTERNAL_ERROR` included): under the header, in a bordered box at least `calc(100vh - 15rem)` tall, with the server's level and message.
+- **A `startShell` refused as forbidden:** in the terminal's place, with no level passed, so the padlock and "Shell access is limited", a protected environment included, over "You don't have permission to open a shell for this service.".
+
+### bex
+
+`ShellPermissionBlock` (`dashboard/src/features/services/components/shell-refusal.tsx`) draws it, centred in the terminal's box, in eight languages:
+
+| What refused | What the box shows |
+| --- | --- |
+| The shell decision denies for `protected_environment_admin_required` | `LockKeyhole`, "Protected environment", "This action is limited to admins." |
+| It denies for any other reason | `Lock`, "Shell access is limited", "Your role can’t perform this action. Ask a workspace admin." |
+| The permission could not be checked (`unavailable`), which is Render's `DENY_INTERNAL_ERROR` | `Lock`, "Shell access is limited", "The server could not confirm this action right now. Try again." |
+| A forbidden ticket, a protected environment's included | `Lock`, "Shell access is limited", "You don't have permission to open a shell for this service." |
+| The decision allows the caller, and a state blocks the shell (no release yet, a billing hold and the like) | No block: a lock and the sentence on one line, with no title. It is not a permission refusal, and Render has no block for it. |
+
+- **The protected environment's icon** is the one the dashboard marks a protected environment with, as on the project page (`LockKeyhole`), not Render's dashed hexagon.
+- **The box** is unchanged: the terminal's, under the picker's empty row for a refused caller (w1/199) and 300 px on a Free page (w1/m763), so the page's loading frames match it as before.
+
 ## Reconnecting (w1/m692)
 
 **Read** 2026-12-02 from Render's public dashboard bundle, without signing in. Its entry chunk is now `index-cUtRrPdm.js`, which replaced the one above, and the reconnect code is the same in both. `ServiceShellStarter` holds the socket and the retry; the terminal and its status bar are in `index`. No flag gates any of it: the chunk's only flag is still `shell_local_echo`.
@@ -138,7 +171,7 @@ When the socket closes, the session ends only if all three hold. Every other clo
 So an exit of 137 or 143 (a signal, such as the container stopping) tries again, and so does a close before the shell wrote anything. These end it whatever the socket does:
 
 - A status frame saying the image has no `/bin/sh`: "This image has no /bin/sh, so the shell can't start." (critical). It matches `stat /bin/sh: no such file or directory` and `exec: "/bin/sh": executable file not found`, with the quotes escaped or not (§ Why a shell failed).
-- `startShell` failing, which is never tried again. The page hides the terminal, draws no Maximize and shows the error in the terminal's place, with no button. When it is forbidden (a 403), that is the permission block: its icon, "Shell access is limited" and "You don't have permission to open a shell for this service.". Otherwise it is a dark block with "We were unable to launch your shell. Try refreshing the page or manually deploying your service again." and "We're also available to help at community.render.com.", over a critical notice `Error: {message}` with the error's own message (read 2026-12-05, `ServiceShellStarter-BaEnUDUd.js`). `instance not found` moves to another instance instead (§ Instances).
+- `startShell` failing, which is never tried again. The page hides the terminal, draws no Maximize and shows the error in the terminal's place, with no button. When it is forbidden (a 403), that is the permission block (§ The permission block): its icon, "Shell access is limited" and "You don't have permission to open a shell for this service.". Otherwise it is a dark block with "We were unable to launch your shell. Try refreshing the page or manually deploying your service again." and "We're also available to help at community.render.com.", over a critical notice `Error: {message}` with the error's own message (read 2026-12-05, `ServiceShellStarter-BaEnUDUd.js`). `instance not found` moves to another instance instead (§ Instances).
 - `startShell` answering nothing: "The shell couldn't start."
 - A suspended service, or one on a free plan, shows its own page instead of the shell, from the service's state.
 
@@ -211,7 +244,7 @@ Each try mints a new ticket, so bex-api authorizes it again (`can_view_sensitive
 - **A refused ticket** shows Render's error page in the terminal's place (table above), with no button, so the only way to try again is the page itself, as on Render. The mint's reason is its `Error:` line. bex has no community forum, so Render's line pointing to one is left out. A refusal with no reason of its own (a transport failure, or bex-api's redacted `internal error`) has no `Error:` line, as the dashboard never shows those messages. A raced protected-environment refusal reads Render's permission sentence, where w4/728 had "This action is limited to admins.".
 - **An end of access** (`revoked`, `suspended`, `ineligible`) tries again and has the page read the service again (table above). bex's own end sentences for them are gone.
 
-Unlike Render's permission block, the refused caller's box (§ The header, w4/726) and a forbidden ticket draw a lock and the sentence, with no "Shell access is limited" title over it; [w1/253](../../.pm/w1/253.md) asks to match it.
+The refused caller's box (§ The header, w4/726) and a forbidden ticket draw Render's permission block (§ The permission block, w1/253).
 
 **Keys typed before the shell writes** (w1/202, 2026-12-05) are kept and sent as § Keys typed before the shell writes says, each as the binary stdin frame it was typed as. The agent session's Terminal (`ShellTerminal`) still drops a key typed before its socket opens; its reference is Devin, not Render. Checked locally against busybox `ash` that asks where the cursor is: the keys reached the shell ahead of the terminal's answer, and ran ([w1/202](../../.pm/w1/done/202.md)).
 

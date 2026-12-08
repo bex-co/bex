@@ -7,7 +7,7 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isForbiddenError, relayableReason } from "@/common/lib/graphql-error";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
-import { ShellRefusalReason } from "@/features/services/components/shell-refusal";
+import { ShellPermissionBlock } from "@/features/services/components/shell-refusal";
 import {
   ShellUnavailableError,
   useShellSession,
@@ -49,18 +49,19 @@ function forbidden(err: unknown): boolean {
 
 /**
  * A refused ticket mint, in the terminal's place, as Render's Shell shows a
- * failed `startShell` (w1/203): for a refused caller, that they may not open
- * a shell here; otherwise Render's sentence, over the server's reason as
- * "Error: {message}" when it gives one (w4/506). Render's pointer to its
+ * failed `startShell` (w1/203). A refused caller, a protected environment's
+ * included, reads Render's permission block saying they may not open a shell
+ * here (w1/253). Otherwise it is Render's sentence, over the server's reason
+ * as "Error: {message}" when it gives one (w4/506). Render's pointer to its
  * community forum has no bex counterpart.
  */
 function ShellMintRefusal({ error }: { error: unknown }) {
   const { t } = useTranslations();
   if (forbidden(error)) {
     return (
-      <ShellRefusalReason
+      <ShellPermissionBlock
         testId="web-shell-mint-refused"
-        reason={t("services.shellRefusedForbidden")}
+        message={t("services.shellRefusedForbidden")}
       />
     );
   }

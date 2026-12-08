@@ -156,7 +156,7 @@ export function ServiceShellPage({
           // Render draws its header over the refusal, with no command.
           <section>
             <ShellHeader>{t("services.shellHeaderWithoutSsh")}</ShellHeader>
-            <ShellRefusal reason={shell.reason} sample />
+            <ShellRefusal refusal={shell} sample />
           </section>
         ) : (
           <ShellSampleTerminal serviceId={serviceId} />

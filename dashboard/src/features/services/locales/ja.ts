@@ -313,6 +313,11 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Web shell: the reason shown as services.shellRefusedError's {message} when the browser transport is unconfigured (503); the SSH command is in the header above the terminal",
   },
+  "services.shellAccessLimited": {
+    message: "シェルアクセスは制限されています",
+    description:
+      "Web shell: title of the permission block in the terminal's place for a caller who may not open a shell, over the reason (Render's words, w1/253); a protected environment's refusal is titled environments.protectedDescription instead",
+  },
   "services.shellRefusedForbidden": {
     message: "このサービスでシェルを開く権限がありません。",
     description:

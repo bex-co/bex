@@ -1121,6 +1121,8 @@ describe("WebShellTerminal", () => {
   // w1/203: a refused mint shows Render's error page in the terminal's
   // place, with the server's own reason (w4/m352) as its error.
   const refusedPage = () => screen.getByTestId("web-shell-mint-refused");
+  const refusedLines = () =>
+    [...refusedPage().querySelectorAll("p")].map((p) => p.textContent);
   it("shows a 409 mint refusal in Render's words, with its own reason, and does not try again", async () => {
     createShellSession.mockRejectedValueOnce(
       codedGraphQLError(
@@ -1165,9 +1167,12 @@ describe("WebShellTerminal", () => {
     createShellSession.mockRejectedValueOnce(err);
     render(<WebShellTerminal serviceId="srv-x" />);
     await advance();
-    expect(refusedPage()).toHaveTextContent(
+    // Render's permission block (w1/253), the same for both: its `startShell`
+    // refusal reads no permission level.
+    expect(refusedLines()).toEqual([
+      "Shell access is limited",
       "You don't have permission to open a shell for this service.",
-    );
+    ]);
     expect(refusedPage()).not.toHaveTextContent(/Error:|only workspace/);
     expect(sockets()).toHaveLength(0);
   });
@@ -1244,49 +1249,59 @@ describe("WebShellTerminal", () => {
   });
 
   it("says why a ticket was refused in each of the eight languages", async () => {
-    const words: Record<string, [string, string]> = {
+    const words: Record<string, [string, string, string]> = {
       en: [
+        "Shell access is limited",
         "You don't have permission to open a shell for this service.",
         "Error: The service has no running instance yet",
       ],
       de: [
+        "Shell-Zugriff ist eingeschränkt",
         "Du hast keine Berechtigung, für diesen Service eine Shell zu öffnen.",
         "Fehler: The service has no running instance yet",
       ],
       es: [
+        "El acceso a shell está limitado",
         "No tienes permiso para abrir un shell en este servicio.",
         "Error: The service has no running instance yet",
       ],
       ja: [
+        "シェルアクセスは制限されています",
         "このサービスでシェルを開く権限がありません。",
         "エラー: The service has no running instance yet",
       ],
       ko: [
+        "셸 액세스가 제한되어 있습니다",
         "이 서비스에서 셸을 열 권한이 없습니다.",
         "오류: The service has no running instance yet",
       ],
       pt: [
+        "O acesso ao shell é limitado",
         "Você não tem permissão para abrir um shell neste serviço.",
         "Erro: The service has no running instance yet",
       ],
       ru: [
+        "Доступ к оболочке ограничен",
         "У вас нет прав на открытие оболочки для этого сервиса.",
         "Ошибка: The service has no running instance yet",
       ],
       zh: [
+        "Shell 访问受限",
         "你没有为此服务打开 Shell 的权限。",
         "错误：The service has no running instance yet",
       ],
     };
     try {
-      for (const [lang, [forbiddenLine, errorLine]] of Object.entries(words)) {
+      for (const [lang, [title, forbiddenLine, errorLine]] of Object.entries(
+        words,
+      )) {
         await switchLanguage(lang);
         createShellSession.mockRejectedValueOnce(
           codedGraphQLError("FORBIDDEN", {}, "forbidden"),
         );
         const first = render(<WebShellTerminal serviceId="srv-x" />);
         await advance();
-        expect(refusedPage()).toHaveTextContent(forbiddenLine);
+        expect(refusedLines()).toEqual([title, forbiddenLine]);
         first.unmount();
         createShellSession.mockRejectedValueOnce(
           codedGraphQLError(

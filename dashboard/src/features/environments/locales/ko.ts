@@ -380,7 +380,7 @@ const koEnvironments: Record<string, TranslationEntry> = {
   "environments.protectedDescription": {
     message: "보호된 환경",
     description:
-      "Line under a protected environment's section heading on the project page (Render's words, w1/m682)",
+      "Line under a protected environment's section heading on the project page (Render's words, w1/m682); also the title of the Web Shell's permission block in a protected environment (w1/253)",
   },
   "environments.emptyTitle": {
     message: "{name} 환경이 비어 있습니다",

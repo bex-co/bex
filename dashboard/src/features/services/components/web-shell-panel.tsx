@@ -105,7 +105,7 @@ export function WebShellPanel({
   }, [shown]);
 
   if (refusing) {
-    return <ShellRefusalPanel reason={refused ? shell.reason : undefined} />;
+    return <ShellRefusalPanel refusal={refused ? shell : undefined} />;
   }
   return (
     // Maximized, the row and its divider stay behind the overlay, as Render's
