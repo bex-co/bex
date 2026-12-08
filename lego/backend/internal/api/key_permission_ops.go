@@ -119,6 +119,18 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // and envgroups.Service.CloneEnvGroup additionally enforces core.KeyProjectsMove
 // when environmentId is set.
 //
+// Composite resource creates (services, sandbox groups, Postgres, and Key Value,
+// w34-routine/061 and w36/m839) keep their primary manage action here so plain
+// creates still work with a single-area read_write key; when a request carries
+// cross-area inputs, the service enforces the missing grants ahead of lookups
+// and writes: apps.Service.Create enforces core.KeyServicesEnvSet (envVars /
+// secretFiles), core.KeyBuildSourcesManage (buildSourceId),
+// core.KeyEnvGroupsManage (envGroups), and core.KeyProjectsMove (explicit
+// environmentId, excluding DeployPostgresAdminApp's inherited database
+// environment); sandbox.Service.CreateGroup, keyvalue.Service.CreateKeyValue,
+// and postgres.Service.CreatePostgres/Recover enforce core.KeyProjectsMove when
+// environmentId is explicitly supplied.
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{

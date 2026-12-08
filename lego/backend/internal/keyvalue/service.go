@@ -734,6 +734,13 @@ func (s *Service) CreateKeyValue(ctx context.Context, req CreateKeyValueRequest)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return KeyValueView{}, err
 	}
+	needed := []core.KeyAction{core.KeyKeyValueManage}
+	if strings.TrimSpace(req.EnvironmentID) != "" {
+		needed = append(needed, core.KeyProjectsMove)
+	}
+	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+		return KeyValueView{}, err
+	}
 	if err := core.CheckDatastoreName(req.Name); err != nil {
 		return KeyValueView{}, err
 	}

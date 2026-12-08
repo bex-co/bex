@@ -317,6 +317,13 @@ func (s *Service) CreateGroup(ctx context.Context, req CreateGroupRequest) (Grou
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return Group{}, err
 	}
+	needed := []core.KeyAction{core.KeySandboxesGroups}
+	if strings.TrimSpace(req.EnvironmentID) != "" {
+		needed = append(needed, core.KeyProjectsMove)
+	}
+	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+		return Group{}, err
+	}
 	if err := s.requireGroups(); err != nil {
 		return Group{}, err
 	}
