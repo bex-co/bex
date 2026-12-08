@@ -44,6 +44,7 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 	route := rendertest.Load(t).Operation("retrieve-event")
 	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	two, three, sixty := int32(2), int32(3), int32(60)
+	one, oomCode := int32(1), int32(137)
 	disk := "dsk-0123456789abcdefghij"
 	instance := "srv-0123456789abcdefghij-abcde"
 	for _, tc := range []struct {
@@ -61,7 +62,16 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildStarted, DeployID: "dep-1"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: "dep-1", FactStatus: store.EventStatusSucceeded}, missing: []string{"status"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePreDeployStarted, DeployID: "dep-1"}},
-		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Key: "pre:legacy", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed}, missing: []string{"status"}},
+		// w33/m751: structured failure and cancel reasons on pre_deploy_ended and
+		// pre_deploy_failed deploy_ended validate against Render's member schemas.
+		{row: store.ServiceEventRow{Key: "pre:exit", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{ExitCode: &one}}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Key: "pre:oom", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{ExitCode: &oomCode, OOMKilled: true}}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Key: "pre:timeout", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed, PreDeployEnd: store.DeployEnd{TimedOutSeconds: 1800}}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Key: "pre:superseded", Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusCanceled, CancelReason: "Superseded by dep-2"}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Key: "dep-pre:exit", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, DeployID: "dep-1", Status: store.DeployPreDeployFailed, PreDeployEnd: store.DeployEnd{ExitCode: &one}}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Key: "dep-pre:oom", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, DeployID: "dep-1", Status: store.DeployPreDeployFailed, PreDeployEnd: store.DeployEnd{ExitCode: &oomCode, OOMKilled: true}}, missing: []string{"status"}},
+		{row: store.ServiceEventRow{Key: "dep-pre:timeout", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded, DeployID: "dep-1", Status: store.DeployPreDeployFailed, PreDeployEnd: store.DeployEnd{TimedOutSeconds: 1800}}, missing: []string{"status"}},
 		// w33/m750: Initial Deploy Hook Started/Ended carry Render's required
 		// details.deployId with zero missing or extra fields.
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeInitialDeployHookStarted, DeployID: "dep-1"}},

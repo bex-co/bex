@@ -159,8 +159,9 @@ type renderDetails struct {
 	FromConfig *autoscalingState `json:"fromConfig,omitempty"`
 	ToConfig   *autoscalingState `json:"toConfig,omitempty"`
 	// cron_job_run_ended: Render's run id, and its reason object on a run that
-	// failed for an observed cause (w4/m114). deploy_ended and build_ended
-	// always carry Render's buildDeployEndReason here (w8/m146).
+	// failed for an observed cause (w4/m114). deploy_ended, build_ended, and
+	// pre_deploy_ended always carry Render's buildDeployEndReason here
+	// (w8/m146, w33/m751).
 	CronJobRunID string `json:"cronJobRunId,omitempty"`
 	Reason       any    `json:"reason,omitempty"`
 	// postgres_cluster_leader_changed: Render's leaderId, the new primary.

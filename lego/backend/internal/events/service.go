@@ -744,11 +744,12 @@ type OOMKilledInfo struct {
 	MemoryLimit string `json:"memoryLimit"`
 }
 
-// withMemoryLimit fills the memory limit of an instance that was killed for
-// memory from the service's plan: a running instance's (server_failed,
-// Details.MemoryLimit) or a release's that ran out while starting
-// (deploy_ended's reason.failure.oomKilled, w4/630). An unknown plan leaves
-// it empty.
+// withMemoryLimit fills the memory limit of an instance or pre-deploy command
+// that was killed for memory from the service's plan: a running instance's
+// (server_failed, Details.MemoryLimit), a release's that ran out while
+// starting (deploy_ended's reason.failure.oomKilled, w4/630), or a pre-deploy
+// command's (pre_deploy_ended and pre_deploy_failed deploy_ended, w33/m751).
+// An unknown plan leaves it empty.
 func withMemoryLimit(ev *Event, tier string) {
 	if !memoryKilled(*ev) {
 		return
@@ -764,22 +765,24 @@ func withMemoryLimit(ev *Event, tier string) {
 	}
 }
 
-// memoryKilled reports whether ev is a service instance killed for memory,
-// whose limit is its plan's.
+// memoryKilled reports whether ev is a service instance or pre-deploy command
+// killed for memory, whose limit is its plan's.
 func memoryKilled(ev Event) bool {
 	if ev.Type == TypeServerFailed {
 		return ev.Details.ReasonCode == store.EventReasonOOMKilled
 	}
 	end := ev.Details.EndReason
-	return ev.Type == TypeDeployEnded && end != nil && end.Failure != nil && end.Failure.OOMKilled != nil
+	return (ev.Type == TypeDeployEnded || ev.Type == TypePreDeployEnded) &&
+		end != nil && end.Failure != nil && end.Failure.OOMKilled != nil
 }
 
 // deployEndReason maps an ended deploy row onto Render's reason (w8/m146):
 // a build failure names its build (bex's build is the deploy's own), a
 // supersede names the newer deploy, a cancel someone asked for names who
-// asked (w1/m762, resolved by resolveUsers), and an update_failed rollout
-// reports the operator's structured cause. A crash before the deadline is an
-// early exit.
+// asked (w1/m762, resolved by resolveUsers), a pre_deploy_failed deploy
+// reports the pre-deploy step's structured cause (w33/m751), and an
+// update_failed rollout reports the operator's structured cause. A rollout
+// crash before the deadline is an early exit.
 func deployEndReason(r store.ServiceEventRow) *EndReason {
 	switch {
 	case r.Status == store.DeployBuildFailed:
@@ -791,8 +794,30 @@ func deployEndReason(r store.ServiceEventRow) *EndReason {
 		if by := r.CanceledBy; by.Subject != "" {
 			return &EndReason{CanceledBy: &core.UserRef{ID: by.Subject}, CanceledWithAPIKey: by.APIKey}
 		}
+	case r.Status == store.DeployPreDeployFailed:
+		if f := failureFromEnd(r.PreDeployEnd, false); f != nil {
+			return &EndReason{Failure: f}
+		}
 	case r.Status == store.DeployUpdateFailed:
-		if f := failureFromEnd(r.End); f != nil {
+		if f := failureFromEnd(r.End, true); f != nil {
+			return &EndReason{Failure: f}
+		}
+	}
+	return &EndReason{}
+}
+
+// preDeployEndReason is pre_deploy_ended's Render buildDeployEndReason
+// (w33/m751): a supersede names the newer deploy, and a failure reports the
+// step's exit code, OOM kill, or 30-minute timeout without setting earlyExit
+// (a pre-deploy command is expected to exit).
+func preDeployEndReason(r store.ServiceEventRow) *EndReason {
+	switch r.FactStatus {
+	case store.EventStatusCanceled:
+		if id := store.SupersedingDeployID(r.CancelReason); id != "" {
+			return &EndReason{NewDeploy: &EndReasonID{ID: id}}
+		}
+	case store.EventStatusFailed:
+		if f := failureFromEnd(r.PreDeployEnd, false); f != nil {
 			return &EndReason{Failure: f}
 		}
 	}
@@ -830,11 +855,14 @@ func buildEndReason(r store.ServiceEventRow, service string) *EndReason {
 	return &EndReason{}
 }
 
-// failureFromEnd is Render's failure object for an ended rollout. nonZeroExit
-// is only ever a non-zero status, so a clean exit during startup reads as
+// failureFromEnd builds Render's failureReason object from a structured deploy
+// or pre-deploy end record. nonZeroExit is only ever a non-zero status, so on
+// a rollout (allowEarlyExit == true) a clean exit during startup reads as
 // earlyExit alone (w8/383), which Render's schema says a service besides a
-// cron job should never do.
-func failureFromEnd(end store.DeployEnd) *FailureReason {
+// cron job should never do. A pre-deploy command (allowEarlyExit == false) is
+// expected to exit, so it never sets earlyExit and returns nil when no failure
+// cause was recorded.
+func failureFromEnd(end store.DeployEnd, allowEarlyExit bool) *FailureReason {
 	if end.ExitCode == nil && !end.OOMKilled && end.TimedOutSeconds == 0 && end.EvictionReason == "" {
 		return nil
 	}
@@ -850,9 +878,13 @@ func failureFromEnd(end store.DeployEnd) *FailureReason {
 		seconds := int64(end.TimedOutSeconds)
 		f.TimedOutSeconds = &seconds
 	// An evicted instance did not exit: the kubelet stopped it (w10/m780).
-	case !f.Evicted:
+	// A pre-deploy command is expected to exit, so only rollouts set earlyExit.
+	case allowEarlyExit && !f.Evicted:
 		early := true
 		f.EarlyExit = &early
+	}
+	if f.NonZeroExit == nil && f.OOMKilled == nil && f.TimedOutSeconds == nil && !f.Evicted && f.EarlyExit == nil {
+		return nil
 	}
 	return f
 }
@@ -1592,10 +1624,7 @@ func view(r store.ServiceEventRow, service string) Event {
 			ev.Details.DeployCommandExecutionID = r.DeployID
 		case TypePreDeployEnded:
 			ev.Details.DeployCommandExecutionID = r.DeployID
-			// Render requires the end reason; a pre-deploy step records no
-			// superseding build or deploy, so it is the empty reason a plain
-			// success or failure carries on deploy_ended.
-			ev.Details.EndReason = &EndReason{}
+			ev.Details.EndReason = preDeployEndReason(r)
 		case TypePipelineMinutesExhausted:
 			// The build and trigger of the deploy whose build was refused
 			// (w9/m345); the store joins that deploy's row.

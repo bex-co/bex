@@ -68,7 +68,8 @@ var edgeCacheTriggerGQLType = graphql.NewObject(graphql.ObjectConfig{
 })
 
 // endReasonIDGQLType, failureReasonGQLType and endReasonGQLType are Render's
-// buildDeployEndReason on deploy_ended / build_ended (w8/m146).
+// buildDeployEndReason on deploy_ended / build_ended / pre_deploy_ended
+// (w8/m146, w33/m751).
 var endReasonIDGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BuildDeployEndReasonId",
 	Fields: graphql.Fields{
@@ -200,7 +201,7 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// failureReason.evictionReason, why the kubelet evicted the instance,
 		// in Render's words.
 		"evictionReason": gqlutil.StrField(func(d Details) any { return d.EvictionReason }),
-		// deploy_ended / build_ended (w8/m146): Render's buildDeployEndReason.
+		// deploy_ended / build_ended / pre_deploy_ended (w8/m146, w33/m751): Render's buildDeployEndReason.
 		"reason": &graphql.Field{Type: endReasonGQLType, Resolve: gqlutil.Field(func(d Details) any {
 			if d.EndReason == nil {
 				return nil

@@ -23,13 +23,24 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// w8/m146: deploy_ended and build_ended carry Render's buildDeployEndReason,
-// always present, filled only from structured facts.
+// w8/m146 + w33/m751: deploy_ended, build_ended, and pre_deploy_ended carry
+// Render's buildDeployEndReason, always present, filled only from structured
+// facts.
 func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 	exit := int32(1)
+	oomExit := int32(137)
+	zeroExit := int32(0)
 	ended := func(status, cancel string, end store.DeployEnd) store.ServiceEventRow {
 		return store.ServiceEventRow{Key: "dep-old:ended", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
 			DeployID: "dep-old", Status: status, CancelReason: cancel, End: end}
+	}
+	preDeployEnded := func(factStatus, cancel string, preEnd store.DeployEnd) store.ServiceEventRow {
+		return store.ServiceEventRow{Key: "fact:deploy:dep-old:pre_deploy_ended", Source: store.EventSourceFact,
+			FactType: TypePreDeployEnded, DeployID: "dep-old", FactStatus: factStatus, CancelReason: cancel, PreDeployEnd: preEnd}
+	}
+	deployPreDeployFailed := func(preEnd store.DeployEnd) store.ServiceEventRow {
+		return store.ServiceEventRow{Key: "dep-old:ended", Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-old", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, PreDeployEnd: preEnd}
 	}
 	for _, tc := range []struct {
 		name string
@@ -71,6 +82,27 @@ func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 			`{"failure":{"evicted":false,"oomKilled":{"memoryLimit":"8G"}}}`},
 		{"build failed otherwise", store.ServiceEventRow{Key: "fact:w", Source: store.EventSourceFact, FactType: TypeBuildEnded,
 			DeployID: "dep-old", FactStatus: store.EventStatusFailed}, `{}`},
+		// w33/m751: structured pre_deploy_ended and pre_deploy_failed deploy_ended
+		// reasons (never setting earlyExit on a pre-deploy command).
+		{"pre-deploy non-zero exit", preDeployEnded(store.EventStatusFailed, "", store.DeployEnd{ExitCode: &exit}),
+			`{"failure":{"evicted":false,"nonZeroExit":1}}`},
+		{"pre-deploy oom", preDeployEnded(store.EventStatusFailed, "", store.DeployEnd{ExitCode: &oomExit, OOMKilled: true}),
+			`{"failure":{"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":""}}}`},
+		{"pre-deploy timeout", preDeployEnded(store.EventStatusFailed, "", store.DeployEnd{TimedOutSeconds: 1800}),
+			`{"failure":{"evicted":false,"timedOutSeconds":1800}}`},
+		{"pre-deploy superseded cancel", preDeployEnded(store.EventStatusCanceled, "Superseded by dep-new", store.DeployEnd{}),
+			`{"newDeploy":{"id":"dep-new"}}`},
+		{"pre-deploy user cancel", preDeployEnded(store.EventStatusCanceled, "", store.DeployEnd{}), `{}`},
+		{"pre-deploy succeeded", preDeployEnded(store.EventStatusSucceeded, "", store.DeployEnd{ExitCode: &zeroExit}), `{}`},
+		{"pre-deploy failed legacy pre-0332 null row", preDeployEnded(store.EventStatusFailed, "", store.DeployEnd{}), `{}`},
+		{"pre-deploy failed zero exit code fabricates nothing", preDeployEnded(store.EventStatusFailed, "", store.DeployEnd{ExitCode: &zeroExit}), `{}`},
+		{"deploy pre_deploy_failed non-zero exit", deployPreDeployFailed(store.DeployEnd{ExitCode: &exit}),
+			`{"failure":{"evicted":false,"nonZeroExit":1}}`},
+		{"deploy pre_deploy_failed oom", deployPreDeployFailed(store.DeployEnd{ExitCode: &oomExit, OOMKilled: true}),
+			`{"failure":{"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":""}}}`},
+		{"deploy pre_deploy_failed timeout", deployPreDeployFailed(store.DeployEnd{TimedOutSeconds: 1800}),
+			`{"failure":{"evicted":false,"timedOutSeconds":1800}}`},
+		{"deploy pre_deploy_failed legacy pre-0332 null row", deployPreDeployFailed(store.DeployEnd{}), `{}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body, err := json.Marshal(toRenderEvent(view(tc.row, "srv-1")).Details)

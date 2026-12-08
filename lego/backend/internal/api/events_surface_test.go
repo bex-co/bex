@@ -1342,3 +1342,188 @@ func TestInitialDeployHookEventsSurfaceParity(t *testing.T) {
 		}
 	}
 }
+
+// TestPreDeployEndedAndDeployEndedReasonsSurfaceParity pins w33/m751: REST
+// list-events and retrieve-event, GraphQL serviceEvents and serviceEvent, and
+// MCP list_events and get_service_event all emit identical structured reasons
+// (nonZeroExit, oomKilled.memoryLimit resolved from the service's tier,
+// timedOutSeconds, newDeploy) for pre_deploy_ended and pre_deploy_failed
+// deploy_ended events, while keeping build_failed's buildFailed and legacy
+// pre-0332 rows' empty reason untouched.
+func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
+	baseAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	exit1, exit137 := int32(1), int32(137)
+
+	app := eventsApp()
+	app.Spec.Tier = "standard" // 2Gi memory limit
+
+	fake := &fakeEventStore{rows: []store.ServiceEventRow{
+		{
+			Key: "fact:deploy:dep-exit:pre_deploy_ended", At: baseAt,
+			Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded),
+			DeployID: "dep-exit", FactStatus: store.EventStatusFailed,
+			PreDeployEnd: store.DeployEnd{ExitCode: &exit1},
+		},
+		{
+			Key: "fact:deploy:dep-oom:pre_deploy_ended", At: baseAt.Add(-time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded),
+			DeployID: "dep-oom", FactStatus: store.EventStatusFailed,
+			PreDeployEnd: store.DeployEnd{ExitCode: &exit137, OOMKilled: true},
+		},
+		{
+			Key: "fact:deploy:dep-timeout:pre_deploy_ended", At: baseAt.Add(-2 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded),
+			DeployID: "dep-timeout", FactStatus: store.EventStatusFailed,
+			PreDeployEnd: store.DeployEnd{TimedOutSeconds: 1800},
+		},
+		{
+			Key: "fact:deploy:dep-cancel:pre_deploy_ended", At: baseAt.Add(-3 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded),
+			DeployID: "dep-cancel", FactStatus: store.EventStatusCanceled,
+			CancelReason: "Superseded by dep-next",
+		},
+		{
+			Key: "fact:deploy:dep-legacy:pre_deploy_ended", At: baseAt.Add(-4 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded),
+			DeployID: "dep-legacy", FactStatus: store.EventStatusFailed,
+		},
+		{
+			Key: "dep-exit:ended", At: baseAt.Add(-5 * time.Minute),
+			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-exit", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed,
+			PreDeployEnd: store.DeployEnd{ExitCode: &exit1},
+		},
+		{
+			Key: "dep-oom:ended", At: baseAt.Add(-6 * time.Minute),
+			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-oom", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed,
+			PreDeployEnd: store.DeployEnd{ExitCode: &exit137, OOMKilled: true},
+		},
+		{
+			Key: "dep-timeout:ended", At: baseAt.Add(-7 * time.Minute),
+			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-timeout", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed,
+			PreDeployEnd: store.DeployEnd{TimedOutSeconds: 1800},
+		},
+		{
+			Key: "dep-build:ended", At: baseAt.Add(-8 * time.Minute),
+			Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+			DeployID: "dep-build", Status: store.DeployBuildFailed,
+		},
+	}}
+	base := &core.Base{Client: fakeClient(app), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, srv := serverWith(t, base, Deps{EventStore: fake})
+
+	wantRESTReason := []string{
+		`{"failure":{"evicted":false,"nonZeroExit":1}}`,
+		`{"failure":{"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":"2Gi"}}}`,
+		`{"failure":{"evicted":false,"timedOutSeconds":1800}}`,
+		`{"newDeploy":{"id":"dep-next"}}`,
+		`{}`,
+		`{"failure":{"evicted":false,"nonZeroExit":1}}`,
+		`{"failure":{"evicted":false,"nonZeroExit":137,"oomKilled":{"memoryLimit":"2Gi"}}}`,
+		`{"failure":{"evicted":false,"timedOutSeconds":1800}}`,
+		`{"buildFailed":{"id":"dep-build"}}`,
+	}
+
+	mustMarshal := func(v any) string {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	// --- REST list-events & retrieve-event ------------------------------------
+	res := do(t, h, "GET", "/v1/services/web/events?type=pre_deploy_ended,deploy_ended&startTime=2026-12-01T00:00:00Z", testToken, "")
+	var rest []restEvent
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &rest) != nil || len(rest) != len(wantRESTReason) {
+		t.Fatalf("REST list: %d %s", res.Code, res.Body.String())
+	}
+	for i, want := range wantRESTReason {
+		if got := mustMarshal(rest[i].Event.Details["reason"]); got != want {
+			t.Errorf("REST list[%d] (%s) reason = %s, want %s", i, rest[i].Event.Type, got, want)
+		}
+		got := do(t, h, "GET", "/v1/events/"+rest[i].Event.ID, testToken, "")
+		var one wireEvent
+		if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &one) != nil {
+			t.Fatalf("REST retrieve[%d]: %d %s", i, got.Code, got.Body.String())
+		}
+		if gotReason := mustMarshal(one.Details["reason"]); gotReason != want {
+			t.Errorf("REST retrieve[%d] (%s) reason = %s, want %s", i, one.Type, gotReason, want)
+		}
+	}
+
+	// --- GraphQL serviceEvents & serviceEvent ---------------------------------
+	const reasonFields = `{ buildFailed { id } newDeploy { id } failure { earlyExit evicted nonZeroExit timedOutSeconds oomKilled { memoryLimit } } }`
+	gqlList := gql(t, h, `{ serviceEvents(serviceId: "web", type: "pre_deploy_ended,deploy_ended", startTime: "2026-12-01T00:00:00Z") { id type details { reason `+reasonFields+` } } }`)["serviceEvents"].([]any)
+	if len(gqlList) != len(wantRESTReason) {
+		t.Fatalf("GraphQL list = %d, want %d", len(gqlList), len(wantRESTReason))
+	}
+	checkGQLReason := func(label string, i int, reason map[string]any) {
+		t.Helper()
+		var want map[string]any
+		if err := json.Unmarshal([]byte(wantRESTReason[i]), &want); err != nil {
+			t.Fatal(err)
+		}
+		wantFail, _ := want["failure"].(map[string]any)
+		gotFail, _ := reason["failure"].(map[string]any)
+		if (wantFail == nil) != (gotFail == nil) {
+			t.Errorf("%s[%d] failure = %v, want %v", label, i, gotFail, wantFail)
+		} else if wantFail != nil {
+			if gotFail["earlyExit"] != nil {
+				t.Errorf("%s[%d] failure.earlyExit = %v, want nil", label, i, gotFail["earlyExit"])
+			}
+			if gotFail["nonZeroExit"] != wantFail["nonZeroExit"] || gotFail["timedOutSeconds"] != wantFail["timedOutSeconds"] {
+				t.Errorf("%s[%d] failure = %v, want %v", label, i, gotFail, wantFail)
+			}
+			wantOOM, _ := wantFail["oomKilled"].(map[string]any)
+			gotOOM, _ := gotFail["oomKilled"].(map[string]any)
+			if (wantOOM == nil) != (gotOOM == nil) || (wantOOM != nil && gotOOM["memoryLimit"] != wantOOM["memoryLimit"]) {
+				t.Errorf("%s[%d] failure.oomKilled = %v, want %v", label, i, gotOOM, wantOOM)
+			}
+		}
+		for _, idKey := range []string{"newDeploy", "buildFailed"} {
+			wantObj, _ := want[idKey].(map[string]any)
+			gotObj, _ := reason[idKey].(map[string]any)
+			if (wantObj == nil) != (gotObj == nil) || (wantObj != nil && gotObj["id"] != wantObj["id"]) {
+				t.Errorf("%s[%d] %s = %v, want %v", label, i, idKey, gotObj, wantObj)
+			}
+		}
+	}
+	for i, raw := range gqlList {
+		det := raw.(map[string]any)["details"].(map[string]any)
+		checkGQLReason("GraphQL list", i, det["reason"].(map[string]any))
+
+		gqlOne := gql(t, h, fmt.Sprintf(`{ serviceEvent(id: %q) { details { reason %s } } }`, rest[i].Event.ID, reasonFields))["serviceEvent"].(map[string]any)
+		checkGQLReason("GraphQL serviceEvent", i, gqlOne["details"].(map[string]any)["reason"].(map[string]any))
+	}
+
+	// --- MCP list_events & get_service_event ----------------------------------
+	mcpRes, err := mcpSessionAs(t, srv, "user-x").CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "list_events",
+		Arguments: map[string]any{
+			"serviceId":  "web",
+			"eventTypes": []string{events.TypePreDeployEnded, events.TypeDeployEnded},
+			"startTime":  "2026-12-01T00:00:00Z",
+		},
+	})
+	if err != nil || mcpRes.IsError || len(mcpRes.Content) == 0 {
+		t.Fatalf("MCP list_events: res=%+v err=%v", mcpRes, err)
+	}
+	arrayPart, _, _ := strings.Cut(mcpRes.Content[0].(*mcp.TextContent).Text, "\n\n")
+	var mcpList []wireEvent
+	if err := json.Unmarshal([]byte(arrayPart), &mcpList); err != nil || len(mcpList) != len(wantRESTReason) {
+		t.Fatalf("decode MCP list_events %q: %v", arrayPart, err)
+	}
+	for i, want := range wantRESTReason {
+		if got := mustMarshal(mcpList[i].Details["reason"]); got != want {
+			t.Errorf("MCP list_events[%d] reason = %s, want %s", i, got, want)
+		}
+		one := callGetServiceEvent(t, srv, rest[i].Event.ID)
+		if got := mustMarshal(one.Details["reason"]); got != want {
+			t.Errorf("MCP get_service_event[%d] reason = %s, want %s", i, got, want)
+		}
+	}
+}

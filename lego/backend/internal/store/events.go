@@ -28,6 +28,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/deploybudgets"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // events.go is the read view behind the per-service events feed. It composes
@@ -116,6 +118,12 @@ type ServiceEventRow struct {
 	// End is the structured cause of a failed rollout (w8/m146); the ended
 	// phase of a deploy row only, attached after the page is read.
 	End DeployEnd
+	// PreDeployEnd is the structured cause of a failed pre-deploy step
+	// (w33/m751): pre_deploy_exit_code, pre_deploy_oom_killed, and the
+	// 30-minute deadline when failure_reason is DeployReasonPreDeployWindowExceeded.
+	// Attached by attachDeployEnds on pre_deploy_ended facts and
+	// pre_deploy_failed deploy_ended rows.
+	PreDeployEnd DeployEnd
 	// DeployBuildID is the build source build (bld-...) this deploy shipped
 	// (deploys.build_id, w2/m254, w4/710); attached with End by attachDeployEnds
 	// for deploy rows, empty for deploys not from a build source.
@@ -771,42 +779,61 @@ func (s *PGStore) attachAuditChanges(ctx context.Context, rows []ServiceEventRow
 }
 
 // attachDeployEnds fills End and CanceledBy (on ended deploy rows, w8/m146,
-// w1/m762) and DeployBuildID (on deploy rows that shipped a build-source
-// build, w4/710) from their deploy rows in one read, so the feed's UNION
-// projection stays as it is.
+// w1/m762), PreDeployEnd (on pre_deploy_ended facts and pre_deploy_failed
+// deploy_ended rows, w33/m751), and DeployBuildID / DeployRepo (on deploy
+// rows, w4/710, w36/m834) from their deploy rows in one read, so the feed's
+// UNION projection stays as it is.
 func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
-		if r.Source == EventSourceDeploy && r.DeployID != "" {
+		if r.DeployID == "" {
+			continue
+		}
+		if r.Source == EventSourceDeploy || (r.Source == EventSourceFact && r.FactType == string(EventFactPreDeployEnded) && r.FactStatus == EventStatusFailed) {
 			at[r.DeployID] = append(at[r.DeployID], i)
 		}
 	}
 	if len(at) == 0 {
 		return nil
 	}
-	ids := make([]string, 0, len(at))
-	for id := range at {
-		ids = append(ids, id)
-	}
+	ids := slices.Collect(maps.Keys(at))
 	found, err := s.Pool.Query(ctx,
-		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, COALESCE(build_id, ''), repo, canceled_by, canceled_with_api_key FROM deploys WHERE id = ANY($1)`, ids)
+		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason,
+		        pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), failure_reason,
+		        COALESCE(build_id, ''), repo, canceled_by, canceled_with_api_key
+		 FROM deploys WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return fmt.Errorf("read deploy end reasons: %w", err)
 	}
 	defer found.Close()
 	for found.Next() {
-		var id, buildID, repo string
-		var end DeployEnd
+		var id, failureReason, buildID, repo string
+		var end, preDeployEnd DeployEnd
 		var by DeployCanceler
-		if err := found.Scan(&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason, &buildID, &repo, &by.Subject, &by.APIKey); err != nil {
+		if err := found.Scan(
+			&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason,
+			&preDeployEnd.ExitCode, &preDeployEnd.OOMKilled, &failureReason,
+			&buildID, &repo, &by.Subject, &by.APIKey,
+		); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
 		}
+		if appv1alpha1.IsPreDeployWindowExceeded(strings.TrimSpace(failureReason)) {
+			preDeployEnd.TimedOutSeconds = int32(deploybudgets.PreDeployBudget / time.Second)
+		}
 		for _, i := range at[id] {
-			if rows[i].Phase == EventPhaseEnded {
-				rows[i].End, rows[i].CanceledBy = end, by
+			switch rows[i].Source {
+			case EventSourceDeploy:
+				if rows[i].Phase == EventPhaseEnded {
+					rows[i].End, rows[i].CanceledBy = end, by
+					if rows[i].Status == DeployPreDeployFailed {
+						rows[i].PreDeployEnd = preDeployEnd
+					}
+				}
+				rows[i].DeployBuildID = buildID
+				rows[i].DeployRepo = repo
+			case EventSourceFact:
+				rows[i].PreDeployEnd = preDeployEnd
 			}
-			rows[i].DeployBuildID = buildID
-			rows[i].DeployRepo = repo
 		}
 	}
 	return found.Err()

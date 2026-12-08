@@ -60,7 +60,12 @@ import (
 // retrieve-event's details.oneOf while retrieve-event's properties.type.enum
 // reuses the 68-value webhook enum (ADR018's "Service event types and details"
 // row). Both entries fail as unexercised once a re-pin lists them there.
-const allowlistSize = 23
+// w33/m751 raised it to 26 without adding a new divergence: exercising
+// pre_deploy_ended on list-events and deploy_ended/pre_deploy_ended on
+// retrieve-event in internal/api hits the same already-recorded omission of
+// Render's deprecated integer status field that list-events already carries
+// for deploy_ended and build_ended (w3/m302).
+const allowlistSize = 26
 
 func TestAllowlistOnlyShrinks(t *testing.T) {
 	n := 0
