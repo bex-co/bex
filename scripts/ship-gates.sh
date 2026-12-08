@@ -129,6 +129,59 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
+# Dev hosts that install Node under ~/.local/toolchains/node-*/bin (and
+# corepack shims like yarn under ~/.local/toolchains/bin) may omit those paths
+# from non-interactive shells (w36/001). Append the newest matching bin dir(s)
+# only when npx or yarn is missing, so caller-provided tools on PATH still win.
+if [ -n "${HOME:-}" ] && [ -d "$HOME/.local/toolchains" ] \
+  && { ! command -v npx >/dev/null 2>&1 || ! command -v yarn >/dev/null 2>&1; }; then
+  while IFS= read -r toolchain_bin; do
+    [ -n "$toolchain_bin" ] || continue
+    case ":${PATH:-}:" in
+      *":$toolchain_bin:"*) ;;
+      *) PATH="${PATH:+${PATH}:}$toolchain_bin" ;;
+    esac
+  done < <(
+    python3 -B - "$HOME/.local/toolchains" <<'PY'
+import os, re, sys
+
+root = sys.argv[1]
+
+def has_tool(bindir):
+    return any(
+        os.path.isfile(os.path.join(bindir, tool)) and os.access(os.path.join(bindir, tool), os.X_OK)
+        for tool in ("npx", "yarn")
+    )
+
+def version_key(name):
+    return [(1, int(tok)) if tok.isdigit() else (0, tok) for tok in re.split(r"(\d+)", name)]
+
+node_dirs = []
+try:
+    entries = os.listdir(root)
+except OSError:
+    entries = []
+for name in entries:
+    if name.startswith("node-"):
+        bindir = os.path.join(root, name, "bin")
+        if os.path.isdir(bindir) and has_tool(bindir):
+            node_dirs.append((version_key(name), bindir))
+node_dirs.sort(key=lambda item: item[0], reverse=True)
+if node_dirs:
+    print(node_dirs[0][1])
+else:
+    fallback = os.path.join(root, "node", "bin")
+    if os.path.isdir(fallback) and has_tool(fallback):
+        print(fallback)
+
+shared_bin = os.path.join(root, "bin")
+if os.path.isdir(shared_bin) and has_tool(shared_bin):
+    print(shared_bin)
+PY
+  )
+  export PATH
+fi
+
 # Repository security settings (w3/m365): a warning, never a stop. Push
 # protection is readable only with an admin token, which shippers hold and the
 # daily github-repo-security-drift workflow's GITHUB_TOKEN does not, so this is

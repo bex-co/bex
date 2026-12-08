@@ -595,4 +595,86 @@ rm -f "$tmp/cli.log"
 cli_gate "$new_base2" || fail "rebased backend-touching run failed: $(cat "$tmp/err")"
 grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fail "remote backend change did not invalidate cache: $(cat "$tmp/err")"
 
+# Local Node toolchain auto-detection (w36/001): when npx or yarn is absent
+# from PATH, ship-gates.sh appends the newest valid ~/.local/toolchains/node-*/bin
+# (and ~/.local/toolchains/bin for corepack shims like yarn) without shadowing
+# an explicit caller-provided npx earlier on PATH.
+no_node_path=$(python3 -B - "$tmp/nonode-bin" <<'PY'
+import os, sys
+
+mirror = sys.argv[1]
+out = []
+idx = 0
+for d in os.environ.get("PATH", "").split(":"):
+    if not d or not os.path.isdir(d):
+        continue
+    if os.path.exists(os.path.join(d, "npx")) or os.path.exists(os.path.join(d, "yarn")):
+        sub = os.path.join(mirror, str(idx))
+        idx += 1
+        os.makedirs(sub, exist_ok=True)
+        for name in os.listdir(d):
+            if name in ("npx", "yarn"):
+                continue
+            try:
+                os.symlink(os.path.join(d, name), os.path.join(sub, name))
+            except OSError:
+                pass
+        out.append(sub)
+    else:
+        out.append(d)
+print(":".join(out))
+PY
+)
+if PATH="$no_node_path" command -v npx >/dev/null 2>&1 || PATH="$no_node_path" command -v yarn >/dev/null 2>&1; then
+  fail "test setup failed to strip npx/yarn from PATH"
+fi
+mkdir -p "$tmp/tc-gh" "$tmp/explicit-npx" \
+  "$tmp/tc-home/.local/toolchains/node-v20.9.0/bin" \
+  "$tmp/tc-home/.local/toolchains/node-v22.0.0/bin" \
+  "$tmp/tc-home/.local/toolchains/node-v23.0.0/bin" \
+  "$tmp/tc-home/.local/toolchains/bin"
+cp "$tmp/gh" "$tmp/tc-gh/gh"
+printf '#!/bin/sh\necho "node-v20.9.0 $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/tc-home/.local/toolchains/node-v20.9.0/bin/npx"
+printf '#!/bin/sh\necho "node-v22.0.0 $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/tc-home/.local/toolchains/node-v22.0.0/bin/npx"
+printf '#!/bin/sh\necho "shared-bin-yarn $*" >>"%s"\nexit 0\n' "$tmp/yarn-resolve.log" >"$tmp/tc-home/.local/toolchains/bin/yarn"
+printf '#!/bin/sh\necho "explicit-npx $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/explicit-npx/npx"
+chmod +x \
+  "$tmp/tc-home/.local/toolchains/node-v20.9.0/bin/npx" \
+  "$tmp/tc-home/.local/toolchains/node-v22.0.0/bin/npx" \
+  "$tmp/tc-home/.local/toolchains/bin/yarn" \
+  "$tmp/explicit-npx/npx"
+
+tc_gate() {
+  (cd "$repo" && HOME="$tmp/tc-home" BEX_SHIP_GATES_TREE="$tmp/tree" BEX_GITLEAKS_BIN="$tmp/gitleaks" PATH="$1" bash scripts/ship-gates.sh "$2") 2>"$tmp/err"
+}
+
+printf '# Toolchain\n' >"$repo/docs/toolchain.md"
+commit "docs for toolchain auto-detect"
+rm -f "$tmp/npx-resolve.log"
+tc_gate "$tmp/tc-gh:$no_node_path" HEAD~1 || fail "ship-gates did not resolve npx from ~/.local/toolchains/node-v22.0.0/bin: $(cat "$tmp/err")"
+grep -q '^node-v22\.0\.0 ' "$tmp/npx-resolve.log" || fail "expected node-v22.0.0 npx to run: $(cat "$tmp/npx-resolve.log" 2>/dev/null)"
+
+# Natural version ordering picks v22.10.0 over v22.9.0 (lexical order would reverse them).
+mkdir -p "$tmp/tc-home/.local/toolchains/node-v22.9.0/bin" "$tmp/tc-home/.local/toolchains/node-v22.10.0/bin"
+printf '#!/bin/sh\necho "node-v22.9.0 $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/tc-home/.local/toolchains/node-v22.9.0/bin/npx"
+printf '#!/bin/sh\necho "node-v22.10.0 $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/tc-home/.local/toolchains/node-v22.10.0/bin/npx"
+chmod +x "$tmp/tc-home/.local/toolchains/node-v22.9.0/bin/npx" "$tmp/tc-home/.local/toolchains/node-v22.10.0/bin/npx"
+rm -f "$tmp/npx-resolve.log"
+tc_gate "$tmp/tc-gh:$no_node_path" HEAD~1 || fail "ship-gates failed with multiple node toolchains: $(cat "$tmp/err")"
+grep -q '^node-v22\.10\.0 ' "$tmp/npx-resolve.log" || fail "expected newest version node-v22.10.0 to win: $(cat "$tmp/npx-resolve.log" 2>/dev/null)"
+
+# Explicit npx earlier on PATH still wins even while yarn is absent from PATH.
+rm -f "$tmp/npx-resolve.log"
+tc_gate "$tmp/explicit-npx:$tmp/tc-gh:$no_node_path" HEAD~1 || fail "explicit PATH npx failed: $(cat "$tmp/err")"
+grep -q '^explicit-npx ' "$tmp/npx-resolve.log" || fail "explicit PATH npx did not win over ~/.local/toolchains: $(cat "$tmp/npx-resolve.log" 2>/dev/null)"
+
+# Dashboard gate resolves yarn from ~/.local/toolchains/bin when absent from PATH.
+echo 'export const tc = 1' >"$repo/dashboard/tc.ts"
+commit "dashboard for toolchain auto-detect"
+rm -f "$tmp/yarn-resolve.log"
+tc_gate "$tmp/tc-gh:$no_node_path" HEAD~1 || fail "ship-gates did not resolve yarn from ~/.local/toolchains/bin: $(cat "$tmp/err")"
+for want in "shared-bin-yarn install --immutable" "shared-bin-yarn lint" "shared-bin-yarn test"; do
+  grep -qxF "$want" "$tmp/yarn-resolve.log" || fail "expected '$want' from ~/.local/toolchains/bin/yarn: $(cat "$tmp/yarn-resolve.log" 2>/dev/null)"
+done
+
 echo "ship-gates.test: ok"
