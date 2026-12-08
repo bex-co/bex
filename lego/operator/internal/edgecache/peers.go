@@ -49,12 +49,22 @@ const HopHeader = "X-Bex-Edge-Cache-Hop"
 // request at most this before it is served here.
 const peerDialTimeout = time.Second
 
+// peerLeaveGrace is how long a replica that left the peer set may still hand
+// this one its entries (transfer.go): a leaving replica pushes them through
+// its termination grace period (the drain window plus 30 seconds), after its
+// peers have dropped it.
+const peerLeaveGrace = time.Minute
+
 // peerSet is one view of the tier: this replica's own address and every
-// replica's, each host:port, and the hosts a hop is accepted from.
+// replica's, each host:port, the hosts a hop is accepted from, the hosts that
+// left the set, with when, for peerLeaveGrace, and when the addresses last
+// changed.
 type peerSet struct {
-	self  string
-	addrs []string
-	hosts map[string]bool
+	self     string
+	addrs    []string
+	hosts    map[string]bool
+	departed map[string]time.Time
+	changed  time.Time
 }
 
 // hopKey marks, on a request's context, a hop accepted from a peer.
@@ -75,25 +85,53 @@ type forwarding struct {
 // host:port. With no peers, or self the only one, every request is served
 // here, as a sidecar serves it.
 func (h *Handler) SetPeers(self string, peers []string) {
-	set := &peerSet{self: self, addrs: slices.Clone(peers), hosts: map[string]bool{}}
+	set := &peerSet{self: self, addrs: slices.Clone(peers), hosts: map[string]bool{}, departed: map[string]time.Time{}}
 	for _, addr := range peers {
 		if host, _, err := net.SplitHostPort(addr); err == nil {
 			set.hosts[host] = true
+		}
+	}
+	now := time.Now()
+	if h.cfg.Now != nil {
+		now = h.cfg.Now()
+	}
+	set.changed = now
+	if old := h.peers.Load(); old != nil {
+		if old.self == set.self && slices.Equal(old.addrs, set.addrs) {
+			set.changed = old.changed
+		}
+		for host, at := range old.departed {
+			if !set.hosts[host] && now.Sub(at) < peerLeaveGrace {
+				set.departed[host] = at
+			}
+		}
+		for host := range old.hosts {
+			if !set.hosts[host] {
+				set.departed[host] = now
+			}
 		}
 	}
 	h.peers.Store(set)
 }
 
 // owner is the peer that owns key, or "" when it is this replica or there are
-// no peers: the one whose fnv-1a hash of key, a NUL and its address is
-// highest.
+// no peers.
 func (h *Handler) owner(key string) string {
 	set := h.peers.Load()
 	if set == nil {
 		return ""
 	}
+	if best := rendezvous(key, set.addrs); best != set.self {
+		return best
+	}
+	return ""
+}
+
+// rendezvous is the address among addrs that owns key, "" with none: the one
+// whose fnv-1a hash of key, a NUL and its address is highest.
+func rendezvous(key string, addrs []string) string {
 	best, bestScore := "", uint64(0)
-	for _, addr := range set.addrs {
+	for _, addr := range addrs {
 		hash := fnv.New64a()
 		_, _ = io.WriteString(hash, key)
 		_, _ = hash.Write([]byte{0})
@@ -102,16 +140,22 @@ func (h *Handler) owner(key string) string {
 			best, bestScore = addr, score
 		}
 	}
-	if best == set.self {
-		return ""
-	}
 	return best
 }
 
-// acceptedHop reports whether r is a hop from a peer: it carries HopHeader and
-// comes from one of the current peers' hosts. A hop header from anywhere else
-// is ignored; neither proxy passes it on.
-func (h *Handler) acceptedHop(r *http.Request) bool {
+// others is every peer but this replica.
+func (set *peerSet) others() []string {
+	if set == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(set.addrs), func(addr string) bool { return addr == set.self })
+}
+
+// fromPeer reports whether r is a hop from a peer: it carries HopHeader and
+// comes from a current peer's host or, with departed, from one that left the
+// set within peerLeaveGrace. A hop header from anywhere else is ignored;
+// neither proxy passes it on.
+func (h *Handler) fromPeer(r *http.Request, departed bool) bool {
 	if len(r.Header.Values(HopHeader)) == 0 {
 		return false
 	}
@@ -120,7 +164,14 @@ func (h *Handler) acceptedHop(r *http.Request) bool {
 		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	return err == nil && set.hosts[host]
+	if err != nil {
+		return false
+	}
+	if set.hosts[host] {
+		return true
+	}
+	at, left := set.departed[host]
+	return departed && left && h.cfg.Now().Sub(at) < peerLeaveGrace
 }
 
 // forward sends r, whose cache key is key, to its owner and passes the owner's

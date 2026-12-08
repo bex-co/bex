@@ -84,8 +84,12 @@ limitations under the License.
 // whole service and a restart, a scale change or a crash of the app keeps it.
 // A manual purge, a profile switch and, for the tier, a successful deploy reach
 // a running proxy through its control file (control.go, w3/m486), so none
-// restarts an instance, as on Render's CDN. A proxy process always starts
-// empty: it cannot know which purges it missed while it was down.
+// restarts an instance, as on Render's CDN. The tier's cache also outlives
+// its proxy process and its pods (w9/m850): a process restarted in place
+// reloads what it stored (persist.go), and replicas hand entries to each
+// other when a key's owner changes (transfer.go), every entry keeping the
+// stamps it was filled under so none filled before a purge the cache has
+// taken is served again.
 package edgecache
 
 import (
@@ -191,6 +195,12 @@ type Config struct {
 	// bounds it all.
 	Dir           string
 	MaxIndexBytes int64
+	// Persist, with Dir, keeps each stored entry's metadata in a file beside
+	// its body (charged one disk block against MaxBytes), and New reloads what
+	// Dir holds instead of emptying it. The reloaded entries are served from
+	// the first control read on, those filled under its stamps only
+	// (Controller.Sync, restore).
+	Persist bool
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -205,6 +215,8 @@ type Handler struct {
 	// empty, every request is served here.
 	peers     atomic.Pointer[peerSet]
 	forwarder *httputil.ReverseProxy
+	// transfers peeks at and pushes to peers (transfer.go).
+	transfers *http.Client
 
 	mu      sync.Mutex
 	entries map[string]*list.Element
@@ -227,6 +239,12 @@ type Handler struct {
 	generation atomic.Uint64
 	// bgWG tracks in-flight asynchronous stale-while-revalidate goroutines.
 	bgWG sync.WaitGroup
+	// stamps are what a fill that starts now is filled under (under mu); every
+	// change of them purges.
+	stamps stamps
+	// reloaded holds the entries a persisting cache found on disk at start
+	// until the first control read keeps or drops them (restore).
+	reloaded []*entry
 }
 
 // responsePolicy is the parsed freshness and revalidation policy for a
@@ -258,6 +276,11 @@ type entry struct {
 	// for stale-while-revalidate, stale-if-error, or conditional origin
 	// revalidation (still subject to LRU eviction and immediate Purge removal).
 	retainUntil time.Time
+	// stamps are what it was filled under; stored is when it was stored, and
+	// meta its metadata file in a persisting cache (persist.go).
+	stamps stamps
+	stored time.Time
+	meta   string
 }
 
 func (e *entry) isFresh(now time.Time) bool {
@@ -416,9 +439,11 @@ type fill struct {
 	maxBody   int64
 	discarded bool
 	// generation is the purge count the fill began under; purges is the
-	// handler's, which moves past it when a purge comes.
+	// handler's, which moves past it when a purge comes. stamps are the
+	// handler's at that count, which the stored entry carries.
 	generation uint64
 	purges     *atomic.Uint64
+	stamps     stamps
 }
 
 // Write keeps p for storing while the response is kept and still fits.
@@ -486,11 +511,14 @@ func (st *fill) entry(now time.Time) *entry {
 	} else if st.dir == "" {
 		body = st.body.Bytes()
 	}
-	return newEntry(st.key, st.status, st.header, body, file, st.written, now, st.policy)
+	e := newEntry(st.key, st.status, st.header, body, file, st.written, now, st.policy)
+	e.stamps = st.stamps
+	return e
 }
 
 // New returns a Handler proxying to upstream (e.g. http://127.0.0.1:10000).
-// With cfg.Dir set it creates the directory and removes everything in it.
+// With cfg.Dir set it creates the directory and removes everything in it, or,
+// with cfg.Persist too, reloads the entries it holds (load).
 func New(upstream *url.URL, cfg Config) (*Handler, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -502,22 +530,34 @@ func New(upstream *url.URL, cfg Config) (*Handler, error) {
 		if cfg.MaxIndexBytes <= 0 {
 			cfg.MaxIndexBytes = cfg.MaxBytes / 32
 		}
-		if err := emptyDir(cfg.Dir); err != nil {
-			return nil, err
-		}
+	} else {
+		cfg.Persist = false
 	}
 	h := &Handler{
 		cfg: cfg, fills: make(chan struct{}, cfg.MaxFills),
 		entries: map[string]*list.Element{}, lru: list.New(),
 		flights: map[string]*flight{}, fileRefs: map[string]int{},
+		stamps: stamps{profile: cfg.Profile},
+	}
+	switch {
+	case cfg.Persist:
+		if err := h.load(); err != nil {
+			return nil, err
+		}
+	case cfg.Dir != "":
+		if err := emptyDir(cfg.Dir); err != nil {
+			return nil, err
+		}
 	}
 	h.profile.Store(&cfg.Profile)
 	h.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream)
 			pr.Out.Host = pr.In.Host
-			// The hop marker is between replicas; the app never sees it.
+			// The hop and transfer markers are between replicas; the app
+			// never sees them.
 			pr.Out.Header.Del(HopHeader)
+			pr.Out.Header.Del(TransferHeader)
 			setForwarded(pr)
 		},
 		// The tier reaches the app over the cluster network through one
@@ -532,6 +572,7 @@ func New(upstream *url.URL, cfg Config) (*Handler, error) {
 		ErrorHandler:   h.handleProxyError,
 	}
 	h.forwarder = newForwarder(h)
+	h.transfers = newTransferClient()
 	return h, nil
 }
 
@@ -558,9 +599,8 @@ func (p *bufferPool) Get() []byte {
 
 func (p *bufferPool) Put(b []byte) { p.Pool.Put(&b) }
 
-// emptyDir creates dir and removes everything in it. A process that restarts
-// cannot know which purges it missed while it was down, so it starts empty,
-// as a new instance does.
+// emptyDir creates dir and removes everything in it: a cache that does not
+// persist (Config.Persist) starts empty.
 func emptyDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -605,7 +645,10 @@ func setForwarded(pr *httputil.ProxyRequest) {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	hop := h.acceptedHop(r)
+	if h.serveTransfer(w, r) {
+		return
+	}
+	hop := h.fromPeer(r, false)
 	if hop {
 		r = r.WithContext(context.WithValue(r.Context(), hopKey{}, true))
 	}
@@ -670,11 +713,14 @@ func (h *Handler) Profile() string { return *h.profile.Load() }
 // through (DYNAMIC): caching turned off, until the route leaves the proxy. It
 // reports whether the profile changed.
 func (h *Handler) SetProfile(profile string) bool {
+	h.mu.Lock()
+	defer h.unlock()
 	if h.Profile() == profile {
 		return false
 	}
 	h.profile.Store(&profile)
-	h.Purge()
+	h.stamps.profile = profile
+	h.purgeLocked()
 	return true
 }
 
@@ -684,8 +730,26 @@ func (h *Handler) SetProfile(profile string) bool {
 func (h *Handler) Purge() {
 	h.mu.Lock()
 	defer h.unlock()
+	h.purgeLocked()
+}
+
+// setControl makes purgedAt and revision, a control file's purge stamp and
+// cache revision, the stamps fills from now on are filled under, purging what
+// the cache holds when purge is set (Controller.Sync).
+func (h *Handler) setControl(purgedAt, revision string, purge bool) {
+	h.mu.Lock()
+	defer h.unlock()
+	h.stamps.purgedAt, h.stamps.revision = purgedAt, revision
+	if purge {
+		h.purgeLocked()
+	}
+}
+
+func (h *Handler) purgeLocked() {
 	for el := h.lru.Front(); el != nil; el = el.Next() {
-		h.releaseFileLocked(el.Value.(*entry).file)
+		e := el.Value.(*entry)
+		h.releaseFileLocked(e.file)
+		h.unlinkMetaLocked(e)
 	}
 	clear(h.entries)
 	clear(h.flights)
@@ -731,9 +795,19 @@ func (h *Handler) releaseFileLocked(name string) {
 	h.unlinked = append(h.unlinked, name)
 }
 
+// unlinkLocked removes the files of e, an entry no other one shares a body
+// file with: one that was never stored, or a reloaded one restore drops.
 func (h *Handler) unlinkLocked(e *entry) {
 	if e.file != "" {
 		h.unlinked = append(h.unlinked, e.file)
+	}
+	h.unlinkMetaLocked(e)
+}
+
+// unlinkMetaLocked removes e's metadata file, which only e holds.
+func (h *Handler) unlinkMetaLocked(e *entry) {
+	if e.meta != "" {
+		h.unlinked = append(h.unlinked, e.meta)
 	}
 }
 
@@ -846,6 +920,7 @@ type bgRefreshPlan struct {
 	stale      *entry
 	flight     *flight
 	generation uint64
+	stamps     stamps
 }
 
 // lookupForServe inspects key under h.mu and returns:
@@ -902,7 +977,7 @@ func (h *Handler) lookupForServe(key string, acceptValues []string, prefs accept
 			h.retainFileLocked(e.file)
 			h.bgWG.Add(1)
 			return lookupStale, e, body, statusUpdating, &bgRefreshPlan{
-				stale: e, flight: f, generation: generation,
+				stale: e, flight: f, generation: generation, stamps: h.stamps,
 			}
 		default:
 			// All fill slots are busy: serve the stale copy immediately without
@@ -1011,12 +1086,16 @@ func (h *Handler) fetch(w http.ResponseWriter, r *http.Request, key string, acce
 		return
 	}
 	f := h.startFlightLocked(key)
-	generation := h.generation.Load()
+	generation, filling := h.generation.Load(), h.stamps
 	if stale != nil {
 		h.retainFileLocked(stale.file)
 	}
 	h.unlock()
-	rr, fallbackStatus := h.runFlight(w, r, key, prefs.bucket, fetched, stale, f, generation, false)
+	// The resource's owner reads a peer's copy before the app (transfer.go).
+	if stale == nil && h.readThrough(w, r, f, generation, filling) {
+		return
+	}
+	rr, fallbackStatus := h.runFlight(w, r, key, prefs.bucket, fetched, stale, f, generation, filling, false)
 	if rr != nil {
 		h.writeEntry(w, r.Method, r.Header, rr.entry, rr.body, rr.status, false)
 		return
@@ -1057,7 +1136,7 @@ func (h *Handler) startBackgroundRefresh(r *http.Request, key string, bucket enc
 		defer h.bgWG.Done()
 		ctx, cancel := context.WithTimeout(bgReq.Context(), bgRefreshTimeout)
 		defer cancel()
-		_, _ = h.runFlight(&discardResponseWriter{header: http.Header{}}, bgReq.WithContext(ctx), key, bucket, statusExpired, bg.stale, bg.flight, bg.generation, true)
+		_, _ = h.runFlight(&discardResponseWriter{header: http.Header{}}, bgReq.WithContext(ctx), key, bucket, statusExpired, bg.stale, bg.flight, bg.generation, bg.stamps, true)
 	}()
 }
 
@@ -1066,7 +1145,7 @@ func (h *Handler) startBackgroundRefresh(r *http.Request, key string, bucket enc
 // stale body file reference when done. For a foreground Range leader it returns
 // either a ready rangedResponse to slice or a fallbackStatus to proxy the
 // client's original Range request directly after fill resources are released.
-func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, bucket encodingMask, fetched string, stale *entry, f *flight, generation uint64, background bool) (*rangedResponse, string) {
+func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, bucket encodingMask, fetched string, stale *entry, f *flight, generation uint64, filling stamps, background bool) (*rangedResponse, string) {
 	var clientHeader http.Header
 	if !background {
 		clientHeader = r.Header
@@ -1087,6 +1166,7 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 		maxBody:    h.cfg.MaxObjectBytes,
 		generation: generation,
 		purges:     &h.generation,
+		stamps:     filling,
 	}
 	defer func() {
 		if st.rangedResp != nil && st.rangedResp.body != nil {
@@ -1308,6 +1388,7 @@ func (h *Handler) handleNotModified(resp *http.Response, st *fill, now time.Time
 	// Only a match keeps the stored labeling byte-true.
 	if pol.ttl > 0 && codingFitsBucket(merged, st.bucket) && sameContentEncoding(st.stale.header, merged) {
 		refreshed := newEntry(st.key, st.stale.status, merged, st.stale.body, st.stale.file, st.stale.size, now, pol)
+		refreshed.stamps = st.stamps
 		if h.storeForFlight(refreshed, st.generation, refreshed.file != "", st.flight) {
 			st.flight.settle(refreshed, statusHit)
 		} else {
@@ -1677,15 +1758,15 @@ func (h *Handler) store(e *entry, generation uint64, reusedFile bool) bool {
 }
 
 func (h *Handler) storeForFlight(e *entry, generation uint64, reusedFile bool, f *flight) bool {
+	e.stored = h.cfg.Now()
+	h.writeMeta(e)
 	h.mu.Lock()
 	defer h.unlock()
 	if f != nil {
 		defer f.detachLocked()
 	}
 	if generation != h.generation.Load() {
-		if !reusedFile {
-			h.unlinkLocked(e)
-		}
+		h.discardLocked(e, reusedFile)
 		return false
 	}
 	if old, ok := h.entries[e.key]; ok {
@@ -1693,9 +1774,7 @@ func (h *Handler) storeForFlight(e *entry, generation uint64, reusedFile bool, f
 	}
 	size, index := h.charge(e)
 	if !h.within(size, index) {
-		if !reusedFile {
-			h.unlinkLocked(e)
-		}
+		h.discardLocked(e, reusedFile)
 		return e.file == ""
 	}
 	// Entries past their retention deadline leave first from the cold end,
@@ -1715,6 +1794,17 @@ func (h *Handler) storeForFlight(e *entry, generation uint64, reusedFile bool, f
 	return true
 }
 
+// discardLocked removes the files of e, an entry that is not stored: its
+// metadata file, and its body file too unless reusedFile says another holder
+// keeps it.
+func (h *Handler) discardLocked(e *entry, reusedFile bool) {
+	if reusedFile {
+		h.unlinkMetaLocked(e)
+		return
+	}
+	h.unlinkLocked(e)
+}
+
 func (h *Handler) removeLocked(el *list.Element) {
 	e := el.Value.(*entry)
 	h.lru.Remove(el)
@@ -1723,6 +1813,7 @@ func (h *Handler) removeLocked(el *list.Element) {
 	h.size -= size
 	h.index -= index
 	h.releaseFileLocked(e.file)
+	h.unlinkMetaLocked(e)
 }
 
 // within reports whether size bytes against MaxBytes and index bytes against
@@ -1739,12 +1830,17 @@ const diskBlock = 4096
 // charge is what e is charged against the cache's two bounds, so store and
 // removeLocked agree. In memory everything e holds counts against MaxBytes,
 // and there is no index bound; on disk MaxBytes is charged the blocks its body
-// file takes and MaxIndexBytes the metadata kept in memory.
+// file takes, and a persisting cache's metadata file one more, and
+// MaxIndexBytes the metadata kept in memory.
 func (h *Handler) charge(e *entry) (size, index int64) {
 	if h.cfg.Dir == "" {
 		return entryCost(e), 0
 	}
-	return (e.size + diskBlock - 1) / diskBlock * diskBlock, metaCost(e) + int64(len(e.file))
+	size = (e.size + diskBlock - 1) / diskBlock * diskBlock
+	if h.cfg.Persist {
+		size += diskBlock
+	}
+	return size, metaCost(e) + int64(len(e.file)) + int64(len(e.meta))
 }
 
 // entryOverhead is the fixed cost charged for an entry's own structure, beyond

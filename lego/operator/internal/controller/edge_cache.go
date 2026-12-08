@@ -19,11 +19,11 @@ package controller
 import (
 	"context"
 	"strconv"
-	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,7 +49,10 @@ import (
 // change, an instance crash or a node drain leaves it alone, and every
 // instance is behind one fill per key. It empties only on a successful deploy
 // and on a manual purge, which reach the running proxies through their pods'
-// annotations (annotateEdgeCacheTierPods), so neither restarts anything.
+// annotations (annotateEdgeCacheTierPods), so neither restarts anything. Since
+// w9/m850 it also outlives its own pods: a proxy restarted in place reloads its
+// store, a leaving replica hands its keys to its peers, and a disruption
+// budget keeps a drain from taking both replicas at once.
 // docs/ADR004 § Edge caching records the design.
 const (
 	edgeCacheContainerName = appv1alpha1.EdgeCacheContainer
@@ -181,7 +184,31 @@ func (r *AppReconciler) reconcileEdgeCacheTier(ctx context.Context, app *appv1al
 		func(_ *corev1.Pod, owner *metav1.OwnerReference) bool { return owner.Kind == kindReplicaSet }); err != nil {
 		return err
 	}
-	return r.annotateEdgeCacheTierPods(ctx, app, dep.Annotations[edgecache.RevisionAnnotation])
+	// The proxies take their profile and stamps first: without them a tier
+	// pod caches nothing, which a budget that cannot be written must not cost.
+	if err := r.annotateEdgeCacheTierPods(ctx, app, dep.Annotations[edgecache.RevisionAnnotation]); err != nil {
+		return err
+	}
+	pdb := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pdb, func() error {
+		projectEdgeCacheTierBudget(pdb, app)
+		return controllerutil.SetControllerReference(app, pdb, r.Scheme)
+	})
+	return err
+}
+
+// projectEdgeCacheTierBudget is the tier's PodDisruptionBudget (w9/m850): a
+// drain or any other eviction takes one replica at a time, and the other's
+// replacement is Ready before the next goes, so the route always has a tier
+// pod and every leaving one hands its keys to a live peer. A replica that is
+// not Ready may always be evicted, so a crash-looping one never holds up a
+// node's drain.
+func projectEdgeCacheTierBudget(pdb *policyv1.PodDisruptionBudget, app *appv1alpha1.App) {
+	pdb.Labels = map[string]string{labelEdgeCacheTier: app.Name, execution.ManagedByLabel: execution.ManagedByOperator}
+	pdb.Spec.MaxUnavailable = new(intstr.FromInt32(1))
+	pdb.Spec.MinAvailable = nil
+	pdb.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{labelEdgeCacheTier: app.Name}}
+	pdb.Spec.UnhealthyPodEvictionPolicy = new(policyv1.AlwaysAllow)
 }
 
 // edgeCacheTierImage is the image the tier runs: the one it runs already while
@@ -393,7 +420,8 @@ func (r *AppReconciler) retireEdgeCacheTier(ctx context.Context, app *appv1alpha
 			return r.annotateEdgeCacheTierPods(ctx, app, dep.Annotations[edgecache.RevisionAnnotation])
 		}
 	}
-	return r.deleteStaleChildren(ctx, dep, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}})
+	return r.deleteStaleChildren(ctx, dep, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}},
+		&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}})
 }
 
 // ingressRoutesTo reports whether any rule or the default backend of ing
@@ -419,15 +447,16 @@ func ingressRoutesTo(ing *networkingv1.Ingress, svc string) bool {
 // purge, its current profile and the release whose deploy last emptied the
 // cache (revision), through the pod's own annotations, on every pass. The
 // proxy empties its cache on a new purge stamp or revision after its first
-// read of them, and a pod created after the purge started empty, so it is
-// not handed that stamp.
+// read of them. Every pod is handed the current stamp, one created after the
+// purge too (w9/m850): a pod may hold entries it did not fill since then,
+// reloaded after a restart in place or handed over by a peer, and each entry
+// carries the stamps it was filled under, which must be the pod's own.
 func (r *AppReconciler) annotateEdgeCacheTierPods(ctx context.Context, app *appv1alpha1.App, revision string) error {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(app.Namespace), client.MatchingLabels{labelEdgeCacheTier: app.Name}); err != nil {
 		return err
 	}
 	profile, purged := edgeCacheProfileFor(app), app.Annotations[appv1alpha1.CachePurgedAtAnnotation]
-	purgedAt, err := time.Parse(time.RFC3339Nano, purged)
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		// Admission admits the control annotations only on a pod that runs
@@ -436,7 +465,7 @@ func (r *AppReconciler) annotateEdgeCacheTierPods(ctx context.Context, app *appv
 			continue
 		}
 		want := map[string]string{edgecache.ProfileAnnotation: profile}
-		if purged != "" && (err != nil || !pod.CreationTimestamp.After(purgedAt)) {
+		if purged != "" {
 			want[edgecache.PurgedAtAnnotation] = purged
 		}
 		if revision != "" {

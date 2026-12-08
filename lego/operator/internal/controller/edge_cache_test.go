@@ -31,6 +31,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -109,6 +110,16 @@ var _ = Describe("Edge caching (w5/m151, a per-service tier since w3/m489)", fun
 		Expect(svc.Spec.ClusterIP).To(Equal(corev1.ClusterIPNone))
 		Expect(k8sClient.Get(ctx, nn, svc)).To(Succeed())
 		Expect(svc.Spec.Ports[0].TargetPort.StrVal).To(Equal(servingPortName), "the service's own Service targets the app")
+		By("a disruption budget lets a drain take one tier pod at a time")
+		pdb := &policyv1.PodDisruptionBudget{}
+		Expect(k8sClient.Get(ctx, tierOf(nn), pdb)).To(Succeed())
+		Expect(pdb.Spec.MaxUnavailable).To(Equal(new(intstr.FromInt32(1))))
+		Expect(pdb.Spec.Selector.MatchLabels).To(Equal(tier.Spec.Selector.MatchLabels))
+		Expect(metav1.IsControlledBy(pdb, envtestApp(nn))).To(BeTrue(), "the App owns the budget, so deleting it removes the budget")
+		budgetVersion := pdb.ResourceVersion
+		reconcileN(nn)
+		Expect(k8sClient.Get(ctx, tierOf(nn), pdb)).To(Succeed())
+		Expect(pdb.ResourceVersion).To(Equal(budgetVersion), "the projection must match what the API server stores")
 
 		By("the route stays on the service until a tier pod is Ready")
 		serveEnvtestRelease(nn, func() { reconcileN(nn) })
@@ -145,6 +156,18 @@ var _ = Describe("Edge caching (w5/m151, a per-service tier since w3/m489)", fun
 		reconcileN(nn)
 		unchanged("a purge")
 		Expect(envtestPod(pod).Annotations).To(HaveKeyWithValue(edgecache.PurgedAtAnnotation, stamp))
+
+		By("a tier pod created after the purge is handed the purge stamp too")
+		purgedAt, err := time.Parse(time.RFC3339Nano, stamp)
+		Expect(err).NotTo(HaveOccurred())
+		// A pod's creation time has whole seconds.
+		time.Sleep(time.Until(purgedAt.Truncate(time.Second).Add(time.Second)))
+		later := simulateTemplatePod(tierOf(nn), "later", true)
+		Expect(envtestPod(later).CreationTimestamp.After(purgedAt)).To(BeTrue(), "the pod must be born after the purge")
+		reconcileN(nn)
+		Expect(envtestPod(later).Annotations).To(HaveKeyWithValue(edgecache.PurgedAtAnnotation, stamp),
+			"a pod that may hold entries it did not fill must know the purge they were filled before")
+		Expect(k8sClient.Delete(ctx, later)).To(Succeed())
 
 		By("a profile switch reaches the proxy the same way")
 		app = envtestApp(nn)
@@ -193,6 +216,7 @@ var _ = Describe("Edge caching (w5/m151, a per-service tier since w3/m489)", fun
 		Expect(route(nn)).To(Equal(nn.Name))
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, tierOf(nn), &appsv1.Deployment{}))).To(BeTrue(), "the tier must go once nothing routes to it")
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, tierOf(nn), &corev1.Service{}))).To(BeTrue())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, tierOf(nn), &policyv1.PodDisruptionBudget{}))).To(BeTrue(), "the budget goes with the tier")
 		Expect(containers(nn)).To(HaveLen(1))
 	})
 
@@ -632,6 +656,39 @@ func TestTheTierIsTwoReplicasOfBexsOwnProxyBesideTheService(t *testing.T) {
 	}
 }
 
+// The tier has a disruption budget (w9/m850): a drain takes one replica at a
+// time, so the route always has a tier pod and a leaving one hands its keys
+// to a live peer, and a replica that is not Ready never holds a drain up.
+func TestTheTierHasADisruptionBudgetOfOneReplicaAtATime(t *testing.T) {
+	app := edgeCachedApp(func(a *appv1alpha1.App) { a.Namespace = "tea-a" })
+	r, cl := tierReconciler(t, app)
+	if err := r.reconcileEdgeCacheTier(t.Context(), app); err != nil {
+		t.Fatal(err)
+	}
+	dep := tierDeployment(t, cl, app)
+	pdb := &policyv1.PodDisruptionBudget{}
+	if err := cl.Get(t.Context(), client.ObjectKey{Namespace: app.Namespace, Name: edgeCacheTierName(app.Name)}, pdb); err != nil {
+		t.Fatal(err)
+	}
+	if pdb.Spec.MaxUnavailable == nil || pdb.Spec.MaxUnavailable.IntValue() != 1 || pdb.Spec.MinAvailable != nil ||
+		!maps.Equal(pdb.Spec.Selector.MatchLabels, dep.Spec.Selector.MatchLabels) {
+		t.Fatalf("tier budget %+v must allow one tier pod down at a time", pdb.Spec)
+	}
+	if pdb.Spec.UnhealthyPodEvictionPolicy == nil || *pdb.Spec.UnhealthyPodEvictionPolicy != policyv1.AlwaysAllow {
+		t.Fatalf("unhealthy pod eviction policy %v: a crash-looping replica must never hold a drain up", pdb.Spec.UnhealthyPodEvictionPolicy)
+	}
+	if !metav1.IsControlledBy(pdb, app) {
+		t.Fatalf("tier budget owners %v, want the App", pdb.OwnerReferences)
+	}
+	budget := pdb.ResourceVersion
+	if err := r.reconcileEdgeCacheTier(t.Context(), app); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(pdb), pdb); err != nil || pdb.ResourceVersion != budget {
+		t.Fatalf("a steady pass rewrote the tier budget (%v)", err)
+	}
+}
+
 // An operator release alone keeps the tier's image (the rule w6/m484 sets
 // for the service's own pods): restarting the tier would empty the cache.
 // A successful deploy, which empties it anyway, moves the tier onto the
@@ -806,12 +863,15 @@ func TestRetiringTheTierWaitsForTheRoute(t *testing.T) {
 	})
 	r, cl := tierReconciler(t, app, ing, pod,
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}},
-		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}})
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}},
+		&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}})
 	if err := r.reconcileEdgeCacheTier(t.Context(), app); err != nil {
 		t.Fatal(err)
 	}
-	if err := cl.Get(t.Context(), client.ObjectKey{Namespace: app.Namespace, Name: name}, &appsv1.Deployment{}); err != nil {
-		t.Fatalf("the tier went while the route still named it: %v", err)
+	for _, obj := range []client.Object{&appsv1.Deployment{}, &policyv1.PodDisruptionBudget{}} {
+		if err := cl.Get(t.Context(), client.ObjectKey{Namespace: app.Namespace, Name: name}, obj); err != nil {
+			t.Fatalf("the tier's %T went while the route still named it: %v", obj, err)
+		}
 	}
 	// Until the route moves, the proxies stop caching.
 	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(pod), pod); err != nil || pod.Annotations[edgecache.ProfileAnnotation] != appv1alpha1.CacheProfileNone {
@@ -824,7 +884,7 @@ func TestRetiringTheTierWaitsForTheRoute(t *testing.T) {
 	if err := r.reconcileEdgeCacheTier(t.Context(), app); err != nil {
 		t.Fatal(err)
 	}
-	for _, obj := range []client.Object{&appsv1.Deployment{}, &corev1.Service{}} {
+	for _, obj := range []client.Object{&appsv1.Deployment{}, &corev1.Service{}, &policyv1.PodDisruptionBudget{}} {
 		if err := cl.Get(t.Context(), client.ObjectKey{Namespace: app.Namespace, Name: name}, obj); !apierrors.IsNotFound(err) {
 			t.Fatalf("%T outlived the route: %v", obj, err)
 		}
@@ -895,13 +955,16 @@ func TestAnnotateEdgeCacheTierPodsHandsTheProxiesThePurgeProfileAndRevision(t *t
 	}
 }
 
-// A tier pod created after the App's last purge started empty: handing it
-// that stamp would only purge it again once its proxy is up, so it is not.
-func TestATierPodBornAfterAPurgeIsNotHandedIt(t *testing.T) {
+// A tier pod created after the App's last purge is handed that stamp too
+// (w9/m850): it may hold entries it did not fill, reloaded or handed over by a
+// peer, and each carries the stamps it was filled under, which a pod compares
+// with its own. Before w9/m850 such a pod started empty and was not handed it.
+func TestATierPodBornAfterAPurgeIsHandedItToo(t *testing.T) {
 	created := metav1.NewTime(time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC))
+	const purged = "2026-11-18T11:59:59.5Z"
 	app := edgeCachedApp(func(a *appv1alpha1.App) {
 		a.Namespace = "tea-a"
-		a.Annotations = map[string]string{appv1alpha1.CachePurgedAtAnnotation: "2026-11-18T11:59:59.5Z"}
+		a.Annotations = map[string]string{appv1alpha1.CachePurgedAtAnnotation: purged}
 	})
 	pod := tierPod(app, "fresh", func(p *corev1.Pod) { p.CreationTimestamp = created })
 	cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(pod).Build()
@@ -913,8 +976,8 @@ func TestATierPodBornAfterAPurgeIsNotHandedIt(t *testing.T) {
 	if err := cl.Get(t.Context(), client.ObjectKeyFromObject(pod), got); err != nil {
 		t.Fatal(err)
 	}
-	if _, stamped := got.Annotations[edgecache.PurgedAtAnnotation]; stamped {
-		t.Fatalf("a pod born after the purge was handed it: %v", got.Annotations)
+	if got.Annotations[edgecache.PurgedAtAnnotation] != purged {
+		t.Fatalf("a pod born after the purge carries %v, want the stamp %s", got.Annotations, purged)
 	}
 	written := got.ResourceVersion
 	if err := r.annotateEdgeCacheTierPods(t.Context(), app, "rev-1"); err != nil {

@@ -25,7 +25,9 @@ limitations under the License.
 //     front of the app's Service, whose replicas keep bodies on a bounded disk
 //     (BEX_EDGE_CACHE_DIR) and share one cache by key affinity, finding each
 //     other through the tier's headless Service (BEX_EDGE_CACHE_PEERS, with
-//     the pod's own IP in BEX_EDGE_CACHE_SELF).
+//     the pod's own IP in BEX_EDGE_CACHE_SELF). With a control file too, the
+//     disk outlives the process (w9/m850): a replica restarted in place reloads
+//     what it stored, and one told to stop hands its entries to its peers.
 //
 // Variables: BEX_EDGE_CACHE_UPSTREAM (the app's http URL),
 // BEX_EDGE_CACHE_MAX_BYTES (the cache's bound), BEX_EDGE_CACHE_MAX_OBJECT_BYTES
@@ -69,6 +71,12 @@ const (
 	// (BEX_EDGE_CACHE_PEERS); a replica that left is skipped at once anyway,
 	// since a failed forward is served locally.
 	peerPollInterval = 5 * time.Second
+	// handoffAfterDrain is how long past its drain window a stopping tier
+	// replica may still push its entries to its peers. The operator gives the
+	// pod the drain window plus 30 seconds before it is killed
+	// (TerminationGracePeriodSeconds), so the handoff ends 10 seconds before
+	// that; what it did not push refills.
+	handoffAfterDrain = 20 * time.Second
 )
 
 func newServer(addr string, handler http.Handler) *http.Server {
@@ -114,6 +122,9 @@ func readSettings(getenv func(string) string) (settings, error) {
 		MaxObjectBytes: maxBytes / 8,
 		Dir:            getenv("BEX_EDGE_CACHE_DIR"),
 	}
+	// A disk store outlives the process only where a control file can tell a
+	// reloaded entry from one a purge it missed has emptied.
+	s.cache.Persist = s.cache.Dir != "" && s.control != ""
 	for _, bound := range []struct {
 		name  string
 		value *int64
@@ -164,10 +175,14 @@ func main() {
 	}
 	// A proxy projected since w3/m486 names its downward-API annotations file:
 	// a manual purge, a profile switch and, for the tier, a successful deploy
-	// arrive there, with no restart.
+	// arrive there, with no restart. Its first read, before the proxy serves,
+	// keeps what a restarted tier replica reloaded under the same stamps.
 	if s.control != "" {
 		control := edgecache.NewController(handler, s.control)
 		control.Logf = log.Printf
+		if err := control.Sync(); err != nil {
+			log.Printf("edge-cache: read %s: %v", s.control, err)
+		}
 		go control.Run(ctx, controlPollInterval)
 	}
 	// A tier replica keeps following its peers through its drain window, for
@@ -181,6 +196,20 @@ func main() {
 	go func() {
 		defer close(drained)
 		<-ctx.Done()
+		// A tier replica hands its entries to the peers that own them once it
+		// is gone, while it drains and shuts down (w9/m850).
+		handedOff := make(chan struct{})
+		go func() {
+			defer close(handedOff)
+			if s.peers == "" {
+				return
+			}
+			budget, cancel := context.WithTimeout(context.Background(), s.drain+handoffAfterDrain)
+			defer cancel()
+			taken, missed := handler.Handoff(budget)
+			log.Printf("edge-cache: handed off %d entries to peers, %d not taken", taken, missed)
+		}()
+		defer func() { <-handedOff }()
 		// Keep serving through the pod's drain window, while the endpoints
 		// still route here, then finish in-flight requests.
 		time.Sleep(s.drain)

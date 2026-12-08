@@ -615,6 +615,8 @@ type AppReconciler struct {
 // rewrite the namespace field to bex-system).
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get;list;watch
+// A caching web service's edge-cache tier has a PodDisruptionBudget (w9/m850).
+// +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch
 // The autoscaler reads pod utilization from metrics-server's aggregated API
 // (NewMetricsServerReader). Without this grant every read was refused and the

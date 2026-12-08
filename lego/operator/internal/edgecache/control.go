@@ -68,11 +68,15 @@ func NewController(h *Handler, path string) *Controller {
 	return &Controller{handler: h, path: path, stamps: map[string]string{}}
 }
 
-// Sync reads the control file once. The first read only records the purge
-// annotations (the manual purge stamp and the cache revision), since a new
-// proxy starts empty; a later read in which either differs purges, once. The
-// profile annotation becomes the handler's profile, and without one the
-// profile the proxy started with (Config.Profile) holds.
+// Sync reads the control file once. The purge annotations (the manual purge
+// stamp and the cache revision) and the profile become the stamps the cache
+// fills under. The first read only records the purge annotations, since what
+// the cache holds then was filled since the process started; it then keeps
+// the entries a persisting cache reloaded that were filled under the same
+// stamps and profile, and drops the rest (restore, w9/m850). A later read in
+// which either purge annotation differs purges, once. The profile annotation
+// becomes the handler's profile, and without one the profile the proxy started
+// with (Config.Profile) holds.
 func (c *Controller) Sync() error {
 	raw, err := os.ReadFile(c.path)
 	if err != nil {
@@ -86,8 +90,10 @@ func (c *Controller) Sync() error {
 			c.stamps[name] = stamp
 		}
 	}
+	if !c.read || len(causes) > 0 {
+		c.handler.setControl(c.stamps[PurgedAtAnnotation], c.stamps[RevisionAnnotation], c.read)
+	}
 	if c.read && len(causes) > 0 {
-		c.handler.Purge()
 		c.logf("edge-cache: purged (%s)", strings.Join(causes, ", "))
 	}
 	profile, ok := annotations[ProfileAnnotation]
@@ -96,6 +102,10 @@ func (c *Controller) Sync() error {
 	}
 	if before := c.handler.Profile(); c.handler.SetProfile(profile) {
 		c.logf("edge-cache: profile %q -> %q", before, profile)
+	}
+	if !c.read && c.handler.cfg.Persist {
+		kept, dropped := c.handler.restore()
+		c.logf("edge-cache: reloaded %d entries, dropped %d", kept, dropped)
 	}
 	c.read = true
 	return nil

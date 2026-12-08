@@ -109,6 +109,30 @@ func TestReadSettingsConfiguresATierReplica(t *testing.T) {
 	}
 }
 
+// A tier replica's disk store outlives its process only with a control file,
+// which tells a reloaded entry from one a purge it missed has emptied
+// (w9/m850); a sidecar and a disk store without one start empty.
+func TestReadSettingsPersistsATierReplicasStoreOnlyWithAControlFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dir, control string
+		want         bool
+	}{
+		"a tier replica":      {"/var/cache/bex-edge", "/etc/bex/edge-cache/annotations", true},
+		"a disk store alone":  {"/var/cache/bex-edge", "", false},
+		"a sidecar in memory": {"", "/etc/bex/edge-cache/annotations", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := readSettings(env(map[string]string{
+				"BEX_EDGE_CACHE_UPSTREAM": "http://web:10000", "BEX_EDGE_CACHE_MAX_BYTES": "1024",
+				"BEX_EDGE_CACHE_DIR": tc.dir, "BEX_EDGE_CACHE_CONTROL": tc.control,
+			}))
+			if err != nil || s.cache.Persist != tc.want {
+				t.Fatalf("Persist = %v (%v), want %v", s.cache.Persist, err, tc.want)
+			}
+		})
+	}
+}
+
 // Each bad setting is refused with an error naming the variable to fix.
 func TestReadSettingsRefusesABadEnvironment(t *testing.T) {
 	const (
