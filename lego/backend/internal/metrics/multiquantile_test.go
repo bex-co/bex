@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -26,6 +27,10 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
 
 // A request source that echoes the quantile it saw as the point value, so a test
@@ -192,6 +197,44 @@ func labelValue(labels []renderMetricLabel, field string) string {
 		}
 	}
 	return ""
+}
+
+// An out-of-range percentile is refused on every surface that takes a
+// quantile list, not just REST's ?quantile= (w4/480's TestRESTLatencyQuantileRange
+// is the REST side). GraphQL `parameters` and MCP `quantiles` used to clear
+// the list before Metrics saw it, so normalizeQuantiles dropped an invalid
+// entry and answered the default percentile with a 200; the raw list now
+// rides along to Metrics' post-authorization range check, so projectMetrics
+// inherits the refusal through the same verb. A valid entry still reads.
+func TestQuantileListRangeRefusedOnEverySurface(t *testing.T) {
+	svc, _ := projectFixture(t)
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"2", "-1"} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
+			`{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_LATENCY", parameters: [{quantile: %s}]}) { series { values { value } } } }`, bad)})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "quantile") {
+			t.Errorf("GraphQL quantile=%s: errors=%v, want a refusal naming quantile", bad, res.Errors)
+		}
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_LATENCY", parameters: [{quantile: 0.5}]}) { series { parameters { quantile } } } }`})
+	if len(res.Errors) > 0 {
+		t.Errorf("GraphQL quantile=0.5: errors=%v, want the series", res.Errors)
+	}
+	if _, err := svc.projectMetrics(context.Background(), ProjectMetricQuery{
+		Project: "prj-x", Metric: MetricHTTPLatency, Quantiles: []float64{2},
+	}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "quantile") {
+		t.Errorf("projectMetrics quantiles=[2]: err=%v, want a bad request naming quantile", err)
+	}
+	result, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+		"resourceId": "web", "metricTypes": []string{"http_latency"}, "quantiles": []any{2.0},
+	}})
+	if err != nil || !result.IsError || !strings.Contains(rendertest.MCPText(t, result), "invalid httpLatencyQuantile") {
+		t.Errorf("MCP quantiles=[2]: err=%v result=%+v, want Render's refusal sentence", err, result)
+	}
 }
 
 // TestRESTLatencyQuantileRange is w4/480: a quantile outside [0, 1] is a 400
