@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireAuth } from "@/common/lib/auth/auth";
+import { translatedTitleHead } from "@/common/lib/document-head";
 import { SnapshotLinkRedirect } from "@/features/sandbox-group-pages/components/resource-link-redirect";
 
 /**
@@ -10,6 +11,7 @@ import { SnapshotLinkRedirect } from "@/features/sandbox-group-pages/components/
 export const Route = createFileRoute("/sandbox-snapshots/$snapshotId")({
   staticData: { chrome: true },
   beforeLoad: requireAuth(),
+  head: ({ match }) => translatedTitleHead("sandboxGroups.pageTitle", match),
   component: RouteComponent,
 });
 

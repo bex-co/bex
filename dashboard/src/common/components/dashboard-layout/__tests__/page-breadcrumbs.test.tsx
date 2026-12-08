@@ -99,6 +99,8 @@ const EXTRA_BREADCRUMB_PATHS = [
   "/env-groups/$groupId",
   "/blueprints/$blueprintId",
   "/sandbox-groups/$sandboxGroupId",
+  "/sandboxes/$sandboxId",
+  "/sandbox-snapshots/$snapshotId",
   "/webhook/$webhookId",
   "/$",
 ];
@@ -298,6 +300,10 @@ describe("catch-all /$ Overview fallback breadcrumbs (w3-routine/218)", () => {
     "/workspace/settings/extra",
     "/agents/extra/sub",
     "/webhooks/extra/sub",
+    "/sandboxes",
+    "/sandboxes/a/b",
+    "/sandbox-snapshots",
+    "/sandbox-snapshots/a/b",
     "/unknown-path",
   ])(
     "renders the Projects breadcrumb for unrouted %s caught by /$",
@@ -326,6 +332,38 @@ describe("catch-all /$ Overview fallback breadcrumbs (w3-routine/218)", () => {
       const result = await renderBreadcrumb(path);
       expect(result.text).toBe(expectedLabel);
       expect(result.iconClass).toContain(expectedIcon);
+    },
+  );
+});
+
+describe("direct sandbox and snapshot link breadcrumbs (w3-routine/221)", () => {
+  it.each([
+    {
+      path: "/sandboxes/sbx-123",
+      leafLabel: en["sandboxGroupPages.navSandboxes"],
+    },
+    {
+      path: "/sandbox-snapshots/snp-123",
+      leafLabel: en["sandboxGroupPages.navSnapshots"],
+    },
+  ])(
+    "renders clickable Sandbox Groups parent link and $leafLabel leaf on $path",
+    async ({ path, leafLabel }) => {
+      const result = await renderBreadcrumb(path);
+      expect(result.links).toEqual([
+        {
+          text: en["common.navSandboxGroups"],
+          href: "/sandbox-groups",
+          ariaLabel: en["common.navSandboxGroups"],
+          ariaCurrent: null,
+          dataStatus: null,
+        },
+      ]);
+      expect(result.text).toContain(en["common.navSandboxGroups"]);
+      expect(result.text).toContain(leafLabel);
+      expect(result.text).not.toBe(en["common.appName"]);
+      expect(result.iconClass).toContain("lucide-box");
+      expect(result.iconClass).not.toContain("lucide-globe-2");
     },
   );
 });

@@ -35,6 +35,8 @@ import { Route as StaticDeployRoute } from "@/routes/static.$serviceId.deploys.$
 import { Route as StaticRollbackRoute } from "@/routes/static.$serviceId.deploys.$deployId_.rollback";
 import { Route as SandboxGroupRoute } from "@/routes/sandbox-groups_.$sandboxGroupId";
 import { Route as SandboxGroupSnapshotsRoute } from "@/routes/sandbox-groups_.$sandboxGroupId.snapshots";
+import { Route as SandboxLinkRoute } from "@/routes/sandboxes.$sandboxId";
+import { Route as SnapshotLinkRoute } from "@/routes/sandbox-snapshots.$snapshotId";
 import { Route as BuildSourceRoute } from "@/routes/build-sources_.$buildSourceId";
 import { Route as BuildDetailRoute } from "@/routes/build-sources_.$buildSourceId.builds.$buildId";
 import { Route as ResourceAliasRoute } from "@/routes/resource.$";
@@ -192,6 +194,20 @@ const staticRouteCases: Array<
     { search: {} },
     "New Sandbox Group",
     "新建沙箱组",
+  ],
+  [
+    "direct sandbox link (/sandboxes/$sandboxId)",
+    SandboxLinkRoute,
+    { search: {} },
+    "Sandbox Groups",
+    "沙箱组",
+  ],
+  [
+    "direct snapshot link (/sandbox-snapshots/$snapshotId)",
+    SnapshotLinkRoute,
+    { search: {} },
+    "Sandbox Groups",
+    "沙箱组",
   ],
   [
     "service-type chooser (/new)",

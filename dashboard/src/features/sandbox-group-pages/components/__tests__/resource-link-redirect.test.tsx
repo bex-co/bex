@@ -13,7 +13,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ),
 }));
 vi.mock("@/common/components/dashboard-layout", () => ({
-  DashboardLayout: ({ children }: { children: ReactNode }) => children,
+  DashboardLayout: ({ children }: { children: ReactNode }) => (
+    <div data-testid="dashboard-layout">{children}</div>
+  ),
 }));
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "tea-a" }),
@@ -91,10 +93,34 @@ describe("links to a sandbox or a snapshot by id (w1/m658)", () => {
     );
   });
 
+  it("mounts DashboardLayout while resolving a sandbox or snapshot link (w3-routine/221)", () => {
+    query.result = { data: undefined, loading: true };
+    const sandboxView = render(
+      <SandboxLinkRedirect sandboxId="sbx-0000000000000000000a" />,
+    );
+    expect(nav.navigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("dashboard-layout")).toBeInTheDocument();
+    expect(
+      sandboxView.container.querySelector('[data-route-skeleton="sandbox-link"]'),
+    ).toBeInTheDocument();
+    sandboxView.unmount();
+
+    const snapshotView = render(
+      <SnapshotLinkRedirect snapshotId="snp-0000000000000000000a" />,
+    );
+    expect(nav.navigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("dashboard-layout")).toBeInTheDocument();
+    expect(
+      snapshotView.container.querySelector('[data-route-skeleton="sandbox-link"]'),
+    ).toBeInTheDocument();
+    snapshotView.unmount();
+  });
+
   it("finds nothing for an unknown id or another workspace's", () => {
     query.result = { data: { sandbox: null }, loading: false };
     render(<SandboxLinkRedirect sandboxId="sbx-0000000000000000000z" />);
     expect(nav.navigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("dashboard-layout")).toBeInTheDocument();
     expect(screen.getByText("Sandbox not found")).toBeInTheDocument();
     expect(
       screen.getByText(/sbx-0000000000000000000z isn't a sandbox you can see/),
@@ -105,6 +131,7 @@ describe("links to a sandbox or a snapshot by id (w1/m658)", () => {
     query.result = { data: { sandboxSnapshot: null }, loading: false };
     render(<SnapshotLinkRedirect snapshotId="snp-0000000000000000000z" />);
     expect(nav.navigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("dashboard-layout")).toBeInTheDocument();
     expect(screen.getByText("Snapshot not found")).toBeInTheDocument();
   });
 });

@@ -198,6 +198,9 @@ function renderWithCatchAll(initialPath: string) {
     "/webhook/$webhookId",
     "/webhook/$webhookId/activity",
     "/webhook/$webhookId/settings",
+    "/sandbox-groups",
+    "/sandboxes/$sandboxId",
+    "/sandbox-snapshots/$snapshotId",
     "/billing",
     "/$",
   ];
@@ -226,6 +229,10 @@ describe("DashboardSidebar catch-all /$ Overview fallback (w3-routine/218)", () 
     "/webhooks/extra/sub",
     "/webhook/extra/sub",
     "/new/env-group/extra",
+    "/sandboxes",
+    "/sandboxes/a/b",
+    "/sandbox-snapshots",
+    "/sandbox-snapshots/a/b",
     "/unknown-path",
   ])(
     "highlights only Projects and omits AgentSessionsNavSection on unrouted %s",
@@ -238,6 +245,7 @@ describe("DashboardSidebar catch-all /$ Overview fallback (w3-routine/218)", () 
 
       for (const inactiveLabel of [
         "Environment Groups",
+        "Sandbox Groups",
         "Notifications",
         "Network Access",
         "Settings",
@@ -267,6 +275,8 @@ describe("DashboardSidebar catch-all /$ Overview fallback (w3-routine/218)", () 
     { path: "/webhook/whk-1", activeLabel: "Webhooks" },
     { path: "/webhook/whk-1/activity", activeLabel: "Webhooks" },
     { path: "/webhook/whk-1/settings", activeLabel: "Webhooks" },
+    { path: "/sandboxes/sbx-123", activeLabel: "Sandbox Groups" },
+    { path: "/sandbox-snapshots/snp-123", activeLabel: "Sandbox Groups" },
     { path: "/billing", activeLabel: "Billing" },
   ])(
     "keeps $activeLabel highlighted on valid route $path",

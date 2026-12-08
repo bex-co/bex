@@ -42,7 +42,12 @@ export function isNavItemActive(pathname: string, to: string): boolean {
     // Environment Groups; project-scoped `/project/.../new/env-group` stays
     // under Projects via PROJECTS_PREFIXES (w3-routine/220).
     (to === "/env-groups" && pathname === "/new/env-group") ||
-    (to === "/sandbox-groups" && pathname === "/sandbox-group/new") ||
+    // Render's singular create and direct sandbox/snapshot link URLs sit under
+    // Sandbox Groups (w3/156, w3-routine/221).
+    (to === "/sandbox-groups" &&
+      (pathname === "/sandbox-group/new" ||
+        pathname.startsWith("/sandboxes/") ||
+        pathname.startsWith("/sandbox-snapshots/"))) ||
     // Render's singular webhook detail routes (`/webhook/$webhookId`,
     // `/activity`, `/settings`, and `/webhook/new`) sit under Webhooks
     // (w3-routine/220).

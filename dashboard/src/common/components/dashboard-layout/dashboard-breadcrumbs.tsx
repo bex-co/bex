@@ -1246,6 +1246,26 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     },
   },
   {
+    match: (path) => path.startsWith("/sandboxes/"),
+    labelKey: "sandboxGroupPages.navSandboxes",
+    icon: Box,
+    parent: {
+      to: "/sandbox-groups",
+      labelKey: "common.navSandboxGroups",
+      icon: Box,
+    },
+  },
+  {
+    match: (path) => path.startsWith("/sandbox-snapshots/"),
+    labelKey: "sandboxGroupPages.navSnapshots",
+    icon: Box,
+    parent: {
+      to: "/sandbox-groups",
+      labelKey: "common.navSandboxGroups",
+      icon: Box,
+    },
+  },
+  {
     match: (path) => path.startsWith("/sandbox-groups"),
     labelKey: "common.navSandboxGroups",
     icon: Box,

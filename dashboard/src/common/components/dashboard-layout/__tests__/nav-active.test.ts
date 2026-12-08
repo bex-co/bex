@@ -68,6 +68,27 @@ describe("isNavItemActive", () => {
       expect(isNavItemActive("/sandbox-group/new", "/")).toBe(false);
     });
 
+    // Render's direct sandbox and snapshot link URLs sit under Sandbox Groups
+    // (w3-routine/221).
+    it.each(["/sandboxes/sbx-123", "/sandbox-snapshots/snp-123"])(
+      "keeps Sandbox Groups active on %s (w3-routine/221)",
+      (pathname) => {
+        expect(isNavItemActive(pathname, "/sandbox-groups")).toBe(true);
+        expect(isNavItemActive(pathname, "/")).toBe(false);
+      },
+    );
+
+    it("does not match bare or colliding /sandboxes or /sandbox-snapshots paths as Sandbox Groups (w3-routine/221)", () => {
+      expect(isNavItemActive("/sandboxes", "/sandbox-groups")).toBe(false);
+      expect(isNavItemActive("/sandbox-snapshots", "/sandbox-groups")).toBe(
+        false,
+      );
+      expect(isNavItemActive("/sandboxesx/1", "/sandbox-groups")).toBe(false);
+      expect(isNavItemActive("/sandbox-snapshotsx/1", "/sandbox-groups")).toBe(
+        false,
+      );
+    });
+
     // Render's singular webhook detail URLs sit under Webhooks (w3-routine/220).
     it.each([
       "/webhook/whk-1",
