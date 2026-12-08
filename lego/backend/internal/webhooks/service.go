@@ -604,9 +604,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (EndpointView, 
 	if err != nil {
 		return EndpointView{}, fmt.Errorf("mint webhook secret: %w", err)
 	}
-	createdBy := ""
-	if id, ok := core.IdentityFrom(ctx); ok {
-		createdBy = id.Subject
+	createdBy, err := s.actorSubject(ctx)
+	if err != nil {
+		return EndpointView{}, err
 	}
 	workspaceID := s.WorkspaceOrDefault(ctx)
 	e, err := s.Store.CreateWebhookEndpoint(ctx, workspaceID, name, dest, secret, types, req.Enabled, createdBy)
@@ -616,6 +616,33 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (EndpointView, 
 	v := toView(e, true)
 	s.RecordAllowedWrite(ctx, "webhooks.Create", core.RelCanManage, workspaceID, core.WebhookTarget(v.ID), v.Name)
 	return v, nil // Create is admin-gated: echo the exact destination
+}
+
+// actorSubject resolves the subject stored for a webhook write
+// (webhook_endpoints.created_by and webhook_delivery_attempts.requested_by).
+// For an attributed bex API key it resolves the key's human creator via
+// s.KeyCreator(ctx) — failing closed on key-registry lookup errors instead of
+// persisting a raw Hydra OAuth2 client UUID (w34-routine/095) — so failure and
+// auto-disable notices pass SubjectIsWorkspaceAdmin (kind='user'), resolve
+// email via Kratos, survive API-key revocation while the human remains an
+// admin, stop when the human is demoted or removed (round-14 #6), and
+// anonymize on CleanupAccountSubject. Audit rows still record the calling key
+// identity from ctx.
+func (s *Service) actorSubject(ctx context.Context) (string, error) {
+	id, ok := core.IdentityFrom(ctx)
+	if !ok || id.Subject == "" {
+		return "", nil
+	}
+	if id.IsAPIKey() && s.Base != nil {
+		creator, isKey, err := s.KeyCreator(ctx)
+		if err != nil {
+			return "", err
+		}
+		if isKey && creator != "" {
+			return creator, nil
+		}
+	}
+	return id.Subject, nil
 }
 
 // requireWebhookPlan applies the workspace plan's webhook rule (w8/m138):
@@ -909,9 +936,9 @@ func (s *Service) Resend(ctx context.Context, ownerID, endpointID, sourceAttempt
 			map[string]any{"field": "idempotencyKey"})
 	}
 	tenantID := s.WorkspaceOrDefault(ctx)
-	requestedBy := ""
-	if identity, ok := core.IdentityFrom(ctx); ok {
-		requestedBy = identity.Subject
+	requestedBy, err := s.actorSubject(ctx)
+	if err != nil {
+		return DeliveryView{}, err
 	}
 	attempt, err := s.Store.QueueWebhookResend(ctx, store.WebhookResendRequest{
 		TenantID:        tenantID,

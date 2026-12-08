@@ -248,6 +248,9 @@ func TestAnAdminsAPIKeyManagesWebhooksAsTheAdminDoes(t *testing.T) {
 	if created.Secret == "" {
 		t.Fatal("an Admin's key got no signing secret back")
 	}
+	if created.CreatedBy != "user-a" {
+		t.Fatalf("an Admin's key Create recorded createdBy = %q, want human creator %q", created.CreatedBy, "user-a")
+	}
 	elsewhere := "https://example.com/elsewhere"
 	if _, err := s.Update(keyCtx("key-admin"), "", created.ID, UpdateRequest{URL: &elsewhere}); err != nil {
 		t.Fatalf("an Admin's key repoint => %v, want success", err)

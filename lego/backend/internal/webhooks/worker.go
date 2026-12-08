@@ -177,6 +177,11 @@ type Worker struct {
 	Store  WorkerStore
 	Mailer Mailer
 	Emails EmailLookup
+	// KeyCreators resolves a legacy webhook_endpoints.created_by storing a
+	// live API key's Hydra client UUID back to its human creator before
+	// checking SubjectIsWorkspaceAdmin (w34-routine/095). Optional; nil leaves
+	// created_by checked verbatim.
+	KeyCreators core.KeyCreatorResolver
 	// Backoff is the retry schedule (len = max retries after the initial
 	// attempt, so total attempts = len+1); nil => DefaultBackoff.
 	Backoff []time.Duration
@@ -817,11 +822,8 @@ func readResponseEvidence(r io.Reader) (string, error) {
 // admin at send time; anything else (or an unanswerable check) skips the
 // notice, fail-closed.
 func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, final bool) {
-	if admin, err := w.Store.SubjectIsWorkspaceAdmin(ctx, d.TenantID, d.CreatedBy); err != nil {
-		log.Printf("webhooks: failure notice for %s skipped: creator membership check failed: %v", d.EndpointID, err)
-		return
-	} else if !admin {
-		log.Printf("webhooks: failure notice for %s skipped: creator %s is no longer a workspace admin", d.EndpointID, d.CreatedBy)
+	recipient, ok := w.resolveFailureRecipient(ctx, d.EndpointID, d.TenantID, d.CreatedBy)
+	if !ok {
 		return
 	}
 	// The 3rd-failure notice is suppressed to one per endpoint per window via a
@@ -868,19 +870,53 @@ func (w *Worker) notifyFailure(ctx context.Context, d store.DueWebhookAttempt, f
 		log.Printf("webhooks: %s (no SMTP relay or identity lookup configured; notice not emailed)", subject)
 		return
 	}
-	emails, err := w.Emails.LookupEmails(ctx, []string{d.CreatedBy})
-	to := emails[d.CreatedBy]
+	emails, err := w.Emails.LookupEmails(ctx, []string{recipient})
+	to := emails[recipient]
 	if to == "" && err != nil {
-		log.Printf("webhooks: %s (email lookup for %s failed: %v; notice not emailed)", subject, d.CreatedBy, err)
+		log.Printf("webhooks: %s (email lookup for %s failed: %v; notice not emailed)", subject, recipient, err)
 		return
 	}
 	if to == "" {
-		log.Printf("webhooks: %s (no email address for %s; notice not emailed)", subject, d.CreatedBy)
+		log.Printf("webhooks: %s (no email address for %s; notice not emailed)", subject, recipient)
 		return
 	}
 	if err := w.Mailer.Send(ctx, to, subject, msg.Text(), msg.HTML()); err != nil {
 		log.Printf("webhooks: email %s: %v", to, err)
 	}
+}
+
+// resolveFailureRecipient resolves the current workspace admin who should
+// receive a failure or auto-disable notice for an endpoint. Normal and
+// post-fix rows store the human creator's subject directly and pass
+// SubjectIsWorkspaceAdmin on the first check with no Hydra call; legacy rows
+// written before w34-routine/095 may store a live API key's Hydra client UUID,
+// which is resolved through KeyCreators and re-checked against
+// SubjectIsWorkspaceAdmin so demoted/removed creators stay excluded
+// (round-14 #6). Any lookup failure fails closed.
+func (w *Worker) resolveFailureRecipient(ctx context.Context, endpointID, tenantID, createdBy string) (string, bool) {
+	if admin, err := w.Store.SubjectIsWorkspaceAdmin(ctx, tenantID, createdBy); err != nil {
+		log.Printf("webhooks: failure notice for %s skipped: creator membership check failed: %v", endpointID, err)
+		return "", false
+	} else if admin {
+		return createdBy, true
+	}
+	if w.KeyCreators != nil && createdBy != "" {
+		creator, isKey, err := w.KeyCreators.APIKeyCreator(ctx, createdBy)
+		if err != nil {
+			log.Printf("webhooks: failure notice for %s skipped: creator key lookup failed: %v", endpointID, err)
+			return "", false
+		}
+		if isKey && creator != "" && creator != createdBy {
+			if admin, err := w.Store.SubjectIsWorkspaceAdmin(ctx, tenantID, creator); err != nil {
+				log.Printf("webhooks: failure notice for %s skipped: creator membership check failed: %v", endpointID, err)
+				return "", false
+			} else if admin {
+				return creator, true
+			}
+		}
+	}
+	log.Printf("webhooks: failure notice for %s skipped: creator %s is no longer a workspace admin", endpointID, createdBy)
+	return "", false
 }
 
 // ParseBackoff parses BEX_WEBHOOK_BACKOFF — a comma-separated list of Go

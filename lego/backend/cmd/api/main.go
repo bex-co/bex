@@ -2168,6 +2168,9 @@ func startDeliveryWorkers(ctx context.Context, cfg *Config, srv *api.Server, st 
 			Attempts: webhookMetrics, Admissions: webhookMetrics,
 			MaxDeliveriesPerWorkspace: whMaxDeliveriesPerWorkspace,
 		}
+		if srv.Webhooks != nil && srv.Webhooks.Base != nil {
+			whWorker.KeyCreators = srv.Webhooks.KeyCreators
+		}
 		if srv.AgentSessions != nil {
 			whWorker.AgentOutcomes = agentsessions.TurnOutcomes{Service: srv.AgentSessions}
 		}
