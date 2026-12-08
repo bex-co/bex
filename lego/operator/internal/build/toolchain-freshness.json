@@ -140,9 +140,9 @@
       "id": "native-go",
       "kind": "native-base",
       "upstream": "docker.io/library/golang:1.27-bookworm",
-      "committed": "golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34",
-      "resolved_at": "2026-11-26T12:50:00Z",
-      "source": "Docker Hub reviewed 2026-11-26 (w3/m635): official golang:1.27-bookworm rebuilt on Debian bookworm root @1795392000, same suite as before; GOLANG_VERSION=1.27.4 (unchanged; base-layer rebuild) on linux/amd64 and linux/arm64 image configs, both published",
+      "committed": "golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f",
+      "resolved_at": "2026-12-08T23:39:09Z",
+      "source": "Go 1.27.5 (was 1.27.4), go.dev's newest stable release, applied 2026-12-08 by go-line-bump.yml (w4/719): official golang:1.27-bookworm carries GOLANG_VERSION=1.27.5 on the linux/amd64 and linux/arm64 image configs",
       "files": [
         "lego/operator/internal/build/native.go"
       ]
