@@ -73,6 +73,15 @@ Use this file as a hard constraint when running `/pm-brainstorm` and `/pm`. If a
   - A parity scan that reports "no Git Credentials row", "no Use My Credentials" or "no per-member deploy credentials" is dispositioned **signed-off divergence**.
   - Re-open only on an explicit user decision. The natural trigger is a workspace that requires a member's own GitHub access before a repository is attached. That is a check at attach time on top of the workspace model, not a standing credential that belongs to a person.
 
+- **#SANDBOX-KEY-AT-REST — Do not encrypt, hash or move the OpenSandbox tenant keys in `sandbox_tenant_keys`, and do not file work to do so.** _(The `#SANDBOX-KEY-AT-REST` label is stable: cite this item by that anchor.)_ User decision 2026-12-06, closing a Codex security scan finding (scan `qXRexi` #5). The finding is real and **accepted**: each workspace's `osk-` key sits in plaintext in the control-plane database (`lego/backend/internal/store/migrations/0054_sandbox_tenant_keys.up.sql`), so a copy or dump of that database holds every live key.
+  - The key is internal to the bex-api → OpenSandbox hop. No customer, API response, dashboard page or sandbox ever sees it (ADR047, ADR090).
+  - Only bex-api's Cilium identity reaches `opensandbox-server:8077`, which has no Ingress (`deploy/gitops/base/tenant-node-egress.yaml`). Using a stolen key therefore needs code running in a bex-api pod, which already holds `BEX_CP_DB_URI` and can read the table, or an SSRF in bex-api that lets the attacker set request headers.
+  - The same database already holds Managed OIDC signing keys and webhook signing secrets in plaintext, and those work from anywhere. That class is accepted in [FUTURE-MAYBE.md](FUTURE-MAYBE.md) ("Managed OIDC signing key outside the control-plane database").
+  - The fix costs more than it protects: a KEK root secret to hold and rotate, a re-mint runbook for losing it, a bex-api that refuses to start without it, and a two-deploy migration.
+  - Do not apply the scanner's hash-only fix either. bex-api presents the key as well as verifying it, so storing only a hash fails every sandbox call with 401.
+  - A scan or review that reports this finding again is dispositioned **accepted residual**.
+  - Re-open only on an explicit user decision. Natural triggers: the KEK in the FUTURE-MAYBE OIDC entry gets built (then seal this table with it too), or anything other than bex-api can reach OpenSandbox.
+
 ## Minimum bar for a meaningful milestone
 
 Every proposed milestone must include:
