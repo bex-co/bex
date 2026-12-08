@@ -733,6 +733,10 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
+  "deploys.reason.build_out_of_memory": {
+    message: "При сборке вашего кода закончилась память (использовано больше {memory}). Сократите потребление памяти сборкой: вынесите из неё ненужную работу, например проверку типов, или ограничьте кучу сборки Node.js через NODE_OPTIONS=--max-old-space-size",
+    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+  },
   "deploys.reason.pre_deploy_timed_out": {
     message:
       "команда перед деплоем не завершилась в отведённое время; проверьте логи предварительного деплоя",

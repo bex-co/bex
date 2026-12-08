@@ -6,7 +6,6 @@ import {
   eventReasonKey,
   evictionReason,
   healthCheckResult,
-  memoryLimitLabel,
   UNHEALTHY_WITHOUT_RESULT,
 } from "@/features/services/lib/event-reason";
 import en from "@/features/services/locales/en";
@@ -42,12 +41,28 @@ describe("eventReasonKey", () => {
     );
   });
 
+  // w33/m590: a build that ran out of memory is the build's, not a cron
+  // run's or an instance's.
+  it("words a build that ran out of memory as the build's", () => {
+    expect(eventReasonKey("build_ended", "oom_killed", "8G")).toBe(
+      "services.eventsReason.build.oom_killed",
+    );
+    expect(eventReasonKey("build_ended", "oom_killed", null)).toBe(
+      "services.eventsReason.build.oom_killed_no_limit",
+    );
+    expect(en["services.eventsReason.build.oom_killed"].message).toContain(
+      "{memory}",
+    );
+  });
+
   it("has every key it can return in both locales", () => {
     const keys = [
       eventReasonKey("server_failed", "non_zero_exit"),
       eventReasonKey("server_failed", "oom_killed", "512Mi"),
       eventReasonKey("server_failed", "oom_killed"),
       eventReasonKey("server_failed", "early_exit"),
+      eventReasonKey("build_ended", "oom_killed", "8G"),
+      eventReasonKey("build_ended", "oom_killed"),
     ];
     for (const key of keys) {
       expect(en).toHaveProperty([key]);
@@ -147,15 +162,6 @@ describe("evictionReason", () => {
         expect(catalog, `${locale} ${key}`).toHaveProperty([key]);
       }
     }
-  });
-});
-
-describe("memoryLimitLabel", () => {
-  it("reads a Kubernetes quantity as megabytes or gigabytes", () => {
-    expect(memoryLimitLabel("512Mi")).toBe("512 MB");
-    expect(memoryLimitLabel("2Gi")).toBe("2 GB");
-    expect(memoryLimitLabel("1.5Gi")).toBe("1.5 GB");
-    expect(memoryLimitLabel("weird")).toBe("weird");
   });
 });
 

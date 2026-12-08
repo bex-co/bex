@@ -680,6 +680,10 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
+  "deploys.reason.build_out_of_memory": {
+    message: "构建代码时内存不足（使用超过 {memory}）。请减少构建使用的内存：将不需要的工作（例如类型检查）移出构建，或使用 NODE_OPTIONS=--max-old-space-size 限制 Node.js 构建的堆大小",
+    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+  },
   "deploys.reason.pre_deploy_timed_out": {
     message: "预部署命令未在其时限内完成；请查看预部署日志",
     description:

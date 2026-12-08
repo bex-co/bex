@@ -690,6 +690,10 @@ const koDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
+  "deploys.reason.build_out_of_memory": {
+    message: "코드를 빌드하는 동안 메모리가 부족했습니다({memory} 초과 사용). 빌드의 메모리 사용량을 줄이세요: 타입 검사처럼 빌드에 필요 없는 작업을 빌드 밖으로 옮기거나, NODE_OPTIONS=--max-old-space-size로 Node.js 빌드의 힙을 제한하세요",
+    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+  },
   "deploys.reason.pre_deploy_timed_out": {
     message:
       "사전 배포 명령이 허용 시간 내에 끝나지 않았습니다. 사전 배포 로그를 확인하세요",

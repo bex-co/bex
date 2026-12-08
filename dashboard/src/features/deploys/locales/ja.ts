@@ -693,6 +693,10 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
+  "deploys.reason.build_out_of_memory": {
+    message: "コードのビルド中にメモリが不足しました（{memory} を超えて使用）。ビルドのメモリ使用量を減らしてください。型チェックなど不要な処理をビルドから外すか、NODE_OPTIONS=--max-old-space-size で Node.js ビルドのヒープを制限してください",
+    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+  },
   "deploys.reason.pre_deploy_timed_out": {
     message:
       "プレデプロイコマンドが制限時間内に完了しませんでした。プレデプロイのログを確認してください",

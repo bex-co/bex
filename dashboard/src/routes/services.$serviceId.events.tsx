@@ -82,9 +82,9 @@ import {
   eventReasonKey,
   evictionReason,
   healthCheckResult,
-  memoryLimitLabel,
   redeployTriggerKey,
 } from "@/features/services/lib/event-reason";
+import { formatInstanceMemory } from "@/features/services/lib/instance-type";
 import { DeployFailureReason } from "@/features/deploys/components/deploy-failure-reason";
 import { toDeployReasonTemplate } from "@/features/deploys/lib/deploy-reason";
 import {
@@ -795,7 +795,7 @@ function EventRow({
           <p>
             {t(eventReasonKey(type, reasonCode, memoryLimit, checkResult), {
               exitCode: exitCode ?? "",
-              memory: memoryLimit ? memoryLimitLabel(memoryLimit) : "",
+              memory: memoryLimit ? formatInstanceMemory(memoryLimit) : "",
               result: checkResult ?? "",
             })}
             {instanceId

@@ -5962,6 +5962,14 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: killed for memory, limit unknown (w8/m158)",
   },
+  "services.eventsReason.build.oom_killed": {
+    message: "ビルドのメモリが不足しました（上限 {memory}）。",
+    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+  },
+  "services.eventsReason.build.oom_killed_no_limit": {
+    message: "ビルドのメモリが不足しました。",
+    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+  },
   "services.eventsReason.instance.evicted": {
     message: "インスタンスが退避され、置き換えられました。",
     description:

@@ -5926,6 +5926,14 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: killed for memory, limit unknown (w8/m158)",
   },
+  "services.eventsReason.build.oom_killed": {
+    message: "빌드의 메모리가 부족했습니다({memory} 한도).",
+    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+  },
+  "services.eventsReason.build.oom_killed_no_limit": {
+    message: "빌드의 메모리가 부족했습니다.",
+    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+  },
   "services.eventsReason.instance.evicted": {
     message: "인스턴스가 축출되어 교체되었습니다.",
     description:

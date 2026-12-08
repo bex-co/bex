@@ -51,12 +51,16 @@ export function computePlanNameFromId(plan: string): string {
     .join(" ");
 }
 
-/** "512Mi" -> "512 MB"; "2Gi" -> "2 GB" (Render's card unit spelling, not Mi/Gi). */
+/**
+ * "512Mi" -> "512 MB"; "2Gi" -> "2 GB" (Render's card unit spelling, not
+ * Mi/Gi). A build's limit is decimal, and "8G" reads "8 GB" too (w33/m590).
+ * Anything else is shown as given.
+ */
 export function formatInstanceMemory(memory: string): string {
-  const match = /^(\d+(?:\.\d+)?)(Mi|Gi)$/.exec(memory);
+  const match = /^(\d+(?:\.\d+)?)([MG])i?$/.exec(memory.trim());
   if (!match) return memory;
   const [, amount, unit] = match;
-  return `${amount} ${unit === "Mi" ? "MB" : "GB"}`;
+  return `${amount} ${unit}B`;
 }
 
 /**

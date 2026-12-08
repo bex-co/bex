@@ -28,6 +28,14 @@ describe("formatInstanceMemory", () => {
     expect(formatInstanceMemory("512Mi")).toBe("512 MB");
     expect(formatInstanceMemory("2Gi")).toBe("2 GB");
     expect(formatInstanceMemory("32Gi")).toBe("32 GB");
+    expect(formatInstanceMemory("1.5Gi")).toBe("1.5 GB");
+  });
+
+  // w33/m590: a build's limit is a decimal quantity.
+  it("reads a decimal quantity the same way", () => {
+    expect(formatInstanceMemory("8G")).toBe("8 GB");
+    expect(formatInstanceMemory("512M")).toBe("512 MB");
+    expect(formatInstanceMemory("8Ti")).toBe("8Ti");
   });
 
   it("returns the raw string for an unrecognized unit rather than throwing", () => {

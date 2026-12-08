@@ -708,6 +708,10 @@ const deDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
+  "deploys.reason.build_out_of_memory": {
+    message: "Beim Bauen deines Codes ging der Arbeitsspeicher aus (über {memory} belegt). Reduziere den Speicherbedarf deines Builds: Verlege Arbeit, die er nicht braucht, etwa die Typprüfung, aus dem Build heraus, oder begrenze den Heap eines Node.js-Builds mit NODE_OPTIONS=--max-old-space-size",
+    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+  },
   "deploys.reason.pre_deploy_timed_out": {
     message:
       "der Pre-Deploy-Befehl wurde nicht innerhalb seines Zeitfensters beendet; prüfe die Pre-Deploy-Logs",

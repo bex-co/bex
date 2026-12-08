@@ -6048,6 +6048,14 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: killed for memory, limit unknown (w8/m158)",
   },
+  "services.eventsReason.build.oom_killed": {
+    message: "La compilación se quedó sin memoria (límite de {memory}).",
+    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+  },
+  "services.eventsReason.build.oom_killed_no_limit": {
+    message: "La compilación se quedó sin memoria.",
+    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+  },
   "services.eventsReason.instance.evicted": {
     message: "La instancia fue expulsada y reemplazada.",
     description:

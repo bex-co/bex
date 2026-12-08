@@ -59,7 +59,8 @@ export function evictionReason(
 /**
  * The translation key for `reasonCode` on an event of `type`; a failed health
  * check with a recorded `result` (healthCheckResult) or an eviction with its
- * reason (evictionReason) gets the sentence that names it.
+ * reason (evictionReason) gets the sentence that names it, and a build that
+ * ran out of memory says so with its limit (w33/m590).
  */
 export function eventReasonKey(
   type: string,
@@ -67,6 +68,11 @@ export function eventReasonKey(
   memoryLimit?: string | null,
   result?: string | null,
 ): string {
+  if (type === "build_ended" && reasonCode === "oom_killed") {
+    return memoryLimit
+      ? "services.eventsReason.build.oom_killed"
+      : "services.eventsReason.build.oom_killed_no_limit";
+  }
   if (result) {
     return reasonCode === "evicted"
       ? "services.eventsReason.instance.evicted_reason"
@@ -79,17 +85,6 @@ export function eventReasonKey(
     return "services.eventsReason.instance.oom_killed_no_limit";
   }
   return `services.eventsReason.instance.${reasonCode}`;
-}
-
-/**
- * A plan's memory limit for people: the API reports a Kubernetes quantity
- * ("512Mi", "2Gi"), which reads as "512 MB" and "2 GB". Anything else is shown
- * as given.
- */
-export function memoryLimitLabel(quantity: string): string {
-  const match = /^(\d+(?:\.\d+)?)(Mi|Gi)$/.exec(quantity.trim());
-  if (!match) return quantity;
-  return `${match[1]} ${match[2] === "Mi" ? "MB" : "GB"}`;
 }
 
 /**

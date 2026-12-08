@@ -721,6 +721,10 @@ const ptDeploys: Record<string, TranslationEntry> = {
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
+  "deploys.reason.build_out_of_memory": {
+    message: "A memória se esgotou (mais de {memory} em uso) ao compilar seu código. Reduza a memória que seu build usa: tire dele o trabalho de que não precisa, como a verificação de tipos, ou limite o heap de um build Node.js com NODE_OPTIONS=--max-old-space-size",
+    description: "A deploy failure reason by its code (bex-api DeployReason build_out_of_memory, w33/m590): Render's sentence for a build that ran out of its memory, then the remedy; memory is the build's limit in Render's words (e.g. 8GB)",
+  },
   "deploys.reason.pre_deploy_timed_out": {
     message:
       "o comando de pré-deploy não terminou dentro da janela; verifique os logs de pré-deploy",

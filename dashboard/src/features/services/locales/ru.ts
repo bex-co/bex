@@ -6042,6 +6042,14 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Instance failed reason for a running service: killed for memory, limit unknown (w8/m158)",
   },
+  "services.eventsReason.build.oom_killed": {
+    message: "Сборке не хватило памяти (лимит {memory}).",
+    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+  },
+  "services.eventsReason.build.oom_killed_no_limit": {
+    message: "Сборке не хватило памяти.",
+    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+  },
   "services.eventsReason.instance.evicted": {
     message: "Инстанс был вытеснен и заменён.",
     description:
