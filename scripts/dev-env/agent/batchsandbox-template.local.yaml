@@ -35,3 +35,15 @@ spec:
       tolerations:
         - key: node-role.kubernetes.io/control-plane
           effect: NoSchedule
+      # Same /tmp mount as the hosted template (w4/m819). runc has no tmpfs to
+      # keep off /tmp; the mount keeps local and hosted sandboxes alike.
+      volumes:
+        - name: bex-tmp-keep
+          emptyDir:
+            sizeLimit: 1Mi
+      containers:
+        - name: sandbox
+          volumeMounts:
+            - name: bex-tmp-keep
+              mountPath: /tmp/.bex-keep
+              readOnly: true

@@ -1,0 +1,54 @@
+name: sandbox runsc (tmp)
+
+# w4/m819: a sandbox's /tmp must stay on its root filesystem, which a
+# filesystem snapshot and a suspension commit (ADR104 D4). gVisor mounts its
+# own memory-backed tmpfs on an empty /tmp, which no commit sees, unless /tmp
+# holds something once the submounts are mounted; the BatchSandbox template's
+# read-only mount under /tmp is that something. This runs a container under the
+# exact runsc the sandbox pool installs (URL, pinned digests and overlay2 from
+# sandbox-pool.yaml) with the template's mount, and without it, so a template
+# change that loses the mount, or a gVisor bump or runsc_config change that
+# stops it working, turns red before it reaches the pool. The pool's runsc is
+# x86_64 only, hence ubuntu-latest.
+# Run locally on Linux x86_64 with: bash scripts/sandbox-runsc-tmp-check.sh
+on:
+  pull_request:
+    paths:
+      - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "deploy/opensandbox/batchsandbox-template.yaml"
+      - "scripts/lib/sandbox-pool-runsc.sh"
+      - "scripts/sandbox-runsc-tmp-check.sh"
+      - ".github/workflows/sandbox-runsc-tmp.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "deploy/opensandbox/batchsandbox-template.yaml"
+      - "scripts/lib/sandbox-pool-runsc.sh"
+      - "scripts/sandbox-runsc-tmp-check.sh"
+      - ".github/workflows/sandbox-runsc-tmp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-runsc-tmp-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tmp:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            infra/clusterapi/overlays/hetzner-caph
+            deploy/opensandbox
+            scripts
+      - name: the template's mount keeps /tmp on the pool's runsc root filesystem
+        run: bash scripts/sandbox-runsc-tmp-check.sh

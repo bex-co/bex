@@ -30,7 +30,7 @@ The probe was re-run with `scripts/sandbox-probe.sh` in two benchmark Pods on th
 
 The node was not idle. Session `ags-dbqdl84o6rds73e87pj0`, the source of the original probe, was still running on it and used 1.2 to 1.4 cores. The node ran at 48 to 67% CPU, and steal time read 0.0% over 30 s from the runc Pod's `/proc/stat`. Steal cannot be read any other way: node-exporter does not run on the tainted sandbox node, and gVisor virtualises `/proc/stat`.
 
-The file probes use shell builtins on the rootfs (`/var/tmp`), not `/tmp`, which gVisor keeps in memory. Times are the median of three runs.
+The file probes use shell builtins on the rootfs (`/var/tmp`), not `/tmp`, which gVisor kept in memory until w4/m819. Times are the median of three runs.
 
 | Probe | Original probe, inside the busy session | gVisor, own 2 vCPU | runc, same node |
 | --- | --- | --- | --- |
@@ -175,7 +175,7 @@ Three smaller items:
 
 - **Hypervisor backend.** Kata with Firecracker needs the devmapper snapshotter and cannot resize after boot. On devmapper the rootfs is a block device inside the guest, so the kubelet cannot account the sandbox's ephemeral storage, and the pause commit Job may not read a consistent rootfs. Cloud Hypervisor and QEMU share the host overlay over virtio-fs and keep both working. Measure those two first; measure Firecracker only if commit and storage accounting are shown to work on devmapper.
 - **ADR042 controls under Kata.** The sandbox admission policy, the per-workspace egress deny, and the rootfs-commit pause and resume were all verified on gVisor and need the same verification on Kata. Pause on one runtime and resume on the other must work in both directions, because overflow can move a resumed sandbox between them.
-- **`/tmp` across a pause.** gVisor mounts `/tmp` as an internal tmpfs, so it is lost on pause, and ADR018 records that as a divergence from Render. Under Kata, `/tmp` is part of the rootfs the commit captures. Verify it; if it holds, the divergence narrows for sandboxes on the AX42-1.
+- **`/tmp` across a pause.** gVisor mounted `/tmp` as an internal tmpfs, so it was lost on pause, until w4/m819 kept that tmpfs off `/tmp` with a read-only mount under it ([ADR104 D4](ADR104-sandbox-render-parity.md#d4--snapshots)); `/tmp` is now part of the rootfs the commit captures under gVisor. Under Kata it is too; verify that it stays so on the AX42-1.
 - **Density.** The 0.25 GiB per-VM overhead and the CPU overcommit ratio are assumptions. Measure idle and build-time memory per microVM, and CPU pressure at the 12-sandbox cap.
 - **Memory snapshots.** Firecracker can snapshot memory, which is the gap behind ADR104 D5 (`runtime` snapshots). Out of scope here, but record whether the chosen backend keeps that door open.
 

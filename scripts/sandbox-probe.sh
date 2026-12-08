@@ -15,9 +15,10 @@
 # to stderr. Run it inside the sandbox (kubectl exec / sandbox exec), not on
 # the host.
 #
-# PROBE_DIR must be on the container root filesystem. Under gVisor `/tmp` is an
-# internal tmpfs, which would measure memory instead of the rootfs path the
-# agent's checkout uses (ADR042 D5), so the default is /var/tmp. The file
+# PROBE_DIR must be on the container root filesystem. Under gVisor `/tmp` was
+# an internal tmpfs until w4/m819 (and still is in a sandbox created before
+# it), which would measure memory instead of the rootfs path the agent's
+# checkout uses (ADR042 D5), so the default is /var/tmp. The file
 # probes use shell builtins only, so they time opens and writes, not process
 # starts. The replay uses fresh GOCACHE / GOMODCACHE / yarn cache directories
 # under PROBE_DIR: module and package downloads are timed as their own steps

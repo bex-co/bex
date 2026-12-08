@@ -16,6 +16,7 @@ on:
   pull_request:
     paths:
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "scripts/lib/sandbox-pool-runsc.sh"
       - "scripts/pty-signal-echo-probe.py"
       - "scripts/sandbox-runsc-pty-check.sh"
       - ".github/workflows/sandbox-runsc-pty.yml"
@@ -23,6 +24,7 @@ on:
     branches: [main]
     paths:
       - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "scripts/lib/sandbox-pool-runsc.sh"
       - "scripts/pty-signal-echo-probe.py"
       - "scripts/sandbox-runsc-pty-check.sh"
       - ".github/workflows/sandbox-runsc-pty.yml"

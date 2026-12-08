@@ -57,3 +57,26 @@ spec:
           operator: Exists
           effect: NoExecute
           tolerationSeconds: 300
+      # /tmp stays on the root filesystem, which a filesystem snapshot and a
+      # suspension commit, as Render keeps it (ADR104 D4, w4/m819). gVisor puts
+      # its own tmpfs on an empty /tmp (mountTmp in runsc/boot/vfs.go); that
+      # tmpfs lives in the sentry's memory, so the commit Job (ADR042 D5) never
+      # saw /tmp. gVisor leaves /tmp alone when it holds anything once the
+      # container's mounts are in place, and this mount's mount point is such
+      # an entry. It is empty and read-only; a sandbox's commands see it as
+      # /tmp/.bex-keep, and the base entrypoint names it (cmd/api tmpKeep).
+      # OpenSandbox adds the template's volumes and the `sandbox` container's
+      # volumeMounts to the sandbox's container; every other container field is
+      # the server's own (0.2.2, _merge_pod_spec_extras). Guarded by
+      # scripts/gitops-validate.sh, and proven under the pool's runsc by
+      # .github/workflows/sandbox-runsc-tmp.yml.
+      volumes:
+        - name: bex-tmp-keep
+          emptyDir:
+            sizeLimit: 1Mi
+      containers:
+        - name: sandbox
+          volumeMounts:
+            - name: bex-tmp-keep
+              mountPath: /tmp/.bex-keep
+              readOnly: true

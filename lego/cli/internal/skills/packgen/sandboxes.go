@@ -21,11 +21,10 @@ package packgen
 // it (ADR104, walked on production with the unmodified SDKs and CLI). These
 // patches correct, after the rewrite, what differs: the SDKs call Render
 // unless constructed with bex's API, bex captures filesystem snapshots only
-// until w2/m322 and without `/tmp` (a tmpfs under gVisor, measured on
-// production 2026-12-06), a suspension keeps files but not memory (ADR104
-// D5), a restore keeps the source's network policy (ADR104 D3, as Render's
-// docs say, though upstream's skill says it does not), and bex serves
-// Render's alpha credential brokering (ADR122).
+// until w2/m322, a suspension keeps files (`/tmp` included since w4/m819,
+// ADR104 D4) but not memory (ADR104 D5), a restore keeps the source's network
+// policy (ADR104 D3, as Render's docs say, though upstream's skill says it
+// does not), and bex serves Render's alpha credential brokering (ADR122).
 
 // pythonClient and typescriptClient are Render's SDK clients pointed at bex:
 // their base URL defaults to api.render.com and their key to RENDER_API_KEY.
@@ -61,9 +60,9 @@ var (
 		r("Use `bex-workflows` to orchestrate long-running jobs and",
 			"bex does not offer Render Workflows: run long-running jobs as a background worker (`bex-background-workers`), and use"),
 		r(`Its continuous runtime limit resets after suspension/resume\.`,
-			"${0} On bex a suspended sandbox keeps its files but not its memory or running processes, and `/tmp` is empty after it resumes: restart what the work needs."),
+			"${0} On bex a suspended sandbox keeps its files but not its memory or running processes: restart what the work needs."),
 		r(`\*\*Runtime snapshots are the default and recommended for faster restores\*\*; use filesystem snapshots when you specifically need files only or a different compute plan\.`,
-			"bex captures **filesystem snapshots** only for now: pass `kind=\"filesystem\"` (`--kind filesystem`) on every capture, because a runtime capture, Render's default, answers `400 SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED`. A bex snapshot does not keep `/tmp`: put files you want to reuse elsewhere, such as the home directory."),
+			"bex captures **filesystem snapshots** only for now: pass `kind=\"filesystem\"` (`--kind filesystem`) on every capture, because a runtime capture, Render's default, answers `400 SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED`."),
 		r("Use SDK \\*\\*1\\.5\\.0\\*\\* \\(Python or TypeScript\\) or CLI \\*\\*2\\.32\\.0\\*\\*, matching the project's installed version\\. The SDK caller needs `BEX_API_KEY` and `RENDER_WORKSPACE_ID`;",
 			"Use Render's SDK **1.5.0** (Python or TypeScript), pointed at bex, or the bex CLI, matching the project's installed version. "+
 				"Render's SDKs work against bex unchanged once constructed with bex's API and key: Python `"+pythonClient+"`, "+
@@ -105,7 +104,7 @@ var (
 		r(`Its maximum is 30 days, or 24 hours on Hobby workspaces\.`, "Its maximum is 30 days on every plan."),
 		cliVersion,
 		r(`Once running, verify the preserved files before resuming work\.`,
-			"Once running, verify the preserved files before resuming work; on bex, memory, running processes and `/tmp` do not survive a suspension, so restart what the work needs."),
+			"Once running, verify the preserved files before resuming work; on bex, memory and running processes do not survive a suspension, so restart what the work needs."),
 		r("There are no explicit suspend or resume methods or CLI commands; `suspending` and `resuming` are states, not APIs\\.",
 			"SDK 1.5.0 has no suspend or resume method and the CLI no resume command; `bex sandboxes suspend` suspends a running sandbox, and `resuming` is a state, not an API."),
 		cliSourceLink,
@@ -115,7 +114,7 @@ var (
 		r("Always set `kind` explicitly: `kind=\"filesystem\"` for file-only capture\\.",
 			"${0} bex captures filesystem snapshots only for now: a `runtime` capture, and one that omits `kind`, answers `400 SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED`, so pass `kind=\"filesystem\"` (`--kind filesystem`)."),
 		r("Recommend `runtime` for reusable environments: it is the default and restores faster\\. Choose `filesystem` when the user specifically needs files without process memory/CPU state, or wants to restore onto a different plan\\.",
-			"On bex, use `filesystem` for reusable environments: it is the kind bex serves, and it restores onto any plan. Install dependencies and write files before the capture, outside `/tmp`, which a bex snapshot does not keep; processes do not survive it."),
+			"On bex, use `filesystem` for reusable environments: it is the kind bex serves, and it restores onto any plan. Install dependencies and write files before the capture; processes do not survive it."),
 		r(`The examples below use the recommended runtime capture and restore on its original plan\. For file-only capture or a plan change, select `+"`filesystem`"+` explicitly and choose the desired restore plan\.`,
 			"The examples below capture a filesystem snapshot, the kind bex serves, and restore it on the source's plan; pass `plan` to choose another."),
 		r(`kind="runtime"`, `kind="filesystem"`),

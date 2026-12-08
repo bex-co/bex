@@ -83,10 +83,10 @@ wait_status() { # want-status
 wait_status running || fail "sandbox never reached running" \
   "kubectl get pods -A -l batch-sandbox.sandbox.opensandbox.io/name --show-labels | tail -5"
 
-# The marker must live on the container ROOTFS: gVisor mounts /tmp as an
-# internal tmpfs, which no rootfs snapshot can capture by design (and the
-# sandbox nodes run runsc with overlay2=none so rootfs writes reach the
-# committable host rw layer — infra sandbox-pool bootstrap, w3/m42).
+# The marker must live on the container ROOTFS: the sandbox nodes run runsc
+# with overlay2=none so rootfs writes reach the committable host rw layer
+# (infra sandbox-pool bootstrap, w3/m42). /tmp is on it too since w4/m819;
+# before that gVisor mounted an internal tmpfs there, which no commit sees.
 echo "==> write marker state inside the sandbox"
 api POST "/v1/sandboxes/$sandbox_id/exec" \
   "$(jq -cn --arg m "$marker" '{command: ("echo " + $m + " > /root/m42-marker")}')" >/dev/null

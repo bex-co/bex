@@ -12,9 +12,9 @@ metadata:
 
 bex Sandboxes follow Render Sandboxes, which are in **beta**. Each sandbox is a disposable, isolated Linux environment: create it, run code, retrieve results, and terminate it. Code inside can use any language. bex does not offer Render Workflows: run long-running jobs as a background worker (`bex-background-workers`), and use `bex-deploy` to host an app.
 
-Sandboxes automatically suspend after **15 minutes of inactivity** by default. A command or file transfer wakes a sandbox suspended within the last 30 days; status polling alone does not. Its continuous runtime limit resets after suspension/resume. On bex a suspended sandbox keeps its files but not its memory or running processes, and `/tmp` is empty after it resumes: restart what the work needs. See [lifecycle and recovery](references/troubleshooting.md) for bounds and failure handling.
+Sandboxes automatically suspend after **15 minutes of inactivity** by default. A command or file transfer wakes a sandbox suspended within the last 30 days; status polling alone does not. Its continuous runtime limit resets after suspension/resume. On bex a suspended sandbox keeps its files but not its memory or running processes: restart what the work needs. See [lifecycle and recovery](references/troubleshooting.md) for bounds and failure handling.
 
-A workspace can have multiple sandbox groups; the first sandbox automatically creates a default group if needed. Snapshots restore only within their group. bex captures **filesystem snapshots** only for now: pass `kind="filesystem"` (`--kind filesystem`) on every capture, because a runtime capture, Render's default, answers `400 SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED`. A bex snapshot does not keep `/tmp`: put files you want to reuse elsewhere, such as the home directory. See [snapshots](references/snapshots.md).
+A workspace can have multiple sandbox groups; the first sandbox automatically creates a default group if needed. Snapshots restore only within their group. bex captures **filesystem snapshots** only for now: pass `kind="filesystem"` (`--kind filesystem`) on every capture, because a runtime capture, Render's default, answers `400 SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED`. See [snapshots](references/snapshots.md).
 
 ## Choose the client and workspace
 

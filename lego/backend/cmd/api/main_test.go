@@ -183,6 +183,7 @@ func runBaseEntrypointArgs(t *testing.T, root, dir string, env []string, args ..
 		"/bin/bash", filepath.Join(root, "bin", "bash"),
 		"/root", filepath.Join(root, "root"),
 		"/home/render", filepath.Join(root, "home", "render"),
+		"/tmp", filepath.Join(root, "tmp"),
 		"exec sleep infinity", "exit 0",
 	).Replace(baseEntrypoint)
 	cmd := exec.Command("/bin/sh", append([]string{"-c", script}, args...)...)
@@ -311,6 +312,64 @@ func TestBaseEntrypointRecordsTheStartingDirectoryOnce(t *testing.T) {
 	runBaseEntrypointArgs(t, root, "/", nil, "_", "")
 	if got, want := recorded(), filepath.Join(root, "root")+"\n"; got != want {
 		t.Fatalf("record for empty $1 = %q, want %q", got, want)
+	}
+}
+
+// w4/m819: gVisor's tmpfs on an empty /tmp was 1777. With the template's
+// mount there, gVisor creates a missing /tmp 0755 instead, so the entrypoint
+// makes a /tmp that holds only that mount 1777, and leaves any other /tmp as
+// the image or the sandbox's own commands left it.
+func TestBaseEntrypointMakesATmpHoldingOnlyTheMountWritableByAll(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh on this host")
+	}
+	for _, tc := range []struct {
+		name    string
+		entries []string
+		want    os.FileMode
+	}{
+		{"made by gVisor for the mount", []string{tmpKeep}, 0o777 | os.ModeSticky},
+		{"holding files from an earlier boot", []string{tmpKeep, "a.txt"}, 0o755},
+		{"empty, with no mount in it", nil, 0o755},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmp := filepath.Join(root, "tmp")
+			if err := os.Mkdir(tmp, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range tc.entries {
+				if err := os.Mkdir(filepath.Join(tmp, name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(tmp, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			runBaseEntrypoint(t, root, "/")
+			info, err := os.Stat(tmp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode() & (os.ModePerm | os.ModeSticky); got != tc.want {
+				t.Fatalf("/tmp mode = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The entrypoint names the mount the hosted BatchSandbox template puts under
+// /tmp (scripts/gitops-validate.sh guards the mount's shape).
+func TestTmpKeepIsTheTemplatesMount(t *testing.T) {
+	template, err := os.ReadFile("../../../../deploy/opensandbox/batchsandbox-template.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(template), "mountPath: /tmp/"+tmpKeep+"\n") {
+		t.Fatalf("deploy/opensandbox/batchsandbox-template.yaml mounts nothing at /tmp/%s", tmpKeep)
 	}
 }
 

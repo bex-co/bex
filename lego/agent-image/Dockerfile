@@ -399,9 +399,10 @@ COPY --link --from=go-deps --chown=10001:10001 /opt/bex-go /opt/bex-go
 # Neither listener has an edge route. OpenSandbox supplies the remaining
 # non-secret BEX_AGENT_* session binding values per sandbox.
 # GOTMPDIR and TMPDIR keep temporary files on the rootfs, which the
-# ephemeral-storage limit bounds: under gVisor /tmp is a tmpfs that counts
-# against the sandbox's memory limit. A full build and test of a large
-# repository there ran an 8 GiB sandbox out of memory (w6/124). GOTMPDIR holds
+# ephemeral-storage limit bounds: under gVisor /tmp was a tmpfs that counted
+# against the sandbox's memory limit until w4/m819, and still is in a session
+# sandbox created before it. A full build and test of a large repository
+# there ran an 8 GiB sandbox out of memory (w6/124). GOTMPDIR holds
 # the go command's work directory (compiled packages, link outputs, test
 # binaries). TMPDIR covers everything that asks the OS, including Node's
 # os.tmpdir() and so Claude Code's own temp files and background-task output

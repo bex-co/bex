@@ -30,9 +30,9 @@ package sandboxdir
 
 // Record is the file a sandbox keeps its starting directory in: one line, an
 // absolute path. It is on the root filesystem, so a suspend commits it and a
-// snapshot carries it (/tmp comes back empty, ADR042 D5), beside the broker's
-// CA files in /etc/bex. The tenant is root in its own sandbox and can rewrite
-// it, as it could set HOME at create before, so Resolve reads it as input.
+// snapshot carries it (ADR042 D5), beside the broker's CA files in /etc/bex.
+// The tenant is root in its own sandbox and can rewrite it, as it could set
+// HOME at create before, so Resolve reads it as input.
 const Record = "/etc/bex/start-directory"
 
 // Decide defines decide_start_dir <record> [image_workdir], which the base

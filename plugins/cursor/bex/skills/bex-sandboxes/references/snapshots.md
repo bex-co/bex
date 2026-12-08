@@ -7,7 +7,7 @@ Baseline: SDKs 1.5.0 and the bex CLI, checked 2026-10-27. The runtime default ca
 | `filesystem` | Writable filesystem, saved files, installed dependencies | May use a different plan |
 | `runtime` | Filesystem plus memory and CPU state | Must match snapshot plan |
 
-On bex, use `filesystem` for reusable environments: it is the kind bex serves, and it restores onto any plan. Install dependencies and write files before the capture, outside `/tmp`, which a bex snapshot does not keep; processes do not survive it. External connections don't survive either kind, and neither gives you shared writable storage.
+On bex, use `filesystem` for reusable environments: it is the kind bex serves, and it restores onto any plan. Install dependencies and write files before the capture; processes do not survive it. External connections don't survive either kind, and neither gives you shared writable storage.
 
 ## Keep secrets out of reusable snapshots
 

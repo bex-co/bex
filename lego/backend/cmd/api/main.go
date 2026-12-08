@@ -111,10 +111,21 @@ import (
 // /root on the default image, and an imported image's WORKDIR when the image
 // holds it. It then makes sure /root exists, Render's fallback, and keeps
 // creating baseHome and the caller's own HOME.
+//
+// A /tmp that holds only tmpKeep is made 1777, as gVisor's own tmpfs on an
+// empty /tmp was (w4/m819): on an image without /tmp, gVisor creates it 0755
+// for the template's mount, which a non-root process cannot write.
 const baseEntrypoint = sandboxdir.Decide + `decide_start_dir ` + sandboxdir.Record + ` "${1:-}"
 if [ ! -e /bin/bash ] && [ -x /usr/local/bin/bash ]; then ln -s /usr/local/bin/bash /bin/bash; fi
+if [ "$(ls -A /tmp 2>/dev/null)" = ` + tmpKeep + ` ]; then chmod 1777 /tmp 2>/dev/null; fi
 mkdir -p -- /root ` + baseHome + ` "${HOME:-/root}"
 exec sleep infinity`
+
+// tmpKeep is the empty, read-only mount the BatchSandbox template puts in /tmp
+// (deploy/opensandbox/batchsandbox-template.yaml) so that gVisor leaves /tmp
+// on the root filesystem a snapshot and a suspension commit, instead of
+// mounting its memory-backed tmpfs there (ADR104 D4, w4/m819).
+const tmpKeep = ".bex-keep"
 
 // baseHome is where a sandbox's commands started from w32/019 (2026-11-12)
 // to w3/m761, when Render's SDK page said relative paths "resolve under

@@ -2844,6 +2844,19 @@ for batchsandbox_template in \
     "$batchsandbox_template" | tr -d '\n')"
   [ "$batchsandbox_ndots" = "1" ] \
     || { echo "FAIL: $batchsandbox_template must set dnsConfig ndots to \"1\" (got '$batchsandbox_ndots')" >&2; fail=1; }
+  # Both keep /tmp on the root filesystem a snapshot and a suspension commit:
+  # the sandbox container's one mount under /tmp, read-only, from an emptyDir,
+  # keeps gVisor's own tmpfs off /tmp (w4/m819; sandbox-runsc-tmp.yml proves
+  # it under the pool's runsc).
+  batchsandbox_tmp="$(yq -N '
+    .spec.template.spec as $s
+    | [$s.containers[] | select(.name == "sandbox") | .volumeMounts[] | select(.mountPath == "/tmp/*")
+       | . as $m
+       | $m.mountPath + ":" + ($m.readOnly | tostring) + ":"
+         + ([$s.volumes[] | select(.name == $m.name) | keys | .[] | select(. != "name")] | join("+"))]
+    | join(",")' "$batchsandbox_template" | tr -d '\n')"
+  [ "$batchsandbox_tmp" = "/tmp/.bex-keep:true:emptyDir" ] \
+    || { echo "FAIL: $batchsandbox_template must mount one read-only emptyDir at /tmp/.bex-keep in its sandbox container (got '$batchsandbox_tmp')" >&2; fail=1; }
 done
 
 for required in \

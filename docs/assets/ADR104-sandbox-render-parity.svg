@@ -125,7 +125,7 @@ rect.b{stroke-width:1.5;rx:8}
 <text class="s" x="460" y="664">pod deleted, image kept (≤ 30 days)</text>
 <text class="s" x="460" y="680">same id, plan, policy and timeouts</text>
 <text class="s" x="460" y="696">exec / upload / download resume it</text>
-<text class="s" x="460" y="712">⚠ memory + processes lost, /tmp empty (D5)</text>
+<text class="s" x="460" y="712">⚠ memory + processes lost (D5)</text>
 <text class="s" x="460" y="728">billing: snapshot storage only (D8)</text>
 <path class="ln dash" d="M430,690 L450,690"/>
 <path class="ln dash" d="M600,576 L600,626"/>

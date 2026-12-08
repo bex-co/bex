@@ -29,7 +29,7 @@ When explaining recovery, include both timeout budgets and the failure path:
 
 1. Trigger wake on the existing sandbox with a harmless command or file operation under a finite **caller timeout**, for example 30 seconds. A guest command timeout alone cannot bound a stalled wake request. Do not replay a mutating workload as a probe.
 2. After wake starts, wait for `running` using the SDK helper with a separate deadline, for example 120 seconds. Manual polling must bound each request and stop on `errored` or `terminated`.
-3. If it remains `suspended`, reaches a terminal state, or either deadline expires, report the state and preserve the ID for recovery. Once running, verify the preserved files before resuming work; on bex, memory, running processes and `/tmp` do not survive a suspension, so restart what the work needs.
+3. If it remains `suspended`, reaches a terminal state, or either deadline expires, report the state and preserve the ID for recovery. Once running, verify the preserved files before resuming work; on bex, memory and running processes do not survive a suspension, so restart what the work needs.
 
 Check [current lifecycle documentation](https://render.com/docs/sandboxes-creating.md) ([HTML](https://render.com/docs/sandboxes-creating)) if the target workspace behaves differently. If wake cannot be established, report the gap and preserve the sandbox. Snapshots require a running source. Detached background processes do not keep a sandbox awake, and external connections do not survive suspension.
 
