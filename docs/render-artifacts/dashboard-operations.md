@@ -104,8 +104,8 @@ Grouped by product area, then sorted by name.
 | `performServerMaintenance` | mutation | non-goal | ADR018 § Platform events & integrations: Maintenance runs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `purgeServerCache` | mutation | matched | ADR018 § Services & lifecycle: Edge caching (`serviceDetails.cache.profile`); Cache purge |
 | `queryServerNameUrl` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
-| `queryServerRepoCommit` | query | partial | ADR018 § Deploys: Trigger a deploy. bex's **Deploy a specific commit** takes a typed SHA; Render's picker also lists the branch's recent commits and looks a SHA up (`w1/273`) |
-| `queryServerRepoCommits` | query | partial | ADR018 § Deploys: Trigger a deploy. bex's **Deploy a specific commit** takes a typed SHA; Render's picker also lists the branch's recent commits and looks a SHA up (`w1/273`) |
+| `queryServerRepoCommit` | query | partial | ADR018 § Deploys: Trigger a deploy. bex's **Deploy a specific commit** takes a typed SHA; Render's picker also lists the branch's recent commits and looks a SHA up (`w2/m861`) |
+| `queryServerRepoCommits` | query | partial | ADR018 § Deploys: Trigger a deploy. bex's **Deploy a specific commit** takes a typed SHA; Render's picker also lists the branch's recent commits and looks a SHA up (`w2/m861`) |
 | `redirectRules` | query | matched | ADR018 § Deployment sources & IaC: Header rules · redirects / rewrites |
 | `regenerateDeployKey` | mutation | matched | ADR018 § Deploys: Secret deploy hook (`regenerateDeployHook`) |
 | `rescheduleMaintenance` | mutation | non-goal | ADR018 § Platform events & integrations: Maintenance runs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
@@ -252,8 +252,8 @@ Grouped by product area, then sorted by name.
 | `ArtifactSourceName` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `artifactSourcePreview` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `artifactSourcePreviewLiveDeploy` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
-| `artifactSourceRepoCommit` | query | gap | A Build Source's **Build a specific commit** picker looks up a SHA that is not among the recent commits. bex's Build Source builds only the branch head (`w1/273`) |
-| `artifactSourceRepoCommits` | query | gap | The recent commits in a Build Source's **Build a specific commit** picker and in its build drawer's Commits tab. bex has neither (`w1/273`) |
+| `artifactSourceRepoCommit` | query | gap | A Build Source's **Build a specific commit** picker looks up a SHA that is not among the recent commits. bex's Build Source builds only the branch head (`w2/m862`) |
+| `artifactSourceRepoCommits` | query | gap | The recent commits in a Build Source's **Build a specific commit** picker and in its build drawer's Commits tab. bex has neither (`w2/m862`) |
 | `artifactSourceServices` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `artifactSourcesForOwner` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `artifactSourcesNamesForOwner` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
@@ -506,10 +506,10 @@ Render's External URL warning in the same editor ("This variable references an E
 | `gitlabConnectCredentialMutation` | mutation | non-goal | DO_NOT_DO: GitLab git-provider integration |
 | `gitRepo` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
 | `gitRepoBranch` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
-| `gitRepoBranchesNamed` | query | partial | Render's new-service forms and Settings Branch editors look a typed branch up, take the repository's spelling and refuse one it lacks. bex refuses it on Blueprint Settings (`w3-routine/m679`); `w1/274` owns the rest |
+| `gitRepoBranchesNamed` | query | partial | Render's new-service forms and Settings Branch editors look a typed branch up, take the repository's spelling and refuse one it lacks. bex refuses it on Blueprint Settings (`w3-routine/m679`); `w2/m863` owns the rest |
 | `gitRepoBranchSearch` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
 | `gitRepoDirectory` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
-| `gitRepoRefBranches` | query | partial | New Blueprint asks which prefixes of a linked `…/tree/<ref>` URL are branches and takes the longest. bex takes everything after `/tree/` there, and the first segment in the new-service form (`w1/274`) |
+| `gitRepoRefBranches` | query | partial | New Blueprint asks which prefixes of a linked `…/tree/<ref>` URL are branches and takes the longest. bex takes everything after `/tree/` there, and the first segment in the new-service form (`w2/m863`) |
 | `registryCredential` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
 | `registryCredentials` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
 | `removeUserCredential` | mutation | non-goal | DO_NOT_DO #GIT-WORKSPACE-OWNED: Git access stays workspace-owned (ADR078); no per-member Git credentials |
