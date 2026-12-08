@@ -155,11 +155,14 @@ var (
 
 type fallbackStatusKey struct{}
 
-// staticExtensions is Render's "common static files" list.
+// staticExtensions is Render's "common static files" list. Render publishes
+// none and its edge is Cloudflare, so this is Cloudflare's default cached file
+// extensions (developers.cloudflare.com/cache/concepts/default-cache-behavior/,
+// read 2026-12-07), pinned by TestStaticExtensionsAreCloudflares.
 var staticExtensions = map[string]bool{}
 
 func init() {
-	for ext := range strings.FieldsSeq("7z avi avif bin bmp bz2 class css csv dmg doc docx eot ejs eps exe flac gif gz ico iso jar jpeg jpg js mid midi mkv mp3 mp4 ogg otf pdf pict pls png ppt pptx ps rar svg svgz swf tar tif tiff ttf webm webp woff woff2 xls xlsx zip zst") {
+	for ext := range strings.FieldsSeq("7z apk avi avif bin bmp bz2 class css csv dmg doc docx eot ejs eps exe flac gif gz ico iso jar jpeg jpg js mid midi mkv mp3 mp4 ogg otf pdf pict pls png ppt pptx ps rar svg svgz swf tar tif tiff ttf webm webp woff woff2 xls xlsx zip zst") {
 		staticExtensions[ext] = true
 	}
 }

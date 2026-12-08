@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -81,19 +82,59 @@ func get(h http.Handler, method, target string, header map[string]string) *httpt
 func TestStaticProfileCachesRendersCommonFileTypesOnly(t *testing.T) {
 	o := &origin{}
 	h := newCache(t, ProfileStatic, o, nil)
-	if s := get(h, "GET", "http://app.test/app.css", nil).Header().Get(StatusHeader); s != "MISS" {
-		t.Fatalf("first .css = %s, want MISS", s)
-	}
-	w := get(h, "GET", "http://app.test/app.css", nil)
-	if w.Header().Get(StatusHeader) != "HIT" || w.Body.String() != "body:/app.css" {
-		t.Fatalf("second .css = %s %q, want a HIT with the body", w.Header().Get(StatusHeader), w.Body.String())
+	for _, file := range []string{"/app.css", "/app.apk"} {
+		if s := get(h, "GET", "http://app.test"+file, nil).Header().Get(StatusHeader); s != "MISS" {
+			t.Fatalf("first %s = %s, want MISS", file, s)
+		}
+		w := get(h, "GET", "http://app.test"+file, nil)
+		if w.Header().Get(StatusHeader) != "HIT" || w.Body.String() != "body:"+file {
+			t.Fatalf("second %s = %s %q, want a HIT with the body", file, w.Header().Get(StatusHeader), w.Body.String())
+		}
 	}
 	if s := get(h, "GET", "http://app.test/page", nil).Header().Get(StatusHeader); s != "DYNAMIC" {
 		t.Fatalf("an HTML page on the static profile = %s, want DYNAMIC", s)
 	}
 	get(h, "GET", "http://app.test/page", nil)
-	if o.hits.Load() != 3 {
-		t.Fatalf("origin hits = %d, want 3 (one css, two pages)", o.hits.Load())
+	if o.hits.Load() != 4 {
+		t.Fatalf("origin hits = %d, want 4 (one css, one apk, two pages)", o.hits.Load())
+	}
+}
+
+// cloudflareDefaultCachedExtensions is Cloudflare's "Default cached file
+// extensions" table as published at
+// https://developers.cloudflare.com/cache/concepts/default-cache-behavior/
+// (read 2026-12-07, 56 entries). Render's edge runs on Cloudflare, so this is
+// the "Common static files" profile. Change it only from a fresh read of that
+// page, with the new date.
+var cloudflareDefaultCachedExtensions = strings.Fields(`
+	7Z    CSV   GIF   MIDI  PNG   TIF   ZIP
+	AVI   DOC   GZ    MKV   PPT   TIFF  ZST
+	AVIF  DOCX  ICO   MP3   PPTX  TTF
+	APK   DMG   ISO   MP4   PS    WEBM
+	BIN   EJS   JAR   OGG   RAR   WEBP
+	BMP   EOT   JPG   OTF   SVG   WOFF
+	BZ2   EPS   JPEG  PDF   SVGZ  WOFF2
+	CLASS EXE   JS    PICT  SWF   XLS
+	CSS   FLAC  MID   PLS   TAR   XLSX
+`)
+
+func TestStaticExtensionsAreCloudflares(t *testing.T) {
+	if n := len(cloudflareDefaultCachedExtensions); n != 56 {
+		t.Fatalf("Cloudflare's table has %d entries here, want the 56 read 2026-12-07", n)
+	}
+	want := map[string]bool{}
+	for _, ext := range cloudflareDefaultCachedExtensions {
+		want[strings.ToLower(ext)] = true
+	}
+	for ext := range want {
+		if !staticExtensions[ext] {
+			t.Errorf("staticExtensions lacks Cloudflare's %q", ext)
+		}
+	}
+	for ext := range staticExtensions {
+		if !want[ext] {
+			t.Errorf("staticExtensions has %q, which Cloudflare does not cache by default", ext)
+		}
 	}
 }
 
