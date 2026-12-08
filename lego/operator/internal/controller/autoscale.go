@@ -287,9 +287,21 @@ func metricDesiredReplicas(current int32, avg, target float64) int32 {
 	return int32(math.Ceil(float64(current) * ratio))
 }
 
+// autoscaleMetrics is the rounded CPU and memory utilization snapshot
+// evaluated by autoscaleDesired for an autoscaling transition (w33/m752). Only
+// dimensions with an active target and positive tier limit are populated.
+type autoscaleMetrics struct {
+	currentCPU    *int32
+	targetCPU     *int32
+	currentMemory *int32
+	targetMemory  *int32
+}
+
 // autoscaleDesired computes the desired replica count for an App based on
-// current pod utilization vs the declared targets. Returns (desired, skip):
+// current pod utilization vs the declared targets. Returns (desired, metrics, skip):
 //   - desired is the clamped replica count [min, max]
+//   - metrics holds rounded utilization percentages and configured targets for
+//     each evaluated dimension (nil on non-evaluated dimensions)
 //   - skip is true when metrics are unavailable, partial (fewer samples than
 //     current), or no target can be evaluated, so no action should be taken
 //
@@ -300,9 +312,9 @@ func metricDesiredReplicas(current int32, avg, target float64) int32 {
 // len(usage). The maximum across all enabled metrics is used so the replica
 // count satisfies all constraints simultaneously, and [min, max] clamping
 // always applies.
-func autoscaleDesired(as *appv1alpha1.AutoscalingSpec, usage []PodUsage, current int32, tier string) (int32, bool) {
+func autoscaleDesired(as *appv1alpha1.AutoscalingSpec, usage []PodUsage, current int32, tier string) (int32, autoscaleMetrics, bool) {
 	if as == nil || !as.Enabled || current <= 0 || len(usage) < int(current) {
-		return current, true // no metrics, partial sample coverage, or not enabled — skip
+		return current, autoscaleMetrics{}, true // no metrics, partial sample coverage, or not enabled — skip
 	}
 
 	minR, maxR := autoscaleBounds(as)
@@ -324,27 +336,24 @@ func autoscaleDesired(as *appv1alpha1.AutoscalingSpec, usage []PodUsage, current
 	// best-effort-tier "no limits → hold steady" path.
 	desired := int32(0)
 	anyEvaluated := false
+	var metrics autoscaleMetrics
 	if as.TargetCPUPercent != nil && *as.TargetCPUPercent > 0 && cpuLimit > 0 {
-		targetCPU := float64(*as.TargetCPUPercent) / 100.0 * cpuLimit
-		cpuDesired := metricDesiredReplicas(current, avgCPU, targetCPU)
-		if cpuDesired > desired {
-			desired = cpuDesired
-		}
+		desired = max(desired, metricDesiredReplicas(current, avgCPU, float64(*as.TargetCPUPercent)/100.0*cpuLimit))
+		metrics.currentCPU = new(roundedUtilizationPercent(avgCPU, cpuLimit))
+		metrics.targetCPU = new(*as.TargetCPUPercent)
 		anyEvaluated = true
 	}
 	if as.TargetMemoryPercent != nil && *as.TargetMemoryPercent > 0 && memLimit > 0 {
-		targetMem := float64(*as.TargetMemoryPercent) / 100.0 * memLimit
-		memDesired := metricDesiredReplicas(current, avgMem, targetMem)
-		if memDesired > desired {
-			desired = memDesired
-		}
+		desired = max(desired, metricDesiredReplicas(current, avgMem, float64(*as.TargetMemoryPercent)/100.0*memLimit))
+		metrics.currentMemory = new(roundedUtilizationPercent(avgMem, memLimit))
+		metrics.targetMemory = new(*as.TargetMemoryPercent)
 		anyEvaluated = true
 	}
 
 	// No metric could be evaluated (best-effort tier has no limits) — hold
 	// steady rather than blindly driving replicas to 0.
 	if !anyEvaluated {
-		return current, true
+		return current, autoscaleMetrics{}, true
 	}
 
 	// Clamp.
@@ -354,7 +363,11 @@ func autoscaleDesired(as *appv1alpha1.AutoscalingSpec, usage []PodUsage, current
 	if desired > maxR {
 		desired = maxR
 	}
-	return desired, false
+	return desired, metrics, false
+}
+
+func roundedUtilizationPercent(avg, limit float64) int32 {
+	return max(int32(math.Round(avg/limit*100)), 0)
 }
 
 // tierLimits returns the CPU (cores) and memory (bytes) limits for a tier,
@@ -454,7 +467,7 @@ func (r *AppReconciler) reconcileActiveAutoscalingTransition(
 		}
 		endAutoscalingTransition(app, now)
 		if clamped != from {
-			startAutoscalingTransition(app, from, clamped, now)
+			startAutoscalingTransition(app, from, clamped, now, autoscaleMetrics{})
 		}
 		return clamped, true
 	}
@@ -526,7 +539,7 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 		if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(target))); err != nil {
 			return current, true
 		}
-		startAutoscalingTransition(app, current, target, now)
+		startAutoscalingTransition(app, current, target, now, autoscaleMetrics{})
 		return target, true
 	}
 
@@ -553,7 +566,7 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 		return current, true
 	}
 
-	want, skip := autoscaleDesired(as, usage, current, app.RunningTier())
+	want, metrics, skip := autoscaleDesired(as, usage, current, app.RunningTier())
 	if skip {
 		return current, true
 	}
@@ -602,7 +615,7 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 		return current, true
 	}
 	if want != current {
-		startAutoscalingTransition(app, current, want, now)
+		startAutoscalingTransition(app, current, want, now, metrics)
 	}
 
 	return want, true // always requeue while autoscaling is on
@@ -611,13 +624,17 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 // startAutoscalingTransition records the autoscaler moving app from one
 // replica count to another, which the backend reports as autoscaling_started
 // and, once the Deployment is there, autoscaling_ended.
-func startAutoscalingTransition(app *appv1alpha1.App, from, to int32, now time.Time) {
+func startAutoscalingTransition(app *appv1alpha1.App, from, to int32, now time.Time, metrics autoscaleMetrics) {
 	app.Status.Autoscaling = &appv1alpha1.AutoscalingStatus{
-		TransitionID: fmt.Sprintf("%s-%d-%d", now.Format(time.RFC3339Nano), from, to),
-		FromReplicas: from,
-		ToReplicas:   to,
-		State:        appv1alpha1.AutoscalingTransitionStarted,
-		StartedAt:    now.Format(time.RFC3339Nano),
+		TransitionID:  fmt.Sprintf("%s-%d-%d", now.Format(time.RFC3339Nano), from, to),
+		FromReplicas:  from,
+		ToReplicas:    to,
+		State:         appv1alpha1.AutoscalingTransitionStarted,
+		StartedAt:     now.Format(time.RFC3339Nano),
+		CurrentCPU:    metrics.currentCPU,
+		TargetCPU:     metrics.targetCPU,
+		CurrentMemory: metrics.currentMemory,
+		TargetMemory:  metrics.targetMemory,
 	}
 }
 
@@ -667,7 +684,7 @@ func (r *AppReconciler) seedAutoscaler(ctx context.Context, app *appv1alpha1.App
 	}
 	if transition := app.Status.Autoscaling; seed != running &&
 		(transition == nil || transition.State != appv1alpha1.AutoscalingTransitionStarted) {
-		startAutoscalingTransition(app, running, seed, time.Now().UTC())
+		startAutoscalingTransition(app, running, seed, time.Now().UTC(), autoscaleMetrics{})
 	}
 	return seed
 }

@@ -114,7 +114,7 @@ func TestParsePodUsage(t *testing.T) {
 }
 
 func TestAutoscaleDesiredNilSpec(t *testing.T) {
-	_, skip := autoscaleDesired(nil, []PodUsage{{Pod: "p", CPUCores: 0.5}}, 1, "starter")
+	_, _, skip := autoscaleDesired(nil, []PodUsage{{Pod: "p", CPUCores: 0.5}}, 1, "starter")
 	if !skip {
 		t.Fatal("nil spec should skip")
 	}
@@ -127,7 +127,7 @@ func TestAutoscaleDesiredNoUsage(t *testing.T) {
 		MaxReplicas:      5,
 		TargetCPUPercent: new(int32(80)),
 	}
-	_, skip := autoscaleDesired(as, nil, 1, "starter")
+	_, _, skip := autoscaleDesired(as, nil, 1, "starter")
 	if !skip {
 		t.Fatal("empty usage should skip")
 	}
@@ -142,7 +142,7 @@ func TestAutoscaleDesiredBestEffortTier(t *testing.T) {
 		TargetCPUPercent: new(int32(80)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 999, MemoryBytes: 999e9}}
-	_, skip := autoscaleDesired(as, usage, 1, "") // empty tier = best-effort
+	_, _, skip := autoscaleDesired(as, usage, 1, "") // empty tier = best-effort
 	if !skip {
 		t.Fatal("best-effort tier should skip (no limits)")
 	}
@@ -159,7 +159,7 @@ func TestAutoscaleDesiredScaleUp(t *testing.T) {
 		TargetCPUPercent: new(int32(80)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.6, MemoryBytes: 100 * 1024 * 1024}}
-	got, skip := autoscaleDesired(as, usage, 1, "starter")
+	got, _, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip for starter tier")
 	}
@@ -184,7 +184,7 @@ func TestAutoscaleDesiredScaleDown(t *testing.T) {
 		{Pod: "p2", CPUCores: 0.05},
 		{Pod: "p3", CPUCores: 0.05},
 	}
-	got, skip := autoscaleDesired(as, usage, 3, "starter")
+	got, _, skip := autoscaleDesired(as, usage, 3, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -202,7 +202,7 @@ func TestAutoscaleDesiredClampToMax(t *testing.T) {
 		TargetCPUPercent: new(int32(10)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.5}} // starter limit 0.5; target 10% = 0.05
-	got, skip := autoscaleDesired(as, usage, 1, "starter")
+	got, _, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -222,7 +222,7 @@ func TestAutoscaleDesiredCapsOversizedBounds(t *testing.T) {
 		TargetCPUPercent: new(int32(1)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.5}}
-	got, skip := autoscaleDesired(as, usage, 1, "starter")
+	got, _, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -240,7 +240,7 @@ func TestAutoscaleDesiredClampToMin(t *testing.T) {
 		TargetCPUPercent: new(int32(80)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.05}}
-	got, skip := autoscaleDesired(as, usage, 1, "starter")
+	got, _, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -259,7 +259,7 @@ func TestAutoscaleDesiredMemoryMetric(t *testing.T) {
 		TargetMemoryPercent: new(int32(50)),
 	}
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.1, MemoryBytes: 1.5 * 1024 * 1024 * 1024}}
-	got, skip := autoscaleDesired(as, usage, 1, "standard")
+	got, _, skip := autoscaleDesired(as, usage, 1, "standard")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -281,7 +281,7 @@ func TestAutoscaleDesiredBothMetrics(t *testing.T) {
 	// CPU: target 0.4, avg usage 0.6 → desired = ceil(1*0.6/0.4) = 2
 	// mem: target 256 MiB (50% of 512), avg usage 768 MiB → desired = ceil(1*768/256) = 3
 	usage := []PodUsage{{Pod: "p", CPUCores: 0.6, MemoryBytes: 768 * 1024 * 1024}}
-	got, skip := autoscaleDesired(as, usage, 1, "starter")
+	got, _, skip := autoscaleDesired(as, usage, 1, "starter")
 	if skip {
 		t.Fatal("should not skip")
 	}
@@ -421,7 +421,7 @@ func TestAutoscaleDesiredToleranceDeadband(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, skip := autoscaleDesired(tc.as, usageAt(tc.current, tc.cpuPct, tc.memPct), tc.current, "standard")
+			got, _, skip := autoscaleDesired(tc.as, usageAt(tc.current, tc.cpuPct, tc.memPct), tc.current, "standard")
 			if skip {
 				t.Fatal("should not skip")
 			}
@@ -459,7 +459,7 @@ func TestAutoscalingLeavesTheEdgeCacheSidecarOut(t *testing.T) {
 		if err != nil {
 			t.Fatalf("podmetrics.Parse: %v", err)
 		}
-		got, skip := autoscaleDesired(as, usage, 2, "starter")
+		got, _, skip := autoscaleDesired(as, usage, 2, "starter")
 		if skip {
 			t.Fatal("should not skip")
 		}
@@ -896,21 +896,21 @@ func TestAutoscaleDesiredUsesActiveReplicaCountAndHoldsOnPartialSamples(t *testi
 	}
 
 	t.Run("partial coverage holds steady on low usage", func(t *testing.T) {
-		got, skip := autoscaleDesired(as, podsAt(3, 0.05), 4, "starter")
+		got, _, skip := autoscaleDesired(as, podsAt(3, 0.05), 4, "starter")
 		if !skip || got != 4 {
 			t.Fatalf("partial sample (3 of 4) = (%d, %v), want (4, true)", got, skip)
 		}
 	})
 
 	t.Run("partial coverage holds steady on high usage", func(t *testing.T) {
-		got, skip := autoscaleDesired(as, podsAt(3, 0.45), 4, "starter")
+		got, _, skip := autoscaleDesired(as, podsAt(3, 0.45), 4, "starter")
 		if !skip || got != 4 {
 			t.Fatalf("partial sample (3 of 4) = (%d, %v), want (4, true)", got, skip)
 		}
 	})
 
 	t.Run("zero current holds steady", func(t *testing.T) {
-		got, skip := autoscaleDesired(as, podsAt(1, 0.5), 0, "starter")
+		got, _, skip := autoscaleDesired(as, podsAt(1, 0.5), 0, "starter")
 		if !skip || got != 0 {
 			t.Fatalf("zero current = (%d, %v), want (0, true)", got, skip)
 		}
@@ -920,7 +920,7 @@ func TestAutoscaleDesiredUsesActiveReplicaCountAndHoldsOnPartialSamples(t *testi
 		// 2 active replicas; 3 samples each at 0.35 CPU (87.5% of 0.4 target).
 		// Using len(usage)=3 would compute ceil(3 * 0.35/0.4) = 3; using
 		// current=2 keeps ceil(2 * 0.35/0.4) = 2.
-		got, skip := autoscaleDesired(as, podsAt(3, 0.35), 2, "starter")
+		got, _, skip := autoscaleDesired(as, podsAt(3, 0.35), 2, "starter")
 		if skip || got != 2 {
 			t.Fatalf("extra samples (3 for 2 active) = (%d, %v), want (2, false)", got, skip)
 		}

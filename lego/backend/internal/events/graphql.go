@@ -181,8 +181,15 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"commitUrl":  gqlutil.StrField(func(d Details) any { return d.CommitURL }),
 		"fromCount":  gqlutil.IntField(func(d Details) any { return d.FromCount }),
 		"toCount":    gqlutil.IntField(func(d Details) any { return d.ToCount }),
-		"branchFrom": gqlutil.StrField(func(d Details) any { return d.BranchFrom }),
-		"branchTo":   gqlutil.StrField(func(d Details) any { return d.BranchTo }),
+		// autoscaling_started (w33/m752): observed CPU and memory utilization
+		// percentages and configured targets; null on autoscaling_ended,
+		// bounds-only transitions, and pre-migration rows.
+		"currentCPU":    gqlutil.IntField(func(d Details) any { return d.CurrentCPU }),
+		"targetCPU":     gqlutil.IntField(func(d Details) any { return d.TargetCPU }),
+		"currentMemory": gqlutil.IntField(func(d Details) any { return d.CurrentMemory }),
+		"targetMemory":  gqlutil.IntField(func(d Details) any { return d.TargetMemory }),
+		"branchFrom":    gqlutil.StrField(func(d Details) any { return d.BranchFrom }),
+		"branchTo":      gqlutil.StrField(func(d Details) any { return d.BranchTo }),
 		// cron_job_run_ended (w4/m114): the run's crr- id, and the failed run's
 		// container exit status beside reasonCode non_zero_exit / oom_killed.
 		"cronJobRunId": gqlutil.StrField(func(d Details) any { return d.CronJobRunID }),

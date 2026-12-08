@@ -98,8 +98,14 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Key: "aud-unlink:", Source: store.EventSourceAudit, Verb: core.AuditVerbLinkBuildSource, AuditChanges: store.AuditChanges{BuildSourceFrom: new("bds-0123456789abcdefghij")}}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeCommitIgnored, CommitID: "abc123", CommitURL: "https://github.com/o/r/commit/abc123", ReasonCode: store.EventReasonSkipPhrase}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBranchDeleted, BranchFrom: "feature"}, missing: []string{"newBranch"}},
-		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeAutoscalingStarted, FromCount: &two, ToCount: &three}},
-		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeAutoscalingEnded, FromCount: &three, ToCount: &two}},
+		{row: store.ServiceEventRow{Key: "as:legacy", Source: store.EventSourceFact, FactType: TypeAutoscalingStarted, FromCount: &two, ToCount: &three}},
+		// w33/m752: autoscaling_started with CPU-only, memory-only, and combined
+		// (including 0% CPU) utilization telemetry validates cleanly against
+		// Render's Autoscaling Started schema; autoscaling_ended omits all four.
+		{row: store.ServiceEventRow{Key: "as:cpu", Source: store.EventSourceFact, FactType: TypeAutoscalingStarted, FromCount: &two, ToCount: &three, CurrentCPU: new(int32(90)), TargetCPU: new(int32(70))}},
+		{row: store.ServiceEventRow{Key: "as:mem", Source: store.EventSourceFact, FactType: TypeAutoscalingStarted, FromCount: &two, ToCount: &three, CurrentMemory: new(int32(82)), TargetMemory: new(int32(60))}},
+		{row: store.ServiceEventRow{Key: "as:both", Source: store.EventSourceFact, FactType: TypeAutoscalingStarted, FromCount: &three, ToCount: &one, CurrentCPU: new(int32(0)), TargetCPU: new(int32(70)), CurrentMemory: new(int32(82)), TargetMemory: new(int32(60))}},
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeAutoscalingEnded, FromCount: &three, ToCount: &two, CurrentCPU: new(int32(90)), TargetCPU: new(int32(70))}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeZeroDowntimeRedeployStarted, ReasonCode: store.EventReasonNodeReplacement}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeZeroDowntimeRedeployEnded}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.Suspend", Caller: "usr-1"}, missing: []string{"suspendedByUser/email"}},
@@ -269,5 +275,56 @@ func TestRenameAndDomainEventDetailsNameThem(t *testing.T) {
 		if string(body) != tc.want {
 			t.Errorf("%s (%s): details %s, want %s", event.Type, tc.row.Verb, body, tc.want)
 		}
+	}
+}
+
+// TestAutoscalingStartedDetailsEmitUtilizationTelemetry pins w33/m752's JSON
+// wire projection: evaluated CPU/memory fields serialize as integers (including
+// explicit 0%), omitted dimensions and pre-migration rows stay absent, and
+// autoscaling_ended never emits utilization keys.
+func TestAutoscalingStartedDetailsEmitUtilizationTelemetry(t *testing.T) {
+	one, two, three := int32(1), int32(2), int32(3)
+	for _, tc := range []struct {
+		name string
+		row  store.ServiceEventRow
+		want string
+	}{
+		{
+			name: "cpu only",
+			row:  store.ServiceEventRow{FactType: TypeAutoscalingStarted, FromCount: &one, ToCount: &two, CurrentCPU: new(int32(90)), TargetCPU: new(int32(70))},
+			want: `{"fromInstances":1,"toInstances":2,"currentCPU":90,"targetCPU":70}`,
+		},
+		{
+			name: "memory only",
+			row:  store.ServiceEventRow{FactType: TypeAutoscalingStarted, FromCount: &one, ToCount: &two, CurrentMemory: new(int32(82)), TargetMemory: new(int32(60))},
+			want: `{"fromInstances":1,"toInstances":2,"currentMemory":82,"targetMemory":60}`,
+		},
+		{
+			name: "combined with zero cpu",
+			row:  store.ServiceEventRow{FactType: TypeAutoscalingStarted, FromCount: &three, ToCount: &one, CurrentCPU: new(int32(0)), TargetCPU: new(int32(70)), CurrentMemory: new(int32(18)), TargetMemory: new(int32(80))},
+			want: `{"fromInstances":3,"toInstances":1,"currentCPU":0,"targetCPU":70,"currentMemory":18,"targetMemory":80}`,
+		},
+		{
+			name: "legacy started without metrics",
+			row:  store.ServiceEventRow{FactType: TypeAutoscalingStarted, FromCount: &two, ToCount: &three},
+			want: `{"fromInstances":2,"toInstances":3}`,
+		},
+		{
+			name: "ended strips metrics",
+			row:  store.ServiceEventRow{FactType: TypeAutoscalingEnded, FromCount: &two, ToCount: &three, CurrentCPU: new(int32(90)), TargetCPU: new(int32(70)), CurrentMemory: new(int32(82)), TargetMemory: new(int32(60))},
+			want: `{"fromInstances":2,"toInstances":3}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.row.Source, tc.row.Key = store.EventSourceFact, "fact:as:"+tc.name
+			event := toRenderEvent(view(tc.row, "srv-0123456789abcdefghij"))
+			body, err := json.Marshal(event.Details)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(body) != tc.want {
+				t.Errorf("details = %s, want %s", body, tc.want)
+			}
+		})
 	}
 }

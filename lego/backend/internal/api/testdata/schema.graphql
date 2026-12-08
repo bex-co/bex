@@ -3633,6 +3633,8 @@ type ServiceEventDetails {
   commitMessage: String
   commitUrl: String
   cronJobRunId: String
+  currentCPU: Int
+  currentMemory: Int
   deployCommandExecutionId: String
   deployId: String
   deployStatus: String
@@ -3687,6 +3689,8 @@ type ServiceEventDetails {
   startedAt: String
   status: String
   suspendedByUser: EventUser
+  targetCPU: Int
+  targetMemory: Int
   thresholdPercent: Float
   toBuildSourceId: String
   toCount: Int

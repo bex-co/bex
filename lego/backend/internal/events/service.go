@@ -1000,9 +1000,15 @@ type Details struct {
 	InstanceID string
 	FromCount  *int32
 	ToCount    *int32
-	BranchFrom string
-	BranchTo   string
-	CommitURL  string
+	// autoscaling_started (w33/m752): observed CPU and memory utilization
+	// percentages and configured targets when the transition began.
+	CurrentCPU    *int32
+	TargetCPU     *int32
+	CurrentMemory *int32
+	TargetMemory  *int32
+	BranchFrom    string
+	BranchTo      string
+	CommitURL     string
 	// cron_job_run_ended (w4/m114): the run's public crr- id (Render's
 	// cronJobRunId) and, with ReasonCode non_zero_exit or oom_killed, the failed
 	// run's container exit status.
@@ -1655,6 +1661,11 @@ func view(r store.ServiceEventRow, service string) Event {
 			}
 		case TypeImagePullFailed:
 			ev.Details.Message = r.ImagePullMessage
+		case TypeAutoscalingStarted:
+			ev.Details.CurrentCPU = r.CurrentCPU
+			ev.Details.TargetCPU = r.TargetCPU
+			ev.Details.CurrentMemory = r.CurrentMemory
+			ev.Details.TargetMemory = r.TargetMemory
 		}
 	}
 	return ev

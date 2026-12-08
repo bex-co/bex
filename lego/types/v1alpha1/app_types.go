@@ -2547,6 +2547,22 @@ type AutoscalingStatus struct {
 	StartedAt string `json:"startedAt"`
 	// +optional
 	FinishedAt string `json:"finishedAt,omitempty"`
+	// CurrentCPU and TargetCPU record the autoscaler's observed average CPU
+	// utilization percentage (rounded integer) and configured target when a
+	// utilization-driven scale transition began; omitted when no CPU target
+	// was evaluated or on bounds-only transitions (w33/m752).
+	// +optional
+	CurrentCPU *int32 `json:"currentCPU,omitempty"`
+	// +optional
+	TargetCPU *int32 `json:"targetCPU,omitempty"`
+	// CurrentMemory and TargetMemory record the autoscaler's observed average
+	// memory utilization percentage (rounded integer) and configured target
+	// when a utilization-driven scale transition began; omitted when no memory
+	// target was evaluated or on bounds-only transitions (w33/m752).
+	// +optional
+	CurrentMemory *int32 `json:"currentMemory,omitempty"`
+	// +optional
+	TargetMemory *int32 `json:"targetMemory,omitempty"`
 }
 
 // DiskStatus is the observed state of a service's persistent disk. It carries

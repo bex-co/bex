@@ -1186,6 +1186,22 @@ spec:
                   Autoscaling is the latest autoscaler-driven replica transition. Manual
                   Scale changes never populate it.
                 properties:
+                  currentCPU:
+                    description: |-
+                      CurrentCPU and TargetCPU record the autoscaler's observed average CPU
+                      utilization percentage (rounded integer) and configured target when a
+                      utilization-driven scale transition began; omitted when no CPU target
+                      was evaluated or on bounds-only transitions (w33/m752).
+                    format: int32
+                    type: integer
+                  currentMemory:
+                    description: |-
+                      CurrentMemory and TargetMemory record the autoscaler's observed average
+                      memory utilization percentage (rounded integer) and configured target
+                      when a utilization-driven scale transition began; omitted when no memory
+                      target was evaluated or on bounds-only transitions (w33/m752).
+                    format: int32
+                    type: integer
                   finishedAt:
                     type: string
                   fromReplicas:
@@ -1201,6 +1217,12 @@ spec:
                     - Started
                     - Ended
                     type: string
+                  targetCPU:
+                    format: int32
+                    type: integer
+                  targetMemory:
+                    format: int32
+                    type: integer
                   toReplicas:
                     format: int32
                     type: integer

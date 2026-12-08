@@ -34,7 +34,7 @@ The result supports **19 of the 31 supplied labels** truthfully: 10 existing sou
 | Service Status | Service Resumed | `service_resumed` | Added: operator-observed convergence from Hibernated to Running |
 | Service Status | Service Suspended | `service_suspended` | Added: operator-observed convergence to Hibernated |
 | Service Status | Service Recovered | `server_available` | Added: unhealthy-to-healthy observed edge |
-| Scaling | Autoscaling Started | `autoscaling_started` | Added: typed App status transition, REST `fromInstances`/`toInstances` |
+| Scaling | Autoscaling Started | `autoscaling_started` | Added: typed App status transition, REST/MCP/GraphQL `fromInstances`/`toInstances` and (since w33/m752) optional rounded `currentCPU`/`targetCPU`/`currentMemory`/`targetMemory` percentages for evaluated dimensions |
 | Scaling | Autoscaling Ended | `autoscaling_ended` | Added: target replica count becomes ready |
 | Scaling | Autoscaling Config Changed | `autoscaling_config_changed` | Existing: typed previous/current min/max, and since w4/m335 the CPU and memory targets; REST `fromConfig`/`toConfig` in Render's autoscaling config shape with `criteria`. Producers: `apps.SetAutoscaling` / `apps.DeleteAutoscaling`, and since w9/092 a Blueprint sync or deploy whose `scaling:` turns autoscaling on or changes it, or whose `numInstances` turns it off |
 | Scaling | Instance Count Changed | `instance_count_changed` | Existing: manual typed from/to count. Producers: `apps.Scale`, and since w9/092 a Blueprint sync or deploy that changes an existing service's `numInstances` |

@@ -254,3 +254,142 @@ func TestTheSeedKeepsATransitionUnderWay(t *testing.T) {
 		t.Fatalf("the pass runs %d, want the transition's target 2 held", got)
 	}
 }
+
+func assertOptionalInt32(t *testing.T, name string, got, want *int32) {
+	t.Helper()
+	if want == nil {
+		if got != nil {
+			t.Errorf("%s = %d, want nil", name, *got)
+		}
+		return
+	}
+	if got == nil || *got != *want {
+		t.Errorf("%s = %v, want %d", name, got, *want)
+	}
+}
+
+func assertAutoscalingMetrics(t *testing.T, label string, tr *appv1alpha1.AutoscalingStatus, want autoscaleMetrics) {
+	t.Helper()
+	assertOptionalInt32(t, label+".currentCPU", tr.CurrentCPU, want.currentCPU)
+	assertOptionalInt32(t, label+".targetCPU", tr.TargetCPU, want.targetCPU)
+	assertOptionalInt32(t, label+".currentMemory", tr.CurrentMemory, want.currentMemory)
+	assertOptionalInt32(t, label+".targetMemory", tr.TargetMemory, want.targetMemory)
+}
+
+// w33/m752: utilization-driven autoscaling transitions record rounded integer
+// CPU/memory percentages and targets for evaluated dimensions only; idle
+// scale-downs at 0% keep a non-nil zero pointer; bounds-only transitions leave
+// all four fields nil; completing the transition preserves them for late
+// backend reconciler reads.
+func TestAutoscalingTransitionRecordsUtilizationTelemetry(t *testing.T) {
+	ctx := context.Background()
+	elapsedScaleDown := time.Now().Add(-scaleDownStabilizationWindow - time.Second).UTC().Format(time.RFC3339)
+
+	cases := []struct {
+		name        string
+		tier        string
+		from        int32
+		wantTo      int32
+		annotations map[string]string
+		spec        appv1alpha1.AutoscalingSpec
+		reader      MetricsReader
+		want        autoscaleMetrics
+		checkEnd    bool
+	}{
+		{
+			name: "cpu-only scale-up sets CPU fields and omits memory",
+			tier: "starter", from: 1, wantTo: 2,
+			annotations: map[string]string{annotAutoscaleReplicas: "1"},
+			spec:        appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 3, TargetCPUPercent: new(int32(70))},
+			reader: func(context.Context, string, string) ([]PodUsage, error) {
+				// starter: 0.5 CPU, 512 MiB → 0.45 CPU = 90%, 400 MiB = 78% (unconfigured)
+				return []PodUsage{{Pod: "p1", CPUCores: 0.45, MemoryBytes: 400 * 1024 * 1024}}, nil
+			},
+			want:     autoscaleMetrics{currentCPU: new(int32(90)), targetCPU: new(int32(70))},
+			checkEnd: true,
+		},
+		{
+			name: "memory-only scale-up sets memory fields and omits CPU",
+			tier: "standard", from: 1, wantTo: 2,
+			annotations: map[string]string{annotAutoscaleReplicas: "1"},
+			spec:        appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 4, TargetMemoryPercent: new(int32(60))},
+			reader: func(context.Context, string, string) ([]PodUsage, error) {
+				// standard: 1 CPU, 2 GiB → 1.6 GiB = 80%
+				return []PodUsage{{Pod: "p1", CPUCores: 0.9, MemoryBytes: 1.6 * 1024 * 1024 * 1024}}, nil
+			},
+			want: autoscaleMetrics{currentMemory: new(int32(80)), targetMemory: new(int32(60))},
+		},
+		{
+			name: "combined CPU and memory scale-up records rounded percentages for both",
+			tier: "starter", from: 2, wantTo: 3,
+			annotations: map[string]string{annotAutoscaleReplicas: "2"},
+			spec: appv1alpha1.AutoscalingSpec{
+				Enabled: true, MinReplicas: 1, MaxReplicas: 3,
+				TargetCPUPercent: new(int32(70)), TargetMemoryPercent: new(int32(80)),
+			},
+			reader: func(context.Context, string, string) ([]PodUsage, error) {
+				// starter: 0.5 CPU, 512 MiB → 0.377 CPU = 75.4% (75), 486.4 MiB = 95.0% (95)
+				mem := 486.4 * 1024 * 1024
+				return []PodUsage{
+					{Pod: "p1", CPUCores: 0.377, MemoryBytes: mem},
+					{Pod: "p2", CPUCores: 0.377, MemoryBytes: mem},
+				}, nil
+			},
+			want: autoscaleMetrics{
+				currentCPU: new(int32(75)), targetCPU: new(int32(70)),
+				currentMemory: new(int32(95)), targetMemory: new(int32(80)),
+			},
+		},
+		{
+			name: "idle scale-down records zero utilization as non-nil pointer",
+			tier: "starter", from: 3, wantTo: 1,
+			annotations: map[string]string{
+				annotAutoscaleReplicas:    "3",
+				annotAutoscaleScaleDown:   elapsedScaleDown,
+				annotAutoscaleScaleDownTo: "1",
+			},
+			spec:   appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 3, TargetCPUPercent: new(int32(70))},
+			reader: func(context.Context, string, string) ([]PodUsage, error) { return threePodsAt(0.001), nil },
+			want:   autoscaleMetrics{currentCPU: new(int32(0)), targetCPU: new(int32(70))},
+		},
+		{
+			name: "bounds-only scale leaves all utilization fields nil",
+			tier: "starter", from: 1, wantTo: 3,
+			annotations: map[string]string{annotAutoscaleReplicas: "1"},
+			spec:        appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 3, MaxReplicas: 5, TargetCPUPercent: new(int32(70))},
+			reader: func(context.Context, string, string) ([]PodUsage, error) {
+				return nil, errors.New("metrics should not be read for bounds clamp")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			specCopy := tc.spec
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "as-telemetry", Namespace: "default", Annotations: tc.annotations},
+				Spec:       appv1alpha1.AppSpec{Tier: tc.tier, Replicas: tc.from, Autoscaling: &specCopy},
+			}
+			r := &AppReconciler{
+				Client:        fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+				MetricsReader: tc.reader,
+			}
+			got, requeue := r.applyAutoscaling(ctx, app, tc.from, runningDeployment(app, tc.from))
+			if got != tc.wantTo || !requeue {
+				t.Fatalf("got (%d, %v), want (%d, true)", got, requeue, tc.wantTo)
+			}
+			tr := app.Status.Autoscaling
+			if tr == nil || tr.FromReplicas != tc.from || tr.ToReplicas != tc.wantTo {
+				t.Fatalf("transition = %+v, want Started %d→%d", tr, tc.from, tc.wantTo)
+			}
+			assertAutoscalingMetrics(t, "started", tr, tc.want)
+			if tc.checkEnd {
+				completeAutoscalingTransition(app, tc.wantTo, tc.wantTo, time.Now().UTC())
+				if tr.State != appv1alpha1.AutoscalingTransitionEnded {
+					t.Fatalf("state = %q, want Ended", tr.State)
+				}
+				assertAutoscalingMetrics(t, "ended", tr, tc.want)
+			}
+		})
+	}
+}

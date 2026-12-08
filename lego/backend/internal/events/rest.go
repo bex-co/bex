@@ -131,9 +131,15 @@ type renderDetails struct {
 	ReasonCode string      `json:"reasonCode,omitempty"`
 	InstanceID string      `json:"instanceID,omitempty"`
 	// FromInstances / ToInstances are the instance counts of
-	// instance_count_changed and the autoscaling pair.
+	// instance_count_changed and the autoscaling pair. CurrentCPU / TargetCPU /
+	// CurrentMemory / TargetMemory are autoscaling_started's rounded utilization
+	// percentages and targets (w33/m752).
 	FromInstances *int32 `json:"fromInstances,omitempty"`
 	ToInstances   *int32 `json:"toInstances,omitempty"`
+	CurrentCPU    *int32 `json:"currentCPU,omitempty"`
+	TargetCPU     *int32 `json:"targetCPU,omitempty"`
+	CurrentMemory *int32 `json:"currentMemory,omitempty"`
+	TargetMemory  *int32 `json:"targetMemory,omitempty"`
 	// plan_changed ("Instance Type Changed" on Render) and bex's
 	// branch_changed and display_name_changed carry a from/to string pair.
 	From *string `json:"from,omitempty"`
@@ -478,6 +484,10 @@ func toRenderEvent(e Event) renderEvent {
 	case TypeAutoscalingStarted, TypeAutoscalingEnded:
 		d.FromInstances = e.Details.FromCount
 		d.ToInstances = e.Details.ToCount
+		if e.Type == TypeAutoscalingStarted {
+			d.CurrentCPU, d.TargetCPU = e.Details.CurrentCPU, e.Details.TargetCPU
+			d.CurrentMemory, d.TargetMemory = e.Details.CurrentMemory, e.Details.TargetMemory
+		}
 	case TypeZeroDowntimeRedeployStarted:
 		if e.Details.RedeployTrigger != "" {
 			d.Trigger = e.Details.RedeployTrigger

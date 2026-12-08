@@ -1527,3 +1527,132 @@ func TestPreDeployEndedAndDeployEndedReasonsSurfaceParity(t *testing.T) {
 		}
 	}
 }
+
+// w33/m752: REST (list-events & retrieve-event webhook hydration), GraphQL
+// (serviceEvents & serviceEvent), and MCP (list_events & get_service_event)
+// agree on autoscaling_started currentCPU/targetCPU/currentMemory/targetMemory
+// integers (including 0%) and omit all four on autoscaling_ended and legacy rows.
+func TestAutoscalingStartedMetricsSurfaceParity(t *testing.T) {
+	baseAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	one, two, three := int32(1), int32(2), int32(3)
+
+	fake := &fakeEventStore{rows: []store.ServiceEventRow{
+		{
+			Key: "fact:autoscaling:srv:t1:started", At: baseAt,
+			Source: store.EventSourceFact, FactType: string(store.EventFactAutoscalingStarted),
+			FromCount: &one, ToCount: &three,
+			CurrentCPU: new(int32(85)), TargetCPU: new(int32(70)),
+			CurrentMemory: new(int32(92)), TargetMemory: new(int32(80)),
+		},
+		{
+			Key: "fact:autoscaling:srv:t2:started", At: baseAt.Add(-time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactAutoscalingStarted),
+			FromCount: &three, ToCount: &one,
+			CurrentCPU: new(int32(0)), TargetCPU: new(int32(70)),
+		},
+		{
+			Key: "fact:autoscaling:srv:t3:started", At: baseAt.Add(-2 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactAutoscalingStarted),
+			FromCount: &one, ToCount: &two,
+			CurrentMemory: new(int32(88)), TargetMemory: new(int32(60)),
+		},
+		{
+			Key: "fact:autoscaling:srv:t4:started", At: baseAt.Add(-3 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactAutoscalingStarted),
+			FromCount: &one, ToCount: &two,
+		},
+		{
+			Key: "fact:autoscaling:srv:t1:ended", At: baseAt.Add(-4 * time.Minute),
+			Source: store.EventSourceFact, FactType: string(store.EventFactAutoscalingEnded),
+			FromCount: &one, ToCount: &three,
+			CurrentCPU: new(int32(85)), TargetCPU: new(int32(70)),
+		},
+	}}
+	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, srv := serverWith(t, base, Deps{EventStore: fake})
+
+	wantDetails := []map[string]any{
+		{"fromInstances": float64(1), "toInstances": float64(3), "currentCPU": float64(85), "targetCPU": float64(70), "currentMemory": float64(92), "targetMemory": float64(80)},
+		{"fromInstances": float64(3), "toInstances": float64(1), "currentCPU": float64(0), "targetCPU": float64(70)},
+		{"fromInstances": float64(1), "toInstances": float64(2), "currentMemory": float64(88), "targetMemory": float64(60)},
+		{"fromInstances": float64(1), "toInstances": float64(2)},
+		{"fromInstances": float64(1), "toInstances": float64(3)},
+	}
+
+	checkWire := func(label string, i int, got map[string]any) {
+		t.Helper()
+		want := wantDetails[i]
+		if len(got) != len(want) {
+			t.Errorf("%s[%d] details = %v, want %v", label, i, got, want)
+			return
+		}
+		for k, wv := range want {
+			if gv, ok := got[k]; !ok || gv != wv {
+				t.Errorf("%s[%d] details[%q] = %v (present=%v), want %v", label, i, k, gv, ok, wv)
+			}
+		}
+	}
+
+	// --- REST list-events & retrieve-event (webhook hydration) ----------------
+	res := do(t, h, "GET", "/v1/services/web/events?type=autoscaling_started,autoscaling_ended&startTime=2026-12-01T00:00:00Z", testToken, "")
+	var rest []restEvent
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &rest) != nil || len(rest) != len(wantDetails) {
+		t.Fatalf("REST list: %d %s", res.Code, res.Body.String())
+	}
+	for i := range wantDetails {
+		checkWire("REST list", i, rest[i].Event.Details)
+		got := do(t, h, "GET", "/v1/events/"+rest[i].Event.ID, testToken, "")
+		var oneEv wireEvent
+		if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &oneEv) != nil {
+			t.Fatalf("REST retrieve[%d]: %d %s", i, got.Code, got.Body.String())
+		}
+		checkWire("REST retrieve", i, oneEv.Details)
+	}
+
+	// --- GraphQL serviceEvents & serviceEvent ---------------------------------
+	const fields = `{ fromCount toCount currentCPU targetCPU currentMemory targetMemory }`
+	gqlList := gql(t, h, `{ serviceEvents(serviceId: "web", type: "autoscaling_started,autoscaling_ended", startTime: "2026-12-01T00:00:00Z") { id type details `+fields+` } }`)["serviceEvents"].([]any)
+	if len(gqlList) != len(wantDetails) {
+		t.Fatalf("GraphQL list = %d, want %d", len(gqlList), len(wantDetails))
+	}
+	checkGQL := func(label string, i int, det map[string]any) {
+		t.Helper()
+		want := wantDetails[i]
+		if det["fromCount"] != want["fromInstances"] || det["toCount"] != want["toInstances"] {
+			t.Errorf("%s[%d] counts = (%v, %v), want (%v, %v)", label, i, det["fromCount"], det["toCount"], want["fromInstances"], want["toInstances"])
+		}
+		for _, key := range []string{"currentCPU", "targetCPU", "currentMemory", "targetMemory"} {
+			if det[key] != want[key] {
+				t.Errorf("%s[%d] %s = %v, want %v", label, i, key, det[key], want[key])
+			}
+		}
+	}
+	for i, raw := range gqlList {
+		checkGQL("GraphQL list", i, raw.(map[string]any)["details"].(map[string]any))
+		gqlOne := gql(t, h, fmt.Sprintf(`{ serviceEvent(id: %q) { details %s } }`, rest[i].Event.ID, fields))["serviceEvent"].(map[string]any)
+		checkGQL("GraphQL serviceEvent", i, gqlOne["details"].(map[string]any))
+	}
+
+	// --- MCP list_events & get_service_event ----------------------------------
+	mcpRes, err := mcpSessionAs(t, srv, "user-x").CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "list_events",
+		Arguments: map[string]any{
+			"serviceId":  "web",
+			"eventTypes": []string{events.TypeAutoscalingStarted, events.TypeAutoscalingEnded},
+			"startTime":  "2026-12-01T00:00:00Z",
+		},
+	})
+	if err != nil || mcpRes.IsError || len(mcpRes.Content) == 0 {
+		t.Fatalf("MCP list_events: res=%+v err=%v", mcpRes, err)
+	}
+	arrayPart, _, _ := strings.Cut(mcpRes.Content[0].(*mcp.TextContent).Text, "\n\n")
+	var mcpList []wireEvent
+	if err := json.Unmarshal([]byte(arrayPart), &mcpList); err != nil || len(mcpList) != len(wantDetails) {
+		t.Fatalf("decode MCP list_events %q: %v", arrayPart, err)
+	}
+	for i := range wantDetails {
+		checkWire("MCP list_events", i, mcpList[i].Details)
+		oneEv := callGetServiceEvent(t, srv, rest[i].Event.ID)
+		checkWire("MCP get_service_event", i, oneEv.Details)
+	}
+}

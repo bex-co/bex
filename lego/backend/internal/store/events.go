@@ -236,6 +236,14 @@ type ServiceEventRow struct {
 	// build ran out of it (reason code oom_killed, w33/m590). Attached like
 	// ArtifactMessage, from the same column.
 	BuildMemoryLimit string
+	// CurrentCPU, TargetCPU, CurrentMemory, and TargetMemory are an
+	// autoscaling_started fact's rounded utilization percentages and configured
+	// targets (w33/m752). Nil on autoscaling_ended, bounds-only transitions,
+	// and pre-migration rows. Attached by attachAutoscalingMetrics.
+	CurrentCPU    *int32
+	TargetCPU     *int32
+	CurrentMemory *int32
+	TargetMemory  *int32
 }
 
 // ServiceEventLookup is one globally-addressed event plus the resource identity
@@ -674,6 +682,9 @@ func (s *PGStore) ListServiceEvents(ctx context.Context, appID, ownerWorkspace s
 	if err := s.attachDiskUsage(ctx, out); err != nil {
 		return nil, err
 	}
+	if err := s.attachAutoscalingMetrics(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, s.attachFactMessages(ctx, out)
 }
 
@@ -1013,6 +1024,9 @@ func (s *PGStore) GetServiceEvent(ctx context.Context, workspaceID, eventID stri
 	if err := s.attachDiskUsage(ctx, one); err != nil {
 		return ServiceEventLookup{}, err
 	}
+	if err := s.attachAutoscalingMetrics(ctx, one); err != nil {
+		return ServiceEventLookup{}, err
+	}
 	if err := s.attachFactMessages(ctx, one); err != nil {
 		return ServiceEventLookup{}, err
 	}
@@ -1041,6 +1055,42 @@ func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow)
 		}
 	}
 	return out, nil
+}
+
+// attachAutoscalingMetrics fills CurrentCPU, TargetCPU, CurrentMemory, and
+// TargetMemory on autoscaling_started fact rows in one read (w33/m752),
+// keeping the feed's UNION projection unchanged.
+func (s *PGStore) attachAutoscalingMetrics(ctx context.Context, rows []ServiceEventRow) error {
+	at := map[string][]int{}
+	for i, r := range rows {
+		if r.Source == EventSourceFact && ServiceEventFactType(r.FactType) == EventFactAutoscalingStarted {
+			key := factSourceKey(r.Key)
+			at[key] = append(at[key], i)
+		}
+	}
+	if len(at) == 0 {
+		return nil
+	}
+	found, err := s.Pool.Query(ctx,
+		`SELECT source_key, current_cpu, target_cpu, current_memory, target_memory
+		 FROM service_event_facts WHERE source_key = ANY($1)`,
+		slices.Collect(maps.Keys(at)))
+	if err != nil {
+		return fmt.Errorf("read autoscaling metrics: %w", err)
+	}
+	defer found.Close()
+	for found.Next() {
+		var key string
+		var currentCPU, targetCPU, currentMemory, targetMemory *int32
+		if err := found.Scan(&key, &currentCPU, &targetCPU, &currentMemory, &targetMemory); err != nil {
+			return fmt.Errorf("read autoscaling metrics: %w", err)
+		}
+		for _, i := range at[key] {
+			rows[i].CurrentCPU, rows[i].TargetCPU = currentCPU, targetCPU
+			rows[i].CurrentMemory, rows[i].TargetMemory = currentMemory, targetMemory
+		}
+	}
+	return found.Err()
 }
 
 // attachFactMessages fills the details fact rows keep beyond the feed's

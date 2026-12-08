@@ -1,18 +1,18 @@
 # w33 · m752 — Record and emit `autoscaling_started` CPU and memory utilization telemetry (`currentCPU`, `targetCPU`, `currentMemory`, `targetMemory`)
 
-**Worker:** worker33 **Goal:** carry the autoscaler's observed CPU and memory utilization percentages and configured targets from the operator's `App.Status.Autoscaling` through `service_event_facts` onto `autoscaling_started` events across REST, GraphQL, MCP, and webhook hydration. **Status:** todo
+**Worker:** worker33 **Goal:** carry the autoscaler's observed CPU and memory utilization percentages and configured targets from the operator's `App.Status.Autoscaling` through `service_event_facts` onto `autoscaling_started` events across REST, GraphQL, MCP, and webhook hydration. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Add optional `CurrentCPU`, `TargetCPU`, `CurrentMemory`, `TargetMemory` (`*int32`) to `appv1alpha1.AutoscalingStatus` (+ CRD codegen) and populate them from `autoscaleDesired` in `startAutoscalingTransition` | 1h | — |
-| [t002](t002.md) | Persist utilization fields on `service_event_facts` (Postgres migration + `Reconciler.recordAutoscalingFacts` + `PGStore` batch attach) | 1h | t001 |
-| [t003](t003.md) | Project `currentCPU`, `targetCPU`, `currentMemory`, and `targetMemory` on `autoscaling_started` across REST, GraphQL (`ServiceEventDetails`), and MCP | 45m | t002 |
-| [t004](t004.md) | Render parity | 30m | t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 45m | t004 |
-| [t007](t007.md) | Closeout | 20m | t005, t006 |
+| [t001](done/t001.md) | Add optional `CurrentCPU`, `TargetCPU`, `CurrentMemory`, `TargetMemory` (`*int32`) to `appv1alpha1.AutoscalingStatus` (+ CRD codegen) and populate them from `autoscaleDesired` in `startAutoscalingTransition` — **DONE** | 1h | — |
+| [t002](done/t002.md) | Persist utilization fields on `service_event_facts` (Postgres migration + `Reconciler.recordAutoscalingFacts` + `PGStore` batch attach) — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Project `currentCPU`, `targetCPU`, `currentMemory`, and `targetMemory` on `autoscaling_started` across REST, GraphQL (`ServiceEventDetails`), and MCP — **DONE** | 45m | t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 45m | t004 |
+| [t007](done/t007.md) | Closeout — **DONE** | 20m | t005, t006 |
 
 Total: **7 tasks, about 4h35m**.
 
@@ -26,7 +26,7 @@ Total: **7 tasks, about 4h35m**.
 ## Source + Goal linkage
 
 - **Source:** `/pm-brainstorm` audit (2026-11-23) of `lego/operator/internal/controller/autoscale.go:250-260, 392-410` and `lego/backend/internal/events/rest.go:464-466` against Render's `Autoscaling Started` OpenAPI schema, filed via `/pm them to w33`.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) and autoscaling observability ([ADR018](../../../docs/ADR018/services-lifecycle.md#L41)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) and autoscaling observability ([ADR018](../../../../docs/ADR018/services-lifecycle.md#L41)).
 - **Expected outcome:** Engineers and webhook receivers immediately see *why* a service scaled (CPU vs memory pressure and exact percentage vs target) directly from the `autoscaling_started` event payload.
 - **Why now:** The operator already computes `avgCPU`/`targetCPU` and `avgMem`/`targetMem` on every autoscaling decision and simply discards them before stamping `App.Status.Autoscaling`.
 - **Render parity task included:** Populates four Render OpenAPI fields on `autoscaling_started` across REST, GraphQL, MCP, and webhook hydration.

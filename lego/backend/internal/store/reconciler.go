@@ -3370,9 +3370,16 @@ func (r *Reconciler) recordAutoscalingFacts(ctx context.Context, appID string, t
 	}
 	from, to := transition.FromReplicas, transition.ToReplicas
 	facts := []ServiceEventFact{{
-		SourceKey: fmt.Sprintf("autoscaling:%s:%s:started", appID, transition.TransitionID),
-		AppID:     appID, Type: EventFactAutoscalingStarted, At: startedAt,
-		FromCount: &from, ToCount: &to,
+		SourceKey:     fmt.Sprintf("autoscaling:%s:%s:started", appID, transition.TransitionID),
+		AppID:         appID,
+		Type:          EventFactAutoscalingStarted,
+		At:            startedAt,
+		FromCount:     &from,
+		ToCount:       &to,
+		CurrentCPU:    transition.CurrentCPU,
+		TargetCPU:     transition.TargetCPU,
+		CurrentMemory: transition.CurrentMemory,
+		TargetMemory:  transition.TargetMemory,
 	}}
 	if transition.State == appv1alpha1.AutoscalingTransitionEnded {
 		if finishedAt, parseErr := time.Parse(time.RFC3339Nano, transition.FinishedAt); parseErr == nil {

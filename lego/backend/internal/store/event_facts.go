@@ -292,6 +292,15 @@ type ServiceEventFact struct {
 	// (w33/m590).
 	BuildID string
 	Message string
+	// CurrentCPU, TargetCPU, CurrentMemory, and TargetMemory belong to
+	// autoscaling_started (w33/m752): rounded utilization percentages and
+	// configured targets captured when a utilization-driven transition began.
+	// Persisted only on EventFactAutoscalingStarted; left NULL on all other
+	// fact types.
+	CurrentCPU    *int32
+	TargetCPU     *int32
+	CurrentMemory *int32
+	TargetMemory  *int32
 }
 
 // DefaultArtifactFetchFailedMessage is the fallback pull-failure message for
@@ -462,11 +471,17 @@ func (s *PGStore) pairInstanceExit(ctx context.Context, exit ServiceEventFact) e
 
 // insertArgs is the fact's insertServiceEventFactSQL arguments, in column order.
 func (f ServiceEventFact) insertArgs() []any {
+	var currentCPU, targetCPU, currentMemory, targetMemory *int32
+	if f.Type == EventFactAutoscalingStarted {
+		currentCPU, targetCPU = f.CurrentCPU, f.TargetCPU
+		currentMemory, targetMemory = f.CurrentMemory, f.TargetMemory
+	}
 	return []any{
 		f.SourceKey, f.AppID, f.Type, f.At, f.DeployID, f.Image,
 		f.ReasonCode, f.InstanceID, f.FromCount, f.ToCount,
 		f.BranchFrom, f.BranchTo, f.CommitID, f.CommitURL, f.Status,
 		f.ExitCode, f.RunID, f.BuildID, f.Message, f.MemoryLimit,
+		currentCPU, targetCPU, currentMemory, targetMemory,
 	}
 }
 
@@ -474,8 +489,9 @@ const insertServiceEventFactSQL = `
 INSERT INTO service_event_facts (
     source_key, app_id, fact_type, at, deploy_id, image, reason_code,
     instance_id, from_count, to_count, branch_from, branch_to, commit_id, commit_url, status,
-    exit_code, run_id, build_id, message, memory_limit
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+    exit_code, run_id, build_id, message, memory_limit,
+    current_cpu, target_cpu, current_memory, target_memory
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
 ON CONFLICT (source_key) DO NOTHING`
 
 // BuiltDeployIDs is the set of an App's deploys that actually ran a build —
@@ -958,19 +974,20 @@ const instanceExitExplainsOutageSQL = `SELECT EXISTS (
 	        AND a.at > LEAST(e.at, $4::timestamptz) AND a.at <= GREATEST(e.at, $4::timestamptz)))`
 
 // insertInstanceExitFactSQL is insertServiceEventFactSQL for an exit fact: it
-// inserts nothing when a sampled outage starting between $21 and $22, with no
+// inserts nothing when a sampled outage starting between $25 and $26, with no
 // server_available between it and the exit, already has its server_failed.
 const insertInstanceExitFactSQL = `
 INSERT INTO service_event_facts (
     source_key, app_id, fact_type, at, deploy_id, image, reason_code,
     instance_id, from_count, to_count, branch_from, branch_to, commit_id, commit_url, status,
-    exit_code, run_id, build_id, message, memory_limit
+    exit_code, run_id, build_id, message, memory_limit,
+    current_cpu, target_cpu, current_memory, target_memory
 )
-SELECT $1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9::integer, $10::integer, $11, $12, $13, $14, $15, $16::integer, $17, $18, $19, $20
+SELECT $1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9::integer, $10::integer, $11, $12, $13, $14, $15, $16::integer, $17, $18, $19, $20, $21::integer, $22::integer, $23::integer, $24::integer
 WHERE NOT EXISTS (
     SELECT 1 FROM service_event_facts o
     WHERE o.app_id = $2 AND o.fact_type = 'server_failed' AND o.reason_code = 'readiness_failed'
-      AND o.at >= $21 AND o.at <= $22
+      AND o.at >= $25 AND o.at <= $26
       AND NOT EXISTS (
           SELECT 1 FROM service_event_facts a
           WHERE a.app_id = $2 AND a.fact_type = 'server_available'
