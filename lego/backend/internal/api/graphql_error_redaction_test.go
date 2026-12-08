@@ -31,6 +31,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
 // TestSanitizeGraphQLErrors proves the GraphQL surface shares core.WriteErr's
@@ -236,7 +237,7 @@ func TestGraphQLValueErrorsNeverEchoTheModelKey(t *testing.T) {
 // the wrong field), while the redaction leaves other tool errors alone.
 func TestMCPArgumentErrorsNeverEchoTheValue(t *testing.T) {
 	const secret = "sk-ant-api03-NEVER-ECHOED"
-	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{SandboxClient: &sandbox.Client{}})
 	cs := mcpSessionAs(t, srv, "alice")
 	for name, args := range map[string]map[string]any{
 		"wrong type":  {"agentModelMonthlySpendCapUsd": secret},
@@ -257,5 +258,221 @@ func TestMCPArgumentErrorsNeverEchoTheValue(t *testing.T) {
 	}
 	if got := redactArgumentValue(`validating "arguments": validating root: validating /properties/x: pattern: "` + secret + `" does not match regular expression "^a$"`); strings.Contains(got, "NEVER") || !strings.Contains(got, "/properties/x: pattern:") {
 		t.Errorf("pattern refusal = %q", got)
+	}
+
+	// Post-schema json.Unmarshal errors (e.g. *time.Time fields and integer
+	// overflow) must also redact caller values, adjacent JSON payload bytes,
+	// and internal Go package/struct/type names (w34-routine/053).
+	const siblingSecret = "SIBLING-SECRET-XYZ"
+	for _, tc := range []struct {
+		name      string
+		tool      string
+		args      map[string]any
+		wantField string
+		forbid    []string
+	}{
+		{
+			name: "create_sandbox_snapshot secret in expiresAt",
+			tool: "create_sandbox_snapshot",
+			args: map[string]any{
+				"sandboxId": "sbx-00000000000000000000",
+				"kind":      "filesystem",
+				"expiresAt": secret,
+			},
+			wantField: "expiresAt",
+			forbid:    []string{"NEVER-ECHOED", "Go struct field", "createSnapshotArgs", "time.Time"},
+		},
+		{
+			name: "create_sandbox_snapshot short bad expiresAt with sibling secret",
+			tool: "create_sandbox_snapshot",
+			args: map[string]any{
+				"sandboxId": "sbx-00000000000000000000",
+				"name":      siblingSecret,
+				"expiresAt": "bad",
+			},
+			wantField: "expiresAt",
+			forbid:    []string{siblingSecret, `"name"`, "Go struct field", "createSnapshotArgs"},
+		},
+		{
+			name: "create_agent_automation secret in runAt",
+			tool: "create_agent_automation",
+			args: map[string]any{
+				"name": "qa-test",
+				"triggers": []any{map[string]any{
+					"type": "schedule",
+					"schedule": map[string]any{
+						"frequency": "once",
+						"timezone":  "UTC",
+						"runAt":     secret,
+					},
+				}},
+				"template": map[string]any{
+					"task":        "hi",
+					"agentConfig": map[string]any{"agent": "codex"},
+				},
+			},
+			wantField: "runAt",
+			forbid:    []string{"NEVER-ECHOED", "Go struct field", "AutomationSchedule", "createAutomationArgs"},
+		},
+		{
+			name: "create_agent_automation secret in endsAt",
+			tool: "create_agent_automation",
+			args: map[string]any{
+				"name": "qa-test",
+				"triggers": []any{map[string]any{
+					"type": "schedule",
+					"schedule": map[string]any{
+						"frequency": "day",
+						"at":        "09:00",
+						"timezone":  "UTC",
+						"endsAt":    secret,
+					},
+				}},
+				"template": map[string]any{
+					"task":        "hi",
+					"agentConfig": map[string]any{"agent": "codex"},
+				},
+			},
+			wantField: "endsAt",
+			forbid:    []string{"NEVER-ECHOED", "Go struct field", "AutomationSchedule", "createAutomationArgs"},
+		},
+		{
+			name: "update_agent_automation secret in runAt",
+			tool: "update_agent_automation",
+			args: map[string]any{
+				"automation": "aut-00000000000000000000",
+				"triggers": []any{map[string]any{
+					"type": "schedule",
+					"schedule": map[string]any{
+						"frequency": "once",
+						"timezone":  "UTC",
+						"runAt":     secret,
+					},
+				}},
+			},
+			wantField: "runAt",
+			forbid:    []string{"NEVER-ECHOED", "Go struct field", "updateAutomationArgs"},
+		},
+		{
+			name: "list_deploys integer overflow with sibling secret",
+			tool: "list_deploys",
+			args: map[string]any{
+				"serviceId": "srv-" + siblingSecret,
+				"limit":     json.Number("99999999999999999999"),
+			},
+			wantField: "limit",
+			forbid:    []string{siblingSecret, "serviceId", "99999999999999999999", "100000000000000000000", "Go struct field", "listDeploysArgs"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("CallTool(%s): %v", tc.tool, err)
+			}
+			out, _ := json.Marshal(res.Content)
+			text := string(out)
+			if !res.IsError {
+				t.Fatalf("expected IsError=true, got %s", text)
+			}
+			wantMsg := fmt.Sprintf(`invalid argument %q: invalid value`, tc.wantField)
+			if !strings.Contains(mcpText(res), wantMsg) {
+				t.Errorf("error text = %q, want %q", mcpText(res), wantMsg)
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(text, bad) {
+					t.Errorf("error leaked %q: %s", bad, text)
+				}
+			}
+		})
+	}
+}
+
+func TestRedactArgumentValueJSONUnmarshal(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "segmentio struct time field",
+			in:   `json: cannot unmarshal "\"sk_live_SECRET..." into Go struct field sandbox.createSnapshotArgs.expiresAt of type time.Time`,
+			want: `invalid argument "expiresAt": invalid value`,
+		},
+		{
+			name: "segmentio nested slice and struct",
+			in:   `json: cannot unmarshal "\"sk_live_SECRET..." into Go struct field agentsessions.createAutomationArgs[]agentsessions.AutomationTriggeragentsessions.AutomationTriggeragentsessions.AutomationSchedule.triggers.0.schedule.runAt of type time.Time`,
+			want: `invalid argument "runAt": invalid value`,
+		},
+		{
+			name: "segmentio integer overflow with adjacent bytes",
+			in:   `json: cannot unmarshal number 100000000000000000000,"serviceId... overflows into Go struct field deploys.listDeploysArgs.limit of type int`,
+			want: `invalid argument "limit": invalid value`,
+		},
+		{
+			name: "segmentio primitive slice element strips trailing index",
+			in:   `json: cannot unmarshal number 100000000000000000000... overflows into Go struct field apps.updateArgs[]int.ports.0 of type int`,
+			want: `invalid argument "ports": invalid value`,
+		},
+		{
+			name: "stdlib struct field without package",
+			in:   `json: cannot unmarshal number into Go struct field wire.agentModelMonthlySpendCapUsd of type float64`,
+			want: `invalid argument "agentModelMonthlySpendCapUsd": invalid value`,
+		},
+		{
+			name: "map key path never echoes caller key",
+			in:   `json: cannot unmarshal number 100000000000000000000 overflows into Go struct field pkg.argsmap[string]int{}.env.sk_live_SECRET of type int`,
+			want: `invalid arguments`,
+		},
+		{
+			name: "spoofed Go struct field inside caller value",
+			in:   `json: cannot unmarshal " into Go struct field fake.sk_live_SECRET of type x" into Go value of type map[string]interface {}`,
+			want: `invalid arguments`,
+		},
+		{
+			name: "empty struct field never leaks struct name",
+			in:   `json: cannot unmarshal "bad" into Go struct field pkg.MyStruct. of type int`,
+			want: `invalid arguments`,
+		},
+		{
+			name: "pre-schema unmarshaling arguments error",
+			in:   `validating "arguments": unmarshaling arguments: json: cannot unmarshal "[\"sk_live_SECRET\"]" into Go value of type map[string]interface {}`,
+			want: `invalid arguments`,
+		},
+		{
+			name: "unmarshaling quoted arguments prefix",
+			in:   `unmarshaling "arguments": json: invalid character 's' looking for beginning of value: sk_live_SECRET`,
+			want: `invalid arguments`,
+		},
+		{
+			name: "syntax error with raw prefix",
+			in:   `json: invalid character 's' looking for beginning of value: sk_live_SECRET`,
+			want: `invalid arguments`,
+		},
+		{
+			name: "unknown field with caller key",
+			in:   `json: unknown field "sk_live_SECRET" in agentConfig`,
+			want: `invalid arguments`,
+		},
+		{
+			name: "nesting depth exceeded",
+			in:   `json: exceeded maximum nesting depth of 1000`,
+			want: `invalid arguments`,
+		},
+		{
+			name: "domain error untouched",
+			in:   `SANDBOX_SNAPSHOT_INVALID: expiresAt must be an RFC 3339 time`,
+			want: `SANDBOX_SNAPSHOT_INVALID: expiresAt must be an RFC 3339 time`,
+		},
+		{
+			name: "domain error containing json substring untouched",
+			in:   `bad request: invalid json: expected object`,
+			want: `bad request: invalid json: expected object`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := redactArgumentValue(tc.in); got != tc.want {
+				t.Errorf("redactArgumentValue(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
 	}
 }

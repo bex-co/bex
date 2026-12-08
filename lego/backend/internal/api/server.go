@@ -2714,10 +2714,11 @@ func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 }
 
 // mcpArgumentRefusal rewrites the SDK's input schema refusal ("validating
-// \"arguments\": …"). A tool that shares Render's name answers Render's own
-// sentence where Render has one (renderArgumentRefusal, w5/208). Any other
-// refusal drops the argument value the SDK echoes ("type: <value> has type
-// …"), the MCP side of redactInvalidValue: the value may be a write-only
+// \"arguments\": …") and post-schema JSON unmarshal errors ("json: …"). A tool
+// that shares Render's name answers Render's own sentence where Render has one
+// (renderArgumentRefusal, w5/208). Any other refusal drops the argument value,
+// adjacent payload bytes, unknown property names, and Go struct/type names the
+// SDK echoes, the MCP side of redactInvalidValue: the value may be a write-only
 // secret (an agent environment's modelApiKey) put in the wrong field.
 // dashboardURL is BEX_DASHBOARD_URL, which a sentence naming Render's
 // dashboard names instead.
@@ -2750,17 +2751,30 @@ func mcpArgumentRefusal(dashboardURL string) mcp.Middleware {
 
 // argumentValueKeyword matches the first jsonschema keyword whose message
 // prints the instance; argumentTypeTail keeps a type refusal's expectation;
-// argumentAdditionalPropsPat strips caller-supplied unknown property names.
+// argumentAdditionalPropsPat strips caller-supplied unknown property names;
+// safeArgumentFieldName matches a plain JSON field name extracted from a Go
+// json.UnmarshalTypeError.
 var (
 	argumentValueKeyword       = regexp.MustCompile(`(?s)\b(type|enum|const|multipleOf|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern|contains): .*$`)
 	argumentTypeTail           = regexp.MustCompile(`(?s) (has type "[^"]*", want [^\n]*)$`)
 	argumentAdditionalPropsPat = regexp.MustCompile(`(?s)unexpected additional properties \[.*\]`)
+	safeArgumentFieldName      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 )
 
-// redactArgumentValue rewrites an SDK argument-validation message so it keeps
-// the path and the keyword but never the value or unknown property names; any
+// redactArgumentValue rewrites an SDK argument-validation or JSON-unmarshal
+// message so it never echoes caller values, adjacent JSON payload bytes,
+// unknown property names, or internal Go package/struct/type names; any
 // other text is returned as is.
 func redactArgumentValue(text string) string {
+	if rest, ok := strings.CutPrefix(text, `validating "arguments": unmarshaling arguments: `); ok {
+		return redactJSONUnmarshalError(rest)
+	}
+	if rest, ok := strings.CutPrefix(text, `unmarshaling "arguments": `); ok {
+		return redactJSONUnmarshalError(rest)
+	}
+	if strings.HasPrefix(text, "json: ") {
+		return redactJSONUnmarshalError(text)
+	}
 	if !strings.HasPrefix(text, `validating "arguments": `) {
 		return text
 	}
@@ -2772,6 +2786,69 @@ func redactArgumentValue(text string) string {
 		}
 		return keyword + ": the value is not allowed"
 	})
+}
+
+// redactJSONUnmarshalError rewrites a Go/SDK JSON decode error (such as
+// "json: cannot unmarshal <raw> into Go struct field <pkg.Struct.field> of
+// type <T>") into a value-free, type-free message keeping at most the leaf
+// JSON field name.
+func redactJSONUnmarshalError(text string) string {
+	if field := jsonUnmarshalFieldName(text); field != "" {
+		return fmt.Sprintf("invalid argument %q: invalid value", field)
+	}
+	return "invalid arguments"
+}
+
+func jsonUnmarshalFieldName(text string) string {
+	if !strings.HasPrefix(text, "json: cannot unmarshal ") {
+		return ""
+	}
+	const fieldMarker = " into Go struct field "
+	const typeMarker = " of type "
+	idx := strings.LastIndex(text, fieldMarker)
+	if idx < 0 {
+		return ""
+	}
+	rest := text[idx+len(fieldMarker):]
+	typeIdx := strings.LastIndex(rest, typeMarker)
+	if typeIdx <= 0 {
+		return ""
+	}
+	structField := rest[:typeIdx]
+	goType := rest[typeIdx+len(typeMarker):]
+	// Reject caller-spoofed substrings, quotes/whitespace, and map paths
+	// (segmentio/encoding/json appends caller-supplied map keys into Field
+	// alongside "map[" in Struct).
+	if strings.ContainsAny(structField, " \t\n\r\"'") ||
+		strings.Contains(structField, "map[") ||
+		strings.ContainsAny(goType, "\"\n\r") ||
+		strings.Contains(goType, " into Go ") {
+		return ""
+	}
+	parts := strings.Split(structField, ".")
+	for len(parts) > 2 && isASCIIDigits(parts[len(parts)-1]) {
+		parts = parts[:len(parts)-1]
+	}
+	if len(parts) < 2 {
+		return ""
+	}
+	field := parts[len(parts)-1]
+	if !safeArgumentFieldName.MatchString(field) {
+		return ""
+	}
+	return field
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // MCPToolsetServer returns the narrow MCP server for a named toolset, or nil
