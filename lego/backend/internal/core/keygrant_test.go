@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -52,9 +53,11 @@ var rendersTables = []struct {
 	{"Sandboxes", "Manage sandbox credentials", map[KeyLevel][]string{
 		KeyLevelWrite: {"Create, update, and delete credentials"},
 	}},
+	// Render's Deploys table shares Read and Run columns across both rows, so
+	// "Deployment information" marks View deploys under Read only while "Run
+	// deployments" owns Run (w34-routine/093: no phantom deploys:run duplicate).
 	{"Deploys", "Deployment information", map[KeyLevel][]string{
 		KeyLevelRead: {"View deploys, their status, and history"},
-		KeyLevelRun:  {"View deploys, their status, and history"},
 	}},
 	{"Deploys", "Run deployments", map[KeyLevel][]string{
 		KeyLevelRun: {"Trigger and cancel deploys", "Trigger rollbacks"},
@@ -205,15 +208,37 @@ func TestKeyPermissionCatalogMatchesRendersTables(t *testing.T) {
 	}
 }
 
-// Two shapes the picker relies on: a permission's last level is its broadest
-// (it grants every action any other level does), and every relation a level
-// names maps to the member role that holds it, so the required role a
-// disabled level shows is never a silent "viewer".
+// Three shapes the picker and validation rely on: a permission's last level is
+// its broadest (it grants every action any other level does), every level
+// within a permission has a distinct level id and strictly distinct non-empty
+// action set (w34-routine/093), and every relation a level names maps to the
+// member role that holds it, so the required role a disabled level shows is
+// never a silent "viewer".
 func TestKeyPermissionCatalogShapes(t *testing.T) {
 	for _, area := range KeyPermissionCatalog {
 		for _, p := range area.Permissions {
+			if len(p.Levels) == 0 {
+				t.Errorf("%s offers no levels", p.ID)
+				continue
+			}
 			broadest := p.Levels[len(p.Levels)-1]
+			seenLevels := map[KeyLevel]bool{}
+			seenActionSets := map[string]KeyLevel{}
 			for _, l := range p.Levels {
+				if seenLevels[l.Level] {
+					t.Errorf("%s defines level %q more than once", p.ID, l.Level)
+				}
+				seenLevels[l.Level] = true
+				if len(l.Actions) == 0 {
+					t.Errorf("%s %s grants no actions", p.ID, l.Level)
+				}
+				sorted := slices.Clone(l.Actions)
+				slices.Sort(sorted)
+				key := strings.Join(actionStrings(sorted), ",")
+				if prev, dup := seenActionSets[key]; dup {
+					t.Errorf("%s: levels %q and %q grant the exact same action set %v", p.ID, prev, l.Level, sorted)
+				}
+				seenActionSets[key] = l.Level
 				for _, a := range l.Actions {
 					if !slices.Contains(broadest.Actions, a) {
 						t.Errorf("%s: %s grants %s, which its last level %s does not", p.ID, l.Level, a, broadest.Level)
@@ -269,16 +294,48 @@ func TestValidateKeyGrant(t *testing.T) {
 	if g, err := ValidateKeyGrant(KeyGrant{All: true}); err != nil || !g.All {
 		t.Fatalf("All = %+v, %v", g, err)
 	}
-	for _, bad := range []KeyGrant{
-		{All: true, Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRead}}},
-		{Grants: []KeyGrantEntry{{Permission: "workflows", Level: KeyLevelRead}}},
-		{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRun}}},
-		{Grants: []KeyGrantEntry{{Permission: "services", Level: ""}}},
-		{Grants: []KeyGrantEntry{{Permission: "deploys", Level: KeyLevelRead}, {Permission: "deploys", Level: KeyLevelRun}}},
+	for _, tc := range []struct {
+		grant   KeyGrant
+		wantSub string
+	}{
+		{KeyGrant{All: true, Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRead}}}, "exclusive"},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "workflows", Level: KeyLevelRead}}}, "unknown permission"},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRun}}}, "offers read, read_write"},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: ""}}}, "offers read, read_write"},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "deploys", Level: KeyLevelRun}}}, `offers read, not "run"`},
+		{KeyGrant{Grants: []KeyGrantEntry{{Permission: "services", Level: KeyLevelRead}, {Permission: "services", Level: KeyLevelReadWrite}}}, "is named twice"},
 	} {
-		if _, err := ValidateKeyGrant(bad); !errors.Is(err, ErrBadRequest) {
-			t.Errorf("%+v = %v, want 400", bad, err)
+		_, err := ValidateKeyGrant(tc.grant)
+		if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), tc.wantSub) {
+			t.Errorf("%+v = %v, want 400 containing %q", tc.grant, err, tc.wantSub)
 		}
+	}
+}
+
+// Legacy persisted "deploys:run" entries (from before w34-routine/093 removed
+// the duplicate no-op level) normalize to deploys:read so existing keys keep
+// deploys.view without ever gaining deploys.run or deploys.rollback.
+func TestKeyGrantFromEntriesNormalizesLegacyDeploysRun(t *testing.T) {
+	legacy := KeyGrantFromEntries([]string{"deploys:run"})
+	if legacy.All || !slices.Equal(legacy.Entries(), []string{"deploys:read"}) {
+		t.Fatalf("legacy deploys:run = %+v (entries %v), want [deploys:read]", legacy, legacy.Entries())
+	}
+	if !legacy.Allows(KeyDeploysView) {
+		t.Error("legacy deploys:run lost deploys.view")
+	}
+	if legacy.Allows(KeyDeploysRun) || legacy.Allows(KeyDeploysRollback) {
+		t.Error("legacy deploys:run widened to deploys.run or deploys.rollback")
+	}
+	if !legacy.CoversRelation(RelCanViewActivity) || legacy.CoversRelation(RelCanOperate) {
+		t.Error("legacy deploys:run relation coverage changed")
+	}
+	dedup := KeyGrantFromEntries([]string{"deploys:read", "deploys:run"})
+	if !slices.Equal(dedup.Entries(), []string{"deploys:read"}) {
+		t.Fatalf("deploys:read + deploys:run = %v, want deduplicated [deploys:read]", dedup.Entries())
+	}
+	combined := KeyGrantFromEntries([]string{"deploys_run:run", "deploys:run"})
+	if !slices.Equal(combined.Entries(), []string{"deploys:read", "deploys_run:run"}) || combined.Grants[0].Permission != "deploys" {
+		t.Fatalf("deploys_run:run + deploys:run = %+v, want [deploys:read deploys_run:run] in catalog order", combined)
 	}
 }
 

@@ -188,7 +188,7 @@ func TestScopedKeyIsRefusedOutsideItsGrantOnEverySurface(t *testing.T) {
 func TestScopedKeyGrantComposesPermissionsAndLevels(t *testing.T) {
 	srv, grants := scopedKeyServer(t)
 	deployer := keyOf("key-deployer")
-	grants.set(deployer.Subject, grantOf("services:read", "deploys:run", "deploys_run:run"))
+	grants.set(deployer.Subject, grantOf("services:read", "deploys:read", "deploys_run:run"))
 	for _, call := range []struct{ method, path, body string }{
 		{http.MethodPost, "/v1/services/web/deploys", `{}`},
 		{http.MethodPost, "/v1/services/web/deploys/dep-x/cancel", `{}`},
@@ -309,7 +309,7 @@ func TestMintClassDeployHookAndInviteRefuseScopedKeysWithKeyNoGrant(t *testing.T
 	roKey := keyOf("key-ro")
 	grants.set(roKey.Subject, grantOf("services:read"))
 	broadScopedKey := keyOf("key-broad-scoped")
-	grants.set(broadScopedKey.Subject, grantOf("services:read_write", "deploys:run", "deploys_run:run", "workspaces:read_write"))
+	grants.set(broadScopedKey.Subject, grantOf("services:read_write", "deploys:read", "deploys_run:run", "workspaces:read_write"))
 	allKey := keyOf("key-all")
 	grants.set(allKey.Subject, core.AllKeyGrant())
 
@@ -920,4 +920,138 @@ func TestProjectMetricsRequiresProjectsViewGrant(t *testing.T) {
 	if ext["code"] != core.KeyPermissionDeniedCode {
 		t.Fatalf("projectMetrics error = %v, want %s", first, core.KeyPermissionDeniedCode)
 	}
+}
+
+// w34-routine/093: REST GET /v1/api-keys/permissions, GraphQL
+// apiKeyPermissionCatalog, and MCP list_api_key_permissions expose only "read"
+// (deploys.view) under deploys and only "run" (deploys.run, deploys.rollback)
+// under deploys_run; minting with {"permission":"deploys","level":"run"} is
+// refused with 400 on all three surfaces.
+func TestDeploysPermissionCatalogAndMintAcrossSurfaces(t *testing.T) {
+	base := &core.Base{
+		Client:    fakeClient(sampleApp("web")),
+		Namespace: "default",
+		Workspace: coretest.Workspaces{"tea-a"},
+	}
+	srv := NewServer(base, Deps{APIKeys: newFakeKeyStore()})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	person := core.Identity{Subject: "person-1", Method: core.MethodSession}
+
+	type levelView struct {
+		Level   string `json:"level"`
+		Actions []struct {
+			ID string `json:"id"`
+		} `json:"actions"`
+	}
+	type permView struct {
+		ID     string      `json:"id"`
+		Levels []levelView `json:"levels"`
+	}
+	type areaView struct {
+		ID          string     `json:"id"`
+		Permissions []permView `json:"permissions"`
+	}
+	assertDeploysArea := func(t *testing.T, surface string, areas []areaView) {
+		t.Helper()
+		for _, a := range areas {
+			if a.ID != "deploys" {
+				continue
+			}
+			if len(a.Permissions) != 2 {
+				t.Fatalf("%s deploys permissions = %+v, want 2", surface, a.Permissions)
+			}
+			dep, depRun := a.Permissions[0], a.Permissions[1]
+			if dep.ID != "deploys" || len(dep.Levels) != 1 || dep.Levels[0].Level != "read" ||
+				len(dep.Levels[0].Actions) != 1 || dep.Levels[0].Actions[0].ID != string(core.KeyDeploysView) {
+				t.Errorf("%s deploys = %+v, want single level read [deploys.view]", surface, dep)
+			}
+			if depRun.ID != "deploys_run" || len(depRun.Levels) != 1 || depRun.Levels[0].Level != "run" ||
+				len(depRun.Levels[0].Actions) != 2 ||
+				depRun.Levels[0].Actions[0].ID != string(core.KeyDeploysRun) ||
+				depRun.Levels[0].Actions[1].ID != string(core.KeyDeploysRollback) {
+				t.Errorf("%s deploys_run = %+v, want single level run [deploys.run, deploys.rollback]", surface, depRun)
+			}
+			return
+		}
+		t.Fatalf("%s catalog missing deploys area", surface)
+	}
+
+	t.Run("REST", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/permissions", nil).WithContext(core.WithIdentity(context.Background(), person))
+		rec := httptest.NewRecorder()
+		mux := srv.restHandler()
+		srv.withScopeClassREST(mux, mux).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /v1/api-keys/permissions = %d %s", rec.Code, rec.Body.String())
+		}
+		var areas []areaView
+		if err := json.Unmarshal(rec.Body.Bytes(), &areas); err != nil {
+			t.Fatalf("decode REST catalog: %v", err)
+		}
+		assertDeploysArea(t, "REST", areas)
+
+		status, body := restAs(t, srv, person, http.MethodPost, "/v1/api-keys",
+			`{"name":"bad-deploys-run","permissions":{"all":false,"grants":[{"permission":"deploys","level":"run"}]}}`)
+		if status != http.StatusBadRequest {
+			t.Fatalf("POST /v1/api-keys with deploys:run = %d %v, want 400", status, body)
+		}
+		if msg, _ := body["message"].(string); !strings.Contains(msg, `offers read, not "run"`) {
+			t.Errorf("REST 400 message = %q, want offers read, not \"run\"", msg)
+		}
+	})
+
+	t.Run("GraphQL", func(t *testing.T) {
+		out := graphqlDo(t, srv, person, `{ apiKeyPermissionCatalog { id permissions { id levels { level actions { id } } } } }`)
+		if out["errors"] != nil {
+			t.Fatalf("apiKeyPermissionCatalog errors: %v", out["errors"])
+		}
+		raw, err := json.Marshal(out["data"].(map[string]any)["apiKeyPermissionCatalog"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var areas []areaView
+		if err := json.Unmarshal(raw, &areas); err != nil {
+			t.Fatal(err)
+		}
+		assertDeploysArea(t, "GraphQL", areas)
+
+		mintOut := graphqlDo(t, srv, person, `mutation { createApiKey(name: "bad-deploys-run", permissions: {all: false, grants: [{permission: "deploys", level: "run"}]}) { id } }`)
+		errs, _ := mintOut["errors"].([]any)
+		if len(errs) == 0 {
+			t.Fatalf("GraphQL createApiKey with deploys:run succeeded: %v", mintOut)
+		}
+		msg, _ := errs[0].(map[string]any)["message"].(string)
+		if !strings.Contains(msg, `offers read, not "run"`) {
+			t.Errorf("GraphQL createApiKey error = %q, want offers read, not \"run\"", msg)
+		}
+	})
+
+	t.Run("MCP", func(t *testing.T) {
+		res := mcpCall(t, srv, person, "list_api_key_permissions", map[string]any{})
+		if res.IsError {
+			t.Fatalf("list_api_key_permissions error: %s", mcpText(res))
+		}
+		var payload struct {
+			Areas []areaView `json:"areas"`
+		}
+		if err := json.Unmarshal([]byte(mcpText(res)), &payload); err != nil {
+			t.Fatalf("decode MCP catalog: %v (raw: %s)", err, mcpText(res))
+		}
+		assertDeploysArea(t, "MCP", payload.Areas)
+
+		mintRes := mcpCall(t, srv, person, "create_api_key", map[string]any{
+			"name": "bad-deploys-run",
+			"permissions": map[string]any{
+				"all":    false,
+				"grants": []map[string]any{{"permission": "deploys", "level": "run"}},
+			},
+		})
+		if !mintRes.IsError || !strings.Contains(mcpText(mintRes), `offers read, not "run"`) {
+			t.Fatalf("MCP create_api_key with deploys:run = isError=%v text=%q, want error containing offers read, not \"run\"", mintRes.IsError, mcpText(mintRes))
+		}
+	})
 }

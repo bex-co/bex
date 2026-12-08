@@ -181,6 +181,7 @@ func TestMintRefusesAMalformedGrant(t *testing.T) {
 	svc, keys, _ := scopedService(roleChecker{"dev": "developer"})
 	for _, g := range []core.KeyGrant{
 		{Grants: []core.KeyGrantEntry{{Permission: "workflows", Level: core.KeyLevelRead}}},
+		{Grants: []core.KeyGrantEntry{{Permission: "deploys", Level: core.KeyLevelRun}}},
 		{Grants: []core.KeyGrantEntry{{Permission: "deploys_run", Level: core.KeyLevelRead}}},
 		{Grants: []core.KeyGrantEntry{{Permission: "services", Level: core.KeyLevelWrite}}},
 		{Grants: []core.KeyGrantEntry{{Permission: "services", Level: core.KeyLevelRead}, {Permission: "services", Level: core.KeyLevelReadWrite}}},
@@ -268,6 +269,9 @@ func TestEditNarrowsAndWidensWithinTheCreatorsRole(t *testing.T) {
 	if _, err := svc.UpdateAPIKeyPermissions(asPerson("dev"), "", key.ID, core.KeyGrant{Grants: []core.KeyGrantEntry{{Permission: "nope", Level: core.KeyLevelRead}}}); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("unknown permission = %v, want 400", err)
 	}
+	if _, err := svc.UpdateAPIKeyPermissions(asPerson("dev"), "", key.ID, core.KeyGrant{Grants: []core.KeyGrantEntry{{Permission: "deploys", Level: core.KeyLevelRun}}}); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("deploys:run edit = %v, want 400", err)
+	}
 	// An unknown key is no one's own: a Developer is refused it as they are
 	// any key but their own, so the answer does not tell them it is missing.
 	if _, err := svc.UpdateAPIKeyPermissions(asPerson("dev"), "", "key-nope", *grantEntries()); !errors.Is(err, core.ErrForbidden) {
@@ -327,5 +331,27 @@ func TestCatalogMarksWhatTheCallersRoleMayGrant(t *testing.T) {
 	}
 	if lv := level("dev", "services_env", core.KeyLevelWrite); !lv.Grantable || lv.Actions[0].Name != "Set environment variable and secret file values" {
 		t.Errorf("Developer's env-var Write = %+v", lv)
+	}
+	// w34-routine/093: deploys offers only Read (deploys.view) and deploys_run
+	// offers only Run (deploys.run + deploys.rollback).
+	areas, err := svc.PermissionCatalog(asPerson("dev"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deploysArea *PermissionArea
+	for i := range areas {
+		if areas[i].ID == "deploys" {
+			deploysArea = &areas[i]
+			break
+		}
+	}
+	if deploysArea == nil || len(deploysArea.Permissions) != 2 {
+		t.Fatalf("deploys area = %+v, want 2 permissions (deploys, deploys_run)", deploysArea)
+	}
+	if got := deploysArea.Permissions[0]; got.ID != "deploys" || len(got.Levels) != 1 || got.Levels[0].Level != core.KeyLevelRead {
+		t.Errorf("deploys permission = %+v, want single level read", got)
+	}
+	if got := deploysArea.Permissions[1]; got.ID != "deploys_run" || len(got.Levels) != 1 || got.Levels[0].Level != core.KeyLevelRun {
+		t.Errorf("deploys_run permission = %+v, want single level run", got)
 	}
 }

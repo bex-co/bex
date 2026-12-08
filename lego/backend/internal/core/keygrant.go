@@ -306,7 +306,6 @@ var KeyPermissionCatalog = []KeyArea{
 	{ID: "deploys", Name: "Deploys", Permissions: []KeyPermission{
 		{ID: "deploys", Name: "Deployment information", Levels: []KeyPermissionLevel{
 			lvl(KeyLevelRead, rels(RelCanViewActivity), KeyDeploysView),
-			lvl(KeyLevelRun, rels(RelCanViewActivity), KeyDeploysView),
 		}},
 		{ID: "deploys_run", Name: "Run deployments", Levels: []KeyPermissionLevel{
 			lvl(KeyLevelRun, rels(RelCanOperate), KeyDeploysRun, KeyDeploysRollback),
@@ -596,18 +595,39 @@ func (g KeyGrant) Entries() []string {
 	return out
 }
 
+// legacyKeyGrantAliases maps retired catalog entries that previously granted
+// the exact same action set as a surviving level, so persisted keys keep their
+// exact prior access and render cleanly while ValidateKeyGrant refuses new
+// grants naming the retired level (w34-routine/093).
+var legacyKeyGrantAliases = map[string]KeyGrantEntry{
+	"deploys:run": {Permission: "deploys", Level: KeyLevelRead},
+}
+
 // KeyGrantFromEntries reads a stored, scoped grant, in catalog order (a
 // stored All is NULL, which its reader maps to AllKeyGrant). A stored entry
-// the catalog no longer offers grants nothing (fail closed) and is logged.
+// the catalog no longer offers grants nothing (fail closed) and is logged,
+// except for retired aliases in legacyKeyGrantAliases whose surviving level
+// grants the exact same action set.
 func KeyGrantFromEntries(entries []string) KeyGrant {
 	g := KeyGrant{Grants: make([]KeyGrantEntry, 0, len(entries))}
+	seen := make(map[KeyGrantEntry]bool, len(entries))
 	for _, s := range entries {
-		permission, level, _ := strings.Cut(s, ":")
-		if _, ok := LookupKeyPermissionLevel(permission, KeyLevel(level)); !ok {
+		var entry KeyGrantEntry
+		if alias, ok := legacyKeyGrantAliases[s]; ok {
+			entry = alias
+		} else {
+			permission, level, _ := strings.Cut(s, ":")
+			entry = KeyGrantEntry{Permission: permission, Level: KeyLevel(level)}
+		}
+		if _, ok := LookupKeyPermissionLevel(entry.Permission, entry.Level); !ok {
 			log.Printf("core: API key grant entry %q is not in the catalog; it grants nothing", s)
 			continue
 		}
-		g.Grants = append(g.Grants, KeyGrantEntry{Permission: permission, Level: KeyLevel(level)})
+		if seen[entry] {
+			continue
+		}
+		seen[entry] = true
+		g.Grants = append(g.Grants, entry)
 	}
 	return g.ordered()
 }
