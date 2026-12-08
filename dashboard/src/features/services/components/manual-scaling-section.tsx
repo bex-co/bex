@@ -55,6 +55,7 @@ export function ManualScalingSection({
   // idiom as the autoscaling card), so an external replica change — another
   // tab, REST, the autoscaler — shows through while the form is pristine.
   const [draft, setDraft] = useState<number | null>(null);
+  const [numberPending, setNumberPending] = useState(false);
 
   const value = draft ?? replicas;
   const dirty = draft != null && draft !== replicas;
@@ -97,11 +98,14 @@ export function ManualScalingSection({
             // plan will refuse.
             disabled={busy || isFree || createDenied}
             onChange={setDraft}
+            onPendingChange={setNumberPending}
           />
           <PermissionTooltip reason={createReason}>
             <Button
               size="sm"
-              disabled={!dirty || busy || createDenied}
+              disabled={
+                !(dirty || numberPending) || busy || isFree || createDenied
+              }
               onClick={() => void handleSave()}
             >
               {busy ? (

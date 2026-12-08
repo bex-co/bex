@@ -345,6 +345,7 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
         "100",
       );
       fireEvent.change(maximum, { target: { value: "100" } });
+      fireEvent.blur(maximum);
       fireEvent.click(
         screen.getByRole("switch", { name: "Target CPU Utilization" }),
       );
@@ -532,11 +533,11 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
     const save = screen.getByRole("button", { name: "Save Changes" });
     expect(save).toBeDisabled();
 
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Instances" }), {
-      target: { value: "5" },
-    });
+    const input = screen.getByRole("spinbutton", { name: "Instances" });
+    fireEvent.change(input, { target: { value: "5" } });
     expect(save).toBeEnabled();
 
+    fireEvent.blur(input);
     fireEvent.click(save);
     await waitFor(() => expect(scaleService).toHaveBeenCalledWith("app", 5));
   });
@@ -548,6 +549,7 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
 
     const input = screen.getByRole("spinbutton", { name: "Instances" });
     fireEvent.change(input, { target: { value: "5" } });
+    fireEvent.blur(input);
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() => expect(scaleService).toHaveBeenCalledWith("app", 5));
@@ -561,8 +563,12 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
 
     const input = screen.getByRole("spinbutton", { name: "Instances" });
     fireEvent.change(input, { target: { value: "250" } });
+    expect(input).toHaveValue(250);
+    fireEvent.blur(input);
     expect(input).toHaveValue(100);
     fireEvent.change(input, { target: { value: "0" } });
+    expect(input).toHaveValue(0);
+    fireEvent.keyDown(input, { key: "Enter" });
     expect(input).toHaveValue(1);
   });
 

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { AutoscalingSection } from "../autoscaling-section";
 import type { UseAutoscalingResult } from "@/features/services/hooks/use-autoscaling";
 
@@ -431,12 +432,94 @@ describe("AutoscalingSection's confirmations (w4/m696)", () => {
     fireEvent.change(screen.getByLabelText("Maximum instances"), {
       target: { value: "5" },
     });
+    fireEvent.blur(screen.getByLabelText("Maximum instances"));
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     expect(as.save).toHaveBeenCalledWith({
       minInstances: 1,
       maxInstances: 5,
       targetCPUPercent: null,
       targetMemoryPercent: 80,
+    });
+  });
+
+  it("enters a multi-digit maximum and saves it with one click", async () => {
+    const user = userEvent.setup();
+    const as = running({ minInstances: 3, maxInstances: 6 });
+    render(<AutoscalingSection autoscaling={as} plan="starter" />);
+
+    const max = screen.getByRole("spinbutton", { name: "Maximum instances" });
+    await user.clear(max);
+    expect(max).toHaveValue(null);
+    await user.keyboard("1");
+    expect(max).toHaveValue(1);
+    await user.keyboard("0");
+    expect(max).toHaveValue(10);
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save).toBeEnabled();
+    await user.click(save);
+
+    expect(as.save).toHaveBeenCalledWith(
+      expect.objectContaining({ minInstances: 3, maxInstances: 10 }),
+    );
+  });
+
+  it("replaces a text draft when the range slider moves", async () => {
+    const user = userEvent.setup();
+    const as = running({ minInstances: 3, maxInstances: 6 });
+    render(<AutoscalingSection autoscaling={as} plan="starter" />);
+
+    const min = screen.getByRole("spinbutton", { name: "Minimum instances" });
+    const max = screen.getByRole("spinbutton", { name: "Maximum instances" });
+    await user.clear(max);
+    await user.keyboard("10");
+    const lowerThumb = screen.getByRole("slider", { name: "Minimum" });
+    fireEvent.keyDown(lowerThumb, { key: "ArrowRight" });
+    expect(min).toHaveValue(4);
+    expect(max).toHaveValue(6);
+  });
+
+  it("commits utilization on Enter and clamps drafts at the field bounds", async () => {
+    const user = userEvent.setup();
+    const as = running({
+      minInstances: 3,
+      maxInstances: 6,
+      targetCPUPercent: 60,
+      targetMemoryPercent: 60,
+    });
+    render(<AutoscalingSection autoscaling={as} plan="starter" />);
+
+    const cpu = screen.getByRole("spinbutton", {
+      name: "Target CPU Utilization",
+    });
+    const memory = screen.getByRole("spinbutton", {
+      name: "Target Memory Utilization",
+    });
+    const max = screen.getByRole("spinbutton", { name: "Maximum instances" });
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    await user.clear(cpu);
+    await user.keyboard("80");
+    expect(cpu).toHaveValue(80);
+    expect(
+      screen.getByRole("slider", { name: "Target CPU Utilization" }),
+    ).toHaveAttribute("aria-valuenow", "60");
+    await user.keyboard("{Enter}");
+    expect(as.save).not.toHaveBeenCalled();
+
+    await user.clear(memory);
+    await user.keyboard("999");
+    expect(memory).toHaveValue(999);
+    await user.clear(max);
+    expect(memory).toHaveValue(90);
+    expect(max).toHaveValue(null);
+    await user.tab();
+    expect(max).toHaveValue(3);
+    await user.click(save);
+
+    expect(as.save).toHaveBeenCalledWith({
+      minInstances: 3,
+      maxInstances: 3,
+      targetCPUPercent: 80,
+      targetMemoryPercent: 90,
     });
   });
 
@@ -469,6 +552,7 @@ describe("AutoscalingSection's confirmations (w4/m696)", () => {
     fireEvent.change(screen.getByLabelText("Maximum instances"), {
       target: { value: "5" },
     });
+    fireEvent.blur(screen.getByLabelText("Maximum instances"));
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();

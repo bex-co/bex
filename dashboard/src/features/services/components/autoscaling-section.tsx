@@ -1,4 +1,9 @@
-import { useState } from "react";
+import {
+  useEffect,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from "react";
 import { TriangleAlert } from "lucide-react";
 import {
   Alert,
@@ -65,6 +70,65 @@ function targetPercent(target: number | null, disabled: number | null) {
   );
 }
 
+function useScalingNumberInput({
+  value,
+  min,
+  max,
+  disabled,
+  onChange,
+  onPendingChange,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+  onPendingChange: (pending: boolean) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (disabled && draft !== null) setDraft(null);
+
+  const next =
+    draft === null ? value : clamp(Math.trunc(Number(draft)) || min, min, max);
+  const pending = !disabled && next !== value;
+
+  // A mouse click must be able to reach Save while the input is focused.
+  // The ensuing blur commits the number before the button's click runs.
+  useEffect(() => {
+    if (!pending) return;
+    onPendingChange(true);
+    return () => onPendingChange(false);
+  }, [pending, onPendingChange]);
+
+  function clear() {
+    setDraft(null);
+  }
+
+  function commit() {
+    clear();
+    if (pending) onChange(next);
+  }
+
+  return {
+    clear,
+    inputProps: {
+      min,
+      max,
+      disabled,
+      value: draft ?? value,
+      onChange: (event: ChangeEvent<HTMLInputElement>) =>
+        setDraft(event.currentTarget.value),
+      onBlur: commit,
+      onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit();
+        }
+      },
+    },
+  };
+}
+
 // A slider + numeric input pair sharing the same value. Exported for the
 // Manual Scaling card, which uses the same control for its instance count
 // (w7/m43).
@@ -76,6 +140,7 @@ export function SliderInput({
   max,
   disabled,
   onChange,
+  onPendingChange,
 }: {
   id: string;
   label: string;
@@ -84,7 +149,16 @@ export function SliderInput({
   max: number;
   disabled: boolean;
   onChange: (v: number) => void;
+  onPendingChange: (pending: boolean) => void;
 }) {
+  const input = useScalingNumberInput({
+    value,
+    min,
+    max,
+    disabled,
+    onChange,
+    onPendingChange,
+  });
   // A single-point range (min === max — the free plan's 1-instance cap) has no
   // span to drag, and the track fill computes (value - min) / (max - min):
   // 0/0 -> NaN -> `calc(NaN% + 0px)`. Browsers drop that declaration silently;
@@ -105,7 +179,10 @@ export function SliderInput({
             step={1}
             value={[value]}
             disabled={disabled}
-            onValueChange={([v]) => onChange(clamp(v, min, max))}
+            onValueChange={([v]) => {
+              input.clear();
+              onChange(clamp(v, min, max));
+            }}
             className="flex-1"
           />
           <span className="w-6 shrink-0 text-xs text-muted-foreground">
@@ -117,14 +194,7 @@ export function SliderInput({
         id={id}
         aria-label={label}
         type="number"
-        min={min}
-        max={max}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => {
-          const n = parseInt(e.target.value, 10);
-          if (!isNaN(n)) onChange(clamp(n, min, max));
-        }}
+        {...input.inputProps}
         className="h-8 w-16 text-center"
       />
     </div>
@@ -138,35 +208,40 @@ function RangeSliderInput({
   max,
   valueMin,
   valueMax,
-  absMin,
-  absMax,
   disabled,
-  onChangeMin,
-  onChangeMax,
+  onChange,
+  onPendingChange,
 }: {
   min: number;
   max: number;
   valueMin: number;
   valueMax: number;
-  absMin: number;
-  absMax: number;
   disabled: boolean;
-  onChangeMin: (v: number) => void;
-  onChangeMax: (v: number) => void;
+  onChange: (min: number, max: number) => void;
+  onPendingChange: (pending: boolean) => void;
 }) {
   const { t } = useTranslations();
+  const minInput = useScalingNumberInput({
+    value: valueMin,
+    min,
+    max: valueMax,
+    disabled,
+    onChange: (next) => onChange(next, valueMax),
+    onPendingChange,
+  });
+  const maxInput = useScalingNumberInput({
+    value: valueMax,
+    min: valueMin,
+    max,
+    disabled,
+    onChange: (next) => onChange(valueMin, next),
+    onPendingChange,
+  });
   return (
     <div className="flex items-center gap-3">
       <Input
         type="number"
-        min={absMin}
-        max={valueMax}
-        value={valueMin}
-        disabled={disabled}
-        onChange={(e) => {
-          const n = parseInt(e.target.value, 10);
-          if (!isNaN(n)) onChangeMin(clamp(n, absMin, valueMax));
-        }}
+        {...minInput.inputProps}
         className="h-8 w-16 text-center"
         aria-label={t("services.autoscaleMinInstances")}
       />
@@ -176,22 +251,16 @@ function RangeSliderInput({
         step={1}
         value={[valueMin, valueMax]}
         disabled={disabled}
-        onValueChange={(vals) => {
-          onChangeMin(vals[0]);
-          onChangeMax(vals[1]);
+        onValueChange={([nextMin, nextMax]) => {
+          minInput.clear();
+          maxInput.clear();
+          onChange(nextMin, nextMax);
         }}
         className="flex-1"
       />
       <Input
         type="number"
-        min={valueMin}
-        max={absMax}
-        value={valueMax}
-        disabled={disabled}
-        onChange={(e) => {
-          const n = parseInt(e.target.value, 10);
-          if (!isNaN(n)) onChangeMax(clamp(n, valueMin, absMax));
-        }}
+        {...maxInput.inputProps}
         className="h-8 w-16 text-center"
         aria-label={t("services.autoscaleMaxInstances")}
       />
@@ -235,6 +304,7 @@ export function AutoscalingSection({
   // null = no local edits; fall through to server state. The form shows only
   // while autoscaling is on, so a draft only ever edits a running policy.
   const [draft, setDraft] = useState<FormState | null>(null);
+  const [numberPending, setNumberPending] = useState(false);
   const [minMaxError, setMinMaxError] = useState(false);
   // As on Render, the switch saves nothing by itself: turning autoscaling on
   // confirms the billing first, and turning it off — from the switch or by
@@ -306,6 +376,7 @@ export function AutoscalingSection({
     (Object.keys(draft) as (keyof FormState)[]).some(
       (k) => draft[k] !== serverForm[k],
     );
+  const hasEdits = dirty || numberPending;
 
   function patch(partial: Partial<FormState>) {
     setDraft({ ...form, ...partial });
@@ -370,7 +441,7 @@ export function AutoscalingSection({
   }
 
   async function handleSave() {
-    if (createDenied) return;
+    if (createDenied || !dirty) return;
     if (form.minInstances > form.maxInstances) {
       setMinMaxError(true);
       return;
@@ -498,23 +569,13 @@ export function AutoscalingSection({
               <RangeSliderInput
                 min={INSTANCE_MIN}
                 max={INSTANCE_MAX}
-                absMin={INSTANCE_MIN}
-                absMax={INSTANCE_MAX}
                 valueMin={form.minInstances}
                 valueMax={form.maxInstances}
                 disabled={inert}
-                onChangeMin={(v) =>
-                  patch({
-                    minInstances: v,
-                    maxInstances: Math.max(v, form.maxInstances),
-                  })
+                onChange={(minInstances, maxInstances) =>
+                  patch({ minInstances, maxInstances })
                 }
-                onChangeMax={(v) =>
-                  patch({
-                    maxInstances: v,
-                    minInstances: Math.min(v, form.minInstances),
-                  })
-                }
+                onPendingChange={setNumberPending}
               />
             </div>
 
@@ -547,6 +608,7 @@ export function AutoscalingSection({
                     max={UTIL_MAX}
                     disabled={inert}
                     onChange={(v) => patch({ targetCPUPercent: v })}
+                    onPendingChange={setNumberPending}
                   />
                   <span className="text-sm text-muted-foreground">%</span>
                 </div>
@@ -582,6 +644,7 @@ export function AutoscalingSection({
                     max={UTIL_MAX}
                     disabled={inert}
                     onChange={(v) => patch({ targetMemoryPercent: v })}
+                    onPendingChange={setNumberPending}
                   />
                   <span className="text-sm text-muted-foreground">%</span>
                 </div>
@@ -597,7 +660,7 @@ export function AutoscalingSection({
             <div className="flex gap-2">
               {/* Render's Cancel shows once a value changes, and Save
                   Changes waits for one. */}
-              {dirty && (
+              {hasEdits && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -610,7 +673,7 @@ export function AutoscalingSection({
               <PermissionTooltip reason={createReason}>
                 <Button
                   size="sm"
-                  disabled={inert || !dirty}
+                  disabled={inert || !hasEdits}
                   onClick={handleSave}
                 >
                   {t("services.scalingSaveChanges")}

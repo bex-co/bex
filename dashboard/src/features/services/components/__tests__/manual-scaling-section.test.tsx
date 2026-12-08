@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ManualScalingSection } from "@/features/services/components/manual-scaling-section";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
@@ -48,9 +48,14 @@ describe("ManualScalingSection role gating (w9/m619)", () => {
 
     const count = screen.getByRole("spinbutton", { name: "Instances" });
     expect(count).toBeEnabled();
-    fireEvent.change(count, { target: { value: "4" } });
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
-    expect(scaleService).toHaveBeenCalledWith("web", 4);
+    await user.clear(count);
+    expect(count).toHaveValue(null);
+    await user.keyboard("80");
+    expect(count).toHaveValue(80);
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save).toBeEnabled();
+    await user.click(save);
+    expect(scaleService).toHaveBeenCalledWith("web", 80);
     expect(screen.queryByText(CREATE_REASON)).toBeNull();
   });
 });
