@@ -5560,8 +5560,14 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 	}
 	// Judge the plan the sync leaves the store on, as the plan does — never
 	// the create default a plan-less file carries (blueprintKeyValueGatePlan).
-	if err := keyvalue.ErrPausedPlan(blueprintKeyValueGatePlan(kv, current), current); err != nil {
-		return StackKeyValueView{}, err
+	// A create has no current plan to downgrade from, so the paused refusal
+	// runs here; an update judges the downgrade first — as the plan, the
+	// patch plan change, and the API do (w5/m856) — with the paused refusal
+	// alongside the spec change below.
+	if existing == nil {
+		if err := keyvalue.ErrPausedPlan(blueprintKeyValueGatePlan(kv, current), current); err != nil {
+			return StackKeyValueView{}, err
+		}
 	}
 	if existing != nil {
 		specChanged := blueprintKeyValueSpecChanged(existing.Spec, kv.spec, kv.fields)
@@ -5581,6 +5587,12 @@ func (s *Service) applyKeyValue(ctx context.Context, kv parsedKeyValue, assignme
 				return StackKeyValueView{}, err
 			}
 			if err := keyvalue.ErrPlanDowngrade(next.Plan, existing.Spec.Plan); err != nil {
+				return StackKeyValueView{}, err
+			}
+			// A plan change onto a paused tier is refused after the
+			// downgrade, as the plan and the API judge it (w5/m856): the
+			// paused refusal's advice is to choose a smaller plan.
+			if err := keyvalue.ErrPausedPlan(blueprintKeyValueGatePlan(kv, current), current); err != nil {
 				return StackKeyValueView{}, err
 			}
 			if err := settleBlueprintKeyValue(existing, &next, kv.fields); err != nil {

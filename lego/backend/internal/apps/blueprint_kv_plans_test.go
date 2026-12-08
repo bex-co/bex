@@ -452,6 +452,50 @@ func TestBlueprintKeyValuePaidToFreeDowngradeNeverReadsFreeSlotLimit(t *testing.
 	}
 }
 
+// Refusal precedence on a downgrade onto a paused tier (w5/m856 follow-up):
+// a Blueprint move that is both a plan downgrade and a move onto a paused
+// tier reports KEY_VALUE_PLAN_DOWNGRADE_UNSUPPORTED on every path — the
+// direct API (setPlan and updateKeyValue judge the downgrade first, before
+// the paused refusal whose advice is to choose a smaller plan), the plan,
+// and validate. applyKeyValue judged the paused tier first, so a sync whose
+// live store sat on a larger paused plan the plan gate did not judge (a
+// grandfathered 50g, or a direct-API upgrade between the sync's plan and its
+// apply, which re-reads the workspace) answered INSTANCE_TYPE_UNAVAILABLE
+// where the approved plan answered the downgrade.
+func TestBlueprintKeyValueDowngradeBeatsPausedOnApply(t *testing.T) {
+	if !tiers.Valkey.Paused("pro_ultra") || !tiers.Valkey.Paused("50g") {
+		t.Skip("paused-tier catalog changed")
+	}
+	svc, cl := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
+	ctx := paidGateContext()
+	if err := cl.Create(ctx, &appv1alpha1.KeyValue{
+		ObjectMeta: metav1.ObjectMeta{Name: "red-flagship", Namespace: "default", Labels: core.TenantLabels("tea-a")},
+		Spec:       appv1alpha1.KeyValueSpec{Name: "flagship-kv", Plan: "50g"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := keyValuesBlueprint("flagship-kv", "pro ultra")
+	assertValidateCodeAcrossSurfaces(t, svc, ctx, manifest, keyvalue.PlanDowngradeUnsupportedCode, "services[0].plan")
+
+	// The apply-side oracle on the identical judgment: applyKeyValue is the
+	// verb deployParsedStack runs per store on a freshly read workspace, so
+	// it can observe a live plan the plan gate never judged.
+	st, _, err := compileStack(DeployRequest{Manifest: manifest})
+	if err != nil {
+		t.Fatalf("compileStack: %v", err)
+	}
+	var live appv1alpha1.KeyValueList
+	if err := cl.List(ctx, &live); err != nil {
+		t.Fatal(err)
+	}
+	_, applyErr := svc.applyKeyValue(ctx, st.keyValues[0], core.EnvironmentAssignment{}, live.Items)
+	var coded *core.CodedError
+	if !errors.As(applyErr, &coded) || coded.Code != keyvalue.PlanDowngradeUnsupportedCode {
+		t.Fatalf("applyKeyValue = %v, want %s", applyErr, keyvalue.PlanDowngradeUnsupportedCode)
+	}
+}
+
 func assertValidateCodeAcrossSurfaces(t *testing.T, svc *Service, ctx context.Context, manifest, wantCode, wantPath string) {
 	t.Helper()
 	// Service
