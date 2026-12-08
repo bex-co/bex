@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -110,10 +111,68 @@ func (t *AutomationTemplate) UnmarshalJSON(data []byte) error {
 	dec.DisallowUnknownFields()
 	var out plain
 	if err := dec.Decode(&out); err != nil {
-		return automationInvalid("template", "the template is not a valid session template: "+err.Error())
+		return automationDecodeError("template", nil, err)
 	}
 	*t = AutomationTemplate(out)
 	return nil
+}
+
+// automationDecodeError maps an encoding/json or time.Parse decode failure for
+// an AgentAutomationInput onto a client-safe AGENT_AUTOMATION_INVALID 400,
+// naming the offending field without echoing caller-supplied values, raw
+// *time.ParseError text, or Go struct/type names (w34-routine/054).
+func automationDecodeError(field string, data []byte, err error) error {
+	if coded := new(core.CodedError); errors.As(err, &coded) {
+		return err
+	}
+	var parseErr *time.ParseError
+	if errors.As(err, &parseErr) {
+		return invalidAutomationTimestampError(data)
+	}
+	if errors.Is(err, io.EOF) {
+		return automationInvalid(field, "invalid JSON request body")
+	}
+	return automationInvalid(field, core.SafeJSONDecodeError(err).Error())
+}
+
+// invalidAutomationTimestampError pinpoints runAt or endsAt inside an
+// automation input body when time.Time JSON decoding failed, returning the
+// same non-echoing RFC3339 message shape as core.ParseTime.
+func invalidAutomationTimestampError(data []byte) error {
+	var raw struct {
+		Triggers []struct {
+			Schedule *struct {
+				RunAt  json.RawMessage `json:"runAt"`
+				EndsAt json.RawMessage `json:"endsAt"`
+			} `json:"schedule"`
+		} `json:"triggers"`
+	}
+	if json.Unmarshal(data, &raw) == nil {
+		for _, tr := range raw.Triggers {
+			if tr.Schedule == nil {
+				continue
+			}
+			for _, f := range []struct {
+				name string
+				raw  json.RawMessage
+			}{
+				{"runAt", tr.Schedule.RunAt},
+				{"endsAt", tr.Schedule.EndsAt},
+			} {
+				if len(f.raw) == 0 || bytes.Equal(bytes.TrimSpace(f.raw), []byte("null")) {
+					continue
+				}
+				var s string
+				if err := json.Unmarshal(f.raw, &s); err != nil {
+					return automationInvalid(f.name, f.name+" must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)")
+				}
+				if _, err := time.Parse(time.RFC3339, s); err != nil {
+					return automationInvalid(f.name, f.name+" must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)")
+				}
+			}
+		}
+	}
+	return automationInvalid("body", "timestamp must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)")
 }
 
 // AutomationNotifications is how an automation tells its creator about runs

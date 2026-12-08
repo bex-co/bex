@@ -303,7 +303,7 @@ func automationInputArg(raw any) (AgentAutomationInput, error) {
 		return in, automationInvalid("input", "the input is not valid JSON")
 	}
 	if err := json.Unmarshal(data, &in); err != nil {
-		return in, err
+		return in, automationDecodeError("input", data, err)
 	}
 	return in, nil
 }

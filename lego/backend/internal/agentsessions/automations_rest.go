@@ -42,11 +42,7 @@ func (s *Service) registerAutomationREST(mux *http.ServeMux) {
 		decoder := json.NewDecoder(bytes.NewReader(data))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&in); err != nil {
-			// A template that defines no such field already carries the named 400.
-			if coded := new(core.CodedError); errors.As(err, &coded) {
-				return in, err
-			}
-			return in, automationInvalid("body", "the request body is not a valid automation: "+err.Error())
+			return in, automationDecodeError("body", data, err)
 		}
 		if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 			return in, automationInvalid("body", "the request body must contain exactly one JSON value")

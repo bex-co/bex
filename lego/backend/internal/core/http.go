@@ -70,7 +70,7 @@ func decodeJSON(ctx context.Context, reader io.Reader, dst any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(dst); err != nil {
-		return safeJSONDecodeError(err)
+		return SafeJSONDecodeError(err)
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
@@ -206,13 +206,13 @@ func buildJSONFieldTypes(target reflect.Type) jsonFields {
 
 // UnmarshalJSON applies the same context-selected strictness to nested raw JSON
 // fragments decoded after the top-level request body. Failure errors are the
-// safe, field-naming ones safeJSONDecodeError produces in both modes, so a
+// safe, field-naming ones SafeJSONDecodeError produces in both modes, so a
 // caller wrapping the error for the client never leaks encoding/json's raw
 // Go-typed message (w4/369).
 func UnmarshalJSON(ctx context.Context, data []byte, dst any) error {
 	if !strictJSONDecoding(ctx) {
 		if err := json.Unmarshal(data, dst); err != nil {
-			return safeJSONDecodeError(err)
+			return SafeJSONDecodeError(err)
 		}
 		return nil
 	}
@@ -226,7 +226,10 @@ type JSONFieldError struct{ Message string }
 
 func (e *JSONFieldError) Error() string { return e.Message }
 
-func safeJSONDecodeError(err error) error {
+// SafeJSONDecodeError maps an encoding/json decode error to a client-safe
+// message naming at most a safe JSON field, never echoing caller-supplied
+// values, Go struct/type names, or raw *time.ParseError text.
+func SafeJSONDecodeError(err error) error {
 	if errors.Is(err, io.EOF) {
 		return io.EOF
 	}

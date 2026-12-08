@@ -67,6 +67,46 @@ func TestQueryTime(t *testing.T) {
 	}
 }
 
+func TestParseTimeWindow(t *testing.T) {
+	startWant := time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC)
+	endWant := time.Date(2026, 7, 15, 11, 0, 0, 0, time.UTC)
+	since, end, err := ParseTimeWindow(startWant.Format(time.RFC3339), endWant.Format(time.RFC3339))
+	if err != nil || !since.Equal(startWant) || !end.Equal(endWant) {
+		t.Fatalf("ParseTimeWindow valid = (%v, %v, %v)", since, end, err)
+	}
+	since, end, err = ParseTimeWindow("", "")
+	if err != nil || !since.IsZero() || !end.IsZero() {
+		t.Fatalf("ParseTimeWindow empty = (%v, %v, %v)", since, end, err)
+	}
+
+	const sentinel = "FAKE-SECRET-DO-NOT-ECHO-999"
+	for _, tc := range []struct {
+		name  string
+		start string
+		end   string
+		field string
+	}{
+		{"malformed startTime", sentinel, "", "startTime"},
+		{"malformed endTime", startWant.Format(time.RFC3339), sentinel, "endTime"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := ParseTimeWindow(tc.start, tc.end)
+			if !errors.Is(err, ErrBadRequest) {
+				t.Fatalf("err = %v, want ErrBadRequest", err)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.field) || !strings.Contains(msg, "RFC3339") {
+				t.Errorf("error %q should name %q and RFC3339", msg, tc.field)
+			}
+			for _, forbid := range []string{sentinel, "parsing time", "2006-01-02"} {
+				if strings.Contains(msg, forbid) {
+					t.Errorf("error %q leaked %q", msg, forbid)
+				}
+			}
+		})
+	}
+}
+
 func TestQueryRangeValidationDoesNotDependOnWindowCap(t *testing.T) {
 	now := time.Date(2026, 9, 7, 6, 0, 0, 0, time.UTC)
 	for _, maxHours := range []int{0, 1} {

@@ -673,3 +673,205 @@ func TestAutomationResumeAndTakeOverVersionAcrossSurfaces(t *testing.T) {
 		t.Fatalf("GraphQL take-over = %v (%s)", data, code)
 	}
 }
+
+// TestAutomationDecodeErrorsNeverEchoCallerInput guards w34-routine/054:
+// malformed timestamps (runAt/endsAt) and JSON decode failures on REST and
+// GraphQL return 400 AGENT_AUTOMATION_INVALID with sanitized field-level
+// messages and never echo caller-supplied values, raw *time.ParseError text,
+// Go's reference layout, or Go struct/type names.
+func TestAutomationDecodeErrorsNeverEchoCallerInput(t *testing.T) {
+	const sentinel = "FAKE-SECRET-DO-NOT-ECHO-999"
+	a := newAutomationAdapters(t)
+
+	status, created := a.rest(http.MethodPost, "/v1/agent-automations?ownerId=tea-a", automationBody("decode-check"), "dev")
+	if status != http.StatusCreated {
+		t.Fatalf("seed create = %d %v", status, created)
+	}
+	id := created["id"].(string)
+
+	forbid := []string{sentinel, "parsing time", "2006-01-02", "cannot unmarshal", "Go struct field", "plain."}
+
+	restCases := []struct {
+		name      string
+		method    string
+		path      string
+		body      any
+		wantField string
+		wantMsg   string
+	}{
+		{
+			name:   "POST malformed runAt",
+			method: http.MethodPost,
+			path:   "/v1/agent-automations?ownerId=tea-a",
+			body: map[string]any{
+				"name":     "qa-test",
+				"triggers": restTrigger(map[string]any{"frequency": "once", "timezone": "UTC", "runAt": sentinel}),
+				"template": map[string]any{"task": "hi", "agentConfig": map[string]any{"agent": "codex"}},
+			},
+			wantField: "runAt",
+			wantMsg:   "runAt must be an RFC3339 timestamp",
+		},
+		{
+			name:   "POST malformed endsAt",
+			method: http.MethodPost,
+			path:   "/v1/agent-automations?ownerId=tea-a",
+			body: map[string]any{
+				"name":     "qa-test",
+				"triggers": restTrigger(map[string]any{"frequency": "day", "at": "09:00", "timezone": "UTC", "endsAt": sentinel}),
+				"template": map[string]any{"task": "hi", "agentConfig": map[string]any{"agent": "codex"}},
+			},
+			wantField: "endsAt",
+			wantMsg:   "endsAt must be an RFC3339 timestamp",
+		},
+		{
+			name:   "POST non-string runAt",
+			method: http.MethodPost,
+			path:   "/v1/agent-automations?ownerId=tea-a",
+			body: map[string]any{
+				"name":     "qa-test",
+				"triggers": restTrigger(map[string]any{"frequency": "once", "timezone": "UTC", "runAt": 12345}),
+				"template": map[string]any{"task": "hi", "agentConfig": map[string]any{"agent": "codex"}},
+			},
+			wantField: "body",
+			wantMsg:   `invalid value for field "triggers.0.schedule.runAt"`,
+		},
+		{
+			name:   "PATCH malformed runAt",
+			method: http.MethodPatch,
+			path:   "/v1/agent-automations/" + id + "?ownerId=tea-a",
+			body: map[string]any{
+				"triggers": restTrigger(map[string]any{"frequency": "once", "timezone": "UTC", "runAt": sentinel}),
+			},
+			wantField: "runAt",
+			wantMsg:   "runAt must be an RFC3339 timestamp",
+		},
+		{
+			name:   "PATCH malformed endsAt",
+			method: http.MethodPatch,
+			path:   "/v1/agent-automations/" + id + "?ownerId=tea-a",
+			body: map[string]any{
+				"triggers": restTrigger(map[string]any{"frequency": "day", "at": "09:00", "timezone": "UTC", "endsAt": sentinel}),
+			},
+			wantField: "endsAt",
+			wantMsg:   "endsAt must be an RFC3339 timestamp",
+		},
+		{
+			name:      "POST wrong top-level field type",
+			method:    http.MethodPost,
+			path:      "/v1/agent-automations?ownerId=tea-a",
+			body:      map[string]any{"name": "qa-test", "ifVersion": sentinel},
+			wantField: "body",
+			wantMsg:   `invalid value for field "ifVersion"`,
+		},
+		{
+			name:   "POST wrong template field type",
+			method: http.MethodPost,
+			path:   "/v1/agent-automations?ownerId=tea-a",
+			body: map[string]any{
+				"name":     "qa-test",
+				"template": map[string]any{"task": "hi", "maxSpendUSD": sentinel},
+			},
+			wantField: "template",
+			wantMsg:   `invalid value for field "maxSpendUSD"`,
+		},
+		{
+			name:      "POST unsafe unknown field name",
+			method:    http.MethodPost,
+			path:      "/v1/agent-automations?ownerId=tea-a",
+			body:      fmt.Sprintf(`{"name":"qa-test","%s!":1}`, sentinel),
+			wantField: "body",
+			wantMsg:   "unknown field",
+		},
+		{
+			name:      "POST malformed JSON syntax",
+			method:    http.MethodPost,
+			path:      "/v1/agent-automations?ownerId=tea-a",
+			body:      fmt.Sprintf(`{"name":"%s"`, sentinel),
+			wantField: "body",
+			wantMsg:   "invalid JSON request body",
+		},
+		{
+			name:      "POST empty body",
+			method:    http.MethodPost,
+			path:      "/v1/agent-automations?ownerId=tea-a",
+			body:      "",
+			wantField: "body",
+			wantMsg:   "invalid JSON request body",
+		},
+	}
+
+	for _, tc := range restCases {
+		t.Run("REST/"+tc.name, func(t *testing.T) {
+			status, body := a.rest(tc.method, tc.path, tc.body, "dev")
+			raw, _ := json.Marshal(body)
+			if status != http.StatusBadRequest || body["code"] != CodeAutomationInvalid {
+				t.Fatalf("got %d %s, want 400 %s", status, raw, CodeAutomationInvalid)
+			}
+			params, _ := body["params"].(map[string]any)
+			if params["field"] != tc.wantField {
+				t.Errorf("params.field = %v, want %q (%s)", params["field"], tc.wantField, raw)
+			}
+			msg, _ := body["message"].(string)
+			if !strings.Contains(msg, tc.wantMsg) {
+				t.Errorf("message = %q, want substring %q", msg, tc.wantMsg)
+			}
+			for _, bad := range forbid {
+				if strings.Contains(string(raw), bad) {
+					t.Errorf("response leaked %q: %s", bad, raw)
+				}
+			}
+		})
+	}
+
+	schema := environmentSchema(t, a.svc)
+	gqlCases := []struct {
+		name      string
+		query     string
+		wantField string
+		wantMsg   string
+	}{
+		{
+			name:      "create malformed runAt",
+			query:     gqlCreate("qa-gql", fmt.Sprintf(`[{type: "schedule", schedule: {frequency: "once", timezone: "UTC", runAt: %q}}]`, sentinel), gqlTemplate),
+			wantField: "runAt",
+			wantMsg:   "runAt must be an RFC3339 timestamp",
+		},
+		{
+			name:      "create malformed endsAt",
+			query:     gqlCreate("qa-gql", fmt.Sprintf(`[{type: "schedule", schedule: {frequency: "day", at: "09:00", timezone: "UTC", endsAt: %q}}]`, sentinel), gqlTemplate),
+			wantField: "endsAt",
+			wantMsg:   "endsAt must be an RFC3339 timestamp",
+		},
+		{
+			name:      "update malformed runAt",
+			query:     fmt.Sprintf(`mutation { updateAgentAutomation(ownerId: "tea-a", id: %q, input: {triggers: [{type: "schedule", schedule: {frequency: "once", timezone: "UTC", runAt: %q}}]}) { id } }`, id, sentinel),
+			wantField: "runAt",
+			wantMsg:   "runAt must be an RFC3339 timestamp",
+		},
+	}
+
+	for _, tc := range gqlCases {
+		t.Run("GraphQL/"+tc.name, func(t *testing.T) {
+			result := graphql.Do(graphql.Params{Schema: schema, Context: caller("dev"), RequestString: tc.query})
+			if len(result.Errors) == 0 {
+				t.Fatalf("expected GraphQL error, got data=%v", result.Data)
+			}
+			gqlErr := result.Errors[0]
+			if gqlErr.Extensions["code"] != CodeAutomationInvalid {
+				t.Errorf("extensions.code = %v, want %s (err=%v)", gqlErr.Extensions["code"], CodeAutomationInvalid, gqlErr)
+			}
+			if gqlErr.Extensions["field"] != tc.wantField {
+				t.Errorf("extensions.field = %v, want %q (err=%v)", gqlErr.Extensions["field"], tc.wantField, gqlErr)
+			}
+			if !strings.Contains(gqlErr.Message, tc.wantMsg) {
+				t.Errorf("message = %q, want substring %q", gqlErr.Message, tc.wantMsg)
+			}
+			rendered := fmt.Sprint(result.Errors)
+			for _, bad := range forbid {
+				if strings.Contains(rendered, bad) {
+					t.Errorf("GraphQL error leaked %q: %s", bad, rendered)
+				}
+			}
+		})
+	}
+}
