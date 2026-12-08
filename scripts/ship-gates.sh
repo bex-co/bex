@@ -129,12 +129,12 @@ done
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-# Dev hosts that install Node under ~/.local/toolchains/node-*/bin (and
-# corepack shims like yarn under ~/.local/toolchains/bin) may omit those paths
-# from non-interactive shells (w36/001). Append the newest matching bin dir(s)
-# only when npx or yarn is missing, so caller-provided tools on PATH still win.
+# Dev hosts that install Node/Go under ~/.local/toolchains (and corepack shims
+# like yarn under ~/.local/toolchains/bin) may omit those paths from
+# non-interactive shells (w36/001). Append the newest matching bin dir(s) only
+# when npx, yarn, or go is missing, so caller-provided tools on PATH still win.
 if [ -n "${HOME:-}" ] && [ -d "$HOME/.local/toolchains" ] \
-  && { ! command -v npx >/dev/null 2>&1 || ! command -v yarn >/dev/null 2>&1; }; then
+  && { ! command -v npx >/dev/null 2>&1 || ! command -v yarn >/dev/null 2>&1 || ! command -v go >/dev/null 2>&1; }; then
   while IFS= read -r toolchain_bin; do
     [ -n "$toolchain_bin" ] || continue
     case ":${PATH:-}:" in
@@ -142,15 +142,15 @@ if [ -n "${HOME:-}" ] && [ -d "$HOME/.local/toolchains" ] \
       *) PATH="${PATH:+${PATH}:}$toolchain_bin" ;;
     esac
   done < <(
-    python3 -B - "$HOME/.local/toolchains" <<'PY'
+    python3 -B - "$HOME/.local/toolchains" "$HOME/go/bin" <<'PY'
 import os, re, sys
 
-root = sys.argv[1]
+root, user_gobin = sys.argv[1], sys.argv[2]
 
-def has_tool(bindir):
+def has_tool(bindir, tools=("npx", "yarn")):
     return any(
         os.path.isfile(os.path.join(bindir, tool)) and os.access(os.path.join(bindir, tool), os.X_OK)
-        for tool in ("npx", "yarn")
+        for tool in tools
     )
 
 def version_key(name):
@@ -175,8 +175,15 @@ else:
         print(fallback)
 
 shared_bin = os.path.join(root, "bin")
-if os.path.isdir(shared_bin) and has_tool(shared_bin):
+if os.path.isdir(shared_bin) and has_tool(shared_bin, ("npx", "yarn", "go")):
     print(shared_bin)
+
+go_bin = os.path.join(root, "go", "bin")
+if os.path.isdir(go_bin) and has_tool(go_bin, ("go",)):
+    print(go_bin)
+
+if os.path.isdir(user_gobin):
+    print(user_gobin)
 PY
   )
   export PATH

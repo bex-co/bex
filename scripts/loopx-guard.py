@@ -133,10 +133,11 @@ Modes:
 Outside Claude Code there is no Stop hook, so without a session id `start` arms
 nothing and says so; `board`, `outcome`, `wait` and the routine modes work the
 same everywhere, and the skill's exit rules still apply. Non-Claude harnesses
-(such as Antigravity or Codex) can still pass `--session <id>` (before the
-subcommand) or set `LOOPX_SESSION_ID` so `start`, `dispatch`, `outcome`,
-`settle` and `end` track pre-dispatch dirty baselines, hand-overs and
-multi-session collisions in `.git/loopx/`.
+(such as Antigravity or Codex) can pass `--session <id>` (before or after the
+subcommand) or set `LOOPX_SESSION_ID` (Antigravity's `ANTIGRAVITY_CONVERSATION_ID`
+is picked up automatically) so `start`, `dispatch`, `outcome`, `settle` and `end`
+track pre-dispatch dirty baselines, hand-overs and multi-session collisions in
+`.git/loopx/`.
 """
 
 from __future__ import annotations
@@ -278,7 +279,7 @@ def calling_session_info() -> tuple[pathlib.Path | None, bool]:
         return mark_path(_SESSION_OVERRIDE), False
     if claude := os.environ.get("CLAUDE_CODE_SESSION_ID"):
         return mark_path(claude), True
-    if explicit := os.environ.get("LOOPX_SESSION_ID"):
+    if explicit := os.environ.get("LOOPX_SESSION_ID") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
         return mark_path(explicit), False
     return None, False
 
@@ -1635,15 +1636,35 @@ def usage() -> None:
     sys.exit(2)
 
 
+def extract_session_override(raw_args: list[str]) -> tuple[str | None, list[str]]:
+    """Extract `--session <id>` or `--session=<id>` from any position in raw_args."""
+    override: str | None = None
+    rest: list[str] = []
+    i = 0
+    while i < len(raw_args):
+        arg = raw_args[i]
+        if arg == "--session":
+            if i + 1 >= len(raw_args) or not SESSION_ID.fullmatch(raw_args[i + 1]):
+                print("loopx guard: --session requires a safe session id ([A-Za-z0-9_-]+)", file=sys.stderr)
+                sys.exit(2)
+            override = raw_args[i + 1]
+            i += 2
+        elif arg.startswith("--session="):
+            val = arg.removeprefix("--session=")
+            if not SESSION_ID.fullmatch(val):
+                print("loopx guard: --session requires a safe session id ([A-Za-z0-9_-]+)", file=sys.stderr)
+                sys.exit(2)
+            override = val
+            i += 1
+        else:
+            rest.append(arg)
+            i += 1
+    return override, rest
+
+
 def main() -> None:
     global _SESSION_OVERRIDE
-    args = sys.argv[1:]
-    if args and args[0] == "--session":
-        if len(args) < 2 or not SESSION_ID.fullmatch(args[1]):
-            print("loopx guard: --session requires a safe session id ([A-Za-z0-9._-]+)", file=sys.stderr)
-            sys.exit(2)
-        _SESSION_OVERRIDE = args[1]
-        args = args[2:]
+    _SESSION_OVERRIDE, args = extract_session_override(sys.argv[1:])
     if not args:
         cmd_hook()
     elif args[0] == "start" and len(args) == 2:

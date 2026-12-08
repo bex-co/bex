@@ -50,6 +50,7 @@ help: ## Display this help.
 # pattern fails on a Go 1.27 toolchain ("directory prefix . does not contain
 # modules listed in go.work"), so `make test` stopped before testing anything.
 manifests generate test: export GOWORK = off
+test: export LC_ALL = C
 
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.

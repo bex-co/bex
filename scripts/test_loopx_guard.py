@@ -75,7 +75,11 @@ class GuardFixture(unittest.TestCase):
             (root / name).write_text("note\n")
 
     def run_guard(self, *args: str, session: str | None = None, payload: dict | None = None):
-        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "LOOPX_SESSION_ID")}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("CLAUDE_CODE_SESSION_ID", "LOOPX_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID")
+        }
         env["CLAUDE_PROJECT_DIR"] = str(self.repo)
         if session is not None:
             env["CLAUDE_CODE_SESSION_ID"] = session
@@ -474,7 +478,11 @@ class RemoteFixture(unittest.TestCase):
         self.git(self.other, "push", "-q", "origin", "HEAD:main")
 
     def guard_env(self, session: str | None = None) -> dict:
-        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "LOOPX_SESSION_ID")}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("CLAUDE_CODE_SESSION_ID", "LOOPX_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID")
+        }
         env.update(GIT_ENV, CLAUDE_PROJECT_DIR=str(self.repo))
         env.update(getattr(self, "extra_env", {}))
         if session is not None:
@@ -933,9 +941,31 @@ class SharedTreeTest(RemoteFixture):
         self.assertEqual(self.outcome("001", session=None)["leftover"], [])
         self.assertIn("cleared", self.run_guard("end", session=None).stdout)
 
-        # Unsafe --session values are rejected before touching state.
+        # --session <id> works after the subcommand (and as --session=<id>) too.
+        after_start = self.run_guard("start", "w2", "--session", "agy-after-3", session=None)
+        self.assertEqual(after_start.returncode, 0, after_start.stderr)
+        self.assertIn("no Stop hook outside Claude Code", after_start.stdout)
+        self.assertEqual(self.run_guard("dispatch", "w2/001", "--session=agy-after-3", session=None).returncode, 0)
+        after_out = self.run_guard("outcome", "w2", "001", "--session", "agy-after-3", session=None)
+        self.assertEqual(after_out.returncode, 0, after_out.stderr)
+        self.assertEqual(json.loads(after_out.stdout)["leftover"], [])
+        self.assertIn("cleared", self.run_guard("end", "--session", "agy-after-3", session=None).stdout)
+
+        # ANTIGRAVITY_CONVERSATION_ID is picked up automatically outside Claude Code,
+        # while LOOPX_SESSION_ID and --session take precedence over it.
+        self.extra_env = {"ANTIGRAVITY_CONVERSATION_ID": "agy-conv-4"}
+        self.assertIn("no Stop hook outside Claude Code", self.run_guard("start", "w2", session=None).stdout)
+        self.assertEqual(self.run_guard("dispatch", "w2/001", session=None).returncode, 0)
+        self.assertEqual(self.outcome("001", session=None)["leftover"], [])
+        self.assertIn("cleared", self.run_guard("end", session=None).stdout)
+
+        # Unsafe --session values are rejected before touching state (in any position).
         bad = self.run_guard("--session", "../escape", "start", "w2", session=None)
         self.assertEqual(bad.returncode, 2)
+        bad_after = self.run_guard("start", "w2", "--session", "../escape", session=None)
+        self.assertEqual(bad_after.returncode, 2)
+        bad_eq = self.run_guard("start", "w2", "--session=../escape", session=None)
+        self.assertEqual(bad_eq.returncode, 2)
 
     def test_an_item_that_exists_only_in_this_checkout_is_still_open(self) -> None:
         # Filed here by a teammate and never committed: origin/main has no trace of it.

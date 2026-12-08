@@ -9,10 +9,14 @@ import { afterEach, vi } from "vitest";
 configure({ asyncUtilTimeout: 3000 });
 
 // React Testing Library unmounts rendered trees after each test, but Radix
-// FocusScope dispatches its unmount autofocus event from a zero-delay timer.
-// Drain that timer while this test file's jsdom realm is still alive; otherwise
-// the event can be constructed in the next realm and rejected by the old DOM's
-// dispatchEvent during worker/file teardown.
+// FocusScope dispatches its unmount autofocus event from a zero-delay timer,
+// and `input-otp@1.4.2` (mounted by Ory TOTP/code inputs) schedules uncleared
+// 0ms/10ms/50ms `syncTimeouts` that call `setMirrorSelectionStart` even after
+// unmount. Drain those timers while this test file's jsdom realm is still
+// alive; otherwise a callback can fire after teardown and throw
+// `ReferenceError: window is not defined` or be rejected by the old DOM.
+// `input-otp` injects `#input-otp-style` on mount and never removes it, so
+// only tests that actually mount `input-otp` wait 60ms.
 afterEach(async () => {
   cleanup();
 
@@ -27,12 +31,19 @@ afterEach(async () => {
     // no storage in this environment — nothing to reset
   }
 
+  const otpStyle =
+    typeof document !== "undefined"
+      ? document.getElementById("input-otp-style")
+      : null;
+  const drainMs = otpStyle ? 60 : 0;
+  otpStyle?.remove();
+
   if (vi.isFakeTimers()) {
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(drainMs);
     return;
   }
 
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setTimeout(resolve, drainMs));
 });
 
 // Replace the server-biased createIsomorphicFn runtime with a client-biased

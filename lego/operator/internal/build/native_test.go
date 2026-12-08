@@ -425,6 +425,7 @@ func nativeBuildShell(t *testing.T, o Options, bundle string, replace ...string)
 			args[2] = strings.Replace(args[2], nativeEnvLoaderPath, loader, 1)
 			cmd := exec.Command(args[0], args[1:]...)
 			cmd.Dir = t.TempDir()
+			cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
 			return cmd
 		}
 	}

@@ -595,10 +595,10 @@ rm -f "$tmp/cli.log"
 cli_gate "$new_base2" || fail "rebased backend-touching run failed: $(cat "$tmp/err")"
 grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fail "remote backend change did not invalidate cache: $(cat "$tmp/err")"
 
-# Local Node toolchain auto-detection (w36/001): when npx or yarn is absent
-# from PATH, ship-gates.sh appends the newest valid ~/.local/toolchains/node-*/bin
-# (and ~/.local/toolchains/bin for corepack shims like yarn) without shadowing
-# an explicit caller-provided npx earlier on PATH.
+# Local Node/Go toolchain auto-detection (w36/001): when npx, yarn, or go is
+# absent from PATH, ship-gates.sh appends the newest valid
+# ~/.local/toolchains/node-*/bin, ~/.local/toolchains/bin, and
+# ~/.local/toolchains/go/bin without shadowing explicit binaries earlier on PATH.
 no_node_path=$(python3 -B - "$tmp/nonode-bin" <<'PY'
 import os, sys
 
@@ -608,12 +608,12 @@ idx = 0
 for d in os.environ.get("PATH", "").split(":"):
     if not d or not os.path.isdir(d):
         continue
-    if os.path.exists(os.path.join(d, "npx")) or os.path.exists(os.path.join(d, "yarn")):
+    if any(os.path.exists(os.path.join(d, t)) for t in ("npx", "yarn", "go")):
         sub = os.path.join(mirror, str(idx))
         idx += 1
         os.makedirs(sub, exist_ok=True)
         for name in os.listdir(d):
-            if name in ("npx", "yarn"):
+            if name in ("npx", "yarn", "go"):
                 continue
             try:
                 os.symlink(os.path.join(d, name), os.path.join(sub, name))
@@ -625,23 +625,26 @@ for d in os.environ.get("PATH", "").split(":"):
 print(":".join(out))
 PY
 )
-if PATH="$no_node_path" command -v npx >/dev/null 2>&1 || PATH="$no_node_path" command -v yarn >/dev/null 2>&1; then
-  fail "test setup failed to strip npx/yarn from PATH"
+if PATH="$no_node_path" command -v npx >/dev/null 2>&1 || PATH="$no_node_path" command -v yarn >/dev/null 2>&1 || PATH="$no_node_path" command -v go >/dev/null 2>&1; then
+  fail "test setup failed to strip npx/yarn/go from PATH"
 fi
 mkdir -p "$tmp/tc-gh" "$tmp/explicit-npx" \
   "$tmp/tc-home/.local/toolchains/node-v20.9.0/bin" \
   "$tmp/tc-home/.local/toolchains/node-v22.0.0/bin" \
   "$tmp/tc-home/.local/toolchains/node-v23.0.0/bin" \
+  "$tmp/tc-home/.local/toolchains/go/bin" \
   "$tmp/tc-home/.local/toolchains/bin"
 cp "$tmp/gh" "$tmp/tc-gh/gh"
 printf '#!/bin/sh\necho "node-v20.9.0 $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/tc-home/.local/toolchains/node-v20.9.0/bin/npx"
 printf '#!/bin/sh\necho "node-v22.0.0 $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/tc-home/.local/toolchains/node-v22.0.0/bin/npx"
 printf '#!/bin/sh\necho "shared-bin-yarn $*" >>"%s"\nexit 0\n' "$tmp/yarn-resolve.log" >"$tmp/tc-home/.local/toolchains/bin/yarn"
+printf '#!/bin/sh\necho "toolchain-go $*" >>"%s"\n[ "$*" != "env GOROOT" ] || echo "%s"\n' "$tmp/go-resolve.log" "$tmp/goroot" >"$tmp/tc-home/.local/toolchains/go/bin/go"
 printf '#!/bin/sh\necho "explicit-npx $*" >>"%s"\nexit 0\n' "$tmp/npx-resolve.log" >"$tmp/explicit-npx/npx"
 chmod +x \
   "$tmp/tc-home/.local/toolchains/node-v20.9.0/bin/npx" \
   "$tmp/tc-home/.local/toolchains/node-v22.0.0/bin/npx" \
   "$tmp/tc-home/.local/toolchains/bin/yarn" \
+  "$tmp/tc-home/.local/toolchains/go/bin/go" \
   "$tmp/explicit-npx/npx"
 
 tc_gate() {
@@ -676,5 +679,12 @@ tc_gate "$tmp/tc-gh:$no_node_path" HEAD~1 || fail "ship-gates did not resolve ya
 for want in "shared-bin-yarn install --immutable" "shared-bin-yarn lint" "shared-bin-yarn test"; do
   grep -qxF "$want" "$tmp/yarn-resolve.log" || fail "expected '$want' from ~/.local/toolchains/bin/yarn: $(cat "$tmp/yarn-resolve.log" 2>/dev/null)"
 done
+
+# Go format check resolves go from ~/.local/toolchains/go/bin when absent from PATH.
+printf '// Licensed under the Apache License, Version 2.0.\n\npackage tc\n' >"$repo/lego/tc.go"
+commit "go file for toolchain auto-detect"
+rm -f "$tmp/go-resolve.log"
+tc_gate "$tmp/tc-gh:$no_node_path" HEAD~1 || fail "ship-gates did not resolve go from ~/.local/toolchains/go/bin: $(cat "$tmp/err")"
+grep -qxF "toolchain-go env GOROOT" "$tmp/go-resolve.log" || fail "expected go from ~/.local/toolchains/go/bin: $(cat "$tmp/go-resolve.log" 2>/dev/null)"
 
 echo "ship-gates.test: ok"

@@ -839,7 +839,7 @@ func gnuUserland(t *testing.T) {
 func runStep(t *testing.T, script string, env ...string) string {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", script)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(append(os.Environ(), "LC_ALL=C", "LANG=C"), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("step failed: %v\n%s", err, out)
@@ -914,6 +914,17 @@ func TestXDGSaveAndSeedRoundTripTheDirectory(t *testing.T) {
 	// A link stays a link: neither step reads through it.
 	if target, err := os.Readlink(filepath.Join(cache, "pip", "link")); err != nil || target != "/etc/passwd" {
 		t.Errorf("restored link -> %q, %v", target, err)
+	}
+}
+
+func TestXDGSaveParsesTarTotalsUnderNonEnglishLocale(t *testing.T) {
+	gnuUserland(t)
+	dir := t.TempDir()
+	cache := archiveMounts(t, dir)
+	writeFile(t, filepath.Join(cache, "pip", "wheel"), "wheel bytes")
+	runStep(t, xdgStep(t, "BEX_XDG_SAVE", dir, xdgCacheMaxBytes), "LC_ALL=zh_CN.UTF-8", "LANG=zh_CN.UTF-8")
+	if _, err := os.Stat(filepath.Join(dir, "out", xdgCacheObject)); err != nil {
+		t.Fatalf("save under zh_CN.UTF-8 left no archive: %v", err)
 	}
 }
 
