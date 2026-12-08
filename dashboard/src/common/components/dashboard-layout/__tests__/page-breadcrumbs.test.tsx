@@ -84,6 +84,46 @@ vi.mock("@/features/webhooks/hooks/use-webhook", () => ({
   }),
 }));
 
+vi.mock("@/features/services/hooks/use-server", () => ({
+  useServer: (id: string) => ({
+    service: { id, name: "web-api", type: "web_service" },
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(async () => []),
+  }),
+}));
+
+vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
+  useCachedServiceName: () => null,
+}));
+
+vi.mock("@/features/services/hooks/use-services", () => ({
+  useServices: () => ({
+    services: [{ id: "srv-1", name: "web-api" }],
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(async () => []),
+  }),
+}));
+
+vi.mock("@/features/projects/hooks/use-projects", () => ({
+  useProjects: () => ({
+    projects: [],
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(async () => undefined),
+  }),
+}));
+
+vi.mock("@/features/environments/hooks/use-environments", () => ({
+  useEnvironments: () => ({
+    environments: [],
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(async () => undefined),
+  }),
+}));
+
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 const UNKNOWN_FALLBACK_PATH = "/__unknown-breadcrumb-sentinel";
 const EXTRA_BREADCRUMB_PATHS = [
@@ -95,6 +135,8 @@ const EXTRA_BREADCRUMB_PATHS = [
   "/new/env-group",
   "/sandbox-group/new",
   "/web/new",
+  "/services",
+  "/services/$serviceId",
   "/build-sources/$buildSourceId",
   "/env-groups/$groupId",
   "/blueprints/$blueprintId",
@@ -400,5 +442,34 @@ describe("billing plan-change breadcrumbs (w3-routine/224)", () => {
     const result = await renderBreadcrumb("/billing");
     expect(result.text).toBe(en["common.navUsage"]);
     expect(result.links).toEqual([]);
+  });
+});
+
+describe("Render /services home alias breadcrumbs (w3-routine/226)", () => {
+  it.each(["/services", "/services/"])(
+    "renders Projects with FolderKanban icon on %s instead of appName fallback",
+    async (path) => {
+      const result = await renderBreadcrumb(path);
+      expect(result.text).toBe(en["common.navProjects"]);
+      expect(result.text).not.toBe(en["common.appName"]);
+      expect(result.iconClass).toContain("lucide-folder-kanban");
+      expect(result.iconClass).not.toContain("lucide-globe-2");
+      expect(result.links).toEqual([]);
+    },
+  );
+
+  it("keeps /services/$serviceId routed through ServiceBreadcrumbs", async () => {
+    const result = await renderBreadcrumb("/services/srv-1");
+    expect(result.text).toContain(en["common.navProjects"]);
+    expect(result.text).toContain("web-api");
+    expect(result.links).toEqual([
+      {
+        text: en["common.navProjects"],
+        href: "/",
+        ariaLabel: en["common.navProjects"],
+        ariaCurrent: null,
+        dataStatus: null,
+      },
+    ]);
   });
 });

@@ -1158,7 +1158,10 @@ type PageDefinition = {
 
 const PAGE_DEFINITIONS: PageDefinition[] = [
   {
-    match: (path) => path === "/",
+    // Render's `/services` home alias (`routes/services.index.tsx`, w3/146)
+    // renders Overview with the same topbar chrome as `/` (w3-routine/226).
+    match: (path) =>
+      path === "/" || path === "/services" || path === "/services/",
     labelKey: "common.navProjects",
     icon: FolderKanban,
   },
