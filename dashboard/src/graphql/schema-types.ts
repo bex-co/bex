@@ -1974,6 +1974,8 @@ export type DeployTrigger = {
   rollback: Maybe<Scalars['Boolean']['output']>;
   rollbackTargetDeployId: Maybe<Scalars['String']['output']>;
   user: Maybe<EventUser>;
+  userAgent: Maybe<Scalars['String']['output']>;
+  withApiKey: Maybe<Scalars['Boolean']['output']>;
 };
 
 export type DeployTriggerDetails = {

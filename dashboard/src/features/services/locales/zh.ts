@@ -5438,6 +5438,21 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "首次部署",
     description: "Deploy event trigger: initial build",
   },
+  "services.eventsTriggerApi": {
+    message: "通过 {client} 触发",
+    description:
+      "Deploy event trigger (w1/260): opened with an API key or token by no known person ({client} is the client's User-Agent as sent, or API: keep it literal)",
+  },
+  "services.eventsTriggerApiBy": {
+    message: "由 {user} 通过 {client} 触发",
+    description:
+      "Deploy event trigger (w1/260): another person's deploy with an API key or token ({user} is their email, {client} stays literal)",
+  },
+  "services.eventsTriggerApiByYou": {
+    message: "由你通过 {client} 触发",
+    description:
+      "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
+  },
   "services.eventsTriggerManual": {
     message: "手动部署",
     description: "Deploy event trigger: manual",

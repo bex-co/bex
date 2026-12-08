@@ -5681,6 +5681,21 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Primer despliegue",
     description: "Deploy event trigger: the service's first deploy",
   },
+  "services.eventsTriggerApi": {
+    message: "Activado mediante {client}",
+    description:
+      "Deploy event trigger (w1/260): opened with an API key or token by no known person ({client} is the client's User-Agent as sent, or API: keep it literal)",
+  },
+  "services.eventsTriggerApiBy": {
+    message: "Activado por {user} mediante {client}",
+    description:
+      "Deploy event trigger (w1/260): another person's deploy with an API key or token ({user} is their email, {client} stays literal)",
+  },
+  "services.eventsTriggerApiByYou": {
+    message: "Activado por ti mediante {client}",
+    description:
+      "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
+  },
   "services.eventsTriggerManual": {
     message: "Despliegue manual",
     description: "Deploy event trigger: manual",

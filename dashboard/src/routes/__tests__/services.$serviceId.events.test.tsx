@@ -12,7 +12,7 @@ import {
 import { ServiceEventsPage } from "../services.$serviceId.events";
 import { parseEventsSearch } from "@/features/events/service-event-catalog";
 import { formatDateTime } from "@/common/lib/format";
-import i18n from "@/i18n/init";
+import i18n, { ensureLanguage } from "@/i18n/init";
 import type { UseServerResult } from "@/features/services/hooks/use-server";
 import {
   DeployBuildAvailabilityDocument,
@@ -114,9 +114,8 @@ vi.mock("@apollo/client/react", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } = await import(
-    "@/test/mocks/resource-actions"
-  );
+  const { mockAllowedResourceActions } =
+    await import("@/test/mocks/resource-actions");
   return mockAllowedResourceActions("app");
 });
 
@@ -182,7 +181,7 @@ function row(
 // page without the destination page needing to exist in this test; for the
 // rollback case we assert the router's own post-navigate location instead
 // (useNavigate is real here, not mocked).
-function renderEvents(serviceId = "app") {
+function renderEvents(serviceId = "app", viewerEmail?: string) {
   const rootRoute = createRootRoute();
   const eventsRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -196,7 +195,13 @@ function renderEvents(serviceId = "app") {
     history: createMemoryHistory({
       initialEntries: [`/services/${serviceId}/events`],
     }),
-    context: { client: {} as never, session: null },
+    context: {
+      client: {} as never,
+      // The signed-in viewer, whom a row calls "you".
+      session: viewerEmail
+        ? ({ identity: { traits: { email: viewerEmail } } } as never)
+        : null,
+    },
   });
   const result = render(<RouterProvider router={router} />);
   return { router: router as AnyRouter, ...result };
@@ -2268,5 +2273,187 @@ describe("ServiceEventsPage — Render's Free spin-down notice (w4/m727)", () =>
 
     expect(await screen.findByText("1 event")).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+});
+
+// w1/260: an API deploy's row reads Render's sentence, naming the person its
+// key belongs to and the client that sent it.
+describe("ServiceEventsPage — an API deploy names its client (w1/260)", () => {
+  const VIEWER = "dev@example.com";
+  const AGENT = "render-cli/2.1.0";
+
+  function apiRow(
+    id: string,
+    trigger: Record<string, unknown>,
+    email?: string,
+    type = "deploy_started",
+  ) {
+    return row(id, type, 12, {
+      deployId: `dep-${id}`,
+      trigger: {
+        withApiKey: true,
+        userAgent: AGENT,
+        ...trigger,
+        user: email ? { id: `usr-${id}`, email } : null,
+      },
+    });
+  }
+
+  function feed(...serviceEvents: unknown[]) {
+    mockUseQuery.mockReturnValue({
+      data: { serviceEvents },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    return renderEvents("app", VIEWER);
+  }
+
+  /** The sentence as drawn: the title's words, less the avatar's letter. */
+  function drawn(sentence: string): string {
+    const copy = screen.getByTitle(sentence).cloneNode(true) as HTMLElement;
+    copy.querySelectorAll("[data-slot]").forEach((node) => node.remove());
+    return copy.textContent ?? "";
+  }
+
+  it.each([
+    [
+      "en",
+      `Triggered by you via ${AGENT}`,
+      "Triggered by carol@example.com via API",
+      `Triggered via ${AGENT}`,
+    ],
+    [
+      "zh",
+      `由你通过 ${AGENT} 触发`,
+      "由 carol@example.com 通过 API 触发",
+      `通过 ${AGENT} 触发`,
+    ],
+    [
+      "ja",
+      `あなたが ${AGENT} 経由でトリガー`,
+      "carol@example.com が API 経由でトリガー",
+      `${AGENT} 経由でトリガー`,
+    ],
+    [
+      "ko",
+      `내가 ${AGENT}(으)로 트리거`,
+      "carol@example.com님이 API(으)로 트리거",
+      `${AGENT}(으)로 트리거됨`,
+    ],
+    [
+      "es",
+      `Activado por ti mediante ${AGENT}`,
+      "Activado por carol@example.com mediante API",
+      `Activado mediante ${AGENT}`,
+    ],
+    [
+      "pt",
+      `Disparado por você via ${AGENT}`,
+      "Disparado por carol@example.com via API",
+      `Disparado via ${AGENT}`,
+    ],
+    [
+      "de",
+      `Von dir über ${AGENT} ausgelöst`,
+      "Von carol@example.com über API ausgelöst",
+      `Über ${AGENT} ausgelöst`,
+    ],
+    [
+      "ru",
+      `Запущено вами через ${AGENT}`,
+      "Запущено пользователем carol@example.com через API",
+      `Запущено через ${AGENT}`,
+    ],
+  ])("words it in %s", async (language, mine, theirs, nobodys) => {
+    await ensureLanguage(language);
+    await act(() => i18n.changeLanguage(language));
+    try {
+      feed(
+        apiRow("mine", {}, VIEWER),
+        apiRow("theirs", { userAgent: null }, "carol@example.com"),
+        apiRow("nobodys", {}),
+      );
+
+      expect(await screen.findByTitle(mine)).toHaveTextContent(mine);
+      expect(drawn(theirs)).toBe(theirs);
+      expect(drawn(nobodys)).toBe(nobodys);
+      // The sentence names the person, so no separate "by" item repeats them.
+      expect(screen.getAllByText(/carol@example\.com/)).toHaveLength(1);
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
+  });
+
+  it.each([
+    ["a rollback", { rollback: true }, "Rollback"],
+    ["a first deploy", { firstBuild: true }, "First Deploy"],
+    ["a manual deploy", { manual: true }, "Manual deploy"],
+    ["an environment change", { envUpdated: true }, "Config Change"],
+  ])("keeps %s named by what it did", async (_, trigger, label) => {
+    feed(apiRow("kept", trigger, "carol@example.com"));
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(screen.getByText("by carol@example.com")).toBeInTheDocument();
+    expect(screen.queryByTitle(/Triggered/)).not.toBeInTheDocument();
+  });
+
+  it.each(["build_started", "pipeline_minutes_exhausted"])(
+    "names the client on %s",
+    async (type) => {
+      feed(apiRow("fact", {}, undefined, type));
+
+      expect(
+        await screen.findByTitle(`Triggered via ${AGENT}`),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("keeps the cleared build cache beside the sentence", async () => {
+    feed(apiRow("cache", { clearCache: true }));
+
+    expect(
+      await screen.findByTitle(`Triggered via ${AGENT}`),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Cache cleared")).toBeInTheDocument();
+  });
+
+  it("shows the client as text only, whatever it holds", async () => {
+    const hostile = "<img src=x onerror=alert(1)> {user} $t(common.appName)";
+    const { container } = feed(apiRow("hostile", { userAgent: hostile }));
+
+    expect(
+      await screen.findByTitle(`Triggered via ${hostile}`),
+    ).toHaveTextContent(`Triggered via ${hostile}`);
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("names nobody for a key with no person behind it", async () => {
+    feed(
+      row("keyonly", "deploy_started", 12, {
+        deployId: "dep-keyonly",
+        trigger: {
+          withApiKey: true,
+          userAgent: null,
+          user: { id: "0f9d2c1e-key-client", email: "" },
+        },
+      }),
+    );
+
+    expect(await screen.findByTitle("Triggered via API")).toBeInTheDocument();
+    expect(screen.queryByText(/key-client/)).not.toBeInTheDocument();
+  });
+
+  it("leaves a Dashboard deploy as it read", async () => {
+    feed(
+      apiRow(
+        "dash",
+        { withApiKey: false, userAgent: null, manual: true },
+        VIEWER,
+      ),
+    );
+
+    expect(await screen.findByText("Manual deploy")).toBeInTheDocument();
+    expect(screen.getByText(`by ${VIEWER}`)).toBeInTheDocument();
+    expect(screen.queryByTitle(/Triggered/)).not.toBeInTheDocument();
   });
 });

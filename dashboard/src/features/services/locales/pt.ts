@@ -5675,6 +5675,21 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Primeiro deploy",
     description: "Deploy event trigger: the service's first deploy",
   },
+  "services.eventsTriggerApi": {
+    message: "Disparado via {client}",
+    description:
+      "Deploy event trigger (w1/260): opened with an API key or token by no known person ({client} is the client's User-Agent as sent, or API: keep it literal)",
+  },
+  "services.eventsTriggerApiBy": {
+    message: "Disparado por {user} via {client}",
+    description:
+      "Deploy event trigger (w1/260): another person's deploy with an API key or token ({user} is their email, {client} stays literal)",
+  },
+  "services.eventsTriggerApiByYou": {
+    message: "Disparado por você via {client}",
+    description:
+      "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
+  },
   "services.eventsTriggerManual": {
     message: "Deploy manual",
     description: "Deploy event trigger: manual",

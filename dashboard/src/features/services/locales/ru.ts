@@ -5677,6 +5677,21 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Первый деплой",
     description: "Deploy event trigger: the service's first deploy",
   },
+  "services.eventsTriggerApi": {
+    message: "Запущено через {client}",
+    description:
+      "Deploy event trigger (w1/260): opened with an API key or token by no known person ({client} is the client's User-Agent as sent, or API: keep it literal)",
+  },
+  "services.eventsTriggerApiBy": {
+    message: "Запущено пользователем {user} через {client}",
+    description:
+      "Deploy event trigger (w1/260): another person's deploy with an API key or token ({user} is their email, {client} stays literal)",
+  },
+  "services.eventsTriggerApiByYou": {
+    message: "Запущено вами через {client}",
+    description:
+      "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
+  },
   "services.eventsTriggerManual": {
     message: "Ручной деплой",
     description: "Deploy event trigger: manual",

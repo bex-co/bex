@@ -3,6 +3,7 @@ import { STRETCHED_LINK_CLASS } from "@/common/lib/stretched-link";
 import {
   aroundPlaceholder,
   PLACEHOLDER_SENTINEL,
+  withNodes,
 } from "@/common/lib/i18n-placeholder";
 import { CommitSha } from "@/features/deploys/components/commit-sha";
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
@@ -20,6 +21,7 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
+import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import { EventIcon } from "@/features/events/components/event-icon";
 import {
@@ -162,6 +164,10 @@ type TriggerFlags = {
   rollback?: boolean | null;
   /** bex extension — Render's trigger vocabulary has no hook flag (w4/104). */
   deployHook?: boolean | null;
+  /** An API key or token opened the deploy (w1/260). */
+  withApiKey?: boolean | null;
+  /** The client that sent it: untrusted, shown as text only. */
+  userAgent?: string | null;
 } | null;
 
 function triggerKey(trigger: TriggerFlags): string | null {
@@ -177,6 +183,24 @@ function triggerKey(trigger: TriggerFlags): string | null {
   if (trigger.clearCache) return "services.eventsTriggerClearCache";
   if (trigger.deployedByRender) return "services.eventsTriggerDeployedByRender";
   return null;
+}
+
+/**
+ * The client an API deploy's row names (w1/260), Render's `userAgent ?? "API"`,
+ * or null when the row is not one: as on Render, a rollback, a first deploy, a
+ * manual deploy or an environment change says what happened instead.
+ */
+function apiClientOf(trigger: TriggerFlags): string | null {
+  if (
+    !trigger?.withApiKey ||
+    trigger.rollback ||
+    trigger.firstBuild ||
+    trigger.manual ||
+    trigger.envUpdated
+  ) {
+    return null;
+  }
+  return trigger.userAgent || "API";
 }
 
 interface ServiceEventsPageProps {
@@ -604,11 +628,14 @@ function EventRow({
   const details = event.details;
   const factStatus = details?.status ?? "";
   const trigger = triggerKey(details?.trigger ?? null);
+  const apiClient = apiClientOf(details?.trigger ?? null);
   const deployId = details?.deployId ?? "";
   const preDeployStatus = details?.preDeployStatus ?? "";
   const preDeploy = preDeployKey(preDeployStatus);
   const actor = eventActor(details);
   const actorLabel = useWorkspaceSubjectLabel(actor.subject, actor.email);
+  // A person's email, not a subject still loading or never resolved.
+  const person = actorLabel.includes("@") ? actorLabel : null;
   const image = details?.image || null;
   const commitId = details?.commitId || null;
   const commitMessage = details?.commitMessage || null;
@@ -758,16 +785,24 @@ function EventRow({
           template={toDeployReasonTemplate(details?.messageTemplate)}
         />
         <SeparatedMeta>
+          {/* An API deploy's sentence names its person itself. */}
+          {apiClient ? (
+            <ApiTrigger
+              client={apiClient}
+              person={person}
+              avatarURL={actor.avatarURL}
+            />
+          ) : null}
           {trigger ? (
             <span>{t(trigger as Parameters<typeof t>[0])}</span>
           ) : null}
-          {actor.subject ? (
+          {!apiClient && actor.subject ? (
             <span className="inline-flex items-center gap-1">
               {/* Who acted, with their avatar, as Render's events feed
                   (w1/m648): a person's, never a subject's. */}
-              {actorLabel.includes("@") ? (
+              {person ? (
                 <UserAvatar
-                  email={actorLabel}
+                  email={person}
                   imageURL={actor.avatarURL}
                   size="mini"
                 />
@@ -896,6 +931,62 @@ function EventRow({
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * An API deploy's trigger in Render's sentence (w1/260): "Triggered by you via
+ * <client>", "Triggered by <person> via <client>", or "Triggered via <client>"
+ * when no person is known. The client is the User-Agent as sent, which can run
+ * long, so the sentence wraps to at most two lines, with its full text as the
+ * title: a phone still reads an ordinary client's name.
+ */
+function ApiTrigger({
+  client,
+  person,
+  avatarURL,
+}: {
+  client: string;
+  person: string | null;
+  avatarURL: string | null;
+}) {
+  const { t } = useTranslations();
+  const viewerEmail = useViewerEmail();
+  const byYou = isViewerEmail(person, viewerEmail);
+  const other = byYou ? null : person;
+  const key = byYou
+    ? "services.eventsTriggerApiByYou"
+    : other
+      ? "services.eventsTriggerApiBy"
+      : "services.eventsTriggerApi";
+  return (
+    // The meta line's item, which holds its "·"; the sentence inside it wraps.
+    // The "·" keeps its width, or a wrapped line would start outside the clip.
+    <span className="inline-flex max-w-full min-w-0 before:shrink-0">
+      <span
+        className="line-clamp-2 min-w-0 whitespace-normal wrap-anywhere"
+        title={t(key, { client, user: other ?? "" })}
+      >
+        {withNodes(
+          {
+            client,
+            // The avatar and email wrap as one, never apart.
+            user: other ? (
+              <span className="inline-block max-w-full truncate align-bottom">
+                <UserAvatar
+                  email={other}
+                  imageURL={avatarURL}
+                  size="mini"
+                  className="mr-1 inline-flex align-text-bottom"
+                />
+                {other}
+              </span>
+            ) : null,
+          },
+          (values) => t(key, values),
+        )}
+      </span>
+    </span>
   );
 }
 

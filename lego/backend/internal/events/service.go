@@ -673,6 +673,13 @@ type Trigger struct {
 	// User is the human who triggered the deploy (w4/391), absent for
 	// git-push and deploy-hook triggers.
 	User *core.UserRef
+	// WithAPIKey and UserAgent are Render's BuildDeployTrigger members its
+	// dashboard words "Triggered via <client>" from (w1/260): the deploy was
+	// opened with an API key or token, and the client that sent it, cleaned
+	// as an audit row's is. GraphQL only: Render's public event trigger has
+	// neither, so REST and MCP never send them.
+	WithAPIKey bool
+	UserAgent  string
 	// DeployHook is a bex extension: Render's trigger vocabulary has no hook
 	// flag, so a deploy-hook POST used to be reported as Manual — which reads
 	// "somebody clicked Deploy" for a rollout nobody touched, typically a CI
@@ -1677,8 +1684,8 @@ func view(r store.ServiceEventRow, service string) Event {
 }
 
 // deployTrigger is Render's deploy trigger object for a deploy row's trigger,
-// opener and clear-cache flag: deploy_started's, and the refused deploy's on
-// pipeline_minutes_exhausted.
+// opener, API client and clear-cache flag: deploy_started's, build_started's,
+// and the refused deploy's on pipeline_minutes_exhausted.
 func deployTrigger(r store.ServiceEventRow) *Trigger {
 	t := &Trigger{
 		FirstBuild: r.Trigger == store.TriggerCreate,
@@ -1695,6 +1702,8 @@ func deployTrigger(r store.ServiceEventRow) *Trigger {
 		DeployHook:       r.Trigger == store.TriggerDeployHook,
 		Rollback:         r.Trigger == store.TriggerRollback,
 		DeployedByRender: r.Trigger == store.TriggerDeployedByRender,
+		WithAPIKey:       r.TriggeredWithAPIKey,
+		UserAgent:        r.TriggerUserAgent,
 	}
 	if t.Rollback {
 		t.RollbackTargetDeployID = r.RollbackOf

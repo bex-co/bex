@@ -5565,6 +5565,21 @@ const koServices: Record<string, TranslationEntry> = {
     message: "첫 배포",
     description: "Deploy event trigger: the service's first deploy",
   },
+  "services.eventsTriggerApi": {
+    message: "{client}(으)로 트리거됨",
+    description:
+      "Deploy event trigger (w1/260): opened with an API key or token by no known person ({client} is the client's User-Agent as sent, or API: keep it literal)",
+  },
+  "services.eventsTriggerApiBy": {
+    message: "{user}님이 {client}(으)로 트리거",
+    description:
+      "Deploy event trigger (w1/260): another person's deploy with an API key or token ({user} is their email, {client} stays literal)",
+  },
+  "services.eventsTriggerApiByYou": {
+    message: "내가 {client}(으)로 트리거",
+    description:
+      "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
+  },
   "services.eventsTriggerManual": {
     message: "수동 배포",
     description: "Deploy event trigger: manual",

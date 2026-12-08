@@ -115,6 +115,12 @@ type ServiceEventRow struct {
 	// trigger.rollbackTargetDeployId; the started phase and the deploy
 	// trigger facts only, empty for every other deploy.
 	RollbackOf string
+	// TriggeredWithAPIKey and TriggerUserAgent say a deploy was opened with
+	// an API key or token, and the client that sent it (w1/m805, w1/260);
+	// attached after the page is read to the rows that carry a deploy's
+	// trigger, the zero values on every other.
+	TriggeredWithAPIKey bool
+	TriggerUserAgent    string
 	// End is the structured cause of a failed rollout (w8/m146); the ended
 	// phase of a deploy row only, attached after the page is read.
 	End DeployEnd
@@ -351,6 +357,23 @@ type ServiceEventFilter struct {
 // refused deploy (w9/m345), and a build_started event's deploy, whose trigger
 // Render requires on Build Started (w4/639).
 const factCarriesDeployTrigger = `f.fact_type IN ('` + string(EventFactPipelineMinutesExhausted) + `', '` + string(EventFactBuildStarted) + `')`
+
+// carriesDeployTrigger is true for the rows that carry a deploy's trigger: a
+// deploy's started phase, and factCarriesDeployTrigger's facts.
+func (r ServiceEventRow) carriesDeployTrigger() bool {
+	switch r.Source {
+	case EventSourceDeploy:
+		return r.Phase == EventPhaseStarted
+	case EventSourceFact:
+		t := ServiceEventFactType(r.FactType)
+		return t == EventFactPipelineMinutesExhausted || t == EventFactBuildStarted
+	}
+	return false
+}
+
+func (r ServiceEventRow) isFailedPreDeployFact() bool {
+	return r.Source == EventSourceFact && r.FactType == string(EventFactPreDeployEnded) && r.FactStatus == EventStatusFailed
+}
 
 // cronRunEndedUser is the user a cron_job_run_ended fact f names (w4/631),
 // from its run's cron_run_actors row ca: the canceler of a canceled run, else
@@ -791,18 +814,15 @@ func (s *PGStore) attachAuditChanges(ctx context.Context, rows []ServiceEventRow
 	return found.Err()
 }
 
-// attachDeployEnds fills End and CanceledBy (on ended deploy rows, w8/m146,
-// w1/m762), PreDeployEnd (on pre_deploy_ended facts and pre_deploy_failed
-// deploy_ended rows, w33/m751), and DeployBuildID / DeployRepo (on deploy
-// rows, w4/710, w36/m834) from their deploy rows in one read, so the feed's
-// UNION projection stays as it is.
+// attachDeployEnds reads deploy end reasons, build provenance and API trigger
+// metadata in one query for the feed rows that need them.
 func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
 		if r.DeployID == "" {
 			continue
 		}
-		if r.Source == EventSourceDeploy || (r.Source == EventSourceFact && r.FactType == string(EventFactPreDeployEnded) && r.FactStatus == EventStatusFailed) {
+		if r.Source == EventSourceDeploy || r.isFailedPreDeployFact() || r.carriesDeployTrigger() {
 			at[r.DeployID] = append(at[r.DeployID], i)
 		}
 	}
@@ -813,20 +833,22 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 	found, err := s.Pool.Query(ctx,
 		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason,
 		        pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), failure_reason,
-		        COALESCE(build_id, ''), repo, canceled_by, canceled_with_api_key
+		        COALESCE(build_id, ''), repo, canceled_by, canceled_with_api_key,
+		        triggered_with_api_key, trigger_user_agent
 		 FROM deploys WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return fmt.Errorf("read deploy end reasons: %w", err)
 	}
 	defer found.Close()
 	for found.Next() {
-		var id, failureReason, buildID, repo string
+		var id, failureReason, buildID, repo, userAgent string
 		var end, preDeployEnd DeployEnd
 		var by DeployCanceler
+		var withAPIKey bool
 		if err := found.Scan(
 			&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason,
 			&preDeployEnd.ExitCode, &preDeployEnd.OOMKilled, &failureReason,
-			&buildID, &repo, &by.Subject, &by.APIKey,
+			&buildID, &repo, &by.Subject, &by.APIKey, &withAPIKey, &userAgent,
 		); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
 		}
@@ -834,18 +856,22 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 			preDeployEnd.TimedOutSeconds = int32(deploybudgets.PreDeployBudget / time.Second)
 		}
 		for _, i := range at[id] {
-			switch rows[i].Source {
-			case EventSourceDeploy:
-				if rows[i].Phase == EventPhaseEnded {
-					rows[i].End, rows[i].CanceledBy = end, by
-					if rows[i].Status == DeployPreDeployFailed {
-						rows[i].PreDeployEnd = preDeployEnd
+			row := &rows[i]
+			if row.carriesDeployTrigger() {
+				row.TriggeredWithAPIKey, row.TriggerUserAgent = withAPIKey, userAgent
+			}
+			switch {
+			case row.Source == EventSourceDeploy:
+				if row.Phase == EventPhaseEnded {
+					row.End, row.CanceledBy = end, by
+					if row.Status == DeployPreDeployFailed {
+						row.PreDeployEnd = preDeployEnd
 					}
 				}
-				rows[i].DeployBuildID = buildID
-				rows[i].DeployRepo = repo
-			case EventSourceFact:
-				rows[i].PreDeployEnd = preDeployEnd
+				row.DeployBuildID = buildID
+				row.DeployRepo = repo
+			case row.isFailedPreDeployFact():
+				row.PreDeployEnd = preDeployEnd
 			}
 		}
 	}

@@ -201,6 +201,10 @@ query ServiceEvents(
         clearCache
         rollback
         deployHook
+        # w1/260: an API key or token opened the deploy, and the client that
+        # sent it; the feed reads "Triggered via <client>".
+        withApiKey
+        userAgent
         # w4/391: the human who triggered the deploy.
         user {
           id

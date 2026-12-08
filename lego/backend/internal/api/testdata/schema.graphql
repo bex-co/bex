@@ -1629,6 +1629,8 @@ type DeployTrigger {
   rollback: Boolean
   rollbackTargetDeployId: String
   user: EventUser
+  userAgent: String
+  withApiKey: Boolean
 }
 
 type DeployTriggerDetails {

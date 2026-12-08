@@ -20,8 +20,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
 
 // w1/m805: a deploy an OAuth token opens records that it came through the API
@@ -191,4 +193,84 @@ func TestPGDeployBoundsTheRecordedUserAgent(t *testing.T) {
 		t.Fatalf("AuditUserAgent = %q (%d bytes), not the bounded form this test expects", want[:20], len(want))
 	}
 	wantOrigin(t, st, "a deploy with a long, dirty agent", d, true, want)
+}
+
+// w1/260: the service events that carry a deploy's trigger (its started phase,
+// Build Started and Pipeline Minutes Exhausted) say it came through the API
+// and from which client, in the list and by id. The ended phase and the other
+// facts, which carry no trigger, say neither.
+func TestPGServiceEventsCarryTheDeploysAPIOrigin(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	row, first := deferredRestartApp(t, st)
+	byKey, err := st.CreateDeploy(keyRequest, row.ID, TriggerAPI, "img:1", first.Generation+1, CommitInfo{}, "kratos-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.TransitionDeploy(ctx, byKey.ID, DeployLive, RanImage{}, "", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	fromDashboard, err := st.CreateDeploy(sessionRequest, row.ID, TriggerManual, "img:2", first.Generation+2, CommitInfo{}, "kratos-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	facts := []ServiceEventFactType{EventFactBuildStarted, EventFactPipelineMinutesExhausted, EventFactBuildEnded}
+	var inserted []ServiceEventFact
+	for i, fact := range facts {
+		f := ServiceEventFact{SourceKey: string(fact) + ":" + byKey.ID, AppID: row.ID, Type: fact,
+			At: now.Add(time.Duration(i) * time.Millisecond), DeployID: byKey.ID}
+		if fact == EventFactBuildEnded {
+			f.Status = EventStatusFailed
+		}
+		inserted = append(inserted, f)
+	}
+	if err := st.InsertServiceEventFacts(ctx, inserted); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.ListServiceEvents(ctx, row.ID, row.TenantID, ServiceEventFilter{
+		Phases:    []string{EventPhaseStarted, EventPhaseEnded},
+		FactTypes: []string{string(facts[0]), string(facts[1]), string(facts[2])},
+		Since:     now.Add(-time.Hour), Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		var what string
+		withKey := false
+		switch {
+		case r.Source == EventSourceFact:
+			what = r.FactType
+			withKey = ServiceEventFactType(r.FactType) != EventFactBuildEnded
+		case r.DeployID == byKey.ID:
+			what = "key " + r.Phase
+			withKey = r.Phase == EventPhaseStarted
+		case r.DeployID == fromDashboard.ID:
+			what = "dashboard " + r.Phase
+		default:
+			continue
+		}
+		seen[what] = true
+		agent := ""
+		if withKey {
+			agent = cliAgent
+		}
+		byID, err := st.GetServiceEvent(ctx, row.TenantID, ids.Derive(ids.Event, r.Key))
+		if err != nil {
+			t.Fatalf("%s by id: %v", what, err)
+		}
+		for surface, got := range map[string]ServiceEventRow{"listed": r, "by id": byID.Event} {
+			if got.TriggeredWithAPIKey != withKey || got.TriggerUserAgent != agent {
+				t.Errorf("%s %s = key %v agent %q, want key %v agent %q", what, surface, got.TriggeredWithAPIKey, got.TriggerUserAgent, withKey, agent)
+			}
+		}
+	}
+	for _, what := range []string{"key started", "key ended", "dashboard started",
+		string(EventFactBuildStarted), string(EventFactPipelineMinutesExhausted), string(EventFactBuildEnded)} {
+		if !seen[what] {
+			t.Errorf("no %s row in the feed", what)
+		}
+	}
 }

@@ -39,9 +39,11 @@ import (
 var triggerGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "DeployTrigger",
 	Fields: graphql.Fields{
-		"firstBuild":       gqlutil.BoolField(func(t Trigger) any { return t.FirstBuild }),
-		"envUpdated":       gqlutil.BoolField(func(t Trigger) any { return t.EnvUpdated }),
-		"manual":           gqlutil.BoolField(func(t Trigger) any { return t.Manual }),
+		"firstBuild": gqlutil.BoolField(func(t Trigger) any { return t.FirstBuild }),
+		"envUpdated": gqlutil.BoolField(func(t Trigger) any { return t.EnvUpdated }),
+		// A manual deploy a token opened is an API deploy, not a Dashboard
+		// click, as Deploy.triggerDetails.type says (w1/m805).
+		"manual":           gqlutil.BoolField(func(t Trigger) any { return t.Manual && !t.WithAPIKey }),
 		"deployedByRender": gqlutil.BoolField(func(t Trigger) any { return t.DeployedByRender }),
 		"clearCache":       gqlutil.BoolField(func(t Trigger) any { return t.ClearCache }),
 		"rollback":         gqlutil.BoolField(func(t Trigger) any { return t.Rollback }),
@@ -50,6 +52,8 @@ var triggerGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"newCommit":              gqlutil.OptionalStrField(func(t Trigger) any { return t.NewCommit }),
 		// bex extension — see Trigger.DeployHook (w4/104).
 		"deployHook": gqlutil.BoolField(func(t Trigger) any { return t.DeployHook }),
+		"withApiKey": gqlutil.BoolField(func(t Trigger) any { return t.WithAPIKey }),
+		"userAgent":  gqlutil.OptionalStrField(func(t Trigger) any { return t.UserAgent }),
 		"user":       gqlutil.UserRefField(func(t Trigger) *core.UserRef { return t.User }),
 	},
 })
