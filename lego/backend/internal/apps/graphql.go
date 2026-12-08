@@ -1940,6 +1940,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				command := gqlutil.StrPtr(p.Args, "command")
 				publishPath := gqlutil.StrPtr(p.Args, "publishPath")
 				deploy, _ := p.Args["deploy"].(bool)
+				if deploy {
+					if err := s.RequireKeyGrant(p.Context, core.KeyDeploysRun); err != nil {
+						return nil, err
+					}
+				}
 				if startCommand != nil && command != nil {
 					return nil, fmt.Errorf("%w: cannot set both startCommand and command", core.ErrBadRequest)
 				}
@@ -1986,6 +1991,11 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				id := p.Args["id"].(string)
 				image := p.Args["image"].(string)
 				deploy, _ := p.Args["deploy"].(bool)
+				if deploy {
+					if err := s.RequireKeyGrant(p.Context, core.KeyDeploysRun); err != nil {
+						return nil, err
+					}
+				}
 				patch := sourcePatch{Image: &image}
 				if cred, ok := p.Args["registryCredentialId"].(string); ok {
 					patch.RegistryCredentialID = &cred

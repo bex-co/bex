@@ -747,6 +747,9 @@ func (s *Service) Trigger(ctx context.Context, service string, p TriggerParams) 
 }
 
 func (s *Service) trigger(ctx context.Context, service string, p TriggerParams, trigger string) (DeployView, error) {
+	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
+		return DeployView{}, err
+	}
 	// Every deploy Render's Manual Deploy menu and API offer (the latest
 	// commit, a chosen commit, a chosen build, another tag or digest of the
 	// configured image, a cleared build cache) is Render's "Trigger service

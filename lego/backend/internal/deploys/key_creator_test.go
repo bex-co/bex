@@ -190,7 +190,10 @@ func TestAPIKeyDeployWithNoCreatorNamesNobody(t *testing.T) {
 func TestAPIKeyDeploysCreatorNeedsViewWorkspaceMembers(t *testing.T) {
 	svc, _, _ := rollbackFixture(t, true)
 	svc.KeyCreators = keyCreatorsOfAlice
-	svc.KeyGrants = scopedKey(core.KeyGrantEntry{Permission: "deploys", Level: core.KeyLevelWrite})
+	svc.KeyGrants = scopedKey(
+		core.KeyGrantEntry{Permission: "deploys", Level: core.KeyLevelRead},
+		core.KeyGrantEntry{Permission: "deploys_run", Level: core.KeyLevelRun},
+	)
 	dir := directory()
 	svc.Emails, svc.UserIDs = dir, dir
 	ctx := core.WithIdentity(context.Background(), apiKey)

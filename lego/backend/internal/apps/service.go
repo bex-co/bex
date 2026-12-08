@@ -6144,6 +6144,9 @@ func (s *Service) SetSourceAndRegistryCredential(ctx context.Context, name strin
 // suspended service (or a storeless server with no TriggerSourceDeploy hook)
 // saves cleanly with no deploy.
 func (s *Service) triggerSourceDeploy(ctx context.Context, id string, view AppView) (AppView, error) {
+	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
+		return AppView{}, err
+	}
 	if s.TriggerSourceDeploy == nil || view.Suspended {
 		return view, nil
 	}
