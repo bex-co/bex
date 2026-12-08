@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -120,6 +121,49 @@ func TestParseAutoDeployRefusesBoth(t *testing.T) {
 	}
 }
 
+// TestParseAutoDeployBool covers the pointer-presence contract for surfaces
+// with a boolean legacy autoDeploy (GraphQL createService, MCP update_service):
+// nil trigger is absent, whereas an explicit "" is present and refused (alone
+// as invalid enum, or with legacy as errAutoDeployBoth — w34-routine/055).
+func TestParseAutoDeployBool(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		legacy              *bool
+		trigger             *string
+		enabled, checksPass *bool
+	}{
+		{"both omitted", nil, nil, nil, nil},
+		{"legacy true", boolPtr(true), nil, boolPtr(true), nil},
+		{"legacy false", boolPtr(false), nil, boolPtr(false), nil},
+		{"trigger commit", nil, sp("commit"), boolPtr(true), boolPtr(false)},
+		{"trigger off", nil, sp("off"), boolPtr(false), boolPtr(false)},
+		{"trigger checksPass", nil, sp("checksPass"), boolPtr(true), boolPtr(true)},
+	} {
+		enabled, checksPass, err := parseAutoDeployBool(c.legacy, c.trigger)
+		if err != nil || deref(enabled) != deref(c.enabled) || deref(checksPass) != deref(c.checksPass) {
+			t.Errorf("parseAutoDeployBool(%s) = %v/%v, %v; want %v/%v", c.name, deref(enabled), deref(checksPass), err, deref(c.enabled), deref(c.checksPass))
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		legacy  *bool
+		trigger *string
+		wantErr error
+	}{
+		{"empty trigger alone", nil, sp(""), errInvalidAutoDeployTrigger},
+		{"bogus trigger alone", nil, sp("bogus"), errInvalidAutoDeployTrigger},
+		{"legacy false + empty trigger", boolPtr(false), sp(""), errAutoDeployBoth},
+		{"legacy true + empty trigger", boolPtr(true), sp(""), errAutoDeployBoth},
+		{"legacy false + commit trigger", boolPtr(false), sp("commit"), errAutoDeployBoth},
+		{"legacy true + bogus trigger", boolPtr(true), sp("bogus"), errAutoDeployBoth},
+	} {
+		enabled, checksPass, err := parseAutoDeployBool(c.legacy, c.trigger)
+		if !errors.Is(err, c.wantErr) || !errors.Is(err, core.ErrBadRequest) || enabled != nil || checksPass != nil {
+			t.Errorf("parseAutoDeployBool(%s) = %v/%v, %v; want %v", c.name, deref(enabled), deref(checksPass), err, c.wantErr)
+		}
+	}
+}
+
 // TestAutoDeployBothFieldsRefusedOnEverySurface (w8/347): REST create (with
 // and without dryRun) and PATCH, GraphQL createService and MCP update_service
 // answer a request carrying both autoDeploy and autoDeployTrigger with a 400
@@ -197,6 +241,25 @@ func TestAutoDeployBothFieldsRefusedOnEverySurface(t *testing.T) {
 			t.Errorf("createService(autoDeploy, autoDeployTrigger) = %v, want errAutoDeployBoth", err)
 		}
 		in = base()
+		in["autoDeploy"], in["autoDeployTrigger"] = false, ""
+		if _, err := gqlCreateRequest(in); !errors.Is(err, errAutoDeployBoth) {
+			t.Errorf("createService(autoDeploy: false, autoDeployTrigger: \"\") = %v, want errAutoDeployBoth", err)
+		}
+		in = base()
+		in["autoDeployTrigger"] = ""
+		if _, err := gqlCreateRequest(in); !errors.Is(err, core.ErrBadRequest) || err == nil || !strings.Contains(err.Error(), "checksPass") {
+			t.Errorf("createService(autoDeployTrigger: \"\") = %v, want ErrBadRequest naming valid values", err)
+		}
+		in = base()
+		if req, err := gqlCreateRequest(in); err != nil || req.AutoDeploy != nil || req.AutoDeployChecksPass != nil {
+			t.Errorf("createService(omitted) = %v/%v, %v; want nil/nil", deref(req.AutoDeploy), deref(req.AutoDeployChecksPass), err)
+		}
+		in = base()
+		in["autoDeployTrigger"] = nil
+		if req, err := gqlCreateRequest(in); err != nil || req.AutoDeploy != nil || req.AutoDeployChecksPass != nil {
+			t.Errorf("createService(autoDeployTrigger: nil) = %v/%v, %v; want nil/nil", deref(req.AutoDeploy), deref(req.AutoDeployChecksPass), err)
+		}
+		in = base()
 		in["autoDeploy"] = false
 		if req, err := gqlCreateRequest(in); err != nil || deref(req.AutoDeploy) != false {
 			t.Errorf("createService(autoDeploy: false) = %v, %v; want false", deref(req.AutoDeploy), err)
@@ -205,6 +268,33 @@ func TestAutoDeployBothFieldsRefusedOnEverySurface(t *testing.T) {
 		in["autoDeployTrigger"] = "off"
 		if req, err := gqlCreateRequest(in); err != nil || deref(req.AutoDeploy) != false {
 			t.Errorf("createService(autoDeployTrigger: off) = %v, %v; want false", deref(req.AutoDeploy), err)
+		}
+
+		// Wire-level GraphQL createService repros (w34-routine/055).
+		svc, cl := newService(nil)
+		schema := mustSchema(t, svc)
+		for _, tc := range []struct {
+			name, query, wantSubstr string
+		}{
+			{
+				name:       "empty trigger alone",
+				query:      `mutation { createService(name:"web", repo:"https://github.com/x/app", autoDeployTrigger:"", dryRun:true) { id } }`,
+				wantSubstr: `autoDeployTrigger must be "off", "commit" or "checksPass"`,
+			},
+			{
+				name:       "empty trigger with autoDeploy",
+				query:      `mutation { createService(name:"web", repo:"https://github.com/x/app", autoDeploy:false, autoDeployTrigger:"", dryRun:true) { id } }`,
+				wantSubstr: "autoDeploy and autoDeployTrigger",
+			},
+		} {
+			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: tc.query})
+			if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, tc.wantSubstr) {
+				t.Errorf("GraphQL createService (%s) errors = %v, want message containing %q", tc.name, res.Errors, tc.wantSubstr)
+			}
+		}
+		var list appv1alpha1.AppList
+		if err := cl.List(ctx, &list); err != nil || len(list.Items) != 0 {
+			t.Fatalf("refused GraphQL createService left %d services (%v)", len(list.Items), err)
 		}
 	})
 
@@ -215,8 +305,62 @@ func TestAutoDeployBothFieldsRefusedOnEverySurface(t *testing.T) {
 		if !errors.Is(err, errAutoDeployBoth) {
 			t.Errorf("update_service(autoDeploy, autoDeployTrigger) = %v, want errAutoDeployBoth", err)
 		}
+		_, err = svc.applyServicePatch(ctx, updateServiceArgs{ServiceID: "web", AutoDeployTrigger: sp("")})
+		if !errors.Is(err, core.ErrBadRequest) || err == nil || !strings.Contains(err.Error(), "checksPass") {
+			t.Errorf("update_service(autoDeployTrigger: \"\") = %v, want ErrBadRequest naming valid values", err)
+		}
+		_, err = svc.applyServicePatch(ctx, updateServiceArgs{ServiceID: "web", AutoDeploy: boolPtr(false), AutoDeployTrigger: sp("")})
+		if !errors.Is(err, errAutoDeployBoth) {
+			t.Errorf("update_service(autoDeploy: false, autoDeployTrigger: \"\") = %v, want errAutoDeployBoth", err)
+		}
 		if a := getApp(t, cl, "web"); a.ResourceVersion != before || !a.Spec.AutoDeploy {
 			t.Errorf("a refused update_service wrote: resourceVersion %s -> %s, autoDeploy %v", before, a.ResourceVersion, a.Spec.AutoDeploy)
+		}
+
+		// Wire-level MCP update_service repros (w34-routine/055), including on
+		// a prebuilt image service so errAutoDeployBoth fires before image checks.
+		imgApp := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "img", Namespace: "default"},
+			Spec:       appv1alpha1.AppSpec{Image: "nginx:1", AutoDeploy: false},
+		}
+		imgSvc, _ := newService(nil, imgApp)
+		for _, tc := range []struct {
+			name       string
+			target     *Service
+			args       map[string]any
+			wantSubstr string
+		}{
+			{
+				name:       "empty trigger alone",
+				target:     svc,
+				args:       map[string]any{"serviceId": "web", "autoDeployTrigger": "", "dryRun": true},
+				wantSubstr: `autoDeployTrigger must be "off", "commit" or "checksPass"`,
+			},
+			{
+				name:       "empty trigger with autoDeploy false",
+				target:     svc,
+				args:       map[string]any{"serviceId": "web", "autoDeploy": false, "autoDeployTrigger": "", "dryRun": true},
+				wantSubstr: "autoDeploy and autoDeployTrigger",
+			},
+			{
+				name:       "empty trigger with autoDeploy true on image service",
+				target:     imgSvc,
+				args:       map[string]any{"serviceId": "img", "autoDeploy": true, "autoDeployTrigger": "", "dryRun": true},
+				wantSubstr: "autoDeploy and autoDeployTrigger",
+			},
+		} {
+			res := callMCPTool(t, tc.target, "update_service", tc.args)
+			if !res.IsError || !strings.Contains(mcpResultText(res), tc.wantSubstr) {
+				t.Errorf("MCP update_service (%s) = isError:%v text:%q, want error containing %q", tc.name, res.IsError, mcpResultText(res), tc.wantSubstr)
+			}
+		}
+		if a := getApp(t, cl, "web"); a.ResourceVersion != before || !a.Spec.AutoDeploy {
+			t.Errorf("refused MCP update_service wrote: resourceVersion %s -> %s, autoDeploy %v", before, a.ResourceVersion, a.Spec.AutoDeploy)
+		}
+
+		// Omitted autoDeployTrigger (nil) leaves autoDeploy untouched and valid updates still work.
+		if _, err := svc.applyServicePatch(ctx, updateServiceArgs{ServiceID: "web"}); err != nil || !getApp(t, cl, "web").Spec.AutoDeploy {
+			t.Errorf("update_service(omitted) = %v; autoDeploy %v, want true", err, getApp(t, cl, "web").Spec.AutoDeploy)
 		}
 		if _, err := svc.applyServicePatch(ctx, updateServiceArgs{ServiceID: "web", AutoDeploy: boolPtr(false)}); err != nil || getApp(t, cl, "web").Spec.AutoDeploy {
 			t.Errorf("update_service(autoDeploy: false) = %v; autoDeploy %v, want false", err, getApp(t, cl, "web").Spec.AutoDeploy)

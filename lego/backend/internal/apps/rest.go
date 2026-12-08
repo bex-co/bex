@@ -851,6 +851,8 @@ func parseYesNo(s string) *bool {
 	}
 }
 
+var errInvalidAutoDeployTrigger = fmt.Errorf("%w: autoDeployTrigger must be %q, %q or %q", core.ErrBadRequest, "off", "commit", checksPassTrigger)
+
 // parseTrigger maps Render's autoDeployTrigger enum to whether a push
 // deploys (autoDeploy) and whether it first waits for CI checks (checksPass,
 // w1/m181). "" => both nil (not provided); any other value is a bad request.
@@ -866,7 +868,7 @@ func parseTrigger(s string) (autoDeploy, checksPass *bool, err error) {
 	case checksPassTrigger:
 		return &on, &on, nil
 	default:
-		return nil, nil, fmt.Errorf("%w: autoDeployTrigger must be %q, %q or %q", core.ErrBadRequest, "off", "commit", checksPassTrigger)
+		return nil, nil, errInvalidAutoDeployTrigger
 	}
 }
 
@@ -899,13 +901,17 @@ func parseAutoDeploy(autoDeploy, trigger string) (enabled, checksPass *bool, err
 
 // parseAutoDeployBool is parseAutoDeploy for the surfaces whose legacy
 // autoDeploy is a boolean (GraphQL createService, MCP update_service): nil
-// legacy and "" trigger are absent.
-func parseAutoDeployBool(legacy *bool, trigger string) (enabled, checksPass *bool, err error) {
-	if legacy != nil && trigger != "" {
+// legacy and nil trigger are absent; an explicit empty trigger ("") is present
+// and refused as invalid (or errAutoDeployBoth when paired with legacy).
+func parseAutoDeployBool(legacy *bool, trigger *string) (enabled, checksPass *bool, err error) {
+	if legacy != nil && trigger != nil {
 		return nil, nil, errAutoDeployBoth
 	}
-	if trigger != "" {
-		return parseTrigger(trigger)
+	if trigger != nil {
+		if *trigger == "" {
+			return nil, nil, errInvalidAutoDeployTrigger
+		}
+		return parseTrigger(*trigger)
 	}
 	return legacy, nil, nil
 }

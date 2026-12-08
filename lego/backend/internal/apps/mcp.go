@@ -21,7 +21,6 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"k8s.io/utils/ptr"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
@@ -1104,7 +1103,7 @@ func (s *Service) applyServicePatch(ctx context.Context, in updateServiceArgs) (
 	if err != nil {
 		return AppView{}, err
 	}
-	autoDeploy, checksPass, err := parseAutoDeployBool(in.AutoDeploy, ptr.Deref(in.AutoDeployTrigger, ""))
+	autoDeploy, checksPass, err := parseAutoDeployBool(in.AutoDeploy, in.AutoDeployTrigger)
 	if err != nil {
 		return AppView{}, err
 	}

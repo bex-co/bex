@@ -831,7 +831,7 @@ func gqlCreateRequest(args map[string]any) (CreateRequest, error) {
 	}
 	// autoDeployTrigger (off|commit|checksPass) or the boolean autoDeploy,
 	// never both, as on REST (w1/m181, w8/347).
-	autoDeploy, checksPass, err := parseAutoDeployBool(gqlutil.BoolPtr(args, "autoDeploy"), gqlutil.Str(args, "autoDeployTrigger"))
+	autoDeploy, checksPass, err := parseAutoDeployBool(gqlutil.BoolPtr(args, "autoDeploy"), gqlutil.StrPtr(args, "autoDeployTrigger"))
 	if err != nil {
 		return CreateRequest{}, err
 	}
