@@ -236,9 +236,11 @@ func TestAutoscaleTargetsSurfaceParity(t *testing.T) {
 					if err := json.Unmarshal(got.Body.Bytes(), &rest); got.Code != http.StatusOK || err != nil || rest == nil || len(rest) != tc.want {
 						t.Fatalf("REST: %d %s, want %d series in an array", got.Code, got.Body, tc.want)
 					}
-					q := fmt.Sprintf(`{ metrics(query: {name: %q, filters: [{field: "RESOURCE", values: ["target"]}]}) { unit } }`, metric.graphql)
+					// metrics answers Render's MetricsResult, its series under series (w2/m852).
+					q := fmt.Sprintf(`{ metrics(query: {name: %q, filters: [{field: "RESOURCE", values: ["target"]}]}) { series { unit } } }`, metric.graphql)
 					gqlData := gql(t, h, q)
-					if series, ok := gqlData["metrics"].([]any); !ok || len(series) != tc.want {
+					answer, _ := gqlData["metrics"].(map[string]any)
+					if series, ok := answer["series"].([]any); !ok || len(series) != tc.want {
 						t.Fatalf("GraphQL: %v, want %d series in an array", gqlData, tc.want)
 					}
 					type metricsResponse struct {
