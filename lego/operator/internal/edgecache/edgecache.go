@@ -98,6 +98,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/http/httputil"
@@ -187,6 +188,14 @@ type Config struct {
 	// memory or in a temporary file under Dir.
 	MaxBytes, MaxObjectBytes int64
 	MaxFills                 int
+	// MaxFillBytes bounds what the copies not yet stored hold at once: the
+	// fills' and the entries a peer is sending (MaxFills × MaxObjectBytes when
+	// not positive). A fill reserves its announced length before its first
+	// byte, or its bytes as they arrive when none is announced, and a copy
+	// that finds no room is not kept: its response passes through uncached,
+	// as a MISS, and never waits for room. So Dir needs room for MaxBytes and
+	// MaxFillBytes whatever the objects' sizes (w9/m851).
+	MaxFillBytes int64
 	// Dir, when set, keeps response bodies as files in this directory, never
 	// whole in memory; New creates it and empties it. MaxBytes then bounds the
 	// stored bodies on disk, and MaxIndexBytes the metadata kept in memory for
@@ -205,12 +214,37 @@ type Config struct {
 	Now func() time.Time
 }
 
+// The bounds of one cache tier replica (w9/m851), which the operator gives
+// every tier pod (internal/controller, edge_cache.go):
+//
+//   - TierMaxObjectBytes: a response up to 512 MiB is stored, the cacheable
+//     size Cloudflare, Render's CDN, documents for the plans Render runs on
+//     ("Free, Pro and Business customers have a limit of 512 MB",
+//     developers.cloudflare.com/cache/concepts/default-cache-behavior, read
+//     2026-12-07), read as MiB, the larger of the two readings.
+//   - TierMaxBytes: a replica stores 4 GiB, least recently used first out as
+//     Cloudflare's own cache is, so one object at the cap takes an eighth.
+//   - TierMaxFillBytes: fills not yet stored hold 1 GiB at once, one object
+//     at the cap beside the four 128 MiB fills the tier had room for before.
+//   - TierMaxIndexBytes: the metadata kept in memory stays at the 32 MiB the
+//     1 GiB store had, within the proxy's memory limit, so a replica holds
+//     about as many entries as before and the larger store serves larger
+//     objects.
+const (
+	TierMaxBytes       = 4 << 30
+	TierMaxObjectBytes = 512 << 20
+	TierMaxFillBytes   = 1 << 30
+	TierMaxIndexBytes  = 32 << 20
+)
+
 // Handler is the caching proxy in front of upstream.
 type Handler struct {
-	cfg     Config
-	proxy   *httputil.ReverseProxy
-	fills   chan struct{}
-	profile atomic.Pointer[string]
+	cfg   Config
+	proxy *httputil.ReverseProxy
+	fills chan struct{}
+	// fillBytes is Config.MaxFillBytes: what the copies not yet stored hold.
+	fillBytes byteBudget
+	profile   atomic.Pointer[string]
 	// peers is the tier this replica shares its cache with (peers.go); nil or
 	// empty, every request is served here.
 	peers     atomic.Pointer[peerSet]
@@ -431,13 +465,20 @@ type fill struct {
 	header          http.Header
 	// The copy kept for storing, at most maxBody bytes: in body, or in disk
 	// mode in a temporary file under dir, created at the first byte. A longer
-	// body, a purge or a disk failure discards it, and nothing is stored.
+	// body, a purge, a disk failure or no room in the fill budget discards
+	// it, and nothing is stored.
 	body      bytes.Buffer
 	dir       string
 	file      *os.File
 	written   int64
 	maxBody   int64
 	discarded bool
+	// reserved is the copy's share of budget, the handler's fill bytes
+	// (Config.MaxFillBytes), held until the copy is stored or discarded;
+	// overBudget marks a copy discarded for want of it.
+	budget     *byteBudget
+	reserved   int64
+	overBudget bool
 	// generation is the purge count the fill began under; purges is the
 	// handler's, which moves past it when a purge comes. stamps are the
 	// handler's at that count, which the stored entry carries.
@@ -452,6 +493,11 @@ func (st *fill) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	if st.written+int64(len(p)) > st.maxBody || st.purges.Load() != st.generation {
+		st.discard()
+		return len(p), nil
+	}
+	if !st.reserve(st.written + int64(len(p))) {
+		st.overBudget = true
 		st.discard()
 		return len(p), nil
 	}
@@ -488,8 +534,51 @@ func (st *fill) discard() {
 	}
 	st.body = bytes.Buffer{}
 	st.discarded = true
+	st.release()
 	st.flight.settle(nil, "")
 }
+
+// reserve grows the copy's share of the fill budget to n bytes, reporting
+// false, with the share unchanged, when the budget has no room for it.
+func (st *fill) reserve(n int64) bool {
+	if n <= st.reserved {
+		return true
+	}
+	if !st.budget.reserve(n - st.reserved) {
+		return false
+	}
+	st.reserved = n
+	return true
+}
+
+// release returns the copy's share of the fill budget, once its bytes are
+// stored, and charged to the cache, or gone.
+func (st *fill) release() {
+	st.budget.release(st.reserved)
+	st.reserved = 0
+}
+
+// byteBudget bounds the bytes held at once by copies that reserve them first.
+type byteBudget struct {
+	limit int64
+	used  atomic.Int64
+}
+
+// reserve takes n bytes of the budget, reporting false, and taking none, when
+// they do not fit.
+func (b *byteBudget) reserve(n int64) bool {
+	for {
+		used := b.used.Load()
+		if n > b.limit-used {
+			return false
+		}
+		if b.used.CompareAndSwap(used, used+n) {
+			return true
+		}
+	}
+}
+
+func (b *byteBudget) release(n int64) { b.used.Add(-n) }
 
 // entry is the kept response as an entry to store, its temporary file closed
 // and handed over, or nil when nothing is kept.
@@ -526,6 +615,9 @@ func New(upstream *url.URL, cfg Config) (*Handler, error) {
 	if cfg.MaxFills <= 0 {
 		cfg.MaxFills = 4
 	}
+	if cfg.MaxFillBytes <= 0 {
+		cfg.MaxFillBytes = int64(cfg.MaxFills) * min(cfg.MaxObjectBytes, math.MaxInt64/int64(cfg.MaxFills))
+	}
 	if cfg.Dir != "" {
 		if cfg.MaxIndexBytes <= 0 {
 			cfg.MaxIndexBytes = cfg.MaxBytes / 32
@@ -539,6 +631,7 @@ func New(upstream *url.URL, cfg Config) (*Handler, error) {
 		flights: map[string]*flight{}, fileRefs: map[string]int{},
 		stamps: stamps{profile: cfg.Profile},
 	}
+	h.fillBytes.limit = cfg.MaxFillBytes
 	switch {
 	case cfg.Persist:
 		if err := h.load(); err != nil {
@@ -1164,6 +1257,7 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 		stale:      stale,
 		dir:        h.cfg.Dir,
 		maxBody:    h.cfg.MaxObjectBytes,
+		budget:     &h.fillBytes,
 		generation: generation,
 		purges:     &h.generation,
 		stamps:     filling,
@@ -1174,10 +1268,12 @@ func (h *Handler) runFlight(w http.ResponseWriter, r *http.Request, key string, 
 			st.rangedResp.body = nil
 		}
 		// A temporary file the store did not take is removed, whether the
-		// body was too long, purged, or cut off by a panic in the proxy.
+		// body was too long, purged, or cut off by a panic in the proxy, and
+		// what the copy held of the fill budget is free again.
 		if st.file != nil {
 			st.discard()
 		}
+		st.release()
 		f.settle(nil, "")
 		if stale != nil {
 			h.mu.Lock()
@@ -1279,6 +1375,13 @@ func (h *Handler) decide(resp *http.Response) error {
 		cacheable = false
 		status = statusBypass
 	}
+	// An announced length takes its share of the fill budget before the first
+	// byte. Without room the response passes through unkept, a miss, as when
+	// every fill slot is busy.
+	if cacheable && !st.reserve(resp.ContentLength) {
+		cacheable = false
+		status = st.fetched
+	}
 	if cacheable {
 		st.keep, st.policy, st.status, st.header = true, pol, resp.StatusCode, resp.Header.Clone()
 		status = st.fetched
@@ -1325,8 +1428,9 @@ func (h *Handler) decide(resp *http.Response) error {
 // handleRangedFill buffers a cacheable 200 OK fill (up to MaxObjectBytes),
 // stores it and settles waiting followers, then hands the opened entry back to
 // runFlight to slice the leader's requested Range response. If an unannounced
-// body exceeds MaxObjectBytes or a purge races mid-fill, it aborts without
-// draining and falls back to proxying the client's original Range request.
+// body exceeds MaxObjectBytes or the fill budget, or a purge races mid-fill, it
+// aborts without draining and falls back to proxying the client's original
+// Range request.
 func (h *Handler) handleRangedFill(resp *http.Response, st *fill) error {
 	_, copyErr := io.Copy(st, io.LimitReader(resp.Body, st.maxBody+1))
 	_ = resp.Body.Close()
@@ -1337,7 +1441,7 @@ func (h *Handler) handleRangedFill(resp *http.Response, st *fill) error {
 	}
 	if st.discarded {
 		st.fallbackStatus = statusDynamic
-		if st.purges.Load() != st.generation {
+		if st.purges.Load() != st.generation || st.overBudget {
 			st.fallbackStatus = st.fetched
 		}
 		return errProxyOriginalRange

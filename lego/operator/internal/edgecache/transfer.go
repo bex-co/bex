@@ -167,12 +167,14 @@ func (h *Handler) freshStored(key string, acceptValues []string, prefs acceptPre
 // 409 when it is not.
 func (h *Handler) servePush(w http.ResponseWriter, r *http.Request) {
 	e, err := h.receive(r.Body)
-	switch {
-	case err != nil:
+	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
-	case h.admit(e):
+		return
+	}
+	defer h.fillBytes.release(e.size)
+	if h.admit(e) {
 		w.WriteHeader(http.StatusNoContent)
-	default:
+	} else {
 		w.WriteHeader(http.StatusConflict)
 	}
 }
@@ -223,12 +225,14 @@ func (h *Handler) readThrough(w http.ResponseWriter, r *http.Request, f *flight,
 		}
 		if e.stamps != filling {
 			discardReceived(e)
+			h.fillBytes.release(e.size)
 			continue
 		}
 		// Not stored when a purge came first or the page does not fit the
 		// cache, and a fill from the app would not be stored either.
 		var body *os.File
 		stored := h.storeForFlight(e, generation, false, f)
+		h.fillBytes.release(e.size)
 		if stored {
 			f.settle(e, statusHit)
 			body, stored = h.openStored(e)
@@ -247,7 +251,7 @@ func (h *Handler) readThrough(w http.ResponseWriter, r *http.Request, f *flight,
 }
 
 // peek asks peer for the page it holds for r, returning it as an entry not
-// yet stored, or nil.
+// yet stored, its size held in the fill budget (receive), or nil.
 func (h *Handler) peek(r *http.Request, peer string) *entry {
 	ctx, cancel := context.WithTimeout(r.Context(), peekTimeout)
 	defer cancel()
@@ -372,11 +376,17 @@ func transferPayload(head []byte, e *entry, body *os.File) io.Reader {
 	return io.MultiReader(bytes.NewReader(head), bytes.NewReader(e.body))
 }
 
-var errTransferTooLarge = errors.New("edgecache: transferred body over the object cap")
+var (
+	errTransferTooLarge = errors.New("edgecache: transferred body over the object cap")
+	errTransferNoRoom   = errors.New("edgecache: no room in the fill budget for a transferred body")
+)
 
 // receive reads a transfer into an entry not yet stored: its record, then its
-// body, into a new file in a disk cache. A body over the object cap, or one
-// that ends short, is refused, and nothing of it is kept.
+// body, into a new file in a disk cache. A body over the object cap, one the
+// fill budget has no room for, or one that ends short, is refused, and nothing
+// of it is kept. The body's size stays reserved in the fill budget, as a
+// fill's copy does, until the caller stores or drops the entry and releases
+// it.
 func (h *Handler) receive(r io.Reader) (*entry, error) {
 	br := bufio.NewReaderSize(r, 32<<10)
 	head, err := readRecordLine(br)
@@ -390,6 +400,19 @@ func (h *Handler) receive(r io.Reader) (*entry, error) {
 	if rec.Size > h.cfg.MaxObjectBytes {
 		return nil, errTransferTooLarge
 	}
+	if !h.fillBytes.reserve(rec.Size) {
+		return nil, errTransferNoRoom
+	}
+	e, err := h.receiveBody(br, rec)
+	if err != nil {
+		h.fillBytes.release(rec.Size)
+		return nil, err
+	}
+	return e, nil
+}
+
+// receiveBody reads rec's body from br into the entry it records.
+func (h *Handler) receiveBody(br *bufio.Reader, rec record) (*entry, error) {
 	e := rec.entry("")
 	if h.cfg.Dir == "" {
 		e.body = make([]byte, rec.Size)

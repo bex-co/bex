@@ -85,15 +85,16 @@ const (
 	// the app once whatever the replica and instance counts.
 	edgeCacheTierReplicas = 2
 	edgeCacheTierPort     = 80
-	// edgeCacheMaxBytes is one replica's body store on its emptyDir and
-	// edgeCacheMaxObjectBytes one response's cap. The emptyDir's size limit,
-	// past which the kubelet evicts the pod, holds the store, the
-	// edgeCacheFills fills that may stream to temp files at once (the proxy's
-	// default), and 256 MiB of headroom for files a purge is still removing.
-	edgeCacheMaxBytes        = 1 << 30
-	edgeCacheMaxObjectBytes  = 128 << 20
-	edgeCacheFills           = 4
-	edgeCacheStoreLimitBytes = edgeCacheMaxBytes + edgeCacheFills*edgeCacheMaxObjectBytes + 256<<20
+	// edgeCacheStoreLimitBytes is the size limit of a replica's emptyDir,
+	// past which the kubelet evicts the pod: its body store and the bytes its
+	// fills may hold in temp files at once (edgecache.TierMaxBytes and
+	// TierMaxFillBytes, w9/m851), and 256 MiB of headroom for files a purge
+	// is still removing. edgeCacheEphemeralLimitBytes, the container's
+	// ephemeral-storage limit, adds 256 MiB for its logs. Its request stays
+	// at 256 MiB, so under node disk pressure a full tier pod, far over its
+	// request, is evicted before an instance of the app: the cache refills.
+	edgeCacheStoreLimitBytes     = edgecache.TierMaxBytes + edgecache.TierMaxFillBytes + 256<<20
+	edgeCacheEphemeralLimitBytes = edgeCacheStoreLimitBytes + 256<<20
 	// edgeCacheDrainSeconds keeps a terminating tier pod serving while
 	// Traefik and its peer drop it, before it finishes in-flight requests.
 	edgeCacheDrainSeconds = 10
@@ -307,7 +308,7 @@ func projectEdgeCacheTier(dep *appsv1.Deployment, app *appv1alpha1.App, image st
 		Limits: corev1.ResourceList{
 			corev1.ResourceCPU:              resource.MustParse("1"),
 			corev1.ResourceMemory:           resource.MustParse("192Mi"),
-			corev1.ResourceEphemeralStorage: resource.MustParse("2Gi"),
+			corev1.ResourceEphemeralStorage: *resource.NewQuantity(edgeCacheEphemeralLimitBytes, resource.BinarySI),
 		},
 	}
 	sec := execution.RestrictedContainerSecurityContext()
@@ -327,8 +328,10 @@ func projectEdgeCacheTier(dep *appsv1.Deployment, app *appv1alpha1.App, image st
 				// (withPrivateNetworkPorts), so the tier never follows a port.
 				{Name: "BEX_EDGE_CACHE_UPSTREAM", Value: "http://" + app.Name + ":" + strconv.Itoa(int(appv1alpha1.PrivateHTTPPort))},
 				{Name: "BEX_EDGE_CACHE_DIR", Value: edgeCacheStoreDir},
-				{Name: "BEX_EDGE_CACHE_MAX_BYTES", Value: strconv.Itoa(edgeCacheMaxBytes)},
-				{Name: "BEX_EDGE_CACHE_MAX_OBJECT_BYTES", Value: strconv.Itoa(edgeCacheMaxObjectBytes)},
+				{Name: "BEX_EDGE_CACHE_MAX_BYTES", Value: strconv.Itoa(edgecache.TierMaxBytes)},
+				{Name: "BEX_EDGE_CACHE_MAX_OBJECT_BYTES", Value: strconv.Itoa(edgecache.TierMaxObjectBytes)},
+				{Name: "BEX_EDGE_CACHE_MAX_FILL_BYTES", Value: strconv.Itoa(edgecache.TierMaxFillBytes)},
+				{Name: "BEX_EDGE_CACHE_MAX_INDEX_BYTES", Value: strconv.Itoa(edgecache.TierMaxIndexBytes)},
 				{Name: edgeCacheControlEnv, Value: edgeCacheControlDir + "/" + edgeCacheControlFile},
 				{Name: "BEX_EDGE_CACHE_PEERS", Value: edgeCacheTierName(app.Name)},
 				{Name: "BEX_EDGE_CACHE_SELF", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{

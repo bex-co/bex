@@ -105,6 +105,7 @@ var _ = Describe("Edge caching (w5/m151, a per-service tier since w3/m489)", fun
 		projectEdgeCacheTier(projected, envtestApp(nn), r.BackupHelperImage)
 		Expect(apiequality.Semantic.DeepEqual(projected.Spec.Template, tier.Spec.Template)).To(BeTrue(),
 			"the projection must match what the API server stores, or every pass rewrites the tier:\n%+v\nstored\n%+v", projected.Spec.Template, tier.Spec.Template)
+		assertTierStorageBounds(GinkgoT(), tier.Spec.Template.Spec)
 		svc := &corev1.Service{}
 		Expect(k8sClient.Get(ctx, tierOf(nn), svc)).To(Succeed())
 		Expect(svc.Spec.ClusterIP).To(Equal(corev1.ClusterIPNone))
@@ -630,15 +631,7 @@ func TestTheTierIsTwoReplicasOfBexsOwnProxyBesideTheService(t *testing.T) {
 		!slices.Equal(proxy.SecurityContext.Capabilities.Drop, []corev1.Capability{"ALL"}) {
 		t.Fatalf("the tier pod is not restricted: %+v", tmpl.Spec)
 	}
-	var store *corev1.EmptyDirVolumeSource
-	for _, v := range tmpl.Spec.Volumes {
-		if v.Name == edgeCacheStoreVolumeName {
-			store = v.EmptyDir
-		}
-	}
-	if store == nil || store.SizeLimit == nil || store.SizeLimit.Value() < edgeCacheMaxBytes+4*edgeCacheMaxObjectBytes {
-		t.Fatalf("store volume %+v must bound the cache and its four fills", store)
-	}
+	assertTierStorageBounds(t, tmpl.Spec)
 	svc := &corev1.Service{}
 	if err := cl.Get(t.Context(), client.ObjectKey{Namespace: app.Namespace, Name: edgeCacheTierName(app.Name)}, svc); err != nil {
 		t.Fatal(err)
@@ -653,6 +646,51 @@ func TestTheTierIsTwoReplicasOfBexsOwnProxyBesideTheService(t *testing.T) {
 	}
 	if got := tierDeployment(t, cl, app).ResourceVersion; got != before {
 		t.Fatal("a steady pass rewrote the tier Deployment")
+	}
+}
+
+// assertTierStorageBounds checks a tier pod's disk against what its proxy may
+// write (w9/m851): the env gives it Cloudflare's 512 MiB object cap, a 4 GiB
+// store and 1 GiB of fills, and the emptyDir holds the store and the fills,
+// inside the container's ephemeral-storage limit, so no proxy that keeps to
+// its bounds is evicted for its disk.
+func assertTierStorageBounds(t interface {
+	Helper()
+	Fatalf(string, ...any)
+}, spec corev1.PodSpec) {
+	t.Helper()
+	proxy := spec.Containers[0]
+	env := envMap(proxy.Env)
+	bound := func(name string) int64 {
+		n, err := strconv.ParseInt(env[name], 10, 64)
+		if err != nil {
+			t.Fatalf("%s = %q: %v", name, env[name], err)
+		}
+		return n
+	}
+	store, object, fills, index := bound("BEX_EDGE_CACHE_MAX_BYTES"), bound("BEX_EDGE_CACHE_MAX_OBJECT_BYTES"),
+		bound("BEX_EDGE_CACHE_MAX_FILL_BYTES"), bound("BEX_EDGE_CACHE_MAX_INDEX_BYTES")
+	if object != 512<<20 || store != 4<<30 || fills != 1<<30 || index != 32<<20 {
+		t.Fatalf("proxy bounds: object %d, store %d, fills %d, index %d; want 512 MiB, 4 GiB, 1 GiB and 32 MiB", object, store, fills, index)
+	}
+	if fills < object {
+		t.Fatalf("fills %d cannot hold one object at the %d cap", fills, object)
+	}
+	var volume *corev1.EmptyDirVolumeSource
+	for _, v := range spec.Volumes {
+		if v.Name == edgeCacheStoreVolumeName {
+			volume = v.EmptyDir
+		}
+	}
+	if volume == nil || volume.SizeLimit == nil || volume.SizeLimit.Value() < store+fills {
+		t.Fatalf("store volume %+v must hold the %d-byte store and %d bytes of fills", volume, store, fills)
+	}
+	limit, request := proxy.Resources.Limits[corev1.ResourceEphemeralStorage], proxy.Resources.Requests[corev1.ResourceEphemeralStorage]
+	if limit.Cmp(*volume.SizeLimit) <= 0 || limit.Value() != 5632<<20 || request.Value() != 256<<20 {
+		t.Fatalf("ephemeral storage: request %s, limit %s; want 256Mi, and 5632Mi over the %s volume for the logs", &request, &limit, volume.SizeLimit)
+	}
+	if memory := proxy.Resources.Limits[corev1.ResourceMemory]; memory.Value() != 192<<20 || env["GOMEMLIMIT"] != "150MiB" {
+		t.Fatalf("memory limit %s, GOMEMLIMIT %q: the index bound is sized for 192Mi", &memory, env["GOMEMLIMIT"])
 	}
 }
 

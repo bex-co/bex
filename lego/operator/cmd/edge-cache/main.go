@@ -31,8 +31,10 @@ limitations under the License.
 //
 // Variables: BEX_EDGE_CACHE_UPSTREAM (the app's http URL),
 // BEX_EDGE_CACHE_MAX_BYTES (the cache's bound), BEX_EDGE_CACHE_MAX_OBJECT_BYTES
-// (one body's; MAX_BYTES/8 when unset), BEX_EDGE_CACHE_MAX_INDEX_BYTES (the
-// in-memory metadata's on disk; MAX_BYTES/32 when unset), BEX_EDGE_CACHE_DIR,
+// (one body's; MAX_BYTES/8 when unset), BEX_EDGE_CACHE_MAX_FILL_BYTES (what the
+// bodies not yet stored hold at once; four times MAX_OBJECT_BYTES when unset),
+// BEX_EDGE_CACHE_MAX_INDEX_BYTES (the in-memory metadata's on disk;
+// MAX_BYTES/32 when unset), BEX_EDGE_CACHE_DIR,
 // BEX_EDGE_CACHE_PROFILE, BEX_EDGE_CACHE_CONTROL (the downward-API annotations
 // file), BEX_EDGE_CACHE_LISTEN, BEX_EDGE_CACHE_DRAIN_SECONDS,
 // BEX_EDGE_CACHE_PEERS and BEX_EDGE_CACHE_SELF.
@@ -130,6 +132,7 @@ func readSettings(getenv func(string) string) (settings, error) {
 		value *int64
 	}{
 		{"BEX_EDGE_CACHE_MAX_OBJECT_BYTES", &s.cache.MaxObjectBytes},
+		{"BEX_EDGE_CACHE_MAX_FILL_BYTES", &s.cache.MaxFillBytes},
 		{"BEX_EDGE_CACHE_MAX_INDEX_BYTES", &s.cache.MaxIndexBytes},
 	} {
 		raw := getenv(bound.name)

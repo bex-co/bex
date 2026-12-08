@@ -85,6 +85,7 @@ func TestReadSettingsConfiguresATierReplica(t *testing.T) {
 		"BEX_EDGE_CACHE_UPSTREAM":         "http://web.ws-1.svc:10000",
 		"BEX_EDGE_CACHE_MAX_BYTES":        "1073741824",
 		"BEX_EDGE_CACHE_MAX_OBJECT_BYTES": "104857600",
+		"BEX_EDGE_CACHE_MAX_FILL_BYTES":   "209715200",
 		"BEX_EDGE_CACHE_MAX_INDEX_BYTES":  "16777216",
 		"BEX_EDGE_CACHE_DIR":              "/var/cache/bex-edge",
 		"BEX_EDGE_CACHE_LISTEN":           ":8080",
@@ -94,7 +95,8 @@ func TestReadSettingsConfiguresATierReplica(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := s.cache; c.MaxObjectBytes != 104857600 || c.MaxIndexBytes != 16777216 || c.Dir != "/var/cache/bex-edge" {
+	if c := s.cache; c.MaxObjectBytes != 104857600 || c.MaxFillBytes != 209715200 || c.MaxIndexBytes != 16777216 ||
+		c.Dir != "/var/cache/bex-edge" {
 		t.Fatalf("cache %+v", c)
 	}
 	if s.peers != "web-cache-peers.ws-1.svc.cluster.local" || s.self != "10.244.1.7" || s.peerPort != 8080 {
@@ -140,6 +142,7 @@ func TestReadSettingsRefusesABadEnvironment(t *testing.T) {
 		maxBytes  = "BEX_EDGE_CACHE_MAX_BYTES"
 		maxObject = "BEX_EDGE_CACHE_MAX_OBJECT_BYTES"
 		maxIndex  = "BEX_EDGE_CACHE_MAX_INDEX_BYTES"
+		maxFill   = "BEX_EDGE_CACHE_MAX_FILL_BYTES"
 		peers     = "BEX_EDGE_CACHE_PEERS"
 		self      = "BEX_EDGE_CACHE_SELF"
 		listen    = "BEX_EDGE_CACHE_LISTEN"
@@ -154,6 +157,7 @@ func TestReadSettingsRefusesABadEnvironment(t *testing.T) {
 		"a zero object bound":       {map[string]string{maxObject: "0"}, maxObject},
 		"a negative object bound":   {map[string]string{maxObject: "-1"}, maxObject},
 		"an index bound in words":   {map[string]string{maxIndex: "lots"}, maxIndex},
+		"a zero fill bound":         {map[string]string{maxFill: "0"}, maxFill},
 		"peers without self":        {map[string]string{peers: "peers"}, self},
 		"self without peers":        {map[string]string{self: "10.0.0.1"}, peers},
 		"peers on an unparsed port": {map[string]string{peers: "p", self: "10.0.0.1", listen: "8080"}, listen},
