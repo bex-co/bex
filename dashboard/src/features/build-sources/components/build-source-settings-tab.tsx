@@ -207,21 +207,18 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
         .filter(Boolean);
       variables.git = {
         repoUrl: draft.repoUrl.trim(),
-        branch: draft.branch.trim() || undefined,
+        branch: draft.branch.trim(),
         runtime: draft.runtime,
-        ...(draft.rootDir.trim() ? { rootDir: draft.rootDir.trim() } : {}),
-        ...(!isDocker && draft.buildCommand.trim()
-          ? { buildCommand: draft.buildCommand.trim() }
-          : {}),
-        ...(isDocker && draft.dockerfilePath.trim()
-          ? { dockerfilePath: draft.dockerfilePath.trim() }
-          : {}),
-        ...(isDocker && draft.dockerContext.trim()
-          ? { dockerContext: draft.dockerContext.trim() }
-          : {}),
+        rootDir: draft.rootDir.trim(),
         ...(isDocker
-          ? { registryCredentialId: draft.gitRegistryCredentialId.trim() }
-          : {}),
+          ? {
+              dockerfilePath: draft.dockerfilePath.trim(),
+              dockerContext: draft.dockerContext.trim(),
+              registryCredentialId: draft.gitRegistryCredentialId.trim(),
+            }
+          : {
+              buildCommand: draft.buildCommand.trim(),
+            }),
         buildFilter: { paths, ignoredPaths },
       };
     } else {

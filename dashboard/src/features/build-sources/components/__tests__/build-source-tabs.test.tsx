@@ -1020,4 +1020,205 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
       }),
     );
   });
+
+  it("sends explicit empty strings when clearing optional native git fields", async () => {
+    const user = userEvent.setup();
+    const nativeSource: BuildSourceView = {
+      ...GIT_SOURCE,
+      git: {
+        ...GIT_SOURCE.git!,
+        branch: "dev",
+        runtime: "node",
+        buildCommand: "echo custom-build",
+        rootDir: "examples/hello-go",
+        dockerfilePath: null,
+        dockerContext: null,
+        registryCredentialId: null,
+      },
+    };
+    updateMock.mockResolvedValue({
+      ...nativeSource,
+      git: {
+        ...nativeSource.git!,
+        branch: "main",
+        buildCommand: null,
+        rootDir: null,
+      },
+    });
+    renderTab(<BuildSourceSettingsTab />, nativeSource);
+
+    await user.clear(await screen.findByLabelText("Branch"));
+    await user.clear(screen.getByLabelText("Build Command"));
+    await user.clear(screen.getByLabelText("Root Directory"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    const vars = updateMock.mock.calls[0][0];
+    expect(vars.git).toMatchObject({
+      repoUrl: "https://github.com/acme/shared-api",
+      branch: "",
+      runtime: "node",
+      buildCommand: "",
+      rootDir: "",
+    });
+    expect(vars.git).not.toHaveProperty("dockerfilePath");
+    expect(vars.git).not.toHaveProperty("dockerContext");
+    expect(vars.git).not.toHaveProperty("registryCredentialId");
+    expect(vars.git).not.toHaveProperty("region");
+
+    expect(screen.getByLabelText("Branch")).toHaveValue("main");
+    expect(screen.getByLabelText("Build Command")).toHaveValue("");
+    expect(screen.getByLabelText("Root Directory")).toHaveValue("");
+  });
+
+  it("sends explicit empty strings when clearing optional Docker git fields", async () => {
+    const user = userEvent.setup();
+    const dockerSource: BuildSourceView = {
+      ...GIT_SOURCE,
+      git: {
+        ...GIT_SOURCE.git!,
+        branch: "dev",
+        runtime: "docker",
+        buildCommand: null,
+        rootDir: "examples/hello-go",
+        dockerfilePath: "./Dockerfile.custom",
+        dockerContext: "subctx",
+        registryCredentialId: "rgc-1",
+      },
+    };
+    updateMock.mockResolvedValue({
+      ...dockerSource,
+      git: {
+        ...dockerSource.git!,
+        branch: "main",
+        rootDir: null,
+        dockerfilePath: null,
+        dockerContext: ".",
+      },
+    });
+    renderTab(<BuildSourceSettingsTab />, dockerSource);
+
+    await user.clear(await screen.findByLabelText("Branch"));
+    await user.clear(screen.getByLabelText("Dockerfile Path"));
+    await user.clear(screen.getByLabelText("Docker Build Context Directory"));
+    await user.clear(screen.getByLabelText("Root Directory"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    const vars = updateMock.mock.calls[0][0];
+    expect(vars.git).toMatchObject({
+      repoUrl: "https://github.com/acme/shared-api",
+      branch: "",
+      runtime: "docker",
+      rootDir: "",
+      dockerfilePath: "",
+      dockerContext: "",
+      registryCredentialId: "rgc-1",
+    });
+    expect(vars.git).not.toHaveProperty("buildCommand");
+    expect(vars.git).not.toHaveProperty("region");
+
+    expect(screen.getByLabelText("Branch")).toHaveValue("main");
+    expect(screen.getByLabelText("Dockerfile Path")).toHaveValue("");
+    expect(screen.getByLabelText("Docker Build Context Directory")).toHaveValue(
+      ".",
+    );
+    expect(screen.getByLabelText("Root Directory")).toHaveValue("");
+  });
+
+  it("sends only the target runtime's fields when switching between node and docker", async () => {
+    const user = userEvent.setup();
+    const nativeSource: BuildSourceView = {
+      ...GIT_SOURCE,
+      git: {
+        ...GIT_SOURCE.git!,
+        branch: "dev",
+        runtime: "node",
+        buildCommand: "echo custom-build",
+        rootDir: "examples/hello-go",
+        dockerfilePath: null,
+        dockerContext: null,
+        registryCredentialId: null,
+      },
+    };
+    updateMock.mockResolvedValue({
+      ...nativeSource,
+      git: {
+        ...nativeSource.git!,
+        branch: "main",
+        runtime: "docker",
+        buildCommand: null,
+        rootDir: null,
+        dockerfilePath: null,
+        dockerContext: ".",
+      },
+    });
+    const first = renderTab(<BuildSourceSettingsTab />, nativeSource);
+
+    await user.click(await screen.findByRole("combobox", { name: "Runtime" }));
+    await user.click(screen.getByRole("option", { name: "Docker" }));
+    await user.clear(screen.getByLabelText("Branch"));
+    await user.clear(screen.getByLabelText("Root Directory"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    const toDockerGit = updateMock.mock.calls[0][0].git;
+    expect(toDockerGit).toMatchObject({
+      runtime: "docker",
+      branch: "",
+      rootDir: "",
+      dockerfilePath: "",
+      dockerContext: "",
+      registryCredentialId: "",
+    });
+    expect(toDockerGit).not.toHaveProperty("buildCommand");
+    first.unmount();
+
+    updateMock.mockReset();
+    const dockerSource: BuildSourceView = {
+      ...GIT_SOURCE,
+      git: {
+        ...GIT_SOURCE.git!,
+        branch: "dev",
+        runtime: "docker",
+        buildCommand: null,
+        rootDir: "examples/hello-go",
+        dockerfilePath: "./Dockerfile.custom",
+        dockerContext: "subctx",
+        registryCredentialId: "rgc-1",
+      },
+    };
+    updateMock.mockResolvedValue({
+      ...dockerSource,
+      git: {
+        ...dockerSource.git!,
+        branch: "main",
+        runtime: "node",
+        buildCommand: null,
+        rootDir: null,
+        dockerfilePath: null,
+        dockerContext: null,
+        registryCredentialId: null,
+      },
+    });
+    renderTab(<BuildSourceSettingsTab />, dockerSource);
+
+    await user.click(await screen.findByRole("combobox", { name: "Runtime" }));
+    await user.click(screen.getByRole("option", { name: "Node" }));
+    await user.clear(screen.getByLabelText("Branch"));
+    await user.clear(screen.getByLabelText("Root Directory"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    const toNodeGit = updateMock.mock.calls[0][0].git;
+    expect(toNodeGit).toMatchObject({
+      runtime: "node",
+      branch: "",
+      rootDir: "",
+      buildCommand: "",
+    });
+    expect(toNodeGit).not.toHaveProperty("dockerfilePath");
+    expect(toNodeGit).not.toHaveProperty("dockerContext");
+    expect(toNodeGit).not.toHaveProperty("registryCredentialId");
+  });
 });
