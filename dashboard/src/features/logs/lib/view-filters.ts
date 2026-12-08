@@ -11,10 +11,12 @@ import { instanceSlug } from "@/common/lib/instance-slug";
 /**
  * The Edit view modal's model of a saved search's filter document (w3/m507):
  * Render's `{version: 1, filters: [{field, operator, values}], timeRange:
- * {relative}, display}` (w3/083), edited as rows, the time range as one of
- * them. bex-api's `internal/savedsearch` validates every document it stores;
- * these tables are the editor's half of the same rules, so it only offers
- * what the server takes.
+ * {relative}, display}` (w3/083), edited as rows, the time range and a
+ * metrics view's display options (w2/m854) as rows of their own, as
+ * Render's SavedViewFiltersModal edits them. bex-api's
+ * `internal/savedsearch` validates every document it stores; these tables
+ * are the editor's half of the same rules, so it only offers what the server
+ * takes.
  */
 
 export const VIEW_FILTER_VERSION = 1;
@@ -33,11 +35,25 @@ export const VIEW_FIELDS = [
   "HOST",
   "PATH",
   "TIME_RANGE",
+  "AGGREGATION_METHOD",
+  "REQUEST_GROUP_BY",
 ] as const;
 /** A row's field. `TIME_RANGE` is the editor's row for the document's
- *  top-level `timeRange`, never a filter of its own. */
+ *  top-level `timeRange`, and `AGGREGATION_METHOD` and `REQUEST_GROUP_BY` its
+ *  rows for `display.aggregationMethod` and `display.requestGroupBy`; none is
+ *  a filter of its own. */
 export type ViewField = (typeof VIEW_FIELDS)[number];
-type FilterField = Exclude<ViewField, "TIME_RANGE">;
+
+/** The display options a metrics view's editor edits, by their row's field. */
+const DISPLAY_KEYS = {
+  AGGREGATION_METHOD: "aggregationMethod",
+  REQUEST_GROUP_BY: "requestGroupBy",
+} as const;
+type DisplayField = keyof typeof DISPLAY_KEYS;
+const isDisplayField = (field: unknown): field is DisplayField =>
+  typeof field === "string" && Object.hasOwn(DISPLAY_KEYS, field);
+
+type FilterField = Exclude<ViewField, "TIME_RANGE" | DisplayField>;
 
 /** Which fields each view type's editor offers, in Render's order (the capture's table). */
 export const VIEW_FIELDS_BY_TYPE: Record<SavedSearchType, ViewField[]> = {
@@ -62,11 +78,14 @@ export const VIEW_FIELDS_BY_TYPE: Record<SavedSearchType, ViewField[]> = {
     "PATH",
     "TIME_RANGE",
   ],
+  // Render's five (its ProjectMetrics chunk's `Tt`, w2/m854): a metrics view
+  // narrows by type and environment, not by resource.
   [SavedSearchType.Metrics]: [
-    "ENVIRONMENT",
-    "RESOURCE",
     "RESOURCE_TYPE",
+    "ENVIRONMENT",
     "TIME_RANGE",
+    "AGGREGATION_METHOD",
+    "REQUEST_GROUP_BY",
   ],
 };
 
@@ -82,6 +101,8 @@ export const VIEW_FIELD_LABEL_KEYS: Record<ViewField, keyof typeof en> = {
   HOST: STRUCTURED_LABEL_KEYS.host,
   PATH: STRUCTURED_LABEL_KEYS.path,
   TIME_RANGE: "logs.viewFieldTimeRange",
+  AGGREGATION_METHOD: "metrics.aggregateFilter",
+  REQUEST_GROUP_BY: "logs.viewFieldRequestGrouping",
 };
 
 /** Render's Resource Type values, each with its label. */
@@ -98,14 +119,43 @@ export interface ViewOption {
   labelKey?: keyof typeof en;
 }
 
+/** Application Metrics' Aggregation, Render's None, Min, Average and Max
+ *  (its metrics chunk's `$e`): the Service Metrics page's control and its
+ *  view's Aggregation row. None keeps each instance its own series, and the
+ *  others reduce a resource's instances to one. */
+export const VIEW_AGGREGATION_OPTIONS = [
+  { value: "NONE", labelKey: "metrics.projectAggregationNone" },
+  { value: "MIN", labelKey: "metrics.aggregateMin" },
+  { value: "AVG", labelKey: "metrics.projectAggregationAverage" },
+  { value: "MAX", labelKey: "metrics.aggregateMax" },
+] as const satisfies readonly ViewOption[];
+export type AppAggregation = (typeof VIEW_AGGREGATION_OPTIONS)[number]["value"];
+
+/** Total Requests' Group by, Render's Resource and Status code
+ *  (`requestGroupBy`): the Service Metrics page's control and its view's
+ *  Request Grouping row. */
+export const VIEW_REQUEST_GROUPING_OPTIONS = [
+  { value: "RESOURCE", labelKey: "metrics.groupByResource" },
+  { value: "STATUS_CODE", labelKey: "metrics.groupByStatus" },
+] as const satisfies readonly ViewOption[];
+export type RequestGroupBy =
+  (typeof VIEW_REQUEST_GROUPING_OPTIONS)[number]["value"];
+
 /**
  * How a field's values are picked: from the project's environments or
- * resources, from Resource Type's fixed list, from the values the project's
- * logs hold (a level, an instance, a method, a status code, a host or a path),
- * or typed (a search term).
+ * resources, from Resource Type's fixed list, one of a display option's
+ * fixed values, from the values the project's logs hold (a level, an
+ * instance, a method, a status code, a host or a path), or typed (a search
+ * term).
  */
 export type ViewValueKind =
-  "environment" | "resource" | "options" | "discovered" | "timeRange" | "text";
+  | "environment"
+  | "resource"
+  | "options"
+  | "choice"
+  | "discovered"
+  | "timeRange"
+  | "text";
 
 /**
  * The log label a `discovered` field's values are read from, across the
@@ -133,6 +183,9 @@ export function viewValueKind(field: ViewField): ViewValueKind {
       return "options";
     case "TIME_RANGE":
       return "timeRange";
+    case "AGGREGATION_METHOD":
+    case "REQUEST_GROUP_BY":
+      return "choice";
     default:
       return "text";
   }
@@ -168,33 +221,47 @@ export function instanceChoiceLabel(
   return owner ? `${owner.label} · ${instanceSlug(instance)}` : instance;
 }
 
-/** The fixed values of an `options` field: Resource Type's. */
+/** The fixed values of an `options` or `choice` field: Resource Type's, and
+ *  a display option's. */
 export function viewFieldOptions(field: ViewField): readonly ViewOption[] {
-  return field === "RESOURCE_TYPE" ? VIEW_RESOURCE_TYPE_OPTIONS : [];
+  switch (field) {
+    case "RESOURCE_TYPE":
+      return VIEW_RESOURCE_TYPE_OPTIONS;
+    case "AGGREGATION_METHOD":
+      return VIEW_AGGREGATION_OPTIONS;
+    case "REQUEST_GROUP_BY":
+      return VIEW_REQUEST_GROUPING_OPTIONS;
+    default:
+      return [];
+  }
 }
 
-/** A field that takes exactly one value: an environment, a time range. */
+/** A field that takes exactly one value: an environment, a time range, a
+ *  display option. */
 export function viewFieldIsSingle(field: ViewField): boolean {
-  return field === "ENVIRONMENT" || field === "TIME_RANGE";
+  return (
+    field === "ENVIRONMENT" || field === "TIME_RANGE" || isDisplayField(field)
+  );
 }
 
 /**
- * The operators a field takes, as Render's Edit view offers them (w3/m523):
- * Environment and Time Range take `is` and one value, Text Search takes
- * `contains`, and every other field, Level, Instance, Method, Status Code,
- * Host and Path as well as Resource and Resource Type, takes `is one of` /
- * `is not one of`.
+ * The operators a field takes in a view of this type, as Render's Edit view
+ * offers them (w3/m523): Environment, Time Range and the display options
+ * take `is` and one value, Text Search takes `contains`, a metrics view's
+ * Resource Type takes `is one of` (w2/m854), and every other field, Level,
+ * Instance, Method, Status Code, Host and Path as well as Resource and a log
+ * view's Resource Type, takes `is one of` / `is not one of`.
  */
-export function viewFieldOperators(field: ViewField): ViewOperator[] {
-  switch (field) {
-    case "ENVIRONMENT":
-    case "TIME_RANGE":
-      return ["IS"];
-    case "TEXT_SEARCH":
-      return ["CONTAINS"];
-    default:
-      return ["IS", "IS_NOT"];
+export function viewFieldOperators(
+  field: ViewField,
+  type: SavedSearchType,
+): ViewOperator[] {
+  if (viewFieldIsSingle(field)) return ["IS"];
+  if (field === "TEXT_SEARCH") return ["CONTAINS"];
+  if (field === "RESOURCE_TYPE" && type === SavedSearchType.Metrics) {
+    return ["IS"];
   }
+  return ["IS", "IS_NOT"];
 }
 
 /** One condition row in the editor. `key` keys the row in the list only. */
@@ -221,14 +288,18 @@ function rowKey(): string {
 }
 
 function isFilterField(value: unknown): value is FilterField {
-  return value !== "TIME_RANGE" && VIEW_FIELDS.some((f) => f === value);
+  return (
+    value !== "TIME_RANGE" &&
+    !isDisplayField(value) &&
+    VIEW_FIELDS.some((f) => f === value)
+  );
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function stringValues(values: unknown): string[] {
+export function stringValues(values: unknown): string[] {
   return Array.isArray(values)
     ? values.filter((v): v is string => typeof v === "string")
     : [];
@@ -259,10 +330,12 @@ export function documentTimeRange(
 /**
  * The rows of a stored document, keeping only what the editor can show: a
  * field of this view's type, one of the field's operators and string values,
- * then the time range as its own row. bex-api validated the document when it
- * stored it, so nothing is normally dropped. A view bex stored before w3/083
- * may still spell Text Search `TEXT` with `IS`, and its range as a
- * `TIME_RANGE` row; bex-api reads both, and so does the editor.
+ * then the time range and a metrics view's display options as rows of their
+ * own, a display option only for a value its row offers. The rows follow the
+ * type's fields, as Render's editor lists them. bex-api validated the
+ * document when it stored it, so nothing is normally dropped. A view bex
+ * stored before w3/083 may still spell Text Search `TEXT` with `IS`, and its
+ * range as a `TIME_RANGE` row; bex-api reads both, and so does the editor.
  */
 export function rowsFromDocument(
   doc: Record<string, unknown> | undefined,
@@ -278,7 +351,9 @@ export function rowsFromDocument(
     const operator =
       legacyText && raw.operator === "IS" ? "CONTAINS" : raw.operator;
     if (!isFilterField(field) || !allowed.includes(field)) continue;
-    if (!viewFieldOperators(field).some((op) => op === operator)) continue;
+    if (!viewFieldOperators(field, type).some((op) => op === operator)) {
+      continue;
+    }
     rows.push({
       key: rowKey(),
       field,
@@ -286,37 +361,56 @@ export function rowsFromDocument(
       values: stringValues(raw.values),
     });
   }
+  const single = (field: ViewField, value: string) => ({
+    key: rowKey(),
+    field,
+    operator: "IS" as const,
+    values: [value],
+  });
   // Every view type takes a time range.
   const range = documentTimeRange(doc);
-  if (range) {
-    rows.push({
-      key: rowKey(),
-      field: "TIME_RANGE",
-      operator: "IS",
-      values: [range],
-    });
+  if (range) rows.push(single("TIME_RANGE", range));
+  const display = isObject(doc?.display) ? doc.display : {};
+  for (const field of allowed.filter(isDisplayField)) {
+    const value = display[DISPLAY_KEYS[field]];
+    if (viewFieldOptions(field).some((option) => option.value === value)) {
+      rows.push(single(field, value as string));
+    }
   }
-  return rows;
+  return rows.sort(
+    (a, b) => allowed.indexOf(a.field) - allowed.indexOf(b.field),
+  );
 }
 
 /**
  * The document a set of rows saves as, in Render's shape: the Time Range row
- * is the top-level `timeRange`, and the stored document's `display` (a
- * metrics view's display options, which the editor does not show) is kept.
+ * is the top-level `timeRange`, and a display option's row its key in
+ * `display`. The stored document's other display options, which the editor
+ * does not show, are kept, and an option the type's editor shows but no row
+ * holds is dropped.
  */
 export function documentFromRows(
   rows: ViewFilterRow[],
+  type: SavedSearchType,
   stored?: Record<string, unknown>,
 ): ViewFilterDocument {
   const doc: ViewFilterDocument = { filters: [], version: VIEW_FILTER_VERSION };
+  const display: Record<string, unknown> = isObject(stored?.display)
+    ? { ...stored.display }
+    : {};
+  for (const field of VIEW_FIELDS_BY_TYPE[type].filter(isDisplayField)) {
+    delete display[DISPLAY_KEYS[field]];
+  }
   for (const { field, operator, values } of rows) {
     if (field === "TIME_RANGE") {
       if (values[0]) doc.timeRange = { relative: values[0] };
+    } else if (isDisplayField(field)) {
+      if (values[0]) display[DISPLAY_KEYS[field]] = values[0];
     } else {
       doc.filters.push({ field, operator, values });
     }
   }
-  if (isObject(stored?.display)) doc.display = stored.display;
+  if (Object.keys(display).length > 0) doc.display = display;
   return doc;
 }
 
@@ -335,7 +429,7 @@ export function newFilterRow(
   return {
     key: rowKey(),
     field,
-    operator: viewFieldOperators(field)[0],
+    operator: viewFieldOperators(field, type)[0],
     values: [],
   };
 }
@@ -349,8 +443,17 @@ export function canAddFilterRow(
 }
 
 /** A row moved to another field: the field's first operator, no values. */
-export function withField(row: ViewFilterRow, field: ViewField): ViewFilterRow {
-  return { ...row, field, operator: viewFieldOperators(field)[0], values: [] };
+export function withField(
+  row: ViewFilterRow,
+  field: ViewField,
+  type: SavedSearchType,
+): ViewFilterRow {
+  return {
+    ...row,
+    field,
+    operator: viewFieldOperators(field, type)[0],
+    values: [],
+  };
 }
 
 /** The rows that cannot be saved: a row with no value. */

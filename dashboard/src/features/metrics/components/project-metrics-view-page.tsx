@@ -8,18 +8,14 @@ import {
   ProjectViewFrame,
   ProjectViewPage,
 } from "@/features/logs/components/project-view-page";
-import {
-  projectMetricsRange,
-  type ProjectLogSearch,
-} from "@/features/logs/lib/project-log-search";
-import { DEFAULT_RANGE_PRESET } from "@/features/metrics/lib/range";
+import type { ProjectLogSearch } from "@/features/logs/lib/project-log-search";
 import { ProjectMetricsView } from "./project-metrics-view";
 
 /**
  * A project's Service Metrics view (w3/m508), at the address Render's bundle
- * routes it to: `/project/{prj}/observability/metrics?savedSearchId=…&r=…`,
- * at a service Metrics page's default (Last 12 hours) when neither the URL
- * nor the view names a range.
+ * routes it to: `/project/{prj}/observability/metrics?savedSearchId=…`. The
+ * page opens on the view's stored choices (w2/m854), and opens on them again
+ * once Edit view saves new ones, as Render's page does.
  *
  * Behind the role's service-activity gate (w9/m621): a member who may not
  * view metrics gets the page's title and the role's reason, and neither the
@@ -50,16 +46,13 @@ export function ProjectMetricsViewPage({
         skeleton={<ProjectMetricsViewPageSkeleton />}
         iconName="ChartNoAxesCombined"
       >
-        {({ viewId, scope, viewRange, onRangeChange, regionPicker }) => (
+        {({ viewId, scope, regionPicker, regionsFailed }) => (
           <ProjectMetricsView
-            key={viewId}
+            // A view saved with new choices opens on them.
+            key={`${viewId}:${JSON.stringify(scope.filterDocument)}`}
             scope={scope}
             regionPicker={regionPicker}
-            range={projectMetricsRange(
-              search,
-              viewRange ?? DEFAULT_RANGE_PRESET,
-            )}
-            onRangeChange={onRangeChange}
+            regionsFailed={regionsFailed}
           />
         )}
       </ProjectViewPage>

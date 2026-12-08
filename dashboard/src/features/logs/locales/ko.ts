@@ -506,6 +506,16 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Edit view modal with no filter rows: the view reads the whole project",
   },
+  "logs.viewFieldRequestGrouping": {
+    message: "요청 그룹화",
+    description:
+      "Edit view field of a Service Metrics view: Total Requests' Group by, kept as display.requestGroupBy (Render's Request Grouping, w2/m854)",
+  },
+  "logs.viewNoFiltersMetrics": {
+    message: "필터가 없습니다. 모든 메트릭을 기본 설정으로 표시합니다.",
+    description:
+      "Edit view modal of a Service Metrics view with no rows: the page opens on its defaults (Render's words, w2/m854)",
+  },
   "logs.viewSharedNotice": {
     message:
       "필터를 편집하면 프로젝트의 모든 사용자에게 보기가 업데이트됩니다.",

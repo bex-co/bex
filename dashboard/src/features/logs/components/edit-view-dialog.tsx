@@ -188,6 +188,7 @@ function EditViewForm({
     setFailure(null);
     const filters = documentFromRows(
       rows,
+      type,
       target.kind === "edit" ? target.view.filters : undefined,
     );
     try {
@@ -258,7 +259,9 @@ function EditViewForm({
         </div>
         {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            {t("logs.viewNoFilters")}
+            {type === SavedSearchType.Metrics
+              ? t("logs.viewNoFiltersMetrics")
+              : t("logs.viewNoFilters")}
           </p>
         ) : (
           <ul className="space-y-3">
@@ -337,16 +340,11 @@ function useValueChoices(
       ...(project?.databaseIds ?? []),
       ...(project?.keyValueIds ?? []),
     ]);
+    // A Service Metrics view has no Resource field (w2/m854).
     const requestsOnly = type === SavedSearchType.RequestLogs;
-    // A static site has no application log, but Service Metrics charts its
-    // requests and bandwidth (w3/m508).
-    const staticSites = type === SavedSearchType.Metrics;
     const resources: ValueChoice[] = [
       ...services
-        .filter(
-          (s) =>
-            members.has(s.id) && (staticSites || !isStaticSiteType(s.type)),
-        )
+        .filter((s) => members.has(s.id) && !isStaticSiteType(s.type))
         .filter((s) => !requestsOnly || isWebServiceType(s.type))
         .map((s) => ({ value: s.id, label: s.name })),
       ...(requestsOnly
@@ -386,18 +384,18 @@ function FilterRow({
   const fields = VIEW_FIELDS_BY_TYPE[type].filter(
     (field) => field === row.field || !usedFields.includes(field),
   );
-  const operators = viewFieldOperators(row.field);
+  const operators = viewFieldOperators(row.field, type);
   const errorId = `${row.key}-values-error`;
   return (
     <li className="flex flex-wrap items-start gap-2">
       <Select
         value={row.field}
         onValueChange={(field) =>
-          onChange((current) => withField(current, field as ViewField))
+          onChange((current) => withField(current, field as ViewField, type))
         }
       >
         <SelectTrigger
-          className="w-40 max-sm:flex-1"
+          className="w-44 max-sm:flex-1"
           aria-label={t("logs.viewFilterField")}
         >
           <SelectValue />
@@ -514,8 +512,12 @@ function ValuesPicker({
   const { t } = useTranslations();
   const kind = viewValueKind(row.field);
   const describedBy = invalid ? errorId : undefined;
+  // An `options` or `choice` field's fixed values, by their labels.
+  const fixedOptions: ValueChoice[] = viewFieldOptions(row.field).map(
+    ({ value, labelKey }) => ({ value, label: labelKey ? t(labelKey) : value }),
+  );
 
-  if (kind === "environment" || kind === "timeRange") {
+  if (kind === "environment" || kind === "timeRange" || kind === "choice") {
     // A log view's Time Range lists Render's log ranges (w3/100); a metrics
     // view keeps Metrics' ladder.
     const presets =
@@ -527,10 +529,12 @@ function ValuesPicker({
     const options: ValueChoice[] =
       kind === "environment"
         ? choices.environments
-        : presets.map((preset) => ({
-            value: preset.id,
-            label: t(RANGE_LABEL_KEYS[preset.id]),
-          }));
+        : kind === "choice"
+          ? fixedOptions
+          : presets.map((preset) => ({
+              value: preset.id,
+              label: t(RANGE_LABEL_KEYS[preset.id]),
+            }));
     const current = row.values[0];
     const shown = withStale(
       options,
@@ -563,12 +567,7 @@ function ValuesPicker({
 
   if (kind === "resource" || kind === "options") {
     const options: ValueChoice[] =
-      kind === "resource"
-        ? choices.resources
-        : viewFieldOptions(row.field).map(({ value, labelKey }) => ({
-            value,
-            label: labelKey ? t(labelKey) : value,
-          }));
+      kind === "resource" ? choices.resources : fixedOptions;
     const shown = withStale(options, row.values);
     const labelOf = (value: string) =>
       shown.find((o) => o.value === value)?.label ?? value;

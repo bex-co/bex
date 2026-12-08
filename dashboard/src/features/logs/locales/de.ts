@@ -523,6 +523,17 @@ const deLogs: Record<string, TranslationEntry> = {
     description:
       "Edit view modal with no filter rows: the view reads the whole project",
   },
+  "logs.viewFieldRequestGrouping": {
+    message: "Anfragegruppierung",
+    description:
+      "Edit view field of a Service Metrics view: Total Requests' Group by, kept as display.requestGroupBy (Render's Request Grouping, w2/m854)",
+  },
+  "logs.viewNoFiltersMetrics": {
+    message:
+      "Keine Filter. Alle Metriken werden mit den Standardeinstellungen angezeigt.",
+    description:
+      "Edit view modal of a Service Metrics view with no rows: the page opens on its defaults (Render's words, w2/m854)",
+  },
   "logs.viewSharedNotice": {
     message:
       "Wenn du die Filter bearbeitest, ändert sich die Ansicht für alle im Projekt.",

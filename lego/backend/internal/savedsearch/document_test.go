@@ -48,6 +48,13 @@ func TestParseAcceptsRenderShapedDocuments(t *testing.T) {
 		{TypeMetrics, `{"version": 1, "filters": [], "timeRange": {"relative": "7d"},
 			"display": {"aggregationMethod": "AVG", "requestGroupBy": "STATUS_CODE", "groupBy": "RESOURCE", "rootTasksOnly": false}}`},
 		{TypeApplicationLogs, `{"version": 1, "filters": [], "timeRange": {}, "display": null}`},
+		// Every value Render's Edit view keeps for the two options the page
+		// reads (w2/m854).
+		{TypeMetrics, `{"version": 1, "display": {"aggregationMethod": "NONE", "requestGroupBy": "RESOURCE"}}`},
+		{TypeMetrics, `{"version": 1, "display": {"aggregationMethod": "MIN", "requestGroupBy": "NONE"}}`},
+		{TypeMetrics, `{"version": 1, "display": {"aggregationMethod": "MAX"}}`},
+		{TypeMetrics, `{"version": 1, "display": {"aggregationMethod": "SUM"}}`},
+		{TypeMetrics, `{"version": 1, "display": {"aggregationMethod": "QUANTILE"}}`},
 		// bex's own spellings before w3/083 still read.
 		{TypeApplicationLogs, `{"filters": [
 			{"field": "TEXT", "operator": "IS", "values": ["timeout"]},
@@ -108,6 +115,15 @@ func TestParseRefusesByName(t *testing.T) {
 		{TypeMetrics, `{"filters": [], "display": ["RESOURCE"], "version": 1}`, "display must be a JSON object"},
 		{TypeMetrics, `{"filters": [], "display": {"groupBy": "\u0000"}, "version": 1}`, "display must be a JSON object of valid text"},
 		{TypeMetrics, `{"filters": [], "display": {"groupBy": "` + strings.Repeat("x", maxDisplayBytes) + `"}, "version": 1}`, "at most 4096 bytes"},
+		// The two display options the page reads take Render's values only
+		// (w2/m854); the rest of display stays unread.
+		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "BOGUS", "rootTasksOnly": true}, "version": 1}`, `display.requestGroupBy has an invalid value "BOGUS" (want one of [NONE RESOURCE STATUS_CODE])`},
+		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "HOST"}, "version": 1}`, `display.requestGroupBy has an invalid value "HOST"`},
+		{TypeMetrics, `{"filters": [], "display": {"requestGroupBy": "resource"}, "version": 1}`, `display.requestGroupBy has an invalid value "resource"`},
+		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": "MEDIAN"}, "version": 1}`, `display.aggregationMethod has an invalid value "MEDIAN" (want one of [AVG MAX MIN NONE QUANTILE SUM])`},
+		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": 3}, "version": 1}`, `display.aggregationMethod has an invalid value 3`},
+		{TypeMetrics, `{"filters": [], "display": {"aggregationMethod": null}, "version": 1}`, `display.aggregationMethod has an invalid value null`},
+		{TypeApplicationLogs, `{"filters": [], "display": {"aggregationMethod": "AVERAGE"}, "version": 1}`, `display.aggregationMethod has an invalid value "AVERAGE"`},
 		{TypeApplicationLogs, `{"filters": [{"field": "ENVIRONMENT", "operator": "IS_NOT", "values": ["` + env + `"]}], "version": 1}`, `"ENVIRONMENT" does not support operator IS_NOT`},
 		{TypeRequestLogs, `{"filters": [{"field": "ENVIRONMENT", "operator": "IS_NOT", "values": ["` + env + `"]}], "version": 1}`, `"ENVIRONMENT" does not support operator IS_NOT`},
 		{TypeApplicationLogs, `{"filters": [{"field": "TEXT_SEARCH", "operator": "IS_NOT", "values": ["timeout"]}], "version": 1}`, `"TEXT_SEARCH" does not support operator IS_NOT`},

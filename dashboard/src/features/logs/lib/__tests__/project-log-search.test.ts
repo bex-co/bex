@@ -136,20 +136,34 @@ describe("a project view's Live tail", () => {
     expect(projectLogRange(old, DEFAULT_LOG_RANGE).id).toBe("24h");
     const render15m = parseProjectLogSearch({ r: "15m" });
     expect(projectLogRange(render15m, DEFAULT_LOG_RANGE).id).toBe("1h");
-    const metrics = parseProjectMetricsSearch({ r: "12h" });
-    expect(projectMetricsRange(metrics, DEFAULT_LOG_RANGE).id).toBe("12h");
+    expect(
+      projectMetricsRange(
+        parseProjectLogSearch({ r: "12h" }),
+        DEFAULT_LOG_RANGE,
+      ).id,
+    ).toBe("12h");
   });
 
-  it("keeps Live tail out of a Service Metrics view", () => {
-    const search = parseProjectMetricsSearch({
-      savedSearchId: "svs-1",
-      r: "live",
-    });
-    expect(search.r).toBeUndefined();
+  it("names nothing but the view in a Service Metrics view's URL, as Render's (w2/m854)", () => {
+    for (const r of ["live", "4h", "custom"]) {
+      expect(
+        parseProjectMetricsSearch({
+          savedSearchId: "svs-1",
+          r,
+          rangeStart: "2026-12-01T00:00:00.000Z",
+          rangeEnd: "2026-12-02T00:00:00.000Z",
+          contextLine: "id:abc",
+        }),
+      ).toEqual({
+        savedSearchId: "svs-1",
+        r: undefined,
+        rangeStart: undefined,
+        rangeEnd: undefined,
+        contextLine: undefined,
+      });
+    }
     expect(
-      projectMetricsRange({ ...search, r: "live" }, parseRangePreset("12h")!)
-        .id,
+      projectMetricsRange({ r: "live" }, parseRangePreset("12h")!).id,
     ).toBe("12h");
-    expect(parseProjectMetricsSearch({ r: "4h" }).r).toBe("4h");
   });
 });

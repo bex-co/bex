@@ -666,26 +666,104 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
   },
-  "metrics.projectViewTooLargeTitle": {
-    message: "此视图包含的资源过多，无法绘制图表",
+  "metrics.projectEnvironment": {
+    message: "环境",
     description:
-      "Project Service Metrics view whose filters keep more resources than one view charts (PROJECT_VIEW_TOO_LARGE, w3/m508)",
+      "Toolbar select on a project's Service Metrics page: the environment every chart reads (Render's Environment, w2/m854)",
   },
-  "metrics.projectViewTooLargeBody": {
+  "metrics.projectResourceType": {
+    message: "资源类型",
+    description:
+      "Toolbar multi-select on a project's Service Metrics page: the resource types the sections read (Render's Resource type, w2/m854)",
+  },
+  "metrics.projectFilterAll": {
+    message: "全部",
+    description:
+      "Value of the Environment and Resource type controls when none is picked (Render's All, w2/m854)",
+  },
+  "metrics.projectAggregationNone": {
+    message: "无",
+    description:
+      "Aggregation option on Application Metrics: each instance its own series (Render's None, w2/m854)",
+  },
+  "metrics.projectAggregationAverage": {
+    message: "平均",
+    description:
+      "Aggregation option on Application Metrics: a resource's instances averaged (Render's Average, w2/m854)",
+  },
+  "metrics.projectNothingToChartTitle": {
+    message: "暂无可绘制的内容",
+    description:
+      "Project Service Metrics page for a project with no service, cron job or data store (Render's words, w2/m854)",
+  },
+  "metrics.projectNothingToChartBody": {
     message:
-      "此视图包含 {resources} 个资源，一个视图最多绘制 {limit} 个。请编辑视图，用环境、资源或资源类型筛选条件缩小范围。",
+      "该项目还没有服务、定时任务或数据存储。添加一个后，指标会显示在这里。",
     description:
-      "Body of the too-many-resources state; resources is how many the view keeps, limit how many it may chart (w3/m508)",
+      "Body of the Nothing to chart yet state (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyTitle": {
-    message: "此视图中暂无可绘制的内容",
+  "metrics.projectNoMatchTitle": {
+    message: "没有符合筛选条件的资源",
     description:
-      "Project Service Metrics view with no resource in it (w3/m508)",
+      "Project Service Metrics page when the Resource type control keeps no section (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyBody": {
+  "metrics.projectNoMatchBody": {
+    message: "该项目没有所选类型的资源。重置筛选条件即可绘制项目中的全部内容。",
+    description:
+      "Body of the No resources match the filters state (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsTitle": {
+    message: "暂无指标",
+    description:
+      "Project Service Metrics page when every chart answered with no data (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsBody": {
     message:
-      "此视图绘制项目的服务、定时任务、Postgres 数据库和 Key Value 实例，但目前其中还没有任何资源。",
-    description: "Body of the empty project Service Metrics view (w3/m508)",
+      "在所选时间范围和筛选条件下，该项目的资源都还没有上报指标。如果一切都是刚创建的，资源开始运行后不久通常就会出现数据；否则，请尝试重置下方的筛选条件。",
+    description:
+      "Body of the No metrics yet state; its button resets the filters (Render's words, w2/m854)",
+  },
+  "metrics.projectBackToProject": {
+    message: "返回项目",
+    description:
+      "Button back to the project's overview from an empty or refused Service Metrics page (Render's words, w2/m854)",
+  },
+  "metrics.projectResetFilters": {
+    message: "重置筛选",
+    description:
+      "Button that returns the Service Metrics page's controls to their defaults (Render's words, w2/m854)",
+  },
+  "metrics.projectUnavailableTitle": {
+    message: "该项目的指标不可用",
+    description:
+      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
+  },
+  "metrics.projectRegionUnavailableTitle": {
+    message: "该区域的指标不可用",
+    description:
+      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectRegionsUnavailableBody": {
+    message: "该项目的资源分布在多个区域，且无法加载其区域。请刷新页面重试。",
+    description:
+      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
+  },
+  "metrics.projectMultipleRegionsBody": {
+    message:
+      "该项目的资源彼此分开托管，而指标只能为托管在一起的资源绘制。目前还不支持将它们合并。",
+    description:
+      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
+  },
+  "metrics.projectUnsupportedRegionBody": {
+    message:
+      "该区域的部分资源与其余资源分开托管，而指标只能为托管在一起的资源绘制。目前还不支持将它们合并。",
+    description:
+      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectTooManyResourcesBody": {
+    message: "该项目的资源太多，指标暂时无法在一个视图中涵盖。",
+    description:
+      "Body when a project has more resources than one metrics read covers (Render's too_many_resources, w2/m854)",
   },
   "metrics.viewActionsFor": {
     message: "查看实例 {instance} 的操作",

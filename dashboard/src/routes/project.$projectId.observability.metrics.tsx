@@ -19,9 +19,10 @@ import { SavedSearchType } from "@/graphql/definitions";
 
 /**
  * A project's Service Metrics view (w3/m508), at Render's own address:
- * `/project/{prj}/observability/metrics?savedSearchId=svs-…&r=12h`. A URL
- * without a view opens the project's first Service Metrics view, as the log
- * views' routes do.
+ * `/project/{prj}/observability/metrics?savedSearchId=svs-…`. A URL without a
+ * view opens the project's first Service Metrics view, as the log views'
+ * routes do. The page's range and filters are its own, not the URL's
+ * (w2/m854).
  */
 export const Route = createFileRoute(
   "/project/$projectId/observability/metrics",

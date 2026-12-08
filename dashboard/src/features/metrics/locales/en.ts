@@ -705,26 +705,107 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
   },
-  "metrics.projectViewTooLargeTitle": {
-    message: "This view holds too many resources to chart",
+  "metrics.projectEnvironment": {
+    message: "Environment",
     description:
-      "Project Service Metrics view whose filters keep more resources than one view charts (PROJECT_VIEW_TOO_LARGE, w3/m508)",
+      "Toolbar select on a project's Service Metrics page: the environment every chart reads (Render's Environment, w2/m854)",
   },
-  "metrics.projectViewTooLargeBody": {
+  "metrics.projectResourceType": {
+    message: "Resource type",
+    description:
+      "Toolbar multi-select on a project's Service Metrics page: the resource types the sections read (Render's Resource type, w2/m854)",
+  },
+  "metrics.projectFilterAll": {
+    message: "All",
+    description:
+      "Value of the Environment and Resource type controls when none is picked (Render's All, w2/m854)",
+  },
+  "metrics.projectAggregationNone": {
+    message: "None",
+    description:
+      "Aggregation option on Application Metrics: each instance its own series (Render's None, w2/m854)",
+  },
+  "metrics.projectAggregationAverage": {
+    message: "Average",
+    description:
+      "Aggregation option on Application Metrics: a resource's instances averaged (Render's Average, w2/m854)",
+  },
+  "metrics.projectNothingToChartTitle": {
+    message: "Nothing to chart yet",
+    description:
+      "Project Service Metrics page for a project with no service, cron job or data store (Render's words, w2/m854)",
+  },
+  "metrics.projectNothingToChartBody": {
     message:
-      "It holds {resources} resources, and a view charts at most {limit}. Edit the view to narrow it with an Environment, Resource or Resource Type filter.",
+      "This project doesn't have any services, cron jobs, or data stores yet. Metrics will appear here once you add one.",
     description:
-      "Body of the too-many-resources state; resources is how many the view keeps, limit how many it may chart (w3/m508)",
+      "Body of the Nothing to chart yet state (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyTitle": {
-    message: "Nothing to chart in this view yet",
+  "metrics.projectNoMatchTitle": {
+    message: "No resources match the filters",
     description:
-      "Project Service Metrics view with no resource in it (w3/m508)",
+      "Project Service Metrics page when the Resource type control keeps no section (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyBody": {
+  "metrics.projectNoMatchBody": {
     message:
-      "This view charts the project's services, cron jobs, Postgres databases and Key Value instances, and there are none in it yet.",
-    description: "Body of the empty project Service Metrics view (w3/m508)",
+      "This project doesn't have any resources of the selected types. Reset the filters to chart everything in the project.",
+    description:
+      "Body of the No resources match the filters state (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsTitle": {
+    message: "No metrics yet",
+    description:
+      "Project Service Metrics page when every chart answered with no data (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsBody": {
+    message:
+      "None of this project's resources have reported metrics for the selected time range and filters. If everything was just created, data usually appears shortly after a resource starts running; otherwise, try resetting the filters below.",
+    description:
+      "Body of the No metrics yet state; its button resets the filters (Render's words, w2/m854)",
+  },
+  "metrics.projectBackToProject": {
+    message: "Back to project",
+    description:
+      "Button back to the project's overview from an empty or refused Service Metrics page (Render's words, w2/m854)",
+  },
+  "metrics.projectResetFilters": {
+    message: "Reset filters",
+    description:
+      "Button that returns the Service Metrics page's controls to their defaults (Render's words, w2/m854)",
+  },
+  "metrics.projectUnavailableTitle": {
+    message: "Metrics aren't available for this project",
+    description:
+      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
+  },
+  "metrics.projectRegionUnavailableTitle": {
+    message: "Metrics aren't available for this region",
+    description:
+      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectRegionsUnavailableBody": {
+    message:
+      "This project's resources span more than one region, and its regions couldn't be loaded. Reload the page to try again.",
+    description:
+      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
+  },
+  "metrics.projectMultipleRegionsBody": {
+    message:
+      "This project's resources are hosted separately from each other, and metrics can only be charted for resources hosted together. Combining them isn't supported yet.",
+    description:
+      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
+  },
+  "metrics.projectUnsupportedRegionBody": {
+    message:
+      "Some of this region's resources are hosted separately from the rest, and metrics can only be charted for resources hosted together. Combining them isn't supported yet.",
+    description:
+      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectTooManyResourcesBody": {
+    message:
+      "This project has too many resources for metrics to cover in one view yet.",
+    description:
+      "Body when a project has more resources than one metrics read covers (Render's too_many_resources, w2/m854)",
   },
   "metrics.viewActionsFor": {
     message: "View actions for {instance}",

@@ -179,8 +179,10 @@ type Filter struct {
 // Document is Render's saved-search filter document, `{version, filters,
 // timeRange: {relative}, display}` (its SavedViewFiltersModal, w3/083).
 // Display is a metrics view's display options (Render's aggregationMethod,
-// requestGroupBy, groupBy, rootTasksOnly), kept as written: bex reads none of
-// it, and a Render document carrying it round-trips.
+// requestGroupBy, groupBy, rootTasksOnly), kept as written. The dashboard's
+// Service Metrics page opens a view on its aggregationMethod and
+// requestGroupBy (w2/m854), so those two take Render's values only
+// (displayChoices); every other key round-trips unread.
 type Document struct {
 	Filters   []Filter        `json:"filters"`
 	Version   int             `json:"version"`
@@ -283,8 +285,14 @@ func (d Document) Validate(viewType string) error {
 	if d.TimeRange != nil && !slices.Contains(timeRanges, d.TimeRange.Relative) {
 		return fmt.Errorf("%w: timeRange.relative has an invalid value %q (want one of %v)", core.ErrBadRequest, d.TimeRange.Relative, timeRanges)
 	}
-	if d.Display != nil && !validDisplay(d.Display) {
-		return fmt.Errorf("%w: display must be a JSON object of valid text, at most %d bytes", core.ErrBadRequest, maxDisplayBytes)
+	if d.Display != nil {
+		display, ok := displayObject(d.Display)
+		if !ok {
+			return fmt.Errorf("%w: display must be a JSON object of valid text, at most %d bytes", core.ErrBadRequest, maxDisplayBytes)
+		}
+		if err := validateDisplayChoices(display); err != nil {
+			return err
+		}
 	}
 	seen := map[string]bool{}
 	for _, f := range d.Filters {
@@ -347,20 +355,51 @@ func (f Filter) validateValue(v string) error {
 	return nil
 }
 
-// validDisplay reports whether raw is a JSON object of valid text within
+// displayObject decodes raw when it is a JSON object of valid text within
 // maxDisplayBytes: anything Render keeps there, and nothing Postgres refuses.
-func validDisplay(raw json.RawMessage) bool {
+func displayObject(raw json.RawMessage) (map[string]any, bool) {
 	if len(raw) > maxDisplayBytes || !utf8.Valid(raw) {
-		return false
+		return nil, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
 	if dec.Decode(&v) != nil {
-		return false
+		return nil, false
 	}
 	obj, ok := v.(map[string]any)
-	return ok && validJSONText(obj)
+	return obj, ok && validJSONText(obj)
+}
+
+// displayChoices are the display options bex reads, each with the values
+// Render's Edit view keeps for it (its SavedViewFiltersModal writes a value of
+// the GraphQL enum and drops any other; ProjectMetrics chunk, read
+// 2026-12-08, w2/m854): aggregationMethod is MetricsAggregationMethod, the
+// Aggregation select writing NONE, MIN, AVG or MAX; requestGroupBy is the
+// saved-search group-by, Request Grouping writing RESOURCE or STATUS_CODE.
+var displayChoices = []struct {
+	key    string
+	values []string
+}{
+	{"aggregationMethod", []string{"AVG", "MAX", "MIN", "NONE", "QUANTILE", "SUM"}},
+	{"requestGroupBy", []string{"NONE", "RESOURCE", "STATUS_CODE"}},
+}
+
+// validateDisplayChoices refuses a display option bex reads whose value is
+// not one of Render's, naming it (`display.requestGroupBy`).
+func validateDisplayChoices(display map[string]any) error {
+	for _, choice := range displayChoices {
+		v, present := display[choice.key]
+		if !present {
+			continue
+		}
+		if s, ok := v.(string); ok && slices.Contains(choice.values, s) {
+			continue
+		}
+		written, _ := json.Marshal(v)
+		return fmt.Errorf("%w: display.%s has an invalid value %s (want one of %v)", core.ErrBadRequest, choice.key, written, choice.values)
+	}
+	return nil
 }
 
 // validJSONText reports whether every key and string in v is core.ValidText.

@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 import { useProjectChart } from "../use-project-metrics";
 
-// One chart of a project's Service Metrics page (w2/m853) sends GraphQL
-// `metrics(query:)` as Render's page does: PROJECT, REGION when the Region
-// picker names one, and the section's RESOURCE_TYPE in `filters`, the view's
-// filter document beside them.
+// One chart of a project's Service Metrics page (w2/m853, w2/m854) sends
+// GraphQL `metrics(query:)` as Render's page does: PROJECT, REGION when the
+// Region picker names one, ENVIRONMENT when one is picked, and the section's
+// RESOURCE_TYPE in `filters`, the page's document beside them.
 
 const mockUseQuery = vi.fn();
 vi.mock("@apollo/client/react", () => ({
@@ -41,10 +41,15 @@ describe("useProjectChart", () => {
   });
 
   it("sends Render's query for the section's resource types", () => {
-    renderHook(() =>
+    const { result } = renderHook(() =>
       useProjectChart(
-        { project: "prj-1", filterDocument: DOC, region: "frankfurt" },
-        ["server"],
+        {
+          project: "prj-1",
+          region: "frankfurt",
+          environmentId: "evm-prod",
+          resourceTypes: ["server"],
+          filterDocument: DOC,
+        },
         LATENCY,
         WINDOW,
       ),
@@ -53,6 +58,7 @@ describe("useProjectChart", () => {
       filters: [
         { field: "PROJECT", values: ["prj-1"] },
         { field: "REGION", values: ["frankfurt"] },
+        { field: "ENVIRONMENT", values: ["evm-prod"] },
         { field: "RESOURCE_TYPE", values: ["server"] },
       ],
       filterDocument: DOC,
@@ -65,13 +71,14 @@ describe("useProjectChart", () => {
       parameters: [{ quantile: 0.9 }],
     });
     expect(lastOptions().skip).toBe(false);
+    // Still reading: not answered.
+    expect(result.current.answered).toBe(false);
   });
 
-  it("names no region for a project in one, and no percentile off latency", () => {
+  it("names no region or environment unless picked, no percentile off latency, and no document on a custom range", () => {
     renderHook(() =>
       useProjectChart(
-        { project: "prj-1", filterDocument: DOC },
-        ["postgres"],
+        { project: "prj-1", resourceTypes: ["postgres"] },
         { name: "MEMORY", aggregationMethod: "NONE", resolution: 30 },
         WINDOW,
       ),
@@ -83,16 +90,44 @@ describe("useProjectChart", () => {
     ]);
     expect(query.parameters).toBeUndefined();
     expect(query.aggregateBy).toBeUndefined();
+    expect(query.filterDocument).toBeUndefined();
   });
 
   it("reads nothing for a section with no resource type, or when told not to", () => {
     const scope = { project: "prj-1", filterDocument: DOC };
-    renderHook(() => useProjectChart(scope, [], LATENCY, WINDOW));
-    expect(lastOptions().skip).toBe(true);
     renderHook(() =>
-      useProjectChart(scope, ["server"], LATENCY, WINDOW, { skip: true }),
+      useProjectChart({ ...scope, resourceTypes: [] }, LATENCY, WINDOW),
     );
     expect(lastOptions().skip).toBe(true);
+    const { result } = renderHook(() =>
+      useProjectChart(
+        { ...scope, resourceTypes: ["server"] },
+        LATENCY,
+        WINDOW,
+        {
+          skip: true,
+        },
+      ),
+    );
+    expect(lastOptions().skip).toBe(true);
+    // A read never sent counts as answered (Hobby's Response Times).
+    expect(result.current.answered).toBe(true);
+  });
+
+  it("is not answered on the render its read is first sent in, before Apollo reports loading", () => {
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      loading: false,
+      error: undefined,
+    });
+    const { result } = renderHook(() =>
+      useProjectChart(
+        { project: "prj-1", resourceTypes: ["server"] },
+        LATENCY,
+        WINDOW,
+      ),
+    );
+    expect(result.current.answered).toBe(false);
   });
 
   it("answers the series it read", () => {
@@ -113,8 +148,11 @@ describe("useProjectChart", () => {
     });
     const { result } = renderHook(() =>
       useProjectChart(
-        { project: "prj-1", filterDocument: DOC },
-        ["server", "cron_job"],
+        {
+          project: "prj-1",
+          resourceTypes: ["server", "cron_job"],
+          filterDocument: DOC,
+        },
         { name: "CPU", aggregationMethod: "NONE", resolution: 30 },
         WINDOW,
       ),
@@ -126,5 +164,6 @@ describe("useProjectChart", () => {
         points: [{ timestamp: "2026-12-08T10:00:00Z", value: 0.5 }],
       },
     ]);
+    expect(result.current.answered).toBe(true);
   });
 });

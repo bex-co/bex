@@ -553,6 +553,16 @@ const ruLogs: Record<string, TranslationEntry> = {
     description:
       "Edit view modal with no filter rows: the view reads the whole project",
   },
+  "logs.viewFieldRequestGrouping": {
+    message: "Группировка запросов",
+    description:
+      "Edit view field of a Service Metrics view: Total Requests' Group by, kept as display.requestGroupBy (Render's Request Grouping, w2/m854)",
+  },
+  "logs.viewNoFiltersMetrics": {
+    message: "Без фильтров. Показаны все метрики с настройками по умолчанию.",
+    description:
+      "Edit view modal of a Service Metrics view with no rows: the page opens on its defaults (Render's words, w2/m854)",
+  },
   "logs.viewSharedNotice": {
     message:
       "Изменение фильтров обновит представление для всех участников проекта.",

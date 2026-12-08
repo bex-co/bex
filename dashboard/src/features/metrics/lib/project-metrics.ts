@@ -1,6 +1,22 @@
 import { RESOURCE_STROKE_COLORS } from "@/features/logs/lib/resource-labels";
+import {
+  VIEW_AGGREGATION_OPTIONS,
+  VIEW_FILTER_VERSION,
+  VIEW_REQUEST_GROUPING_OPTIONS,
+  documentTimeRange,
+  isObject,
+  stringValues,
+  type AppAggregation,
+  type RequestGroupBy,
+} from "@/features/logs/lib/view-filters";
 import type { ChartSeries } from "@/features/metrics/types";
 import type { LineSeriesInput } from "@/features/metrics/components/svg-line-chart";
+import {
+  DEFAULT_RANGE_PRESET,
+  isCustomRange,
+  parseRangePreset,
+  type RangeSelection,
+} from "./range";
 
 /**
  * A project's Service Metrics page (w3/m508, w2/m853), as Render's draws it:
@@ -10,8 +26,8 @@ import type { LineSeriesInput } from "@/features/metrics/components/svg-line-cha
  * named.
  */
 
-/** The view a chart reads: the project, the view's filter document and the
- *  region its Region picker names (w8/427). */
+/** The view a page opens: the project, the view's stored filter document and
+ *  the region its Region picker names (w8/427). */
 export interface ProjectMetricsScope {
   project: string;
   filterDocument: Record<string, unknown>;
@@ -104,44 +120,160 @@ export function projectMetricsSections(
 }
 
 /**
- * The resource types a view keeps: every one unless its filter document has
- * a Resource Type filter, in Render's spelling or bex's. Its first such
- * filter is the one, as bex-api's savedsearch.Document.Values reads it.
+ * What a project's Service Metrics page is showing (Render's page state, its
+ * project-metrics-config chunk's `D`): the range, the Environment it narrows
+ * to (none: All), the Resource types picked (none: All), Application
+ * Metrics' Aggregation and Total Requests' Group by. As on Render, it is the
+ * page's own: a view opens on its stored choices and nothing is kept in the
+ * URL.
  */
-export function viewResourceTypes(
+export interface ProjectMetricsChoices {
+  range: RangeSelection;
+  environmentId: string | undefined;
+  resourceTypes: ProjectResourceType[];
+  aggregation: AppAggregation;
+  requestGroupBy: RequestGroupBy;
+}
+
+/** The page's defaults (Render's `D`), which Reset filters returns to: Last
+ *  12 hours, every environment and resource type, None and Resource. */
+export const DEFAULT_PROJECT_METRICS_CHOICES: ProjectMetricsChoices = {
+  range: DEFAULT_RANGE_PRESET,
+  environmentId: undefined,
+  resourceTypes: [],
+  aggregation: "NONE",
+  requestGroupBy: "RESOURCE",
+};
+
+/** The option a stored value names, if the control offers it. */
+const optionOf = <T extends string>(
+  options: readonly { value: T }[],
+  value: unknown,
+): T | undefined => options.find((option) => option.value === value)?.value;
+
+/**
+ * The choices a stored view opens on (Render's `pt`): its time range, its
+ * Environment filter, its Resource Type filter and its display options, each
+ * the page's default where the view sets none or one the page cannot show.
+ * Resource Type reads Render's spelling and bex's, which bex's Edit view
+ * writes (w2/088); a bex view's `is not one of` keeps the other types.
+ */
+export function viewChoices(
   filterDocument: Record<string, unknown>,
-): ProjectResourceType[] {
-  const filters = Array.isArray(filterDocument["filters"])
-    ? (filterDocument["filters"] as unknown[])
-    : [];
-  const row = filters.find(
-    (f): f is { operator?: unknown; values?: unknown } =>
-      typeof f === "object" &&
-      f !== null &&
-      (f as { field?: unknown }).field === "RESOURCE_TYPE",
-  );
-  if (!row) return [...PROJECT_RESOURCE_TYPES];
+): ProjectMetricsChoices {
+  const filters = (
+    Array.isArray(filterDocument["filters"]) ? filterDocument["filters"] : []
+  ).filter(isObject);
+  const row = (field: string) => filters.find((f) => f["field"] === field);
+
+  const environment = row("ENVIRONMENT");
+  const [environmentId] =
+    environment?.["operator"] === "IS"
+      ? stringValues(environment["values"])
+      : [];
+  const types = row("RESOURCE_TYPE");
   const named = new Set(
-    (Array.isArray(row.values) ? row.values : []).map((v) =>
-      typeof v === "string" ? (BEX_RESOURCE_TYPES[v] ?? v) : v,
-    ),
+    stringValues(types?.["values"]).map((v) => BEX_RESOURCE_TYPES[v] ?? v),
   );
-  const negated = row.operator === "IS_NOT";
-  return PROJECT_RESOURCE_TYPES.filter((t) => named.has(t) !== negated);
+  const negated = types?.["operator"] === "IS_NOT";
+  const resourceTypes = types
+    ? PROJECT_RESOURCE_TYPES.filter((t) => named.has(t) !== negated)
+    : [];
+  const display = isObject(filterDocument["display"])
+    ? filterDocument["display"]
+    : {};
+  const defaults = DEFAULT_PROJECT_METRICS_CHOICES;
+  return {
+    range:
+      parseRangePreset(documentTimeRange(filterDocument)) ?? defaults.range,
+    environmentId,
+    // Every type picked reads as none picked: All.
+    resourceTypes:
+      resourceTypes.length < PROJECT_RESOURCE_TYPES.length ? resourceTypes : [],
+    aggregation:
+      optionOf(VIEW_AGGREGATION_OPTIONS, display["aggregationMethod"]) ??
+      defaults.aggregation,
+    requestGroupBy:
+      optionOf(VIEW_REQUEST_GROUPING_OPTIONS, display["requestGroupBy"]) ??
+      defaults.requestGroupBy,
+  };
 }
 
 /**
- * What a section reads (Render's `E`): its own types the view keeps. A
- * section the project does not show, or whose types the view keeps none of,
- * reads nothing and is not drawn.
+ * The document every chart sends as `filterDocument` (Render's `st`): the one
+ * the page would save from its range, Environment and Resource type, with
+ * the display defaults, since each chart's own aggregation governs its read.
+ * A custom range sends none.
+ */
+export function choicesDocument({
+  range,
+  environmentId,
+  resourceTypes,
+}: Pick<ProjectMetricsChoices, "range" | "environmentId" | "resourceTypes">):
+  Record<string, unknown> | undefined {
+  if (isCustomRange(range)) return undefined;
+  return {
+    version: VIEW_FILTER_VERSION,
+    timeRange: { relative: range.id },
+    filters: [
+      ...(environmentId
+        ? [{ field: "ENVIRONMENT", operator: "IS", values: [environmentId] }]
+        : []),
+      ...(resourceTypes.length > 0
+        ? [{ field: "RESOURCE_TYPE", operator: "IS", values: resourceTypes }]
+        : []),
+    ],
+    display: {
+      aggregationMethod: DEFAULT_PROJECT_METRICS_CHOICES.aggregation,
+      requestGroupBy: DEFAULT_PROJECT_METRICS_CHOICES.requestGroupBy,
+    },
+  };
+}
+
+/**
+ * What a section reads (Render's `E`): its own types among those picked, all
+ * of them when none is. A section the project does not show, or whose types
+ * are none of those picked, reads nothing and is not drawn.
  */
 export function sectionResourceTypes(
   section: ProjectMetricsSection,
   shown: readonly ProjectMetricsSection[],
-  kept: readonly ProjectResourceType[],
+  picked: readonly ProjectResourceType[],
 ): ProjectResourceType[] {
   if (!shown.includes(section)) return [];
-  return SECTION_RESOURCE_TYPES[section].filter((t) => kept.includes(t));
+  const own = SECTION_RESOURCE_TYPES[section];
+  return picked.length === 0 ? [...own] : own.filter((t) => picked.includes(t));
+}
+
+/**
+ * Why the page shows a reason in place of its charts (Render's `Ue`
+ * reasons), from the first chart refused with one of Render's codes:
+ * `multiple_regions` reads as `unsupported_region` once a region is picked,
+ * and as `regions_unavailable` when the project's regions could not be read.
+ */
+export type ProjectMetricsRefusal =
+  | "regions_unavailable"
+  | "multiple_regions"
+  | "unsupported_region"
+  | "too_many_resources";
+
+export function projectMetricsRefusal(
+  codes: readonly (string | undefined)[],
+  region: string | undefined,
+  regionsFailed: boolean,
+): ProjectMetricsRefusal | undefined {
+  for (const code of codes) {
+    if (code === "unsupported_region") return code;
+    if (code === "multiple_regions") {
+      return region
+        ? "unsupported_region"
+        : regionsFailed
+          ? "regions_unavailable"
+          : "multiple_regions";
+    }
+    if (code === "too_many_resources") return code;
+  }
+  return undefined;
 }
 
 /**

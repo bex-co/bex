@@ -65,13 +65,19 @@ export function parseProjectLogSearch(
   return out;
 }
 
-/** A project Service Metrics view's URL (w3/m508): a log view's keys, with
- *  Live tail refused, as Metrics has none. */
+/** A project Service Metrics view's URL (w3/m508): the view alone, as
+ *  Render's page reads it. Its range and filters are the page's own
+ *  (w2/m854), so a range a link names is dropped. */
 export function parseProjectMetricsSearch(
   search: Record<string, unknown>,
 ): ProjectLogSearch {
-  const out = parseProjectLogSearch(search);
-  return out.r === LIVE_TAIL.id ? { ...out, r: undefined } : out;
+  return {
+    savedSearchId: str(search.savedSearchId),
+    r: undefined,
+    rangeStart: undefined,
+    rangeEnd: undefined,
+    contextLine: undefined,
+  };
 }
 
 /** The preset or custom range the URL names, else `fallback`: what a

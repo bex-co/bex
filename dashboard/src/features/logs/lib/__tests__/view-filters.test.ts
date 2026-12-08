@@ -39,7 +39,9 @@ describe("the view filter document", () => {
       "LEVEL",
     ]);
     expect(new Set(rows.map((row) => row.key)).size).toBe(3);
-    expect(documentFromRows(rows)).toEqual(doc);
+    expect(documentFromRows(rows, SavedSearchType.ApplicationLogs)).toEqual(
+      doc,
+    );
   });
 
   it("reads and saves Render's document, its range and display (w3/083)", () => {
@@ -60,9 +62,13 @@ describe("the view filter document", () => {
       ["TEXT_SEARCH", "CONTAINS", ["timeout"]],
       ["TIME_RANGE", "IS", ["4h"]],
     ]);
-    expect(documentFromRows(rows, doc)).toEqual(doc);
+    expect(
+      documentFromRows(rows, SavedSearchType.ApplicationLogs, doc),
+    ).toEqual(doc);
     // A view with no range saves none, and a new view has no display.
-    expect(documentFromRows(rows.slice(0, 1))).toEqual({
+    expect(
+      documentFromRows(rows.slice(0, 1), SavedSearchType.ApplicationLogs),
+    ).toEqual({
       filters: [{ field: "LEVEL", operator: "IS", values: ["error"] }],
       version: 1,
     });
@@ -85,7 +91,7 @@ describe("the view filter document", () => {
       ["TEXT_SEARCH", "CONTAINS", ["timeout"]],
       ["TIME_RANGE", "IS", ["7d"]],
     ]);
-    expect(documentFromRows(rows)).toEqual({
+    expect(documentFromRows(rows, SavedSearchType.ApplicationLogs)).toEqual({
       filters: [
         { field: "TEXT_SEARCH", operator: "CONTAINS", values: ["timeout"] },
       ],
@@ -131,6 +137,88 @@ describe("the view filter document", () => {
     ).toEqual([]);
   });
 
+  it("edits a Service Metrics view's five fields, its display options as rows (w2/m854)", () => {
+    const type = SavedSearchType.Metrics;
+    const doc = {
+      version: 1,
+      filters: [
+        { field: "ENVIRONMENT", operator: "IS", values: ["evm-1"] },
+        { field: "RESOURCE_TYPE", operator: "IS", values: ["POSTGRES"] },
+        // bex's Edit view offered these until w2/m854; Render's offers
+        // neither, so the editor drops them.
+        { field: "RESOURCE", operator: "IS", values: ["srv-1"] },
+        { field: "RESOURCE_TYPE", operator: "IS_NOT", values: ["SERVICE"] },
+      ],
+      timeRange: { relative: "7d" },
+      display: {
+        requestGroupBy: "STATUS_CODE",
+        aggregationMethod: "MAX",
+        rootTasksOnly: true,
+      },
+    };
+    const rows = rowsFromDocument(doc, type);
+    // In Render's field order, whatever the document's.
+    expect(
+      rows.map(({ field, operator, values }) => [field, operator, values]),
+    ).toEqual([
+      ["RESOURCE_TYPE", "IS", ["POSTGRES"]],
+      ["ENVIRONMENT", "IS", ["evm-1"]],
+      ["TIME_RANGE", "IS", ["7d"]],
+      ["AGGREGATION_METHOD", "IS", ["MAX"]],
+      ["REQUEST_GROUP_BY", "IS", ["STATUS_CODE"]],
+    ]);
+    // Saved back: each row in its place, other display options kept.
+    expect(documentFromRows(rows, type, doc)).toEqual({
+      version: 1,
+      filters: [
+        { field: "RESOURCE_TYPE", operator: "IS", values: ["POSTGRES"] },
+        { field: "ENVIRONMENT", operator: "IS", values: ["evm-1"] },
+      ],
+      timeRange: { relative: "7d" },
+      display: {
+        aggregationMethod: "MAX",
+        requestGroupBy: "STATUS_CODE",
+        rootTasksOnly: true,
+      },
+    });
+    // A display row removed leaves its option out; none left, no display.
+    expect(
+      documentFromRows(
+        rows.filter((row) => row.field !== "AGGREGATION_METHOD"),
+        type,
+        doc,
+      ).display,
+    ).toEqual({ requestGroupBy: "STATUS_CODE", rootTasksOnly: true });
+    expect(
+      documentFromRows(rows.slice(0, 3), type, {
+        display: { aggregationMethod: "MAX" },
+      }),
+    ).not.toHaveProperty("display");
+    // A log view keeps every display option as written.
+    expect(
+      documentFromRows([], SavedSearchType.ApplicationLogs, doc).display,
+    ).toEqual(doc.display);
+  });
+
+  it("shows a display option only for a value its row offers", () => {
+    const rows = rowsFromDocument(
+      {
+        version: 1,
+        filters: [],
+        display: { aggregationMethod: "QUANTILE", requestGroupBy: "NONE" },
+      },
+      SavedSearchType.Metrics,
+    );
+    expect(rows).toEqual([]);
+    // A log view has no display rows.
+    expect(
+      rowsFromDocument(
+        { version: 1, display: { aggregationMethod: "MAX" } },
+        SavedSearchType.ApplicationLogs,
+      ),
+    ).toEqual([]);
+  });
+
   it("offers the capture's fields per type, in Render's order", () => {
     expect(VIEW_FIELDS_BY_TYPE[SavedSearchType.ApplicationLogs]).toEqual([
       "ENVIRONMENT",
@@ -153,6 +241,13 @@ describe("the view filter document", () => {
       "PATH",
       "TIME_RANGE",
     ]);
+    expect(VIEW_FIELDS_BY_TYPE[SavedSearchType.Metrics]).toEqual([
+      "RESOURCE_TYPE",
+      "ENVIRONMENT",
+      "TIME_RANGE",
+      "AGGREGATION_METHOD",
+      "REQUEST_GROUP_BY",
+    ]);
   });
 
   it("negates every field Render's editor negates", () => {
@@ -169,14 +264,33 @@ describe("the view filter document", () => {
       "HOST",
       "PATH",
     ] as const) {
-      expect(viewFieldOperators(field)).toEqual(["IS", "IS_NOT"]);
+      expect(viewFieldOperators(field, SavedSearchType.RequestLogs)).toEqual([
+        "IS",
+        "IS_NOT",
+      ]);
     }
-    for (const field of ["ENVIRONMENT", "TIME_RANGE"] as const) {
-      expect(viewFieldOperators(field)).toEqual(["IS"]);
+    for (const field of [
+      "ENVIRONMENT",
+      "TIME_RANGE",
+      "AGGREGATION_METHOD",
+      "REQUEST_GROUP_BY",
+    ] as const) {
+      expect(viewFieldOperators(field, SavedSearchType.Metrics)).toEqual([
+        "IS",
+      ]);
+      expect(viewFieldIsSingle(field)).toBe(true);
     }
-    expect(viewFieldOperators("TEXT_SEARCH")).toEqual(["CONTAINS"]);
-    expect(viewFieldIsSingle("ENVIRONMENT")).toBe(true);
-    expect(viewFieldIsSingle("TIME_RANGE")).toBe(true);
+    expect(
+      viewFieldOperators("TEXT_SEARCH", SavedSearchType.ApplicationLogs),
+    ).toEqual(["CONTAINS"]);
+    // A metrics view's Resource Type is `is one of` alone, as Render's
+    // (w2/m854); a log view's negates.
+    expect(
+      viewFieldOperators("RESOURCE_TYPE", SavedSearchType.Metrics),
+    ).toEqual(["IS"]);
+    expect(
+      viewFieldOperators("RESOURCE_TYPE", SavedSearchType.ApplicationLogs),
+    ).toEqual(["IS", "IS_NOT"]);
     expect(viewFieldIsSingle("RESOURCE")).toBe(false);
   });
 
@@ -199,6 +313,7 @@ describe("the view filter document", () => {
     const moved = withField(
       { ...rows[1], operator: "IS_NOT", values: ["srv-1"] },
       "LEVEL",
+      type,
     );
     expect(moved).toMatchObject({ field: "LEVEL", operator: "IS", values: [] });
     expect(moved.key).toBe(rows[1].key);
@@ -226,6 +341,8 @@ describe("the view filter document", () => {
       HOST: ["discovered", "host"],
       PATH: ["discovered", "path"],
       TIME_RANGE: ["timeRange", undefined],
+      AGGREGATION_METHOD: ["choice", undefined],
+      REQUEST_GROUP_BY: ["choice", undefined],
     });
     expect(viewLogType(SavedSearchType.ApplicationLogs)).toBe("app");
     expect(viewLogType(SavedSearchType.RequestLogs)).toBe("request");

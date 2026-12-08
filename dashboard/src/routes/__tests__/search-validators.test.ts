@@ -522,11 +522,23 @@ describe.each([
     { savedSearchId: "svs-1", r: "live" },
     { ...NO_PROJECT_LOG_SEARCH, savedSearchId: "svs-1", r: "live" },
   ],
-  // A Service Metrics view has no Live tail.
+  // A Service Metrics view's URL names the view alone, as Render's: its
+  // range and filters are the page's own (w2/m854).
   [
     "/project/$projectId/observability/metrics",
     ProjectMetricsRoute,
     { savedSearchId: "svs-1", r: "live" },
+    { ...NO_PROJECT_LOG_SEARCH, savedSearchId: "svs-1" },
+  ],
+  [
+    "/project/$projectId/observability/metrics",
+    ProjectMetricsRoute,
+    {
+      savedSearchId: "svs-1",
+      r: "custom",
+      rangeStart: "2026-12-01T00:00:00.000Z",
+      rangeEnd: "2026-12-02T00:00:00.000Z",
+    },
     { ...NO_PROJECT_LOG_SEARCH, savedSearchId: "svs-1" },
   ],
   [

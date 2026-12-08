@@ -520,6 +520,16 @@ const enLogs: Record<string, TranslationEntry> = {
     description:
       "Edit view modal with no filter rows: the view reads the whole project",
   },
+  "logs.viewFieldRequestGrouping": {
+    message: "Request Grouping",
+    description:
+      "Edit view field of a Service Metrics view: Total Requests' Group by, kept as display.requestGroupBy (Render's Request Grouping, w2/m854)",
+  },
+  "logs.viewNoFiltersMetrics": {
+    message: "No filters. Showing all metrics with default settings.",
+    description:
+      "Edit view modal of a Service Metrics view with no rows: the page opens on its defaults (Render's words, w2/m854)",
+  },
   "logs.viewSharedNotice": {
     message:
       "Editing filters will update the view for everyone on the project.",

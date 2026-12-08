@@ -1,10 +1,22 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import { ChevronDown, X } from "lucide-react";
+import { Button } from "@/common/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/common/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -15,7 +27,8 @@ import {
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { EmptyState } from "@/common/components/empty-state";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { graphQLErrorExtensions } from "@/common/lib/graphql-error";
+import { graphQLErrorCodes } from "@/common/lib/graphql-error";
+import type { en } from "@/i18n";
 import { useWorkspace } from "@/features/workspaces/context";
 import { proFeaturesPlan } from "@/features/workspaces/types";
 import {
@@ -34,25 +47,36 @@ import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
 import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
-import { useProjectChart } from "@/features/metrics/hooks/use-project-metrics";
-import { useProjectMetricsResources } from "@/features/metrics/hooks/use-project-metrics-resources";
-import type { RangeSelection } from "@/features/metrics/lib/range";
 import {
+  useProjectChart,
+  type ProjectChartResult,
+} from "@/features/metrics/hooks/use-project-metrics";
+import { useProjectMetricsResources } from "@/features/metrics/hooks/use-project-metrics-resources";
+import {
+  VIEW_AGGREGATION_OPTIONS,
+  VIEW_REQUEST_GROUPING_OPTIONS,
+} from "@/features/logs/lib/view-filters";
+import {
+  DEFAULT_PROJECT_METRICS_CHOICES,
   KEY_VALUE_TYPE,
   POSTGRES_TYPE,
   PROJECT_METRICS_SECTIONS,
+  PROJECT_RESOURCE_TYPES,
+  choicesDocument,
   projectChartLines,
+  projectMetricsRefusal,
   projectMetricsResolutions,
   projectMetricsSections,
   projectResourceNames,
   sectionResourceTypes,
-  viewResourceTypes,
+  viewChoices,
+  type ProjectMetricsChoices,
+  type ProjectMetricsRefusal,
   type ProjectMetricsScope,
   type ProjectMetricsSection,
+  type ProjectResourceType,
 } from "@/features/metrics/lib/project-metrics";
-
-/** Render's refusal of a read past the resources one metrics query reads. */
-const TOO_MANY_RESOURCES = "too_many_resources";
+import { hasPoints } from "@/features/metrics/lib/series";
 
 /** The sections Render's page draws when it cannot read the project's
  *  resources (its `Ot` on a failed project query). */
@@ -61,58 +85,129 @@ const UNKNOWN_PROJECT_SECTIONS: readonly ProjectMetricsSection[] = [
   "network",
 ];
 
-/** Total Requests' Group by: Render's metrics-view `requestGroupBy`. */
-type RequestGroupBy = "RESOURCE" | "STATUS_CODE";
-
 /** Response Times reads p90 only, as Render's page does. */
 const RESPONSE_TIME_QUANTILE = 0.9;
 
+type MessageKey = keyof typeof en;
+
+/** Each Resource type's label, as Render's Resource type control and Edit
+ *  view name them (project-metrics-config's `C`). */
+const RESOURCE_TYPE_LABEL_KEYS: Record<ProjectResourceType, MessageKey> = {
+  server: "logs.viewResourceTypeService",
+  cron_job: "logs.viewResourceTypeCronJob",
+  postgres: "logs.viewResourceTypePostgres",
+  redis: "logs.viewResourceTypeKeyValue",
+};
+
+/** Render's reasons in place of the charts (its `He`), each a title and a
+ *  body, with Back to project. */
+const REFUSAL_KEYS: Record<
+  ProjectMetricsRefusal,
+  { title: MessageKey; body: MessageKey }
+> = {
+  regions_unavailable: {
+    title: "metrics.projectUnavailableTitle",
+    body: "metrics.projectRegionsUnavailableBody",
+  },
+  multiple_regions: {
+    title: "metrics.projectUnavailableTitle",
+    body: "metrics.projectMultipleRegionsBody",
+  },
+  unsupported_region: {
+    title: "metrics.projectRegionUnavailableTitle",
+    body: "metrics.projectUnsupportedRegionBody",
+  },
+  too_many_resources: {
+    title: "metrics.projectUnavailableTitle",
+    body: "metrics.projectTooManyResourcesBody",
+  },
+};
+
 export interface ProjectMetricsViewProps {
   scope: ProjectMetricsScope;
-  range: RangeSelection;
-  onRangeChange: (range: RangeSelection) => void;
   /** The view's Region picker (w8/427), at the toolbar's end as on Render;
    *  null for a project in one region. */
   regionPicker?: ReactNode;
+  /** The project's regions could not be read, so a read over several is
+   *  refused for it (Render's `regions_unavailable`). */
+  regionsFailed?: boolean;
 }
 
 /**
- * A project's Service Metrics page (w3/m508, w2/m853), drawn as Render's
- * (project-observability.md § Service Metrics, once the gate left): Application
- * Metrics (Memory, CPU, Disk Usage), Network Metrics (Total Requests, Response
- * Times at p90, Outbound Bandwidth), Postgres Metrics (Active Connections,
- * Memory, CPU, Disk Usage) and Key Value Metrics (Active Connections, Memory,
- * CPU). A section shows when the project has a resource of its kind in the
- * region and the view keeps one of its resource types. Every chart is one
- * GraphQL `metrics(query:)` as Render's page sends it; its series are named
- * as Render's page names them.
+ * A project's Service Metrics page (w3/m508, w2/m853, w2/m854), drawn as
+ * Render's (project-observability.md § Service Metrics, once the gate left):
+ * a toolbar of the time range, Environment (with two environments or more),
+ * Resource type and Region, then Application Metrics (Memory, CPU, Disk
+ * Usage, with its Aggregation), Network Metrics (Total Requests with its
+ * Group by, Response Times at p90, Outbound Bandwidth), Postgres Metrics
+ * (Active Connections, Memory, CPU, Disk Usage) and Key Value Metrics (Active
+ * Connections, Memory, CPU). A section shows when the project has a resource
+ * of its kind in the region and the Resource type control keeps one of its
+ * types. Every chart is one GraphQL `metrics(query:)` as Render's page sends
+ * it; its series are named as Render's page names them.
+ *
+ * The toolbar's choices are the page's own, as Render's are: they open on
+ * the view's stored ones, Reset filters returns them to the defaults, and
+ * nothing is written to the URL.
  */
 export function ProjectMetricsView({
   scope,
-  range,
-  onRangeChange,
   regionPicker,
+  regionsFailed = false,
 }: ProjectMetricsViewProps) {
   const { t } = useTranslations();
+  const [choices, setChoices] = useState<ProjectMetricsChoices>(() =>
+    viewChoices(scope.filterDocument),
+  );
+  const choose = (change: Partial<ProjectMetricsChoices>) =>
+    setChoices((current) => ({ ...current, ...change }));
   // One live window for every chart, so their x-axes agree; its tick moves
-  // the window, which refetches (no poll timer besides).
-  const window = useLiveRange(range);
-  const [requestGroupBy, setRequestGroupBy] =
-    useState<RequestGroupBy>("RESOURCE");
+  // the window, which refetches (no poll timer besides). Another choice is a
+  // new selection, read up to the moment it is made (w4/306).
+  const window = useLiveRange(
+    choices.range,
+    [
+      choices.environmentId,
+      ...choices.resourceTypes,
+      choices.aggregation,
+      choices.requestGroupBy,
+    ].join("|"),
+  );
   const { currentWorkspace } = useWorkspace();
   const project = useProjectMetricsResources(scope.project);
+
+  // The project's environments, in its order; a view's environment the
+  // project no longer has reads as All, as Render's page reads it.
+  const environments = [...project.environmentNames];
+  const environmentId = project.environmentNames.has(
+    choices.environmentId ?? "",
+  )
+    ? choices.environmentId
+    : undefined;
+  const filterDocument = useMemo(
+    () =>
+      choicesDocument({
+        range: choices.range,
+        environmentId,
+        resourceTypes: choices.resourceTypes,
+      }),
+    [choices.range, environmentId, choices.resourceTypes],
+  );
 
   const shown = project.failed
     ? UNKNOWN_PROJECT_SECTIONS
     : projectMetricsSections(project.resources, scope.region);
-  const kept = useMemo(
-    () => viewResourceTypes(scope.filterDocument),
-    [scope.filterDocument],
-  );
   const sectionTypes = PROJECT_METRICS_SECTIONS.map((section) =>
-    sectionResourceTypes(section, shown, kept),
+    sectionResourceTypes(section, shown, choices.resourceTypes),
   );
-  const [application, network, postgres, redis] = sectionTypes;
+  const read = (resourceTypes: readonly ProjectResourceType[]) => ({
+    project: scope.project,
+    region: scope.region,
+    environmentId,
+    resourceTypes,
+    filterDocument,
+  });
+  const [application, network, postgres, redis] = sectionTypes.map(read);
 
   const names = useMemo(
     () =>
@@ -143,22 +238,31 @@ export function ProjectMetricsView({
     aggregationMethod: "NONE",
     resolution: step.app,
   });
-  const memory = useProjectChart(scope, application, app("MEMORY"), window, {
+  // Application Metrics' charts read the Aggregation picked: None keeps each
+  // instance, Min, Average and Max one series per resource.
+  const aggregated = (name: string) =>
+    choices.aggregation === "NONE"
+      ? app(name)
+      : {
+          ...app(name),
+          aggregationMethod: choices.aggregation,
+          aggregateBy: ["RESOURCE"],
+        };
+  const memory = useProjectChart(application, aggregated("MEMORY"), window, {
     skip,
   });
-  const cpu = useProjectChart(scope, application, app("CPU"), window, {
+  const cpu = useProjectChart(application, aggregated("CPU"), window, {
     skip,
   });
-  const disk = useProjectChart(scope, application, app("DISK_USAGE"), window, {
+  const disk = useProjectChart(application, aggregated("DISK_USAGE"), window, {
     skip,
   });
   const requests = useProjectChart(
-    scope,
     network,
     {
       name: "HTTP_REQUESTS",
       aggregationMethod: "SUM",
-      aggregateBy: [requestGroupBy],
+      aggregateBy: [choices.requestGroupBy],
       resolution: step.request,
     },
     window,
@@ -169,7 +273,6 @@ export function ProjectMetricsView({
   // shows the same prompt.
   const latencyAllowed = proFeaturesPlan(currentWorkspace?.plan);
   const latency = useProjectChart(
-    scope,
     network,
     {
       name: "HTTP_LATENCY",
@@ -181,63 +284,92 @@ export function ProjectMetricsView({
     window,
     { skip: skip || !latencyAllowed },
   );
-  const bandwidth = useProjectChart(scope, network, app("BANDWIDTH"), window, {
+  const bandwidth = useProjectChart(network, app("BANDWIDTH"), window, {
     skip,
   });
   const pgConnections = useProjectChart(
-    scope,
     postgres,
     app("ACTIVE_CONNECTIONS"),
     window,
     { skip },
   );
-  const pgMemory = useProjectChart(scope, postgres, app("MEMORY"), window, {
-    skip,
-  });
-  const pgCpu = useProjectChart(scope, postgres, app("CPU"), window, { skip });
-  const pgDisk = useProjectChart(scope, postgres, app("DISK_USAGE"), window, {
+  const pgMemory = useProjectChart(postgres, app("MEMORY"), window, { skip });
+  const pgCpu = useProjectChart(postgres, app("CPU"), window, { skip });
+  const pgDisk = useProjectChart(postgres, app("DISK_USAGE"), window, {
     skip,
   });
   const kvConnections = useProjectChart(
-    scope,
     redis,
     app("ACTIVE_CONNECTIONS"),
     window,
     { skip },
   );
-  const kvMemory = useProjectChart(scope, redis, app("MEMORY"), window, {
-    skip,
-  });
-  const kvCpu = useProjectChart(scope, redis, app("CPU"), window, { skip });
+  const kvMemory = useProjectChart(redis, app("MEMORY"), window, { skip });
+  const kvCpu = useProjectChart(redis, app("CPU"), window, { skip });
 
   const rangeBound = useMetricsRetentionBound(project.resources[0]?.id ?? "");
-  const tooMany = [
-    memory,
-    cpu,
-    disk,
-    requests,
-    latency,
-    bandwidth,
-    pgConnections,
-    pgMemory,
-    pgCpu,
-    pgDisk,
-    kvConnections,
-    kvMemory,
-    kvCpu,
-  ]
-    .map((result) => graphQLErrorExtensions(result.error, TOO_MANY_RESOURCES))
-    .find((extensions) => extensions != null);
   const visible = PROJECT_METRICS_SECTIONS.filter(
     (_, i) => sectionTypes[i].length > 0,
   );
+  const charts: Record<ProjectMetricsSection, ProjectChartResult[]> = {
+    application: [memory, cpu, disk],
+    network: [requests, latency, bandwidth],
+    postgres: [pgConnections, pgMemory, pgCpu, pgDisk],
+    redis: [kvConnections, kvMemory, kvCpu],
+  };
+  const drawn = visible.flatMap((section) => charts[section]);
+  const refusal = projectMetricsRefusal(
+    drawn.flatMap((result) => graphQLErrorCodes(result.error)),
+    scope.region,
+    regionsFailed,
+  );
+  // Every drawn chart answered, none failed, and none has a point: Render's
+  // No metrics yet. A chart its plan does not read counts as answered.
+  const settled = !project.loading && drawn.every((result) => result.answered);
+  const settledEmpty =
+    settled &&
+    drawn.length > 0 &&
+    drawn.every(
+      (result) =>
+        !result.error &&
+        !result.unavailable &&
+        !result.throttled &&
+        !hasPoints(result.series),
+    );
+  const fresh = refusal ?? (settledEmpty ? "no_data" : undefined);
+  // While the window's tick reads the same choices again, the page keeps the
+  // state it last settled on rather than flashing the charts' loading frames
+  // over it.
+  const selection = JSON.stringify([choices, environmentId, scope.region]);
+  const [held, setHeld] = useState<{
+    selection: string;
+    state: typeof fresh;
+  }>();
+  if (settled && (held?.selection !== selection || held.state !== fresh)) {
+    setHeld({ selection, state: fresh });
+  }
+  const shownState =
+    !settled && held?.selection === selection ? (fresh ?? held.state) : fresh;
 
   const lineChart = (title: string, result: UseMetricsResult) => (
     <ProjectChart title={title} result={result} names={names} />
   );
   const sections: Record<ProjectMetricsSection, ReactNode> = {
     application: (
-      <ProjectSection title={t("metrics.applicationTitle")}>
+      <ProjectSection
+        title={t("metrics.applicationTitle")}
+        action={
+          <ChoiceSelect
+            label={t("metrics.aggregateFilter")}
+            value={choices.aggregation}
+            options={VIEW_AGGREGATION_OPTIONS.map(({ value, labelKey }) => ({
+              value,
+              label: t(labelKey),
+            }))}
+            onChange={(aggregation) => choose({ aggregation })}
+          />
+        }
+      >
         {lineChart(t("metrics.memory"), memory)}
         {lineChart(t("metrics.cpu"), cpu)}
         {lineChart(t("metrics.diskUsageTitle"), disk)}
@@ -251,9 +383,13 @@ export function ProjectMetricsView({
           names={names}
           bars
           headerExtra={
-            <GroupBySelect
-              value={requestGroupBy}
-              onChange={setRequestGroupBy}
+            <ChoiceSelect
+              label={t("metrics.groupBy")}
+              value={choices.requestGroupBy}
+              options={VIEW_REQUEST_GROUPING_OPTIONS.map(
+                ({ value, labelKey }) => ({ value, label: t(labelKey) }),
+              )}
+              onChange={(requestGroupBy) => choose({ requestGroupBy })}
             />
           }
         />
@@ -294,6 +430,34 @@ export function ProjectMetricsView({
     ),
   };
 
+  const reset = () => setChoices(DEFAULT_PROJECT_METRICS_CHOICES);
+  const backToProject = (
+    // A Button-slotted link, so the touch region sizes it.
+    <Button asChild variant="outline" size="sm">
+      <Link to="/project/$projectId" params={{ projectId: scope.project }}>
+        {t("metrics.projectBackToProject")}
+      </Link>
+    </Button>
+  );
+  const resetFilters = (
+    <Button variant="outline" size="sm" onClick={reset}>
+      {t("metrics.projectResetFilters")}
+    </Button>
+  );
+
+  // A project with nothing to chart in the region draws no toolbar, as
+  // Render's page draws none.
+  if (!project.loading && shown.length === 0) {
+    return (
+      <EmptyState
+        iconName="ChartNoAxesCombined"
+        title={t("metrics.projectNothingToChartTitle")}
+        description={t("metrics.projectNothingToChartBody")}
+        action={backToProject}
+      />
+    );
+  }
+
   let body: ReactNode;
   if (project.loading) {
     body = (
@@ -304,24 +468,32 @@ export function ProjectMetricsView({
         style={CHART_FRAME_STYLE}
       />
     );
-  } else if (tooMany) {
+  } else if (shownState && shownState !== "no_data") {
     body = (
       <EmptyState
         role="alert"
         iconName="AlertCircle"
-        title={t("metrics.projectViewTooLargeTitle")}
-        description={t("metrics.projectViewTooLargeBody", {
-          resources: Number(tooMany["resources"]),
-          limit: Number(tooMany["maxResources"]),
-        })}
+        title={t(REFUSAL_KEYS[shownState].title)}
+        description={t(REFUSAL_KEYS[shownState].body)}
+        action={backToProject}
       />
     );
   } else if (visible.length === 0) {
     body = (
       <EmptyState
         iconName="ChartNoAxesCombined"
-        title={t("metrics.projectScopeEmptyTitle")}
-        description={t("metrics.projectScopeEmptyBody")}
+        title={t("metrics.projectNoMatchTitle")}
+        description={t("metrics.projectNoMatchBody")}
+        action={resetFilters}
+      />
+    );
+  } else if (shownState === "no_data") {
+    body = (
+      <EmptyState
+        iconName="ChartNoAxesCombined"
+        title={t("metrics.projectNoMetricsTitle")}
+        description={t("metrics.projectNoMetricsBody")}
+        action={resetFilters}
       />
     );
   } else {
@@ -332,66 +504,160 @@ export function ProjectMetricsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <RangeSelect
-          range={range}
-          onRangeChange={onRangeChange}
+          range={choices.range}
+          onRangeChange={(range) => choose({ range })}
           bound={rangeBound}
         />
-        {regionPicker}
+        {environments.length > 1 ? (
+          <ChoiceSelect
+            label={t("metrics.projectEnvironment")}
+            value={environmentId ?? ALL_ENVIRONMENTS}
+            options={[
+              { value: ALL_ENVIRONMENTS, label: t("metrics.projectFilterAll") },
+              ...environments.map(([value, label]) => ({ value, label })),
+            ]}
+            onChange={(next) =>
+              choose({
+                environmentId: next === ALL_ENVIRONMENTS ? undefined : next,
+              })
+            }
+            className="w-auto min-w-40"
+          />
+        ) : null}
+        <ResourceTypeSelect
+          value={choices.resourceTypes}
+          onChange={(resourceTypes) => choose({ resourceTypes })}
+        />
+        {regionPicker ? <div className="ml-auto">{regionPicker}</div> : null}
       </div>
       {body}
     </div>
   );
 }
 
-/** One of the page's sections: its title over its charts. */
+/** One of the page's sections: its title, and a control beside it
+ *  (Application Metrics' Aggregation), over its charts. */
 function ProjectSection({
   title,
+  action,
   children,
 }: {
   title: string;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <Card>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
+        {action ? <CardAction>{action}</CardAction> : null}
       </CardHeader>
       <CardContent className="space-y-6">{children}</CardContent>
     </Card>
   );
 }
 
-/** Total Requests' Group by: Render's Resource and Status code. */
-function GroupBySelect({
+/** A select drawn as Render's: its name, then the value picked. The
+ *  toolbar's Environment, Application Metrics' Aggregation and Total
+ *  Requests' Group by. */
+function ChoiceSelect<T extends string>({
+  label,
   value,
+  options,
   onChange,
+  className = "h-7 min-w-40",
 }: {
-  value: RequestGroupBy;
-  onChange: (value: RequestGroupBy) => void;
+  label: string;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+  className?: string;
 }) {
-  const { t } = useTranslations();
   return (
-    <Select
-      value={value}
-      onValueChange={(next) => onChange(next as RequestGroupBy)}
-    >
-      <SelectTrigger
-        size="sm"
-        className="h-7 min-w-40"
-        aria-label={t("metrics.groupBy")}
-      >
-        <span className="text-muted-foreground">{t("metrics.groupBy")}</span>
+    <Select value={value} onValueChange={(next) => onChange(next as T)}>
+      <SelectTrigger size="sm" className={className} aria-label={label}>
+        <span className="text-muted-foreground">{label}</span>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="RESOURCE">{t("metrics.groupByResource")}</SelectItem>
-        <SelectItem value="STATUS_CODE">
-          {t("metrics.groupByStatus")}
-        </SelectItem>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/** The value Environment's select holds for every environment. */
+const ALL_ENVIRONMENTS = "all";
+
+/**
+ * The toolbar's Resource type (Render's multi-select): Services, Cron jobs,
+ * Postgres and Key Value, All while none is picked. Its button names the one
+ * type picked, or how many, as Render's does, and Clear filters picks none.
+ */
+function ResourceTypeSelect({
+  value,
+  onChange,
+}: {
+  value: readonly ProjectResourceType[];
+  onChange: (value: ProjectResourceType[]) => void;
+}) {
+  const { t } = useTranslations();
+  const label = t("metrics.projectResourceType");
+  const picked =
+    value.length === 0
+      ? t("metrics.projectFilterAll")
+      : value.length === 1
+        ? t(RESOURCE_TYPE_LABEL_KEYS[value[0]])
+        : String(value.length);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className="justify-between gap-2 font-normal"
+          aria-label={`${label}: ${picked}`}
+        >
+          <span className="text-muted-foreground">{label}</span>
+          <span className="min-w-0 truncate">{picked}</span>
+          <ChevronDown className="opacity-50" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {value.length > 0 ? (
+          <>
+            <DropdownMenuItem onSelect={() => onChange([])}>
+              <X />
+              {t("logs.clearFilters")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
+        {PROJECT_RESOURCE_TYPES.map((type) => (
+          <DropdownMenuCheckboxItem
+            key={type}
+            checked={value.includes(type)}
+            // A multi-select: the menu stays open between picks.
+            onSelect={(event) => event.preventDefault()}
+            onCheckedChange={(checked) =>
+              onChange(
+                checked
+                  ? [...value, type]
+                  : value.filter((other) => other !== type),
+              )
+            }
+          >
+            {t(RESOURCE_TYPE_LABEL_KEYS[type])}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

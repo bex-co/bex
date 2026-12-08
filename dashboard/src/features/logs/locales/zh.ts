@@ -494,6 +494,16 @@ const zhLogs: Record<string, TranslationEntry> = {
     description:
       "Edit view modal with no filter rows: the view reads the whole project",
   },
+  "logs.viewFieldRequestGrouping": {
+    message: "请求分组",
+    description:
+      "Edit view field of a Service Metrics view: Total Requests' Group by, kept as display.requestGroupBy (Render's Request Grouping, w2/m854)",
+  },
+  "logs.viewNoFiltersMetrics": {
+    message: "没有筛选条件。以默认设置显示所有指标。",
+    description:
+      "Edit view modal of a Service Metrics view with no rows: the page opens on its defaults (Render's words, w2/m854)",
+  },
   "logs.viewSharedNotice": {
     message: "编辑筛选条件会为项目中的所有人更新该视图。",
     description:

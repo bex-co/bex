@@ -1,18 +1,19 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { ProjectMetricsView } from "../project-metrics-view";
 import {
   useProjectChart,
   type ProjectChartInput,
+  type ProjectChartResult,
+  type ProjectChartScope,
 } from "@/features/metrics/hooks/use-project-metrics";
 import {
   useProjectMetricsResources,
   type UseProjectMetricsResourcesResult,
 } from "@/features/metrics/hooks/use-project-metrics-resources";
-import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
-import { parseRangePreset } from "@/features/metrics/lib/range";
 import type {
   ProjectMetricsScope,
   ProjectResource,
@@ -20,10 +21,12 @@ import type {
 } from "@/features/metrics/lib/project-metrics";
 import type { ChartSeries } from "@/features/metrics/types";
 
-// A project's Service Metrics page (w2/m853), drawn as Render's: its four
-// sections, each shown for a resource of its kind in the region and read
-// through `metrics(query:)` as Render's page reads it, with Render's series
-// names, Total Requests' Group by and the Response Times plan gate.
+// A project's Service Metrics page (w2/m853, w2/m854), drawn as Render's: its
+// toolbar (range, Environment, Resource type, Region), its four sections,
+// each shown for a resource of its kind in the region and read through
+// `metrics(query:)` as Render's page reads it, with Render's series names,
+// Application Metrics' Aggregation, Total Requests' Group by, the Response
+// Times plan gate, and Render's empty states and refusals.
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -49,6 +52,26 @@ vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
 const workspace = vi.hoisted(() => ({ plan: "pro" }));
 vi.mock("@/features/workspaces/context", () => ({
   useWorkspace: () => ({ currentWorkspace: { id: "tea-1", ...workspace } }),
+}));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: ({
+    to,
+    params,
+    children,
+    ...props
+  }: {
+    to: string;
+    params: Record<string, string>;
+    children: ReactNode;
+  }) => (
+    <a
+      {...props}
+      href={to.replace(/\$(\w+)/g, (_, key: string) => params[key])}
+    >
+      {children}
+    </a>
+  ),
 }));
 
 const mockUseProjectChart = vi.mocked(useProjectChart);
@@ -96,7 +119,8 @@ function project(
   };
 }
 
-function result(over: Partial<UseMetricsResult> = {}): UseMetricsResult {
+/** A chart's read: answered unless it is still loading. */
+function result(over: Partial<ProjectChartResult> = {}): ProjectChartResult {
   return {
     series: [],
     loading: false,
@@ -105,6 +129,7 @@ function result(over: Partial<UseMetricsResult> = {}): UseMetricsResult {
     throttled: false,
     error: undefined,
     degradedSources: [],
+    answered: !over.loading,
     ...over,
   };
 }
@@ -120,6 +145,7 @@ const line = (labels: Record<string, string>): ChartSeries => ({
 
 /** A read the page made: what it asked for and whether it was sent. */
 interface Read {
+  scope: ProjectChartScope;
   types: readonly ProjectResourceType[];
   input: ProjectChartInput;
   skip: boolean;
@@ -129,19 +155,24 @@ interface Read {
 function reads(): Read[] {
   const calls = mockUseProjectChart.mock.calls;
   const perRender = 13;
-  return calls.slice(-perRender).map(([, types, input, , opts]) => ({
-    types,
+  return calls.slice(-perRender).map(([scope, input, , opts]) => ({
+    scope,
+    types: scope.resourceTypes,
     input,
-    skip: (opts?.skip ?? false) || types.length === 0,
+    skip: (opts?.skip ?? false) || scope.resourceTypes.length === 0,
   }));
 }
 
 const sent = () => reads().filter((r) => !r.skip);
+const sentFor = (name: string) => sent().filter((r) => r.input.name === name);
+
+/** A chart that drew a line: the page shows its sections. */
+const charted = () => result({ series: [line({ RESOURCE: "srv-web" })] });
 
 let answer: (
   types: readonly ProjectResourceType[],
   name: string,
-) => UseMetricsResult | undefined;
+) => ProjectChartResult | undefined;
 beforeEach(() => {
   workspace.plan = "pro";
   mockUseProjectChart.mockReset();
@@ -149,19 +180,22 @@ beforeEach(() => {
   mockResources.mockReturnValue(project([WEB, CRON, PG, KV]));
   answer = () => undefined;
   mockUseProjectChart.mockImplementation(
-    (_scope, types, input) => answer(types, input.name) ?? result(),
+    (scope, input) => answer(scope.resourceTypes, input.name) ?? charted(),
   );
 });
 
-function renderView(scope: ProjectMetricsScope = SCOPE, range = "12h") {
-  return render(
-    <ProjectMetricsView
-      scope={scope}
-      range={parseRangePreset(range)!}
-      onRangeChange={() => {}}
-    />,
-  );
+function renderView(
+  scope: ProjectMetricsScope = SCOPE,
+  props: { regionsFailed?: boolean } = {},
+) {
+  return render(<ProjectMetricsView scope={scope} {...props} />);
 }
+
+/** A view whose document stores `over` beside no filters. */
+const stored = (over: Record<string, unknown>): ProjectMetricsScope => ({
+  ...SCOPE,
+  filterDocument: { version: 1, filters: [], ...over },
+});
 
 const sectionTitles = () =>
   screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
@@ -248,14 +282,25 @@ describe("ProjectMetricsView", () => {
       [{ name: "MEMORY", ...app }, ["redis"]],
       [{ name: "CPU", ...app }, ["redis"]],
     ]);
-    // Every chart reads the view's own scope.
-    for (const [scope] of mockUseProjectChart.mock.calls) {
-      expect(scope).toBe(SCOPE);
+    // Every chart reads the project and region, and sends the document the
+    // page's controls make, as Render's page does.
+    for (const { scope } of sent()) {
+      expect(scope).toMatchObject({
+        project: "prj-1",
+        region: "oregon",
+        environmentId: undefined,
+        filterDocument: {
+          version: 1,
+          timeRange: { relative: "12h" },
+          filters: [],
+          display: { aggregationMethod: "NONE", requestGroupBy: "RESOURCE" },
+        },
+      });
     }
   });
 
   it("reads a week at Render's coarser steps", () => {
-    renderView(SCOPE, "7d");
+    renderView(stored({ timeRange: { relative: "7d" } }));
     const steps = sent().map((r) => [r.input.name, r.input.resolution]);
     expect(steps).toContainEqual(["MEMORY", 600]);
     expect(steps).toContainEqual(["HTTP_REQUESTS", 86400]);
@@ -348,7 +393,7 @@ describe("ProjectMetricsView", () => {
     expect(sent().find((r) => r.input.name === "HTTP_REQUESTS")).toBeDefined();
   });
 
-  it("says a section is past the resources one query reads, with both counts, instead of any chart", () => {
+  it("says in Render's words that the project is past the resources one read covers, instead of any chart", () => {
     const tooMany = new CombinedGraphQLErrors({
       errors: [
         {
@@ -364,18 +409,34 @@ describe("ProjectMetricsView", () => {
     answer = (_types, name) =>
       name === "CPU" ? result({ error: tooMany }) : undefined;
     renderView();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "It holds 51 resources, and a view charts at most 50.",
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Metrics aren't available for this project",
     );
+    expect(alert).toHaveTextContent(
+      "This project has too many resources for metrics to cover in one view yet.",
+    );
+    expect(
+      within(alert).getByRole("link", { name: "Back to project" }),
+    ).toHaveAttribute("href", "/project/prj-1");
     expect(screen.queryByText("Application Metrics")).not.toBeInTheDocument();
   });
 
-  it("says a project with nothing in the region has nothing to chart, and reads nothing", () => {
+  it("says a project with nothing in the region has nothing to chart, with no toolbar, and reads nothing", () => {
     mockResources.mockReturnValue(project([]));
     renderView();
+    expect(screen.getByText("Nothing to chart yet")).toBeInTheDocument();
     expect(
-      screen.getByText("Nothing to chart in this view yet"),
+      screen.getByText(
+        "This project doesn't have any services, cron jobs, or data stores yet. Metrics will appear here once you add one.",
+      ),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Back to project" }),
+    ).toHaveAttribute("href", "/project/prj-1");
+    expect(
+      screen.queryByRole("button", { name: /Resource type/ }),
+    ).not.toBeInTheDocument();
     expect(sent()).toEqual([]);
   });
 
@@ -393,4 +454,340 @@ describe("ProjectMetricsView", () => {
     renderView();
     expect(sectionTitles()).toEqual(["Application Metrics", "Network Metrics"]);
   });
+});
+
+// w2/m854: Render's toolbar, Aggregation, a view's stored choices, and its
+// empty states and refusals.
+describe("ProjectMetricsView's choices", () => {
+  const refused = (code: string) =>
+    result({
+      error: new CombinedGraphQLErrors({
+        errors: [{ message: "refused", extensions: { code } }],
+      } as never),
+    });
+
+  it("offers Environment only with two environments or more, and reads only the one picked", async () => {
+    const user = userEvent.setup();
+    mockResources.mockReturnValue(
+      project([WEB, CRON], {
+        environmentNames: new Map([["evm-prod", "Production"]]),
+      }),
+    );
+    const { unmount } = renderView();
+    expect(
+      screen.queryByRole("combobox", { name: "Environment" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    mockResources.mockReturnValue(project([WEB, CRON, PG, KV]));
+    renderView();
+    const environment = screen.getByRole("combobox", { name: "Environment" });
+    expect(environment).toHaveTextContent("All");
+    await user.click(environment);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "All",
+      "Production",
+      "Staging",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Staging" }));
+    // Every chart reads the one environment, in its filters and its
+    // document; the sections stay, as Render's page counts them by region.
+    expect(sent()).toHaveLength(13);
+    for (const { scope } of sent()) {
+      expect(scope.environmentId).toBe("evm-staging");
+      expect(scope.filterDocument?.["filters"]).toEqual([
+        { field: "ENVIRONMENT", operator: "IS", values: ["evm-staging"] },
+      ]);
+    }
+    expect(sectionTitles()).toHaveLength(4);
+  });
+
+  it("opens on the view's environment, and on All for one the project no longer has", () => {
+    renderView(
+      stored({
+        filters: [
+          { field: "ENVIRONMENT", operator: "IS", values: ["evm-staging"] },
+        ],
+      }),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("Staging");
+    expect(sent()[0].scope.environmentId).toBe("evm-staging");
+  });
+
+  it("reads an environment the project no longer has as All", () => {
+    renderView(
+      stored({
+        filters: [
+          { field: "ENVIRONMENT", operator: "IS", values: ["evm-gone"] },
+        ],
+      }),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Environment" }),
+    ).toHaveTextContent("All");
+    expect(sent()[0].scope.environmentId).toBeUndefined();
+    expect(sent()[0].scope.filterDocument?.["filters"]).toEqual([]);
+  });
+
+  it("narrows to the Resource types picked: Postgres hides every other section", async () => {
+    const user = userEvent.setup();
+    renderView();
+    const types = screen.getByRole("button", { name: "Resource type: All" });
+    await user.click(types);
+    expect(
+      screen.getAllByRole("menuitemcheckbox").map((o) => o.textContent),
+    ).toEqual(["Services", "Cron jobs", "Postgres", "Key Value"]);
+    await user.click(
+      screen.getByRole("menuitemcheckbox", { name: "Postgres" }),
+    );
+    await user.keyboard("{Escape}");
+    expect(sectionTitles()).toEqual(["Postgres Metrics"]);
+    expect(new Set(sent().map((r) => r.types.join()))).toEqual(
+      new Set(["postgres"]),
+    );
+    // The document names the types picked, as Render's does.
+    expect(sent()[0].scope.filterDocument?.["filters"]).toEqual([
+      { field: "RESOURCE_TYPE", operator: "IS", values: ["postgres"] },
+    ]);
+    const picked = screen.getByRole("button", {
+      name: "Resource type: Postgres",
+    });
+
+    // Two picked read as their count; Clear filters picks none again.
+    await user.click(picked);
+    await user.click(
+      screen.getByRole("menuitemcheckbox", { name: "Cron jobs" }),
+    );
+    await user.keyboard("{Escape}");
+    expect(sectionTitles()).toEqual([
+      "Application Metrics",
+      "Postgres Metrics",
+    ]);
+    expect(sent().find((r) => r.input.name === "MEMORY")?.types).toEqual([
+      "cron_job",
+    ]);
+    await user.click(screen.getByRole("button", { name: "Resource type: 2" }));
+    await user.click(screen.getByRole("menuitem", { name: "Clear filters" }));
+    expect(sectionTitles()).toHaveLength(4);
+  });
+
+  it("reads Application Metrics at the Aggregation picked: one series per resource under Max", async () => {
+    const user = userEvent.setup();
+    renderView();
+    const aggregation = screen.getByRole("combobox", { name: "Aggregation" });
+    expect(aggregation).toHaveTextContent("None");
+    await user.click(aggregation);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "None",
+      "Min",
+      "Average",
+      "Max",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Max" }));
+    for (const name of ["MEMORY", "CPU", "DISK_USAGE"]) {
+      const [application] = sentFor(name);
+      expect(application.input).toMatchObject({
+        aggregationMethod: "MAX",
+        aggregateBy: ["RESOURCE"],
+      });
+    }
+    // Postgres and Key Value keep each instance, as Render's do, and the
+    // document keeps the display defaults.
+    const datastores = sentFor("MEMORY").slice(1);
+    expect(datastores.map((r) => r.input.aggregationMethod)).toEqual([
+      "NONE",
+      "NONE",
+    ]);
+    expect(sent()[0].scope.filterDocument?.["display"]).toEqual({
+      aggregationMethod: "NONE",
+      requestGroupBy: "RESOURCE",
+    });
+  });
+
+  it("opens a view saved with Status code, Max and Last 7 days drawn that way", () => {
+    renderView(
+      stored({
+        timeRange: { relative: "7d" },
+        display: { aggregationMethod: "MAX", requestGroupBy: "STATUS_CODE" },
+      }),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Aggregation" }),
+    ).toHaveTextContent("Max");
+    expect(
+      screen.getByRole("combobox", { name: "Group by" }),
+    ).toHaveTextContent("Status code");
+    expect(screen.getByText("Last 7 days")).toBeInTheDocument();
+    expect(sentFor("HTTP_REQUESTS")[0].input.aggregateBy).toEqual([
+      "STATUS_CODE",
+    ]);
+    expect(sentFor("CPU")[0].input).toMatchObject({
+      aggregationMethod: "MAX",
+      aggregateBy: ["RESOURCE"],
+      resolution: 600,
+    });
+    expect(sent()[0].scope.filterDocument?.["timeRange"]).toEqual({
+      relative: "7d",
+    });
+  });
+
+  it("says no resources match when the types picked keep no section, and Reset filters reads everything again", async () => {
+    const user = userEvent.setup();
+    mockResources.mockReturnValue(project([WEB, CRON]));
+    renderView(
+      stored({
+        timeRange: { relative: "7d" },
+        filters: [
+          { field: "RESOURCE_TYPE", operator: "IS", values: ["redis"] },
+        ],
+      }),
+    );
+    expect(
+      screen.getByText("No resources match the filters"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This project doesn't have any resources of the selected types. Reset the filters to chart everything in the project.",
+      ),
+    ).toBeInTheDocument();
+    expect(sent()).toEqual([]);
+    // The toolbar stays, so the filters can be changed from here.
+    expect(
+      screen.getByRole("button", { name: "Resource type: Key Value" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(sectionTitles()).toEqual(["Application Metrics", "Network Metrics"]);
+    // Reset returns to the page's defaults, Last 12 hours too.
+    expect(sentFor("MEMORY")[0].input.resolution).toBe(30);
+    expect(
+      screen.getByRole("button", { name: "Resource type: All" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says no metrics yet once every chart answered with nothing, and keeps saying it while the window's tick reads again", async () => {
+    const user = userEvent.setup();
+    answer = () => result();
+    const scope = stored({ display: { aggregationMethod: "MAX" } });
+    const { rerender } = renderView(scope);
+    expect(screen.getByText("No metrics yet")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /None of this project's resources have reported metrics/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+
+    // The same choices read again: no flash of loading charts.
+    answer = (_types, name) =>
+      name === "CPU" ? result({ loading: true }) : result();
+    rerender(<ProjectMetricsView scope={scope} />);
+    expect(screen.getByText("No metrics yet")).toBeInTheDocument();
+
+    // Reset filters is a new choice: its charts draw while they read.
+    await user.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(sentFor("CPU")[0].input.aggregationMethod).toBe("NONE");
+    expect(screen.queryByText("No metrics yet")).not.toBeInTheDocument();
+    expect(sectionTitles()).toHaveLength(4);
+
+    // And settles on No metrics yet again once every chart answered.
+    answer = () => result();
+    rerender(<ProjectMetricsView scope={scope} />);
+    expect(screen.getByText("No metrics yet")).toBeInTheDocument();
+  });
+
+  it("does not say no metrics yet while it opens: the resources, then the charts, still reading", () => {
+    mockResources.mockReturnValue(project([], { loading: true }));
+    answer = () => result();
+    const { rerender } = renderView();
+    mockResources.mockReturnValue(project([WEB, CRON, PG, KV]));
+    // The render the reads are first sent in: not loading yet, not answered.
+    answer = () => result({ answered: false });
+    rerender(<ProjectMetricsView scope={SCOPE} />);
+    expect(screen.queryByText("No metrics yet")).not.toBeInTheDocument();
+    answer = () => result({ loading: true });
+    rerender(<ProjectMetricsView scope={SCOPE} />);
+    expect(screen.queryByText("No metrics yet")).not.toBeInTheDocument();
+    expect(sectionTitles()).toHaveLength(4);
+    answer = () => result();
+    rerender(<ProjectMetricsView scope={SCOPE} />);
+    expect(screen.getByText("No metrics yet")).toBeInTheDocument();
+  });
+
+  it("keeps a refusal up while the window's tick reads again", () => {
+    answer = (_types, name) =>
+      name === "CPU" ? refused("too_many_resources") : undefined;
+    const { rerender } = renderView();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This project has too many resources",
+    );
+    answer = () => result({ loading: true });
+    rerender(<ProjectMetricsView scope={SCOPE} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This project has too many resources",
+    );
+    // Answered with points: the charts again.
+    answer = () => undefined;
+    rerender(<ProjectMetricsView scope={SCOPE} />);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(sectionTitles()).toHaveLength(4);
+  });
+
+  it("does not call a failed chart empty", () => {
+    answer = (_types, name) =>
+      name === "CPU" ? result({ error: new Error("boom") }) : result();
+    renderView();
+    expect(screen.queryByText("No metrics yet")).not.toBeInTheDocument();
+    expect(sectionTitles()).toHaveLength(4);
+  });
+
+  /** Where the refusal meets the page. */
+  type Where = { region?: string; regionsFailed?: boolean };
+  it.each<[string, string, Where, string, string]>([
+    [
+      "a region picked",
+      "multiple_regions",
+      { region: "oregon" },
+      "Metrics aren't available for this region",
+      "Some of this region's resources are hosted separately from the rest",
+    ],
+    [
+      "no region, and the regions unread",
+      "multiple_regions",
+      { region: undefined, regionsFailed: true },
+      "Metrics aren't available for this project",
+      "This project's resources span more than one region, and its regions couldn't be loaded.",
+    ],
+    [
+      "no region",
+      "multiple_regions",
+      { region: undefined },
+      "Metrics aren't available for this project",
+      "This project's resources are hosted separately from each other",
+    ],
+    [
+      "a region the read does not support",
+      "unsupported_region",
+      { region: "oregon" },
+      "Metrics aren't available for this region",
+      "Some of this region's resources are hosted separately from the rest",
+    ],
+  ])(
+    "gives Render's reason for a region refusal with %s",
+    (_, code, where, title, body) => {
+      answer = (_types, name) => (name === "CPU" ? refused(code) : undefined);
+      renderView(
+        { ...SCOPE, region: where.region },
+        { regionsFailed: where.regionsFailed },
+      );
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(title);
+      expect(alert).toHaveTextContent(body);
+      expect(
+        within(alert).getByRole("link", { name: "Back to project" }),
+      ).toBeInTheDocument();
+    },
+  );
 });

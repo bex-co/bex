@@ -2,15 +2,20 @@ import { describe, expect, it } from "vitest";
 import { RESOURCE_STROKE_COLORS } from "@/features/logs/lib/resource-labels";
 import type { ChartSeries } from "@/features/metrics/types";
 import {
+  DEFAULT_PROJECT_METRICS_CHOICES,
+  choicesDocument,
   projectChartLines,
+  projectMetricsRefusal,
   projectMetricsResolutions,
   projectMetricsSections,
   projectResourceNames,
   projectSeriesName,
   sectionResourceTypes,
-  viewResourceTypes,
+  viewChoices,
   type ProjectResource,
+  type ProjectResourceType,
 } from "../project-metrics";
+import { makeCustomRange, parseRangePreset, type CustomRange } from "../range";
 
 // A project's Service Metrics page (w2/m853), as Render's ProjectMetrics and
 // project-metrics-config chunks draw it: the sections a project shows, what
@@ -70,7 +75,7 @@ describe("projectMetricsSections", () => {
   });
 });
 
-describe("viewResourceTypes", () => {
+describe("viewChoices", () => {
   const doc = (operator: string, values: unknown[]) => ({
     version: 1,
     filters: [
@@ -79,53 +84,179 @@ describe("viewResourceTypes", () => {
     ],
   });
 
-  it("keeps every type without a Resource Type filter", () => {
-    expect(viewResourceTypes({ version: 1, filters: [] })).toEqual([
-      "server",
-      "cron_job",
-      "postgres",
-      "redis",
-    ]);
-    expect(viewResourceTypes({})).toHaveLength(4);
+  it("opens a view that sets nothing on the page's defaults", () => {
+    expect(viewChoices({ version: 1, filters: [] })).toEqual(
+      DEFAULT_PROJECT_METRICS_CHOICES,
+    );
+    expect(viewChoices({})).toEqual(DEFAULT_PROJECT_METRICS_CHOICES);
+    expect(DEFAULT_PROJECT_METRICS_CHOICES).toMatchObject({
+      environmentId: undefined,
+      resourceTypes: [],
+      aggregation: "NONE",
+      requestGroupBy: "RESOURCE",
+    });
+    expect(DEFAULT_PROJECT_METRICS_CHOICES.range.id).toBe("12h");
+  });
+
+  it("opens a view on its stored range, environment, types and display choices", () => {
+    const choices = viewChoices({
+      ...doc("IS", ["postgres"]),
+      timeRange: { relative: "7d" },
+      display: {
+        aggregationMethod: "MAX",
+        requestGroupBy: "STATUS_CODE",
+        rootTasksOnly: true,
+      },
+    });
+    expect(choices).toEqual({
+      range: parseRangePreset("7d"),
+      environmentId: "evm-prod",
+      resourceTypes: ["postgres"],
+      aggregation: "MAX",
+      requestGroupBy: "STATUS_CODE",
+    });
   });
 
   it("reads Render's spelling and bex's alike", () => {
-    expect(viewResourceTypes(doc("IS", ["redis", "SERVICE"]))).toEqual([
+    expect(viewChoices(doc("IS", ["redis", "SERVICE"])).resourceTypes).toEqual([
       "server",
       "redis",
     ]);
-    expect(viewResourceTypes(doc("IS", ["CRON_JOB", "KEY_VALUE"]))).toEqual([
-      "cron_job",
-      "redis",
-    ]);
+    expect(
+      viewChoices(doc("IS", ["CRON_JOB", "KEY_VALUE"])).resourceTypes,
+    ).toEqual(["cron_job", "redis"]);
   });
 
-  it("keeps the others under is not, and none for values it does not know", () => {
-    expect(viewResourceTypes(doc("IS_NOT", ["POSTGRES", "redis"]))).toEqual([
-      "server",
-      "cron_job",
-    ]);
-    expect(viewResourceTypes(doc("IS", ["WORKFLOW", 3]))).toEqual([]);
+  it("keeps the others under is not, and reads every type, or none known, as All", () => {
+    expect(
+      viewChoices(doc("IS_NOT", ["POSTGRES", "redis"])).resourceTypes,
+    ).toEqual(["server", "cron_job"]);
+    expect(viewChoices(doc("IS", ["WORKFLOW", 3])).resourceTypes).toEqual([]);
+    expect(
+      viewChoices(doc("IS", ["server", "cron_job", "postgres", "redis"]))
+        .resourceTypes,
+    ).toEqual([]);
+  });
+
+  it("opens on the defaults for what the page cannot show", () => {
+    const choices = viewChoices({
+      version: 1,
+      filters: [
+        { field: "ENVIRONMENT", operator: "IS_NOT", values: ["evm-prod"] },
+      ],
+      timeRange: { relative: "90d" },
+      // Render's enum, but not one of the Aggregation control's four; and
+      // the group-by the page no longer offers.
+      display: { aggregationMethod: "QUANTILE", requestGroupBy: "NONE" },
+    });
+    expect(choices).toEqual(DEFAULT_PROJECT_METRICS_CHOICES);
+  });
+
+  it("reads a range bex stored before w3/083 as a TIME_RANGE row", () => {
+    expect(
+      viewChoices({
+        version: 1,
+        filters: [{ field: "TIME_RANGE", operator: "IS", values: ["4h"] }],
+      }).range.id,
+    ).toBe("4h");
+  });
+});
+
+describe("choicesDocument", () => {
+  it("is the document Render's page sends: its range, environment and types, display at the defaults", () => {
+    const choices = {
+      ...DEFAULT_PROJECT_METRICS_CHOICES,
+      range: parseRangePreset("24h")!,
+      resourceTypes: ["server", "postgres"] as ProjectResourceType[],
+      aggregation: "MAX" as const,
+      requestGroupBy: "STATUS_CODE" as const,
+    };
+    expect(choicesDocument({ ...choices, environmentId: "evm-prod" })).toEqual({
+      version: 1,
+      timeRange: { relative: "24h" },
+      filters: [
+        { field: "ENVIRONMENT", operator: "IS", values: ["evm-prod"] },
+        {
+          field: "RESOURCE_TYPE",
+          operator: "IS",
+          values: ["server", "postgres"],
+        },
+      ],
+      display: { aggregationMethod: "NONE", requestGroupBy: "RESOURCE" },
+    });
+  });
+
+  it("names no filter it does not set, and no document on a custom range", () => {
+    expect(choicesDocument(DEFAULT_PROJECT_METRICS_CHOICES)?.filters).toEqual(
+      [],
+    );
+    const custom = makeCustomRange(
+      "2026-12-01T00:00:00.000Z",
+      "2026-12-02T00:00:00.000Z",
+    ) as CustomRange;
+    expect(
+      choicesDocument({
+        ...DEFAULT_PROJECT_METRICS_CHOICES,
+        range: custom,
+        environmentId: "evm-prod",
+      }),
+    ).toBeUndefined();
   });
 });
 
 describe("sectionResourceTypes", () => {
   const shown = ["application", "network"] as const;
 
-  it("reads a shown section's own types the view keeps", () => {
-    expect(
-      sectionResourceTypes("application", shown, ["server", "cron_job"]),
-    ).toEqual(["server", "cron_job"]);
+  it("reads a shown section's own types, all of them while none is picked", () => {
+    expect(sectionResourceTypes("application", shown, [])).toEqual([
+      "server",
+      "cron_job",
+    ]);
     expect(sectionResourceTypes("application", shown, ["cron_job"])).toEqual([
       "cron_job",
     ]);
   });
 
-  it("reads nothing for a section the project does not show or the view keeps none of", () => {
+  it("reads nothing for a section the project does not show or none picked of", () => {
+    expect(sectionResourceTypes("postgres", shown, [])).toEqual([]);
     expect(
       sectionResourceTypes("postgres", shown, ["server", "postgres"]),
     ).toEqual([]);
     expect(sectionResourceTypes("network", shown, ["cron_job"])).toEqual([]);
+  });
+});
+
+describe("projectMetricsRefusal", () => {
+  it("names the first of Render's refusals among the charts, and nothing else", () => {
+    expect(
+      projectMetricsRefusal(
+        [undefined, "BAD_REQUEST", "too_many_resources"],
+        "oregon",
+        false,
+      ),
+    ).toBe("too_many_resources");
+    expect(projectMetricsRefusal(["unsupported_region"], "oregon", false)).toBe(
+      "unsupported_region",
+    );
+    expect(
+      projectMetricsRefusal(
+        [undefined, "PLAN_FEATURE_REQUIRED"],
+        "oregon",
+        false,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("reads multiple_regions as Render does: the region picked, else whether the regions loaded", () => {
+    expect(projectMetricsRefusal(["multiple_regions"], "oregon", false)).toBe(
+      "unsupported_region",
+    );
+    expect(projectMetricsRefusal(["multiple_regions"], undefined, true)).toBe(
+      "regions_unavailable",
+    );
+    expect(projectMetricsRefusal(["multiple_regions"], undefined, false)).toBe(
+      "multiple_regions",
+    );
   });
 });
 

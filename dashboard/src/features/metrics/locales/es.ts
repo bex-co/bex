@@ -749,26 +749,107 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
   },
-  "metrics.projectViewTooLargeTitle": {
-    message: "Esta vista tiene demasiados recursos para graficar",
+  "metrics.projectEnvironment": {
+    message: "Entorno",
     description:
-      "Project Service Metrics view whose filters keep more resources than one view charts (PROJECT_VIEW_TOO_LARGE, w3/m508)",
+      "Toolbar select on a project's Service Metrics page: the environment every chart reads (Render's Environment, w2/m854)",
   },
-  "metrics.projectViewTooLargeBody": {
+  "metrics.projectResourceType": {
+    message: "Tipo de recurso",
+    description:
+      "Toolbar multi-select on a project's Service Metrics page: the resource types the sections read (Render's Resource type, w2/m854)",
+  },
+  "metrics.projectFilterAll": {
+    message: "Todos",
+    description:
+      "Value of the Environment and Resource type controls when none is picked (Render's All, w2/m854)",
+  },
+  "metrics.projectAggregationNone": {
+    message: "Ninguna",
+    description:
+      "Aggregation option on Application Metrics: each instance its own series (Render's None, w2/m854)",
+  },
+  "metrics.projectAggregationAverage": {
+    message: "Promedio",
+    description:
+      "Aggregation option on Application Metrics: a resource's instances averaged (Render's Average, w2/m854)",
+  },
+  "metrics.projectNothingToChartTitle": {
+    message: "Todavía no hay nada que graficar",
+    description:
+      "Project Service Metrics page for a project with no service, cron job or data store (Render's words, w2/m854)",
+  },
+  "metrics.projectNothingToChartBody": {
     message:
-      "Tiene {resources} recursos, y una vista grafica como máximo {limit}. Edita la vista para acotarla con un filtro de entorno, recurso o tipo de recurso.",
+      "Este proyecto aún no tiene servicios, cron jobs ni almacenes de datos. Las métricas aparecerán aquí cuando agregues uno.",
     description:
-      "Body of the too-many-resources state; resources is how many the view keeps, limit how many it may chart (w3/m508)",
+      "Body of the Nothing to chart yet state (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyTitle": {
-    message: "Todavía no hay nada que graficar en esta vista",
+  "metrics.projectNoMatchTitle": {
+    message: "Ningún recurso coincide con los filtros",
     description:
-      "Project Service Metrics view with no resource in it (w3/m508)",
+      "Project Service Metrics page when the Resource type control keeps no section (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyBody": {
+  "metrics.projectNoMatchBody": {
     message:
-      "Esta vista grafica los servicios, cron jobs, bases de datos Postgres e instancias Key Value del proyecto, y todavía no hay ninguno.",
-    description: "Body of the empty project Service Metrics view (w3/m508)",
+      "Este proyecto no tiene recursos de los tipos seleccionados. Restablece los filtros para graficar todo el proyecto.",
+    description:
+      "Body of the No resources match the filters state (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsTitle": {
+    message: "Todavía no hay métricas",
+    description:
+      "Project Service Metrics page when every chart answered with no data (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsBody": {
+    message:
+      "Ningún recurso de este proyecto ha informado métricas para el rango de tiempo y los filtros seleccionados. Si todo se acaba de crear, los datos suelen aparecer poco después de que un recurso empieza a ejecutarse; si no, prueba a restablecer los filtros abajo.",
+    description:
+      "Body of the No metrics yet state; its button resets the filters (Render's words, w2/m854)",
+  },
+  "metrics.projectBackToProject": {
+    message: "Volver al proyecto",
+    description:
+      "Button back to the project's overview from an empty or refused Service Metrics page (Render's words, w2/m854)",
+  },
+  "metrics.projectResetFilters": {
+    message: "Restablecer filtros",
+    description:
+      "Button that returns the Service Metrics page's controls to their defaults (Render's words, w2/m854)",
+  },
+  "metrics.projectUnavailableTitle": {
+    message: "Las métricas no están disponibles para este proyecto",
+    description:
+      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
+  },
+  "metrics.projectRegionUnavailableTitle": {
+    message: "Las métricas no están disponibles para esta región",
+    description:
+      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectRegionsUnavailableBody": {
+    message:
+      "Los recursos de este proyecto abarcan más de una región y no se pudieron cargar sus regiones. Vuelve a cargar la página para intentarlo de nuevo.",
+    description:
+      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
+  },
+  "metrics.projectMultipleRegionsBody": {
+    message:
+      "Los recursos de este proyecto están alojados por separado, y solo se pueden graficar métricas de recursos alojados juntos. Todavía no se pueden combinar.",
+    description:
+      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
+  },
+  "metrics.projectUnsupportedRegionBody": {
+    message:
+      "Algunos recursos de esta región están alojados aparte del resto, y solo se pueden graficar métricas de recursos alojados juntos. Todavía no se pueden combinar.",
+    description:
+      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectTooManyResourcesBody": {
+    message:
+      "Este proyecto todavía tiene demasiados recursos para que las métricas los cubran en una sola vista.",
+    description:
+      "Body when a project has more resources than one metrics read covers (Render's too_many_resources, w2/m854)",
   },
   "metrics.viewActionsFor": {
     message: "Ver acciones para {instance}",

@@ -696,7 +696,7 @@ describe("EditViewDialog", () => {
     ).toEqual(["storefront"]);
   });
 
-  it("creates a Service Metrics view with its own fields, its static sites among the resources (w3/m508)", async () => {
+  it("creates a Service Metrics view with Render's five fields, its display choices in display (w2/m854)", async () => {
     const user = userEvent.setup();
     mutations.create.mockResolvedValueOnce({
       ...view(),
@@ -709,40 +709,154 @@ describe("EditViewDialog", () => {
       type: SavedSearchType.Metrics,
       name: "Service Metrics 2",
     });
+    expect(
+      within(dialog).getByText(
+        "No filters. Showing all metrics with default settings.",
+      ),
+    ).toBeInTheDocument();
     await user.click(
       within(dialog).getByRole("button", { name: "Add filter" }),
     );
-    // A metrics view narrows its resources and its range, and has no line
-    // to filter.
+    // A metrics view narrows by type and environment, and keeps its range,
+    // Aggregation and Request Grouping; it has no Resource and no line to
+    // filter.
     await user.click(within(dialog).getByRole("combobox", { name: "Field" }));
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Environment", "Resource", "Resource Type", "Time Range"]);
-    await user.click(screen.getByRole("option", { name: "Resource" }));
+    ).toEqual([
+      "Resource Type",
+      "Environment",
+      "Time Range",
+      "Aggregation",
+      "Request Grouping",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Request Grouping" }));
+    expect(
+      within(dialog).getByRole("combobox", { name: "Operator" }),
+    ).toHaveTextContent("is");
     await user.click(
-      within(dialog).getByRole("button", { name: "Values for Resource" }),
+      within(dialog).getByRole("combobox", {
+        name: "Values for Request Grouping",
+      }),
     );
     expect(
-      within(screen.getByRole("menu"))
-        .getAllByRole("menuitemcheckbox")
-        .map((item) => item.textContent),
-    ).toEqual(["storefront", "nightly", "docs", "orders-db"]);
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Resource", "Status code"]);
+    await user.click(screen.getByRole("option", { name: "Status code" }));
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add filter" }),
+    );
+    const fields = within(dialog).getAllByRole("combobox", { name: "Field" });
+    await user.click(fields[1]);
+    await user.click(screen.getByRole("option", { name: "Aggregation" }));
+    await user.click(
+      within(dialog).getByRole("combobox", { name: "Values for Aggregation" }),
+    );
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["None", "Min", "Average", "Max"]);
+    await user.click(screen.getByRole("option", { name: "Max" }));
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add filter" }),
+    );
+    // The first field left is Resource Type, `is one of` alone.
+    const types = within(dialog).getAllByRole("combobox", {
+      name: "Operator",
+    })[2];
+    expect(types).toHaveTextContent("is one of");
+    expect(types).toBeDisabled();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Values for Resource Type" }),
+    );
     await user.click(
       within(screen.getByRole("menu")).getByRole("menuitemcheckbox", {
-        name: "docs",
+        name: "Postgres",
       }),
     );
     await user.keyboard("{Escape}");
+
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(mutations.create).toHaveBeenCalledWith(
       SavedSearchType.Metrics,
       "Service Metrics 2",
       {
-        filters: [{ field: "RESOURCE", operator: "IS", values: ["srv-site"] }],
+        filters: [
+          { field: "RESOURCE_TYPE", operator: "IS", values: ["POSTGRES"] },
+        ],
         version: 1,
+        display: { requestGroupBy: "STATUS_CODE", aggregationMethod: "MAX" },
       },
     );
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
+  it("shows a stored Service Metrics view's five fields with its values, and keeps them when it saves", async () => {
+    const user = userEvent.setup();
+    mutations.update.mockResolvedValue(view());
+    const stored = {
+      version: 1,
+      filters: [
+        { field: "ENVIRONMENT", operator: "IS", values: ["evm-stage"] },
+        { field: "RESOURCE_TYPE", operator: "IS", values: ["postgres"] },
+      ],
+      timeRange: { relative: "7d" },
+      display: {
+        aggregationMethod: "MAX",
+        requestGroupBy: "STATUS_CODE",
+        rootTasksOnly: false,
+      },
+    };
+    const { dialog } = open({
+      kind: "edit",
+      view: { ...view(stored), type: SavedSearchType.Metrics },
+    });
+    expect(
+      within(dialog)
+        .getAllByRole("combobox", { name: "Field" })
+        .map((field) => field.textContent),
+    ).toEqual([
+      "Resource Type",
+      "Environment",
+      "Time Range",
+      "Aggregation",
+      "Request Grouping",
+    ]);
+    expect(
+      within(dialog).getByRole("button", { name: "Values for Resource Type" }),
+    ).toHaveTextContent("postgres");
+    for (const [field, value] of [
+      ["Environment", "staging"],
+      ["Time Range", "Last 7 days"],
+      ["Aggregation", "Max"],
+      ["Request Grouping", "Status code"],
+    ]) {
+      expect(
+        within(dialog).getByRole("combobox", { name: `Values for ${field}` }),
+      ).toHaveTextContent(value);
+    }
+    expect(
+      within(dialog).getByRole("button", { name: "Add filter" }),
+    ).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenCalledWith(
+      "svs-app",
+      "Application Logs",
+      {
+        version: 1,
+        filters: [
+          { field: "RESOURCE_TYPE", operator: "IS", values: ["postgres"] },
+          { field: "ENVIRONMENT", operator: "IS", values: ["evm-stage"] },
+        ],
+        timeRange: { relative: "7d" },
+        display: {
+          aggregationMethod: "MAX",
+          requestGroupBy: "STATUS_CODE",
+          rootTasksOnly: false,
+        },
+      },
+    );
   });
 
   it("refuses a blank name before writing", async () => {

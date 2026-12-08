@@ -672,26 +672,107 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
   },
-  "metrics.projectViewTooLargeTitle": {
-    message: "이 뷰에는 차트로 표시하기에 리소스가 너무 많습니다",
+  "metrics.projectEnvironment": {
+    message: "환경",
     description:
-      "Project Service Metrics view whose filters keep more resources than one view charts (PROJECT_VIEW_TOO_LARGE, w3/m508)",
+      "Toolbar select on a project's Service Metrics page: the environment every chart reads (Render's Environment, w2/m854)",
   },
-  "metrics.projectViewTooLargeBody": {
+  "metrics.projectResourceType": {
+    message: "리소스 유형",
+    description:
+      "Toolbar multi-select on a project's Service Metrics page: the resource types the sections read (Render's Resource type, w2/m854)",
+  },
+  "metrics.projectFilterAll": {
+    message: "전체",
+    description:
+      "Value of the Environment and Resource type controls when none is picked (Render's All, w2/m854)",
+  },
+  "metrics.projectAggregationNone": {
+    message: "없음",
+    description:
+      "Aggregation option on Application Metrics: each instance its own series (Render's None, w2/m854)",
+  },
+  "metrics.projectAggregationAverage": {
+    message: "평균",
+    description:
+      "Aggregation option on Application Metrics: a resource's instances averaged (Render's Average, w2/m854)",
+  },
+  "metrics.projectNothingToChartTitle": {
+    message: "아직 차트로 표시할 항목이 없습니다",
+    description:
+      "Project Service Metrics page for a project with no service, cron job or data store (Render's words, w2/m854)",
+  },
+  "metrics.projectNothingToChartBody": {
     message:
-      "이 뷰에는 리소스가 {resources}개 있으며, 한 뷰는 최대 {limit}개까지 차트로 표시합니다. 뷰를 편집해 환경, 리소스 또는 리소스 유형 필터로 범위를 좁히세요.",
+      "이 프로젝트에는 아직 서비스, 크론 작업, 데이터 저장소가 없습니다. 하나를 추가하면 여기에 메트릭이 표시됩니다.",
     description:
-      "Body of the too-many-resources state; resources is how many the view keeps, limit how many it may chart (w3/m508)",
+      "Body of the Nothing to chart yet state (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyTitle": {
-    message: "이 뷰에는 아직 차트로 표시할 것이 없습니다",
+  "metrics.projectNoMatchTitle": {
+    message: "필터와 일치하는 리소스가 없습니다",
     description:
-      "Project Service Metrics view with no resource in it (w3/m508)",
+      "Project Service Metrics page when the Resource type control keeps no section (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyBody": {
+  "metrics.projectNoMatchBody": {
     message:
-      "이 뷰는 프로젝트의 서비스, 크론 작업, Postgres 데이터베이스, Key Value 인스턴스를 차트로 표시하지만 아직 아무것도 없습니다.",
-    description: "Body of the empty project Service Metrics view (w3/m508)",
+      "이 프로젝트에는 선택한 유형의 리소스가 없습니다. 필터를 재설정하면 프로젝트의 모든 항목을 차트로 표시합니다.",
+    description:
+      "Body of the No resources match the filters state (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsTitle": {
+    message: "아직 메트릭이 없습니다",
+    description:
+      "Project Service Metrics page when every chart answered with no data (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsBody": {
+    message:
+      "선택한 시간 범위와 필터에서 이 프로젝트의 어떤 리소스도 메트릭을 보고하지 않았습니다. 모두 방금 만들었다면 리소스가 실행되기 시작한 직후 데이터가 나타납니다. 그렇지 않으면 아래에서 필터를 재설정해 보세요.",
+    description:
+      "Body of the No metrics yet state; its button resets the filters (Render's words, w2/m854)",
+  },
+  "metrics.projectBackToProject": {
+    message: "프로젝트로 돌아가기",
+    description:
+      "Button back to the project's overview from an empty or refused Service Metrics page (Render's words, w2/m854)",
+  },
+  "metrics.projectResetFilters": {
+    message: "필터 재설정",
+    description:
+      "Button that returns the Service Metrics page's controls to their defaults (Render's words, w2/m854)",
+  },
+  "metrics.projectUnavailableTitle": {
+    message: "이 프로젝트의 메트릭을 사용할 수 없습니다",
+    description:
+      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
+  },
+  "metrics.projectRegionUnavailableTitle": {
+    message: "이 리전의 메트릭을 사용할 수 없습니다",
+    description:
+      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectRegionsUnavailableBody": {
+    message:
+      "이 프로젝트의 리소스가 둘 이상의 리전에 걸쳐 있으며 리전을 불러오지 못했습니다. 페이지를 새로 고쳐 다시 시도하세요.",
+    description:
+      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
+  },
+  "metrics.projectMultipleRegionsBody": {
+    message:
+      "이 프로젝트의 리소스는 서로 따로 호스팅되며, 메트릭은 함께 호스팅된 리소스에 대해서만 차트로 표시할 수 있습니다. 이를 합치는 기능은 아직 지원되지 않습니다.",
+    description:
+      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
+  },
+  "metrics.projectUnsupportedRegionBody": {
+    message:
+      "이 리전의 일부 리소스는 나머지와 따로 호스팅되며, 메트릭은 함께 호스팅된 리소스에 대해서만 차트로 표시할 수 있습니다. 이를 합치는 기능은 아직 지원되지 않습니다.",
+    description:
+      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectTooManyResourcesBody": {
+    message:
+      "이 프로젝트는 리소스가 너무 많아 아직 하나의 보기에서 메트릭을 표시할 수 없습니다.",
+    description:
+      "Body when a project has more resources than one metrics read covers (Render's too_many_resources, w2/m854)",
   },
   "metrics.viewActionsFor": {
     message: "{instance} 작업 보기",

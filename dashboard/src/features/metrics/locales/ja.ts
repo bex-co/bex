@@ -672,26 +672,107 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
   },
-  "metrics.projectViewTooLargeTitle": {
-    message: "このビューはグラフにするにはリソースが多すぎます",
+  "metrics.projectEnvironment": {
+    message: "環境",
     description:
-      "Project Service Metrics view whose filters keep more resources than one view charts (PROJECT_VIEW_TOO_LARGE, w3/m508)",
+      "Toolbar select on a project's Service Metrics page: the environment every chart reads (Render's Environment, w2/m854)",
   },
-  "metrics.projectViewTooLargeBody": {
+  "metrics.projectResourceType": {
+    message: "リソースタイプ",
+    description:
+      "Toolbar multi-select on a project's Service Metrics page: the resource types the sections read (Render's Resource type, w2/m854)",
+  },
+  "metrics.projectFilterAll": {
+    message: "すべて",
+    description:
+      "Value of the Environment and Resource type controls when none is picked (Render's All, w2/m854)",
+  },
+  "metrics.projectAggregationNone": {
+    message: "なし",
+    description:
+      "Aggregation option on Application Metrics: each instance its own series (Render's None, w2/m854)",
+  },
+  "metrics.projectAggregationAverage": {
+    message: "平均",
+    description:
+      "Aggregation option on Application Metrics: a resource's instances averaged (Render's Average, w2/m854)",
+  },
+  "metrics.projectNothingToChartTitle": {
+    message: "まだグラフにするものがありません",
+    description:
+      "Project Service Metrics page for a project with no service, cron job or data store (Render's words, w2/m854)",
+  },
+  "metrics.projectNothingToChartBody": {
     message:
-      "このビューには {resources} 個のリソースがあり、1 つのビューでグラフにできるのは最大 {limit} 個です。ビューを編集し、環境、リソース、リソースタイプのフィルターで絞り込んでください。",
+      "このプロジェクトにはまだサービス、cron ジョブ、データストアがありません。追加するとここにメトリクスが表示されます。",
     description:
-      "Body of the too-many-resources state; resources is how many the view keeps, limit how many it may chart (w3/m508)",
+      "Body of the Nothing to chart yet state (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyTitle": {
-    message: "このビューにはまだグラフにするものがありません",
+  "metrics.projectNoMatchTitle": {
+    message: "フィルターに一致するリソースはありません",
     description:
-      "Project Service Metrics view with no resource in it (w3/m508)",
+      "Project Service Metrics page when the Resource type control keeps no section (Render's words, w2/m854)",
   },
-  "metrics.projectScopeEmptyBody": {
+  "metrics.projectNoMatchBody": {
     message:
-      "このビューはプロジェクトのサービス、cron ジョブ、Postgres データベース、Key Value インスタンスをグラフにしますが、まだ何もありません。",
-    description: "Body of the empty project Service Metrics view (w3/m508)",
+      "このプロジェクトには選択したタイプのリソースがありません。フィルターをリセットすると、プロジェクト全体をグラフにします。",
+    description:
+      "Body of the No resources match the filters state (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsTitle": {
+    message: "まだメトリクスがありません",
+    description:
+      "Project Service Metrics page when every chart answered with no data (Render's words, w2/m854)",
+  },
+  "metrics.projectNoMetricsBody": {
+    message:
+      "選択した時間範囲とフィルターでは、このプロジェクトのどのリソースもメトリクスを報告していません。作成したばかりなら、リソースが動き始めてまもなくデータが表示されます。そうでなければ、下のボタンでフィルターをリセットしてください。",
+    description:
+      "Body of the No metrics yet state; its button resets the filters (Render's words, w2/m854)",
+  },
+  "metrics.projectBackToProject": {
+    message: "プロジェクトに戻る",
+    description:
+      "Button back to the project's overview from an empty or refused Service Metrics page (Render's words, w2/m854)",
+  },
+  "metrics.projectResetFilters": {
+    message: "フィルターをリセット",
+    description:
+      "Button that returns the Service Metrics page's controls to their defaults (Render's words, w2/m854)",
+  },
+  "metrics.projectUnavailableTitle": {
+    message: "このプロジェクトのメトリクスは利用できません",
+    description:
+      "Title when a project's metrics are refused: its regions, or too many resources (Render's words, w2/m854)",
+  },
+  "metrics.projectRegionUnavailableTitle": {
+    message: "このリージョンのメトリクスは利用できません",
+    description:
+      "Title when the picked region's metrics are refused (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectRegionsUnavailableBody": {
+    message:
+      "このプロジェクトのリソースは複数のリージョンにまたがっており、リージョンを読み込めませんでした。ページを再読み込みして、もう一度お試しください。",
+    description:
+      "Body when a project spans several regions and its regions could not be read (Render's regions_unavailable, w2/m854)",
+  },
+  "metrics.projectMultipleRegionsBody": {
+    message:
+      "このプロジェクトのリソースは互いに別々にホストされており、メトリクスは一緒にホストされたリソースについてのみグラフにできます。組み合わせはまだサポートされていません。",
+    description:
+      "Body when a project's resources span several regions (Render's multiple_regions, w2/m854)",
+  },
+  "metrics.projectUnsupportedRegionBody": {
+    message:
+      "このリージョンの一部のリソースは他と別にホストされており、メトリクスは一緒にホストされたリソースについてのみグラフにできます。組み合わせはまだサポートされていません。",
+    description:
+      "Body when the picked region's resources are hosted apart (Render's unsupported_region, w2/m854)",
+  },
+  "metrics.projectTooManyResourcesBody": {
+    message:
+      "このプロジェクトはリソースが多すぎるため、まだ 1 つのビューでメトリクスを表示できません。",
+    description:
+      "Body when a project has more resources than one metrics read covers (Render's too_many_resources, w2/m854)",
   },
   "metrics.viewActionsFor": {
     message: "{instance} の操作を表示",

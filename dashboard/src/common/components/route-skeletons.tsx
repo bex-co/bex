@@ -2214,20 +2214,28 @@ export function ProjectLogViewPageSkeleton() {
 }
 
 /**
- * A project's Service Metrics view (w3/m508, w2/m853) while its route or its
- * saved search loads: the view header with its buttons disabled, the range
- * picker, and the Application and Network sections (the ones Render's page
- * draws before it knows the project's resources) with their real titles, each
- * chart's title row (with Total Requests' Group by) over a frame at the
- * chart's own ratio, as the ready sections draw while their reads are in
- * flight.
+ * A project's Service Metrics view (w3/m508, w2/m853, w2/m854) while its
+ * route or its saved search loads: the view header with its buttons
+ * disabled, the range picker and Resource type control, and the Application
+ * and Network sections (the ones Render's page draws before it knows the
+ * project's resources) with their real titles (Application's with its
+ * Aggregation), each chart's title row (with Total Requests' Group by) over a
+ * frame at the chart's own ratio, as the ready sections draw while their
+ * reads are in flight.
  */
 export function ProjectMetricsViewPageSkeleton() {
   const { t } = useTranslations();
-  const cards = [
+  const cards: {
+    region: string;
+    title: string;
+    /** The width of a control beside the title. */
+    control?: string;
+    charts: { title: string; control?: string }[];
+  }[] = [
     {
       region: "application-metrics",
       title: t("metrics.applicationTitle"),
+      control: "w-40",
       charts: [
         { title: t("metrics.memory") },
         { title: t("metrics.cpu") },
@@ -2261,12 +2269,20 @@ export function ProjectMetricsViewPageSkeleton() {
           className="flex flex-wrap items-center gap-3"
         >
           <Skeleton className={cn("h-8 w-40", TOUCH_TARGET_HEIGHT)} />
+          <Skeleton className={cn("h-8 w-44", TOUCH_TARGET_HEIGHT)} />
         </Region>
         {cards.map((card) => (
           <Region key={card.region} name={card.region}>
             <Card>
               <CardHeader>
                 <CardTitle>{card.title}</CardTitle>
+                {card.control ? (
+                  <CardAction>
+                    <Skeleton
+                      className={cn("h-7", card.control, TOUCH_TARGET_HEIGHT)}
+                    />
+                  </CardAction>
+                ) : null}
               </CardHeader>
               <CardContent className="space-y-6">
                 {card.charts.map((chart) => (

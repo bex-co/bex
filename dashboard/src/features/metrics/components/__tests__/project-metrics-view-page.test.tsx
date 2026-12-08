@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ProjectMetricsViewPage } from "../project-metrics-view-page";
 import type { ProjectMetricsViewProps } from "../project-metrics-view";
 import type { SavedSearch } from "@/features/projects/hooks/use-saved-searches";
@@ -14,8 +14,8 @@ import {
 } from "@/test/mocks/capabilities";
 
 // A project's Service Metrics view page (w3/m508): a METRICS saved search by
-// its URL id, its filter document the charts' scope, a service Metrics page's
-// 12-hour default, and a not-found state that links the project's own.
+// its URL id, its filter document what the page opens on (w2/m854), and a
+// not-found state that links the project's own.
 
 const savedSearches: { views: SavedSearch[]; loading: boolean } = {
   views: [],
@@ -29,7 +29,7 @@ vi.mock("@/features/projects/hooks/use-saved-searches", () => ({
   },
 }));
 // The project's regions (w8/427), the one holding the most first.
-const projectRegions = { regions: ["oregon"], loading: false };
+const projectRegions = { regions: ["oregon"], loading: false, failed: false };
 vi.mock("@/features/projects/hooks/use-project-regions", () => ({
   useProjectRegions: () => projectRegions,
 }));
@@ -39,9 +39,13 @@ vi.mock("@/features/logs/components/observability-view-actions", () => ({
   ),
 }));
 const viewProps: ProjectMetricsViewProps[] = [];
+// How many times the page mounted its body: it opens a view's choices once
+// per mount.
+const mounts = { count: 0 };
 vi.mock("../project-metrics-view", () => ({
   ProjectMetricsView: (props: ProjectMetricsViewProps) => {
     viewProps.push(props);
+    useState(() => ++mounts.count);
     return (
       <>
         <span>charts</span>
@@ -85,9 +89,11 @@ const STAGING = {
 
 beforeEach(() => {
   viewProps.length = 0;
+  mounts.count = 0;
   useSavedSearches.mockClear();
   projectRegions.regions = ["oregon"];
   projectRegions.loading = false;
+  projectRegions.failed = false;
   savedSearches.loading = false;
   savedSearches.views = [
     view("svs-app", "Application Logs", SavedSearchType.ApplicationLogs),
@@ -96,7 +102,7 @@ beforeEach(() => {
 });
 
 describe("ProjectMetricsViewPage", () => {
-  it("charts the view's scope over a service Metrics page's default range", () => {
+  it("opens the view's own document in the project's region", () => {
     render(
       <ProjectMetricsViewPage
         projectId="prj-observed"
@@ -114,8 +120,53 @@ describe("ProjectMetricsViewPage", () => {
       filterDocument: STAGING,
       region: "oregon",
     });
-    expect(props.range.id).toBe("12h");
     expect(props.regionPicker).toBeNull();
+    expect(props.regionsFailed).toBe(false);
+  });
+
+  it("opens the view again on the choices Edit view saves, and only then", () => {
+    // A new element each time, so the page renders again with the list.
+    const page = () => (
+      <ProjectMetricsViewPage
+        projectId="prj-observed"
+        search={{ savedSearchId: "svs-met" }}
+        onSearchChange={() => undefined}
+      />
+    );
+    const { rerender } = render(page());
+    expect(mounts.count).toBe(1);
+    // The list read again: the same document in a new object.
+    savedSearches.views = savedSearches.views.map((v) => ({
+      ...v,
+      filters: structuredClone(v.filters),
+    }));
+    rerender(page());
+    expect(mounts.count).toBe(1);
+    // Edit view saved new choices.
+    const saved = {
+      ...STAGING,
+      display: { aggregationMethod: "MAX", requestGroupBy: "STATUS_CODE" },
+    };
+    savedSearches.views = savedSearches.views.map((v) =>
+      v.id === "svs-met" ? { ...v, filters: saved } : v,
+    );
+    rerender(page());
+    expect(mounts.count).toBe(2);
+    expect(viewProps.at(-1)!.scope.filterDocument).toEqual(saved);
+  });
+
+  it("tells the page when the project's regions could not be read", () => {
+    projectRegions.regions = [];
+    projectRegions.failed = true;
+    render(
+      <ProjectMetricsViewPage
+        projectId="prj-observed"
+        search={{ savedSearchId: "svs-met" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(viewProps.at(-1)!.regionsFailed).toBe(true);
+    expect(viewProps.at(-1)!.scope.region).toBeUndefined();
   });
 
   it("charts one region at a time, picked as Render's Region picker picks it (w8/427)", async () => {

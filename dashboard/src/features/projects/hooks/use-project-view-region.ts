@@ -13,8 +13,10 @@ export function useProjectViewRegion(projectId: string): {
   region: string | undefined;
   setRegion: (region: string) => void;
   loading: boolean;
+  /** The project's regions could not be read. */
+  failed: boolean;
 } {
-  const { regions, loading } = useProjectRegions(projectId);
+  const { regions, loading, failed } = useProjectRegions(projectId);
   const [picked, setPicked] = useState<{
     projectId: string;
     region: string;
@@ -28,5 +30,6 @@ export function useProjectViewRegion(projectId: string): {
     region,
     setRegion: (next) => setPicked({ projectId, region: next }),
     loading,
+    failed,
   };
 }

@@ -22,14 +22,15 @@ import { RegionPicker } from "./region-picker";
 
 /** What a view page's body reads: the view's scope (its region included), the
  *  time range the view saves (the range when the URL names none), the range's
- *  writer, and the Region picker for its toolbar (null for a project in one
- *  region). */
+ *  writer, the Region picker for its toolbar (null for a project in one
+ *  region), and whether the project's regions could not be read. */
 export interface ProjectViewBody {
   viewId: string;
   scope: ProjectLogScope;
   viewRange: RangePreset | null;
   onRangeChange: (range: LogRange) => void;
   regionPicker: ReactNode;
+  regionsFailed: boolean;
 }
 
 /**
@@ -151,6 +152,7 @@ export function ProjectViewPage({
               onRegionChange={viewRegion.setRegion}
             />
           ) : null,
+        regionsFailed: viewRegion.failed,
       })}
     </PageFrame>
   );
