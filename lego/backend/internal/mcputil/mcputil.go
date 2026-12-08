@@ -191,17 +191,26 @@ func BoolOrEnum(param string, v any, ifTrue, ifFalse string) (string, error) {
 	}
 }
 
+// maxSafeJSONInt is IEEE-754's largest consecutive exact integer (2^53 - 1).
+// JSON numbers decode to float64; values outside [-maxSafeJSONInt, maxSafeJSONInt]
+// either lose integer precision or overflow int64 on conversion.
+const maxSafeJSONInt = 1<<53 - 1
+
 // NumberOrString reads an argument Render's MCP server types as a number
 // while bex's REST contract takes a string (a Postgres major version, say):
-// a whole number becomes its decimal text, a string passes through, and
-// anything else is a named bad request. Absent is "".
+// a whole number within the exact IEEE-754 safe integer range becomes its
+// decimal text, a string passes through, and anything else is a named bad
+// request. Absent is "".
 func NumberOrString(param string, v any) (string, error) {
 	switch x := v.(type) {
 	case nil:
 		return "", nil
 	case float64:
-		if x != math.Trunc(x) {
+		if math.IsNaN(x) || math.IsInf(x, 0) || x != math.Trunc(x) {
 			return "", fmt.Errorf("%w: %s must be a whole number", core.ErrBadRequest, param)
+		}
+		if x < -maxSafeJSONInt || x > maxSafeJSONInt {
+			return "", fmt.Errorf("%w: %s is out of range", core.ErrBadRequest, param)
 		}
 		return strconv.FormatInt(int64(x), 10), nil
 	case string:

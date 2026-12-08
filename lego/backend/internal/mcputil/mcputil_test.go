@@ -19,6 +19,7 @@ package mcputil_test
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -241,22 +242,60 @@ func TestAnnotationConstructors(t *testing.T) {
 }
 
 func TestNumberOrString(t *testing.T) {
-	if got, err := mcputil.NumberOrString("version", nil); err != nil || got != "" {
-		t.Fatalf("nil => (%q, %v), want (\"\", nil)", got, err)
+	const maxSafeJSONInt = float64(1<<53 - 1)
+
+	validCases := []struct {
+		name string
+		in   any
+		want string
+	}{
+		{name: "nil", in: nil, want: ""},
+		{name: "zero", in: float64(0), want: "0"},
+		{name: "negative zero", in: math.Copysign(0, -1), want: "0"},
+		{name: "positive integer", in: float64(16), want: "16"},
+		{name: "negative integer", in: float64(-1), want: "-1"},
+		{name: "max safe json int", in: maxSafeJSONInt, want: "9007199254740991"},
+		{name: "min safe json int", in: -maxSafeJSONInt, want: "-9007199254740991"},
+		{name: "string", in: "16", want: "16"},
 	}
-	if got, err := mcputil.NumberOrString("version", float64(16)); err != nil || got != "16" {
-		t.Fatalf("float64(16) => (%q, %v), want (\"16\", nil)", got, err)
+	for _, tc := range validCases {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			got, err := mcputil.NumberOrString("version", tc.in)
+			if err != nil || got != tc.want {
+				t.Fatalf("NumberOrString(%v) => (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+			}
+		})
 	}
-	if got, err := mcputil.NumberOrString("version", "16"); err != nil || got != "16" {
-		t.Fatalf("\"16\" => (%q, %v), want (\"16\", nil)", got, err)
+
+	invalidCases := []struct {
+		name     string
+		in       any
+		wantText string
+	}{
+		{name: "empty string", in: "", wantText: "version cannot be empty"},
+		{name: "fractional positive", in: 16.5, wantText: "version must be a whole number"},
+		{name: "fractional negative", in: -0.5, wantText: "version must be a whole number"},
+		{name: "NaN", in: math.NaN(), wantText: "version must be a whole number"},
+		{name: "+Inf", in: math.Inf(1), wantText: "version must be a whole number"},
+		{name: "-Inf", in: math.Inf(-1), wantText: "version must be a whole number"},
+		{name: "1e30", in: 1e30, wantText: "version is out of range"},
+		{name: "-1e30", in: -1e30, wantText: "version is out of range"},
+		{name: "1e20", in: 1e20, wantText: "version is out of range"},
+		{name: "float64(MaxInt64)", in: float64(math.MaxInt64), wantText: "version is out of range"},
+		{name: "float64(MinInt64)", in: float64(math.MinInt64), wantText: "version is out of range"},
+		{name: "above max safe json int", in: float64(1 << 53), wantText: "version is out of range"},
+		{name: "below min safe json int", in: -float64(1 << 53), wantText: "version is out of range"},
+		{name: "bool", in: true, wantText: "version must be a number"},
 	}
-	if _, err := mcputil.NumberOrString("version", ""); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("\"\" => %v, want core.ErrBadRequest", err)
-	}
-	if _, err := mcputil.NumberOrString("version", 16.5); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("16.5 => %v, want core.ErrBadRequest", err)
-	}
-	if _, err := mcputil.NumberOrString("version", true); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("true => %v, want core.ErrBadRequest", err)
+	for _, tc := range invalidCases {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			got, err := mcputil.NumberOrString("version", tc.in)
+			if !errors.Is(err, core.ErrBadRequest) {
+				t.Fatalf("NumberOrString(%v) => (%q, %v), want core.ErrBadRequest", tc.in, got, err)
+			}
+			if !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("NumberOrString(%v) error = %q, want substring %q", tc.in, err.Error(), tc.wantText)
+			}
+		})
 	}
 }

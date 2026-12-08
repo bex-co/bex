@@ -17,7 +17,11 @@ limitations under the License.
 package postgres
 
 import (
+	"context"
+	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
@@ -103,5 +107,60 @@ func TestMCPCreatePostgresVersionAcceptsRendersNumber(t *testing.T) {
 	}
 	if _, err := mcputil.NumberOrString("version", 16.5); err == nil {
 		t.Fatal("a fractional version should be refused")
+	}
+}
+
+// TestMCPCreatePostgresVersionRejectsOutOfRangeNumber is the regression for
+// w34-routine/073: passing an out-of-range float64 like 1e30 or -1e30 must be
+// refused as a bad request ("version is out of range") rather than overflowing
+// int64 into "-9223372036854775808" / "9223372036854775807" inside
+// POSTGRES_VERSION_UNKNOWN.
+func TestMCPCreatePostgresVersionRejectsOutOfRangeNumber(t *testing.T) {
+	svc, cl := newService()
+	cs, cleanup := pgMCPSession(t, svc)
+	defer cleanup()
+
+	for _, tc := range []struct {
+		name    string
+		version float64
+	}{
+		{name: "1e30", version: 1e30},
+		{name: "-1e30", version: -1e30},
+		{name: "1e20", version: 1e20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: "create_postgres",
+				Arguments: map[string]any{
+					"name":    "qa-ver-ovf",
+					"plan":    "basic-256mb",
+					"version": tc.version,
+					"dryRun":  true,
+				},
+			})
+			if err != nil {
+				t.Fatalf("CallTool transport error: %v", err)
+			}
+			if !res.IsError {
+				t.Fatalf("expected error result for version=%v, got success", tc.version)
+			}
+			var sb strings.Builder
+			for _, c := range res.Content {
+				if text, ok := c.(*mcp.TextContent); ok {
+					sb.WriteString(text.Text)
+				}
+			}
+			got := sb.String()
+			if !strings.Contains(got, "version is out of range") {
+				t.Fatalf("create_postgres(version=%v) error = %q, want substring %q", tc.version, got, "version is out of range")
+			}
+			if strings.Contains(got, "-9223372036854775808") || strings.Contains(got, "9223372036854775807") {
+				t.Fatalf("create_postgres(version=%v) leaked overflowed int64 in error %q", tc.version, got)
+			}
+		})
+	}
+
+	if n := countDatabases(t, cl); n != 0 {
+		t.Fatalf("dry-run must not create a CR, got %d", n)
 	}
 }
