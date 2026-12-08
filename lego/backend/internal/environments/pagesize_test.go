@@ -25,6 +25,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -98,4 +99,98 @@ func TestListEnvironmentsPagesAtTheAdvertisedDefault(t *testing.T) {
 			t.Fatalf("page = %d environments, want 5", got)
 		}
 	})
+}
+
+// TestListEnvironmentsMCPPaginationReturnsCursor verifies that paged
+// list_environments calls include a top-level cursor matching the last item's
+// public ID, advance cleanly across pages with no overlaps or gaps, and omit
+// cursor on empty or unpaged results (w34-routine/089).
+func TestListEnvironmentsMCPPaginationReturnsCursor(t *testing.T) {
+	ctx := ctxAs("user-a")
+	st := newFakeStore()
+	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "web-stack"})
+	st.addProject(store.Project{ID: "prj-empty", TenantID: "tea-a", Name: "empty-stack"})
+	wantIDs := make([]string, 0, 3)
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		env, err := st.CreateEnvironment(ctx, "prj-1", "tea-a", name)
+		if err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+		wantIDs = append(wantIDs, ids.EnvironmentPublicID(env.ID))
+	}
+	slices.Sort(wantIDs)
+
+	svc, _ := newServiceWithClient(st)
+	client := newMCPClient(t, ctx, svc)
+
+	callRaw := func(t *testing.T, args map[string]any) (environmentsResult, map[string]any) {
+		t.Helper()
+		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "list_environments", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("list_environments(%v): %v isErr=%v", args, err, res != nil && res.IsError)
+		}
+		b, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatalf("marshal structured content: %v", err)
+		}
+		var out environmentsResult
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode environmentsResult: %v", err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(b, &raw); err != nil {
+			t.Fatalf("decode raw map: %v", err)
+		}
+		return out, raw
+	}
+
+	// Unpaged call returns all items and omits cursor.
+	unpaged, unpagedRaw := callRaw(t, map[string]any{"projectId": "prj-1"})
+	if len(unpaged.Environments) != len(wantIDs) {
+		t.Fatalf("unpaged count = %d, want %d", len(unpaged.Environments), len(wantIDs))
+	}
+	if _, hasCursor := unpagedRaw["cursor"]; hasCursor {
+		t.Fatalf("unpaged response unexpectedly included cursor: %v", unpagedRaw)
+	}
+
+	// Paged walk with limit=1 returns cursor on every non-empty page and omits it on the empty tail.
+	var seen []string
+	cursor := ""
+	for range len(wantIDs) {
+		args := map[string]any{"projectId": "prj-1", "limit": 1}
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		page, raw := callRaw(t, args)
+		if len(page.Environments) != 1 {
+			t.Fatalf("page(cursor=%q) count = %d, want 1", cursor, len(page.Environments))
+		}
+		if page.Cursor == "" || page.Cursor != page.Environments[0].ID {
+			t.Fatalf("page(cursor=%q) cursor = %q, want %q (raw=%v)", cursor, page.Cursor, page.Environments[0].ID, raw)
+		}
+		if raw["cursor"] != page.Cursor {
+			t.Fatalf("raw cursor = %v, want %q", raw["cursor"], page.Cursor)
+		}
+		seen = append(seen, page.Environments[0].ID)
+		cursor = page.Cursor
+	}
+	if !slices.Equal(seen, wantIDs) {
+		t.Fatalf("paged walk ids = %v, want %v", seen, wantIDs)
+	}
+
+	tail, tailRaw := callRaw(t, map[string]any{"projectId": "prj-1", "limit": 1, "cursor": cursor})
+	if len(tail.Environments) != 0 {
+		t.Fatalf("tail page = %+v, want empty", tail)
+	}
+	if _, hasCursor := tailRaw["cursor"]; hasCursor {
+		t.Fatalf("empty tail page unexpectedly included cursor: %v", tailRaw)
+	}
+
+	empty, emptyRaw := callRaw(t, map[string]any{"projectId": "prj-empty", "limit": 1})
+	if len(empty.Environments) != 0 {
+		t.Fatalf("empty project page = %+v, want empty", empty)
+	}
+	if _, hasCursor := emptyRaw["cursor"]; hasCursor {
+		t.Fatalf("empty project page unexpectedly included cursor: %v", emptyRaw)
+	}
 }

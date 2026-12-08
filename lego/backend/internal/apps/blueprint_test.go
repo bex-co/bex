@@ -3704,6 +3704,122 @@ func TestMCPListBlueprintSyncsIncludesErrorMessage(t *testing.T) {
 	if out.Syncs[0].ErrorMessage == nil || *out.Syncs[0].ErrorMessage != errMsg {
 		t.Errorf("MCP sync ErrorMessage = %v, want %q", out.Syncs[0].ErrorMessage, errMsg)
 	}
+	if wantCursor := ids.BlueprintSyncPublicID("bsr-1"); out.Cursor != wantCursor {
+		t.Errorf("MCP sync Cursor = %q, want %q", out.Cursor, wantCursor)
+	}
+}
+
+type pagingBlueprintStore struct {
+	*fakeBlueprintStore
+}
+
+func (p *pagingBlueprintStore) ListBlueprintSyncs(ctx context.Context, blueprintID, cursor string, limit int) ([]store.BlueprintSync, error) {
+	all, err := p.fakeBlueprintStore.ListBlueprintSyncs(ctx, blueprintID, cursor, limit)
+	if err != nil {
+		return nil, err
+	}
+	return core.Page(all, cursor, limit, func(r store.BlueprintSync) string { return r.ID }), nil
+}
+
+// TestMCPListBlueprintSyncsPaginationReturnsCursor verifies that
+// list_blueprint_syncs returns a top-level cursor set to the last sync's
+// public ID, pages cleanly with limit=1 across all runs without overlaps or
+// gaps, and omits cursor on an empty page (w34-routine/089).
+func TestMCPListBlueprintSyncsPaginationReturnsCursor(t *testing.T) {
+	ws := fakeWorkspace{"user-a": "tea-a"}
+	fs := newFakeBlueprintStore(store.Blueprint{
+		ID: "blp-1", TenantID: "tea-a", Repo: "https://github.com/a/app",
+		Branch: "main", Status: "active", Name: "app",
+	})
+	fs.blueprints["blp-empty"] = store.Blueprint{
+		ID: "blp-empty", TenantID: "tea-a", Repo: "https://github.com/a/empty",
+		Branch: "main", Status: "active", Name: "empty",
+	}
+	fs.syncsToReturn = []store.BlueprintSync{
+		{ID: "bsr-3", BlueprintID: "blp-1", State: store.BlueprintSyncStateSuccess},
+		{ID: "bsr-2", BlueprintID: "blp-1", State: store.BlueprintSyncStateSuccess},
+		{ID: "bsr-1", BlueprintID: "blp-1", State: store.BlueprintSyncStateError},
+	}
+	svc := &Service{
+		Base:       &core.Base{Client: fakeClient(), Namespace: "default", Workspace: ws},
+		Blueprints: &pagingBlueprintStore{fakeBlueprintStore: fs},
+	}
+	ctx := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "oauth2"}), "tea-a")
+	cs := blueprintMCPSession(t, svc, ctx)
+
+	callRaw := func(t *testing.T, args map[string]any) (listBlueprintSyncsResult, map[string]any) {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprint_syncs", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("list_blueprint_syncs(%v): %v isErr=%v", args, err, res != nil && res.IsError)
+		}
+		b, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatalf("marshal structured content: %v", err)
+		}
+		var out listBlueprintSyncsResult
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode listBlueprintSyncsResult: %v", err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(b, &raw); err != nil {
+			t.Fatalf("decode raw map: %v", err)
+		}
+		return out, raw
+	}
+
+	wantIDs := []string{
+		ids.BlueprintSyncPublicID("bsr-3"),
+		ids.BlueprintSyncPublicID("bsr-2"),
+		ids.BlueprintSyncPublicID("bsr-1"),
+	}
+
+	// Default-paged call (no limit/cursor) still returns trailing cursor.
+	defPage, defRaw := callRaw(t, map[string]any{"id": "blp-1"})
+	if len(defPage.Syncs) != 3 || defPage.Cursor != wantIDs[2] || defRaw["cursor"] != wantIDs[2] {
+		t.Fatalf("default page = %+v (raw=%v), want 3 syncs and cursor %q", defPage, defRaw, wantIDs[2])
+	}
+
+	// Paged walk with limit=1 advances cleanly via returned cursor.
+	var seen []string
+	cursor := ""
+	for range wantIDs {
+		args := map[string]any{"id": "blp-1", "limit": 1}
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		page, raw := callRaw(t, args)
+		if len(page.Syncs) != 1 {
+			t.Fatalf("page(cursor=%q) count = %d, want 1", cursor, len(page.Syncs))
+		}
+		if page.Cursor == "" || page.Cursor != page.Syncs[0].ID || raw["cursor"] != page.Cursor {
+			t.Fatalf("page(cursor=%q) cursor = %q (raw=%v), want %q", cursor, page.Cursor, raw, page.Syncs[0].ID)
+		}
+		seen = append(seen, page.Syncs[0].ID)
+		cursor = page.Cursor
+	}
+	if !slices.Equal(seen, wantIDs) {
+		t.Fatalf("paged walk ids = %v, want %v", seen, wantIDs)
+	}
+
+	// Tail page after the last sync is empty and omits cursor.
+	tail, tailRaw := callRaw(t, map[string]any{"id": "blp-1", "limit": 1, "cursor": cursor})
+	if len(tail.Syncs) != 0 {
+		t.Fatalf("tail page = %+v, want empty", tail)
+	}
+	if _, hasCursor := tailRaw["cursor"]; hasCursor {
+		t.Fatalf("empty tail page unexpectedly included cursor: %v", tailRaw)
+	}
+
+	// Empty sync list omits cursor.
+	fs.syncsToReturn = nil
+	empty, emptyRaw := callRaw(t, map[string]any{"id": "blp-empty", "limit": 1})
+	if len(empty.Syncs) != 0 {
+		t.Fatalf("empty blueprint page = %+v, want empty", empty)
+	}
+	if _, hasCursor := emptyRaw["cursor"]; hasCursor {
+		t.Fatalf("empty blueprint page unexpectedly included cursor: %v", emptyRaw)
+	}
 }
 
 // --- GraphQL adapter ---

@@ -112,6 +112,7 @@ type linkEnvGroupArgs struct {
 
 type listEnvGroupsResult struct {
 	EnvGroups []renderEnvGroup `json:"envGroups"`
+	Cursor    string           `json:"cursor,omitempty"`
 }
 
 type okResult struct {
@@ -139,8 +140,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listEnvGroupsResult{}, err
 		}
-		page, err := s.renderEnvGroups(ctx, pageEnvGroups(groups, in.Cursor, limit, in.Cursor != "" || limitSet))
-		return nil, listEnvGroupsResult{EnvGroups: page}, err
+		requested := in.Cursor != "" || limitSet
+		page, err := s.renderEnvGroups(ctx, pageEnvGroups(groups, in.Cursor, limit, requested))
+		if err != nil {
+			return nil, listEnvGroupsResult{}, err
+		}
+		result := listEnvGroupsResult{EnvGroups: page}
+		if requested && len(page) > 0 {
+			result.Cursor = page[len(page)-1].ID
+		}
+		return nil, result, nil
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

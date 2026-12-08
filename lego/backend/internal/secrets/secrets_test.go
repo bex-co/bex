@@ -754,6 +754,27 @@ func TestMCP_SecretFiles(t *testing.T) {
 	}
 
 	// Seed three files, then exercise the same list/page/cursor contract as env vars.
+	toolsResp, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var secretFilesSchema map[string]any
+	for _, tool := range toolsResp.Tools {
+		if tool.Name == "list_secret_files" {
+			raw, _ := json.Marshal(tool.InputSchema)
+			_ = json.Unmarshal(raw, &secretFilesSchema)
+		}
+	}
+	props, _ := secretFilesSchema["properties"].(map[string]any)
+	cursorProp, _ := props["cursor"].(map[string]any)
+	if desc, _ := cursorProp["description"].(string); !strings.Contains(desc, "list_secret_files") || strings.Contains(desc, "list_env_vars") {
+		t.Fatalf("list_secret_files cursor description = %q, want reference to list_secret_files (not list_env_vars)", desc)
+	}
+	limitProp, _ := props["limit"].(map[string]any)
+	if desc, _ := limitProp["description"].(string); !strings.Contains(desc, "secret files") {
+		t.Fatalf("list_secret_files limit description = %q, want reference to secret files", desc)
+	}
+
 	var file SecretFileView
 	for _, name := range []string{"c.pem", "a.pem", "b.pem"} {
 		call("set_secret_file", map[string]any{"serviceId": "web", "name": name, "content": "x"}, &file)

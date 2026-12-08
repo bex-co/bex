@@ -793,12 +793,13 @@ func TestMCP_EnvGroupEditingRoundTrip(t *testing.T) {
 	call("create_env_group", map[string]any{"name": "third"}, nil)
 	var firstPage listEnvGroupsResult
 	call("list_env_groups", map[string]any{"limit": 2}, &firstPage)
-	if len(firstPage.EnvGroups) != 2 {
-		t.Fatalf("list_env_groups first page = %d groups, want 2", len(firstPage.EnvGroups))
+	if len(firstPage.EnvGroups) != 2 || firstPage.Cursor != firstPage.EnvGroups[1].ID {
+		t.Fatalf("list_env_groups first page = %+v, want 2 groups and trailing cursor", firstPage)
 	}
 	var secondPage listEnvGroupsResult
-	call("list_env_groups", map[string]any{"limit": 2, "cursor": firstPage.EnvGroups[1].ID}, &secondPage)
-	if len(secondPage.EnvGroups) != 1 || slices.ContainsFunc(firstPage.EnvGroups, func(g renderEnvGroup) bool { return g.ID == secondPage.EnvGroups[0].ID }) {
+	call("list_env_groups", map[string]any{"limit": 2, "cursor": firstPage.Cursor}, &secondPage)
+	if len(secondPage.EnvGroups) != 1 || secondPage.Cursor != secondPage.EnvGroups[0].ID ||
+		slices.ContainsFunc(firstPage.EnvGroups, func(g renderEnvGroup) bool { return g.ID == secondPage.EnvGroups[0].ID }) {
 		t.Fatalf("list_env_groups paging overlapped or lost a group: first=%+v second=%+v", firstPage, secondPage)
 	}
 	call("link_env_group", map[string]any{"id": group.ID, "serviceId": "web"}, nil)
@@ -806,6 +807,108 @@ func TestMCP_EnvGroupEditingRoundTrip(t *testing.T) {
 	call("delete_env_group_var", map[string]any{"id": group.ID, "key": "TOKEN"}, nil)
 	call("delete_env_group_secret_file", map[string]any{"id": group.ID, "name": "cert.pem"}, nil)
 	call("delete_env_group", map[string]any{"id": group.ID}, nil)
+}
+
+// TestMCPListEnvGroupsPaginationReturnsCursor verifies that paged
+// list_env_groups calls return a top-level cursor that fetches page 2 cleanly
+// with no overlaps or gaps, and omit cursor on unpaged or empty pages
+// (w34-routine/089).
+func TestMCPListEnvGroupsPaginationReturnsCursor(t *testing.T) {
+	ctx := testCtx()
+	svc := newService(newFakeStore())
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	callRaw := func(t *testing.T, args map[string]any) (listEnvGroupsResult, map[string]any) {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_env_groups", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("list_env_groups(%v): %v isErr=%v", args, err, res != nil && res.IsError)
+		}
+		b, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatalf("marshal structured content: %v", err)
+		}
+		var out listEnvGroupsResult
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("decode listEnvGroupsResult: %v", err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(b, &raw); err != nil {
+			t.Fatalf("decode raw map: %v", err)
+		}
+		return out, raw
+	}
+
+	// Empty workspace with limit=1 omits cursor.
+	empty, emptyRaw := callRaw(t, map[string]any{"limit": 1})
+	if len(empty.EnvGroups) != 0 {
+		t.Fatalf("empty workspace = %+v, want empty", empty)
+	}
+	if _, hasCursor := emptyRaw["cursor"]; hasCursor {
+		t.Fatalf("empty workspace unexpectedly included cursor: %v", emptyRaw)
+	}
+
+	wantIDs := make([]string, 0, 3)
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		g, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: name})
+		if err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+		wantIDs = append(wantIDs, g.ID)
+	}
+	slices.Sort(wantIDs)
+
+	// Unpaged call returns all items and omits cursor.
+	unpaged, unpagedRaw := callRaw(t, map[string]any{})
+	if len(unpaged.EnvGroups) != len(wantIDs) {
+		t.Fatalf("unpaged count = %d, want %d", len(unpaged.EnvGroups), len(wantIDs))
+	}
+	if _, hasCursor := unpagedRaw["cursor"]; hasCursor {
+		t.Fatalf("unpaged response unexpectedly included cursor: %v", unpagedRaw)
+	}
+
+	// Paged walk with limit=1 returns cursor on every non-empty page and omits it on the empty tail.
+	var seen []string
+	cursor := ""
+	for range len(wantIDs) {
+		args := map[string]any{"limit": 1}
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		page, raw := callRaw(t, args)
+		if len(page.EnvGroups) != 1 {
+			t.Fatalf("page(cursor=%q) count = %d, want 1", cursor, len(page.EnvGroups))
+		}
+		if page.Cursor == "" || page.Cursor != page.EnvGroups[0].ID {
+			t.Fatalf("page(cursor=%q) cursor = %q, want %q (raw=%v)", cursor, page.Cursor, page.EnvGroups[0].ID, raw)
+		}
+		if raw["cursor"] != page.Cursor {
+			t.Fatalf("raw cursor = %v, want %q", raw["cursor"], page.Cursor)
+		}
+		seen = append(seen, page.EnvGroups[0].ID)
+		cursor = page.Cursor
+	}
+	if !slices.Equal(seen, wantIDs) {
+		t.Fatalf("paged walk ids = %v, want %v", seen, wantIDs)
+	}
+
+	tail, tailRaw := callRaw(t, map[string]any{"limit": 1, "cursor": cursor})
+	if len(tail.EnvGroups) != 0 {
+		t.Fatalf("tail page = %+v, want empty", tail)
+	}
+	if _, hasCursor := tailRaw["cursor"]; hasCursor {
+		t.Fatalf("empty tail page unexpectedly included cursor: %v", tailRaw)
+	}
 }
 
 func TestGraphQL_EnvGroupsPagination(t *testing.T) {

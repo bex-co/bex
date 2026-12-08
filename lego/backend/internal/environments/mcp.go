@@ -74,6 +74,7 @@ type updateEnvironmentArgs struct {
 
 type environmentsResult struct {
 	Environments []EnvironmentView `json:"environments"`
+	Cursor       string            `json:"cursor,omitempty"`
 }
 
 // RegisterMCP adds the environment management tools to the shared MCP server.
@@ -97,8 +98,13 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, environmentsResult{}, err
 		}
-		paged := core.StablePage(es, ids.EnvironmentPublicID(in.Cursor), limit, in.Cursor != "" || limitSet, func(e EnvironmentView) string { return e.ID })
-		return nil, environmentsResult{Environments: paged}, nil
+		requested := in.Cursor != "" || limitSet
+		paged := core.StablePage(es, ids.EnvironmentPublicID(in.Cursor), limit, requested, func(e EnvironmentView) string { return e.ID })
+		result := environmentsResult{Environments: paged}
+		if requested && len(paged) > 0 {
+			result.Cursor = paged[len(paged)-1].ID
+		}
+		return nil, result, nil
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

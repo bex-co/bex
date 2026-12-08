@@ -42,6 +42,12 @@ type serviceEnvArgs struct {
 	Limit     *int   `json:"limit,omitempty" jsonschema:"maximum variables to return (1-100); omit for the complete list"`
 }
 
+type serviceSecretFilesArgs struct {
+	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
+	Cursor    string `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the previous list_secret_files result); omit for the first page"`
+	Limit     *int   `json:"limit,omitempty" jsonschema:"maximum secret files to return (1-100); omit for the complete list"`
+}
+
 type envVarKeyArgs struct {
 	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name)"`
 	Key       string `json:"key" jsonschema:"the environment variable name"`
@@ -341,10 +347,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_secret_files",
 		Title:       "List secret files",
 		Description: "List a service's secret files (names only), sorted by name. Files are mounted read-only at /etc/secrets/<name>.",
-		InputSchema: mcputil.InputSchema[serviceEnvArgs](
+		InputSchema: mcputil.InputSchema[serviceSecretFilesArgs](
 			mcputil.NonNullProps("limit"),
 		),
-	}, mcputil.Scoped(s.envScope, func(in serviceEnvArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceEnvArgs) (*mcp.CallToolResult, secretFilesResult, error) {
+	}, mcputil.Scoped(s.envScope, func(in serviceSecretFilesArgs) string { return in.ServiceID }, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceSecretFilesArgs) (*mcp.CallToolResult, secretFilesResult, error) {
 		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
 		if err != nil {
 			return nil, secretFilesResult{}, err

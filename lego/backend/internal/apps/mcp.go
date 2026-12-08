@@ -603,9 +603,10 @@ type listBlueprintSyncsArgs struct {
 	Limit  *int   `json:"limit,omitempty" jsonschema:"max runs to return (1–100, default 20)"`
 }
 
-// listBlueprintSyncsResult wraps the array.
+// listBlueprintSyncsResult wraps the array and trailing page cursor.
 type listBlueprintSyncsResult struct {
-	Syncs []BlueprintSyncView `json:"syncs"`
+	Syncs  []BlueprintSyncView `json:"syncs"`
+	Cursor string              `json:"cursor,omitempty"`
 }
 
 // disconnectedBlueprintResult is disconnect_blueprint's output.
@@ -1389,7 +1390,14 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 			return nil, listBlueprintSyncsResult{}, err
 		}
 		syncs, err := s.ListBlueprintSyncs(ctx, in.ID, core.NamedWorkspace(ctx), in.Cursor, limit)
-		return nil, listBlueprintSyncsResult{Syncs: syncs}, err
+		if err != nil {
+			return nil, listBlueprintSyncsResult{}, err
+		}
+		result := listBlueprintSyncsResult{Syncs: syncs}
+		if len(syncs) > 0 {
+			result.Cursor = syncs[len(syncs)-1].ID
+		}
+		return nil, result, nil
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
