@@ -326,6 +326,111 @@ describe("the Move Services modal", () => {
     await choose(user, "api");
     expect(await screen.findByText("No available services")).toBeVisible();
   });
+
+  it("renders the open list in-flow above the footer and submits on the first click without blur-jump", async () => {
+    const user = setupUser();
+    await renderProject();
+    await open(user);
+    await choose(user, "site");
+
+    // Choosing a service keeps the list open inside the dialog's form, ahead
+    // of the footer buttons, never in a floating Radix Popover over them.
+    expect(search()).toHaveAttribute("aria-expanded", "true");
+    const listbox = within(modal()).getByRole("listbox", { name: "Services" });
+    expect(listbox.closest("fieldset")).not.toBeNull();
+    expect(
+      document.querySelector("[data-radix-popper-content-wrapper]"),
+    ).toBeNull();
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
+    expect(
+      listbox.compareDocumentPosition(submit()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+
+    // Pressing Move service must not collapse the in-flow list on mousedown /
+    // input blur before mouseup (the blur-jump trap).
+    fireEvent.mouseDown(submit());
+    act(() => {
+      submit().focus();
+    });
+    expect(search()).toHaveAttribute("aria-expanded", "true");
+    expect(within(modal()).getByRole("listbox")).toBeInTheDocument();
+
+    // Completing the first click submits directly with no prior Escape.
+    fireEvent.mouseUp(submit());
+    fireEvent.click(submit());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(rows("staging")).toEqual(["api", "site"]);
+  });
+
+  it("closes on the first Cancel click while the list is open, and closes on the second Escape", async () => {
+    const user = setupUser();
+    await renderProject();
+    await open(user);
+    await choose(user, "site");
+    expect(search()).toHaveAttribute("aria-expanded", "true");
+
+    const cancel = within(modal()).getByRole("button", { name: "Cancel" });
+    fireEvent.mouseDown(cancel);
+    act(() => {
+      cancel.focus();
+    });
+    expect(search()).toHaveAttribute("aria-expanded", "true");
+    fireEvent.mouseUp(cancel);
+    fireEvent.click(cancel);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(server.writes()).toEqual([]);
+
+    // Reopen: first Escape closes only the list (clearing the query), second
+    // Escape closes the modal.
+    await open(user);
+    await user.type(search(), "site");
+    expect(search()).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(search()).toHaveAttribute("aria-expanded", "false"),
+    );
+    expect(search()).toHaveValue("");
+    expect(modal()).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("closes the list when clicking the dialog header or submitting a refused move", async () => {
+    const user = setupUser();
+    server.environments.production.protectedStatus = "protected";
+    await renderProject();
+    await open(user);
+    await choose(user, "web");
+    expect(search()).toHaveAttribute("aria-expanded", "true");
+
+    // Clicking inert dialog chrome dismisses the list without closing the modal.
+    await user.click(
+      within(modal()).getByRole("heading", { name: "Move Services" }),
+    );
+    expect(search()).toHaveAttribute("aria-expanded", "false");
+    expect(modal()).toBeInTheDocument();
+
+    // Reopen, trigger a refused move directly while open: submit closes the
+    // list so the refusal alert and footer stay immediately visible.
+    await user.click(search());
+    expect(search()).toHaveAttribute("aria-expanded", "true");
+    server.intercept = (_op, vars) =>
+      (vars.serviceIds as string[] | undefined)?.includes("web")
+        ? { error: codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED") }
+        : undefined;
+    await user.click(submit());
+    await within(modal()).findByRole("alert");
+    expect(search()).toHaveAttribute("aria-expanded", "false");
+    expect(within(modal()).queryByRole("listbox")).not.toBeInTheDocument();
+  });
 });
 
 describe("moving", () => {

@@ -9,11 +9,6 @@ import {
   type RefObject,
 } from "react";
 import { FolderKanban, FolderMinus } from "lucide-react";
-import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-} from "@/common/components/ui/popover";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
   Tooltip,
@@ -54,6 +49,8 @@ function whereFrom({ environment, project }: MoveCandidate, t: Translate) {
 export function MoveServicesSelect({
   labelId,
   searchRef,
+  open,
+  onOpenChange,
   candidates,
   selected,
   refused,
@@ -63,6 +60,8 @@ export function MoveServicesSelect({
 }: {
   labelId: string;
   searchRef: RefObject<HTMLInputElement | null>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   candidates: readonly MoveCandidate[];
   selected: readonly MoveCandidate[];
   /** The keys of the chosen resources whose move was refused. */
@@ -73,14 +72,18 @@ export function MoveServicesSelect({
 }) {
   const { t, i18n } = useTranslations();
   const id = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const controlRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState(0);
   // The tint alone is too faint to show where the keys are, so they draw the
   // focus ring as well; under the pointer a ring would follow the mouse.
   const [byPointer, setByPointer] = useState(false);
+
+  // Closing the list externally (Escape or form submit) clears the visible
+  // query immediately without an effect-driven state sync.
+  const activeQuery = open ? query : "";
 
   const groups = useMemo(() => {
     // Nothing can be chosen, with Enter either, before the list shows it.
@@ -88,11 +91,12 @@ export function MoveServicesSelect({
     const chosen = new Set(selected.map(({ key }) => key));
     return groupMoveCandidates(
       candidates.filter(
-        ({ key, row }) => !chosen.has(key) && matchesMoveSearch(row, query),
+        ({ key, row }) =>
+          !chosen.has(key) && matchesMoveSearch(row, activeQuery),
       ),
       i18n.language,
     );
-  }, [candidates, selected, query, loading, i18n.language]);
+  }, [candidates, selected, activeQuery, loading, i18n.language]);
   const options = groups.flatMap((group) => group.candidates);
   const active = options[Math.min(highlighted, options.length - 1)];
   const optionId = (candidate: MoveCandidate) => `${id}-${candidate.key}`;
@@ -101,21 +105,40 @@ export function MoveServicesSelect({
     if (open) activeRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [open, active?.key]);
 
+  // Dismiss on a completed click outside the select (bubble phase) rather than
+  // on input blur/mousedown, so clicking Cancel or Move service while the
+  // in-flow list is open never shifts the dialog footer before mouseup.
+  useEffect(() => {
+    if (!open) return;
+    function onDocumentClick(event: MouseEvent) {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        target.isConnected &&
+        !rootRef.current?.contains(target)
+      ) {
+        onOpenChange(false);
+      }
+    }
+    document.addEventListener("click", onDocumentClick);
+    return () => document.removeEventListener("click", onDocumentClick);
+  }, [open, onOpenChange]);
+
   function show(next: boolean) {
-    setOpen(next);
+    setQuery("");
     setHighlighted(0);
-    if (!next) setQuery("");
+    onOpenChange(next);
   }
 
   function search(text: string) {
     setQuery(text);
     setHighlighted(0);
-    setOpen(true);
+    onOpenChange(true);
   }
 
   function choose(candidate: MoveCandidate) {
     onChange([...selected, candidate]);
-    if (query) search("");
+    if (activeQuery) search("");
   }
 
   function remove(candidate: MoveCandidate) {
@@ -146,105 +169,108 @@ export function MoveServicesSelect({
         if (active) choose(active);
         break;
       case "Backspace":
-        if (query === "" && selected.length > 0) {
+        if (activeQuery === "" && selected.length > 0) {
           onChange(selected.slice(0, -1));
+        }
+        break;
+      case "Tab":
+        if (open && (!event.shiftKey || selected.length === 0)) {
+          show(false);
         }
         break;
     }
   }
 
   return (
-    <Popover open={open} onOpenChange={show}>
-      <PopoverAnchor asChild>
-        <div
-          ref={controlRef}
-          role="presentation"
-          className="flex min-h-12 w-full cursor-text flex-wrap items-center gap-1 rounded-md border border-muted-foreground/70 bg-transparent px-2 py-1.5 text-sm shadow-xs focus-within:border-ring focus-within:ring-2 focus-within:ring-ring dark:bg-input/30"
-          onMouseDown={(event) => {
-            // Anywhere on the field that is not a control focuses the search.
-            if (event.target !== event.currentTarget) return;
-            event.preventDefault();
-            searchRef.current?.focus();
-            show(true);
-          }}
-        >
-          {selected.map((candidate) => {
-            const Icon = resourceIcon(candidate.row);
-            return (
-              <Tooltip key={candidate.key}>
-                <TooltipTrigger asChild>
-                  <span className="inline-flex max-w-full min-w-0">
-                    <RemovableChip
-                      icon={<Icon aria-hidden />}
-                      className={cn(
-                        "py-1",
-                        refused.has(candidate.key) && "border-destructive",
-                      )}
-                      removeLabel={t("environments.moveServicesRemove", {
-                        name: candidate.row.name,
-                      })}
-                      onRemove={() => remove(candidate)}
-                    >
-                      {candidate.row.name}
-                    </RemovableChip>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-64 break-words">
-                  {whereFrom(candidate, t)}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-          <input
-            ref={searchRef}
-            value={query}
-            placeholder={
-              selected.length === 0
-                ? t("environments.moveServicesSearch")
-                : undefined
-            }
-            autoComplete="off"
-            role="combobox"
-            aria-labelledby={labelId}
-            aria-autocomplete="list"
-            aria-expanded={open}
-            aria-controls={`${id}-list`}
-            aria-activedescendant={
-              open && active ? optionId(active) : undefined
-            }
-            aria-invalid={selected.some(({ key }) => refused.has(key))}
-            aria-describedby={describedBy}
-            className="min-w-24 flex-1 bg-transparent px-1 py-0.5 text-base outline-none placeholder:text-muted-foreground md:text-sm"
-            onChange={(event) => search(event.target.value)}
-            onClick={() => setOpen(true)}
-            onBlur={() => show(false)}
-            onKeyDown={onKeyDown}
-          />
-        </div>
-      </PopoverAnchor>
-      <PopoverContent
-        aria-labelledby={labelId}
-        align="start"
-        className="w-(--radix-popover-trigger-width) overflow-hidden p-0"
-        onOpenAutoFocus={(event) => event.preventDefault()}
-        // The search keeps the focus, whose loss closes the list.
-        onMouseDown={(event) => event.preventDefault()}
-        onInteractOutside={(event) => {
-          if (controlRef.current?.contains(event.target as Node)) {
-            event.preventDefault();
+    <div ref={rootRef} className="grid min-w-0 gap-1.5">
+      <div
+        ref={controlRef}
+        role="presentation"
+        className="flex min-h-12 w-full cursor-text flex-wrap items-center gap-1 rounded-md border border-muted-foreground/70 bg-transparent px-2 py-1.5 text-sm shadow-xs focus-within:border-ring focus-within:ring-2 focus-within:ring-ring dark:bg-input/30"
+        onMouseDown={(event) => {
+          // Anywhere on the field that is not a control focuses the search.
+          if (
+            event.target !== event.currentTarget ||
+            searchRef.current?.disabled
+          ) {
+            return;
           }
+          event.preventDefault();
+          searchRef.current?.focus();
+          if (!open) show(true);
         }}
       >
-        {/* The list is the only scroller: it stops at the space Radix
-            reports, less the border, when that is under 300px. */}
-        <div className="max-h-[min(300px,calc(var(--radix-popover-content-available-height)-2px))] overflow-y-auto p-1">
+        {selected.map((candidate) => {
+          const Icon = resourceIcon(candidate.row);
+          return (
+            <Tooltip key={candidate.key}>
+              <TooltipTrigger asChild>
+                <span className="inline-flex max-w-full min-w-0">
+                  <RemovableChip
+                    icon={<Icon aria-hidden />}
+                    className={cn(
+                      "py-1",
+                      refused.has(candidate.key) && "border-destructive",
+                    )}
+                    removeLabel={t("environments.moveServicesRemove", {
+                      name: candidate.row.name,
+                    })}
+                    onRemove={() => remove(candidate)}
+                  >
+                    {candidate.row.name}
+                  </RemovableChip>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-64 break-words">
+                {whereFrom(candidate, t)}
+              </TooltipContent>
+            </Tooltip>
+          );
+        })}
+        <input
+          ref={searchRef}
+          value={activeQuery}
+          placeholder={
+            selected.length === 0
+              ? t("environments.moveServicesSearch")
+              : undefined
+          }
+          autoComplete="off"
+          role="combobox"
+          aria-labelledby={labelId}
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls={`${id}-list`}
+          aria-activedescendant={open && active ? optionId(active) : undefined}
+          aria-invalid={selected.some(({ key }) => refused.has(key))}
+          aria-describedby={describedBy}
+          className="min-w-24 flex-1 bg-transparent px-1 py-0.5 text-base outline-none placeholder:text-muted-foreground md:text-sm"
+          onChange={(event) => search(event.target.value)}
+          onClick={() => {
+            if (!open) show(true);
+          }}
+          onKeyDown={onKeyDown}
+        />
+      </div>
+      {open ? (
+        /* In-flow so the dialog footer stays visibly below the open list and
+           never occluded, capped to fit both desktop and mobile viewports. */
+        <div
+          role="presentation"
+          className="bg-popover text-popover-foreground max-h-[min(300px,40dvh)] w-full min-w-0 overflow-y-auto rounded-md border p-1 shadow-md"
+          // Keep focus on the search input while choosing options.
+          onMouseDown={(event) => event.preventDefault()}
+        >
           {loading ? (
             <LoadingOptions label={t("environments.resourcesLoading")} />
           ) : options.length === 0 ? (
-            <p role="status" className="px-2 py-4 text-center text-sm">
-              {query === "" || candidates.length === 0
+            <p
+              role="status"
+              className="px-2 py-4 text-center text-sm break-words"
+            >
+              {activeQuery === "" || candidates.length === 0
                 ? t("environments.moveServicesNone")
-                : t("environments.moveServicesNoMatch", { query })}
+                : t("environments.moveServicesNoMatch", { query: activeQuery })}
             </p>
           ) : null}
           <div
@@ -284,7 +310,7 @@ export function MoveServicesSelect({
                       tabIndex={-1}
                       title={candidate.row.name}
                       className={cn(
-                        "flex w-full cursor-pointer items-center gap-3 rounded-sm px-2 py-2.5 text-left text-sm [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
+                        "flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-sm px-2 py-2.5 text-left text-sm [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
                         isActive && "bg-accent text-accent-foreground",
                         isActive &&
                           !byPointer &&
@@ -312,8 +338,8 @@ export function MoveServicesSelect({
             ))}
           </div>
         </div>
-      </PopoverContent>
-    </Popover>
+      ) : null}
+    </div>
   );
 }
 

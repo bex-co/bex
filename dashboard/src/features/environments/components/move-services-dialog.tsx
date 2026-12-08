@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -81,18 +82,30 @@ export function MoveServicesDialog({
 }: MoveServicesDialogProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const [moving, setMoving] = useState<readonly MoveCandidate[] | null>(null);
+  const [listOpen, setListOpen] = useState(false);
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         // Closing mid-move would lose the reasons of what is refused.
-        if (moving === null) onOpenChange(next);
+        if (moving === null) {
+          if (!next) setListOpen(false);
+          onOpenChange(next);
+        }
       }}
     >
       <DialogContent
         // One column no wider than the modal, so a long name truncates in it.
         className="grid-cols-[minmax(0,1fr)] sm:max-w-xl"
         onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          // First Escape closes only the open Services list; a second closes
+          // the modal (Render parity, w1/m685).
+          if (listOpen) {
+            event.preventDefault();
+            setListOpen(false);
+          }
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           searchRef.current?.focus();
@@ -104,7 +117,12 @@ export function MoveServicesDialog({
           searchRef={searchRef}
           moving={moving}
           setMoving={setMoving}
-          onClose={() => onOpenChange(false)}
+          listOpen={listOpen}
+          setListOpen={setListOpen}
+          onClose={() => {
+            setListOpen(false);
+            onOpenChange(false);
+          }}
         />
       </DialogContent>
     </Dialog>
@@ -122,14 +140,19 @@ function MoveServicesForm({
   searchRef,
   moving,
   setMoving,
+  listOpen,
+  setListOpen,
   onClose,
 }: Omit<MoveServicesDialogProps, "open" | "onOpenChange"> & {
   searchRef: RefObject<HTMLInputElement | null>;
   /** The resources being moved, or null. */
   moving: readonly MoveCandidate[] | null;
   setMoving: (moving: readonly MoveCandidate[] | null) => void;
+  listOpen: boolean;
+  setListOpen: (open: boolean) => void;
   onClose: () => void;
 }) {
+  useEffect(() => () => setListOpen(false), [setListOpen]);
   const { t } = useTranslations();
   const labelId = useId();
   const errorId = useId();
@@ -178,6 +201,7 @@ function MoveServicesForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (moving || chosen.length === 0) return;
+    setListOpen(false);
     setMoving(chosen);
     setFailure(null);
     setRefused(new Map());
@@ -250,6 +274,8 @@ function MoveServicesForm({
         <MoveServicesSelect
           labelId={labelId}
           searchRef={searchRef}
+          open={listOpen}
+          onOpenChange={setListOpen}
           candidates={candidates}
           selected={selected}
           refused={refusedKeys}
