@@ -2235,24 +2235,22 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		"setAutoscaling": &graphql.Field{
 			Type: autoscalingGQLType,
 			Args: graphql.FieldConfigArgument{
-				"id":                  gqlutil.ReqArg(graphql.String),
-				"minInstances":        gqlutil.ReqArg(graphql.Int),
-				"maxInstances":        gqlutil.ReqArg(graphql.Int),
-				"targetCPUPercent":    gqlutil.Arg(graphql.Int),
-				"targetMemoryPercent": gqlutil.Arg(graphql.Int),
+				"id":                    gqlutil.ReqArg(graphql.String),
+				"minInstances":          gqlutil.ReqArg(graphql.Int),
+				"maxInstances":          gqlutil.ReqArg(graphql.Int),
+				"targetCPUPercent":      gqlutil.Arg(graphql.Int),
+				"targetMemoryPercent":   gqlutil.Arg(graphql.Int),
+				"disabledCPUPercent":    gqlutil.Arg(graphql.Int),
+				"disabledMemoryPercent": gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				req := SetAutoscalingRequest{
-					MinInstances: int32(p.Args["minInstances"].(int)),
-					MaxInstances: int32(p.Args["maxInstances"].(int)),
-				}
-				if v, ok := p.Args["targetCPUPercent"].(int); ok {
-					i := int32(v)
-					req.TargetCPUPercent = &i
-				}
-				if v, ok := p.Args["targetMemoryPercent"].(int); ok {
-					i := int32(v)
-					req.TargetMemoryPercent = &i
+					MinInstances:          int32(p.Args["minInstances"].(int)),
+					MaxInstances:          int32(p.Args["maxInstances"].(int)),
+					TargetCPUPercent:      gqlInt32Ptr(p.Args, "targetCPUPercent"),
+					TargetMemoryPercent:   gqlInt32Ptr(p.Args, "targetMemoryPercent"),
+					DisabledCPUPercent:    gqlInt32Ptr(p.Args, "disabledCPUPercent"),
+					DisabledMemoryPercent: gqlInt32Ptr(p.Args, "disabledMemoryPercent"),
 				}
 				return s.SetAutoscaling(p.Context, p.Args["id"].(string), req)
 			},

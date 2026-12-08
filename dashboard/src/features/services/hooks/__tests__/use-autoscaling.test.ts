@@ -4,7 +4,9 @@ import {
   AutoscalingConfigDocument,
   DisableAutoscalingDocument,
   MetricsDocument,
+  ServerDocument,
   SetAutoscalingDocument,
+  type AutoscalingConfigQuery,
 } from "@/graphql/definitions";
 
 const mockUseQuery = vi.fn();
@@ -66,6 +68,7 @@ describe("useAutoscaling target metric refresh (w6/232)", () => {
       expect.objectContaining({
         refetchQueries: [
           { query: AutoscalingConfigDocument, variables: { id: "srv-web" } },
+          { query: ServerDocument, variables: { id: "srv-web" } },
         ],
       }),
     );
@@ -89,7 +92,7 @@ describe("useAutoscaling target metric refresh (w6/232)", () => {
   });
 
   it("refetches target metrics after disabling autoscaling so target lines clear", async () => {
-    setupMutations();
+    const { disableMutate } = setupMutations();
     const { result } = renderHook(() => useAutoscaling("srv-web"));
 
     await act(async () => {
@@ -100,5 +103,73 @@ describe("useAutoscaling target metric refresh (w6/232)", () => {
     expect(mockRefetchQueries.mock.calls[0][0].include).toEqual([
       MetricsDocument,
     ]);
+    expect(disableMutate).toHaveBeenCalledWith({
+      variables: { id: "srv-web" },
+      refetchQueries: [
+        { query: AutoscalingConfigDocument, variables: { id: "srv-web" } },
+        { query: ServerDocument, variables: { id: "srv-web" } },
+      ],
+    });
   });
+});
+
+it("loads and forwards saved disabled target percentages", async () => {
+  const { setMutate } = setupMutations();
+  mockUseQuery.mockReturnValue({
+    data: { autoscalingConfig: { enabled: true, disabledMemoryPercent: 75 } },
+    loading: false,
+  });
+  const { result } = renderHook(() => useAutoscaling("srv-web"));
+  expect(result.current.disabledMemoryPercent).toBe(75);
+  expect(result.current.disabledCPUPercent).toBeNull();
+  await act(async () => {
+    await result.current.save({
+      minInstances: 1,
+      maxInstances: 3,
+      targetMemoryPercent: 75,
+      disabledCPUPercent: 80,
+    });
+  });
+  expect(setMutate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      variables: expect.objectContaining({
+        targetMemoryPercent: 75,
+        disabledCPUPercent: 80,
+      }),
+    }),
+  );
+});
+
+it("uses the polled service policy in place of an independently cached config", () => {
+  setupMutations();
+  const observedConfig: NonNullable<AutoscalingConfigQuery["autoscalingConfig"]> = {
+    __typename: "Autoscaling",
+    enabled: true,
+    minInstances: 1,
+    maxInstances: 3,
+    targetCPUPercent: 70,
+    targetMemoryPercent: null,
+    disabledCPUPercent: null,
+    disabledMemoryPercent: 80,
+    metricsUnavailable: false,
+  };
+  mockUseQuery.mockReturnValue({
+    data: { autoscalingConfig: { ...observedConfig, enabled: false } },
+    loading: false,
+  });
+  const { result, rerender } = renderHook(
+    (cfg: AutoscalingConfigQuery["autoscalingConfig"]) =>
+      useAutoscaling("srv-web", { observedConfig: cfg }),
+    { initialProps: observedConfig },
+  );
+  expect(mockUseQuery).toHaveBeenLastCalledWith(AutoscalingConfigDocument, {
+    variables: { id: "srv-web" },
+    skip: true,
+  });
+  expect(result.current.enabled).toBe(true);
+  expect(result.current.disabledMemoryPercent).toBe(80);
+
+  rerender({ ...observedConfig, enabled: false, disabledMemoryPercent: 75 });
+  expect(result.current.enabled).toBe(false);
+  expect(result.current.disabledMemoryPercent).toBe(75);
 });

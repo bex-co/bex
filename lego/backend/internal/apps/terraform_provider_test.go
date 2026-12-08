@@ -18,10 +18,13 @@ package apps
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -303,8 +306,8 @@ func TestDisabledAutoscalingCriterionKeepsItsPercentage(t *testing.T) {
 		t.Errorf("MCP get_autoscaling = %+v, want disabledMemoryPercent 70", mcpView)
 	}
 
-	// GraphQL and MCP cannot name the kept percentage, so their writes keep
-	// it; Render's body names it, so 0 clears it.
+	// Older callers that omit the kept percentage preserve it. Render's
+	// body can explicitly clear it by sending 0.
 	gqlDo(t, gqlSchema(t, svc), `mutation { setAutoscaling(id: "`+id+`", minInstances: 1, maxInstances: 2, targetCPUPercent: 50) { enabled } }`)
 	res = callMCPTool(t, svc, "update_service", map[string]any{"serviceId": id,
 		"autoscaling": map[string]any{"minInstances": 1, "maxInstances": 3, "targetCPUPercent": 55}})
@@ -321,6 +324,73 @@ func TestDisabledAutoscalingCriterionKeepsItsPercentage(t *testing.T) {
 	if as := getApp(t, cl, name).Spec.Autoscaling; as.DisabledMemoryPercent != nil {
 		t.Errorf("spec.autoscaling.disabledMemoryPercent = %v after a PUT of 0, want unset", *as.DisabledMemoryPercent)
 	}
+}
+
+func TestAutoscalingDisabledPercentagesAcrossWriteSurfaces(t *testing.T) {
+	app := paidWebApp("web")
+	app.Spec.Autoscaling = &appv1alpha1.AutoscalingSpec{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 3, TargetCPUPercent: int32p(75), TargetMemoryPercent: int32p(80),
+	}
+	svc, _ := newService(nil, app)
+	schema := gqlSchema(t, svc)
+	set := func(fields string) string {
+		return `mutation { setAutoscaling(id:"web", minInstances:1, maxInstances:3, ` + fields + `) { targetCPUPercent disabledCPUPercent targetMemoryPercent disabledMemoryPercent } }`
+	}
+	update := func(fields map[string]any) map[string]any {
+		fields["minInstances"], fields["maxInstances"] = 1, 3
+		return map[string]any{"serviceId": "web", "autoscaling": fields}
+	}
+	checkREST := func(cpu, memory renderAutoscalingCriterion) {
+		t.Helper()
+		response := strictRequest(t, svc, http.MethodGet, "/v1/services/web/autoscaling", "")
+		var got renderAutoscalingConfig
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &got) != nil ||
+			got.Criteria.CPU != cpu || got.Criteria.Memory != memory {
+			t.Fatalf("REST read: %d %s, want cpu=%+v memory=%+v", response.Code, response.Body, cpu, memory)
+		}
+	}
+
+	data := gqlDo(t, schema, set(`disabledCPUPercent:75, targetMemoryPercent:80`))
+	view := data["setAutoscaling"].(map[string]any)
+	if view["targetCPUPercent"] != nil || view["disabledCPUPercent"] != 75 {
+		t.Fatalf("GraphQL save lost the disabled CPU setting: %+v", view)
+	}
+	checkREST(renderAutoscalingCriterion{Percentage: 75}, renderAutoscalingCriterion{Enabled: true, Percentage: 80})
+
+	res := callMCPTool(t, svc, "update_service", update(map[string]any{"targetCPUPercent": 75, "disabledMemoryPercent": 80}))
+	if res.IsError {
+		t.Fatalf("MCP save: %s", mcpResultText(res))
+	}
+	checkREST(renderAutoscalingCriterion{Enabled: true, Percentage: 75}, renderAutoscalingCriterion{Percentage: 80})
+	data = gqlDo(t, schema, `{ autoscalingConfig(id:"web") { targetMemoryPercent disabledMemoryPercent disabledCPUPercent } }`)
+	view = data["autoscalingConfig"].(map[string]any)
+	if view["targetMemoryPercent"] != nil || view["disabledMemoryPercent"] != 80 || view["disabledCPUPercent"] != nil {
+		t.Fatalf("GraphQL read of the MCP save: %+v", view)
+	}
+
+	for _, tc := range []struct {
+		field, active, criterion string
+		invalid                  int
+	}{
+		{"disabledCPUPercent", "targetMemoryPercent", "cpu", 91},
+		{"disabledMemoryPercent", "targetCPUPercent", "memory", -1},
+	} {
+		want := "criteria." + tc.criterion + ".percentage must be 0–90"
+		res := graphql.Do(graphql.Params{
+			Context: t.Context(), Schema: schema,
+			RequestString: set(fmt.Sprintf("%s:%d,%s:75", tc.field, tc.invalid, tc.active)),
+		})
+		if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, want) {
+			t.Fatalf("GraphQL validation: %+v, want %q", res.Errors, want)
+		}
+		mcp := callMCPTool(t, svc, "update_service", update(map[string]any{tc.field: tc.invalid, tc.active: 75}))
+		if !mcp.IsError || !strings.Contains(mcpResultText(mcp), want) {
+			t.Fatalf("MCP validation: %s, want %q", mcpResultText(mcp), want)
+		}
+	}
+
+	gqlDo(t, schema, set(`targetCPUPercent:75, disabledCPUPercent:91, disabledMemoryPercent:0`))
+	checkREST(renderAutoscalingCriterion{Enabled: true, Percentage: 75}, renderAutoscalingCriterion{})
 }
 
 // TestDisabledAutoscalingPercentageRules pins the rest of w9/111: a kept

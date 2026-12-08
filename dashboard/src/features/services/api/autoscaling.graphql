@@ -1,14 +1,18 @@
-# autoscalingConfig fetches the current autoscaling configuration for a service,
-# backing the Scaling tab's read path (backend/internal/apps/graphql.go).
+fragment AutoscalingFields on Autoscaling {
+  enabled
+  minInstances
+  maxInstances
+  targetCPUPercent
+  targetMemoryPercent
+  disabledCPUPercent
+  disabledMemoryPercent
+}
+
 # metricsUnavailable is true while autoscaling is on but paused because the
 # service's utilization cannot be read (w4/m364).
 query AutoscalingConfig($id: String!) {
   autoscalingConfig(id: $id) {
-    enabled
-    minInstances
-    maxInstances
-    targetCPUPercent
-    targetMemoryPercent
+    ...AutoscalingFields
     metricsUnavailable
   }
 }
@@ -20,6 +24,8 @@ mutation SetAutoscaling(
   $maxInstances: Int!
   $targetCPUPercent: Int
   $targetMemoryPercent: Int
+  $disabledCPUPercent: Int
+  $disabledMemoryPercent: Int
 ) {
   setAutoscaling(
     id: $id
@@ -27,12 +33,10 @@ mutation SetAutoscaling(
     maxInstances: $maxInstances
     targetCPUPercent: $targetCPUPercent
     targetMemoryPercent: $targetMemoryPercent
+    disabledCPUPercent: $disabledCPUPercent
+    disabledMemoryPercent: $disabledMemoryPercent
   ) {
-    enabled
-    minInstances
-    maxInstances
-    targetCPUPercent
-    targetMemoryPercent
+    ...AutoscalingFields
   }
 }
 

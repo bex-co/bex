@@ -1,11 +1,15 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
-import { ServerDocument } from "@/graphql/definitions";
+import { ServerDocument, type ServerQuery } from "@/graphql/definitions";
 import { skipPollWhenHidden, useConvergingPoll } from "@/common/lib/polling";
 import {
+  deriveStatus,
+  hasServed,
   isConvergingPhase,
   toServiceView,
 } from "@/features/services/lib/status";
+import { supportsScaling } from "@/features/services/lib/service-type";
+import { scalingPlanState } from "@/features/services/lib/autoscaling-lock";
 import type { ServiceView } from "@/features/services/types";
 
 export interface UseServerOptions {
@@ -18,6 +22,8 @@ export interface UseServerOptions {
    * the sidebar, breadcrumbs, and tab pages all read the same cached document.
    */
   poll?: boolean;
+  /** Use the existing fast cadence for a manual scale on Compute. */
+  trackScaling?: boolean;
 }
 
 export interface UseServerResult {
@@ -33,6 +39,7 @@ export interface UseServerResult {
   refetch: () => Promise<ServiceView[]>;
   /** The owning workspace id, or null until the service loads (w6/091). */
   ownerId?: string | null;
+  autoscaling?: NonNullable<ServerQuery["server"]>["autoscaling"];
 }
 
 /**
@@ -46,7 +53,7 @@ export interface UseServerResult {
  */
 export function useServer(
   id: string,
-  { poll = true }: UseServerOptions = {},
+  { poll = true, trackScaling = false }: UseServerOptions = {},
 ): UseServerResult {
   const { data, loading, error, refetch, startPolling, stopPolling } = useQuery(
     ServerDocument,
@@ -63,6 +70,22 @@ export function useServer(
     [data],
   );
 
+  // Autoscaling can legitimately run a different count from the saved manual
+  // count. It stays on the baseline poll, which also serves the header.
+  const manualScalePending = Boolean(
+    trackScaling &&
+      service &&
+      supportsScaling(service) &&
+      !service.hasDisk &&
+      deriveStatus(service).key === "running" &&
+      hasServed(service) &&
+      scalingPlanState(service.plan, service.runningPlan).canScale &&
+      !data?.server?.autoscaling?.enabled &&
+      service.runningInstances != null &&
+      service.replicas != null &&
+      service.runningInstances !== service.replicas,
+  );
+
   // Not yet loaded counts as converging, matching useDatabase: an App whose
   // first read is still in flight is exactly the one whose phase is about to
   // move.
@@ -71,6 +94,7 @@ export function useServer(
     stopPolling,
     service ? isConvergingPhase(service) : true,
     poll,
+    manualScalePending ? `${id}:${service?.replicas}` : undefined,
   );
 
   const refetchViews = useCallback(async () => {
@@ -84,5 +108,6 @@ export function useServer(
     error,
     refetch: refetchViews,
     ownerId: data?.server?.ownerId ?? null,
+    autoscaling: data?.server?.autoscaling,
   };
 }

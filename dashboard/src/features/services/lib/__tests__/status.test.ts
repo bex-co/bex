@@ -132,6 +132,7 @@ function server(overrides: Partial<ServerNode> = {}): ServerNode {
     phase: "Running",
     replicas: 1,
     runningInstances: null,
+    autoscaling: null,
     revision: null,
     plan: null,
     runningPlan: null,

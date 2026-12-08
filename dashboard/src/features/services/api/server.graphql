@@ -67,6 +67,10 @@ query Server($id: String!) {
     # services (autoscaled count included; 0 when suspended/sleeping/unserved;
     # null for static_site/cron_job). Distinct from manual `replicas` (w10/m802).
     runningInstances
+    autoscaling {
+      ...AutoscalingFields
+      metricsUnavailable
+    }
     revision
     plan
     # runningPlan is Render's plan spelling for the tier the instances currently

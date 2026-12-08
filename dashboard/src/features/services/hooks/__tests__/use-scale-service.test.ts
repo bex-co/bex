@@ -1,5 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApolloClient, InMemoryCache } from "@apollo/client";
+import { MockLink } from "@apollo/client/testing";
+import { ScaleServiceDocument } from "@/graphql/definitions";
 
 const mockUseMutation = vi.fn();
 vi.mock("@apollo/client/react", () => ({
@@ -26,6 +29,38 @@ beforeEach(() => {
 });
 
 describe("useScaleService", () => {
+  it("publishes the returned running count into the shared Service cache", async () => {
+    const id = "srv-web";
+    const cacheKey = `Service:${id}`;
+    const cache = new InMemoryCache().restore({
+      [cacheKey]: { __typename: "Service", replicas: 1, runningInstances: 1 },
+    });
+    const variables = { id, numInstances: 4 };
+    const client = new ApolloClient({
+      cache,
+      link: new MockLink([
+        {
+          request: { query: ScaleServiceDocument, variables },
+          result: {
+            data: {
+              scaleService: {
+                __typename: "Service",
+                id,
+                replicas: 4,
+                runningInstances: 2,
+              },
+            },
+          },
+        },
+      ]),
+    });
+    await client.mutate({ mutation: ScaleServiceDocument, variables });
+    expect(cache.extract()[cacheKey]).toMatchObject({
+      replicas: 4,
+      runningInstances: 2,
+    });
+  });
+
   it("keeps English and Chinese acknowledgements in asynchronous tense", () => {
     expect(enServices["services.scaleSuccess_one"].message).toBe(
       "Scaling to {count} instance…",

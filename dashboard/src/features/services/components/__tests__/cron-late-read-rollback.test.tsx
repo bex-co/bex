@@ -158,6 +158,7 @@ const link = new ApolloLink(
               phase: "Running",
               replicas: 1,
               runningInstances: null,
+              autoscaling: null,
               revision: "rev-1",
               plan: "free",
               runningPlan: "free",

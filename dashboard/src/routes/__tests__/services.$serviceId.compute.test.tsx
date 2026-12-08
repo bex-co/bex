@@ -46,6 +46,8 @@ const autoscalingState = {
   maxInstances: 3,
   targetCPUPercent: null as number | null,
   targetMemoryPercent: null as number | null,
+  disabledCPUPercent: null as number | null,
+  disabledMemoryPercent: null as number | null,
   metricsUnavailable: false,
   save: vi.fn(async () => true),
   disable: vi.fn(async () => true),

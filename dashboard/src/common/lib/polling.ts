@@ -26,6 +26,9 @@ export const QUIC_IDLE_TIMEOUT_MS = 29_000;
  */
 export const CONVERGING_POLL_INTERVAL_MS = 3_000;
 
+/** Extra fast polling after a desired count changes, even if its phase stays Running. */
+export const FAST_POLL_WINDOW_MS = 60_000;
+
 /**
  * Refetch a resource after a lifecycle verb, entering the fast converging
  * cadence first. A successful lifecycle mutation updates desired state before
@@ -58,14 +61,27 @@ export function useConvergingPoll(
   stopPolling: () => void,
   converging: boolean,
   enabled = true,
+  convergenceKey?: string,
 ): void {
   useEffect(() => {
     if (!enabled) return;
     startPolling(
-      converging ? CONVERGING_POLL_INTERVAL_MS : RESOURCE_POLL_INTERVAL_MS,
+      converging || convergenceKey !== undefined
+        ? CONVERGING_POLL_INTERVAL_MS
+        : RESOURCE_POLL_INTERVAL_MS,
     );
-    return () => stopPolling();
-  }, [enabled, converging, startPolling, stopPolling]);
+    const expiry =
+      !converging && convergenceKey !== undefined
+        ? setTimeout(
+            () => startPolling(RESOURCE_POLL_INTERVAL_MS),
+            FAST_POLL_WINDOW_MS,
+          )
+        : undefined;
+    return () => {
+      clearTimeout(expiry);
+      stopPolling();
+    };
+  }, [enabled, converging, convergenceKey, startPolling, stopPolling]);
 }
 
 /**

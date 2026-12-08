@@ -4055,6 +4055,8 @@ export type MutationSetAutoDeployTriggerArgs = {
 
 
 export type MutationSetAutoscalingArgs = {
+  disabledCPUPercent?: InputMaybe<Scalars['Int']['input']>;
+  disabledMemoryPercent?: InputMaybe<Scalars['Int']['input']>;
   id: Scalars['String']['input'];
   maxInstances: Scalars['Int']['input'];
   minInstances: Scalars['Int']['input'];

@@ -7913,9 +7913,8 @@ type SetAutoscalingRequest struct {
 	TargetMemoryPercent *int32 `json:"targetMemoryPercent,omitempty"`
 	// DisabledCPUPercent and DisabledMemoryPercent are the percentages given
 	// to a criterion turned off, Render's {enabled: false, percentage: N}
-	// (w9/111). Only Render's REST body names them, and 0 clears one; a
-	// request that leaves one out keeps the percentage kept before
-	// (checkAutoscaling), since GraphQL and MCP cannot name it.
+	// (w9/111). REST, GraphQL and MCP can set them. Zero clears a saved
+	// percentage, and an omitted field keeps the previously saved one.
 	DisabledCPUPercent    *int32 `json:"disabledCPUPercent,omitempty"`
 	DisabledMemoryPercent *int32 `json:"disabledMemoryPercent,omitempty"`
 }
@@ -8055,8 +8054,8 @@ func disabledPercent(criterion string, target, percent *int32) (*int32, error) {
 }
 
 // keptPercent is the percentage a write keeps for a criterion: the one it
-// names, else, for a criterion it leaves off, the one kept before. GraphQL,
-// MCP and a Blueprint cannot name one, so their writes keep it (w9/111).
+// names, or the previously saved one for a criterion left off without naming
+// a percentage. Blueprint fields and older API clients can leave it unset.
 func keptPercent(named, target, before *int32) *int32 {
 	if named == nil && target == nil {
 		return before

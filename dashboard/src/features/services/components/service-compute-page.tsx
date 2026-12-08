@@ -45,7 +45,10 @@ function CachedServiceComputeSkeleton({ serviceId }: { serviceId: string }) {
  */
 export function ServiceComputePage({ serviceId }: { serviceId: string }) {
   const { t } = useTranslations();
-  const { service, loading } = useServer(serviceId, { poll: false });
+  // The layout polls this shared Server document for the header and Compute.
+  const { service, loading, autoscaling: observedConfig } = useServer(serviceId, {
+    poll: false,
+  });
   const scalable = service != null && supportsScaling(service);
   const hasDisk = Boolean(service?.hasDisk);
   // One hook instance for the page: the card renders from it and the manual
@@ -54,6 +57,7 @@ export function ServiceComputePage({ serviceId }: { serviceId: string }) {
   // disk rules scaling out.
   const autoscaling = useAutoscaling(serviceId, {
     skip: service != null && (!scalable || hasDisk),
+    observedConfig,
   });
   const { currentWorkspace } = useWorkspace();
 

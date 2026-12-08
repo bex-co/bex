@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import {
   Alert,
@@ -57,13 +57,12 @@ function clamp(v: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function formValues(form: FormState): AutoscalingFormValues {
-  return {
-    minInstances: form.minInstances,
-    maxInstances: form.maxInstances,
-    targetCPUPercent: form.cpuEnabled ? form.targetCPUPercent : null,
-    targetMemoryPercent: form.memEnabled ? form.targetMemoryPercent : null,
-  };
+function targetPercent(target: number | null, disabled: number | null) {
+  return clamp(
+    target ?? (disabled || DEFAULT_TARGET_PERCENT),
+    UTIL_MIN,
+    UTIL_MAX,
+  );
 }
 
 // A slider + numeric input pair sharing the same value. Exported for the
@@ -248,28 +247,43 @@ export function AutoscalingSection({
     "services.scalingDisableConfirmBody",
   );
 
-  const serverForm = useMemo<FormState>(
-    () => ({
-      minInstances: clamp(as.minInstances, INSTANCE_MIN, INSTANCE_MAX),
-      maxInstances: clamp(as.maxInstances, INSTANCE_MIN, INSTANCE_MAX),
-      cpuEnabled: as.targetCPUPercent != null,
-      targetCPUPercent:
-        as.targetCPUPercent != null
-          ? clamp(as.targetCPUPercent, UTIL_MIN, UTIL_MAX)
-          : DEFAULT_TARGET_PERCENT,
-      memEnabled: as.targetMemoryPercent != null,
-      targetMemoryPercent:
-        as.targetMemoryPercent != null
-          ? clamp(as.targetMemoryPercent, UTIL_MIN, UTIL_MAX)
-          : DEFAULT_TARGET_PERCENT,
-    }),
-    [
-      as.minInstances,
-      as.maxInstances,
-      as.targetCPUPercent,
+  const serverForm: FormState = {
+    minInstances: clamp(as.minInstances, INSTANCE_MIN, INSTANCE_MAX),
+    maxInstances: clamp(as.maxInstances, INSTANCE_MIN, INSTANCE_MAX),
+    cpuEnabled: as.targetCPUPercent != null,
+    targetCPUPercent: targetPercent(as.targetCPUPercent, as.disabledCPUPercent),
+    memEnabled: as.targetMemoryPercent != null,
+    targetMemoryPercent: targetPercent(
       as.targetMemoryPercent,
-    ],
-  );
+      as.disabledMemoryPercent,
+    ),
+  };
+
+  function formValues(form: FormState): AutoscalingFormValues {
+    const values: AutoscalingFormValues = {
+      minInstances: form.minInstances,
+      maxInstances: form.maxInstances,
+      targetCPUPercent: form.cpuEnabled ? form.targetCPUPercent : null,
+      targetMemoryPercent: form.memEnabled ? form.targetMemoryPercent : null,
+    };
+    // Leaving an off criterion alone preserves its saved value, including a
+    // percentage explicitly cleared via the API. The default is for display.
+    if (
+      !form.cpuEnabled &&
+      (serverForm.cpuEnabled ||
+        form.targetCPUPercent !== serverForm.targetCPUPercent)
+    ) {
+      values.disabledCPUPercent = form.targetCPUPercent;
+    }
+    if (
+      !form.memEnabled &&
+      (serverForm.memEnabled ||
+        form.targetMemoryPercent !== serverForm.targetMemoryPercent)
+    ) {
+      values.disabledMemoryPercent = form.targetMemoryPercent;
+    }
+    return values;
+  }
 
   // Autoscaling is paid-only: setAutoscaling refuses a free service
   // server-side at every range (w4/365), so offering the editor only to fail
@@ -281,8 +295,7 @@ export function AutoscalingSection({
   //
   // A Hobby workspace cannot turn autoscaling on (w7/m429; Render: Pro and
   // higher), so the switch is held off with the plan notice and a Billing
-  // link. A policy it already runs keeps running: it reads as on, with its
-  // settings, and the switch can only turn it off.
+  // link. A stale enabled policy still offers a way to turn it off.
   const { eligible, planGated, locked, pendingPaidDeploy, pendingFreeDeploy } =
     autoscalingLock(plan, workspacePlan, runningPlan);
   const storedLocked = locked && as.enabled;
@@ -333,8 +346,9 @@ export function AutoscalingSection({
   // configured (no stored target), from Render's first-enable defaults: the
   // current instance count up to twice it, CPU and memory both at 60%.
   function enableValues(): AutoscalingFormValues {
-    if (as.targetCPUPercent != null || as.targetMemoryPercent != null)
+    if (as.targetCPUPercent != null || as.targetMemoryPercent != null) {
       return formValues(serverForm);
+    }
     const min = clamp(instances, INSTANCE_MIN, INSTANCE_MAX);
     return {
       minInstances: min,

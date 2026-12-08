@@ -172,10 +172,12 @@ type updateServiceArgs struct {
 // same shape set_autoscaling took as flat arguments; nesting it keeps the
 // enable/update verb distinguishable from a field write in one patch call.
 type autoscalingArg struct {
-	MinInstances        int32  `json:"minInstances" jsonschema:"minimum running instances (1-100)"`
-	MaxInstances        int32  `json:"maxInstances" jsonschema:"maximum running instances (1-100; must be ≥ minInstances)"`
-	TargetCPUPercent    *int32 `json:"targetCPUPercent,omitempty" jsonschema:"target average CPU utilization % of tier limit (1-90); required if targetMemoryPercent is absent"`
-	TargetMemoryPercent *int32 `json:"targetMemoryPercent,omitempty" jsonschema:"target average memory utilization % of tier limit (1-90); required if targetCPUPercent is absent"`
+	MinInstances          int32  `json:"minInstances" jsonschema:"minimum running instances (1-100)"`
+	MaxInstances          int32  `json:"maxInstances" jsonschema:"maximum running instances (1-100; must be ≥ minInstances)"`
+	TargetCPUPercent      *int32 `json:"targetCPUPercent,omitempty" jsonschema:"target average CPU utilization % of tier limit (1-90); required if targetMemoryPercent is absent"`
+	TargetMemoryPercent   *int32 `json:"targetMemoryPercent,omitempty" jsonschema:"target average memory utilization % of tier limit (1-90); required if targetCPUPercent is absent"`
+	DisabledCPUPercent    *int32 `json:"disabledCPUPercent,omitempty" jsonschema:"CPU percentage to save while the CPU target is off (0-90, 0 clears); ignored when targetCPUPercent is set"`
+	DisabledMemoryPercent *int32 `json:"disabledMemoryPercent,omitempty" jsonschema:"memory percentage to save while the memory target is off (0-90, 0 clears); ignored when targetMemoryPercent is set"`
 }
 
 // buildFilterArg is Render's Build Filters object, shared by update_service and
@@ -1149,14 +1151,7 @@ func (s *Service) applyServicePatch(ctx context.Context, in updateServiceArgs) (
 	// MCP-only (divergence): autoscaling is an update_service argument REST
 	// keeps behind its own PUT /v1/services/{id}/autoscaling route, so REST's
 	// toServicePatch leaves it nil.
-	if in.Autoscaling != nil {
-		p.Autoscaling = &SetAutoscalingRequest{
-			MinInstances:        in.Autoscaling.MinInstances,
-			MaxInstances:        in.Autoscaling.MaxInstances,
-			TargetCPUPercent:    in.Autoscaling.TargetCPUPercent,
-			TargetMemoryPercent: in.Autoscaling.TargetMemoryPercent,
-		}
-	}
+	p.Autoscaling = (*SetAutoscalingRequest)(in.Autoscaling)
 	// A dry-run is the same patch stopped before its first write (w5/m116),
 	// exactly as PATCH /v1/services/{id} runs it.
 	if in.DryRun {

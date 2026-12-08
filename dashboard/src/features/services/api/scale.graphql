@@ -4,5 +4,6 @@ mutation ScaleService($id: String!, $numInstances: Int!) {
   scaleService(id: $id, numInstances: $numInstances) {
     id
     replicas
+    runningInstances
   }
 }

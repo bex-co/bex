@@ -183,6 +183,58 @@ describe("useServer", () => {
     expect(startPolling).not.toHaveBeenCalled();
   });
 
+  const scalingService = {
+    ...wireService,
+    phase: "Running",
+    suspended: "not_suspended",
+    plan: "starter",
+    runningInstances: 1,
+    replicas: 3,
+    autoscaling: { enabled: false },
+  };
+
+  it("tracks a manual scale on the Compute poll until the running count matches", () => {
+    const pollResult = {
+      data: { server: scalingService },
+      startPolling,
+      stopPolling,
+      refetch: vi.fn(),
+    };
+    mockUseQuery.mockReturnValue(pollResult);
+    const { result, rerender } = renderHook(() =>
+      useServer("app", { trackScaling: true }),
+    );
+    expect(result.current.service?.runningInstances).toBe(1);
+    expect(startPolling).toHaveBeenLastCalledWith(3_000);
+
+    mockUseQuery.mockReturnValue({
+      ...pollResult,
+      data: { server: { ...scalingService, runningInstances: 3 } },
+    });
+    rerender();
+    expect(result.current.service?.runningInstances).toBe(3);
+    expect(stopPolling).toHaveBeenCalledOnce();
+    expect(startPolling).toHaveBeenLastCalledWith(25_000);
+  });
+
+  it.each([
+    { autoscaling: { enabled: true } },
+    { suspended: "suspended" },
+    { type: "cron_job" },
+    { type: "static_site" },
+    { plan: "free" },
+    { disk: { id: "dsk-1" } },
+  ])("keeps a single baseline poll for %j", (override) => {
+    mockUseQuery.mockReturnValue({
+      data: { server: { ...scalingService, ...override } },
+      startPolling,
+      stopPolling,
+      refetch: vi.fn(),
+    });
+    renderHook(() => useServer("app", { trackScaling: true }));
+    expect(startPolling).toHaveBeenCalledExactlyOnceWith(25_000);
+  });
+
   it("refetch resolves the fresh view as a one-element list (poll-to-converge shape)", async () => {
     const refetch = vi.fn().mockResolvedValue({
       data: {

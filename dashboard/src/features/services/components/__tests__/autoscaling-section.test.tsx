@@ -33,6 +33,8 @@ function storedFreeConfig(
     maxInstances: 1,
     targetCPUPercent: 70,
     targetMemoryPercent: null,
+    disabledCPUPercent: null,
+    disabledMemoryPercent: null,
     metricsUnavailable: false,
     save: vi.fn(async () => true),
     disable: vi.fn(async () => true),
@@ -381,7 +383,7 @@ describe("AutoscalingSection's confirmations (w4/m696)", () => {
   });
 
   it("saves one of two targets turned off as an edit, with no dialog", () => {
-    const as = running({ targetCPUPercent: 70, targetMemoryPercent: 80 });
+    const as = running({ targetCPUPercent: 75, targetMemoryPercent: 80 });
     render(<AutoscalingSection autoscaling={as} plan="starter" />);
 
     fireEvent.click(
@@ -392,6 +394,47 @@ describe("AutoscalingSection's confirmations (w4/m696)", () => {
     expect(as.save).toHaveBeenCalledWith({
       minInstances: 1,
       maxInstances: 3,
+      targetCPUPercent: null,
+      targetMemoryPercent: 80,
+      disabledCPUPercent: 75,
+    });
+  });
+
+  it.each([75, 0, null])(
+    "uses the saved disabled CPU percentage on re-enable (%s)",
+    (disabledCPUPercent) => {
+      const as = running({
+        targetCPUPercent: null,
+        targetMemoryPercent: 80,
+        disabledCPUPercent,
+      });
+      render(<AutoscalingSection autoscaling={as} plan="starter" />);
+
+      fireEvent.click(
+        screen.getByRole("switch", { name: "Target CPU Utilization" }),
+      );
+      const expected = disabledCPUPercent || 60;
+      expect(
+        screen.getByRole("spinbutton", { name: "Target CPU Utilization" }),
+      ).toHaveValue(expected);
+      fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+      expect(as.save).toHaveBeenCalledWith(
+        expect.objectContaining({ targetCPUPercent: expected }),
+      );
+    },
+  );
+
+  it("preserves a cleared target on an unrelated bounds save", () => {
+    const as = running({ targetCPUPercent: null, targetMemoryPercent: 80 });
+    render(<AutoscalingSection autoscaling={as} plan="starter" />);
+
+    fireEvent.change(screen.getByLabelText("Maximum instances"), {
+      target: { value: "5" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(as.save).toHaveBeenCalledWith({
+      minInstances: 1,
+      maxInstances: 5,
       targetCPUPercent: null,
       targetMemoryPercent: 80,
     });

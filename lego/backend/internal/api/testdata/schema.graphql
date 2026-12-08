@@ -2377,7 +2377,7 @@ type Mutation {
   setAgentSessionTags(id: String!, tags: [String!]!): AgentSession
   setAutoDeploy(enabled: Boolean!, id: String!): Service
   setAutoDeployTrigger(id: String!, trigger: String!): Service
-  setAutoscaling(id: String!, maxInstances: Int!, minInstances: Int!, targetCPUPercent: Int, targetMemoryPercent: Int): Autoscaling
+  setAutoscaling(disabledCPUPercent: Int, disabledMemoryPercent: Int, id: String!, maxInstances: Int!, minInstances: Int!, targetCPUPercent: Int, targetMemoryPercent: Int): Autoscaling
   setBranch(branch: String!, confirm: String, id: String!): Service
   setBuildCommand(command: String!, confirm: String, id: String!): Service
   setBuildFilter(buildFilter: BuildFilterInput!, id: String!): Service

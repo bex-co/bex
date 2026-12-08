@@ -62,14 +62,18 @@ const staticService: ServiceView = {
 
 let currentService: ServiceView = staticService;
 let currentCachedType: string | null = "static_site";
+const serviceReads = vi.fn();
 
 vi.mock("@/features/services/hooks/use-server", () => ({
-  useServer: () => ({
-    service: currentService,
-    loading: false,
-    error: undefined,
-    refetch: vi.fn(async () => []),
-  }),
+  useServer: (id: string, options: unknown) => {
+    serviceReads(id, options);
+    return {
+      service: currentService,
+      loading: false,
+      error: undefined,
+      refetch: vi.fn(async () => []),
+    };
+  },
 }));
 vi.mock("@/features/services/hooks/use-autoscaling", () => ({
   useAutoscaling: () => ({
@@ -80,6 +84,8 @@ vi.mock("@/features/services/hooks/use-autoscaling", () => ({
     maxInstances: 3,
     targetCPUPercent: null,
     targetMemoryPercent: null,
+    disabledCPUPercent: null,
+    disabledMemoryPercent: null,
     metricsUnavailable: false,
     save: vi.fn(async () => true),
     disable: vi.fn(async () => true),
@@ -371,9 +377,18 @@ async function renderServiceDetailTab(
 
 beforeEach(() => {
   document.body.innerHTML = "";
+  serviceReads.mockClear();
   currentService = staticService;
   currentCachedType = "static_site";
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+});
+
+it("keeps Compute and the header on a single scaling-aware poll owner", async () => {
+  const service = { ...staticService, type: "web_service", plan: "starter" };
+  await renderServiceDetailTab(service, "compute");
+  await screen.findByRole("heading", { level: 2, name: "Compute" });
+  expect(serviceReads).toHaveBeenCalledWith(service.id, { trackScaling: true });
+  expect(serviceReads).toHaveBeenCalledWith(service.id, { poll: false });
 });
 
 describe("detail tabs render their page heading once, not stacked with a duplicate CardTitle (w3-routine/207)", () => {

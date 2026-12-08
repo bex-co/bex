@@ -39,6 +39,7 @@ function service(undeployedChanges: boolean): ServerQuery["server"] {
     phase: "Running",
     replicas: 1,
     runningInstances: 1,
+    autoscaling: null,
     revision: "live-v1",
     plan: null,
     runningPlan: null,

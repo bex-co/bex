@@ -83,17 +83,6 @@ export function ServiceDetailLayout({
    */
   routePending?: boolean;
 }) {
-  const { service, loading, error, refetch, ownerId } = useServer(serviceId);
-  // Judge this page's permissions in the service's own workspace (w6/091).
-  useAdoptResourceWorkspace(serviceId, routePending ? null : ownerId);
-  // A Billing member views no deploys (w9/m621): the header's latest-deploy
-  // badge is left out and its read never fires.
-  const activityDenied = useCapabilities().denied("can_view_activity");
-  const { deploy: latestDeploy, loading: latestDeployLoading } =
-    useLatestDeploy(serviceId, { skip: activityDenied });
-  const { pending, run } = useServiceLifecycle({ refetch });
-  const { t } = useTranslations();
-  const [deletingSelf, setDeletingSelf] = useState(false);
   // The open tab's own name, from the pathname alone, so the loading frame
   // and the loaded tab carry the same heading. A bare service URL names the
   // tab it lands on, the one its frame previews.
@@ -108,6 +97,19 @@ export function ServiceDetailLayout({
         cachedType,
       ),
   });
+  const { service, loading, error, refetch, ownerId } = useServer(serviceId, {
+    trackScaling: tabLabelKey === "services.navCompute",
+  });
+  // Judge this page's permissions in the service's own workspace (w6/091).
+  useAdoptResourceWorkspace(serviceId, routePending ? null : ownerId);
+  // A Billing member views no deploys (w9/m621): the header's latest-deploy
+  // badge is left out and its read never fires.
+  const activityDenied = useCapabilities().denied("can_view_activity");
+  const { deploy: latestDeploy, loading: latestDeployLoading } =
+    useLatestDeploy(serviceId, { skip: activityDenied });
+  const { pending, run } = useServiceLifecycle({ refetch });
+  const { t } = useTranslations();
+  const [deletingSelf, setDeletingSelf] = useState(false);
   // From the pathname, so the pending frame leaves the header's frame out too.
   const headerHidden = useRouterState({
     select: (s) => serviceHeaderHidden(s.location.pathname, serviceId, base),
