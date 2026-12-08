@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -89,6 +90,32 @@ func TestRESTAggregateByStatusCodeBreaksRequestsDown(t *testing.T) {
 	rec = serveREST(svc, "/v1/metrics/http-requests?resource=web")
 	if got := seriesFrom(t, rec.Body.Bytes()); len(got) != 1 {
 		t.Errorf("no aggregateBy = %d series, want 1", len(got))
+	}
+}
+
+// A status code or method groups http_requests only. projectMetrics refuses
+// any other pairing by name, MCP cannot express one, and REST ignores it per
+// resource; GraphQL metrics collapsed every resource into one series labeled
+// with an empty group instead. The working pairing is pinned by
+// TestStatusCodeBreakdownLabelOnEverySurface below.
+func TestGraphQLAggregateByNeedsRequests(t *testing.T) {
+	svc, _ := projectFixture(t)
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, by string }{
+		{"CPU", "STATUS_CODE"},
+		{"CPU", "METHOD"},
+		{"ACTIVE_CONNECTIONS", "STATUS_CODE"},
+		{"DISK_USAGE", "METHOD"},
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
+			`{ metrics(query: {filters: [{field: "PROJECT", values: ["prj-x"]}], name: %q, aggregateBy: [%q]}) { series { values { value } } } }`,
+			tc.name, tc.by)})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "aggregateBy "+tc.by+" applies only to http_requests") {
+			t.Errorf("%s by %s: errors=%v, want a refusal naming the rule", tc.name, tc.by, res.Errors)
+		}
 	}
 }
 

@@ -840,13 +840,23 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 	}
 	in := gqlMetricsQuery{scope: scopeReq}
 	for _, v := range gqlutil.StringList(input["aggregateBy"]) {
-		switch strings.ToUpper(v) {
+		switch field := strings.ToUpper(v); field {
 		case filterFieldResource:
 			in.byResource = true
-		case filterFieldStatusCode:
-			q.GroupBy = groupByStatus
-		case filterFieldMethod:
-			q.GroupBy = groupByMethod
+		case filterFieldStatusCode, filterFieldMethod:
+			// A status code or method groups http_requests only (w3/080): no
+			// other metric's series carries the axis, so grouping one would
+			// collapse every resource into a single series labeled with an
+			// empty group. projectMetrics refuses the same combination by
+			// name; HOST is refused per resource by Metrics.
+			if q.Metric != MetricHTTPRequests {
+				return gqlMetricsQuery{}, fmt.Errorf("%w: aggregateBy %s applies only to %s", core.ErrBadRequest, field, MetricHTTPRequests)
+			}
+			if field == filterFieldStatusCode {
+				q.GroupBy = groupByStatus
+			} else {
+				q.GroupBy = groupByMethod
+			}
 		case filterFieldHost:
 			q.GroupBy = groupByHost
 		}
