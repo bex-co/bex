@@ -2147,3 +2147,102 @@ func TestBuildSourceLinkedServicesLimit(t *testing.T) {
 		t.Fatalf("Blueprint ValidateBlueprint swap 1-out 1-in at 150 = %+v, err=%v; want valid", vSwap, err)
 	}
 }
+
+// w36/m838: the 150-service ceiling counts one linked set however the caller
+// spells the build source id. The carrier's object name resolves to the same
+// carrier as its public id, so a link through it must land in the same
+// canonical row spelling the dashboard listing, the delete guard and the
+// Blueprint validator read — and must meet the same ceiling.
+func TestBuildSourceLinkedServicesLimitCanonicalSpelling(t *testing.T) {
+	makeSvcApp := func(id, name string) *appv1alpha1.App {
+		return &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: "default",
+				Name:      "tea-a-" + name,
+				Labels: map[string]string{
+					core.LabelTenant:      "tea-a",
+					core.LabelAppID:       id,
+					core.LabelServiceName: name,
+				},
+			},
+			Spec: appv1alpha1.AppSpec{
+				Type:         appv1alpha1.TypeWebService,
+				Repo:         "https://github.com/acme/mono",
+				Branch:       "main",
+				Runtime:      "node",
+				BuildCommand: "npm ci",
+				StartCommand: "node index.js",
+				Expose:       true,
+				Port:         10000,
+			},
+		}
+	}
+	svc, st, ctx := newBuildSourceService(t,
+		makeSvcApp("srv-spelled-150", "svc-spelled-150"),
+		makeSvcApp("srv-spelled-151", "svc-spelled-151"),
+	)
+
+	source, err := svc.CreateBuildSource(ctx, monorepoSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, carrier, err := svc.buildSourceApp(ctx, core.RelCanView, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectName := carrier.Name
+	if objectName == "" || objectName == source.ID {
+		t.Fatalf("carrier object name = %q, want a distinct spelling of %q", objectName, source.ID)
+	}
+
+	// Linking through the object-name spelling succeeds under the cap.
+	if _, err := svc.LinkBuildSource(ctx, "srv-spelled-150", objectName, strPtr("node index.js"), false); err != nil {
+		t.Fatalf("linking through the object-name spelling: %v", err)
+	}
+
+	// A managed create linked through the object-name spelling must record
+	// the canonical id, so every reader counts the same linked set.
+	managed, err := svc.Create(ctx, CreateRequest{
+		OwnerID: "tea-a", Name: "svc-spelled-managed", Repo: "https://github.com/acme/mono",
+		Runtime: "node", BuildCommand: "npm ci", StartCommand: "node index.js",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LinkBuildSource(ctx, managed.ID, objectName, strPtr("node index.js"), false); err != nil {
+		t.Fatalf("linking a managed service through the object-name spelling: %v", err)
+	}
+	if len(st.linked) == 0 {
+		t.Fatalf("linking through the object-name spelling wrote no row link")
+	}
+	if got, want := st.linked[len(st.linked)-1], managed.ID+"→"+source.ID; got != want {
+		t.Fatalf("row link = %q, want %q: the write must use the canonical build source id", got, want)
+	}
+
+	// Fill the carrier to its ceiling as canonical readers see it: the
+	// spelled link above plus 149 seeded rows.
+	st.links[source.ID] = []store.App{{ID: "srv-spelled-150", Name: "svc-spelled-150"}}
+	for i := 0; i < MaxBuildSourceLinkedServices-1; i++ {
+		st.links[source.ID] = append(st.links[source.ID], store.App{ID: fmt.Sprintf("srv-seed-%03d", i), Name: fmt.Sprintf("seed-%03d", i)})
+	}
+
+	// A 151st link through the object-name spelling meets the same ceiling.
+	_, err = svc.LinkBuildSource(ctx, "srv-spelled-151", objectName, strPtr("node index.js"), false)
+	if !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("LinkBuildSource 151st through object-name spelling err = %v, want core.ErrBadRequest", err)
+	}
+	var ce *core.CodedError
+	if !errors.As(err, &ce) || ce.Code != BuildSourceLinkedServicesLimitCode {
+		t.Fatalf("LinkBuildSource 151st through object-name spelling coded err = %v, want %s", err, BuildSourceLinkedServicesLimitCode)
+	}
+
+	// The delete guard sees the same linked set through either spelling.
+	err = svc.DeleteBuildSource(ctx, objectName)
+	if !errors.Is(err, core.ErrConflict) {
+		t.Fatalf("DeleteBuildSource through object-name spelling err = %v, want core.ErrConflict", err)
+	}
+	var de *core.CodedError
+	if !errors.As(err, &de) || de.Code != "BUILD_SOURCE_LINKED" {
+		t.Fatalf("DeleteBuildSource through object-name spelling coded err = %v, want BUILD_SOURCE_LINKED", err)
+	}
+}

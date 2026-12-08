@@ -3276,7 +3276,7 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 			ID:               req.buildSource.rowID(),
 			DisplayName:      req.buildSource.displayName(),
 			ScopeProjectID:   req.buildSource.scope(),
-			BuildSourceID:    req.BuildSourceID,
+			BuildSourceID:    cmp.Or(core.BuildSourceIDOf(a), req.BuildSourceID),
 			BuildSourceImage: buildSourceLinkImage(a.Spec.BuildSource),
 			TenantID:         tenantID,
 			Name:             req.Name,

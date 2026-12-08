@@ -283,7 +283,7 @@ func (s *Service) buildSourceGQLMutationFields() graphql.Fields {
 					return nil, err
 				}
 				if deploy && !dryRun {
-					if carrier := s.linkedBuildSource(p.Context, updated.OwnerID, buildSourceID); carrier != nil && core.CurrentBuild(carrier) != "" {
+					if carrier := s.linkedBuildSource(p.Context, updated.OwnerID, updated.BuildSourceID); carrier != nil && core.CurrentBuild(carrier) != "" {
 						return s.triggerSourceDeploy(p.Context, serviceID, updated)
 					}
 				}
