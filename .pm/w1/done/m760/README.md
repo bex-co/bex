@@ -58,7 +58,7 @@ Verified 2026-12-03 on main `1a8a81a141`.
 - **Expected outcome:** someone who named a group badly fixes it from its Settings page, as on Render, instead of recreating the group and its images.
 - **Why now:** w1/m658 shipped the Settings page with the name read-only and corrected the ledger's `matched` to `gap` for this; every other operation on the page is served.
 - **Render parity task included:** the milestone changes GraphQL and the dashboard; t006 checks that REST and MCP stay Render's shape and the page against Render's bundle.
-- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item renames a sandbox group. [w34-routine/164](../../../w34-routine/164.md) asks that a no-op limit update write nothing; this milestone's rename keeps to that for a no-op name and leaves the limit to it.
+- **Not duplicated (checked 2026-12-03 across every workstream, open, blocked and done):** no other item renames a sandbox group. [w34-routine/164](../../../w34-routine/done/164.md) asks that a no-op limit update write nothing; this milestone's rename keeps to that for a no-op name and leaves the limit to it.
 
 ## Unblock (2026-12-04)
 
