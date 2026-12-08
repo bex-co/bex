@@ -39,10 +39,21 @@ import (
 // it was built on until something rebuilds it. Never mounted on :8090.
 const PlatformRebuildPath = "/internal/platform-rebuild"
 
-// rebuildTriggers open deploys that build the service from source. A restart,
-// rollback or configuration rollout reuses an existing artifact, so it does
-// not carry a re-pinned toolchain.
-var rebuildTriggers = append([]string{store.TriggerCreate}, sourceOnlyTriggers...)
+// rebuildTriggers open deploys that always build the service from source, so
+// a live or open row after Since proves the patched toolchain is in. Manual
+// and service_resumed ride Trigger's triggerFetched funnel (a RestartedAt
+// bump with no artifact selection, so the operator fingerprints a fresh
+// artifact), as do api, deploy_hook and new_commit; create's first build and
+// deployed_by_render (this verb's own rebuild) complete the set. Manual and
+// service_resumed stay out of sourceOnlyTriggers on purpose: a manual deploy
+// of a specific commit also turns auto-deploy off, so it is not source-only
+// for cancelSurvivor — but it still rebuilds, so it counts here.
+// A restart, rollback, settings change or configuration rollout may reuse the
+// serving artifact (restartSelectedRelease, rollback image restore,
+// deployServedBuild, keepSelectedImage), and a blueprint sync that changes no
+// build input leaves the artifact fingerprint intact, so none of them proves
+// a rebuild — they stay out even though some of their rows do build.
+var rebuildTriggers = append([]string{store.TriggerCreate, store.TriggerManual, store.TriggerServiceResumed}, sourceOnlyTriggers...)
 
 // platformRebuildCallTimeout bounds one service's trigger (GitHub token mint +
 // commit resolve + CR patch) so one stuck call cannot use up the batch.
