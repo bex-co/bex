@@ -1,6 +1,6 @@
 # w33 · m590 — A build that runs out of memory fails fast as a tenant OOM, with Render's `build_ended` reason and accurate SLO and billing
 
-**Worker:** worker33 **Goal:** a build killed for exceeding its 8 GB memory limit fails on its first attempt (no 2× backoff retry), tells the user the build ran out of memory instead of blaming an infrastructure reason, emits Render's `build_ended.reason.failure.oomKilled` across REST, GraphQL and MCP, stops counting as an infrastructure failure in SLO metrics, and bills `build_seconds` as a failed tenant build. **Status:** todo (t001–t006 done)
+**Worker:** worker33 **Goal:** a build killed for exceeding its 8 GB memory limit fails on its first attempt (no 2× backoff retry), tells the user the build ran out of memory instead of blaming an infrastructure reason, emits Render's `build_ended.reason.failure.oomKilled` across REST, GraphQL and MCP, stops counting as an infrastructure failure in SLO metrics, and bills `build_seconds` as a failed tenant build. **Status:** blocked (pin must carry `ef4f6f7cd5`, then t007; t001–t006 done in `0b945250c1` and `ef4f6f7cd5`)
 
 ## Tasks (in order)
 
@@ -27,7 +27,7 @@ Total: **7 tasks, about 4h30m**.
 ## Source + Goal linkage
 
 - **Source:** Diagnosing a failed Vite SSR build in the first-party `bex` workspace (`2026-11-23`), filed via `/pmx them to w33`.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)) and build-plane reliability ([ADR060 D2](../../../docs/ADR060-build-worker-reliability-and-performance.md#d2--failure-classification-distinct-exit-codes--podfailurepolicy-retry-only-what-retrying-can-fix)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)) and build-plane reliability ([ADR060 D2](../../../../docs/ADR060-build-worker-reliability-and-performance.md#d2--failure-classification-distinct-exit-codes--podfailurepolicy-retry-only-what-retrying-can-fix)).
 - **Expected outcome:** Deterministic build OOMs fail in one attempt with an accurate memory-limit diagnosis, clean platform SLOs, and accurate pipeline-minute accounting.
 - **Why now:** Today every build OOM contradicts ADR060 D2 by burning 2 extra 8-minute retries, telling users to retry an "infrastructure" fault, paging/polluting infra-failure SLOs, and zeroing `build_seconds` billing.
 - **Render parity task included:** Changes tenant-facing build failure wording and the `build_ended` event's `reason.failure.oomKilled` payload across REST, GraphQL and MCP.
