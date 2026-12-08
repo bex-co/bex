@@ -1,6 +1,6 @@
 # w4 · m819 — A sandbox's `/tmp` survives a filesystem snapshot and a suspension, as Render's local filesystem does
 
-**Worker:** worker4 **Goal:** a file a command writes to `/tmp` in a bex sandbox is still there in a sandbox restored from a filesystem snapshot of it, and after the sandbox suspends and resumes, as Render's docs say of the sandbox's local filesystem. Tenant isolation is unchanged: `/tmp` becomes one more directory of the gofer-backed root filesystem every other path already uses. **Status:** todo (t001–t003 done)
+**Worker:** worker4 **Goal:** a file a command writes to `/tmp` in a bex sandbox is still there in a sandbox restored from a filesystem snapshot of it, and after the sandbox suspends and resumes, as Render's docs say of the sandbox's local filesystem. Tenant isolation is unchanged: `/tmp` becomes one more directory of the gofer-backed root filesystem every other path already uses. **Status:** blocked (t001–t003 done in `bd5d55848c`; t004 waits for production's pin to carry it)
 
 ## Tasks (in order)
 
@@ -50,6 +50,7 @@ Total: **8 tasks, ~4h10m**.
 
 ## t002 and t003 notes (2026-12-07)
 
+- **Shipped in `bd5d55848c`**, which t004's `pin must carry` gate names.
 - **Templates and guard.** Both templates carry the volume and the mount. `scripts/gitops-validate.sh` requires exactly one read-only `emptyDir` at `/tmp/.bex-keep` in each template's `sandbox` container. It has no fixture harness for its template checks, so its yq ran against both templates and three broken variants (no `containers`, `readOnly: false`, a `hostPath` volume), each of which it refuses. `kubectl kustomize deploy/opensandbox` carries the mount into the `opensandbox-config` ConfigMap.
 - **Entrypoint.** The base entrypoint makes a `/tmp` that holds only `.bex-keep` `1777`, instead of any `/tmp` that is not `1777`. An empty `/tmp` gets the mode gVisor's tmpfs gave it, and a `/tmp` holding files keeps its mode, as on Linux. `TestBaseEntrypointMakesATmpHoldingOnlyTheMountWritableByAll` fails with the `chmod` removed, and `TestTmpKeepIsTheTemplatesMount` ties `cmd/api`'s `tmpKeep` to the template (`backend-test.yml` now lists the template).
 - **Agent sessions** come from the same OpenSandbox server in template mode, so their sandboxes get the mount too. The agent image's `/tmp` is the Debian image's own (`1777`), and its `TMPDIR`/`GOTMPDIR` stay on `/var/tmp`; only the Dockerfile comment's reason changed.
@@ -58,8 +59,8 @@ Total: **8 tasks, ~4h10m**.
 
 ## Source + Goal linkage
 
-- **Source:** inbox note [w4/798](../done/798.md), filed by the w4/791 worker on 2026-12-06 from its production walk of the bex-sandboxes skill (`bex-canary`: `none on /tmp type tmpfs`; `/tmp/a.txt` missing from a sandbox restored from a filesystem snapshot while `/root/b.txt` and `/opt/c.txt` were there), promoted 2026-12-06 by `/loopx w4`.
-- **Goal linkage:** Render Sandboxes parity ([ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR104](../../../docs/ADR104-sandbox-render-parity.md) D2 and D4) and the cloud coding-agent sandboxes that share the template ([ADR047](../../../docs/ADR047-cloud-coding-agent-sessions.md)).
+- **Source:** inbox note [w4/798](../../done/798.md), filed by the w4/791 worker on 2026-12-06 from its production walk of the bex-sandboxes skill (`bex-canary`: `none on /tmp type tmpfs`; `/tmp/a.txt` missing from a sandbox restored from a filesystem snapshot while `/root/b.txt` and `/opt/c.txt` were there), promoted 2026-12-06 by `/loopx w4`.
+- **Goal linkage:** Render Sandboxes parity ([ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR104](../../../../docs/ADR104-sandbox-render-parity.md) D2 and D4) and the cloud coding-agent sandboxes that share the template ([ADR047](../../../../docs/ADR047-cloud-coding-agent-sessions.md)).
 - **Expected outcome:** work an agent leaves in `/tmp`, which Render's own skill and docs use for results, survives a snapshot restore and an idle suspension, and the bex-sandboxes skill drops its three warnings about it.
 - **Why now:** w4/791 shipped the bex-sandboxes skill on 2026-12-06 with those warnings, and Render's skill writes its results to `/tmp`. It also narrows ADR104 D5's suspend divergence to memory and processes, which w2/m322's checkpoint owns.
 - **Render parity task included:** the change is visible through the sandbox snapshot and suspend surfaces (REST, GraphQL, MCP, CLI, SDKs). The dashboard shows no file contents, so it has nothing to change.
