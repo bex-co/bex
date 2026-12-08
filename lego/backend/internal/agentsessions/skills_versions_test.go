@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 
@@ -96,6 +97,14 @@ func newSkillVersionSurfaces(t *testing.T) *skillVersionSurfaces {
 func (s *skillVersionSurfaces) rest(path, who string) (int, map[string]any) {
 	rec := httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(caller(who)))
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+func (s *skillVersionSurfaces) patchREST(path, body, who string) (int, map[string]any) {
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, path, strings.NewReader(body)).WithContext(caller(who)))
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
@@ -433,6 +442,133 @@ func TestAgentSkillToggleIsAVersionWithAnEmptyDiff(t *testing.T) {
 	}
 	if _, v1 := s.rest("/v1/agent-skills/"+created.ID+"/versions/1?ownerId=tea-a", "dev"); v1["content"] != v2["content"] || v1["shortId"] == v2["shortId"] {
 		t.Fatalf("toggle changed the content or kept the short id: %v vs %v", v1, v2)
+	}
+}
+
+// An empty or identical-value update returns the current skill without bumping
+// version, advancing updatedAt or appending duplicate zero-diff versions across
+// MCP, REST and GraphQL, while still enforcing input validation and ifVersion
+// conflict checks and recording real edits (including enabled toggles and
+// extra-frontmatter edits).
+func TestAgentSkillNoOpUpdateDoesNotBumpVersionAcrossSurfaces(t *testing.T) {
+	s := newSkillVersionSurfaces(t)
+	ctx := caller("admin")
+	created, err := s.svc.CreateAgentSkill(ctx, "tea-a", AgentSkillInput{Content: str(deploySkill)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantUpdatedAt := created.UpdatedAt
+
+	assertUnchanged := func(label string, version any, updatedAt any, wantVersions int) {
+		t.Helper()
+		if fmt.Sprint(version) != fmt.Sprint(wantVersions) {
+			t.Errorf("%s: version = %v, want %d", label, version, wantVersions)
+		}
+		gotStr, _ := updatedAt.(string)
+		gotTime, err := time.Parse(time.RFC3339Nano, gotStr)
+		if err != nil || !gotTime.Equal(wantUpdatedAt) {
+			t.Errorf("%s: updatedAt = %v, want %s", label, updatedAt, wantUpdatedAt.Format(time.RFC3339Nano))
+		}
+		list, err := s.svc.AgentSkillVersions(ctx, "tea-a", created.ID, "", 0)
+		if err != nil || len(list.Versions) != wantVersions || !list.Versions[0].Current || list.Versions[0].Version != wantVersions {
+			t.Errorf("%s: versions = %+v err=%v, want %d versions", label, list.Versions, err, wantVersions)
+		}
+	}
+
+	// 1. Empty updates across MCP, REST and GraphQL.
+	mcpOut, mcpErr := s.mcp("update_agent_skill", map[string]any{"ownerId": "tea-a", "skill": created.ID}, "admin")
+	if mcpErr != "" {
+		t.Fatalf("MCP empty update failed: %s", mcpErr)
+	}
+	assertUnchanged("MCP empty update", mcpOut["version"], mcpOut["updatedAt"], 1)
+
+	status, restOut := s.patchREST("/v1/agent-skills/"+created.ID+"?ownerId=tea-a", `{}`, "admin")
+	if status != http.StatusOK {
+		t.Fatalf("REST empty PATCH = %d %v", status, restOut)
+	}
+	assertUnchanged("REST empty PATCH", restOut["version"], restOut["updatedAt"], 1)
+
+	gqlData, gqlCode := s.gql(fmt.Sprintf(`mutation { updateAgentSkill(ownerId: "tea-a", skill: %q, input: {}) { id version updatedAt updatedBy } }`, created.ID), "admin")
+	if gqlCode != "" {
+		t.Fatalf("GraphQL empty update code = %s", gqlCode)
+	}
+	gqlOut, _ := gqlData["updateAgentSkill"].(map[string]any)
+	assertUnchanged("GraphQL empty update", gqlOut["version"], gqlOut["updatedAt"], 1)
+
+	// 2. Identical-value updates via fields (with whitespace/trigger normalization),
+	//    via full SKILL.md content (including CRLF), and via identical enabled.
+	for name, in := range map[string]AgentSkillInput{
+		"identical fields with matching ifVersion": {
+			Name:        str("deploy-staging"),
+			Description: str("  How to deploy to staging  "),
+			Triggers:    []string{"model", "user"},
+			Body:        str("Run `make deploy SERVICE=$1` for $ARGUMENTS.\n"),
+			Enabled:     ptr(true),
+			IfVersion:   ptr(1),
+		},
+		"identical content": {
+			Content:   str(deploySkill),
+			IfVersion: ptr(1),
+		},
+		"identical content with CRLF": {
+			Content: str(strings.ReplaceAll(deploySkill, "\n", "\r\n")),
+		},
+		"identical enabled true": {
+			Enabled: ptr(true),
+		},
+	} {
+		got, err := s.svc.UpdateAgentSkill(ctx, "tea-a", created.ID, in)
+		if err != nil {
+			t.Fatalf("%s: unexpected err = %v", name, err)
+		}
+		assertUnchanged(name, got.Version, got.UpdatedAt.Format(time.RFC3339Nano), 1)
+	}
+
+	// 3. Stale ifVersion on empty or no-op updates still returns 409 AGENT_SKILL_CONFLICT.
+	if _, err := s.svc.UpdateAgentSkill(ctx, "tea-a", created.ID, AgentSkillInput{IfVersion: ptr(99)}); codeOf(err) != "AGENT_SKILL_CONFLICT" {
+		t.Errorf("service empty update with stale ifVersion = %v, want AGENT_SKILL_CONFLICT", err)
+	}
+	if _, err := s.svc.UpdateAgentSkill(ctx, "tea-a", created.ID, AgentSkillInput{Name: str("deploy-staging"), IfVersion: ptr(0)}); codeOf(err) != "AGENT_SKILL_CONFLICT" {
+		t.Errorf("service identical update with ifVersion=0 = %v, want AGENT_SKILL_CONFLICT", err)
+	}
+	if status, body := s.patchREST("/v1/agent-skills/"+created.ID+"?ownerId=tea-a", `{"ifVersion":99}`, "admin"); status != http.StatusConflict || !strings.Contains(fmt.Sprint(body), "AGENT_SKILL_CONFLICT") {
+		t.Errorf("REST empty PATCH with stale ifVersion = %d %v, want 409 AGENT_SKILL_CONFLICT", status, body)
+	}
+	if _, code := s.gql(fmt.Sprintf(`mutation { updateAgentSkill(ownerId: "tea-a", skill: %q, input: { ifVersion: 99 }) { version } }`, created.ID), "admin"); code != "AGENT_SKILL_CONFLICT" {
+		t.Errorf("GraphQL empty update with stale ifVersion code = %q, want AGENT_SKILL_CONFLICT", code)
+	}
+	if _, msg := s.mcp("update_agent_skill", map[string]any{"ownerId": "tea-a", "skill": created.ID, "ifVersion": 99}, "admin"); !strings.Contains(msg, "AGENT_SKILL_CONFLICT") {
+		t.Errorf("MCP empty update with stale ifVersion = %q, want AGENT_SKILL_CONFLICT", msg)
+	}
+
+	// 4. Invalid inputs are still rejected even if fields otherwise match.
+	for name, in := range map[string]AgentSkillInput{
+		"content mixed with identical name": {Content: str(deploySkill), Name: str("deploy-staging")},
+		"empty triggers":                    {Triggers: []string{}},
+		"blank description":                 {Description: str("   ")},
+	} {
+		if _, err := s.svc.UpdateAgentSkill(ctx, "tea-a", created.ID, in); codeOf(err) != "AGENT_SKILL_INVALID" {
+			t.Errorf("%s: err = %v, want AGENT_SKILL_INVALID", name, err)
+		}
+	}
+
+	// 5. Real changes (enabled toggle, extra frontmatter change) still write versions,
+	//    while repeating the new enabled state is a no-op.
+	toggled, err := s.svc.UpdateAgentSkill(ctx, "tea-a", created.ID, AgentSkillInput{Enabled: ptr(false)})
+	if err != nil || toggled.Version != 2 || toggled.Enabled {
+		t.Fatalf("enabled toggle = %+v err=%v, want version 2 enabled=false", toggled, err)
+	}
+	wantUpdatedAt = toggled.UpdatedAt
+	sameToggle, err := s.svc.UpdateAgentSkill(ctx, "tea-a", created.ID, AgentSkillInput{Enabled: ptr(false)})
+	if err != nil {
+		t.Fatalf("repeat enabled=false err = %v", err)
+	}
+	assertUnchanged("repeat enabled=false", sameToggle.Version, sameToggle.UpdatedAt.Format(time.RFC3339Nano), 2)
+
+	extraChanged := strings.Replace(deploySkill, "argument-hint: <service>", "argument-hint: <env>", 1)
+	v3, err := s.svc.UpdateAgentSkill(ctx, "tea-a", created.ID, AgentSkillInput{Content: str(extraChanged)})
+	if err != nil || v3.Version != 3 {
+		t.Fatalf("extra frontmatter change = %+v err=%v, want version 3", v3, err)
 	}
 }
 

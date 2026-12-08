@@ -242,12 +242,16 @@ func (s *Service) CreateAgentSkill(ctx context.Context, ownerID string, in Agent
 }
 
 // UpdateAgentSkill patches a workspace skill (admins only). Sessions apply
-// the new version from their next turn.
+// the new version from their next turn. A patch that leaves every editable
+// field unchanged returns the current skill without writing a new version,
+// after validating the input and checking ifVersion.
 func (s *Service) UpdateAgentSkill(ctx context.Context, ownerID, ref string, in AgentSkillInput) (AgentSkill, error) {
 	row, err := s.scopeSkill(ctx, ownerID, ref, core.RelCanManage, AgentSkillAuditTarget)
 	if err != nil {
 		return AgentSkill{}, err
 	}
+	before := row
+	before.Triggers = slices.Clone(row.Triggers)
 	// The store's UPDATE matches the version, so a stale ifVersion and a
 	// concurrent edit are refused the same way.
 	version := row.Version
@@ -256,6 +260,12 @@ func (s *Service) UpdateAgentSkill(ctx context.Context, ownerID, ref string, in 
 	}
 	if err := applySkillInput(&row, in, false); err != nil {
 		return AgentSkill{}, err
+	}
+	if skillUnchanged(before, row) {
+		if in.IfVersion != nil && *in.IfVersion != before.Version {
+			return AgentSkill{}, errSkillConflict("the skill changed since that version; read it again")
+		}
+		return skillView(before, true), nil
 	}
 	row.UpdatedBy = core.SubjectFrom(ctx)
 	stampSkillVersion(&row, false)
@@ -273,6 +283,15 @@ func (s *Service) UpdateAgentSkill(ctx context.Context, ownerID, ref string, in 
 		return AgentSkill{}, err
 	}
 	return skillView(updated, true), nil
+}
+
+func skillUnchanged(before, after store.AgentSkill) bool {
+	return after.Name == before.Name &&
+		after.Description == before.Description &&
+		after.Body == before.Body &&
+		after.Extra == before.Extra &&
+		after.Enabled == before.Enabled &&
+		slices.Equal(after.Triggers, before.Triggers)
 }
 
 // DeleteAgentSkill removes a workspace skill (admins only). A turn already

@@ -189,6 +189,7 @@ func (f *fakeSkills) UpdateAgentSkill(_ context.Context, in store.AgentSkill, if
 	}
 	version := in
 	in.Version = row.Version + 1
+	in.UpdatedAt = time.Unix(int64(in.Version), 0)
 	in.VersionContent, in.VersionMessage = "", ""
 	f.rows[in.ID] = in
 	f.saveVersion(in, version)

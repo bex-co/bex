@@ -77,7 +77,7 @@ agent_skill_versions (
 )
 ```
 
-- **Written in the same transaction as the save.** `CreateAgentSkill` inserts version 1 and `UpdateAgentSkill` inserts version N+1 after its `UPDATE` matched. A refused or rolled-back save (stale `ifVersion`, a taken name, a cap breach) writes no version. A save that changes nothing still writes one: each save is a version, as in Devin.
+- **Written in the same transaction as the save.** `CreateAgentSkill` inserts version 1 and `UpdateAgentSkill` inserts version N+1 after its `UPDATE` matched. A refused or rolled-back save (stale `ifVersion`, a taken name, a cap breach) writes no version. An empty or no-op update that leaves every editable field (`name`, `description`, `triggers`, `enabled`, `body`, `extra`) unchanged returns the current skill without bumping `version`, advancing `updated_at`, or appending a duplicate version row (after validating the input and enforcing `ifVersion` conflict checks; amended in `w34-routine/091`).
 - **`content` is the full rendered SKILL.md**, including its frontmatter (`name`, `description`, `triggers` when user-only, other keys). `enabled` is a workspace setting, not part of the document, so a toggle-only save writes a version whose content equals the previous one and whose diff is empty.
 - **Messages** are generated, not typed: `Add skills/<name>/SKILL.md` on create, `Update skills/<name>/SKILL.md` on every later save (the name at that save, so a rename shows the new path). No API takes a message in this milestone.
 - **`short_id`** is the first 7 hex characters of `sha256(skill_id|version|content)`: stable, not a secret, and different for two saves of the same text. It is a display handle; `version` is the key.
@@ -157,7 +157,7 @@ Reference: docs.devin.ai Creating Playbooks ("Each time you edit and save a play
 - **Retention is the newest 200 versions**; Devin documents no limit.
 - **Skills only.** bex keeps versions of workspace skills; repo skills have git history, and bex has no Playbook entity (D1).
 - **History starts at the migration** for skills that existed before it: one backfilled version.
-- **A save that changes nothing still writes a version**, and `enabled` is not part of `content`, so a toggle writes a version with an empty diff. Devin's behavior for a no-op save was not verified.
+- **No-op updates return the unchanged skill without writing a version**, while `enabled` is not part of `content`, so an actual `enabled` toggle writes a version with an empty diff (amended in `w34-routine/091`). Devin's behavior for a no-op save was not verified.
 - **Reads are an API too**: `agentSkillVersions`, `agentSkillVersion`, `list_agent_skill_versions`, `get_agent_skill_version` and the REST routes have no documented Devin counterpart (Devin's Playbooks API reads and writes the skill, not its versions as far as the docs say). They are bex's own cross-surface discipline.
 - **Diff**: a server-computed unified line diff against the previous version, three lines of context. Devin's exact diff granularity and whether it is computed server-side were not verified. Reading history needs `can_create`; whether Devin lets read-only members see playbook history was not verified.
 
