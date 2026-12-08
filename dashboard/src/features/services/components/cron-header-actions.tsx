@@ -6,7 +6,8 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useServerActions } from "@/features/capabilities/hooks/use-resource-actions";
 import {
-  projectionReason,
+  gateAction,
+  gateReason,
   resourceDecision,
 } from "@/features/capabilities/lib/resource-actions";
 import { useTriggerCronRun } from "@/features/services/hooks/use-trigger-cron-run";
@@ -18,25 +19,18 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
  * A running cron job's one header action, Render's Trigger Run (w3/m555): a
  * click runs it at once and opens its Logs on Live tail. Disabled, with the
  * reason in a tooltip, while the server's `cron_run_now` decision refuses it
- * (no permission, suspended, a billing hold) and, for a repo-backed cron job,
- * until a build has gone live: there is nothing to run before that. An
- * image-backed cron job runs its image, so it has no such wait.
+ * (no permission, suspended, a billing hold, or no successful deploy yet —
+ * `no_successful_build` across repo, Build-Source, and image cron jobs, with a
+ * `!hasServed(service)` fallback while legacy snapshots omit the precondition).
  */
 export function CronTriggerRunButton({ service }: { service: ServiceView }) {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const serverActions = useServerActions(service.id);
   const { triggering, trigger } = useTriggerCronRun(service.id);
-  const blocked = projectionReason(
-    serverActions,
-    currentWorkspaceId,
-    service.id,
-    "cron_run_now",
-    t,
-  );
-  // Render names the suspended case in its own words, after a missing
-  // permission (w3/m556): the button shows while suspended only in the Runs
-  // page's empty states.
+  // Render names the suspended and no-successful-build cases in its own words,
+  // after a missing permission (w3/m556, w22/m845): permission -> suspended ->
+  // billing -> no successful build.
   const decision =
     serverActions.status === "ready"
       ? resourceDecision(
@@ -46,12 +40,17 @@ export function CronTriggerRunButton({ service }: { service: ServiceView }) {
           "cron_run_now",
         )
       : null;
-  const suspended =
-    decision?.outcome === "allowed" && decision.precondition === "suspended";
-  const noBuild = Boolean(service.repo) && !hasServed(service);
-  const reason = suspended
-    ? t("services.cronTriggerSuspended")
-    : (blocked ?? (noBuild ? <NoBuildReason serviceId={service.id} /> : null));
+  const gate = gateAction(decision, serverActions.status);
+  const reason =
+    gate.kind === "blocked" && gate.precondition === "suspended" ? (
+      t("services.cronTriggerSuspended")
+    ) : gate.kind === "blocked" &&
+      gate.precondition === "no_successful_build" ? (
+      <NoBuildReason serviceId={service.id} />
+    ) : (
+      (gateReason(gate, t) ??
+        (!hasServed(service) ? <NoBuildReason serviceId={service.id} /> : null))
+    );
 
   return (
     <PermissionTooltip reason={reason}>

@@ -1107,6 +1107,7 @@ func TestRenderConformanceCoreWritesAndDatastores(t *testing.T) {
 		Type: appv1alpha1.TypeCronJob, Image: "busybox:1.36", Tier: "starter",
 		Schedule: "*/5 * * * *", Command: "date", Replicas: 1,
 	}
+	cronApp.Status.ActiveRevision = "rev-1"
 	cronApp.Labels[core.LabelTenant] = core.DefaultTenant
 
 	db := conformDatabase("pg-ops")

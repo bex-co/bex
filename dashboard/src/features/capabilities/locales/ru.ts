@@ -136,6 +136,11 @@ const ruCapabilities: Record<string, TranslationEntry> = {
       "У сервиса пока нет запущенного инстанса. Дождитесь, пока текущий деплой станет активным.",
     description: "Blocked reason for no_running_instance precondition",
   },
+  "capabilities.blockedNoSuccessfulBuild": {
+    message:
+      "Успешная сборка ещё не обнаружена. Дождитесь, пока первый деплой станет активным.",
+    description: "Blocked reason for no_successful_build precondition",
+  },
   "capabilities.blockedUnavailable": {
     message:
       "Сервер сейчас не смог подтвердить это действие. Повторите попытку.",

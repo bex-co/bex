@@ -136,6 +136,11 @@ const jaCapabilities: Record<string, TranslationEntry> = {
       "このサービスにはまだ実行中のインスタンスがありません。現在のデプロイが公開されるまでお待ちください。",
     description: "Blocked reason for no_running_instance precondition",
   },
+  "capabilities.blockedNoSuccessfulBuild": {
+    message:
+      "まだ成功したビルドが検出されていません。最初のデプロイが公開されるまでお待ちください。",
+    description: "Blocked reason for no_successful_build precondition",
+  },
   "capabilities.blockedUnavailable": {
     message:
       "サーバーが現在、この操作を確認できませんでした。もう一度お試しください。",

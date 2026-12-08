@@ -226,6 +226,9 @@ const (
 	// projection names it so the control waits instead of failing after the
 	// click (apps shell).
 	PrecondNoRunningInstance = "no_running_instance"
+	// The cron job has never had a release go live: TriggerCronRun refuses
+	// with CronErrorNoSuccessfulBuild until the first deploy succeeds (w22/m845).
+	PrecondNoSuccessfulBuild = "no_successful_build"
 	// The workspace used its monthly Free instance hours: a suspended free
 	// service stays suspended until the next month, a paid plan, or the deploy
 	// that applies a saved one (apps free-hours, ADR030 §10). A

@@ -531,6 +531,9 @@ const (
 	// CronErrorRunActive is MCP run_cron_job's refusal while a run is in
 	// progress and the caller did not pass cancelActiveRun (w3/068).
 	CronErrorRunActive = "CRON_RUN_ACTIVE"
+	// CronErrorNoSuccessfulBuild is TriggerCronRun's refusal before the cron
+	// job's first release has served (w22/m845).
+	CronErrorNoSuccessfulBuild = "CRON_NO_SUCCESSFUL_BUILD"
 )
 
 // ServiceInstanceView is Render's complete public service-instance shape. It
@@ -1617,7 +1620,7 @@ func cronRunsOf(a *appv1alpha1.App, now time.Time) []appv1alpha1.CronRun {
 		a.Status.CancelRunRecorded != c.Name+"@"+c.RequestedAt {
 		synthetic = append(synthetic, appv1alpha1.CronRun{Name: c.Name, Status: appv1alpha1.CronRunCanceled, FinishedAt: c.RequestedAt})
 	}
-	if a.Spec.RunAt != "" {
+	if a.Spec.RunAt != "" && releaseServed(a) {
 		name := appv1alpha1.ManualCronRunJobName(a.Name, a.Spec.RunAt)
 		pendingWindow := a.Status.ManualRunHandledAt != a.Spec.RunAt || recentRFC3339(a.Spec.RunAt, now)
 		// A run the previous release materialized under its own Job name (a
@@ -5026,6 +5029,13 @@ func (s *Service) TriggerCronRun(ctx context.Context, name string, cancelActive 
 	}
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
 		return CronRunView{}, nil, err
+	}
+	if !releaseServed(a) {
+		return CronRunView{}, nil, core.NewConflictError(
+			CronErrorNoSuccessfulBuild,
+			fmt.Sprintf("cron job %q has no successful deploy yet; wait for its first deploy to go live before triggering a run", name),
+			map[string]any{"serviceId": publicID(a)},
+		)
 	}
 	now := s.Now().UTC()
 	if active, ok := pendingCronRun(a, now); ok && !cancelActive {

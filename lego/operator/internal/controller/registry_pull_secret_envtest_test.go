@@ -92,7 +92,6 @@ var _ = Describe("Tenant registry imagePullSecrets (w6/m29)", func() {
 			spec := appv1alpha1.AppSpec{Image: registry + "/" + tc.name + ":gen-1", Port: 3000, Type: tc.serviceType}
 			if tc.serviceType == appv1alpha1.TypeCronJob {
 				spec.Schedule = "*/5 * * * *"
-				spec.RunAt = "2026-07-15T12:00:00Z"
 			}
 			Expect(k8sClient.Create(ctx, &appv1alpha1.App{
 				ObjectMeta: metav1.ObjectMeta{Name: tc.name, Namespace: namespace}, Spec: spec,
@@ -104,7 +103,13 @@ var _ = Describe("Tenant registry imagePullSecrets (w6/m29)", func() {
 				Expect(k8sClient.Get(ctx, nn, cron)).To(Succeed())
 				Expect(secretNames(cron.Spec.JobTemplate.Spec.Template.Spec.ImagePullSecrets)).To(Equal(tc.want))
 
-				jobName := appv1alpha1.ManualCronRunJobName(tc.name, spec.RunAt)
+				var live appv1alpha1.App
+				Expect(k8sClient.Get(ctx, nn, &live)).To(Succeed())
+				live.Spec.RunAt = "2026-07-15T12:00:00Z"
+				Expect(k8sClient.Update(ctx, &live)).To(Succeed())
+				reconcileN(r, nn, 1)
+
+				jobName := appv1alpha1.ManualCronRunJobName(tc.name, live.Spec.RunAt)
 				job := &batchv1.Job{}
 				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: jobName, Namespace: namespace}, job)).To(Succeed())
 				Expect(secretNames(job.Spec.Template.Spec.ImagePullSecrets)).To(Equal(tc.want))

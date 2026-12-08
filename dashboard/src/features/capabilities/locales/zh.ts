@@ -122,6 +122,10 @@ const zhCapabilities: Record<string, TranslationEntry> = {
     message: "该服务尚无正在运行的实例。请等待当前部署上线。",
     description: "Blocked reason for no_running_instance precondition",
   },
+  "capabilities.blockedNoSuccessfulBuild": {
+    message: "尚未检测到成功的构建。请等待首次部署上线。",
+    description: "Blocked reason for no_successful_build precondition",
+  },
   "capabilities.blockedUnavailable": {
     message: "服务器暂时无法确认此操作。请稍后重试。",
     description: "Blocked reason for unavailable precondition",

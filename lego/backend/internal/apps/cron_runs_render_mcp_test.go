@@ -112,6 +112,35 @@ func TestRenderMCPRunCronJobHonorsCancelActiveRun(t *testing.T) {
 			t.Fatalf("cancel intent %+v with no run in progress", app.Spec.CancelRun)
 		}
 	})
+
+	t.Run("refuses unserved repo, build-source, and image cron jobs", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			edit func(*appv1alpha1.App)
+		}{
+			{"repo", func(a *appv1alpha1.App) { a.Spec.Image = ""; a.Spec.Repo = "https://github.com/example/cron" }},
+			{"build_source", func(a *appv1alpha1.App) {
+				a.Spec.Image = ""
+				a.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "carrier"}
+			}},
+			{"image", func(a *appv1alpha1.App) { a.Spec.Image = "docker.io/library/busybox:1.36" }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := cronApp("nightly")
+				app.Status = appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseBuilding}
+				tc.edit(app)
+				svc, cl := cronMCPService(app)
+				res := callMCPTool(t, svc, "run_cron_job", map[string]any{"serviceId": "nightly", "cancelActiveRun": true})
+				text := mcpResultText(res)
+				if !res.IsError || !strings.Contains(text, CronErrorNoSuccessfulBuild) {
+					t.Fatalf("run_cron_job on unserved %s = %q (isError %v), want %s", tc.name, text, res.IsError, CronErrorNoSuccessfulBuild)
+				}
+				if got := getApp(t, cl, "nightly"); cl.patches != 0 || got.Spec.RunAt != "" || got.Spec.CancelRun != nil {
+					t.Fatalf("unserved %s wrote intent: %d patches, runAt=%q, cancelRun=%+v", tc.name, cl.patches, got.Spec.RunAt, got.Spec.CancelRun)
+				}
+			})
+		}
+	})
 }
 
 func TestRenderMCPCancelCronJobRunCancelsTheRunInProgress(t *testing.T) {

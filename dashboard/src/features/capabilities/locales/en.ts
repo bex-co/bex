@@ -132,6 +132,11 @@ const enCapabilities: Record<string, TranslationEntry> = {
       "The service has no running instance yet. Wait for the current deploy to go live.",
     description: "Blocked reason for no_running_instance precondition",
   },
+  "capabilities.blockedNoSuccessfulBuild": {
+    message:
+      "No successful build detected yet. Wait for the first deploy to go live.",
+    description: "Blocked reason for no_successful_build precondition",
+  },
   "capabilities.blockedUnavailable": {
     message: "The server could not confirm this action right now. Try again.",
     description: "Blocked reason for unavailable precondition",

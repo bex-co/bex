@@ -233,15 +233,18 @@ describe("not_suspended (w4/132)", () => {
     );
   });
 
-  it("keeps shell runtime gates known: plan and release block with their own reasons", () => {
-    for (const [precondition, reasonKey] of [
-      ["paid_plan_required", "capabilities.blockedPaidPlanRequired"],
-      ["no_running_instance", "capabilities.blockedNoRunningInstance"],
+  it("keeps shell and cron runtime gates known: plan and release block with their own reasons", () => {
+    for (const [action, precondition, reasonKey] of [
+      ["shell", "paid_plan_required", "capabilities.blockedPaidPlanRequired"],
+      ["shell", "no_running_instance", "capabilities.blockedNoRunningInstance"],
+      [
+        "cron_run_now",
+        "no_successful_build",
+        "capabilities.blockedNoSuccessfulBuild",
+      ],
     ] as const) {
-      const state = snapshot([
-        { action: "shell", outcome: "allowed", precondition },
-      ]);
-      expect(state.decisions.shell?.precondition).toBe(precondition);
+      const state = snapshot([{ action, outcome: "allowed", precondition }]);
+      expect(state.decisions[action]?.precondition).toBe(precondition);
       expect(
         gateAction({ outcome: "allowed", reason: "", precondition }, "ready"),
       ).toMatchObject({ kind: "blocked", precondition, reasonKey });

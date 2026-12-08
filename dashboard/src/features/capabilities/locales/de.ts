@@ -138,6 +138,11 @@ const deCapabilities: Record<string, TranslationEntry> = {
       "Der Service hat noch keine laufende Instanz. Warte, bis das aktuelle Deployment live ist.",
     description: "Blocked reason for no_running_instance precondition",
   },
+  "capabilities.blockedNoSuccessfulBuild": {
+    message:
+      "Noch kein erfolgreicher Build erkannt. Warte, bis das erste Deployment live ist.",
+    description: "Blocked reason for no_successful_build precondition",
+  },
   "capabilities.blockedUnavailable": {
     message:
       "Der Server konnte diese Aktion gerade nicht bestätigen. Versuche es erneut.",

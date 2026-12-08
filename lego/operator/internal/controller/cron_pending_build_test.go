@@ -25,6 +25,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -180,4 +181,148 @@ func TestIsolatedCronPodsCarryTheEnvironmentLabel(t *testing.T) {
 	reconcileTwice(t, r, nn)
 	g.Expect(cl.Get(ctx, nn, &cron)).To(Succeed())
 	g.Expect(cron.Spec.JobTemplate.Spec.Template.Labels).To(Equal(template.Labels), "an isolation toggle must not touch the cron template")
+}
+
+// w22/m845: a stale spec.runAt already on an unserved cron CR (stamped before
+// the backend guard rolled out or via direct CR edit) must be acknowledged
+// safely rather than firing an unsolicited manual Job or recording a fake run
+// when the first deploy eventually goes live. A fresh spec.runAt stamped after
+// the first release serves must execute normally.
+func TestStalePreReleaseCronRunAtNeverFiresOnFirstDeploy(t *testing.T) {
+	const (
+		staleRunAt = "2026-12-07T10:00:00Z"
+		freshRunAt = "2026-12-07T10:05:00Z"
+	)
+
+	t.Run("repo build pending then succeeds", func(t *testing.T) {
+		g := NewWithT(t)
+		ctx := context.Background()
+		scheme := wakeScheme()
+		app := activeApp("tea-cron-prerelease-repo")
+		app.UID = "cron-prerelease-repo-uid"
+		app.Spec.Type = appv1alpha1.TypeCronJob
+		app.Spec.Tier = ""
+		app.Spec.Expose = false
+		app.Spec.Image = ""
+		app.Spec.Repo = "https://github.com/example/cron"
+		app.Spec.Branch = "main"
+		app.Spec.Schedule = "*/5 * * * *"
+		app.Spec.Command = "echo hello"
+		app.Spec.RunAt = staleRunAt
+
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).
+			WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+		r := wakeReconciler(cl, scheme)
+		r.Registry = "zot.test:5000"
+		r.BuildNamespace = "bex-builds"
+		nn := types.NamespacedName{Name: app.Name, Namespace: app.Namespace}
+
+		// Reconcile while first build is running: holdPendingCronArtifact acknowledges
+		// the stale runAt without creating a CronJob, manual Job, or fake run.
+		reconcileTwice(t, r, nn)
+
+		var live appv1alpha1.App
+		g.Expect(cl.Get(ctx, nn, &live)).To(Succeed())
+		if live.Status.ActiveRevision != "" {
+			t.Fatalf("expected unserved app while build runs, got ActiveRevision=%q", live.Status.ActiveRevision)
+		}
+		if live.Status.ManualRunHandledAt != staleRunAt {
+			t.Fatalf("ManualRunHandledAt = %q while unserved, want %q", live.Status.ManualRunHandledAt, staleRunAt)
+		}
+		if len(live.Status.Runs) != 0 {
+			t.Fatalf("unserved status.runs = %+v, want empty", live.Status.Runs)
+		}
+		staleJobKey := types.NamespacedName{Namespace: nn.Namespace, Name: appv1alpha1.ManualCronRunJobName(app.Name, staleRunAt)}
+		if err := cl.Get(ctx, staleJobKey, &batchv1.Job{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("stale manual Job while unserved: err=%v, want NotFound", err)
+		}
+		if err := cl.Get(ctx, nn, &batchv1.CronJob{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("CronJob created before first build succeeded: err=%v, want NotFound", err)
+		}
+
+		// Complete the build Job so the first release promotes.
+		var jobs batchv1.JobList
+		g.Expect(cl.List(ctx, &jobs)).To(Succeed())
+		if len(jobs.Items) != 1 {
+			t.Fatalf("expected 1 build job, got %d", len(jobs.Items))
+		}
+		buildJob := jobs.Items[0]
+		buildJob.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+		g.Expect(cl.Status().Update(ctx, &buildJob)).To(Succeed())
+
+		reconcileTwice(t, r, nn)
+
+		g.Expect(cl.Get(ctx, nn, &live)).To(Succeed())
+		if live.Status.ActiveRevision == "" || live.Status.Phase != appv1alpha1.PhaseRunning {
+			t.Fatalf("after first build: phase=%q activeRevision=%q, want Running and non-empty", live.Status.Phase, live.Status.ActiveRevision)
+		}
+		g.Expect(cl.Get(ctx, nn, &batchv1.CronJob{})).To(Succeed())
+		if err := cl.Get(ctx, staleJobKey, &batchv1.Job{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("stale pre-release runAt fired on first deploy: err=%v, want NotFound", err)
+		}
+		if len(live.Status.Runs) != 0 {
+			t.Fatalf("stale pre-release runAt recorded runs: %+v, want empty", live.Status.Runs)
+		}
+
+		// A fresh manual trigger after first release serves executes normally.
+		live.Spec.RunAt = freshRunAt
+		g.Expect(cl.Update(ctx, &live)).To(Succeed())
+		reconcileTwice(t, r, nn)
+		freshJobKey := types.NamespacedName{Namespace: nn.Namespace, Name: appv1alpha1.ManualCronRunJobName(app.Name, freshRunAt)}
+		g.Expect(cl.Get(ctx, freshJobKey, &batchv1.Job{})).To(Succeed())
+	})
+
+	t.Run("direct first serve discards stale runAt even without prior hold pass", func(t *testing.T) {
+		for _, suspended := range []bool{false, true} {
+			name := "running"
+			if suspended {
+				name = "suspended"
+			}
+			t.Run(name, func(t *testing.T) {
+				g := NewWithT(t)
+				ctx := context.Background()
+				scheme := wakeScheme()
+				app := activeApp("tea-cron-prerelease-img-" + name)
+				app.UID = types.UID("cron-prerelease-img-uid-" + name)
+				app.Spec.Type = appv1alpha1.TypeCronJob
+				app.Spec.Tier = ""
+				app.Spec.Expose = false
+				app.Spec.Schedule = "*/5 * * * *"
+				app.Spec.Command = "echo hello"
+				app.Spec.Suspended = suspended
+				app.Spec.RunAt = staleRunAt
+
+				cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).
+					WithStatusSubresource(&appv1alpha1.App{}, &batchv1.Job{}).Build()
+				r := wakeReconciler(cl, scheme)
+				nn := types.NamespacedName{Name: app.Name, Namespace: app.Namespace}
+
+				reconcileTwice(t, r, nn)
+
+				var live appv1alpha1.App
+				g.Expect(cl.Get(ctx, nn, &live)).To(Succeed())
+				if live.Status.ActiveRevision == "" {
+					t.Fatalf("expected served app after first reconcile, got empty ActiveRevision")
+				}
+				if live.Status.ManualRunHandledAt != staleRunAt {
+					t.Fatalf("ManualRunHandledAt = %q, want %q", live.Status.ManualRunHandledAt, staleRunAt)
+				}
+				if len(live.Status.Runs) != 0 {
+					t.Fatalf("stale runAt recorded fake runs: %+v, want empty", live.Status.Runs)
+				}
+				staleJobKey := types.NamespacedName{Namespace: nn.Namespace, Name: appv1alpha1.ManualCronRunJobName(app.Name, staleRunAt)}
+				if err := cl.Get(ctx, staleJobKey, &batchv1.Job{}); !apierrors.IsNotFound(err) {
+					t.Fatalf("stale pre-release runAt fired on first serve: err=%v, want NotFound", err)
+				}
+
+				if !suspended {
+					live.Spec.RunAt = freshRunAt
+					g.Expect(cl.Update(ctx, &live)).To(Succeed())
+					reconcileTwice(t, r, nn)
+					freshJobKey := types.NamespacedName{Namespace: nn.Namespace, Name: appv1alpha1.ManualCronRunJobName(app.Name, freshRunAt)}
+					g.Expect(cl.Get(ctx, freshJobKey, &batchv1.Job{})).To(Succeed())
+				}
+			})
+		}
+	})
 }

@@ -151,7 +151,9 @@ func cronApp(name string) *appv1alpha1.App {
 			Type: appv1alpha1.TypeCronJob, Image: name + ":v1", Schedule: "*/5 * * * *", Command: "npm run report",
 		},
 		Status: appv1alpha1.AppStatus{
-			Phase: appv1alpha1.PhaseRunning,
+			Phase:          appv1alpha1.PhaseRunning,
+			ActiveRevision: "rev-1",
+			Image:          name + ":v1",
 			Runs: []appv1alpha1.CronRun{
 				{Name: name + "-run-abc", StartedAt: "2026-07-09T10:00:00Z", FinishedAt: "2026-07-09T10:00:05Z", Status: "Succeeded"},
 			},

@@ -138,6 +138,11 @@ const ptCapabilities: Record<string, TranslationEntry> = {
       "O serviço ainda não tem nenhuma instância em execução. Aguarde a publicação do deploy atual.",
     description: "Blocked reason for no_running_instance precondition",
   },
+  "capabilities.blockedNoSuccessfulBuild": {
+    message:
+      "Nenhum build bem-sucedido foi detectado ainda. Aguarde a publicação do primeiro deploy.",
+    description: "Blocked reason for no_successful_build precondition",
+  },
   "capabilities.blockedUnavailable": {
     message:
       "O servidor não conseguiu confirmar esta ação no momento. Tente novamente.",

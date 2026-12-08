@@ -6131,6 +6131,16 @@ func (r *AppReconciler) reconcileCronJob(ctx context.Context, app *appv1alpha1.A
 		}
 		withManagedOIDCPod(&tmpl, effectiveApp, oidc)
 	}
+	// Before the first release has served, any spec.runAt already on the CR was
+	// stamped pre-release (e.g. before the backend guard rolled out or via a
+	// direct CR edit). Mark it handled before convergeCronRuntime runs so the
+	// first deploy never fires an unsolicited manual Job or records a fake run
+	// (w22/m845).
+	if !releaseHasServed(app) {
+		if err := r.acknowledgeManualRun(ctx, app); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	res, err := r.applyServingCronJob(ctx, app, tmpl, restore != nil)
 	if err != nil {
 		return r.failStep(ctx, app, err)
@@ -8962,6 +8972,9 @@ func staticReleaseFinishing(app *appv1alpha1.App) bool {
 // from the pending spec: that would execute configuration that never deployed.
 func (r *AppReconciler) holdPendingCronArtifact(ctx context.Context, app *appv1alpha1.App, buildHalt ctrl.Result, open bool) (bool, ctrl.Result, error) {
 	if !releaseHasServed(app) {
+		if err := r.acknowledgeManualRun(ctx, app); err != nil {
+			return true, ctrl.Result{}, err
+		}
 		return false, ctrl.Result{}, nil
 	}
 	var prior batchv1.CronJob

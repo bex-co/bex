@@ -1,19 +1,19 @@
 # w22 · m845 — Refuse triggering a cron run before the cron job's first release has served, across REST, GraphQL, MCP, `actioncaps`, and the dashboard
 
-**Worker:** worker22 **Goal:** triggering a manual cron run before the cron job has a serving release is refused with a named `409` conflict across REST, GraphQL, and MCP instead of stranding a phantom `pending` run or firing an unsolicited run on first deploy, and `actioncaps` + the dashboard disable Trigger Run with Render's *"No successful build detected. View Deploys."* across repo, Build-Source, and unserved image cron jobs. **Status:** todo
+**Worker:** worker22 **Goal:** triggering a manual cron run before the cron job has a serving release is refused with a named `409` conflict across REST, GraphQL, and MCP instead of stranding a phantom `pending` run or firing an unsolicited run on first deploy, and `actioncaps` + the dashboard disable Trigger Run with Render's *"No successful build detected. View Deploys."* across repo, Build-Source, and unserved image cron jobs. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Add a shared served-release guard in `TriggerCronRun` (refusing unserved repo, Build-Source, and image cron jobs with a named `409` conflict across REST, GraphQL, and MCP) | 1h30m | — |
-| [t002](t002.md) | Project the unserved-release precondition on `ActionCronRunNow` in `actioncaps.go` and guard `cronRunsOf` against synthesizing phantom pending runs for pre-existing unserved CRs | 1h | t001 |
-| [t003](t003.md) | Harden `holdPendingCronArtifact` / `convergeCronRuntime` in the operator so a pre-existing stale `spec.runAt` stamped before first release cannot fire an unsolicited run when the first deploy completes | 1h15m | t001 |
-| [t004](t004.md) | Wire `cron-header-actions.tsx` to honor the server `cron_run_now` unserved precondition (covering repo, Build-Source, and unserved image cron jobs) with Render's *"No successful build detected. View Deploys."* tooltip and update `cron-dashboard.md` / `ADR018` | 1h30m | t002 |
-| [t005](t005.md) | Render parity | 30m | t003, t004 |
-| [t006](t006.md) | Simplify | 20m | t005 |
-| [t007](t007.md) | Test coverage | 45m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t001](done/t001.md) | Add a shared served-release guard in `TriggerCronRun` (refusing unserved repo, Build-Source, and image cron jobs with a named `409` conflict across REST, GraphQL, and MCP) — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Project the unserved-release precondition on `ActionCronRunNow` in `actioncaps.go` and guard `cronRunsOf` against synthesizing phantom pending runs for pre-existing unserved CRs — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | Harden `holdPendingCronArtifact` / `convergeCronRuntime` in the operator so a pre-existing stale `spec.runAt` stamped before first release cannot fire an unsolicited run when the first deploy completes — **DONE** | 1h15m | t001 |
+| [t004](done/t004.md) | Wire `cron-header-actions.tsx` to honor the server `cron_run_now` unserved precondition (covering repo, Build-Source, and unserved image cron jobs) with Render's *"No successful build detected. View Deploys."* tooltip and update `cron-dashboard.md` / `ADR018` — **DONE** | 1h30m | t002 |
+| [t005](done/t005.md) | Render parity — **DONE** | 30m | t003, t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 45m | t005, t006 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, ~7h**.
 

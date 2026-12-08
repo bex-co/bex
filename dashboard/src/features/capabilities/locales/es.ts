@@ -138,6 +138,11 @@ const esCapabilities: Record<string, TranslationEntry> = {
       "El servicio aún no tiene ninguna instancia en ejecución. Espera a que el despliegue actual se publique.",
     description: "Blocked reason for no_running_instance precondition",
   },
+  "capabilities.blockedNoSuccessfulBuild": {
+    message:
+      "Aún no se detectó ninguna compilación exitosa. Espera a que el primer despliegue se publique.",
+    description: "Blocked reason for no_successful_build precondition",
+  },
   "capabilities.blockedUnavailable": {
     message:
       "El servidor no pudo confirmar esta acción en este momento. Inténtalo de nuevo.",

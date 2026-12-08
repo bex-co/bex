@@ -60,10 +60,11 @@ export const RESOURCE_PRECONDITIONS = [
   // A Free web service's traffic to the public internet suspended it until
   // it runs a paid plan (w5/m777).
   "high_egress",
-  // Runtime gates (serverActions shell, and restart): the service's plan is
-  // not paid, or no release has gone live to attach to / restart.
+  // Runtime gates (serverActions shell, restart, and cron_run_now): the
+  // service's plan is not paid, or no release has gone live yet.
   "paid_plan_required",
   "no_running_instance",
+  "no_successful_build",
   "unavailable",
 ] as const;
 
@@ -264,6 +265,8 @@ export function blockedReasonKey(
       return "capabilities.blockedPaidPlanRequired";
     case "no_running_instance":
       return "capabilities.blockedNoRunningInstance";
+    case "no_successful_build":
+      return "capabilities.blockedNoSuccessfulBuild";
     case "unavailable":
       return "capabilities.blockedUnavailable";
     case "":

@@ -474,6 +474,7 @@ func TestActionCapabilities_ProtectionReadFailureIsUnavailable(t *testing.T) {
 func TestActionCapabilities_CronRowsOnlyForCronJobs(t *testing.T) {
 	cron := managedApp("nightly", "srv-2")
 	cron.Spec.Type = appv1alpha1.TypeCronJob
+	cron.Status.ActiveRevision = "rev-1"
 	svc, _ := newService(&recordingStore{}, cron, managedApp("web", "srv-1"))
 
 	acts, err := svc.ActionCapabilities(context.Background(), "nightly")
@@ -506,6 +507,82 @@ func TestActionCapabilities_CronRowsOnlyForCronJobs(t *testing.T) {
 	}
 	if run := actionByID(t, acts2, core.ActionCronRunNow); run.Precondition != core.PrecondSuspended {
 		t.Fatalf("suspended cron run-now = %+v, want suspended precondition", run)
+	}
+}
+
+// TestActionCapabilities_CronRunNowRequiresServedRelease (w22/m845): before a
+// cron job's first release has served, cron_run_now projects
+// no_successful_build across repo, Build-Source, and image cron jobs, keeping
+// permission -> suspended -> billing -> no_successful_build precedence and
+// clearing once ActiveRevision is populated.
+func TestActionCapabilities_CronRunNowRequiresServedRelease(t *testing.T) {
+	sources := []struct {
+		name string
+		edit func(*appv1alpha1.App)
+	}{
+		{"repo", func(a *appv1alpha1.App) { a.Spec.Image = ""; a.Spec.Repo = "https://github.com/example/cron" }},
+		{"build_source", func(a *appv1alpha1.App) {
+			a.Spec.Image = ""
+			a.Spec.BuildSource = &appv1alpha1.BuildSourceLink{Name: "carrier"}
+		}},
+		{"image", func(a *appv1alpha1.App) { a.Spec.Image = "docker.io/library/busybox:1.36" }},
+	}
+
+	for _, tc := range sources {
+		t.Run(tc.name, func(t *testing.T) {
+			app := managedApp("nightly", "srv-2")
+			app.Labels[core.LabelTenant] = "tea-billing"
+			app.Spec.Type = appv1alpha1.TypeCronJob
+			app.Spec.Schedule = "*/5 * * * *"
+			tc.edit(app)
+			svc, cl := newService(&recordingStore{}, app)
+			svc.Workspace = fakeWorkspace{"developer-1": "tea-billing", "viewer": "tea-billing"}
+			ctx := ctxAs("developer-1")
+
+			acts, err := svc.ActionCapabilities(ctx, "nightly")
+			if err != nil {
+				t.Fatalf("ActionCapabilities: %v", err)
+			}
+			if run := actionByID(t, acts, core.ActionCronRunNow); run.Outcome != core.DecisionAllowed || run.Precondition != core.PrecondNoSuccessfulBuild {
+				t.Fatalf("unserved %s cron_run_now = %+v, want allowed/%s", tc.name, run, core.PrecondNoSuccessfulBuild)
+			}
+
+			// Billing beats no_successful_build, matching TriggerCronRun.
+			svc.Billing = &cronBillingGate{err: core.ErrBillingEnforced}
+			acts, err = svc.ActionCapabilities(ctx, "nightly")
+			if err != nil {
+				t.Fatalf("ActionCapabilities(billing): %v", err)
+			}
+			if run := actionByID(t, acts, core.ActionCronRunNow); run.Precondition != core.PrecondBillingBlocked {
+				t.Fatalf("billing+unserved cron_run_now = %+v, want %s", run, core.PrecondBillingBlocked)
+			}
+			svc.Billing = nil
+
+			// Denied caller receives no precondition (no state leak).
+			svc.Base.Authz = &relationChecker{allow: map[string]bool{core.RelCanView: true}}
+			acts, err = svc.ActionCapabilities(ctxAs("viewer"), "nightly")
+			if err != nil {
+				t.Fatalf("ActionCapabilities(viewer): %v", err)
+			}
+			if run := actionByID(t, acts, core.ActionCronRunNow); run.Outcome != core.DecisionDenied || run.Precondition != "" {
+				t.Fatalf("viewer cron_run_now = %+v, want denied with empty precondition", run)
+			}
+			svc.Base.Authz = nil
+
+			// Once served, precondition clears.
+			served := getApp(t, cl, "nightly")
+			served.Status.ActiveRevision = "rev-1"
+			if err := cl.Update(context.Background(), served); err != nil {
+				t.Fatal(err)
+			}
+			acts, err = svc.ActionCapabilities(ctx, "nightly")
+			if err != nil {
+				t.Fatalf("ActionCapabilities(served): %v", err)
+			}
+			if run := actionByID(t, acts, core.ActionCronRunNow); run.Outcome != core.DecisionAllowed || run.Precondition != "" {
+				t.Fatalf("served %s cron_run_now = %+v, want allowed/ready", tc.name, run)
+			}
+		})
 	}
 }
 

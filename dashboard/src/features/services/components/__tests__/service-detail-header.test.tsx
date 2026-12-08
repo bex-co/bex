@@ -1204,41 +1204,140 @@ describe("ServiceDetailHeader", () => {
     ).toBeDisabled();
   });
 
-  it("disables Trigger Run on a repo-backed cron job whose build never went live, linking Deploys", async () => {
-    const user = userEvent.setup();
-    renderHeader(
-      svc({ type: "cron_job", url: null, schedule: "* * * * *", revision: "" }),
-    );
+  it.each([
+    [
+      "a repo-backed cron job",
+      {
+        repo: "https://github.com/octo/app",
+        branch: "main",
+        imagePath: null,
+        buildSourceId: null,
+      },
+      { precondition: "no_successful_build" },
+    ],
+    [
+      "a Build-Source-linked cron job",
+      {
+        repo: null,
+        branch: null,
+        imagePath: null,
+        buildSourceId: "srv-buildsrc",
+      },
+      { precondition: "no_successful_build" },
+    ],
+    [
+      "an image-backed cron job",
+      {
+        repo: null,
+        branch: null,
+        imagePath: "docker.io/library/busybox:1.36",
+        buildSourceId: null,
+      },
+      { precondition: "no_successful_build" },
+    ],
+    [
+      "an unserved image-backed cron job on a legacy snapshot omitting the precondition",
+      {
+        repo: null,
+        branch: null,
+        imagePath: "docker.io/library/busybox:1.36",
+        buildSourceId: null,
+      },
+      {},
+    ],
+  ])(
+    "disables Trigger Run on %s whose first release never went live, linking Deploys",
+    async (_, source, gate) => {
+      resourceActions = mockAllowedResourceActions("app", {
+        cron_run_now: gate,
+      });
+      const user = userEvent.setup();
+      renderHeader(
+        svc({
+          type: "cron_job",
+          url: null,
+          schedule: "* * * * *",
+          revision: "",
+          ...source,
+        }),
+      );
 
-    const button = await screen.findByRole("button", { name: "Trigger Run" });
-    expect(button).toBeDisabled();
-    await user.hover(button.parentElement!);
-    const tip = await screen.findByRole("tooltip");
-    expect(tip).toHaveTextContent(
-      "No successful build detected. View Deploys.",
-    );
-    expect(within(tip).getByRole("link", { name: "Deploys" })).toHaveAttribute(
-      "href",
-      "/services/app/deploys",
-    );
-    expect(triggerCronRun).not.toHaveBeenCalled();
-  });
+      const button = await screen.findByRole("button", { name: "Trigger Run" });
+      expect(button).toBeDisabled();
+      await user.hover(button.parentElement!);
+      const tip = await screen.findByRole("tooltip");
+      expect(tip).toHaveTextContent(
+        "No successful build detected. View Deploys.",
+      );
+      expect(
+        within(tip).getByRole("link", { name: "Deploys" }),
+      ).toHaveAttribute("href", "/services/app/deploys");
+      expect(triggerCronRun).not.toHaveBeenCalled();
+    },
+  );
 
-  it("lets an image-backed cron job run before any release went live", async () => {
+  it.each([
+    [
+      "a served repo-backed cron job",
+      {
+        repo: "https://github.com/octo/app",
+        branch: "main",
+        imagePath: null,
+        buildSourceId: null,
+      },
+    ],
+    [
+      "a served Build-Source-linked cron job",
+      {
+        repo: null,
+        branch: null,
+        imagePath: null,
+        buildSourceId: "srv-buildsrc",
+      },
+    ],
+    [
+      "a served image-backed cron job",
+      {
+        repo: null,
+        branch: null,
+        imagePath: "docker.io/library/busybox:1.36",
+        buildSourceId: null,
+      },
+    ],
+  ])("enables Trigger Run on %s once a release has served", async (_, source) => {
     renderHeader(
       svc({
         type: "cron_job",
         url: null,
         schedule: "* * * * *",
-        repo: null,
-        branch: null,
-        imagePath: "docker.io/library/busybox:1.36",
-        revision: "",
+        revision: "rev-1",
+        ...source,
       }),
     );
     expect(
       await screen.findByRole("button", { name: "Trigger Run" }),
     ).toBeEnabled();
+  });
+
+  it("honors the server no_successful_build precondition even if client revision is stale", async () => {
+    resourceActions = mockAllowedResourceActions("app", {
+      cron_run_now: { precondition: "no_successful_build" },
+    });
+    const user = userEvent.setup();
+    renderHeader(
+      svc({
+        type: "cron_job",
+        url: null,
+        schedule: "* * * * *",
+        revision: "rev-stale",
+      }),
+    );
+    const button = await screen.findByRole("button", { name: "Trigger Run" });
+    expect(button).toBeDisabled();
+    await user.hover(button.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "No successful build detected. View Deploys.",
+    );
   });
 
   it.each([
@@ -1258,10 +1357,12 @@ describe("ServiceDetailHeader", () => {
       { precondition: "suspended" },
       "Resume this cron job to trigger a run.",
     ],
-  ])("disables Trigger Run for %s, with its reason", async (_, gate, text) => {
+  ])("disables Trigger Run for %s, with its reason (even when unserved)", async (_, gate, text) => {
     resourceActions = mockAllowedResourceActions("app", { cron_run_now: gate });
     const user = userEvent.setup();
-    renderHeader(svc({ type: "cron_job", url: null, schedule: "* * * * *" }));
+    renderHeader(
+      svc({ type: "cron_job", url: null, schedule: "* * * * *", revision: "" }),
+    );
 
     const button = await screen.findByRole("button", { name: "Trigger Run" });
     expect(button).toBeDisabled();

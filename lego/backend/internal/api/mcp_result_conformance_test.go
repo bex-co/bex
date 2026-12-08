@@ -322,6 +322,7 @@ func TestMCPResultConformance(t *testing.T) {
 	cronApp.Spec = appv1alpha1.AppSpec{
 		Type: appv1alpha1.TypeCronJob, Image: "busybox:1.36", Tier: "starter", Schedule: "0 * * * *", Command: "date", Replicas: 1,
 	}
+	cronApp.Status.ActiveRevision = "rev-1"
 	cronApp.Status.Runs = []appv1alpha1.CronRun{{
 		Name:      "nightly-run-live",
 		Status:    "Running",

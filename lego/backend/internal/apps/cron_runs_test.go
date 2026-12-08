@@ -34,6 +34,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -70,12 +71,16 @@ func cronWithRuns(name string) *appv1alpha1.App {
 		Spec: appv1alpha1.AppSpec{
 			Type: appv1alpha1.TypeCronJob, Image: "busybox", Schedule: "*/5 * * * *",
 		},
-		Status: appv1alpha1.AppStatus{Runs: []appv1alpha1.CronRun{
-			{Name: name + "-run-live", StartedAt: "2026-07-14T12:03:00Z", Status: appv1alpha1.CronRunRunning},
-			{Name: name + "-run-ok", StartedAt: "2026-07-14T12:02:00Z", FinishedAt: "2026-07-14T12:02:10Z", Status: appv1alpha1.CronRunSucceeded},
-			{Name: name + "-run-bad", StartedAt: "2026-07-14T12:01:00Z", FinishedAt: "2026-07-14T12:01:10Z", Status: appv1alpha1.CronRunFailed},
-			{Name: name + "-run-canceled", StartedAt: "2026-07-14T12:00:00Z", FinishedAt: "2026-07-14T12:00:10Z", Status: appv1alpha1.CronRunCanceled},
-		}},
+		Status: appv1alpha1.AppStatus{
+			ActiveRevision: "rev-1",
+			Image:          "busybox",
+			Runs: []appv1alpha1.CronRun{
+				{Name: name + "-run-live", StartedAt: "2026-07-14T12:03:00Z", Status: appv1alpha1.CronRunRunning},
+				{Name: name + "-run-ok", StartedAt: "2026-07-14T12:02:00Z", FinishedAt: "2026-07-14T12:02:10Z", Status: appv1alpha1.CronRunSucceeded},
+				{Name: name + "-run-bad", StartedAt: "2026-07-14T12:01:00Z", FinishedAt: "2026-07-14T12:01:10Z", Status: appv1alpha1.CronRunFailed},
+				{Name: name + "-run-canceled", StartedAt: "2026-07-14T12:00:00Z", FinishedAt: "2026-07-14T12:00:10Z", Status: appv1alpha1.CronRunCanceled},
+			},
+		},
 	}
 }
 
@@ -524,6 +529,29 @@ func TestCronActionErrorCodesMatchRESTGraphQLAndMCP(t *testing.T) {
 			wantStatus: http.StatusConflict,
 			wantCode:   core.BillingErrorEnforced,
 		},
+		{
+			name: "no successful build yet",
+			service: func() *Service {
+				app := &appv1alpha1.App{
+					ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: "default"},
+					Spec: appv1alpha1.AppSpec{
+						Type:     appv1alpha1.TypeCronJob,
+						Repo:     "https://github.com/example/cron",
+						Schedule: "*/5 * * * *",
+					},
+					Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseBuilding},
+				}
+				svc, _ := newService(nil, app)
+				return svc
+			},
+			restMethod: http.MethodPost,
+			restPath:   "/v1/cron-jobs/nightly/runs",
+			gql:        `mutation { runCronJob(id:"nightly") { id } }`,
+			mcpTool:    "run_cron_job",
+			mcpArgs:    map[string]any{"serviceId": "nightly"},
+			wantStatus: http.StatusConflict,
+			wantCode:   CronErrorNoSuccessfulBuild,
+		},
 	}
 
 	for _, tt := range tests {
@@ -873,4 +901,176 @@ func TestCronRunListLimitValidationAcrossSurfaces(t *testing.T) {
 			t.Errorf("ListCronRuns(limit=0) = %d runs, %v; want %d", len(runs), err, core.DefaultPageLimit)
 		}
 	})
+}
+
+// w22/m845: triggering a cron run before the cron job's first release has
+// served must fail with 409 CRON_NO_SUCCESSFUL_BUILD across repo, Build-Source,
+// and image cron jobs without patching spec.runAt or recording a trigger actor,
+// and succeed once ActiveRevision indicates a served release.
+func TestTriggerCronRunRefusesBeforeFirstReleaseServes(t *testing.T) {
+	unservedCases := []struct {
+		name string
+		spec appv1alpha1.AppSpec
+	}{
+		{
+			name: "repo-backed",
+			spec: appv1alpha1.AppSpec{
+				Type:     appv1alpha1.TypeCronJob,
+				Repo:     "https://github.com/example/cron",
+				Branch:   "main",
+				Schedule: "*/5 * * * *",
+			},
+		},
+		{
+			name: "build-source-linked",
+			spec: appv1alpha1.AppSpec{
+				Type:        appv1alpha1.TypeCronJob,
+				BuildSource: &appv1alpha1.BuildSourceLink{Name: "carrier"},
+				Schedule:    "*/5 * * * *",
+			},
+		},
+		{
+			name: "image-backed",
+			spec: appv1alpha1.AppSpec{
+				Type:     appv1alpha1.TypeCronJob,
+				Image:    "docker.io/library/busybox:1.36",
+				Schedule: "*/5 * * * *",
+			},
+		},
+	}
+
+	fixed := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	for _, tc := range unservedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "nightly",
+					Namespace: "default",
+					Labels: map[string]string{
+						core.LabelTenant: "tea-billing",
+						core.LabelAppID:  "srv-nightly",
+					},
+				},
+				Spec:   tc.spec,
+				Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseBuilding},
+			}
+			svc, _ := newService(nil, app)
+			cl := &cronPatchCountingClient{Client: svc.Client}
+			svc.Client = cl
+			actors := &fakeCronRunActors{rows: map[string]store.CronRunActor{}}
+			svc.CronRunActors = actors
+			svc.Clock = func() time.Time { return fixed }
+
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-alice", Method: "session"})
+			_, _, err := svc.TriggerCronRun(ctx, "nightly", true)
+			var coded *core.CodedError
+			if !errors.Is(err, core.ErrConflict) || !errors.As(err, &coded) || coded.Code != CronErrorNoSuccessfulBuild {
+				t.Fatalf("unserved trigger = %v, want 409 %s", err, CronErrorNoSuccessfulBuild)
+			}
+			if cl.patches != 0 {
+				t.Fatalf("unserved trigger wrote %d patches, want 0", cl.patches)
+			}
+			if got := getApp(t, cl, "nightly"); got.Spec.RunAt != "" || got.Spec.CancelRun != nil {
+				t.Fatalf("unserved trigger mutated intent: runAt=%q cancelRun=%+v", got.Spec.RunAt, got.Spec.CancelRun)
+			}
+			if len(actors.rows) != 0 {
+				t.Fatalf("unserved trigger recorded cron_run_actors: %+v", actors.rows)
+			}
+			if runs, listErr := svc.ListCronRuns(ctx, "nightly", "", 20); listErr != nil || len(runs) != 0 {
+				t.Fatalf("ListCronRuns after refused trigger = %+v (%v), want empty", runs, listErr)
+			}
+
+			// Precedence: suspended and billing enforcement still fire ahead of no successful build.
+			suspendedApp := getApp(t, cl, "nightly")
+			suspendedApp.Spec.Suspended = true
+			if err := cl.Update(ctx, suspendedApp); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = svc.TriggerCronRun(ctx, "nightly", true)
+			if !errors.As(err, &coded) || coded.Code != CronErrorSuspended {
+				t.Fatalf("suspended+unserved trigger = %v, want %s", err, CronErrorSuspended)
+			}
+			suspendedApp.Spec.Suspended = false
+			if err := cl.Update(ctx, suspendedApp); err != nil {
+				t.Fatal(err)
+			}
+			svc.Billing = &cronBillingGate{err: core.ErrBillingEnforced}
+			_, _, err = svc.TriggerCronRun(ctx, "nightly", true)
+			if !errors.As(err, &coded) || coded.Code != core.BillingErrorEnforced {
+				t.Fatalf("billing-blocked+unserved trigger = %v, want %s", err, core.BillingErrorEnforced)
+			}
+			svc.Billing = nil
+
+			// Once the first release serves, TriggerCronRun succeeds normally.
+			served := getApp(t, cl, "nightly")
+			served.Status.Phase = appv1alpha1.PhaseRunning
+			served.Status.ActiveRevision = "rev-1"
+			served.Status.Image = "busybox:1.36"
+			if err := cl.Update(ctx, served); err != nil {
+				t.Fatal(err)
+			}
+			run, _, err := svc.TriggerCronRun(ctx, "nightly", true)
+			if err != nil {
+				t.Fatalf("served trigger = %v, want success", err)
+			}
+			if run.Status != cronRunPending || cl.patches != 1 {
+				t.Fatalf("served trigger = %+v (patches=%d), want pending and 1 patch", run, cl.patches)
+			}
+		})
+	}
+}
+
+// w22/m845: a pre-existing unserved cron CR that already carries a stale
+// spec.runAt must not synthesize a phantom pending run in cronRunsOf,
+// ListCronRuns, GetCronRun, or pendingCronRun / ActionCronCancelRun.
+func TestCronRunsOfSuppressesPhantomPendingRunBeforeFirstRelease(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	runAt := now.Add(-15 * time.Second).Format(time.RFC3339Nano)
+	jobName := appv1alpha1.ManualCronRunJobName("nightly", runAt)
+	runID := ids.Derive(ids.CronRun, jobName)
+
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "nightly",
+			Namespace: "default",
+			Labels:    map[string]string{core.LabelTenant: core.DefaultTenant, core.LabelAppID: "srv-nightly"},
+		},
+		Spec: appv1alpha1.AppSpec{
+			Type:     appv1alpha1.TypeCronJob,
+			Repo:     "https://github.com/example/cron",
+			Schedule: "*/5 * * * *",
+			RunAt:    runAt,
+		},
+		Status: appv1alpha1.AppStatus{Phase: appv1alpha1.PhaseBuilding},
+	}
+
+	if got := cronRunsOf(app, now); len(got) != 0 {
+		t.Fatalf("cronRunsOf(unserved with stale runAt) = %+v, want empty", got)
+	}
+	if active, ok := pendingCronRun(app, now); ok {
+		t.Fatalf("pendingCronRun(unserved with stale runAt) = %+v, want none", active)
+	}
+
+	svc, cl := newService(&recordingStore{}, app)
+	svc.Clock = func() time.Time { return now }
+	if runs, err := svc.ListCronRuns(context.Background(), "nightly", "", 20); err != nil || len(runs) != 0 {
+		t.Fatalf("ListCronRuns(unserved with stale runAt) = %+v (%v), want empty", runs, err)
+	}
+	if _, err := svc.GetCronRun(context.Background(), "nightly", runID); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("GetCronRun(phantom) = %v, want not found", err)
+	}
+	acts, err := svc.ActionCapabilities(context.Background(), "nightly")
+	if err != nil {
+		t.Fatalf("ActionCapabilities: %v", err)
+	}
+	if cancel := actionByID(t, acts, core.ActionCronCancelRun); cancel.Precondition != core.PrecondNoActiveRun {
+		t.Fatalf("cancel precondition on unserved stale-runAt CR = %+v, want %s", cancel, core.PrecondNoActiveRun)
+	}
+
+	// Regression control: once served, an unhandled spec.runAt synthesizes pending as before.
+	served := getApp(t, cl, "nightly")
+	served.Status.ActiveRevision = "rev-1"
+	if got := cronRunsOf(served, now); len(got) != 1 || got[0].Name != jobName || got[0].Status != appv1alpha1.CronRunRunning {
+		t.Fatalf("cronRunsOf(served with unhandled runAt) = %+v, want single Running %s", got, jobName)
+	}
 }

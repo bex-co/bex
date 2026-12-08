@@ -135,6 +135,11 @@ const koCapabilities: Record<string, TranslationEntry> = {
       "이 서비스에는 아직 실행 중인 인스턴스가 없습니다. 현재 배포가 라이브 상태가 될 때까지 기다리세요.",
     description: "Blocked reason for no_running_instance precondition",
   },
+  "capabilities.blockedNoSuccessfulBuild": {
+    message:
+      "아직 성공한 빌드가 감지되지 않았습니다. 첫 번째 배포가 라이브 상태가 될 때까지 기다리세요.",
+    description: "Blocked reason for no_successful_build precondition",
+  },
   "capabilities.blockedUnavailable": {
     message: "서버가 지금 이 작업을 확인하지 못했습니다. 다시 시도하세요.",
     description: "Blocked reason for unavailable precondition",
