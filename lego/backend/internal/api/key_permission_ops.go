@@ -180,6 +180,27 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // enforce core.KeyBuildSourcesView + core.KeyBuildSourcesEnv,
 // core.KeyProjectsView, and core.KeyEnvGroupsView before reading them.
 //
+// Environment patches and env-group links that trigger deploys or rebuilds
+// (w34-routine/078): coherent environment patches (REST PATCH
+// /v1/services/{id}/environment, /v1/env-groups/{id}/contents, and their
+// GraphQL/MCP twins) and MCP update_environment_variables (which accepts
+// deploy: false per Render MCP #293) keep their env-set action here so
+// save_only / deploy: false works with services_env / env_group_values alone;
+// whenever saveMode is deploy or rebuild (or update_environment_variables omits
+// deploy or passes deploy: true), secrets.Service.PatchEnvironment and
+// envgroups.Service.PatchEnvironment enforce core.KeyDeploysRun before any
+// write (with deploys.Service.Rebuild also enforcing core.KeyDeploysRun as
+// defense-in-depth). Non-staged MCP/GraphQL single-item service env-var and
+// secret-file writes roll pods immediately (unlike REST's WithStagedWrite and
+// buildSourceKeyPermissionOps's staged bds-… writes), so their service entries
+// require {core.KeyServicesEnvSet, core.KeyDeploysRun}. Env-group link/unlink
+// operations keep {core.KeyEnvGroupsManage, core.KeyServicesManage} here so
+// NO_DEPLOY and Auto-Deploy-off/suspended targets work without deploys_run,
+// while envgroups.Service.{LinkService,UnlinkService} enforce core.KeyDeploysRun
+// (and core.KeyBuildSourcesBuild + core.KeyDeploysRun for a build source's
+// BUILD_AND_DEPLOY) ahead of mutating the App CR or group links whenever the
+// resolved deploy mode rolls or rebuilds.
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{
@@ -267,7 +288,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.deleteEnvGroup":                                           {core.KeyEnvGroupsManage},
 	"GQL Mutation.deleteEnvGroupSecretFile":                                 {core.KeyEnvGroupsValuesSet},
 	"GQL Mutation.deleteEnvGroupVar":                                        {core.KeyEnvGroupsValuesSet},
-	"GQL Mutation.deleteEnvVar":                                             {core.KeyServicesEnvSet},
+	"GQL Mutation.deleteEnvVar":                                             {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"GQL Mutation.deleteEnvironment":                                        {core.KeyProjectsManage},
 	"GQL Mutation.deleteKeyValue":                                           {core.KeyKeyValueManage},
 	"GQL Mutation.deleteProject":                                            {core.KeyProjectsManage},
@@ -280,7 +301,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.deleteSandboxImage":                                       {core.KeySandboxesGroups},
 	"GQL Mutation.deleteSandboxSnapshot":                                    {core.KeySandboxesSnapshots},
 	"GQL Mutation.deleteSavedSearch":                                        {core.KeyProjectsManage},
-	"GQL Mutation.deleteSecretFile":                                         {core.KeyServicesEnvSet},
+	"GQL Mutation.deleteSecretFile":                                         {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"GQL Mutation.deleteService":                                            {core.KeyServicesManage},
 	"GQL Mutation.deleteWebhookEndpoint":                                    {core.KeyWorkspaceWebhooksManage},
 	"GQL Mutation.deleteWorkspace":                                          {core.KeyNoGrant},
@@ -366,8 +387,8 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.setEnvGroupSecretFile":                                    {core.KeyEnvGroupsValuesSet},
 	"GQL Mutation.setEnvGroupVar":                                           {core.KeyEnvGroupsValuesSet},
 	"GQL Mutation.setEnvGroupVars":                                          {core.KeyEnvGroupsValuesSet},
-	"GQL Mutation.setEnvVar":                                                {core.KeyServicesEnvSet},
-	"GQL Mutation.setEnvVars":                                               {core.KeyServicesEnvSet},
+	"GQL Mutation.setEnvVar":                                                {core.KeyServicesEnvSet, core.KeyDeploysRun},
+	"GQL Mutation.setEnvVars":                                               {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"GQL Mutation.setEnvironmentACL":                                        {core.KeyProjectsProtect},
 	"GQL Mutation.setEnvironmentDatabases":                                  {core.KeyProjectsMove},
 	"GQL Mutation.setEnvironmentEnvGroups":                                  {core.KeyProjectsMove},
@@ -403,7 +424,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.setRootDir":                                               {core.KeyServicesManage},
 	"GQL Mutation.setRuntime":                                               {core.KeyServicesManage},
 	"GQL Mutation.setSandboxGroupEnvironment":                               {core.KeyProjectsMove},
-	"GQL Mutation.setSecretFile":                                            {core.KeyServicesEnvSet},
+	"GQL Mutation.setSecretFile":                                            {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"GQL Mutation.setServiceIpAllowList":                                    {core.KeyServicesManage},
 	"GQL Mutation.setStartCommand":                                          {core.KeyServicesManage},
 	"GQL Mutation.setStaticHeaders":                                         {core.KeyServicesManage},
@@ -706,7 +727,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP delete_env_group":                                                  {core.KeyEnvGroupsManage},
 	"MCP delete_env_group_secret_file":                                      {core.KeyEnvGroupsValuesSet},
 	"MCP delete_env_group_var":                                              {core.KeyEnvGroupsValuesSet},
-	"MCP delete_env_var":                                                    {core.KeyServicesEnvSet},
+	"MCP delete_env_var":                                                    {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"MCP delete_environment":                                                {core.KeyProjectsManage},
 	"MCP delete_postgres_credential":                                        {core.KeyPostgresCredentialsManage},
 	"MCP delete_postgres_user":                                              {core.KeyPostgresCredentialsManage},
@@ -716,7 +737,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP delete_sandbox_group_credential":                                   {core.KeySandboxesCredentials},
 	"MCP delete_sandbox_image":                                              {core.KeySandboxesGroups},
 	"MCP delete_sandbox_snapshot":                                           {core.KeySandboxesSnapshots},
-	"MCP delete_secret_file":                                                {core.KeyServicesEnvSet},
+	"MCP delete_secret_file":                                                {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"MCP delete_service":                                                    {core.KeyServicesManage},
 	"MCP delete_ssh_key":                                                    {core.KeyNoGrant},
 	"MCP delete_webhook_endpoint":                                           {core.KeyWorkspaceWebhooksManage},
@@ -902,9 +923,9 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP set_default_sandbox_group":                                         {core.KeySandboxesGroups},
 	"MCP set_env_group_secret_file":                                         {core.KeyEnvGroupsValuesSet},
 	"MCP set_env_group_var":                                                 {core.KeyEnvGroupsValuesSet},
-	"MCP set_env_var":                                                       {core.KeyServicesEnvSet},
+	"MCP set_env_var":                                                       {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"MCP set_sandbox_group_environment":                                     {core.KeyProjectsMove},
-	"MCP set_secret_file":                                                   {core.KeyServicesEnvSet},
+	"MCP set_secret_file":                                                   {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"MCP set_workspace_privacy":                                             {core.KeyWorkspaceSettingsManage},
 	"MCP spawn_agent_session":                                               {core.KeyAgentsManage},
 	"MCP spawn_sandbox":                                                     {core.KeySandboxesManage},
@@ -928,7 +949,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP update_build_source":                                               {core.KeyBuildSourcesManage},
 	"MCP update_disk":                                                       {core.KeyServicesManage},
 	"MCP update_env_group_vars":                                             {core.KeyEnvGroupsValuesSet},
-	"MCP update_env_vars":                                                   {core.KeyServicesEnvSet},
+	"MCP update_env_vars":                                                   {core.KeyServicesEnvSet, core.KeyDeploysRun},
 	"MCP update_environment":                                                {core.KeyProjectsManage},
 	"MCP update_environment_variables":                                      {core.KeyServicesEnvSet},
 	"MCP update_key_value":                                                  {core.KeyKeyValueManage},

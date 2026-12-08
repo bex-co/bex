@@ -87,9 +87,14 @@ func WithBuildSources(ctx context.Context) context.Context {
 	return context.WithValue(ctx, buildSourcesKey{}, true)
 }
 
-func buildSourcesAllowed(ctx context.Context) bool {
+// BuildSourcesAllowed reports whether ctx was scoped by WithBuildSources.
+func BuildSourcesAllowed(ctx context.Context) bool {
 	allowed, _ := ctx.Value(buildSourcesKey{}).(bool)
 	return allowed
+}
+
+func buildSourcesAllowed(ctx context.Context) bool {
+	return BuildSourcesAllowed(ctx)
 }
 
 // serviceAppsFor is ServiceApps unless ctx is the build-source surface's.

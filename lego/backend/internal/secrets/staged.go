@@ -47,6 +47,26 @@ func stagedWrite(ctx context.Context) bool {
 	return staged
 }
 
+// requireUnstagedRolloutKeyGrant enforces deploys.run for non-staged single-item
+// service env-var/secret-file writes (MCP/GraphQL) that bump spec.restartedAt
+// and roll/rebuild pods (w34-routine/078). REST adapters and build-source
+// envScope set WithStagedWrite so those stay under services_env /
+// build_source_env alone. When a is nil (pre-lookup), BuildSourcesAllowed defers
+// the check until the fetched App is inspected.
+func (s *Service) requireUnstagedRolloutKeyGrant(ctx context.Context, a *appv1alpha1.App) error {
+	if stagedWrite(ctx) {
+		return nil
+	}
+	if a == nil {
+		if core.BuildSourcesAllowed(ctx) {
+			return nil
+		}
+	} else if core.IsBuildSource(a) {
+		return nil
+	}
+	return s.RequireKeyGrant(ctx, core.KeyDeploysRun)
+}
+
 // stageEnvWrite is materializeEnv's Save-only counterpart: the projected
 // Secret is updated, the App's references stay as they are (a release that
 // never consumed the Secret gets it on its next deploy), and a fresh

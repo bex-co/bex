@@ -132,6 +132,19 @@ type LinkStarted struct {
 	BuildID string
 }
 
+// requireLinkDeployKeyGrant enforces the deploy/build grant for a link or
+// unlink whose resolved mode rolls or rebuilds the target (w34-routine/078),
+// ahead of mutating the App CR or group links.
+func (s *Service) requireLinkDeployKeyGrant(ctx context.Context, a *appv1alpha1.App, mode DeployMode) error {
+	if mode == DeployModeNoDeploy {
+		return nil
+	}
+	if core.IsBuildSource(a) {
+		return s.RequireMissingKeyGrants(ctx, core.KeyBuildSourcesBuild, core.KeyDeploysRun)
+	}
+	return s.RequireKeyGrant(ctx, core.KeyDeploysRun)
+}
+
 // rebuildLinked starts the build a BUILD_AND_DEPLOY link or unlink asks for,
 // once the change is staged: the release that build mints carries it
 // (rollout.PrepareGroupRefsForRelease). A build source builds itself; any
@@ -140,11 +153,17 @@ type LinkStarted struct {
 func (s *Service) rebuildLinked(ctx context.Context, a *appv1alpha1.App) (LinkStarted, error) {
 	id := core.AppPublicID(a)
 	if core.IsBuildSource(a) {
+		if err := s.RequireMissingKeyGrants(ctx, core.KeyBuildSourcesBuild, core.KeyDeploysRun); err != nil {
+			return LinkStarted{}, err
+		}
 		if s.BuildBuildSource == nil {
 			return LinkStarted{}, core.ErrDeploysUnavailable
 		}
 		build, err := s.BuildBuildSource(ctx, id)
 		return LinkStarted{BuildID: build}, err
+	}
+	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
+		return LinkStarted{}, err
 	}
 	if s.RebuildService == nil {
 		return LinkStarted{}, core.ErrDeploysUnavailable

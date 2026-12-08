@@ -696,9 +696,15 @@ func managedBy(owned map[string]bool, key string) string {
 // values land in OpenBao (source of truth), are projected into the app's Secret,
 // and the pods roll so the new values take effect.
 func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarView) ([]EnvVarView, error) {
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
+		return nil, err
+	}
 	// One App read: existence check + patch base.
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
 		return nil, err
 	}
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
@@ -790,8 +796,14 @@ func resolveValue(key string, write EnvVarWrite) (string, error) {
 // {value} or {generateValue:true}), merging it into the existing set rather than
 // replacing it. Returns the bare {key,value}. Manage-scope verb.
 func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvVarWrite) (EnvVarView, error) {
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
+		return EnvVarView{}, err
+	}
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return EnvVarView{}, err
+	}
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
 		return EnvVarView{}, err
 	}
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
@@ -860,8 +872,14 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 // which changes nothing: no App patch, no deploy and no saved change, unless the
 // derived Secret still carries the key (see deleteMapKeyAfterProjection).
 func (s *Service) DeleteEnvVar(ctx context.Context, service, key string) error {
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
+		return err
+	}
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return err
+	}
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
 		return err
 	}
 	// A spec.Env variable of this name, declared by a Blueprint or retained, is

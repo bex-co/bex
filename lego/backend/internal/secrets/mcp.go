@@ -276,16 +276,21 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("deploy"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateEnvironmentVariablesArgs) (*mcp.CallToolResult, any, error) {
+		saveMode := SaveModeRebuild
+		if in.Deploy != nil && !*in.Deploy {
+			saveMode = SaveModeOnly
+		}
+		if saveMode != SaveModeOnly {
+			if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
+				return nil, nil, err
+			}
+		}
 		id, err := updateEnvVarsServiceID(in.ServiceID)
 		if err != nil {
 			if authErr := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), "secrets.PatchEnvironment", core.RelCanCreate); authErr != nil {
 				return nil, nil, authErr
 			}
 			return nil, nil, err
-		}
-		saveMode := SaveModeRebuild
-		if in.Deploy != nil && !*in.Deploy {
-			saveMode = SaveModeOnly
 		}
 		result, err := s.PatchEnvironment(ctx, id, EnvironmentPatch{
 			EnvVars: lastWins(in.EnvVars), Replace: in.Replace, SaveMode: saveMode,

@@ -133,6 +133,14 @@ type coreSecret struct{ object *corev1.Secret }
 // rebuild modes: the empty patch is how a failed rollout is retried. The
 // single-item verbs roll only a write that changed the group (putEnvironmentAuthorized).
 func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
+	// Refuse a deploying/rebuilding group patch for a scoped API key lacking
+	// deploys.run before reading or mutating group contents or rolling linked
+	// services (w34-routine/078).
+	if patch.SaveMode == SaveModeDeploy || patch.SaveMode == SaveModeRebuild {
+		if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
+			return EnvironmentPatchResult{}, err
+		}
+	}
 	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return EnvironmentPatchResult{}, err

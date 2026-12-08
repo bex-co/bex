@@ -753,6 +753,14 @@ func (s *Service) persistCreate(
 		return errors.Join(append([]error{cause}, cleanup...)...)
 	}
 
+	canDeploy := true
+	if len(services) > 0 {
+		var grantErr error
+		canDeploy, grantErr = s.KeyGrantAllows(ctx, core.KeyDeploysRun)
+		if grantErr != nil {
+			return nil, store.EnvGroup{}, grantErr
+		}
+	}
 	if err := s.writeSlot(ctx, g.TenantID, gid, envSlot, env); err != nil {
 		return nil, store.EnvGroup{}, rollback(err)
 	}
@@ -764,6 +772,9 @@ func (s *Service) persistCreate(
 	for _, a := range services {
 		before := a.DeepCopy()
 		mode := ownerMode(a, "")
+		if !canDeploy && mode != DeployModeNoDeploy {
+			mode = DeployModeNoDeploy
+		}
 		skipped, err := s.rollLinked(ctx, a, stamp, gid, true, mode)
 		if err != nil {
 			return nil, store.EnvGroup{}, rollback(err)
@@ -1418,6 +1429,9 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	}
 	if owner {
 		mode = ownerMode(a, mode)
+		if err := s.requireLinkDeployKeyGrant(ctx, a, mode); err != nil {
+			return LinkStarted{}, err
+		}
 	}
 	if err = s.withGroupContent(ctx, gid, func(_ context.Context, fresh store.EnvGroup) error {
 		g = fresh
@@ -1640,6 +1654,10 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	if err := mode.validate(); err != nil {
 		return LinkStarted{}, err
 	}
+	mode = ownerMode(a, mode)
+	if err := s.requireLinkDeployKeyGrant(ctx, a, mode); err != nil {
+		return LinkStarted{}, err
+	}
 	key := core.AppPublicID(a)
 	mounted := mountsGroup(a, gid)
 	if !mounted && !slices.Contains(g.ServiceLinks, key) {
@@ -1654,7 +1672,6 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	if err := s.requireEnvironmentAdmin(ctx, g.TenantID, serviceEnv, core.VerbEnvironmentVariables); err != nil {
 		return LinkStarted{}, err
 	}
-	mode = ownerMode(a, mode)
 	// A DEPLOY_ONLY roll opens its deploy here (rollout.Tracker.Open).
 	rollCtx, opened := rollout.WithOpenedDeploy(ctx)
 	if mounted {

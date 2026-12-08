@@ -788,6 +788,9 @@ func (s *Service) trigger(ctx context.Context, service string, p TriggerParams, 
 // other configuration-forced rollout (w6/m51). Its authorization is
 // can_operate, like every Trigger.
 func (s *Service) Rebuild(ctx context.Context, service string) (DeployView, error) {
+	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
+		return DeployView{}, err
+	}
 	a, err := s.AuthorizeApp(ctx, core.RelCanOperate, service)
 	if err != nil {
 		return DeployView{}, err

@@ -164,8 +164,14 @@ func (s *Service) GetSecretFile(ctx context.Context, service, name string) (Secr
 // the file's name (content echoed). Manage-scope verb; the pods roll to pick up
 // the change.
 func (s *Service) SetSecretFile(ctx context.Context, service, name, content string) (SecretFileView, error) {
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
+		return SecretFileView{}, err
+	}
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return SecretFileView{}, err
+	}
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
 		return SecretFileView{}, err
 	}
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
@@ -223,8 +229,14 @@ func (s *Service) SetSecretFile(ctx context.Context, service, name, content stri
 // anything is written, so a bad entry cannot partially apply. Returns the new
 // set, name-sorted, contents echoed as the per-file PUT does. Manage-scope verb.
 func (s *Service) SetSecretFiles(ctx context.Context, service string, in []SecretFileView) ([]SecretFileView, error) {
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
+		return nil, err
+	}
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
 		return nil, err
 	}
 	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
@@ -701,8 +713,14 @@ func NewCreateSecretsSeeder(service *Service) CreateSecretsSeeder {
 // re-projecting the reduced set. Unknown file => core.NotFound("secret file"), after the service authorized (w4/154),
 // and, as for a variable, it changes nothing unless the derived Secret still carries the file (w21/109).
 func (s *Service) DeleteSecretFile(ctx context.Context, service, name string) error {
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, nil); err != nil {
+		return err
+	}
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
+		return err
+	}
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
 		return err
 	}
 	nameFound, err := s.deleteMapKeyAfterProjection(ctx, a, filesProjection, filesPath(service), name, false, func(current map[string]string, revision sourceRevision) error {

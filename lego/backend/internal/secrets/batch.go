@@ -112,11 +112,21 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	// The rebuild runs with the caller's context: the scoped one defers
 	// allowed-write audits, which would drop the rebuild's own audit row.
 	callerCtx := ctx
+	rebuild := patch.SaveMode == SaveModeRebuild
+	// Refuse a deploying/rebuilding service patch for a scoped API key lacking
+	// deploys.run ahead of App lookup and any secret write (w34-routine/078).
+	// Build-source callers set BuildSourcesAllowed(ctx) and are checked below
+	// once the target kind is known (build sources keep buildAfterSave's own
+	// buildsources.build check).
+	if !core.BuildSourcesAllowed(callerCtx) && (rebuild || patch.SaveMode == SaveModeDeploy) {
+		if err := s.RequireKeyGrant(callerCtx, core.KeyDeploysRun); err != nil {
+			return EnvironmentPatchResult{}, err
+		}
+	}
 	a, ctx, service, err := s.scopeForWrite(ctx, core.RelCanCreate, service)
 	if err != nil {
 		return EnvironmentPatchResult{}, err
 	}
-	rebuild := patch.SaveMode == SaveModeRebuild
 	if patch.SaveMode != SaveModeOnly && patch.SaveMode != SaveModeDeploy && !rebuild {
 		return EnvironmentPatchResult{}, fmt.Errorf("%w: saveMode must be %q, %q or %q", core.ErrBadRequest, SaveModeOnly, SaveModeDeploy, SaveModeRebuild)
 	}
@@ -126,6 +136,11 @@ func (s *Service) PatchEnvironment(ctx context.Context, service string, patch En
 	// only and then starts one build of the build source, which reaches its
 	// linked services as any of its builds does (ADR097).
 	buildSource := core.IsBuildSource(a)
+	if !buildSource && (rebuild || patch.SaveMode == SaveModeDeploy) {
+		if err := s.RequireKeyGrant(callerCtx, core.KeyDeploysRun); err != nil {
+			return EnvironmentPatchResult{}, err
+		}
+	}
 	if buildSource {
 		if core.IsImageBuildSource(a) {
 			if patch.SaveMode != SaveModeOnly || patchWritesEnvironment(patch) {
