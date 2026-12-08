@@ -94,6 +94,13 @@ describe("DashboardSidebar (w1/m45, w3/155 — Render's nav grouping)", () => {
         .replace("$serviceTypeSlug", "web"),
     );
     expect(await screen.findByText("Integrations")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+    expect(
+      screen.getByRole("link", { name: "Environment Groups" }),
+    ).toHaveAttribute("data-active", "false");
   });
 
   it("groups Webhooks/Notifications under Integrations, Network Access under Networking, and Billing/Settings under Workspace", async () => {
@@ -184,8 +191,13 @@ function renderWithCatchAll(initialPath: string) {
     "/network-access",
     "/workspace/settings",
     "/agents",
+    "/env-groups",
+    "/new/env-group",
     "/webhooks",
     "/webhooks/new",
+    "/webhook/$webhookId",
+    "/webhook/$webhookId/activity",
+    "/webhook/$webhookId/settings",
     "/billing",
     "/$",
   ];
@@ -212,6 +224,8 @@ describe("DashboardSidebar catch-all /$ Overview fallback (w3-routine/218)", () 
     "/workspace/settings/extra",
     "/agents/extra/sub",
     "/webhooks/extra/sub",
+    "/webhook/extra/sub",
+    "/new/env-group/extra",
     "/unknown-path",
   ])(
     "highlights only Projects and omits AgentSessionsNavSection on unrouted %s",
@@ -223,6 +237,7 @@ describe("DashboardSidebar catch-all /$ Overview fallback (w3-routine/218)", () 
       expect(projects).toHaveAttribute("data-active", "true");
 
       for (const inactiveLabel of [
+        "Environment Groups",
         "Notifications",
         "Network Access",
         "Settings",
@@ -246,7 +261,12 @@ describe("DashboardSidebar catch-all /$ Overview fallback (w3-routine/218)", () 
     { path: "/network-access", activeLabel: "Network Access" },
     { path: "/workspace/settings", activeLabel: "Settings" },
     { path: "/agents", activeLabel: "Agents" },
+    { path: "/env-groups", activeLabel: "Environment Groups" },
+    { path: "/new/env-group", activeLabel: "Environment Groups" },
     { path: "/webhooks/new", activeLabel: "Webhooks" },
+    { path: "/webhook/whk-1", activeLabel: "Webhooks" },
+    { path: "/webhook/whk-1/activity", activeLabel: "Webhooks" },
+    { path: "/webhook/whk-1/settings", activeLabel: "Webhooks" },
     { path: "/billing", activeLabel: "Billing" },
   ])(
     "keeps $activeLabel highlighted on valid route $path",

@@ -68,6 +68,42 @@ describe("isNavItemActive", () => {
       expect(isNavItemActive("/sandbox-group/new", "/")).toBe(false);
     });
 
+    // Render's singular webhook detail URLs sit under Webhooks (w3-routine/220).
+    it.each([
+      "/webhook/whk-1",
+      "/webhook/whk-1/activity",
+      "/webhook/whk-1/settings",
+      "/webhook/new",
+    ])("keeps Webhooks active on %s (w3-routine/220)", (pathname) => {
+      expect(isNavItemActive(pathname, "/webhooks")).toBe(true);
+      expect(isNavItemActive(pathname, "/")).toBe(false);
+    });
+
+    it("does not match /webhookx/* or bare /webhook as Webhooks (w3-routine/220)", () => {
+      expect(isNavItemActive("/webhookx/1", "/webhooks")).toBe(false);
+      expect(isNavItemActive("/webhook", "/webhooks")).toBe(false);
+    });
+
+    // Render's workspace New Environment Group URL sits under Environment
+    // Groups, while project-scoped new env-group stays under Projects
+    // (w3-routine/220).
+    it("keeps Environment Groups active on /new/env-group and Projects on project-scoped new env-group (w3-routine/220)", () => {
+      expect(isNavItemActive("/new/env-group", "/env-groups")).toBe(true);
+      expect(isNavItemActive("/new/env-group", "/")).toBe(false);
+      expect(
+        isNavItemActive(
+          "/project/prj-1/environment/evm-1/new/env-group",
+          "/",
+        ),
+      ).toBe(true);
+      expect(
+        isNavItemActive(
+          "/project/prj-1/environment/evm-1/new/env-group",
+          "/env-groups",
+        ),
+      ).toBe(false);
+    });
+
     it("doesn't match an unrelated path", () => {
       expect(isNavItemActive("/", "/usage")).toBe(false);
       expect(isNavItemActive("/usagex", "/usage")).toBe(false);

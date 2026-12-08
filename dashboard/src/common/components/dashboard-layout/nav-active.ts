@@ -38,7 +38,15 @@ export function isNavItemActive(pathname: string, to: string): boolean {
     // and the Create Blueprint page Generate Blueprint opens (w3/m681).
     (to === "/blueprints" &&
       (pathname === "/blueprint/new" || pathname === "/blueprint/generate")) ||
+    // Render's workspace-level New Environment Group route sits under
+    // Environment Groups; project-scoped `/project/.../new/env-group` stays
+    // under Projects via PROJECTS_PREFIXES (w3-routine/220).
+    (to === "/env-groups" && pathname === "/new/env-group") ||
     (to === "/sandbox-groups" && pathname === "/sandbox-group/new") ||
+    // Render's singular webhook detail routes (`/webhook/$webhookId`,
+    // `/activity`, `/settings`, and `/webhook/new`) sit under Webhooks
+    // (w3-routine/220).
+    (to === "/webhooks" && pathname.startsWith("/webhook/")) ||
     (to === "/billing" &&
       (pathname === "/i" ||
         pathname === "/usage" ||
