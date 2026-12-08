@@ -67,6 +67,8 @@ type fakeBlueprintStore struct {
 	// ownersReads and ownerLookups count the workspace-wide and the
 	// per-resource claim reads (w5/114).
 	ownersReads, ownerLookups int
+	// updateBlueprintCalls counts UpdateBlueprint store writes (w34-routine/049).
+	updateBlueprintCalls int
 	// autoSyncIntents keys are delivery_digest|blueprint_id (w8/m38).
 	autoSyncIntents map[string]store.BlueprintAutoSyncIntent
 	// enqueueIntentErr, when set, fails EnqueueBlueprintAutoSyncIntent.
@@ -446,6 +448,7 @@ func (f *fakeBlueprintStore) FailBlueprintAutoSyncIntent(_ context.Context, id s
 func (f *fakeBlueprintStore) UpdateBlueprint(_ context.Context, id, tenantID string, name *string, autoSync *bool, bpPath, branch *string, status *string, lastSyncAt *time.Time) (store.Blueprint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.updateBlueprintCalls++
 	b, ok := f.blueprints[id]
 	if !ok || b.TenantID != tenantID || b.Status == "disconnected" {
 		return store.Blueprint{}, fmt.Errorf("blueprint: %w", store.ErrNotFound)

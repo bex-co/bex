@@ -1129,7 +1129,7 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	branchChanged := in.Branch != nil && strings.TrimSpace(*in.Branch) != current.Branch
 	pathChanged := in.Path != nil && *in.Path != current.Path
 	changed := branchChanged || pathChanged ||
-		(in.Name != nil && *in.Name != current.Name) || (in.AutoSync != nil && *in.AutoSync != current.AutoSync)
+		(in.Name != nil && strings.TrimSpace(*in.Name) != current.Name) || (in.AutoSync != nil && *in.AutoSync != current.AutoSync)
 	out := updateBlueprintResult{Blueprint: toRenderBlueprint(current), Notices: []BlueprintNotice{}}
 	if !changed {
 		return mcputil.WithWarning(out, blueprintUpdateNoOpNotice), out, nil

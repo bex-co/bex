@@ -184,29 +184,48 @@ func TestRenderBlueprintMCPTools(t *testing.T) {
 	// The stored path is the normalized one: a padded spelling is no change,
 	// and upstream appends its no-op notice as a second text block alongside
 	// the JSON result (pkg/blueprint/tools.go:179-181).
-	noOpRes, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "update_blueprint",
-		Arguments: map[string]any{"blueprintId": id, "name": "app", "path": " render.yaml"},
-	})
-	if err != nil || noOpRes.IsError {
-		t.Fatalf("no-op update_blueprint: err=%v res=%+v", err, noOpRes)
-	}
-	rendertest.AssertRenderMCPResult(t, "update_blueprint", noOpRes)
-	if len(noOpRes.Content) != 2 {
-		t.Fatalf("no-op update_blueprint content blocks = %d, want 2 (JSON + no-op notice)", len(noOpRes.Content))
-	}
-	if notice, ok := noOpRes.Content[1].(*mcp.TextContent); !ok || notice.Text != blueprintUpdateNoOpNotice {
-		t.Fatalf("no-op update_blueprint content[1] = %#v, want %q", noOpRes.Content[1], blueprintUpdateNoOpNotice)
-	}
-	var same map[string]any
-	rawNoOp, _ := json.Marshal(noOpRes.StructuredContent)
-	_ = json.Unmarshal(rawNoOp, &same)
-	if same["planningOutcome"] != nil || same["error"] != nil {
-		t.Fatalf("no-op update_blueprint = %v, want planning skipped", same)
+	storageID := ids.BlueprintStorageID(id)
+	beforeUpdates := st.updateBlueprintCalls
+	beforeUpdatedAt := st.blueprints[storageID].UpdatedAt
+	for _, args := range []map[string]any{
+		{"blueprintId": id, "name": "app", "path": " render.yaml"},
+		{"blueprintId": id, "name": "  app  "},
+		{"blueprintId": id, "name": "\tapp\n", "branch": " main ", "path": " render.yaml "},
+	} {
+		beforeAudit := len(sink.events)
+		noOpRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "update_blueprint",
+			Arguments: args,
+		})
+		if err != nil || noOpRes.IsError {
+			t.Fatalf("no-op update_blueprint(%v): err=%v res=%+v", args, err, noOpRes)
+		}
+		rendertest.AssertRenderMCPResult(t, "update_blueprint", noOpRes)
+		if len(noOpRes.Content) != 2 {
+			t.Fatalf("no-op update_blueprint(%v) content blocks = %d, want 2 (JSON + no-op notice)", args, len(noOpRes.Content))
+		}
+		if notice, ok := noOpRes.Content[1].(*mcp.TextContent); !ok || notice.Text != blueprintUpdateNoOpNotice {
+			t.Fatalf("no-op update_blueprint(%v) content[1] = %#v, want %q", args, noOpRes.Content[1], blueprintUpdateNoOpNotice)
+		}
+		var same map[string]any
+		rawNoOp, _ := json.Marshal(noOpRes.StructuredContent)
+		_ = json.Unmarshal(rawNoOp, &same)
+		if same["planningOutcome"] != nil || same["error"] != nil {
+			t.Fatalf("no-op update_blueprint(%v) = %v, want planning skipped", args, same)
+		}
+		if st.updateBlueprintCalls != beforeUpdates {
+			t.Fatalf("no-op update_blueprint(%v) wrote store %d times, want 0", args, st.updateBlueprintCalls-beforeUpdates)
+		}
+		if !st.blueprints[storageID].UpdatedAt.Equal(beforeUpdatedAt) {
+			t.Fatalf("no-op update_blueprint(%v) mutated UpdatedAt from %v to %v", args, beforeUpdatedAt, st.blueprints[storageID].UpdatedAt)
+		}
+		if gotAudit := len(sink.events) - beforeAudit; gotAudit != 1 {
+			t.Fatalf("no-op update_blueprint(%v) recorded %d audit rows, want 1 (authz only, no redundant UpdateBlueprint write)", args, gotAudit)
+		}
 	}
 	renamedRes, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "update_blueprint",
-		Arguments: map[string]any{"blueprintId": id, "name": "stack", "autoSync": false},
+		Arguments: map[string]any{"blueprintId": id, "name": "  stack  ", "autoSync": false},
 	})
 	if err != nil || renamedRes.IsError {
 		t.Fatalf("rename update_blueprint: err=%v res=%+v", err, renamedRes)
@@ -214,6 +233,9 @@ func TestRenderBlueprintMCPTools(t *testing.T) {
 	rendertest.AssertRenderMCPResult(t, "update_blueprint", renamedRes)
 	if len(renamedRes.Content) != 1 {
 		t.Fatalf("changed update_blueprint content blocks = %d, want 1 (no no-op notice)", len(renamedRes.Content))
+	}
+	if st.updateBlueprintCalls != beforeUpdates+1 {
+		t.Fatalf("rename update_blueprint store writes = %d, want 1", st.updateBlueprintCalls-beforeUpdates)
 	}
 	var renamed map[string]any
 	rawRenamed, _ := json.Marshal(renamedRes.StructuredContent)
@@ -223,6 +245,27 @@ func TestRenderBlueprintMCPTools(t *testing.T) {
 	}
 	if got := renamed["blueprint"].(map[string]any)["status"]; got != store.BlueprintStatusPaused {
 		t.Errorf("approved Blueprint with autoSync off reads %v, want paused", got)
+	}
+	// A case-only change with whitespace is still a real rename, not a no-op.
+	caseRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "update_blueprint",
+		Arguments: map[string]any{"blueprintId": id, "name": "  STACK  "},
+	})
+	if err != nil || caseRes.IsError {
+		t.Fatalf("case-only rename update_blueprint: err=%v res=%+v", err, caseRes)
+	}
+	rendertest.AssertRenderMCPResult(t, "update_blueprint", caseRes)
+	if len(caseRes.Content) != 1 {
+		t.Fatalf("case-only rename content blocks = %d, want 1", len(caseRes.Content))
+	}
+	if st.updateBlueprintCalls != beforeUpdates+2 {
+		t.Fatalf("case-only rename store writes = %d, want 2", st.updateBlueprintCalls-beforeUpdates)
+	}
+	var caseRenamed map[string]any
+	rawCase, _ := json.Marshal(caseRes.StructuredContent)
+	_ = json.Unmarshal(rawCase, &caseRenamed)
+	if caseRenamed["blueprint"].(map[string]any)["name"] != "STACK" {
+		t.Fatalf("case-only rename blueprint = %v, want name STACK", caseRenamed["blueprint"])
 	}
 	moved, refused := call("update_blueprint", map[string]any{"blueprintId": id, "branch": "dev"})
 	if refused || moved["planningOutcome"] != PlanningNoChanges || moved["blueprint"].(map[string]any)["branch"] != "dev" {
