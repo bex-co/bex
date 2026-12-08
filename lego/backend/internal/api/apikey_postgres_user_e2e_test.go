@@ -256,7 +256,6 @@ func TestAPIKeyCreatesPostgresUsersAsItsCreatorE2E(t *testing.T) {
 	// Five mints, the workspace's creation burst.
 	keyD := mint(dev, "")
 	keyCredWrite := mint(dev, `{"grants":[{"permission":"postgres_credentials","level":"write"}]}`)
-	keyCredRW := mint(dev, `{"grants":[{"permission":"postgres_credentials","level":"read_write"}]}`)
 	keyPgOnly := mint(dev, `{"grants":[{"permission":"postgres","level":"read_write"},{"permission":"postgres_credentials","level":"read"}]}`)
 	keyC := mint(contrib, "")
 	keyLegacy := mint(dev, "")
@@ -268,12 +267,12 @@ func TestAPIKeyCreatesPostgresUsersAsItsCreatorE2E(t *testing.T) {
 	keys.keys[keyLegacy] = legacy
 	keys.mu.Unlock()
 
-	// A Developer's key creates logins on every surface, and a key granted
-	// "postgres_credentials: read_write" does too. A write-only credentials key
-	// can rotate via passwordless /credentials but cannot echo plaintext passwords
-	// via /users, createDatabaseUser, or create_postgres_user (w34-routine/107).
+	// A Developer's key creates logins on every surface. A write-only
+	// credentials key can rotate via passwordless /credentials but cannot echo
+	// plaintext passwords via /users, createDatabaseUser, or
+	// create_postgres_user (w34-routine/107); widening it to read_write admits
+	// all four surfaces without spending a sixth mint against the 5-key burst.
 	allowed("a Developer's key", keyOf(keyD))
-	allowed("a Postgres credentials Read & write key", keyOf(keyCredRW))
 	for _, s := range surfaces {
 		login := nextLogin()
 		code := s.create(keyOf(keyCredWrite), login)
@@ -290,6 +289,10 @@ func TestAPIKeyCreatesPostgresUsersAsItsCreatorE2E(t *testing.T) {
 			t.Errorf("%s: write-only credentials key created login %s", s.name, login)
 		}
 	}
+	if rec := rest(session(dev), http.MethodPatch, "/v1/api-keys/"+keyCredWrite, `{"permissions":{"grants":[{"permission":"postgres_credentials","level":"read_write"}]}}`); rec.Code != http.StatusOK {
+		t.Fatalf("widen credentials key to read_write: %d %s", rec.Code, rec.Body)
+	}
+	allowed("a Postgres credentials Read & write key", keyOf(keyCredWrite))
 
 	// A key whose grant lacks that permission is refused under a Developer.
 	refused("a Postgres Read & write key", keyOf(keyPgOnly), core.KeyPermissionDeniedCode, false)
