@@ -41,6 +41,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -821,5 +822,88 @@ func TestGenerateBlueprintFailsClosedOnListEnvVarNamesError(t *testing.T) {
 	})
 	if !errors.Is(err, core.ErrSecretsUnavailable) {
 		t.Fatalf("GenerateBlueprint with failing ListEnvVarNames = %v, want ErrSecretsUnavailable", err)
+	}
+}
+
+// w5/m856 t001 (w34-routine/285): every Valkey tier — including pro_plus,
+// pro_max, pro_ultra (spelled with spaces in render.yaml's keyValuePlan enum)
+// and in-memory Free — generates a valid render.yaml that round-trips through
+// validate and plans as noop across REST, GraphQL and MCP.
+func TestGenerateBlueprintKeyValueEveryPlanRoundTripsNoop(t *testing.T) {
+	ctx := context.Background()
+	for _, tierID := range tiers.Valkey.IDs() {
+		t.Run(tierID, func(t *testing.T) {
+			persistence := "journal-snapshot"
+			if tierID == core.FreePlanID {
+				persistence = appv1alpha1.KeyValuePersistenceOff
+			}
+			kv := &appv1alpha1.KeyValue{
+				ObjectMeta: metav1.ObjectMeta{Name: "red-plan-test", Namespace: "default"},
+				Spec: appv1alpha1.KeyValueSpec{
+					Name:            "cache-" + strings.ReplaceAll(tierID, "_", "-"),
+					Plan:            tierID,
+					MaxmemoryPolicy: "allkeys-lru",
+					PersistenceMode: persistence,
+					IPAllowList:     []appv1alpha1.IPAllowEntry{},
+				},
+			}
+			svc := &Service{Base: &core.Base{Client: fakeClient(kv), Namespace: "default"}}
+
+			out, err := svc.GenerateBlueprint(ctx, GenerateBlueprintRequest{KeyValueIDs: []string{kv.Name}})
+			if err != nil {
+				t.Fatalf("GenerateBlueprint(plan=%s): %v", tierID, err)
+			}
+			wantPlan := blueprintPlanSpelling(tierID)
+			if !strings.Contains(out.Manifest, "plan: "+wantPlan+"\n") {
+				t.Errorf("manifest missing %q:\n%s", "plan: "+wantPlan, out.Manifest)
+			}
+
+			// Validate and plan against the live store must succeed and plan noop.
+			v, err := svc.ValidateBlueprint(ctx, "", out.Manifest, "")
+			if err != nil {
+				t.Fatalf("ValidateBlueprint(plan=%s): %v", tierID, err)
+			}
+			if !v.Valid {
+				t.Fatalf("ValidateBlueprint(plan=%s) invalid: %+v\nmanifest:\n%s", tierID, v.Errors, out.Manifest)
+			}
+			if v.Plan == nil || v.Plan.Mode != "current_state" || len(v.Plan.Actions) != 1 || v.Plan.Actions[0].Operation != BlueprintPlanNoop {
+				t.Fatalf("ValidateBlueprint(plan=%s) plan = %+v, want current_state noop", tierID, v.Plan)
+			}
+
+			// REST, GraphQL and MCP return the identical manifest.
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/blueprints/generate", strings.NewReader(
+				`{"keyValueIds":["red-plan-test"]}`)))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("REST generate(plan=%s) => %d: %s", tierID, rec.Code, rec.Body)
+			}
+			var restOut GenerateBlueprintResult
+			if err := json.Unmarshal(rec.Body.Bytes(), &restOut); err != nil || restOut.Manifest != out.Manifest {
+				t.Fatalf("REST manifest differs for plan=%s (err %v)", tierID, err)
+			}
+
+			schema := blueprintSchema(t, svc)
+			res := graphql.Do(graphql.Params{
+				Schema:        schema,
+				Context:       ctx,
+				RequestString: `{ generateBlueprint(keyValueIds: ["red-plan-test"]) { manifest filename } }`,
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("GraphQL generate(plan=%s): %v", tierID, res.Errors)
+			}
+			gql := res.Data.(map[string]any)["generateBlueprint"].(map[string]any)
+			if gql["manifest"] != out.Manifest || gql["filename"] != "render.yaml" {
+				t.Fatalf("GraphQL manifest differs for plan=%s", tierID)
+			}
+
+			call, cleanup := appsMCPClient(t, svc)
+			defer cleanup()
+			mcpOut := call("generate_blueprint", map[string]any{"keyValueIds": []string{"red-plan-test"}})
+			if mcpOut["manifest"] != out.Manifest {
+				t.Fatalf("MCP manifest differs for plan=%s: %v", tierID, mcpOut)
+			}
+		})
 	}
 }

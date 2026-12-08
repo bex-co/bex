@@ -114,10 +114,13 @@ func (s *Service) exportedRegistryCredential(ctx context.Context, a *appv1alpha1
 	return map[string]any{"fromRegistryCreds": map[string]any{"name": name}}, nil
 }
 
-// blueprintPlanSpelling maps a bex compute tier id to render.yaml's plan enum
-// spelling (multi-word plans use spaces there: "pro plus").
+var blueprintPlanReplacer = strings.NewReplacer("-", " ", "_", " ")
+
+// blueprintPlanSpelling maps a bex compute or Key Value tier id to
+// render.yaml's plan enum spelling (multi-word plans use spaces there:
+// "pro plus", "pro max", "pro ultra").
 func blueprintPlanSpelling(tier string) string {
-	return strings.ReplaceAll(tier, "-", " ")
+	return blueprintPlanReplacer.Replace(tier)
 }
 
 // blueprintTypeSpelling reverses normalizeType to render.yaml's short forms.
@@ -910,11 +913,11 @@ func generateKeyValueEntry(kv *appv1alpha1.KeyValue) map[string]any {
 	// Always written: an omitted Key Value plan means Render's 256mb (starter)
 	// default (w33/m436), so a generated file must say free when the store is
 	// free. An empty spec plan is the CRD's own default, free.
-	plan := kv.Spec.Plan
+	plan := tiers.Valkey.CanonicalID(kv.Spec.Plan)
 	if plan == "" {
 		plan = tiers.Valkey.Default().ID
 	}
-	entry["plan"] = plan
+	entry["plan"] = blueprintPlanSpelling(plan)
 	if kv.Spec.MaxmemoryPolicy != "" {
 		entry["maxmemoryPolicy"] = kv.Spec.MaxmemoryPolicy
 	}

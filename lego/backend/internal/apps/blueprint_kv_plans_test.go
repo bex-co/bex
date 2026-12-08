@@ -18,10 +18,22 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -191,5 +203,316 @@ func TestBlueprintKeyValuePlanRefusesPausedCreate(t *testing.T) {
 				t.Fatalf("plan refusal = %v, want the coded %s the apply answers", planErr, keyvalue.InstanceTypeUnavailableCode)
 			}
 		})
+	}
+}
+
+// w5/m856 t002 (w34-routine/444): a new Free Key Value declaring durable
+// persistence (snapshot or journal-snapshot) is refused in blueprintActionPlan
+// (both live-client and clientless paths) before any sibling env group,
+// database, service, or Blueprint row is written.
+func TestBlueprintPlanRefusesDurableFreeKeyValueCreateBeforeWrites(t *testing.T) {
+	const wantCode = "KEY_VALUE_FREE_IN_MEMORY"
+	for _, mode := range []string{"snapshot", "journal-snapshot"} {
+		t.Run(mode, func(t *testing.T) {
+			manifest := fmt.Sprintf(`envVarGroups:
+  - name: sibling-evg
+    envVars:
+      - key: LEAK_CHECK
+        value: nope
+databases:
+  - name: sibling-db
+    plan: free
+services:
+  - type: web
+    name: sibling-web
+    runtime: image
+    image:
+      url: docker.io/library/nginx:alpine
+    plan: free
+  - type: keyvalue
+    name: bad-free-kv
+    plan: free
+    persistenceMode: %s
+    ipAllowList: []
+`, mode)
+
+			// 1. Live-client blueprintActionPlan + ValidateBlueprint on REST, GraphQL and MCP.
+			svc, cl := newService(nil)
+			svc.Workspace = coretest.Workspaces{core.DefaultTenant}
+			groupStore := wireTestEnvGroups(svc)
+			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+
+			st, ir, err := compileStack(DeployRequest{Manifest: manifest})
+			if err != nil {
+				t.Fatalf("compileStack: %v", err)
+			}
+			if _, _, err := svc.blueprintActionPlan(ctx, ir, st, "", svc.newWorkspaceSnapshot(ctx)); err == nil {
+				t.Fatal("blueprintActionPlan(live): want KEY_VALUE_FREE_IN_MEMORY, got nil")
+			} else {
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != wantCode {
+					t.Fatalf("blueprintActionPlan(live) = %v, want %s", err, wantCode)
+				}
+			}
+
+			// Clientless fallback refuses the same create.
+			clientless := &Service{Base: &core.Base{}}
+			if _, _, err := clientless.blueprintActionPlan(ctx, ir, st, "", nil); err == nil {
+				t.Fatal("blueprintActionPlan(clientless): want KEY_VALUE_FREE_IN_MEMORY, got nil")
+			} else {
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != wantCode {
+					t.Fatalf("blueprintActionPlan(clientless) = %v, want %s", err, wantCode)
+				}
+			}
+
+			// Validate across REST, GraphQL and MCP reports KEY_VALUE_FREE_IN_MEMORY at persistenceMode.
+			assertValidateCodeAcrossSurfaces(t, svc, ctx, manifest, wantCode, "services[1].persistenceMode")
+
+			// 2. DeployStack refuses with KEY_VALUE_FREE_IN_MEMORY and writes zero siblings.
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err == nil {
+				t.Fatal("DeployStack: want error, got nil")
+			} else {
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != wantCode {
+					t.Fatalf("DeployStack = %v, want %s", err, wantCode)
+				}
+			}
+			assertZeroResourcesWritten(t, cl, groupStore, core.DefaultTenant)
+
+			// 3. CreateBlueprint refuses with KEY_VALUE_FREE_IN_MEMORY and writes zero rows or siblings.
+			fs := newFakeBlueprintStore()
+			svcCreate, clCreate := newService(nil)
+			svcCreate.Workspace = fakeWorkspace{"id-a": "tea-a"}
+			createGroupStore := wireTestEnvGroups(svcCreate)
+			svcCreate.Blueprints = fs
+			svcCreate.GitFetcher = multiPathFetcher{byPath: map[string]string{"render.yaml": manifest}}
+			if _, err := svcCreate.CreateBlueprint(ownershipCtx(), connOwner, CreateBlueprintRequest{
+				Repo: repoBex, Branch: "main", Path: "render.yaml", Name: "durable-free-kv",
+			}); err == nil {
+				t.Fatal("CreateBlueprint: want error, got nil")
+			} else {
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != wantCode {
+					t.Fatalf("CreateBlueprint = %v, want %s", err, wantCode)
+				}
+			}
+			if len(fs.blueprints) != 0 {
+				t.Fatalf("refused CreateBlueprint admitted %d blueprint row(s)", len(fs.blueprints))
+			}
+			assertZeroResourcesWritten(t, clCreate, createGroupStore, "tea-a")
+
+			// 4. SyncBlueprint refuses with KEY_VALUE_FREE_IN_MEMORY and writes zero new siblings.
+			seedManifest := `services:
+  - type: keyvalue
+    name: seed-kv
+    plan: starter
+    ipAllowList: []
+`
+			syncStore := newFakeBlueprintStore()
+			syncFetcher := multiPathFetcher{byPath: map[string]string{"render.yaml": seedManifest}}
+			svcSync, clSync := newService(nil)
+			svcSync.Workspace = fakeWorkspace{"id-a": "tea-a"}
+			syncGroupStore := wireTestEnvGroups(svcSync)
+			svcSync.Blueprints = syncStore
+			svcSync.GitFetcher = syncFetcher
+			bp, err := svcSync.CreateBlueprint(ownershipCtx(), connOwner, CreateBlueprintRequest{
+				Repo: repoBex, Branch: "main", Path: "render.yaml", Name: "sync-durable-free",
+			})
+			if err != nil {
+				t.Fatalf("seed CreateBlueprint: %v", err)
+			}
+			syncFetcher.byPath["render.yaml"] = manifest
+			if _, err := svcSync.SyncBlueprint(ownershipCtx(), bp.ID, connOwner, "", "", nil); err == nil {
+				t.Fatal("SyncBlueprint: want error, got nil")
+			} else {
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != wantCode {
+					t.Fatalf("SyncBlueprint = %v, want %s", err, wantCode)
+				}
+			}
+			// Only the seed starter KeyValue exists; zero env groups, databases, apps, or new KVs were written.
+			var appList appv1alpha1.AppList
+			if err := clSync.List(ctx, &appList); err != nil || len(appList.Items) != 0 {
+				t.Fatalf("SyncBlueprint leaked apps = %d (err %v)", len(appList.Items), err)
+			}
+			var dbList appv1alpha1.DatabaseList
+			if err := clSync.List(ctx, &dbList); err != nil || len(dbList.Items) != 0 {
+				t.Fatalf("SyncBlueprint leaked databases = %d (err %v)", len(dbList.Items), err)
+			}
+			var kvList appv1alpha1.KeyValueList
+			if err := clSync.List(ctx, &kvList); err != nil || len(kvList.Items) != 1 || kvList.Items[0].Spec.Name != "seed-kv" {
+				t.Fatalf("SyncBlueprint leaked key values = %+v (err %v)", kvList.Items, err)
+			}
+			if list, err := syncGroupStore.ListEnvGroups(ctx, "tea-a"); err != nil || len(list) != 0 {
+				t.Fatalf("SyncBlueprint leaked env groups = %+v (err %v)", list, err)
+			}
+		})
+	}
+}
+
+func wireTestEnvGroups(svc *Service) *envgroupstest.Groups {
+	groupStore := envgroupstest.New()
+	groups := &envgroups.Service{Base: svc.Base, Store: newMemKV(), Groups: groupStore}
+	svc.EnvGroups = groups
+	svc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(groups)
+	return groupStore
+}
+
+func assertZeroResourcesWritten(t *testing.T, cl client.Client, groupStore *envgroupstest.Groups, tenantID string) {
+	t.Helper()
+	ctx := context.Background()
+	var appList appv1alpha1.AppList
+	if err := cl.List(ctx, &appList); err != nil || len(appList.Items) != 0 {
+		t.Fatalf("leaked apps = %d (err %v)", len(appList.Items), err)
+	}
+	var dbList appv1alpha1.DatabaseList
+	if err := cl.List(ctx, &dbList); err != nil || len(dbList.Items) != 0 {
+		t.Fatalf("leaked databases = %d (err %v)", len(dbList.Items), err)
+	}
+	var kvList appv1alpha1.KeyValueList
+	if err := cl.List(ctx, &kvList); err != nil || len(kvList.Items) != 0 {
+		t.Fatalf("leaked key values = %d (err %v)", len(kvList.Items), err)
+	}
+	if list, err := groupStore.ListEnvGroups(ctx, tenantID); err != nil || len(list) != 0 {
+		t.Fatalf("leaked env groups = %+v (err %v)", list, err)
+	}
+}
+
+// w5/m856 t003 (w34-routine/400): moving a paid Key Value to free always reads
+// KEY_VALUE_PLAN_DOWNGRADE_UNSUPPORTED, never FREE_INSTANCE_LIMIT, whether the
+// workspace already holds a Free Key Value (Case A) or the Blueprint also
+// declares a new Free Key Value in either file order (Case B).
+func TestBlueprintKeyValuePaidToFreeDowngradeNeverReadsFreeSlotLimit(t *testing.T) {
+	t.Run("case A: workspace already holds a free store", func(t *testing.T) {
+		svc, cl := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
+		ctx := paidGateContext()
+		for _, kv := range []*appv1alpha1.KeyValue{
+			{
+				ObjectMeta: metav1.ObjectMeta{Name: "red-free-holder", Namespace: "default", Labels: core.TenantLabels("tea-a")},
+				Spec:       appv1alpha1.KeyValueSpec{Name: "existing-free", Plan: core.FreePlanID, PersistenceMode: appv1alpha1.KeyValuePersistenceOff},
+			},
+			{
+				ObjectMeta: metav1.ObjectMeta{Name: "red-starter", Namespace: "default", Labels: core.TenantLabels("tea-a")},
+				Spec:       appv1alpha1.KeyValueSpec{Name: "paid-kv", Plan: "starter"},
+			},
+		} {
+			if err := cl.Create(ctx, kv); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		manifest := keyValuesBlueprint("paid-kv", "free")
+		assertValidateCodeAcrossSurfaces(t, svc, ctx, manifest, keyvalue.PlanDowngradeUnsupportedCode, "services[0].plan")
+
+		_, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest})
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != keyvalue.PlanDowngradeUnsupportedCode {
+			t.Fatalf("DeployStack = %v, want %s", err, keyvalue.PlanDowngradeUnsupportedCode)
+		}
+		wantKeyValuePlans(t, svc, map[string]string{"existing-free": "free", "paid-kv": "starter"})
+	})
+
+	for _, tc := range []struct {
+		name     string
+		manifest string
+		wantPath string
+	}{
+		{
+			name:     "case B: new free store first, paid-to-free downgrade second",
+			manifest: keyValuesBlueprint("new-free-kv", "free", "paid-kv", "free"),
+			wantPath: "services[1].plan",
+		},
+		{
+			name:     "case B reversed: paid-to-free downgrade first, new free store second",
+			manifest: keyValuesBlueprint("paid-kv", "free", "new-free-kv", "free"),
+			wantPath: "services[0].plan",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, cl := newTenantService(fakeWorkspace{"identity-a": "tea-a"})
+			ctx := paidGateContext()
+			if err := cl.Create(ctx, &appv1alpha1.KeyValue{
+				ObjectMeta: metav1.ObjectMeta{Name: "red-starter", Namespace: "default", Labels: core.TenantLabels("tea-a")},
+				Spec:       appv1alpha1.KeyValueSpec{Name: "paid-kv", Plan: "starter"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			assertValidateCodeAcrossSurfaces(t, svc, ctx, tc.manifest, keyvalue.PlanDowngradeUnsupportedCode, tc.wantPath)
+
+			_, err := svc.DeployStack(ctx, DeployRequest{Manifest: tc.manifest})
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != keyvalue.PlanDowngradeUnsupportedCode {
+				t.Fatalf("DeployStack = %v, want %s", err, keyvalue.PlanDowngradeUnsupportedCode)
+			}
+			// Neither the downgrade nor the sibling create was written.
+			wantKeyValuePlans(t, svc, map[string]string{"paid-kv": "starter"})
+		})
+	}
+}
+
+func assertValidateCodeAcrossSurfaces(t *testing.T, svc *Service, ctx context.Context, manifest, wantCode, wantPath string) {
+	t.Helper()
+	// Service
+	v, err := svc.ValidateBlueprint(ctx, "", manifest, "")
+	if err != nil {
+		t.Fatalf("ValidateBlueprint: %v", err)
+	}
+	if v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != wantCode {
+		t.Fatalf("ValidateBlueprint = valid:%v errors:%+v, want 1 error with code %s", v.Valid, v.Errors, wantCode)
+	}
+	if v.Errors[0].Path == nil || *v.Errors[0].Path != wantPath {
+		t.Errorf("ValidateBlueprint path = %v, want %s", v.Errors[0].Path, wantPath)
+	}
+
+	// REST
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/v1/blueprints/validate", strings.NewReader(fmt.Sprintf(`{"bexYaml":%q}`, manifest))).WithContext(ctx)
+	validated(t, mux).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST validate => %d: %s", rec.Code, rec.Body)
+	}
+	var rest BlueprintValidation
+	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil {
+		t.Fatalf("REST unmarshal: %v (%s)", err, rec.Body)
+	}
+	if rest.Valid || len(rest.Errors) != 1 || rest.Errors[0].Code != wantCode {
+		t.Fatalf("REST validate = valid:%v errors:%+v, want %s", rest.Valid, rest.Errors, wantCode)
+	}
+	if rest.Errors[0].Path == nil || *rest.Errors[0].Path != wantPath {
+		t.Errorf("REST path = %v, want %s", rest.Errors[0].Path, wantPath)
+	}
+
+	// GraphQL
+	res := graphql.Do(graphql.Params{
+		Schema:        blueprintSchema(t, svc),
+		Context:       ctx,
+		RequestString: fmt.Sprintf(`{ validateBlueprint(bexYaml: %q) { valid errorDetails { code path } } }`, manifest),
+	})
+	if len(res.Errors) > 0 {
+		t.Fatalf("GraphQL validate: %v", res.Errors)
+	}
+	gqlVal := res.Data.(map[string]any)["validateBlueprint"].(map[string]any)
+	details, _ := gqlVal["errorDetails"].([]any)
+	if gqlVal["valid"] != false || len(details) != 1 || details[0].(map[string]any)["code"] != wantCode {
+		t.Fatalf("GraphQL validate = %+v, want %s", gqlVal, wantCode)
+	}
+	if details[0].(map[string]any)["path"] != wantPath {
+		t.Errorf("GraphQL path = %v, want %s", details[0].(map[string]any)["path"], wantPath)
+	}
+
+	// MCP
+	call, cleanup := appsMCPClient(t, svc)
+	defer cleanup()
+	mcpOut := call("validate_bex_yml", map[string]any{"bexYaml": manifest})
+	mcpErrors, _ := mcpOut["errors"].([]any)
+	if mcpOut["valid"] != false || len(mcpErrors) != 1 || mcpErrors[0].(map[string]any)["code"] != wantCode {
+		t.Fatalf("MCP validate = %+v, want %s", mcpOut, wantCode)
+	}
+	if mcpErrors[0].(map[string]any)["path"] != wantPath {
+		t.Errorf("MCP path = %v, want %s", mcpErrors[0].(map[string]any)["path"], wantPath)
 	}
 }

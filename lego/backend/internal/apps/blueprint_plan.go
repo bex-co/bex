@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -902,6 +903,34 @@ func checkBlueprintEnvGroupCreates(st parsedStack) error {
 		if err := checkNewEnvGroupQuota(group); err != nil {
 			return blueprintResourceErrors{{kind: BlueprintResourceEnvVarGroup, name: group.name, err: err}}
 		}
+	}
+	return nil
+}
+
+// checkNewKeyValue runs the create-time Key Value admission checks that depend
+// only on the declared spec: paused tiers and Free in-memory persistence
+// (settleBlueprintKeyValue). Shared between PlanBlueprintResource and the
+// clientless plan fallback so neither approves a create the apply refuses.
+func checkNewKeyValue(kv parsedKeyValue) error {
+	if err := keyvalue.ErrPausedPlan(blueprintKeyValueGatePlan(kv, ""), ""); err != nil {
+		return err
+	}
+	probe := kv.spec
+	return settleBlueprintKeyValue(nil, &probe, kv.fields)
+}
+
+// checkBlueprintKeyValueCreates refuses the Key Value creates the apply would
+// refuse, for the plan fallback that runs without current state (as
+// checkBlueprintDatabaseCreates does for databases).
+func checkBlueprintKeyValueCreates(st parsedStack) error {
+	var refused blueprintResourceErrors
+	for _, kv := range st.keyValues {
+		if err := checkNewKeyValue(kv); err != nil {
+			refused = append(refused, blueprintResourceError{kind: BlueprintResourceKeyValue, name: kv.name, err: err})
+		}
+	}
+	if len(refused) > 0 {
+		return refused
 	}
 	return nil
 }

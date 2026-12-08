@@ -52,6 +52,9 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 		if err := checkBlueprintDatabaseCreates(st); err != nil {
 			return BlueprintPlan{}, false, err
 		}
+		if err := checkBlueprintKeyValueCreates(st); err != nil {
+			return BlueprintPlan{}, false, err
+		}
 		return BlueprintPlan{}, false, checkBlueprintEnvGroupCreates(st)
 	}
 	if len(st.services) > 0 {
@@ -475,14 +478,13 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			if !ok {
 				return BlueprintPlanAction{}, fmt.Errorf("compiled key value is missing")
 			}
-			// A paused tier is refused here as the apply refuses it:
-			// applyKeyValue judges blueprintKeyValueGatePlan before its first
-			// write, and the preview judges the same value. Without this the
-			// plan shows a create the sync only refuses after writing the
-			// grouping and env-group rows. Downgrades and external access are
-			// update-only judgments on both sides, so a create judges neither
-			// here either.
-			if err := keyvalue.ErrPausedPlan(blueprintKeyValueGatePlan(kv, ""), ""); err != nil {
+			// Paused tiers and durable persistence on a new in-memory Free
+			// store are refused here as the apply refuses them (applyKeyValue /
+			// planStackKeyValue): without this the plan shows a create the sync
+			// only refuses after writing sibling resources. Downgrades and
+			// external access are update-only judgments on both sides, so a
+			// create judges neither here either.
+			if err := checkNewKeyValue(kv); err != nil {
 				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: resource.Kind, name: resource.Name, err: err}}
 			}
 			// A free create meets the one-free rule the move onto free
@@ -674,13 +676,6 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			return BlueprintPlanAction{}, fmt.Errorf("compiled key value is missing")
 		}
 		live := r.keyValues[resource.Name]
-		// A move onto the free plan meets the one-free rule the create
-		// meets, judged on the workspace the whole file leaves: the apply
-		// checks it again before its write, and the patch plan change
-		// checks it too.
-		if err := r.freeKeyValueRefusals[resource.Name]; err != nil {
-			return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourceKeyValue, name: resource.Name, err: err}}
-		}
 		probe := live.Spec
 		if ApplyBlueprintKeyValueSpec(&probe, keyValue.spec, keyValue.fields) {
 			if err := keyvalue.RefuseBlueprintExternalAccessRestart(live, probe.Public); err != nil {
@@ -698,6 +693,12 @@ func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, res
 			// A durable mode on a store that stays in memory is refused in the
 			// plan too, as the sync refuses it (w4/m726).
 			if err := settleBlueprintKeyValue(live, &probe, keyValue.fields); err != nil {
+				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourceKeyValue, name: resource.Name, err: err}}
+			}
+			// A move onto the free plan meets the one-free rule the create
+			// meets, checked after ErrPlanDowngrade as the apply and patch plan
+			// change do (w5/m856).
+			if err := r.freeKeyValueRefusals[resource.Name]; err != nil {
 				return BlueprintPlanAction{}, blueprintResourceErrors{{kind: BlueprintResourceKeyValue, name: resource.Name, err: err}}
 			}
 			action.Operation = BlueprintPlanUpdate

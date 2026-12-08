@@ -18,6 +18,7 @@ package apps
 
 import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -95,18 +96,32 @@ func blueprintKeyValueVacatesFreeSlot(kv parsedKeyValue, live *appv1alpha1.KeyVa
 	return live != nil && live.Spec.Plan == core.FreePlanID && blueprintKeyValuePlanAfter(kv, live) != core.FreePlanID
 }
 
+// blueprintKeyValueClaimsFreeSlot reports whether the apply creates kv on free
+// or moves an existing non-free store onto free without hitting ErrPlanDowngrade.
+func blueprintKeyValueClaimsFreeSlot(kv parsedKeyValue, live *appv1alpha1.KeyValue) bool {
+	if blueprintKeyValuePlanAfter(kv, live) != core.FreePlanID {
+		return false
+	}
+	if live == nil {
+		return true
+	}
+	return live.Spec.Plan != core.FreePlanID && keyvalue.ErrPlanDowngrade(core.FreePlanID, live.Spec.Plan) == nil
+}
+
 // blueprintFreeKeyValueRefusals judges the one-free-Key-Value rule (w4/m241)
 // on the workspace a Blueprint sync leaves, as Render's "only one Free Key
 // Value can be active for any given workspace" reads: every store the file
 // declares on the plan the apply leaves it on, every other one as it is. A
-// store the file creates on free or moves onto it claims the slot. A free
-// store that stays free holds it, so a claim beside it is refused; otherwise
-// the first claim in file order takes it and every later one is refused. A
-// store the file moves off free gives the slot up, so a file that hands it
-// from one store to another is admitted in either order. live finds the
-// existing store a declared name applies to; slots are the workspace's
-// stores, deleting ones included. It returns each refused claim's error by
-// declared name.
+// store the file creates on free — or moves onto it when keyvalue.ErrPlanDowngrade
+// allows the move — claims the slot; an illegal paid→free downgrade never claims
+// the slot so it reads KEY_VALUE_PLAN_DOWNGRADE_UNSUPPORTED instead of
+// FREE_INSTANCE_LIMIT and cannot steal the slot from a sibling create (w5/m856).
+// A free store that stays free holds it, so a claim beside it is refused;
+// otherwise the first claim in file order takes it and every later one is
+// refused. A store the file moves off free gives the slot up, so a file that
+// hands it from one store to another is admitted in either order. live finds the
+// existing store a declared name applies to; slots are the workspace's stores,
+// deleting ones included. It returns each refused claim's error by declared name.
 func blueprintFreeKeyValueRefusals(keyValues []parsedKeyValue, live func(name string) *appv1alpha1.KeyValue, slots []core.FreeSlotInstance) map[string]error {
 	vacating := map[string]bool{}
 	var claims []string
@@ -115,7 +130,7 @@ func blueprintFreeKeyValueRefusals(keyValues []parsedKeyValue, live func(name st
 		switch {
 		case blueprintKeyValueVacatesFreeSlot(kv, existing):
 			vacating[existing.Name] = true
-		case blueprintKeyValuePlanAfter(kv, existing) == core.FreePlanID && (existing == nil || existing.Spec.Plan != core.FreePlanID):
+		case blueprintKeyValueClaimsFreeSlot(kv, existing):
 			claims = append(claims, kv.name)
 		}
 	}
