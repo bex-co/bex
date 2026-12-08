@@ -133,7 +133,7 @@ type coreSecret struct{ object *corev1.Secret }
 // rebuild modes: the empty patch is how a failed rollout is retried. The
 // single-item verbs roll only a write that changed the group (putEnvironmentAuthorized).
 func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return EnvironmentPatchResult{}, err
 	}
@@ -144,7 +144,14 @@ func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch Enviro
 	if err != nil {
 		return EnvironmentPatchResult{}, err
 	}
-	return s.rollGroupPatch(ctx, g.ID, patch.SaveMode, result, store.TriggerConfigChange)
+	rolled, err := s.rollGroupPatch(ctx, g.ID, patch.SaveMode, result, store.TriggerConfigChange)
+	if err != nil {
+		return EnvironmentPatchResult{}, err
+	}
+	if result.stored || len(rolled.AffectedServiceIDs) > 0 {
+		s.recordGroupWrite(ctx, "envgroups.PatchEnvironment", g)
+	}
+	return rolled, nil
 }
 
 // putEnvironmentAuthorized is the save of the single-item verbs (a variable or
@@ -152,12 +159,15 @@ func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch Enviro
 // services only when the write stored something new (w21/111): Render's
 // trigger is a change to the group, and a write of what the group already
 // holds is none. The retry of a failed rollout is PatchEnvironment's empty patch.
-func (s *Service) putEnvironmentAuthorized(ctx context.Context, g store.EnvGroup, patch EnvironmentPatch) error {
+func (s *Service) putEnvironmentAuthorized(ctx context.Context, g store.EnvGroup, patch EnvironmentPatch) (bool, error) {
 	result, err := s.commitEnvironment(ctx, g, patch)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.rollIfStored(ctx, g.ID, patch.SaveMode, result)
+	if err := s.rollIfStored(ctx, g.ID, patch.SaveMode, result); err != nil {
+		return false, err
+	}
+	return result.stored, nil
 }
 
 // rollIfStored rolls the linked services of a write that owes a rollout only

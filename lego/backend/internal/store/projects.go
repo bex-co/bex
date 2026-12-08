@@ -428,6 +428,12 @@ func (s *PGStore) SetProjectServices(ctx context.Context, projectID, tenantID st
 					return err
 				}
 			}
+			return nil
+		}, exit)
+		if err != nil {
+			return err
+		}
+		if len(changes) > 0 {
 			// Membership changes are project modifications: advance the project
 			// row's updated_at (apps.updated_at alone is not project.updatedAt).
 			tag, err := tx.Exec(ctx, `UPDATE projects SET updated_at = now() WHERE id = $1`, projectID)
@@ -438,8 +444,17 @@ func (s *PGStore) SetProjectServices(ctx context.Context, projectID, tenantID st
 				return fmt.Errorf("project: %w", ErrNotFound)
 			}
 			return nil
-		}, exit)
-		return err
+		}
+		// A no-op replacement still reports ErrNotFound for a missing project
+		// without advancing updated_at (w31/137).
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1)`, projectID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return fmt.Errorf("project: %w", ErrNotFound)
+		}
+		return nil
 	})
 	return changes, err
 }

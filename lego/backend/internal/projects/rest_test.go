@@ -209,7 +209,12 @@ func projectRESTFixture(t *testing.T, owners resourcemeta.OwnerResolver) (*Servi
 
 func TestProjectMutationsAdvanceUpdatedAt(t *testing.T) {
 	owners := fixedOwnerResolver{"tea-1": {ID: "tea-1", Name: "Acme", Email: "a@acme.test", Type: "team"}}
-	_, mux, _ := projectRESTFixture(t, owners)
+	svc, mux, _ := projectRESTFixture(t, owners)
+	// Seed one database and one key-value in prj-1 so clearing them via
+	// PUT /*-links performs a real membership mutation (w31/137 skips
+	// TouchProject on no-op replays).
+	svc.Databases = newFakeResourceIndex("tea-1", projectResource{id: "dpg-1", projectID: "prj-1"})
+	svc.KeyValues = newFakeResourceIndex("tea-1", projectResource{id: "red-1", projectID: "prj-1"})
 
 	get := func() renderProject {
 		t.Helper()

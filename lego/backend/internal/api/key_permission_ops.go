@@ -537,7 +537,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.pipelineSettings":                                            {core.KeyWorkspaceSettings},
 	"GQL Query.postgresAdminApps":                                           {core.KeyPostgresView, core.KeyServicesView},
 	"GQL Query.project":                                                     {core.KeyProjectsView},
-	"GQL Query.projectMetrics":                                              {core.KeyMonitoringMetrics},
+	"GQL Query.projectMetrics":                                              {core.KeyMonitoringMetrics, core.KeyProjectsView},
 	"GQL Query.projectRegions":                                              {core.KeyProjectsView},
 	"GQL Query.projects":                                                    {core.KeyProjectsView},
 	"GQL Query.rollbackComparison":                                          {core.KeyDeploysRollback},

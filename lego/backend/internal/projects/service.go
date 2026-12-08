@@ -203,14 +203,15 @@ func (s *Service) environmentIDsByProject(ctx context.Context, ps []ProjectView)
 
 // ProjectView is the API shape for a project — all three surfaces return this.
 type ProjectView struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	OwnerID     string    `json:"ownerId"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-	ServiceIDs  []string  `json:"serviceIds"`
-	DatabaseIDs []string  `json:"databaseIds"`
-	KeyValueIDs []string  `json:"keyValueIds"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	OwnerID        string    `json:"ownerId"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+	EnvironmentIDs []string  `json:"environmentIds"`
+	ServiceIDs     []string  `json:"serviceIds"`
+	DatabaseIDs    []string  `json:"databaseIds"`
+	KeyValueIDs    []string  `json:"keyValueIds"`
 }
 
 // projectResource is the only thing this feature needs to know about a
@@ -339,12 +340,17 @@ func bareViews(ps []store.Project) []ProjectView {
 	return out
 }
 
-// withMembership fills in the service, database, and key-value ids of vs —
-// views of projects that all belong to workspaceID — with one services read for
-// all of vs and one listing per resource kind.
+// withMembership fills in the environment, service, database, and key-value ids
+// of vs — views of projects that all belong to workspaceID — with one
+// environments read, one services read for all of vs, and one listing per
+// resource kind.
 func (s *Service) withMembership(ctx context.Context, workspaceID string, vs []ProjectView) ([]ProjectView, error) {
 	if len(vs) == 0 {
 		return []ProjectView{}, nil
+	}
+	eids, err := s.environmentIDsByProject(ctx, vs)
+	if err != nil {
+		return nil, err
 	}
 	dids, err := idsByProject(ctx, s.databases(), workspaceID)
 	if err != nil {
@@ -364,6 +370,7 @@ func (s *Service) withMembership(ctx context.Context, workspaceID string, vs []P
 	}
 	out := make([]ProjectView, len(vs))
 	for i, v := range vs {
+		v.EnvironmentIDs = orEmpty(eids[v.ID])
 		v.ServiceIDs, v.DatabaseIDs, v.KeyValueIDs = orEmpty(sids[v.ID]), orEmpty(dids[v.ID]), orEmpty(kids[v.ID])
 		out[i] = v
 	}
@@ -533,7 +540,9 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 	// create (test fakes) — the production store always has it.
 	if runner, ok := s.Store.(groupingQuotaStore); ok && (s.MaxGroupings > 0 || len(environments) > 0) {
 		var p store.Project
+		var createdEnvIDs []string
 		err := runner.RunGroupingTx(ctx, func(g store.GroupingStore) error {
+			createdEnvIDs = nil
 			projects, environmentCount, err := g.CountWorkspaceGroupings(ctx, workspaceID)
 			if err != nil {
 				return err
@@ -556,6 +565,7 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 				if err != nil {
 					return envConflictOrMapError(err, input.Name)
 				}
+				createdEnvIDs = append(createdEnvIDs, ids.EnvironmentPublicID(e.ID))
 				if input.ProtectedStatus == "" && !input.NetworkIsolationEnabled && input.IPAllowList == nil {
 					continue
 				}
@@ -581,7 +591,9 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 				return ProjectView{}, "", err
 			}
 		}
-		return toView(p), workspaceID, nil
+		v := toView(p)
+		v.EnvironmentIDs = orEmpty(createdEnvIDs)
+		return v, workspaceID, nil
 	}
 	p, err := s.Store.CreateProject(ctx, workspaceID, name)
 	if err != nil {
@@ -616,12 +628,16 @@ func conflictOrMapError(err error, name string) error {
 
 // Rename renames a project.
 func (s *Service) Rename(ctx context.Context, id, name string) (ProjectView, error) {
-	if _, err := s.authorizedProject(ctx, core.RelCanCreate, id); err != nil {
-		return ProjectView{}, err
-	}
-	name, err := requiredName(name)
+	p, err := s.authorizedProject(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, id)
 	if err != nil {
 		return ProjectView{}, err
+	}
+	name, err = requiredName(name)
+	if err != nil {
+		return ProjectView{}, err
+	}
+	if p.Name == name {
+		return s.view(ctx, p)
 	}
 	if err := s.Store.RenameProject(ctx, id, name); err != nil {
 		// A rename onto a taken name answers like a create does (w4/155).
@@ -629,9 +645,12 @@ func (s *Service) Rename(ctx context.Context, id, name string) (ProjectView, err
 	}
 	// Re-read so UpdatedAt reflects the store's now() stamp — the pre-rename
 	// row still carries the old timestamp (w4/m109).
-	p, err := s.Store.GetProject(ctx, id)
+	p, err = s.Store.GetProject(ctx, id)
 	if err != nil {
 		return ProjectView{}, store.MapError(err)
+	}
+	if !core.DefersAllowedWriteAudit(ctx) {
+		s.RecordAllowedWrite(ctx, "projects.Rename", core.RelCanCreate, p.TenantID, core.ProjectTarget(p.ID), p.Name)
 	}
 	return s.view(ctx, p)
 }
@@ -1099,12 +1118,12 @@ func (s *Service) SetServices(ctx context.Context, id string, serviceIDs []strin
 // current label state against the wanted set and calls SetProjectID per
 // change instead of a single bulk store UPDATE.
 func (s *Service) SetDatabases(ctx context.Context, id string, databaseIDs []string) (ProjectView, error) {
-	return s.setResourceMembers(ctx, s.databases(), id, databaseIDs)
+	return s.setResourceMembers(ctx, "projects.SetDatabases", s.databases(), id, databaseIDs)
 }
 
 // SetKeyValues is SetDatabases' KeyValue-CR counterpart.
 func (s *Service) SetKeyValues(ctx context.Context, id string, keyValueIDs []string) (ProjectView, error) {
-	return s.setResourceMembers(ctx, s.keyValues(), id, keyValueIDs)
+	return s.setResourceMembers(ctx, "projects.SetKeyValues", s.keyValues(), id, keyValueIDs)
 }
 
 // servicePreflighter is the optional ProjectStore capability that validates
@@ -1169,11 +1188,11 @@ func (s *Service) preflightResourceMembers(ctx context.Context, idx resourceInde
 // workspace before changing any labels, refuses a newcomer in none of the
 // project's environments as SetServices does, then re-labels only the
 // difference.
-func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id string, wantIDs []string) (ProjectView, error) {
+func (s *Service) setResourceMembers(ctx context.Context, verb string, idx resourceIndex, id string, wantIDs []string) (ProjectView, error) {
 	if s.Store == nil || idx == nil {
 		return ProjectView{}, ErrProjectsUnavailable
 	}
-	p, err := s.authorizedProject(ctx, core.RelCanCreate, id)
+	p, err := s.authorizedProject(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, id)
 	if err != nil {
 		return ProjectView{}, err
 	}
@@ -1181,12 +1200,14 @@ func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id 
 	if err != nil {
 		return ProjectView{}, err
 	}
+	changed := false
 	for _, r := range existing {
 		switch {
 		case r.projectID == p.ID && !want[r.id]:
 			if err := idx.SetProjectID(ctx, r.id, r.environmentID, ""); err != nil {
 				return ProjectView{}, err
 			}
+			changed = true
 		case r.projectID != p.ID && want[r.id]:
 			// Admitted newcomers already belong to one of p.ID's environments;
 			// stamp LabelProject without stripping environment isolation or IP
@@ -1194,7 +1215,11 @@ func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id 
 			if err := idx.RepairProjectID(ctx, r.id, r.environmentID, p.ID); err != nil {
 				return ProjectView{}, err
 			}
+			changed = true
 		}
+	}
+	if !changed {
+		return s.view(ctx, p)
 	}
 	if err := s.Store.TouchProject(ctx, p.ID); err != nil {
 		return ProjectView{}, store.MapError(err)
@@ -1202,6 +1227,9 @@ func (s *Service) setResourceMembers(ctx context.Context, idx resourceIndex, id 
 	p, err = s.Store.GetProject(ctx, p.ID)
 	if err != nil {
 		return ProjectView{}, store.MapError(err)
+	}
+	if !core.DefersAllowedWriteAudit(ctx) {
+		s.RecordAllowedWrite(ctx, verb, core.RelCanCreate, p.TenantID, core.ProjectTarget(p.ID), p.Name)
 	}
 	return s.view(ctx, p)
 }
@@ -1239,14 +1267,15 @@ func (s *Service) refuseNewcomersOutsideEnvironments(ctx context.Context, idx re
 // toView is p's API view with empty membership; withMembership fills it in.
 func toView(p store.Project) ProjectView {
 	return ProjectView{
-		ID:          p.ID,
-		Name:        p.Name,
-		OwnerID:     p.TenantID,
-		CreatedAt:   p.CreatedAt,
-		UpdatedAt:   projectUpdatedAt(p),
-		ServiceIDs:  []string{},
-		DatabaseIDs: []string{},
-		KeyValueIDs: []string{},
+		ID:             p.ID,
+		Name:           p.Name,
+		OwnerID:        p.TenantID,
+		CreatedAt:      p.CreatedAt,
+		UpdatedAt:      projectUpdatedAt(p),
+		EnvironmentIDs: []string{},
+		ServiceIDs:     []string{},
+		DatabaseIDs:    []string{},
+		KeyValueIDs:    []string{},
 	}
 }
 

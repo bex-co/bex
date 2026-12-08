@@ -217,8 +217,8 @@ type deleteResult struct {
 }
 
 type setGroupEnvironmentArgs struct {
-	ID            string `json:"id"`
-	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"the environment (evm-...) to put the group in; omit it or pass null to take the group out of its environment"`
+	ID            string  `json:"id"`
+	EnvironmentID *string `json:"environmentId,omitempty" jsonschema:"the environment (evm-...) to put the group in; omit it or pass null to take the group out of its environment"`
 }
 
 type updateGroupArgs struct {
@@ -261,7 +261,11 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 		})
 	addTool(s, server, &mcp.Tool{Name: "set_sandbox_group_environment", Title: "Set sandbox group environment", Description: "Put a sandbox group in one of the workspace's project environments (list_environments), move it to another one, or, with no environmentId, take it out of the environment it is in, as Render's SDK setGroupEnvironment and CLI `sandbox-groups environment set|remove` do. A group is in at most one environment. Moving a group into or out of a protected environment needs a workspace Admin (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED). Placement is membership only: who can see or use the group does not change. Returns the group with its environmentId."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in setGroupEnvironmentArgs) (*mcp.CallToolResult, Group, error) {
-			g, err := s.SetGroupEnvironment(ctx, in.ID, in.EnvironmentID)
+			envID := ""
+			if in.EnvironmentID != nil {
+				envID = *in.EnvironmentID
+			}
+			g, err := s.SetGroupEnvironment(ctx, in.ID, envID)
 			return nil, g, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "update_sandbox_group", Title: "Update sandbox group", Description: "Set a sandbox group's concurrencyLimit, the most active sandboxes it allows (at least 1; a higher value is capped to the workspace's per-group number, 100 on Hobby and 1,000 on Pro and higher, and the response returns the effective limit). Lowering it stops no running sandbox; the group just admits no new one until its active count is below the limit. Suspended sandboxes do not count."},

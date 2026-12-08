@@ -82,11 +82,8 @@ func toRenderProject(p ProjectView, environmentIDs []string, owner resourcemeta.
 }
 
 func (s *Service) renderProject(ctx context.Context, p ProjectView) (renderProject, error) {
-	rendered, err := s.renderProjects(ctx, []ProjectView{p})
-	if err != nil {
-		return renderProject{}, err
-	}
-	return rendered[0], nil
+	owners := resourcemeta.ResolveOwners(ctx, s.Owners, []string{p.OwnerID})
+	return toRenderProject(p, p.EnvironmentIDs, owners[p.OwnerID]), nil
 }
 
 // renderProjects enriches a page through one owner batch lookup (at most one

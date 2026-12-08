@@ -373,6 +373,11 @@ func (s *Service) ProjectRegions(ctx context.Context, projectID string) ([]strin
 // matrix, pinned by TestProjectScopeResourcesDecisionMatrix); an environment
 // that exists and is viewable but belongs to a different project returns 400.
 func (s *Service) ProjectScopeResources(ctx context.Context, projectID, environmentID string) (string, []savedsearch.Resource, error) {
+	// A scoped API key reading project/environment scopes through logs or
+	// metrics must hold projects: read (w31/253).
+	if err := s.RequireKeyGrant(ctx, core.KeyProjectsView); err != nil {
+		return "", nil, err
+	}
 	if projectID == "" && environmentID == "" {
 		if err := s.Authorize(ctx, core.RelCanView); err != nil {
 			return "", nil, err
@@ -489,15 +494,21 @@ func (s *Service) projectResources(ctx context.Context, tenantID, projectID stri
 	if err != nil {
 		return nil, err
 	}
-	services, err := st.ListProjectServices(ctx, projectID)
+	grant, err := s.KeyGrant(ctx)
 	if err != nil {
-		return nil, store.MapError(err)
+		return nil, err
 	}
-	out := make([]savedsearch.Resource, 0, len(services))
-	for _, svc := range services {
-		out = append(out, savedsearch.Resource{ID: svc.ID, Name: svc.Name, Type: svc.Type, EnvironmentID: svc.EnvironmentID})
+	out := []savedsearch.Resource{}
+	if grant.Allows(core.KeyServicesView) {
+		services, err := st.ListProjectServices(ctx, projectID)
+		if err != nil {
+			return nil, store.MapError(err)
+		}
+		for _, svc := range services {
+			out = append(out, savedsearch.Resource{ID: svc.ID, Name: svc.Name, Type: svc.Type, EnvironmentID: svc.EnvironmentID})
+		}
 	}
-	if s.Databases != nil {
+	if s.Databases != nil && grant.Allows(core.KeyPostgresView) {
 		dbs, err := s.Databases.ListPostgres(ctx, tenantID)
 		if err != nil {
 			return nil, err
@@ -508,7 +519,7 @@ func (s *Service) projectResources(ctx context.Context, tenantID, projectID stri
 			}
 		}
 	}
-	if s.KeyValues != nil {
+	if s.KeyValues != nil && grant.Allows(core.KeyKeyValueView) {
 		kvs, err := s.KeyValues.ListKeyValues(ctx, tenantID)
 		if err != nil {
 			return nil, err

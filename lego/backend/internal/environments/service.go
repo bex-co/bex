@@ -997,8 +997,11 @@ func (s *Service) Rename(ctx context.Context, id, name string) (EnvironmentView,
 	if err != nil {
 		return EnvironmentView{}, err
 	}
+	if e.Name == name {
+		return s.toFullView(ctx, e)
+	}
 	relation := core.RelCanCreate
-	if name != e.Name && e.ProtectedStatus == ProtectedStatusProtected {
+	if e.ProtectedStatus == ProtectedStatusProtected {
 		relation = core.RelCanManage
 		if err := s.authorizeProtectedModify(authCtx, "environments.Rename", e); err != nil {
 			return EnvironmentView{}, err
@@ -1009,7 +1012,9 @@ func (s *Service) Rename(ctx context.Context, id, name string) (EnvironmentView,
 		return EnvironmentView{}, conflictOrMapError(err, name)
 	}
 	e.Name = name
-	s.RecordAllowedWrite(ctx, "environments.Rename", relation, e.TenantID, environmentTarget(e), e.Name)
+	if !core.DefersAllowedWriteAudit(ctx) {
+		s.RecordAllowedWrite(ctx, "environments.Rename", relation, e.TenantID, environmentTarget(e), e.Name)
+	}
 	return s.toFullView(ctx, e)
 }
 
@@ -1092,12 +1097,14 @@ func (s *Service) Update(ctx context.Context, id string, patch EnvironmentPatch)
 			return EnvironmentView{}, err
 		}
 	}
-	if patch.Name != nil {
+	if patch.Name != nil && name != e.Name {
 		if err := s.Store.RenameEnvironment(ctx, e.ID, name); err != nil {
 			return EnvironmentView{}, conflictOrMapError(err, name)
 		}
 		e.Name = name
-		s.RecordAllowedWrite(ctx, "environments.Update", relation, e.TenantID, environmentTarget(e), e.Name)
+		if !core.DefersAllowedWriteAudit(ctx) {
+			s.RecordAllowedWrite(ctx, "environments.Update", relation, e.TenantID, environmentTarget(e), e.Name)
+		}
 	}
 	if !hasACL {
 		return s.toFullView(ctx, e)
@@ -1875,7 +1882,9 @@ func (s *Service) setResourceMembers(ctx context.Context, verb string, idx resou
 	if err != nil {
 		return EnvironmentView{}, membershipInterrupted(e.ID, changedIDs(changed), failed, err)
 	}
-	s.RecordAllowedWrite(ctx, verb, core.RelCanCreate, e.TenantID, environmentTarget(e), e.Name)
+	if len(changed) > 0 && !core.DefersAllowedWriteAudit(ctx) {
+		s.RecordAllowedWrite(ctx, verb, core.RelCanCreate, e.TenantID, environmentTarget(e), e.Name)
+	}
 	return s.toFullView(writeCtx, e)
 }
 
@@ -2275,20 +2284,31 @@ func (s *Service) SetACL(ctx context.Context, id, protectedStatus string, networ
 // UpdateEnvironmentIsolatedEvent and UpdateIPAllowListEvent (w9/m449), under
 // the relation the verb checked. A save that changed nothing records none.
 func (s *Service) applyACLRecorded(ctx context.Context, relation string, e store.Environment, protectedStatus string, networkIsolationEnabled bool, ipAllowList []core.IPAllowListEntry) (EnvironmentView, error) {
+	if ipAllowList == nil {
+		ipAllowList = []core.IPAllowListEntry{}
+	}
+	protChanged := cmp.Or(e.ProtectedStatus, ProtectedStatusUnprotected) != protectedStatus
+	isoChanged := e.NetworkIsolationEnabled != networkIsolationEnabled
+	ipChanged := !slices.Equal(e.IPAllowList, ipAllowList)
+	if !protChanged && !isoChanged && !ipChanged {
+		return s.toFullView(ctx, e)
+	}
 	v, err := s.applyACL(ctx, e, protectedStatus, networkIsolationEnabled, ipAllowList)
 	if err != nil {
 		return v, err
 	}
-	for _, changed := range []struct {
-		verb string
-		is   bool
-	}{
-		{core.AuditVerbSetEnvironmentProtection, cmp.Or(e.ProtectedStatus, ProtectedStatusUnprotected) != protectedStatus},
-		{core.AuditVerbSetEnvironmentIsolation, e.NetworkIsolationEnabled != networkIsolationEnabled},
-		{core.AuditVerbSetEnvironmentIPAllowList, !slices.Equal(e.IPAllowList, ipAllowList)},
-	} {
-		if changed.is {
-			s.RecordAllowedWrite(ctx, changed.verb, relation, e.TenantID, environmentTarget(e), e.Name)
+	if !core.DefersAllowedWriteAudit(ctx) {
+		for _, changed := range []struct {
+			verb string
+			is   bool
+		}{
+			{core.AuditVerbSetEnvironmentProtection, protChanged},
+			{core.AuditVerbSetEnvironmentIsolation, isoChanged},
+			{core.AuditVerbSetEnvironmentIPAllowList, ipChanged},
+		} {
+			if changed.is {
+				s.RecordAllowedWrite(ctx, changed.verb, relation, e.TenantID, environmentTarget(e), e.Name)
+			}
 		}
 	}
 	return v, nil

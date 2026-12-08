@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
@@ -287,5 +288,96 @@ func TestProjectScopeResourcesCarryEachResourcesRegion(t *testing.T) {
 	services.err = errors.New("apps unavailable")
 	if _, _, err := svc.ProjectScopeResources(member, ownProject.ID, ""); !errors.Is(err, services.err) {
 		t.Fatalf("ServiceRegions failure = %v, want it surfaced", err)
+	}
+}
+
+// w31/253: scoped API keys lacking projects: read (KeyProjectsView) must be
+// refused 403 api_key_permission_denied before any project/environment lookup,
+// and keys with projects: read must only receive resource families they are
+// granted to view (services.view, postgres.view, keyvalue.view).
+func TestProjectScopeResourcesRequiresProjectsViewAndFiltersFamilies(t *testing.T) {
+	keyCtx := func(clientID string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject:  clientID,
+			Method:   core.MethodOAuth2,
+			ClientID: clientID,
+		})
+	}
+	grantOf := func(perms ...string) core.KeyGrant {
+		entries := make([]core.KeyGrantEntry, len(perms))
+		for i, p := range perms {
+			entries[i] = core.KeyGrantEntry{Permission: p, Level: core.KeyLevelRead}
+		}
+		return core.KeyGrant{All: false, Grants: entries}
+	}
+
+	w := newScopeWorld()
+	w.getter.KeyGrants = coretest.KeyGrants{
+		"key-mon-only":    grantOf("monitoring"),
+		"key-mon-prj":     grantOf("monitoring", "projects"),
+		"key-mon-prj-svc": grantOf("monitoring", "projects", "services"),
+		"key-mon-prj-pg":  grantOf("monitoring", "projects", "postgres"),
+		"key-mon-prj-kv":  grantOf("monitoring", "projects", "key_value"),
+		"key-all":         core.AllKeyGrant(),
+	}
+
+	// 1. monitoring:read-only key is refused on ProjectLogResources and all
+	// ProjectScopeResources shapes (project, environment, both).
+	for _, tc := range []struct {
+		name         string
+		project, env string
+	}{
+		{"project only", ownProject.ID, ""},
+		{"environment only", "", w.pubA},
+		{"project and environment", ownProject.ID, w.pubA},
+	} {
+		_, _, err := w.getter.ProjectScopeResources(keyCtx("key-mon-only"), tc.project, tc.env)
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode {
+			t.Fatalf("%s with monitoring-only key = %v, want 403 %s", tc.name, err, core.KeyPermissionDeniedCode)
+		}
+	}
+	if _, _, err := w.getter.ProjectLogResources(keyCtx("key-mon-only"), ownProject.ID); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("ProjectLogResources with monitoring-only key = %v, want ErrForbidden", err)
+	}
+
+	// 2. Resource-family filtering when projects: read is held.
+	idsOf := func(t *testing.T, ctx context.Context) []string {
+		t.Helper()
+		_, resources, err := w.getter.ProjectScopeResources(ctx, ownProject.ID, "")
+		if err != nil {
+			t.Fatalf("ProjectScopeResources: %v", err)
+		}
+		out := make([]string, len(resources))
+		for i, r := range resources {
+			out[i] = r.ID
+		}
+		return out
+	}
+	if got := idsOf(t, keyCtx("key-mon-prj")); len(got) != 0 {
+		t.Fatalf("monitoring+projects only = %v, want []", got)
+	}
+	if got := idsOf(t, keyCtx("key-mon-prj-svc")); fmt.Sprint(got) != "[srv-web srv-cron]" {
+		t.Fatalf("monitoring+projects+services = %v, want [srv-web srv-cron]", got)
+	}
+	if got := idsOf(t, keyCtx("key-mon-prj-pg")); fmt.Sprint(got) != "[dpg-db]" {
+		t.Fatalf("monitoring+projects+postgres = %v, want [dpg-db]", got)
+	}
+	if got := idsOf(t, keyCtx("key-mon-prj-kv")); fmt.Sprint(got) != "[red-kv]" {
+		t.Fatalf("monitoring+projects+key_value = %v, want [red-kv]", got)
+	}
+	if got := idsOf(t, keyCtx("key-all")); fmt.Sprint(got) != "[srv-web srv-cron dpg-db red-kv]" {
+		t.Fatalf("all-permissions key = %v, want all 4 resources", got)
+	}
+	if got := idsOf(t, ctxAs("member")); fmt.Sprint(got) != "[srv-web srv-cron dpg-db red-kv]" {
+		t.Fatalf("human session = %v, want all 4 resources", got)
+	}
+
+	// 3. Key-grant resolver failure fails closed.
+	w.getter.KeyGrants = coretest.KeyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+		return core.KeyGrant{}, errors.New("db down")
+	})
+	if _, _, err := w.getter.ProjectScopeResources(keyCtx("key-all"), ownProject.ID, ""); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Fatalf("resolver error = %v, want ErrAuthzUnavailable", err)
 	}
 }

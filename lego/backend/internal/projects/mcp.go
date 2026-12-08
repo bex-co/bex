@@ -53,16 +53,6 @@ type listProjectsArgs struct {
 	Limit  *int   `json:"limit,omitempty" jsonschema:"bex extension: return at most this many projects, 1-100. Omit it for Render's behavior, as many as fit in 32 KB"`
 }
 
-// mcpProject is one list_projects item. ProjectView carries five of the six
-// keys of Render's projectSummary (id, name, ownerId, createdAt, updatedAt);
-// environmentIds is the sixth. The view's serviceIds, databaseIds and
-// keyValueIds are bex's additions (ADR018 § Deployment sources & IaC, Projects
-// & environments; rendertest.MCPResultExtensions).
-type mcpProject struct {
-	ProjectView
-	EnvironmentIDs []string `json:"environmentIds"`
-}
-
 type projectIDArgs struct {
 	ID string `json:"id" jsonschema:"the project id (prj-…)"`
 }
@@ -184,13 +174,9 @@ func (s *Service) listProjectsText(ctx context.Context, in listProjectsArgs) (st
 		}
 		return noProjectsMessage, nil
 	}
-	environmentIDs, err := s.environmentIDsByProject(ctx, ps)
-	if err != nil {
-		return "", err
-	}
 	out, count := []byte{'['}, 0
 	for _, p := range ps {
-		item, err := json.Marshal(mcpProject{ProjectView: p, EnvironmentIDs: orEmpty(environmentIDs[p.ID])})
+		item, err := json.Marshal(p)
 		if err != nil {
 			return "", err
 		}

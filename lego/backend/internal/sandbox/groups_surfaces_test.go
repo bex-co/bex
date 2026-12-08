@@ -846,3 +846,74 @@ func TestGroupBehaviorsAgreeAcrossRESTGraphQLAndMCP(t *testing.T) {
 		})
 	}
 }
+
+// w31/023: MCP set_sandbox_group_environment must accept explicit
+// {"environmentId": null} alongside omitted and "" to ungroup a sandbox group,
+// matching its JSON Schema description and GraphQL setSandboxGroupEnvironment.
+func TestMCPSetSandboxGroupEnvironmentAcceptsNull(t *testing.T) {
+	f := newGroupFixture(t)
+	client := mcpClient(t, f.svc)
+	envID := f.environment(t, "staging", false)
+	g := f.mustCreateGroupIn(t, "mover", envID)
+
+	// Confirm the published JSON schema admits "null" for environmentId.
+	listed, err := client.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	foundSchema := false
+	for _, tool := range listed.Tools {
+		if tool.Name != "set_sandbox_group_environment" {
+			continue
+		}
+		foundSchema = true
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal inputSchema: %v", err)
+		}
+		if !strings.Contains(string(raw), `"null"`) {
+			t.Fatalf("set_sandbox_group_environment schema must allow null for environmentId: %s", raw)
+		}
+	}
+	if !foundSchema {
+		t.Fatal("set_sandbox_group_environment tool not found in ListTools")
+	}
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"explicit null", map[string]any{"id": g.ID, "environmentId": nil}},
+		{"omitted", map[string]any{"id": g.ID}},
+		{"empty string", map[string]any{"id": g.ID, "environmentId": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			place, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+				Name:      "set_sandbox_group_environment",
+				Arguments: map[string]any{"id": g.ID, "environmentId": envID},
+			})
+			if err != nil || place.IsError {
+				t.Fatalf("re-place group: err=%v res=%+v", err, place)
+			}
+			res, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+				Name:      "set_sandbox_group_environment",
+				Arguments: tc.args,
+			})
+			if err != nil || res.IsError {
+				t.Fatalf("set_sandbox_group_environment(%v): err=%v res=%+v", tc.args, err, res)
+			}
+			raw, err := json.Marshal(res.StructuredContent)
+			if err != nil {
+				t.Fatalf("marshal result: %v", err)
+			}
+			var decoded map[string]any
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatalf("decode result: %v", err)
+			}
+			if decoded["environmentId"] != nil {
+				t.Fatalf("environmentId = %#v, want nil (ungrouped)", decoded["environmentId"])
+			}
+			wantGroupIn(t, f, "mover", "")
+		})
+	}
+}

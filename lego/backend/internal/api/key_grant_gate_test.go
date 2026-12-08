@@ -871,3 +871,23 @@ func TestPostgresScopedKeyAndMintParityAcrossSurfaces(t *testing.T) {
 		}
 	})
 }
+
+// w31/253: GQL Query.projectMetrics is unconditionally project-scoped and must
+// refuse a monitoring:read-only scoped API key at the dispatch gate with
+// api_key_permission_denied (requiring projects.view).
+func TestProjectMetricsRequiresProjectsViewGrant(t *testing.T) {
+	srv, grants := scopedKeyServer(t)
+	key := keyOf("key-mon-only")
+	grants.set(key.Subject, grantOf("monitoring:read"))
+
+	out := graphqlDo(t, srv, key, `{ projectMetrics(query: {project: "prj-1", name: "CPU"}) { resources { id } } }`)
+	errs, _ := out["errors"].([]any)
+	if len(errs) == 0 {
+		t.Fatalf("monitoring:read-only key reached projectMetrics: %v", out)
+	}
+	first, _ := errs[0].(map[string]any)
+	ext, _ := first["extensions"].(map[string]any)
+	if ext["code"] != core.KeyPermissionDeniedCode {
+		t.Fatalf("projectMetrics error = %v, want %s", first, core.KeyPermissionDeniedCode)
+	}
+}

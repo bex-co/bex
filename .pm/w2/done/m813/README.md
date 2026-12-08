@@ -1,18 +1,18 @@
 # w2 · m813 — Cross-surface `Project` & `Environment` contract parity: `environmentIds`, no-op/audit fidelity, and sandbox-group ungrouping
 
-**Worker:** worker2 **Goal:** expose `environmentIds` consistently on MCP and GraphQL `Project` (matching REST `/v1/projects`), stop refused or no-op project/environment/env-group mutations from polluting workspace audit logs or advancing `updatedAt`, accept `environmentId: null` on MCP `set_sandbox_group_environment`, and gate project-scope reads on `KeyProjectsView`. **Status:** blocked — t001–t006 implemented and verified green 7× in `ship-gates.sh` (stashed in `loopx/w2/m813`); waiting for a quiet push window on `origin/main` to land and close t007
+**Worker:** worker2 **Goal:** expose `environmentIds` consistently on MCP and GraphQL `Project` (matching REST `/v1/projects`), stop refused or no-op project/environment/env-group mutations from polluting workspace audit logs or advancing `updatedAt`, accept `environmentId: null` on MCP `set_sandbox_group_environment`, and gate project-scope reads on `KeyProjectsView`. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Populate `ProjectView.EnvironmentIDs` and expose `environmentIds` consistently across MCP `create_project`/`get_project`/`list_projects`/`update_project` and GraphQL `Project` (`w31/058`) | 1h | — |
-| [t002](t002.md) | Add `WithDeferredAllowedWriteAudit` and no-op short-circuits to `projects.Service`, `environments.Service`, and `envgroups.Service` mutations so refused/unchanged calls never bump `updatedAt` or emit bogus `"status": "success"` audit rows (`w31/137`, project/env/envgroup halves of `w34-routine/122`) | 1h | — |
-| [t003](t003.md) | Accept `environmentId: null` on MCP `set_sandbox_group_environment` (`*string`) and enforce `RequireKeyGrant(ctx, core.KeyProjectsView)` in `projects.Service.{ProjectLogResources,ProjectScopeResources}` (`w31/023`, `w31/253`) | 45m | — |
-| [t004](t004.md) | Render parity | 25m | t001, t002, t003 |
-| [t005](t005.md) | Simplify | 20m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004 |
-| [t007](t007.md) | Closeout | 10m | t005, t006 |
+| [t001](done/t001.md) | Populate `ProjectView.EnvironmentIDs` and expose `environmentIds` consistently across MCP `create_project`/`get_project`/`list_projects`/`update_project` and GraphQL `Project` (`w31/058`) — **DONE** | 1h | — |
+| [t002](done/t002.md) | Add `WithDeferredAllowedWriteAudit` and no-op short-circuits to `projects.Service`, `environments.Service`, and `envgroups.Service` mutations so refused/unchanged calls never bump `updatedAt` or emit bogus `"status": "success"` audit rows (`w31/137`, project/env/envgroup halves of `w34-routine/122`) — **DONE** | 1h | — |
+| [t003](done/t003.md) | Accept `environmentId: null` on MCP `set_sandbox_group_environment` (`*string`) and enforce `RequireKeyGrant(ctx, core.KeyProjectsView)` in `projects.Service.{ProjectLogResources,ProjectScopeResources}` (`w31/023`, `w31/253`) — **DONE** | 45m | — |
+| [t004](done/t004.md) | Render parity — **DONE** | 25m | t001, t002, t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t005, t006 |
 
 Total: **7 tasks, about 4h10m**.
 
@@ -45,3 +45,15 @@ Total: **7 tasks, about 4h10m**.
   1. In `/Volumes/nvme4tbfish/projects/bex2`, run `git pull --rebase origin main`, then `git stash pop` the `loopx/w2/m813` stash (21 files under `lego/` and `docs/ADR018/deployment-sources-iac.md`).
   2. Close `w2/m813` (`t001`–`t007` `status: done` → `done/`, move `.pm/w2/blocked/m813/` → `.pm/w2/done/m813/`, check `- [x] **m813**` in `.pm/w2/README.md`, and rewrite inbound links in `.pm/w31/README.md`, `.pm/w31/done/{023,058,137,253}.md`, and `.pm/w34-routine/122.md`).
   3. Commit, run `bash scripts/ship-gates.sh origin/main`, and `git push origin main`.
+
+## Unblock 2026-12-07: the push race is settled by `/land` itself
+
+- **Affected:** `w2/m813` (`t007` and the push of `t001`–`t006`).
+- **Source:** verified evidence, no user decision. `d7d6e81843` ("chore(land): cache heavy ship-gate suites across clean rebases and gate before pull", 2026-12-07) makes `/land` run `scripts/ship-gates.sh` before pulling and reuse a heavy suite's passing verdict after a clean rebase that leaves that suite's tracked inputs bit-for-bit identical, so a push no longer has to re-run the ~10-minute real-DB backend suite after every rebase. The parked gate ("`origin/main` to stay quiet for one pre-push gate run") no longer applies.
+- **Next:** apply stash `loopx/w2/m813` onto current `main`, resolve it against the 189 commits that landed since its base `e98f54911e`, re-verify, close `t007`, and `/land`. If `/land` still loses the race, park again with the exact gate.
+
+## Closeout 2026-12-07
+
+- The stash applied with two conflicts, both additive: the `Projects & environments (grouping)` row of `docs/ADR018/deployment-sources-iac.md` (kept `w2/m814`'s entry and added this milestone's after it) and `lego/backend/internal/api/key_grant_gate_test.go` (kept main's `w34-routine/043` tests and added `TestProjectMetricsRequiresProjectsViewGrant` after them). Main's own changes to the same services since the base (`w22/044` cascade deletes of sandbox groups, `w34-routine/056` create grants) touch other verbs and merged cleanly.
+- Re-verified on main `b475cc27a4`: `go build ./...`, `go test` for `projects`, `environments`, `envgroups`, `sandbox`, `store` and `api`, `cd lego/operator && make lint`, `cd dashboard && yarn test src/graphql/__tests__/schema-validity.test.ts` (7/7), and `/land`'s `scripts/ship-gates.sh` with the real-DB backend suite.
+- Every definition-of-done bullet is pinned by a test: `TestProjectEnvironmentIDsConsistentAcrossRESTGraphQLAndMCP` (`environmentIds`), `TestProjectRenameAndMembershipDeferredAuditAndNoOp`, `TestPGSetProjectServicesNoOpLeavesUpdatedAtUnchanged`, `TestEnvironmentRenameUpdateAndMembersDeferredAuditAndNoOp` and `TestEnvGroupMutationsDeferAllowedAuditUntilSuccess` (refused and no-op writes), `TestMCPSetSandboxGroupEnvironmentAcceptsNull` (`environmentId: null`), and `TestProjectScopeResourcesRequiresProjectsViewAndFiltersFamilies` and `TestProjectMetricsRequiresProjectsViewGrant` (`KeyProjectsView`).

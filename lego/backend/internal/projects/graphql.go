@@ -28,14 +28,15 @@ import (
 var projectGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "Project",
 	Fields: graphql.Fields{
-		"id":          gqlutil.StrField(func(p ProjectView) any { return p.ID }),
-		"name":        gqlutil.StrField(func(p ProjectView) any { return p.Name }),
-		"ownerId":     gqlutil.StrField(func(p ProjectView) any { return p.OwnerID }),
-		"createdAt":   gqlutil.TimeField(func(p ProjectView) any { return p.CreatedAt }),
-		"updatedAt":   gqlutil.TimeField(func(p ProjectView) any { return p.UpdatedAt }),
-		"serviceIds":  gqlutil.StrsField(func(p ProjectView) any { return p.ServiceIDs }),
-		"databaseIds": gqlutil.StrsField(func(p ProjectView) any { return p.DatabaseIDs }),
-		"keyValueIds": gqlutil.StrsField(func(p ProjectView) any { return p.KeyValueIDs }),
+		"id":             gqlutil.StrField(func(p ProjectView) any { return p.ID }),
+		"name":           gqlutil.StrField(func(p ProjectView) any { return p.Name }),
+		"ownerId":        gqlutil.StrField(func(p ProjectView) any { return p.OwnerID }),
+		"createdAt":      gqlutil.TimeField(func(p ProjectView) any { return p.CreatedAt }),
+		"updatedAt":      gqlutil.TimeField(func(p ProjectView) any { return p.UpdatedAt }),
+		"environmentIds": gqlutil.StrsField(func(p ProjectView) any { return p.EnvironmentIDs }),
+		"serviceIds":     gqlutil.StrsField(func(p ProjectView) any { return p.ServiceIDs }),
+		"databaseIds":    gqlutil.StrsField(func(p ProjectView) any { return p.DatabaseIDs }),
+		"keyValueIds":    gqlutil.StrsField(func(p ProjectView) any { return p.KeyValueIDs }),
 	},
 })
 

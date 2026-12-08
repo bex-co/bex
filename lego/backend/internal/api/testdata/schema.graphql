@@ -2688,6 +2688,7 @@ type PresignedUpload {
 type Project {
   createdAt: String
   databaseIds: [String]
+  environmentIds: [String]
   id: String
   keyValueIds: [String]
   name: String

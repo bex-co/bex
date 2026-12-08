@@ -489,6 +489,15 @@ func (s *Service) createEnvGroupRecorded(ctx context.Context, verb string, req C
 	return v, nil
 }
 
+// recordGroupWrite emits one allowed-write audit row after a group mutation
+// succeeds, skipped when the caller deferred allowed-write auditing (so an
+// enclosing verb records the action instead).
+func (s *Service) recordGroupWrite(ctx context.Context, verb string, g store.EnvGroup) {
+	if !core.DefersAllowedWriteAudit(ctx) {
+		s.RecordAllowedWrite(ctx, verb, core.RelCanCreate, g.TenantID, core.EnvGroupTarget(g.ID), g.Name)
+	}
+}
+
 // createEnvGroupAuthorized is the target-side half shared with CloneEnvGroup.
 // Its caller has already bound req.OwnerID and authorized create on that exact
 // workspace, so source cloning never needs to reveal values to a client or call
@@ -794,7 +803,7 @@ func (s *Service) persistCreate(
 // group between Environments is a single metadata update. Manage scope.
 func (s *Service) SetEnvironmentID(ctx context.Context, gid, expectedEnvironmentID, environmentID string) error {
 	expected := id.EnvironmentStorageID(expectedEnvironmentID)
-	_, err := s.moveGroup(ctx, gid, environmentID, &expected)
+	_, err := s.moveGroup(ctx, "envgroups.SetEnvironmentID", gid, environmentID, &expected)
 	return err
 }
 
@@ -837,14 +846,14 @@ func (s *Service) PreflightEnvironmentMove(ctx context.Context, gid, expectedEnv
 // after every linked service has been validated against the *current* link set
 // on each attempt (w4/m97).
 func (s *Service) MoveEnvGroup(ctx context.Context, gid, environmentID string) (EnvGroupView, error) {
-	return s.moveGroup(ctx, gid, environmentID, nil)
+	return s.moveGroup(ctx, "envgroups.MoveEnvGroup", gid, environmentID, nil)
 }
 
 // moveGroup moves group gid to environmentID; expected, when set, is the
 // environment the group must still be in, compared in the metadata CAS.
-func (s *Service) moveGroup(ctx context.Context, gid, environmentID string, expected *string) (EnvGroupView, error) {
+func (s *Service) moveGroup(ctx context.Context, verb, gid, environmentID string, expected *string) (EnvGroupView, error) {
 	environmentID = id.EnvironmentStorageID(environmentID)
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return EnvGroupView{}, err
 	}
@@ -870,7 +879,9 @@ func (s *Service) moveGroup(ctx context.Context, gid, environmentID string, expe
 	if err != nil {
 		return EnvGroupView{}, err
 	}
+	mutated := false
 	g, err = s.mutateGroup(ctx, gid, func(cur *store.EnvGroup) error {
+		mutated = false
 		if cur.EnvironmentID == environmentID {
 			return errMetaUnchanged
 		}
@@ -887,10 +898,14 @@ func (s *Service) moveGroup(ctx context.Context, gid, environmentID string, expe
 		}
 		cur.EnvironmentID = environmentID
 		cur.UpdatedAt = s.nowTime()
+		mutated = true
 		return nil
 	})
 	if err != nil {
 		return EnvGroupView{}, err
+	}
+	if mutated {
+		s.recordGroupWrite(ctx, verb, g)
 	}
 	return viewOf(g), nil
 }
@@ -902,22 +917,31 @@ func (s *Service) moveGroup(ctx context.Context, gid, environmentID string, expe
 // environment leaves a concurrently moved group alone and makes retry a no-op.
 func (s *Service) DetachEnvironment(ctx context.Context, gid, expectedEnvironmentID string) error {
 	expected := id.EnvironmentStorageID(expectedEnvironmentID)
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return err
 	}
 	if expected == "" || g.EnvironmentID != expected {
 		return nil
 	}
-	_, err = s.mutateGroup(ctx, gid, func(cur *store.EnvGroup) error {
+	mutated := false
+	g, err = s.mutateGroup(ctx, gid, func(cur *store.EnvGroup) error {
+		mutated = false
 		if cur.EnvironmentID != expected {
 			return errMetaUnchanged
 		}
 		cur.EnvironmentID = ""
 		cur.UpdatedAt = s.nowTime()
+		mutated = true
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if mutated {
+		s.recordGroupWrite(ctx, "envgroups.DetachEnvironment", g)
+	}
+	return nil
 }
 
 // SetGroupEnvironment assigns the named env group to an Environment, satisfying
@@ -925,7 +949,7 @@ func (s *Service) DetachEnvironment(ctx context.Context, gid, expectedEnvironmen
 // declared under projects[].environments[].envVarGroups. The lookup-by-name is
 // workspace-scoped (the caller's tenant context), matching ApplyEnvGroup's contract.
 func (s *Service) SetGroupEnvironment(ctx context.Context, name, environmentID string) error {
-	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return err
 	}
 	g, found, err := s.findGroupByName(ctx, name)
@@ -935,7 +959,7 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, name, environmentID s
 	if !found {
 		return fmt.Errorf("%w: env group %q not found", core.ErrNotFound, name)
 	}
-	_, err = s.MoveEnvGroup(ctx, g.ID, environmentID)
+	_, err = s.moveGroup(ctx, "envgroups.SetGroupEnvironment", g.ID, environmentID, nil)
 	return err
 }
 
@@ -944,7 +968,7 @@ func (s *Service) SetGroupEnvironment(ctx context.Context, name, environmentID s
 // does not roll linked services; the unique (workspace, name) constraint
 // refuses a taken name. Manage scope.
 func (s *Service) RenameEnvGroup(ctx context.Context, gid, name string) (EnvGroupView, error) {
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return EnvGroupView{}, err
 	}
@@ -958,7 +982,9 @@ func (s *Service) RenameEnvGroup(ctx context.Context, gid, name string) (EnvGrou
 		return viewOf(g), nil
 	}
 	oldName := g.Name
+	mutated := false
 	g, err = s.mutateGroup(ctx, gid, func(cur *store.EnvGroup) error {
+		mutated = false
 		if cur.Name == name {
 			return errMetaUnchanged
 		}
@@ -967,10 +993,14 @@ func (s *Service) RenameEnvGroup(ctx context.Context, gid, name string) (EnvGrou
 		}
 		cur.Name = name
 		cur.UpdatedAt = s.nowTime()
+		mutated = true
 		return nil
 	})
 	if err != nil {
 		return EnvGroupView{}, err
+	}
+	if mutated {
+		s.recordGroupWrite(ctx, "envgroups.RenameEnvGroup", g)
 	}
 	return viewOf(g), nil
 }
@@ -994,7 +1024,7 @@ func GroupRename(s *Service) func(ctx context.Context, groupID, name string) err
 // compare-and-set on the row, finds no group and backs out (w4/m97); the links
 // to detach come from the deleted row.
 func (s *Service) DeleteEnvGroup(ctx context.Context, gid string) error {
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return err
 	}
@@ -1025,6 +1055,7 @@ func (s *Service) DeleteEnvGroup(ctx context.Context, gid string) error {
 	if err != nil {
 		return contentErr(err, groupErr(err))
 	}
+	s.recordGroupWrite(ctx, "envgroups.DeleteEnvGroup", deleted)
 	// Detach from linked services first (drop the spec refs + roll) so no pod is
 	// left referencing a Secret about to be deleted.
 	for _, svc := range deleted.ServiceLinks {
@@ -1052,7 +1083,7 @@ func (s *Service) DeleteEnvGroup(ctx context.Context, gid string) error {
 // SetEnvGroupVars replaces the group's whole env set, re-materializes the group's
 // env Secret, and rolls every linked service when the set changed. Manage scope.
 func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVarView) ([]EnvVarView, error) {
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return nil, err
 	}
@@ -1093,6 +1124,9 @@ func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVar
 	// A replace that stores what the group already holds rolls nobody (w21/111).
 	if err := s.rollIfStored(ctx, g.ID, SaveModeDeploy, result); err != nil {
 		return nil, err
+	}
+	if result.stored {
+		s.recordGroupWrite(ctx, "envgroups.SetEnvGroupVars", g)
 	}
 	return envKeyViewsFromKeys(result.EnvVarKeys), nil
 }
@@ -1174,14 +1208,18 @@ func (s *Service) envGroupVar(ctx context.Context, gid, key string) (EnvVarView,
 // Manage scope. This is Render's per-key PUT semantics and means clients never
 // need to reveal and resubmit the group's other values.
 func (s *Service) SetEnvGroupVar(ctx context.Context, gid, key, value string) (EnvVarView, error) {
-	return s.SetEnvGroupVarInput(ctx, gid, EnvVarView{Key: key, Value: value, ValueSet: true})
+	return s.setEnvGroupVar(ctx, "envgroups.SetEnvGroupVar", gid, EnvVarView{Key: key, Value: value, ValueSet: true})
 }
 
 // SetEnvGroupVarInput is the literal-or-generated form of SetEnvGroupVar used
 // by every public adapter. SetEnvGroupVar remains as the literal compatibility
 // seam for existing internal callers.
 func (s *Service) SetEnvGroupVarInput(ctx context.Context, gid string, input EnvVarView) (EnvVarView, error) {
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	return s.setEnvGroupVar(ctx, "envgroups.SetEnvGroupVarInput", gid, input)
+}
+
+func (s *Service) setEnvGroupVar(ctx context.Context, verb, gid string, input EnvVarView) (EnvVarView, error) {
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return EnvVarView{}, err
 	}
@@ -1192,12 +1230,15 @@ func (s *Service) SetEnvGroupVarInput(ctx context.Context, gid string, input Env
 	if err := core.CheckEnvKey(key); err != nil {
 		return EnvVarView{}, err
 	}
-	err = s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
+	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		EnvVars:  []EnvVarPatch{{Key: key, Value: input.Value, ValueSet: input.ValueSet, GenerateValue: input.GenerateValue}},
 		SaveMode: SaveModeDeploy,
 	})
 	if err != nil {
 		return EnvVarView{}, err
+	}
+	if stored {
+		s.recordGroupWrite(ctx, verb, g)
 	}
 	return EnvVarView{Key: key}, nil
 }
@@ -1205,7 +1246,7 @@ func (s *Service) SetEnvGroupVarInput(ctx context.Context, gid string, input Env
 // DeleteEnvGroupVar removes one variable and rolls every linked service. Manage
 // scope.
 func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error {
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return err
 	}
@@ -1215,9 +1256,16 @@ func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error 
 	if !slices.Contains(g.EnvKeys, key) {
 		return core.ErrNotFound
 	}
-	return s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
+	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		EnvVars: []EnvVarPatch{{Key: key, Delete: true}}, SaveMode: SaveModeDeploy,
 	})
+	if err != nil {
+		return err
+	}
+	if stored {
+		s.recordGroupWrite(ctx, "envgroups.DeleteEnvGroupVar", g)
+	}
+	return nil
 }
 
 // --- group contents (secret files) --------------------------------------------
@@ -1226,7 +1274,7 @@ func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error 
 // the group's files Secret, and rolls every linked service when the file
 // changed. Manage scope.
 func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string) (SecretFileView, error) {
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return SecretFileView{}, err
 	}
@@ -1237,11 +1285,14 @@ func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string
 	if err := core.CheckSecretFileName(name); err != nil {
 		return SecretFileView{}, err
 	}
-	err = s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
+	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		SecretFiles: []SecretFilePatch{{Name: name, Content: content, ContentSet: true}}, SaveMode: SaveModeDeploy,
 	})
 	if err != nil {
 		return SecretFileView{}, err
+	}
+	if stored {
+		s.recordGroupWrite(ctx, "envgroups.SetEnvGroupFile", g)
 	}
 	return SecretFileView{Name: name}, nil
 }
@@ -1249,7 +1300,7 @@ func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string
 // DeleteEnvGroupFile removes one group secret file (re-materializing the reduced
 // set) and rolls linked services. Manage scope.
 func (s *Service) DeleteEnvGroupFile(ctx context.Context, gid, name string) error {
-	g, err := s.authorizeGroup(ctx, core.RelCanCreate, gid)
+	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return err
 	}
@@ -1259,9 +1310,16 @@ func (s *Service) DeleteEnvGroupFile(ctx context.Context, gid, name string) erro
 	if !slices.Contains(g.FileNames, name) {
 		return core.ErrNotFound
 	}
-	return s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
+	stored, err := s.putEnvironmentAuthorized(ctx, g, EnvironmentPatch{
 		SecretFiles: []SecretFilePatch{{Name: name, Delete: true}}, SaveMode: SaveModeDeploy,
 	})
+	if err != nil {
+		return err
+	}
+	if stored {
+		s.recordGroupWrite(ctx, "envgroups.DeleteEnvGroupFile", g)
+	}
+	return nil
 }
 
 // GetEnvGroupFile reveals one file's content (sensitive read).
