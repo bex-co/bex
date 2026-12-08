@@ -456,7 +456,10 @@ func (s *Service) CreateAgentAutomation(ctx context.Context, ownerID string, in 
 
 // UpdateAgentAutomation patches an automation. Only its creator may: a
 // change to what runs would otherwise execute under another member's
-// identity (ADR101 D4). Changing the triggers moves nextFireAt.
+// identity (ADR101 D4). Changing the triggers moves nextFireAt. A patch that
+// leaves every editable field unchanged returns the current automation without
+// bumping version or advancing updatedAt, after validating the input and
+// checking ifVersion.
 func (s *Service) UpdateAgentAutomation(ctx context.Context, ownerID, ref string, in AgentAutomationInput) (AgentAutomation, error) {
 	row, workspaceID, err := s.scopeAutomation(ctx, ownerID, ref, core.RelCanCreate, AgentAutomationAuditTarget)
 	if err != nil {
@@ -469,6 +472,7 @@ func (s *Service) UpdateAgentAutomation(ctx context.Context, ownerID, ref string
 	if !owned {
 		return AgentAutomation{}, errAutomationNotCreator()
 	}
+	before := row
 	row.CreatedBy = caller
 	version := row.Version
 	if in.IfVersion != nil {
@@ -494,8 +498,18 @@ func (s *Service) UpdateAgentAutomation(ctx context.Context, ownerID, ref string
 	if err := applyAutomationOverlap(&row, in.OverlapPolicy); err != nil {
 		return AgentAutomation{}, err
 	}
+	triggersChanged := false
+	templateChanged := false
 	if in.Triggers != nil || in.Template != nil {
-		cur, err := automationView(row)
+		cur, err := automationView(before)
+		if err != nil {
+			return AgentAutomation{}, err
+		}
+		beforeTriggers, err := json.Marshal(cur.Triggers)
+		if err != nil {
+			return AgentAutomation{}, err
+		}
+		beforeTemplate, err := json.Marshal(cur.Template)
 		if err != nil {
 			return AgentAutomation{}, err
 		}
@@ -519,17 +533,41 @@ func (s *Service) UpdateAgentAutomation(ctx context.Context, ownerID, ref string
 		if err := s.refuseGitHubCLIBinding(ctx, workspaceID, cur.Template.AgentConfig.GitHubCLI, template.AgentConfig.GitHubCLI, CodeAutomationGitHubCLILocked, templateGitHubCLIField); err != nil {
 			return AgentAutomation{}, err
 		}
+		triggersChanged = !bytes.Equal(beforeTriggers, row.Triggers)
+		templateChanged = !bytes.Equal(beforeTemplate, row.Template)
 	}
 	switch {
 	case !row.Enabled:
 		row.NextFireAt = nil
-	case in.Triggers != nil || !wasEnabled || row.NextFireAt == nil:
+	case triggersChanged || !wasEnabled || row.NextFireAt == nil:
 		if row.NextFireAt, err = s.nextFireFor(row); err != nil {
 			return AgentAutomation{}, err
 		}
 	}
+	if !triggersChanged && !templateChanged && automationScalarUnchanged(before, row) {
+		if in.IfVersion != nil && *in.IfVersion != before.Version {
+			return AgentAutomation{}, errAutomationConflict("the automation changed since that version; read it again")
+		}
+		return automationView(before)
+	}
 	updated, err := s.Automations.UpdateAgentAutomation(ctx, row, version)
 	return s.automationResult(updated, err, ref)
+}
+
+func automationScalarUnchanged(before, after store.AgentAutomation) bool {
+	return after.Name == before.Name &&
+		after.Enabled == before.Enabled &&
+		after.CreatedBy == before.CreatedBy &&
+		after.NotifyEmail == before.NotifyEmail &&
+		after.OverlapPolicy == before.OverlapPolicy &&
+		sameOptionalTime(before.NextFireAt, after.NextFireAt)
+}
+
+func sameOptionalTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // DeleteAgentAutomation removes an automation and its run history; the

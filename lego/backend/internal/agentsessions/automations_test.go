@@ -131,10 +131,18 @@ func (f *fakeAutomations) UpdateAgentAutomation(_ context.Context, in store.Agen
 	}
 	cur.Name, cur.Enabled, cur.Triggers, cur.Template, cur.NextFireAt = in.Name, in.Enabled, in.Triggers, in.Template, in.NextFireAt
 	cur.NotifyEmail = in.NotifyEmail
+	if in.OverlapPolicy != "" {
+		cur.OverlapPolicy = in.OverlapPolicy
+	}
 	if in.CreatedBy != "" {
 		cur.CreatedBy = in.CreatedBy
 	}
 	cur.Version++
+	now := time.Now()
+	if !now.After(cur.UpdatedAt) {
+		now = cur.UpdatedAt.Add(time.Microsecond)
+	}
+	cur.UpdatedAt = now
 	f.rows[in.ID] = cur
 	return cur, nil
 }
@@ -767,4 +775,218 @@ func exerciseAutomationAtomicReactivate(t *testing.T, build func() (*Service, Au
 	if err != nil || taken.Version != 9 || !taken.Enabled || taken.CreatedBy != "admin" || taken.PausedReason != "" || taken.NextFireAt == nil {
 		t.Fatalf("take-over = %+v, %v (want version=9, enabled=true, createdBy=admin, nextFireAt!=nil)", taken, err)
 	}
+}
+
+// TestAutomationNoOpUpdateKeepsVersionAndUpdatedAt guards w34-routine/097:
+// empty ({}) and identical-field updates leave version, updatedAt, and
+// nextFireAt unchanged, still enforce ifVersion conflicts and validation, and
+// preserve optimistic concurrency for concurrent callers.
+func TestAutomationNoOpUpdateKeepsVersionAndUpdatedAt(t *testing.T) {
+	exerciseAutomationNoOpUpdate(t, func() (*Service, AutomationStore, string) {
+		st := newFakeAutomations()
+		svc, _ := automationTestService("tea-a", st)
+		return svc, st, "tea-a"
+	})
+
+	// Simulate Postgres jsonb key reordering and whitespace in stored JSON:
+	// an identical trigger/template patch must still be detected as a no-op.
+	st := newFakeAutomations()
+	svc, _ := automationTestService("tea-a", st)
+	ctx := caller("dev")
+	in := automationInput("jsonb-noop")
+	in.Template.OutputSchema = map[string]any{"type": "object", "properties": map[string]any{"ok": map[string]any{"type": "boolean"}}}
+	created, err := svc.CreateAgentAutomation(ctx, "tea-a", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := st.rows[created.ID]
+	row.Triggers = json.RawMessage(`[ { "schedule": { "timezone": "Europe/Berlin", "at": "09:00", "frequency": "day" }, "type": "schedule" } ]`)
+	row.Template = json.RawMessage(`{ "repo": "bex-co/example", "task": "update the dependencies", "title": "update the dependencies", "agentConfig": { "model": "gpt-5", "agent": "codex" }, "outputSchema": { "properties": { "ok": { "type": "boolean" } }, "type": "object" } }`)
+	st.rows[created.ID] = row
+	got, err := svc.UpdateAgentAutomation(ctx, "tea-a", created.ID, AgentAutomationInput{
+		Triggers:  dailyTrigger("09:00"),
+		Template:  in.Template,
+		IfVersion: ptr(1),
+	})
+	if err != nil {
+		t.Fatalf("jsonb-formatted identical patch: %v", err)
+	}
+	if got.Version != 1 || !got.UpdatedAt.Equal(created.UpdatedAt) {
+		t.Fatalf("jsonb-formatted identical patch mutated row: version=%d updatedAt=%v (want 1, %v)", got.Version, got.UpdatedAt, created.UpdatedAt)
+	}
+}
+
+func exerciseAutomationNoOpUpdate(t *testing.T, build func() (*Service, AutomationStore, string)) {
+	t.Helper()
+	svc, _, ws := build()
+	now := automationTestNow
+	svc.Clock = func() time.Time { return now }
+	devCtx, otherCtx := caller("dev"), caller("dev2")
+
+	in := AgentAutomationInput{
+		Name:    str("noop-weekly"),
+		Enabled: ptr(true),
+		Triggers: []AutomationTrigger{{
+			Type:     automationTriggerSchedule,
+			Schedule: &AutomationSchedule{Frequency: "week", At: "09:00", Weekdays: []string{"mon", "fri"}, Timezone: "UTC"},
+		}},
+		Template: &AutomationTemplate{
+			Task:         "check deps",
+			Repo:         "bex-co/example",
+			AgentConfig:  AutomationAgentConfig{Agent: "codex", Model: "gpt-5"},
+			OutputSchema: map[string]any{"type": "object", "required": []any{"ok"}},
+		},
+	}
+	created, err := svc.CreateAgentAutomation(devCtx, ws, in)
+	if err != nil || created.Version != 1 || created.NextFireAt == nil {
+		t.Fatalf("create = %+v, %v", created, err)
+	}
+	wantUpdatedAt := created.UpdatedAt
+	wantNextFireAt := *created.NextFireAt
+
+	assertUnchanged := func(label string, got AgentAutomation, wantVersion int) {
+		t.Helper()
+		if got.Version != wantVersion {
+			t.Errorf("%s: version = %d, want %d", label, got.Version, wantVersion)
+		}
+		if !got.UpdatedAt.Equal(wantUpdatedAt) {
+			t.Errorf("%s: updatedAt = %v, want %v", label, got.UpdatedAt, wantUpdatedAt)
+		}
+		if wantVersion == 1 && (got.NextFireAt == nil || !got.NextFireAt.Equal(wantNextFireAt)) {
+			t.Errorf("%s: nextFireAt = %v, want %v", label, got.NextFireAt, wantNextFireAt)
+		}
+	}
+
+	// Advance clock slightly to ensure a no-op trigger save neither bumps
+	// version/updatedAt nor shifts nextFireAt.
+	now = now.Add(time.Minute)
+
+	// 1. Empty and identical-field patches leave version, updatedAt, and nextFireAt unchanged.
+	cases := map[string]AgentAutomationInput{
+		"empty input": {},
+		"empty input with matching ifVersion": {
+			IfVersion: ptr(1),
+		},
+		"identical name": {
+			Name: str("noop-weekly"),
+		},
+		"identical enabled": {
+			Enabled: ptr(true),
+		},
+		"identical notifications": {
+			Notifications: &AutomationNotifications{Email: store.AutomationNotifyOnFailure},
+		},
+		"identical overlapPolicy": {
+			OverlapPolicy: str(automationOverlapSkip),
+		},
+		"identical triggers with unnormalized casing and weekday order": {
+			Triggers: []AutomationTrigger{{
+				Type:     automationTriggerSchedule,
+				Schedule: &AutomationSchedule{Frequency: "WEEK", At: "09:00", Weekdays: []string{"fri", "mon", "mon"}, Timezone: "UTC"},
+			}},
+		},
+		"identical template with empty slices and matching outputSchema": {
+			Template: &AutomationTemplate{
+				Task:            "check deps",
+				Repo:            " bex-co/example ",
+				Tags:            []string{},
+				SecretNames:     []string{},
+				EgressAllowlist: []string{},
+				AgentConfig:     AutomationAgentConfig{Agent: "codex", Model: "gpt-5"},
+				OutputSchema:    map[string]any{"required": []any{"ok"}, "type": "object"},
+			},
+		},
+		"full identical round-trip with matching ifVersion": {
+			Name:          str("noop-weekly"),
+			Enabled:       ptr(true),
+			Notifications: &AutomationNotifications{Email: store.AutomationNotifyOnFailure},
+			OverlapPolicy: str(automationOverlapSkip),
+			Triggers:      created.Triggers,
+			Template:      &created.Template,
+			IfVersion:     ptr(1),
+		},
+	}
+	for label, patch := range cases {
+		got, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, patch)
+		if err != nil {
+			t.Fatalf("%s: unexpected err = %v", label, err)
+		}
+		assertUnchanged(label, got, 1)
+	}
+
+	// 2. Stale ifVersion on empty or identical updates still returns 409 AGENT_AUTOMATION_CONFLICT.
+	for label, patch := range map[string]AgentAutomationInput{
+		"empty with stale ifVersion=99": {IfVersion: ptr(99)},
+		"empty with stale ifVersion=0":  {IfVersion: ptr(0)},
+		"same name with stale ifVersion": {
+			Name:      str("noop-weekly"),
+			IfVersion: ptr(99),
+		},
+		"same template with stale ifVersion": {
+			Template:  &created.Template,
+			IfVersion: ptr(2),
+		},
+	} {
+		if _, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, patch); !isCode(err, CodeAutomationConflict) {
+			t.Errorf("%s: err = %v, want %s", label, err, CodeAutomationConflict)
+		}
+	}
+
+	// 3. Non-creator empty update is still refused with 403 AGENT_AUTOMATION_NOT_CREATOR.
+	if _, err := svc.UpdateAgentAutomation(otherCtx, ws, created.ID, AgentAutomationInput{}); !isCode(err, CodeAutomationNotCreator) {
+		t.Errorf("non-creator empty update = %v, want %s", err, CodeAutomationNotCreator)
+	}
+
+	// 4. Invalid inputs are still rejected even on partial/empty-like patches.
+	for label, patch := range map[string]AgentAutomationInput{
+		"bad name":          {Name: str("Bad Name")},
+		"bad notifications": {Notifications: &AutomationNotifications{Email: "sometimes"}},
+		"bad overlapPolicy": {OverlapPolicy: str("queue")},
+		"empty triggers":    {Triggers: []AutomationTrigger{}},
+	} {
+		if _, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, patch); !isCode(err, CodeAutomationInvalid) {
+			t.Errorf("%s: err = %v, want %s", label, err, CodeAutomationInvalid)
+		}
+	}
+
+	// 5. Optimistic concurrency: a caller holding v1 succeeds after earlier
+	//    no-op updates because version stayed 1, and the genuine edit bumps
+	//    version to 2 and advances updatedAt.
+	renamed, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, AgentAutomationInput{
+		Name:      str("noop-weekly-v2"),
+		IfVersion: ptr(1),
+	})
+	if err != nil {
+		t.Fatalf("genuine rename with ifVersion=1 after no-ops: %v", err)
+	}
+	if renamed.Version != 2 || renamed.Name != "noop-weekly-v2" || !renamed.UpdatedAt.After(wantUpdatedAt) {
+		t.Fatalf("renamed = %+v, want version=2 name=noop-weekly-v2 updatedAt>%v", renamed, wantUpdatedAt)
+	}
+	wantUpdatedAt = renamed.UpdatedAt
+
+	// Repeating the new name is a no-op, while disabling bumps version to 3
+	// and repeating enabled=false stays at version 3.
+	sameAgain, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, AgentAutomationInput{Name: str("noop-weekly-v2"), IfVersion: ptr(2)})
+	if err != nil {
+		t.Fatalf("repeat new name: %v", err)
+	}
+	assertUnchanged("repeat new name", sameAgain, 2)
+
+	disabled, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, AgentAutomationInput{Enabled: ptr(false), IfVersion: ptr(2)})
+	if err != nil || disabled.Version != 3 || disabled.Enabled || disabled.NextFireAt != nil || !disabled.UpdatedAt.After(wantUpdatedAt) {
+		t.Fatalf("disable = %+v, %v (want version=3 enabled=false nextFireAt=nil updatedAt>%v)", disabled, err, wantUpdatedAt)
+	}
+	wantUpdatedAt = disabled.UpdatedAt
+
+	sameDisabled, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, AgentAutomationInput{Enabled: ptr(false), IfVersion: ptr(3)})
+	if err != nil {
+		t.Fatalf("repeat enabled=false: %v", err)
+	}
+	assertUnchanged("repeat enabled=false", sameDisabled, 3)
+
+	emptyDisabled, err := svc.UpdateAgentAutomation(devCtx, ws, created.ID, AgentAutomationInput{})
+	if err != nil {
+		t.Fatalf("empty patch on disabled automation: %v", err)
+	}
+	assertUnchanged("empty patch on disabled automation", emptyDisabled, 3)
 }

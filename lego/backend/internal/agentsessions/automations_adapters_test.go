@@ -172,7 +172,9 @@ func TestAutomationRESTRoutes(t *testing.T) {
 	}
 
 	// Update, pause, resume, take over, delete.
-	status, updated := a.rest(http.MethodPatch, "/v1/agent-automations/"+id+"?ownerId=tea-a", map[string]any{"ifVersion": 1, "template": automationBody("x")["template"]}, "dev")
+	updatedTpl := automationBody("x")["template"].(map[string]any)
+	updatedTpl["task"] = "update dependencies weekly"
+	status, updated := a.rest(http.MethodPatch, "/v1/agent-automations/"+id+"?ownerId=tea-a", map[string]any{"ifVersion": 1, "template": updatedTpl}, "dev")
 	if status != http.StatusOK || updated["version"] != float64(2) {
 		t.Fatalf("patch = %d %v", status, updated)
 	}
@@ -671,6 +673,105 @@ func TestAutomationResumeAndTakeOverVersionAcrossSurfaces(t *testing.T) {
 	gqlTaken, _ := data["takeOverAgentAutomation"].(map[string]any)
 	if code != "" || gqlTaken["version"] != 9 || gqlTaken["enabled"] != true || gqlTaken["createdBy"] != "admin" || gqlTaken["pausedReason"] != nil || gqlTaken["nextFireAt"] == nil {
 		t.Fatalf("GraphQL take-over = %v (%s)", data, code)
+	}
+}
+
+// TestAutomationNoOpUpdateAcrossSurfaces guards w34-routine/097 across MCP,
+// REST, and GraphQL: empty ({}) and identical-field updates preserve version
+// and updatedAt, stale ifVersion still fails with 409 AGENT_AUTOMATION_CONFLICT,
+// and genuine edits still bump version and advance updatedAt.
+func TestAutomationNoOpUpdateAcrossSurfaces(t *testing.T) {
+	a := newAutomationAdapters(t)
+
+	body := automationBody("qa-aut-noop")
+	body["enabled"] = false
+	created, text := a.mcp("create_agent_automation", withOwner(body), "dev")
+	if text != "" || created["version"] != float64(1) {
+		t.Fatalf("MCP create = %v (%s)", created, text)
+	}
+	id := created["id"].(string)
+	wantUpdatedAt := created["updatedAt"].(string)
+
+	assertUnchanged := func(label string, gotVersion, gotUpdatedAt any, wantVersion int) {
+		t.Helper()
+		if fmt.Sprint(gotVersion) != fmt.Sprint(wantVersion) {
+			t.Errorf("%s: version = %v, want %d", label, gotVersion, wantVersion)
+		}
+		if !sameAutomationValue(gotUpdatedAt, wantUpdatedAt) {
+			t.Errorf("%s: updatedAt = %v, want %s", label, gotUpdatedAt, wantUpdatedAt)
+		}
+	}
+
+	// 1. Empty updates across MCP, REST, and GraphQL leave version=1 and updatedAt unchanged.
+	mcpEmpty, text := a.mcp("update_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id}, "dev")
+	if text != "" {
+		t.Fatalf("MCP empty update: %s", text)
+	}
+	assertUnchanged("MCP empty update", mcpEmpty["version"], mcpEmpty["updatedAt"], 1)
+
+	status, restEmpty := a.rest(http.MethodPatch, "/v1/agent-automations/"+id+"?ownerId=tea-a", `{}`, "dev")
+	if status != http.StatusOK {
+		t.Fatalf("REST empty PATCH = %d %v", status, restEmpty)
+	}
+	assertUnchanged("REST empty PATCH", restEmpty["version"], restEmpty["updatedAt"], 1)
+
+	data, code := a.gql(fmt.Sprintf(`mutation { updateAgentAutomation(ownerId: "tea-a", id: %q, input: {}) { id version updatedAt } }`, id), "dev")
+	if code != "" {
+		t.Fatalf("GraphQL empty update code = %s", code)
+	}
+	gqlEmpty, _ := data["updateAgentAutomation"].(map[string]any)
+	assertUnchanged("GraphQL empty update", gqlEmpty["version"], gqlEmpty["updatedAt"], 1)
+
+	// 2. Identical-field updates across MCP, REST, and GraphQL leave version=1 and updatedAt unchanged.
+	mcpSameName, text := a.mcp("update_agent_automation", map[string]any{
+		"ownerId": "tea-a", "automation": id, "name": "qa-aut-noop", "ifVersion": 1,
+	}, "dev")
+	if text != "" {
+		t.Fatalf("MCP same name: %s", text)
+	}
+	assertUnchanged("MCP same name", mcpSameName["version"], mcpSameName["updatedAt"], 1)
+
+	status, restSameAll := a.rest(http.MethodPatch, "/v1/agent-automations/"+id+"?ownerId=tea-a", map[string]any{
+		"name":          "qa-aut-noop",
+		"enabled":       false,
+		"overlapPolicy": "skip",
+		"notifications": map[string]any{"email": "on_failure"},
+		"triggers":      body["triggers"],
+		"template":      body["template"],
+		"ifVersion":     1,
+	}, "dev")
+	if status != http.StatusOK {
+		t.Fatalf("REST identical PATCH = %d %v", status, restSameAll)
+	}
+	assertUnchanged("REST identical PATCH", restSameAll["version"], restSameAll["updatedAt"], 1)
+
+	data, code = a.gql(fmt.Sprintf(`mutation { updateAgentAutomation(ownerId: "tea-a", id: %q, input: {name: "qa-aut-noop", enabled: false, overlapPolicy: "skip", notifications: {email: "on_failure"}, ifVersion: 1}) { id version updatedAt } }`, id), "dev")
+	if code != "" {
+		t.Fatalf("GraphQL identical update code = %s", code)
+	}
+	gqlSame, _ := data["updateAgentAutomation"].(map[string]any)
+	assertUnchanged("GraphQL identical update", gqlSame["version"], gqlSame["updatedAt"], 1)
+
+	// 3. Stale ifVersion on empty/no-op updates still returns 409 AGENT_AUTOMATION_CONFLICT on every surface.
+	if _, msg := a.mcp("update_agent_automation", map[string]any{"ownerId": "tea-a", "automation": id, "ifVersion": 99}, "dev"); !strings.Contains(msg, CodeAutomationConflict) {
+		t.Errorf("MCP empty update stale ifVersion = %q, want %s", msg, CodeAutomationConflict)
+	}
+	if status, errBody := a.rest(http.MethodPatch, "/v1/agent-automations/"+id+"?ownerId=tea-a", `{"ifVersion":99}`, "dev"); status != http.StatusConflict || errBody["code"] != CodeAutomationConflict {
+		t.Errorf("REST empty PATCH stale ifVersion = %d %v, want 409 %s", status, errBody, CodeAutomationConflict)
+	}
+	if _, code := a.gql(fmt.Sprintf(`mutation { updateAgentAutomation(ownerId: "tea-a", id: %q, input: {ifVersion: 99}) { version } }`, id), "dev"); code != CodeAutomationConflict {
+		t.Errorf("GraphQL empty update stale ifVersion code = %q, want %s", code, CodeAutomationConflict)
+	}
+
+	// 4. A real change with ifVersion=1 still succeeds after the no-ops and bumps version to 2.
+	mcpChanged, text := a.mcp("update_agent_automation", map[string]any{
+		"ownerId": "tea-a", "automation": id, "name": "qa-aut-renamed", "ifVersion": 1,
+	}, "dev")
+	if text != "" || mcpChanged["version"] != float64(2) || mcpChanged["name"] != "qa-aut-renamed" {
+		t.Fatalf("MCP genuine update after no-ops = %v (%s), want version=2", mcpChanged, text)
+	}
+	if mcpChanged["updatedAt"] == wantUpdatedAt {
+		t.Errorf("MCP genuine update did not advance updatedAt: %v", mcpChanged["updatedAt"])
 	}
 }
 
