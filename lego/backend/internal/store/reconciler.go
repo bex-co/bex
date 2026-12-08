@@ -933,7 +933,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		d.ReadAt = specReadAt
 		seen[d.ID] = true
 		if d.CreationPending {
-			r.settleAbandonedDeploys(ctx, d, openByApp[d.ID])
+			r.settleAbandonedDeploys(ctx, d, openByApp[d.ID], byID[d.ID])
 			continue
 		}
 		open := openByApp[d.ID]
@@ -942,7 +942,8 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 			if err := r.createApp(ctx, d, workspaceLayers); err != nil {
 				errs = append(errs, fmt.Errorf("create App %s/%s: %w", d.TenantName, d.Name, err))
 			}
-			r.settleAbandonedDeploys(ctx, d, open)
+			// The CR is missing from this pass's List: no rollout record to honor.
+			r.settleAbandonedDeploys(ctx, d, open, nil)
 			continue
 		}
 		// Never converge another control plane's App (w6/m39): re-stamping it to
@@ -952,7 +953,10 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		// CR gains its label), while only the default identity may prune one.
 		if owner := cur.Labels[ControlPlaneLabel]; owner != "" && owner != r.identity() {
 			errs = append(errs, fmt.Errorf("App %s belongs to control plane %q, not %q", cur.Name, owner, r.identity()))
-			r.settleAbandonedDeploys(ctx, d, open)
+			// Another plane rolls this release; its recorded start is the
+			// honest clock for our row, delaying the backstop but never
+			// advancing the row.
+			r.settleAbandonedDeploys(ctx, d, open, cur)
 			continue
 		}
 		// A row created before the type column existed (migration 0095) learns
@@ -990,7 +994,10 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		if specChanged || labelsChanged {
 			if err := r.Client.Update(ctx, cur); err != nil {
 				errs = append(errs, fmt.Errorf("update App %s: %w", cur.Name, err))
-				r.settleAbandonedDeploys(ctx, d, open)
+				// The CR was read but not converged: its rollout record still
+				// times the row, so a transient update failure cannot close a
+				// live rollout's deploy before the operator's window ends.
+				r.settleAbandonedDeploys(ctx, d, open, cur)
 				continue
 			}
 		}
@@ -1083,7 +1090,12 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 }
 
 // settleAbandonedDeploys closes an app's open deploy rows that are past their
-// gate timeout when this pass could not observe the App CR at all (w6/m95).
+// gate timeout when this pass could not converge the App CR (w6/m95). cur is
+// the CR read this pass, or nil when the pass never read one: an
+// update_in_progress row is timed from its release's recorded rollout start
+// whenever that record is available (w5/m817), so a pass that read the CR but
+// failed to update it must not close a live rollout's deploy before the
+// operator's whole-release window ends.
 //
 // Every OTHER path to a terminal state runs inside recordDeploy, which
 // ReconcileOnce reaches only after the CR is found, owned, and converged. Four
@@ -1099,9 +1111,9 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 // this pass there is no live evidence to project, and the deploy's own last
 // observed phase is the only thing to be honest about. Sub-timeout rows are
 // left exactly as they were, so a brief transient costs nothing.
-func (r *Reconciler) settleAbandonedDeploys(ctx context.Context, d DesiredApp, open []Deploy) {
+func (r *Reconciler) settleAbandonedDeploys(ctx context.Context, d DesiredApp, open []Deploy, cur *appv1alpha1.App) {
 	for _, deploy := range open {
-		if !r.deployTimedOut(d, deploy, nil) {
+		if !r.deployTimedOut(d, deploy, cur) {
 			continue
 		}
 		status := timedOutDeployStatus(deploy)

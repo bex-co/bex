@@ -109,6 +109,49 @@ func TestGateWaitsForTheOperatorsWholeReleaseWindow(t *testing.T) {
 	}
 }
 
+// The backstop agrees with the gate's clock: settleAbandonedDeploys times an
+// update_in_progress row from its release's recorded rollout start whenever
+// the pass read the CR, even when the pass could not converge it. Before, the
+// backstop timed the row from its move to update_in_progress alone, so a
+// transient spec-update failure closed a live rollout's deploy update_failed
+// without ending its release — the read-failed-then-served shape t001 closed
+// on the observed path. A pass that never read a CR keeps the row's own clock:
+// the backstop still closes rows nothing observes.
+func TestAbandonedSettleHonorsTheRecordedRolloutStart(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name       string
+		rowUpdated time.Duration
+		rolloutAgo time.Duration
+		withCR     bool
+		wantStatus string
+	}{
+		// t001's timeline on the backstop path: the row moved 19 minutes
+		// ago, the release began rolling 14 minutes ago, and the CR was
+		// read but its spec update failed. The operator's window has a
+		// minute left, so the row stays open.
+		{name: "read but not converged holds a live rollout", rowUpdated: 19 * time.Minute, rolloutAgo: 14 * time.Minute, withCR: true, wantStatus: DeployUpdateInProgress},
+		// No CR was read at all: no rollout record to honor, and a row
+		// past its gate still closes rather than lingering forever.
+		{name: "unread CR still closes a past-gate row", rowUpdated: 19 * time.Minute, rolloutAgo: 14 * time.Minute, withCR: false, wantStatus: DeployUpdateFailed},
+		// Both clocks past the gate with the CR read: the backstop closes.
+		{name: "read CR past both windows closes", rowUpdated: 25 * time.Minute, rolloutAgo: 19 * time.Minute, withCR: true, wantStatus: DeployUpdateFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, m, _, app := slowRolloutFixture(t, now.Add(-tc.rowUpdated), now.Add(-tc.rolloutAgo))
+			var cur *appv1alpha1.App
+			if tc.withCR {
+				cur = app.DeepCopy()
+			}
+			r.settleAbandonedDeploys(context.Background(), DesiredApp{}, []Deploy{m.deploys["dep-2"]}, cur)
+			if got := m.deploys["dep-2"].Status; got != tc.wantStatus {
+				t.Fatalf("status = %q, want %q", got, tc.wantStatus)
+			}
+		})
+	}
+}
+
 // When the gate does decide the close (the operator never settled the
 // release), it ends the release before the row reads failed, so the operator
 // restores the served release instead of rolling on.
