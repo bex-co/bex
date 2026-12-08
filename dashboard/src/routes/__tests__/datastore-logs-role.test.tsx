@@ -190,7 +190,7 @@ describe.each(MOUNTS)(
         await mount.render();
 
         expect(
-          await screen.findByRole("heading", { level: 2, name: "Logs" }),
+          await screen.findByRole("heading", { level: 1, name: "Logs" }),
         ).toBeVisible();
         expect(await screen.findByText(LOGS_REASON)).toBeVisible();
         expect(historyReads).toEqual([]);
@@ -201,7 +201,7 @@ describe.each(MOUNTS)(
       vi.mocked(useCapabilities).mockReturnValue(contributorCapabilities());
       await mount.render();
 
-      await screen.findByRole("heading", { level: 2, name: "Logs" });
+      await screen.findByRole("heading", { level: 1, name: "Logs" });
       await waitFor(() => expect(historyReads).toContain(mount.resource));
       expect(screen.queryByText(LOGS_REASON)).not.toBeInTheDocument();
     });

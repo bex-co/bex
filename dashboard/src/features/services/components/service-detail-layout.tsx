@@ -114,6 +114,7 @@ export function ServiceDetailLayout({
   const headerHidden = useRouterState({
     select: (s) => serviceHeaderHidden(s.location.pathname, serviceId, base),
   });
+  const TabHeading = headerHidden ? "h1" : "h2";
   // The header's Instances fact (w1/168), read only while the header shows.
   const latestDeployScaling = useLatestDeployScaling(
     serviceId,
@@ -212,11 +213,12 @@ export function ServiceDetailLayout({
               className="mx-auto w-full max-w-7xl space-y-6"
             >
               {tabLabelKey ? (
-                // Every tab opens with its name — the sidebar's label for it
-                // — between the service's h1 and the tab's own cards.
-                <h2 className="text-lg leading-7 font-semibold tracking-tight">
+                // Every tab opens with its name — the sidebar's label for it.
+                // When the service header (which owns the sole h1) is hidden,
+                // the tab heading promotes to h1 (w3-routine/228).
+                <TabHeading className="text-lg leading-7 font-semibold tracking-tight">
                   {t(tabLabelKey)}
-                </h2>
+                </TabHeading>
               ) : null}
               {shownService ? (
                 <Outlet />

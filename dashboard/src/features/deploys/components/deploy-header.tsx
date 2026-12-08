@@ -107,13 +107,15 @@ export function DeployHeader({
       <div className={DEPLOY_TITLE_ROW_CLASS}>
         <div className="min-w-0 flex-1 space-y-1">
           {/* Render titles a deploy by its commit's subject. An image-backed
-              deploy has none; its id is the only name it has. */}
-          <h2
+              deploy has none; its id is the only name it has. The service
+              header is hidden on deploy pages, so this is the page's sole h1
+              (w3-routine/228). */}
+          <h1
             id={titleId}
             className={cn(DEPLOY_TITLE_CLASS, !subject && "font-mono")}
           >
             {deployTitle(deploy.commitMessage, deploy.id)}
-          </h2>
+          </h1>
           {subject ? (
             <div className={DEPLOY_ID_ROW_CLASS}>
               <span className="truncate">{deploy.id}</span>

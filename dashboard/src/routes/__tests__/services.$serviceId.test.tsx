@@ -281,10 +281,23 @@ function renderAt(initialPath: string) {
       component: () => <p>{`${path} page`}</p>,
     }),
   );
+  const staticLayoutRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/static/$serviceId",
+    component: () => <ServiceDetailLayout serviceId="app" base="/static" />,
+  });
+  const staticStandIns = ["metrics", "settings"].map((path) =>
+    createRoute({
+      getParentRoute: () => staticLayoutRoute,
+      path,
+      component: () => <p>{`static ${path} page`}</p>,
+    }),
+  );
   const router = createRouter({
     routeTree: rootRoute.addChildren([
       homeRoute,
       layoutRoute.addChildren([logsRoute, ...standIns]),
+      staticLayoutRoute.addChildren(staticStandIns),
     ]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
     context: { client: {} as never, session: null },
@@ -493,12 +506,17 @@ describe("service-detail layout routing", () => {
   // Logs, Metrics and Shell and on a deploy's page (walked signed in
   // 2026-11-25), so those tools get the page's full height. The sidebar and
   // the breadcrumb still name the service.
+  // w3-routine/228: when the resource header (which owns the sole `<h1>`) is
+  // hidden, the tab heading promotes from `<h2>` to `<h1>` so each full-height
+  // page keeps a single `<h1>` landmark.
   it.each([
-    ["Logs", "/services/app/logs", "Logs"],
-    ["Metrics", "/services/app/metrics", "Metrics"],
-    ["Shell", "/services/app/shell", "Shell"],
-    ["a deploy's page", "/services/app/deploys/dep-1", null],
-  ])("%s has no service header", async (_, path, tabHeading) => {
+    ["Logs", "/services/app/logs", "Logs", "web_service"],
+    ["Metrics", "/services/app/metrics", "Metrics", "web_service"],
+    ["Shell", "/services/app/shell", "Shell", "web_service"],
+    ["Static site Metrics", "/static/app/metrics", "Metrics", "static_site"],
+    ["a deploy's page", "/services/app/deploys/dep-1", null, "web_service"],
+  ])("%s has no service header", async (_, path, tabHeading, serviceType) => {
+    serverState.service = svc({ type: serviceType });
     renderAt(path);
 
     expect(
@@ -508,6 +526,7 @@ describe("service-detail layout routing", () => {
       screen.queryByRole("heading", { name: "app" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Web Service")).not.toBeInTheDocument();
+    expect(screen.queryByText("Static Site")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Manual Deploy/ }),
     ).not.toBeInTheDocument();
@@ -515,10 +534,14 @@ describe("service-detail layout routing", () => {
       screen.getByRole("navigation", { name: "Breadcrumbs" }),
     ).toHaveTextContent("app");
     if (tabHeading) {
+      const h1s = screen.getAllByRole("heading", { level: 1 });
+      expect(h1s).toHaveLength(1);
+      expect(h1s[0]).toHaveTextContent(tabHeading);
       expect(
-        screen.getByRole("heading", { level: 2, name: tabHeading }),
-      ).toBeInTheDocument();
+        screen.queryByRole("heading", { level: 2, name: tabHeading }),
+      ).toBeNull();
     } else {
+      expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
       expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     }
     // Nothing reads the header's Instances fact (w1/168) without a header.
@@ -526,20 +549,52 @@ describe("service-detail layout routing", () => {
   });
 
   it.each([
-    ["Events", "/services/app/events"],
-    ["Deploys", "/services/app/deploys"],
-    ["Environment", "/services/app/env"],
-    ["Settings", "/services/app/settings"],
-  ])("%s keeps the service header", async (_, path) => {
-    renderAt(path);
+    ["Events", "/services/app/events", "Events", "web_service", "Web Service"],
+    [
+      "Deploys",
+      "/services/app/deploys",
+      "Deploys",
+      "web_service",
+      "Web Service",
+    ],
+    [
+      "Environment",
+      "/services/app/env",
+      "Environment",
+      "web_service",
+      "Web Service",
+    ],
+    [
+      "Settings",
+      "/services/app/settings",
+      "Settings",
+      "web_service",
+      "Web Service",
+    ],
+    [
+      "Static site Settings",
+      "/static/app/settings",
+      "Settings",
+      "static_site",
+      "Static Site",
+    ],
+  ])(
+    "%s keeps the service header",
+    async (_, path, tabHeading, serviceType, typeLabel) => {
+      serverState.service = svc({ type: serviceType });
+      renderAt(path);
 
-    expect(
-      await screen.findByRole("heading", { name: "app" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Web Service")).toBeInTheDocument();
-    // The header's Instances fact (w1/168) is read for it.
-    expect(vi.mocked(useLatestDeployScaling).mock.lastCall?.[3]).toBe(true);
-  });
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "app" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { level: 2, name: tabHeading }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(typeLabel)).toBeInTheDocument();
+      // The header's Instances fact (w1/168) is read for it.
+      expect(vi.mocked(useLatestDeployScaling).mock.lastCall?.[3]).toBe(true);
+    },
+  );
 
   it("leaves document-title ownership with the parent route head", async () => {
     serverState.service = svc({ id: "app", name: "friendly" });
@@ -888,7 +943,9 @@ describe("service-detail layout routing", () => {
     expect(
       document.querySelector('[data-skeleton-region="service-header"]'),
     ).toBeNull();
-    expect(screen.getByRole("heading", { name: "Metrics" })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Metrics" }),
+    ).toBeVisible();
 
     await act(async () => {
       resolveLoader({});
@@ -897,7 +954,9 @@ describe("service-detail layout routing", () => {
     expect(
       screen.queryByRole("heading", { name: "app" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Metrics" })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Metrics" }),
+    ).toBeVisible();
   });
 
   it("draws An error occurred instead of not found when the service query fails", async () => {

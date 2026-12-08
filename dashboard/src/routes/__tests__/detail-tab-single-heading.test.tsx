@@ -424,6 +424,7 @@ describe("detail tabs render their page heading once, not stacked with a duplica
     [
       "/databases/dpg-1/metrics",
       "Metrics",
+      1,
       { "/metrics": DatabaseMetricsRoute },
       "database" as const,
       () => screen.findByRole("combobox", { name: "Time range" }),
@@ -431,6 +432,7 @@ describe("detail tabs render their page heading once, not stacked with a duplica
     [
       "/databases/dpg-1/recovery",
       "Recovery",
+      2,
       { "/recovery": DatabaseRecoveryRoute },
       "database" as const,
       () => screen.findByRole("button", { name: "Restore to new instance" }),
@@ -438,17 +440,18 @@ describe("detail tabs render their page heading once, not stacked with a duplica
     [
       "/databases/dpg-1/apps",
       "Apps",
+      2,
       { "/apps": DatabaseAppsRoute },
       "database" as const,
       () => screen.findAllByRole("button", { name: "Deploy app" }),
     ],
   ])(
     "%s renders %s once in settled and pending states",
-    async (href, heading, routes, kind, waitForSettled) => {
+    async (href, heading, level, routes, kind, waitForSettled) => {
       await renderDatabasePages(routes, href);
       await waitForSettled();
       expect(
-        screen.getAllByRole("heading", { level: 2, name: heading }),
+        screen.getAllByRole("heading", { level, name: heading }),
       ).toHaveLength(1);
       expect(document.querySelector('[data-slot="card-title"]')).toBeNull();
 
@@ -456,7 +459,7 @@ describe("detail tabs render their page heading once, not stacked with a duplica
       await renderDatastorePendingFrame(kind, href);
       await waitFor(() =>
         expect(
-          screen.getAllByRole("heading", { level: 2, name: heading }),
+          screen.getAllByRole("heading", { level, name: heading }),
         ).toHaveLength(1),
       );
       expect(document.querySelector('[data-slot="card-title"]')).toBeNull();
@@ -470,7 +473,7 @@ describe("detail tabs render their page heading once, not stacked with a duplica
     );
     await screen.findByRole("combobox", { name: "Time range" });
     expect(
-      screen.getAllByRole("heading", { level: 2, name: "Metrics" }),
+      screen.getAllByRole("heading", { level: 1, name: "Metrics" }),
     ).toHaveLength(1);
     expect(document.querySelector('[data-slot="card-title"]')).toBeNull();
 
@@ -478,7 +481,7 @@ describe("detail tabs render their page heading once, not stacked with a duplica
     await renderDatastorePendingFrame("keyValue", "/keyvalue/red-1/metrics");
     await waitFor(() =>
       expect(
-        screen.getAllByRole("heading", { level: 2, name: "Metrics" }),
+        screen.getAllByRole("heading", { level: 1, name: "Metrics" }),
       ).toHaveLength(1),
     );
     expect(document.querySelector('[data-slot="card-title"]')).toBeNull();

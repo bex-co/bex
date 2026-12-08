@@ -151,7 +151,7 @@ describe("DeployHeader", () => {
       />,
     );
     expect(
-      screen.getByRole("heading", { level: 2, name: "fix: header" }),
+      screen.getByRole("heading", { level: 1, name: "fix: header" }),
     ).toBeInTheDocument();
     expect(screen.getByText("abc1234")).toBeInTheDocument();
     expect(screen.queryByText(/longer body/)).not.toBeInTheDocument();
@@ -188,7 +188,7 @@ describe("DeployHeader", () => {
     );
     // No subject to title it by: the deploy's id is its name.
     expect(
-      screen.getByRole("heading", { level: 2, name: "dep-1" }),
+      screen.getByRole("heading", { level: 1, name: "dep-1" }),
     ).toBeInTheDocument();
     const line = screen.getByText("abc1234").parentElement;
     expect(line?.textContent?.trim()).toBe("abc1234");

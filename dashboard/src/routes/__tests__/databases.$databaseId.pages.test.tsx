@@ -198,24 +198,32 @@ beforeEach(() => {
 
 describe("a Postgres database's pages (w3/m641)", () => {
   it.each([
-    ["/databases/dpg-main", "Info", INFO],
-    ["/databases/dpg-main/info", "Info", INFO],
-    ["/databases/dpg-main/logs", "Logs", ["logs"]],
-    ["/databases/dpg-main/metrics", "Metrics", ["metrics", "insights"]],
-    ["/databases/dpg-main/plan", "Plan", ["plan", "high-availability"]],
-    ["/databases/dpg-main/apps", "Apps", ["apps"]],
-    ["/databases/dpg-main/recovery", "Recovery", ["recovery"]],
-  ])("%s opens %s with only its cards", async (href, heading, expected) => {
-    await renderDatabasePages(ROUTES, href);
+    ["/databases/dpg-main", "Info", 2, INFO],
+    ["/databases/dpg-main/info", "Info", 2, INFO],
+    ["/databases/dpg-main/logs", "Logs", 1, ["logs"]],
+    ["/databases/dpg-main/metrics", "Metrics", 1, ["metrics", "insights"]],
+    ["/databases/dpg-main/plan", "Plan", 2, ["plan", "high-availability"]],
+    ["/databases/dpg-main/apps", "Apps", 2, ["apps"]],
+    ["/databases/dpg-main/recovery", "Recovery", 2, ["recovery"]],
+  ])(
+    "%s opens %s with only its cards",
+    async (href, heading, level, expected) => {
+      await renderDatabasePages(ROUTES, href);
 
-    expect(
-      await screen.findByRole("heading", { level: 2, name: heading }),
-    ).toBeVisible();
-    await waitFor(() => expect(cards()).toEqual(expected));
-    // The old tab bar and section rail are gone.
-    expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
-    expect(screen.queryByRole("navigation")).toBeNull();
-  });
+      expect(
+        await screen.findByRole("heading", { level, name: heading }),
+      ).toBeVisible();
+      if (level === 2) {
+        expect(
+          screen.getByRole("heading", { level: 1, name: "orders-db" }),
+        ).toBeVisible();
+      }
+      await waitFor(() => expect(cards()).toEqual(expected));
+      // The old tab bar and section rail are gone.
+      expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
+      expect(screen.queryByRole("navigation")).toBeNull();
+    },
+  );
 
   // A full load of an old Overview anchor: the router keeps the server's
   // match on hydration, so Info itself sends a moved card's anchor on.
@@ -324,11 +332,15 @@ describe("a Postgres database's almost-full warning (w3/m656)", () => {
     expect(precedes(title, warning) && precedes(warning, recovery)).toBe(true);
   });
 
-  it.each(["logs", "metrics", "apps"])("is not on %s", async (page) => {
+  it.each([
+    ["logs", 1],
+    ["metrics", 1],
+    ["apps", 2],
+  ] as const)("is not on %s", async (page, level) => {
     storage.current = ALMOST_FULL;
     await renderDatabasePages(ROUTES, `/databases/dpg-main/${page}`);
 
-    await screen.findByRole("heading", { level: 2 });
+    await screen.findByRole("heading", { level });
     await waitFor(() => expect(cards().length).toBeGreaterThan(0));
     expect(alert()).toBeNull();
   });
@@ -686,12 +698,15 @@ describe("a Postgres database's Logs and Metrics pages (w3/117)", () => {
     ];
     await renderDatabasePages(ROUTES, `/databases/dpg-main/${page}`);
 
+    // w3-routine/228: with DatastoreHeader omitted, the page heading promotes
+    // to the sole `<h1>` so header-hidden routes keep a valid outline.
     const title = await screen.findByRole("heading", {
-      level: 2,
+      level: 1,
       name: heading,
     });
     await waitFor(() => expect(cards()).toEqual(expected));
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole("heading", { level: 2, name: heading })).toBeNull();
     expect(screen.queryByText("PostgreSQL")).toBeNull();
     expect(screen.queryByText("orders-db")).toBeNull();
     expect(screen.queryByText("Service ID:")).toBeNull();
@@ -703,9 +718,12 @@ describe("a Postgres database's Logs and Metrics pages (w3/117)", () => {
     expect(scroller.previousElementSibling).toBeNull();
   });
 
-  it.each(["logs", "metrics"])(
+  it.each([
+    ["logs", "Logs"],
+    ["metrics", "Metrics"],
+  ])(
     "/%s's pending frame draws no header frame either",
-    async (page) => {
+    async (page, heading) => {
       await renderDatastorePendingFrame(
         "database",
         `/databases/dpg-main/${page}`,
@@ -717,6 +735,9 @@ describe("a Postgres database's Logs and Metrics pages (w3/117)", () => {
         ).not.toBeNull(),
       );
       expect(resourceHeader()).toBeNull();
+      expect(
+        screen.getByRole("heading", { level: 1, name: heading }),
+      ).toBeVisible();
       expect(
         document.querySelector('[data-route-skeleton="database-detail"]'),
       ).not.toBeNull();

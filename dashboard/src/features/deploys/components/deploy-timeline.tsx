@@ -51,9 +51,9 @@ export function DeployTimeline({ serviceId, deploy }: DeployTimelineProps) {
 
   return (
     <section aria-labelledby={titleId} className={TIMELINE_SECTION_CLASS}>
-      <h3 id={titleId} className="text-sm leading-5 font-semibold">
+      <h2 id={titleId} className="text-sm leading-5 font-semibold">
         {t("deploys.timelineTitle")}
-      </h3>
+      </h2>
       {!deploy ? (
         <div role="status" aria-label={t("common.loading")}>
           <DeployTimelineStepsSkeleton />

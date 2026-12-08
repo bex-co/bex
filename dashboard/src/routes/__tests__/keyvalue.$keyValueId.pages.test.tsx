@@ -143,21 +143,29 @@ beforeEach(() => {
 
 describe("a Key Value instance's pages (w3/m649)", () => {
   it.each([
-    ["/keyvalue/red-main", "Info", INFO],
-    ["/keyvalue/red-main/info", "Info", INFO],
-    ["/keyvalue/red-main/logs", "Logs", ["logs"]],
-    ["/keyvalue/red-main/metrics", "Metrics", ["metrics"]],
-  ])("%s opens %s with only its cards", async (href, heading, expected) => {
-    await renderKeyValuePages(ROUTES, href);
+    ["/keyvalue/red-main", "Info", 2, INFO],
+    ["/keyvalue/red-main/info", "Info", 2, INFO],
+    ["/keyvalue/red-main/logs", "Logs", 1, ["logs"]],
+    ["/keyvalue/red-main/metrics", "Metrics", 1, ["metrics"]],
+  ])(
+    "%s opens %s with only its cards",
+    async (href, heading, level, expected) => {
+      await renderKeyValuePages(ROUTES, href);
 
-    expect(
-      await screen.findByRole("heading", { level: 2, name: heading }),
-    ).toBeVisible();
-    await waitFor(() => expect(cards()).toEqual(expected));
-    // The old tab bar and section rail are gone.
-    expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
-    expect(screen.queryByRole("navigation")).toBeNull();
-  });
+      expect(
+        await screen.findByRole("heading", { level, name: heading }),
+      ).toBeVisible();
+      if (level === 2) {
+        expect(
+          screen.getByRole("heading", { level: 1, name: "sessions-cache" }),
+        ).toBeVisible();
+      }
+      await waitFor(() => expect(cards()).toEqual(expected));
+      // The old tab bar and section rail are gone.
+      expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
+      expect(screen.queryByRole("navigation")).toBeNull();
+    },
+  );
 
   it("/keyvalue/red-main/plan opens the plan chooser with no page heading (w3/127)", async () => {
     await renderKeyValuePages(ROUTES, "/keyvalue/red-main/plan");
@@ -388,12 +396,15 @@ describe("a Key Value instance's Logs and Metrics pages (w3/128)", () => {
     catalog.current = [{ id: "starter", name: "Starter" }];
     await renderKeyValuePages(ROUTES, `/keyvalue/red-main/${page}`);
 
+    // w3-routine/228: with DatastoreHeader omitted, the page heading promotes
+    // to the sole `<h1>` so header-hidden routes keep a valid outline.
     const title = await screen.findByRole("heading", {
-      level: 2,
+      level: 1,
       name: heading,
     });
     await waitFor(() => expect(cards()).toEqual(expected));
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole("heading", { level: 2, name: heading })).toBeNull();
     expect(screen.queryByText("Key Value")).toBeNull();
     expect(screen.queryByText("sessions-cache")).toBeNull();
     expect(screen.queryByText("Service ID:")).toBeNull();
@@ -405,9 +416,12 @@ describe("a Key Value instance's Logs and Metrics pages (w3/128)", () => {
     expect(scroller.previousElementSibling).toBeNull();
   });
 
-  it.each(["logs", "metrics"])(
+  it.each([
+    ["logs", "Logs"],
+    ["metrics", "Metrics"],
+  ])(
     "/%s's pending frame draws no header frame either",
-    async (page) => {
+    async (page, heading) => {
       await renderDatastorePendingFrame(
         "keyValue",
         `/keyvalue/red-main/${page}`,
@@ -419,6 +433,9 @@ describe("a Key Value instance's Logs and Metrics pages (w3/128)", () => {
         ).not.toBeNull(),
       );
       expect(resourceHeader()).toBeNull();
+      expect(
+        screen.getByRole("heading", { level: 1, name: heading }),
+      ).toBeVisible();
       expect(
         document.querySelector('[data-route-skeleton="keyvalue-detail"]'),
       ).not.toBeNull();

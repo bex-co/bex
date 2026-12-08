@@ -155,6 +155,7 @@ function KeyValueDetailLayout({
   const pageLabelKey = keyValuePageLabelKey(pathname, keyValueId);
   // From the pathname, so the pending frame leaves the header out too.
   const headerHidden = headerHiddenOn(pageLabelKey);
+  const PageHeading = headerHidden ? "h1" : "h2";
   useScrollToHashedCard(pathname, keyValue !== null, KEY_VALUE_HASH_ALIASES);
 
   if (readState) {
@@ -201,9 +202,11 @@ function KeyValueDetailLayout({
           <div className="mx-auto w-full max-w-5xl space-y-6">
             {pageLabelKey ? (
               // Every page opens with its name, the sidebar's label for it.
-              <h2 className="text-lg leading-7 font-semibold tracking-tight">
+              // When the datastore header (which owns the sole h1) is hidden,
+              // the page heading promotes to h1 (w3-routine/228).
+              <PageHeading className="text-lg leading-7 font-semibold tracking-tight">
                 {t(pageLabelKey)}
-              </h2>
+              </PageHeading>
             ) : null}
             {keyValue ? (
               <KeyValueDetailProvider value={{ keyValue, refetch }}>

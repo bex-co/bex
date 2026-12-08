@@ -115,7 +115,7 @@ describe("DeployHeaderFrame (w1/172)", () => {
     const deploy = deployView();
     const frame = renderFrame([deploy]);
     render(<DeployHeader deploy={deploy} />);
-    const ready = screen.getByRole("heading", { level: 2 });
+    const ready = screen.getByRole("heading", { level: 1 });
 
     const title = titleOf(frame)!;
     expect(title).not.toBeNull();
@@ -139,7 +139,7 @@ describe("DeployHeaderFrame (w1/172)", () => {
     const deploy = deployView({ commitId: "", commitMessage: "" });
     const frame = renderFrame([deploy]);
     render(<DeployHeader deploy={deploy} />);
-    const ready = screen.getByRole("heading", { level: 2 });
+    const ready = screen.getByRole("heading", { level: 1 });
 
     const title = titleOf(frame)!;
     expect(title.querySelector(":scope > .invisible")?.textContent).toBe(
@@ -383,7 +383,7 @@ describe("DeployHeaderFrame for a deploy opened from the Events feed (w1/238)", 
     const deploy = deployView();
     const { frame, operations } = renderFromFeed(deploy);
     render(<DeployHeader deploy={deploy} />);
-    const ready = screen.getByRole("heading", { level: 2 });
+    const ready = screen.getByRole("heading", { level: 1 });
 
     await waitFor(() => expect(titleOf(frame)).not.toBeNull());
     expect(operations).toEqual(["DeployBuildAvailability"]);
