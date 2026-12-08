@@ -1,6 +1,6 @@
 # w9 · m851 — Edge caching stores responses up to 512 MB, as Cloudflare (Render's CDN) does, and ADR018 records retention as Cloudflare's LRU
 
-**Worker:** worker9 **Goal:** a web service's edge cache stores any cache-eligible response up to 512 MiB, the cacheable size Cloudflare documents for the plans Render's CDN runs on (today bex stores up to 128 MiB). ADR018 describes the store's bounded LRU retention as Cloudflare's own policy, leaving only the store's absolute size as a recorded difference. **Status:** blocked (t001–t004, t006 and t007 done in `f8a8a78045`; t005 waits for production's pin to carry it)
+**Worker:** worker9 **Goal:** a web service's edge cache stores any cache-eligible response up to 512 MiB, the cacheable size Cloudflare documents for the plans Render's CDN runs on (today bex stores up to 128 MiB). ADR018 describes the store's bounded LRU retention as Cloudflare's own policy, leaving only the store's absolute size as a recorded difference. **Status:** done (t001–t004, t006 and t007 in `f8a8a78045`; t005's production check passed on pin `9ec74c2746af` on 2026-12-08)
 
 ## Tasks (in order)
 
@@ -10,10 +10,10 @@
 | [t002](done/t002.md) | Raise the object cap to 512 MiB and resize the tier's `emptyDir`, ephemeral-storage limit and fill accounting — **DONE** | 1h 30m | t001 |
 | [t003](done/t003.md) | Large objects end to end: a ranged cold miss fills once, a HEAD miss completes, anything over the cap passes through unstored — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | Rewrite ADR018 difference (2) and ADR004 § Capacity: Cloudflare's object cap and LRU retention — **DONE** | 45m | t003 |
-| [t005](t005.md) | Production check on `bex-canary`: a 300 MB file is HIT on its second GET, a 600 MB file passes through, no tier pod is evicted | 30m | t004 |
+| [t005](done/t005.md) | Production check on `bex-canary`: a 300 MB file is HIT on its second GET, a 600 MB file passes through, no tier pod is evicted — **DONE** | 30m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 20m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005, t006 |
-| [t008](t008.md) | Closeout | 15m | t007 |
+| [t008](done/t008.md) | Closeout — **DONE** | 15m | t007 |
 
 ## Definition of done
 
@@ -96,3 +96,28 @@ Boundary cases, each killed by a mutant run against the suite:
 
 The large tests skip under `-short`. In full they add about 4 seconds to `internal/edgecache` locally, and they pass under `-race`.
 
+
+## Unblock (2026-12-08)
+
+- **Affected:** w9/m851 t005, t008. **Source:** verified evidence, no user decision.
+- **Finding:** production's newest pin, `chore(deploy): pin platform images to 9ec74c2746af` (`4d19ff048d`), carries `f8a8a78045`: `git merge-base --is-ancestor f8a8a78045 9ec74c2746af` exits 0. The gate `pin must carry f8a8a78045` holds.
+- **Next:** t005 runs the production check in `bex-canary` as the QA user with `loopx-w9-m851-web` (disposable): a 300 MB file `MISS` then `HIT` with one app request, a 600 MB file never `HIT` with one app request per GET, and no tier pod `Evicted` or under ephemeral-storage pressure; then it deletes the service. t008 closes the milestone once the definition of done holds on production.
+
+## Production check (t005, 2026-12-08): PASS
+
+- **Pin.** `chore(deploy): pin platform images to 9ec74c2746af` (`4d19ff048d`), the newest pin on `origin/main`, carries `f8a8a78045`. Every `bex-system` Deployment ran `bex-operator@sha256:491ddc993c32…`, the digest that pin names, and the tier pods ran the same image with the t001 bounds: `BEX_EDGE_CACHE_MAX_BYTES` 4 GiB, `…_MAX_OBJECT_BYTES` 512 MiB, `…_MAX_FILL_BYTES` 1 GiB, `…_MAX_INDEX_BYTES` 32 MiB, an `emptyDir` `sizeLimit` of 5376Mi and an ephemeral-storage limit of 5632Mi (request 256Mi).
+- **Fixture.** As the QA user (`bash scripts/qa-login.sh`, REST with the session cookie), `loopx-w9-m851-web` (disposable, `srv-dcbuj9v9kblc73a8jqbg`) in `bex-canary`: a starter web service on `docker.io/traefik/whoami:v1.10.1` with the Docker Command `/whoami -verbose`, so the app logs every request, then `PATCH serviceDetails.cache.profile = origin-controlled-all` (200). The tier had two Ready pods, on `…dmcc2` and `…phvvn`. whoami's `/data?size=N&unit=MB` sends N MiB less one byte with an announced `Content-Length` and a `Last-Modified` when `attachment=true` is added, and N MiB chunked without it. Neither carries `Cache-Control`, so the 120-minute default TTL applies. Each GET ran from a workstation with `curl`, hashing the body (SHA-256) and counting its bytes; the app's requests were counted in its log (`kubectl logs`).
+
+| GET | `CF-Cache-Status` | body | new app requests |
+| --- | --- | --- | --- |
+| 300 MB announced (314,572,799 bytes), first | `MISS` | 24 s | 1, filled by the `…dmcc2` replica |
+| the same, second | `HIT`, `Age: 30` | byte-identical (same SHA-256) | **0** |
+| 600 MB announced (629,145,599 bytes), twice | `DYNAMIC`, `DYNAMIC` | byte-identical, 50 s each | 1 per GET |
+| 600 MB chunked (629,145,600 bytes), twice | `MISS`, `MISS` | byte-identical, 45 s each | 1 per GET |
+| 600 MB chunked, two clients at once | `MISS`, `MISS` | byte-identical | 2: the second client waited on the first's fill and reached the app only once that fill passed the cap and was dropped (its first byte after 34 s), so the key was never filled twice in parallel |
+
+- **Never stored.** The owner's volume, in the kubelet's `stats/summary`, held 300.0 MiB after the 300 MB fill. It sampled 689.4 MiB while a chunked 600 MB fill streamed to its temp file, and fell back to 300.0 MiB once the fill passed the cap. It read 300.0 MiB at the end of the run. The other replica's volume stayed empty.
+- **No eviction.** The namespace had no `Evicted` event and no event naming ephemeral storage, neither tier pod restarted, and both nodes kept `DiskPressure=False` (unchanged since 2026-12-07 and 2026-12-06). The highest sampled use was 689.4 MiB against the 5632 MiB limit. `…phvvn` had 14.7 GiB available, 3.5 GiB above the kubelet's 11.2 GiB eviction threshold, against t001's 5.9 GiB. t001's sizing counts the unused images the kubelet reclaims before it evicts a pod; that node held 18.0 GiB of them.
+- **Observed, not a definition-of-done item.** A request that collapses onto a cold fill waits until that fill ends. The fill is paced by the first client's reads, so at 512 MiB a second client's first byte can take as long as the first client's whole download (34 s here at about 15 MB/s, until the 600 MB fill passed the cap). Cloudflare also holds waiters: "The remaining requests wait for the first request to complete, after which the response is streamed to all waiting requests" ([default-cache-behavior](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), "Request collapsing", read 2026-12-08). It does not say whether a slow first client paces its origin fetch, as it paces the tier's fill. The wait was the same before this milestone, bounded by 128 MiB. A follow-up could fill at the app's pace instead, once Cloudflare's behavior is measured.
+- **Cleanup.** `DELETE /v1/services/srv-dcbuj9v9kblc73a8jqbg` answered 204, then `GET` 404. No pod, Deployment, Service, Ingress, budget or App of the fixture was left in the namespace within a minute. The QA session was logged out (`--logout` ok, then 401), and the jar, the state file and the fetched kubeconfig were deleted.
+- **Docs.** ADR018's Edge caching row, difference (2), carries this evidence. ADR004 § Edge caching, Capacity, records it, and the `Range` bullet that still named the 128 MiB cap now names 512 MiB. No code changed in t005, so t006 and t007 stand.
