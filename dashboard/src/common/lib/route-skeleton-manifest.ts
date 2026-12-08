@@ -494,6 +494,11 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/databases.$databaseId.$.tsx",
     destination: "the page holding the sub-path's control, else Info",
   },
+  "/databases/new": {
+    kind: "redirect",
+    owner: "routes/databases.new.tsx",
+    destination: "/new/database",
+  },
   "/env-groups/$groupId": {
     kind: "render",
     owner: "routes/env-groups_.$groupId.tsx",
@@ -652,6 +657,11 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "project-active-child",
     regions: ["active-child"],
   },
+  "/project/new": {
+    kind: "redirect",
+    owner: "routes/project.new.tsx",
+    destination: "/?new=project",
+  },
   "/pserv/$": {
     kind: "redirect",
     owner: "routes/pserv.$.tsx",
@@ -736,6 +746,11 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/webhook.$webhookId.tsx",
     shape: "webhook-active-tab",
     regions: ["webhook-header", "tabs", "active-tab"],
+  },
+  "/webhook/new": {
+    kind: "redirect",
+    owner: "routes/webhook.new.tsx",
+    destination: "/webhooks/new",
   },
   "/webhooks/new": {
     kind: "render",

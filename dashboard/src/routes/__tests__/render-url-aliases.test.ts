@@ -6,10 +6,13 @@ import {
   createRouter,
   type AnyRoute,
 } from "@tanstack/react-router";
+import { Route as DatabasesNew } from "../databases.new";
 import { Route as EnvGroupAlias } from "../env-group.$";
 import { Route as EnvGroupsNew } from "../env-groups_.new";
+import { Route as ProjectNew } from "../project.new";
 import { Route as SandboxGroupAlias } from "../sandbox-group.$";
 import { Route as SandboxGroupsNew } from "../sandbox-groups_.new";
+import { Route as WebhookNew } from "../webhook.new";
 import { Route as OrganizationAlias } from "../organization.$";
 import { Route as SlugNew } from "../$serviceTypeSlug.new";
 import { Route as EnvironmentSlugNew } from "../project.$projectId_.environment.$environmentId.$serviceTypeSlug.new";
@@ -34,10 +37,13 @@ import { Route as ProjectSandboxGroupNew } from "../project.$projectId_.sandbox-
 // `/web/new`, …) are stubs too.
 
 const ALIASES: Array<[string, AnyRoute]> = [
+  ["/databases/new", DatabasesNew as unknown as AnyRoute],
   ["/env-group/$", EnvGroupAlias as unknown as AnyRoute],
   ["/env-groups/new", EnvGroupsNew as unknown as AnyRoute],
+  ["/project/new", ProjectNew as unknown as AnyRoute],
   ["/sandbox-group/$", SandboxGroupAlias as unknown as AnyRoute],
   ["/sandbox-groups/new", SandboxGroupsNew as unknown as AnyRoute],
+  ["/webhook/new", WebhookNew as unknown as AnyRoute],
   ["/organization/$", OrganizationAlias as unknown as AnyRoute],
   ["/$serviceTypeSlug/new", SlugNew as unknown as AnyRoute],
   ["/t/$", TeamAlias as unknown as AnyRoute],
@@ -84,6 +90,7 @@ const LITERALS = [
   "/static/new",
   "/blueprint/new",
   "/sandbox-group/new",
+  "/webhooks/new",
   "/env-groups",
   "/env-groups/$groupId",
   "/organization/$orgId/new/workspace",
@@ -163,6 +170,14 @@ describe("Render's resource and create URLs (w3/m705)", () => {
       "/sandbox-groups/new?projectId=prj-1#x",
       "/sandbox-group/new?projectId=prj-1#x",
     ],
+    // Databases, webhooks, and projects `/<segment>/new` create aliases (w3-routine/215).
+    ["/databases/new", "/new/database"],
+    ["/databases/new?projectId=prj-1#x", "/new/database?projectId=prj-1#x"],
+    ["/webhook/new", "/webhooks/new"],
+    ["/webhook/new?x=1#h", "/webhooks/new?x=1#h"],
+    ["/project/new", "/?new=project"],
+    ["/project/new?x=1#h", "/?new=project&x=1#h"],
+    ["/project/new#h", "/?new=project#h"],
     // Organizations (Billing is the component's; see organization-alias).
     ["/organization/org-x?a=1#b", "/org/org-x/workspaces?a=1#b"],
     ["/organization/org-x/members", "/org/org-x/members"],
