@@ -192,7 +192,10 @@ func TestPreflightLeavesEmptyPatchAReadOnlyNoOp(t *testing.T) {
 // successful save rather than protect the failing ones.
 func TestPreflightItselfWritesNothing(t *testing.T) {
 	st := &recordingStore{}
-	svc, cl := newService(st, managedRepoApp("web"))
+	app := managedRepoApp("web")
+	app.Spec.Tier = "free"
+	app.Spec.Replicas = 1
+	svc, cl := newService(st, app)
 	before := getApp(t, cl, "web").ResourceVersion
 
 	display, start, health := "Renamed", "bin/serve", "/livez"

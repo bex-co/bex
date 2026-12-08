@@ -1525,7 +1525,9 @@ func TestScaleRowWriteFailureLeavesCRUntouched(t *testing.T) {
 // --- SetIdleTTL (free-tier auto-sleep window; "sleep = free") ---
 
 func TestSetIdleTTLSetsAndReports(t *testing.T) {
-	svc, cl := newService(nil, sampleApp("web"))
+	app := sampleApp("web")
+	app.Spec.Tier = "free"
+	svc, cl := newService(nil, app)
 
 	v, err := svc.SetIdleTTL(context.Background(), "web", 900)
 	if err != nil {
@@ -1550,7 +1552,9 @@ func TestSetIdleTTLSetsAndReports(t *testing.T) {
 }
 
 func TestSetIdleTTLOutOfRangeIsBadRequestAndNoOp(t *testing.T) {
-	svc, cl := newService(nil, sampleApp("web")) // sampleApp starts with idleTTL unset (0)
+	app := sampleApp("web")
+	app.Spec.Tier = "free"
+	svc, cl := newService(nil, app) // sampleApp starts with idleTTL unset (0)
 
 	for _, n := range []int32{-1, MaxIdleTTLSeconds + 1} {
 		if _, err := svc.SetIdleTTL(context.Background(), "web", n); !errors.Is(err, core.ErrBadRequest) {
@@ -1564,7 +1568,9 @@ func TestSetIdleTTLOutOfRangeIsBadRequestAndNoOp(t *testing.T) {
 
 func TestSetIdleTTLManagedAppWritesRowThenCR(t *testing.T) {
 	rec := &recordingStore{}
-	svc, cl := newService(rec, managedApp("web", "srv-1"))
+	app := managedApp("web", "srv-1")
+	app.Spec.Tier = "free"
+	svc, cl := newService(rec, app)
 
 	if _, err := svc.SetIdleTTL(context.Background(), "web", 600); err != nil {
 		t.Fatalf("SetIdleTTL: %v", err)
@@ -1579,7 +1585,9 @@ func TestSetIdleTTLManagedAppWritesRowThenCR(t *testing.T) {
 
 func TestSetIdleTTLUnmanagedAppSkipsStore(t *testing.T) {
 	rec := &recordingStore{}
-	svc, cl := newService(rec, sampleApp("hand"))
+	app := sampleApp("hand")
+	app.Spec.Tier = "free"
+	svc, cl := newService(rec, app)
 
 	if _, err := svc.SetIdleTTL(context.Background(), "hand", 300); err != nil {
 		t.Fatalf("SetIdleTTL: %v", err)

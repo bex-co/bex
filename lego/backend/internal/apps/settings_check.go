@@ -204,9 +204,22 @@ func normalizeHealthCheckPath(path string) (string, error) {
 	return trimmed, nil
 }
 
-func checkIdleTTL(seconds int32) error {
+// checkIdleTTL validates seconds for a. Auto-sleep applies only to free web
+// services (autoSleepEligible in the operator), so positive values are refused
+// on other service types and paid compute plans (w34-routine/085); 0 stays
+// allowed on every type and plan so a legacy stored value can always be cleared.
+func checkIdleTTL(a *appv1alpha1.App, seconds int32) error {
 	if seconds < 0 || seconds > MaxIdleTTLSeconds {
 		return fmt.Errorf("%w: idleTTLSeconds must be 0-%d", core.ErrBadRequest, MaxIdleTTLSeconds)
+	}
+	if seconds == 0 {
+		return nil
+	}
+	if t := effectiveType(a.Spec.Type); t != appv1alpha1.TypeWebService {
+		return fmt.Errorf("%w: idleTTLSeconds applies only to a free web_service; a %s does not auto-sleep", core.ErrBadRequest, t)
+	}
+	if !freeTier(a.Spec.Tier) {
+		return fmt.Errorf("%w: idleTTLSeconds applies only to a free web_service; paid services do not auto-sleep", core.ErrBadRequest)
 	}
 	return nil
 }

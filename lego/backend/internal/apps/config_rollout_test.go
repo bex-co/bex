@@ -164,7 +164,12 @@ func TestOperationalVerbsOpenNoDeploy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &recordingStore{}
-			svc, _ := newService(st, managedRepoApp("web"))
+			app := managedRepoApp("web")
+			if tc.name == "idle ttl" {
+				app.Spec.Tier = "free"
+				app.Spec.Replicas = 1
+			}
+			svc, _ := newService(st, app)
 			if err := tc.verb(svc); err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
 			}

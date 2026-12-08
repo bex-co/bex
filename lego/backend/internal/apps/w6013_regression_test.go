@@ -67,7 +67,9 @@ func TestW6013_InvitedViewerCanOperateTheirOwnWorkspacesService(t *testing.T) {
 func TestW6013_InvitedViewerCanSuspendDeleteAndConfigureTheirOwnWorkspacesService(t *testing.T) {
 	newBobService := func(t *testing.T) *Service {
 		t.Helper()
-		cl := fakeClient(tenantApp("mine-web", "tea-mine"))
+		app := tenantApp("mine-web", "tea-mine")
+		app.Spec.Tier = "free"
+		cl := fakeClient(app)
 		return &Service{Base: &core.Base{
 			Client:    cl,
 			Namespace: "default",

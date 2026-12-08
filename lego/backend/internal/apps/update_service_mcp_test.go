@@ -410,6 +410,11 @@ func TestUpdateServiceMatchesRESTPatchFieldForField(t *testing.T) {
 func TestUpdateServiceCarriesTheSecondFoldsFields(t *testing.T) {
 	t.Run("idleTTLSeconds", func(t *testing.T) {
 		svc, _ := populatedService(t)
+		app := getApp(t, svc.Client, "web")
+		app.Spec.Tier = "free"
+		if err := svc.Client.Update(context.Background(), app); err != nil {
+			t.Fatalf("set free tier: %v", err)
+		}
 		call, cleanup := appsMCPClient(t, svc)
 		defer cleanup()
 		call("update_service", map[string]any{"serviceId": "web", "idleTTLSeconds": 900})

@@ -61,6 +61,12 @@ func TestServicePatchFoldsMatchTheirVerbs(t *testing.T) {
 		a.Spec.Tier = "standard"
 		return a
 	}
+	free := func() *appv1alpha1.App {
+		a := repo()
+		a.Spec.Tier = "free"
+		a.Spec.Replicas = 1
+		return a
+	}
 	cases := []struct {
 		name  string
 		app   func() *appv1alpha1.App
@@ -69,7 +75,7 @@ func TestServicePatchFoldsMatchTheirVerbs(t *testing.T) {
 		{"display name", repo, ServicePatch{DisplayName: str(" Storefront ")}},
 		{"source", repo, ServicePatch{Repo: str("https://github.com/bex-co/other.git")}},
 		{"plan", repo, ServicePatch{Plan: str("standard")}},
-		{"idle timeout", repo, ServicePatch{IdleTTLSeconds: i32(900)}},
+		{"idle timeout", free, ServicePatch{IdleTTLSeconds: i32(900)}},
 		{"shutdown delay", repo, ServicePatch{MaxShutdownDelaySeconds: i32(45)}},
 		{"cache profile", paid, ServicePatch{CacheProfile: str("origin-controlled")}},
 		{"runtime", repo, ServicePatch{Runtime: str("docker")}},

@@ -28,6 +28,7 @@ import (
 
 func TestSetIdleTTLRefusalDoesNotRecordChange(t *testing.T) {
 	app := sampleApp("web")
+	app.Spec.Tier = "free"
 	app.Spec.IdleTTLSeconds = 60
 	svc, cl := newService(nil, app)
 	sink := &captureAuditSink{}
@@ -76,6 +77,7 @@ func TestOperationalSettingsAuditOnlySuccessfulChanges(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					app := sampleApp("web")
+					app.Spec.Tier = "free"
 					app.Spec.IdleTTLSeconds = 60
 					app.Spec.DisplayName = "Original label"
 					target := "web"
@@ -141,6 +143,7 @@ func TestOperationalSettingsFailedAndDeniedWritesDoNotRecordChange(t *testing.T)
 			for _, failure := range []string{"row", "patch", "denied"} {
 				t.Run(failure, func(t *testing.T) {
 					app := managedApp("web", ids.New(ids.Service))
+					app.Spec.Tier = "free"
 					app.Spec.IdleTTLSeconds = 60
 					app.Spec.DisplayName = "Original label"
 					st := &recordingStore{}

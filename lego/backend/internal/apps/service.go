@@ -5893,17 +5893,16 @@ const MaxIdleTTLSeconds int32 = 7 * 24 * 60 * 60
 // literal 0 is stored unchanged — the operator resolves it — so writing 0 never
 // rewrites the field to the default. A bex extension with no Render counterpart
 // — Render's free spin-down window is fixed — so it writes spec.idleTTLSeconds
-// the same row-first way as
-// Scale (the projector owns the field). Only free web services ever sleep, but
-// the value is stored for every type and tier for wire compatibility; it takes
-// effect only if the App is both a web service and free. The dashboard gates
-// the control on that same policy and the operator is the final authority.
+// the same row-first way as Scale (the projector owns the field). Positive
+// values are refused on non-web services and paid compute plans (only free web
+// services auto-sleep, matching autoSleepEligible in the operator; w34-routine/085);
+// 0 remains accepted on every type and plan so a legacy value can always be cleared.
 func (s *Service) SetIdleTTL(ctx context.Context, name string, seconds int32) (AppView, error) {
 	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
-	if err := checkIdleTTL(seconds); err != nil {
+	if err := checkIdleTTL(a, seconds); err != nil {
 		return AppView{}, err
 	}
 	previous := a.Spec.IdleTTLSeconds
