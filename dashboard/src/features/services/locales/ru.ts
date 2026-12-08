@@ -905,7 +905,7 @@ const ruServices: Record<string, TranslationEntry> = {
   },
   "services.scalingProPlanOnlyRunning": {
     message:
-      "Автомасштабирование доступно на тарифе рабочего пространства Pro и выше. Это рабочее пространство на тарифе Hobby: политика ниже продолжает работать и её можно выключить, но чтобы изменить её или включить снова, нужен Pro.",
+      "Для автомасштабирования нужен тариф рабочей области Pro или выше. Отключите активное правило ниже, чтобы вернуться к заданному вручную числу экземпляров.",
     description:
       "Autoscaling card notice on a Hobby workspace whose service already autoscales, followed by an Open Billing link (w7/m429)",
   },

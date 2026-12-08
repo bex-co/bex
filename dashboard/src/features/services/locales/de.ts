@@ -908,7 +908,7 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.scalingProPlanOnlyRunning": {
     message:
-      "Autoscaling ist im Pro-Workspace-Tarif und höher verfügbar. Dieser Workspace nutzt Hobby: Die Richtlinie unten läuft weiter und kann ausgeschaltet werden, aber sie zu ändern oder wieder einzuschalten erfordert Pro.",
+      "Die automatische Skalierung erfordert den Workspace-Tarif Pro oder höher. Deaktiviere die aktive Richtlinie unten, um zur manuell festgelegten Instanzanzahl zurückzukehren.",
     description:
       "Autoscaling card notice on a Hobby workspace whose service already autoscales, followed by an Open Billing link (w7/m429)",
   },

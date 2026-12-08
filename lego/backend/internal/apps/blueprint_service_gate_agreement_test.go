@@ -168,9 +168,8 @@ func TestBlueprintServicePlanGateRefusalsAreCoded(t *testing.T) {
 }
 
 // TestBlueprintServicePlanGateUpdateSide pins the update cell: turning
-// autoscaling on for an existing service on a hobby workspace is a refusal,
-// not an update naming scaling; re-sending an already-on policy still plans an
-// update-free no-op path (the gate's unchanged-policy exemption).
+// autoscaling on for an existing service requires an eligible workspace plan,
+// even if the service already has the same enabled policy.
 //
 // The service is store-on (a workspace resolver plus a member identity), so
 // the snapshot and the gates resolve the same tenant, as in production;
@@ -201,14 +200,17 @@ func TestBlueprintServicePlanGateUpdateSide(t *testing.T) {
 		t.Fatalf("plan refused autoscaling a scale workspace allows: %v", err)
 	}
 
-	// The unchanged-policy exemption agrees too: a service already running the
-	// declared policy is not refused on a hobby workspace.
+	// A stale enabled policy on Hobby still requires Pro when re-declared.
 	cpu := int32(70)
 	running := tenantWebApp("api")
 	running.Spec.Tier = "starter"
 	running.Spec.Autoscaling = &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 2, MaxReplicas: 8, TargetCPUPercent: &cpu}
 	svc, ctx = newTenantService(running)
 	withWorkspacePlan(svc, "hobby")
+	if err := planServiceGateVerdict(t, svc, ctx, serviceGateScalingManifest); err == nil {
+		t.Fatal("plan allowed re-declaring autoscaling on Hobby")
+	}
+	withWorkspacePlan(svc, "pro")
 	if err := planServiceGateVerdict(t, svc, ctx, serviceGateScalingManifest); err != nil {
 		t.Fatalf("plan refused re-sending the running policy: %v", err)
 	}

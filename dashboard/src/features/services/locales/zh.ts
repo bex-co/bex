@@ -880,7 +880,7 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.scalingProPlanOnlyRunning": {
     message:
-      "自动伸缩仅在 Pro 及更高的工作区套餐中提供。此工作区为 Hobby 套餐：下方的策略会继续运行，也可以关闭，但修改或重新开启需要 Pro 套餐。",
+      "自动扩缩容需要 Pro 或更高的工作区套餐。关闭下方启用的策略即可恢复手动设置的实例数。",
     description:
       "Autoscaling card notice on a Hobby workspace whose service already autoscales, followed by an Open Billing link (w7/m429)",
   },

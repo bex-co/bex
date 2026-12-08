@@ -4539,6 +4539,25 @@ func (s *Service) applyStackService(ctx context.Context, req CreateRequest, fiel
 		}
 		return s.createFromStack(ctx, req, desired)
 	}
+	if autoscalingOn(desired.Autoscaling) {
+		var v AppView
+		tenantID := existing.Labels[core.LabelTenant]
+		err := core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+			if err := core.RereadApp(ctx, s.Client, existing); err != nil {
+				return err
+			}
+			if existing.Labels[core.LabelTenant] != tenantID {
+				return core.ErrServiceReplaced
+			}
+			if err := s.requireAutoscalingPlan(ctx, tenantID, desired.Autoscaling, existing, "scaling"); err != nil {
+				return err
+			}
+			var err error
+			v, err = s.updateStackService(ctx, req, fields, desired, existing)
+			return err
+		})
+		return v, existing, err
+	}
 	v, err := s.updateStackService(ctx, req, fields, desired, existing)
 	return v, existing, err
 }

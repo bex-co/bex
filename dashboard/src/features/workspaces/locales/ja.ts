@@ -1322,13 +1322,13 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
   "workspaces.planEffectAutoscalingActiveLead": {
-    message: "Hobby プランではオートスケーリングを変更できません",
+    message: "オートスケーリングが無効になります",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
   },
   "workspaces.planEffectAutoscalingActiveDetail_other": {
     message:
-      "（稼働中の {count} サービス: {list}）。既存のオートスケーリングは継続し無効化もできますが、変更や他サービスでの有効化はできません。",
+      "対象は稼働中の {count} 件のサービス（{list}）です。各サービスは手動で設定したインスタンス数に戻ります。",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },

@@ -65,6 +65,9 @@ type Service struct {
 	// mode / the authz sweep) leaves the verbs answering ErrWorkspacesUnavailable
 	// after the Authorize gate — never a nil-deref.
 	Store WorkspaceStore
+	// DisableWorkspaceAutoscaling clears active service policies after a switch
+	// to a plan without autoscaling. The apps service supplies the CR mutation.
+	DisableWorkspaceAutoscaling func(context.Context, string) error
 	// CreationStore and CreationBilling form the GraphQL-only, pre-tenant
 	// billing workflow. Kept separate from WorkspaceStore so read-only and
 	// legacy test stores do not accidentally gain provisional-financial verbs.
@@ -1519,8 +1522,8 @@ func (s *Service) actorSignedInWith(ctx context.Context, methods core.LoginMetho
 
 // ChangePlan upgrades or downgrades a workspace's plan (w6/m12,
 // docs/render-artifacts/workspace-plan-change.md). Admin-only (can_manage). A
-// no-op when the plan is unchanged, mirroring Render's submit-disabled-until-
-// different UX. A downgrade is refused when the workspace would violate the
+// no-op when the plan is unchanged, apart from retrying unfinished autoscaling
+// cleanup on Hobby. A downgrade is refused when the workspace would violate the
 // target plan's caps — member count vs MaxMembers, service count vs
 // MaxServices, the caller's own per-plan workspace count vs
 // MaxWorkspacesPerUser (e.g. a 6th Hobby workspace via downgrade, the same cap
@@ -1539,20 +1542,45 @@ func (s *Service) ChangePlan(ctx context.Context, id, plan string) (WorkspaceVie
 	if err != nil {
 		return WorkspaceView{}, err
 	}
+	var result WorkspaceView
+	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, id, func() error {
+		var err error
+		result, err = s.changeWorkspacePlan(ctx, id, plan)
+		return err
+	})
+	return result, err
+}
+
+func (s *Service) changeWorkspacePlan(ctx context.Context, id, plan string) (WorkspaceView, error) {
 	t, plan, err := s.planChangeTenant(ctx, id, plan)
 	if err != nil {
 		return WorkspaceView{}, err
 	}
-	if t.Plan == plan {
-		return view(t, "admin"), nil // already there — nothing to write
+	v := view(t, "admin")
+	if t.Plan != plan {
+		v, err = s.changePlan(ctx, t, plan)
+		if err != nil {
+			return WorkspaceView{}, err
+		}
+		// The Hobby write cleared the stored billing email (w6/m627). Stripe's
+		// copy follows it even if a subsequent service patch needs a retry.
+		if plan == store.PlanHobby {
+			s.resetCustomerEmail(ctx, id)
+		}
 	}
-	v, err := s.changePlan(ctx, t, plan)
-	// Hobby's billing email is its owner's account email (w6/m627): the plan
-	// write cleared the stored one, and Stripe's copy follows it.
-	if err == nil && plan == store.PlanHobby {
-		s.resetCustomerEmail(ctx, t.ID)
+	// The durable plan change comes first, so a retry on Hobby repairs any
+	// policies missed by a partial failure, including after org dissolution.
+	if !core.PlanAllows(plan, core.FeatureAutoscaling) && s.DisableWorkspaceAutoscaling != nil {
+		if err := s.DisableWorkspaceAutoscaling(ctx, id); err != nil {
+			log.Printf("workspaces: completing autoscaling cleanup for %s on %s: %v", id, plan, err)
+			return WorkspaceView{}, core.NewUnavailableError(
+				"WORKSPACE_AUTOSCALING_CLEANUP_INCOMPLETE",
+				"The workspace plan changed, but autoscaling cleanup is incomplete. Retry the same plan change.",
+				map[string]any{"plan": plan},
+			)
+		}
 	}
-	return v, err
+	return v, nil
 }
 
 // planChangeTenant is the workspace a plan change acts on, read after the

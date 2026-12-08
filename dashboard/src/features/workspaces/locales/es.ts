@@ -1459,25 +1459,25 @@ const esWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
   "workspaces.planEffectAutoscalingActiveLead": {
-    message: "El autoescalado no se puede modificar en Hobby",
+    message: "Se desactivará el escalado automático",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
   },
   "workspaces.planEffectAutoscalingActiveDetail_one": {
     message:
-      "para {count} servicio activo ({list}). El autoescalado existente sigue funcionando y puede desactivarse, pero no puede modificarse ni activarse en otros servicios.",
+      "para {count} servicio activo ({list}). Volverá al número de instancias configurado manualmente.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for 1 service",
   },
   "workspaces.planEffectAutoscalingActiveDetail_many": {
     message:
-      "para {count} servicios activos ({list}). El autoescalado existente sigue funcionando y puede desactivarse, pero no puede modificarse ni activarse en otros servicios.",
+      "para {count} servicios activos ({list}). Volverán a sus números de instancias configurados manualmente.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },
   "workspaces.planEffectAutoscalingActiveDetail_other": {
     message:
-      "para {count} servicios activos ({list}). El autoescalado existente sigue funcionando y puede desactivarse, pero no puede modificarse ni activarse en otros servicios.",
+      "para {count} servicios activos ({list}). Volverán a sus números de instancias configurados manualmente.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },

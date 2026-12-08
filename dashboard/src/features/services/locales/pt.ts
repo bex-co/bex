@@ -903,7 +903,7 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.scalingProPlanOnlyRunning": {
     message:
-      "O escalonamento automático está disponível no plano de workspace Pro e superiores. Este workspace está no plano Hobby: a política abaixo continua em execução e pode ser desativada, mas alterá-la ou reativá-la exige o Pro.",
+      "O dimensionamento automático exige o plano Pro ou superior para o workspace. Desative a política ativa abaixo para voltar ao número de instâncias configurado manualmente.",
     description:
       "Autoscaling card notice on a Hobby workspace whose service already autoscales, followed by an Open Billing link (w7/m429)",
   },

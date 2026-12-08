@@ -901,7 +901,7 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.scalingProPlanOnlyRunning": {
     message:
-      "オートスケーリングは Pro 以上のワークスペースプランで利用できます。このワークスペースは Hobby のため、下のポリシーは動作し続け、オフにできますが、変更や再度オンにするには Pro が必要です。",
+      "オートスケーリングにはワークスペースの Pro プラン以上が必要です。以下の有効なポリシーを無効にすると、手動で設定したインスタンス数に戻ります。",
     description:
       "Autoscaling card notice on a Hobby workspace whose service already autoscales, followed by an Open Billing link (w7/m429)",
   },

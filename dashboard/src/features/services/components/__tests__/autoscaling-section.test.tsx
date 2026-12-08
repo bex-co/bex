@@ -144,8 +144,7 @@ describe("AutoscalingSection while utilization metrics are unavailable (w4/m364)
 
 // w7/m429: Render offers autoscaling on Pro workspaces and higher. On Hobby
 // the card says so with a Billing link instead of letting the user fill the
-// form and receive a 400; a policy already on keeps running and can only be
-// turned off.
+// form and receive a 400. A stale enabled policy can still be turned off.
 describe("AutoscalingSection on a Hobby workspace (w7/m429)", () => {
   const notice =
     "Autoscaling is available on the Pro workspace plan and higher. This workspace is on Hobby.";
@@ -172,7 +171,7 @@ describe("AutoscalingSection on a Hobby workspace (w7/m429)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows a running policy read-only, and turning it off still works", async () => {
+  it("shows a stale policy read-only, and turning it off still works", async () => {
     const as = storedFreeConfig({ maxInstances: 3, targetCPUPercent: 60 });
     render(
       <AutoscalingSection
@@ -184,7 +183,9 @@ describe("AutoscalingSection on a Hobby workspace (w7/m429)", () => {
 
     expect(screen.getByText("Autoscaling on")).toBeInTheDocument();
     expect(
-      screen.getByText(/the policy below keeps running and can be turned off/),
+      screen.getByText(
+        /Turn off the active policy below to return to the manual instance count/,
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText(/Number of Instances: 1–3/)).toBeInTheDocument();
     // No editor: a change would be refused by the plan.

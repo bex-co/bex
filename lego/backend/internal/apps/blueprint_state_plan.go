@@ -388,8 +388,8 @@ func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, 
 // new Free web service needs (w4/m725). Each degrades open where its input
 // is missing, exactly as the write path does, so the verdicts agree there
 // too. current is the existing App, nil on create: a re-sent rule, an
-// unchanged policy or a service already on Free stays allowed. fields is the
-// file's declared service fields, so the count gate judges the merged outcome
+// unchanged policy on an eligible plan or a service already on Free stays
+// allowed. fields is the file's declared service fields, so the count gate judges the merged outcome
 // (a field the file omits keeps the live value) rather than the
 // create-equivalent want alone.
 func (s *Service) checkBlueprintServicePlanGates(ctx context.Context, want appv1alpha1.AppSpec, current *appv1alpha1.App, fields map[string]BlueprintField) error {

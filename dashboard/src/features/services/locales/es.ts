@@ -905,7 +905,7 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.scalingProPlanOnlyRunning": {
     message:
-      "El escalado automático está disponible en el plan de espacio de trabajo Pro y superiores. Este espacio de trabajo está en Hobby: la política de abajo sigue funcionando y se puede desactivar, pero cambiarla o volver a activarla requiere Pro.",
+      "El escalado automático requiere el plan Pro o superior para el espacio de trabajo. Desactiva la política activa de abajo para volver al número de instancias configurado manualmente.",
     description:
       "Autoscaling card notice on a Hobby workspace whose service already autoscales, followed by an Open Billing link (w7/m429)",
   },

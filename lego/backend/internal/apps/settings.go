@@ -786,6 +786,29 @@ func (s *Service) ApplyServicePatch(ctx context.Context, id string, p ServicePat
 	if read == nil {
 		return s.Get(ctx, id)
 	}
+	if p.Autoscaling == nil {
+		return s.publishServicePatch(ctx, id, p, read)
+	}
+	var result AppView
+	tenantID := read.Labels[core.LabelTenant]
+	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+		if err := s.RequirePlanFeature(ctx, tenantID, core.FeatureAutoscaling); err != nil {
+			return err
+		}
+		if err := core.RereadApp(ctx, s.Client, read); err != nil {
+			return err
+		}
+		if read.Labels[core.LabelTenant] != tenantID {
+			return core.ErrServiceReplaced
+		}
+		var err error
+		result, err = s.publishServicePatch(ctx, id, p, read)
+		return err
+	})
+	return result, err
+}
+
+func (s *Service) publishServicePatch(ctx context.Context, id string, p ServicePatch, read *appv1alpha1.App) (AppView, error) {
 	// Every row saves only, as Render's Update Service does (rollout.WithSaveOnly,
 	// w8/m135): "Changes will not be deployed automatically". A plan change
 	// too (w6/m609): "The Update service endpoint does not trigger a new

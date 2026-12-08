@@ -590,7 +590,7 @@ describe("/billing/update-plan-confirm", () => {
       "Retained builds for instant rollback will be reduced from 15 to 5.",
     );
     expect(items[3]).toHaveTextContent(
-      "Autoscaling cannot be changed on Hobby for 1 active service (api).",
+      "Autoscaling will be disabled for 1 active service (api).",
     );
     expect(items[4]).toHaveTextContent("Webhooks will be unavailable.");
     expect(items[5]).toHaveTextContent(

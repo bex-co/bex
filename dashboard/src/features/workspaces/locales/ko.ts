@@ -1302,13 +1302,13 @@ const koWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
   "workspaces.planEffectAutoscalingActiveLead": {
-    message: "Hobby 플랜에서는 오토스케일링을 변경할 수 없습니다",
+    message: "자동 확장이 비활성화됩니다",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
   },
   "workspaces.planEffectAutoscalingActiveDetail_other": {
     message:
-      "(활성 서비스 {count}개: {list}). 기존 오토스케일링은 계속 실행되며 끌 수 있지만, 수정하거나 다른 서비스에 켤 수 없습니다.",
+      "대상은 활성 서비스 {count}개({list})입니다. 각 서비스는 수동으로 설정한 인스턴스 수로 돌아갑니다.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },

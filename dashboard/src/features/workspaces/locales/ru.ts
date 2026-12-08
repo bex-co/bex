@@ -1513,31 +1513,31 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
   "workspaces.planEffectAutoscalingActiveLead": {
-    message: "Автомасштабирование нельзя изменять на тарифе Hobby",
+    message: "Автомасштабирование будет отключено",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
   },
   "workspaces.planEffectAutoscalingActiveDetail_one": {
     message:
-      "для {count} активного сервиса ({list}). Существующее автомасштабирование продолжит работать и его можно отключить, но нельзя изменить или включить для других сервисов.",
+      "для {count} активного сервиса ({list}). Сервис вернётся к заданному вручную числу экземпляров.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for 1 service",
   },
   "workspaces.planEffectAutoscalingActiveDetail_few": {
     message:
-      "для {count} активных сервисов ({list}). Существующее автомасштабирование продолжит работать и его можно отключить, но нельзя изменить или включить для других сервисов.",
+      "для {count} активных сервисов ({list}). Сервисы вернутся к заданному вручную числу экземпляров.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },
   "workspaces.planEffectAutoscalingActiveDetail_many": {
     message:
-      "для {count} активных сервисов ({list}). Существующее автомасштабирование продолжит работать и его можно отключить, но нельзя изменить или включить для других сервисов.",
+      "для {count} активных сервисов ({list}). Сервисы вернутся к заданному вручную числу экземпляров.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },
   "workspaces.planEffectAutoscalingActiveDetail_other": {
     message:
-      "для {count} активных сервисов ({list}). Существующее автомасштабирование продолжит работать и его можно отключить, но нельзя изменить или включить для других сервисов.",
+      "для {count} активных сервисов ({list}). Сервисы вернутся к заданному вручную числу экземпляров.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },

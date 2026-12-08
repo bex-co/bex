@@ -1369,19 +1369,19 @@ const enWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
   "workspaces.planEffectAutoscalingActiveLead": {
-    message: "Autoscaling cannot be changed on Hobby",
+    message: "Autoscaling will be disabled",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
   },
   "workspaces.planEffectAutoscalingActiveDetail_one": {
     message:
-      "for {count} active service ({list}). Existing autoscaling keeps running and can be turned off, but cannot be modified or enabled on other services.",
+      "for {count} active service ({list}). It will return to its manual instance count.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for 1 service",
   },
   "workspaces.planEffectAutoscalingActiveDetail_other": {
     message:
-      "for {count} active services ({list}). Existing autoscaling keeps running and can be turned off, but cannot be modified or enabled on other services.",
+      "for {count} active services ({list}). They will return to their manual instance counts.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },

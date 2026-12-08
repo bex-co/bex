@@ -1451,25 +1451,25 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
   "workspaces.planEffectAutoscalingActiveLead": {
-    message: "O escalonamento automático não pode ser alterado no Hobby",
+    message: "O dimensionamento automático será desativado",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
   },
   "workspaces.planEffectAutoscalingActiveDetail_one": {
     message:
-      "para {count} serviço ativo ({list}). O escalonamento automático existente continua em execução e pode ser desativado, mas não pode ser modificado nem ativado em outros serviços.",
+      "para {count} serviço ativo ({list}). O serviço voltará ao número de instâncias configurado manualmente.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for 1 service",
   },
   "workspaces.planEffectAutoscalingActiveDetail_many": {
     message:
-      "para {count} serviços ativos ({list}). O escalonamento automático existente continua em execução e pode ser desativado, mas não pode ser modificado nem ativado em outros serviços.",
+      "para {count} serviços ativos ({list}). Os serviços voltarão ao número de instâncias configurado manualmente.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },
   "workspaces.planEffectAutoscalingActiveDetail_other": {
     message:
-      "para {count} serviços ativos ({list}). O escalonamento automático existente continua em execução e pode ser desativado, mas não pode ser modificado nem ativado em outros serviços.",
+      "para {count} serviços ativos ({list}). Os serviços voltarão ao número de instâncias configurado manualmente.",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },

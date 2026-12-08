@@ -27,6 +27,8 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -34,8 +36,8 @@ import (
 
 // w7/m429 t001: autoscaling needs the Pro plan (render.com/docs/scaling:
 // "Available only for Pro workspaces and higher"). Turning it on below Pro is
-// refused on every write path with PLAN_FEATURE_REQUIRED before any write; a
-// policy already on keeps running, re-sends unchanged and can be turned off.
+// refused on every write path with PLAN_FEATURE_REQUIRED before any write.
+// An active policy left on Hobby can still be turned off.
 
 const autoscalingRefusal = "bad request: autoscaling requires the Pro plan or higher; this workspace is on Hobby"
 
@@ -128,7 +130,7 @@ func TestAutoscalingNeedsProOnEverySurface(t *testing.T) {
 	}
 }
 
-func TestAutoscalingOnHobbyKeepsAnExistingPolicy(t *testing.T) {
+func TestAutoscalingOnHobbyAllowsDisablingAStalePolicy(t *testing.T) {
 	svc, cl := newService(nil, autoscalingOnAt(tenantPaidWebApp("web"), 1, 3, 60))
 	withWorkspacePlan(svc, "hobby")
 	ctx := context.Background()
@@ -137,13 +139,12 @@ func TestAutoscalingOnHobbyKeepsAnExistingPolicy(t *testing.T) {
 	if v, err := svc.GetAutoscaling(ctx, "web"); err != nil || !v.Enabled || v.MaxInstances != 3 {
 		t.Fatalf("the existing policy must read back unchanged: %+v %v", v, err)
 	}
-	if _, err := svc.SetAutoscaling(ctx, "web", SetAutoscalingRequest{MinInstances: 1, MaxInstances: 3, TargetCPUPercent: int32p(60)}); err != nil {
-		t.Fatalf("re-sending the stored policy must pass: %v", err)
-	}
-	if _, err := svc.ApplyServicePatch(ctx, "web", ServicePatch{Autoscaling: &SetAutoscalingRequest{MinInstances: 1, MaxInstances: 3, TargetCPUPercent: int32p(60)}}); err != nil {
-		t.Fatalf("a PATCH round-tripping the stored policy must pass: %v", err)
-	}
-	_, err := svc.SetAutoscaling(ctx, "web", SetAutoscalingRequest{MinInstances: 1, MaxInstances: 5, TargetCPUPercent: int32p(60)})
+	storedRequest := SetAutoscalingRequest{MinInstances: 1, MaxInstances: 3, TargetCPUPercent: int32p(60)}
+	_, err := svc.SetAutoscaling(ctx, "web", storedRequest)
+	wantAutoscalingRefusal(t, err)
+	_, err = svc.ApplyServicePatch(ctx, "web", ServicePatch{Autoscaling: &storedRequest})
+	wantAutoscalingRefusal(t, err)
+	_, err = svc.SetAutoscaling(ctx, "web", SetAutoscalingRequest{MinInstances: 1, MaxInstances: 5, TargetCPUPercent: int32p(60)})
 	wantAutoscalingRefusal(t, err)
 	if got := getApp(t, cl, "web").Spec.Autoscaling; !reflect.DeepEqual(got, stored) {
 		t.Fatalf("a refused change moved the policy: %+v", got)
@@ -156,8 +157,34 @@ func TestAutoscalingOnHobbyKeepsAnExistingPolicy(t *testing.T) {
 	}
 	// Turned off, it is a new enable: that needs Pro, even with the kept
 	// settings.
-	_, err = svc.SetAutoscaling(ctx, "web", SetAutoscalingRequest{MinInstances: 1, MaxInstances: 3, TargetCPUPercent: int32p(60)})
+	_, err = svc.SetAutoscaling(ctx, "web", storedRequest)
 	wantAutoscalingRefusal(t, err)
+}
+
+func TestAutoscalingPatchPublishesUnderTheWorkspaceLock(t *testing.T) {
+	lock := &tenantLockSpy{}
+	a := tenantPaidWebApp("web")
+	cl := fakeClientBuilder(a).WithInterceptorFuncs(interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
+			options := (&client.PatchOptions{}).ApplyOptions(opts)
+			if len(options.DryRun) == 0 && autoscalingOn(obj.(*appv1alpha1.App).Spec.Autoscaling) && lock.taken() != -1 {
+				t.Fatal("the live autoscaling write did not hold the workspace lock")
+			}
+			return c.Patch(ctx, obj, p, opts...)
+		},
+	}).Build()
+	svc, _ := newService(nil)
+	svc.Client = cl
+	svc.Workspace = &lockingFakeWorkspace{fakeWorkspace: fakeWorkspace{"owner": "tea-a"}, spy: lock}
+	withWorkspacePlan(svc, "pro")
+	ctx := core.WithIdentity(t.Context(), core.Identity{Subject: "owner", Method: "session"})
+	patch := ServicePatch{Autoscaling: &SetAutoscalingRequest{MinInstances: 1, MaxInstances: 3, TargetCPUPercent: int32p(60)}}
+	if _, err := svc.ApplyServicePatch(ctx, "web", patch); err != nil {
+		t.Fatal(err)
+	}
+	if !autoscalingOn(getApp(t, cl, "web").Spec.Autoscaling) || lock.taken() != 1 {
+		t.Fatalf("autoscaling was not published with one lock acquisition")
+	}
 }
 
 func TestAutoscalingPlanGateDegrades(t *testing.T) {
@@ -223,8 +250,8 @@ const scaledBlueprint = `services:
 `
 
 // The Blueprint reports the refusal at the service's scaling path in validate,
-// and the sync refuses it with the same code before writing; a service that
-// already autoscales exactly so stays valid on Hobby.
+// and the sync refuses it with the same code before writing, including an
+// enabled policy that was saved before the workspace downgraded to Hobby.
 func TestBlueprintScalingNeedsPro(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
 	for _, tc := range []struct {
@@ -236,7 +263,7 @@ func TestBlueprintScalingNeedsPro(t *testing.T) {
 		{"hobby new service", "hobby", nil, true},
 		{"hobby turns it on", "hobby", tenantPaidWebApp("web"), true},
 		{"hobby changes it", "hobby", autoscalingOnAt(tenantPaidWebApp("web"), 1, 2, 60), true},
-		{"hobby re-declares it", "hobby", autoscalingOnAt(tenantPaidWebApp("web"), 1, 3, 60), false},
+		{"hobby re-declares it", "hobby", autoscalingOnAt(tenantPaidWebApp("web"), 1, 3, 60), true},
 		{"pro", "pro", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

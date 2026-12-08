@@ -15,7 +15,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 ## Milestones
 
-- [ ] **m857** — [Disable active autoscaling when a workspace downgrades below Pro, as Render does](m857/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 1; verified against `origin/main@2133f907b6`)
+- [x] **m857** — **DONE 2026-12-08** — [Disable active autoscaling when a workspace downgrades below Pro, as Render does](done/m857/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 1; verified against `origin/main@2133f907b6`)
 - [ ] **m858** — [Fix operator autoscaling transition and scale-down stabilization bugs](m858/README.md) (8 tasks) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 2; verified against `origin/main@2133f907b6`)
 - [ ] **m859** — [Close backend scaling, autoscaling eligibility, no-op, and target-metric contract gaps](m859/README.md) (8 tasks) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 3; verified against `origin/main@2133f907b6`)
 - [ ] **m860** — [Preserve disabled autoscaling target percentages and live `runningInstances` across GraphQL, MCP, and Compute UI](m860/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 4; verified against `origin/main@2133f907b6`)

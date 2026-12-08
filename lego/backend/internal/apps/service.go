@@ -3940,7 +3940,7 @@ func (s *Service) writeNewApp(ctx context.Context, publicName string, a *appv1al
 		if !seed.empty() {
 			return core.ErrSecretsUnavailable
 		}
-		return serviceCountCap.CreateError(s.Client.Create(ctx, a))
+		return s.createAppWithAutoscalingGate(ctx, a)
 	}
 	// The prepared Secrets' whole ownerless life, prepare to commit, stays
 	// within the bound past which another create may take them over (w5/135).
@@ -3962,8 +3962,8 @@ func (s *Service) writeNewApp(ctx context.Context, publicName string, a *appv1al
 		}
 		return cause
 	}
-	if err := s.Client.Create(ctx, a); err != nil {
-		return abort(serviceCountCap.CreateError(err))
+	if err := s.createAppWithAutoscalingGate(ctx, a); err != nil {
+		return abort(err)
 	}
 	if err := s.CreateSecrets.CommitCreateSecrets(ctx, publicName, a); err != nil {
 		cause := fmt.Errorf("commit create secrets: %w", err)
@@ -8047,6 +8047,27 @@ func (s *Service) SetAutoscaling(ctx context.Context, name string, req SetAutosc
 	if err != nil {
 		return AutoscalingView{}, err
 	}
+	// ApplyServicePatch already holds the lock through its staged publish.
+	if patchJudged(ctx) {
+		return s.setAutoscaling(ctx, a, req)
+	}
+	var result AutoscalingView
+	tenantID := a.Labels[core.LabelTenant]
+	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+		if err := core.RereadApp(ctx, s.Client, a); err != nil {
+			return err
+		}
+		if a.Labels[core.LabelTenant] != tenantID {
+			return core.ErrServiceReplaced
+		}
+		var err error
+		result, err = s.setAutoscaling(ctx, a, req)
+		return err
+	})
+	return result, err
+}
+
+func (s *Service) setAutoscaling(ctx context.Context, a *appv1alpha1.App, req SetAutoscalingRequest) (AutoscalingView, error) {
 	as, err := s.checkAutoscaling(ctx, a, req)
 	if err != nil {
 		return AutoscalingView{}, err
@@ -8095,18 +8116,11 @@ func (s *Service) DeleteAutoscaling(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if !autoscalingOn(a.Spec.Autoscaling) {
-		return nil // already disabled — idempotent
+	err = s.disableAutoscaling(ctx, a)
+	if mapped, ok := core.InvalidFieldsError(err); ok {
+		return mapped
 	}
-	from := a.Spec.Autoscaling.DeepCopy()
-	_, err = s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
-		turnOffAutoscaling(&a.Spec)
-	})
-	if err != nil {
-		return err
-	}
-	s.RecordAutoscalingChanged(ctx, a, from, nil)
-	return nil
+	return err
 }
 
 // turnOffAutoscaling returns spec to manual scaling. Its settings stay,

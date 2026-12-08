@@ -899,7 +899,7 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.scalingProPlanOnlyRunning": {
     message:
-      "Autoscaling is available on the Pro workspace plan and higher. This workspace is on Hobby: the policy below keeps running and can be turned off, but changing it or turning it back on needs Pro.",
+      "Autoscaling requires the Pro workspace plan or higher. Turn off the active policy below to return to the manual instance count.",
     description:
       "Autoscaling card notice on a Hobby workspace whose service already autoscales, followed by an Open Billing link (w7/m429)",
   },

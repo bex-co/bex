@@ -53,7 +53,7 @@ describe("PlanChangeEffects", () => {
       "Retention period for point-in-time recovery will be reduced from 7 days to 3 days. Affects 1 database (prod-db).",
       "Log and metrics retention will be reduced from 14 days to 7 days. Logs and metrics older than 7 days will no longer be available.",
       "Retained builds for instant rollback will be reduced from 15 to 5. Older builds beyond the 5 most recent per service will be pruned.",
-      "Autoscaling cannot be changed on Hobby for 2 active services (api, worker). Existing autoscaling keeps running and can be turned off, but cannot be modified or enabled on other services.",
+      "Autoscaling will be disabled for 2 active services (api, worker). They will return to their manual instance counts.",
       "New webhooks will be unavailable. Existing webhooks (deploy-hook) keep delivering, but you will not be able to add new ones.",
       "HTTP request logs and response latency metrics will be unavailable. Hobby workspaces include basic application logs and resource metrics only.",
       "Workspace audit logs will be unavailable. Upgrading later starts a new audit log history from the upgrade date.",

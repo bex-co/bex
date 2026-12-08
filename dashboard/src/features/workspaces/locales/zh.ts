@@ -1270,13 +1270,13 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
       "Downgrade confirmation effect (w3/165): detail after planEffectKeptBuildsLead",
   },
   "workspaces.planEffectAutoscalingActiveLead": {
-    message: "在 Hobby 套餐下无法修改自动扩缩容",
+    message: "将关闭自动扩缩容",
     description:
       "Downgrade confirmation effect (w3/165): bold lead when services already have autoscaling enabled",
   },
   "workspaces.planEffectAutoscalingActiveDetail_other": {
     message:
-      "涉及 {count} 个活跃服务（{list}）。现有的自动扩缩容策略会继续运行且可以关闭，但不能修改，也无法为其他服务启用。",
+      "涉及 {count} 个活跃服务（{list}）。各服务将恢复为手动设置的实例数。",
     description:
       "Downgrade confirmation effect (w3/165): detail after planEffectAutoscalingActiveLead for {count} services",
   },

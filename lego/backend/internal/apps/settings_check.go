@@ -564,12 +564,9 @@ func (s *Service) checkAutoscaling(ctx context.Context, a *appv1alpha1.App, req 
 // higher") with PLAN_FEATURE_REQUIRED, params.feature "autoscaling". next is
 // the settings the write would save, and current the App it changes, nil on
 // create.
-// Turning a policy off, and re-sending an enabled policy exactly as stored,
-// are always accepted, so a downgraded workspace's running policy keeps
-// working and can be turned off, but not changed or turned back on (ADR030
-// §9: existing state is never silently removed). field names the authored
-// field in the refusal (a Blueprint's "scaling"); empty for the API's own
-// autoscaling settings.
+// Turning a policy off is always accepted, including a stale policy on a
+// downgraded workspace. field names the authored field in the refusal (a
+// Blueprint's "scaling"); empty for the API's own autoscaling settings.
 //
 // Enabling or changing autoscaling also passes the dunning gate, like Scale
 // does: it hands future scale-ups to the autoscaler, which has no billing
@@ -582,11 +579,11 @@ func (s *Service) requireAutoscalingPlan(ctx context.Context, tenantID string, n
 	if !autoscalingOn(next) {
 		return nil
 	}
-	if current != nil && autoscalingOn(current.Spec.Autoscaling) && !autoscalingChanged(current.Spec.Autoscaling, *next) {
-		return nil
-	}
 	if err := s.RequirePlanFeatureAt(ctx, tenantID, field, core.FeatureAutoscaling); err != nil {
 		return err
+	}
+	if current != nil && autoscalingOn(current.Spec.Autoscaling) && !autoscalingChanged(current.Spec.Autoscaling, *next) {
+		return nil
 	}
 	return s.RequireBillingMutation(ctx, tenantID)
 }
