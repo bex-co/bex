@@ -340,6 +340,61 @@ func TestKeyValueTenantBackupCredentialProjected(t *testing.T) {
 	}
 }
 
+func TestLastTenantDatastoreRemovesOnlyItsProjectedBackupResources(t *testing.T) {
+	ctx := context.Background()
+	scheme := datastoreSecretScheme(t)
+	scheme.AddKnownTypeWithName(barmanCloudObjectStoreGVK, &unstructured.Unstructured{})
+	const tenant = "tea-backup-cleanup"
+	meta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: name, Namespace: tenant, UID: types.UID(name),
+			Labels: map[string]string{labelWorkspace: tenant}}
+	}
+	db := &appv1alpha1.Database{ObjectMeta: meta("dpg-first")}
+	sibling := &appv1alpha1.Database{ObjectMeta: meta("dpg-sibling")}
+	kv := &appv1alpha1.KeyValue{ObjectMeta: meta("red-backup")}
+	const dbSecretName, kvSecretName = "bex-db-backup-s3", "bex-kv-backup-s3"
+	dbSecret := &corev1.Secret{ObjectMeta: meta(dbSecretName)}
+	kvSecret := &corev1.Secret{ObjectMeta: meta(kvSecretName)}
+	for _, secret := range []*corev1.Secret{dbSecret, kvSecret} {
+		secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
+	}
+	store := &unstructured.Unstructured{}
+	store.SetGroupVersionKind(barmanCloudObjectStoreGVK)
+	store.SetNamespace(tenant)
+	store.SetName(tenantBackupObjectStoreName)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, sibling, kv, dbSecret, kvSecret, store).Build()
+	databases := &DatabaseReconciler{Client: cl, BackupSourceNamespace: "default",
+		Backup: BackupStore{DestinationPath: "s3://example/postgres", EndpointURL: "https://s3.example.test", S3Secret: dbSecretName}}
+	keyValues := &KeyValueReconciler{Client: cl, BackupSourceNamespace: "default",
+		Backup: BackupStore{DestinationPath: "s3://example/keyvalue", EndpointURL: "https://s3.example.test", S3Secret: kvSecretName}}
+	assertPresent := func(object client.Object, want bool) {
+		t.Helper()
+		err := cl.Get(ctx, client.ObjectKeyFromObject(object), object)
+		if (want && err != nil) || (!want && !apierrors.IsNotFound(err)) {
+			t.Fatalf("%s presence want %t, got %v", object.GetName(), want, err)
+		}
+	}
+
+	if err := databases.deleteLastTenantBackupStore(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	assertPresent(dbSecret, true)
+	assertPresent(store, true)
+	if err := cl.Delete(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := databases.deleteLastTenantBackupStore(ctx, sibling); err != nil {
+		t.Fatal(err)
+	}
+	assertPresent(dbSecret, false)
+	assertPresent(store, false)
+	assertPresent(kvSecret, true)
+	if err := keyValues.deleteLastTenantKeyValueBackupCredential(ctx, kv); err != nil {
+		t.Fatal(err)
+	}
+	assertPresent(kvSecret, false)
+}
+
 // --- ADR043 D8: the pre-deploy Job resolves linked datastore Secrets in place ---
 
 // TestPreDeployResolvesLinkedDatastoreSecretsInPlace pins that a pre-deploy

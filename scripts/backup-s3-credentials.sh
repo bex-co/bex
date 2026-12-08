@@ -42,10 +42,9 @@
 #   scripts/backup-s3-credentials.sh verify         [store...]
 #   scripts/backup-s3-credentials.sh revoke-legacy               # all stores
 #
-# `provision` is idempotent: it creates missing IAM users/keys, replaces the
-# prefix-scoped inline policies, installs the writer Secrets (preserving each
-# store's non-credential keys), and writes the reader credentials to
-# ./.backup-reader-creds.env (mode 0600, gitignored — never committed).
+# Tenant Postgres needs read/write for archiving, recovery, and logical exports.
+# Tenant Key Value uses a writer. Neither has a separate reader credential.
+# Other stores write reader credentials to ./.backup-reader-creds.env (mode 0600).
 # `verify` proves the positive/negative access matrix per store with a random
 # probe. `revoke-legacy` refuses until every backup Secret carries a per-store
 # writer credential rather than the shared TF_STATE_* root key.
@@ -161,17 +160,21 @@ root_iam_nofile() {
   )
 }
 
-credential_s3() {
-  local access="$1" secret="$2"
-  shift 2
+credential_aws() {
+  local access="$1" secret="$2" endpoint="$3" region="$4"
+  shift 4
   (
     export AWS_ACCESS_KEY_ID="$access"
     export AWS_SECRET_ACCESS_KEY="$secret"
-    export AWS_DEFAULT_REGION="$S3_REGION"
+    export AWS_DEFAULT_REGION="$region"
     docker run --rm -i \
       -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_DEFAULT_REGION \
-      "$AWS_CLI_IMAGE" --endpoint-url "$S3_ENDPOINT" "$@"
+      "$AWS_CLI_IMAGE" --endpoint-url "$endpoint" "$@"
   )
+}
+
+credential_s3() {
+  credential_aws "$1" "$2" "$S3_ENDPOINT" "$S3_REGION" "${@:3}"
 }
 
 render_policy() {
@@ -194,9 +197,7 @@ ensure_user() {
     root_iam_nofile create-user --user-name "$user" >/dev/null
     echo "created IAM user: $user"
   fi
-  put_scoped_policy "$user" "$policy_name" "$template" "$prefix"
-  echo "applied prefix-scoped policy: $user/$policy_name ($prefix)"
-  # Refuse ambiguous authority: exactly one inline policy, nothing attached.
+  # Check authority before changing the policy of an existing user.
   extra_inline="$(root_iam_nofile list-user-policies --user-name "$user" \
     | jq -r --arg expected "$policy_name" '[.PolicyNames[] | select(. != $expected)] | length')"
   attached="$(root_iam_nofile list-attached-user-policies --user-name "$user" | jq '.AttachedPolicies | length')"
@@ -205,6 +206,8 @@ ensure_user() {
     echo "error: $user has an unexpected inline/attached/group policy; refusing ambiguous authority" >&2
     exit 1
   }
+  put_scoped_policy "$user" "$policy_name" "$template" "$prefix"
+  echo "applied prefix-scoped policy: $user/$policy_name ($prefix)"
 }
 
 # mint_access_key prints "ACCESS SECRET" on stdout for the caller to consume in a
@@ -224,25 +227,25 @@ mint_access_key() {
 }
 
 install_writer_secret() {
-  local namespace="$1" name="$2" shape="$3" access="$4" secret="$5" doc
-  if [ "$shape" = endpoint ]; then
-    doc="$(jq -cn \
-      --arg ns "$namespace" --arg name "$name" \
-      --arg endpoint "$S3_ENDPOINT" --arg bucket "$BUCKET" --arg region "$S3_REGION" \
-      --arg access "$access" --arg secret "$secret" \
-      '{apiVersion:"v1",kind:"Secret",type:"Opaque",
-        metadata:{namespace:$ns,name:$name,labels:{"app.kubernetes.io/managed-by":"backup-s3-credentials"}},
-        stringData:{S3_ENDPOINT:$endpoint,S3_BUCKET:$bucket,AWS_DEFAULT_REGION:$region,
-                    AWS_ACCESS_KEY_ID:$access,AWS_SECRET_ACCESS_KEY:$secret}}')"
+  local namespace="$1" name="$2" shape="$3" access="$4" secret="$5" existing doc
+  existing="$(kubectl -n "$namespace" get secret "$name" --ignore-not-found -o name)"
+  doc="$(printf '%s\n%s\n' "$access" "$secret" | jq -cRn \
+    --arg ns "$namespace" --arg name "$name" --arg shape "$shape" \
+    --arg endpoint "$S3_ENDPOINT" --arg bucket "$BUCKET" --arg region "$S3_REGION" \
+    '[inputs] as [$access, $secret] |
+    {apiVersion:"v1",kind:"Secret",type:"Opaque",
+      metadata:{namespace:$ns,name:$name,labels:{"app.kubernetes.io/managed-by":"backup-s3-credentials"}},
+      stringData:({AWS_ACCESS_KEY_ID:$access,AWS_SECRET_ACCESS_KEY:$secret}
+        + if $shape == "endpoint" then
+            {S3_ENDPOINT:$endpoint,S3_BUCKET:$bucket,AWS_DEFAULT_REGION:$region}
+          else {} end)}')"
+  if [ -n "$existing" ]; then
+    printf '%s' "$doc" | jq -c '{stringData, metadata: {labels: .metadata.labels,
+      annotations: {"kubectl.kubernetes.io/last-applied-configuration": null}}}' \
+      | kubectl -n "$namespace" patch secret "$name" --type=merge --patch-file=/dev/stdin >/dev/null
   else
-    doc="$(jq -cn \
-      --arg ns "$namespace" --arg name "$name" \
-      --arg access "$access" --arg secret "$secret" \
-      '{apiVersion:"v1",kind:"Secret",type:"Opaque",
-        metadata:{namespace:$ns,name:$name,labels:{"app.kubernetes.io/managed-by":"backup-s3-credentials"}},
-        stringData:{AWS_ACCESS_KEY_ID:$access,AWS_SECRET_ACCESS_KEY:$secret}}')"
+    printf '%s' "$doc" | kubectl create -f - >/dev/null
   fi
-  printf '%s' "$doc" | kubectl apply -f - >/dev/null
 }
 
 writer_secret_uses_root() {
@@ -262,12 +265,59 @@ record_reader() {
   } >>"$READER_FILE"
 }
 
+tenant_store() {
+  [ "$1" = tenant-postgres ] || [ "$1" = keyvalue ]
+}
+
+read_writer_secret() {
+  kubectl -n "${STORE_SECRET_NS[$1]}" get secret "${STORE_SECRET_NAME[$1]}" "${@:2}" -o json
+}
+
+provision_tenant_store() {
+  local store="$1" prefix="$2" writer="$3" policy=BexBackupWrite
+  local template=infra/wasabi/backup-writer-policy.json status installed keys access secret credentials
+  if [ "$store" = tenant-postgres ]; then
+    policy=BexBackupReadWrite
+    template=infra/wasabi/backup-readwrite-policy.json
+  fi
+  ensure_user "$writer" "$policy" "$template" "$prefix"
+
+  installed="$(read_writer_secret "$store" --ignore-not-found)"
+  access="$(jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d' <<<"$installed")"
+  secret="$(jq -r '.data.AWS_SECRET_ACCESS_KEY // "" | @base64d' <<<"$installed")"
+  keys="$(root_iam_nofile list-access-keys --user-name "$writer")"
+  if [ -n "$access" ] && [ -n "$secret" ] &&
+     BEX_BACKUP_INSTALLED_ACCESS="$access" jq -e \
+       'any(.AccessKeyMetadata[]; .AccessKeyId == env.BEX_BACKUP_INSTALLED_ACCESS and .Status == "Active")' \
+       <<<"$keys" >/dev/null; then
+    verify_tenant_store "$store" "$access" "$secret"
+    return
+  fi
+
+  credentials="$(mint_access_key "$writer")"
+  access="${credentials%% *}"
+  secret="${credentials#* }"
+  if verify_tenant_store "$store" "$access" "$secret"; then
+    install_writer_secret "${STORE_SECRET_NS[$store]}" "${STORE_SECRET_NAME[$store]}" \
+      "${STORE_SHAPE[$store]}" "$access" "$secret"
+    echo "installed scoped writer Secret for $store"
+  else
+    status=$?
+    root_iam_nofile delete-access-key --user-name "$writer" --access-key-id "$access" >/dev/null
+    return "$status"
+  fi
+}
+
 provision_store() {
   local store="$1"
   local prefix="${STORE_PREFIX[$store]}"
   local ns="${STORE_SECRET_NS[$store]}" name="${STORE_SECRET_NAME[$store]}" shape="${STORE_SHAPE[$store]}"
   local writer="bex-backup-writer-$store" reader="bex-backup-reader-$store"
   local wcred rcred waccess wsecret raccess rsecret
+  if tenant_store "$store"; then
+    provision_tenant_store "$store" "$prefix" "$writer"
+    return
+  fi
 
   ensure_user "$writer" BexBackupWrite infra/wasabi/backup-writer-policy.json "$prefix"
   ensure_user "$reader" BexBackupRead infra/wasabi/backup-reader-policy.json "$prefix"
@@ -303,14 +353,50 @@ expect_denied() {
   fi
 }
 
+verify_tenant_store() (
+  local store="$1" access="$2" secret="$3" prefix="${STORE_PREFIX[$1]}"
+  local probe outside
+  probe="$prefix/.bex-security-probe/$(openssl rand -hex 16)" || return
+  trap 'credential_s3 "$access" "$secret" s3 rm "s3://$BUCKET/$probe" >/dev/null 2>&1 || true' EXIT
+  printf 'backup credential probe\n' |
+    expect_allowed "$store put" credential_s3 "$access" "$secret" s3 cp - "s3://$BUCKET/$probe" || return
+  expect_allowed "$store list" credential_s3 "$access" "$secret" s3api list-objects-v2 \
+    --bucket "$BUCKET" --prefix "$probe" --max-keys 1 || return
+  if [ "$store" = tenant-postgres ]; then
+    expect_allowed "$store HeadBucket" credential_s3 "$access" "$secret" s3api head-bucket \
+      --bucket "$BUCKET" || return
+    expect_allowed "$store get" credential_s3 "$access" "$secret" s3 cp "s3://$BUCKET/$probe" - || return
+  else
+    expect_denied "$store get" credential_s3 "$access" "$secret" s3api head-object \
+      --bucket "$BUCKET" --key "$probe" || return
+  fi
+  for outside in bex-db auth-dbs etcd-snapshots openbao-snapshots postgres keyvalue; do
+    [ "$prefix" != "$outside" ] || continue
+    expect_denied "$store reading $outside" credential_s3 "$access" "$secret" s3api head-object \
+      --bucket "$BUCKET" --key "$outside/${probe#*/}" || return
+  done
+  expect_denied "$store reading Terraform state" credential_s3 "$access" "$secret" s3api head-object \
+    --bucket "$BUCKET" --key infra/terraform.tfstate || return
+  expect_denied "$store IAM administration" credential_aws "$access" "$secret" "$IAM_ENDPOINT" us-east-1 \
+    iam list-users --max-items 1 || return
+  expect_allowed "$store delete" credential_s3 "$access" "$secret" s3 rm "s3://$BUCKET/$probe" || return
+  trap - EXIT
+)
+
 verify_store() {
   local store="$1"
   local prefix="${STORE_PREFIX[$store]}"
   local ns="${STORE_SECRET_NS[$store]}" name="${STORE_SECRET_NAME[$store]}"
   local waccess wsecret raccess rsecret probe up
-  waccess="$(kubectl -n "$ns" get secret "$name" -o json | jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d')"
-  wsecret="$(kubectl -n "$ns" get secret "$name" -o json | jq -r '.data.AWS_SECRET_ACCESS_KEY // "" | @base64d')"
+  local installed
+  installed="$(read_writer_secret "$store")"
+  waccess="$(jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d' <<<"$installed")"
+  wsecret="$(jq -r '.data.AWS_SECRET_ACCESS_KEY // "" | @base64d' <<<"$installed")"
   [ -n "$waccess" ] && [ -n "$wsecret" ] || { echo "error: $ns/$name lacks writer credentials" >&2; exit 1; }
+  if tenant_store "$store"; then
+    verify_tenant_store "$store" "$waccess" "$wsecret"
+    return
+  fi
   up="$(printf '%s' "$store" | tr '[:lower:]-' '[:upper:]_')"
   raccess="$(eval "printf '%s' \"\${BEX_BACKUP_READER_${up}_ACCESS_KEY_ID:-}\"")"
   rsecret="$(eval "printf '%s' \"\${BEX_BACKUP_READER_${up}_SECRET_ACCESS_KEY:-}\"")"
@@ -343,14 +429,24 @@ case "$COMMAND" in
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
     umask 077
-    : >"$READER_FILE"
-    while IFS= read -r store; do provision_store "$store"; done < <(selected_stores "$@")
-    echo "reader credentials written to $READER_FILE (mode 0600); merge into .env and delete the file"
+    stores="$(selected_stores "$@")"
+    reader_file_created=false
+    while IFS= read -r store; do
+      if ! tenant_store "$store" && [ "$reader_file_created" = false ]; then
+        : >"$READER_FILE"
+        reader_file_created=true
+      fi
+      provision_store "$store" </dev/null
+    done <<<"$stores"
+    if [ "$reader_file_created" = true ]; then
+      echo "reader credentials written to $READER_FILE (mode 0600); merge into .env and delete the file"
+    fi
     ;;
   verify)
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
-    while IFS= read -r store; do verify_store "$store"; done < <(selected_stores "$@")
+    stores="$(selected_stores "$@")"
+    while IFS= read -r store; do verify_store "$store" </dev/null; done <<<"$stores"
     ;;
   revoke-legacy)
     require_nonempty TF_STATE_ACCESS_KEY "$ROOT_ACCESS"
@@ -360,6 +456,15 @@ case "$COMMAND" in
         remaining+=("$store (${STORE_SECRET_NS[$store]}/${STORE_SECRET_NAME[$store]})")
       fi
     done
+    projected="$(kubectl get secrets -A -l app.bex.co/protected-from-tenant-mount=true -o json)"
+    projected_count="$(BEX_BACKUP_ROOT_ACCESS="$ROOT_ACCESS" jq '
+      [.items[]
+       | select(.metadata.name == "bex-db-backup-s3" or .metadata.name == "bex-kv-backup-s3")
+       | select((.data.AWS_ACCESS_KEY_ID // "" | @base64d) == env.BEX_BACKUP_ROOT_ACCESS)]
+      | length' <<<"$projected")"
+    if [ "$projected_count" -gt 0 ]; then
+      remaining+=("$projected_count projected datastore Secrets")
+    fi
     if [ "${#remaining[@]}" -gt 0 ]; then
       echo "error: refusing to declare migration complete; these Secrets still carry the shared root key:" >&2
       printf '  %s\n' "${remaining[@]}" >&2

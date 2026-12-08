@@ -134,9 +134,7 @@ Artifacts live under `s3://bex-tfstate/auth-dbs/<cluster>-pg<major>/{base,wals}/
 The production operator config sets the non-secret `BEX_KV_BACKUP_DESTINATION=s3://bex-tfstate/keyvalue`, Wasabi endpoint, and Secret name `bex-kv-backup-s3`. Provision the credential in the apps namespace from the backup-plane identity without committing or printing it:
 
 ```sh
-source .env && kubectl -n default create secret generic bex-kv-backup-s3 \
-  --from-literal=AWS_ACCESS_KEY_ID="$TF_STATE_ACCESS_KEY" \
-  --from-literal=AWS_SECRET_ACCESS_KEY="$TF_STATE_SECRET_KEY"
+bash scripts/backup-s3-credentials.sh provision keyvalue
 ```
 
 All three settings are required. With any unset, the operator adds no backup CronJob or finalizer to new KeyValue resources. With the contract complete, every non-Free instance gets `kvbak-<id>`; Free receives none. Verify names and schedules without reading either Secret value:

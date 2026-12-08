@@ -333,7 +333,7 @@ aws --endpoint-url "${ENDPOINT}" s3 ls "${prefix}" \
 								{Name: awsIMDSDisabledEnv, Value: awsIMDSDisabled},
 								{Name: "DESTINATION", Value: strings.TrimRight(r.Backup.DestinationPath, "/")},
 								{Name: "ENDPOINT", Value: r.Backup.EndpointURL},
-								{Name: "KEYVALUE", Value: kv.Name},
+								{Name: "KEYVALUE", Value: databaseArchiveBase(kv.Namespace, kv.Name)},
 							},
 							EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
 								LocalObjectReference: corev1.LocalObjectReference{Name: r.Backup.S3Secret},
@@ -414,11 +414,32 @@ func (r *KeyValueReconciler) handleKeyValueDeletion(ctx context.Context, kv *app
 		}
 	}
 
+	if err := r.deleteLastTenantKeyValueBackupCredential(ctx, kv); err != nil {
+		return result, err
+	}
 	controllerutil.RemoveFinalizer(kv, kvFinalizer)
 	if err := r.Update(ctx, kv); err != nil {
 		return result, err
 	}
 	return result, nil
+}
+
+func (r *KeyValueReconciler) deleteLastTenantKeyValueBackupCredential(ctx context.Context, kv *appv1alpha1.KeyValue) error {
+	if !r.Backup.configured() || r.BackupSourceNamespace == "" || kv.Namespace == r.BackupSourceNamespace ||
+		!canonicalNamespace(&kv.ObjectMeta) {
+		return nil
+	}
+	cl := r.secretClient()
+	var siblings appv1alpha1.KeyValueList
+	if err := cl.List(ctx, &siblings, client.InNamespace(kv.Namespace)); err != nil {
+		return err
+	}
+	for _, sibling := range siblings.Items {
+		if sibling.UID != kv.UID {
+			return nil
+		}
+	}
+	return deleteProjectedBackupCredential(ctx, cl, kv.Namespace, r.Backup.S3Secret)
 }
 
 func (r *KeyValueReconciler) kvDeletionOverran(kv *appv1alpha1.KeyValue) bool {
@@ -502,7 +523,7 @@ aws --endpoint-url "${ENDPOINT}" s3 rm "${DESTINATION%/}/${KEYVALUE}/" --recursi
 							{Name: awsIMDSDisabledEnv, Value: awsIMDSDisabled},
 							{Name: "DESTINATION", Value: strings.TrimRight(r.Backup.DestinationPath, "/")},
 							{Name: "ENDPOINT", Value: r.Backup.EndpointURL},
-							{Name: "KEYVALUE", Value: kv.Name},
+							{Name: "KEYVALUE", Value: databaseArchiveBase(kv.Namespace, kv.Name)},
 						},
 						EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{
 							LocalObjectReference: corev1.LocalObjectReference{Name: r.Backup.S3Secret},

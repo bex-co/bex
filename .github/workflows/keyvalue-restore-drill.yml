@@ -152,11 +152,13 @@ jobs:
 
           DRY_RUN=1 scripts/restore-keyvalue.sh \
             --id "$KEYVALUE_ID" \
+            --source-namespace "$SOURCE_NAMESPACE" \
             --target-namespace "$TARGET_NAMESPACE" \
             --verify-key "$VERIFY_KEY" \
             --expect "$EXPECTED_VALUE"
           scripts/restore-keyvalue.sh \
             --id "$KEYVALUE_ID" \
+            --source-namespace "$SOURCE_NAMESPACE" \
             --target-namespace "$TARGET_NAMESPACE" \
             --verify-key "$VERIFY_KEY" \
             --expect "$EXPECTED_VALUE" \

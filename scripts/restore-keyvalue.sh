@@ -11,7 +11,7 @@ source "$HERE/lib/restore.sh"
 usage() {
   cat <<'EOF'
 Usage:
-  DRY_RUN=1 scripts/restore-keyvalue.sh --id red-ID \
+  DRY_RUN=1 scripts/restore-keyvalue.sh --id red-ID [--source-namespace tea-ID] \
     --target-namespace restore-NAME --verify-key KEY [--expect VALUE] \
     [--snapshot latest|s3://bucket/key.rdb.gz] [--image valkey/valkey:TAG@sha256:DIGEST]
 
@@ -27,6 +27,7 @@ EOF
 }
 
 ID=""
+SOURCE_NAMESPACE=""
 TARGET_NAMESPACE=""
 VERIFY_KEY=""
 EXPECT=""
@@ -44,6 +45,7 @@ TEARDOWN_ON_SUCCESS=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --id) ID="${2:-}"; shift 2 ;;
+    --source-namespace) SOURCE_NAMESPACE="${2:-}"; shift 2 ;;
     --target-namespace) TARGET_NAMESPACE="${2:-}"; shift 2 ;;
     --verify-key) VERIFY_KEY="${2:-}"; shift 2 ;;
     --expect) EXPECT="${2:-}"; EXPECT_SET=1; shift 2 ;;
@@ -62,7 +64,7 @@ restore_require_command docker
 restore_require_command openssl
 
 if [ -n "$TEARDOWN" ]; then
-  [ -z "$ID$TARGET_NAMESPACE$VERIFY_KEY" ] || restore_die "--teardown cannot be combined with recovery options"
+  [ -z "$ID$SOURCE_NAMESPACE$TARGET_NAMESPACE$VERIFY_KEY" ] || restore_die "--teardown cannot be combined with recovery options"
   restore_require_throwaway_namespace "$TEARDOWN"
   restore_require_confirmation "$TEARDOWN" "$CONFIRM"
   [ "${DRY_RUN:-0}" != "1" ] || restore_die "teardown is unavailable in DRY_RUN mode"
@@ -75,6 +77,9 @@ fi
 [ -n "$VERIFY_KEY" ] || restore_die "missing --verify-key"
 restore_validate_dns_label "$ID" "KeyValue id"
 [[ "$ID" == red-* ]] || restore_die "KeyValue id must start with red-"
+if [ -n "$SOURCE_NAMESPACE" ]; then
+  restore_validate_dns_label "$SOURCE_NAMESPACE" "source namespace"
+fi
 restore_require_throwaway_namespace "$TARGET_NAMESPACE"
 [[ "$VERIFY_KEY" != *$'\n'* ]] || restore_die "verification key must be one line"
 restore_require_digest_image "$IMAGE" "Valkey image"
@@ -83,7 +88,19 @@ restore_load_dotenv "$REPO_ROOT"
 restore_prefer_reader_credential keyvalue
 bucket="${RESTORE_S3_BUCKET_NAME:-${TF_STATE_BUCKET:-}}"
 [ -n "$bucket" ] || restore_die "TF_STATE_BUCKET (or RESTORE_S3_BUCKET_NAME) is required"
-restore_resolve_snapshot "$SNAPSHOT" "s3://$bucket/keyvalue/$ID/" ".rdb.gz"
+legacy_prefix="s3://$bucket/keyvalue/$ID/"
+if [ "${SNAPSHOT:-latest}" = latest ] && [ -n "$SOURCE_NAMESPACE" ] && [ "$SOURCE_NAMESPACE" != default ]; then
+  scoped_prefix="s3://$bucket/keyvalue/$SOURCE_NAMESPACE-$ID/"
+  scoped_snapshot="$(restore_find_latest_s3_uri "$scoped_prefix" ".rdb.gz")"
+  legacy_snapshot="$(restore_find_latest_s3_uri "$legacy_prefix" ".rdb.gz")"
+  if [ -z "$scoped_snapshot" ] || [[ "${legacy_snapshot##*/}" > "${scoped_snapshot##*/}" ]]; then
+    SNAPSHOT="$legacy_snapshot"
+  else
+    SNAPSHOT="$scoped_snapshot"
+  fi
+  [ -n "$SNAPSHOT" ] || restore_die "no Key Value snapshots found for the source"
+fi
+restore_resolve_snapshot "$SNAPSHOT" "$legacy_prefix" ".rdb.gz"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/bex-kv-restore.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT

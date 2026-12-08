@@ -196,6 +196,13 @@ func (r *DatabaseReconciler) reconcileExportJob(
 			return nil
 		}
 		job = exportJob(db, request, r.Backup)
+		// Status can already exist for an export queued before the prefix
+		// migration. The upload must use the same key as its download.
+		for i, variable := range job.Spec.Template.Spec.Containers[0].Env {
+			if variable.Name == "OBJECT_KEY" {
+				job.Spec.Template.Spec.Containers[0].Env[i].Value = status.ObjectKey
+			}
+		}
 		if err := controllerutil.SetControllerReference(db, job, r.Scheme); err != nil {
 			return err
 		}
@@ -203,6 +210,19 @@ func (r *DatabaseReconciler) reconcileExportJob(
 			return fmt.Errorf("create postgres export job %s: %w", request.ID, err)
 		}
 		return nil
+	}
+
+	// A job may have been created under the legacy prefix before its status
+	// update succeeded. Adopt the actual upload key when observing that job.
+	for _, container := range job.Spec.Template.Spec.Containers {
+		if container.Name != "upload" {
+			continue
+		}
+		for _, variable := range container.Env {
+			if variable.Name == "OBJECT_KEY" && variable.Value != "" {
+				status.ObjectKey = variable.Value
+			}
+		}
 	}
 
 	if reason, failed := exportJobFailure(job); failed {
@@ -277,7 +297,7 @@ func (r *DatabaseReconciler) initialExportStatus(request appv1alpha1.DatabaseExp
 		Phase:     appv1alpha1.DatabaseExportCreated,
 		CreatedAt: created.Format(time.RFC3339),
 		ExpiresAt: created.Add(r.exportRetention()).Format(time.RFC3339),
-		ObjectKey: logicalExportObjectKey(r.Backup.DestinationPath, db.Name, request.ID, filename),
+		ObjectKey: logicalExportObjectKey(r.Backup.DestinationPath, db, request.ID, filename),
 		Filename:  filename,
 	}
 }
@@ -307,8 +327,9 @@ func exportFilename(created time.Time) string {
 	return created.UTC().Format("2006-01-02T15_04Z") + ".dir.tar.gz"
 }
 
-func logicalExportObjectKey(destination, database, exportID, filename string) string {
-	return strings.TrimRight(destination, "/") + "/logical-exports/" + database + "/" + exportID + "/" + filename
+func logicalExportObjectKey(destination string, db *appv1alpha1.Database, exportID, filename string) string {
+	return strings.TrimRight(destination, "/") + "/logical-exports/" +
+		databaseArchiveBase(db.Namespace, db.Name) + "/" + exportID + "/" + filename
 }
 
 func exportJobName(exportID string) string { return "postgres-export-" + exportID }
@@ -322,7 +343,7 @@ func exportJob(db *appv1alpha1.Database, request appv1alpha1.DatabaseExportReque
 	created := exportCreatedAt(request, time.Now())
 	filename := exportFilename(created)
 	directory := created.UTC().Format("2006-01-02T15:04Z")
-	objectKey := logicalExportObjectKey(store.DestinationPath, db.Name, request.ID, filename)
+	objectKey := logicalExportObjectKey(store.DestinationPath, db, request.ID, filename)
 	version := effectivePostgresVersion(db.Spec.Version, db.Status.CurrentVersion, false)
 	labels := exportLabels(db, request.ID)
 	backoff := int32(0)

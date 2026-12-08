@@ -37,6 +37,8 @@ The two STATIC CronJobs (etcd, OpenBao) keep the checksum-verified download: the
 
 ### 3. Write-only, per-store credentials replace the shared root credential
 
+**Tenant datastores (2026-12-08).** The tenant Postgres template uses a `postgres/` read/write credential for WAL restore, PITR, retention and logical export downloads. Barman's empty-archive check calls `HeadBucket`, so this credential also has bucket-level `ListBucket`. Paid Key Value uses a `keyvalue/` writer. Install or verify both with `bash scripts/backup-s3-credentials.sh provision tenant-postgres keyvalue` or the same command with `verify`. Both restores use the existing operator credential. Platform stores retain the deferred rotation plan below. Before enabling the plan for the platform Barman stores, test retention and recovery with the chosen permissions and verify that the initial archive check can call `HeadBucket`.
+
 Same shape as the static-site reader/publisher split ([ADR029-static-sites.md](ADR029-static-sites.md), `scripts/static-s3-credentials.sh`, `infra/wasabi/static-s3-*-policy.json`): two Wasabi IAM identities per store, each scoped to that store's own bucket prefix.
 
 | identity | permissions | installed as | used by |

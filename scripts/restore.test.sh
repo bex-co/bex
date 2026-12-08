@@ -29,6 +29,7 @@ if [[ " $* " == *" s3api list-objects-v2 "* ]]; then
     'openbao-snapshots/openbao-2026-07-31T03:00:00Z.snap.gz' \
     'openbao-snapshots/openbao-2026-08-01T03:00:00Z.snap.gz'
   printf '%s\n' 'keyvalue/red-fixture/2026-08-01T03:00:00Z.rdb.gz'
+  printf '%s\n' 'keyvalue/tea-restore-red-fixture/2026-08-02T03:00:00Z.rdb.gz'
   # ADR050: an age-encrypted object under an isolated prefix, so the pre-existing
   # plain-object selections above are unaffected.
   printf '%s\t%s\n' \
@@ -267,6 +268,13 @@ ok "Postgres DRY_RUN renders plugin PITR intent using read-only discovery"
 run_dry env DRY_RUN=1 "$HERE/restore-keyvalue.sh" \
   --id red-fixture --target-namespace restore-kv-test --verify-key fixture --expect value
 ok "KeyValue DRY_RUN checksum-validates the RDB and does not mutate Kubernetes/S3"
+
+run_dry env DRY_RUN=1 "$HERE/restore-keyvalue.sh" \
+  --id red-fixture --source-namespace tea-restore \
+  --target-namespace restore-kv-test --verify-key fixture --expect value
+grep -Fq 's3 cp --only-show-errors s3://fixture/keyvalue/tea-restore-red-fixture/2026-08-02T03:00:00Z.rdb.gz' \
+  "$RESTORE_TEST_CALLS" || fail "Key Value restore did not choose the newest scoped snapshot"
+ok "KeyValue DRY_RUN chooses the newest snapshot across both prefixes"
 
 # The decrypted RDB is checked and served only by the operator's default
 # Key Value image (kvDefaultImage), so a Valkey bump moves both.

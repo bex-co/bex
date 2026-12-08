@@ -1049,9 +1049,10 @@ func (r *DatabaseReconciler) secretClient() client.Client {
 // a tenant namespace lands in phase Failed with BackupStoreUnavailable — which
 // is what production did until w7/m77/t007's rehearsal reproduced it.
 // Least privilege (w7/m7): no list/watch, because unstructured reads bypass the
-// informer cache and go direct; no delete, because the projected store is
-// deliberately unowned and shared by every Database in the namespace.
+// informer cache and go direct. The finalizer only deletes the named tenant
+// store, which is shared by every Database in the namespace.
 // +kubebuilder:rbac:groups=barmancloud.cnpg.io,resources=objectstores,verbs=get;create;update;patch
+// +kubebuilder:rbac:groups=barmancloud.cnpg.io,resources=objectstores,resourceNames=bex-tenant-postgres,verbs=delete
 // +kubebuilder:rbac:groups=traefik.io,resources=ingressroutetcps;middlewaretcps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;delete
@@ -1810,9 +1811,9 @@ func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db 
 		return nil
 	}
 
-	// The credential. Tenant workloads cannot read it: they have no Kubernetes
-	// API access and run with automountServiceAccountToken disabled (w7/m2), so
-	// a namespace-local Secret is not reachable from tenant code.
+	// Tenant App pods cannot mount this credential. CNPG instances do have
+	// Kubernetes API access to it through the Barman plugin's ServiceAccount
+	// grant, so the source credential must be scoped to the backup store.
 	if err := projectBackupCredential(ctx, r.secretClient(), src, db.Namespace, r.Backup.S3Secret); err != nil {
 		return err
 	}
@@ -1867,6 +1868,19 @@ func projectBackupCredential(ctx context.Context, cl client.Client, srcNS, dstNS
 		return fmt.Errorf("projecting backup credential into %s: %w", dstNS, err)
 	}
 	return nil
+}
+
+func deleteProjectedBackupCredential(ctx context.Context, cl client.Client, namespace, name string) error {
+	credential := &corev1.Secret{}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, credential); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if credential.Labels[execution.LabelProtectedFromTenantMount] != execution.ProtectedFromTenantMount {
+		return nil
+	}
+	return client.IgnoreNotFound(cl.Delete(ctx, credential, client.Preconditions{
+		UID: &credential.UID, ResourceVersion: &credential.ResourceVersion,
+	}))
 }
 
 func (r *DatabaseReconciler) deletePoolerConnectionSecret(ctx context.Context, db *appv1alpha1.Database) error {
@@ -2594,12 +2608,36 @@ func (r *DatabaseReconciler) handleDBDeletion(ctx context.Context, req ctrl.Requ
 		if err := r.deleteUserSecrets(ctx, db); err != nil {
 			return ctrl.Result{}, err
 		}
+		if err := r.deleteLastTenantBackupStore(ctx, db); err != nil {
+			return ctrl.Result{}, err
+		}
 		controllerutil.RemoveFinalizer(db, dbFinalizer)
 		if err := r.Update(ctx, db); err != nil {
 			return ctrl.Result{}, err
 		}
 	}
 	return ctrl.Result{}, nil
+}
+
+func (r *DatabaseReconciler) deleteLastTenantBackupStore(ctx context.Context, db *appv1alpha1.Database) error {
+	if !r.Backup.configured() || r.BackupSourceNamespace == "" || db.Namespace == r.BackupSourceNamespace ||
+		!canonicalNamespace(&db.ObjectMeta) {
+		return nil
+	}
+	cl := r.secretClient()
+	var databases appv1alpha1.DatabaseList
+	if err := cl.List(ctx, &databases, client.InNamespace(db.Namespace)); err != nil {
+		return err
+	}
+	for _, sibling := range databases.Items {
+		if sibling.UID != db.UID {
+			return nil
+		}
+	}
+	if err := deleteOwned(ctx, cl, db, barmanCloudObjectStoreGVK, tenantBackupObjectStoreName); err != nil {
+		return err
+	}
+	return deleteProjectedBackupCredential(ctx, cl, db.Namespace, r.Backup.S3Secret)
 }
 
 // deleteUserSecrets removes the password Secrets of the logins bex-api added

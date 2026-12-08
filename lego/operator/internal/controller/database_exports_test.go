@@ -109,11 +109,38 @@ func TestLogicalExportJobShape(t *testing.T) {
 	if !strings.Contains(objectKey, "/logical-exports/tenant-db/"+db.Spec.Exports[0].ID+"/") || !strings.HasSuffix(objectKey, ".dir.tar.gz") {
 		t.Fatalf("object key = %q, want per-export Render-format artifact", objectKey)
 	}
+	db.Namespace = "tea-export"
+	tenantJob := exportJob(db, db.Spec.Exports[0], testStore)
+	tenantKey := envValue(tenantJob.Spec.Template.Spec.Containers[0].Env, "OBJECT_KEY")
+	if !strings.Contains(tenantKey, "/logical-exports/tea-export-tenant-db/"+db.Spec.Exports[0].ID+"/") {
+		t.Fatalf("tenant object key = %q, want workspace scope", tenantKey)
+	}
 	if upload.Resources.Limits.Cpu().IsZero() || upload.Resources.Limits.Memory().IsZero() {
 		t.Fatal("export upload container must be resource-limited")
 	}
 	if job.Spec.TTLSecondsAfterFinished == nil || *job.Spec.TTLSecondsAfterFinished != int32((8*24*time.Hour).Seconds()) {
 		t.Fatalf("completed export Job TTL = %v, want eight days", job.Spec.TTLSecondsAfterFinished)
+	}
+}
+
+func TestLogicalExportAdoptsUploadKeyFromLegacyJob(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 14, 12, 34, 0, 0, time.UTC)
+	db := exportTestDatabase(now)
+	r := newExportReconciler(t, &now, db)
+	request := db.Spec.Exports[0]
+	job := exportJob(db, request, testStore)
+	legacyKey := envValue(job.Spec.Template.Spec.Containers[0].Env, "OBJECT_KEY")
+	db.Namespace = "tea-export"
+	job.Namespace = db.Namespace
+	if err := r.Create(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.reconcileExports(ctx, db, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(db.Status.Exports) != 1 || db.Status.Exports[0].ObjectKey != legacyKey {
+		t.Fatalf("export status = %+v, want legacy upload key %q", db.Status.Exports, legacyKey)
 	}
 }
 

@@ -452,6 +452,10 @@ spec:
         apiVersions: ["v1"]
         operations: ["UPDATE"]
         resources: ["clusters/*"]
+      - apiGroups: ["barmancloud.cnpg.io"]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["objectstores"]
       - apiGroups: ["traefik.io"]
         apiVersions: ["v1alpha1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
@@ -477,6 +481,14 @@ spec:
            namespaceObject.metadata.name == variables.workspace)))
       reason: Forbidden
       message: the bex operator may mutate managed objects only in canonical tenant hosting, isolated execution, or legacy bootstrap namespaces
+    - expression: >-
+        request.resource.group != 'barmancloud.cnpg.io' ||
+        (namespaceObject != null &&
+         namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'hosting' &&
+         variables.workspace.matches('^tea-[0-9a-v]{20}$') &&
+         namespaceObject.metadata.name == variables.workspace)
+      reason: Forbidden
+      message: the bex operator may delete projected backup stores only in canonical tenant hosting namespaces
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

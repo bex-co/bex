@@ -121,13 +121,13 @@ restore_parse_s3_uri() {
   fi
 }
 
-restore_latest_s3_uri() {
+restore_find_latest_s3_uri() {
   local prefix_uri="$1" suffix="$2" listing latest
   restore_parse_s3_uri "$prefix_uri"
   restore_s3_args
   listing="$(restore_aws "${RESTORE_S3_ARGS[@]}" s3api list-objects-v2 \
     --bucket "$RESTORE_S3_BUCKET" --prefix "$RESTORE_S3_KEY" \
-    --query 'Contents[].Key' --output text)"
+    --query 'Contents[].Key' --output text)" || return
   # Accept both the plain gz object and its ADR050 age-encrypted variant so a
   # single restore path spans the pre/post-encryption transition.
   latest="$(printf '%s\n' "$listing" | tr '\t' '\n' | \
@@ -136,8 +136,16 @@ restore_latest_s3_uri() {
       (substr($0, length($0) - length(suffix) + 1) == suffix ||
        substr($0, length($0) - length(age) + 1) == age)' | \
     LC_ALL=C sort | tail -1 || true)"
-  [ -n "$latest" ] || restore_die "no $suffix snapshots found below $prefix_uri"
-  printf 's3://%s/%s\n' "$RESTORE_S3_BUCKET" "$latest"
+  if [ -n "$latest" ]; then
+    printf 's3://%s/%s\n' "$RESTORE_S3_BUCKET" "$latest"
+  fi
+}
+
+restore_latest_s3_uri() {
+  local latest
+  latest="$(restore_find_latest_s3_uri "$1" "$2")" || return
+  [ -n "$latest" ] || restore_die "no $2 snapshots found below $1"
+  printf '%s\n' "$latest"
 }
 
 restore_resolve_snapshot() {

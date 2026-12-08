@@ -126,6 +126,14 @@ rules:
   - patch
   - update
 - apiGroups:
+  - barmancloud.cnpg.io
+  resourceNames:
+  - bex-tenant-postgres
+  resources:
+  - objectstores
+  verbs:
+  - delete
+- apiGroups:
   - batch
   resources:
   - cronjobs
