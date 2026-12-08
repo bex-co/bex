@@ -3049,6 +3049,12 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
   },
+  "services.buildDeployConfirmBodyCron": {
+    message:
+      "Это запустит пересборку из нового каталога. Последующие запуски по расписанию будут использовать новую сборку после её успешного завершения.",
+    description:
+      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+  },
   "services.buildDeployConfirmBodyNeverLive": {
     message:
       "Сервис будет собран и развёрнут из нового каталога. Пока ничего не обслуживается — он запустится, когда деплой завершится успешно.",
@@ -3331,6 +3337,12 @@ const ruServices: Record<string, TranslationEntry> = {
       "Это запустит пересборку с новой командой сборки. Ваш сайт продолжит отдавать текущую опубликованную версию, пока новая сборка не будет успешно опубликована.",
     description:
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
+  },
+  "services.buildCommandConfirmBodyCron": {
+    message:
+      "Это запустит пересборку с новой командой сборки. Последующие запуски по расписанию будут использовать новую сборку после её успешного завершения.",
+    description:
+      "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
   "services.staticBuildConfirmBodyNeverLive": {
     message:
@@ -3620,6 +3632,11 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "После успешных проверок CI",
     description:
       "Auto-Deploy select option: redeploy a pushed commit once all its GitHub checks pass (Render's autoDeployTrigger 'checksPass', w1/m181)",
+  },
+  "services.autoDeployOn": {
+    message: "Вкл.",
+    description:
+      "Auto-Deploy select option for a Build-Source-linked service: deploy whenever a new build of the Build Source succeeds",
   },
   "services.autoDeployOff": {
     message: "Выкл.",

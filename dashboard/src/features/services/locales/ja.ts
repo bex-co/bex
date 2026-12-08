@@ -3019,6 +3019,12 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
   },
+  "services.buildDeployConfirmBodyCron": {
+    message:
+      "新しいディレクトリから再ビルドを開始します。新しいビルドが成功すると、以降のスケジュール実行でそのビルドが使用されます。",
+    description:
+      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+  },
   "services.buildDeployConfirmBodyNeverLive": {
     message:
       "サービスは新しいディレクトリからビルドされ、デプロイされます。まだ何も配信されておらず、デプロイが成功すると公開されます。",
@@ -3302,6 +3308,12 @@ const jaServices: Record<string, TranslationEntry> = {
       "新しいビルドコマンドで再ビルドを開始します。新しいビルドが正常に公開されるまで、サイトは現在公開中のバージョンを配信し続けます。",
     description:
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
+  },
+  "services.buildCommandConfirmBodyCron": {
+    message:
+      "新しいビルドコマンドで再ビルドを開始します。新しいビルドが成功すると、以降のスケジュール実行でそのビルドが使用されます。",
+    description:
+      "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
   "services.staticBuildConfirmBodyNeverLive": {
     message:
@@ -3597,6 +3609,11 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "CI チェックの成功後",
     description:
       "Auto-Deploy select option: redeploy a pushed commit once all its GitHub checks pass (Render's autoDeployTrigger 'checksPass', w1/m181)",
+  },
+  "services.autoDeployOn": {
+    message: "オン",
+    description:
+      "Auto-Deploy select option for a Build-Source-linked service: deploy whenever a new build of the Build Source succeeds",
   },
   "services.autoDeployOff": {
     message: "オフ",

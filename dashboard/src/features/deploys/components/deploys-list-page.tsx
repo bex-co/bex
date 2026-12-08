@@ -14,6 +14,7 @@ import {
   DeploysListFrame,
   DeploysTableFrame,
   DeploysTableHeader,
+  MANUAL_BUILD_BUTTON_CLASS,
   deployRowGrid,
 } from "./deploys-list-frame";
 import { cn } from "@/common/lib/utils/utils";
@@ -65,6 +66,7 @@ import { DeployActions } from "./deploy-actions";
 import { DeployRowTriggeredBy } from "./deploy-trigger";
 import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { ManualBuildButton } from "./manual-build-button";
+import { ManualDeployButton } from "@/features/services/components/manual-deploy-button";
 import { isCron } from "@/features/services/lib/service-type";
 import { DeployFailureReason } from "./deploy-failure-reason";
 
@@ -146,9 +148,13 @@ export function DeploysListPage({
   // `/static/…`, a second address change that discards the hover's warm-up
   // (w1/240).
   const base = useServiceBase();
-  // A repo-backed cron job builds from here, as on Render; an image-backed
-  // one has nothing to build (w3/m555).
-  const manualBuild = Boolean(service && isCron(service) && repo);
+  // A repo-backed cron job builds from here (Manual Build, w3/m555); a
+  // Build-Source-linked cron deploys latest or a specific build from here
+  // while keeping the header's single Trigger Run button (w22/m849); an
+  // image-backed cron has neither.
+  const cron = Boolean(service && isCron(service));
+  const manualBuild = cron && Boolean(repo);
+  const manualDeploy = cron && Boolean(service?.buildSourceId);
   // Render's cron Deploys rows offer no Rollback (w1/157).
   const rollbackOffered = offersDashboardRollback(service?.type);
   // The inputs stay local so typing never waits on the router; the URL
@@ -546,7 +552,16 @@ export function DeploysListPage({
   return (
     <DeploysListFrame
       action={
-        manualBuild ? <ManualBuildButton serviceId={serviceId} /> : undefined
+        manualBuild ? (
+          <ManualBuildButton serviceId={serviceId} />
+        ) : manualDeploy && service ? (
+          <ManualDeployButton
+            service={service}
+            pending={false}
+            variant="outline"
+            className={MANUAL_BUILD_BUTTON_CLASS}
+          />
+        ) : undefined
       }
       count={
         count !== null ? (

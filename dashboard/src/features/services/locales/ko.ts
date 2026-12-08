@@ -3004,6 +3004,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
   },
+  "services.buildDeployConfirmBodyCron": {
+    message:
+      "새 디렉터리에서 다시 빌드가 시작됩니다. 새 빌드가 성공하면 이후 예약 실행에 새 빌드가 사용됩니다.",
+    description:
+      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+  },
   "services.buildDeployConfirmBodyNeverLive": {
     message:
       "서비스가 새 디렉터리에서 빌드되고 배포됩니다. 아직 서비스 중인 것이 없으며, 배포가 성공하면 라이브가 됩니다.",
@@ -3286,6 +3292,12 @@ const koServices: Record<string, TranslationEntry> = {
       "새 빌드 명령으로 다시 빌드가 시작됩니다. 새 빌드가 성공적으로 게시될 때까지 사이트는 현재 게시된 버전을 계속 제공합니다.",
     description:
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
+  },
+  "services.buildCommandConfirmBodyCron": {
+    message:
+      "새 빌드 명령으로 다시 빌드가 시작됩니다. 새 빌드가 성공하면 이후 예약 실행에 새 빌드가 사용됩니다.",
+    description:
+      "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
   "services.staticBuildConfirmBodyNeverLive": {
     message:
@@ -3577,6 +3589,11 @@ const koServices: Record<string, TranslationEntry> = {
     message: "CI 검사 통과 후",
     description:
       "Auto-Deploy select option: redeploy a pushed commit once all its GitHub checks pass (Render's autoDeployTrigger 'checksPass', w1/m181)",
+  },
+  "services.autoDeployOn": {
+    message: "켜짐",
+    description:
+      "Auto-Deploy select option for a Build-Source-linked service: deploy whenever a new build of the Build Source succeeds",
   },
   "services.autoDeployOff": {
     message: "꺼짐",

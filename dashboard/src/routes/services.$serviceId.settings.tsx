@@ -20,7 +20,10 @@ import { InstanceTypeRow } from "@/features/services/components/instance-type-ro
 import { FreeUsageNotice } from "@/features/services/components/free-service-notices";
 import { ComputePlanSection } from "@/features/services/components/compute-plan-section";
 import { IdleTimeoutRow } from "@/features/services/components/idle-timeout-row";
-import { BuildDeploySection } from "@/features/services/components/build-deploy-section";
+import {
+  AutoDeployFieldRow,
+  BuildDeploySection,
+} from "@/features/services/components/build-deploy-section";
 import { DeployCard } from "@/features/services/components/deploy-card";
 import { ServiceSourceCard } from "@/features/services/components/service-source-card";
 import {
@@ -207,7 +210,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             serviceType={service.type}
           />
         );
-      case "deploy":
+      case "deploy": {
         if (!service) return null;
         // A linked service's command copy depends on its source: hold the
         // card's skeleton until the source arrives rather than flip labels.
@@ -219,6 +222,13 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         ) {
           return <SettingsSectionSkeleton section="deploy" service={service} />;
         }
+        const buildSourceAutoDeploy = service.buildSourceId ? (
+          <AutoDeployFieldRow
+            serviceId={serviceId}
+            autoDeploy={service.autoDeploy ?? false}
+            buildSourceBacked
+          />
+        ) : undefined;
         return cron ? (
           <CronDeploySection
             serviceId={serviceId}
@@ -226,12 +236,14 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             command={service.command ?? null}
             runtime={service.runtime ?? null}
             startCommand={service.startCommand ?? null}
+            autoDeploy={buildSourceAutoDeploy}
           />
         ) : (
           // An Existing Image service has no build, so the Deploy card a
           // repo-backed service shows under Build stands alone (w4/m166). A
           // service linked to a build source builds nothing either; its
-          // command is a Start Command for a native source (w2/m262).
+          // command is a Start Command for a native source (w2/m262) and its
+          // Auto-Deploy governs fan-out when the Build Source builds (ADR097).
           <DeployCard
             serviceId={serviceId}
             commandKind={deployCommandKind(service, linkedSource)}
@@ -240,9 +252,11 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             showPreDeployCommand
             freePlan={service.plan === "free"}
             showCommand
+            autoDeploy={buildSourceAutoDeploy}
             live={hasServed(service)}
           />
         );
+      }
       case "source":
         if (!service) return null;
         return (
@@ -305,12 +319,14 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             showPreDeployCommand={!cron && !staticSite}
             freePlan={service.plan === "free"}
             showStartCommand={!cron && !staticSite}
-            showDockerfilePath={!cron && !staticSite}
+            showDockerfilePath={!staticSite}
             // Build Command shows for every native build — static sites (w7/m41)
-            // and native-runtime web/private/worker services (w5/m51). A
-            // Dockerfile build shows Dockerfile Path instead.
-            showBuildCommand={!cron && !isDockerBuild(service)}
+            // and native-runtime web/private/worker/cron services (w5/m51,
+            // w22/m849). A Dockerfile build shows Dockerfile Path + Docker Build
+            // Context Directory instead.
+            showBuildCommand={!isDockerBuild(service)}
             staticSite={staticSite}
+            cron={cron}
             live={hasServed(service)}
           />
         );

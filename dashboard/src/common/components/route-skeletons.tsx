@@ -3346,6 +3346,7 @@ export function DeploysListSkeleton({
   banner,
   commits,
   manualBuild,
+  manualDeploy,
 }: {
   /** Render's spin-down notice the ready page opens on for a Free web
    *  service (w4/m727), shown as is like the banner. */
@@ -3358,13 +3359,19 @@ export function DeploysListSkeleton({
   commits?: boolean;
   /** A repo-backed cron job's list has Manual Build (w3/m555). */
   manualBuild?: boolean;
+  /** A Build-Source-linked cron job's list has Manual Deploy (w22/m849). */
+  manualDeploy?: boolean;
 } = {}) {
   return (
     <PendingFrame route="deploys-list" className="space-y-4">
       {notice ? <Region name="free-spin-down-notice">{notice}</Region> : null}
       {banner ? <Region name="auto-deploy-off-banner">{banner}</Region> : null}
       <Region name="deploys-table">
-        <DeploysListFrameSkeleton commits={commits} manualBuild={manualBuild} />
+        <DeploysListFrameSkeleton
+          commits={commits}
+          manualBuild={manualBuild}
+          manualDeploy={manualDeploy}
+        />
       </Region>
     </PendingFrame>
   );

@@ -562,6 +562,9 @@ function CronDeployCardSkeleton({
           )}
           optional={!native}
         />
+        {service.buildSourceId ? (
+          <AutoDeployRowSkeleton service={service} />
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -597,11 +600,22 @@ function AutoDeployRowSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
+  const buildSource = Boolean(service.buildSourceId);
   return (
     <EditableFieldRowSkeleton
       label={t("services.autoDeployLabel")}
-      hint={t(autoDeployHintKey(service.pushDeliveryMethod))}
-      selectLabel={t(autoDeployOptionKey(service))}
+      hint={t(
+        buildSource
+          ? "services.createBuildSourceAutoDeployHint"
+          : autoDeployHintKey(service.pushDeliveryMethod),
+      )}
+      selectLabel={t(
+        buildSource
+          ? service.autoDeploy
+            ? "services.autoDeployOn"
+            : "services.autoDeployOff"
+          : autoDeployOptionKey(service),
+      )}
     />
   );
 }
@@ -761,8 +775,8 @@ function BuildSectionSkeleton({
   const cron = isCronType(service.type);
   const staticSite = isStaticSiteType(service.type);
   const docker = isDockerBuild(service);
-  const showBuildCommand = !cron && !docker;
-  const showDockerfile = !cron && !staticSite && docker;
+  const showBuildCommand = !docker;
+  const showDockerfile = !staticSite && docker;
   const includedRows = service.buildFilter?.paths?.length ?? 0;
   const ignoredRows = service.buildFilter?.ignoredPaths?.length ?? 0;
 
@@ -1407,7 +1421,7 @@ export function SettingsSectionSkeleton({
           commandKind="image"
           showPreDeployCommand
           showCommand
-          showAutoDeploy={false}
+          showAutoDeploy={Boolean(service.buildSourceId)}
         />
       );
     case "runtime":

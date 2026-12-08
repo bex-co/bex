@@ -1,18 +1,18 @@
 # w22 · m849 — Cron job dashboard parity for Settings build fields, Build-Source deploys/Auto-Deploy, and `/cron/new` native-command creation
 
-**Worker:** worker22 **Goal:** repo-backed cron jobs expose editable Build Command (native) or Dockerfile Path and Docker Build Context Directory (Docker) in Settings → Build; Build-Source-linked cron jobs expose Auto-Deploy in Settings and Build-Source deploy controls on Deploys; and `/cron/new` creates native repo-backed cron jobs without a redundant `command` override. **Status:** todo
+**Worker:** worker22 **Goal:** repo-backed cron jobs expose editable Build Command (native) or Dockerfile Path and Docker Build Context Directory (Docker) in Settings → Build; Build-Source-linked cron jobs expose Auto-Deploy in Settings and Build-Source deploy controls on Deploys; and `/cron/new` creates native repo-backed cron jobs without a redundant `command` override. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Expose editable Build Command (native repo-backed) and Dockerfile Path + Docker Build Context Directory (Docker repo-backed) in cron Settings → Build | 1h30m | — |
-| [t002](t002.md) | Enable Auto-Deploy settings and a Build-Source deploy action on the cron Deploys page for Build-Source-linked cron jobs while keeping the cron header's single Trigger Run action | 2h30m | t001 |
-| [t003](t003.md) | Omit redundant `command` on native repo-backed cron job creation in `buildCreateServiceInput` (`/cron/new`) and add dashboard unit tests | 1h30m | — |
-| [t004](t004.md) | Render parity | 30m | t002, t003 |
-| [t005](t005.md) | Simplify | 20m | t004 |
-| [t006](t006.md) | Test coverage | 45m | t004, t005 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t001](done/t001.md) | Expose editable Build Command (native repo-backed) and Dockerfile Path + Docker Build Context Directory (Docker repo-backed) in cron Settings → Build — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Enable Auto-Deploy settings and a Build-Source deploy action on the cron Deploys page for Build-Source-linked cron jobs while keeping the cron header's single Trigger Run action — **DONE** | 2h30m | t001 |
+| [t003](done/t003.md) | Omit redundant `command` on native repo-backed cron job creation in `buildCreateServiceInput` (`/cron/new`) and add dashboard unit tests — **DONE** | 1h30m | — |
+| [t004](done/t004.md) | Render parity — **DONE** | 30m | t002, t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 45m | t004, t005 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, ~7h15m**.
 

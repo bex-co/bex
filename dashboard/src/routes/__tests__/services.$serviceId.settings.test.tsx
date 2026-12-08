@@ -338,12 +338,16 @@ vi.mock("@/features/services/hooks/use-cron-job", () => ({
 // BuildDeploySection (w5/m13, and w5/010 for git-sourced cron) is a client of
 // useRootDir/useAutoDeploy/useGitConnection — mock them so this page test stays
 // about section presence.
+const setBuildCommand = vi.fn(async () => true);
+const setDockerfilePath = vi.fn(async () => true);
+const setDockerContext = vi.fn(async () => true);
+const setAutoDeployTrigger = vi.fn(async () => true);
 vi.mock("@/features/services/hooks/use-root-dir", () => ({
   useRootDir: () => ({ setRootDir: vi.fn(async () => true), busy: false }),
 }));
 vi.mock("@/features/services/hooks/use-build-command", () => ({
   useBuildCommand: () => ({
-    setBuildCommand: vi.fn(async () => true),
+    setBuildCommand,
     busy: false,
   }),
 }));
@@ -355,13 +359,13 @@ vi.mock("@/features/services/hooks/use-start-command", () => ({
 }));
 vi.mock("@/features/services/hooks/use-dockerfile-path", () => ({
   useDockerfilePath: () => ({
-    setDockerfilePath: vi.fn(async () => true),
+    setDockerfilePath,
     busy: false,
   }),
 }));
 vi.mock("@/features/services/hooks/use-docker-context", () => ({
   useDockerContext: () => ({
-    setDockerContext: vi.fn(async () => true),
+    setDockerContext,
     busy: false,
   }),
 }));
@@ -374,6 +378,7 @@ vi.mock("@/features/services/hooks/use-pre-deploy-command", () => ({
 vi.mock("@/features/services/hooks/use-auto-deploy", () => ({
   useAutoDeploy: () => ({
     setAutoDeploy: vi.fn(async () => true),
+    setAutoDeployTrigger,
     busy: false,
   }),
 }));
@@ -480,6 +485,10 @@ beforeEach(() => {
   serverState.service = null;
   serverState.loading = false;
   serverState.error = undefined;
+  setBuildCommand.mockClear();
+  setDockerfilePath.mockClear();
+  setDockerContext.mockClear();
+  setAutoDeployTrigger.mockClear();
 });
 
 // w5/m124: the page, its navigation and its pending skeleton are drawn from one
@@ -574,6 +583,19 @@ describe("settings skeleton parity", () => {
       ],
     ],
     [
+      "cron_job",
+      "build-source",
+      [
+        "general",
+        "compute",
+        "source",
+        "deploy",
+        "notifications",
+        "deploy-hook",
+        ...END,
+      ],
+    ],
+    [
       "static_site",
       "repo",
       [
@@ -591,9 +613,11 @@ describe("settings skeleton parity", () => {
     "renders a %s from %s as its skeleton previews it",
     async (type, source, expected) => {
       const repo = source === "repo" ? "https://github.com/acme/app" : null;
+      const buildSourceId = source === "build-source" ? "bds-1" : null;
       const service = svc({
         type,
         repo,
+        buildSourceId,
         runtime: repo ? "node" : null,
         url:
           type === "web_service" || type === "static_site"
@@ -1239,8 +1263,9 @@ describe("ServiceSettingsPage", () => {
     );
   });
 
-  it("shows Build & Deploy (Auto-Deploy toggle) alongside the Deploy section for a git-sourced cron job", async () => {
-    serverState.service = svc({
+  it("exposes Dockerfile Path and Docker Build Context Directory in Build for a Docker repo-backed cron job (w22/m849)", async () => {
+    const user = userEvent.setup();
+    const service = svc({
       type: "cron_job",
       url: null,
       schedule: "*/15 * * * *",
@@ -1251,10 +1276,12 @@ describe("ServiceSettingsPage", () => {
       builder: "dockerfile",
       startCommand: "bin/cron",
       dockerfilePath: "docker/Dockerfile.cron",
+      dockerContext: "services/cron",
     });
+    serverState.service = service;
     renderSettings();
 
-    // Both the cron Deploy section (schedule/command) and Build & Deploy render.
+    // Both the cron Deploy section (schedule/command) and Build render.
     expect(
       await screen.findByText("Deploy", { selector: ":not(a)" }),
     ).toBeInTheDocument();
@@ -1267,11 +1294,178 @@ describe("ServiceSettingsPage", () => {
     expect(
       await within(sourceCard).findByText(/acme \/ reports/),
     ).toBeInTheDocument();
+    // Docker repo-backed cron exposes Dockerfile Path + Docker Build Context Directory,
+    // while keeping Pre-Deploy, Start/Docker Command, and Build Command hidden.
     expect(screen.queryByText("Docker Command")).not.toBeInTheDocument();
+    expect(screen.queryByText("Start Command")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pre-Deploy Command")).not.toBeInTheDocument();
+    expect(screen.queryByText("Build Command")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Dockerfile Path" }),
+    ).toHaveValue("docker/Dockerfile.cron");
+    expect(
+      screen.getByRole("textbox", { name: "Docker Build Context Directory" }),
+    ).toHaveValue("services/cron");
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit Dockerfile Path" }),
+    );
+    const dfInput = screen.getByRole("textbox", { name: "Dockerfile Path" });
+    await user.clear(dfInput);
+    await user.type(dfInput, "Dockerfile.prod");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Save changes",
+      }),
+    );
+    expect(setDockerfilePath).toHaveBeenCalledWith("app", "Dockerfile.prod");
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Edit Docker Build Context Directory",
+      }),
+    );
+    const ctxInput = screen.getByRole("textbox", {
+      name: "Docker Build Context Directory",
+    });
+    await user.clear(ctxInput);
+    await user.type(ctxInput, "apps/cron");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Save changes",
+      }),
+    );
+    expect(setDockerContext).toHaveBeenCalledWith("app", "apps/cron");
+
+    // Pending skeleton matches the ready Build fields for a Docker cron.
+    const { container } = render(<ServiceSettingsSkeleton service={service} />);
+    const buildRegion = container.querySelector('[data-skeleton-region="build"]');
+    expect(buildRegion).toHaveTextContent("Dockerfile Path");
+    expect(buildRegion).toHaveTextContent("Docker Build Context Directory");
+    expect(buildRegion).not.toHaveTextContent("Build Command");
+  });
+
+  it("exposes editable Build Command in Build for a native repo-backed cron job (w22/m849)", async () => {
+    const user = userEvent.setup();
+    const service = svc({
+      type: "cron_job",
+      url: null,
+      schedule: "*/15 * * * *",
+      command: "",
+      repo: "https://github.com/acme/reports",
+      branch: "main",
+      runtime: "node",
+      builder: "native",
+      buildCommand: "npm ci",
+      startCommand: "node cron.js",
+    });
+    serverState.service = service;
+    renderSettings();
+
+    const buildInput = await screen.findByRole("textbox", {
+      name: "Build Command",
+    });
+    expect(buildInput).toHaveValue("npm ci");
     expect(screen.queryByText("Dockerfile Path")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Docker Build Context Directory"),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText("Pre-Deploy Command")).not.toBeInTheDocument();
+    expect(screen.queryByText("Start Command")).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit build command" }),
+    );
+    await user.clear(buildInput);
+    await user.type(buildInput, "npm run build:cron");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Future scheduled runs will use the new build once it succeeds.",
+    );
+    expect(dialog).not.toHaveTextContent("old instances are replaced");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save changes" }),
+    );
+    expect(setBuildCommand).toHaveBeenCalledWith("app", "npm run build:cron");
+
+    const { container } = render(<ServiceSettingsSkeleton service={service} />);
+    const buildRegion = container.querySelector('[data-skeleton-region="build"]');
+    expect(buildRegion).toHaveTextContent("Build Command");
+    expect(buildRegion).not.toHaveTextContent("Dockerfile Path");
+  });
+
+  it("exposes editable On/Off Auto-Deploy in Deploy for a Build-Source-linked cron job without repo Build fields (w22/m849)", async () => {
+    const user = userEvent.setup();
+    linkedSourceState.source = {
+      id: "bds-cron",
+      name: "Shared Mono",
+      source: "https://github.com/acme/mono",
+      kind: "git",
+      nativeRuntime: "node",
+    };
+    const service = svc({
+      type: "cron_job",
+      url: null,
+      repo: null,
+      buildSourceId: "bds-cron",
+      autoDeploy: false,
+      autoDeployTrigger: "off",
+      schedule: "0 6 * * *",
+      command: "node nightly.js",
+    });
+    serverState.service = service;
+    renderSettings();
+
+    const hrefs = await sectionHrefs();
+    expect(hrefs).toEqual([
+      "#general",
+      "#compute",
+      "#source",
+      "#deploy",
+      "#notifications",
+      "#deploy-hook",
+      "#suspend",
+      "#danger-zone",
+    ]);
+    expect(document.getElementById("build")).toBeNull();
+    expect(screen.queryByText("Root Directory")).not.toBeInTheDocument();
+    expect(screen.queryByText("Build Command")).not.toBeInTheDocument();
+    expect(screen.queryByText("Build Filters")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pre-Deploy Command")).not.toBeInTheDocument();
+
+    const deploySection = within(document.getElementById("deploy")!);
+    expect(
+      deploySection.getByText(
+        "Automatically deploy this service whenever a new build of the linked Build Source succeeds.",
+      ),
+    ).toBeInTheDocument();
+    const select = deploySection.getByRole("combobox", { name: "Auto-Deploy" });
+    expect(select).toHaveTextContent("Off");
+
+    await user.click(
+      deploySection.getByRole("button", { name: "Edit Auto-Deploy" }),
+    );
+    await user.click(select);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["On", "Off"]);
+    await user.click(screen.getByRole("option", { name: "On" }));
+    await user.click(
+      deploySection.getByRole("button", { name: "Save changes" }),
+    );
+    expect(setAutoDeployTrigger).toHaveBeenCalledWith("app", "commit");
+
+    const { container } = render(<ServiceSettingsSkeleton service={service} />);
+    const deployRegion = container.querySelector(
+      '[data-skeleton-region="deploy"]',
+    );
+    expect(deployRegion).toHaveTextContent("Auto-Deploy");
+    expect(deployRegion).toHaveTextContent(
+      "Automatically deploy this service whenever a new build of the linked Build Source succeeds.",
+    );
   });
 
   it("hides command and Dockerfile controls for a git-sourced static site", async () => {

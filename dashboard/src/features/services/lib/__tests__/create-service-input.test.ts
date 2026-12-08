@@ -600,12 +600,122 @@ describe("command drafts on create (w8/m68)", () => {
     expect(input.buildCommand).toBe(cmd);
   });
 
-  it("keeps a native cron job's Command in both startCommand and command", () => {
+  it("keeps a native cron job's Command in startCommand and omits redundant command (w22/m849)", () => {
     const input = buildCreateServiceInput(
       form({ serviceType: "cron_job", schedule: SCHEDULE, command: cmd }),
     );
     expect(input.startCommand).toBe(cmd);
-    expect(input.command).toBe(cmd);
+    expect(input.command).toBeUndefined();
+  });
+
+  it("maps every cron source and runtime combination to the exact backend command fields (w22/m849)", () => {
+    const nativeRepo = buildCreateServiceInput(
+      form({
+        serviceType: "cron_job",
+        tab: "github",
+        runtime: "node",
+        schedule: SCHEDULE,
+        buildCommand: "npm ci",
+        command: "node job.js",
+      }),
+    );
+    expect(nativeRepo).toMatchObject({
+      type: "cron_job",
+      runtime: "node",
+      buildCommand: "npm ci",
+      startCommand: "node job.js",
+      command: undefined,
+      dockerCommand: undefined,
+    });
+
+    const dockerRepo = buildCreateServiceInput(
+      form({
+        serviceType: "cron_job",
+        tab: "github",
+        runtime: "docker",
+        schedule: SCHEDULE,
+        dockerfilePath: "docker/Dockerfile.cron",
+        dockerContext: "services/cron",
+        command: "./run.sh",
+      }),
+    );
+    expect(dockerRepo).toMatchObject({
+      type: "cron_job",
+      runtime: "docker",
+      buildCommand: undefined,
+      startCommand: "./run.sh",
+      command: "./run.sh",
+      dockerCommand: undefined,
+      dockerfilePath: "docker/Dockerfile.cron",
+      dockerContext: "services/cron",
+    });
+
+    const imageCron = buildCreateServiceInput(
+      form({
+        serviceType: "cron_job",
+        tab: "image",
+        image: "alpine:3.20",
+        schedule: SCHEDULE,
+        command: "echo tick",
+      }),
+    );
+    expect(imageCron).toMatchObject({
+      type: "cron_job",
+      runtime: "image",
+      startCommand: undefined,
+      command: "echo tick",
+      dockerCommand: undefined,
+    });
+
+    const nativeBsCron = buildCreateServiceInput(
+      form({
+        serviceType: "cron_job",
+        tab: "build-source",
+        schedule: SCHEDULE,
+        buildSourceId: "bds-native",
+        selectedBuildSource: {
+          id: "bds-native",
+          name: "Native",
+          kind: "git",
+          source: "https://github.com/acme/mono",
+          nativeRuntime: "node",
+          region: "oregon",
+        },
+        command: "node cron.js",
+      }),
+    );
+    expect(nativeBsCron).toMatchObject({
+      type: "cron_job",
+      buildSourceId: "bds-native",
+      startCommand: undefined,
+      command: "node cron.js",
+      dockerCommand: undefined,
+    });
+
+    const containerBsCron = buildCreateServiceInput(
+      form({
+        serviceType: "cron_job",
+        tab: "build-source",
+        schedule: SCHEDULE,
+        buildSourceId: "bds-docker",
+        selectedBuildSource: {
+          id: "bds-docker",
+          name: "Docker",
+          kind: "git",
+          source: "https://github.com/acme/mono",
+          nativeRuntime: null,
+          region: "oregon",
+        },
+        command: "/bin/run",
+      }),
+    );
+    expect(containerBsCron).toMatchObject({
+      type: "cron_job",
+      buildSourceId: "bds-docker",
+      startCommand: undefined,
+      command: undefined,
+      dockerCommand: "/bin/run",
+    });
   });
 
   it("keeps an image cron job's Command", () => {

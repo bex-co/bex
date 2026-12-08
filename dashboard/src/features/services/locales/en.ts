@@ -3012,6 +3012,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
   },
+  "services.buildDeployConfirmBodyCron": {
+    message:
+      "This starts a rebuild from the new directory. Future scheduled runs will use the new build once it succeeds.",
+    description:
+      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+  },
   "services.buildDeployConfirmBodyNeverLive": {
     message:
       "The service builds and deploys from the new directory. Nothing is serving yet — it goes live when a deploy succeeds.",
@@ -3293,6 +3299,12 @@ const enServices: Record<string, TranslationEntry> = {
       "This starts a rebuild with the new build command. Your site keeps serving its current published version until the new build publishes successfully.",
     description:
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
+  },
+  "services.buildCommandConfirmBodyCron": {
+    message:
+      "This starts a rebuild with the new build command. Future scheduled runs will use the new build once it succeeds.",
+    description:
+      "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
   "services.staticBuildConfirmBodyNeverLive": {
     message:
@@ -3582,6 +3594,11 @@ const enServices: Record<string, TranslationEntry> = {
     message: "After CI Checks Pass",
     description:
       "Auto-Deploy select option: redeploy a pushed commit once all its GitHub checks pass (Render's autoDeployTrigger 'checksPass', w1/m181)",
+  },
+  "services.autoDeployOn": {
+    message: "On",
+    description:
+      "Auto-Deploy select option for a Build-Source-linked service: deploy whenever a new build of the Build Source succeeds",
   },
   "services.autoDeployOff": {
     message: "Off",

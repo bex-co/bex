@@ -3054,6 +3054,12 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
   },
+  "services.buildDeployConfirmBodyCron": {
+    message:
+      "Dadurch startet ein Neu-Build aus dem neuen Verzeichnis. Künftige geplante Läufe verwenden den neuen Build, sobald er erfolgreich ist.",
+    description:
+      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+  },
   "services.buildDeployConfirmBodyNeverLive": {
     message:
       "Der Service wird aus dem neuen Verzeichnis gebaut und deployt. Noch wird nichts ausgeliefert — er geht live, sobald ein Deployment erfolgreich ist.",
@@ -3342,6 +3348,12 @@ const deServices: Record<string, TranslationEntry> = {
       "Dadurch startet ein Neu-Build mit dem neuen Build-Befehl. Deine Site liefert weiterhin ihre aktuell veröffentlichte Version aus, bis der neue Build erfolgreich veröffentlicht wurde.",
     description:
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
+  },
+  "services.buildCommandConfirmBodyCron": {
+    message:
+      "Dadurch startet ein Neu-Build mit dem neuen Build-Befehl. Künftige geplante Läufe verwenden den neuen Build, sobald er erfolgreich ist.",
+    description:
+      "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
   "services.staticBuildConfirmBodyNeverLive": {
     message:
@@ -3637,6 +3649,11 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Nach bestandenen CI-Prüfungen",
     description:
       "Auto-Deploy select option: redeploy a pushed commit once all its GitHub checks pass (Render's autoDeployTrigger 'checksPass', w1/m181)",
+  },
+  "services.autoDeployOn": {
+    message: "Ein",
+    description:
+      "Auto-Deploy select option for a Build-Source-linked service: deploy whenever a new build of the Build Source succeeds",
   },
   "services.autoDeployOff": {
     message: "Aus",

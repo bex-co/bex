@@ -52,6 +52,10 @@ export interface ManualDeployButtonProps {
   service: ServiceView;
   /** Whether any action is already in flight for this service. */
   pending: boolean;
+  /** Button variant; the Deploys page uses outline beside its controls. */
+  variant?: "default" | "outline";
+  /** Extra classes for the trigger button (e.g. touch-target sizing). */
+  className?: string;
 }
 
 /**
@@ -73,11 +77,15 @@ export interface ManualDeployButtonProps {
 export function ManualDeployButton({
   service,
   pending,
+  variant = "default",
+  className,
 }: ManualDeployButtonProps) {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
   const deployActions = useDeployActions(service.id);
-  const serverActions = useServerActions(service.id);
+  const cron = isCron(service);
+  // Cron jobs have no Restart item, so skip the serverActions query on them.
+  const serverActions = useServerActions(cron ? null : service.id);
   const actionConfirm = useBoundActionConfirm({ resourceId: service.id });
   const { deploying, trigger, restart } = useTriggerDeploy();
   const navigate = useNavigate();
@@ -98,7 +106,7 @@ export function ManualDeployButton({
   const buildSourceBacked = !!service.buildSourceId;
   const repoBacked = !buildSourceBacked && !!service.repo;
   // Render: a specific commit is "Not supported for cron jobs".
-  const canDeployCommit = repoBacked && !isCron(service);
+  const canDeployCommit = repoBacked && !cron;
   const sha = commitId.trim();
   const shaValid = COMMIT_SHA.test(sha);
   const shaError = sha !== "" && !shaValid;
@@ -230,7 +238,7 @@ export function ManualDeployButton({
               own disabled prop, not the button's, so it is set here and
               reaches the button through the slot. */}
           <DropdownMenuTrigger asChild disabled={busy || minutesSpent}>
-            <Button size="sm">
+            <Button variant={variant} size="sm" className={className}>
               {t("services.eventsManualDeploy")}
               <ChevronDown className="size-3.5" />
             </Button>
@@ -275,7 +283,7 @@ export function ManualDeployButton({
           )}
           {/* Render: restart is "Not supported for cron jobs" — there is
               no running instance to restart (w8/040). */}
-          {!isCron(service) && (
+          {!cron && (
             <>
               <DropdownMenuSeparator />
               <PermissionMenuItem

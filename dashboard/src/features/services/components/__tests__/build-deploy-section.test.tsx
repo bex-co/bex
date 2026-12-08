@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { BuildDeploySection } from "@/features/services/components/build-deploy-section";
+import {
+  AutoDeployFieldRow,
+  BuildDeploySection,
+} from "@/features/services/components/build-deploy-section";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
@@ -159,6 +162,78 @@ describe("BuildDeploySection", () => {
       expect(dialog).toHaveTextContent(want);
     },
   );
+
+  it.each([
+    [
+      "Root Directory",
+      "web",
+      "This starts a rebuild from the new directory. Future scheduled runs will use the new build once it succeeds.",
+    ],
+    [
+      "Build Command",
+      "make",
+      "This starts a rebuild with the new build command. Future scheduled runs will use the new build once it succeeds.",
+    ],
+  ] as const)(
+    "confirms a cron job's %s change without instance-drain wording (w22/m849)",
+    async (field, initial, want) => {
+      const user = userEvent.setup();
+      render(
+        <BuildDeploySection
+          serviceId="cron-1"
+          rootDir="web"
+          buildCommand="make"
+          autoDeploy={true}
+          preDeployCommand={null}
+          showPreDeployCommand={false}
+          showDeployCard={false}
+          showBuildCommand
+          cron
+          live
+        />,
+      );
+      await user.click(
+        screen.getByRole("button", {
+          name: new RegExp(`^Edit ${field}$`, "i"),
+        }),
+      );
+      await user.type(screen.getByDisplayValue(initial), "2");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent(want);
+      expect(dialog).not.toHaveTextContent("old instances are replaced");
+    },
+  );
+
+  it("renders AutoDeployFieldRow as On/Off with the Build-Source hint when buildSourceBacked (w22/m849)", async () => {
+    const user = userEvent.setup();
+    render(
+      <AutoDeployFieldRow
+        serviceId="cron-bds"
+        autoDeploy={false}
+        buildSourceBacked
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "Automatically deploy this service whenever a new build of the linked Build Source succeeds.",
+      ),
+    ).toBeInTheDocument();
+    const select = screen.getByRole("combobox", { name: "Auto-Deploy" });
+    expect(select).toBeDisabled();
+    expect(select).toHaveTextContent("Off");
+
+    await user.click(screen.getByRole("button", { name: "Edit Auto-Deploy" }));
+    await user.click(screen.getByRole("combobox", { name: "Auto-Deploy" }));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["On", "Off"]);
+    await user.click(screen.getByRole("option", { name: "On" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(setAutoDeployTrigger).toHaveBeenCalledWith("cron-bds", "commit");
+  });
 
   it.each([
     ["a Free service with no command", true, null, false],

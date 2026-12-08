@@ -529,9 +529,12 @@ export function buildCreateServiceInput(
     schedule: shape.isCronType ? set(form.schedule) : undefined,
     // A Docker/image Build Source cron sends its optional command override as
     // dockerCommand (Render's command rule refuses startCommand/command on
-    // container Build Sources).
+    // container Build Sources). A native repo-backed cron bakes its command
+    // into its image's Bash CMD via startCommand, so omitting command matches
+    // REST POST /v1/services (rest.go:715-718) and keeps Settings → Deploy
+    // clean instead of marking a redundant legacy override dirty (w22/m849).
     command:
-      shape.isCronType && !shape.isContainerBuildSource
+      shape.isCronType && !shape.isContainerBuildSource && !shape.isNativeBuild
         ? optionalCommand(form.command)
         : undefined,
     publishPath: shape.isStaticType ? set(form.publishPath) : undefined,

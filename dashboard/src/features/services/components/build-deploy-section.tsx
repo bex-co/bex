@@ -80,17 +80,22 @@ export interface BuildDeploySectionProps {
   freePlan?: boolean;
   /** False for cron/static services, which have no service start command here. */
   showStartCommand?: boolean;
-  /** False for cron/static services, whose Docker build settings live elsewhere. */
+  /** False for static services, which have no Dockerfile build settings. */
   showDockerfilePath?: boolean;
   /** spec.buildCommand; the shell command that produces build artifacts. */
   buildCommand?: string | null;
-  /** True for static_site — shows the Build Command editor (w7/m41). */
+  /** True for native builds (static sites and native-runtime services/crons). */
   showBuildCommand?: boolean;
   /**
    * True for static_site: a rebuild publishes a new revision prefix atomically
    * (ADR029) — no instances to drain or replace — so confirmations say so.
    */
   staticSite?: boolean;
+  /**
+   * True for cron_job: a rebuild updates future scheduled runs rather than
+   * draining long-running instances, so confirmations say so.
+   */
+  cron?: boolean;
   /**
    * Whether to render a separate "Deploy" card (Pre-Deploy, Start/Docker
    * Command, Auto-Deploy, Deploy Hook) after the "Build" card (Render's split,
@@ -133,6 +138,81 @@ function autoDeployHintKey(pushDeliveryMethod: string | null) {
   }
 }
 
+export interface AutoDeployFieldRowProps {
+  serviceId: string;
+  /** spec.autoDeploy — whether pushes or Build Source builds auto-deploy. */
+  autoDeploy: boolean;
+  /** Render's Auto-Deploy enum — off | commit | checksPass (w1/m181). */
+  autoDeployTrigger?: string | null;
+  /** Server-computed push deliverability for repo-backed services. */
+  pushDeliveryMethod?: string | null;
+  /**
+   * True for a service linked to a Build Source: auto-deploy follows builds of
+   * that source (On / Off, with no GitHub checksPass option; ADR097).
+   */
+  buildSourceBacked?: boolean;
+}
+
+/**
+ * Render's Auto-Deploy disabled-select-with-pencil row (w5/m53). Shared by
+ * repo-backed services (On Commit / After CI Checks Pass / Off) and
+ * Build-Source-linked services (On / Off).
+ */
+export function AutoDeployFieldRow({
+  serviceId,
+  autoDeploy,
+  autoDeployTrigger,
+  pushDeliveryMethod = null,
+  buildSourceBacked = false,
+}: AutoDeployFieldRowProps) {
+  const { t } = useTranslations();
+  const { denied: createDisabled, reason: createReason } =
+    useCapabilityGate("canCreate");
+  const { setAutoDeployTrigger, busy: autoDeployBusy } = useAutoDeploy();
+
+  const options = useMemo(
+    () =>
+      buildSourceBacked
+        ? [
+            { value: "commit", label: t("services.autoDeployOn") },
+            { value: "off", label: t("services.autoDeployOff") },
+          ]
+        : [
+            { value: "commit", label: t("services.autoDeployOnCommit") },
+            { value: "checksPass", label: t("services.autoDeployAfterChecks") },
+            { value: "off", label: t("services.autoDeployOff") },
+          ],
+    [buildSourceBacked, t],
+  );
+  const hint = buildSourceBacked
+    ? t("services.createBuildSourceAutoDeployHint")
+    : t(autoDeployHintKey(pushDeliveryMethod));
+  const value = buildSourceBacked
+    ? autoDeploy
+      ? "commit"
+      : "off"
+    : (autoDeployTrigger ?? (autoDeploy ? "commit" : "off"));
+
+  return (
+    <EditableFieldRow
+      label={t("services.autoDeployLabel")}
+      hint={hint}
+      value={value}
+      editLabel={t("services.autoDeployEdit")}
+      busy={autoDeployBusy}
+      options={options}
+      disabled={createDisabled}
+      disabledReason={createReason}
+      // Bound to the saved prop, never a local copy: a poll or another tab's
+      // save must reach an untouched row, its Edit baseline and Cancel (w4/281).
+      // The accepted mutation normalizes Service.autoDeploy into the cache.
+      onSave={(next) =>
+        setAutoDeployTrigger(serviceId, next as AutoDeployTrigger)
+      }
+    />
+  );
+}
+
 /**
  * The Settings tab's Build and Deploy cards (w5/m13). Ordinary services put
  * source in the unified ServiceSourceCard (every non-static type, cron
@@ -159,6 +239,7 @@ export function BuildDeploySection({
   buildCommand = null,
   showBuildCommand = false,
   staticSite = false,
+  cron = false,
   showDeployCard = true,
   live = true,
 }: BuildDeploySectionProps) {
@@ -171,35 +252,23 @@ export function BuildDeploySection({
   const { setBuildCommand, busy: buildCommandBusy } = useBuildCommand();
   const { setDockerfilePath, busy: dockerfilePathBusy } = useDockerfilePath();
   const { setDockerContext, busy: dockerContextBusy } = useDockerContext();
-  const { setAutoDeployTrigger, busy: autoDeployBusy } = useAutoDeploy();
-  const autoDeployHint = t(autoDeployHintKey(pushDeliveryMethod));
-  // A rebuild's confirmation. A static site publishes atomically, with no
-  // instances to replace; with nothing live yet, no version keeps serving
-  // (w4/548).
+  // A rebuild's confirmation. A static site publishes atomically, a cron job
+  // rebuilds for future runs, and with nothing live yet no version keeps
+  // serving (w4/548).
   const rebuildBody = (
-    keys: Record<"live" | "liveStatic" | "neverLive", TranslationKey>,
+    keys: Record<"live" | "liveStatic" | "cron" | "neverLive", TranslationKey>,
   ) =>
     t(
-      staticSite
-        ? live
-          ? keys.liveStatic
-          : "services.staticBuildConfirmBodyNeverLive"
-        : live
-          ? keys.live
-          : keys.neverLive,
+      cron
+        ? keys.cron
+        : staticSite
+          ? live
+            ? keys.liveStatic
+            : "services.staticBuildConfirmBodyNeverLive"
+          : live
+            ? keys.live
+            : keys.neverLive,
     );
-
-  // Render presents Auto-Deploy as a select, not a switch (w5/m53), with its
-  // three autoDeployTrigger choices: On Commit, After CI Checks Pass (w1/m181)
-  // and Off.
-  const autoDeployOptions = useMemo(
-    () => [
-      { value: "commit", label: t("services.autoDeployOnCommit") },
-      { value: "checksPass", label: t("services.autoDeployAfterChecks") },
-      { value: "off", label: t("services.autoDeployOff") },
-    ],
-    [t],
-  );
 
   // Mark a draft the server would refuse in its row, before Save and before the
   // rebuild confirmation (w21/045).
@@ -215,21 +284,11 @@ export function BuildDeploySection({
   // the Deploy card (web/static) or, for a cron_job with no Deploy card, folds
   // into the bottom of the Build card.
   const autoDeployRow = (
-    <EditableFieldRow
-      label={t("services.autoDeployLabel")}
-      hint={autoDeployHint}
-      value={autoDeployTrigger ?? (autoDeploy ? "commit" : "off")}
-      editLabel={t("services.autoDeployEdit")}
-      busy={autoDeployBusy}
-      options={autoDeployOptions}
-      disabled={createDisabled}
-      disabledReason={createReason}
-      // Bound to the saved prop, never a local copy: a poll or another tab's
-      // save must reach an untouched row, its Edit baseline and Cancel (w4/281).
-      // The accepted mutation normalizes Service.autoDeploy into the cache.
-      onSave={(value) =>
-        setAutoDeployTrigger(serviceId, value as AutoDeployTrigger)
-      }
+    <AutoDeployFieldRow
+      serviceId={serviceId}
+      autoDeploy={autoDeploy}
+      autoDeployTrigger={autoDeployTrigger}
+      pushDeliveryMethod={pushDeliveryMethod}
     />
   );
 
@@ -257,6 +316,7 @@ export function BuildDeploySection({
               body: rebuildBody({
                 live: "services.buildDeployConfirmBody",
                 liveStatic: "services.buildDeployConfirmBodyStatic",
+                cron: "services.buildDeployConfirmBodyCron",
                 neverLive: "services.buildDeployConfirmBodyNeverLive",
               }),
               emptyValue: t("services.buildDeployConfirmRoot"),
@@ -299,6 +359,7 @@ export function BuildDeploySection({
                 body: rebuildBody({
                   live: "services.buildCommandConfirmBody",
                   liveStatic: "services.buildCommandConfirmBodyStatic",
+                  cron: "services.buildCommandConfirmBodyCron",
                   neverLive: "services.buildCommandConfirmBodyNeverLive",
                 }),
                 emptyValue: t("services.buildCommandConfirmEmpty"),

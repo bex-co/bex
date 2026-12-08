@@ -2106,7 +2106,7 @@ describe("NewServicePage", () => {
       expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
     });
 
-    it("submits with type=cron_job, schedule, command but no publishPath", async () => {
+    it("submits with type=cron_job, schedule, startCommand (no redundant command or publishPath)", async () => {
       const user = userEvent.setup();
       const { router } = renderPage();
       await pickRepo(user);
@@ -2118,13 +2118,13 @@ describe("NewServicePage", () => {
         expect.objectContaining({
           type: "cron_job",
           schedule: "0 0 * * *",
-          command: "python job.py",
           runtime: "node",
           buildCommand: "npm install",
           startCommand: "python job.py",
         }),
       );
       const callArg = create.mock.calls[0][0] as Record<string, unknown>;
+      expect(callArg.command).toBeUndefined();
       expect(callArg.publishPath).toBeUndefined();
     });
 

@@ -2940,6 +2940,11 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
   },
+  "services.buildDeployConfirmBodyCron": {
+    message: "这将从新目录重新构建。新构建成功后，后续定时运行将使用该构建。",
+    description:
+      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+  },
   "services.buildDeployConfirmBodyNeverLive": {
     message:
       "服务会从新目录构建并部署。目前还没有任何版本在运行——部署成功后才会上线。",
@@ -3213,6 +3218,11 @@ const zhServices: Record<string, TranslationEntry> = {
       "这将使用新的构建命令重新构建。在新版本成功发布之前，站点会继续提供当前已发布的版本。",
     description:
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
+  },
+  "services.buildCommandConfirmBodyCron": {
+    message: "这将使用新的构建命令重新构建。新构建成功后，后续定时运行将使用该构建。",
+    description:
+      "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
   "services.staticBuildConfirmBodyNeverLive": {
     message:
@@ -3495,6 +3505,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "提交时",
     description:
       "Auto-Deploy select option: redeploy on every matching git push (Render's autoDeployTrigger 'commit', w5/m53)",
+  },
+  "services.autoDeployOn": {
+    message: "开启",
+    description:
+      "Auto-Deploy select option for a Build-Source-linked service: deploy whenever a new build of the Build Source succeeds",
   },
   "services.autoDeployOff": {
     message: "关闭",

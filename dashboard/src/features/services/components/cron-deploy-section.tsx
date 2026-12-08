@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   Card,
   CardHeader,
@@ -26,6 +27,8 @@ export interface CronDeploySectionProps {
   runtime: string | null;
   /** spec.startCommand: what a native cron runs when it has no override. */
   startCommand: string | null;
+  /** Auto-Deploy row for a Build-Source-linked cron job (which has no Build card). */
+  autoDeploy?: ReactNode;
 }
 
 /**
@@ -48,6 +51,7 @@ export function CronDeploySection({
   command,
   runtime,
   startCommand,
+  autoDeploy,
 }: CronDeploySectionProps) {
   const { t } = useTranslations();
   const { updateCronJob, setStartCommand, busy, staleId } = useCronJob();
@@ -155,6 +159,7 @@ export function CronDeploySection({
                 )
           }
         />
+        {autoDeploy}
       </CardContent>
     </Card>
   );

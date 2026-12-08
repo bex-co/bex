@@ -34,13 +34,15 @@ export function DeployHistorySkeleton() {
     : "/services";
   const { service } = useServer(serviceId, { poll: false });
   const spinDown = useCachedFreeSpinDown(serviceId);
+  const cron = Boolean(service && isCron(service));
   return (
     <DeploysListSkeleton
       notice={
         spinDown ? <FreeSpinDownNotice serviceId={serviceId} /> : undefined
       }
       commits={!service || Boolean(service.repo)}
-      manualBuild={Boolean(service && isCron(service) && service.repo)}
+      manualBuild={cron && Boolean(service?.repo)}
+      manualDeploy={cron && Boolean(service?.buildSourceId)}
       banner={
         autoDeployOff(service) ? (
           <AutoDeployOffBanner

@@ -3052,6 +3052,12 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
   },
+  "services.buildDeployConfirmBodyCron": {
+    message:
+      "Isso inicia um novo build a partir do novo diretório. As próximas execuções agendadas usarão o novo build assim que ele for concluído com sucesso.",
+    description:
+      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+  },
   "services.buildDeployConfirmBodyNeverLive": {
     message:
       "O serviço faz o build e o deploy a partir do novo diretório. Nada está sendo servido ainda — ele entra no ar quando um deploy for bem-sucedido.",
@@ -3335,6 +3341,12 @@ const ptServices: Record<string, TranslationEntry> = {
       "Isso inicia um novo build com o novo comando de build. Seu site continua servindo a versão publicada atual até o novo build ser publicado com sucesso.",
     description:
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
+  },
+  "services.buildCommandConfirmBodyCron": {
+    message:
+      "Isso inicia um novo build com o novo comando de build. As próximas execuções agendadas usarão o novo build assim que ele for concluído com sucesso.",
+    description:
+      "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
   "services.staticBuildConfirmBodyNeverLive": {
     message:
@@ -3626,6 +3638,11 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Após a aprovação nas verificações de CI",
     description:
       "Auto-Deploy select option: redeploy a pushed commit once all its GitHub checks pass (Render's autoDeployTrigger 'checksPass', w1/m181)",
+  },
+  "services.autoDeployOn": {
+    message: "Ativado",
+    description:
+      "Auto-Deploy select option for a Build-Source-linked service: deploy whenever a new build of the Build Source succeeds",
   },
   "services.autoDeployOff": {
     message: "Desativado",

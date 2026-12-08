@@ -3054,6 +3054,12 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Build & Deploy: a live static site's root-directory change confirm body (atomic publish, no instances; w4/548)",
   },
+  "services.buildDeployConfirmBodyCron": {
+    message:
+      "Esto inicia una recompilación desde el nuevo directorio. Las futuras ejecuciones programadas usarán el nuevo build cuando tenga éxito.",
+    description:
+      "Build & Deploy: a cron job's root-directory change confirm body (no long-running instances to drain)",
+  },
   "services.buildDeployConfirmBodyNeverLive": {
     message:
       "El servicio se compila y despliega desde el nuevo directorio. Aún no sirve nada: pasa a estar activo cuando un despliegue tenga éxito.",
@@ -3337,6 +3343,12 @@ const esServices: Record<string, TranslationEntry> = {
       "Esto inicia una recompilación con el nuevo comando de build. Tu sitio sigue sirviendo su versión publicada actual hasta que el nuevo build se publique correctamente.",
     description:
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
+  },
+  "services.buildCommandConfirmBodyCron": {
+    message:
+      "Esto inicia una recompilación con el nuevo comando de build. Las futuras ejecuciones programadas usarán el nuevo build cuando tenga éxito.",
+    description:
+      "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
   "services.staticBuildConfirmBodyNeverLive": {
     message:
@@ -3632,6 +3644,11 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Tras superar las comprobaciones de CI",
     description:
       "Auto-Deploy select option: redeploy a pushed commit once all its GitHub checks pass (Render's autoDeployTrigger 'checksPass', w1/m181)",
+  },
+  "services.autoDeployOn": {
+    message: "Activado",
+    description:
+      "Auto-Deploy select option for a Build-Source-linked service: deploy whenever a new build of the Build Source succeeds",
   },
   "services.autoDeployOff": {
     message: "Desactivado",

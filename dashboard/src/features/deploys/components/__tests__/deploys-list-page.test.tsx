@@ -17,6 +17,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { DeploysListPage } from "../deploys-list-page";
+import { DeployHistorySkeleton } from "../deploy-history-skeleton";
 import { DeploysListSkeleton } from "@/common/components/route-skeletons";
 import { hydrateAcrossBoundary, serverRendered } from "@/test/hydration";
 import { mockAllowedResourceActions } from "@/test/mocks/resource-actions";
@@ -47,8 +48,48 @@ const state: UseDeploysResult = {
 const statusCalls: string[][] = [];
 
 let deployActions: unknown = { status: "checking", refresh: vi.fn() };
+let serverActions: unknown = { status: "checking", refresh: vi.fn() };
 vi.mock("@/features/capabilities/hooks/use-resource-actions", () => ({
   useDeployActions: () => deployActions,
+  useServerActions: () => serverActions,
+}));
+const apolloQuery = vi.fn(async () => ({
+  data: {
+    deployActions: [
+      { action: "deploy", outcome: "allowed", reason: null, precondition: null },
+    ],
+  },
+}));
+vi.mock("@apollo/client/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@apollo/client/react")>()),
+  useApolloClient: () => ({ query: apolloQuery }),
+}));
+const buildSourceBuildsState: {
+  builds: Array<{
+    id: string;
+    buildSourceId: string;
+    status: string;
+    succeeded: boolean;
+    commitId: string | null;
+    commitUrl: string | null;
+    imageRef: string | null;
+    imageSha: string | null;
+    createdAt: string | null;
+  }>;
+  loading: boolean;
+  error: Error | undefined;
+  refetch: ReturnType<typeof vi.fn>;
+} = {
+  builds: [],
+  loading: false,
+  error: undefined,
+  refetch: vi.fn(),
+};
+vi.mock("@/features/services/hooks/use-build-sources", () => ({
+  useBuildSourceBuilds: () => buildSourceBuildsState,
+}));
+vi.mock("@/features/services/hooks/use-cached-service-type", () => ({
+  useCachedFreeSpinDown: () => false,
 }));
 vi.mock("@/features/workspaces/context/hooks", async () => {
   const { mockWorkspaceContext } = await import("@/test/mocks/workspace");
@@ -57,8 +98,10 @@ vi.mock("@/features/workspaces/context/hooks", async () => {
 // Manual Build's trigger (w3/m555): the deploy verb, answering the new
 // deploy's id.
 const triggerDeploy = vi.fn(
-  async (_serviceId: string, _opts?: { toastOnlyFailure?: boolean }) =>
-    "dep-new",
+  async (
+    _serviceId: string,
+    _opts?: { toastOnlyFailure?: boolean; buildId?: string },
+  ) => "dep-new",
 );
 vi.mock("@/features/services/hooks/use-trigger-deploy", () => ({
   useTriggerDeploy: () => ({
@@ -76,13 +119,24 @@ vi.mock("../../hooks/use-deploys", () => ({
 }));
 // The service read that turns each row's SHA into a commit link; the repo is
 // per-test state so both the linked and the plain-text shapes are covered.
-const serverState: { repo: string | null; type: string } = {
+const serverState: {
+  repo: string | null;
+  type: string;
+  buildSourceId: string | null;
+} = {
   repo: null,
   type: "web_service",
+  buildSourceId: null,
 };
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => ({
-    service: { repo: serverState.repo, type: serverState.type },
+    service: {
+      id: "web",
+      name: "web",
+      repo: serverState.repo,
+      type: serverState.type,
+      buildSourceId: serverState.buildSourceId,
+    },
     loading: false,
     error: undefined,
     refetch: vi.fn(),
@@ -184,7 +238,14 @@ beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   serverState.repo = "https://github.com/acme/web.git";
   serverState.type = "web_service";
+  serverState.buildSourceId = null;
   deployActions = { status: "checking", refresh: vi.fn() };
+  serverActions = { status: "checking", refresh: vi.fn() };
+  buildSourceBuildsState.builds = [];
+  buildSourceBuildsState.loading = false;
+  buildSourceBuildsState.error = undefined;
+  buildSourceBuildsState.refetch.mockClear();
+  apolloQuery.mockClear();
   triggerDeploy.mockClear();
   state.deploys = [];
   state.loading = false;
@@ -1234,5 +1295,171 @@ describe("DeploysListPage search and Manual Build", () => {
       ),
     ).toBeNull();
     ready.unmount();
+  });
+
+  // w22/m849: a Build-Source-linked cron job keeps Trigger Run alone in the
+  // header and deploys latest or a specific bld-… build from its Deploys page.
+  describe("Build-Source-linked cron job (w22/m849)", () => {
+    beforeEach(() => {
+      serverState.type = "cron_job";
+      serverState.repo = null;
+      serverState.buildSourceId = "bds-mono";
+      deployActions = mockAllowedResourceActions("web").useDeployActions();
+      state.deploys = [row()];
+    });
+
+    it("deploys the latest build from Manual Deploy without git-only or Restart items", async () => {
+      const user = userEvent.setup();
+      renderPage();
+
+      const button = await screen.findByRole("button", {
+        name: "Manual Deploy",
+      });
+      expect(screen.queryByRole("button", { name: "Manual Build" })).toBeNull();
+      await user.click(button);
+
+      expect(
+        screen.getByRole("menuitem", { name: "Deploy latest build" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitem", { name: "Deploy a specific build…" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Deploy a specific commit")).toBeNull();
+      expect(screen.queryByText("Clear build cache & deploy")).toBeNull();
+      expect(screen.queryByText("Restart service")).toBeNull();
+
+      await user.click(
+        screen.getByRole("menuitem", { name: "Deploy latest build" }),
+      );
+      await waitFor(() =>
+        expect(triggerDeploy).toHaveBeenCalledExactlyOnceWith("web"),
+      );
+      expect(await screen.findByText("deploy detail")).toBeInTheDocument();
+    });
+
+    it("deploys a specific succeeded bld-… build and opens the deploy detail", async () => {
+      buildSourceBuildsState.builds = [
+        {
+          id: "bld-failed1",
+          buildSourceId: "bds-mono",
+          status: "failed",
+          succeeded: false,
+          commitId: "1111111aaaa",
+          commitUrl: null,
+          imageRef: null,
+          imageSha: null,
+          createdAt: "2026-07-16T02:00:00Z",
+        },
+        {
+          id: "bld-good002",
+          buildSourceId: "bds-mono",
+          status: "succeeded",
+          succeeded: true,
+          commitId: "abcdef123456",
+          commitUrl: null,
+          imageRef: null,
+          imageSha: null,
+          createdAt: "2026-07-16T01:00:00Z",
+        },
+      ];
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(
+        await screen.findByRole("button", { name: "Manual Deploy" }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Deploy a specific build…" }),
+      );
+
+      await screen.findByRole("alertdialog");
+      expect(screen.getByRole("button", { name: /bld-failed1/ })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: /bld-good002/ }));
+      await user.click(screen.getByRole("button", { name: "Deploy build" }));
+
+      await waitFor(() =>
+        expect(triggerDeploy).toHaveBeenCalledExactlyOnceWith("web", {
+          buildId: "bld-good002",
+        }),
+      );
+      expect(await screen.findByText("deploy detail")).toBeInTheDocument();
+    });
+
+    it("disables Build-Source cron Manual Deploy when pipeline minutes are spent or deploy is denied", async () => {
+      deployActions = mockAllowedResourceActions("web", {
+        deploy: { outcome: "denied" },
+      }).useDeployActions();
+      const user = userEvent.setup();
+      const view = renderPage();
+
+      await user.click(
+        await screen.findByRole("button", { name: "Manual Deploy" }),
+      );
+      expect(
+        screen.getByRole("menuitem", { name: "Deploy latest build" }),
+      ).toHaveAttribute("aria-disabled", "true");
+      expect(
+        screen.getByRole("menuitem", { name: "Deploy a specific build…" }),
+      ).toHaveAttribute("aria-disabled", "true");
+      view.unmount();
+
+      vi.mocked(usePipelineMinutesExceeded).mockReturnValue(true);
+      try {
+        renderPage();
+        expect(
+          await screen.findByRole("button", { name: "Manual Deploy" }),
+        ).toBeDisabled();
+      } finally {
+        vi.mocked(usePipelineMinutesExceeded).mockReturnValue(false);
+      }
+    });
+
+    it("reserves Manual Deploy in DeploysListSkeleton and DeployHistorySkeleton with matching geometry", async () => {
+      const ready = renderPage();
+      const button = await screen.findByRole("button", {
+        name: "Manual Deploy",
+      });
+      const slot = button.closest("[data-deploys-action]")!;
+
+      const skeleton = render(<DeploysListSkeleton manualDeploy />);
+      const reserved = skeleton.container.querySelector(
+        "[data-deploys-action]",
+      )!;
+      expect(reserved).not.toBeNull();
+      expect(reserved.className).toBe(slot.className);
+      const box = reserved.querySelector(".invisible")!;
+      for (const name of ["h-8", "max-lg:h-11", "border"]) {
+        expect(box).toHaveClass(name);
+        expect(button).toHaveClass(name);
+      }
+      expect(box).toHaveTextContent("Manual Deploy");
+      skeleton.unmount();
+
+      // DeployHistorySkeleton wires manualDeploy for a Build-Source cron job.
+      const root = createRootRoute();
+      const route = createRoute({
+        getParentRoute: () => root,
+        path: "/services/$serviceId/deploys",
+        component: () => <DeployHistorySkeleton />,
+      });
+      const router = createRouter({
+        routeTree: root.addChildren([route]),
+        history: createMemoryHistory({
+          initialEntries: ["/services/web/deploys"],
+        }),
+        context: { client: {} as never, session: null },
+      });
+      const pending = render(<RouterProvider router={router} />);
+      await waitFor(() =>
+        expect(
+          pending.container.querySelector("[data-deploys-action]"),
+        ).not.toBeNull(),
+      );
+      expect(
+        pending.container.querySelector("[data-deploys-action]"),
+      ).toHaveTextContent("Manual Deploy");
+      pending.unmount();
+      ready.unmount();
+    });
   });
 });

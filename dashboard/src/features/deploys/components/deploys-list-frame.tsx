@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 import { cn } from "@/common/lib/utils/utils";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
@@ -195,27 +196,37 @@ export function DeploysTableFrame({ commits = true }: { commits?: boolean }) {
 }
 
 /** The whole list before the route's component mounts: the count slot, the
- *  search and status filter's boxes, a repo-backed cron job's Manual Build,
- *  and the table frame. */
+ *  search and status filter's boxes, a repo-backed cron job's Manual Build or
+ *  Build-Source-linked cron job's Manual Deploy, and the table frame. */
 export function DeploysListFrameSkeleton({
   commits,
   manualBuild = false,
+  manualDeploy = false,
 }: {
   commits?: boolean;
   manualBuild?: boolean;
+  manualDeploy?: boolean;
 }) {
   const { t } = useTranslations();
+  const actionLabel = manualBuild ? (
+    t("deploys.manualBuild")
+  ) : manualDeploy ? (
+    <>
+      {t("services.eventsManualDeploy")}
+      <ChevronDown className="size-3.5" />
+    </>
+  ) : null;
   return (
     <DeploysListFrame
       count={<DeploysCountSlot />}
       action={
-        manualBuild ? (
+        actionLabel ? (
           <ReservedButton
             variant="outline"
             size="sm"
             className={MANUAL_BUILD_BUTTON_CLASS}
           >
-            {t("deploys.manualBuild")}
+            {actionLabel}
           </ReservedButton>
         ) : undefined
       }
