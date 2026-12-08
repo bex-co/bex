@@ -162,7 +162,19 @@ func (s *Service) ActionCapabilities(ctx context.Context, gid string) ([]core.Ac
 	viewBase := keyGrant(s.CanDecisionOn(ctx, core.RelCanViewSensitive, workspace), core.KeyEnvGroupsValues)
 	view, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, viewBase, protected, admin)
 	update, _ := core.RestrictedDecision(core.VerbEnvironmentVariables, keyGrant(create, core.KeyEnvGroupsValuesSet), protected, admin)
-	remove, _ := core.RestrictedDecision("delete", keyGrant(create, core.KeyEnvGroupsManage), deleteProtected, admin)
+	deleteBase := keyGrant(create, core.KeyEnvGroupsManage)
+	if deleteBase.Outcome == core.DecisionAllowed && len(g.ServiceLinks) > 0 {
+		if grant, err := s.KeyGrant(ctx); err != nil {
+			deleteBase = core.Decision{Outcome: core.DecisionUnavailable, Reason: core.ReasonAuthzUnavailable}
+		} else if !grant.All {
+			if actions, err := s.deleteEnvGroupKeyActions(ctx, g, core.RelCanView); err != nil {
+				deleteBase = core.Decision{Outcome: core.DecisionUnavailable, Reason: core.ReasonAuthzUnavailable}
+			} else {
+				deleteBase = keyGrant(deleteBase, actions...)
+			}
+		}
+	}
+	remove, _ := core.RestrictedDecision("delete", deleteBase, deleteProtected, admin)
 	return []core.ActionDecision{
 		core.DecideAction(core.ActionViewEnvVars, view, ""),
 		core.DecideAction(core.ActionUpdateEnvVars, update, ""),

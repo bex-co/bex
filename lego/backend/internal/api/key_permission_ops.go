@@ -131,7 +131,14 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // always copies source secrets into the clone, so it statically requires
 // {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet},
 // and envgroups.Service.CloneEnvGroup additionally enforces core.KeyProjectsMove
-// when environmentId is set.
+// when environmentId is set. Environment-group delete (REST DELETE
+// /v1/env-groups/{id}, GQL Mutation.deleteEnvGroup, and MCP delete_env_group,
+// w34-routine/080) keeps core.KeyEnvGroupsManage here so deleting an unlinked
+// group works with env_groups: read_write alone; when the group has live linked
+// services or build sources, envgroups.Service.DeleteEnvGroup enforces
+// core.KeyServicesManage, core.KeyBuildSourcesManage, and (when any linked
+// service will roll out) core.KeyDeploysRun inside WithEnvGroupContentLock
+// ahead of deleting the group row.
 //
 // Composite resource creates (services, sandbox groups, Postgres, and Key Value,
 // w34-routine/061 and w36/m839) keep their primary manage action here so plain

@@ -1053,6 +1053,15 @@ func (s *Service) DeleteEnvGroup(ctx context.Context, gid string) error {
 				return err
 			}
 		}
+		// Scoped API-key cascade preflight (w34-routine/080): deleting an
+		// unlinked group needs only envgroups.manage, whereas detaching live
+		// linked services/build sources needs their manage grants (and
+		// deploys.run when any linked service will roll out). Re-checked under
+		// the content lock ahead of protected-environment checks and row
+		// deletion so a concurrent LinkService cannot slip in before delete.
+		if err := s.requireDeleteEnvGroupKeyGrants(ctx, fresh); err != nil {
+			return err
+		}
 		// Deleting a workspace-scoped group linked to a protected-environment
 		// service detaches and rolls that service, which requires an Admin
 		// just like UnlinkService (w31/161). Re-checked under the content lock
@@ -1087,6 +1096,86 @@ func (s *Service) DeleteEnvGroup(ctx context.Context, gid string) error {
 		return err
 	}
 	return s.deleteGroupValues(ctx, deleted.TenantID, gid)
+}
+
+// deleteEnvGroupKeyActions returns the scoped API-key actions required to
+// delete g (w34-routine/080): always envgroups.manage, plus services.manage for
+// live linked services, buildsources.manage for live linked build sources, and
+// deploys.run when any live linked service mounts g and will roll out on delete
+// (matching UnlinkService's w34-routine/078 gate). Already-deleted services
+// (ErrNotFound) are skipped by detach and need no extra grant.
+func (s *Service) deleteEnvGroupKeyActions(ctx context.Context, g store.EnvGroup, relation string) ([]core.KeyAction, error) {
+	needed := []core.KeyAction{core.KeyEnvGroupsManage}
+	if len(g.ServiceLinks) == 0 {
+		return needed, nil
+	}
+	var needServices, needBuildSources, needDeploys bool
+	if s.Client == nil {
+		for _, svc := range g.ServiceLinks {
+			if k, ok := id.KindOf(svc); ok && k == id.BuildSource {
+				needBuildSources = true
+			} else {
+				needServices = true
+			}
+		}
+	} else {
+		appCtx := core.WithBuildSources(core.WithWorkspace(ctx, g.TenantID))
+		for _, svc := range g.ServiceLinks {
+			a, err := s.GetApp(appCtx, relation, svc)
+			if errors.Is(err, core.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if core.IsBuildSource(a) {
+				needBuildSources = true
+				continue
+			}
+			needServices = true
+			if !a.Spec.Suspended && mountsGroup(a, g.ID) && gatedMode(a) != DeployModeNoDeploy {
+				needDeploys = true
+			}
+		}
+	}
+	if needServices {
+		needed = append(needed, core.KeyServicesManage)
+	}
+	if needBuildSources {
+		needed = append(needed, core.KeyBuildSourcesManage)
+	}
+	if needDeploys {
+		needed = append(needed, core.KeyDeploysRun)
+	}
+	return needed, nil
+}
+
+// requireDeleteEnvGroupKeyGrants enforces deleteEnvGroupKeyActions for scoped
+// API keys inside WithEnvGroupContentLock ahead of deleting the group row
+// (w34-routine/080). Non-API-key callers and All keys return immediately
+// without probing linked apps.
+func (s *Service) requireDeleteEnvGroupKeyGrants(ctx context.Context, g store.EnvGroup) error {
+	grant, err := s.KeyGrant(ctx)
+	if err != nil {
+		return err
+	}
+	if grant.All {
+		return nil
+	}
+	needed, err := s.deleteEnvGroupKeyActions(ctx, g, core.RelCanCreate)
+	if err != nil {
+		return err
+	}
+	var missing []core.KeyAction
+	for _, a := range needed {
+		if !grant.Allows(a) {
+			missing = append(missing, a)
+		}
+	}
+	if len(missing) > 0 {
+		return core.NewKeyPermissionDeniedError(missing)
+	}
+	return nil
 }
 
 // --- group contents (env vars) ------------------------------------------------
