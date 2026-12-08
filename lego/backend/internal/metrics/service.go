@@ -821,7 +821,11 @@ type QuantileSeries struct {
 func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]QuantileSeries, error) {
 	isLatency := q.Metric == MetricHTTPLatency
 	// Non-latency, or latency with at most one requested quantile: one pass, no
-	// added label — identical to calling Metrics directly.
+	// added label — identical to calling Metrics directly. The raw Quantiles
+	// list rides along so Metrics' checkQuantileRange (past authorization, as
+	// ever) refuses an out-of-range entry instead of normalizeQuantiles
+	// silently dropping it and answering the default percentile — the refusal
+	// REST's parse gives the same input.
 	quants := normalizeQuantiles(q.Quantiles)
 	if len(quants) > maxLatencyQuantiles {
 		return nil, fmt.Errorf("%w: at most %d latency percentiles per request", core.ErrBadRequest, maxLatencyQuantiles)
@@ -832,7 +836,6 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 			single = quants[0]
 		}
 		qq := q
-		qq.Quantiles = nil
 		qq.Quantile = single
 		series, err := s.Metrics(ctx, qq)
 		if err != nil {
@@ -856,7 +859,6 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 	var out []QuantileSeries
 	for _, quant := range quants {
 		qq := q
-		qq.Quantiles = nil
 		qq.Quantile = quant
 		series, err := s.Metrics(ctx, qq)
 		if err != nil {
