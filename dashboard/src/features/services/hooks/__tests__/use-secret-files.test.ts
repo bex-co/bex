@@ -162,12 +162,13 @@ describe("useRevealSecretFile", () => {
     );
   });
 
-  it("returns '' when the content is absent", async () => {
+  // As a variable's value (w1/255).
+  it("fails when the answer carries no content", async () => {
     mockClientQuery.mockResolvedValue({
       data: { service: { secretFile: null } },
     });
     const { result } = renderHook(() => useRevealSecretFile("web"));
-    expect(await result.current("cert.pem")).toBe("");
+    await expect(result.current("cert.pem")).rejects.toThrow();
   });
 });
 

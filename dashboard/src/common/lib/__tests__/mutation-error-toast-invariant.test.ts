@@ -57,8 +57,6 @@ const ALLOWED: Record<string, string> = {
     READ,
   'features/services/components/service-environment-editor.tsx: toast.error(t("services.envExportError"))':
     READ,
-  'features/services/components/service-environment-editor.tsx: toast.error(t(kind==="env"?"services.envRevealError":"services.secretFileRevealError"))':
-    READ,
   'features/services/hooks/use-cron-runs.ts: toast.error(t("services.cronRunsLoadError"))':
     READ,
   "features/services/hooks/use-disks.ts: toast.error(message)": SHARED_MESSAGE,

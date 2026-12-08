@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
   Dialog,
@@ -28,34 +28,30 @@ export function SecretFileContentDialog({
   disabled?: boolean;
   /** Where the file is available; omitted, the /etc/secrets sentence. */
   description?: string;
-  reveal?: () => Promise<string>;
+  /** Reads a saved file's contents; null when it could not. */
+  reveal?: () => Promise<string | null>;
   onOpenChange: (open: boolean) => void;
   onSave: (content: string, changed: boolean) => void;
 }) {
   const { t } = useTranslations();
-  const [value, setValue] = useState(content ?? "");
-  const [initial, setInitial] = useState(content ?? "");
-  const [loading, setLoading] = useState(content == null && Boolean(reveal));
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const [edited, setEdited] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  // The contents as staged or saved: the caller's once it holds them.
+  const initial = content ?? revealed;
+  const value = edited ?? initial ?? "";
+  const loading = initial == null && !error && Boolean(reveal);
 
+  // Once per opening: the caller's function is new on each of its renders, and
+  // a failed read is not asked again behind the message that says it failed.
+  const asked = useRef(false);
   useEffect(() => {
-    if (!open || content != null || !reveal) return;
-    let active = true;
-    void reveal()
-      .then((revealed) => {
-        if (!active) return;
-        setValue(revealed);
-        setInitial(revealed);
-      })
-      .catch(() => {
-        if (active) setError(true);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    if (!open || content != null || !reveal || asked.current) return;
+    asked.current = true;
+    void reveal().then(
+      (read) => (read == null ? setError(true) : setRevealed(read)),
+      () => setError(true),
+    );
   }, [content, open, reveal]);
 
   return (
@@ -83,7 +79,7 @@ export function SecretFileContentDialog({
           <Textarea
             value={value}
             disabled={disabled}
-            onChange={(event) => setValue(event.target.value)}
+            onChange={(event) => setEdited(event.target.value)}
             // Fixed sizing (Textarea defaults to content) keeps long files
             // scrolling inside the editor instead of growing the dialog.
             className="field-sizing-fixed h-64 font-mono text-sm"
@@ -105,7 +101,7 @@ export function SecretFileContentDialog({
             disabled={loading || error || disabled}
             onClick={() => {
               if (disabled) return;
-              onSave(value, value !== initial);
+              onSave(value, value !== (initial ?? ""));
               onOpenChange(false);
             }}
           >

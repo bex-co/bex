@@ -1253,6 +1253,10 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "内容",
     description: "Secret-files table column header (file body)",
   },
+  "services.secretFileLoadError": {
+    message: "无法加载此机密文件的内容。",
+    description: "Toast when one secret file's contents cannot be read outside its dialog",
+  },
   "services.secretFileRevealError": {
     message: "无法加载此机密文件的内容。请关闭对话框后重试。",
     description:
@@ -6626,6 +6630,14 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "{name} 已复制",
     description:
       "Toast after one env var value or secret file's contents is copied — distinct from the bulk envCopySuccess",
+  },
+  "services.envCopyOneError": {
+    message: "无法复制到剪贴板",
+    description: "Toast when the clipboard refuses one copied value",
+  },
+  "services.envGenerateOne": {
+    message: "生成 {name}",
+    description: "aria-label of one row's Generate button",
   },
   "services.envAddVariable": {
     message: "添加变量",

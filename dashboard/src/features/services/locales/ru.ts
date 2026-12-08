@@ -1302,6 +1302,10 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Содержимое",
     description: "Secret-files table column header (file body)",
   },
+  "services.secretFileLoadError": {
+    message: "Не удалось загрузить содержимое этого секретного файла.",
+    description: "Toast when one secret file's contents cannot be read outside its dialog",
+  },
   "services.secretFileRevealError": {
     message:
       "Не удалось загрузить содержимое этого секретного файла. Закройте диалог и попробуйте ещё раз.",
@@ -6915,6 +6919,14 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "{name} скопировано",
     description:
       "Toast after one env var value or secret file's contents is copied — distinct from the bulk envCopySuccess",
+  },
+  "services.envCopyOneError": {
+    message: "Не удалось скопировать в буфер обмена",
+    description: "Toast when the clipboard refuses one copied value",
+  },
+  "services.envGenerateOne": {
+    message: "Сгенерировать {name}",
+    description: "aria-label of one row's Generate button",
   },
   "services.envAddVariable": {
     message: "Добавить переменную",

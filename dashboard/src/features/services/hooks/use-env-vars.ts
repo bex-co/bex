@@ -10,6 +10,7 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { pageIdentity } from "@/features/services/lib/page-identity";
+import { revealedValue } from "@/features/services/lib/secret-store";
 import type { EnvVarKey } from "@/features/services/types";
 
 // bex-api's env-vars GraphQL is Render dashboard-shaped (docs/ADR006-bex-api.md#env-vars):
@@ -182,7 +183,7 @@ export function useRevealEnvVar(serviceId: string) {
         fetchPolicy: "network-only",
         errorPolicy: "none",
       });
-      return res.data?.service?.envVar?.value ?? "";
+      return revealedValue(res.data?.service?.envVar?.value);
     },
     [client, serviceId],
   );

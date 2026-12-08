@@ -11,3 +11,12 @@ export function classifySecretStoreError(error: unknown): RefusalKind | null {
   if (isAdminOnlyRefusal(error)) return "forbidden";
   return classifyRefusal(error, "SECRETS_UNAVAILABLE");
 }
+
+/**
+ * The plaintext a reveal read back. An answer that carries none is a failed
+ * read, never an empty value, which a row would show and copy as one (w1/255).
+ */
+export function revealedValue(value: string | null | undefined): string {
+  if (value == null) throw new Error("the read returned no value");
+  return value;
+}

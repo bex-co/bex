@@ -53,6 +53,7 @@ import {
   UNTIL_DISMISSED,
 } from "@/features/services/lib/change-toast";
 import type { EnvironmentPatchInput } from "@/features/services/lib/environment-draft";
+import { revealedValue } from "@/features/services/lib/secret-store";
 import type { OpenStarted } from "@/features/env-groups/hooks/use-open-started";
 import type { en } from "@/i18n";
 
@@ -636,7 +637,7 @@ export function useRevealEnvGroupVar(groupId: string) {
         fetchPolicy: "no-cache",
         errorPolicy: "none",
       });
-      return result.data?.envGroupVar?.value ?? "";
+      return revealedValue(result.data?.envGroupVar?.value);
     },
     [client, groupId],
   );
@@ -743,7 +744,7 @@ export function useRevealEnvGroupSecretFile(groupId: string) {
         fetchPolicy: "no-cache",
         errorPolicy: "none",
       });
-      return result.data?.envGroupSecretFile?.content ?? "";
+      return revealedValue(result.data?.envGroupSecretFile?.content);
     },
     [client, groupId],
   );

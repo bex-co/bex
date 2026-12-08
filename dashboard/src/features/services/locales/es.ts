@@ -1300,6 +1300,10 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Contenido",
     description: "Secret-files table column header (file body)",
   },
+  "services.secretFileLoadError": {
+    message: "No se pudo cargar el contenido de este archivo secreto.",
+    description: "Toast when one secret file's contents cannot be read outside its dialog",
+  },
   "services.secretFileRevealError": {
     message:
       "No se pudo cargar el contenido de este archivo secreto. Cierra el diálogo e inténtalo de nuevo.",
@@ -6915,6 +6919,14 @@ const esServices: Record<string, TranslationEntry> = {
     message: "{name} copiado",
     description:
       "Toast after one env var value or secret file's contents is copied — distinct from the bulk envCopySuccess",
+  },
+  "services.envCopyOneError": {
+    message: "No se pudo copiar al portapapeles",
+    description: "Toast when the clipboard refuses one copied value",
+  },
+  "services.envGenerateOne": {
+    message: "Generar {name}",
+    description: "aria-label of one row's Generate button",
   },
   "services.envAddVariable": {
     message: "Añadir variable",

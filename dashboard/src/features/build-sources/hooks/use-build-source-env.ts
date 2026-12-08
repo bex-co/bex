@@ -4,6 +4,7 @@ import {
   BuildSourceEnvVarValueDocument,
   BuildSourceSecretFileContentDocument,
 } from "@/graphql/definitions";
+import { revealedValue } from "@/features/services/lib/secret-store";
 
 /**
  * Fetches a single build-time env var's value on demand ("Show secret") via
@@ -20,7 +21,7 @@ export function useRevealBuildSourceEnvVar(buildSourceId: string) {
         fetchPolicy: "network-only",
         errorPolicy: "none",
       });
-      return res.data?.buildSource?.envVar?.value ?? "";
+      return revealedValue(res.data?.buildSource?.envVar?.value);
     },
     [client, buildSourceId],
   );
@@ -40,7 +41,7 @@ export function useRevealBuildSourceSecretFile(buildSourceId: string) {
         fetchPolicy: "network-only",
         errorPolicy: "none",
       });
-      return res.data?.buildSource?.secretFile?.content ?? "";
+      return revealedValue(res.data?.buildSource?.secretFile?.content);
     },
     [client, buildSourceId],
   );

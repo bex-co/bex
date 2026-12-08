@@ -429,7 +429,9 @@ describe("EnvGroupDetailPage", () => {
     expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
   });
 
-  it("stages a server-generated value and sends one group patch", async () => {
+  // As Render's group editor, the browser fills the row, so it can be copied
+  // before the save (w1/255).
+  it("fills a generated secret's row and sends it in one group patch", async () => {
     detailState.group = group();
     const user = userEvent.setup();
     renderDetail();
@@ -442,6 +444,10 @@ describe("EnvGroupDetailPage", () => {
       await screen.findByRole("menuitem", { name: "Generated secret" }),
     );
     expect(screen.getByDisplayValue("NEW_SECRET")).toBeInTheDocument();
+    const generated = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Value for NEW_SECRET",
+    }).value;
+    expect(atob(generated)).toHaveLength(32);
     expect(savePatch).not.toHaveBeenCalled();
     await user.click(
       screen.getByRole("button", { name: "Environment save options" }),
@@ -453,7 +459,7 @@ describe("EnvGroupDetailPage", () => {
     expect(savePatch).toHaveBeenCalledTimes(1);
     expect(savePatch).toHaveBeenCalledWith(
       {
-        envVars: [{ key: "NEW_SECRET", generateValue: true }],
+        envVars: [{ key: "NEW_SECRET", value: generated }],
         secretFiles: [],
       },
       "deploy",

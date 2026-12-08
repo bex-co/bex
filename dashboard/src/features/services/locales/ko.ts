@@ -1280,6 +1280,10 @@ const koServices: Record<string, TranslationEntry> = {
     message: "내용",
     description: "Secret-files table column header (file body)",
   },
+  "services.secretFileLoadError": {
+    message: "이 시크릿 파일의 내용을 불러오지 못했습니다.",
+    description: "Toast when one secret file's contents cannot be read outside its dialog",
+  },
   "services.secretFileRevealError": {
     message:
       "이 시크릿 파일의 내용을 불러오지 못했습니다. 대화 상자를 닫고 다시 시도하세요.",
@@ -6768,6 +6772,14 @@ const koServices: Record<string, TranslationEntry> = {
     message: "{name} 복사됨",
     description:
       "Toast after one env var value or secret file's contents is copied — distinct from the bulk envCopySuccess",
+  },
+  "services.envCopyOneError": {
+    message: "클립보드에 복사하지 못했습니다",
+    description: "Toast when the clipboard refuses one copied value",
+  },
+  "services.envGenerateOne": {
+    message: "{name} 생성",
+    description: "aria-label of one row's Generate button",
   },
   "services.envAddVariable": {
     message: "변수 추가",

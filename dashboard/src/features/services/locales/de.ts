@@ -1299,6 +1299,10 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Inhalt",
     description: "Secret-files table column header (file body)",
   },
+  "services.secretFileLoadError": {
+    message: "Der Inhalt dieser Secret-Datei konnte nicht geladen werden.",
+    description: "Toast when one secret file's contents cannot be read outside its dialog",
+  },
   "services.secretFileRevealError": {
     message:
       "Der Inhalt dieser Secret-Datei konnte nicht geladen werden. Schließe den Dialog und versuche es erneut.",
@@ -6894,6 +6898,14 @@ const deServices: Record<string, TranslationEntry> = {
     message: "{name} kopiert",
     description:
       "Toast after one env var value or secret file's contents is copied — distinct from the bulk envCopySuccess",
+  },
+  "services.envCopyOneError": {
+    message: "Kopieren in die Zwischenablage fehlgeschlagen",
+    description: "Toast when the clipboard refuses one copied value",
+  },
+  "services.envGenerateOne": {
+    message: "{name} generieren",
+    description: "aria-label of one row's Generate button",
   },
   "services.envAddVariable": {
     message: "Variable hinzufügen",

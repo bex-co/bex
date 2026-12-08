@@ -10,6 +10,7 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { pageIdentity } from "@/features/services/lib/page-identity";
+import { revealedValue } from "@/features/services/lib/secret-store";
 import type { SecretFileName } from "@/features/services/types";
 
 // bex-api's secret-files GraphQL mirrors the env-vars shape (docs/ADR006-bex-api.md):
@@ -171,7 +172,7 @@ export function useRevealSecretFile(serviceId: string) {
         fetchPolicy: "network-only",
         errorPolicy: "none",
       });
-      return res.data?.service?.secretFile?.content ?? "";
+      return revealedValue(res.data?.service?.secretFile?.content);
     },
     [client, serviceId],
   );

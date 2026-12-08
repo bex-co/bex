@@ -78,8 +78,6 @@ export interface EnvDraftRow {
   key: string;
   value: string | null;
   valueChanged: boolean;
-  /** Server-side generation intent; the literal value remains absent. */
-  generateValue?: boolean;
   /**
    * The service's Blueprint declares this variable with a value. The row is
    * edited like any other, as on Render, and says that the next Blueprint
@@ -125,15 +123,10 @@ export function isNewDraftRow(row: EnvDraftRow | SecretFileDraftRow): boolean {
  * outright where it strikes any other through with Restore (w4/776).
  */
 export function isEmptyNewRow(row: EnvDraftRow | SecretFileDraftRow): boolean {
-  const [name, value, generated] =
-    "originalKey" in row
-      ? [row.key, row.value, row.generateValue === true]
-      : [row.name, row.content, false];
+  const [name, value] =
+    "originalKey" in row ? [row.key, row.value] : [row.name, row.content];
   return (
-    isNewDraftRow(row) &&
-    name.trim() === "" &&
-    (value ?? "").trim() === "" &&
-    !generated
+    isNewDraftRow(row) && name.trim() === "" && (value ?? "").trim() === ""
   );
 }
 
@@ -208,15 +201,17 @@ export function reidentifyDraft(
 }
 
 /**
- * The draft Edit opens. A saved value starts unloaded (`null`), unless the read
- * view already shows it (`revealed`): Render's form keeps a value its Show
- * loaded when the card turns to Edit (w1/207).
+ * The draft Edit opens. A saved value or file's contents start unloaded
+ * (`null`), unless the read view already shows them (`revealed`,
+ * `revealedFile`): Render's form keeps what its Show loaded when the card turns
+ * to Edit (w1/207, w1/255).
  */
 export function createEnvironmentDraft(
   envKeys: readonly string[],
   fileNames: readonly string[],
   blueprintManagedKeys: ReadonlySet<string> = new Set(),
   revealed: (key: string) => string | null = () => null,
+  revealedFile: (name: string) => string | null = () => null,
 ): EnvironmentDraft {
   return {
     envVars: envKeys.map((key) => ({
@@ -225,7 +220,6 @@ export function createEnvironmentDraft(
       key,
       value: revealed(key),
       valueChanged: false,
-      generateValue: false,
       blueprintManaged: blueprintManagedKeys.has(key),
       deleted: false,
     })),
@@ -233,7 +227,7 @@ export function createEnvironmentDraft(
       id: `file:${name}`,
       originalName: name,
       name,
-      content: null,
+      content: revealedFile(name),
       contentChanged: false,
       deleted: false,
     })),
@@ -254,6 +248,20 @@ export function withLoadedValue(
     ...draft,
     envVars: draft.envVars.map((row) =>
       row.id === rowID && row.value == null ? { ...row, value } : row,
+    ),
+  };
+}
+
+/** The same for a saved secret file's contents (w1/255). */
+export function withLoadedContent(
+  draft: EnvironmentDraft,
+  rowID: string,
+  content: string,
+): EnvironmentDraft {
+  return {
+    ...draft,
+    secretFiles: draft.secretFiles.map((row) =>
+      row.id === rowID && row.content == null ? { ...row, content } : row,
     ),
   };
 }
@@ -290,7 +298,6 @@ interface RowLens<R> {
   name: (row: R) => string;
   value: (row: R) => string | null;
   changed: (row: R) => boolean;
-  generated: (row: R) => boolean;
 }
 
 const ENV_LENS: RowLens<EnvDraftRow> = {
@@ -298,7 +305,6 @@ const ENV_LENS: RowLens<EnvDraftRow> = {
   name: (row) => row.key,
   value: (row) => row.value,
   changed: (row) => row.valueChanged,
-  generated: (row) => row.generateValue === true,
 };
 
 const FILE_LENS: RowLens<SecretFileDraftRow> = {
@@ -306,7 +312,6 @@ const FILE_LENS: RowLens<SecretFileDraftRow> = {
   name: (row) => row.name,
   value: (row) => row.content,
   changed: (row) => row.contentChanged,
-  generated: () => false,
 };
 
 /**
@@ -350,11 +355,7 @@ function validateRows<
     const problem = nameError(lens.name(row).trim());
     if (problem) errors[row.id] = problem;
     else if (repeats.has(row)) errors[row.id] = "duplicate";
-    if (
-      lens.original(row) == null &&
-      lens.value(row) == null &&
-      !lens.generated(row)
-    ) {
+    if (lens.original(row) == null && lens.value(row) == null) {
       errors[row.id] = missingValue;
     }
   }
@@ -557,7 +558,6 @@ interface RowPatch {
   name: string;
   from?: string;
   value?: string;
-  generateValue?: boolean;
   delete?: boolean;
 }
 
@@ -580,25 +580,19 @@ function patchRows<R extends { deleted: boolean }>(
       continue;
     }
     const name = lens.name(row).trim();
-    const generateValue = lens.generated(row);
 
     // Keep an existing value opaque, moving it server-side only on rename.
-    if (original && !lens.changed(row) && !generateValue) {
+    if (original && !lens.changed(row)) {
       if (name !== original) moves.push({ name, from: original });
       continue;
     }
 
-    // New values, replacements, and generated values all write the same
-    // shape. Replacing a renamed row must remove its old name first.
+    // New values and replacements write the same shape. Replacing a renamed
+    // row must remove its old name first.
     if (original && name !== original) {
       removals.push({ name: original, delete: true });
     }
-    writes.push({
-      name,
-      ...(generateValue
-        ? { generateValue: true }
-        : { value: lens.value(row) ?? "" }),
-    });
+    writes.push({ name, value: lens.value(row) ?? "" });
   }
   // A direct write replaces whatever its name holds, so removing that same
   // name first is redundant — and the API refuses a write after an explicit
@@ -618,11 +612,10 @@ export function environmentDraftPatch(
 ): EnvironmentPatchInput {
   return {
     envVars: patchRows(draft.envVars, ENV_LENS).map(
-      ({ name, from, value, generateValue, delete: deleted }) => ({
+      ({ name, from, value, delete: deleted }) => ({
         key: name,
         ...(from !== undefined && { fromKey: from }),
         ...(value !== undefined && { value }),
-        ...(generateValue !== undefined && { generateValue }),
         ...(deleted !== undefined && { delete: deleted }),
       }),
     ),

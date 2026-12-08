@@ -918,6 +918,18 @@ describe("sensitive value reveal", () => {
     );
   });
 
+  // A row shows and copies what comes back (w1/255).
+  it("fails a reveal whose answer carries nothing", async () => {
+    mockClientQuery.mockResolvedValue({
+      data: { envGroupVar: null, envGroupSecretFile: null },
+    });
+    const value = renderHook(() => useRevealEnvGroupVar("eg1"));
+    const file = renderHook(() => useRevealEnvGroupSecretFile("eg1"));
+
+    await expect(value.result.current("TOKEN")).rejects.toThrow();
+    await expect(file.result.current("cert.pem")).rejects.toThrow();
+  });
+
   it("reveals one secret-file body on demand", async () => {
     mockClientQuery.mockResolvedValue({
       data: { envGroupSecretFile: { content: "pem" } },

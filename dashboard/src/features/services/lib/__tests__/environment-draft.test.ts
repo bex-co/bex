@@ -107,32 +107,14 @@ describe("environment draft", () => {
       ],
     },
     {
-      description: "regenerates under the same key without sending its value",
-      changes: { value: "revealed", generateValue: true },
-      expected: [{ key: "BEFORE", generateValue: true }],
-    },
-    {
-      description: "deletes the old key before renaming with generation",
-      changes: { key: "AFTER", value: "replacement", generateValue: true },
-      expected: [
-        { key: "BEFORE", delete: true },
-        { key: "AFTER", generateValue: true },
-      ],
-    },
-    {
       description: "deletes the original key despite later draft edits",
-      changes: { key: "AFTER", generateValue: true, deleted: true },
+      changes: { key: "AFTER", valueChanged: true, deleted: true },
       expected: [{ key: "BEFORE", delete: true }],
     },
     {
       description: "omits a new row deleted before saving",
       changes: { originalKey: null, deleted: true },
       expected: [],
-    },
-    {
-      description: "creates a generated row without sending its value",
-      changes: { originalKey: null, value: "ignored", generateValue: true },
-      expected: [{ key: "BEFORE", generateValue: true }],
     },
     {
       description: "treats an empty original key as a new row",
@@ -202,17 +184,6 @@ describe("environment draft", () => {
   // draft names it once, so the save is one write — the API refuses a write
   // after an explicit delete of its name, which stranded every such draft.
   it.each([
-    {
-      kind: "generated secret",
-      replace: (draft: EnvironmentDraft) => {
-        addVar(draft, "QA_A118_RENAMED", "");
-        Object.assign(draft.envVars.at(-1)!, {
-          value: null,
-          generateValue: true,
-        });
-      },
-      envVars: [{ key: "QA_A118_RENAMED", generateValue: true }],
-    },
     {
       kind: "literal",
       replace: (draft: EnvironmentDraft) =>
@@ -522,11 +493,6 @@ describe("isEmptyNewRow", () => {
     [
       "a new variable with only a value",
       { ...newVar, key: "", value: "x" },
-      false,
-    ],
-    [
-      "a new variable whose value the server generates",
-      { ...newVar, key: "", value: "", generateValue: true },
       false,
     ],
     [

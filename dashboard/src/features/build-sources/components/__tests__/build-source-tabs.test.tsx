@@ -43,6 +43,7 @@ const envSaveMock = vi.hoisted(() =>
 );
 const envGroupLinkMock = vi.hoisted(() => vi.fn(async () => true));
 const revealEnvMock = vi.hoisted(() => vi.fn(async () => "secret-val"));
+const revealFileMock = vi.hoisted(() => vi.fn(async () => "file-content"));
 const downloadTextFile = vi.hoisted(() => vi.fn());
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastWarning = vi.hoisted(() => vi.fn());
@@ -247,7 +248,7 @@ vi.mock("@/features/services/hooks/use-environment-draft-save", () => ({
 }));
 vi.mock("@/features/build-sources/hooks/use-build-source-env", () => ({
   useRevealBuildSourceEnvVar: () => revealEnvMock,
-  useRevealBuildSourceSecretFile: () => vi.fn(async () => "file-content"),
+  useRevealBuildSourceSecretFile: () => revealFileMock,
 }));
 vi.mock(
   "@/features/env-groups/hooks/use-env-groups",
@@ -668,6 +669,24 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     await user.click(screen.getByRole("button", { name: "Reveal API_TOKEN" }));
     await waitFor(() => expect(value).toHaveValue("secret-val"));
     expect(revealEnvMock).toHaveBeenCalledExactlyOnceWith("API_TOKEN");
+  });
+
+  // w1/255: Copy and a saved file's name load through the same reveals.
+  it("copies a value and loads a file through the build source's reveals", async () => {
+    revealEnvMock.mockClear();
+    revealFileMock.mockClear();
+    const user = userEvent.setup();
+    renderTab(<BuildSourceEnvironmentTab />);
+    await user.click(await screen.findByRole("button", { name: /^Edit$/i }));
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(screen.getByRole("button", { name: "Copy API_TOKEN" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret-val"));
+    expect(revealEnvMock).toHaveBeenCalledExactlyOnceWith("API_TOKEN");
+
+    await user.click(screen.getByRole("textbox", { name: "File name" }));
+    await waitFor(() =>
+      expect(revealFileMock).toHaveBeenCalledExactlyOnceWith("cert.pem"),
+    );
   });
 
   // A build source's builds get no OIDC token (ADR116 D12), so its tab

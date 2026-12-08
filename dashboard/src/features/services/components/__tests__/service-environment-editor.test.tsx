@@ -3302,3 +3302,286 @@ describe("ServiceEnvironmentEditor saved values in Edit (w1/207)", () => {
     expect(value("BETA")).toHaveValue("typed-beta!");
   });
 });
+
+// Render's edit row (`H` in its `evcommon` chunk): Copy beside any value it
+// shows or hides, Generate beside an empty one.
+describe("ServiceEnvironmentEditor row controls in Edit (w1/255)", () => {
+  const value = (name: string) =>
+    screen.getByRole("textbox", { name: `Value for ${name}` });
+  const control = (name: string) => screen.queryByRole("button", { name });
+
+  async function edit() {
+    const user = userEvent.setup();
+    const view = renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    // userEvent's own clipboard, spied on after setup installs it.
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    return { user, writeText, ...view };
+  }
+
+  /** A reveal the test answers when it chooses. */
+  function heldReveal(mock: typeof revealEnv) {
+    const held = {} as {
+      resolve: (value: string) => void;
+      reject: (err: Error) => void;
+    };
+    mock.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve, reject) =>
+          Object.assign(held, { resolve, reject }),
+        ),
+    );
+    return held;
+  }
+
+  it("copies a saved value through one reveal of that row, and leaves it masked", async () => {
+    const { user, writeText } = await edit();
+    expect(control("Copy ALPHA")).toBeEnabled();
+    expect(control("Copy BETA")).toBeEnabled();
+    expect(revealEnv).not.toHaveBeenCalled();
+
+    await user.click(control("Copy ALPHA")!);
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("ALPHA copied"),
+    );
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("ALPHA-value");
+    expect(revealEnv).toHaveBeenCalledExactlyOnceWith("ALPHA");
+    expect(value("ALPHA")).toHaveValue("");
+    expect(value("ALPHA")).toHaveAttribute("readonly");
+    expect(control("Reveal ALPHA")).toBeEnabled();
+
+    // Loaded now: neither a second copy nor Reveal asks again.
+    await user.click(control("Copy ALPHA")!);
+    await user.click(control("Reveal ALPHA")!);
+    expect(value("ALPHA")).toHaveValue("ALPHA-value");
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(revealEnv).toHaveBeenCalledTimes(1);
+  });
+
+  it("copies once the load the key's focus started arrives", async () => {
+    const held = heldReveal(revealEnv);
+    const { user, writeText } = await edit();
+    await user.click(screen.getAllByRole("textbox", { name: "Key" })[0]);
+    await user.click(control("Copy ALPHA")!);
+    expect(writeText).not.toHaveBeenCalled();
+
+    await act(async () => held.resolve("late"));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("late");
+    expect(revealEnv).toHaveBeenCalledTimes(1);
+  });
+
+  it("copies nothing when the load is refused or fails", async () => {
+    revealEnv.mockRejectedValueOnce(
+      codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED"),
+    );
+    const { user, writeText } = await edit();
+    await user.click(control("Copy ALPHA")!);
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "This action is limited to admins.",
+      ),
+    );
+
+    revealEnv.mockRejectedValueOnce(new Error("store unavailable"));
+    await user.click(control("Copy ALPHA")!);
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith("Couldn't load the value."),
+    );
+    expect(writeText).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("copies nothing once the edit that asked has ended", async () => {
+    const held = heldReveal(revealEnv);
+    const { user, writeText } = await edit();
+    await user.click(control("Copy ALPHA")!);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await act(async () => held.resolve("late"));
+    expect(writeText).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("says so when the clipboard refuses a copy", async () => {
+    const { user, writeText } = await edit();
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    await user.click(control("Copy ALPHA")!);
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith("Couldn't copy to clipboard"),
+    );
+  });
+
+  it("offers an empty new row Generate, and a typed one Copy and Hide", async () => {
+    const { user, writeText } = await edit();
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    const field = screen.getByRole("textbox", { name: "Value" });
+    expect(control("Generate")).toBeEnabled();
+    expect(control("Copy")).toBeNull();
+    expect(control("Hide")).toBeNull();
+    expect(control("Reveal")).toBeNull();
+
+    await user.type(field, "typed");
+    expect(control("Generate")).toBeNull();
+    await user.click(control("Copy")!);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("typed");
+    expect(toastSuccess).toHaveBeenCalledWith("Copied!");
+
+    await user.click(control("Hide")!);
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("readonly");
+    expect(field).toHaveAttribute("placeholder", "••••••••••••");
+    // Hidden or shown, Copy takes what was typed.
+    await user.click(control("Copy")!);
+    expect(writeText).toHaveBeenLastCalledWith("typed");
+    await user.click(control("Reveal")!);
+    expect(field).toHaveValue("typed");
+
+    // Emptied, it offers Generate again.
+    await user.clear(field);
+    expect(control("Generate")).toBeEnabled();
+    expect(revealEnv).not.toHaveBeenCalled();
+  });
+
+  it("generates into the row asked, shown, and saves what it shows", async () => {
+    const { user } = await edit();
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    const keys = screen.getAllByRole("textbox", { name: "Key" });
+    await user.type(keys[keys.length - 1], "SECRET");
+    await user.click(control("Generate SECRET")!);
+
+    const generated = (value("SECRET") as HTMLTextAreaElement).value;
+    expect(atob(generated)).toHaveLength(32);
+    expect(value("SECRET")).not.toHaveAttribute("readonly");
+    expect(control("Hide SECRET")).toBeEnabled();
+    expect(control("Copy SECRET")).toBeEnabled();
+    expect(value("ALPHA")).toHaveValue("");
+
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    expect(save.mock.calls[0][1].envVars).toEqual([
+      { key: "SECRET", value: generated },
+    ]);
+  });
+
+  it("offers Generate for a saved value that is cleared", async () => {
+    const { user } = await edit();
+    await loadSavedValue(user, value("ALPHA"));
+    await user.clear(value("ALPHA"));
+    expect(control("Copy ALPHA")).toBeNull();
+    expect(control("Hide ALPHA")).toBeNull();
+    await user.click(control("Generate ALPHA")!);
+    expect(value("ALPHA")).not.toHaveValue("");
+  });
+
+  it("keeps a saved value's Copy from a member who may not read it", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ canViewSensitive: false }),
+    );
+    const { user, writeText } = await edit();
+    expect(control("Copy ALPHA")).toBeDisabled();
+    expect(control("Reveal ALPHA")).toBeDisabled();
+
+    // What they type is theirs to copy and hide.
+    await user.type(value("ALPHA"), "mine");
+    await user.click(control("Copy ALPHA")!);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("mine");
+    await user.click(control("Hide ALPHA")!);
+    expect(value("ALPHA")).toHaveValue("");
+    expect(revealEnv).not.toHaveBeenCalled();
+  });
+
+  const fileName = () => screen.getByRole("textbox", { name: "File name" });
+
+  it("loads a saved file's contents once, on focusing its name", async () => {
+    sessionStorage.clear();
+    const { user } = await edit();
+    expect(revealFile).not.toHaveBeenCalled();
+    await user.click(fileName());
+    await waitFor(() =>
+      expect(revealFile).toHaveBeenCalledExactlyOnceWith("token.txt"),
+    );
+    // No dialog opens, and neither another focus nor opening it asks again.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.tab();
+    await user.click(fileName());
+    await user.click(
+      screen.getByRole("button", { name: "View contents of token.txt" }),
+    );
+    expect(
+      within(screen.getByRole("dialog")).getByRole("textbox", {
+        name: "Contents",
+      }),
+    ).toHaveValue("file-value");
+    expect(revealFile).toHaveBeenCalledTimes(1);
+    expect(revealEnv).not.toHaveBeenCalled();
+    // Loaded to be shown, not changed: nothing to save or to keep.
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Save and deploy" }),
+    ).toBeDisabled();
+    expect(
+      sessionStorage.getItem("bex:reauth-draft:env:web") ?? "",
+    ).not.toContain("file-value");
+  });
+
+  it("opens the contents on the load the name's focus started", async () => {
+    const held = heldReveal(revealFile);
+    const { user } = await edit();
+    await user.click(fileName());
+    await user.click(
+      screen.getByRole("button", { name: "View contents of token.txt" }),
+    );
+    await act(async () => held.resolve("held-contents"));
+
+    expect(
+      within(screen.getByRole("dialog")).getByRole("textbox", {
+        name: "Contents",
+      }),
+    ).toHaveValue("held-contents");
+    expect(revealFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a failed load of a file, and asks once from its dialog", async () => {
+    revealFile.mockRejectedValue(new Error("store unavailable"));
+    const { user } = await edit();
+    await user.click(fileName());
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Couldn't load this secret file's contents.",
+      ),
+    );
+    expect(revealFile).toHaveBeenCalledTimes(1);
+
+    await user.click(
+      screen.getByRole("button", { name: "View contents of token.txt" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Couldn't load this secret file's contents.",
+    );
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeDisabled();
+    expect(revealFile).toHaveBeenCalledTimes(2);
+    expect(toastError).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads nothing for a new file's name", async () => {
+    fileNames = [];
+    const { user } = await edit();
+    await user.click(screen.getByRole("button", { name: "Add secret file" }));
+    await user.click(fileName());
+    expect(revealFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps a file the read view shows, with no second reveal", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await user.click(
+      await screen.findByRole("button", { name: "Reveal token.txt" }),
+    );
+    expect(await screen.findByText("file-value")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(fileName());
+    expect(revealFile).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1285,6 +1285,10 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "内容",
     description: "Secret-files table column header (file body)",
   },
+  "services.secretFileLoadError": {
+    message: "このシークレットファイルの内容を読み込めませんでした。",
+    description: "Toast when one secret file's contents cannot be read outside its dialog",
+  },
   "services.secretFileRevealError": {
     message:
       "このシークレットファイルの内容を読み込めませんでした。ダイアログを閉じて、もう一度お試しください。",
@@ -6805,6 +6809,14 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "{name} をコピーしました",
     description:
       "Toast after one env var value or secret file's contents is copied — distinct from the bulk envCopySuccess",
+  },
+  "services.envCopyOneError": {
+    message: "クリップボードにコピーできませんでした",
+    description: "Toast when the clipboard refuses one copied value",
+  },
+  "services.envGenerateOne": {
+    message: "{name} を生成",
+    description: "aria-label of one row's Generate button",
   },
   "services.envAddVariable": {
     message: "変数を追加",

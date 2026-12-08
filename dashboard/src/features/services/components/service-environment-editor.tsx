@@ -27,7 +27,7 @@ import {
 import { cn } from "@/common/lib/utils/utils";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { SectionErrorNotice } from "@/features/services/components/section-error-notice";
-import { Button } from "@/common/components/ui/button";
+import { Button, buttonVariants } from "@/common/components/ui/button";
 import {
   Card,
   CardAction,
@@ -77,6 +77,7 @@ import {
   REPRESENTATIVE_ENV_ROWS,
 } from "@/features/services/lib/env-lists";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
 import {
   hasGraphQLErrorCode,
   mutationErrorMessage,
@@ -117,6 +118,7 @@ import {
   MASKED_VALUE,
   reidentifyDraft,
   validateEnvironmentDraft,
+  withLoadedContent,
   withLoadedValue,
   withoutLoadedValues,
   type EnvDraftRow,
@@ -451,7 +453,6 @@ export interface EnvironmentEditorProps {
    */
   retryRollout?: (choice: Exclude<SaveChoice, "only">) => Promise<boolean>;
   saving: boolean;
-  generateOnServer?: boolean;
   /** Override section copy when the editor is hosted outside a service (w4/067). */
   copy?: EnvironmentEditorCopy;
   /**
@@ -529,7 +530,6 @@ export function EnvironmentEditor({
   save,
   retryRollout,
   saving,
-  generateOnServer = false,
   copy,
   headingLevel = "h2",
   saveTarget,
@@ -615,7 +615,7 @@ export function EnvironmentEditor({
         : t(
             kind === "env"
               ? "services.envRevealError"
-              : "services.secretFileRevealError",
+              : "services.secretFileLoadError",
           ),
     );
   const reveals = useSensitiveReveals(
@@ -649,11 +649,21 @@ export function EnvironmentEditor({
     ) : undefined;
   const mainBlocked = mainChoice ? minutesReason(mainChoice.id) : undefined;
   const [exporting, setExporting] = useState(false);
-  // The saved values Edit is loading, each `<session>:<row id>`: the ref
-  // starts a row's one load (Render's `z` skips a row loading or loaded), the
-  // state draws its spinner (w1/207).
-  const valueLoads = useRef(new Set<string>());
-  const [loadingValues, setLoadingValues] = useState<readonly string[]>([]);
+  // The saved values and file contents Edit is loading, each
+  // `<session>:<row id>`: a row has one load at a time, which everything that
+  // asks for it shares (Render's `z` skips a row loading or loaded, w1/207),
+  // and the state draws its spinner.
+  const rowLoads = useRef(new Map<string, Promise<string | null>>());
+  const [loadingRows, setLoadingRows] = useState<readonly string[]>([]);
+  const loadKey = (rowID: string) => `${editor.session}:${rowID}`;
+  // The edit still on screen: none once the editor is gone.
+  const liveSession = useRef<number | null>(null);
+  useEffect(() => {
+    liveSession.current = editor.session;
+    return () => {
+      liveSession.current = null;
+    };
+  }, [editor.session]);
 
   // Each list's rows as its card shows them, a staged delete and a new row
   // included: Render's compact lists count the same (w1/178).
@@ -799,6 +809,7 @@ export function EnvironmentEditor({
       secretFileNames.map((entry) => entry.name),
       blueprintManagedKeys,
       (key) => shownValue("env", key),
+      (name) => shownValue("file", name),
     );
     // Captured with the names snapshot, in the same click: the draft's base is
     // the state the user saw when they chose Edit, never a later poll (w4/m161).
@@ -837,33 +848,69 @@ export function EnvironmentEditor({
     );
   }
 
-  // Loads a saved row's value into the draft, where it can be changed, as
-  // Render's editor loads it on Show and on focusing the row's key or masked
-  // value (w1/207). One audited reveal per row and edit: none for a row
-  // loading or loaded, and the edit must still be the one that asked.
-  function loadValue(row: EnvDraftRow) {
-    const key = row.originalKey;
-    if (sensitiveDenied || key == null || row.value != null) return;
+  // Loads what a saved row holds into the draft, where it can be changed. One
+  // audited reveal per row and edit: none for a row loading or loaded. It
+  // answers null, and leaves the draft alone, when the read failed or the edit
+  // that asked has ended.
+  function loadRow(
+    rowID: string,
+    reveal: () => Promise<string>,
+    put: typeof withLoadedValue,
+    onError?: (err: unknown) => void,
+  ): Promise<string | null> {
     const { session } = editor;
-    const load = `${session}:${row.id}`;
-    if (valueLoads.current.has(load)) return;
-    valueLoads.current.add(load);
-    setLoadingValues((loads) => [...loads, load]);
-    revealEnv(key)
-      .then((value) =>
+    const load = loadKey(rowID);
+    const pending = rowLoads.current.get(load);
+    if (pending) return pending;
+    const started = reveal()
+      .then((value) => {
+        if (liveSession.current !== session) return null;
         setEditor((state) =>
           state.session === session
             ? editDraft(state, (current) =>
-                current ? withLoadedValue(current, row.id, value) : current,
+                current ? put(current, rowID, value) : current,
               )
             : state,
-        ),
-      )
-      .catch((err: unknown) => revealFailed("env", err))
+        );
+        return value;
+      })
+      .catch((err: unknown) => {
+        onError?.(err);
+        return null;
+      })
       .finally(() => {
-        valueLoads.current.delete(load);
-        setLoadingValues((loads) => loads.filter((other) => other !== load));
+        rowLoads.current.delete(load);
+        setLoadingRows((loads) => loads.filter((other) => other !== load));
       });
+    rowLoads.current.set(load, started);
+    setLoadingRows((loads) => [...loads, load]);
+    return started;
+  }
+
+  // A variable's value, as Render's editor loads it on Show, on Copy and on
+  // focusing the row's key or masked value (w1/207, w1/255).
+  function loadValue(row: EnvDraftRow): Promise<string | null> {
+    const key = row.originalKey;
+    if (row.value != null) return Promise.resolve(row.value);
+    if (sensitiveDenied || key == null) return Promise.resolve(null);
+    return loadRow(
+      row.id,
+      () => revealEnv(key),
+      withLoadedValue,
+      (err) => revealFailed("env", err),
+    );
+  }
+
+  // A secret file's contents, which Render's editor loads on focusing its name
+  // as well as on opening them (w1/255).
+  function loadContent(
+    row: SecretFileDraftRow,
+    onError?: (err: unknown) => void,
+  ): Promise<string | null> {
+    const name = row.originalName;
+    if (row.content != null) return Promise.resolve(row.content);
+    if (sensitiveDenied || name == null) return Promise.resolve(null);
+    return loadRow(row.id, () => revealFile(name), withLoadedContent, onError);
   }
 
   // `entering`: called in the same click as beginEdit, before the draft it
@@ -871,7 +918,7 @@ export function EnvironmentEditor({
   function addVariable(generated = false, entering = false) {
     if ((!draft && !entering) || createDenied) return;
     const id = `new-env:${nextID.current++}`;
-    const value = generated && !generateOnServer ? generateEnvValue() : "";
+    const value = generated ? generateEnvValue() : "";
     setDraft((current) => {
       if (!current) return current;
       // Trimmed, as validation and the save patch compare keys: a padded
@@ -890,7 +937,6 @@ export function EnvironmentEditor({
             key,
             value,
             valueChanged: true,
-            generateValue: generated && generateOnServer,
             deleted: false,
           },
         ],
@@ -1159,22 +1205,14 @@ export function EnvironmentEditor({
     (row) => row.id === contentRowID,
   );
 
-  async function copyFresh(kind: "env" | "file", name: string) {
-    if (sensitiveDenied) return;
+  // A fresh read for the read view's Copy, null when it could not.
+  async function readFresh(kind: RevealKind, name: string) {
+    if (sensitiveDenied) return null;
     try {
-      const value = await (kind === "env" ? revealEnv(name) : revealFile(name));
-      await navigator.clipboard.writeText(value);
-      // Named after the one value that moved — the bulk envCopySuccess toast
-      // belongs to exportEnvironment's full dotenv export only (w6/044).
-      toast.success(t("services.envCopyOneSuccess", { name }));
-    } catch {
-      toast.error(
-        t(
-          kind === "env"
-            ? "services.envRevealError"
-            : "services.secretFileRevealError",
-        ),
-      );
+      return await (kind === "env" ? revealEnv(name) : revealFile(name));
+    } catch (err) {
+      revealFailed(kind, err);
+      return null;
     }
   }
 
@@ -1355,9 +1393,7 @@ export function EnvironmentEditor({
                 externalUrlScope={externalUrlScope}
                 revealDisabled={sensitiveDenied}
                 revealReason={sensitiveReason}
-                loadingValue={loadingValues.includes(
-                  `${editor.session}:${row.id}`,
-                )}
+                loadingValue={loadingRows.includes(loadKey(row.id))}
                 onLoadValue={() => loadValue(row)}
                 onChange={(update) => updateRow("envVars", row.id, update)}
                 onPasteEntries={(entries) => pasteVariables(row.id, entries)}
@@ -1375,7 +1411,7 @@ export function EnvironmentEditor({
                 onToggle={() => {
                   if (!sensitiveDenied) reveals.toggle("env", key);
                 }}
-                onCopy={() => copyFresh("env", key)}
+                onRead={() => readFresh("env", key)}
               />
             ))}
       </EnvironmentSection>
@@ -1501,6 +1537,10 @@ export function EnvironmentEditor({
                 error={validation.files[row.id]}
                 disabled={createDenied}
                 permissionDescriptionID={writeReasonID}
+                loadingContent={loadingRows.includes(loadKey(row.id))}
+                onLoadContent={() =>
+                  void loadContent(row, (err) => revealFailed("file", err))
+                }
                 onChange={(update) => updateRow("secretFiles", row.id, update)}
                 onPasteEntries={(entries) => pasteFiles(row.id, entries)}
                 onContent={() => {
@@ -1521,7 +1561,7 @@ export function EnvironmentEditor({
                 onToggle={() => {
                   if (!sensitiveDenied) reveals.toggle("file", name);
                 }}
-                onCopy={() => copyFresh("file", name)}
+                onRead={() => readFresh("file", name)}
               />
             ))}
       </EnvironmentSection>
@@ -1668,7 +1708,7 @@ export function EnvironmentEditor({
           disabled={createDenied}
           reveal={
             contentRow.originalName && !sensitiveDenied && !createDenied
-              ? () => revealFile(contentRow.originalName as string)
+              ? () => loadContent(contentRow)
               : undefined
           }
           onOpenChange={(open) => {
@@ -1867,6 +1907,24 @@ function EnvironmentSection({
 }
 
 /**
+ * Copies one value, naming it in the toast when its row has a name: the bulk
+ * envCopySuccess belongs to the Export menu's full dotenv copy (w6/044). Null,
+ * a read that was refused or failed, copies nothing.
+ */
+function useCopyValue(name: string) {
+  const { t } = useTranslations();
+  const { copy } = useCopyToClipboard({
+    successText: name
+      ? t("services.envCopyOneSuccess", { name })
+      : t("common.copied"),
+    errorText: t("services.envCopyOneError"),
+  });
+  return (value: string | null) => {
+    if (value != null) void copy(value);
+  };
+}
+
+/**
  * The badge + explanation on a variable the service's Blueprint declares with
  * a value: it can be changed here, and the next Blueprint sync writes the
  * file's value back (w4/m741). Rendered on the row in read mode and in the
@@ -1895,7 +1953,7 @@ function SensitiveViewItem({
   revealReason,
   blueprintNote = false,
   onToggle,
-  onCopy,
+  onRead,
 }: {
   name: string;
   value: string | undefined;
@@ -1905,9 +1963,11 @@ function SensitiveViewItem({
   /** Say the next Blueprint sync writes the file's value back (w4/m741). */
   blueprintNote?: boolean;
   onToggle: () => void;
-  onCopy: () => Promise<void>;
+  /** Reads the value afresh to copy it; null when it could not. */
+  onRead: () => Promise<string | null>;
 }) {
   const { t } = useTranslations();
+  const copy = useCopyValue(name);
   const visible = value !== undefined;
   return (
     <div className={ENV_ROW_CLASS}>
@@ -1992,7 +2052,7 @@ function SensitiveViewItem({
             variant="ghost"
             disabled={loading || revealDisabled}
             aria-label={t("services.envCopyOne", { name })}
-            onClick={() => void onCopy()}
+            onClick={() => void onRead().then(copy)}
           >
             <Copy />
           </Button>
@@ -2066,8 +2126,11 @@ function EnvDraftItem({
   revealReason?: string;
   /** This row's saved value is being loaded. */
   loadingValue: boolean;
-  /** Load this row's saved value into the draft, once (w1/207). */
-  onLoadValue: () => void;
+  /**
+   * This row's value, a saved one loaded into the draft once (w1/207); null
+   * when it may not or could not be read.
+   */
+  onLoadValue: () => Promise<string | null>;
   onChange: (update: Partial<EnvDraftRow>) => void;
   /** A .env pasted into the Key field, which replaces this row. */
   onPasteEntries: (entries: DotenvEntry[]) => void;
@@ -2078,19 +2141,38 @@ function EnvDraftItem({
   // yet: the rule renders as neutral helper text until the user types or
   // leaves the field, as a secret file's name does (w6/057, w4/543).
   const [touched, setTouched] = useState(false);
-  // Render's value field (`H` in its `evcommon` chunk, w1/207): a saved value
-  // starts masked, unless the read view showed it; Show, or a click or focus
-  // on the mask, shows it, loading it first. Focusing the key loads it and
-  // leaves it masked. Hide masks it again and keeps it in the draft. Until it
-  // is loaded and shown the field cannot be typed in.
+  // Render's value field (`H` in its `evcommon` chunk, w1/207, w1/255): a
+  // saved value starts masked, unless the read view showed it; Show, or a
+  // click or focus on the mask, shows it, loading it first. Focusing the key
+  // loads it and leaves it masked. Hide masks a value again, a new row's too,
+  // and keeps it in the draft. Until it is loaded and shown the field cannot
+  // be typed in. An empty value offers Generate; any other has Copy.
   const saved = !isNewDraftRow(row);
   const [shown, setShown] = useState(!saved || row.value != null);
-  const masked = saved && !revealDisabled && !(shown && row.value != null);
-  const offersReveal = masked || revealDisabled;
+  // A member who may not read values reads only what they typed.
+  const unreadable = revealDisabled && saved && !row.valueChanged;
+  const empty = row.value === "";
+  const masked = !unreadable && !empty && !(shown && row.value != null);
+  const offersReveal = masked || unreadable;
   const show = () => {
     setShown(true);
-    onLoadValue();
+    void onLoadValue();
   };
+  const copy = useCopyValue(row.key.trim());
+  // A value the row holds is written in the click itself; a saved one is
+  // loaded first and stays masked (w1/255).
+  const copyValue = () => {
+    if (row.value != null) copy(row.value);
+    else void onLoadValue().then(copy);
+  };
+  const generateFace = (
+    <>
+      <Sparkles />
+      <span className="sr-only @2xl/page:not-sr-only">
+        {t("services.envGenerate")}
+      </span>
+    </>
+  );
   // The value rules (only whitespace, a NUL, an entry over the process limit,
   // a PORT the operator will not serve on) mark the value, not the key
   // (w21/047).
@@ -2179,8 +2261,9 @@ function EnvDraftItem({
             value={masked ? "" : (row.value ?? "")}
             disabled={disabled}
             readOnly={masked}
-            onFocus={masked ? show : undefined}
-            onClick={masked ? show : undefined}
+            // An empty field too, so what is typed into it stays shown.
+            onFocus={show}
+            onClick={show}
             aria-describedby={
               valueRule
                 ? valueErrorId
@@ -2190,11 +2273,7 @@ function EnvDraftItem({
             }
             aria-invalid={valueRule ? true : undefined}
             onChange={(event) =>
-              onChange({
-                value: event.target.value,
-                valueChanged: true,
-                generateValue: false,
-              })
+              onChange({ value: event.target.value, valueChanged: true })
             }
             // Its 20 px line keeps AutoTextarea's desktop padding at every
             // width, where the phone's 5 px pads a 24 px line. The mask
@@ -2216,49 +2295,104 @@ function EnvDraftItem({
                   : t("services.envValuePlaceholder")
             }
           />
-          {saved ? (
-            <PermissionTooltip
-              reason={revealDisabled ? revealReason : undefined}
-            >
-              <Button
-                size="icon"
-                variant="ghost"
-                className="shrink-0"
-                disabled={revealDisabled || loadingValue}
-                aria-label={
-                  key
-                    ? t(
-                        offersReveal
-                          ? "services.envRevealOne"
-                          : "services.envHideOne",
-                        { name: key },
-                      )
-                    : t(
-                        offersReveal
-                          ? "services.envReveal"
-                          : "services.envHide",
-                      )
-                }
-                onClick={masked ? show : () => setShown(false)}
-              >
-                {loadingValue ? (
-                  <Loader2 className="animate-spin" />
-                ) : offersReveal ? (
-                  <Eye />
-                ) : (
-                  <EyeOff />
-                )}
-              </Button>
-            </PermissionTooltip>
-          ) : (
-            // A new row's value has no saved one to show; its edges line up
-            // with the saved rows' all the same.
+          {/* Both faces' boxes are laid out unseen under the controls, so
+              the field keeps its width as Generate gives way to Copy and
+              Hide, and every row's edges line up. */}
+          <div className="grid shrink-0 [&>*]:[grid-area:1/1]">
             <span
-              data-touch-spacer=""
               aria-hidden
-              className="size-9 shrink-0"
-            />
-          )}
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "invisible",
+              )}
+            >
+              {generateFace}
+            </span>
+            <span aria-hidden className="invisible flex gap-1">
+              <span data-touch-spacer="" className="size-9" />
+              <span data-touch-spacer="" className="size-9" />
+            </span>
+            <div className="flex items-start gap-1">
+              {empty ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  // A 44 px target where it is the icon alone.
+                  className="h-9 @max-2xl/page:min-w-11"
+                  disabled={disabled}
+                  aria-describedby={
+                    disabled ? permissionDescriptionID : undefined
+                  }
+                  aria-label={
+                    key
+                      ? t("services.envGenerateOne", { name: key })
+                      : undefined
+                  }
+                  onClick={() => {
+                    setShown(true);
+                    onChange({
+                      value: generateEnvValue(),
+                      valueChanged: true,
+                    });
+                  }}
+                >
+                  {generateFace}
+                </Button>
+              ) : (
+                <>
+                  <PermissionTooltip
+                    reason={unreadable ? revealReason : undefined}
+                  >
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      disabled={unreadable}
+                      aria-label={
+                        key
+                          ? t("services.envCopyOne", { name: key })
+                          : t("common.copy")
+                      }
+                      onClick={copyValue}
+                    >
+                      <Copy />
+                    </Button>
+                  </PermissionTooltip>
+                  <PermissionTooltip
+                    reason={unreadable ? revealReason : undefined}
+                  >
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      disabled={unreadable || loadingValue}
+                      aria-label={
+                        key
+                          ? t(
+                              offersReveal
+                                ? "services.envRevealOne"
+                                : "services.envHideOne",
+                              { name: key },
+                            )
+                          : t(
+                              offersReveal
+                                ? "services.envReveal"
+                                : "services.envHide",
+                            )
+                      }
+                      onClick={masked ? show : () => setShown(false)}
+                    >
+                      {loadingValue ? (
+                        <Loader2 className="animate-spin" />
+                      ) : offersReveal ? (
+                        <Eye />
+                      ) : (
+                        <EyeOff />
+                      )}
+                    </Button>
+                  </PermissionTooltip>
+                </>
+              )}
+            </div>
+          </div>
         </div>
         {valueRule ? (
           <p
@@ -2296,9 +2430,7 @@ function EnvDraftItem({
           envKey={key}
           value={row.value}
           scope={externalUrlScope}
-          onUpdate={(value) =>
-            onChange({ value, valueChanged: true, generateValue: false })
-          }
+          onUpdate={(value) => onChange({ value, valueChanged: true })}
         />
       ) : null}
     </div>
@@ -2310,6 +2442,8 @@ function FileDraftItem({
   error,
   disabled,
   permissionDescriptionID,
+  loadingContent,
+  onLoadContent,
   onChange,
   onPasteEntries,
   onContent,
@@ -2318,6 +2452,10 @@ function FileDraftItem({
   error?: DraftValidation["files"][string];
   disabled: boolean;
   permissionDescriptionID?: string;
+  /** This row's saved contents are being loaded. */
+  loadingContent: boolean;
+  /** Load this row's saved contents into the draft, once (w1/255). */
+  onLoadContent: () => void;
   onChange: (update: Partial<SecretFileDraftRow>) => void;
   /** A .env pasted into the File name field, which replaces this row. */
   onPasteEntries: (entries: DotenvEntry[]) => void;
@@ -2355,6 +2493,7 @@ function FileDraftItem({
             const entries = takeDotenvPaste(event);
             if (entries.length > 0) onPasteEntries(entries);
           }}
+          onFocus={onLoadContent}
           onBlur={() => setTouched(true)}
           className="min-w-0 font-mono text-sm"
           // File name keeps the generic column name, same decision as Key.
@@ -2400,7 +2539,13 @@ function FileDraftItem({
         }
         onClick={onContent}
       >
-        {row.contentChanged ? <Pencil /> : <Eye />}
+        {loadingContent ? (
+          <Loader2 className="animate-spin" />
+        ) : row.contentChanged ? (
+          <Pencil />
+        ) : (
+          <Eye />
+        )}
         {row.contentChanged
           ? t("services.secretFileEditContent")
           : t("services.secretFileViewContent")}

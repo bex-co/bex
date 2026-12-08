@@ -145,8 +145,18 @@ describe("useRevealEnvVar", () => {
     );
   });
 
-  it("returns '' when the value is absent", async () => {
+  // A row shows and copies what comes back, so an answer with no value is a
+  // failed read, never an empty value (w1/255).
+  it("fails when the answer carries no value", async () => {
     mockClientQuery.mockResolvedValue({ data: { service: { envVar: null } } });
+    const { result } = renderHook(() => useRevealEnvVar("web"));
+    await expect(result.current("FOO")).rejects.toThrow();
+  });
+
+  it("returns an empty value as itself", async () => {
+    mockClientQuery.mockResolvedValue({
+      data: { service: { envVar: { value: "" } } },
+    });
     const { result } = renderHook(() => useRevealEnvVar("web"));
     expect(await result.current("FOO")).toBe("");
   });

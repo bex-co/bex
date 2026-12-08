@@ -212,6 +212,22 @@ describe("EnvGroupEditors — role-gated writes", () => {
     expect(revealEnv).toHaveBeenCalledExactlyOnceWith("FOO");
   });
 
+  // w1/255: Copy and a saved file's name load through the group's reveals.
+  it("copies a value and loads a file through the group's reveals", async () => {
+    const user = userEvent.setup();
+    renderEditors({ ...GROUP, secretFileNames: ["cert.pem"] });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(screen.getByRole("button", { name: "Copy FOO" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret"));
+    expect(revealEnv).toHaveBeenCalledExactlyOnceWith("FOO");
+
+    await user.click(screen.getByRole("textbox", { name: "File name" }));
+    await waitFor(() =>
+      expect(revealFile).toHaveBeenCalledExactlyOnceWith("cert.pem"),
+    );
+  });
+
   // w4/772: the group editor adds an imported or pasted key it holds as a row
   // of its own, as Render's does, and marks the repeat until one is removed.
   it("imports a key the group holds as a second row, marked on the repeat", async () => {

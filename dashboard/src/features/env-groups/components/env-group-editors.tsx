@@ -63,7 +63,6 @@ export function EnvGroupEditors({
       // (w1/m701).
       oidcRecommendation="show"
       saving={patch.saving}
-      generateOnServer
       copy={{
         envTitle: t("envGroups.varsTitle"),
         envDescription: t("envGroups.varsDescription"),
