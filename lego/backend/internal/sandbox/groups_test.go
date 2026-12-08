@@ -103,6 +103,7 @@ func newGroupFixture(t *testing.T) *groupFixture {
 	// a group (w22/m603), for REST and for the group's GraphQL and MCP verb.
 	envs := &environments.Service{Base: f.svc.Base, Store: st, SandboxGroups: st}
 	f.svc.Environments = environments.NewCreateResolver(envs)
+	f.svc.Protection = st
 	f.svc.PlaceGroup = func(ctx context.Context, environmentID, groupID string, add bool) error {
 		_, err := envs.ChangeResources(ctx, environmentID, []string{groupID}, add)
 		return err

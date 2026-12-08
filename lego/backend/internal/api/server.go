@@ -1298,7 +1298,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		// ConfigMap is necessary, but the backing key feature must be live too.
 		sshHost = d.SSHHost
 	}
-	sandboxSvc := sandboxService(base, d, environmentCreateResolver)
+	sandboxSvc := sandboxService(base, d, environmentCreateResolver, protectionStore)
 	if sandboxSvc != nil && environmentsSvc.SandboxGroups != nil {
 		// A group's GraphQL and MCP moves are Render's environment-resources
 		// verb, as REST serves it (w22/m603).
@@ -1714,7 +1714,7 @@ type (
 // sandboxService constructs the sandbox feature when an OpenSandbox client is
 // wired (BEX_OPENSANDBOX_URL set), else nil so features() skips it and the verbs
 // report ErrSandboxesUnavailable — byte-identical to before pillar 5 (ADR042).
-func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver) *sandbox.Service {
+func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver, protection core.EnvironmentProtectionStore) *sandbox.Service {
 	if d.SandboxClient == nil {
 		return nil
 	}
@@ -1740,6 +1740,7 @@ func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver) 
 
 		Groups:              d.SandboxGroups,
 		Environments:        resolver,
+		Protection:          protection,
 		Images:              d.SandboxImages,
 		Snapshots:           d.SandboxSnapshots,
 		Credentials:         d.SandboxCredentials,

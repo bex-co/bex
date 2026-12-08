@@ -140,6 +140,16 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // service will roll out) core.KeyDeploysRun inside WithEnvGroupContentLock
 // ahead of deleting the group row.
 //
+// Sandbox-group delete (REST DELETE /v1/sandbox-groups/{sandboxGroupId}, GQL
+// Mutation.deleteSandboxGroup, and MCP delete_sandbox_group, w34-routine/082)
+// keeps core.KeySandboxesGroups here so deleting an unprotected group with
+// zero credentials works with sandboxes: read_write alone; when the group
+// holds credentials, sandbox.Service.DeleteGroup enforces
+// core.KeySandboxesCredentials and workspace Admin (core.RelCanManage) ahead
+// of MarkSandboxGroupDeleting (and re-checks under the group's FOR UPDATE lock),
+// matching delete_sandbox_group_credential, and when the group sits in a
+// protected environment it enforces PROTECTED_ENVIRONMENT_ADMIN_REQUIRED.
+//
 // Composite resource creates (services, sandbox groups, Postgres, and Key Value,
 // w34-routine/061 and w36/m839) keep their primary manage action here so plain
 // creates still work with a single-area read_write key; when a request carries

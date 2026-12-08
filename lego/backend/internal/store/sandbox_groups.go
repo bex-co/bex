@@ -355,11 +355,39 @@ func (s *PGStore) SetDefaultSandboxGroup(ctx context.Context, workspaceID, id st
 // ErrSandboxGroupIsDefault; a group already being deleted, or none, is
 // ErrNotFound.
 func (s *PGStore) MarkSandboxGroupDeleting(ctx context.Context, workspaceID, id string) (SandboxGroup, error) {
+	return s.MarkSandboxGroupDeletingGuarded(ctx, workspaceID, id, nil)
+}
+
+// MarkSandboxGroupDeletingGuarded starts a group's delete under the group's
+// FOR UPDATE lock, running guard with the locked row and whether the group
+// currently holds any credentials before flipping deleting_at (w34-routine/082).
+// Any non-nil error returned by guard rolls back the transaction and is
+// returned verbatim without store classification.
+func (s *PGStore) MarkSandboxGroupDeletingGuarded(
+	ctx context.Context,
+	workspaceID, id string,
+	guard func(ctx context.Context, g SandboxGroup, hasCredentials bool) error,
+) (SandboxGroup, error) {
 	var out SandboxGroup
+	var guardErr error
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		g, err := lockedSandboxGroup(ctx, tx, workspaceID, id)
 		if err != nil {
 			return err
+		}
+		if guard != nil {
+			var hasCredentials bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM sandbox_group_credentials
+					WHERE workspace_id = $1 AND sandbox_group_id = $2
+				)`, workspaceID, id).Scan(&hasCredentials); err != nil {
+				return err
+			}
+			if err := guard(ctx, g, hasCredentials); err != nil {
+				guardErr = err
+				return err
+			}
 		}
 		if g.IsDefault {
 			return ErrSandboxGroupIsDefault
@@ -368,6 +396,9 @@ func (s *PGStore) MarkSandboxGroupDeleting(ctx context.Context, workspaceID, id 
 		out = g
 		return err
 	})
+	if guardErr != nil {
+		return SandboxGroup{}, guardErr
+	}
 	if err != nil && !errors.Is(err, ErrSandboxGroupIsDefault) {
 		return SandboxGroup{}, classify("sandbox group", err)
 	}

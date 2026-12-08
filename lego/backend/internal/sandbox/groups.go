@@ -549,16 +549,101 @@ func (s *Service) SetDefaultGroup(ctx context.Context, id string) (Group, error)
 	return s.viewGroup(ctx, g)
 }
 
+// guardedGroupDeleter is an optional GroupStore capability (*store.PGStore)
+// that re-checks protected-environment and credential-cascade authorization
+// under the group's FOR UPDATE row lock before setting deleting_at
+// (w34-routine/082).
+type guardedGroupDeleter interface {
+	MarkSandboxGroupDeletingGuarded(
+		ctx context.Context,
+		workspaceID, id string,
+		guard func(ctx context.Context, g store.SandboxGroup, hasCredentials bool) error,
+	) (store.SandboxGroup, error)
+}
+
+func (s *Service) requireGroupEnvironmentAdmin(ctx context.Context, g store.SandboxGroup, verb string) error {
+	return core.RequireEnvironmentAdmin(ctx, s.Protection, g.EnvironmentID, verb, func() error {
+		return s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(g.WorkspaceID))
+	})
+}
+
+func (s *Service) groupHasCredentials(ctx context.Context, g store.SandboxGroup) (bool, error) {
+	if s.Credentials == nil {
+		return false, nil
+	}
+	creds, err := s.Credentials.ListSandboxGroupCredentials(ctx, g.WorkspaceID, g.ID)
+	if err != nil {
+		return false, store.MapError(err)
+	}
+	return len(creds) > 0, nil
+}
+
+// requireDeleteGroupCredentialsAuth enforces the same gates as
+// DeleteGroupCredential when deleting a group cascades its brokered credentials:
+// scoped API keys must hold sandboxes.credentials (403 api_key_permission_denied),
+// and the caller must hold workspace Admin (can_manage).
+func (s *Service) requireDeleteGroupCredentialsAuth(ctx context.Context) error {
+	if err := s.RequireMissingKeyGrants(ctx, core.KeySandboxesCredentials); err != nil {
+		return err
+	}
+	return s.AuthorizeAs(ctx, "sandbox.DeleteGroup", core.RelCanManage)
+}
+
 // DeleteGroup deletes a group as Render's `sandbox-groups delete` does: it is
 // gone from every read at once, its sandboxes are terminated and its imported
 // images deleted, and the workspace's default group cannot be deleted. What
 // the request cannot finish, the sweeper does.
+//
+// Deleting a group placed in a protected environment requires a workspace Admin
+// (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED), matching CreateGroup and
+// SetGroupEnvironment; deleting a group holding credentials additionally
+// enforces DeleteGroupCredential's Admin role and sandboxes.credentials API-key
+// permission ahead of MarkSandboxGroupDeleting (w34-routine/082).
 func (s *Service) DeleteGroup(ctx context.Context, id string) error {
-	ctx, err := s.writableGroup(ctx, id)
+	origDefer := core.DefersAllowedWriteAudit(ctx)
+	ctx, err := s.writableGroup(core.WithDeferredAllowedWriteAudit(ctx), id)
 	if err != nil {
 		return err
 	}
-	g, err := s.Groups.MarkSandboxGroupDeleting(ctx, s.WorkspaceOrDefault(ctx), id)
+	g, err := s.storedGroup(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.requireGroupEnvironmentAdmin(ctx, g, "delete"); err != nil {
+		return err
+	}
+	hasCreds, err := s.groupHasCredentials(ctx, g)
+	if err != nil {
+		return err
+	}
+	usedManage := false
+	if hasCreds {
+		if err := s.requireDeleteGroupCredentialsAuth(ctx); err != nil {
+			return err
+		}
+		usedManage = true
+	}
+	workspace := s.WorkspaceOrDefault(ctx)
+	var marked store.SandboxGroup
+	if guarded, ok := s.Groups.(guardedGroupDeleter); ok {
+		marked, err = guarded.MarkSandboxGroupDeletingGuarded(ctx, workspace, id,
+			func(txCtx context.Context, locked store.SandboxGroup, lockedHasCreds bool) error {
+				if locked.EnvironmentID != "" {
+					if err := s.requireGroupEnvironmentAdmin(txCtx, locked, "delete"); err != nil {
+						return err
+					}
+				}
+				if lockedHasCreds && !hasCreds {
+					if err := s.requireDeleteGroupCredentialsAuth(txCtx); err != nil {
+						return err
+					}
+					usedManage = true
+				}
+				return nil
+			})
+	} else {
+		marked, err = s.Groups.MarkSandboxGroupDeleting(ctx, workspace, id)
+	}
 	switch {
 	case errors.Is(err, store.ErrSandboxGroupIsDefault):
 		return core.NewConflictError(CodeDefaultSandboxGroupNotDeletable,
@@ -566,13 +651,22 @@ func (s *Service) DeleteGroup(ctx context.Context, id string) error {
 			map[string]any{"id": id})
 	case errors.Is(err, store.ErrNotFound):
 		return core.SandboxGroupNotFound(id)
+	case core.IsPublicError(err):
+		return err
 	case err != nil:
 		return store.MapError(err)
 	}
+	if !origDefer {
+		rel := core.RelCanCreate
+		if usedManage {
+			rel = core.RelCanManage
+		}
+		s.RecordAllowedWrite(ctx, "sandbox.DeleteGroup", rel, marked.WorkspaceID, "", marked.Name)
+	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), groupDeleteRequestTimeout)
 	defer cancel()
-	if err := s.finishGroupDelete(finish, g); err != nil {
-		log.Printf("sandbox groups: finish deleting %s (the sweeper retries): %v", g.ID, err)
+	if err := s.finishGroupDelete(finish, marked); err != nil {
+		log.Printf("sandbox groups: finish deleting %s (the sweeper retries): %v", marked.ID, err)
 	}
 	return nil
 }

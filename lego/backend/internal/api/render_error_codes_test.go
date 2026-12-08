@@ -133,6 +133,13 @@ type stubSandboxGroupStore struct {
 	defaultID string
 }
 
+func (s *stubSandboxGroupStore) SandboxGroup(_ context.Context, workspaceID, id string) (store.SandboxGroup, error) {
+	if id == s.defaultID && workspaceID == s.ws {
+		return store.SandboxGroup{ID: id, WorkspaceID: workspaceID, IsDefault: true}, nil
+	}
+	return store.SandboxGroup{}, store.ErrNotFound
+}
+
 func (s *stubSandboxGroupStore) SandboxGroupWorkspace(_ context.Context, id string) (string, error) {
 	if id == s.defaultID {
 		return s.ws, nil

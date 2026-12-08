@@ -1033,3 +1033,76 @@ func TestSetSandboxGroupEnvironmentPG(t *testing.T) {
 		t.Fatalf("moving a group being deleted = %v, want ErrNotFound", err)
 	}
 }
+
+func TestMarkSandboxGroupDeletingGuarded(t *testing.T) {
+	st := openLifecyclePG(t)
+	ctx := context.Background()
+	ws := lifecycleTenant(t, st, "sbg-guard").ID
+
+	if _, err := st.CreateSandboxGroup(ctx, ws, "primary", SandboxGroupRegion, "", 10, 5); err != nil {
+		t.Fatal(err)
+	}
+	g, err := st.CreateSandboxGroup(ctx, ws, "guarded", SandboxGroupRegion, "", 10, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Guard on empty group observes hasCredentials=false; returning an error rolls back.
+	sentinel := errors.New("guard-refused")
+	var seenCreds bool
+	_, err = st.MarkSandboxGroupDeletingGuarded(ctx, ws, g.ID, func(_ context.Context, _ SandboxGroup, hasCreds bool) error {
+		seenCreds = hasCreds
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("guard refusal = %v, want sentinel verbatim", err)
+	}
+	if seenCreds {
+		t.Fatal("empty group reported hasCredentials=true")
+	}
+	if _, err := st.SandboxGroup(ctx, ws, g.ID); err != nil {
+		t.Fatalf("group became invisible after guard refusal: %v", err)
+	}
+
+	// Add a credential: guard observes hasCredentials=true and refusal keeps group & credential intact.
+	cfg := SandboxCredentialConfig{
+		Domain:    "api.example.invalid",
+		Enabled:   true,
+		Injection: SandboxCredentialInjection{Type: "header", Name: "Authorization", Template: "${SECRET}"},
+	}
+	if _, _, err := st.CreateSandboxGroupCredential(ctx, ws, g.ID, "cred-1", func(_ context.Context, salt []byte) (SandboxCredentialPreparedWrite, error) {
+		return SandboxCredentialPreparedWrite{
+			Config:      cfg,
+			UpdatedBy:   "usr-admin",
+			Fingerprint: SandboxCredentialFingerprint(salt, cfg, "val"),
+			SecretRef:   SandboxCredentialSecretRef(salt, "val"),
+			SecretBytes: 3,
+		}, nil
+	}); err != nil {
+		t.Fatalf("create credential: %v", err)
+	}
+
+	_, err = st.MarkSandboxGroupDeletingGuarded(ctx, ws, g.ID, func(_ context.Context, _ SandboxGroup, hasCreds bool) error {
+		seenCreds = hasCreds
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) || !seenCreds {
+		t.Fatalf("guard with cred = (err=%v, seenCreds=%v), want (sentinel, true)", err, seenCreds)
+	}
+	if creds, err := st.ListSandboxGroupCredentials(ctx, ws, g.ID); err != nil || len(creds) != 1 {
+		t.Fatalf("credentials after guard refusal = %d, %v, want 1", len(creds), err)
+	}
+
+	// Passing guard marks deleting_at and hides the group from reads.
+	if _, err := st.MarkSandboxGroupDeletingGuarded(ctx, ws, g.ID, func(_ context.Context, _ SandboxGroup, hasCreds bool) error {
+		if !hasCreds {
+			return errors.New("expected hasCreds=true")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("passing guard = %v, want nil", err)
+	}
+	if _, err := st.SandboxGroup(ctx, ws, g.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("group still visible after passing guard: %v", err)
+	}
+}

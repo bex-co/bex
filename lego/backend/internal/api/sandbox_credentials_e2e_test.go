@@ -547,11 +547,29 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 		t.Fatalf("cleanup demote-check = %d %s, want 202", rec.Code, rec.Body.String())
 	}
 
-	// 9. Sandbox group delete purges credential secrets from OpenBao.
+	// 9. Sandbox group delete enforces Admin + sandboxes.credentials when the
+	// group holds credentials (w34-routine/082), then purges OpenBao secrets once
+	// an authorized Admin deletes the group.
 	rec = call(session(admin), http.MethodPost, "/v1/sandbox-groups/"+secondGroup.ID+"/credentials",
 		`{"id":"group-del-key","domain":"api.stripe.com","value":"sk-group-del","injection":{"type":"header","name":"Authorization"}}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create in secondGroup = %d %s", rec.Code, rec.Body.String())
+	}
+	sbgRWOnlyKey := mintKey(admin, "sbgrw-"+run, `{"grants":[{"permission":"sandboxes","level":"read_write"}]}`)
+	if rec := call(sbgRWOnlyKey, http.MethodDelete, "/v1/sandbox-groups/"+secondGroup.ID, ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), string(core.KeySandboxesCredentials)) {
+		t.Fatalf("REST sbgRWOnlyKey DELETE group with cred = %d %s, want 403 naming %s", rec.Code, rec.Body.String(), core.KeySandboxesCredentials)
+	}
+	if mcpRes := mcpCall(t, srv, sbgRWOnlyKey, "delete_sandbox_group", map[string]any{"workspaceId": ws.ID, "id": secondGroup.ID}); !mcpRes.IsError || !strings.Contains(mcpText(mcpRes), core.KeyPermissionDeniedCode) {
+		t.Fatalf("MCP sbgRWOnlyKey delete_sandbox_group with cred = isError=%v %q, want %s", mcpRes.IsError, mcpText(mcpRes), core.KeyPermissionDeniedCode)
+	}
+	if gqlOut := graphqlDo(t, srv, sbgRWOnlyKey, fmt.Sprintf(`mutation { deleteSandboxGroup(id: %q, ownerId: %q) }`, secondGroup.ID, ws.ID)); graphqlCode(gqlOut) != core.KeyPermissionDeniedCode {
+		t.Fatalf("GQL sbgRWOnlyKey deleteSandboxGroup with cred = %v, want %s", gqlOut, core.KeyPermissionDeniedCode)
+	}
+	if rec := call(session(dev), http.MethodDelete, "/v1/sandbox-groups/"+secondGroup.ID, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("REST Developer DELETE group with cred = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	if keysLeft, err := baoStore.List(secrets.WithTenant(ctx, ws.ID), "sandbox-groups/"+secondGroup.ID+"/credentials"); err != nil || len(keysLeft) == 0 {
+		t.Fatalf("OpenBao secrets vanished after refused group deletes: keys=%v err=%v", keysLeft, err)
 	}
 	if err := srv.Sandbox.DeleteGroup(core.WithIdentity(ctx, session(admin)), secondGroup.ID); err != nil {
 		t.Fatalf("DeleteGroup: %v", err)

@@ -216,6 +216,11 @@ type Service struct {
 	// environment is not found and a protected one needs an Admin (w3/m281). nil
 	// refuses a create that names an environment.
 	Environments core.EnvironmentResolver
+	// Protection resolves whether a group's environment is protected so deleting
+	// a group placed in a protected environment requires a workspace Admin
+	// (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED), matching CreateGroup and
+	// SetGroupEnvironment (w34-routine/082).
+	Protection core.EnvironmentProtectionStore
 	// PlaceGroup is the environment-resources verb behind POST (add) and
 	// DELETE /environments/{id}/resources, which Render's CLI and SDK move a
 	// group with (environments.Service.ChangeResources, w22/m603). The group's

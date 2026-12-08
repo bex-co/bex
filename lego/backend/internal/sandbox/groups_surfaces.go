@@ -252,7 +252,7 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 			g, err := s.SetDefaultGroup(ctx, in.ID)
 			return nil, g, err
 		})
-	addTool(s, server, &mcp.Tool{Name: "delete_sandbox_group", Title: "Delete sandbox group", Description: "Delete a sandbox group. This is irreversible: it terminates the group's sandboxes and deletes the images imported into it. The workspace's default group cannot be deleted (default_sandbox_group_not_deletable); make another group the default first with set_default_sandbox_group."},
+	addTool(s, server, &mcp.Tool{Name: "delete_sandbox_group", Title: "Delete sandbox group", Description: "Delete a sandbox group. This is irreversible: it terminates the group's sandboxes and deletes its imported images, snapshots, and credentials. Deleting a group that holds credentials requires a workspace Admin (and sandbox_credentials: write on a scoped API key), and deleting a group in a protected environment requires a workspace Admin (PROTECTED_ENVIRONMENT_ADMIN_REQUIRED). The workspace's default group cannot be deleted (default_sandbox_group_not_deletable); make another group the default first with set_default_sandbox_group."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in sandboxIDArgs) (*mcp.CallToolResult, deleteResult, error) {
 			if err := s.DeleteGroup(ctx, in.ID); err != nil {
 				return nil, deleteResult{}, err
