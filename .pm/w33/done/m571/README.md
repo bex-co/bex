@@ -1,6 +1,6 @@
 # w33 · m571 — A native build's image export takes less than half its 7 minutes
 
-**Worker:** worker33 **Goal:** the time between a native build command's last line and `==> Build successful 🎉` on a 1.4 GB Node image falls from 7m09s–7m42s to under 3m30s. Each build records which part of its export the time went to, so the cut is chosen from measurements, and pulls and cache hits get no worse. **Status:** blocked (pin must carry `08e0363fc9`, then t006; t001 done in `9fe2896295`, t002–t005 in `08e0363fc9`)
+**Worker:** worker33 **Goal:** the time between a native build command's last line and `==> Build successful 🎉` on a 1.4 GB Node image falls from 7m09s–7m42s to under 3m30s. Each build records which part of its export the time went to, so the cut is chosen from measurements, and pulls and cache hits get no worse. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Ship the chosen cut — **DONE** | 1h | t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 15m | t003 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 30m | t003 |
-| [t006](t006.md) | Closeout (live check on production) | 40m | t004, t005 |
+| [t006](done/t006.md) | Closeout (live check on production) — **DONE** | 40m | t004, t005 |
 
 ## Definition of done
 
@@ -53,11 +53,22 @@ On production, once the pin carries this milestone's commits, for a rebuild of `
   The archive solve's own steps for the first and the chosen variant: the save step took 84.2 s and 66.2 s, the copy into the export stage 4.7 s and 6.1 s, and the local export 8.5 s and 9.2 s. A cold `docker pull` of the image (containerd snapshotter, local registry) took 12.4 s and 12.5 s for gzip, and 7.3 s and 7.8 s for zstd; the image went from 867 MB to 809 MB, with the base's 402 MB still gzip. A second build of a changed source restored the chosen variant's caches. Eight steps before the source copy were `CACHED` from the imported layer cache, the archive came back with `==> Downloaded 3.6GB in 9s. Extraction took 43s.`, and `yarn install` took 10 s instead of 54 s.
 
 - **Expected on production.** Scaling `block-eden-mono`'s split by the prototype's ratios gives about 50 s for the image and about 87 s for the archive. That would put the stretch to `==> Build successful 🎉` near 3m10s, against 4m19s. t006 measures it.
-- **After (t006):** not yet measured.
+- **After (t006, production, 2026-12-08).** Pin `92f17359a2c8` (`9449701c44`, carrying `08e0363fc9`; operator `sha256:7df6f302e0a58b8aa498fc0f0a499ba8383c45377ef23c94c848d0d37b287727`), workspace `bex-canary` (`tea-daif693dqjvc73e7as3g`), disposable Free native Node service `qa-20261208-m571-yarn` (`srv-dcbq7vad1l2c7397eh60`, Yarn 1.22.22, 1.293 GB runtime image, 2.61 GB `$XDG_CACHE_HOME` Yarn cache). Seconds, with `layers` counted within `image`:
+
+  | Build | image | layers | cache | xdg | total | push | command end → Build successful | release pull |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `qa-20261208-m571-yarn` gen-1 (cold, 1.293 GB image, 1.12 GB `xdg-cache.tar.gz`) | 56.8 | 26.6 | 19.7 | 73 | 150 | 46 | 3m18s (197.8 s) | 13.1 s |
+  | `qa-20261208-m571-yarn` gen-4 (cached rebuild, 1.293 GB image, 1.12 GB `xdg-cache.tar.gz`) | 47.1 | 18.4 | 26.2 | 77 | 150 | 16 | 2m49s (168.8 s) | 11.2 s |
+
+  Both builds finished well under 3m30s (down from 4m19s on `block-eden-mono` gen-132 and 7m54s on `eden-dash-v3`), with layer compression at 18.4–26.6 s (vs 93.5–97.7 s before) and release pod `Pulling` → `Pulled` at 11.2–13.1 s (vs 40 s before; limit 45 s). On `gen-4`, `cache-restore` reported a full hit (`xdg hit 1115636431 32`, `hit 1293070407`; `==> Downloaded 2.4GB in 35s. Extraction took 83s.`), `$XDG_CACHE_HOME` arrived at 2,609 MB (`YARN_CACHE_RESTORED=yes`), and `yarn install --prefer-offline` fell from 50 s to 16 s. The `$XDG_CACHE_HOME` archive (`xdg`: 73–77 s) is now the largest remaining part, confirming [w33/017](../../017.md). Fixture deleted (`DELETE` 204, `GET` 404); QA session revoked (`qa-login.sh --logout`); `LC_ALL=C make test` (from `lego/operator/`) passed. An earlier 1.65 GB disposable fixture (`qa-20261208-m571-node`, `gen-1` `image` 71.3 s / `layers` 35.5 s / `xdg` 95 s / pull 16.6 s; deleted, `GET` 404) surfaced an unrelated pre-existing `cache-restore` 512 MiB OOM when restoring 3.33 GB total cache concurrently, filed as [w33/019](../../019.md).
 
 ## Unblock (2026-11-23)
 
 **Source: verified evidence (loopx w33), no user decision involved. Affects t002.** The release gate cleared: the newest `chore(deploy): pin platform images to <sha>` commit on `origin/main` is `87ea4b0ee5` (`… to ac882b5f557f`, 2026-11-23 11:00 UTC), `git merge-base --is-ancestor 9fe2896295 ac882b5f557f` exits 0, and production's `bex-controller-manager` runs its pinned digest (`sha256:f5d75a7c48d1f58cc2e0d9328a006fd6b315481615b1fa0be35d72978c55a403`) and is already emitting `build export seconds` logs. Next: run t002 (measure the split on a 1 GB+ native Node build, prototype the leading cut, record both splits in this README and the choice in ADR060), then t003–t006.
+
+## Unblock (2026-12-08)
+
+**Source: verified evidence (loopx w33), no user decision involved. Affects t006.** The release gate cleared: the newest `chore(deploy): pin platform images to <sha>` commit on `origin/main` is `9449701c44` (`… to 92f17359a2c8`, 2026-12-08 05:16 UTC), `git merge-base --is-ancestor 08e0363fc9 92f17359a2c8` exits 0, and production's `bex-controller-manager` runs its pinned digest (`sha256:7df6f302e0a58b8aa498fc0f0a499ba8383c45377ef23c94c848d0d37b287727`). `block-eden-mono` is still at gen-132 (no organic build on the new pin). Next: run t006 on production with a disposable `bex-canary` Node fixture on Yarn 1 (≥ 1 GB runtime image and multi-GB Yarn cache), verify under 3m30s from command end to `==> Build successful 🎉`, release pull ≤ 45 s, build 2 cache hit, record the after split in this README, delete the fixture (404), run `make test`, and close out.
 
 ## Source + Goal linkage
 
