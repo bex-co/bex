@@ -4611,13 +4611,54 @@ func deploymentCondition(dep *appsv1.Deployment, t appsv1.DeploymentConditionTyp
 }
 
 // rolloutDeadline returns the progress-deadline verdict for app's release on
-// dep: Kubernetes' own, or scaledUpPastDeadline's for the start Kubernetes
-// never times. nil while the release is still within its budget.
+// dep: Kubernetes' own, releaseWindowPassed's for a rollout that keeps making
+// progress past Render's window, or scaledUpPastDeadline's for the start
+// Kubernetes never times. nil while the release is still within its budget.
 func rolloutDeadline(app *appv1alpha1.App, dep *appsv1.Deployment) *appsv1.DeploymentCondition {
 	if c := progressDeadlineExceeded(dep); c != nil {
 		return c
 	}
+	if c := releaseWindowPassed(app, dep, time.Now()); c != nil {
+		return c
+	}
 	return scaledUpPastDeadline(app, dep)
+}
+
+// releaseWindowPassed is the verdict a release gets when not all of its new
+// instances are healthy 15 minutes after its rollout began (w5/m817). Render:
+// "Whenever all of the new instances are passing their health checks at the
+// same time, Render considers the deploy successful. If this condition is not
+// met within 15 minutes, Render cancels the deploy" (render.com/docs/
+// health-checks). Kubernetes' progressDeadlineSeconds restarts on every pod
+// that becomes ready, so a 4-instance release whose instances each take five
+// minutes rolls a quarter at a time past any single deadline, and bex-api's
+// 18-minute gate used to close its deploy failed while the Deployment rolled on
+// until the release served. The window is counted from the release's own
+// recorded rollout start (status.releaseRollout.startedAt), which a resync, a
+// cancel's revert or a survivor's redispatch never moves. A rollout the
+// deployment controller completed (NewReplicaSetAvailable) is not timed here:
+// it is either fully ready or a scale-up that scaledUpPastDeadline times from
+// its own start. A served release is excluded, because its pods going unready
+// is not a deploy.
+func releaseWindowPassed(app *appv1alpha1.App, dep *appsv1.Deployment, now time.Time) *appsv1.DeploymentCondition {
+	if !runsUnservedRelease(app, dep) {
+		return nil
+	}
+	rec := app.Status.ReleaseRollout
+	if rec == nil || rec.Generation != releaseGeneration(app) || rec.StartedAt.IsZero() {
+		return nil
+	}
+	if p := deploymentCondition(dep, appsv1.DeploymentProgressing); p == nil || p.Reason == reasonNewReplicaSetAvailable {
+		return nil
+	}
+	deadline := rec.StartedAt.Add(time.Duration(rolloutBudgetSeconds) * time.Second)
+	if now.Before(deadline) {
+		return nil
+	}
+	return &appsv1.DeploymentCondition{
+		Type: appsv1.DeploymentProgressing, Status: corev1.ConditionFalse, Reason: reasonProgressDeadlineExceeded,
+		LastTransitionTime: metav1.NewTime(deadline),
+	}
 }
 
 // scaledUpPastDeadline is the verdict a release that has not served gets when
@@ -4632,10 +4673,7 @@ func rolloutDeadline(app *appv1alpha1.App, dep *appsv1.Deployment) *appsv1.Deplo
 // its rollout would have had. A served release is excluded, because its pods
 // going unready is not a deploy.
 func scaledUpPastDeadline(app *appv1alpha1.App, dep *appsv1.Deployment) *appsv1.DeploymentCondition {
-	if dep == nil || dep.Status.ObservedGeneration < dep.Generation || dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 {
-		return nil
-	}
-	if rev := dep.Spec.Template.Labels[labelRevision]; rev != releaseRevision(app) || rev == app.Status.ActiveRevision {
+	if !runsUnservedRelease(app, dep) {
 		return nil
 	}
 	progressing := deploymentCondition(dep, appsv1.DeploymentProgressing)
@@ -4652,6 +4690,17 @@ func scaledUpPastDeadline(app *appv1alpha1.App, dep *appsv1.Deployment) *appsv1.
 		Type: appsv1.DeploymentProgressing, Status: corev1.ConditionFalse, Reason: reasonProgressDeadlineExceeded,
 		LastTransitionTime: metav1.NewTime(deadline),
 	}
+}
+
+// runsUnservedRelease reports that dep, observed at its current generation and
+// asked for instances, carries app's current release, which has not served:
+// the only shape a deploy verdict is timed on.
+func runsUnservedRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
+	if dep == nil || dep.Status.ObservedGeneration < dep.Generation || dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 {
+		return false
+	}
+	rev := dep.Spec.Template.Labels[labelRevision]
+	return rev == releaseRevision(app) && rev != app.Status.ActiveRevision
 }
 
 // holdFailedFirstRelease keeps a stopped first release (releasePlan.stopped)
@@ -4704,9 +4753,13 @@ func (r *AppReconciler) settleFailedRollout(ctx context.Context, app *appv1alpha
 // because a deploy row that reads failed must never be the release that goes
 // on to serve: on Render a failed deploy is final, and only a new deploy,
 // restart or resume runs the service again.
+//
+// A release past its whole-release window stops even with some of its
+// instances ready (w5/m817): Render cancels the entire deploy, and a first
+// release left rolling would finish and serve under a deploy that reads failed.
 func stopsFirstRelease(app *appv1alpha1.App, dep *appsv1.Deployment) bool {
 	return !releaseHasServed(app) && dep.Spec.Template.Labels[labelRevision] == releaseRevision(app) &&
-		dep.Status.ReadyReplicas == 0
+		(dep.Status.ReadyReplicas == 0 || releaseWindowPassed(app, dep, time.Now()) != nil)
 }
 
 // lastStallDiagnosis keeps the previous reconcile's stall diagnosis until the

@@ -118,9 +118,13 @@ const (
 	//
 	//   mechanism — the startupProbe budget below (periodSeconds ×
 	//               failureThreshold) and Deployment.spec.progressDeadlineSeconds,
-	//               both derived from this constant so they are one number.
+	//               both derived from this constant so they are one number,
+	//               plus the whole release's window counted from its recorded
+	//               rollout start (releaseWindowPassed, w5/m817), because the
+	//               progress deadline restarts on every instance that is ready.
 	//   observer  — bex-api's DeployGateTimeout (deploybudgets, 18m), which
-	//               watches the rollout from the control plane and is
+	//               watches the rollout from the control plane, timed from
+	//               the same rollout start, and is
 	//               deliberately LONGER, so the mechanism's own specific
 	//               verdict lands before the generic health-gate message. That
 	//               follows the rule its sibling gates already use (build Jobs

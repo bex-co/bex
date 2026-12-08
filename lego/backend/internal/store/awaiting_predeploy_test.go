@@ -122,7 +122,7 @@ func TestFirstReleasePreDeployWindowUsesThePreDeployGate(t *testing.T) {
 	open := Deploy{Generation: 1, Status: DeployCreated}
 	open.Status = observedDeployStatus(open, app, false)
 	open.UpdatedAt = time.Now().Add(-(rec.DeployGateTimeout + time.Minute))
-	if rec.deployTimedOut(DesiredApp{}, open) {
+	if rec.deployTimedOut(DesiredApp{}, open, nil) {
 		t.Fatalf("a %s row past the deploy gate (%v) timed out; the pre-deploy gate is %v",
 			open.Status, rec.DeployGateTimeout, rec.PreDeployGateTimeout)
 	}

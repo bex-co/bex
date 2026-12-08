@@ -34,7 +34,9 @@ const (
 	// Render cancels the deploy past 15 minutes and keeps routing to the
 	// existing instances. The operator spends it as the startupProbe budget
 	// and Deployment.spec.progressDeadlineSeconds (one number, so neither
-	// can silently become the tighter).
+	// can silently become the tighter), and as the whole release's window
+	// from its recorded rollout start: Render cancels a deploy whose new
+	// instances are not all healthy within 15 minutes (w5/m817).
 	RolloutBudget = 15 * time.Minute
 	// PreDeployBudget bounds a single pre-deploy Job's wall-clock: Render's
 	// 30-minute pre-deploy limit.

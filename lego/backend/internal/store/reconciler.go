@@ -1101,7 +1101,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 // left exactly as they were, so a brief transient costs nothing.
 func (r *Reconciler) settleAbandonedDeploys(ctx context.Context, d DesiredApp, open []Deploy) {
 	for _, deploy := range open {
-		if !r.deployTimedOut(d, deploy) {
+		if !r.deployTimedOut(d, deploy, nil) {
 			continue
 		}
 		status := timedOutDeployStatus(deploy)
@@ -1143,7 +1143,25 @@ func (r *Reconciler) settleAbandonedDeploys(ctx context.Context, d DesiredApp, o
 // ImagePullBackOff that otherwise stays Deploying forever). Store errors are
 // logged, not fatal: deploy bookkeeping must never block App CR reconciliation.
 func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy, cur *appv1alpha1.App) {
-	status := observedDeployStatus(open, cur, r.deployTimedOut(d, open))
+	timedOut := r.deployTimedOut(d, open, cur)
+	status := observedDeployStatus(open, cur, timedOut)
+	// The gate closing a rollout the operator has not settled ends its release
+	// first (w5/m817), as a suspend's close does: otherwise the operator rolls
+	// on and a release whose deploy reads update_failed goes live. On Render a
+	// failed deploy is final and the previous release keeps serving. Stamped
+	// before the close for the same reason: a stamp that fails leaves the pass
+	// nothing to undo, and the row closes on a later pass. A release that
+	// serves by the time the stamp is decided is not failed at all. A
+	// reconciler built without a cluster client (store-only fixtures) has no
+	// App to stamp.
+	if r.Client != nil && gateAbandonsRollout(open, cur, status, timedOut) {
+		if err := CancelUnservedRelease(ctx, r.Client, cur, open.Generation, nil, r.BuildNamespace); err != nil {
+			if !errors.Is(err, ErrReleaseServes) {
+				log.Printf("controlplane: end timed-out release %s: %v", open.ID, err)
+			}
+			return
+		}
+	}
 	// A suspend ends the release, not just its row (w5/m114): without the
 	// stamp, Resume rolls it with no open row and its pre-deploy runs. Stamped
 	// before anything records this close — the build_ended fact included — so
@@ -2326,7 +2344,15 @@ func imagePullFailure(reason string) bool {
 // Using UpdatedAt resets the clock on each legal transition: a six-minute build
 // that has just entered rollout receives the full rollout health-gate window
 // instead of inheriting six minutes of elapsed build time.
-func (r *Reconciler) deployTimedOut(d DesiredApp, open Deploy) bool {
+//
+// A rollout row is timed from its release's rollout start when the operator
+// recorded one later than the row's move to update_in_progress (w5/m817): the
+// operator's 15-minute whole-release window counts from that start, so the
+// gate always lands after the operator's own verdict, which restores the
+// served release. Counted from the row's move alone, a release that waited
+// for its registry or ports before rolling met the gate first. cur is nil when
+// the pass could not read the App.
+func (r *Reconciler) deployTimedOut(d DesiredApp, open Deploy, cur *appv1alpha1.App) bool {
 	timeout := r.DeployGateTimeout
 	switch open.Status {
 	case DeployCreated:
@@ -2343,7 +2369,22 @@ func (r *Reconciler) deployTimedOut(d DesiredApp, open Deploy) bool {
 	if phaseStarted.IsZero() {
 		phaseStarted = open.CreatedAt
 	}
+	if open.Status == DeployUpdateInProgress && cur != nil {
+		if rec := cur.Status.ReleaseRollout; rec != nil && rec.Generation == open.Generation && rec.StartedAt.After(phaseStarted) {
+			phaseStarted = rec.StartedAt.Time
+		}
+	}
 	return time.Since(phaseStarted) > timeout
+}
+
+// gateAbandonsRollout reports a close only the gate decided: the row's release
+// is the App's current one and still rolling, and without the timeout it would
+// stay open. The operator's own verdicts (a recorded rollout failure, Failed)
+// close the row update_failed with or without the gate and need no stamp.
+func gateAbandonsRollout(open Deploy, cur *appv1alpha1.App, status string, timedOut bool) bool {
+	return timedOut && status == DeployUpdateFailed && open.Generation > 0 &&
+		cur.Status.ReleaseGeneration == open.Generation &&
+		observedDeployStatus(open, cur, false) != DeployUpdateFailed
 }
 
 // observedDeployStatus maps only evidence for the open row's release generation

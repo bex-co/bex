@@ -2379,7 +2379,7 @@ func TestDeployTimedOutUsesPhaseSpecificBudgets(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := rec.deployTimedOut(tc.app, tc.open); got != tc.want {
+			if got := rec.deployTimedOut(tc.app, tc.open, nil); got != tc.want {
 				t.Fatalf("deployTimedOut = %v, want %v", got, tc.want)
 			}
 		})
@@ -2599,14 +2599,14 @@ func TestQueuedBuildDoesNotSpendTheBuildBudget(t *testing.T) {
 		CreatedAt:  time.Now().Add(-34 * time.Minute), // 34 min ago: queued nearly the whole budget
 		UpdatedAt:  time.Now().Add(-1 * time.Minute),  // but only started building a minute ago
 	}
-	if rec.deployTimedOut(DesiredApp{App: App{Repo: "https://github.com/acme/web"}}, justStarted) {
+	if rec.deployTimedOut(DesiredApp{App: App{Repo: "https://github.com/acme/web"}}, justStarted, nil) {
 		t.Error("a build one minute into its run must not be failed for time spent queued before it")
 	}
 
 	// And the budget is still enforced once the build itself overruns.
 	overrun := justStarted
 	overrun.UpdatedAt = time.Now().Add(-rec.BuildGateTimeout - time.Minute)
-	if !rec.deployTimedOut(DesiredApp{App: App{Repo: "https://github.com/acme/web"}}, overrun) {
+	if !rec.deployTimedOut(DesiredApp{App: App{Repo: "https://github.com/acme/web"}}, overrun, nil) {
 		t.Error("a build past its own budget must still time out")
 	}
 }
