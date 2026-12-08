@@ -63,7 +63,11 @@ func (r *AppReconciler) buildManagedOIDC(ctx context.Context, app *appv1alpha1.A
 	if st := app.Status.BuildManagedOIDC; st != nil && st.Generation == gen {
 		return st, nil
 	}
-	decision, err := r.decideManagedOIDC(ctx, app, inFlightRelease(ctx, app), gen)
+	release, err := r.inFlightRelease(ctx, app)
+	if err != nil {
+		return nil, fmt.Errorf("deciding the build's Managed OIDC tokens: %w", err)
+	}
+	decision, err := r.decideManagedOIDC(ctx, app, release, gen)
 	if err != nil {
 		return nil, fmt.Errorf("deciding the build's Managed OIDC tokens: %w", err)
 	}

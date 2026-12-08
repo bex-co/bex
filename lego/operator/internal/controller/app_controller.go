@@ -2081,7 +2081,11 @@ func (r *AppReconciler) prepareSourceBuildEnv(ctx context.Context, app *appv1alp
 	// in the build pod, the only place that knows it. RENDER_API_URL is added
 	// when BEX_API_PUBLIC_URL is set and the release does not configure it
 	// itself (w6/m720).
-	renderAPIURL, err := r.renderAPIURLDefault(ctx, inFlightRelease(ctx, app))
+	release, err := r.inFlightRelease(ctx, app)
+	if err != nil {
+		return nil, buildInputs{}, "", err
+	}
+	renderAPIURL, err := r.renderAPIURLDefault(ctx, release)
 	if err != nil {
 		return nil, buildInputs{}, "", err
 	}
@@ -2210,7 +2214,11 @@ const (
 func (r *AppReconciler) projectNativeBuildEnv(ctx context.Context, app *appv1alpha1.App, buildNs string, literals []corev1.EnvVar, files map[string][]byte) (string, string, error) {
 	// envFromSources owns the source list, order, and optionality — iterating
 	// its output keeps build-time and runtime environments single-sourced.
-	sources := envFromSources(inFlightRelease(ctx, app))
+	release, err := r.inFlightRelease(ctx, app)
+	if err != nil {
+		return "", "", err
+	}
+	sources := envFromSources(release)
 	// The preparer's own literal set, so the revision covers exactly what the
 	// native RUN exports.
 	literals = build.BuildLiterals(literals)
@@ -2373,7 +2381,11 @@ func packSecretFiles(data map[string][]byte) ([]map[string][]byte, error) {
 // nil). Every packed Secret past the ones this pass wrote is deleted, so
 // removed file bytes do not linger in the build namespace.
 func (r *AppReconciler) projectNativeBuildFiles(ctx context.Context, app *appv1alpha1.App, buildNs string) ([]string, map[string][]byte, error) {
-	names := secretFileSources(inFlightRelease(ctx, app))
+	release, err := r.inFlightRelease(ctx, app)
+	if err != nil {
+		return nil, nil, err
+	}
+	names := secretFileSources(release)
 	sources := make([]buildSecretSource, 0, len(names))
 	for _, name := range names {
 		sources = append(sources, buildSecretSource{name: name, optional: true})
@@ -2445,7 +2457,11 @@ func (r *AppReconciler) deleteStaleFilesShards(ctx context.Context, app *appv1al
 // spec field. Every other service variable stays out of the kpack build rather
 // than landing in a CR in clear.
 func (r *AppReconciler) projectBuildpackBuildEnv(ctx context.Context, app *appv1alpha1.App, literals []corev1.EnvVar) ([]corev1.EnvVar, error) {
-	sources := envFromSources(inFlightRelease(ctx, app))
+	release, err := r.inFlightRelease(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	sources := envFromSources(release)
 	if len(sources) == 0 {
 		return literals, nil
 	}
@@ -8598,22 +8614,9 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 	// security context, tier resources, and secret-file volume. Co-located with
 	// the App, the Job resolves every one of those references in-namespace — no
 	// secret mirroring, no build-namespace pull credential.
-	release := inFlightRelease(ctx, app)
-	var vols []corev1.Volume
-	var mounts []corev1.VolumeMount
-	if vol, mount := secretFileMounts(release); vol != nil {
-		vols = []corev1.Volume{*vol}
-		mounts = []corev1.VolumeMount{*mount}
-	}
-	// The step reads the release's token files as its instances will
-	// (managed_oidc.go): a migration can reach AWS with the same role.
-	oidc, err := r.managedOIDC(ctx, app, release)
+	release, oidcProviders, vols, mounts, err := r.preDeployReleaseInputs(ctx, app)
 	if err != nil {
 		return notStarted(err)
-	}
-	if vol, mount := managedOIDCVolume(app, oidc.providers); vol != nil {
-		vols = append(vols, *vol)
-		mounts = append(mounts, *mount)
 	}
 	pullSecrets := r.withLinkedSourcePullSecret(ctx, app, image, r.imagePullSecrets(app, image))
 	if err := r.reconcileExecutionNetworkPolicy(ctx, app); err != nil {
@@ -8632,7 +8635,7 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 	if err != nil {
 		return notStarted(err)
 	}
-	opts.Env = withManagedOIDC(withRenderAPIURL(withPlatformEnv(appEnv(app, port), platformEnv(app, platformEnvInputs{baseDomain: r.BaseDomain, gitCommit: provenance.Commit})), renderAPIURL), oidc.providers)
+	opts.Env = withManagedOIDC(withRenderAPIURL(withPlatformEnv(appEnv(app, port), platformEnv(app, platformEnvInputs{baseDomain: r.BaseDomain, gitCommit: provenance.Commit})), renderAPIURL), oidcProviders)
 	// The step's `==> Running '<command>'` is the deploy log's (preDeployLines,
 	// w32/m572), which the CLI's live tail carries and the step's own output
 	// does not reach yet (w32/092), so its native-init is told not to write
@@ -8659,6 +8662,32 @@ func (r *AppReconciler) reconcilePreDeploy(ctx context.Context, app *appv1alpha1
 		return ctrl.Result{}, true, err
 	}
 	return r.settlePreDeployJob(ctx, app, job, step)
+}
+
+// preDeployReleaseInputs resolves the in-flight release view, its Managed OIDC
+// providers, and the secret-file / OIDC volumes a pre-deploy Job mounts.
+func (r *AppReconciler) preDeployReleaseInputs(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.App, []appv1alpha1.ManagedOIDCProvider, []corev1.Volume, []corev1.VolumeMount, error) {
+	release, err := r.inFlightRelease(ctx, app)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	var vols []corev1.Volume
+	var mounts []corev1.VolumeMount
+	if vol, mount := secretFileMounts(release); vol != nil {
+		vols = []corev1.Volume{*vol}
+		mounts = []corev1.VolumeMount{*mount}
+	}
+	// The step reads the release's token files as its instances will
+	// (managed_oidc.go): a migration can reach AWS with the same role.
+	oidc, err := r.managedOIDC(ctx, app, release)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if vol, mount := managedOIDCVolume(app, oidc.providers); vol != nil {
+		vols = append(vols, *vol)
+		mounts = append(mounts, *mount)
+	}
+	return release, oidc.providers, vols, mounts, nil
 }
 
 // settlePreDeployJob reads the release's pre-deploy Job once: an ended Job is

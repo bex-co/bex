@@ -1237,8 +1237,10 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 			a.Spec.AutoDeploy = false
 		}
 		// Env-group links an Auto-Deploy-off service was waiting on ship here,
-		// and its group refs adopt creation order (w4/m355).
+		// and its group refs adopt creation order (w4/m355); staged save-only
+		// env/file projection references activate into spec on the same release.
 		rollout.PrepareGroupRefsForRelease(a)
+		rollout.ActivatePendingProjectionReferences(a)
 		a.Spec.ReleaseConfig = nil
 		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339Nano)
 		if a.Spec.Repo != "" {

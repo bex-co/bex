@@ -603,3 +603,46 @@ func TestALockedWriteMintsOnceAcrossARetry(t *testing.T) {
 		t.Fatalf("%d runs, mints %v, cloneSecret %q; want two runs, one mint, the Secret named", runs, cc.mints, read.Spec.CloneSecret)
 	}
 }
+
+// w3-routine/219: a rolling Stamp activates staged pending env/file projection
+// annotations into spec and clears them, while a save-only Stamp leaves them
+// staged for the next deploy.
+func TestStampActivatesPendingProjectionReferencesOnlyOnRollout(t *testing.T) {
+	cl, a, _ := repoPatchFixture(t)
+	a.Annotations = map[string]string{
+		appv1alpha1.PendingEnvSecretAnnotation:   "web-env",
+		appv1alpha1.PendingFilesSecretAnnotation: "web-files",
+	}
+	if err := cl.Update(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+
+	// Save-only leaves pending projections staged.
+	tr := &Tracker{Store: &fakeDeployStore{}}
+	if err := tr.Patch(WithSaveOnly(context.Background()), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+		a.Spec.BuildCommand = "make held"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if a.Spec.EnvFromSecret != "" || len(a.Spec.FilesFromSecrets) != 0 ||
+		a.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != "web-env" ||
+		a.Annotations[appv1alpha1.PendingFilesSecretAnnotation] != "web-files" {
+		t.Fatalf("save-only patch mutated pending projections: env=%q files=%v ann=%v",
+			a.Spec.EnvFromSecret, a.Spec.FilesFromSecrets, a.Annotations)
+	}
+
+	// Rolling patch activates both into spec and clears both annotations.
+	if err := tr.Patch(context.Background(), cl, a, store.TriggerSettingsChange, func(a *appv1alpha1.App) error {
+		a.Spec.BuildCommand = "make live"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if a.Spec.EnvFromSecret != "web-env" || len(a.Spec.FilesFromSecrets) != 1 || a.Spec.FilesFromSecrets[0] != "web-files" {
+		t.Fatalf("rolling patch spec = env:%q files:%v, want web-env / [web-files]", a.Spec.EnvFromSecret, a.Spec.FilesFromSecrets)
+	}
+	if a.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != "" || a.Annotations[appv1alpha1.PendingFilesSecretAnnotation] != "" {
+		t.Fatalf("rolling patch left pending annotations behind: %v", a.Annotations)
+	}
+}

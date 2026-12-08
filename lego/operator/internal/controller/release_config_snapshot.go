@@ -128,13 +128,30 @@ func snapshotName(app *appv1alpha1.App, source string, gen int64) string {
 // A release running on its adopted view (withViewedRelease, or the pending
 // view of a save waiting for a deploy) reads its own adoption snapshots
 // instead: the mutable sources already hold a newer save's values (w8/m121).
-func inFlightRelease(ctx context.Context, app *appv1alpha1.App) *appv1alpha1.App {
+//
+// When the release has an adoption record (recordAdoptedRelease), its Secret
+// source membership is frozen to that record (rec.applySources): pending
+// projection annotations staged after adoption (Save only, or a newer
+// Save, rebuild, and deploy waiting behind this release) neither leak into an
+// active build/pre-deploy nor make snapshotOrSource require a non-existent
+// <source>-r<gen> Secret, while a pending annotation that was already present
+// at adoption stays projected even if a newer release later cleared it.
+func (r *AppReconciler) inFlightRelease(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.App, error) {
 	release := app.DeepCopy()
 	release.Status.ConfigSnapshotGeneration = 0
 	if viewedRelease(ctx, app) {
 		release.Status.ConfigSnapshotGeneration = app.Status.ReleaseGeneration
 	}
-	return release
+	if gen := app.Status.ReleaseGeneration; gen > 0 && r.Client != nil {
+		rec, err := r.readRuntimeConfigRecord(ctx, app, gen)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+		if rec != nil {
+			rec.applySources(release)
+		}
+	}
+	return release, nil
 }
 
 // settleConfigSnapshotTo points the projection at an earlier release's snapshot,
@@ -238,10 +255,14 @@ func (r *AppReconciler) ensureSavedReleaseConfigSnapshot(ctx context.Context, ap
 	if gen <= 0 || app.Status.ConfigSnapshotGeneration == gen || servingWithoutSnapshots(app) {
 		return nil
 	}
-	if err := r.checkMergedEnvSize(ctx, app); err != nil {
+	sourcesApp, err := r.retainReleaseSources(ctx, app)
+	if err != nil {
 		return err
 	}
-	if err := r.snapshotReleaseConfig(ctx, app, gen); err != nil {
+	if err := r.checkMergedEnvSize(ctx, sourcesApp); err != nil {
+		return err
+	}
+	if err := r.snapshotReleaseConfig(ctx, sourcesApp, gen); err != nil {
 		return err
 	}
 	prior := app.Status.ConfigSnapshotGeneration

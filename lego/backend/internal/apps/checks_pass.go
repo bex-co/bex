@@ -413,6 +413,7 @@ func (s *Service) dispatchCheckedCommit(ctx context.Context, a *appv1alpha1.App,
 			live.Annotations[resourcemeta.AnnotCheckedImageVersion] = strconv.FormatInt(rowVersion, 10)
 		}
 		core.StampReleaseGeneration(live, generation)
+		rollout.ActivatePendingProjectionReferences(live)
 		if cloneSecret != "" {
 			live.Spec.CloneSecret = cloneSecret
 		}

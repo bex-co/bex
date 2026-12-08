@@ -196,3 +196,105 @@ var _ = Describe("A release held through rollout keeps its own settings (w8/m120
 		Expect(getApp().Status.UndeployedChanges).To(BeTrue(), "B is still saved and not deployed")
 	})
 })
+
+// w3-routine/219: staging a service's first env Secret while an earlier build
+// without env vars is in flight must never abort the in-flight build on a
+// missing <app>-env-r<gen> snapshot Secret.
+var _ = Describe("First env var staged during an in-flight build (w3-routine/219)", func() {
+	const name = "held-first-env"
+	nn := types.NamespacedName{Name: name, Namespace: "default"}
+	envName := name + "-env"
+	var r *AppReconciler
+	BeforeEach(func() {
+		r = &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes}
+	})
+	pass := func() {
+		GinkgoHelper()
+		_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+	}
+	getApp := func() *appv1alpha1.App { GinkgoHelper(); return envtestApp(nn) }
+	appContainer := func() corev1.Container {
+		GinkgoHelper()
+		c := findContainer(envtestDeployment(nn).Spec.Template.Spec.Containers, appContainerName)
+		Expect(c).NotTo(BeNil())
+		return *c
+	}
+	envValue := func(c corev1.Container) string {
+		GinkgoHelper()
+		for _, from := range c.EnvFrom {
+			if from.SecretRef != nil && strings.HasPrefix(from.SecretRef.Name, envName) {
+				s := &corev1.Secret{}
+				Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: "default", Name: from.SecretRef.Name}, s)).To(Succeed())
+				return string(s.Data["K"])
+			}
+		}
+		return ""
+	}
+	AfterEach(func() {
+		if app := (&appv1alpha1.App{}); k8sClient.Get(ctx, nn, app) == nil {
+			deleteOwner(ctx, app, func() (ctrl.Result, error) { return r.Reconcile(ctx, reconcile.Request{NamespacedName: nn}) })
+		}
+		_ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: envName, Namespace: "default"}})
+		for gen := int64(1); gen <= 4; gen++ {
+			_ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+				Name: appv1alpha1.AppReleaseSnapshotName(name, envName, gen), Namespace: "default"}})
+			_ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+				Name: appv1alpha1.ReleaseRecordName(name, gen), Namespace: "default"}})
+			_ = k8sClient.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+				Name: build.JobName(name, fmt.Sprintf("gen-%d", gen)), Namespace: "default"}})
+		}
+	})
+
+	It("keeps building cleanly when a first env var is staged while gen 1 is in flight", func() {
+		By("creating an App with no env vars and letting gen 1 enter PhaseBuilding")
+		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec: appv1alpha1.AppSpec{
+				Repo: "https://github.com/bex-co/hello", Branch: "main", Builder: "dockerfile", Port: 3000,
+				Replicas: 1, StartCommand: "serve 1",
+			},
+		})).To(Succeed())
+		for range 3 {
+			pass()
+		}
+		Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseBuilding))
+		Expect(getApp().Status.ReleaseGeneration).To(Equal(int64(1)))
+
+		By("saving the first env var while gen 1 is still building (staging pending-env-secret + queuing gen 2)")
+		Expect(k8sClient.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: envName, Namespace: "default"},
+			Data:       map[string][]byte{"K": []byte("first-env")},
+		})).To(Succeed())
+		app := getApp()
+		if app.Annotations == nil {
+			app.Annotations = map[string]string{}
+		}
+		app.Annotations[appv1alpha1.PendingEnvSecretAnnotation] = envName
+		app.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+
+		By("reconciling while gen 1 is still building: gen 1 must stay Building, never BuildFailed on missing -env-r1")
+		pass()
+		Expect(getApp().Status.Phase).To(Equal(appv1alpha1.PhaseBuilding))
+		Expect(getApp().Status.PendingReleaseGeneration).To(Equal(int64(2)))
+
+		By("completing gen 1: it goes live without the post-adoption env Secret")
+		completeBuildJob(name, "gen-1")
+		pass()
+		Expect(envValue(appContainer())).To(BeEmpty())
+		markEnvtestDeploymentReady(nn)
+		pass()
+		Expect(getApp().Status.ActiveRevision).To(Equal("rev-1"))
+
+		By("gen 2 then adopts the staged env Secret and goes live with it")
+		pass()
+		Expect(getApp().Status.ReleaseGeneration).To(Equal(int64(2)))
+		completeBuildJob(name, "gen-2")
+		pass()
+		Expect(envValue(appContainer())).To(Equal("first-env"))
+		markEnvtestDeploymentReady(nn)
+		pass()
+		Expect(getApp().Status.ActiveRevision).To(Equal("rev-2"))
+	})
+})

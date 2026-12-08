@@ -21,9 +21,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w4/347: "Save, rebuild, and deploy" saved with save_only and then opened a
@@ -129,5 +132,52 @@ func TestRebuildSaveUnavailableWithoutDeploysWritesNothing(t *testing.T) {
 	}
 	if _, wrote := store.m[envPath("web")]["GREETING"]; wrote {
 		t.Fatal("an unavailable rebuild still wrote the save")
+	}
+}
+
+// w3-routine/219: SaveModeRebuild stages first-time env/file projection
+// references before invoking RebuildService, and activating them on release
+// open moves them into spec and clears both pending annotations.
+func TestRebuildSaveStagesFirstEnvAndFilesThenActivatesOnRebuild(t *testing.T) {
+	store := newFakeSecretStore()
+	app := sampleApp("web")
+	app.Spec.Repo, app.Spec.Image = "https://github.com/acme/web", ""
+	app.Spec.EnvFromSecret = ""
+	app.Spec.FilesFromSecrets = nil
+	app.Labels = map[string]string{core.LabelAppID: "srv-c185th5c2rvvnhbfiltg"}
+	svc := newService(store, app)
+	svc.RebuildService = func(ctx context.Context, _ string) (string, json.RawMessage, error) {
+		staged := getApp(t, svc.Client, "web")
+		if staged.Spec.EnvFromSecret != "" || len(staged.Spec.FilesFromSecrets) != 0 {
+			t.Errorf("save half mutated spec before rebuild: env=%q files=%v",
+				staged.Spec.EnvFromSecret, staged.Spec.FilesFromSecrets)
+		}
+		if staged.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != "web-env" ||
+			staged.Annotations[appv1alpha1.PendingFilesSecretAnnotation] != "web-files" {
+			t.Errorf("save half did not stage pending annotations: %v", staged.Annotations)
+		}
+		rollout.ActivatePendingProjectionReferences(staged)
+		if err := svc.Client.Update(ctx, staged); err != nil {
+			return "", nil, err
+		}
+		return "dep-1", nil, nil
+	}
+
+	res, err := svc.PatchEnvironment(context.Background(), "web", EnvironmentPatch{
+		SaveMode:    SaveModeRebuild,
+		EnvVars:     []EnvVarPatch{{Key: "FIRST", Value: "1"}},
+		SecretFiles: []SecretFilePatch{{Name: "cert.pem", Content: "abc"}},
+	})
+	if err != nil || !res.RolledOut || res.DeployID != "dep-1" {
+		t.Fatalf("PatchEnvironment = %+v, %v; want rolled out dep-1", res, err)
+	}
+	after := getApp(t, svc.Client, "web")
+	if after.Spec.EnvFromSecret != "web-env" || !slices.Equal(after.Spec.FilesFromSecrets, []string{"web-files"}) {
+		t.Fatalf("after rebuild spec = env:%q files:%v, want web-env / [web-files]",
+			after.Spec.EnvFromSecret, after.Spec.FilesFromSecrets)
+	}
+	if after.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != "" ||
+		after.Annotations[appv1alpha1.PendingFilesSecretAnnotation] != "" {
+		t.Fatalf("after rebuild pending annotations still set: %v", after.Annotations)
 	}
 }

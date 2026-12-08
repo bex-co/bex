@@ -413,16 +413,26 @@ func undeployedChangesReason(app *appv1alpha1.App, different, imageOnly bool) st
 	return appv1alpha1.UndeployedReasonSaved
 }
 
-// retainReleaseSources prevents a newly staged first source from entering the
-// current pod template during an unrelated health/scale/restart reconciliation.
-// Only membership is frozen: operational settings still converge normally.
+// retainReleaseSources freezes Secret source membership to the release's
+// recorded sources: a newly staged first source never enters the current
+// release during an unrelated health/scale/restart or deploy reconciliation,
+// and a viewed release whose pre-adoption pending annotation was later cleared
+// by a newer release keeps its adopted sources. Operational settings still
+// converge normally.
 func (r *AppReconciler) retainReleaseSources(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.App, error) {
-	if app.Annotations[appv1alpha1.PendingEnvSecretAnnotation] == "" && app.Annotations[appv1alpha1.PendingFilesSecretAnnotation] == "" {
+	hasPending := app.Annotations[appv1alpha1.PendingEnvSecretAnnotation] != "" || app.Annotations[appv1alpha1.PendingFilesSecretAnnotation] != ""
+	if !hasPending && !viewedRelease(ctx, app) {
+		return app, nil
+	}
+	if r.Client == nil {
 		return app, nil
 	}
 	gen := app.Status.ReleaseGeneration
 	rec, err := r.readRuntimeConfigRecord(ctx, app, gen)
 	if apierrors.IsNotFound(err) {
+		if !hasPending {
+			return app, nil
+		}
 		rec, err = r.liveConfigurationRecord(ctx, app, gen)
 	}
 	if err != nil {

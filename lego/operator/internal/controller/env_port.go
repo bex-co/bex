@@ -80,7 +80,7 @@ func (r *AppReconciler) portRuntimeApp(ctx context.Context, app *appv1alpha1.App
 	}
 	ref := app.ActiveReleaseConfig()
 	if ref == nil || ref.SourceGeneration == 0 || canceledOverServed(app) {
-		return savedReleasePortRuntime(ctx, app), nil
+		return r.savedReleasePortRuntime(ctx, app)
 	}
 	runtime, err := r.selectedRuntimeApp(ctx, app)
 	if err == nil {
@@ -117,10 +117,13 @@ func (r *AppReconciler) portRuntimeApp(ctx context.Context, app *appv1alpha1.App
 // follows the serving network until promotion, never this port. A
 // configured-port service routes on this port directly, so it keeps the
 // served projection until its own snapshot, as before.
-func savedReleasePortRuntime(ctx context.Context, app *appv1alpha1.App) *appv1alpha1.App {
+func (r *AppReconciler) savedReleasePortRuntime(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.App, error) {
 	gen := app.Status.ReleaseGeneration
-	if !app.Spec.HasImagePorts() || canceledOverServed(app) || gen <= 0 || app.Status.ConfigSnapshotGeneration == gen {
-		return app
+	if canceledOverServed(app) || gen <= 0 {
+		return app, nil
 	}
-	return inFlightRelease(ctx, app)
+	if !app.Spec.HasImagePorts() || app.Status.ConfigSnapshotGeneration == gen {
+		return r.retainReleaseSources(ctx, app)
+	}
+	return r.inFlightRelease(ctx, app)
 }

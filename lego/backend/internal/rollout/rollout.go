@@ -278,10 +278,31 @@ func (s *Snapshot) Stamp(a *appv1alpha1.App) (bool, error) {
 	}
 	// The release this write mints carries the env-group links staged while the
 	// service had Auto-Deploy off (w4/m239), its group refs in creation order
-	// (w4/m355).
+	// (w4/m355), and any save-only environment or secret-file projections.
 	PrepareGroupRefsForRelease(a)
 	a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(s.generation+1, 10)
+	ActivatePendingProjectionReferences(a)
 	return true, nil
+}
+
+// ActivatePendingProjectionReferences folds prior save-only environment and
+// secret-file projection references into the spec patch that opens a release,
+// clearing both pending annotations so they do not linger across later deploys.
+func ActivatePendingProjectionReferences(a *appv1alpha1.App) {
+	if a == nil {
+		return
+	}
+	if name := a.Annotations[appv1alpha1.PendingEnvSecretAnnotation]; a.Spec.EnvFromSecret == "" && name != "" {
+		a.Spec.EnvFromSecret = name
+	}
+	if name := a.Annotations[appv1alpha1.PendingFilesSecretAnnotation]; name != "" {
+		a.Spec.FilesFromSecrets = core.AddString(a.Spec.FilesFromSecrets, name)
+	}
+	delete(a.Annotations, appv1alpha1.PendingEnvSecretAnnotation)
+	delete(a.Annotations, appv1alpha1.PendingFilesSecretAnnotation)
+	if len(a.Annotations) == 0 {
+		a.Annotations = nil
+	}
 }
 
 // Patch is the whole dance in one call: snapshot a, apply mutate, stamp the

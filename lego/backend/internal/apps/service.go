@@ -5040,8 +5040,10 @@ func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commi
 	v, err := s.patchUntracked(ctx, a, func(a *appv1alpha1.App) {
 		core.StampReleaseGeneration(a, previousGeneration+1)
 		// Env-group links staged on a Build Source carrier (or an Auto-Deploy-off
-		// service) ship in the next release, keeping group refs in creation order.
+		// service) ship in the next release, keeping group refs in creation order,
+		// and staged save-only env/file projection references activate into spec.
 		rollout.PrepareGroupRefsForRelease(a)
+		rollout.ActivatePendingProjectionReferences(a)
 		if secretName != "" {
 			a.Spec.CloneSecret = secretName
 		}

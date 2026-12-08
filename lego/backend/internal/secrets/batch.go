@@ -593,7 +593,7 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 // rebuild, and deploy" does not come here, so a prebuilt image pulls its saved
 // image, as there is nothing to build.
 func (s *Service) selectServedBuild(ctx context.Context, a *appv1alpha1.App) error {
-	activatePendingProjectionReferences(a)
+	rollout.ActivatePendingProjectionReferences(a)
 	s.bumpRestart(a)
 	return needsLiveRelease(a, s.Rollout.SelectServedBuild(ctx, a))
 }
@@ -807,24 +807,6 @@ func stagePendingProjectionReferences(a, original *appv1alpha1.App, env map[stri
 			delete(a.Annotations, appv1alpha1.PendingFilesSecretAnnotation)
 		}
 	}
-	if len(a.Annotations) == 0 {
-		a.Annotations = nil
-	}
-}
-
-// activatePendingProjectionReferences folds prior save-only configuration into
-// the same spec patch that requests a rollout. It is especially important when
-// this patch changes files while an earlier env-only save is still pending (or
-// vice versa): both projections become active in the one requested rollout.
-func activatePendingProjectionReferences(a *appv1alpha1.App) {
-	if name := a.Annotations[appv1alpha1.PendingEnvSecretAnnotation]; a.Spec.EnvFromSecret == "" && name != "" {
-		a.Spec.EnvFromSecret = name
-	}
-	if name := a.Annotations[appv1alpha1.PendingFilesSecretAnnotation]; name != "" {
-		a.Spec.FilesFromSecrets = core.AddString(a.Spec.FilesFromSecrets, name)
-	}
-	delete(a.Annotations, appv1alpha1.PendingEnvSecretAnnotation)
-	delete(a.Annotations, appv1alpha1.PendingFilesSecretAnnotation)
 	if len(a.Annotations) == 0 {
 		a.Annotations = nil
 	}
