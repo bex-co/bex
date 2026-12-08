@@ -100,7 +100,10 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // Blueprints keep working; when a manifest declares or links buildSources,
 // apps.Service.requireBlueprintBuildSourceKeyGrants enforces
 // core.KeyBuildSourcesManage and (when build-source env vars or secret files
-// are declared) core.KeyBuildSourcesEnvSet before the first write (w36/m837).
+// are declared) core.KeyBuildSourcesEnvSet before the first write (w36/m837),
+// and when a manifest links env groups via fromGroup,
+// apps.Service.preflightBlueprintEnv enforces core.KeyEnvGroupsValues ahead of
+// the first write (w34-routine/083).
 // Plan-only operations (MCP create_blueprint/plan_blueprint, REST POST
 // /v1/blueprints/{id}/syncs, and GQL Mutation.createPlannedBlueprint/planBlueprintSync)
 // mutate no managed resources so they never require the eight cross-resource
@@ -156,7 +159,8 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // cross-area inputs, the service enforces the missing grants ahead of lookups
 // and writes: apps.Service.Create enforces core.KeyServicesEnvSet (envVars /
 // secretFiles), core.KeyBuildSourcesManage (buildSourceId),
-// core.KeyEnvGroupsManage (envGroups), and core.KeyProjectsMove (explicit
+// core.KeyEnvGroupsManage + core.KeyEnvGroupsValues (envGroups, w34-routine/083),
+// and core.KeyProjectsMove (explicit
 // environmentId, excluding DeployPostgresAdminApp's inherited database
 // environment); sandbox.Service.CreateGroup, keyvalue.Service.CreateKeyValue,
 // and postgres.Service.CreatePostgres/Recover enforce core.KeyProjectsMove when
@@ -210,10 +214,16 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // defense-in-depth). Non-staged MCP/GraphQL single-item service env-var and
 // secret-file writes roll pods immediately (unlike REST's WithStagedWrite and
 // buildSourceKeyPermissionOps's staged bds-… writes), so their service entries
-// require {core.KeyServicesEnvSet, core.KeyDeploysRun}. Env-group link/unlink
-// operations keep {core.KeyEnvGroupsManage, core.KeyServicesManage} here so
-// NO_DEPLOY and Auto-Deploy-off/suspended targets work without deploys_run,
-// while envgroups.Service.{LinkService,UnlinkService} enforce core.KeyDeploysRun
+// require {core.KeyServicesEnvSet, core.KeyDeploysRun}. Env-group link
+// operations materialize every group secret into caller-controlled workloads,
+// so they statically require core.KeyEnvGroupsValues alongside
+// core.KeyEnvGroupsManage and core.KeyServicesManage /
+// core.KeyBuildSourcesManage (w34-routine/083), while unlink operations keep
+// {core.KeyEnvGroupsManage, core.KeyServicesManage} (or
+// core.KeyBuildSourcesManage) so unlinking never needs env_group_values:read.
+// Both keep deploys_run out of this table so NO_DEPLOY and
+// Auto-Deploy-off/suspended targets work without deploys_run, while
+// envgroups.Service.{LinkService,UnlinkService} enforce core.KeyDeploysRun
 // (and core.KeyBuildSourcesBuild + core.KeyDeploysRun for a build source's
 // BUILD_AND_DEPLOY) ahead of mutating the App CR or group links whenever the
 // resolved deploy mode rolls or rebuilds.
@@ -339,7 +349,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.joinWorkspaceAsAdmin":                                     {core.KeyNoGrant},
 	"GQL Mutation.leaveWorkspace":                                           {core.KeyNoGrant},
 	"GQL Mutation.linkBuildSource":                                          {core.KeyBuildSourcesManage, core.KeyServicesManage},
-	"GQL Mutation.linkEnvGroup":                                             {core.KeyEnvGroupsManage, core.KeyServicesManage},
+	"GQL Mutation.linkEnvGroup":                                             {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyServicesManage},
 	"GQL Mutation.markPushNotificationRead":                                 {core.KeyNoGrant},
 	"GQL Mutation.moveEnvGroup":                                             {core.KeyProjectsMove},
 	"GQL Mutation.moveQueuedAgentSessionMessage":                            {core.KeyAgentsManage},
@@ -831,7 +841,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP join_workspace":                                                    {core.KeyNoGrant},
 	"MCP join_workspace_as_admin":                                           {core.KeyNoGrant},
 	"MCP leave_workspace":                                                   {core.KeyNoGrant},
-	"MCP link_env_group":                                                    {core.KeyEnvGroupsManage, core.KeyServicesManage},
+	"MCP link_env_group":                                                    {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyServicesManage},
 	"MCP link_service_to_build_source":                                      {core.KeyBuildSourcesManage, core.KeyServicesManage},
 	"MCP list_agent_automation_runs":                                        {core.KeyAgentsView},
 	"MCP list_agent_automations":                                            {core.KeyAgentsView},
@@ -1283,7 +1293,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/blueprints/{id}/syncs":                                              {core.KeyBlueprintsManage, core.KeyGitView},
 	"REST POST /v1/build-sources":                                                      {core.KeyBuildSourcesManage},
 	"REST POST /v1/build-sources/{buildSourceId}/builds":                               {core.KeyBuildSourcesBuild},
-	"REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}":              {core.KeyBuildSourcesManage, core.KeyEnvGroupsManage},
+	"REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}":              {core.KeyBuildSourcesManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValues},
 	"REST POST /v1/cli-telemetry-events":                                               {core.KeyAnyGrant},
 	"REST POST /v1/cron-jobs/{id}/runs":                                                {core.KeyServicesJobs},
 	"REST POST /v1/cron-jobs/{id}/runs/{runId}/cancel":                                 {core.KeyServicesJobs},
@@ -1291,7 +1301,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/disks/{diskId}/snapshots/restore":                                   {core.KeyServicesManage},
 	"REST POST /v1/env-groups":                                                         {core.KeyEnvGroupsManage},
 	"REST POST /v1/env-groups/{id}/clone":                                              {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet},
-	"REST POST /v1/env-groups/{id}/services/{serviceId}":                               {core.KeyEnvGroupsManage, core.KeyServicesManage},
+	"REST POST /v1/env-groups/{id}/services/{serviceId}":                               {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyServicesManage},
 	"REST POST /v1/environments":                                                       {core.KeyProjectsManage},
 	"REST POST /v1/environments/{id}/resources":                                        {core.KeyProjectsMove},
 	"REST POST /v1/git/claim":                                                          {core.KeyGitManage},
@@ -1417,7 +1427,7 @@ var buildSourceKeyPermissionOps = map[string][]core.KeyAction{
 	"MCP set_secret_file":                  {core.KeyBuildSourcesEnvSet},
 	"MCP delete_secret_file":               {core.KeyBuildSourcesEnvSet},
 	"MCP patch_service_environment":        {core.KeyBuildSourcesEnvSet},
-	"MCP link_env_group":                   {core.KeyEnvGroupsManage, core.KeyBuildSourcesManage},
+	"MCP link_env_group":                   {core.KeyBuildSourcesManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValues},
 	"MCP unlink_env_group":                 {core.KeyEnvGroupsManage, core.KeyBuildSourcesManage},
 	"GQL Query.envVars":                    {core.KeyBuildSourcesEnv},
 	"GQL Query.secretFiles":                {core.KeyBuildSourcesEnv},
@@ -1427,6 +1437,6 @@ var buildSourceKeyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.setSecretFile":           {core.KeyBuildSourcesEnvSet},
 	"GQL Mutation.deleteSecretFile":        {core.KeyBuildSourcesEnvSet},
 	"GQL Mutation.patchServiceEnvironment": {core.KeyBuildSourcesEnvSet},
-	"GQL Mutation.linkEnvGroup":            {core.KeyEnvGroupsManage, core.KeyBuildSourcesManage},
+	"GQL Mutation.linkEnvGroup":            {core.KeyBuildSourcesManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValues},
 	"GQL Mutation.unlinkEnvGroup":          {core.KeyEnvGroupsManage, core.KeyBuildSourcesManage},
 }

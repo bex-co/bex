@@ -416,14 +416,15 @@ func TestCompositeCreateServiceScopedKeyGrantsAcrossSurfaces(t *testing.T) {
 		})
 	}
 
-	t.Run("refused/GraphQL envGroups requires envgroups.manage", func(t *testing.T) {
+	t.Run("refused/GraphQL envGroups requires envgroups.manage and envgroups.values.view", func(t *testing.T) {
 		before := h.appCount(t)
+		want := []string{"envgroups.manage", "envgroups.values.view"}
 		for _, suffix := range []string{"", ", dryRun: true"} {
 			out := graphqlDo(t, h.srv, svcOnly,
 				`mutation { createService(ownerId: "tea-a", name: "deny-evg", type: "web_service", image: "traefik/whoami:v1.10", plan: "free", envGroups: ["`+h.evgID+`"]`+suffix+`) { id } }`)
-			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{"envgroups.manage"}) {
-				t.Errorf("GQL createService(envGroups%s) = %v (required=%v), want %s [envgroups.manage]",
-					suffix, out, graphqlRequiredGrants(out), core.KeyPermissionDeniedCode)
+			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), want) {
+				t.Errorf("GQL createService(envGroups%s) = %v (required=%v), want %s %v",
+					suffix, out, graphqlRequiredGrants(out), core.KeyPermissionDeniedCode, want)
 			}
 		}
 		if after := h.appCount(t); after != before {
@@ -438,6 +439,7 @@ func TestCompositeCreateServiceScopedKeyGrantsAcrossSurfaces(t *testing.T) {
 			"services_env:write",
 			"build_sources:read_write",
 			"env_groups:read_write",
+			"env_group_values:read",
 			"projects:read_write",
 		))
 

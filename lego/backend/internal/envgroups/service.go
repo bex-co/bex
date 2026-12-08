@@ -2356,9 +2356,15 @@ func (s *Service) fetchGroup(ctx context.Context, relation, gid string) (store.E
 }
 
 // authorizeGroupSensitiveFresh is the sink-adjacent, uncached authorization
-// shared by direct value reveals and indirect workload materialization.
+// shared by direct value reveals and indirect workload materialization. For
+// scoped API keys it also enforces core.KeyEnvGroupsValues (envgroups.values.view,
+// w34-routine/083) so no path through linkFetched, validateInitialGroup, or
+// value reads can expose or materialize group secrets without that grant.
 func (s *Service) authorizeGroupSensitiveFresh(ctx context.Context, g store.EnvGroup) error {
-	return s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, core.WorkspaceObject(g.TenantID))
+	if err := s.AuthorizeFreshOn(ctx, core.RelCanViewSensitive, core.WorkspaceObject(g.TenantID)); err != nil {
+		return err
+	}
+	return s.RequireKeyGrant(ctx, core.KeyEnvGroupsValues)
 }
 
 // --- store + secret helpers ---------------------------------------------------

@@ -151,9 +151,13 @@ func TestBuildSourceEnvAndGroupScopedKeyParity(t *testing.T) {
 	bdsEnvKey := keyOf("key-bds-env")
 	grants.set(bdsEnvKey.Subject, grantOf("build_source_env:read_write"))
 	svcLinkKey := keyOf("key-svc-link")
-	grants.set(svcLinkKey.Subject, grantOf("env_groups:read_write", "services:read_write"))
+	grants.set(svcLinkKey.Subject, grantOf("env_groups:read_write", "env_group_values:read", "services:read_write"))
 	bdsLinkKey := keyOf("key-bds-link")
-	grants.set(bdsLinkKey.Subject, grantOf("env_groups:read_write", "build_sources:read_write"))
+	grants.set(bdsLinkKey.Subject, grantOf("env_groups:read_write", "env_group_values:read", "build_sources:read_write"))
+	svcUnlinkKey := keyOf("key-svc-unlink")
+	grants.set(svcUnlinkKey.Subject, grantOf("env_groups:read_write", "services:read_write"))
+	bdsUnlinkKey := keyOf("key-bds-unlink")
+	grants.set(bdsUnlinkKey.Subject, grantOf("env_groups:read_write", "build_sources:read_write"))
 	bdsReadEnvKey := keyOf("key-bds-read-env")
 	grants.set(bdsReadEnvKey.Subject, grantOf("build_sources:read", "build_source_env:read"))
 	bdsReadSvcEnvKey := keyOf("key-bds-read-svcenv")
@@ -244,28 +248,47 @@ func TestBuildSourceEnvAndGroupScopedKeyParity(t *testing.T) {
 		t.Errorf("combined services_env+build_source_env key refused on batched srv+bds envVars: %v", out)
 	}
 
-	// 3. link_env_group / unlink_env_group on MCP and GraphQL enforce buildsources.manage on bds-… and services.manage on srv-….
-	for _, tool := range []string{"link_env_group", "unlink_env_group"} {
-		if res := mcpCall(t, srv, svcLinkKey, tool, map[string]any{"id": "evg-1", "serviceId": bdsID}); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
-			t.Errorf("svcLinkKey on MCP %s(bds) = isError=%v %q, want denial", tool, res.IsError, mcpText(res))
+	// 3. link_env_group / unlink_env_group on MCP and GraphQL enforce buildsources.manage on bds-… and services.manage on srv-…
+	//    (and link additionally enforces envgroups.values.view per w34-routine/083).
+	for _, tc := range []struct {
+		tool    string
+		svcKey  core.Identity
+		bdsKey  core.Identity
+		wantBDS []string
+		wantSvc []string
+	}{
+		{"link_env_group", svcLinkKey, bdsLinkKey, []string{"buildsources.manage", "envgroups.manage", "envgroups.values.view"}, []string{"envgroups.manage", "envgroups.values.view", "services.manage"}},
+		{"unlink_env_group", svcUnlinkKey, bdsUnlinkKey, []string{"buildsources.manage", "envgroups.manage"}, []string{"envgroups.manage", "services.manage"}},
+	} {
+		if res := mcpCall(t, srv, tc.svcKey, tc.tool, map[string]any{"id": "evg-1", "serviceId": bdsID}); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("svcKey on MCP %s(bds) = isError=%v %q, want denial", tc.tool, res.IsError, mcpText(res))
 		}
-		if res := mcpCall(t, srv, bdsLinkKey, tool, map[string]any{"id": "evg-1", "serviceId": bdsID}); res.IsError && strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
-			t.Errorf("bdsLinkKey refused on MCP %s(bds): %s", tool, mcpText(res))
+		if res := mcpCall(t, srv, tc.bdsKey, tc.tool, map[string]any{"id": "evg-1", "serviceId": bdsID}); res.IsError && strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("bdsKey refused on MCP %s(bds): %s", tc.tool, mcpText(res))
 		}
-		if res := mcpCall(t, srv, bdsLinkKey, tool, map[string]any{"id": "evg-1", "serviceId": srvID}); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
-			t.Errorf("bdsLinkKey on MCP %s(srv) = isError=%v %q, want denial", tool, res.IsError, mcpText(res))
+		if res := mcpCall(t, srv, tc.bdsKey, tc.tool, map[string]any{"id": "evg-1", "serviceId": srvID}); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("bdsKey on MCP %s(srv) = isError=%v %q, want denial", tc.tool, res.IsError, mcpText(res))
 		}
 	}
-	for _, field := range []string{"linkEnvGroup", "unlinkEnvGroup"} {
-		q := `mutation($s: String!) { ` + field + `(id: "evg-1", serviceId: $s) { buildId } }`
-		if out := graphqlDoVars(t, srv, svcLinkKey, q, map[string]any{"s": bdsID}); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{"buildsources.manage", "envgroups.manage"}) {
-			t.Errorf("svcLinkKey on GQL %s(bds) = %v, want buildsources.manage+envgroups.manage denial", field, out)
+	for _, tc := range []struct {
+		field   string
+		svcKey  core.Identity
+		bdsKey  core.Identity
+		wantBDS []string
+		wantSvc []string
+	}{
+		{"linkEnvGroup", svcLinkKey, bdsLinkKey, []string{"buildsources.manage", "envgroups.manage", "envgroups.values.view"}, []string{"envgroups.manage", "envgroups.values.view", "services.manage"}},
+		{"unlinkEnvGroup", svcUnlinkKey, bdsUnlinkKey, []string{"buildsources.manage", "envgroups.manage"}, []string{"envgroups.manage", "services.manage"}},
+	} {
+		q := `mutation($s: String!) { ` + tc.field + `(id: "evg-1", serviceId: $s) { buildId } }`
+		if out := graphqlDoVars(t, srv, tc.svcKey, q, map[string]any{"s": bdsID}); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), tc.wantBDS) {
+			t.Errorf("svcKey on GQL %s(bds) = %v, want %v denial", tc.field, out, tc.wantBDS)
 		}
-		if out := graphqlDoVars(t, srv, bdsLinkKey, q, map[string]any{"s": bdsID}); graphqlCode(out) == core.KeyPermissionDeniedCode {
-			t.Errorf("bdsLinkKey refused on GQL %s(bds): %v", field, out)
+		if out := graphqlDoVars(t, srv, tc.bdsKey, q, map[string]any{"s": bdsID}); graphqlCode(out) == core.KeyPermissionDeniedCode {
+			t.Errorf("bdsKey refused on GQL %s(bds): %v", tc.field, out)
 		}
-		if out := graphqlDoVars(t, srv, bdsLinkKey, q, map[string]any{"s": srvID}); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{"envgroups.manage", "services.manage"}) {
-			t.Errorf("bdsLinkKey on GQL %s(srv) = %v, want envgroups.manage+services.manage denial", field, out)
+		if out := graphqlDoVars(t, srv, tc.bdsKey, q, map[string]any{"s": srvID}); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), tc.wantSvc) {
+			t.Errorf("bdsKey on GQL %s(srv) = %v, want %v denial", tc.field, out, tc.wantSvc)
 		}
 	}
 }
@@ -310,11 +333,11 @@ func TestCreateBuildSourceCompositeScopedKeyGrants(t *testing.T) {
 			want:     []string{"buildsources.env.set"},
 		},
 		{
-			name:     "envGroupIds requires envgroups.manage",
+			name:     "envGroupIds requires envgroups.manage and envgroups.values.view",
 			restBody: `{"ownerId":"tea-a","name":"src-eg","git":{"repoUrl":"https://github.com/acme/repo","runtime":"docker"},"envGroupIds":["evg-1"]}`,
 			gqlArgs:  `ownerId:"tea-a", name:"src-eg", git:{repoUrl:"https://github.com/acme/repo", runtime:"docker"}, envGroupIds:["evg-1"]`,
 			mcpArgs:  map[string]any{"name": "src-eg", "git": map[string]any{"repoUrl": "https://github.com/acme/repo", "runtime": "docker"}, "envGroupIds": []string{"evg-1"}},
-			want:     []string{"envgroups.manage"},
+			want:     []string{"envgroups.manage", "envgroups.values.view"},
 		},
 		{
 			name:     "serviceIds requires services.manage",
@@ -324,11 +347,11 @@ func TestCreateBuildSourceCompositeScopedKeyGrants(t *testing.T) {
 			want:     []string{"services.manage"},
 		},
 		{
-			name:     "all three name all three missing grants",
+			name:     "all three name all missing grants",
 			restBody: `{"ownerId":"tea-a","name":"src-all","git":{"repoUrl":"https://github.com/acme/repo","runtime":"docker"},"envVars":[{"key":"K","value":"1"}],"envGroupIds":["evg-1"],"serviceIds":["` + srvID + `"]}`,
 			gqlArgs:  `ownerId:"tea-a", name:"src-all", git:{repoUrl:"https://github.com/acme/repo", runtime:"docker"}, envVars:[{key:"K", value:"1"}], envGroupIds:["evg-1"], serviceIds:["` + srvID + `"]`,
 			mcpArgs:  map[string]any{"name": "src-all", "git": map[string]any{"repoUrl": "https://github.com/acme/repo", "runtime": "docker"}, "envVars": []map[string]any{{"key": "K", "value": "1"}}, "envGroupIds": []string{"evg-1"}, "serviceIds": []string{srvID}},
-			want:     []string{"buildsources.env.set", "envgroups.manage", "services.manage"},
+			want:     []string{"buildsources.env.set", "envgroups.manage", "envgroups.values.view", "services.manage"},
 		},
 	}
 

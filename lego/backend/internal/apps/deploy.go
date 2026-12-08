@@ -2741,6 +2741,9 @@ func (s *Service) preflightBlueprintEnv(ctx context.Context, st parsedStack) err
 	if err := s.AuthorizeFresh(ctx, core.RelCanViewSensitive); err != nil {
 		return err
 	}
+	if err := s.RequireKeyGrant(ctx, core.KeyEnvGroupsValues); err != nil {
+		return err
+	}
 	// A fromGroup target must exist: declared in-file, or already in the workspace.
 	existing, err := s.EnvGroups.GroupNames(ctx)
 	if err != nil {

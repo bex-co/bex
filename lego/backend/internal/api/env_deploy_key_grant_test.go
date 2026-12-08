@@ -536,9 +536,11 @@ func TestEnvGroupLinkAndUnlinkDeployModesRequireDeploysRun(t *testing.T) {
 	h := newEnvDeployGrantHarness(t)
 
 	linkNoDeploy := keyOf("key-link-no-deploy")
-	h.grants.set(linkNoDeploy.Subject, grantOf("env_groups:read_write", "services:read_write"))
+	h.grants.set(linkNoDeploy.Subject, grantOf("env_groups:read_write", "env_group_values:read", "services:read_write"))
 	linkWithDeploy := keyOf("key-link-with-deploy")
-	h.grants.set(linkWithDeploy.Subject, grantOf("env_groups:read_write", "services:read_write", "deploys_run:run"))
+	h.grants.set(linkWithDeploy.Subject, grantOf("env_groups:read_write", "env_group_values:read", "services:read_write", "deploys_run:run"))
+	createNoDeploy := keyOf("key-create-no-deploy")
+	h.grants.set(createNoDeploy.Subject, grantOf("env_groups:read_write", "services:read_write"))
 	wantDeploy := []string{"deploys.run"}
 
 	// Create a fresh unlinked env group for link/unlink tests.
@@ -664,7 +666,7 @@ func TestEnvGroupLinkAndUnlinkDeployModesRequireDeploysRun(t *testing.T) {
 	t.Run("CreateEnvGroup with serviceIds stages links in pendingServiceIds without deploys when lacking deploys_run", func(t *testing.T) {
 		beforeRepo := h.deployCount(h.repoSrvID)
 		beforeImg := h.deployCount(h.imgSrvID)
-		st, b := restAs(t, h.srv, linkNoDeploy, http.MethodPost, "/v1/env-groups", `{"ownerId":"tea-a","name":"create-staged-links","serviceIds":["`+h.repoSrvID+`","`+h.imgSrvID+`"]}`)
+		st, b := restAs(t, h.srv, createNoDeploy, http.MethodPost, "/v1/env-groups", `{"ownerId":"tea-a","name":"create-staged-links","serviceIds":["`+h.repoSrvID+`","`+h.imgSrvID+`"]}`)
 		if st != http.StatusCreated {
 			t.Fatalf("CreateEnvGroup without deploys_run = %d %v, want 201", st, b)
 		}

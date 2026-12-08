@@ -2780,7 +2780,8 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (AppView, error
 // inputs ahead of validation, lookup, or mutation (w34-routine/061): plain
 // service creates need only services.manage, while initial env vars or secret
 // files need services.env.set, build-source linking needs buildsources.manage,
-// initial env-group links need envgroups.manage, and explicit environment
+// initial env-group links need envgroups.manage + envgroups.values.view
+// (w34-routine/083), and explicit environment
 // placement needs projects.move. DeployPostgresAdminApp inherits the source
 // database's environment rather than taking a caller-chosen environmentId, so
 // it does not require projects.move (mirroring postgres.Service.Recover).
@@ -2793,7 +2794,7 @@ func (s *Service) requireCreateKeyGrants(ctx context.Context, req CreateRequest)
 		needed = append(needed, core.KeyBuildSourcesManage)
 	}
 	if len(req.EnvGroupIDs) > 0 {
-		needed = append(needed, core.KeyEnvGroupsManage)
+		needed = append(needed, core.KeyEnvGroupsManage, core.KeyEnvGroupsValues)
 	}
 	if strings.TrimSpace(req.EnvironmentID) != "" && req.adminApp == nil {
 		needed = append(needed, core.KeyProjectsMove)

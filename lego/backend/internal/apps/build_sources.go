@@ -269,7 +269,7 @@ func (s *Service) CreateBuildSource(ctx context.Context, req CreateBuildSourceRe
 		needed = append(needed, core.KeyBuildSourcesEnvSet)
 	}
 	if len(req.EnvGroupIDs) > 0 {
-		needed = append(needed, core.KeyEnvGroupsManage)
+		needed = append(needed, core.KeyEnvGroupsManage, core.KeyEnvGroupsValues)
 	}
 	if len(req.ServiceIDs) > 0 {
 		needed = append(needed, core.KeyServicesManage)
