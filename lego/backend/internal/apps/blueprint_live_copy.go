@@ -202,7 +202,15 @@ func (s *Service) readLiveCopy(ctx context.Context, st parsedStack, c generatedC
 			out.unknown = true
 			continue
 		}
-		value, ok, err := s.EnvGroups.GroupEnvValue(ctx, name, c.sourceKey)
+		var value string
+		var ok bool
+		var err error
+		if !strict {
+			err = s.RequireKeyGrant(ctx, core.KeyEnvGroupsValues)
+		}
+		if err == nil {
+			value, ok, err = s.EnvGroups.GroupEnvValue(ctx, name, c.sourceKey)
+		}
 		if err := tolerate(err); err != nil {
 			return liveCopyRead{}, err
 		}

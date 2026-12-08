@@ -1437,10 +1437,21 @@ func TestBlueprintApplyScopedKeyEnforcesBuildSourceGrants(t *testing.T) {
 	_, err = svc.CreateBlueprint(keyCtx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/mono", Branch: "main"})
 	assertKeyDenied(t, "CreateBlueprint(buildSource with env)", err, core.KeyBuildSourcesManage, core.KeyBuildSourcesEnvSet)
 
-	// Planned blueprint created by base8 key (plan_blueprint only needs blueprints:read_write),
-	// then ApproveBlueprint is refused with missing buildsources grants.
+	// Planned blueprint creation refuses base8 without git:read (w34-routine/066);
+	// once created by a human session, ApproveBlueprint still refuses base8 with
+	// missing buildsources write grants.
 	branch := "main"
-	planned, err := svc.CreatePlannedBlueprint(keyCtx, RenderCreateBlueprintRequest{
+	_, err = svc.CreatePlannedBlueprint(keyCtx, RenderCreateBlueprintRequest{
+		OwnerID: "tea-a",
+		Name:    "scoped-approve-bp",
+		Source:  RenderBlueprintSource{Repo: "https://github.com/acme/mono", Branch: &branch},
+	})
+	assertKeyDenied(t, "CreatePlannedBlueprint(missing git.view)", err, core.KeyGitView)
+	humanCtx := core.WithWorkspace(
+		core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: core.MethodSession, Human: true}),
+		"tea-a",
+	)
+	planned, err := svc.CreatePlannedBlueprint(humanCtx, RenderCreateBlueprintRequest{
 		OwnerID: "tea-a",
 		Name:    "scoped-approve-bp",
 		Source:  RenderBlueprintSource{Repo: "https://github.com/acme/mono", Branch: &branch},

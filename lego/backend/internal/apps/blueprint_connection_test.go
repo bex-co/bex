@@ -736,8 +736,8 @@ services:
 			svc, _ := connectionService(t)
 			svc.Client = fakeClient(tc.objects...)
 			ctx := ownershipCtx()
-			if got := svc.blueprintMatchedResources(ctx, manifest, svc.newWorkspaceSnapshot(ctx)); !slices.Equal(got, tc.want) {
-				t.Fatalf("matched %+v, want %+v", got, tc.want)
+			if got, err := svc.blueprintMatchedResources(ctx, manifest, svc.newWorkspaceSnapshot(ctx)); err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("matched %+v, err=%v, want %+v", got, err, tc.want)
 			}
 		})
 	}

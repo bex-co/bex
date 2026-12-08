@@ -39,7 +39,7 @@ import (
 // creates either — the same answer the create path's resolver gives the apply.
 func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st parsedStack, snap *workspaceSnapshot, renames map[string]blueprintEnvGroupRename) (refused blueprintResourceErrors, cleared bool, err error) {
 	tenantID, scoped := s.Tenant(ctx)
-	if !scoped || s.BlueprintGroups == nil || core.BlueprintSync(ctx) {
+	if !scoped || s.BlueprintGroups == nil || core.BlueprintSync(ctx) || !st.hasPlacementIntent() {
 		return nil, false, nil
 	}
 	placements, err := s.blueprintEnvironmentPlacements(ctx, snap, st.groupings)
@@ -50,17 +50,19 @@ func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st pa
 	refuse := func(kind BlueprintResourceKind, name, environmentID string) {
 		candidates = append(candidates, blueprintResourceError{kind: kind, name: name, err: core.ProtectedPlacementRefusal(environmentID)})
 	}
-	services, err := snap.services(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	for _, svc := range st.services {
-		current := placementOf{}
-		if existing := services[svc.req.Name]; existing != nil {
-			current = placedIn(existing.Labels)
+	if len(st.services) > 0 {
+		services, err := snap.services(ctx)
+		if err != nil {
+			return nil, false, err
 		}
-		if envID, refused := placements.check(svc.grouping, svc.ungrouped, current); refused {
-			refuse(BlueprintResourceService, svc.req.Name, envID)
+		for _, svc := range st.services {
+			current := placementOf{}
+			if existing := services[svc.req.Name]; existing != nil {
+				current = placedIn(existing.Labels)
+			}
+			if envID, refused := placements.check(svc.grouping, svc.ungrouped, current); refused {
+				refuse(BlueprintResourceService, svc.req.Name, envID)
+			}
 		}
 	}
 	if len(st.databases) > 0 {

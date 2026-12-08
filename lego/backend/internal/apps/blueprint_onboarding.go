@@ -164,6 +164,9 @@ func (s *Service) CreatePlannedBlueprint(ctx context.Context, req RenderCreateBl
 	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return BlueprintPlanResult{}, err
 	}
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsManage, core.KeyGitView); err != nil {
+		return BlueprintPlanResult{}, err
+	}
 	plans, err := s.blueprintPlans()
 	if err != nil {
 		return BlueprintPlanResult{}, err
@@ -216,6 +219,9 @@ func (s *Service) CreatePlannedBlueprint(ctx context.Context, req RenderCreateBl
 	contents, commitSHA, discoveredPath, err := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, req.Source.Repo, branch, path)
 	if err != nil {
 		return BlueprintPlanResult{}, blueprintCreateFetchError(err, req.Source.Repo, path, branch)
+	}
+	if err := s.requireBlueprintManifestViewGrants(ctx, contents, ""); err != nil {
+		return BlueprintPlanResult{}, err
 	}
 	autoSync := true
 	if req.AutoSync != nil {
@@ -271,6 +277,9 @@ const DefaultBlueprintBranch = "main"
 func (s *Service) PlanBlueprint(ctx context.Context, bpID, ownerID string) (BlueprintPlanResult, error) {
 	ctx, bpID, err := s.blueprintScope(ctx, core.RelCanCreate, bpID, ownerID)
 	if err != nil {
+		return BlueprintPlanResult{}, err
+	}
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsManage, core.KeyGitView); err != nil {
 		return BlueprintPlanResult{}, err
 	}
 	plans, err := s.blueprintPlans()

@@ -103,8 +103,22 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // are declared) core.KeyBuildSourcesEnvSet before the first write (w36/m837).
 // Plan-only operations (MCP create_blueprint/plan_blueprint, REST POST
 // /v1/blueprints/{id}/syncs, and GQL Mutation.createPlannedBlueprint/planBlueprintSync)
-// mutate no managed resources and require only core.KeyBlueprintsManage
-// (w34-routine/052).
+// mutate no managed resources so they never require the eight cross-resource
+// write grants (w34-routine/052), but they always read from Git and diff
+// against live workspace state so they require {core.KeyBlueprintsManage,
+// core.KeyGitView} here plus per-family resource *.view grants inside
+// apps.Service.requireBlueprintValidationKeyGrants (w34-routine/066).
+// Blueprint preview (REST POST /v1/blueprints/preview, GQL
+// Query.blueprintPreview, and MCP preview_blueprint) likewise requires
+// {core.KeyBlueprintsView, core.KeyServicesEnv, core.KeyGitView} here plus
+// per-family *.view grants before reading workspace inventory; Blueprint
+// validation (REST POST /v1/blueprints/validate, GQL Query.validateBlueprint,
+// and MCP validate_bex_yml) keeps {core.KeyBlueprintsView} here so keys
+// validating a subset of resource families do not need grants for unused kinds
+// and enforces per-family *.view grants inside
+// apps.Service.blueprintValidationWithSuffix. Blueprint update keeps
+// {core.KeyBlueprintsManage} here and dynamically requires core.KeyGitView in
+// apps.Service.UpdateBlueprint when changing branch or path.
 //
 // Environment-group create (REST POST /v1/env-groups, GQL Mutation.createEnvGroup,
 // and MCP create_env_group, w34-routine/056) keeps core.KeyEnvGroupsManage here so
@@ -208,7 +222,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.createJob":                                                {core.KeyServicesJobs},
 	"GQL Mutation.createKeyValue":                                           {core.KeyKeyValueManage},
 	"GQL Mutation.createOrganizationWorkspace":                              {core.KeyNoGrant},
-	"GQL Mutation.createPlannedBlueprint":                                   {core.KeyBlueprintsManage},
+	"GQL Mutation.createPlannedBlueprint":                                   {core.KeyBlueprintsManage, core.KeyGitView},
 	"GQL Mutation.createProject":                                            {core.KeyProjectsManage},
 	"GQL Mutation.createRegistryCredential":                                 {core.KeyWorkspaceRegistryManage},
 	"GQL Mutation.createRouterKey":                                          {core.KeyNoGrant},
@@ -280,7 +294,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.patchEnvGroupEnvironment":                                 {core.KeyEnvGroupsValuesSet},
 	"GQL Mutation.patchServiceEnvironment":                                  {core.KeyServicesEnvSet},
 	"GQL Mutation.pauseAgentAutomation":                                     {core.KeyAgentsManage},
-	"GQL Mutation.planBlueprintSync":                                        {core.KeyBlueprintsManage},
+	"GQL Mutation.planBlueprintSync":                                        {core.KeyBlueprintsManage, core.KeyGitView},
 	"GQL Mutation.prepareWorkspaceCreation":                                 {core.KeyNoGrant},
 	"GQL Mutation.purgeServiceCache":                                        {core.KeyServicesManage},
 	"GQL Mutation.recoverDatabase":                                          {core.KeyPostgresManage},
@@ -462,7 +476,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.blueprint":                                                   {core.KeyBlueprintsView},
 	"GQL Query.blueprintNameExists":                                         {core.KeyBlueprintsView},
 	"GQL Query.blueprintPlannedSync":                                        {core.KeyBlueprintsView},
-	"GQL Query.blueprintPreview":                                            {core.KeyBlueprintsView, core.KeyServicesEnv},
+	"GQL Query.blueprintPreview":                                            {core.KeyBlueprintsView, core.KeyServicesEnv, core.KeyGitView},
 	"GQL Query.blueprintSync":                                               {core.KeyBlueprintsView},
 	"GQL Query.blueprintSyncs":                                              {core.KeyBlueprintsView},
 	"GQL Query.blueprints":                                                  {core.KeyBlueprintsView},
@@ -645,7 +659,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP create_api_key":                                                    {core.KeyNoGrant},
 	"MCP create_billing_checkout_session":                                   {core.KeyWorkspaceSettingsManage},
 	"MCP create_billing_portal_session":                                     {core.KeyWorkspaceSettingsManage},
-	"MCP create_blueprint":                                                  {core.KeyBlueprintsManage},
+	"MCP create_blueprint":                                                  {core.KeyBlueprintsManage, core.KeyGitView},
 	"MCP create_build_source":                                               {core.KeyBuildSourcesManage},
 	"MCP create_cron_job":                                                   {core.KeyServicesManage},
 	"MCP create_env_group":                                                  {core.KeyEnvGroupsManage},
@@ -836,8 +850,8 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP patch_env_group_environment":                                       {core.KeyEnvGroupsValuesSet},
 	"MCP patch_service_environment":                                         {core.KeyServicesEnvSet},
 	"MCP pause_agent_automation":                                            {core.KeyAgentsManage},
-	"MCP plan_blueprint":                                                    {core.KeyBlueprintsManage},
-	"MCP preview_blueprint":                                                 {core.KeyBlueprintsView, core.KeyServicesEnv},
+	"MCP plan_blueprint":                                                    {core.KeyBlueprintsManage, core.KeyGitView},
+	"MCP preview_blueprint":                                                 {core.KeyBlueprintsView, core.KeyServicesEnv, core.KeyGitView},
 	"MCP preview_organization_invite":                                       {core.KeyNoGrant},
 	"MCP preview_workspace_invite":                                          {core.KeyNoGrant},
 	"MCP query_render_postgres":                                             {core.KeyPostgresCredentials},
@@ -1210,11 +1224,11 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/blueprints":                                                         {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
 	"REST POST /v1/blueprints/deploy":                                                  {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
 	"REST POST /v1/blueprints/generate":                                                {core.KeyBlueprintsView, core.KeyServicesEnv},
-	"REST POST /v1/blueprints/preview":                                                 {core.KeyBlueprintsView, core.KeyServicesEnv},
+	"REST POST /v1/blueprints/preview":                                                 {core.KeyBlueprintsView, core.KeyServicesEnv, core.KeyGitView},
 	"REST POST /v1/blueprints/validate":                                                {core.KeyBlueprintsView},
 	"REST POST /v1/blueprints/{id}/approve":                                            {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
 	"REST POST /v1/blueprints/{id}/sync":                                               {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
-	"REST POST /v1/blueprints/{id}/syncs":                                              {core.KeyBlueprintsManage},
+	"REST POST /v1/blueprints/{id}/syncs":                                              {core.KeyBlueprintsManage, core.KeyGitView},
 	"REST POST /v1/build-sources":                                                      {core.KeyBuildSourcesManage},
 	"REST POST /v1/build-sources/{buildSourceId}/builds":                               {core.KeyBuildSourcesBuild},
 	"REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}":              {core.KeyBuildSourcesManage, core.KeyEnvGroupsManage},

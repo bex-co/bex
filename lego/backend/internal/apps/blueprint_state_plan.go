@@ -54,12 +54,14 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 		}
 		return BlueprintPlan{}, false, checkBlueprintEnvGroupCreates(st)
 	}
-	services, err := snap.services(ctx)
-	if err != nil {
-		return BlueprintPlan{}, false, err
-	}
-	if _, err := s.currentStateCopyProblems(ctx, st, services); err != nil {
-		return BlueprintPlan{}, false, err
+	if len(st.services) > 0 {
+		services, err := snap.services(ctx)
+		if err != nil {
+			return BlueprintPlan{}, false, err
+		}
+		if _, err := s.currentStateCopyProblems(ctx, st, services); err != nil {
+			return BlueprintPlan{}, false, err
+		}
 	}
 	resolver, err := newBlueprintActionResolver(ctx, s, st, snap)
 	if err != nil {
@@ -101,8 +103,11 @@ func blueprintDetachAction(resource blueprintDetachment) BlueprintPlanAction {
 
 type blueprintActionResolver struct {
 	services        map[string]*appv1alpha1.App
+	servicesLoaded  bool
 	databases       map[string]*appv1alpha1.Database
+	databasesLoaded bool
 	keyValues       map[string]*appv1alpha1.KeyValue
+	keyValuesLoaded bool
 	envGroups       map[string]string
 	envGroupsLive   map[string]string
 	envGroupsLoaded bool
@@ -132,6 +137,7 @@ type blueprintActionResolver struct {
 
 func newBlueprintActionResolver(ctx context.Context, s *Service, parsed parsedStack, snap *workspaceSnapshot) (*blueprintActionResolver, error) {
 	resolver := &blueprintActionResolver{
+		services:  map[string]*appv1alpha1.App{},
 		databases: map[string]*appv1alpha1.Database{},
 		keyValues: map[string]*appv1alpha1.KeyValue{},
 		envGroups: map[string]string{},
@@ -148,13 +154,13 @@ func newBlueprintActionResolver(ctx context.Context, s *Service, parsed parsedSt
 		resolver.envGroupsLive = groups
 		resolver.envGroupsLoaded = true
 	}
-	tenantID, scoped := s.Tenant(ctx)
-	services, err := snap.services(ctx)
-	if err != nil {
-		return nil, err
+	if len(parsed.services) > 0 || parsed.linksBuildSources() || parsed.referencesServices() {
+		if _, err := resolver.liveServices(ctx); err != nil {
+			return nil, err
+		}
 	}
-	resolver.services = services
 	if parsed.linksBuildSources() || len(parsed.buildSources) > 0 {
+		var err error
 		if resolver.buildSources, err = snap.buildSources(ctx); err != nil {
 			return nil, err
 		}
@@ -162,49 +168,103 @@ func newBlueprintActionResolver(ctx context.Context, s *Service, parsed parsedSt
 			return nil, err
 		}
 	}
-	databases, err := snap.databases(ctx)
+	if len(parsed.databases) > 0 || parsed.referencesDatabases() {
+		if _, err := resolver.liveDatabases(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if len(parsed.databases) > 0 {
+		freeSlots, err := snap.freeDatabaseSlots(ctx)
+		if err != nil {
+			return nil, err
+		}
+		resolver.freeDatabaseRefusals = blueprintFreeDatabaseRefusals(parsed.databases, func(name string) *appv1alpha1.Database {
+			return resolver.databases[name]
+		}, freeSlots)
+	}
+	if len(parsed.keyValues) > 0 || parsed.referencesKeyValues() {
+		if _, err := resolver.liveKeyValues(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if len(parsed.keyValues) > 0 {
+		freeKeyValueSlots, err := snap.freeKeyValueSlots(ctx)
+		if err != nil {
+			return nil, err
+		}
+		resolver.freeKeyValueRefusals = blueprintFreeKeyValueRefusals(parsed.keyValues, func(name string) *appv1alpha1.KeyValue {
+			return resolver.keyValues[name]
+		}, freeKeyValueSlots)
+	}
+	return resolver, nil
+}
+
+func (r *blueprintActionResolver) liveServices(ctx context.Context) (map[string]*appv1alpha1.App, error) {
+	if r.servicesLoaded {
+		return r.services, nil
+	}
+	if r.snap == nil {
+		return r.services, nil
+	}
+	services, err := r.snap.services(ctx)
 	if err != nil {
 		return nil, err
 	}
+	r.services = services
+	r.servicesLoaded = true
+	return r.services, nil
+}
+
+func (r *blueprintActionResolver) liveDatabases(ctx context.Context) (map[string]*appv1alpha1.Database, error) {
+	if r.databasesLoaded {
+		return r.databases, nil
+	}
+	if r.snap == nil {
+		return r.databases, nil
+	}
+	databases, err := r.snap.databases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tenantID, scoped := r.service.Tenant(ctx)
 	for i := range databases.Items {
 		database := &databases.Items[i]
 		if scoped && database.Labels[core.LabelTenant] != tenantID {
 			continue
 		}
-		if _, duplicate := resolver.databases[database.Spec.Name]; duplicate {
+		if _, duplicate := r.databases[database.Spec.Name]; duplicate {
 			return nil, fmt.Errorf("%w: database name %q is already used more than once in this workspace", core.ErrConflict, database.Spec.Name)
 		}
-		resolver.databases[database.Spec.Name] = database
+		r.databases[database.Spec.Name] = database
 	}
-	freeSlots, err := snap.freeDatabaseSlots(ctx)
+	r.databasesLoaded = true
+	return r.databases, nil
+}
+
+func (r *blueprintActionResolver) liveKeyValues(ctx context.Context) (map[string]*appv1alpha1.KeyValue, error) {
+	if r.keyValuesLoaded {
+		return r.keyValues, nil
+	}
+	if r.snap == nil {
+		return r.keyValues, nil
+	}
+	keyValues, err := r.snap.keyValues(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resolver.freeDatabaseRefusals = blueprintFreeDatabaseRefusals(parsed.databases, func(name string) *appv1alpha1.Database {
-		return resolver.databases[name]
-	}, freeSlots)
-	keyValues, err := snap.keyValues(ctx)
-	if err != nil {
-		return nil, err
-	}
+	tenantID, scoped := r.service.Tenant(ctx)
 	for i := range keyValues.Items {
 		keyValue := &keyValues.Items[i]
 		if scoped && keyValue.Labels[core.LabelTenant] != tenantID {
 			continue
 		}
-		if _, duplicate := resolver.keyValues[keyValue.Spec.Name]; duplicate {
+		if _, duplicate := r.keyValues[keyValue.Spec.Name]; duplicate {
 			return nil, fmt.Errorf("%w: key-value name %q is already used more than once in this workspace", core.ErrConflict, keyValue.Spec.Name)
 		}
-		resolver.keyValues[keyValue.Spec.Name] = keyValue
+		r.keyValues[keyValue.Spec.Name] = keyValue
 	}
-	freeKeyValueSlots, err := snap.freeKeyValueSlots(ctx)
-	if err != nil {
-		return nil, err
-	}
-	resolver.freeKeyValueRefusals = blueprintFreeKeyValueRefusals(parsed.keyValues, func(name string) *appv1alpha1.KeyValue {
-		return resolver.keyValues[name]
-	}, freeKeyValueSlots)
-	return resolver, nil
+	r.keyValuesLoaded = true
+	return r.keyValues, nil
 }
 
 // followRenamedEnvGroups resolves each declared group that blueprintID applied
@@ -266,7 +326,11 @@ func (r *blueprintActionResolver) liveBuildSources(ctx context.Context) (map[str
 func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, kind BlueprintResourceKind, name string) (BlueprintCurrentResource, bool, error) {
 	switch kind {
 	case BlueprintResourceService:
-		app, ok := r.services[name]
+		services, err := r.liveServices(ctx)
+		if err != nil {
+			return BlueprintCurrentResource{}, false, err
+		}
+		app, ok := services[name]
 		if !ok {
 			return BlueprintCurrentResource{}, false, nil
 		}
@@ -276,13 +340,21 @@ func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, 
 		}
 		return BlueprintCurrentResource{ID: id}, true, nil
 	case BlueprintResourcePostgres:
-		database, ok := r.databases[name]
+		databases, err := r.liveDatabases(ctx)
+		if err != nil {
+			return BlueprintCurrentResource{}, false, err
+		}
+		database, ok := databases[name]
 		if !ok {
 			return BlueprintCurrentResource{}, false, nil
 		}
 		return BlueprintCurrentResource{ID: database.Name}, true, nil
 	case BlueprintResourceKeyValue:
-		keyValue, ok := r.keyValues[name]
+		keyValues, err := r.liveKeyValues(ctx)
+		if err != nil {
+			return BlueprintCurrentResource{}, false, err
+		}
+		keyValue, ok := keyValues[name]
 		if !ok {
 			return BlueprintCurrentResource{}, false, nil
 		}
@@ -929,6 +1001,9 @@ func (r *blueprintActionResolver) refuseServiceMoveFromLinkedGroups(ctx context.
 	if envMoveToken(svc.grouping, svc.ungrouped, placements.targets, current) == from {
 		return nil
 	}
+	if err := r.service.RequireMissingKeyGrants(ctx, core.KeyEnvGroupsView); err != nil {
+		return err
+	}
 	groups, err := r.liveEnvGroups(ctx)
 	if err != nil {
 		return err
@@ -1037,19 +1112,21 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 	// never has an environment, so any link it declares to a group moving
 	// into an environment strands the move. A carrier the file leaves alone
 	// is judged by its current (absent) environment, as the stored scan does.
-	if carriers, err := r.carrierApps(ctx); err == nil {
-		for _, b := range r.parsed.buildSources {
-			if !slices.Contains(b.svc.groupLinks, name) {
-				continue
-			}
-			var current string
-			if live := carriers[b.name]; live != nil {
-				var err error
-				if current, err = r.storedEnvironment(ctx, live); err != nil {
-					return err
+	if len(r.parsed.buildSources) > 0 {
+		if carriers, err := r.carrierApps(ctx); err == nil {
+			for _, b := range r.parsed.buildSources {
+				if !slices.Contains(b.svc.groupLinks, name) {
+					continue
 				}
+				var current string
+				if live := carriers[b.name]; live != nil {
+					var err error
+					if current, err = r.storedEnvironment(ctx, live); err != nil {
+						return err
+					}
+				}
+				addStranded(b.name, envMoveToken("", false, placements.targets, current))
 			}
-			addStranded(b.name, envMoveToken("", false, placements.targets, current))
 		}
 	}
 	// The stored links, each judged on the environment the file leaves it in.
@@ -1060,28 +1137,40 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 			refs, _ := rollout.EffectiveGroupSecrets(app)
 			return slices.Contains(refs, ref)
 		}
-		for manifestName, live := range r.services {
-			if !linked(live) {
-				continue
-			}
-			current, err := r.storedEnvironment(ctx, live)
+		if allowServices, err := r.service.KeyGrantAllows(ctx, core.KeyServicesView); err != nil {
+			return err
+		} else if allowServices {
+			services, err := r.liveServices(ctx)
 			if err != nil {
 				return err
 			}
-			token := envMoveToken("", false, placements.targets, current)
-			if ps, ok := byService[manifestName]; ok {
-				token = envMoveToken(ps.grouping, ps.ungrouped, placements.targets, current)
+			for manifestName, live := range services {
+				if !linked(live) {
+					continue
+				}
+				current, err := r.storedEnvironment(ctx, live)
+				if err != nil {
+					return err
+				}
+				token := envMoveToken("", false, placements.targets, current)
+				if ps, ok := byService[manifestName]; ok {
+					token = envMoveToken(ps.grouping, ps.ungrouped, placements.targets, current)
+				}
+				addStranded(manifestName, token)
 			}
-			addStranded(manifestName, token)
 		}
-		if carriers, err := r.carrierApps(ctx); err == nil {
-			for carrierName, carrier := range carriers {
-				if linked(carrier) {
-					current, err := r.storedEnvironment(ctx, carrier)
-					if err != nil {
-						return err
+		if allowBuildSources, err := r.service.KeyGrantAllows(ctx, core.KeyBuildSourcesView); err != nil {
+			return err
+		} else if allowBuildSources {
+			if carriers, err := r.carrierApps(ctx); err == nil {
+				for carrierName, carrier := range carriers {
+					if linked(carrier) {
+						current, err := r.storedEnvironment(ctx, carrier)
+						if err != nil {
+							return err
+						}
+						addStranded(carrierName, envMoveToken("", false, placements.targets, current))
 					}
-					addStranded(carrierName, envMoveToken("", false, placements.targets, current))
 				}
 			}
 		}

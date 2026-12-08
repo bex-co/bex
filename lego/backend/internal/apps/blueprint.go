@@ -778,6 +778,9 @@ func (s *Service) ValidateBlueprint(ctx context.Context, ownerID, bexYAML, bluep
 	if err != nil {
 		return BlueprintValidation{}, err
 	}
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsView); err != nil {
+		return BlueprintValidation{}, err
+	}
 	return s.blueprintValidationFor(ctx, "", "", bexYAML, blueprintID)
 }
 
@@ -876,6 +879,9 @@ func (s *Service) blueprintValidationWithSuffix(ctx context.Context, repo, branc
 		return BlueprintValidation{Errors: blueprintCompilerValidationErrors(problems)}, nil
 	}
 	st, err := parseCompiledStack(blueprintParseOverrides{repo: repo, branch: branch, containing: true}, source, ir)
+	if grantErr := s.requireBlueprintValidationKeyGrants(ctx, ir, st, blueprintID); grantErr != nil {
+		return BlueprintValidation{}, grantErr
+	}
 	// The validation writes nothing, so its checks share one workspace snapshot.
 	if snap == nil {
 		snap = s.newWorkspaceSnapshot(ctx)
@@ -1324,6 +1330,9 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	if err := s.AuthorizeFresh(ctx, core.RelCanViewSensitive); err != nil {
 		return BlueprintPreview{}, err
 	}
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsView, core.KeyServicesEnv, core.KeyGitView); err != nil {
+		return BlueprintPreview{}, err
+	}
 	if s.GitFetcher == nil {
 		return BlueprintPreview{}, ErrBlueprintFetchUnavailable
 	}
@@ -1372,7 +1381,10 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	} else {
 		// One workspace snapshot serves the match list and the validation.
 		snap := s.newWorkspaceSnapshot(ctx)
-		preview.MatchedResources = s.blueprintMatchedResources(ctx, contents, snap)
+		preview.MatchedResources, err = s.blueprintMatchedResources(ctx, contents, snap)
+		if err != nil {
+			return BlueprintPreview{}, err
+		}
 		preview.ExistingResources = mode
 		autoSync := !s.repoPushesUnreachable(ctx, tenantID, repo)
 		preview.AutoSync = &autoSync
@@ -1422,22 +1434,25 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 // compile, or a workspace that cannot be read, matches nothing: the validation
 // that follows reports the first, and the create's own checks do not depend on
 // this list.
-func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string, snap *workspaceSnapshot) []BlueprintResourceRef {
-	if s.Client == nil {
-		return nil
-	}
+func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string, snap *workspaceSnapshot) ([]BlueprintResourceRef, error) {
 	source, ir, problems := compileBlueprintIRFor(manifest, "")
 	if len(problems) > 0 {
-		return nil
+		return nil, nil
 	}
 	// A partly refused file still names the resources that parsed.
 	st, _ := parseCompiledStack(blueprintParseOverrides{containing: true}, source, ir)
+	if err := s.requireBlueprintValidationKeyGrants(ctx, ir, st, ""); err != nil {
+		return nil, err
+	}
+	if s.Client == nil {
+		return nil, nil
+	}
 	tenantID, scoped := s.Tenant(ctx)
 	var matched []BlueprintResourceRef
 	if len(st.services) > 0 {
 		services, err := snap.services(ctx)
 		if err != nil {
-			return nil
+			return nil, nil
 		}
 		for _, svc := range st.services {
 			if services[svc.req.Name] != nil {
@@ -1448,7 +1463,7 @@ func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string
 	if len(st.databases) > 0 {
 		databases, err := snap.databases(ctx)
 		if err != nil {
-			return nil
+			return nil, nil
 		}
 		for _, db := range st.databases {
 			// Any database of that name is a match, a duplicated one included.
@@ -1460,7 +1475,7 @@ func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string
 	if len(st.keyValues) > 0 {
 		keyValues, err := snap.keyValues(ctx)
 		if err != nil {
-			return nil
+			return nil, nil
 		}
 		for _, kv := range st.keyValues {
 			if found, duplicate := uniqueKeyValueByDisplayName(keyValues.Items, scoped, tenantID, kv.name); found != nil || duplicate {
@@ -1471,7 +1486,7 @@ func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string
 	if len(st.envGroups) > 0 && s.EnvGroups != nil {
 		groups, err := s.EnvGroups.GroupIDsByName(ctx)
 		if err != nil {
-			return nil
+			return nil, nil
 		}
 		for _, group := range st.envGroups {
 			if _, ok := groups[group.name]; ok {
@@ -1482,7 +1497,7 @@ func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string
 	if len(st.buildSources) > 0 {
 		carriers, err := snap.buildSources(ctx)
 		if err != nil {
-			return nil
+			return nil, nil
 		}
 		for _, b := range st.buildSources {
 			if carriers[b.name] != nil {
@@ -1490,7 +1505,7 @@ func (s *Service) blueprintMatchedResources(ctx context.Context, manifest string
 			}
 		}
 	}
-	return matched
+	return matched, nil
 }
 
 // CreateBlueprint creates a new Git-connected Blueprint instance by fetching
@@ -2370,6 +2385,9 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 	// 404 and a new branch's unreadable file 400.
 	branchChanged := req.Branch != nil && *req.Branch != b.Branch
 	if branchChanged || (req.Path != nil && *req.Path != b.Path) {
+		if err := s.RequireMissingKeyGrants(ctx, core.KeyGitView); err != nil {
+			return BlueprintView{}, err
+		}
 		if s.GitFetcher == nil {
 			return BlueprintView{}, ErrBlueprintFetchUnavailable
 		}

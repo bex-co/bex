@@ -138,37 +138,39 @@ func (s *Service) previewStackCreates(ctx context.Context, st parsedStack, plan 
 	// whole file leaves (blueprintFreeKeyValueRefusals) — a store the file
 	// moves off free frees the slot for a create, whatever the file order,
 	// and every claim past the first is refused naming the holder.
-	liveKeyValues, err := snap.keyValues(ctx)
-	if err != nil {
-		return nil, err
-	}
-	freeKeyValueSlots, err := snap.freeKeyValueSlots(ctx)
-	if err != nil {
-		return nil, err
-	}
-	freeKeyValueRefusals := blueprintFreeKeyValueRefusals(st.keyValues, func(name string) *appv1alpha1.KeyValue {
-		existing, _ := uniqueKeyValueByDisplayName(liveKeyValues.Items, scoped, tenantID, name)
-		return existing
-	}, freeKeyValueSlots)
-	for _, kv := range st.keyValues {
-		if !creates[BlueprintResourceKeyValue][kv.name] {
-			continue
+	if len(st.keyValues) > 0 {
+		liveKeyValues, err := snap.keyValues(ctx)
+		if err != nil {
+			return nil, err
 		}
-		err := freeKeyValueRefusals[kv.name]
-		// A paused tier is refused here as the apply refuses it: without this
-		// the preview says valid and prices a store the create then rejects
-		// with INSTANCE_TYPE_UNAVAILABLE (compute's paused-tier rule).
-		if err == nil {
-			err = keyvalue.ErrPausedPlan(kv.spec.Plan, "")
+		freeKeyValueSlots, err := snap.freeKeyValueSlots(ctx)
+		if err != nil {
+			return nil, err
 		}
-		if err == nil {
-			var resource *appv1alpha1.KeyValue
-			if resource, err = s.planStackKeyValue(ctx, kv, core.EnvironmentAssignment{}); err == nil {
-				err = keyvalue.CountCap.CreateError(s.DryRunCreate(ctx, resource))
+		freeKeyValueRefusals := blueprintFreeKeyValueRefusals(st.keyValues, func(name string) *appv1alpha1.KeyValue {
+			existing, _ := uniqueKeyValueByDisplayName(liveKeyValues.Items, scoped, tenantID, name)
+			return existing
+		}, freeKeyValueSlots)
+		for _, kv := range st.keyValues {
+			if !creates[BlueprintResourceKeyValue][kv.name] {
+				continue
 			}
-		}
-		if fatal := record(BlueprintResourceKeyValue, kv.name, err); fatal != nil {
-			return nil, fatal
+			err := freeKeyValueRefusals[kv.name]
+			// A paused tier is refused here as the apply refuses it: without this
+			// the preview says valid and prices a store the create then rejects
+			// with INSTANCE_TYPE_UNAVAILABLE (compute's paused-tier rule).
+			if err == nil {
+				err = keyvalue.ErrPausedPlan(kv.spec.Plan, "")
+			}
+			if err == nil {
+				var resource *appv1alpha1.KeyValue
+				if resource, err = s.planStackKeyValue(ctx, kv, core.EnvironmentAssignment{}); err == nil {
+					err = keyvalue.CountCap.CreateError(s.DryRunCreate(ctx, resource))
+				}
+			}
+			if fatal := record(BlueprintResourceKeyValue, kv.name, err); fatal != nil {
+				return nil, fatal
+			}
 		}
 	}
 	overCap, err := s.previewStackCountCaps(ctx, planned, refused)

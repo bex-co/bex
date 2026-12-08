@@ -779,6 +779,9 @@ func (s *Service) validateWorkspaceReferences(ctx context.Context, source *Bluep
 			}
 		}
 	}
+	if !st.hasUndeclaredHostRefs() {
+		return out
+	}
 	// A read failure leaves the check to the apply, as above.
 	services, err := snap.services(ctx)
 	if err != nil {
