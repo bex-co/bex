@@ -1259,13 +1259,40 @@ func effectiveType(specType string) string {
 }
 
 // servingImage is the image the serving release runs when a per-deploy
-// override chose it (w4/414): the active release config's image, when it
-// differs from the saved one. Empty in every other state.
+// override or historical selection differs from the saved spec.image (w4/414):
+// empty for repo-backed or build-source-linked services, when the active
+// selection equals spec.image, or when it is a digest resolved from spec.image
+// (w34-routine/074).
 func servingImage(a *appv1alpha1.App) string {
-	if ref := a.ActiveReleaseConfig(); ref != nil && ref.Image != "" && ref.Image != a.Spec.Image {
-		return ref.Image
+	ref := a.ActiveReleaseConfig()
+	if ref == nil || ref.Image == "" || a.Spec.Image == "" || ref.Image == a.Spec.Image {
+		return ""
 	}
-	return ""
+	if resolvedFromSavedImage(a, ref.Image) {
+		return ""
+	}
+	// A historical selection (Restart or Rollback, SourceGeneration > 0) whose
+	// served release has already converged with UndeployedChanges == false was
+	// verified by the operator (servesSavedImage) to match spec.image even when
+	// status.verifiedImage or servingNetwork predated digest recording.
+	if ref.SourceGeneration > 0 && !a.Status.UndeployedChanges {
+		if servedGen, ok := appv1alpha1.RevisionGeneration(a.Status.ActiveRevision); ok && servedGen == ref.Generation {
+			return ""
+		}
+	}
+	return ref.Image
+}
+
+func resolvedFromSavedImage(a *appv1alpha1.App, image string) bool {
+	if v := a.Status.VerifiedImage; v != nil && v.Image == image && v.Source == a.Spec.Image {
+		return true
+	}
+	for _, network := range []*appv1alpha1.ImageNetworkStatus{a.Status.ServingNetwork, a.Status.ImageNetwork} {
+		if network != nil && network.Image == image && network.Source == a.Spec.Image {
+			return true
+		}
+	}
+	return false
 }
 
 func view(a *appv1alpha1.App) AppView {

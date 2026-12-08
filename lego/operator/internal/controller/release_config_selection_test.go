@@ -877,6 +877,156 @@ func TestReleaseImageSourceFollowsTheSelectedRelease(t *testing.T) {
 	}
 }
 
+// w34-routine/074: restarting a configured-port web service, background worker,
+// or cron job from a source release whose record stored the unresolved tag (for
+// example pre-w4/754 releases or non-external images) pins spec.releaseConfig.image
+// to the resolved digest. The restarted release must inherit the source tag so
+// UndeployedChanges stays false across single and chained restarts, while still
+// reporting historical_release when spec.image changes to another tag or a real
+// saved config edit is pending.
+func TestConfiguredPortTagRestartDoesNotReportUndeployedChanges(t *testing.T) {
+	ctx := context.Background()
+	const (
+		savedTag = "docker.io/traefik/whoami:v1.10"
+		otherTag = "docker.io/traefik/whoami:v1.11"
+		digest   = "docker.io/traefik/whoami@sha256:1699d99cb4b9acc17f74ca670b3d8d0b7ba27c948b3445f0593b58ebece92f04"
+	)
+
+	for _, tc := range []struct {
+		name    string
+		appType string
+		port    int32
+	}{
+		{"configured-port web service", appv1alpha1.TypeWebService, 80},
+		{"background worker", appv1alpha1.TypeBackgroundWorker, 0},
+		{"cron job", appv1alpha1.TypeCronJob, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, app := selectedReleaseFixture(t, func(s *appv1alpha1.AppSpec) {
+				s.Type = tc.appType
+				s.Port = tc.port
+				s.Image = savedTag
+			})
+			if app.Spec.HasImagePorts() {
+				t.Fatalf("fixture %s unexpectedly HasImagePorts()", tc.name)
+			}
+			// Re-record generation 1 as a pre-w4/754 tag-only release record:
+			// template stores savedTag, spec.ImageSource is empty, VerifiedImage is nil.
+			target, err := r.readRuntimeConfigRecord(ctx, app, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gen1 := app.DeepCopy()
+			gen1.Spec.ReleaseConfig = nil
+			gen1.Spec.StartCommand = target.spec.StartCommand
+			gen1.Spec.HealthCheckPath = *target.spec.HealthCheckPath
+			gen1.Spec.Replicas = *target.spec.Replicas
+			gen1.Spec.Env = target.spec.Env
+			gen1.Status.ReleaseGeneration = 1
+			gen1.Status.ConfigSnapshotGeneration = 1
+			dep1 := &appsv1.Deployment{}
+			applyDeploymentSpec(dep1, gen1, deploymentParams{image: savedTag, port: int(tc.port), replicas: effectiveReplicas(gen1)})
+			if err := r.recordReleasePodTemplate(ctx, gen1, dep1.Spec.Template); err != nil {
+				t.Fatal(err)
+			}
+
+			// Align saved spec with generation 1 and restart with the resolved digest.
+			app.Spec.StartCommand = target.spec.StartCommand
+			app.Spec.HealthCheckPath = *target.spec.HealthCheckPath
+			app.Spec.Replicas = *target.spec.Replicas
+			app.Spec.Env = target.spec.Env
+			app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{
+				Generation: 3, SourceGeneration: 1, Image: digest, PreserveGroupValues: true,
+			}
+			if err := r.Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			setSelectedTestSecret(t, r, "api-env", "A")
+			setSelectedTestSecret(t, r, "api-files", "file-A")
+			setSelectedTestSecret(t, r, "evg-shared-env", "group-A")
+
+			materializeSelectedTestRelease(t, r, app)
+			different, imageOnly, err := r.servingConfigurationDiffers(ctx, app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if different || undeployedChangesReason(app, different, imageOnly) != "" {
+				t.Fatalf("clean restart reported undeployedChanges=%v reason=%q, want false/empty",
+					different, undeployedChangesReason(app, different, imageOnly))
+			}
+			rec3, err := r.readRuntimeConfigRecord(ctx, app, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec3.spec.ImageSource != savedTag {
+				t.Fatalf("restarted record ImageSource = %q, want %q", rec3.spec.ImageSource, savedTag)
+			}
+
+			// Chained second restart targeting generation 3 preserves the source tag too.
+			app.Generation = 4
+			app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "4"
+			app.Status.ReleaseGeneration = 4
+			app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{
+				Generation: 4, SourceGeneration: 3, Image: digest, PreserveGroupValues: true,
+			}
+			if err := r.Update(ctx, app); err != nil {
+				t.Fatal(err)
+			}
+			materializeSelectedTestRelease(t, r, app)
+			if app.Status.UndeployedChanges {
+				t.Fatal("chained second restart falsely reported undeployedChanges=true")
+			}
+
+			// Changing spec.image to another tag must still report historical_release.
+			app.Spec.Image = otherTag
+			different, imageOnly, err = r.servingConfigurationDiffers(ctx, app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !different || undeployedChangesReason(app, different, imageOnly) != appv1alpha1.UndeployedReasonHistoricalRelease {
+				t.Fatalf("changed spec.image reported different=%v reason=%q, want true/%q",
+					different, undeployedChangesReason(app, different, imageOnly), appv1alpha1.UndeployedReasonHistoricalRelease)
+			}
+
+			// Restoring spec.image and making a real saved config edit still reports historical_release.
+			app.Spec.Image = savedTag
+			app.Spec.StartCommand = "echo changed"
+			different, imageOnly, err = r.servingConfigurationDiffers(ctx, app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !different || imageOnly || undeployedChangesReason(app, different, imageOnly) != appv1alpha1.UndeployedReasonHistoricalRelease {
+				t.Fatalf("saved startCommand edit reported different=%v imageOnly=%v reason=%q, want true/false/%q",
+					different, imageOnly, undeployedChangesReason(app, different, imageOnly), appv1alpha1.UndeployedReasonHistoricalRelease)
+			}
+		})
+	}
+}
+
+func TestDigestResolvedFromTag(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		digest string
+		want   bool
+	}{
+		{"same canonical repo", "docker.io/traefik/whoami:v1.10", "docker.io/traefik/whoami@sha256:aaaa", true},
+		{"docker hub short owner", "traefik/whoami:v1.10", "docker.io/traefik/whoami@sha256:aaaa", true},
+		{"docker hub library short", "nginx:1.27", "docker.io/library/nginx@sha256:aaaa", true},
+		{"tag plus digest", "docker.io/traefik/whoami:v1.10", "docker.io/traefik/whoami:v1.10@sha256:aaaa", true},
+		{"different tag is not digest", "docker.io/traefik/whoami:v1.10", "docker.io/traefik/whoami:v1.11", false},
+		{"digest to different digest", "registry.example/api@sha256:aaaa", "registry.example/api@sha256:bbbb", false},
+		{"different repository", "ghcr.io/org/a:v1", "ghcr.io/org/b@sha256:aaaa", false},
+		{"malformed digest without algorithm", "docker.io/traefik/whoami:v1.10", "docker.io/traefik/whoami@notadigest", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := digestResolvedFromTag(tc.source, tc.digest); got != tc.want {
+				t.Errorf("digestResolvedFromTag(%q, %q) = %v, want %v", tc.source, tc.digest, got, tc.want)
+			}
+		})
+	}
+}
+
 // A selection that stopped at its image read (a rollback to a tag the
 // registry refused or is slow to answer, w4/m432) never materialized its own
 // record. The held serving release renders without it, as a refused override

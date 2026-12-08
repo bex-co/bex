@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -945,8 +946,10 @@ func (r *AppReconciler) cronJobTemplate(ctx context.Context, app *appv1alpha1.Ap
 
 // releaseImageSource is the reference the template's app image was resolved
 // from (w4/531): the image network's Source when it resolved a tag to this
-// digest, or, for a rollback or Restart that runs a selected release's digest
-// as written, that release's recorded source. Empty when neither is known.
+// digest, the verified external image's Source (w4/754), or, for a rollback or
+// Restart that runs a selected release's digest as written, that release's
+// recorded source (or its tag when the source record predated digest pinning).
+// Empty when neither is known.
 func (r *AppReconciler) releaseImageSource(ctx context.Context, app *appv1alpha1.App, tmpl corev1.PodTemplateSpec) string {
 	image := appContainerImage(tmpl)
 	if image == "" {
@@ -960,15 +963,43 @@ func (r *AppReconciler) releaseImageSource(ctx context.Context, app *appv1alpha1
 	if verified := app.Status.VerifiedImage; verified != nil && verified.Image == image && verified.Source != "" && verified.Source != image {
 		return verified.Source
 	}
+	return r.inheritedReleaseImageSource(ctx, app, image)
+}
+
+// inheritedReleaseImageSource recovers the tag a selected release's digest was
+// resolved from when the current release runs that digest directly (Restart or
+// rollback, w4/531, w34-routine/074): the source record's ImageSource when it
+// ran the same digest, or its container image when that record stored the
+// unresolved tag (for example a configured-port, worker or cron release from
+// before w4/754) in the same canonical repository as image.
+func (r *AppReconciler) inheritedReleaseImageSource(ctx context.Context, app *appv1alpha1.App, image string) string {
 	ref := app.ActiveReleaseConfig()
 	if ref == nil || ref.SourceGeneration <= 0 {
 		return ""
 	}
 	rec, err := r.readRuntimeConfigRecord(ctx, app, ref.SourceGeneration)
-	if err != nil || appContainerImage(rec.template) != image {
+	if err != nil {
 		return ""
 	}
-	return rec.spec.ImageSource
+	srcImage := appContainerImage(rec.template)
+	if srcImage == image {
+		return rec.spec.ImageSource
+	}
+	if rec.spec.ImageSource == "" && digestResolvedFromTag(srcImage, image) {
+		return srcImage
+	}
+	return ""
+}
+
+// digestResolvedFromTag reports whether digest is a digest-pinned reference in
+// the same canonical repository as the tag (non-digest) reference source.
+func digestResolvedFromTag(source, digest string) bool {
+	if source == "" || digest == "" || strings.Contains(source, "@") || !strings.Contains(digest, "@") {
+		return false
+	}
+	srcHost, srcRepo, _, _, srcOK := parseExternalImageReference(source)
+	digHost, digRepo, _, digRef, digOK := parseExternalImageReference(digest)
+	return srcOK && digOK && strings.Contains(digRef, ":") && srcHost == digHost && srcRepo == digRepo
 }
 
 func appContainerImage(tmpl corev1.PodTemplateSpec) string {

@@ -334,6 +334,11 @@ func (r *AppReconciler) resolveImageNetworkWithUser(ctx context.Context, app *ap
 	}
 	ports = publishedImagePorts(ports, primary)
 	image = prefix + "@" + metadata.Digest
+	if strings.Contains(source, "@") {
+		if inherited := r.inheritedReleaseImageSource(ctx, app, image); inherited != "" {
+			source = inherited
+		}
+	}
 	network := &appv1alpha1.ImageNetworkStatus{
 		Image: image, Source: source, Revision: releaseRevision(app), PrimaryPort: primary, Ports: ports,
 		NoDeclaredPorts: len(metadata.TCPPorts) == 0, ConfiguredPort: new(configuredPort), ProcessPort: imageNetworkProcessPort(app, configured),
@@ -421,8 +426,14 @@ func (r *AppReconciler) resolveExternalImage(ctx context.Context, app *appv1alph
 	if err != nil {
 		return "", "", false, err
 	}
+	source := image
+	if strings.Contains(image, "@") {
+		if inherited := r.inheritedReleaseImageSource(ctx, app, pinned); inherited != "" {
+			source = inherited
+		}
+	}
 	app.Status.VerifiedImage = &appv1alpha1.VerifiedImageStatus{
-		Image: pinned, Source: image, Revision: releaseRevision(app),
+		Image: pinned, Source: source, Revision: releaseRevision(app),
 	}
 	app.Status.ArtifactImage = pinned
 	return pinned, metadata.User, true, nil

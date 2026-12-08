@@ -477,4 +477,56 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		Expect(registry.takeManifestReads()).To(BeEmpty())
 		Expect(equality.Semantic.DeepEqual(*served, envtestDeployment(nn).Spec.Template)).To(BeTrue())
 	})
+
+	It("restarts a pre-upgrade configured-port tag image service by digest without marking undeployedChanges (w34-routine/074)", func() {
+		nn := types.NamespacedName{Name: fmt.Sprintf("image-restart-tag-%d", GinkgoParallelProcess()), Namespace: "default"}
+		// Reconcile rev-1 without HTTPClient (pre-w4/754 operator) so its release record stores the tag with no VerifiedImage.
+		oldR := &AppReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Mode: ModeKubernetes}
+		runOld := func() (ctrl.Result, error) { return oldR.Reconcile(ctx, reconcile.Request{NamespacedName: nn}) }
+		Expect(k8sClient.Create(ctx, &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace,
+				Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}},
+			Spec: appv1alpha1.AppSpec{
+				Image: repo + ":v1", Type: appv1alpha1.TypeWebService, Port: 8080,
+				Replicas: 1, Tier: "starter", Expose: true,
+			},
+		})).To(Succeed())
+		DeferCleanup(func() { deleteOwner(ctx, envtestApp(nn), runOld) })
+		reconcilePass(runOld)
+		finishImagePortRollout(nn, runOld)
+		Expect(envtestApp(nn).Status.VerifiedImage).To(BeNil())
+
+		// Restart via ReleaseConfig pinning the resolved digest under the upgraded operator.
+		newR := newReconciler()
+		runNew := func() (ctrl.Result, error) { return newR.Reconcile(ctx, reconcile.Request{NamespacedName: nn}) }
+		app := envtestApp(nn)
+		gen2 := app.Generation + 1
+		app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = fmt.Sprintf("%d", gen2)
+		app.Spec.RestartedAt = "2026-12-08T00:00:00Z"
+		app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{
+			Generation: gen2, SourceGeneration: 1, Image: repo + "@" + digestA, PreserveGroupValues: true,
+		}
+		Expect(k8sClient.Update(ctx, app)).To(Succeed())
+		reconcilePass(runNew)
+		finishImagePortRollout(nn, runNew)
+		_, err := newR.reconcileSavedConfigurationStatus(ctx, reconcile.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+
+		restarted := envtestApp(nn)
+		Expect(restarted.Status.ActiveRevision).To(Equal(fmt.Sprintf("rev-%d", gen2)))
+		Expect(restarted.Status.UndeployedChanges).To(BeFalse())
+		Expect(restarted.Status.UndeployedChangesReason).To(BeEmpty())
+		Expect(restarted.Status.VerifiedImage).NotTo(BeNil())
+		Expect(restarted.Status.VerifiedImage.Image).To(Equal(repo + "@" + digestA))
+		Expect(restarted.Status.VerifiedImage.Source).To(Equal(repo + ":v1"))
+
+		// A subsequent save-only spec.image edit to another tag still flags historical_release.
+		restarted.Spec.Image = repo + ":v2"
+		Expect(k8sClient.Update(ctx, restarted)).To(Succeed())
+		_, err = newR.reconcileSavedConfigurationStatus(ctx, reconcile.Request{NamespacedName: nn})
+		Expect(err).NotTo(HaveOccurred())
+		edited := envtestApp(nn)
+		Expect(edited.Status.UndeployedChanges).To(BeTrue())
+		Expect(edited.Status.UndeployedChangesReason).To(Equal(appv1alpha1.UndeployedReasonHistoricalRelease))
+	})
 })
