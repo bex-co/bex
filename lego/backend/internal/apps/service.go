@@ -4838,7 +4838,16 @@ func selectableRenderPlans() []string {
 // what tier a declared plan resolves to, for classification (is the stack
 // paid, is the service free, what does it cost) rather than selection.
 func resolveTierForType(svcType, plan string) (string, error) {
-	if plan == "" && svcType != appv1alpha1.TypeStaticSite {
+	if svcType == appv1alpha1.TypeStaticSite {
+		if plan == "" {
+			return tiers.Compute.Default().ID, nil
+		}
+		if tier, err := normalizeTierOrPlan(plan); err == nil && !core.PaidPlan(tier) {
+			return tier, nil
+		}
+		return "", errStaticSitePlanNotApplicable
+	}
+	if plan == "" {
 		return core.DefaultPaidComputeTier(), nil
 	}
 	tier, err := normalizeTierOrPlan(plan)
@@ -4911,11 +4920,20 @@ func paidRenderPlans() []string {
 	return paid
 }
 
-// errUnknownPlanForType refuses a plan the ladder does not carry. A paid-only
-// type's hint lists only its own plans, so following it never meets the free
-// refusal; a mistyped free ("FREE", " free ") is that refusal (w4/352). Every
-// other type, and a create whose type is not known yet, gets the full ladder.
+// errStaticSitePlanNotApplicable refuses a compute plan on a static_site
+// (w34-routine/057): static sites run no compute instance and carry no plan
+// property in Render's OpenAPI spec or Blueprint schema.
+var errStaticSitePlanNotApplicable = fmt.Errorf("%w: plan is not applicable to a static_site; static sites have no compute plan", core.ErrBadRequest)
+
+// errUnknownPlanForType refuses a plan the ladder does not carry. A static
+// site has no compute plan at all (w34-routine/057); a paid-only type's hint
+// lists only its own plans, so following it never meets the free refusal; a
+// mistyped free ("FREE", " free ") is that refusal (w4/352). Every other type,
+// and a create whose type is not known yet, gets the full ladder.
 func errUnknownPlanForType(svcType, plan string) error {
+	if svcType == appv1alpha1.TypeStaticSite {
+		return errStaticSitePlanNotApplicable
+	}
 	if !paidOnlyServiceType(svcType) {
 		return fmt.Errorf("%w: plan must be one of %s", core.ErrBadRequest, strings.Join(selectableRenderPlans(), "|"))
 	}

@@ -596,6 +596,12 @@ func (s *Service) requireAutoscalingPlan(ctx context.Context, tenantID string, n
 // maintenance and downgrade.
 // It returns the resolved tier so the setter writes exactly what was checked.
 func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string) (string, error) {
+	// Static sites run no compute instance and have no compute plan
+	// (w34-routine/057): refuse before tier/paused/billing checks so no
+	// misleading compute-plan hint, payment gate, or plan_changed event fires.
+	if a.Spec.Type == appv1alpha1.TypeStaticSite {
+		return "", errStaticSitePlanNotApplicable
+	}
 	// Resolve the full catalog spelling family — bex tier ids ("pro-plus"),
 	// Render's Blueprint space spellings ("pro plus") and spec ids — exactly
 	// as create does (normalizeTierOrPlan), so an update refuses precisely
