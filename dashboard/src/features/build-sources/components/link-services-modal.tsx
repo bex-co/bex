@@ -382,7 +382,7 @@ export function LinkServicesModal({
               </div>
 
               <div className="max-h-72 overflow-y-auto rounded-md border">
-                <Table>
+                <Table className="min-w-[560px] table-fixed">
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
                       <TableHead className="w-10">
@@ -404,10 +404,10 @@ export function LinkServicesModal({
                         />
                       </TableHead>
                       <TableHead>{t("buildSources.linkTableService")}</TableHead>
-                      <TableHead>
+                      <TableHead className="w-[28%]">
                         {t("buildSources.linkTableEnvironment")}
                       </TableHead>
-                      <TableHead className="w-32">
+                      <TableHead className="w-28">
                         {t("buildSources.linkTableAutoDeploy")}
                       </TableHead>
                     </TableRow>
@@ -471,26 +471,31 @@ export function LinkServicesModal({
                                 />
                               </PermissionTooltip>
                             </TableCell>
-                            <TableCell className="max-w-0">
+                            <TableCell>
                               <div className="min-w-0 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <TypeIcon
-                                    className="text-muted-foreground size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                  />
-                                  <span className="truncate font-medium">
-                                    {row.name}
+                                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                                  <span className="flex max-w-full min-w-0 items-center gap-1.5">
+                                    <TypeIcon
+                                      className="text-muted-foreground size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    <span
+                                      className="truncate font-medium"
+                                      title={row.name}
+                                    >
+                                      {row.name}
+                                    </span>
                                   </span>
                                   <Badge
                                     variant="outline"
-                                    className="text-[11px] font-normal"
+                                    className="shrink-0 text-[11px] font-normal"
                                   >
                                     {t(SERVICE_TYPE_LABEL[typeKey])}
                                   </Badge>
                                   {row.suspended ? (
                                     <Badge
                                       variant="destructive"
-                                      className="text-[11px]"
+                                      className="shrink-0 text-[11px]"
                                     >
                                       {t("buildSources.skippedReasonSuspended")}
                                     </Badge>
@@ -508,7 +513,10 @@ export function LinkServicesModal({
                             </TableCell>
                             <TableCell className="text-sm">
                               {envLabel ? (
-                                <span className="inline-flex items-center gap-1">
+                                <div
+                                  className="flex min-w-0 items-center gap-1"
+                                  title={envLabel}
+                                >
                                   {row.isProtectedEnvironment ? (
                                     <Shield
                                       className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
@@ -516,7 +524,7 @@ export function LinkServicesModal({
                                     />
                                   ) : null}
                                   <span className="truncate">{envLabel}</span>
-                                </span>
+                                </div>
                               ) : (
                                 <span className="text-muted-foreground">—</span>
                               )}

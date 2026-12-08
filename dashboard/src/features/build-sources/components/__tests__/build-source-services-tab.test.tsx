@@ -578,4 +578,170 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Try again" }));
     expect(linkableDataState.refetch).toHaveBeenCalledTimes(1);
   });
+
+  it("uses a fixed-layout scrollable table with proportional column widths and non-orphaned icon+name rows across eligible, suspended, protected, and ineligible services (w3-routine/212)", async () => {
+    const user = userEvent.setup();
+    const workspaceScopedSource: BuildSourceView = {
+      ...BASE_SOURCE,
+      projectId: null,
+    };
+    linkableDataState.data = {
+      projects: [{ id: "prj-1", name: "qa-20261207-proj" }],
+      workspaceEnvironments: [
+        {
+          id: "env-prod",
+          projectId: "prj-1",
+          name: "Production",
+          protectedStatus: "protected",
+          serviceIds: ["srv-prod-web"],
+        },
+        {
+          id: "env-stage",
+          projectId: "prj-1",
+          name: "Staging",
+          protectedStatus: "unprotected",
+          serviceIds: ["srv-worker-susp", "srv-static"],
+        },
+      ],
+      services: [
+        {
+          ...DEFAULT_LINKABLE_DATA.services[1],
+          id: "srv-prod-web",
+          name: "qa-20261207-whoami",
+          environmentId: "env-prod",
+        },
+        {
+          ...DEFAULT_LINKABLE_DATA.services[3],
+          id: "srv-worker-susp",
+          name: "qa-20261207-worker",
+          environmentId: "env-stage",
+        },
+        {
+          ...DEFAULT_LINKABLE_DATA.services[5],
+          id: "srv-static",
+          name: "qa-20261207-static",
+          environmentId: "env-stage",
+        },
+        {
+          ...DEFAULT_LINKABLE_DATA.services[2],
+          id: "srv-ungrouped",
+          name: "ungrouped-cron",
+          projectId: null,
+          environmentId: null,
+        },
+      ],
+    };
+
+    renderServicesTab(workspaceScopedSource);
+    await user.click(
+      await screen.findByRole("button", { name: "Link services" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+
+    // Table uses fixed layout + min-width so Environment never crushes Service
+    // at 1440px and narrow viewports (390px) scroll cleanly inside table-container.
+    const table = within(dialog).getByRole("table");
+    expect(table).toHaveClass("table-fixed", "min-w-[560px]");
+
+    const headers = within(table).getAllByRole("columnheader");
+    expect(headers).toHaveLength(4);
+    expect(headers[0]).toHaveClass("w-10");
+    // Service column has no fixed/zero width so it takes the dominant remainder.
+    expect(headers[1]).not.toHaveClass("max-w-0");
+    expect(headers[2]).toHaveClass("w-[28%]");
+    expect(headers[3]).toHaveClass("w-28");
+
+    // Search so eligible (protected + suspended) and ineligible rows all render.
+    await user.type(
+      within(dialog).getByPlaceholderText("Search services…"),
+      "qa-20261207",
+    );
+
+    const assertRowStructure = (
+      serviceId: string,
+      serviceName: string,
+      envLabel: string,
+      opts: { protectedEnv?: boolean; suspended?: boolean; ineligible?: boolean },
+    ) => {
+      const row = table.querySelector<HTMLTableRowElement>(
+        `tr[data-service-id="${serviceId}"]`,
+      );
+      expect(row).not.toBeNull();
+      const cells = row!.querySelectorAll("td");
+      expect(cells).toHaveLength(4);
+
+      const serviceCell = cells[1];
+      expect(serviceCell).not.toHaveClass("max-w-0");
+
+      // Icon and service name share a non-wrapping flex parent so the icon can
+      // never wrap onto an orphaned line above the name.
+      const nameEl = within(serviceCell).getByText(serviceName);
+      expect(nameEl).toHaveClass("truncate", "font-medium");
+      expect(nameEl).toHaveAttribute("title", serviceName);
+      const iconNameGroup = nameEl.parentElement!;
+      expect(iconNameGroup).toHaveClass("flex", "min-w-0", "items-center");
+      expect(iconNameGroup).not.toHaveClass("flex-wrap");
+      const typeIcon = iconNameGroup.querySelector("svg");
+      expect(typeIcon).not.toBeNull();
+      expect(typeIcon).toHaveClass("shrink-0");
+
+      if (opts.suspended) {
+        expect(
+          within(serviceCell).getByText("Suspended"),
+        ).toHaveClass("shrink-0");
+      }
+      if (opts.ineligible) {
+        expect(
+          within(serviceCell).getByTestId(`ineligible-reason-${serviceId}`),
+        ).toBeInTheDocument();
+      }
+
+      // Environment cell uses a bounded block flex container with min-w-0 and
+      // title tooltip so long "Project / Environment" strings truncate cleanly.
+      const envCell = cells[2];
+      const envTextEl = within(envCell).getByText(envLabel);
+      expect(envTextEl).toHaveClass("truncate");
+      const envWrapper = envTextEl.parentElement!;
+      expect(envWrapper).toHaveClass("flex", "min-w-0", "items-center");
+      expect(envWrapper).not.toHaveClass("inline-flex");
+      expect(envWrapper).toHaveAttribute("title", envLabel);
+
+      const shieldIcon = envWrapper.querySelector("svg");
+      if (opts.protectedEnv) {
+        expect(shieldIcon).not.toBeNull();
+        expect(shieldIcon).toHaveClass("shrink-0");
+      } else {
+        expect(shieldIcon).toBeNull();
+      }
+    };
+
+    assertRowStructure(
+      "srv-prod-web",
+      "qa-20261207-whoami",
+      "qa-20261207-proj / Production",
+      { protectedEnv: true },
+    );
+    assertRowStructure(
+      "srv-worker-susp",
+      "qa-20261207-worker",
+      "qa-20261207-proj / Staging",
+      { suspended: true },
+    );
+    assertRowStructure(
+      "srv-static",
+      "qa-20261207-static",
+      "qa-20261207-proj / Staging",
+      { ineligible: true },
+    );
+
+    // Clear search and verify ungrouped row still renders em-dash fallback cleanly.
+    await user.click(
+      within(dialog).getByRole("button", { name: "Clear search" }),
+    );
+    const ungroupedRow = table.querySelector<HTMLTableRowElement>(
+      'tr[data-service-id="srv-ungrouped"]',
+    );
+    expect(ungroupedRow).not.toBeNull();
+    expect(ungroupedRow!.querySelectorAll("td")[2]).toHaveTextContent("—");
+  });
 });
