@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n/init";
 import {
   RoutesEditor,
   HeadersEditor,
@@ -654,5 +655,163 @@ describe("publish directory row (w21/050)", () => {
     );
     const input = await editTo(user, "../../../x");
     expect(input).not.toHaveAttribute("aria-invalid", "true");
+  });
+});
+
+// w3-routine/222: headerErrors() validates header values too (w4/402), so
+// HeadersEditor must wire the Value column through RuleInput rather than a bare
+// Input — otherwise Save headers is disabled with "Fix the marked rows to
+// save." while nothing in the row is marked or explained.
+describe("HeadersEditor value validation (w3-routine/222)", () => {
+  async function addedHeaderRow() {
+    const user = userEvent.setup();
+    const onSave = vi.fn(async (rows: StaticHeaderView[]) => ({
+      ok: true,
+      saved: rows,
+    }));
+    render(<HeadersEditor headers={[]} onSave={onSave} busy={false} />);
+    await user.click(screen.getByRole("button", { name: /Add header/ }));
+    return {
+      user,
+      onSave,
+      name: screen.getByRole("textbox", { name: "Header 1 name" }),
+      value: screen.getByRole("textbox", { name: "Header 1 value" }),
+    };
+  }
+
+  it("marks Set-Cookie with a Domain attribute on Header 1 value and holds Save", async () => {
+    const { user, onSave, name, value } = await addedHeaderRow();
+    await user.type(name, "Set-Cookie");
+    await user.type(value, "a=1; Domain=onbex.co");
+
+    expect(value).toHaveAttribute("aria-invalid", "true");
+    expect(value).toHaveAttribute("aria-describedby", "header-0-value-error");
+    expect(value).toHaveAccessibleDescription(
+      "Set-Cookie can't set a Domain on shared hosting",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Set-Cookie can't set a Domain on shared hosting",
+    );
+    expect(name).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByRole("button", { name: "Save headers" })).toBeDisabled();
+    expect(
+      screen.getByText("Fix the marked rows to save."),
+    ).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["non-Latin1 character", "hello-🚀"],
+    ["control character", "a\x07b"],
+  ])(
+    "marks a header value with a %s on Header 1 value",
+    async (_, badValue) => {
+      const { user, onSave, name, value } = await addedHeaderRow();
+      await user.type(name, "X-Custom");
+      fireEvent.change(value, { target: { value: badValue } });
+
+      expect(value).toHaveAttribute("aria-invalid", "true");
+      expect(value).toHaveAttribute("aria-describedby", "header-0-value-error");
+      expect(value).toHaveAccessibleDescription(
+        "Contains a character a header value can't hold",
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Contains a character a header value can't hold",
+      );
+      expect(
+        screen.getByRole("button", { name: "Save headers" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByText("Fix the marked rows to save."),
+      ).toBeInTheDocument();
+      expect(onSave).not.toHaveBeenCalled();
+    },
+  );
+
+  it("marks a header value over 4096 UTF-8 bytes on Header 1 value", async () => {
+    const { user, onSave, name, value } = await addedHeaderRow();
+    await user.type(name, "X-Custom");
+    fireEvent.change(value, { target: { value: "x".repeat(4097) } });
+
+    expect(value).toHaveAttribute("aria-invalid", "true");
+    expect(value).toHaveAttribute("aria-describedby", "header-0-value-error");
+    expect(value).toHaveAccessibleDescription("At most 4096 bytes");
+    expect(screen.getByRole("alert")).toHaveTextContent("At most 4096 bytes");
+    expect(screen.getByRole("button", { name: "Save headers" })).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("marks both Name and Value simultaneously when Name is blank and Value is invalid", async () => {
+    const { name, value } = await addedHeaderRow();
+    fireEvent.change(value, { target: { value: "hello-🚀" } });
+
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveAttribute("aria-describedby", "header-0-name-error");
+    expect(name).toHaveAccessibleDescription("Required");
+    expect(value).toHaveAttribute("aria-invalid", "true");
+    expect(value).toHaveAttribute("aria-describedby", "header-0-value-error");
+    expect(value).toHaveAccessibleDescription(
+      "Contains a character a header value can't hold",
+    );
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Save headers" })).toBeDisabled();
+  });
+
+  it("keeps valid Set-Cookie and untrimmed values valid and saves without trimming", async () => {
+    const { user, onSave, name, value } = await addedHeaderRow();
+    await user.type(name, "Set-Cookie");
+    await user.type(value, "a=1; Path=/");
+
+    expect(value).not.toHaveAttribute("aria-invalid");
+    expect(value).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save headers" })).toBeEnabled();
+
+    await user.clear(name);
+    await user.type(name, "X-QA-Overlap");
+    await user.clear(value);
+    await user.type(value, " on ");
+
+    expect(value).not.toHaveAttribute("aria-invalid");
+    expect(value).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save headers" }));
+    expect(onSave).toHaveBeenCalledWith([
+      { path: "/*", name: "X-QA-Overlap", value: " on " },
+    ]);
+  });
+
+  it("renders the three localized value errors in non-English locales (zh)", async () => {
+    await act(() => i18n.changeLanguage("zh"));
+    try {
+      const user = userEvent.setup();
+      render(
+        <HeadersEditor
+          headers={[{ path: "/*", name: "Set-Cookie", value: "a=1; Path=/" }]}
+          onSave={vi.fn(async () => ({ ok: true }))}
+          busy={false}
+        />,
+      );
+      const name = screen.getByRole("textbox", { name: "响应头 1 名称" });
+      const value = screen.getByRole("textbox", { name: "响应头 1 值" });
+
+      fireEvent.change(value, { target: { value: "a=1; Domain=onbex.co" } });
+      expect(value).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Set-Cookie 在共享托管上不能设置 Domain",
+      );
+
+      await user.clear(name);
+      await user.type(name, "X-Custom");
+      fireEvent.change(value, { target: { value: "hello-🚀" } });
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "包含标头值不允许的字符",
+      );
+
+      fireEvent.change(value, { target: { value: "x".repeat(4097) } });
+      expect(screen.getByRole("alert")).toHaveTextContent("最多 4096 字节");
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
   });
 });

@@ -473,15 +473,16 @@ export function HeadersEditor({
                   />
                 </TableCell>
                 <TableCell className="align-top">
-                  <Input
+                  <RuleInput
+                    id={`header-${i}-value`}
                     value={h.value}
-                    onChange={(e) => update(i, { value: e.target.value })}
+                    onChange={(value) => update(i, { value })}
                     disabled={denied}
-                    aria-label={t("services.headerValueAria", {
+                    label={t("services.headerValueAria", {
                       n: String(i + 1),
                     })}
                     placeholder="DENY"
-                    className="font-mono text-xs"
+                    error={started(h) ? errors[i].value : undefined}
                   />
                 </TableCell>
                 <TableCell>
