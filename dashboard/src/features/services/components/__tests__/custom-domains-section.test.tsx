@@ -593,6 +593,150 @@ describe("CustomDomainsSection", () => {
     expect(within(dialog).getByText("www")).toBeInTheDocument();
   });
 
+  // w3-routine/216: the post-add DNS modal must widen from sm:max-w-lg to
+  // sm:max-w-2xl, and DnsRecordFieldsRow must size Type/Host/Target
+  // proportionally via @container rather than equal-third viewport lg:grid-cols-3.
+  it("widens the add dialog to sm:max-w-2xl on the DNS step and resets when reopened (w3-routine/216)", async () => {
+    const longTargetDomain: CustomDomainView = {
+      ...pendingDomain,
+      name: "qa-20261208-clip.example.com",
+      dnsRecord: {
+        type: "CNAME",
+        name: "qa-20261208-clip",
+        value: "qa-20261208-web.onbex.co",
+      },
+    };
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    mockAddDomain.mockResolvedValue({
+      primary: longTargetDomain,
+      sibling: null,
+    });
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveClass("sm:max-w-lg");
+    expect(dialog).not.toHaveClass("sm:max-w-2xl");
+
+    await user.type(
+      within(dialog).getByLabelText("Name"),
+      "qa-20261208-clip.example.com",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add Domain" }),
+    );
+
+    expect(
+      await within(dialog).findByText("Domain added — set up DNS"),
+    ).toBeInTheDocument();
+    expect(dialog).toHaveClass("sm:max-w-2xl");
+    expect(dialog).not.toHaveClass("sm:max-w-lg");
+
+    const targetCode = within(dialog).getByText("qa-20261208-web.onbex.co");
+    const recordField = targetCode.closest("div.space-y-1");
+    expect(recordField).not.toBeNull();
+    expect(recordField).toHaveClass("min-w-0");
+
+    const recordRow = recordField!.parentElement;
+    expect(recordRow).toHaveClass(
+      "grid",
+      "grid-cols-1",
+      "@xl:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1.75fr)]",
+    );
+    expect(recordRow).not.toHaveClass("lg:grid-cols-3");
+    expect(recordRow!.parentElement).toHaveClass("@container", "min-w-0");
+
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const reopened = await screen.findByRole("dialog");
+    expect(reopened).toHaveClass("sm:max-w-lg");
+    expect(reopened).not.toHaveClass("sm:max-w-2xl");
+  });
+
+  it("uses @container proportional columns for CNAME, ALIAS/A, and wildcard TXT rows in both table and modal (w3-routine/216)", async () => {
+    const apexWithFallback: CustomDomainView = {
+      ...apexDomain,
+      edgeAddresses: ["203.0.113.10"],
+    };
+    const wildcardTxtDomain: CustomDomainView = {
+      ...pendingDomain,
+      name: "*.example.com",
+      dnsRecord: { type: "CNAME", name: "*", value: "qa-20261208-web.onbex.co" },
+      challengeRecord: {
+        type: "TXT",
+        name: "_acme-challenge",
+        value: "acme-validation-token-value-1234567890",
+      },
+    };
+    mockUseCustomDomains.mockReturnValue(
+      domainsResult([pendingDomain, apexWithFallback, wildcardTxtDomain]),
+    );
+    mockAddDomain.mockResolvedValue({
+      primary: wildcardTxtDomain,
+      sibling: apexWithFallback,
+    });
+    const user = userEvent.setup();
+    const { container } = render(<CustomDomainsSection serviceId="web" />);
+
+    function assertProportionalRows(
+      root: ParentNode,
+      expectedTargets: string[],
+    ) {
+      for (const target of expectedTargets) {
+        const codes = Array.from(root.querySelectorAll("code")).filter(
+          (el) => el.textContent === target,
+        );
+        expect(codes.length).toBeGreaterThan(0);
+        for (const code of codes) {
+          const field = code.closest("div.space-y-1");
+          expect(field).not.toBeNull();
+          expect(field).toHaveClass("min-w-0");
+          const row = field!.parentElement!;
+          expect(row).toHaveClass(
+            "grid",
+            "grid-cols-1",
+            "@xl:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1.75fr)]",
+          );
+          expect(row).not.toHaveClass("lg:grid-cols-3");
+          expect(row.parentElement).toHaveClass("@container", "min-w-0");
+          // All three fields (Type, Host, Target) keep min-w-0 inside the grid.
+          expect(row.children).toHaveLength(3);
+          for (const child of Array.from(row.children)) {
+            expect(child).toHaveClass("min-w-0");
+          }
+        }
+      }
+      expect(root.querySelector(".lg\\:grid-cols-3")).toBeNull();
+    }
+
+    // Expanded table rows: CNAME, ALIAS, A fallback, and wildcard TXT.
+    assertProportionalRows(container, [
+      "web.onbex.co",
+      "203.0.113.10",
+      "qa-20261208-web.onbex.co",
+      "acme-validation-token-value-1234567890",
+    ]);
+
+    // Post-add modal with primary wildcard (CNAME + TXT) and sibling apex (ALIAS + A).
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "*.example.com");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add Domain" }),
+    );
+    expect(
+      await within(dialog).findByText("Domain added — set up DNS"),
+    ).toBeInTheDocument();
+    expect(dialog).toHaveClass("sm:max-w-2xl");
+    assertProportionalRows(dialog, [
+      "qa-20261208-web.onbex.co",
+      "acme-validation-token-value-1234567890",
+      "web.onbex.co",
+      "203.0.113.10",
+    ]);
+  });
+
   // w4/436: each row's controls name their own domain, so a screen-reader or
   // voice-control user can pick the domain to inspect or delete.
   it("names each row's DNS toggle and actions menu after its domain", () => {

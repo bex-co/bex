@@ -412,7 +412,7 @@ function DnsRecordFields({ domain }: { domain: CustomDomainView }) {
   const record = domain.dnsRecord;
   const zone = dnsInstructionZone(domain);
   return (
-    <div className="space-y-3">
+    <div className="@container min-w-0 space-y-3">
       <p className="text-muted-foreground text-sm">
         {domain.domainType === "apex"
           ? t("services.domainDnsApexGuidance", { zone })
@@ -478,9 +478,10 @@ function DnsRecordFieldsRow({
   if (!record) return null;
   const type = record.type;
   return (
-    // Three record columns only from `lg`: in a tablet-wide card each was
-    // ~128px and clipped the Target to "eden-cms-v2.onbe".
-    <div className="grid gap-2 lg:grid-cols-3">
+    // Proportional tracks keyed off the record panel's own container width so
+    // narrow modals and cards stack cleanly instead of splitting into equal
+    // thirds that waste space on Type ("CNAME") and clip Target (w3-routine/216).
+    <div className="grid grid-cols-1 gap-2 @xl:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1.75fr)]">
       <RecordField label={t("services.domainRecordType")} value={type} />
       <RecordField
         label={t("services.domainRecordHost")}
@@ -550,7 +551,7 @@ function RecordField({
 }) {
   const { t } = useTranslations();
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-1">
       {/* The copy button's height on every label row, with a button or
           without, so Type, Host and Target labels and boxes share a line. */}
       <div className="flex min-h-8 items-center justify-between gap-2">
@@ -727,7 +728,7 @@ function AddDomainButton({
           <Plus /> {t("services.domainAdd")}
         </Button>
       </PermissionTooltip>
-      <DialogContent>
+      <DialogContent className={added ? "sm:max-w-2xl" : undefined}>
         {added ? (
           <>
             <DialogHeader>
