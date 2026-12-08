@@ -112,6 +112,10 @@ func TestFreeExpiresAt(t *testing.T) {
 	beforeRollout := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	downgraded := freeDatabase("dpg-c", "free", beforeRollout)
 	downgraded.Annotations = map[string]string{annotationFreeSince: "2026-12-01T00:00:00Z"}
+	zeroTimestamp := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-zero", Namespace: "default"},
+		Spec:       appv1alpha1.DatabaseSpec{Name: "orders", Plan: "free"},
+	}
 	cases := []struct {
 		name string
 		d    *appv1alpha1.Database
@@ -123,12 +127,23 @@ func TestFreeExpiresAt(t *testing.T) {
 		{"paid: never", freeDatabase("dpg-a", "basic-256mb", expiryCreated), time.Time{}, false},
 		{"pre-rollout: rollout + 30 days", freeDatabase("dpg-b", "free", beforeRollout), FreeExpiryRollout.Add(30 * 24 * time.Hour), true},
 		{"changed to free: that time + 30 days", downgraded, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), true},
+		{"zero timestamp without annotation: never", zeroTimestamp, time.Time{}, false},
 	}
 	for _, c := range cases {
 		got, ok := FreeExpiresAt(c.d)
 		if ok != c.ok || !got.Equal(c.want) {
 			t.Errorf("%s: FreeExpiresAt = %s, %v; want %s, %v", c.name, got, ok, c.want, c.ok)
 		}
+	}
+
+	// Sweeper must never treat a zero-timestamp free CR as expired (w36/m842 t004).
+	h := newExpiryHarness(t, zeroTimestamp)
+	h.sweepAt(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+	if len(h.notifier.notices) != 0 || len(h.audit.events) != 0 {
+		t.Fatalf("sweeper acted on zero-timestamp DB: notices=%+v events=%+v", h.notifier.notices, h.audit.events)
+	}
+	if got, err := h.get("dpg-zero"); err != nil || got.Spec.Suspended {
+		t.Fatalf("zero-timestamp DB changed: err=%v suspended=%v", err, got != nil && got.Spec.Suspended)
 	}
 }
 

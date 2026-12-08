@@ -30,6 +30,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -38,6 +39,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -490,4 +492,217 @@ func TestOmittedPlanDefaultsToFreeAndEnforcesFreeLimitAcrossSurfaces(t *testing.
 			t.Fatalf("databases = %d, want 1", n)
 		}
 	})
+}
+
+// generationBumpingPatchClient wraps a client.Client to mimic a real Kubernetes
+// API server incrementing metadata.generation on Patch (including DryRunAll).
+type generationBumpingPatchClient struct {
+	client.Client
+}
+
+func (c *generationBumpingPatchClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	if err := c.Client.Patch(ctx, obj, patch, opts...); err != nil {
+		return err
+	}
+	obj.SetGeneration(obj.GetGeneration() + 1)
+	return nil
+}
+
+// TestDryRunCreateFreePostgresTimestampsAndExpiry verifies w36/m842 t004:
+// dryRun: true free Postgres creates return createdAt == now and expiresAt ==
+// now + 30d across REST, MCP, and GraphQL (never 2026-11-26T00:00:00Z).
+func TestDryRunCreateFreePostgresTimestampsAndExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 4, 17, 17, 45, 0, time.UTC)
+	wantCreated := now.Format(time.RFC3339)
+	wantExpires := now.Add(FreeLifetime).Format(time.RFC3339)
+
+	svc, cl := newService()
+	svc.Clock = func() time.Time { return now }
+
+	// 1. REST POST /v1/postgres?dryRun=true
+	w := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"free-dry-rest","plan":"free"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("REST dry-run create => %d: %s", w.Code, w.Body.String())
+	}
+	var restView PostgresView
+	if err := json.Unmarshal(w.Body.Bytes(), &restView); err != nil {
+		t.Fatalf("decode REST view: %v", err)
+	}
+	if restView.CreatedAt != wantCreated || restView.ExpiresAt != wantExpires {
+		t.Fatalf("REST free dry-run createdAt=%q expiresAt=%q, want %q / %q", restView.CreatedAt, restView.ExpiresAt, wantCreated, wantExpires)
+	}
+
+	// Paid plan omits expiresAt but still populates createdAt.
+	wPaid := serveREST(svc, http.MethodPost, "/v1/postgres?dryRun=true", `{"name":"paid-dry-rest","plan":"basic-1gb"}`)
+	if wPaid.Code != http.StatusOK {
+		t.Fatalf("REST paid dry-run create => %d: %s", wPaid.Code, wPaid.Body.String())
+	}
+	var paidView PostgresView
+	if err := json.Unmarshal(wPaid.Body.Bytes(), &paidView); err != nil {
+		t.Fatalf("decode paid REST view: %v", err)
+	}
+	if paidView.CreatedAt != wantCreated || paidView.ExpiresAt != "" {
+		t.Fatalf("REST paid dry-run createdAt=%q expiresAt=%q, want %q / empty", paidView.CreatedAt, paidView.ExpiresAt, wantCreated)
+	}
+
+	// 2. MCP create_postgres dryRun: true
+	session, cleanup := pgMCPSession(t, svc)
+	defer cleanup()
+	mcpRes, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "create_postgres",
+		Arguments: map[string]any{"name": "free-dry-mcp", "plan": "free", "dryRun": true},
+	})
+	if err != nil || mcpRes.IsError {
+		t.Fatalf("MCP dry-run create: err=%v res=%+v", err, mcpRes)
+	}
+	var mcpView PostgresView
+	if err := json.Unmarshal([]byte(rendertest.MCPText(t, mcpRes)), &mcpView); err != nil {
+		t.Fatalf("decode MCP view: %v", err)
+	}
+	if mcpView.CreatedAt != wantCreated || mcpView.ExpiresAt != wantExpires {
+		t.Fatalf("MCP free dry-run createdAt=%q expiresAt=%q, want %q / %q", mcpView.CreatedAt, mcpView.ExpiresAt, wantCreated, wantExpires)
+	}
+
+	// 3. GraphQL createDatabase(dryRun: true)
+	schema, err := pgGQLSchema(svc)
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	gqlRes := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       context.Background(),
+		RequestString: `mutation { createDatabase(name:"free-dry-gql", plan:"free", dryRun:true) { id createdAt expiresAt } }`,
+	})
+	if len(gqlRes.Errors) > 0 {
+		t.Fatalf("GraphQL dry-run create errors: %v", gqlRes.Errors)
+	}
+	gqlData := gqlRes.Data.(map[string]any)["createDatabase"].(map[string]any)
+	if gqlData["createdAt"] != wantCreated || gqlData["expiresAt"] != wantExpires {
+		t.Fatalf("GraphQL free dry-run = %+v, want createdAt=%q expiresAt=%q", gqlData, wantCreated, wantExpires)
+	}
+
+	if n := countDatabases(t, cl); n != 0 {
+		t.Fatalf("dry-run creates persisted %d databases", n)
+	}
+}
+
+// TestDryRunUpdatePostgresPreviewsVersionAndPreservesStatusAndUpdatedAt verifies
+// w36/m842 t004: UpdatePostgresDryRun echoes requested version upgrades and
+// preserves status "available", updatedAt, and lastUpgradeRun even when the
+// Kubernetes API server returns a simulated generation bump on DryRunAll.
+func TestDryRunUpdatePostgresPreviewsVersionAndPreservesStatusAndUpdatedAt(t *testing.T) {
+	initialTime := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	laterTime := initialTime.Add(15 * time.Minute)
+	wantUpdatedAt := initialTime.Format(time.RFC3339Nano)
+
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "dpg-dry-upd",
+			Namespace:  "default",
+			Generation: 5,
+			Labels:     map[string]string{core.LabelTenant: "tea-dry"},
+		},
+		Spec: appv1alpha1.DatabaseSpec{
+			Name:    "orders",
+			Plan:    "free",
+			Version: "17",
+		},
+		Status: appv1alpha1.DatabaseStatus{
+			Phase:          appv1alpha1.DBPhaseReady,
+			Provisioned:    true,
+			CurrentVersion: "17",
+			Conditions: []metav1.Condition{{
+				Type:               appv1alpha1.ConditionReady,
+				Status:             metav1.ConditionTrue,
+				Reason:             appv1alpha1.ReasonProvisioned,
+				ObservedGeneration: 5,
+			}},
+		},
+	}
+	resourcemeta.Touch(db, initialTime)
+
+	svc, baseCl := newService(db)
+	svc.Client = &generationBumpingPatchClient{Client: baseCl}
+	svc.Clock = func() time.Time { return laterTime }
+
+	// 1. REST PATCH ?dryRun=true with version upgrade 17 -> 18.
+	w := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-dry-upd?dryRun=true", `{"version":"18"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("REST dry-run version upgrade => %d: %s", w.Code, w.Body.String())
+	}
+	var restVer PostgresView
+	if err := json.Unmarshal(w.Body.Bytes(), &restVer); err != nil {
+		t.Fatalf("decode REST view: %v", err)
+	}
+	if restVer.Version != "18" || restVer.Status != core.DatastoreAvailable || restVer.UpdatedAt != wantUpdatedAt || restVer.LastUpgradeRun != nil {
+		t.Fatalf("REST dry-run version view = %+v, want version=18 status=available updatedAt=%s lastUpgradeRun=nil", restVer, wantUpdatedAt)
+	}
+
+	// 2. MCP update_postgres dryRun: true with version upgrade 17 -> 18.
+	session, cleanup := pgMCPSession(t, svc)
+	defer cleanup()
+	mcpVerRes, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "update_postgres",
+		Arguments: map[string]any{"postgresId": "dpg-dry-upd", "version": "18", "dryRun": true},
+	})
+	if err != nil || mcpVerRes.IsError {
+		t.Fatalf("MCP dry-run version upgrade: err=%v res=%+v", err, mcpVerRes)
+	}
+	var mcpVer PostgresView
+	if err := json.Unmarshal([]byte(rendertest.MCPText(t, mcpVerRes)), &mcpVer); err != nil {
+		t.Fatalf("decode MCP view: %v", err)
+	}
+	if mcpVer.Version != "18" || mcpVer.Status != core.DatastoreAvailable || mcpVer.UpdatedAt != wantUpdatedAt || mcpVer.LastUpgradeRun != nil {
+		t.Fatalf("MCP dry-run version view = %+v, want version=18 status=available updatedAt=%s lastUpgradeRun=nil", mcpVer, wantUpdatedAt)
+	}
+
+	// 3. Restarting plan dry-run across REST, MCP, and GraphQL preserves available + updatedAt.
+	wPlan := serveREST(svc, http.MethodPatch, "/v1/postgres/dpg-dry-upd?dryRun=true", `{"plan":"basic_256mb"}`)
+	if wPlan.Code != http.StatusOK {
+		t.Fatalf("REST dry-run plan => %d: %s", wPlan.Code, wPlan.Body.String())
+	}
+	var restPlan PostgresView
+	if err := json.Unmarshal(wPlan.Body.Bytes(), &restPlan); err != nil {
+		t.Fatalf("decode REST plan view: %v", err)
+	}
+	if restPlan.Status != core.DatastoreAvailable || restPlan.UpdatedAt != wantUpdatedAt {
+		t.Fatalf("REST dry-run plan status=%q updatedAt=%q, want available / %q", restPlan.Status, restPlan.UpdatedAt, wantUpdatedAt)
+	}
+
+	schema, err := pgGQLSchema(svc)
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	gqlPlan := graphql.Do(graphql.Params{
+		Schema:        schema,
+		Context:       context.Background(),
+		RequestString: `mutation { updateDatabasePlan(id:"dpg-dry-upd", plan:"basic-256mb", dryRun:true) { id plan status updatedAt } }`,
+	})
+	if len(gqlPlan.Errors) > 0 {
+		t.Fatalf("GraphQL dry-run plan errors: %v", gqlPlan.Errors)
+	}
+	gqlData := gqlPlan.Data.(map[string]any)["updateDatabasePlan"].(map[string]any)
+	if gqlData["status"] != core.DatastoreAvailable || gqlData["updatedAt"] != wantUpdatedAt {
+		t.Fatalf("GraphQL dry-run plan = %+v, want status=available updatedAt=%q", gqlData, wantUpdatedAt)
+	}
+
+	// Stored CR remains untouched.
+	stored := getDatabase(t, baseCl, "dpg-dry-upd")
+	if stored.Spec.Version != "17" || stored.Spec.Plan != "free" || resourcemeta.UpdatedAt(stored) != wantUpdatedAt {
+		t.Fatalf("dry-run mutated stored CR: version=%q plan=%q updatedAt=%q", stored.Spec.Version, stored.Spec.Plan, resourcemeta.UpdatedAt(stored))
+	}
+
+	// 4. Positive control: live non-dry-run version upgrade writes Spec.Version="18",
+	// keeps live view.Version="17" (CurrentVersion), bumps updatedAt, and stamps upgrade-run.
+	target := "18"
+	liveView, err := svc.UpdatePostgres(context.Background(), "dpg-dry-upd", PostgresPatch{Version: &target})
+	if err != nil {
+		t.Fatalf("live UpdatePostgres version: %v", err)
+	}
+	if liveView.Version != "17" || liveView.UpdatedAt != laterTime.Format(time.RFC3339Nano) || liveView.LastUpgradeRun == nil {
+		t.Fatalf("live version upgrade view = %+v, want version=17 updatedAt=%s lastUpgradeRun!=nil", liveView, laterTime.Format(time.RFC3339Nano))
+	}
+	if storedAfter := getDatabase(t, baseCl, "dpg-dry-upd"); storedAfter.Spec.Version != "18" {
+		t.Fatalf("live upgrade did not write Spec.Version=18: got %q", storedAfter.Spec.Version)
+	}
 }

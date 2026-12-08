@@ -301,10 +301,18 @@ func TestPostgresUnnamedFieldsStillRecordTheGenericUpdate(t *testing.T) {
 	if _, err := svc.UpdatePostgres(ctx, db.Name, PostgresPatch{Name: &renamed}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	// An idempotent re-assert of an already-enabled setting is not a change.
+	// An idempotent re-assert of an already-enabled setting changes nothing in
+	// spec, so updatePostgres short-circuits without patching or emitting an
+	// audit row (w36/m842 t001).
 	stillEnabled := true
 	if _, err := svc.UpdatePostgres(ctx, db.Name, PostgresPatch{EnableHighAvailability: &stillEnabled}); err != nil {
 		t.Fatalf("idempotent HA set: %v", err)
+	}
+	// Combining an unnamed change with an unchanged named setting records only
+	// the generic update row, never a setting-changed event.
+	renamedAgain := "orders-us"
+	if _, err := svc.UpdatePostgres(ctx, db.Name, PostgresPatch{Name: &renamedAgain, EnableHighAvailability: &stillEnabled}); err != nil {
+		t.Fatalf("rename with unchanged HA: %v", err)
 	}
 	got := make([]string, 0, len(sink.events))
 	for _, event := range sink.events {
@@ -317,9 +325,9 @@ func TestPostgresUnnamedFieldsStillRecordTheGenericUpdate(t *testing.T) {
 }
 
 // Re-asserting the replica set or the autoscaling flag a database already has
-// changes nothing, so it records the generic update row and no
-// postgres_read_replicas_changed / postgres_disk_autoscaling_enabled_changed
-// (w5/m138) — the idempotent-HA rule above.
+// changes nothing, so updatePostgres short-circuits with zero effects — and
+// combined with an unnamed change records only the generic update row and no
+// postgres_read_replicas_changed / postgres_disk_autoscaling_enabled_changed.
 func TestUnchangedReplicaSetAndAutoscalingRecordNoSettingEffect(t *testing.T) {
 	db := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "dpg-same", Namespace: "default"},
@@ -335,6 +343,15 @@ func TestUnchangedReplicaSetAndAutoscalingRecordNoSettingEffect(t *testing.T) {
 		ReadReplicas: &[]ReadReplicaInput{{Name: "r1"}}, EnableDiskAutoscaling: &on,
 	}); err != nil {
 		t.Fatalf("UpdatePostgres: %v", err)
+	}
+	if len(sink.events) != 0 {
+		t.Fatalf("no-op effects = %+v, want none", sink.events)
+	}
+	renamed := "orders-2"
+	if _, err := svc.UpdatePostgres(context.Background(), db.Name, PostgresPatch{
+		Name: &renamed, ReadReplicas: &[]ReadReplicaInput{{Name: "r1"}}, EnableDiskAutoscaling: &on,
+	}); err != nil {
+		t.Fatalf("UpdatePostgres with rename: %v", err)
 	}
 	if len(sink.events) != 1 || sink.events[0].Verb != core.AuditVerbPostgresUpdated {
 		t.Fatalf("effects = %+v, want one %s", sink.events, core.AuditVerbPostgresUpdated)

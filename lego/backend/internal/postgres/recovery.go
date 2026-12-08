@@ -922,6 +922,41 @@ func pruneTerminalExports(spec []appv1alpha1.DatabaseExportRequest, statusByID m
 	return kept
 }
 
+func checkExportPreconditions(d *appv1alpha1.Database, name string) (map[string]appv1alpha1.DatabaseExportPhase, error) {
+	if err := core.NotFoundIfDeleting(d); err != nil {
+		return nil, err
+	}
+	if err := refuseRecoveryFailed(d); err != nil {
+		return nil, err
+	}
+	if !d.Status.BackupsEnabled {
+		// A Free database has no backups by plan (Render: "Free Render
+		// Postgres databases don't support any form of backups"), which is the
+		// user's to act on and reads like the other Free limits. A paid one
+		// without a store is the platform's fault and keeps saying so (w8/277).
+		if !core.PaidPlan(d.Spec.Plan) {
+			return nil, core.NewBadRequestError("POSTGRES_EXPORT_PLAN_UNSUPPORTED",
+				"logical exports require a paid Postgres plan; Free databases have no backups",
+				map[string]any{"plan": "free"})
+		}
+		return nil, fmt.Errorf("%w: %q has no backup store; exports are unavailable", core.ErrBadRequest, name)
+	}
+	if d.Spec.Suspended {
+		return nil, fmt.Errorf("%w: %q is suspended; resume it before creating an export", core.ErrConflict, name)
+	}
+	statusByID := make(map[string]appv1alpha1.DatabaseExportPhase, len(d.Status.Exports))
+	for _, status := range d.Status.Exports {
+		statusByID[status.ID] = status.Phase
+	}
+	for _, request := range d.Spec.Exports {
+		phase, observed := statusByID[request.ID]
+		if !observed || phase == appv1alpha1.DatabaseExportCreated || phase == appv1alpha1.DatabaseExportRunning {
+			return nil, fmt.Errorf("%w: an export is already in progress for %q", core.ErrConflict, name)
+		}
+	}
+	return statusByID, nil
+}
+
 // CreateExport appends logical-export intent to the Database CR. The operator
 // owns the pg_dump/upload Job and writes the lifecycle back to status; bex-api
 // never handles dump bytes. Render permits only one in-progress export per DB.
@@ -931,42 +966,25 @@ func (s *Service) CreateExport(ctx context.Context, name string) (ExportView, er
 	if err != nil {
 		return ExportView{}, err
 	}
-	if err := refuseRecoveryFailed(d); err != nil {
+	if _, err := checkExportPreconditions(d, name); err != nil {
 		return ExportView{}, err
 	}
-	if !d.Status.BackupsEnabled {
-		// A Free database has no backups by plan (Render: "Free Render
-		// Postgres databases don't support any form of backups"), which is the
-		// user's to act on and reads like the other Free limits. A paid one
-		// without a store is the platform's fault and keeps saying so (w8/277).
-		if !core.PaidPlan(d.Spec.Plan) {
-			return ExportView{}, core.NewBadRequestError("POSTGRES_EXPORT_PLAN_UNSUPPORTED",
-				"logical exports require a paid Postgres plan; Free databases have no backups",
-				map[string]any{"plan": "free"})
-		}
-		return ExportView{}, fmt.Errorf("%w: %q has no backup store; exports are unavailable", core.ErrBadRequest, name)
-	}
-	if d.Spec.Suspended {
-		return ExportView{}, fmt.Errorf("%w: %q is suspended; resume it before creating an export", core.ErrConflict, name)
-	}
-	statusByID := make(map[string]appv1alpha1.DatabaseExportPhase, len(d.Status.Exports))
-	for _, status := range d.Status.Exports {
-		statusByID[status.ID] = status.Phase
-	}
-	for _, request := range d.Spec.Exports {
-		phase, observed := statusByID[request.ID]
-		if !observed || phase == appv1alpha1.DatabaseExportCreated || phase == appv1alpha1.DatabaseExportRunning {
-			return ExportView{}, fmt.Errorf("%w: an export is already in progress for %q", core.ErrConflict, name)
-		}
+	if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
+		return ExportView{}, err
 	}
 
-	now := s.Now().UTC()
 	exportID := id.New(id.Export)
-	requestedAt := now.Format(time.RFC3339)
-	pruned := pruneTerminalExports(d.Spec.Exports, statusByID)
-	d.Spec.Exports = append(pruned, appv1alpha1.DatabaseExportRequest{ID: exportID, RequestedAt: requestedAt})
-	resourcemeta.Touch(d, now)
-	if err := s.Client.Update(ctx, d); err != nil {
+	requestedAt := s.Now().UTC().Format(time.RFC3339)
+	err = s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		statusByID, err := checkExportPreconditions(cur, name)
+		if err != nil {
+			return false, err
+		}
+		pruned := pruneTerminalExports(cur.Spec.Exports, statusByID)
+		cur.Spec.Exports = append(pruned, appv1alpha1.DatabaseExportRequest{ID: exportID, RequestedAt: requestedAt})
+		return true, nil
+	})
+	if err != nil {
 		return ExportView{}, err
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseBackupStarted)

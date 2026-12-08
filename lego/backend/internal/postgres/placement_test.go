@@ -23,7 +23,6 @@ import (
 	"strings"
 	"testing"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -482,8 +481,11 @@ func TestPlacementInheritedRulesConflictWithConcurrentDeparture(t *testing.T) {
 			}
 			svc.Client = tracking
 			oldLayer := []string{"192.0.2.0/24"}
-			if err := svc.SetEnvironmentIPAllowList(ctxAs("user-a"), "placement", "env-a", oldLayer); !apierrors.IsConflict(err) {
-				t.Fatalf("stale fanout error=%v, want resourceVersion conflict", err)
+			// On conflict against a concurrent departure, retry re-reads the CR,
+			// observes the new environment, and drops the stale fan-out cleanly
+			// without overwriting the concurrent placement (w36/m842 t005).
+			if err := svc.SetEnvironmentIPAllowList(ctxAs("user-a"), "placement", "env-a", oldLayer); err != nil {
+				t.Fatalf("stale fanout error=%v, want nil no-op after conflict retry", err)
 			}
 			got := readPlacement(t, cl)
 			var wantLayer []string

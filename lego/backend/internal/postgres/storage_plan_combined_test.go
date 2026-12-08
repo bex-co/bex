@@ -111,8 +111,12 @@ func TestStorageIncreaseJudgedAgainstPostPatchPlan(t *testing.T) {
 			}
 			for _, id := range []string{"rest-both", "mcp-both", "rest-split"} {
 				db := getDatabase(t, cl, id)
-				if db.Spec.Plan != "1c-2g" || db.Spec.StorageGB != tc.gb {
-					t.Fatalf("%s spec = %+v, want plan 1c-2g storage %d", id, db.Spec, tc.gb)
+				wantSpecStorage := int32(5)
+				if tc.gb > 10 {
+					wantSpecStorage = tc.gb
+				}
+				if db.Spec.Plan != "1c-2g" || db.Spec.StorageGB != wantSpecStorage || DatabaseStorageHighWater(db) != tc.gb {
+					t.Fatalf("%s spec = %+v (effective %d), want plan 1c-2g spec storage %d effective %d", id, db.Spec, DatabaseStorageHighWater(db), wantSpecStorage, tc.gb)
 				}
 				stamped := db.Annotations[appv1alpha1.AnnotationStorageIncreasedAt] == storageRulesNow.Format(time.RFC3339)
 				if stamped != tc.wantStamped {

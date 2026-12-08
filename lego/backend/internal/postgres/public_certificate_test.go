@@ -41,6 +41,8 @@ func seedPublicDatabase(t *testing.T, cl client.Client, name string, cert appv1a
 	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: name}, &db); err != nil {
 		t.Fatal(err)
 	}
+	db.Spec.Pooler = true
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "reader"}}
 	db.Status.ExternalCertificate = cert
 	db.Status.PoolerExternalHost = name + "-pool.db.bex.co"
 	db.Status.ReadReplicaStatuses = []appv1alpha1.DatabaseReadReplicaStatus{{Name: "reader", ExternalHost: name + "-ro-reader.db.bex.co"}}
@@ -173,6 +175,8 @@ func TestExternalURLFollowsTheServedCertificateBackToPrivateCA(t *testing.T) {
 		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "flip-db"}, &db); err != nil {
 			t.Fatal(err)
 		}
+		db.Spec.Pooler = true
+		db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "reader"}}
 		db.Status.ExternalCertificate = cert
 		if err := cl.Update(context.Background(), &db); err != nil {
 			t.Fatal(err)

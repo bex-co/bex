@@ -797,7 +797,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		ExternalHost:              publicExternalHost(d),
 		Public:                    d.Spec.Public,
 		InternalHost:              d.Status.Host,
-		InternalPoolHost:          d.Status.PoolerHost,
+		InternalPoolHost:          poolerInternalHost(d),
 		ExternalPoolHost:          publicPoolerExternalHost(d),
 		ExternalURLHost:           cmp.Or(publicExternalHost(d), d.Status.ReservedExternalHost),
 		ExternalCertificate:       certificate,
@@ -1159,8 +1159,9 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if d.Spec.WorkspaceIPAllowList, err = s.WorkspaceIPLayer(ctx, tenantID); err != nil {
 		return PostgresView{}, err
 	}
+	now := s.Now()
 	resourcemeta.StampRegion(d, req.Region)
-	resourcemeta.Touch(d, s.Now())
+	resourcemeta.Touch(d, now)
 	// Dry-run: the exact object the real create writes, through admission
 	// without persisting it (w5/m116), so the plan's count cap and the CRD's
 	// rules refuse a preview exactly as they refuse the real create.
@@ -1168,6 +1169,7 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 		if err := s.DryRunCreate(ctx, d); err != nil {
 			return PostgresView{}, CountCap.CreateError(err)
 		}
+		d.CreationTimestamp = metav1.NewTime(now.UTC())
 		return s.view(d), nil
 	}
 	create := func() error {
@@ -1384,26 +1386,37 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 	}
 	// Pooled strings: same credentials, routed through the PgBouncer pooler.
 	// The hosts come straight from status (the operator's contract) — the backend
-	// doesn't recompute CNPG's Service naming. Each is omitted until reconciled.
-	if d.Status.PoolerHost != "" {
+	// doesn't recompute CNPG's Service naming. Each is omitted until reconciled
+	// and cleared immediately when spec.pooler turns false (w36/m842 t002).
+	if poolHost := poolerInternalHost(d); poolHost != "" {
 		info.InternalConnectionPoolString = fmt.Sprintf(
-			"postgresql://%s:%s@%s:%d/%s", user, pass, d.Status.PoolerHost, appv1alpha1.PoolerPort, dbn)
+			"postgresql://%s:%s@%s:%d/%s", user, pass, poolHost, appv1alpha1.PoolerPort, dbn)
 	}
 	// The external pooled string stays on 5432, the port the edge serves: the
 	// pooler is reached by its -pool host (a signed-off difference, ADR018).
-	// Like every routed host it is answered only while public, so a database
-	// turned private stops naming it before the operator's next pass clears
-	// it (w9/140).
+	// Like every routed host it is answered only while public and pooled, so a
+	// database turned private or unpooled stops naming it before the operator's
+	// next pass clears it (w9/140, w36/m842 t002).
 	if poolHost := publicPoolerExternalHost(d); poolHost != "" {
 		info.ExternalConnectionPoolString = fmt.Sprintf(
 			"postgresql://%s:%s@%s:5432/%s%s",
 			user, pass, poolHost, dbn, tlsQuery)
 	}
 	// Per-replica read-only connection strings: each replica's own instance
-	// and PgBouncer (w6/m467), inside or through the external SNI.
-	if len(d.Status.ReadReplicaStatuses) > 0 {
-		rcs := make([]ReplicaConnectionStrings, 0, len(d.Status.ReadReplicaStatuses))
+	// and PgBouncer (w6/m467), inside or through the external SNI. Iterated
+	// from spec.readReplicas so deleted replicas disappear immediately before
+	// operator status catches up (w36/m842 t002).
+	if len(d.Spec.ReadReplicas) > 0 && len(d.Status.ReadReplicaStatuses) > 0 {
+		statuses := make(map[string]appv1alpha1.DatabaseReadReplicaStatus, len(d.Status.ReadReplicaStatuses))
 		for _, rs := range d.Status.ReadReplicaStatuses {
+			statuses[rs.Name] = rs
+		}
+		rcs := make([]ReplicaConnectionStrings, 0, len(d.Spec.ReadReplicas))
+		for _, r := range d.Spec.ReadReplicas {
+			rs, ok := statuses[r.Name]
+			if !ok {
+				continue
+			}
 			rc := ReplicaConnectionStrings{Name: rs.Name}
 			if rs.InternalHost != "" {
 				rc.InternalConnectionString = fmt.Sprintf(
@@ -1417,18 +1430,20 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 			// A replica's pooled strings take the primary's ports: 6432
 			// inside, 5432 at the edge, where its -rp-<name> host selects
 			// its own PgBouncer.
-			if rs.PoolerHost != "" {
+			if d.Spec.Pooler && rs.PoolerHost != "" {
 				rc.InternalConnectionPoolString = fmt.Sprintf(
 					"postgresql://%s:%s@%s:%d/%s", user, pass, rs.PoolerHost, appv1alpha1.PoolerPort, dbn)
 			}
-			if d.Spec.Public && rs.PoolerExternalHost != "" {
+			if d.Spec.Pooler && d.Spec.Public && rs.PoolerExternalHost != "" {
 				rc.ExternalConnectionPoolString = fmt.Sprintf(
 					"postgresql://%s:%s@%s:5432/%s%s",
 					user, pass, rs.PoolerExternalHost, dbn, tlsQuery)
 			}
 			rcs = append(rcs, rc)
 		}
-		info.ReadReplicaConnectionStrings = rcs
+		if len(rcs) > 0 {
+			info.ReadReplicaConnectionStrings = rcs
+		}
 	}
 	s.RecordSecretsViewed(ctx, core.AuditVerbViewConnectionInfo, d.Labels[core.LabelTenant], core.DatabaseTarget(d.Name), d.Spec.Name)
 	return info, nil
@@ -1482,10 +1497,21 @@ func publicExternalHost(d *appv1alpha1.Database) string {
 	return cmp.Or(d.Status.ExternalHost, d.Status.ReservedExternalHost)
 }
 
-// publicPoolerExternalHost is the pooler's routed host while d is public, and
-// empty while it is private or unpooled, as connection info answers it.
+// poolerInternalHost is the pooler's in-cluster host while d has pooling
+// enabled, and empty once spec.pooler turns false (even before the operator
+// clears status.poolerHost, w36/m842 t002).
+func poolerInternalHost(d *appv1alpha1.Database) string {
+	if !d.Spec.Pooler {
+		return ""
+	}
+	return d.Status.PoolerHost
+}
+
+// publicPoolerExternalHost is the pooler's routed host while d is public and
+// pooled, and empty while it is private or unpooled, as connection info
+// answers it.
 func publicPoolerExternalHost(d *appv1alpha1.Database) string {
-	if !d.Spec.Public {
+	if !d.Spec.Public || !d.Spec.Pooler {
 		return ""
 	}
 	return d.Status.PoolerExternalHost
@@ -1824,7 +1850,7 @@ func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
 	if patch.Version != nil {
 		d.Spec.Version = *patch.Version
 	}
-	if patch.DiskSizeGB != nil {
+	if patch.DiskSizeGB != nil && *patch.DiskSizeGB > DatabaseStorageBaseline(d, d.Spec.Plan) {
 		d.Spec.StorageGB = *patch.DiskSizeGB
 	}
 	if patch.EnableDiskAutoscaling != nil {
@@ -1837,7 +1863,9 @@ func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
 		d.Spec.Pooler = *patch.Pooler
 	}
 	if patch.IPAllowList != nil {
-		d.Spec.IPAllowList = core.AllowListToSpec(*patch.IPAllowList)
+		if len(*patch.IPAllowList) > 0 || len(d.Spec.IPAllowList) > 0 {
+			d.Spec.IPAllowList = core.AllowListToSpec(*patch.IPAllowList)
+		}
 		d.Spec.Public = len(*patch.IPAllowList) > 0
 	}
 	if patch.Public != nil {
@@ -2028,31 +2056,38 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 	if err != nil {
 		return PostgresView{}, err
 	}
-	before := d.Spec
-	plan := d.Spec.Plan
-	if patch.Plan != nil {
-		plan = tiers.Postgres.CanonicalID(*patch.Plan)
-	}
-	// The stamp measures only what the caller asked beyond the plan floor in
-	// effect after the write, like the wait check below.
-	baseline := DatabaseStorageBaseline(d, plan)
-	view, err := s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) {
-		patch.apply(d)
-		if patch.DiskSizeGB != nil && *patch.DiskSizeGB > baseline {
-			StampStorageIncrease(d, s.Now())
+	candidate := d.DeepCopy()
+	patch.apply(candidate)
+	var view PostgresView
+	if apiequality.Semantic.DeepEqual(d.Spec, candidate.Spec) {
+		view = s.view(d)
+	} else {
+		before := d.Spec
+		plan := candidate.Spec.Plan
+		// The stamp measures only what the caller asked beyond the plan floor in
+		// effect after the write, like the wait check below.
+		baseline := DatabaseStorageBaseline(d, plan)
+		view, err = s.patchDatabaseToPlan(ctx, d, plan, func(d *appv1alpha1.Database) {
+			patch.apply(d)
+			if !dryRun && patch.DiskSizeGB != nil && *patch.DiskSizeGB > baseline {
+				StampStorageIncrease(d, s.Now())
+			}
+		}, dryRun)
+		if err != nil {
+			return PostgresView{}, err
 		}
-	}, dryRun)
-	if err != nil {
-		return PostgresView{}, err
-	}
-	if !dryRun {
-		s.recordUpdateEffects(ctx, d, before)
+		if !dryRun {
+			s.recordUpdateEffects(ctx, d, before)
+		}
 	}
 	// A dry run returns the view of the unchanged CR, so echo the requested
-	// value there too: the CLI's before/after diff must show it (w5/065).
+	// values that pgView otherwise reads from live status (w5/065, w36/m842 t004).
 	if patch.EnableHighAvailability != nil {
 		view.HighAvailabilityEnabled = *patch.EnableHighAvailability
 		view.HighAvailabilityRequested = *patch.EnableHighAvailability
+	}
+	if dryRun && patch.Version != nil {
+		view.Version = *patch.Version
 	}
 	view.UpgradeNotice = notice
 	return view, nil
@@ -2075,14 +2110,24 @@ func readReplicaViews(d *appv1alpha1.Database) []ReadReplicaView {
 	out := make([]ReadReplicaView, 0, len(d.Spec.ReadReplicas))
 	for _, r := range d.Spec.ReadReplicas {
 		rv := ReadReplicaView{ID: ReadReplicaID(d.Name, r.Name), Name: r.Name}
-		if rs := hosts[r.Name]; rs.InternalHost != "" || rs.ExternalHost != "" {
-			external, externalPool := "", ""
+		if rs, ok := hosts[r.Name]; ok {
+			var external, internalPool, externalPool string
 			if d.Spec.Public {
-				external, externalPool = rs.ExternalHost, rs.PoolerExternalHost
+				external = rs.ExternalHost
 			}
-			rv.ConnectionInfo = &ReadReplicaConnectionInfo{
-				InternalHost: rs.InternalHost, ExternalHost: external,
-				InternalPoolHost: rs.PoolerHost, ExternalPoolHost: externalPool,
+			if d.Spec.Pooler {
+				internalPool = rs.PoolerHost
+				if d.Spec.Public {
+					externalPool = rs.PoolerExternalHost
+				}
+			}
+			if rs.InternalHost != "" || external != "" || internalPool != "" || externalPool != "" {
+				rv.ConnectionInfo = &ReadReplicaConnectionInfo{
+					InternalHost:     rs.InternalHost,
+					ExternalHost:     external,
+					InternalPoolHost: internalPool,
+					ExternalPoolHost: externalPool,
+				}
 			}
 		}
 		out = append(out, rv)
@@ -2139,7 +2184,7 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 				return err
 			}
 		}
-	case patch.Version != nil || patch.DiskSizeGB != nil || patch.EnableDiskAutoscaling != nil || patch.EnableHighAvailability != nil || patch.ReadReplicas != nil:
+	case patch.Version != nil || patch.DiskSizeGB != nil || patch.EnableDiskAutoscaling != nil || patch.EnableHighAvailability != nil || patch.ReadReplicas != nil || (patch.Pooler != nil && *patch.Pooler && !d.Spec.Pooler):
 		if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
 			return err
 		}
@@ -2190,8 +2235,10 @@ func (s *Service) recordUpdateEffects(ctx context.Context, d *appv1alpha1.Databa
 	// plan_changed event, not a resize the caller requested.
 	if before.StorageGB != d.Spec.StorageGB {
 		fromGB := tiers.Postgres.EffectiveStorageGB(before.Plan, before.StorageGB, d.Status.AllocatedStorageGB)
-		s.RecordDatabaseDiskSizeChanged(ctx, d, fromGB, DatabaseStorageHighWater(d))
-		recorded = true
+		if toGB := DatabaseStorageHighWater(d); toGB > fromGB {
+			s.RecordDatabaseDiskSizeChanged(ctx, d, fromGB, toGB)
+			recorded = true
+		}
 	}
 	if !slices.Equal(before.ReadReplicas, d.Spec.ReadReplicas) {
 		s.RecordDatabaseReadReplicasChanged(ctx, d, int32(len(before.ReadReplicas)), int32(len(d.Spec.ReadReplicas)))
@@ -2456,16 +2503,18 @@ func (s *Service) patchDatabaseObj(ctx context.Context, d *appv1alpha1.Database,
 	before := d.DeepCopy()
 	patch := client.MergeFrom(d.DeepCopy())
 	mutate(d)
-	// A write that moves spec.version starts a major-version upgrade: record
-	// its attempt (w3/m676), whichever surface accepted it.
-	stampUpgradeRun(before, d, s.Now())
 	SyncFreeClock(before.Spec.Plan, d, s.Now())
-	// The mark names the generation this write lands at (before+1). This is
-	// a plain merge patch, not KV's optimistic-locked one: a write that
-	// raced in between makes the mark name a stale generation, which
-	// restartFreePending then simply does not match — the safe direction.
-	markRestartFree(before, d)
-	resourcemeta.Touch(d, s.Now())
+	if !dryRun {
+		// A write that moves spec.version starts a major-version upgrade: record
+		// its attempt (w3/m676), whichever surface accepted it.
+		stampUpgradeRun(before, d, s.Now())
+		// The mark names the generation this write lands at (before+1). This is
+		// a plain merge patch, not KV's optimistic-locked one: a write that
+		// raced in between makes the mark name a stale generation, which
+		// restartFreePending then simply does not match — the safe direction.
+		markRestartFree(before, d)
+		resourcemeta.Touch(d, s.Now())
+	}
 	if err := s.PatchObject(ctx, d, patch, dryRun); err != nil {
 		return PostgresView{}, err
 	}
@@ -2495,6 +2544,65 @@ func (s *Service) patchDatabaseToPlan(ctx context.Context, d *appv1alpha1.Databa
 	return view, err
 }
 
+const optimisticPatchAttempts = 3
+
+// retryDatabaseOptimisticPatch runs an optimistic-lock merge patch on d,
+// retrying up to optimisticPatchAttempts times on Kubernetes 409 Conflict by
+// re-fetching the latest Database CR and re-running mutate (which re-checks
+// invariants against the fresh object). Exhausted conflicts map to
+// core.ErrConflict (409) so raw Kubernetes StatusErrors never leak as 500
+// internal error (w36/m842 t005).
+func (s *Service) retryDatabaseOptimisticPatch(
+	ctx context.Context,
+	d *appv1alpha1.Database,
+	touch bool,
+	mutate func(cur *appv1alpha1.Database) (changed bool, err error),
+) error {
+	key := client.ObjectKeyFromObject(d)
+	origUID := d.UID
+	cur := d
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		before := cur.DeepCopy()
+		changed, err := mutate(cur)
+		if err != nil {
+			return err
+		}
+		if !changed {
+			*d = *cur
+			return nil
+		}
+		if touch {
+			resourcemeta.Touch(cur, s.Now())
+		}
+		patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
+		err = s.Client.Patch(ctx, cur, patch)
+		if err == nil {
+			*d = *cur
+			return nil
+		}
+		if !apierrors.IsConflict(err) {
+			return err
+		}
+		if attempt == optimisticPatchAttempts {
+			return fmt.Errorf("%w: too many concurrent updates to Postgres %q; retry", core.ErrConflict, d.Name)
+		}
+		fresh := &appv1alpha1.Database{}
+		if err := s.Client.Get(ctx, key, fresh); err != nil {
+			if apierrors.IsNotFound(err) {
+				return core.NotFound("Postgres")
+			}
+			return err
+		}
+		if origUID != "" && fresh.UID != origUID {
+			return fmt.Errorf("%w: Postgres %q was replaced during update; retry", core.ErrConflict, d.Name)
+		}
+		cur = fresh
+	}
+}
+
 // SetProjectID assigns the project and atomically drops the former
 // environment and its inherited rules when the project changes.
 // expectedEnvironmentID is the environment the caller observed and authorized
@@ -2504,10 +2612,12 @@ func (s *Service) SetProjectID(ctx context.Context, name, expectedEnvironmentID,
 	if err != nil {
 		return err
 	}
-	if err := core.PlacementChanged(d.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
-		return err
-	}
-	return s.setProjectID(ctx, d, projectID)
+	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		if err := core.PlacementChanged(cur.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
+			return false, err
+		}
+		return applyProjectID(cur, projectID), nil
+	})
 }
 
 // RepairProjectID stamps core.LabelProject on a Database already in
@@ -2523,19 +2633,19 @@ func (s *Service) RepairProjectID(ctx context.Context, name, expectedEnvironment
 	if expectedEnvironmentID == "" || projectID == "" {
 		return fmt.Errorf("%w: project and environment are required", core.ErrBadRequest)
 	}
-	if err := core.PlacementChanged(d.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
-		return err
-	}
-	if d.Labels[core.LabelProject] == projectID {
-		return nil
-	}
-	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	if d.Labels == nil {
-		d.Labels = map[string]string{}
-	}
-	d.Labels[core.LabelProject] = projectID
-	resourcemeta.Touch(d, s.Now())
-	return s.Client.Patch(ctx, d, patch)
+	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		if err := core.PlacementChanged(cur.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
+			return false, err
+		}
+		if cur.Labels[core.LabelProject] == projectID {
+			return false, nil
+		}
+		if cur.Labels == nil {
+			cur.Labels = map[string]string{}
+		}
+		cur.Labels[core.LabelProject] = projectID
+		return true, nil
+	})
 }
 
 // ClearProjectID removes only the placement observed by the caller. A
@@ -2553,12 +2663,10 @@ func (s *Service) ClearProjectID(ctx context.Context, name, expectedProjectID st
 		})
 }
 
-func (s *Service) setProjectID(ctx context.Context, d *appv1alpha1.Database, projectID string) error {
+func applyProjectID(d *appv1alpha1.Database, projectID string) bool {
 	if d.Labels[core.LabelProject] == projectID && (projectID != "" || (d.Labels[core.LabelEnvironment] == "" && len(d.Spec.EnvironmentIPAllowList) == 0 && !core.HasNetworkIsolation(d.Labels))) {
-		return nil
+		return false
 	}
-	// A concurrent assignment must conflict, never lose its environment or rules.
-	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	delete(d.Labels, core.LabelEnvironment)
 	delete(d.Labels, core.LabelNetworkIsolation)
 	d.Spec.EnvironmentIPAllowList = nil
@@ -2570,6 +2678,15 @@ func (s *Service) setProjectID(ctx context.Context, d *appv1alpha1.Database, pro
 		}
 		d.Labels[core.LabelProject] = projectID
 	}
+	return true
+}
+
+func (s *Service) setProjectID(ctx context.Context, d *appv1alpha1.Database, projectID string) error {
+	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	if !applyProjectID(d, projectID) {
+		return nil
+	}
+	// A concurrent assignment must conflict, never lose its environment or rules.
 	resourcemeta.Touch(d, s.Now())
 	return s.Client.Patch(ctx, d, patch)
 }
@@ -2584,13 +2701,13 @@ func (s *Service) SetEnvironmentIPAllowList(ctx context.Context, name, expectedE
 	if err != nil {
 		return err
 	}
-	if d.Labels[core.LabelEnvironment] != expectedEnvironmentID || slices.Equal(d.Spec.EnvironmentIPAllowList, cidrs) {
-		return nil
-	}
-	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	d.Spec.EnvironmentIPAllowList = cidrs
-	resourcemeta.Touch(d, s.Now())
-	return s.Client.Patch(ctx, d, patch)
+	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		if cur.Labels[core.LabelEnvironment] != expectedEnvironmentID || slices.Equal(cur.Spec.EnvironmentIPAllowList, cidrs) {
+			return false, nil
+		}
+		cur.Spec.EnvironmentIPAllowList = slices.Clone(cidrs)
+		return true, nil
+	})
 }
 
 // SetWorkspaceIPAllowList projects (or, with nil, clears) the workspace
@@ -2637,17 +2754,20 @@ func (s *Service) SetEnvironmentIsolation(ctx context.Context, name, expectedEnv
 		return err
 	}
 	want := core.WithNetworkIsolation(expectedEnvironmentID, isolated)
-	if d.Labels[core.LabelEnvironment] != expectedEnvironmentID || d.Labels[core.LabelNetworkIsolation] == want {
-		return nil
-	}
-	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	if want == "" {
-		delete(d.Labels, core.LabelNetworkIsolation)
-	} else {
-		d.Labels[core.LabelNetworkIsolation] = want
-	}
-	resourcemeta.Touch(d, s.Now())
-	return s.Client.Patch(ctx, d, patch)
+	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		if cur.Labels[core.LabelEnvironment] != expectedEnvironmentID || cur.Labels[core.LabelNetworkIsolation] == want {
+			return false, nil
+		}
+		if want == "" {
+			delete(cur.Labels, core.LabelNetworkIsolation)
+		} else {
+			if cur.Labels == nil {
+				cur.Labels = map[string]string{}
+			}
+			cur.Labels[core.LabelNetworkIsolation] = want
+		}
+		return true, nil
+	})
 }
 
 // SetEnvironmentID changes the environment without retaining rules inherited
@@ -2660,12 +2780,14 @@ func (s *Service) SetEnvironmentID(ctx context.Context, name, expectedEnvironmen
 	if err != nil {
 		return err
 	}
-	if current := d.Labels[core.LabelEnvironment]; current != "" {
-		if err := core.PlacementChanged(current, expectedEnvironmentID); err != nil {
-			return err
+	return s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		if current := cur.Labels[core.LabelEnvironment]; current != "" {
+			if err := core.PlacementChanged(current, expectedEnvironmentID); err != nil {
+				return false, err
+			}
 		}
-	}
-	return s.setEnvironmentID(ctx, d, environmentID)
+		return applyEnvironmentID(cur, environmentID), nil
+	})
 }
 
 // ClearEnvironmentID removes only the environment observed by the caller.
@@ -2701,11 +2823,10 @@ func (s *Service) Ungroup(ctx context.Context, name, expectedEnvironmentID strin
 		})
 }
 
-func (s *Service) setEnvironmentID(ctx context.Context, d *appv1alpha1.Database, environmentID string) error {
+func applyEnvironmentID(d *appv1alpha1.Database, environmentID string) bool {
 	if d.Labels[core.LabelEnvironment] == environmentID && (environmentID != "" || (len(d.Spec.EnvironmentIPAllowList) == 0 && !core.HasNetworkIsolation(d.Labels))) {
-		return nil
+		return false
 	}
-	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	if environmentID == "" {
 		delete(d.Labels, core.LabelEnvironment)
 	} else {
@@ -2716,6 +2837,14 @@ func (s *Service) setEnvironmentID(ctx context.Context, d *appv1alpha1.Database,
 	}
 	delete(d.Labels, core.LabelNetworkIsolation)
 	d.Spec.EnvironmentIPAllowList = nil
+	return true
+}
+
+func (s *Service) setEnvironmentID(ctx context.Context, d *appv1alpha1.Database, environmentID string) error {
+	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	if !applyEnvironmentID(d, environmentID) {
+		return nil
+	}
 	resourcemeta.Touch(d, s.Now())
 	return s.Client.Patch(ctx, d, patch)
 }

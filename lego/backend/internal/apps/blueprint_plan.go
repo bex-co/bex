@@ -745,11 +745,8 @@ func ApplyBlueprintDatabaseSpec(db *appv1alpha1.Database, want appv1alpha1.Datab
 			return false, &BlueprintFieldConflictError{Path: "postgresMajorVersion", Message: blueprintVersionImmutableMessage(inEffect)}
 		}
 	}
-	if present("diskSizeGB") {
-		if dst.StorageGB > 0 && want.StorageGB < dst.StorageGB {
-			return false, &BlueprintFieldConflictError{Path: "diskSizeGB", Message: "cannot shrink existing storage"}
-		}
-		dst.StorageGB = want.StorageGB
+	if present("diskSizeGB") && dst.StorageGB > 0 && want.StorageGB < dst.StorageGB {
+		return false, &BlueprintFieldConflictError{Path: "diskSizeGB", Message: "cannot shrink existing storage"}
 	}
 	if present("storageAutoscalingEnabled") {
 		dst.DiskAutoscaling = want.DiskAutoscaling
@@ -790,8 +787,13 @@ func ApplyBlueprintDatabaseSpec(db *appv1alpha1.Database, want appv1alpha1.Datab
 	// sync moving to a roomier plan judges only what it asks beyond that
 	// floor, exactly as the API's combined plan-and-disk update does.
 	baseline := postgres.DatabaseStorageBaseline(db, dst.Plan)
-	if present("diskSizeGB") && dst.StorageGB < baseline {
-		return false, &BlueprintFieldConflictError{Path: "diskSizeGB", Message: "cannot shrink allocated storage"}
+	if present("diskSizeGB") {
+		if want.StorageGB < baseline {
+			return false, &BlueprintFieldConflictError{Path: "diskSizeGB", Message: "cannot shrink allocated storage"}
+		}
+		if want.StorageGB > baseline {
+			dst.StorageGB = want.StorageGB
+		}
 	}
 	if err := postgres.CheckDatabaseAdmission(db, *dst); err != nil {
 		return false, blueprintDatabaseAdmissionConflict(err, fields)

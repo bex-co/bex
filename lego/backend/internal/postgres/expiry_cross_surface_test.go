@@ -24,6 +24,10 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // TestExpiresAtParityAcrossSurfaces pins w8/m126 t006: a free database's
@@ -31,12 +35,22 @@ import (
 // list, and an upgrade drops it on every one (GraphQL null, REST and MCP
 // omitted).
 func TestExpiresAtParityAcrossSurfaces(t *testing.T) {
-	svc, _ := newService()
+	svc, cl := newService()
 	created := serveREST(svc, http.MethodPost, "/v1/postgres", `{"name":"expiry-pg","plan":"free"}`)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create => %d: %s", created.Code, created.Body.String())
 	}
 	id, _ := decodeMap(t, created.Body.Bytes())["id"].(string)
+	// Fake client does not stamp CreationTimestamp on Create as a real
+	// apiserver does; populate it so FreeExpiresAt computes the 30-day clock.
+	var seeded appv1alpha1.Database
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: id}, &seeded); err != nil {
+		t.Fatalf("get created db: %v", err)
+	}
+	seeded.CreationTimestamp = metav1.NewTime(expiryCreated)
+	if err := cl.Update(context.Background(), &seeded); err != nil {
+		t.Fatalf("stamp creationTimestamp: %v", err)
+	}
 	schema, err := pgGQLSchema(svc)
 	if err != nil {
 		t.Fatalf("schema: %v", err)

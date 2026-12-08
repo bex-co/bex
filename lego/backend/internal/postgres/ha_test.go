@@ -335,7 +335,14 @@ func TestReadReplicaConnectionInfo(t *testing.T) {
 
 	db := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "rci-db", Namespace: "default"},
-		Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-1gb", Public: true},
+		Spec: appv1alpha1.DatabaseSpec{
+			Plan:   "basic-1gb",
+			Public: true,
+			ReadReplicas: []appv1alpha1.DatabaseReadReplica{
+				{Name: "reader-a"},
+				{Name: "reader-b"},
+			},
+		},
 		Status: appv1alpha1.DatabaseStatus{
 			Phase:      appv1alpha1.DBPhaseReady,
 			SecretName: "rci-db-app", ExternalHost: "rci-db.db.bex.co",

@@ -33,11 +33,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/types/credpw"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -198,14 +196,8 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	if err := ValidateRoleIdentifier(field, role); err != nil {
 		return CreateUserResult{}, nil, err
 	}
-	orig := d.DeepCopy()
-	if role == d.Spec.EffectiveDatabaseUser(d.Name) {
-		return CreateUserResult{}, nil, fmt.Errorf("%w: user %q already exists", core.ErrBadRequest, role)
-	}
-	for _, u := range d.Spec.Users {
-		if u.Name == role {
-			return CreateUserResult{}, nil, fmt.Errorf("%w: user %q already exists", core.ErrBadRequest, role)
-		}
+	if err := checkPostgresUserAvailable(d, role); err != nil {
+		return CreateUserResult{}, nil, err
 	}
 	pw, err := credpw.Generate()
 	if err != nil {
@@ -247,16 +239,27 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	if err := s.Client.Create(ctx, sec); err != nil {
 		return CreateUserResult{}, nil, err
 	}
-	d.Spec.Users = append(d.Spec.Users, appv1alpha1.DatabaseUser{Name: role, SecretName: secretName, OwnerPrivileges: asDefault})
-	if asDefault {
-		d.Spec.DefaultUser = role
-	}
-	d.Spec.DeletedUsers = removePostgresUserTombstone(d.Spec.DeletedUsers, role)
-	resourcemeta.Touch(d, s.Now())
-	// The resource-version precondition makes exactly one concurrent creator the
-	// winner; a loser removes only its generation-specific Secret below.
-	patch := client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{})
-	if err := s.Client.Patch(ctx, d, patch); err != nil {
+	// Retry boundedly on resource-version conflict (reusing sec across
+	// attempts and re-checking duplicate role on fresh reads); a loser removes
+	// only its generation-specific Secret below (w36/m842 t005).
+	err = s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		if err := core.NotFoundIfDeleting(cur); err != nil {
+			return false, err
+		}
+		if err := refuseRecoveryFailed(cur); err != nil {
+			return false, err
+		}
+		if err := checkPostgresUserAvailable(cur, role); err != nil {
+			return false, err
+		}
+		cur.Spec.Users = append(cur.Spec.Users, appv1alpha1.DatabaseUser{Name: role, SecretName: secretName, OwnerPrivileges: asDefault})
+		if asDefault {
+			cur.Spec.DefaultUser = role
+		}
+		cur.Spec.DeletedUsers = removePostgresUserTombstone(cur.Spec.DeletedUsers, role)
+		return true, nil
+	})
+	if err != nil {
 		if cleanupErr := s.Client.Delete(ctx, sec); cleanupErr != nil && !apierrors.IsNotFound(cleanupErr) {
 			return CreateUserResult{}, nil, errors.Join(err, fmt.Errorf("clean up unreferenced postgres user Secret: %w", cleanupErr))
 		}
@@ -264,6 +267,18 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseCredentialsCreated)
 	return CreateUserResult{Name: role, Password: pw}, d, nil
+}
+
+func checkPostgresUserAvailable(d *appv1alpha1.Database, role string) error {
+	if role == d.Spec.EffectiveDatabaseUser(d.Name) {
+		return fmt.Errorf("%w: user %q already exists", core.ErrBadRequest, role)
+	}
+	for _, u := range d.Spec.Users {
+		if u.Name == role {
+			return fmt.Errorf("%w: user %q already exists", core.ErrBadRequest, role)
+		}
+	}
+	return nil
 }
 
 // DeleteUser removes a managed login role from the Database's spec.users and
@@ -302,38 +317,36 @@ func (s *Service) DeleteUser(ctx context.Context, name, role string) error {
 }
 
 func (s *Service) deleteUser(ctx context.Context, d *appv1alpha1.Database, role string) error {
-	orig := d.DeepCopy()
-	idx := slices.IndexFunc(d.Spec.Users, func(u appv1alpha1.DatabaseUser) bool { return u.Name == role })
-	if idx < 0 {
-		// Name the missing child like the service children (w4/154); a missing
-		// or unauthorized parent database keeps the neutral answer above, so
-		// this is never an existence oracle (w4/371).
-		return core.NotFound("user")
-	}
-	if role == d.Spec.DefaultUser {
-		return errDefaultCredential(role)
-	}
-	secretName := d.Spec.Users[idx].SecretName
-	// Delete the credential first so a transient Secret deletion failure leaves
-	// spec.users intact and the whole revocation can be retried. If the later CR
-	// patch fails, retrying tolerates the already-absent Secret and completes the
-	// tombstone write.
-	if secretName != "" {
-		sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: d.Namespace}}
-		if err := s.Client.Delete(ctx, sec); err != nil && !apierrors.IsNotFound(err) {
-			return err
+	err := s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		if err := core.NotFoundIfDeleting(cur); err != nil {
+			return false, err
 		}
-	}
-	d.Spec.Users = append(d.Spec.Users[:idx], d.Spec.Users[idx+1:]...)
-	d.Spec.DeletedUsers = append(d.Spec.DeletedUsers, role)
-	return s.patchCredentials(ctx, orig, d)
-}
-
-// patchCredentials writes a credential change under an optimistic lock, so a
-// concurrent user/tombstone update is never erased by this full-list patch.
-func (s *Service) patchCredentials(ctx context.Context, orig, d *appv1alpha1.Database) error {
-	resourcemeta.Touch(d, s.Now())
-	if err := s.Client.Patch(ctx, d, client.MergeFromWithOptions(orig, client.MergeFromWithOptimisticLock{})); err != nil {
+		idx := slices.IndexFunc(cur.Spec.Users, func(u appv1alpha1.DatabaseUser) bool { return u.Name == role })
+		if idx < 0 {
+			// Name the missing child like the service children (w4/154); a missing
+			// or unauthorized parent database keeps the neutral answer above, so
+			// this is never an existence oracle (w4/371).
+			return false, core.NotFound("user")
+		}
+		if role == cur.Spec.DefaultUser {
+			return false, errDefaultCredential(role)
+		}
+		secretName := cur.Spec.Users[idx].SecretName
+		// Delete the credential first so a transient Secret deletion failure leaves
+		// spec.users intact and the whole revocation can be retried. If the later CR
+		// patch fails, retrying tolerates the already-absent Secret and completes the
+		// tombstone write.
+		if secretName != "" {
+			sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: cur.Namespace}}
+			if err := s.Client.Delete(ctx, sec); err != nil && !apierrors.IsNotFound(err) {
+				return false, err
+			}
+		}
+		cur.Spec.Users = append(cur.Spec.Users[:idx], cur.Spec.Users[idx+1:]...)
+		cur.Spec.DeletedUsers = append(cur.Spec.DeletedUsers, role)
+		return true, nil
+	})
+	if err != nil {
 		return err
 	}
 	s.RecordDatabaseEffect(ctx, d, core.DatabaseCredentialsDeleted)
@@ -362,20 +375,29 @@ func (s *Service) DeleteCredential(ctx context.Context, name, username string) (
 }
 
 func (s *Service) retireOwner(ctx context.Context, d *appv1alpha1.Database, owner string) error {
-	if slices.Contains(d.Spec.DeletedUsers, owner) {
-		return core.NotFound("user")
+	err := s.retryDatabaseOptimisticPatch(ctx, d, true, func(cur *appv1alpha1.Database) (bool, error) {
+		if err := core.NotFoundIfDeleting(cur); err != nil {
+			return false, err
+		}
+		if slices.Contains(cur.Spec.DeletedUsers, owner) {
+			return false, core.NotFound("user")
+		}
+		if owner == cur.Spec.DefaultCredential(cur.Name) {
+			return false, errDefaultCredential(owner)
+		}
+		// Consumers still read the owner until the operator has written the new
+		// default's connection Secret; retiring it now would strand them.
+		if cur.CurrentConnectionSecretName() != cur.ConnectionSecretName() {
+			return false, fmt.Errorf("%w: the new default credential is still being applied; retry in a few seconds", core.ErrConflict)
+		}
+		cur.Spec.DeletedUsers = append(cur.Spec.DeletedUsers, owner)
+		return true, nil
+	})
+	if err != nil {
+		return err
 	}
-	if owner == d.Spec.DefaultCredential(d.Name) {
-		return errDefaultCredential(owner)
-	}
-	// Consumers still read the owner until the operator has written the new
-	// default's connection Secret; retiring it now would strand them.
-	if d.CurrentConnectionSecretName() != d.ConnectionSecretName() {
-		return fmt.Errorf("%w: the new default credential is still being applied; retry in a few seconds", core.ErrConflict)
-	}
-	orig := d.DeepCopy()
-	d.Spec.DeletedUsers = append(d.Spec.DeletedUsers, owner)
-	return s.patchCredentials(ctx, orig, d)
+	s.RecordDatabaseEffect(ctx, d, core.DatabaseCredentialsDeleted)
+	return nil
 }
 
 func errDefaultCredential(role string) error {

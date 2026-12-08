@@ -180,6 +180,9 @@ func (s *Service) Failover(ctx context.Context, name string) error {
 	if d.Spec.Suspended {
 		return fmt.Errorf("%w: Postgres %q is suspended; resume it before failing over", core.ErrConflict, name)
 	}
+	if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
+		return err
+	}
 	_, err = s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
 		d.Spec.FailoverAt = s.Now().UTC().Format(time.RFC3339)
 	}, false)

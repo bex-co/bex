@@ -495,11 +495,25 @@ func ownerPrivilegedRoles(d *appv1alpha1.Database) []string {
 }
 
 // writeLogicalReplication sets spec.logicalReplication (nil clears it) under
-// an optimistic lock.
+// an optimistic lock, retrying on unrelated resourceVersion conflicts and
+// returning core.ErrConflict (409) if logicalReplication changed concurrently
+// or retries exhaust (w36/m842 t005).
 func (s *Service) writeLogicalReplication(ctx context.Context, d *appv1alpha1.Database, lr *appv1alpha1.DatabaseLogicalReplication) (*appv1alpha1.Database, error) {
-	patch := client.MergeFromWithOptions(d.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	d.Spec.LogicalReplication = lr
-	if err := s.Client.Patch(ctx, d, patch); err != nil {
+	expected := d.Spec.LogicalReplication.DeepCopy()
+	err := s.retryDatabaseOptimisticPatch(ctx, d, false, func(cur *appv1alpha1.Database) (bool, error) {
+		if err := core.NotFoundIfDeleting(cur); err != nil {
+			return false, err
+		}
+		if reflect.DeepEqual(cur.Spec.LogicalReplication, lr) {
+			return false, nil
+		}
+		if !reflect.DeepEqual(cur.Spec.LogicalReplication, expected) {
+			return false, fmt.Errorf("%w: logical replication changed concurrently on Postgres %q; retry", core.ErrConflict, cur.Name)
+		}
+		cur.Spec.LogicalReplication = lr.DeepCopy()
+		return true, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return d, nil

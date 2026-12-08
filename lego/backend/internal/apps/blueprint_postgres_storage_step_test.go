@@ -24,6 +24,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -131,8 +132,8 @@ func TestBlueprintDatabaseStorageJudgedAgainstPostSyncPlan(t *testing.T) {
 		if err != nil || !changed {
 			t.Fatalf("changed=%v err=%v", changed, err)
 		}
-		if db.Spec.Plan != "1c-2g" || db.Spec.StorageGB != 10 {
-			t.Fatalf("spec = %+v, want plan 1c-2g storage 10", db.Spec)
+		if db.Spec.Plan != "1c-2g" || db.Spec.StorageGB != 5 || postgres.DatabaseStorageHighWater(db) != 10 {
+			t.Fatalf("spec = %+v (effective %d), want plan 1c-2g spec storage 5 effective 10", db.Spec, postgres.DatabaseStorageHighWater(db))
 		}
 		if got := db.Annotations[appv1alpha1.AnnotationStorageIncreasedAt]; got != recent {
 			t.Fatalf("reaching the floor stamped %q, want the seed stamp %q", got, recent)
@@ -169,6 +170,37 @@ func TestBlueprintDatabaseStorageJudgedAgainstPostSyncPlan(t *testing.T) {
 		conflictOn(t, err, "cannot shrink")
 		if db.Spec.Plan != "basic-1gb" || db.Spec.StorageGB != 5 {
 			t.Fatalf("refusal mutated the spec to %+v", db.Spec)
+		}
+	})
+
+	t.Run("declaring effective default or autoscaled diskSizeGB when spec.storageGB is unset or lower is a no-op", func(t *testing.T) {
+		diskOnly := map[string]BlueprintField{"diskSizeGB": {}}
+		for _, tc := range []struct {
+			name      string
+			plan      string
+			specGB    int32
+			allocGB   int32
+			declareGB int32
+		}{
+			{"free default 1 GB", "free", 0, 0, 1},
+			{"basic-1gb floor 5 GB", "basic-1gb", 0, 0, 5},
+			{"1c-2g floor 10 GB", "1c-2g", 0, 0, 10},
+			{"autoscaled high-water 20 GB", "basic-1gb", 10, 20, 20},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db := &appv1alpha1.Database{
+					ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default"},
+					Spec:       appv1alpha1.DatabaseSpec{Name: "db", Plan: tc.plan, StorageGB: tc.specGB},
+					Status:     appv1alpha1.DatabaseStatus{AllocatedStorageGB: tc.allocGB},
+				}
+				changed, err := ApplyBlueprintDatabaseSpec(db, appv1alpha1.DatabaseSpec{StorageGB: tc.declareGB}, diskOnly, blueprintTestNow)
+				if err != nil || changed {
+					t.Fatalf("changed=%v err=%v, want no-op", changed, err)
+				}
+				if db.Spec.StorageGB != tc.specGB {
+					t.Fatalf("spec.storageGB = %d, want unchanged %d", db.Spec.StorageGB, tc.specGB)
+				}
+			})
 		}
 	})
 }

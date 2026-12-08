@@ -94,3 +94,55 @@ func TestDryRunCreateValidatesAFirstResourceInTheBootstrapNamespace(t *testing.T
 		t.Fatalf("caller's object changed: %s %v", app.Namespace, app.Labels)
 	}
 }
+
+// TestPatchObjectDryRunIsolatesGenerationBump verifies w36/m842 t004: against a
+// real Kubernetes API server, Patch(..., client.DryRunAll) decodes a simulated
+// generation bump into the passed object. PatchObject must patch a DeepCopy
+// probe on dryRun=true so obj.Generation stays unchanged while admission
+// errors still map through InvalidFieldsError.
+func TestPatchObjectDryRunIsolatesGenerationBump(t *testing.T) {
+	seeded := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: "dpg-dry", Namespace: "default", Generation: 4},
+		Spec:       appv1alpha1.DatabaseSpec{Name: "orders", Plan: "free"},
+	}
+	base := fakeAppClient(seeded).(client.WithWatch)
+	var sawDryRun bool
+	cl := interceptor.NewClient(base, interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			var o client.PatchOptions
+			o.ApplyOptions(opts)
+			if slices.Contains(o.DryRun, metav1.DryRunAll) {
+				sawDryRun = true
+				obj.SetGeneration(obj.GetGeneration() + 1)
+				return nil
+			}
+			if err := c.Patch(ctx, obj, patch, opts...); err != nil {
+				return err
+			}
+			obj.SetGeneration(obj.GetGeneration() + 1)
+			return nil
+		},
+	})
+	b := &Base{Client: cl, Namespace: "default"}
+
+	obj := seeded.DeepCopy()
+	patch := client.MergeFrom(obj.DeepCopy())
+	obj.Spec.Plan = "basic-256mb"
+	if err := b.PatchObject(context.Background(), obj, patch, true); err != nil {
+		t.Fatalf("PatchObject(dryRun=true): %v", err)
+	}
+	if !sawDryRun {
+		t.Fatal("PatchObject(dryRun=true) did not pass client.DryRunAll")
+	}
+	if obj.Generation != 4 {
+		t.Fatalf("dryRun PatchObject mutated caller Generation to %d, want 4", obj.Generation)
+	}
+
+	// Non-dry-run patches the live object directly and sees the server's generation bump.
+	if err := b.PatchObject(context.Background(), obj, patch, false); err != nil {
+		t.Fatalf("PatchObject(dryRun=false): %v", err)
+	}
+	if obj.Generation != 5 {
+		t.Fatalf("live PatchObject Generation = %d, want 5", obj.Generation)
+	}
+}

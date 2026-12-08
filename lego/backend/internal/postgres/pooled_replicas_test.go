@@ -157,6 +157,147 @@ func TestPooledDatabasesReplicasHavePooledConnections(t *testing.T) {
 	assertReplicaHosts(t, "unpooled REST get", view, wantHosts)
 }
 
+// TestStalePoolerAndRemovedReplicaStatusNeverLeak verifies w36/m842 t002:
+// disabling connectionPool or removing a read replica immediately clears
+// pooled hosts/connection strings and removed-replica connection strings across
+// REST, GraphQL, and MCP even while operator status still carries stale fields.
+func TestStalePoolerAndRemovedReplicaStatusNeverLeak(t *testing.T) {
+	svc, cl := newService()
+	seedDatabaseSpec(t, cl, "dpg-stale", appv1alpha1.DatabaseSpec{
+		Plan: "basic-1gb", StorageGB: 10, Public: true, Pooler: true,
+		ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "keep"}, {Name: "drop"}},
+	}, false)
+	var db appv1alpha1.Database
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "dpg-stale"}, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Status.ExternalCertificate = appv1alpha1.DBExternalCertificatePubliclyTrusted
+	db.Status.ExternalHost = "dpg-stale.db.bex.co"
+	db.Status.PoolerHost = "dpg-stale-pooler.default.svc"
+	db.Status.PoolerExternalHost = "dpg-stale-pool.db.bex.co"
+	db.Status.ReadReplicaStatuses = []appv1alpha1.DatabaseReadReplicaStatus{
+		{
+			Name: "keep", InternalHost: "dpg-stale-ro-keep.default.svc", ExternalHost: "dpg-stale-ro-keep.db.bex.co",
+			PoolerHost: "dpg-stale-rp-keep.default.svc", PoolerExternalHost: "dpg-stale-rp-keep.db.bex.co",
+		},
+		{
+			Name: "drop", InternalHost: "dpg-stale-ro-drop.default.svc", ExternalHost: "dpg-stale-ro-drop.db.bex.co",
+			PoolerHost: "dpg-stale-rp-drop.default.svc", PoolerExternalHost: "dpg-stale-rp-drop.db.bex.co",
+		},
+	}
+	if err := cl.Update(context.Background(), &db); err != nil {
+		t.Fatal(err)
+	}
+
+	call, cleanup := pgMCPClient(t, svc)
+	defer cleanup()
+
+	// 1. Dry-run disable pooling: preview immediately omits primary + replica pooler hosts while live status stays populated.
+	dryRes := call("update_postgres", map[string]any{"postgresId": "dpg-stale", "connectionPool": "none", "dryRun": true})
+	if dryRes["internalPoolHost"] != nil || dryRes["externalPoolHost"] != nil {
+		t.Fatalf("dryRun connectionPool=none leaked primary pooler hosts: %v", dryRes)
+	}
+	assertReplicaHosts(t, "MCP dryRun connectionPool=none", dryRes, []map[string]any{
+		{"internalHost": "dpg-stale-ro-keep.default.svc", "externalHost": "dpg-stale-ro-keep.db.bex.co", "internalPoolHost": nil, "externalPoolHost": nil},
+		{"internalHost": "dpg-stale-ro-drop.default.svc", "externalHost": "dpg-stale-ro-drop.db.bex.co", "internalPoolHost": nil, "externalPoolHost": nil},
+	})
+
+	// 2. Live flip: disable pooler and remove "drop" replica WITHOUT clearing db.Status (simulating pre-reconcile window).
+	off := false
+	keepOnly := []ReadReplicaInput{{Name: "keep"}}
+	if _, err := svc.UpdatePostgres(context.Background(), "dpg-stale", PostgresPatch{
+		Pooler:       &off,
+		ReadReplicas: &keepOnly,
+	}); err != nil {
+		t.Fatalf("UpdatePostgres: %v", err)
+	}
+
+	// REST view + connection-info.
+	var restView map[string]any
+	decodeREST(t, serveREST(svc, "GET", "/v1/postgres/dpg-stale", ""), &restView)
+	if restView["internalPoolHost"] != nil || restView["externalPoolHost"] != nil {
+		t.Fatalf("REST view leaked stale primary pooler hosts: %v", restView)
+	}
+	wantKeepOnly := []map[string]any{{
+		"internalHost": "dpg-stale-ro-keep.default.svc", "externalHost": "dpg-stale-ro-keep.db.bex.co",
+		"internalPoolHost": nil, "externalPoolHost": nil,
+	}}
+	assertReplicaHosts(t, "REST get after pooler off + replica drop", restView, wantKeepOnly)
+
+	var ci PostgresConnectionInfo
+	decodeREST(t, serveREST(svc, "GET", "/v1/postgres/dpg-stale/connection-info", ""), &ci)
+	if ci.InternalConnectionPoolString != "" || ci.ExternalConnectionPoolString != "" {
+		t.Fatalf("REST connection-info leaked stale primary pooler strings: %+v", ci)
+	}
+	if len(ci.ReadReplicaConnectionStrings) != 1 || ci.ReadReplicaConnectionStrings[0].Name != "keep" {
+		t.Fatalf("REST connection-info replicas = %+v, want only keep", ci.ReadReplicaConnectionStrings)
+	}
+	if got := ci.ReadReplicaConnectionStrings[0]; got.InternalConnectionPoolString != "" || got.ExternalConnectionPoolString != "" {
+		t.Fatalf("REST connection-info leaked stale replica pooler strings: %+v", got)
+	}
+
+	// MCP view.
+	mcpView := call("get_postgres", map[string]any{"postgresId": "dpg-stale"})
+	if mcpView["internalPoolHost"] != nil || mcpView["externalPoolHost"] != nil {
+		t.Fatalf("MCP get_postgres leaked stale primary pooler hosts: %v", mcpView)
+	}
+	assertReplicaHosts(t, "MCP get_postgres", mcpView, wantKeepOnly)
+
+	// GraphQL view + connection-info.
+	schema, err := pgGQLSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlRes := graphql.Do(graphql.Params{Schema: schema, Context: ctxAs("user-a"), RequestString: `{
+		database(id:"dpg-stale") {
+			internalPoolHost externalPoolHost
+			readReplicas { name connectionInfo { internalHost externalHost internalPoolHost externalPoolHost } }
+		}
+		databaseConnectionInfo(id:"dpg-stale") {
+			internalConnectionPoolString externalConnectionPoolString
+			readReplicaConnectionStrings { name internalConnectionString externalConnectionString internalConnectionPoolString externalConnectionPoolString }
+		}
+	}`})
+	if len(gqlRes.Errors) > 0 {
+		t.Fatalf("GraphQL errors: %v", gqlRes.Errors)
+	}
+	data := gqlRes.Data.(map[string]any)
+	gqlDB := data["database"].(map[string]any)
+	if gqlDB["internalPoolHost"] != "" && gqlDB["internalPoolHost"] != nil {
+		t.Fatalf("GraphQL database.internalPoolHost = %v, want empty", gqlDB["internalPoolHost"])
+	}
+	if gqlDB["externalPoolHost"] != "" && gqlDB["externalPoolHost"] != nil {
+		t.Fatalf("GraphQL database.externalPoolHost = %v, want empty", gqlDB["externalPoolHost"])
+	}
+	gqlCI := data["databaseConnectionInfo"].(map[string]any)
+	if gqlCI["internalConnectionPoolString"] != "" && gqlCI["internalConnectionPoolString"] != nil {
+		t.Fatalf("GraphQL internalConnectionPoolString = %v, want empty", gqlCI["internalConnectionPoolString"])
+	}
+	if gqlCI["externalConnectionPoolString"] != "" && gqlCI["externalConnectionPoolString"] != nil {
+		t.Fatalf("GraphQL externalConnectionPoolString = %v, want empty", gqlCI["externalConnectionPoolString"])
+	}
+	gqlReplicas := gqlCI["readReplicaConnectionStrings"].([]any)
+	if len(gqlReplicas) != 1 || gqlReplicas[0].(map[string]any)["name"] != "keep" {
+		t.Fatalf("GraphQL readReplicaConnectionStrings = %+v, want only keep", gqlReplicas)
+	}
+
+	// 3. Stale-only ExternalHost with Public=false & Pooler=false produces nil ConnectionInfo (never empty {}).
+	views := readReplicaViews(&appv1alpha1.Database{
+		Spec: appv1alpha1.DatabaseSpec{
+			Public: false, Pooler: false,
+			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "r1"}},
+		},
+		Status: appv1alpha1.DatabaseStatus{
+			ReadReplicaStatuses: []appv1alpha1.DatabaseReadReplicaStatus{{
+				Name: "r1", ExternalHost: "stale.db.bex.co", PoolerHost: "stale-pool.svc", PoolerExternalHost: "stale-pool.db.bex.co",
+			}},
+		},
+	})
+	if len(views) != 1 || views[0].ConnectionInfo != nil {
+		t.Fatalf("readReplicaViews with all hosts gated off = %+v, want nil ConnectionInfo", views)
+	}
+}
+
 // assertReplicaHosts checks each replica's host-only connectionInfo in a
 // database view, in order.
 func assertReplicaHosts(t *testing.T, surface string, view map[string]any, want []map[string]any) {

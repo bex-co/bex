@@ -106,6 +106,8 @@ func FreeExpiresAt(d *appv1alpha1.Database) (time.Time, bool) {
 	start := d.CreationTimestamp.UTC()
 	if since, err := time.Parse(time.RFC3339, d.Annotations[annotationFreeSince]); err == nil {
 		start = since.UTC()
+	} else if d.CreationTimestamp.IsZero() {
+		return time.Time{}, false
 	}
 	if start.Before(FreeExpiryRollout) {
 		start = FreeExpiryRollout

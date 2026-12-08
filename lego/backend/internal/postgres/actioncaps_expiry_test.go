@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
@@ -31,6 +33,7 @@ import (
 // read allowed with no precondition, offering a Resume the verb then refused.
 func TestActionCapabilities_ResumeNamesTheExpiryRefusal(t *testing.T) {
 	db := databaseForProtection("dpg-expired", "expired", false)
+	db.CreationTimestamp = metav1.NewTime(FreeExpiryRollout)
 	db.Spec.Suspended = true
 	// The sweeper's own footprint: the recorded stage for this clock, which is
 	// what freeExpired judges (not wall-clock now).
@@ -64,6 +67,7 @@ func TestActionCapabilities_ResumeNamesTheExpiryRefusal(t *testing.T) {
 // expired resume still reads billing_blocked, not expired.
 func TestActionCapabilities_ResumeBillingBeatsExpiry(t *testing.T) {
 	db := databaseForProtection("dpg-expired-bill", "expired-bill", false)
+	db.CreationTimestamp = metav1.NewTime(FreeExpiryRollout)
 	db.Labels[core.LabelTenant] = "tea-a"
 	db.Spec.Suspended = true
 	expiresAt := FreeExpiryRollout.Add(FreeLifetime)

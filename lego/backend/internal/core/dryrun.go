@@ -97,13 +97,17 @@ func (b *Base) DryRunCreate(ctx context.Context, obj client.Object) error {
 
 // PatchObject merge-patches obj through the API server's admission — only as a
 // dry-run when dryRun is set — and answers an invalid field the way
-// InvalidFieldsError does, so a write and its dry-run refuse alike.
+// InvalidFieldsError does, so a write and its dry-run refuse alike. On dry-run
+// it patches a DeepCopy probe so the API server's simulated metadata.generation
+// increment never leaks back onto obj (w36/m842 t004).
 func (b *Base) PatchObject(ctx context.Context, obj client.Object, patch client.Patch, dryRun bool) error {
+	target := obj
 	var opts []client.PatchOption
 	if dryRun {
+		target = obj.DeepCopyObject().(client.Object)
 		opts = append(opts, client.DryRunAll)
 	}
-	err := b.Client.Patch(ctx, obj, patch, opts...)
+	err := b.Client.Patch(ctx, target, patch, opts...)
 	if mapped, ok := InvalidFieldsError(err); ok {
 		return mapped
 	}
