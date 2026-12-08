@@ -64,7 +64,10 @@ function MetricSnapshotRow({
     errorPolicy: "all",
     pollInterval: recoveryAvailable(recoveryEnvironment) ? 30_000 : 0,
   });
-  const snapshot = useMemo(() => adaptMetricSeries(data?.metrics), [data]);
+  const snapshot = useMemo(
+    () => adaptMetricSeries(data?.metrics?.series),
+    [data],
+  );
   const value =
     snapshot.current == null
       ? "—"

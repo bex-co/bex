@@ -108,7 +108,7 @@ const allowedGraphqlOperations: Record<string, string> = {
   MobileMarkPushNotificationRead:
     "mutation|id,ownerId|markPushNotificationRead",
   MobileMetricSnapshot:
-    "query|name,resourceId|field,labels,metrics,time,unit,value,values",
+    "query|name,resourceId|field,labels,metrics,series,time,unit,value,values",
   MobileNotificationDeviceSubscriptions:
     "query|ownerId|createdAt,deviceId,lastRegisteredAt,notificationDeviceSubscriptions,platform,preferenceRef,provider,pushNotificationsAvailable,updatedAt",
   MobileNotificationInbox:
