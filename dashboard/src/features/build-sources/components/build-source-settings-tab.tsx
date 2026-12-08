@@ -255,7 +255,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       {/* Immutable identity metadata */}
       <Card>
         <CardHeader>
-          <CardTitle as="h3">{t("buildSources.settingsIdentityTitle")}</CardTitle>
+          <CardTitle>{t("buildSources.settingsIdentityTitle")}</CardTitle>
           <CardDescription>
             {t("buildSources.settingsIdentityDescription")}
           </CardDescription>
@@ -313,9 +313,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       <form onSubmit={(e) => void handleSave(e)}>
         <Card>
           <CardHeader>
-            <CardTitle as="h3">
-              {t("buildSources.settingsConfigTitle")}
-            </CardTitle>
+            <CardTitle>{t("buildSources.settingsConfigTitle")}</CardTitle>
             <CardDescription>
               {t("buildSources.settingsNoBuildNote")}
             </CardDescription>
@@ -641,7 +639,7 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
       {/* Danger Zone — Delete Build Source */}
       <Card className="border-destructive/50" data-region="build-danger-zone">
         <CardHeader>
-          <CardTitle as="h3" className="text-destructive">
+          <CardTitle className="text-destructive">
             {t("buildSources.dangerZoneTitle")}
           </CardTitle>
           <CardDescription>

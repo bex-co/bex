@@ -558,6 +558,7 @@ export function BuildSourceEnvironmentTabSkeleton() {
       <div className="space-y-6">
         <EnvironmentCardsSkeleton
           counts={counts}
+          headingLevel="h2"
           envDescription={t("buildSources.envVarsDescription")}
           secretFilesDescription={t(
             SECRET_FILES_DESCRIPTION["build-time-only"],
@@ -570,7 +571,7 @@ export function BuildSourceEnvironmentTabSkeleton() {
       <Card>
         <CardHeader className={ENV_CARD_HEADER_CLASS}>
           <div>
-            <CardTitle as="h3" className="relative w-fit max-w-full">
+            <CardTitle className="relative w-fit max-w-full">
               <ReservedText>{t("buildSources.fieldEnvGroups")}</ReservedText>
             </CardTitle>
             <CardDescription

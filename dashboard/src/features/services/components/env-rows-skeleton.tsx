@@ -248,10 +248,12 @@ export function EnvironmentCardsSkeleton({
   counts,
   envDescription,
   secretFilesDescription,
+  headingLevel = "h3",
 }: {
   counts: { env?: number; files?: number };
   envDescription: string;
   secretFilesDescription: string;
+  headingLevel?: "h2" | "h3";
 }) {
   const { t } = useTranslations();
   const envRows = counts.env ?? REPRESENTATIVE_ENV_ROWS.env;
@@ -304,7 +306,10 @@ export function EnvironmentCardsSkeleton({
         <Card key={list} data-env-card-skeleton={list}>
           <CardHeader className={ENV_CARD_HEADER_CLASS}>
             <div>
-              <CardTitle as="h3" className="relative w-fit max-w-full">
+              <CardTitle
+                as={headingLevel}
+                className="relative w-fit max-w-full"
+              >
                 <ReservedText>{title}</ReservedText>
               </CardTitle>
               <CardDescription

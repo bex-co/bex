@@ -442,4 +442,19 @@ describe("NewEnvGroupPage (w1/m684)", () => {
       screen.getByRole("textbox", { name: "File name for secret file 2" }),
     ).toHaveAttribute("aria-invalid", "true");
   });
+
+  // w3-routine/227: section headings sit directly under the h1 page header,
+  // matching /env-groups/$groupId and /web/new without skipping h2.
+  it("renders Environment Variables and Secret Files as h2 headings with no h3 skip", () => {
+    render(<NewEnvGroupPage />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "New Environment Group" }),
+    ).toBeVisible();
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent),
+    ).toEqual(["Environment Variables", "Secret Files"]);
+    expect(screen.queryAllByRole("heading", { level: 3 })).toEqual([]);
+  });
 });

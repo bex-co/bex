@@ -504,7 +504,10 @@ function RunSummary({
                   card.label
                 )}
               </CardDescription>
-              <CardTitle className="text-base font-semibold tabular-nums">
+              <CardTitle
+                as="div"
+                className="text-base font-semibold tabular-nums"
+              >
                 {loading ? "—" : card.value}
               </CardTitle>
             </CardHeader>

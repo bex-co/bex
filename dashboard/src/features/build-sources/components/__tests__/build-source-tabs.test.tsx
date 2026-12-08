@@ -904,6 +904,39 @@ describe("BuildSourceEnvironmentTab (w2/m614/t005)", () => {
     expect(await screen.findByTestId("detail-route")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/build-sources/bds-img-1");
   });
+
+  // w3-routine/227: BuildSourceLayout renders only h1 + tab links with no tab
+  // h2, so top-level cards start at h2 and sub-sections at h3 (matching
+  // BuildSourceServicesTab).
+  it("renders Environment tab sections at h2 and env-group sub-lists at h3 with no h4 skip", async () => {
+    renderTab(<BuildSourceEnvironmentTab />);
+    await screen.findByText("API_TOKEN");
+
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent),
+    ).toEqual([
+      "Environment Variables",
+      "Secret Files",
+      "Build-time Environment Groups",
+    ]);
+    expect(
+      screen
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual(["Linked (1)", "Available to link (1)"]);
+    expect(screen.queryAllByRole("heading", { level: 4 })).toEqual([]);
+  });
+
+  it("matches h2 card headings in BuildSourceEnvironmentTabSkeleton", () => {
+    const { container } = render(<BuildSourceEnvironmentTabSkeleton />);
+    expect(
+      [...container.querySelectorAll('[data-slot="card-title"]')].map(
+        (el) => el.tagName,
+      ),
+    ).toEqual(["H2", "H2", "H2"]);
+  });
 });
 
 describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
@@ -1220,5 +1253,19 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     expect(toNodeGit).not.toHaveProperty("dockerfilePath");
     expect(toNodeGit).not.toHaveProperty("dockerContext");
     expect(toNodeGit).not.toHaveProperty("registryCredentialId");
+  });
+
+  // w3-routine/227: BuildSourceLayout has no tab h2, so Settings cards start
+  // at h2 with no h3 skip.
+  it("renders Identity & Scope, Build Configuration, and Danger Zone as h2 headings with no h3 skip", async () => {
+    renderTab(<BuildSourceSettingsTab />);
+    await screen.findByLabelText("Name");
+
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent),
+    ).toEqual(["Identity & Scope", "Build Configuration", "Danger Zone"]);
+    expect(screen.queryAllByRole("heading", { level: 3 })).toEqual([]);
   });
 });

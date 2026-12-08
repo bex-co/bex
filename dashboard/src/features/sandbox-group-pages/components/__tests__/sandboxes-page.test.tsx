@@ -179,6 +179,21 @@ describe("SandboxesPage (w1/m658)", () => {
     expect(screen.getAllByText("alpha").length).toBeGreaterThan(0);
   });
 
+  // w3-routine/227: KPI values in RunSummary are labels, not section headings,
+  // matching SandboxesPageSkeleton's <CardTitle as="div">.
+  it("renders zero heading roles for the Total, Errored, and Running KPI values", () => {
+    renderPage();
+    const summary = document.querySelector<HTMLElement>(
+      '[data-skeleton-region="run-summary"]',
+    )!;
+    expect(within(summary).queryAllByRole("heading")).toEqual([]);
+    expect(
+      [...summary.querySelectorAll('[data-slot="card-title"]')].map(
+        (el) => el.tagName,
+      ),
+    ).toEqual(["DIV", "DIV", "DIV"]);
+  });
+
   it("searches by name or id, and turns a status word into a status filter", async () => {
     renderPage();
     const box = screen.getByRole("searchbox", {

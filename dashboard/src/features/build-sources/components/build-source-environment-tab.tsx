@@ -119,7 +119,7 @@ function GitBuildSourceEnvironment({
 
       <EnvironmentEditor
         key={buildSourceId}
-        headingLevel="h3"
+        headingLevel="h2"
         resourceId={buildSourceId}
         resourceName={buildSourceName}
         saveTarget={{ kind: "buildSource", name: buildSourceName }}
@@ -239,7 +239,7 @@ function BuildSourceEnvGroupsPanel({
     <Card data-region="build-env-groups">
       <CardHeader className={ENV_CARD_HEADER_CLASS}>
         <div>
-          <CardTitle as="h3">{t("buildSources.fieldEnvGroups")}</CardTitle>
+          <CardTitle>{t("buildSources.fieldEnvGroups")}</CardTitle>
           <CardDescription className={ENV_CARD_DESCRIPTION_CLASS}>
             {t("buildSources.envGroupsPanelDescription")}
           </CardDescription>
@@ -257,11 +257,11 @@ function BuildSourceEnvGroupsPanel({
         ) : (
           <div className={ENV_GROUPS_LISTS_CLASS}>
             <section className={ENV_GROUPS_SECTION_CLASS}>
-              <h4 className="text-sm font-medium">
+              <h3 className="text-sm font-medium">
                 {t("services.envGroupsLinkedCount", {
                   count: linkedGroups.length,
                 })}
-              </h4>
+              </h3>
               {linkedGroups.length === 0 ? (
                 <p className="text-muted-foreground rounded-md border border-dashed p-4 text-sm">
                   {t("buildSources.envGroupsNoneLinked")}
@@ -287,11 +287,11 @@ function BuildSourceEnvGroupsPanel({
             </section>
 
             <section className={ENV_GROUPS_SECTION_CLASS}>
-              <h4 className="text-sm font-medium">
+              <h3 className="text-sm font-medium">
                 {t("services.envGroupsAvailableCount", {
                   count: availableGroups.length,
                 })}
-              </h4>
+              </h3>
               {availableGroups.length === 0 ? (
                 <p className="text-muted-foreground rounded-md border border-dashed p-4 text-sm">
                   {t("buildSources.fieldEnvGroupsEmpty")}

@@ -90,7 +90,7 @@ export function EnvGroupContentsFields({
 
       <section className="space-y-3 rounded-md border p-4">
         <div>
-          <h3 className="font-medium">{t("envGroups.createVarsTitle")}</h3>
+          <h2 className="font-medium">{t("envGroups.createVarsTitle")}</h2>
           <p className="text-sm text-muted-foreground">
             {t("envGroups.createVarsDescription")}
           </p>
@@ -257,7 +257,7 @@ export function EnvGroupContentsFields({
 
       <section className="space-y-3 rounded-md border p-4">
         <div>
-          <h3 className="font-medium">{t("envGroups.createFilesTitle")}</h3>
+          <h2 className="font-medium">{t("envGroups.createFilesTitle")}</h2>
           <p className="text-sm text-muted-foreground">
             {t("envGroups.createFilesDescription")}
           </p>

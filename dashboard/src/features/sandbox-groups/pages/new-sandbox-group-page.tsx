@@ -313,7 +313,10 @@ function SandboxGroupPreview({ name }: { name: string }) {
                 <CardDescription className="text-xs">
                   {t("sandboxGroupPages.summaryTotal")}
                 </CardDescription>
-                <CardTitle className="text-base font-semibold tabular-nums">
+                <CardTitle
+                  as="div"
+                  className="text-base font-semibold tabular-nums"
+                >
                   12
                 </CardTitle>
               </CardHeader>
@@ -323,7 +326,10 @@ function SandboxGroupPreview({ name }: { name: string }) {
                 <CardDescription className="text-xs">
                   {t("sandboxGroupPages.summaryErrored")}
                 </CardDescription>
-                <CardTitle className="text-base font-semibold tabular-nums">
+                <CardTitle
+                  as="div"
+                  className="text-base font-semibold tabular-nums"
+                >
                   0%
                 </CardTitle>
               </CardHeader>
@@ -333,7 +339,10 @@ function SandboxGroupPreview({ name }: { name: string }) {
                 <CardDescription className="text-xs">
                   {t("sandboxGroupPages.summaryRunning")}
                 </CardDescription>
-                <CardTitle className="text-base font-semibold tabular-nums">
+                <CardTitle
+                  as="div"
+                  className="text-base font-semibold tabular-nums"
+                >
                   2
                 </CardTitle>
               </CardHeader>
