@@ -1,6 +1,6 @@
 # w9 · m850 — A web service's edge cache outlives any one tier pod: restarts, evictions and drains keep its keys HIT, as Render's CDN does
 
-**Worker:** worker9 **Goal:** a web service's edge cache is no longer tied to any one of its two tier pods: a proxy restart in place, a deleted or evicted tier pod, and a drained node keep every warmed key answering `CF-Cache-Status: HIT` without a request to the app, and a purge or successful deploy issued while a tier pod is down is still honored when it returns. **Status:** blocked (t001–t005, t007, t008 done in `f1493c14f6`; t006 waits for production's pin to carry it)
+**Worker:** worker9 **Goal:** a web service's edge cache is no longer tied to any one of its two tier pods: a proxy restart in place, a deleted or evicted tier pod, and a drained node keep every warmed key answering `CF-Cache-Status: HIT` without a request to the app, and a purge or successful deploy issued while a tier pod is down is still honored when it returns. **Status:** done (t001–t005, t007, t008 in `f1493c14f6`; t006's production check passed on pin `9ec74c2746af` on 2026-12-08)
 
 ## Tasks (in order)
 
@@ -11,10 +11,10 @@
 | [t003](done/t003.md) | Hand every tier pod the current purge stamp, and give the tier a PodDisruptionBudget — **DONE** | 1h | t001 |
 | [t004](done/t004.md) | A leaving replica hands its keys to the survivor, and an owner's miss reads a peer's copy before the app — **DONE** | 2h | t002 |
 | [t005](done/t005.md) | Local drill: kill the proxy, delete a tier pod, drain its node; warmed keys stay HIT — **DONE** | 1h | t003, t004 |
-| [t006](t006.md) | Production check on `bex-canary` and close ADR018 Edge caching difference (3) | 45m | t005 |
+| [t006](done/t006.md) | Production check on `bex-canary` and close ADR018 Edge caching difference (3) — **DONE** | 45m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006, t007 |
-| [t009](t009.md) | Closeout | 15m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 15m | t008 |
 
 ## Definition of done
 
@@ -69,3 +69,31 @@ To reproduce: warm N keys with `curl -sk --resolve <host>:443:<traefik ClusterIP
 ## Simplify and test coverage (t007, t008, 2026-12-07)
 
 Both ran before t006, which waits for production. `/simplify` over the diff made the reload's cleanup a single pass over the directory, stopped the 2-second control poll taking the cache lock when nothing changed, gave the read-through one fallback path, and folded `acceptedHop` into `fromPeer`. The reload and the transfers share one encoder (`encodeRecord`) and one decoder (`decodeRecord`). The coverage audit added `TestAHandedOverPageNeverEvictsTheReceiversOwn` after the admit-bound mutant survived. The mutation spot-checks are listed under Implementation. `make test` and `make lint` pass in `lego/operator/`. If t006 changes code, run both again.
+
+## Unblock (2026-12-08)
+
+- **Affected:** w9/m850 t006, t009. **Source:** verified evidence, no user decision.
+- **Finding:** production's newest pin, `chore(deploy): pin platform images to 9ec74c2746af` (`4d19ff048d`), carries `f1493c14f6`: `git merge-base --is-ancestor f1493c14f6 9ec74c2746af` exits 0. The gate `pin must carry f1493c14f6` holds.
+- **Next:** t006 runs the production check in `bex-canary` as the QA user with `loopx-w9-m850-web` (disposable), rewrites ADR018's Edge caching row without difference (3), and deletes the service; t009 closes the milestone once the definition of done holds on production.
+
+## Production check (t006, 2026-12-08): PASS
+
+- **Pin.** `chore(deploy): pin platform images to 9ec74c2746af` (`4d19ff048d`) carries `f1493c14f6`. Every `bex-system` Deployment ran `bex-operator@sha256:491ddc993c32…`, the digest that pin names, and the tier pods ran the same image.
+- **Fixture.** As the QA user (`bash scripts/qa-login.sh`, REST with the session cookie), `loopx-w9-m850-web` (disposable, `srv-dcbu6ufr1omc73b6mh50`) in `bex-canary`: a starter web service on `docker.io/traefik/whoami:v1.10.1` with the Docker Command `/whoami -verbose`, so the app logs every request, then `PATCH serviceDetails.cache.profile = origin-controlled-all` (200). The tier `bex-edge-cache-<app>` had two Ready pods on two `tenant-0` nodes, and its budget read `maxUnavailable: 1`, `unhealthyPodEvictionPolicy: AlwaysAllow`, 1 disruption allowed with 2/2 healthy.
+- **Warm-up.** 20 keys `/m850-kNN.css` read `MISS` once, then `HIT`: 20 app requests, 12 filled by one replica and 8 by the other. "Same body" below means byte-identical to the warm-up's body; every refill carries a new one, since whoami echoes per-request headers. Loki's Traefik access log showed every request of the run that left the client reaching the tier (101 of 101 by then).
+
+| step | what production did | reads after | new app requests |
+| --- | --- | --- | --- |
+| (a) the proxy of the 12-key replica killed in place: `kill -QUIT 1` from an ephemeral container (`kubectl debug --target=edge-cache`, UID 65532), since the image has no shell and a namespace's init ignores `SIGKILL` from inside it | exit 2, restarted in the same pod (restart count 1) within a second: `reloaded 12 entries, dropped 0` | 20 `HIT`, same bodies | **0** |
+| (b) the 8-key replica deleted (`kubectl delete pod`) | the replacement started empty (`reloaded 0 entries`), so the leaver's 8 keys were served from the copies it handed the survivor (its log line was not captured; the next three rows capture it) | 20 `HIT`, same bodies | **0** |
+| (b) again, the replacement deleted with its log streamed | `handed off 0 entries to peers, 9 not taken`: the survivor already held all 9 (a receiver refuses a key it holds) | 20 `HIT`, same bodies | **0** |
+| eviction API on both replicas, back to back | the first `201`; the second `429 Cannot evict pod as it would violate the pod's disruption budget`; the evicted one `handed off 10 entries to peers, 0 not taken` | 20 `HIT`, same bodies | **0** |
+| manual purge (`POST …/cache/purge`, 202) 2 s after one replica was deleted | the leaver handed off 11 entries before the purge; the survivor and the replacement both logged `purged (app.bex.co/cache-purged-at=…)` | 20 `MISS` with new bodies, then 20 `HIT` | 20 (one per key) |
+| manual purge while one proxy sat in `CrashLoopBackOff` (killed twice; the second restart waited 10 s) | before the purge it had `reloaded 7 entries, dropped 0`; on its return after the purge, `reloaded 0 entries, dropped 7` | 20 `MISS` with new bodies, then 20 `HIT` | 20 (one per key) |
+| successful deploy (`POST …/deploys`, live in 15 s) 1 s after one replica was deleted | the leaver `handed off 13 entries to peers, 3 not taken`; once the old instance left, both pods logged `purged (app.bex.co/cache-revision=rev-3)` | 20 `MISS` with the new instance's bodies, then 20 `HIT` | 20, all on the new instance |
+
+- **Drain.** Draining a production node was out of bounds (t006 Context). The budget refused the second eviction above, which is what holds a drain to one replica, and the local drill (t005) drained a tier pod's node with every key `HIT` and no new app request.
+- **Client stalls, not the tier.** Three reads stalled or returned nothing from the client side (k17 and k18 after the first purge, k01 after the evictions), while `kubectl` to the API server also timed out once. Loki's Traefik log has no entry for any of them, and holds 299 requests for the keys over the run, every one answered `200`, the slowest in 21 ms. Each of those keys read `MISS` once on its next arrival, then `HIT`, so the per-key counts above hold.
+- **Observed, not a definition-of-done item.** A new tier's replicas first resolved their headless Service to `no such host` for about 20 s, alternating with good answers, as w3-routine/m489 observed (the peer set is kept on a failed lookup, `RunPeers`). A just-started replica lists only its Ready peers until its own endpoint is Ready.
+- **Cleanup.** `DELETE /v1/services/srv-dcbu6ufr1omc73b6mh50` answered 204, then `GET` 404, and no pod, Deployment, Service, Ingress, budget or App of the fixture was left in the namespace within a minute. The QA session was logged out (`--logout` ok, then 401), and the jar, the state file and the fetched kubeconfig were deleted.
+- **Docs.** ADR018's Edge caching row lists differences (1) and (2) only, with a dated w9/m850 entry carrying this evidence; ADR004 § Edge caching, "The cache outlives a tier pod", records the production check. No code changed in t006, so t007 and t008 stand.
