@@ -60,8 +60,8 @@ import (
 // LabelTenant is re-stamped on every resync (stampLabels), so a value change
 // (it once carried the tenant name) migrates existing CRs without a relabel.
 const (
-	LabelManagedBy = "app.kubernetes.io/managed-by"
-	ManagedByValue = "bex-controlplane"
+	LabelManagedBy = appv1alpha1.ManagedAppLabel
+	ManagedByValue = appv1alpha1.ManagedAppLabelValue
 	// ControlPlaneLabel refines LabelManagedBy from "a bex control plane owns
 	// this" to "WHICH one owns it" (w6/m39). Both projectors here prune by
 	// ABSENCE from their own database using a CLUSTER-scoped List, so without an
@@ -641,7 +641,7 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 	if _, err := r.Store.RecordObservedServiceState(ctx, obs); err != nil {
 		log.Printf("controlplane: record observed service state %s: %v", d.ID, err)
 	}
-	r.recordAutoscalingFacts(ctx, d.ID, cur.Status.Autoscaling)
+	r.recordAutoscalingObservations(ctx, d.ID, cur)
 	r.recordPlatformRedeployFacts(ctx, d.ID, cur.Status.PlatformRedeploy)
 	r.recordCronRunFacts(ctx, d.ID, cur.Status.Runs)
 	r.recordInitialDeployHookFacts(ctx, d.ID, cur.Status.InitialDeployHook)
@@ -3372,16 +3372,43 @@ func servingStoppedAt(serving *metav1.Condition, generation int64) time.Time {
 	return serving.LastTransitionTime.Time
 }
 
-func (r *Reconciler) recordAutoscalingFacts(ctx context.Context, appID string, transition *appv1alpha1.AutoscalingStatus) {
-	if transition == nil || transition.TransitionID == "" {
+func (r *Reconciler) recordAutoscalingObservations(ctx context.Context, appID string, app *appv1alpha1.App) {
+	pending := app.PendingAutoscalingSupersessions()
+	facts := make([]ServiceEventFact, 0, 2*(len(pending)+1))
+	for i := range pending {
+		facts = appendAutoscalingFacts(facts, appID, &pending[i])
+	}
+	facts = appendAutoscalingFacts(facts, appID, app.Status.Autoscaling)
+	if len(facts) > 0 {
+		if err := r.Store.InsertServiceEventFacts(ctx, facts); err != nil {
+			log.Printf("controlplane: record autoscaling facts for %s: %v", appID, err)
+			return
+		}
+	}
+	if len(pending) == 0 {
 		return
+	}
+
+	// A conflict leaves the transitions in status. On the next resync the
+	// same source keys make recording them again harmless.
+	observed := app.DeepCopy()
+	metav1.SetMetaDataAnnotation(&observed.ObjectMeta, appv1alpha1.AnnotationAutoscalingObserved, pending[len(pending)-1].TransitionID)
+	patch := client.MergeFromWithOptions(app, client.MergeFromWithOptimisticLock{})
+	if err := r.Client.Patch(ctx, observed, patch); err != nil && !apierrors.IsConflict(err) && !apierrors.IsNotFound(err) {
+		log.Printf("controlplane: acknowledge autoscaling facts for %s: %v", appID, err)
+	}
+}
+
+func appendAutoscalingFacts(facts []ServiceEventFact, appID string, transition *appv1alpha1.AutoscalingStatus) []ServiceEventFact {
+	if transition == nil || transition.TransitionID == "" {
+		return facts
 	}
 	startedAt, err := time.Parse(time.RFC3339Nano, transition.StartedAt)
 	if err != nil {
-		return
+		return facts
 	}
 	from, to := transition.FromReplicas, transition.ToReplicas
-	facts := []ServiceEventFact{{
+	facts = append(facts, ServiceEventFact{
 		SourceKey:     fmt.Sprintf("autoscaling:%s:%s:started", appID, transition.TransitionID),
 		AppID:         appID,
 		Type:          EventFactAutoscalingStarted,
@@ -3392,7 +3419,7 @@ func (r *Reconciler) recordAutoscalingFacts(ctx context.Context, appID string, t
 		TargetCPU:     transition.TargetCPU,
 		CurrentMemory: transition.CurrentMemory,
 		TargetMemory:  transition.TargetMemory,
-	}}
+	})
 	if transition.State == appv1alpha1.AutoscalingTransitionEnded {
 		if finishedAt, parseErr := time.Parse(time.RFC3339Nano, transition.FinishedAt); parseErr == nil {
 			facts = append(facts, ServiceEventFact{
@@ -3402,11 +3429,7 @@ func (r *Reconciler) recordAutoscalingFacts(ctx context.Context, appID string, t
 			})
 		}
 	}
-	for _, fact := range facts {
-		if _, err := r.Store.InsertServiceEventFact(ctx, fact); err != nil {
-			log.Printf("controlplane: record autoscaling fact %s: %v", fact.SourceKey, err)
-		}
-	}
+	return facts
 }
 
 func (r *Reconciler) recordPlatformRedeployFacts(ctx context.Context, appID string, transition *appv1alpha1.PlatformRedeployStatus) {

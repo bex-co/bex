@@ -30,7 +30,7 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// w33/m752: migration 0382, Reconciler.recordAutoscalingFacts, and
+// w33/m752: migration 0382, Reconciler.recordAutoscalingObservations, and
 // PGStore.attachAutoscalingMetrics persist and load current_cpu, target_cpu,
 // current_memory, and target_memory on autoscaling_started facts across both
 // ListServiceEvents and GetServiceEvent, preserve explicit 0% utilization, and
@@ -120,9 +120,10 @@ func TestPGAutoscalingStartedMetricsAttachToListAndGet(t *testing.T) {
 				CurrentMemory: tc.currentMemory,
 				TargetMemory:  tc.targetMemory,
 			}
-			rec.recordAutoscalingFacts(ctx, app.ID, tr)
+			resource := &appv1alpha1.App{Status: appv1alpha1.AppStatus{Autoscaling: tr}}
+			rec.recordAutoscalingObservations(ctx, app.ID, resource)
 			// Replaying is an idempotent no-op.
-			rec.recordAutoscalingFacts(ctx, app.ID, tr)
+			rec.recordAutoscalingObservations(ctx, app.ID, resource)
 
 			page, err := st.ListServiceEvents(ctx, app.ID, ten.ID, ServiceEventFilter{
 				FactTypes: []string{string(EventFactAutoscalingStarted), string(EventFactAutoscalingEnded)},

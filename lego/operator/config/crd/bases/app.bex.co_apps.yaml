@@ -2769,6 +2769,69 @@ spec:
                     format: int64
                     type: integer
                 type: object
+              supersededAutoscaling:
+                description: |-
+                  SupersededAutoscaling retains prior transitions when a replacement would
+                  otherwise overwrite their completed status before the control plane sees it.
+                items:
+                  description: |-
+                    AutoscalingStatus is the typed, mechanism-only handoff for one autoscaler
+                    replica transition. The backend observes it through the App status
+                    subresource and persists activity; the operator remains database-free.
+                  properties:
+                    currentCPU:
+                      description: |-
+                        CurrentCPU and TargetCPU record the autoscaler's observed average CPU
+                        utilization percentage (rounded integer) and configured target when a
+                        utilization-driven scale transition began; omitted when no CPU target
+                        was evaluated or on bounds-only transitions (w33/m752).
+                      format: int32
+                      type: integer
+                    currentMemory:
+                      description: |-
+                        CurrentMemory and TargetMemory record the autoscaler's observed average
+                        memory utilization percentage (rounded integer) and configured target
+                        when a utilization-driven scale transition began; omitted when no memory
+                        target was evaluated or on bounds-only transitions (w33/m752).
+                      format: int32
+                      type: integer
+                    finishedAt:
+                      type: string
+                    fromReplicas:
+                      format: int32
+                      type: integer
+                    startedAt:
+                      type: string
+                    state:
+                      description: |-
+                        State is Started while the Deployment converges and Ended once the target
+                        replica count is ready.
+                      enum:
+                      - Started
+                      - Ended
+                      type: string
+                    targetCPU:
+                      format: int32
+                      type: integer
+                    targetMemory:
+                      format: int32
+                      type: integer
+                    toReplicas:
+                      format: int32
+                      type: integer
+                    transitionId:
+                      description: TransitionID is stable for the lifetime of this
+                        from/to edge.
+                      type: string
+                  required:
+                  - fromReplicas
+                  - startedAt
+                  - state
+                  - toReplicas
+                  - transitionId
+                  type: object
+                maxItems: 64
+                type: array
               undeployedChanges:
                 description: |-
                   UndeployedChanges reports saved configuration that differs from the serving

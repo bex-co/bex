@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -40,6 +41,95 @@ import (
 	"github.com/bex-co/bex/lego/types/deploybudgets"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+type failingAutoscalingEventStore struct {
+	Store
+	failKey string
+}
+
+func (s *failingAutoscalingEventStore) InsertServiceEventFacts(ctx context.Context, facts []ServiceEventFact) error {
+	for i, fact := range facts {
+		if s.failKey == fact.SourceKey {
+			if err := s.Store.InsertServiceEventFacts(ctx, facts[:i]); err != nil {
+				return err
+			}
+			return errors.New("test event store unavailable")
+		}
+	}
+	return s.Store.InsertServiceEventFacts(ctx, facts)
+}
+
+func TestAutoscalingRelistRecoversSupersededTransitions(t *testing.T) {
+	ctx := t.Context()
+	rec, store, cl := newTestReconciler(t)
+	appID := "srv-test"
+	start := time.Now().UTC().Truncate(time.Second)
+	transition := func(id string, from, to int32, at time.Time) appv1alpha1.AutoscalingStatus {
+		return appv1alpha1.AutoscalingStatus{
+			TransitionID: id, FromReplicas: from, ToReplicas: to, StartedAt: at.Format(time.RFC3339Nano),
+			State: appv1alpha1.AutoscalingTransitionEnded, FinishedAt: at.Add(time.Second).Format(time.RFC3339Nano),
+		}
+	}
+	first := transition("first", 1, 5, start)
+	second := transition("second", 5, 3, start.Add(time.Second))
+	current := transition("current", 3, 2, start.Add(2*time.Second))
+	current.State = appv1alpha1.AutoscalingTransitionStarted
+	current.FinishedAt = ""
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "service"},
+		Status: appv1alpha1.AppStatus{
+			SupersededAutoscaling: []appv1alpha1.AutoscalingStatus{first, second},
+			Autoscaling:           &current,
+		},
+	}
+	if err := cl.Create(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	failure := &failingAutoscalingEventStore{Store: store, failKey: "autoscaling:srv-test:second:ended"}
+	rec.Store = failure
+	rec.recordAutoscalingObservations(ctx, appID, app)
+	readApp := func() *appv1alpha1.App {
+		t.Helper()
+		var observed appv1alpha1.App
+		if err := cl.Get(ctx, client.ObjectKeyFromObject(app), &observed); err != nil {
+			t.Fatal(err)
+		}
+		return &observed
+	}
+	if observed := readApp(); observed.Annotations[appv1alpha1.AnnotationAutoscalingObserved] != "" {
+		t.Fatalf("acknowledged superseded transitions before storing all their facts: %v", observed.Annotations)
+	}
+	if _, ok := store.eventFacts["autoscaling:srv-test:current:started"]; ok {
+		t.Fatal("published a replacement while its predecessor's end was missing")
+	}
+
+	// A relist only sees the latest status. Replay stores both completed
+	// transitions and the current start once, then acknowledges the prefix.
+	failure.failKey = ""
+	rec.recordAutoscalingObservations(ctx, appID, readApp())
+	rec.recordAutoscalingObservations(ctx, appID, readApp())
+	if observed := readApp(); observed.Annotations[appv1alpha1.AnnotationAutoscalingObserved] != "second" ||
+		len(observed.PendingAutoscalingSupersessions()) != 0 {
+		t.Fatalf("completed transitions weren't acknowledged: %v", observed.Annotations)
+	}
+	want := []struct {
+		key      string
+		from, to int32
+	}{
+		{"first:started", 1, 5}, {"first:ended", 1, 5},
+		{"second:started", 5, 3}, {"second:ended", 5, 3},
+		{"current:started", 3, 2},
+	}
+	if len(store.eventFacts) != len(want) {
+		t.Fatalf("want exactly five facts, got %+v", store.eventFacts)
+	}
+	for _, expected := range want {
+		fact, ok := store.eventFacts["autoscaling:"+appID+":"+expected.key]
+		if !ok || fact.FromCount == nil || fact.ToCount == nil || *fact.FromCount != expected.from || *fact.ToCount != expected.to {
+			t.Errorf("fact %s = %+v, want %d to %d", expected.key, fact, expected.from, expected.to)
+		}
+	}
+}
 
 func newTestReconciler(t *testing.T) (*Reconciler, *memStore, client.Client) {
 	t.Helper()

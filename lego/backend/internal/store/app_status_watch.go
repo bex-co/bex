@@ -224,13 +224,14 @@ func statusFingerprint(s *appv1alpha1.AppStatus) uint64 {
 		InstanceExits      []appv1alpha1.InstanceExit
 		Runs               []appv1alpha1.CronRun
 		Autoscaling        *appv1alpha1.AutoscalingStatus
+		AutoscalingHistory []appv1alpha1.AutoscalingStatus
 		PlatformRedeploy   *appv1alpha1.PlatformRedeployStatus
 		ManualRunHandledAt string
 		CancelRunRecorded  string
 		CancelRunsRecorded []string
 	}{
 		s.Phase, conditions, s.BuildRun, s.BuildHold, s.PreDeploy, s.InitialDeployHook, s.ReleaseStart, s.ReleaseGeneration,
-		s.ActiveRevision, s.RolloutFailure, s.ReleaseRollout, s.CloneLines, s.InstanceExits, s.Runs, s.Autoscaling, s.PlatformRedeploy,
+		s.ActiveRevision, s.RolloutFailure, s.ReleaseRollout, s.CloneLines, s.InstanceExits, s.Runs, s.Autoscaling, s.SupersededAutoscaling, s.PlatformRedeploy,
 		s.ManualRunHandledAt, s.CancelRunRecorded, s.CancelRunsRecorded,
 	})
 	if err != nil {

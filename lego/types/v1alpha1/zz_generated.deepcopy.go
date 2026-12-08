@@ -271,6 +271,13 @@ func (in *AppStatus) DeepCopyInto(out *AppStatus) {
 		*out = new(AutoscalingStatus)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.SupersededAutoscaling != nil {
+		in, out := &in.SupersededAutoscaling, &out.SupersededAutoscaling
+		*out = make([]AutoscalingStatus, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
 	if in.RunningReplicas != nil {
 		in, out := &in.RunningReplicas, &out.RunningReplicas
 		*out = new(int32)

@@ -16,6 +16,13 @@ limitations under the License.
 
 package v1alpha1
 
+const (
+	// ManagedAppLabel and ManagedAppLabelValue identify objects projected by
+	// a control plane with a database.
+	ManagedAppLabel      = "app.kubernetes.io/managed-by"
+	ManagedAppLabelValue = "bex-controlplane"
+)
+
 // Labels the operator stamps on App CRs and workload pods, and the backend
 // reads back. They live here, the one module both sides import, so the stamp
 // and the read can never drift apart: every other spelling (backend core's

@@ -255,6 +255,7 @@ func TestStatusFingerprintNamesEveryStatusField(t *testing.T) {
 		"Phase": true, "Conditions": true, "BuildRun": true, "BuildHold": true, "PreDeploy": true, "InitialDeployHook": true,
 		"ReleaseStart": true, "ReleaseGeneration": true, "ActiveRevision": true, "RolloutFailure": true, "ReleaseRollout": true, "CloneLines": true,
 		"InstanceExits": true, "Runs": true, "Autoscaling": true, "PlatformRedeploy": true, "ManualRunHandledAt": true, "CancelRunRecorded": true, "CancelRunsRecorded": true,
+		"SupersededAutoscaling": true,
 	}
 	ignored := map[string]string{
 		"ObservedGeneration":         "a spec write moves it; the conditions' own generation carries the verdict",

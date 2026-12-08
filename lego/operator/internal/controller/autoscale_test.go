@@ -29,7 +29,9 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -511,7 +513,7 @@ func TestApplyAutoscalingWritesAnnotationNotSpec(t *testing.T) {
 		},
 	}
 
-	got, _ := r.applyAutoscaling(context.Background(), app, 1, nil)
+	got, _ := r.applyAutoscaling(context.Background(), app, 1, settledDeployment(app, 1, "rev-1"))
 
 	if got != 2 {
 		t.Errorf("applyAutoscaling returned %d, want 2", got)
@@ -756,7 +758,7 @@ func TestAPauseInAutoscalingClearsAPendingScaleDown(t *testing.T) {
 
 			resumed := paused.DeepCopy()
 			resumed.Spec = app.Spec
-			if got, _ := r.applyAutoscaling(ctx, resumed, 3, nil); got != 3 {
+			if got, _ := r.applyAutoscaling(ctx, resumed, 3, settledDeployment(resumed, 3, "")); got != 3 {
 				t.Fatalf("the first dip after the pause scaled to %d, want it held for a full window", got)
 			}
 		})
@@ -1094,8 +1096,8 @@ func TestApplyAutoscalingExcludesNonServingPods(t *testing.T) {
 // w6/m793: active Deployment rollouts (rolling deploys with surge/draining pods,
 // stale observed generation, or unavailable replicas) and active platform
 // zero-downtime redeploys hold the current replica count without reading
-// metrics or advancing a scale-down window across web, private, and worker
-// services, then resume normally once settled.
+// metrics. The first low reading after either kind of rollout starts a fresh
+// scale-down window across web, private, and worker services.
 func TestApplyAutoscalingPausesDuringRolloutAndPlatformRedeploy(t *testing.T) {
 	ctx := context.Background()
 	elapsedStamp := time.Now().Add(-scaleDownStabilizationWindow - time.Minute).UTC().Format(time.RFC3339)
@@ -1206,26 +1208,26 @@ func TestApplyAutoscalingPausesDuringRolloutAndPlatformRedeploy(t *testing.T) {
 			if app.Status.Autoscaling != nil {
 				t.Fatalf("during rollout: started unexpected transition %+v", app.Status.Autoscaling)
 			}
-			if app.Annotations[annotAutoscaleScaleDown] != elapsedStamp {
-				t.Fatalf("during rollout: scale-down stamp changed to %q, want %q untouched", app.Annotations[annotAutoscaleScaleDown], elapsedStamp)
+			if scaleDownPending(app) {
+				t.Fatalf("during rollout: pending window survived: %v", app.Annotations)
 			}
 
-			// Once settled, the next pass reads metrics and scales normally.
+			// Once settled, the next pass reads metrics and starts a new window.
 			tc.settle(app, dep)
 			got, requeue, _ = r.desiredReplicas(ctx, app, effectiveReplicas(app), releaseObservation{dep: dep})
-			if !read || !requeue || got != 2 {
-				t.Fatalf("after rollout settled: got=%d requeue=%v read=%v, want 2, true, true", got, requeue, read)
+			if !read || !requeue || got != 4 || !scaleDownPending(app) || app.Annotations[annotAutoscaleScaleDown] == elapsedStamp {
+				t.Fatalf("after rollout settled: got=%d requeue=%v read=%v, annotations=%v; want a fresh hold at 4", got, requeue, read, app.Annotations)
 			}
-			if app.Status.Autoscaling == nil || app.Status.Autoscaling.FromReplicas != 4 || app.Status.Autoscaling.ToReplicas != 2 {
-				t.Fatalf("after rollout settled: transition = %+v, want Started 4→2", app.Status.Autoscaling)
+			if app.Status.Autoscaling != nil {
+				t.Fatalf("after rollout settled: started before the new window elapsed: %+v", app.Status.Autoscaling)
 			}
 		})
 	}
 }
 
 // w6/m793: when metrics-server omits one or more Ready serving pods (partial
-// coverage during startup), applyAutoscaling holds steady without advancing or
-// committing a scale-down window until every active replica reports usage.
+// coverage during startup), applyAutoscaling holds steady and clears the
+// scale-down window until every active replica reports usage.
 func TestApplyAutoscalingHoldsOnPartialPodSamples(t *testing.T) {
 	ctx := context.Background()
 	elapsedStamp := time.Now().Add(-scaleDownStabilizationWindow - time.Minute).UTC().Format(time.RFC3339)
@@ -1274,12 +1276,161 @@ func TestApplyAutoscalingHoldsOnPartialPodSamples(t *testing.T) {
 	if app.Status.Autoscaling != nil {
 		t.Fatalf("partial samples started unexpected transition: %+v", app.Status.Autoscaling)
 	}
+	if scaleDownPending(app) {
+		t.Fatalf("partial samples left a pending window: %v", app.Annotations)
+	}
 
-	// Once the 4th serving pod reports usage, scale-down commits normally.
+	// Once the 4th serving pod reports usage, scale-down gets a fresh window.
 	samples = append(samples, PodUsage{Pod: "web-4", CPUCores: 0.05})
 	got, requeue = r.applyAutoscaling(ctx, app, 4, dep)
-	if got != 1 || !requeue {
-		t.Fatalf("complete samples (4 of 4): got (%d, %v), want (1, true)", got, requeue)
+	if got != 4 || !requeue || !scaleDownPending(app) || app.Annotations[annotAutoscaleScaleDown] == elapsedStamp {
+		t.Fatalf("complete samples: got (%d, %v), annotations=%v; want a fresh hold at 4", got, requeue, app.Annotations)
+	}
+}
+
+func TestAutoscalingSeedStartsAtMinimumAndReportsOnlyAResize(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		configured    int32
+		hasDeployment bool
+	}{
+		{name: "initial deployment", configured: 1},
+		{name: "initial deployment with a higher manual count", configured: 5},
+		{name: "already running", configured: 1, hasDeployment: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := autoscaledApp(time.Now())
+			app.Annotations = nil
+			app.Spec.Replicas = tc.configured
+			app.Spec.Autoscaling.MinReplicas = 3
+			var dep *appsv1.Deployment
+			if tc.hasDeployment {
+				dep = settledDeployment(app, 1, "rev-1")
+			}
+			r := &AppReconciler{
+				Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+				MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+					if !tc.hasDeployment {
+						t.Fatal("read autoscaling metrics before the initial Deployment existed")
+					}
+					return nil, nil
+				},
+			}
+			got, requeue := r.applyAutoscaling(t.Context(), app, autoscaleStart(app, tc.configured, dep), dep)
+			if got != 3 || !requeue || app.Annotations[annotAutoscaleReplicas] != "3" {
+				t.Fatalf("want seeded count 3, got (%d, %v), annotations %v", got, requeue, app.Annotations)
+			}
+			tr := app.Status.Autoscaling
+			if !tc.hasDeployment && tr != nil {
+				t.Fatalf("initial sizing produced an event: %+v", tr)
+			}
+			if tc.hasDeployment && (tr == nil || tr.State != appv1alpha1.AutoscalingTransitionStarted || tr.FromReplicas != 1 || tr.ToReplicas != 3) {
+				t.Fatalf("running service did not record resize from 1 to 3: %+v", tr)
+			}
+		})
+	}
+}
+
+func TestInitialAutoscalingSeedWriteFailureKeepsMinimum(t *testing.T) {
+	app := autoscaledApp(time.Now())
+	app.Annotations = nil
+	app.Spec.Autoscaling.MinReplicas = 3
+	cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+		Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+			return errors.New("injected seed patch failure")
+		},
+	}).Build()
+	r := &AppReconciler{
+		Client: cl,
+		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+			t.Fatal("read metrics without a Deployment")
+			return nil, nil
+		},
+	}
+	if got, requeue := r.applyAutoscaling(t.Context(), app, 1, nil); got != 3 || !requeue || app.Status.Autoscaling != nil {
+		t.Fatalf("failed seed should still size the first Deployment at 3: got (%d, %v), transition %+v", got, requeue, app.Status.Autoscaling)
+	}
+}
+
+func TestAutoscalingReadFailuresResetStabilization(t *testing.T) {
+	for _, failure := range []string{"metrics", "pod list"} {
+		t.Run(failure, func(t *testing.T) {
+			elapsed := time.Now().Add(-scaleDownStabilizationWindow - time.Minute)
+			app := autoscaledApp(elapsed)
+			app.Annotations[annotAutoscaleScaleDownTo] = "1"
+			failing := true
+			patches := 0
+			cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if failing && failure == "pod list" {
+						return errors.New("pod list failed")
+					}
+					return c.List(ctx, list, opts...)
+				},
+				Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					patches++
+					return c.Patch(ctx, obj, patch, opts...)
+				},
+			}).Build()
+			r := &AppReconciler{
+				Client: cl,
+				MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+					if failing && failure == "metrics" {
+						return nil, errors.New("metrics unavailable")
+					}
+					return threePodsAt(0.05), nil
+				},
+			}
+			for range 2 {
+				got, requeue := r.applyAutoscaling(t.Context(), app, 3, nil)
+				if got != 3 || !requeue || scaleDownPending(app) || patches != 1 {
+					t.Fatalf("hold with one reset: got (%d, %v), patches=%d, annotations=%v", got, requeue, patches, app.Annotations)
+				}
+			}
+			failing = false
+			got, requeue := r.applyAutoscaling(t.Context(), app, 3, nil)
+			fresh, err := time.Parse(time.RFC3339, app.Annotations[annotAutoscaleScaleDown])
+			if got != 3 || !requeue || patches != 2 || err != nil || time.Since(fresh) > time.Minute {
+				t.Fatalf("fresh window after recovery: got (%d, %v), patches=%d, annotations=%v", got, requeue, patches, app.Annotations)
+			}
+		})
+	}
+}
+
+func TestAutoscalingWindowResetRetriesAgainstLiveMetadata(t *testing.T) {
+	ctx := t.Context()
+	app := autoscaledApp(time.Now().Add(-scaleDownStabilizationWindow - time.Minute))
+	app.Annotations[annotAutoscaleScaleDownTo] = "1"
+	unavailable := true
+	patches := 0
+	cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
+			patches++
+			if patches == 1 {
+				return apierrors.NewConflict(schema.GroupResource{Group: "app.bex.co", Resource: "apps"}, obj.GetName(), errors.New("concurrent metadata write"))
+			}
+			return c.Patch(ctx, obj, p, opts...)
+		},
+	}).Build()
+	r := &AppReconciler{
+		Client: cl,
+		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
+			if unavailable {
+				return nil, errors.New("metrics unavailable")
+			}
+			return threePodsAt(0.05), nil
+		},
+	}
+	r.applyAutoscaling(ctx, app, 3, nil)
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), app); err != nil {
+		t.Fatal(err)
+	}
+	if patches != 2 || scaleDownPending(app) {
+		t.Fatalf("conflict retry must clear the live window: patches=%d annotations=%v", patches, app.Annotations)
+	}
+	unavailable = false
+	if got, _ := r.applyAutoscaling(ctx, app, 3, nil); got != 3 || !scaleDownPending(app) {
+		t.Fatalf("after recovery want a fresh hold at 3, got %d with annotations %v", got, app.Annotations)
 	}
 }
 
@@ -1505,37 +1656,70 @@ func TestApplyAutoscalingBoundsEdgeCases(t *testing.T) {
 // w6/m794: editing minInstances/maxInstances while a Started transition is in
 // flight immediately ends and clamps an out-of-bounds target, while preserving
 // an in-bounds Started transition.
+func TestApplyAutoscalingPreservesSupersessionsAcrossBoundsChanges(t *testing.T) {
+	ctx := t.Context()
+	app := autoscaledApp(time.Now().Add(-time.Minute))
+	app.Labels = map[string]string{appv1alpha1.ManagedAppLabel: appv1alpha1.ManagedAppLabelValue}
+	app.Annotations[annotAutoscaleReplicas] = "5"
+	app.Spec.Autoscaling.MinReplicas = 1
+	app.Spec.Autoscaling.MaxReplicas = 3
+	app.Status.Autoscaling = &appv1alpha1.AutoscalingStatus{
+		TransitionID: "scale-2-5", FromReplicas: 2, ToReplicas: 5,
+		State:     appv1alpha1.AutoscalingTransitionStarted,
+		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	dep := settledDeployment(app, 5, "rev-1")
+	dep.Status.ReadyReplicas = 2
+	dep.Status.AvailableReplicas = 2
+	r := &AppReconciler{
+		Client:        fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithStatusSubresource(app).Build(),
+		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return nil, errors.New("unused") },
+	}
+
+	got, requeue := r.applyAutoscaling(ctx, app, 5, dep)
+	if got != 3 || !requeue || app.Annotations[annotAutoscaleReplicas] != "3" || scaleDownPending(app) {
+		t.Fatalf("got (%d, %v, ann=%v), want (3, true, settled=3)", got, requeue, app.Annotations)
+	}
+	tr := app.Status.Autoscaling
+	if tr == nil || tr.TransitionID == "scale-2-5" || tr.State != appv1alpha1.AutoscalingTransitionStarted ||
+		tr.FromReplicas != 5 || tr.ToReplicas != 3 {
+		t.Fatalf("transition = %+v, want new Started 5→3", tr)
+	}
+	pending := app.PendingAutoscalingSupersessions()
+	if len(pending) != 1 || pending[0].TransitionID != "scale-2-5" ||
+		pending[0].State != appv1alpha1.AutoscalingTransitionEnded || pending[0].FinishedAt == "" {
+		t.Fatalf("superseded transition should remain alongside replacement: %+v", pending)
+	}
+
+	// A second bounds edit can land before the control plane sees either
+	// supersession. Both completed transitions remain in status.
+	firstReplacement := tr.TransitionID
+	app.Spec.Autoscaling.MaxReplicas = 2
+	dep.Spec.Replicas = new(int32(3))
+	got, _ = r.applyAutoscaling(ctx, app, 3, dep)
+	if pending := app.PendingAutoscalingSupersessions(); got != 2 || len(pending) != 2 ||
+		pending[0].TransitionID != "scale-2-5" || pending[1].TransitionID != firstReplacement {
+		t.Fatalf("second supersession = %d replicas, pending %+v", got, pending)
+	}
+
+	// The control plane acknowledged the first transition. The next
+	// bounds edit frees that entry while retaining the unobserved ones.
+	secondReplacement := app.Status.Autoscaling.TransitionID
+	app.Annotations[appv1alpha1.AnnotationAutoscalingObserved] = "scale-2-5"
+	if err := r.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	app.Spec.Autoscaling.MaxReplicas = 1
+	dep.Spec.Replicas = new(int32(2))
+	got, _ = r.applyAutoscaling(ctx, app, 2, dep)
+	if retained := app.Status.SupersededAutoscaling; got != 1 || len(retained) != 2 ||
+		retained[0].TransitionID != firstReplacement || retained[1].TransitionID != secondReplacement {
+		t.Fatalf("supersession after acknowledgment = %d replicas, retained %+v", got, retained)
+	}
+}
+
 func TestApplyAutoscalingClampsOutOfBoundsActiveTransition(t *testing.T) {
 	ctx := context.Background()
-
-	t.Run("lowering maxInstances below active ToReplicas clamps immediately", func(t *testing.T) {
-		app := autoscaledApp(time.Now().Add(-time.Minute))
-		app.Annotations[annotAutoscaleReplicas] = "5"
-		app.Spec.Autoscaling.MinReplicas = 1
-		app.Spec.Autoscaling.MaxReplicas = 3
-		app.Status.Autoscaling = &appv1alpha1.AutoscalingStatus{
-			TransitionID: "scale-2-5", FromReplicas: 2, ToReplicas: 5,
-			State:     appv1alpha1.AutoscalingTransitionStarted,
-			StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		}
-		dep := settledDeployment(app, 5, "rev-1")
-		dep.Status.ReadyReplicas = 2
-		dep.Status.AvailableReplicas = 2
-		r := &AppReconciler{
-			Client:        fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
-			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return nil, errors.New("unused") },
-		}
-
-		got, requeue := r.applyAutoscaling(ctx, app, 5, dep)
-		if got != 3 || !requeue || app.Annotations[annotAutoscaleReplicas] != "3" || scaleDownPending(app) {
-			t.Fatalf("got (%d, %v, ann=%v), want (3, true, settled=3)", got, requeue, app.Annotations)
-		}
-		tr := app.Status.Autoscaling
-		if tr == nil || tr.TransitionID == "scale-2-5" || tr.State != appv1alpha1.AutoscalingTransitionStarted ||
-			tr.FromReplicas != 5 || tr.ToReplicas != 3 {
-			t.Fatalf("transition = %+v, want new Started 5→3", tr)
-		}
-	})
 
 	t.Run("raising minInstances above active ToReplicas clamps immediately", func(t *testing.T) {
 		app := autoscaledApp(time.Now())
@@ -1549,7 +1733,7 @@ func TestApplyAutoscalingClampsOutOfBoundsActiveTransition(t *testing.T) {
 			StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		}
 		r := &AppReconciler{
-			Client:        fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+			Client:        fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithStatusSubresource(app).Build(),
 			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return nil, errors.New("unused") },
 		}
 
@@ -1577,7 +1761,7 @@ func TestApplyAutoscalingClampsOutOfBoundsActiveTransition(t *testing.T) {
 		}
 		read := false
 		r := &AppReconciler{
-			Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+			Client: fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithStatusSubresource(app).Build(),
 			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) {
 				read = true
 				return podsAt(3, 0.05), nil
@@ -1612,7 +1796,7 @@ func TestApplyAutoscalingActiveTransitionClampEdgeCases(t *testing.T) {
 		}
 		dep := settledDeployment(app, 3, "rev-1")
 		r := &AppReconciler{
-			Client:        fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).Build(),
+			Client:        fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithStatusSubresource(app).Build(),
 			MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return nil, nil },
 		}
 
@@ -1637,7 +1821,7 @@ func TestApplyAutoscalingActiveTransitionClampEdgeCases(t *testing.T) {
 			StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		}
 		failOnce := true
-		cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+		cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithStatusSubresource(app).WithInterceptorFuncs(interceptor.Funcs{
 			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 				if failOnce {
 					failOnce = false
@@ -1662,6 +1846,85 @@ func TestApplyAutoscalingActiveTransitionClampEdgeCases(t *testing.T) {
 			t.Fatalf("on retry: got (%d, %v, tr=%+v), want (3, true, Started 5→3)", got, requeue, app.Status.Autoscaling)
 		}
 	})
+}
+
+func TestAutoscalingSupersessionPersistsStatusBeforeResizing(t *testing.T) {
+	ctx := t.Context()
+	app := autoscaledApp(time.Now())
+	app.Labels = map[string]string{appv1alpha1.ManagedAppLabel: appv1alpha1.ManagedAppLabelValue}
+	app.Annotations[annotAutoscaleReplicas] = "5"
+	app.Spec.Autoscaling.MaxReplicas = 3
+	app.Status.Autoscaling = &appv1alpha1.AutoscalingStatus{
+		TransitionID: "scale-2-5", FromReplicas: 2, ToReplicas: 5,
+		State: appv1alpha1.AutoscalingTransitionStarted, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	dep := settledDeployment(app, 5, "rev-1")
+	failOnce := true
+	cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithStatusSubresource(app).WithInterceptorFuncs(interceptor.Funcs{
+		SubResourcePatch: func(ctx context.Context, c client.Client, subresource string, obj client.Object, p client.Patch, opts ...client.SubResourcePatchOption) error {
+			if failOnce {
+				failOnce = false
+				return errors.New("injected status patch failure")
+			}
+			return c.SubResource(subresource).Patch(ctx, obj, p, opts...)
+		},
+	}).Build()
+	r := &AppReconciler{
+		Client:        cl,
+		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return nil, errors.New("unused") },
+	}
+	if got, _ := r.applyAutoscaling(ctx, app, 5, dep); got != 5 || app.Status.Autoscaling.TransitionID != "scale-2-5" {
+		t.Fatalf("unrecorded supersession changed desired replicas: %d, transition %+v", got, app.Status.Autoscaling)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), app); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.applyAutoscaling(ctx, app, 3, dep); got != 3 {
+		t.Fatalf("retry returned %d replicas, want 3", got)
+	}
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(app), app); err != nil {
+		t.Fatal(err)
+	}
+	tr := app.Status.Autoscaling
+	ended := app.Status.SupersededAutoscaling
+	if tr.FromReplicas != 5 || tr.ToReplicas != 3 || len(ended) != 1 ||
+		ended[0].TransitionID != "scale-2-5" || ended[0].State != appv1alpha1.AutoscalingTransitionEnded {
+		t.Fatalf("supersession wasn't durable before resize: active=%+v, ended=%+v", tr, ended)
+	}
+}
+
+func TestAutoscalingWaitsWhenItsHistoryIsFull(t *testing.T) {
+	ctx := t.Context()
+	app := autoscaledApp(time.Now())
+	app.Labels = map[string]string{appv1alpha1.ManagedAppLabel: appv1alpha1.ManagedAppLabelValue}
+	app.Annotations[annotAutoscaleReplicas] = "5"
+	app.Spec.Autoscaling.MaxReplicas = 3
+	app.Status.Autoscaling = newAutoscalingTransition(2, 5, time.Now().UTC(), autoscaleMetrics{})
+	for i := range appv1alpha1.MaxPendingAutoscalingTransitions {
+		app.Status.SupersededAutoscaling = append(app.Status.SupersededAutoscaling, appv1alpha1.AutoscalingStatus{
+			TransitionID: strconv.Itoa(i), State: appv1alpha1.AutoscalingTransitionEnded,
+		})
+	}
+	cl := fake.NewClientBuilder().WithScheme(wakeScheme()).WithObjects(app).WithStatusSubresource(app).Build()
+	r := &AppReconciler{
+		Client:        cl,
+		MetricsReader: func(context.Context, string, string) ([]PodUsage, error) { return nil, errors.New("unused") },
+	}
+	dep := settledDeployment(app, 5, "rev-1")
+	if got, _ := r.applyAutoscaling(ctx, app, 5, dep); got != 5 ||
+		len(app.Status.SupersededAutoscaling) != appv1alpha1.MaxPendingAutoscalingTransitions {
+		t.Fatalf("a full history should delay the new transition without losing events: replicas=%d, history=%d",
+			got, len(app.Status.SupersededAutoscaling))
+	}
+	app.Annotations[appv1alpha1.AnnotationAutoscalingObserved] = "0"
+	if err := cl.Update(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.applyAutoscaling(ctx, app, 5, dep); got != 3 ||
+		len(app.Status.SupersededAutoscaling) != appv1alpha1.MaxPendingAutoscalingTransitions || app.Status.SupersededAutoscaling[0].TransitionID != "1" {
+		t.Fatalf("after acknowledging one entry, expected the new target and a full history with the old entry freed: replicas=%d, history=%d",
+			got, len(app.Status.SupersededAutoscaling))
+	}
 }
 
 // w6/m794: a Started transition younger than autoscaleTransitionTimeout stays

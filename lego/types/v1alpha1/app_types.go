@@ -304,6 +304,14 @@ const AutoscalingMetricsUnavailableReason = "MetricsUnavailable"
 // status.runningReplicas is not yet stamped (w4/m364, w10/m802).
 const AnnotationAutoscaleReplicas = "app.bex.co/autoscale-replicas"
 
+// AnnotationAutoscalingObserved is the newest superseded transition whose
+// activity facts the control plane has stored.
+const AnnotationAutoscalingObserved = "app.bex.co/autoscaling-observed"
+
+// MaxPendingAutoscalingTransitions bounds the status kept while the control
+// plane cannot consume activity records.
+const MaxPendingAutoscalingTransitions = 64
+
 // ConditionWALArchiving mirrors CNPG's ContinuousArchiving on a backup-enabled
 // Database: True while WAL reaches the object store, False (with CNPG's reason
 // and message) when archiving fails — which silently stops point-in-time
@@ -2565,6 +2573,18 @@ type AutoscalingStatus struct {
 	TargetMemory *int32 `json:"targetMemory,omitempty"`
 }
 
+// PendingAutoscalingSupersessions returns the completed transitions that
+// still need to be stored. The acknowledgment covers every entry up to the
+// named transition, in the order the operator appended them.
+func (a *App) PendingAutoscalingSupersessions() []AutoscalingStatus {
+	transitions := a.Status.SupersededAutoscaling
+	observed := a.Annotations[AnnotationAutoscalingObserved]
+	if i := slices.IndexFunc(transitions, func(t AutoscalingStatus) bool { return t.TransitionID == observed }); i >= 0 {
+		return transitions[i+1:]
+	}
+	return transitions
+}
+
 // DiskStatus is the observed state of a service's persistent disk. It carries
 // the same three sizes the managed datastores report, for the same reason: the
 // request the operator has accepted, the spec value that request came from, and
@@ -2764,6 +2784,12 @@ type AppStatus struct {
 	// Scale changes never populate it.
 	// +optional
 	Autoscaling *AutoscalingStatus `json:"autoscaling,omitempty"`
+
+	// SupersededAutoscaling retains prior transitions when a replacement would
+	// otherwise overwrite their completed status before the control plane sees it.
+	// +optional
+	// +kubebuilder:validation:MaxItems=64
+	SupersededAutoscaling []AutoscalingStatus `json:"supersededAutoscaling,omitempty"`
 
 	// RunningReplicas is the active Deployment's live ready replica count for
 	// instance-bearing services (web_service, private_service, background_worker):

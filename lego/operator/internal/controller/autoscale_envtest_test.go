@@ -76,7 +76,6 @@ var _ = Describe("Autoscaling with a refused metrics read (w4/m364)", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace},
 			Spec: appv1alpha1.AppSpec{
 				Image: "nginx:1", Port: 3000, Replicas: 2, Tier: "starter",
-				Autoscaling: &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 4, TargetCPUPercent: new(int32(50))},
 			},
 		}
 		Expect(k8sClient.Create(ctx, app)).To(Succeed())
@@ -103,6 +102,26 @@ var _ = Describe("Autoscaling with a refused metrics read (w4/m364)", func() {
 				return k8sClient.Update(ctx, current)
 			}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
 		}
+
+		By("enabling autoscaling on a service already running two instances")
+		Eventually(func() error {
+			dep := &appsv1.Deployment{}
+			if err := k8sClient.Get(ctx, nn, dep); err != nil {
+				return err
+			}
+			dep.Status = appsv1.DeploymentStatus{
+				ObservedGeneration: dep.Generation, Replicas: 2, UpdatedReplicas: 2, ReadyReplicas: 2, AvailableReplicas: 2,
+			}
+			return k8sClient.Status().Update(ctx, dep)
+		}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
+		Eventually(func(g Gomega) {
+			current := &appv1alpha1.App{}
+			g.Expect(k8sClient.Get(ctx, nn, current)).To(Succeed())
+			g.Expect(current.Status.ActiveRevision).NotTo(BeEmpty())
+		}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
+		updateApp(func(a *appv1alpha1.App) {
+			a.Spec.Autoscaling = &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 4, TargetCPUPercent: new(int32(50))}
+		})
 
 		By("the refused read holds the count, records it, and says so on the App")
 		Eventually(func(g Gomega) {
@@ -164,8 +183,8 @@ var _ = Describe("Autoscaling with a refused metrics read (w4/m364)", func() {
 		app := &appv1alpha1.App{
 			ObjectMeta: metav1.ObjectMeta{Name: nn.Name, Namespace: nn.Namespace},
 			Spec: appv1alpha1.AppSpec{
-				Image: "nginx:1", Port: 3000, Replicas: 2, Tier: "starter",
-				Autoscaling: &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 4, TargetCPUPercent: new(int32(50))},
+				Image: "nginx:1", Port: 3000, Replicas: 1, Tier: "starter",
+				Autoscaling: &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 2, MaxReplicas: 4, TargetCPUPercent: new(int32(50))},
 			},
 		}
 		Expect(k8sClient.Create(ctx, app)).To(Succeed())
@@ -181,6 +200,9 @@ var _ = Describe("Autoscaling with a refused metrics read (w4/m364)", func() {
 
 		dep := &appsv1.Deployment{}
 		Expect(k8sClient.Get(ctx, nn, dep)).To(Succeed())
+		Expect(dep.Spec.Replicas).To(HaveValue(Equal(int32(2))))
+		Expect(k8sClient.Get(ctx, nn, app)).To(Succeed())
+		Expect(app.Status.Autoscaling).To(BeNil())
 		rev := dep.Spec.Template.Labels[labelRevision]
 		Expect(rev).NotTo(BeEmpty())
 

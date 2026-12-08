@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -458,16 +460,30 @@ func (r *AppReconciler) reconcileActiveAutoscalingTransition(
 		return 0, false
 	}
 	if clamped := clampToBounds(transition.ToReplicas, minR, maxR); clamped != transition.ToReplicas {
-		if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(clamped))); err != nil {
-			return current, true
-		}
-		from := current
+		from := transition.ToReplicas
 		if dep != nil && dep.Spec.Replicas != nil && *dep.Spec.Replicas > 0 {
 			from = *dep.Spec.Replicas
 		}
-		endAutoscalingTransition(app, now)
-		if clamped != from {
-			startAutoscalingTransition(app, from, clamped, now, autoscaleMetrics{})
+		if clamped != from && autoscalingHistoryFull(app) {
+			return r.holdAutoscaling(ctx, app, from)
+		}
+		if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(clamped))); err != nil {
+			return from, true
+		}
+		ended := transition.DeepCopy()
+		finishAutoscalingTransition(ended, now)
+		// Publish the completed and replacement edges before the caller
+		// resizes the Deployment. A failed status write retries from the
+		// Deployment's old count, even if the target annotation landed.
+		if err := r.patchAppStatus(ctx, app, func(status *appv1alpha1.AppStatus) {
+			status.Autoscaling = ended
+			if clamped != from {
+				status.SupersededAutoscaling = retainAutoscalingTransition(app, ended)
+				status.Autoscaling = newAutoscalingTransition(from, clamped, now, autoscaleMetrics{})
+			}
+		}); err != nil {
+			logf.FromContext(ctx).Error(err, "record superseded autoscaling transition", "app", app.Name, "namespace", app.Namespace)
+			return from, true
 		}
 		return clamped, true
 	}
@@ -522,10 +538,21 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 		return current, false
 	}
 	as := app.Spec.Autoscaling
-	if _, recorded := recordedAutoscaleCount(app); !recorded {
-		current = r.seedAutoscaler(ctx, app, current)
-	}
 	minR, maxR := effectiveAutoscaleBounds(app)
+	if _, recorded := recordedAutoscaleCount(app); !recorded {
+		initial := dep == nil && !releaseHasServed(app) && app.Status.Autoscaling == nil
+		if initial {
+			current = minR
+		}
+		seed, err := r.seedAutoscaler(ctx, app, current, dep != nil)
+		if initial {
+			return seed, true
+		}
+		if err != nil {
+			return current, true
+		}
+		current = seed
+	}
 	now := time.Now().UTC()
 
 	if target, handled := r.reconcileActiveAutoscalingTransition(ctx, app, current, dep, minR, maxR, now); handled {
@@ -536,6 +563,9 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 	// immediately — bypassing the utilization scale-down stabilization window
 	// and working even during a metrics outage or rollout (w6/m794).
 	if target := clampToBounds(current, minR, maxR); target != current {
+		if autoscalingHistoryFull(app) {
+			return r.holdAutoscaling(ctx, app, current)
+		}
 		if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(target))); err != nil {
 			return current, true
 		}
@@ -549,13 +579,13 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 	// - dep != nil && !deploymentRolloutReady(dep, current): active rolling deploy
 	//   (surging/draining pods) or unsettled initial rollout.
 	if webImageReleaseHeld(app) || platformRedeployInProgress(app) || (dep != nil && !deploymentRolloutReady(dep, current)) {
-		return current, true
+		return r.holdAutoscaling(ctx, app, current)
 	}
 	usage, err := r.MetricsReader(ctx, app.Namespace, app.Name)
 	if err != nil {
 		// Metrics unavailable — hold steady, requeue to retry, and say so.
 		r.metricsReadFailed(ctx, app, err)
-		return current, true
+		return r.holdAutoscaling(ctx, app, current)
 	}
 	r.metricsReadRecovered(ctx, app)
 
@@ -563,12 +593,12 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 	if err != nil {
 		logf.FromContext(ctx).Error(err, "autoscaling pod list failed; holding the instance count",
 			"app", app.Name, "namespace", app.Namespace)
-		return current, true
+		return r.holdAutoscaling(ctx, app, current)
 	}
 
 	want, metrics, skip := autoscaleDesired(as, usage, current, app.RunningTier())
 	if skip {
-		return current, true
+		return r.holdAutoscaling(ctx, app, current)
 	}
 	want = clampToBounds(want, minR, maxR)
 
@@ -611,6 +641,9 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 	// explains the incident). The caller reads this annotation to seed `current`
 	// on the next reconcile pass so a metrics-failure pass doesn't revert to
 	// spec.replicas (the user's static count).
+	if want != current && autoscalingHistoryFull(app) {
+		return r.holdAutoscaling(ctx, app, current)
+	}
 	if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(want))); err != nil {
 		return current, true
 	}
@@ -625,7 +658,30 @@ func (r *AppReconciler) applyAutoscaling(ctx context.Context, app *appv1alpha1.A
 // replica count to another, which the backend reports as autoscaling_started
 // and, once the Deployment is there, autoscaling_ended.
 func startAutoscalingTransition(app *appv1alpha1.App, from, to int32, now time.Time, metrics autoscaleMetrics) {
-	app.Status.Autoscaling = &appv1alpha1.AutoscalingStatus{
+	if previous := app.Status.Autoscaling; previous != nil && previous.State == appv1alpha1.AutoscalingTransitionEnded {
+		app.Status.SupersededAutoscaling = retainAutoscalingTransition(app, previous)
+	}
+	app.Status.Autoscaling = newAutoscalingTransition(from, to, now, metrics)
+}
+
+// Only projected Apps have a control plane that can acknowledge a history.
+func retainsAutoscalingHistory(app *appv1alpha1.App) bool {
+	return app.Labels[appv1alpha1.ManagedAppLabel] == appv1alpha1.ManagedAppLabelValue
+}
+
+func autoscalingHistoryFull(app *appv1alpha1.App) bool {
+	return retainsAutoscalingHistory(app) && len(app.PendingAutoscalingSupersessions()) >= appv1alpha1.MaxPendingAutoscalingTransitions
+}
+
+func retainAutoscalingTransition(app *appv1alpha1.App, ended *appv1alpha1.AutoscalingStatus) []appv1alpha1.AutoscalingStatus {
+	if !retainsAutoscalingHistory(app) {
+		return nil
+	}
+	return append(slices.Clone(app.PendingAutoscalingSupersessions()), *ended)
+}
+
+func newAutoscalingTransition(from, to int32, now time.Time, metrics autoscaleMetrics) *appv1alpha1.AutoscalingStatus {
+	return &appv1alpha1.AutoscalingStatus{
 		TransitionID:  fmt.Sprintf("%s-%d-%d", now.Format(time.RFC3339Nano), from, to),
 		FromReplicas:  from,
 		ToReplicas:    to,
@@ -671,22 +727,41 @@ func autoscaleStart(app *appv1alpha1.App, configured int32, dep *appsv1.Deployme
 // held to the plan's instance cap, as the Deployment will be: a transition to a
 // count it can never reach would never end, and its hold would stop the
 // autoscaler. A count the clamps move is a scaling the autoscaler made, so it
-// records a transition, unless one is already under way, whose end the
-// backend still has to see. A failed write records nothing; the next pass
-// seeds again from what then runs.
-func (r *AppReconciler) seedAutoscaler(ctx context.Context, app *appv1alpha1.App, running int32) int32 {
+// records a transition when there is a Deployment to resize and no transition
+// is already under way. The initial Deployment starts at the seed count.
+func (r *AppReconciler) seedAutoscaler(ctx context.Context, app *appv1alpha1.App, running int32, hasDeployment bool) (int32, error) {
 	minR, maxR := effectiveAutoscaleBounds(app)
 	seed := clampToBounds(running, minR, maxR)
-	if err := r.patchAppMeta(ctx, app, func(meta *metav1.ObjectMeta) {
-		metav1.SetMetaDataAnnotation(meta, annotAutoscaleReplicas, strconv.Itoa(int(seed)))
-	}); err != nil {
-		return running
+	if seed != running && hasDeployment && autoscalingHistoryFull(app) {
+		return running, nil
 	}
-	if transition := app.Status.Autoscaling; seed != running &&
+	if err := r.settleAutoscaler(ctx, app, strconv.Itoa(int(seed))); err != nil {
+		return seed, err
+	}
+	if transition := app.Status.Autoscaling; hasDeployment && seed != running &&
 		(transition == nil || transition.State != appv1alpha1.AutoscalingTransitionStarted) {
 		startAutoscalingTransition(app, running, seed, time.Now().UTC(), autoscaleMetrics{})
 	}
-	return seed
+	return seed, nil
+}
+
+// A pass without a trustworthy sample interrupts the stabilization window.
+func (r *AppReconciler) holdAutoscaling(ctx context.Context, app *appv1alpha1.App, current int32) (int32, bool) {
+	err := r.settleAutoscaler(ctx, app, app.Annotations[annotAutoscaleReplicas])
+	if apierrors.IsConflict(err) {
+		// The skipped sample breaks the old window even when another writer
+		// touched the App. Clear it on the live object without reapplying any
+		// stale replica annotation or changing this pass's release view.
+		var live appv1alpha1.App
+		reader := cmp.Or(r.APIReader, client.Reader(r.Client))
+		if err = reader.Get(ctx, client.ObjectKeyFromObject(app), &live); err == nil && live.UID == app.UID && scaleDownPending(&live) {
+			err = r.patchAppMeta(ctx, &live, clearScaleDownWindow)
+		}
+	}
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "clear interrupted autoscaling window", "app", app.Name, "namespace", app.Namespace)
+	}
+	return current, true
 }
 
 // metricsReadFailed surfaces a failed utilization read (w4/m364): it counts
@@ -804,6 +879,10 @@ func endAutoscalingTransition(app *appv1alpha1.App, now time.Time) {
 	if transition == nil || transition.State != appv1alpha1.AutoscalingTransitionStarted {
 		return
 	}
+	finishAutoscalingTransition(transition, now)
+}
+
+func finishAutoscalingTransition(transition *appv1alpha1.AutoscalingStatus, now time.Time) {
 	transition.State = appv1alpha1.AutoscalingTransitionEnded
 	transition.FinishedAt = now.UTC().Format(time.RFC3339Nano)
 }

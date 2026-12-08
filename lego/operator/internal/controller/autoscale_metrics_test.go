@@ -66,6 +66,7 @@ func runningDeployment(app *appv1alpha1.App, n int32) *appsv1.Deployment {
 // once per window. The first good read clears the condition.
 func TestAFailedMetricsReadIsVisibleAndClearsOnRecovery(t *testing.T) {
 	app := freshlyAutoscaledApp("metrics-refused", 3)
+	dep := runningDeployment(app, 3)
 	readErr := errors.New(`pods.metrics.k8s.io is forbidden: User "system:serviceaccount:bex-system:bex-controller-manager" cannot list resource "pods"`)
 	var failing = true
 	r := &AppReconciler{
@@ -85,7 +86,7 @@ func TestAFailedMetricsReadIsVisibleAndClearsOnRecovery(t *testing.T) {
 	before := failures()
 
 	for range 3 {
-		if got, requeue := r.applyAutoscaling(ctx, app, 3, nil); got != 3 || !requeue {
+		if got, requeue := r.applyAutoscaling(ctx, app, 3, dep); got != 3 || !requeue {
 			t.Fatalf("a failed read returned %d requeue %v, want the count held at 3 and a retry", got, requeue)
 		}
 	}
@@ -105,13 +106,13 @@ func TestAFailedMetricsReadIsVisibleAndClearsOnRecovery(t *testing.T) {
 
 	// Past the window a still-failing read is logged again.
 	r.metricsFailureLogged.Store(app.Namespace+"/"+app.Name, time.Now().Add(-metricsFailureLogInterval-time.Second))
-	r.applyAutoscaling(ctx, app, 3, nil)
+	r.applyAutoscaling(ctx, app, 3, dep)
 	if len(logged.lines) != 2 {
 		t.Fatalf("logged %d lines after the window, want a second", len(logged.lines))
 	}
 
 	failing = false
-	r.applyAutoscaling(ctx, app, 3, nil)
+	r.applyAutoscaling(ctx, app, 3, dep)
 	if cond := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionAutoscalingMetricsAvailable); cond != nil {
 		t.Fatalf("a good read left the condition %+v", cond)
 	}
