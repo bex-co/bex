@@ -118,8 +118,8 @@ type renderDetails struct {
 	Image         string `json:"image,omitempty"`
 	CommitID      string `json:"commitId,omitempty"`
 	CommitMessage string `json:"commitMessage,omitempty"`
-	StartedAt     string `json:"startedAt,omitempty"`  // RFC3339; nil → omitted
-	FinishedAt    string `json:"finishedAt,omitempty"` // RFC3339; nil → omitted
+	StartedAt     string `json:"startedAt,omitempty"`  // RFC3339Nano; nil → omitted
+	FinishedAt    string `json:"finishedAt,omitempty"` // RFC3339Nano; nil → omitted
 	Actor         string `json:"actor,omitempty"`
 	// SuspendedByUser / ResumedByUser are Render's {id, email} objects on
 	// the suspender pair (w4/391).

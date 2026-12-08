@@ -312,12 +312,14 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
-// formatTime formats a *time.Time to RFC3339 string, or empty if nil (w1/m47)
+// formatTime formats a *time.Time to RFC3339Nano string, or empty if nil
+// (w1/m47, w3-routine/211). Preserves sub-second precision to match deploys'
+// startedAt/finishedAt formatting so duration calculations agree across views.
 func formatTime(t *time.Time) string {
 	if t == nil {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339)
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 var eventGQLType = graphql.NewObject(graphql.ObjectConfig{
