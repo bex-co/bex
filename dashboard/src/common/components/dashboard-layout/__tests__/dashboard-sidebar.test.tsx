@@ -14,13 +14,22 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 
 // Whether the workspace is offered Router (flag AND companion service). Its own
 // test covers the probe; here only the sidebar's reaction to it matters.
-const gates = vi.hoisted(() => ({ router: false }));
+const gates = vi.hoisted(() => ({ router: false, agents: false }));
 vi.mock("../use-router-nav-available", () => ({
   useRouterNavAvailable: () => gates.router,
+}));
+vi.mock("@/config/use-growthbook", () => ({
+  useAgentsFeatureEnabled: () => gates.agents,
+}));
+vi.mock("../agent-sessions-nav-section", () => ({
+  AgentSessionsNavSection: () => (
+    <div data-testid="agent-sessions-nav-section" />
+  ),
 }));
 
 beforeEach(() => {
   gates.router = false;
+  gates.agents = false;
 });
 
 function renderAt(pathname: string, defaultOpen = true, href = pathname) {
@@ -157,6 +166,119 @@ describe("DashboardSidebar (w1/m45, w3/155 — Render's nav grouping)", () => {
     expect(await screen.findByRole("link", { name: "Router" })).toHaveAttribute(
       "href",
       "/router",
+    );
+  });
+});
+
+function renderWithCatchAll(initialPath: string) {
+  const rootRoute = createRootRoute();
+  const component = () => (
+    <SidebarProvider defaultOpen>
+      <DashboardSidebar />
+    </SidebarProvider>
+  );
+  const paths = [
+    "/",
+    "/settings",
+    "/notifications",
+    "/network-access",
+    "/workspace/settings",
+    "/agents",
+    "/webhooks",
+    "/webhooks/new",
+    "/billing",
+    "/$",
+  ];
+  const routes = paths.map((path) =>
+    createRoute({
+      getParentRoute: () => rootRoute,
+      path,
+      component,
+    }),
+  );
+  const router = createRouter({
+    routeTree: rootRoute.addChildren(routes),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+    context: { client: {} as never, session: null },
+  });
+  return render(<RouterProvider router={router} />);
+}
+
+describe("DashboardSidebar catch-all /$ Overview fallback (w3-routine/218)", () => {
+  it.each([
+    "/settings/account",
+    "/notifications/extra",
+    "/network-access/extra",
+    "/workspace/settings/extra",
+    "/agents/extra/sub",
+    "/webhooks/extra/sub",
+    "/unknown-path",
+  ])(
+    "highlights only Projects and omits AgentSessionsNavSection on unrouted %s",
+    async (path) => {
+      gates.agents = true;
+      renderWithCatchAll(path);
+
+      const projects = await screen.findByRole("link", { name: "Projects" });
+      expect(projects).toHaveAttribute("data-active", "true");
+
+      for (const inactiveLabel of [
+        "Notifications",
+        "Network Access",
+        "Settings",
+        "Agents",
+        "Webhooks",
+        "Billing",
+      ]) {
+        expect(
+          screen.getByRole("link", { name: inactiveLabel }),
+        ).toHaveAttribute("data-active", "false");
+      }
+
+      // Let any lazy AgentSessionsNavSection promise settle if it tried to mount.
+      await Promise.resolve();
+      expect(screen.queryByTestId("agent-sessions-nav-section")).toBeNull();
+    },
+  );
+
+  it.each([
+    { path: "/notifications", activeLabel: "Notifications" },
+    { path: "/network-access", activeLabel: "Network Access" },
+    { path: "/workspace/settings", activeLabel: "Settings" },
+    { path: "/agents", activeLabel: "Agents" },
+    { path: "/webhooks/new", activeLabel: "Webhooks" },
+    { path: "/billing", activeLabel: "Billing" },
+  ])(
+    "keeps $activeLabel highlighted on valid route $path",
+    async ({ path, activeLabel }) => {
+      gates.agents = true;
+      renderWithCatchAll(path);
+
+      const activeLink = await screen.findByRole("link", { name: activeLabel });
+      expect(activeLink).toHaveAttribute("data-active", "true");
+      expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute(
+        "data-active",
+        "false",
+      );
+
+      if (path === "/agents") {
+        expect(
+          await screen.findByTestId("agent-sessions-nav-section"),
+        ).toBeInTheDocument();
+      } else {
+        expect(screen.queryByTestId("agent-sessions-nav-section")).toBeNull();
+      }
+    },
+  );
+
+  it("keeps no top-level workspace item active on /settings", async () => {
+    renderWithCatchAll("/settings");
+
+    const projects = await screen.findByRole("link", { name: "Projects" });
+    expect(projects).toHaveAttribute("data-active", "false");
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "data-active",
+      "false",
     );
   });
 });

@@ -87,6 +87,7 @@ vi.mock("@/features/webhooks/hooks/use-webhook", () => ({
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 const UNKNOWN_FALLBACK_PATH = "/__unknown-breadcrumb-sentinel";
 const EXTRA_BREADCRUMB_PATHS = [
+  "/settings",
   "/webhooks/new",
   "/automations/new",
   "/build-sources/new",
@@ -99,6 +100,7 @@ const EXTRA_BREADCRUMB_PATHS = [
   "/blueprints/$blueprintId",
   "/sandbox-groups/$sandboxGroupId",
   "/webhook/$webhookId",
+  "/$",
 ];
 
 type RenderedBreadcrumbLink = {
@@ -286,4 +288,44 @@ describe("create-page and ancestor breadcrumbs (w3-routine/206)", () => {
     expect(automations.text).toBe(en["common.navAutomations"]);
     expect(automations.links).toEqual([]);
   });
+});
+
+describe("catch-all /$ Overview fallback breadcrumbs (w3-routine/218)", () => {
+  it.each([
+    "/settings/account",
+    "/notifications/extra",
+    "/network-access/extra",
+    "/workspace/settings/extra",
+    "/agents/extra/sub",
+    "/webhooks/extra/sub",
+    "/unknown-path",
+  ])(
+    "renders the Projects breadcrumb for unrouted %s caught by /$",
+    async (path) => {
+      const result = await renderBreadcrumb(path);
+      expect(result.text).toBe(en["common.navProjects"]);
+      expect(result.iconClass).toContain("lucide-folder-kanban");
+      expect(result.links).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["/settings", en["common.userMenuSettings"], "lucide-user-round"],
+    ["/notifications", en["common.navNotifications"], "lucide-bell"],
+    ["/network-access", en["common.navNetworkAccess"], "lucide-shield"],
+    [
+      "/workspace/settings",
+      en["common.topbarWorkspaceSettings"],
+      "lucide-settings",
+    ],
+    ["/agents", en["common.navAgents"], "lucide-bot"],
+    ["/billing", en["common.navUsage"], "lucide-credit-card"],
+  ] as const)(
+    "keeps the section breadcrumb on valid route %s",
+    async (path, expectedLabel, expectedIcon) => {
+      const result = await renderBreadcrumb(path);
+      expect(result.text).toBe(expectedLabel);
+      expect(result.iconClass).toContain(expectedIcon);
+    },
+  );
 });

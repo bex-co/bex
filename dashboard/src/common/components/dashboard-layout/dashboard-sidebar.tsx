@@ -6,7 +6,7 @@ import {
   SidebarHeader,
 } from "@/common/components/ui/sidebar.tsx";
 import { useAgentsFeatureEnabled } from "@/config/use-growthbook";
-import { isNavItemActive } from "./nav-active";
+import { isCatchAllRouteMatch, isNavItemActive } from "./nav-active";
 import { SidebarBrand } from "./sidebar-brand";
 import { SidebarNavGroups } from "./sidebar-nav-groups";
 import { NAV_GROUPS, visibleNavGroups } from "./dashboard-nav";
@@ -37,16 +37,23 @@ const SandboxGroupSidebar = CONTEXTUAL_RAILS.sandboxGroup.Component;
 
 export function DashboardSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const onCatchAll = useRouterState({
+    select: (s) => isCatchAllRouteMatch(s.matches),
+  });
+  // routes/$.tsx renders HomePage (Overview) while keeping the URL intact
+  // (w3/146); normalize to "/" so unrouted subpaths under section prefixes
+  // highlight Projects and do not mount section chrome (w3-routine/218).
+  const navPathname = onCatchAll ? "/" : pathname;
   const params = useParams({
     strict: false,
   });
   const agentsEnabled = useAgentsFeatureEnabled();
   const isItemActive = useCallback(
-    (to: string) => isNavItemActive(pathname, to),
-    [pathname],
+    (to: string) => isNavItemActive(navPathname, to),
+    [navPathname],
   );
 
-  const rail = contextualRailKind(pathname, params);
+  const rail = contextualRailKind(navPathname, params);
   if (rail === "project" && params.projectId) {
     return (
       <Suspense fallback={<ContextualSidebarFallback kind={rail} />}>
@@ -107,7 +114,7 @@ export function DashboardSidebar() {
             agents-context section AUGMENTS the nav, Devin's own shape: global
             nav on top, the section's working set beneath. Section-scoped on purpose: sessions never follow you onto
             Projects/Services/Settings. See ADR047 D9. */}
-        {agentsEnabled && isNavItemActive(pathname, "/agents") ? (
+        {agentsEnabled && isNavItemActive(navPathname, "/agents") ? (
           <Suspense fallback={null}>
             <AgentSessionsNavSection />
           </Suspense>

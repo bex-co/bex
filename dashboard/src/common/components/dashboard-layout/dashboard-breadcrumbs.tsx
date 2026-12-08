@@ -77,6 +77,7 @@ import { isEnvironmentCreatePath } from "@/features/environments/lib/environment
 import { inEnvironment } from "@/features/environments/lib/link-id";
 import { environmentCreateLink } from "@/features/environments/lib/environment-create-links";
 import { workspaceAliasLandingPath } from "@/common/lib/render-alias";
+import { isCatchAllRouteMatch } from "./nav-active";
 
 type DashboardParams = {
   agentSessionId?: string;
@@ -107,6 +108,16 @@ export function DashboardBreadcrumbs() {
         (match) => match.routeId === ENVIRONMENT_SETTINGS_ROUTE_ID,
       ),
   });
+  const onCatchAll = useRouterState({
+    select: (state) => isCatchAllRouteMatch(state.matches),
+  });
+  if (onCatchAll) {
+    // routes/$.tsx renders HomePage (Overview) while keeping the URL intact
+    // (w3/146); normalize to "/" so unrouted subpaths under section prefixes
+    // show the Projects breadcrumb instead of a false section label
+    // (w3-routine/218).
+    return <PageBreadcrumb pathname="/" params={{}} />;
+  }
   const createType = currentCreateType(pathname);
   if (createType) {
     return (

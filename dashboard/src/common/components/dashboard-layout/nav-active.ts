@@ -1,5 +1,15 @@
 import { currentCreateType } from "@/common/components/dashboard-layout/create-type-items";
 
+/** Route id of the root catch-all (`routes/$.tsx`), which renders Overview (`HomePage`). */
+const CATCH_ALL_ROUTE_ID = "/$";
+
+/** True when the resolved router matches hit the root `/$` Overview catch-all. */
+export function isCatchAllRouteMatch(
+  matches: ReadonlyArray<{ routeId: string }>,
+): boolean {
+  return matches.some((match) => match.routeId === CATCH_ALL_ROUTE_ID);
+}
+
 // "Projects" (to: "/") owns every route reachable from the Overview page or a
 // project card — a project's own page, and each resource kind's list/detail/
 // create routes — so it stays highlighted while browsing any of them, not
