@@ -152,7 +152,7 @@ The `project_metrics` gate has left Render's bundle: the route has no loader, an
   - Postgres Metrics: Active Connections, Memory, CPU, Disk Usage.
   - Key Value Metrics: Active Connections, Memory, CPU.
 - **View:** a `METRICS` saved search keeps the time range, the Environment and Resource Type filters and the display choices (`display.aggregationMethod`, `display.requestGroupBy`). Edit view offers those five fields.
-- **bex's page differs** (`w1/275`): it charts CPU, Memory and Total Instances with datastores mixed into the first two; it has no Disk Usage, Active Connections, Aggregation, Environment or Resource type control; it offers "All requests" and a percentile picker that Render's page lacks; and its views keep no display choices. The group-by's place matches.
+- **bex's page differs** (`w2/m852`–`w2/m854`, from `w1/275`): it charts CPU, Memory and Total Instances with datastores mixed into the first two; it has no Disk Usage, Active Connections, Aggregation, Environment or Resource type control; it offers "All requests" and a percentile picker that Render's page lacks; and its views keep no display choices. The group-by's place matches.
 
 ## Levels (re-read 2026-11-20, w3-routine/086)
 
