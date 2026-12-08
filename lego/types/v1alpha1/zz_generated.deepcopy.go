@@ -97,6 +97,11 @@ func (in *AppSpec) DeepCopyInto(out *AppSpec) {
 		*out = new(CronRunCancellation)
 		**out = **in
 	}
+	if in.CancelRuns != nil {
+		in, out := &in.CancelRuns, &out.CancelRuns
+		*out = make([]CronRunCancellation, len(*in))
+		copy(*out, *in)
+	}
 	if in.Routes != nil {
 		in, out := &in.Routes, &out.Routes
 		*out = make([]StaticRoute, len(*in))
@@ -287,6 +292,11 @@ func (in *AppStatus) DeepCopyInto(out *AppStatus) {
 		for i := range *in {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
+	}
+	if in.CancelRunsRecorded != nil {
+		in, out := &in.CancelRunsRecorded, &out.CancelRunsRecorded
+		*out = make([]string, len(*in))
+		copy(*out, *in)
 	}
 	if in.URLs != nil {
 		in, out := &in.URLs, &out.URLs

@@ -1269,6 +1269,10 @@ func servingImage(a *appv1alpha1.App) string {
 }
 
 func view(a *appv1alpha1.App) AppView {
+	return viewAt(a, time.Now())
+}
+
+func viewAt(a *appv1alpha1.App, now time.Time) AppView {
 	name := core.AppPublicName(a)
 	appID := publicID(a)
 	created := ""
@@ -1397,7 +1401,7 @@ func view(a *appv1alpha1.App) AppView {
 		ResumeRolling:        a.ResumeRolling(),
 		Schedule:             a.Spec.Schedule,
 		Command:              cronCommand(a.Spec),
-		Runs:                 cronRunViews(cronRunsOf(a, time.Now())),
+		Runs:                 cronRunViews(cronRunsOf(a, now)),
 		LastSuccessfulRunAt:  lastSuccessfulCronRunAt(a.Status),
 		Plan:                 plan,
 		RunningPlan:          runningPlan,
@@ -1454,7 +1458,7 @@ func view(a *appv1alpha1.App) AppView {
 }
 
 func (s *Service) view(a *appv1alpha1.App) AppView {
-	v := view(a)
+	v := viewAt(a, s.Now())
 	v.NextRunAt = s.nextCronRunAt(a)
 	// Don't synthesize the pending intent URL for a deleting App — its host is
 	// being torn down, so the derived URL would be as dead as the withdrawn
@@ -1611,23 +1615,57 @@ const cronRunAckWindow = 2 * time.Minute
 // Render's POST /cron-jobs/{id}/runs answers the run, so it must be readable,
 // cancellable and accounted for from that moment.
 func cronRunsOf(a *appv1alpha1.App, now time.Time) []appv1alpha1.CronRun {
+	pendingCancels := appv1alpha1.PendingCronRunCancellations(a.Spec)
+	var cancelByName map[string]appv1alpha1.CronRunCancellation
+	if len(pendingCancels) > 0 {
+		cancelByName = make(map[string]appv1alpha1.CronRunCancellation, len(pendingCancels))
+		for _, c := range pendingCancels {
+			cancelByName[c.Name] = c
+		}
+	}
+
 	runs := a.Status.Runs
+	copied := false
+	if len(cancelByName) > 0 {
+		for i, run := range runs {
+			if appv1alpha1.CronRunStatusTerminal(run.Status) {
+				continue
+			}
+			if c, ok := cancelByName[run.Name]; ok {
+				if !copied {
+					runs = slices.Clone(runs)
+					copied = true
+				}
+				runs[i].Status = appv1alpha1.CronRunCanceled
+				runs[i].FinishedAt = c.RequestedAt
+			}
+		}
+	}
+
 	known := func(name string) bool {
 		return slices.ContainsFunc(runs, func(run appv1alpha1.CronRun) bool { return run.Name == name })
 	}
 	var synthetic []appv1alpha1.CronRun
-	if c := a.Spec.CancelRun; c != nil && c.Unmaterialized && !known(c.Name) && recentRFC3339(c.RequestedAt, now) &&
-		a.Status.CancelRunRecorded != c.Name+"@"+c.RequestedAt {
-		synthetic = append(synthetic, appv1alpha1.CronRun{Name: c.Name, Status: appv1alpha1.CronRunCanceled, FinishedAt: c.RequestedAt})
+	// Walk newest-first so multiple unmaterialized cancellations match
+	// status.runs's newest-first order.
+	for i := len(pendingCancels) - 1; i >= 0; i-- {
+		c := pendingCancels[i]
+		if c.Unmaterialized && !known(c.Name) && recentRFC3339(c.RequestedAt, now) && !appv1alpha1.CronRunCancelRecorded(a.Status, c) {
+			synthetic = append(synthetic, appv1alpha1.CronRun{Name: c.Name, Status: appv1alpha1.CronRunCanceled, FinishedAt: c.RequestedAt})
+		}
 	}
 	if a.Spec.RunAt != "" && releaseServed(a) {
 		name := appv1alpha1.ManualCronRunJobName(a.Name, a.Spec.RunAt)
 		pendingWindow := a.Status.ManualRunHandledAt != a.Spec.RunAt || recentRFC3339(a.Spec.RunAt, now)
+		recordedCancel := false
+		if c, ok := cancelByName[name]; ok && c.Unmaterialized && appv1alpha1.CronRunCancelRecorded(a.Status, c) {
+			recordedCancel = true
+		}
 		// A run the previous release materialized under its own Job name (a
 		// trigger while a deploy rolled, w4/m322) is this run, not a second one.
-		if !known(name) && !known(appv1alpha1.LegacyManualCronRunJobName(a.Name, a.Spec.RunAt)) && pendingWindow && !slices.ContainsFunc(synthetic, func(run appv1alpha1.CronRun) bool { return run.Name == name }) {
+		if !known(name) && !known(appv1alpha1.LegacyManualCronRunJobName(a.Name, a.Spec.RunAt)) && pendingWindow && !recordedCancel && !slices.ContainsFunc(synthetic, func(run appv1alpha1.CronRun) bool { return run.Name == name }) {
 			run := appv1alpha1.CronRun{Name: name, Status: appv1alpha1.CronRunRunning}
-			if c := a.Spec.CancelRun; c != nil && c.Name == name {
+			if c, ok := cancelByName[name]; ok {
 				run.Status, run.FinishedAt = appv1alpha1.CronRunCanceled, c.RequestedAt
 			}
 			synthetic = append([]appv1alpha1.CronRun{run}, synthetic...)
@@ -1637,6 +1675,55 @@ func cronRunsOf(a *appv1alpha1.App, now time.Time) []appv1alpha1.CronRun {
 		return runs
 	}
 	return append(synthetic, runs...)
+}
+
+// recordPendingCronCancel merges cancel into a.Spec.CancelRuns (preserving
+// unacknowledged prior intents) while pruning settled/stale entries and capping
+// to MaxCronRunCancellations, and mirrors the newest intent onto legacy
+// a.Spec.CancelRun for rolling compatibility with older operators (w22/m847).
+func recordPendingCronCancel(a *appv1alpha1.App, cancel *appv1alpha1.CronRunCancellation, now time.Time) {
+	if cancel == nil || cancel.Name == "" {
+		return
+	}
+	statusByName := make(map[string]appv1alpha1.CronRun, len(a.Status.Runs))
+	for _, run := range a.Status.Runs {
+		statusByName[run.Name] = run
+	}
+	prior := appv1alpha1.PendingCronRunCancellations(a.Spec)
+	out := make([]appv1alpha1.CronRunCancellation, 0, len(prior)+1)
+	for _, c := range prior {
+		if c.Name == cancel.Name {
+			continue
+		}
+		run, known := statusByName[c.Name]
+		switch {
+		case known && (run.Status == appv1alpha1.CronRunSucceeded || run.Status == appv1alpha1.CronRunFailed):
+			continue
+		case c.Unmaterialized && appv1alpha1.CronRunCancelRecorded(a.Status, c):
+			continue
+		case known && run.Status == appv1alpha1.CronRunCanceled && !recentRFC3339(c.RequestedAt, now):
+			continue
+		case !known && !recentRFC3339(c.RequestedAt, now):
+			continue
+		}
+		out = append(out, c)
+	}
+	out = append(out, *cancel)
+	// Enforce MaxCronRunCancellations while preferring to keep materialized
+	// cancellations (active Jobs) over older unmaterialized bursts.
+	for len(out) > appv1alpha1.MaxCronRunCancellations {
+		drop := 0
+		for i := 0; i < len(out)-1; i++ {
+			if out[i].Unmaterialized {
+				drop = i
+				break
+			}
+		}
+		out = slices.Delete(out, drop, drop+1)
+	}
+	a.Spec.CancelRuns = out
+	legacy := *cancel
+	a.Spec.CancelRun = &legacy
 }
 
 // unmaterializedRun reports a run the operator has not recorded yet: its
@@ -5060,7 +5147,7 @@ func (s *Service) TriggerCronRun(ctx context.Context, name string, cancelActive 
 	_, err = s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		replaced = nil
 		if active, ok := pendingCronRun(a, now); ok {
-			a.Spec.CancelRun = cronRunCancel(a, active.Name, runAt)
+			recordPendingCronCancel(a, cronRunCancel(a, active.Name, runAt), now)
 			replaced = &active
 		}
 		a.Spec.RunAt = runAt
@@ -5270,9 +5357,10 @@ func (s *Service) cancelCronRunFetched(ctx context.Context, a *appv1alpha1.App, 
 	if err := s.recordCronRunCancel(ctx, appID, run.ID); err != nil {
 		return CronRunView{}, err
 	}
-	now := s.Now().UTC().Format(time.RFC3339Nano)
+	nowTime := s.Now().UTC()
+	now := nowTime.Format(time.RFC3339Nano)
 	if _, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
-		a.Spec.CancelRun = cronRunCancel(a, run.Name, now)
+		recordPendingCronCancel(a, cronRunCancel(a, run.Name, now), nowTime)
 	}); err != nil {
 		return CronRunView{}, err
 	}
@@ -6829,7 +6917,7 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 			a.HoldSuspension(core.AnnotUserSuspended, now.UTC().Format(time.RFC3339), now)
 			delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
 			if cancelRun != nil {
-				a.Spec.CancelRun = cancelRun
+				recordPendingCronCancel(a, cancelRun, now)
 			}
 		})
 	if err != nil {

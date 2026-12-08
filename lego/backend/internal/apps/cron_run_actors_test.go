@@ -134,11 +134,18 @@ func TestCronRunTriggerNamesItsCallerAndCancelsThePreemptedRunAsThem(t *testing.
 	if got := actors.rows["srv-nightly/"+live]; got != (store.CronRunActor{CanceledBy: "id-alice"}) {
 		t.Errorf("preempted run actors = %+v, want canceled by id-alice only", got)
 	}
-	// Until the operator records it canceled, the run is still pending and
-	// names no canceler, and a scheduled run never names a trigger.
+	// Pending cancellation intent projects the preempted run as canceled
+	// immediately with its canceler (w22/m847), while a scheduled run still
+	// names no trigger. A genuinely pending run (no cancel intent) never names
+	// a canceler even if a stale actor row exists.
 	got, err := svc.GetCronRun(context.Background(), "nightly", live)
-	if err != nil || got.Status != cronRunPending || got.TriggeredBy != "" || got.CanceledBy != "" {
-		t.Errorf("preempted run before the operator = %+v (%v)", got, err)
+	if err != nil || got.Status != cronRunCanceled || got.FinishedAt == "" || got.TriggeredBy != "" || got.CanceledBy != "alice@example.com" {
+		t.Errorf("preempted run before the operator = %+v (%v), want canceled by alice@example.com", got, err)
+	}
+	actors.rows["srv-nightly/"+run.ID] = store.CronRunActor{TriggeredBy: "id-alice", CanceledBy: "id-bob"}
+	pendingGot, err := svc.GetCronRun(context.Background(), "nightly", run.ID)
+	if err != nil || pendingGot.Status != cronRunPending || pendingGot.TriggeredBy != "alice@example.com" || pendingGot.CanceledBy != "" {
+		t.Errorf("pending run with stale cancel actor = %+v (%v), want pending with no canceledBy", pendingGot, err)
 	}
 }
 

@@ -54,6 +54,7 @@ var AppSpecIdentityClasses = map[string]SpecIdentityClass{
 	"Command":                     IdentityRelease,
 	"RunAt":                       IdentityOperational,
 	"CancelRun":                   IdentityOperational,
+	"CancelRuns":                  IdentityOperational,
 	"PublishPath":                 IdentityRelease,
 	"Routes":                      IdentityOperational,
 	"Headers":                     IdentityOperational,

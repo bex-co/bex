@@ -735,3 +735,188 @@ func TestManualRunHoldRemaining(t *testing.T) {
 		}
 	}
 }
+
+// w22/m847: Trigger(M1) while S is active followed by Cancel(M1) before any
+// operator reconcile must drain BOTH cancellation intents: S is suspended and
+// foreground-deleted with its requested finish time, M1 is recorded canceled
+// and never created, the schedule pauses while S terminates and resumes once S
+// is gone, and neither run replays after history eviction and subsequent cancels
+// (w4/m114 invariant).
+func TestTriggerWhileActiveThenCancelCancelsBothAndNeverReplays(t *testing.T) {
+	app := cronAppAt(nil, nil)
+	app.Spec.RunAt = "2026-12-07T10:00:00Z"
+	sName := app.Name + "-scheduled-s"
+	m1Name := appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt)
+	const (
+		tTrigger  = "2026-12-07T10:00:00Z"
+		tCancelM1 = "2026-12-07T10:00:00.25Z"
+	)
+	app.Spec.CancelRuns = []appv1alpha1.CronRunCancellation{
+		{Name: sName, RequestedAt: tTrigger, Unmaterialized: false},
+		{Name: m1Name, RequestedAt: tCancelM1, Unmaterialized: true},
+	}
+	app.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: m1Name, RequestedAt: tCancelM1, Unmaterialized: true}
+
+	r, app, template := manualIntentFixtureForApp(t, app)
+	cron := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.CronJobName(app.Name), Namespace: app.Namespace, UID: "cron-uid"}}
+	started := metav1.NewTime(time.Date(2026, time.December, 7, 9, 59, 0, 0, time.UTC))
+	sJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: sName, Namespace: app.Namespace, Labels: map[string]string{labelApp: app.Name},
+			Finalizers:      []string{"test.bex.co/pods-running"},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: cron.Name, UID: cron.UID, Controller: new(true)}},
+		},
+		Status: batchv1.JobStatus{StartTime: &started},
+	}
+	if err := r.Create(t.Context(), cron); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Create(t.Context(), sJob); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass 1: schedule paused while S is foreground-deleted; S suspended + deleting;
+	// M1 never created; both S and M1 recorded Canceled with exact timestamps.
+	reconcileManualIntent(t, r, app, template)
+	assertManualScheduleSuspended(t, r, app, true)
+	assertManualJobAbsent(t, r, app, app.Spec.RunAt)
+	var liveS batchv1.Job
+	if err := r.Get(t.Context(), client.ObjectKeyFromObject(sJob), &liveS); err != nil {
+		t.Fatal(err)
+	}
+	if liveS.Spec.Suspend == nil || !*liveS.Spec.Suspend || liveS.DeletionTimestamp.IsZero() {
+		t.Fatalf("S Job suspend=%v deleting=%v, want suspended and foreground-deleting", liveS.Spec.Suspend, !liveS.DeletionTimestamp.IsZero())
+	}
+	if idx := slicesIndex(app.Status.Runs, sName); idx < 0 || app.Status.Runs[idx].Status != appv1alpha1.CronRunCanceled || app.Status.Runs[idx].FinishedAt != tTrigger {
+		t.Fatalf("S history entry = %+v, want Canceled at %s", app.Status.Runs, tTrigger)
+	}
+	if idx := slicesIndex(app.Status.Runs, m1Name); idx < 0 || app.Status.Runs[idx].Status != appv1alpha1.CronRunCanceled || app.Status.Runs[idx].FinishedAt != tCancelM1 {
+		t.Fatalf("M1 history entry = %+v, want Canceled at %s", app.Status.Runs, tCancelM1)
+	}
+	if app.Status.ManualRunHandledAt != app.Spec.RunAt {
+		t.Fatalf("ManualRunHandledAt = %q, want %q", app.Status.ManualRunHandledAt, app.Spec.RunAt)
+	}
+	if !appv1alpha1.CronRunCancelRecorded(app.Status, app.Spec.CancelRuns[1]) {
+		t.Fatalf("M1 token not recorded in status: %+v", app.Status)
+	}
+
+	// Clear S's finalizer: schedule unpauses, M1 still absent, both remain Canceled.
+	liveS.Finalizers = nil
+	if err := r.Update(t.Context(), &liveS); err != nil {
+		t.Fatal(err)
+	}
+	reconcileManualIntent(t, r, app, template)
+	assertManualScheduleSuspended(t, r, app, false)
+	assertManualJobAbsent(t, r, app, app.Spec.RunAt)
+	if idx := slicesIndex(app.Status.Runs, sName); idx < 0 || app.Status.Runs[idx].Status != appv1alpha1.CronRunCanceled || app.Status.Runs[idx].FinishedAt != tTrigger {
+		t.Fatalf("S after deletion = %+v, want Canceled at %s", app.Status.Runs, tTrigger)
+	}
+	if idx := slicesIndex(app.Status.Runs, m1Name); idx < 0 || app.Status.Runs[idx].Status != appv1alpha1.CronRunCanceled || app.Status.Runs[idx].FinishedAt != tCancelM1 {
+		t.Fatalf("M1 after deletion = %+v, want Canceled at %s", app.Status.Runs, tCancelM1)
+	}
+
+	// Evict both S and M1 with 11 newer completed runs, then overwrite cancel slots
+	// with a later cancel (w4/m114 replay scenario): M1 must never recreate or reappear.
+	for i := range maxCronRuns + 1 {
+		st := metav1.NewTime(time.Date(2026, time.December, 7, 11, i, 0, 0, time.UTC))
+		j := &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-later-%02d", app.Name, i), Namespace: app.Namespace, Labels: map[string]string{labelApp: app.Name}},
+			Status:     batchv1.JobStatus{StartTime: &st, Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: st}}},
+		}
+		if err := r.Create(t.Context(), j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcileManualIntent(t, r, app, template)
+	laterCancel := appv1alpha1.CronRunCancellation{Name: app.Name + "-later-cancel", RequestedAt: "2026-12-07T12:00:00Z"}
+	app.Spec.CancelRuns = []appv1alpha1.CronRunCancellation{laterCancel}
+	app.Spec.CancelRun = &laterCancel
+	persistManualIntent(t, r, app)
+	reconcileManualIntent(t, r, app, template)
+	assertManualJobAbsent(t, r, app, app.Spec.RunAt)
+	if slicesIndex(app.Status.Runs, m1Name) >= 0 {
+		t.Fatalf("evicted M1 reappeared after later cancel: %+v", app.Status.Runs)
+	}
+}
+
+// w22/m847: Trigger(M1) while S active -> Trigger(M2) -> Cancel(M2) before any
+// reconcile records S, M1, and M2 as Canceled, tracks both unmaterialized tokens
+// in CancelRunsRecorded, and never re-adds either M1 or M2 after history eviction.
+func TestChainedUnmaterializedCancelsRecordAllAndNeverReappearAfterEviction(t *testing.T) {
+	app := cronAppAt(nil, nil)
+	const (
+		t1 = "2026-12-07T10:00:00Z"
+		t2 = "2026-12-07T10:00:01Z"
+		t3 = "2026-12-07T10:00:02Z"
+	)
+	sName := app.Name + "-scheduled-s"
+	m1Name := appv1alpha1.ManualCronRunJobName(app.Name, t1)
+	m2Name := appv1alpha1.ManualCronRunJobName(app.Name, t2)
+	app.Spec.RunAt = t2
+	app.Spec.CancelRuns = []appv1alpha1.CronRunCancellation{
+		{Name: sName, RequestedAt: t1},
+		{Name: m1Name, RequestedAt: t2, Unmaterialized: true},
+		{Name: m2Name, RequestedAt: t3, Unmaterialized: true},
+	}
+	app.Spec.CancelRun = &app.Spec.CancelRuns[2]
+
+	r, app, template := manualIntentFixtureForApp(t, app)
+	sJob := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: sName, Namespace: app.Namespace, Labels: map[string]string{labelApp: app.Name}}}
+	if err := r.Create(t.Context(), sJob); err != nil {
+		t.Fatal(err)
+	}
+	reconcileManualIntent(t, r, app, template)
+	reconcileManualIntent(t, r, app, template)
+
+	assertManualJobAbsent(t, r, app, t1)
+	assertManualJobAbsent(t, r, app, t2)
+	if err := r.Get(t.Context(), client.ObjectKeyFromObject(sJob), &batchv1.Job{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("S Job still present: %v", err)
+	}
+	for _, want := range []struct{ name, at string }{{sName, t1}, {m1Name, t2}, {m2Name, t3}} {
+		idx := slicesIndex(app.Status.Runs, want.name)
+		if idx < 0 || app.Status.Runs[idx].Status != appv1alpha1.CronRunCanceled || app.Status.Runs[idx].FinishedAt != want.at {
+			t.Fatalf("run %s = %+v, want Canceled at %s", want.name, app.Status.Runs, want.at)
+		}
+	}
+	if !appv1alpha1.CronRunCancelRecorded(app.Status, app.Spec.CancelRuns[1]) || !appv1alpha1.CronRunCancelRecorded(app.Status, app.Spec.CancelRuns[2]) {
+		t.Fatalf("CancelRunsRecorded = %v, want both M1 and M2 recorded", app.Status.CancelRunsRecorded)
+	}
+
+	// Evict all three with 11 newer runs while spec.cancelRuns is untouched:
+	// neither M1 nor M2 may be re-added to status.runs.
+	for i := range maxCronRuns + 1 {
+		st := metav1.NewTime(time.Date(2026, time.December, 7, 11, i, 0, 0, time.UTC))
+		j := &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-evict-%02d", app.Name, i), Namespace: app.Namespace, Labels: map[string]string{labelApp: app.Name}},
+			Status:     batchv1.JobStatus{StartTime: &st, Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue, LastTransitionTime: st}}},
+		}
+		if err := r.Create(t.Context(), j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcileManualIntent(t, r, app, template)
+	reconcileManualIntent(t, r, app, template)
+	if slicesIndex(app.Status.Runs, m1Name) >= 0 || slicesIndex(app.Status.Runs, m2Name) >= 0 {
+		t.Fatalf("evicted unmaterialized cancels reappeared: %+v", app.Status.Runs)
+	}
+}
+
+// w22/m847: a stale reconcile must recognize cancellation recorded in
+// fresh.Spec.CancelRuns even when legacy fresh.Spec.CancelRun names another run.
+func TestManualRunSupersededChecksCancelRuns(t *testing.T) {
+	r, stale, template := manualIntentFixture(t)
+	m1Name := appv1alpha1.ManualCronRunJobName(stale.Name, stale.Spec.RunAt)
+	current := stale.DeepCopy()
+	other := appv1alpha1.CronRunCancellation{Name: stale.Name + "-other", RequestedAt: "2026-12-07T10:00:05Z"}
+	current.Spec.CancelRuns = []appv1alpha1.CronRunCancellation{
+		{Name: m1Name, RequestedAt: "2026-12-07T10:00:01Z", Unmaterialized: true},
+		other,
+	}
+	current.Spec.CancelRun = &other
+	persistManualIntent(t, r, current)
+	if _, err := r.ensureManualRun(t.Context(), stale, template); err != nil {
+		t.Fatal(err)
+	}
+	assertManualJobAbsent(t, r, stale, stale.Spec.RunAt)
+}

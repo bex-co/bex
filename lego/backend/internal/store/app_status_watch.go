@@ -226,10 +226,11 @@ func statusFingerprint(s *appv1alpha1.AppStatus) uint64 {
 		PlatformRedeploy   *appv1alpha1.PlatformRedeployStatus
 		ManualRunHandledAt string
 		CancelRunRecorded  string
+		CancelRunsRecorded []string
 	}{
 		s.Phase, conditions, s.BuildRun, s.BuildHold, s.PreDeploy, s.ReleaseStart, s.ReleaseGeneration,
 		s.ActiveRevision, s.RolloutFailure, s.ReleaseRollout, s.CloneLines, s.InstanceExits, s.Runs, s.Autoscaling, s.PlatformRedeploy,
-		s.ManualRunHandledAt, s.CancelRunRecorded,
+		s.ManualRunHandledAt, s.CancelRunRecorded, s.CancelRunsRecorded,
 	})
 	if err != nil {
 		// Every field above is plain data, so this cannot happen. If it ever

@@ -839,9 +839,19 @@ type AppSpec struct {
 	// resolves the public run id to the backing Job name and records intent here;
 	// the operator owns the mechanism (foreground Job deletion) and writes the
 	// terminal Canceled entry to status.runs. Nil means no cancellation has been
-	// requested. Ignored for non-cron types.
+	// requested. Ignored for non-cron types. Kept alongside CancelRuns for
+	// backwards compatibility during rolling upgrades; readers union both.
 	// +optional
 	CancelRun *CronRunCancellation `json:"cancelRun,omitempty"`
+
+	// CancelRuns requests cancellation of one or more in-flight or unmaterialized
+	// cron_job runs (w22/m847). Bounded to MaxCronRunCancellations entries so
+	// rapid trigger-then-cancel or suspend sequences preserve prior unacknowledged
+	// cancellation intents instead of clobbering the single CancelRun slot.
+	// Ignored for non-cron types.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	CancelRuns []CronRunCancellation `json:"cancelRuns,omitempty"`
 
 	// PublishPath is the built output directory a static_site serves as its
 	// document root (Render's "Publish Directory", e.g. "dist", "build",
@@ -2753,9 +2763,18 @@ type AppStatus struct {
 
 	// CancelRunRecorded is the spec.cancelRun (name@requestedAt) whose
 	// Unmaterialized run the operator has recorded Canceled in Runs, so a
-	// record evicted from bounded history is never added back (w4/m300).
+	// record evicted from bounded history is never added back (w4/m300). Kept
+	// alongside CancelRunsRecorded for rolling compatibility.
 	// +optional
 	CancelRunRecorded string `json:"cancelRunRecorded,omitempty"`
+
+	// CancelRunsRecorded lists each spec.cancelRun / spec.cancelRuns token
+	// (name@requestedAt) whose Unmaterialized run the operator has recorded
+	// Canceled in Runs, so entries evicted from bounded history are never added
+	// back (w22/m847). Pruned to active tokens still present in spec.
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	CancelRunsRecorded []string `json:"cancelRunsRecorded,omitempty"`
 
 	// URL is the canonical serving URL (first effective host).
 	// +optional

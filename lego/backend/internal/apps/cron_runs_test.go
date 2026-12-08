@@ -1074,3 +1074,261 @@ func TestCronRunsOfSuppressesPhantomPendingRunBeforeFirstRelease(t *testing.T) {
 		t.Fatalf("cronRunsOf(served with unhandled runAt) = %+v, want single Running %s", got, jobName)
 	}
 }
+
+// w22/m847: triggering manual run M1 while run S is active and then canceling
+// M1 before any operator reconcile must preserve BOTH cancellation intents in
+// spec.cancelRuns, project both S and M1 as canceled across REST/GraphQL/MCP,
+// and clear pendingCronRun once M1 is canceled.
+func TestTriggerThenCancelPreservesPreemptedRunAcrossSurfaces(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	svc, cl := newService(nil, cronWithRuns("nightly"))
+	svc.Clock = func() time.Time { return now }
+
+	sID := ids.Derive(ids.CronRun, "nightly-run-live")
+	tTrigger := now.Format(time.RFC3339Nano)
+	m1, replaced, err := svc.TriggerCronRun(ctx, "nightly", true)
+	if err != nil {
+		t.Fatalf("TriggerCronRun(M1): %v", err)
+	}
+	if replaced == nil || replaced.ID != sID {
+		t.Fatalf("replaced = %+v, want %s", replaced, sID)
+	}
+
+	// Cancel M1 before any operator reconcile (100ms later).
+	now = now.Add(100 * time.Millisecond)
+	tCancelM1 := now.Format(time.RFC3339Nano)
+	canceledM1, err := svc.CancelCronRun(ctx, "nightly", m1.ID)
+	if err != nil {
+		t.Fatalf("CancelCronRun(M1): %v", err)
+	}
+	if canceledM1.Status != cronRunCanceled || canceledM1.FinishedAt != tCancelM1 {
+		t.Fatalf("canceledM1 = %+v, want canceled at %s", canceledM1, tCancelM1)
+	}
+
+	// Both S (materialized) and M1 (unmaterialized) remain in spec.cancelRuns,
+	// while legacy spec.cancelRun holds the newest intent (M1).
+	app := getApp(t, cl, "nightly")
+	wantCancels := []appv1alpha1.CronRunCancellation{
+		{Name: "nightly-run-live", RequestedAt: tTrigger, Unmaterialized: false},
+		{Name: m1.Name, RequestedAt: tCancelM1, Unmaterialized: true},
+	}
+	if len(app.Spec.CancelRuns) != len(wantCancels) || app.Spec.CancelRuns[0] != wantCancels[0] || app.Spec.CancelRuns[1] != wantCancels[1] {
+		t.Fatalf("spec.cancelRuns = %+v, want %+v", app.Spec.CancelRuns, wantCancels)
+	}
+	if app.Spec.CancelRun == nil || *app.Spec.CancelRun != wantCancels[1] {
+		t.Fatalf("legacy spec.cancelRun = %+v, want %+v", app.Spec.CancelRun, wantCancels[1])
+	}
+
+	// pendingCronRun is false once both S and M1 are canceled.
+	if active, ok := pendingCronRun(app, now); ok {
+		t.Fatalf("pendingCronRun = %+v, want none after M1 canceled", active)
+	}
+	if _, err := svc.CancelCurrentCronRun(ctx, "nightly"); !errors.Is(err, core.ErrConflict) {
+		t.Fatalf("CancelCurrentCronRun after M1 canceled = %v, want conflict", err)
+	}
+
+	// REST, GraphQL, and MCP all read both S and M1 as canceled with exact finish times.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	handler := validated(t, mux)
+	for _, tc := range []struct {
+		id, wantFinished string
+	}{
+		{sID, tTrigger},
+		{m1.ID, tCancelM1},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/cron-jobs/nightly/runs/"+tc.id, nil))
+		var got renderCronJobRun
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+			t.Fatalf("REST GET %s = %d %s", tc.id, rec.Code, rec.Body.String())
+		}
+		if got.Status != cronRunCanceled || got.FinishedAt != tc.wantFinished {
+			t.Errorf("REST GET %s = %+v, want canceled at %s", tc.id, got, tc.wantFinished)
+		}
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/cron-jobs/nightly/runs", nil))
+	var restList []cronJobRunWithCursor
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &restList) != nil || len(restList) < 2 {
+		t.Fatalf("REST list = %d %s", rec.Code, rec.Body.String())
+	}
+	if restList[0].CronJobRun.ID != m1.ID || restList[0].CronJobRun.Status != cronRunCanceled ||
+		restList[1].CronJobRun.ID != sID || restList[1].CronJobRun.Status != cronRunCanceled {
+		t.Errorf("REST list head = %+v, want [M1 canceled, S canceled]", restList[:2])
+	}
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{
+		cronJobRuns(serviceId:"nightly") { id status finishedAt }
+		service(id:"nightly") { runs { id status finishedAt } }
+		s: cronJobRun(serviceId:"nightly", runId:"` + sID + `") { id status finishedAt }
+		m1: cronJobRun(serviceId:"nightly", runId:"` + m1.ID + `") { id status finishedAt }
+	}`})
+	if len(res.Errors) > 0 {
+		t.Fatalf("graphql errors: %v", res.Errors)
+	}
+	data := res.Data.(map[string]any)
+	if g := data["s"].(map[string]any); g["status"] != cronRunCanceled || g["finishedAt"] != tTrigger {
+		t.Errorf("graphql s = %v, want canceled at %s", g, tTrigger)
+	}
+	if g := data["m1"].(map[string]any); g["status"] != cronRunCanceled || g["finishedAt"] != tCancelM1 {
+		t.Errorf("graphql m1 = %v, want canceled at %s", g, tCancelM1)
+	}
+	gqlRuns := data["cronJobRuns"].([]any)
+	if gqlRuns[0].(map[string]any)["id"] != m1.ID || gqlRuns[0].(map[string]any)["status"] != cronRunCanceled ||
+		gqlRuns[1].(map[string]any)["id"] != sID || gqlRuns[1].(map[string]any)["status"] != cronRunCanceled {
+		t.Errorf("graphql cronJobRuns head = %v, want [M1 canceled, S canceled]", gqlRuns[:2])
+	}
+	svcRuns := data["service"].(map[string]any)["runs"].([]any)
+	if svcRuns[0].(map[string]any)["id"] != m1.ID || svcRuns[0].(map[string]any)["status"] != cronRunCanceled ||
+		svcRuns[1].(map[string]any)["id"] != sID || svcRuns[1].(map[string]any)["status"] != cronRunCanceled {
+		t.Errorf("graphql service.runs head = %v, want [M1 canceled, S canceled]", svcRuns[:2])
+	}
+
+	call, cleanup := appsMCPClient(t, svc)
+	defer cleanup()
+	mcpS := call("get_cron_job_run", map[string]any{"serviceId": "nightly", "runId": sID})
+	mcpM1 := call("get_cron_job_run", map[string]any{"serviceId": "nightly", "runId": m1.ID})
+	if mcpS["status"] != cronRunCanceled || mcpS["finishedAt"] != tTrigger {
+		t.Errorf("MCP get S = %v, want canceled at %s", mcpS, tTrigger)
+	}
+	if mcpM1["status"] != cronRunCanceled || mcpM1["finishedAt"] != tCancelM1 {
+		t.Errorf("MCP get M1 = %v, want canceled at %s", mcpM1, tCancelM1)
+	}
+	mcpList := call("list_cron_job_runs", map[string]any{"serviceId": "nightly"})
+	mcpRuns := mcpList["cronJobRuns"].([]any)
+	if mcpRuns[0].(map[string]any)["id"] != m1.ID || mcpRuns[0].(map[string]any)["status"] != cronRunCanceled ||
+		mcpRuns[1].(map[string]any)["id"] != sID || mcpRuns[1].(map[string]any)["status"] != cronRunCanceled {
+		t.Errorf("MCP list head = %v, want [M1 canceled, S canceled]", mcpRuns[:2])
+	}
+}
+
+func TestRapidChainedTriggersSuspendLegacyAndPruningBounds(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("Trigger(M1) -> Trigger(M2) -> Cancel(M2) preserves S, M1, and M2", func(t *testing.T) {
+		now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+		svc, cl := newService(nil, cronWithRuns("nightly"))
+		svc.Clock = func() time.Time { return now }
+
+		m1, _, err := svc.TriggerCronRun(ctx, "nightly", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(200 * time.Millisecond)
+		m2, replaced2, err := svc.TriggerCronRun(ctx, "nightly", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if replaced2 == nil || replaced2.ID != m1.ID {
+			t.Fatalf("second trigger replaced %+v, want M1 (%s)", replaced2, m1.ID)
+		}
+		now = now.Add(200 * time.Millisecond)
+		if _, err := svc.CancelCurrentCronRun(ctx, "nightly"); err != nil {
+			t.Fatal(err)
+		}
+		app := getApp(t, cl, "nightly")
+		if len(app.Spec.CancelRuns) != 3 ||
+			app.Spec.CancelRuns[0].Name != "nightly-run-live" ||
+			app.Spec.CancelRuns[1].Name != m1.Name ||
+			app.Spec.CancelRuns[2].Name != m2.Name {
+			t.Fatalf("spec.cancelRuns = %+v, want [S, M1, M2]", app.Spec.CancelRuns)
+		}
+		list, err := svc.ListCronRuns(ctx, "nightly", "", 10)
+		if err != nil || len(list) < 3 {
+			t.Fatalf("list = %+v (%v)", list, err)
+		}
+		if list[0].ID != m2.ID || list[0].Status != cronRunCanceled ||
+			list[1].ID != m1.ID || list[1].Status != cronRunCanceled ||
+			list[2].Name != "nightly-run-live" || list[2].Status != cronRunCanceled {
+			t.Fatalf("list head = %+v, want [M2, M1, S] all canceled", list[:3])
+		}
+		if active, ok := pendingCronRun(app, now); ok {
+			t.Fatalf("pendingCronRun = %+v, want false", active)
+		}
+	})
+
+	t.Run("Suspend after Trigger(M1) preserves prior cancellation of S", func(t *testing.T) {
+		now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+		svc, cl := newService(nil, cronWithRuns("nightly"))
+		svc.Clock = func() time.Time { return now }
+
+		m1, _, err := svc.TriggerCronRun(ctx, "nightly", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(200 * time.Millisecond)
+		if _, err := svc.Suspend(ctx, "nightly"); err != nil {
+			t.Fatal(err)
+		}
+		app := getApp(t, cl, "nightly")
+		if !app.Spec.Suspended || len(app.Spec.CancelRuns) != 2 ||
+			app.Spec.CancelRuns[0].Name != "nightly-run-live" ||
+			app.Spec.CancelRuns[1].Name != m1.Name {
+			t.Fatalf("after suspend: suspended=%v cancelRuns=%+v, want [S, M1]", app.Spec.Suspended, app.Spec.CancelRuns)
+		}
+	})
+
+	t.Run("Legacy CancelRun-only CR is preserved when a new cancel merges", func(t *testing.T) {
+		now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+		app := cronWithRuns("nightly")
+		app.Spec.RunAt = now.Format(time.RFC3339Nano)
+		app.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: "nightly-run-live", RequestedAt: now.Format(time.RFC3339Nano)}
+		svc, cl := newService(nil, app)
+		now = now.Add(200 * time.Millisecond)
+		svc.Clock = func() time.Time { return now }
+
+		if _, err := svc.CancelCurrentCronRun(ctx, "nightly"); err != nil {
+			t.Fatal(err)
+		}
+		got := getApp(t, cl, "nightly")
+		if len(got.Spec.CancelRuns) != 2 || got.Spec.CancelRuns[0].Name != "nightly-run-live" {
+			t.Fatalf("legacy CancelRun lost on merge: cancelRuns=%+v", got.Spec.CancelRuns)
+		}
+	})
+
+	t.Run("Pruning drops settled/stale entries and cap keeps materialized active run", func(t *testing.T) {
+		now := time.Date(2026, 12, 7, 10, 10, 0, 0, time.UTC)
+		app := cronWithRuns("nightly")
+		oldAt := now.Add(-10 * time.Minute).Format(time.RFC3339Nano)
+		recentAt := now.Add(-10 * time.Second).Format(time.RFC3339Nano)
+		app.Status.CancelRunsRecorded = []string{"unmat-recorded@" + recentAt}
+		app.Spec.CancelRuns = []appv1alpha1.CronRunCancellation{
+			{Name: "nightly-run-ok", RequestedAt: recentAt},                       // Succeeded -> prune
+			{Name: "nightly-run-bad", RequestedAt: recentAt},                      // Failed -> prune
+			{Name: "nightly-run-canceled", RequestedAt: oldAt},                    // Canceled & stale -> prune
+			{Name: "evicted-old", RequestedAt: oldAt},                             // Evicted & stale -> prune
+			{Name: "unmat-recorded", RequestedAt: recentAt, Unmaterialized: true}, // Recorded -> prune
+			{Name: "nightly-run-live", RequestedAt: oldAt, Unmaterialized: false}, // Still Running in status -> KEEP
+		}
+		recordPendingCronCancel(app, &appv1alpha1.CronRunCancellation{Name: "fresh-m1", RequestedAt: now.Format(time.RFC3339Nano), Unmaterialized: true}, now)
+		if len(app.Spec.CancelRuns) != 2 || app.Spec.CancelRuns[0].Name != "nightly-run-live" || app.Spec.CancelRuns[1].Name != "fresh-m1" {
+			t.Fatalf("after prune: cancelRuns=%+v, want [nightly-run-live, fresh-m1]", app.Spec.CancelRuns)
+		}
+
+		// Burst > MaxCronRunCancellations unmaterialized cancels: cap holds and
+		// materialized nightly-run-live is never evicted.
+		for i := range appv1alpha1.MaxCronRunCancellations + 5 {
+			now = now.Add(time.Millisecond)
+			recordPendingCronCancel(app, &appv1alpha1.CronRunCancellation{
+				Name:           fmt.Sprintf("burst-%02d", i),
+				RequestedAt:    now.Format(time.RFC3339Nano),
+				Unmaterialized: true,
+			}, now)
+		}
+		if len(app.Spec.CancelRuns) != appv1alpha1.MaxCronRunCancellations {
+			t.Fatalf("len(cancelRuns) = %d, want %d", len(app.Spec.CancelRuns), appv1alpha1.MaxCronRunCancellations)
+		}
+		if app.Spec.CancelRuns[0].Name != "nightly-run-live" {
+			t.Fatalf("materialized active cancellation evicted by burst: cancelRuns[0]=%+v", app.Spec.CancelRuns[0])
+		}
+	})
+}

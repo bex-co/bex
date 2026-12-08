@@ -1,18 +1,18 @@
 # w22 · m847 — Eliminate the single `spec.cancelRun` slot race so canceling a preempting manual run never orphans the active run it promised to cancel
 
-**Worker:** worker22 **Goal:** triggering manual run `M1` while run `S` is active and then immediately canceling `M1` before the operator deletes `S` cleanly cancels both `S` and `M1` rather than clobbering the single `spec.cancelRun` slot and leaving `S` running to completion. **Status:** todo
+**Worker:** worker22 **Goal:** triggering manual run `M1` while run `S` is active and then immediately canceling `M1` before the operator deletes `S` cleanly cancels both `S` and `M1` rather than clobbering the single `spec.cancelRun` slot and leaving `S` running to completion. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Extend the `AppSpec` CRD contract with bounded multi-cancellation intents alongside backwards-compatible `spec.cancelRun` and regenerate CRD manifests | 1h15m | — |
-| [t002](t002.md) | Update backend `TriggerCronRun`, `cancelCronRunFetched`, `suspendCancelsCronRun`, and `cronRunsOf` to preserve unacknowledged pending cancellations without clobbering prior intents | 1h45m | t001 |
-| [t003](t003.md) | Update operator `convergeCronRuntime`, `cancelRequestedCronRun`, and `manualRunSettled` to drain every pending cancellation intent without re-introducing the `w4/m114` replay bug | 2h | t002 |
-| [t004](t004.md) | Render parity | 30m | t003 |
-| [t005](t005.md) | Simplify | 20m | t004 |
-| [t006](t006.md) | Test coverage | 45m | t004, t005 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t001](done/t001.md) | Extend the `AppSpec` CRD contract with bounded multi-cancellation intents alongside backwards-compatible `spec.cancelRun` and regenerate CRD manifests — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Update backend `TriggerCronRun`, `cancelCronRunFetched`, `suspendCancelsCronRun`, and `cronRunsOf` to preserve unacknowledged pending cancellations without clobbering prior intents — **DONE** | 1h45m | t001 |
+| [t003](done/t003.md) | Update operator `convergeCronRuntime`, `cancelRequestedCronRun`, and `manualRunSettled` to drain every pending cancellation intent without re-introducing the `w4/m114` replay bug — **DONE** | 2h | t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 45m | t004, t005 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, ~6h45m**.
 

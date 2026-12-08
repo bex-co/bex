@@ -171,6 +171,45 @@ func TestRenderMCPCancelCronJobRunCancelsTheRunInProgress(t *testing.T) {
 		}
 	})
 
+	t.Run("rapid run_cron_job(cancelActiveRun) then cancel_cron_job_run preserves both cancellations", func(t *testing.T) {
+		svc, cl := cronMCPService(cronWithRuns("nightly"))
+		now := cronMCPNow
+		svc.Clock = func() time.Time { return now }
+
+		res1 := callMCPTool(t, svc, "run_cron_job", map[string]any{"serviceId": "nightly", "cancelActiveRun": true})
+		rendertest.AssertRenderMCPResult(t, "run_cron_job", res1)
+		out1 := decodeMap(t, []byte(mcpResultText(res1)))
+		m1ID := out1["run"].(map[string]any)["id"].(string)
+		if out1["canceledRun"].(map[string]any)["id"] != liveID {
+			t.Fatalf("canceledRun = %v, want %s", out1["canceledRun"], liveID)
+		}
+
+		now = now.Add(200 * time.Millisecond)
+		res2 := callMCPTool(t, svc, "cancel_cron_job_run", map[string]any{"serviceId": "nightly"})
+		rendertest.AssertRenderMCPResult(t, "cancel_cron_job_run", res2)
+		out2 := decodeMap(t, []byte(mcpResultText(res2)))
+		if out2["run"].(map[string]any)["id"] != m1ID || out2["run"].(map[string]any)["status"] != "canceled" {
+			t.Fatalf("cancel_cron_job_run = %v, want M1 (%s) canceled", out2, m1ID)
+		}
+
+		app := getApp(t, cl, "nightly")
+		if len(app.Spec.CancelRuns) != 2 || app.Spec.CancelRuns[0].Name != "nightly-run-live" || app.Spec.CancelRuns[1].Name != appv1alpha1.ManualCronRunJobName("nightly", cronMCPNow.Format(time.RFC3339Nano)) {
+			t.Fatalf("spec.cancelRuns = %+v, want [S, M1]", app.Spec.CancelRuns)
+		}
+
+		// With both S and M1 canceled, a fresh run_cron_job without cancelActiveRun
+		// succeeds without falsely reporting S as still active.
+		now = now.Add(200 * time.Millisecond)
+		res3 := callMCPTool(t, svc, "run_cron_job", map[string]any{"serviceId": "nightly"})
+		if res3.IsError {
+			t.Fatalf("run_cron_job after M1 canceled unexpectedly failed: %s", mcpResultText(res3))
+		}
+		out3 := decodeMap(t, []byte(mcpResultText(res3)))
+		if _, hasCanceled := out3["canceledRun"]; hasCanceled {
+			t.Fatalf("run_cron_job after M1 canceled reported unexpected canceledRun: %v", out3["canceledRun"])
+		}
+	})
+
 	t.Run("no run in progress is REST's conflict", func(t *testing.T) {
 		svc, cl := cronMCPService(cronApp("nightly"))
 		res := callMCPTool(t, svc, "cancel_cron_job_run", map[string]any{"serviceId": "nightly"})

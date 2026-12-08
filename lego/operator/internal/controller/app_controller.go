@@ -6232,13 +6232,16 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 	// Read cancellation state without deleting anything: the recurring schedule
 	// must be paused before foreground deletion releases its active execution.
 	cancelPending := false
-	if app.Spec.CancelRun != nil && app.Spec.CancelRun.Name != "" {
+	for _, c := range appv1alpha1.PendingCronRunCancellations(app.Spec) {
 		job := &batchv1.Job{}
-		err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: app.Spec.CancelRun.Name}, job)
+		err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: c.Name}, job)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, &stepFailure{reason: "CronRunCancelFailed", err: err}
 		}
-		cancelPending = err == nil
+		if err == nil {
+			cancelPending = true
+			break
+		}
 	}
 	manualRunActive, err := r.manualCronRunActive(ctx, app)
 	if err != nil {
@@ -6341,51 +6344,83 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
 }
 
-// cancelRequestedCronRun converges spec.cancelRun by foreground-deleting the
-// exact backing Job. NotFound is success: a retry after deletion and a run the
-// CronJob controller already removed are both already at the desired state.
-// Status reconciliation below preserves and marks the run Canceled even after
-// the Job object has disappeared. The bool reports that deletion is still in
-// progress, which keeps a manual replacement from starting until the old run's
-// pods are gone.
+// cancelRequestedCronRun converges every pending cancellation intent across
+// spec.cancelRuns and legacy spec.cancelRun by recording unmaterialized cancels
+// and foreground-deleting each exact backing Job (w22/m847). NotFound is
+// success: a retry after deletion and a run the CronJob controller already
+// removed are both already at the desired state. Status reconciliation below
+// preserves and marks each run Canceled even after its Job object disappears.
+// The bool reports that at least one deletion is still in progress, which keeps
+// a manual replacement and the recurring schedule paused until old pods end.
 func (r *AppReconciler) cancelRequestedCronRun(ctx context.Context, app *appv1alpha1.App) (bool, error) {
-	if app.Spec.CancelRun == nil || app.Spec.CancelRun.Name == "" {
+	cancels := appv1alpha1.PendingCronRunCancellations(app.Spec)
+	if len(cancels) == 0 {
 		return false, nil
 	}
-	// Record before acknowledging: a reader must never find the run neither
-	// pending nor canceled (w4/m300).
-	if err := r.recordUnmaterializedCancel(ctx, app); err != nil {
-		return false, err
-	}
-	if isManualRunJob(app.Name, app.Spec.RunAt, app.Spec.CancelRun.Name) {
-		if err := r.acknowledgeManualRun(ctx, app); err != nil {
+	pending := false
+	for _, cancel := range cancels {
+		// Record before acknowledging: a reader must never find the run neither
+		// pending nor canceled (w4/m300).
+		if err := r.recordUnmaterializedCancel(ctx, app, cancel); err != nil {
+			return false, err
+		}
+		if isManualRunJob(app.Name, app.Spec.RunAt, cancel.Name) {
+			if err := r.acknowledgeManualRun(ctx, app); err != nil {
+				return false, err
+			}
+		}
+		job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: cancel.Name, Namespace: app.Namespace}}
+		if err := r.buildPlaneClient().Get(ctx, client.ObjectKeyFromObject(job), job); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return false, err
+		}
+		pending = true
+		// Persist the cancellation before deleting its only backing object so a
+		// crash or immediate GC after deletion never loses the run's outcome.
+		if err := r.recordCanceledCronJob(ctx, app, job, cancel.RequestedAt); err != nil {
+			return false, err
+		}
+		if !job.DeletionTimestamp.IsZero() {
+			continue
+		}
+		// Suspend first: a suspended Job creates no Pod, so a run canceled before
+		// its Job made one never starts a container (w4/m300 t010). Foreground
+		// deletion alone leaves the Job controller free to create it meanwhile.
+		if job.Spec.Suspend == nil || !*job.Spec.Suspend {
+			before := job.DeepCopy()
+			job.Spec.Suspend = new(true)
+			if err := r.buildPlaneClient().Patch(ctx, job, client.MergeFrom(before)); err != nil && !apierrors.IsNotFound(err) {
+				return false, err
+			}
+		}
+		if err := r.buildPlaneClient().Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil && !apierrors.IsNotFound(err) {
 			return false, err
 		}
 	}
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: app.Spec.CancelRun.Name, Namespace: app.Namespace}}
-	if err := r.buildPlaneClient().Get(ctx, client.ObjectKeyFromObject(job), job); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
+	return pending, nil
+}
+
+// recordCanceledCronJob persists a Canceled status.runs entry for job before
+// its backing Job is deleted. No-op once the run is already recorded Canceled,
+// preserving its original FinishedAt timestamp across polling passes (w5/121).
+func (r *AppReconciler) recordCanceledCronJob(ctx context.Context, app *appv1alpha1.App, job *batchv1.Job, finishedAt string) error {
+	if idx := slices.IndexFunc(app.Status.Runs, func(existing appv1alpha1.CronRun) bool { return existing.Name == job.Name }); idx >= 0 && app.Status.Runs[idx].Status == appv1alpha1.CronRunCanceled {
+		return nil
+	}
+	run := toCronRun(job)
+	run.Status = appv1alpha1.CronRunCanceled
+	run.FinishedAt = finishedAt
+	run.OrderedAt = jobStartKey(job).UTC().Format(time.RFC3339)
+	dropStartAfterCancel(&run)
+	return r.patchAppStatus(ctx, app, func(status *appv1alpha1.AppStatus) {
+		if idx := slices.IndexFunc(status.Runs, func(existing appv1alpha1.CronRun) bool { return existing.Name == run.Name }); idx < 0 {
+			status.Runs = append(status.Runs, run)
+		} else {
+			status.Runs[idx] = run
 		}
-		return false, err
-	}
-	if !job.DeletionTimestamp.IsZero() {
-		return true, nil
-	}
-	// Suspend first: a suspended Job creates no Pod, so a run canceled before
-	// its Job made one never starts a container (w4/m300 t010). Foreground
-	// deletion alone leaves the Job controller free to create it meanwhile.
-	if job.Spec.Suspend == nil || !*job.Spec.Suspend {
-		before := job.DeepCopy()
-		job.Spec.Suspend = new(true)
-		if err := r.buildPlaneClient().Patch(ctx, job, client.MergeFrom(before)); err != nil && !apierrors.IsNotFound(err) {
-			return false, err
-		}
-	}
-	if err := r.buildPlaneClient().Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil && !apierrors.IsNotFound(err) {
-		return false, err
-	}
-	return true, nil
+	})
 }
 
 // cancelHeldManualRun records canceled, and handled, a manual run a
@@ -6407,21 +6442,26 @@ func (r *AppReconciler) cancelHeldManualRun(ctx context.Context, app *appv1alpha
 }
 
 // recordUnmaterializedCancel records, once, the Canceled outcome of a manual
-// run canceled or replaced before its Job existed (w4/m300). Render's single-
-// run guarantee cancels the active run before its replacement; a run that
-// never got a Job still has to read canceled rather than vanish. The run is
-// recorded only for a cancellation the backend marked Unmaterialized, only
-// while no Job and no history entry carries it, and only once per
-// cancellation (status.cancelRunRecorded), so an entry later evicted from the
-// bounded history is never added back.
-func (r *AppReconciler) recordUnmaterializedCancel(ctx context.Context, app *appv1alpha1.App) error {
-	cancel := app.Spec.CancelRun
-	token := cancel.Name + "@" + cancel.RequestedAt
-	if !cancel.Unmaterialized || app.Status.CancelRunRecorded == token {
+// run canceled or replaced before its Job existed (w4/m300, w22/m847). Render's
+// single-run guarantee cancels the active run before its replacement; a run
+// that never got a Job still has to read canceled rather than vanish. The run
+// is recorded only for a cancellation the backend marked Unmaterialized, only
+// while no Job and no history entry carries it, and only once per cancellation
+// (status.cancelRunsRecorded / legacy status.cancelRunRecorded), so an entry
+// later evicted from the bounded history is never added back.
+func (r *AppReconciler) recordUnmaterializedCancel(ctx context.Context, app *appv1alpha1.App, cancel appv1alpha1.CronRunCancellation) error {
+	if !cancel.Unmaterialized || appv1alpha1.CronRunCancelRecorded(app.Status, cancel) {
 		return nil
 	}
+	token := appv1alpha1.CronRunCancelToken(cancel)
+	markRecorded := func(status *appv1alpha1.AppStatus) {
+		status.CancelRunsRecorded = appv1alpha1.MergeRecordedCronRunCancels(app.Spec, *status, token)
+		if app.Spec.CancelRun != nil && appv1alpha1.CronRunCancelToken(*app.Spec.CancelRun) == token {
+			status.CancelRunRecorded = token
+		}
+	}
 	if slices.ContainsFunc(app.Status.Runs, func(run appv1alpha1.CronRun) bool { return run.Name == cancel.Name }) {
-		return r.patchAppStatus(ctx, app, func(status *appv1alpha1.AppStatus) { status.CancelRunRecorded = token })
+		return r.patchAppStatus(ctx, app, markRecorded)
 	}
 	job := &batchv1.Job{}
 	err := r.buildPlaneClient().Get(ctx, client.ObjectKey{Name: cancel.Name, Namespace: app.Namespace}, job)
@@ -6434,7 +6474,7 @@ func (r *AppReconciler) recordUnmaterializedCancel(ctx context.Context, app *app
 	run := appv1alpha1.CronRun{Name: cancel.Name, Status: appv1alpha1.CronRunCanceled, FinishedAt: cancel.RequestedAt, OrderedAt: cancel.RequestedAt}
 	return r.patchAppStatus(ctx, app, func(status *appv1alpha1.AppStatus) {
 		status.Runs = append([]appv1alpha1.CronRun{run}, status.Runs...)
-		status.CancelRunRecorded = token
+		markRecorded(status)
 	})
 }
 
@@ -6485,27 +6525,16 @@ func (r *AppReconciler) preemptCronRuns(ctx context.Context, app *appv1alpha1.Ap
 			continue
 		}
 		pending = true
-		run := toCronRun(job)
-		run.Status = appv1alpha1.CronRunCanceled
-		run.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+		finishedAt := time.Now().UTC().Format(time.RFC3339)
 		// The run the API canceled finished when it recorded the cancel, as
 		// cronRuns reports it: the record kept here is the one events read.
-		if c := app.Spec.CancelRun; c != nil && c.Name == run.Name {
-			run.FinishedAt = c.RequestedAt
+		if c, ok := appv1alpha1.FindPendingCronRunCancellation(app.Spec, job.Name); ok {
+			finishedAt = c.RequestedAt
 		}
 		// Persist the extra cancellation before deleting its only backing object.
 		// A crash or later reconcile error must not erase this run's outcome.
-		recorded := slices.IndexFunc(app.Status.Runs, func(existing appv1alpha1.CronRun) bool { return existing.Name == run.Name })
-		if recorded < 0 || app.Status.Runs[recorded].Status != appv1alpha1.CronRunCanceled {
-			if err := r.patchAppStatus(ctx, app, func(status *appv1alpha1.AppStatus) {
-				if recorded < 0 {
-					status.Runs = append(status.Runs, run)
-				} else {
-					status.Runs[recorded] = run
-				}
-			}); err != nil {
-				return false, err
-			}
+		if err := r.recordCanceledCronJob(ctx, app, job, finishedAt); err != nil {
+			return false, err
 		}
 		if job.DeletionTimestamp.IsZero() {
 			if err := cl.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil && !apierrors.IsNotFound(err) {
@@ -6586,18 +6615,14 @@ func manualRunSettled(app *appv1alpha1.App) bool {
 	if app.Spec.RunAt == "" {
 		return false
 	}
-	if app.Spec.CancelRun != nil && isManualRunJob(app.Name, app.Spec.RunAt, app.Spec.CancelRun.Name) {
+	if manualRunCanceledInSpec(app.Spec, app.Name, app.Spec.RunAt) {
 		return true
 	}
 	for _, run := range app.Status.Runs {
 		if !isManualRunJob(app.Name, app.Spec.RunAt, run.Name) {
 			continue
 		}
-		switch run.Status {
-		case appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunFailed, appv1alpha1.CronRunCanceled:
-			return true
-		}
-		return false
+		return appv1alpha1.CronRunStatusTerminal(run.Status)
 	}
 	return false
 }
@@ -6695,8 +6720,7 @@ func (r *AppReconciler) manualRunSuperseded(ctx context.Context, app *appv1alpha
 	if err := cmp.Or(r.APIReader, client.Reader(r.Client)).Get(ctx, client.ObjectKeyFromObject(app), fresh); err != nil {
 		return false, err
 	}
-	canceled := fresh.Spec.CancelRun != nil && isManualRunJob(app.Name, app.Spec.RunAt, fresh.Spec.CancelRun.Name)
-	return fresh.Spec.RunAt != app.Spec.RunAt || fresh.Spec.Suspended || canceled, nil
+	return fresh.Spec.RunAt != app.Spec.RunAt || fresh.Spec.Suspended || manualRunCanceledInSpec(fresh.Spec, app.Name, app.Spec.RunAt), nil
 }
 
 // cronRuns lists the Jobs backing an App's cron (by labelApp — both the CronJob's
@@ -6707,6 +6731,11 @@ func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron
 		return nil, err
 	}
 	items := jobs.Items
+	pendingCancels := appv1alpha1.PendingCronRunCancellations(app.Spec)
+	cancelsByName := make(map[string]appv1alpha1.CronRunCancellation, len(pendingCancels))
+	for _, c := range pendingCancels {
+		cancelsByName[c.Name] = c
+	}
 	prior := make(map[string]appv1alpha1.CronRun, len(app.Status.Runs))
 	priorIdx := make(map[string]int, len(app.Status.Runs))
 	for idx, run := range app.Status.Runs {
@@ -6736,9 +6765,9 @@ func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron
 				run.FailureReason, run.ExitCode, run.MemoryLimit = old.FailureReason, old.ExitCode, old.MemoryLimit
 			}
 		}
-		if app.Spec.CancelRun != nil && app.Spec.CancelRun.Name == run.Name {
+		if c, ok := cancelsByName[run.Name]; ok {
 			run.Status = appv1alpha1.CronRunCanceled
-			run.FinishedAt = app.Spec.CancelRun.RequestedAt
+			run.FinishedAt = c.RequestedAt
 		}
 		key := jobStartKey(&items[i])
 		run.OrderedAt = key.UTC().Format(time.RFC3339)
@@ -6757,9 +6786,9 @@ func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron
 		if _, ok := jobByName[old.Name]; ok {
 			continue
 		}
-		if app.Spec.CancelRun != nil && app.Spec.CancelRun.Name == old.Name {
+		if c, ok := cancelsByName[old.Name]; ok {
 			old.Status = appv1alpha1.CronRunCanceled
-			old.FinishedAt = app.Spec.CancelRun.RequestedAt
+			old.FinishedAt = c.RequestedAt
 		}
 		switch old.Status {
 		case appv1alpha1.CronRunSucceeded, appv1alpha1.CronRunFailed, appv1alpha1.CronRunCanceled:

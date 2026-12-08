@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/types/k8sname"
@@ -79,4 +80,127 @@ func NewestSuccessfulRunAt(recorded string, runs []CronRun) string {
 		}
 	}
 	return out
+}
+
+// MaxCronRunCancellations bounds AppSpec.CancelRuns so rapid trigger/cancel
+// bursts stay small in etcd while preserving pending cancellations (w22/m847).
+const MaxCronRunCancellations = 16
+
+// CronRunStatusTerminal reports whether status is a terminal CronRun outcome.
+func CronRunStatusTerminal(status string) bool {
+	switch status {
+	case CronRunSucceeded, CronRunFailed, CronRunCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+// CronRunCancelToken is the stable name@requestedAt identity persisted in
+// AppStatus.CancelRunRecorded / CancelRunsRecorded for an unmaterialized
+// cancellation so an evicted history entry is never added back.
+func CronRunCancelToken(c CronRunCancellation) string {
+	return c.Name + "@" + c.RequestedAt
+}
+
+// CronRunCancelRecorded reports whether status has already recorded c's
+// unmaterialized cancellation in either legacy CancelRunRecorded or
+// CancelRunsRecorded.
+func CronRunCancelRecorded(status AppStatus, c CronRunCancellation) bool {
+	if c.Name == "" {
+		return false
+	}
+	token := CronRunCancelToken(c)
+	return status.CancelRunRecorded == token || slices.Contains(status.CancelRunsRecorded, token)
+}
+
+// PendingCronRunCancellations returns the deduplicated union of spec.CancelRuns
+// and legacy spec.CancelRun, skipping entries with an empty Name and preserving
+// oldest-to-newest order. When both fields name the same run, the newer
+// RequestedAt wins (ties or unparseable timestamps keep the later entry).
+func PendingCronRunCancellations(spec AppSpec) []CronRunCancellation {
+	if len(spec.CancelRuns) == 0 {
+		if spec.CancelRun == nil || spec.CancelRun.Name == "" {
+			return nil
+		}
+		return []CronRunCancellation{*spec.CancelRun}
+	}
+	out := make([]CronRunCancellation, 0, len(spec.CancelRuns)+1)
+	idxByName := make(map[string]int, len(spec.CancelRuns)+1)
+	merge := func(c CronRunCancellation) {
+		if c.Name == "" {
+			return
+		}
+		if idx, ok := idxByName[c.Name]; ok {
+			if cronCancelSupersedes(out[idx], c) {
+				out[idx] = c
+			}
+			return
+		}
+		idxByName[c.Name] = len(out)
+		out = append(out, c)
+	}
+	for _, c := range spec.CancelRuns {
+		merge(c)
+	}
+	if spec.CancelRun != nil {
+		merge(*spec.CancelRun)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// FindPendingCronRunCancellation looks up one run's pending cancellation across
+// spec.CancelRuns and legacy spec.CancelRun.
+func FindPendingCronRunCancellation(spec AppSpec, name string) (CronRunCancellation, bool) {
+	if name == "" {
+		return CronRunCancellation{}, false
+	}
+	for _, c := range PendingCronRunCancellations(spec) {
+		if c.Name == name {
+			return c, true
+		}
+	}
+	return CronRunCancellation{}, false
+}
+
+// MergeRecordedCronRunCancels returns the bounded CancelRunsRecorded slice
+// containing token plus any previously recorded tokens (from CancelRunsRecorded
+// or legacy CancelRunRecorded) that still match a pending cancellation in spec.
+func MergeRecordedCronRunCancels(spec AppSpec, status AppStatus, token string) []string {
+	active := PendingCronRunCancellations(spec)
+	activeTokens := make(map[string]struct{}, len(active))
+	for _, c := range active {
+		activeTokens[CronRunCancelToken(c)] = struct{}{}
+	}
+	out := make([]string, 0, len(status.CancelRunsRecorded)+2)
+	add := func(t string) {
+		if t == "" || slices.Contains(out, t) {
+			return
+		}
+		out = append(out, t)
+	}
+	for _, existing := range status.CancelRunsRecorded {
+		if _, ok := activeTokens[existing]; ok {
+			add(existing)
+		}
+	}
+	if status.CancelRunRecorded != "" {
+		if _, ok := activeTokens[status.CancelRunRecorded]; ok {
+			add(status.CancelRunRecorded)
+		}
+	}
+	add(token)
+	return out
+}
+
+func cronCancelSupersedes(existing, candidate CronRunCancellation) bool {
+	et, err1 := time.Parse(time.RFC3339Nano, existing.RequestedAt)
+	ct, err2 := time.Parse(time.RFC3339Nano, candidate.RequestedAt)
+	if err1 == nil && err2 == nil {
+		return !ct.Before(et)
+	}
+	return true
 }

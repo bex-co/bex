@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,6 +32,17 @@ const annotationManualRunAt = "app.bex.co/manual-run-at"
 
 func manualRunHandled(app *appv1alpha1.App) bool {
 	return app.Spec.RunAt != "" && app.Status.ManualRunHandledAt == app.Spec.RunAt
+}
+
+// manualRunCanceledInSpec reports whether any pending cancellation intent in
+// spec targets the manual run for (appName, runAt).
+func manualRunCanceledInSpec(spec appv1alpha1.AppSpec, appName, runAt string) bool {
+	if runAt == "" {
+		return false
+	}
+	return slices.ContainsFunc(appv1alpha1.PendingCronRunCancellations(spec), func(c appv1alpha1.CronRunCancellation) bool {
+		return isManualRunJob(appName, runAt, c.Name)
+	})
 }
 
 // acknowledgeManualRun retains one token independently of bounded run history.
@@ -55,7 +67,7 @@ func (r *AppReconciler) adoptManualRun(ctx context.Context, app *appv1alpha1.App
 		return nil
 	}
 	name := appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt)
-	if app.Spec.CancelRun != nil && isManualRunJob(app.Name, app.Spec.RunAt, app.Spec.CancelRun.Name) {
+	if manualRunCanceledInSpec(app.Spec, app.Name, app.Spec.RunAt) {
 		return r.acknowledgeManualRun(ctx, app)
 	}
 	for _, run := range app.Status.Runs {
