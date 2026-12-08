@@ -56,3 +56,40 @@ func TestReservedHeaderRulesCannotBreakResponses(t *testing.T) {
 		t.Fatal("an ordinary rule next to the reserved ones was dropped")
 	}
 }
+
+func TestCrossTenantSetCookieRulesAreNotEmitted(t *testing.T) {
+	headers := []appv1alpha1.StaticHeader{
+		{Path: "/*", Name: "Set-Cookie", Value: "a=1; Path=/"},
+		{Path: "/*", Name: "Set-Cookie", Value: "bad1=1; Domain=onbex.co"},
+		{Path: "/*", Name: "Set-Cookie", Value: "bad2=1; Domain = onbex.co"},
+		{Path: "/*", Name: "set-cookie", Value: "bad3=1; Domain\t= onbex.co"},
+		{Path: "/*", Name: "X-Kept", Value: "yes"},
+	}
+	h, _ := newTestHandler(t, Site{Headers: headers}, map[string]Object{
+		key("index.html"): {Body: []byte("ok"), ContentType: "text/html"},
+	})
+
+	// Normal response path (applyHeaders): host-only Set-Cookie survives, Domain cookies are skipped.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "https://"+testHost+"/", nil)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Values("Set-Cookie"); len(got) != 1 || got[0] != "a=1; Path=/" {
+		t.Errorf("normal response Set-Cookie = %q, want only host-only [a=1; Path=/]", got)
+	}
+	if rec.Header().Get("X-Kept") != "yes" {
+		t.Errorf("X-Kept = %q, want yes", rec.Header().Get("X-Kept"))
+	}
+
+	// Error response path (applyErrorHeaders): Domain cookies are also skipped.
+	errHdr := make(http.Header)
+	applyErrorHeaders(errHdr, headers, "/missing")
+	if got := errHdr.Values("Set-Cookie"); len(got) != 1 || got[0] != "a=1; Path=/" {
+		t.Errorf("error response Set-Cookie = %q, want only host-only [a=1; Path=/]", got)
+	}
+	if errHdr.Get("X-Kept") != "yes" {
+		t.Errorf("error response X-Kept = %q, want yes", errHdr.Get("X-Kept"))
+	}
+}

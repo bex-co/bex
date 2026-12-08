@@ -139,17 +139,35 @@ describe("static-site rule validation", () => {
     );
   });
 
-  it("marks Set-Cookie with a Domain, and accepts one without", () => {
-    expect(
-      headerErrors({
-        path: "/*",
-        name: "Set-Cookie",
-        value: "a=b; Domain=onbex.co",
-      }),
-    ).toEqual({ value: "services.staticRuleCookieDomain" });
-    expect(
-      headerErrors({ path: "/*", name: "Set-Cookie", value: "a=b; Path=/" }),
-    ).toEqual({});
+  it("marks Set-Cookie with a Domain (including whitespace before =), and accepts host-only cookies", () => {
+    for (const value of [
+      "a=b; Domain=onbex.co",
+      "qa=1; Domain = onbex.co",
+      "qa=1; Domain\t=onbex.co",
+      "qa=1; Domain\t= onbex.co",
+      "qa=1; domain = .onbex.co",
+      "qa=1; Path=/; Domain = onbex.co",
+    ]) {
+      expect(
+        headerErrors({
+          path: "/*",
+          name: "Set-Cookie",
+          value,
+        }),
+      ).toEqual({ value: "services.staticRuleCookieDomain" });
+    }
+    for (const value of [
+      "a=b; Path=/",
+      "a=1; Path=/; HttpOnly; SameSite=Lax",
+      "domain=1; Path=/",
+      "domain = 1",
+      "a=1; Path=/domain=onbex.co",
+      "a=1; X-Domain = onbex.co",
+    ]) {
+      expect(
+        headerErrors({ path: "/*", name: "Set-Cookie", value }),
+      ).toEqual({});
+    }
   });
 
   it("marks over-long path, name and value", () => {

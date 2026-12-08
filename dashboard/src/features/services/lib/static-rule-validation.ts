@@ -207,7 +207,10 @@ function setCookieHasDomain(value: string): boolean {
   return value
     .split(";")
     .slice(1)
-    .some((attr) => attr.trim().toLowerCase().startsWith("domain="));
+    .some((attr) => {
+      const eq = attr.indexOf("=");
+      return eq !== -1 && attr.slice(0, eq).trim().toLowerCase() === "domain";
+    });
 }
 
 export function headerErrors(

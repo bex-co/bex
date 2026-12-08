@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -463,5 +464,109 @@ func TestParseMaintenanceURIRejectsInvalidPorts(t *testing.T) {
 		if _, err := parseMaintenanceURI(raw); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("parseMaintenanceURI(%q) = %v, want ErrBadRequest", raw, err)
 		}
+	}
+}
+
+func TestValidateHeadersSetCookieDomainWhitespace(t *testing.T) {
+	rejected := []string{
+		"qa=1; Domain=onbex.co",
+		"qa=1; Domain = onbex.co",
+		"qa=1; Domain\t=onbex.co",
+		"qa=1; Domain\t= onbex.co",
+		"qa=1; domain = .onbex.co",
+		"qa=1; Path=/; Domain = onbex.co",
+		"qa=1; \t DoMaIn \t = onbex.co",
+	}
+	for _, value := range rejected {
+		err := validateHeaders([]StaticHeaderView{{Path: "/*", Name: "Set-Cookie", Value: value}})
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "Domain") {
+			t.Errorf("Set-Cookie %q => %v, want ErrBadRequest mentioning Domain", value, err)
+		}
+	}
+	accepted := []string{
+		"a=1; Path=/; HttpOnly; SameSite=Lax",
+		"domain=1; Path=/",
+		"domain = 1",
+		"a=1; Path=/domain=onbex.co",
+		"a=1; X-Domain = onbex.co",
+	}
+	for _, value := range accepted {
+		if err := validateHeaders([]StaticHeaderView{{Path: "/*", Name: "Set-Cookie", Value: value}}); err != nil {
+			t.Errorf("host-only Set-Cookie %q must pass, got %v", value, err)
+		}
+	}
+}
+
+func TestSetCookieDomainWhitespaceRejectedAcrossSurfaces(t *testing.T) {
+	vectors := []string{
+		"qa=1; Domain = onbex.co",
+		"qa=1; Domain\t= onbex.co",
+	}
+	for _, value := range vectors {
+		t.Run(value, func(t *testing.T) {
+			app := sampleStaticApp("site")
+			svc, cl := newService(nil, app)
+
+			// REST PUT /v1/services/{id}/headers
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			putBody, _ := json.Marshal([]StaticHeaderView{{Path: "/*", Name: "Set-Cookie", Value: value}})
+			rec := httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/v1/services/site/headers", strings.NewReader(string(putBody))))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("REST PUT %q: status=%d body=%s, want 400", value, rec.Code, rec.Body.String())
+			}
+
+			// REST POST /v1/services/{id}/headers
+			postBody, _ := json.Marshal(StaticHeaderView{Path: "/*", Name: "Set-Cookie", Value: value})
+			rec = httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/services/site/headers", strings.NewReader(string(postBody))))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("REST POST %q: status=%d body=%s, want 400", value, rec.Code, rec.Body.String())
+			}
+
+			// GraphQL setStaticHeaders
+			schema := mustSchema(t, svc)
+			result := graphql.Do(graphql.Params{
+				Schema:        schema,
+				Context:       context.Background(),
+				RequestString: `mutation($headers:[StaticHeaderInput]) { setStaticHeaders(id:"site",headers:$headers) { id } }`,
+				VariableValues: map[string]any{
+					"headers": []any{map[string]any{"path": "/*", "name": "Set-Cookie", "value": value}},
+				},
+			})
+			if len(result.Errors) == 0 {
+				t.Errorf("GraphQL setStaticHeaders %q: expected error, got data=%v", value, result.Data)
+			}
+
+			// MCP update_static_headers
+			srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+			svc.RegisterMCP(srv)
+			ctx := context.Background()
+			serverT, clientT := mcp.NewInMemoryTransports()
+			if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+				t.Fatalf("mcp server connect: %v", err)
+			}
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+			if err != nil {
+				t.Fatalf("mcp client connect: %v", err)
+			}
+			defer func() { _ = cs.Close() }()
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+				Name: "update_static_headers",
+				Arguments: map[string]any{
+					"serviceId": "site",
+					"headers":   []map[string]any{{"path": "/*", "name": "Set-Cookie", "value": value}},
+				},
+			})
+			if err == nil && !res.IsError {
+				t.Errorf("MCP update_static_headers %q: expected error, got %+v", value, res.StructuredContent)
+			}
+
+			// Persisted headers must remain untouched.
+			if got := getApp(t, cl, "site").Spec.Headers; len(got) != 1 || got[0].Name != "X-Frame-Options" {
+				t.Errorf("persisted headers mutated by rejected write: %+v", got)
+			}
+		})
 	}
 }

@@ -35,3 +35,28 @@ func ReservedStaticHeader(name string) bool {
 	_, reserved := reservedStaticHeaders[textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(name))]
 	return reserved
 }
+
+// CrossTenantSetCookie reports whether a static-site header rule sets a
+// Set-Cookie carrying a Domain attribute (any value). On shared hosting
+// without PSL private-suffix isolation, any Domain attribute lets the cookie
+// scope to the parent domain and sibling tenants; host-only cookies (no Domain
+// attribute) stay isolated. Per RFC 6265 §5.2, attributes follow the first
+// ';', each splits on its first '=', and leading/trailing whitespace around
+// the attribute name is ignored. The API refuses such rules and the static
+// server skips them on emit.
+func CrossTenantSetCookie(name, value string) bool {
+	if !strings.EqualFold(strings.TrimSpace(name), "Set-Cookie") {
+		return false
+	}
+	_, attrs, hasAttrs := strings.Cut(value, ";")
+	if !hasAttrs {
+		return false
+	}
+	for p := range strings.SplitSeq(attrs, ";") {
+		attrName, _, hasEq := strings.Cut(p, "=")
+		if hasEq && strings.EqualFold(strings.TrimSpace(attrName), "domain") {
+			return true
+		}
+	}
+	return false
+}

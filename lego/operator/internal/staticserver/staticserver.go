@@ -1383,12 +1383,13 @@ func matchHeaderPattern(pattern, reqPath string) bool {
 
 // applyHeaders adds every custom header whose path pattern matches reqPath. Set
 // (not Add) so a repeated header name resolves to the last matching rule. A
-// reserved framing/hop-by-hop name is skipped: the API refuses it, but a rule
-// saved before that check or a hand-applied CR must not abort every response
-// (w4/204).
+// reserved framing/hop-by-hop name or cross-tenant Set-Cookie (Domain
+// attribute) is skipped: the API refuses it, but a rule saved before that
+// check or a hand-applied CR must not abort responses or leak cookies across
+// shared-hosting tenants (w4/204, w34-routine/090).
 func applyHeaders(h http.Header, headers []appv1alpha1.StaticHeader, reqPath string) {
 	for _, rule := range headers {
-		if appv1alpha1.ReservedStaticHeader(rule.Name) || edgeOwnedHeader(rule.Name) {
+		if appv1alpha1.ReservedStaticHeader(rule.Name) || edgeOwnedHeader(rule.Name) || appv1alpha1.CrossTenantSetCookie(rule.Name, rule.Value) {
 			continue
 		}
 		if matchHeaderPattern(rule.Path, reqPath) {
@@ -1407,11 +1408,12 @@ var errorBodyHeaderNames = map[string]struct{}{
 }
 
 // applyErrorHeaders adds matching custom headers for a resolved-site error
-// response, skipping body-identity names. Callers that need a platform
-// Retry-After must set it after this helper (see serveSiteBusy).
+// response, skipping body-identity names and cross-tenant Set-Cookie rules.
+// Callers that need a platform Retry-After must set it after this helper (see
+// serveSiteBusy).
 func applyErrorHeaders(h http.Header, headers []appv1alpha1.StaticHeader, reqPath string) {
 	for _, rule := range headers {
-		if _, blocked := errorBodyHeaderNames[http.CanonicalHeaderKey(rule.Name)]; blocked || edgeOwnedHeader(rule.Name) {
+		if _, blocked := errorBodyHeaderNames[http.CanonicalHeaderKey(rule.Name)]; blocked || edgeOwnedHeader(rule.Name) || appv1alpha1.CrossTenantSetCookie(rule.Name, rule.Value) {
 			continue
 		}
 		if matchHeaderPattern(rule.Path, reqPath) {
