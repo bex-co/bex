@@ -32,6 +32,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/apikeys"
 	"github.com/bex-co/bex/lego/backend/internal/authz"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/members"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
@@ -102,6 +103,16 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 		}
 		seat(ws.ID, m.subject, m.role)
 	}
+	adminOwnID, err := st.OwnerIDForSubject(ctx, admin)
+	if err != nil {
+		t.Fatalf("mint admin owner id: %v", err)
+	}
+	devOwnID, err := st.OwnerIDForSubject(ctx, dev)
+	if err != nil {
+		t.Fatalf("mint dev owner id: %v", err)
+	}
+	adminPubID := ids.UserPublicID(adminOwnID)
+	devPubID := ids.UserPublicID(devOwnID)
 
 	group, err := st.CreateSandboxGroup(ctx, ws.ID, "cred-primary-"+run, store.SandboxGroupRegion, "", 100, 10)
 	if err != nil {
@@ -212,8 +223,8 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &credV1); err != nil {
 		t.Fatal(err)
 	}
-	if credV1.ID != "openai-key" || credV1.Domain != "api.openai.com" || credV1.Version.ID != 1 {
-		t.Fatalf("unexpected v1: %+v", credV1)
+	if credV1.ID != "openai-key" || credV1.Domain != "api.openai.com" || credV1.Version.ID != 1 || credV1.Version.UpdatedBy != adminPubID {
+		t.Fatalf("unexpected v1: %+v (want updatedBy=%q)", credV1, adminPubID)
 	}
 
 	// Verify OpenBao holds v1 secret and Postgres does NOT.
@@ -438,6 +449,13 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 	if mcpRes.IsError || strings.Contains(mcpText(mcpRes), mcpSecret) {
 		t.Fatalf("MCP admin create = error=%v %q", mcpRes.IsError, mcpText(mcpRes))
 	}
+	var mcpCreated sandbox.GroupCredential
+	if err := json.Unmarshal([]byte(mcpText(mcpRes)), &mcpCreated); err != nil {
+		t.Fatalf("unmarshal MCP create: %v (%s)", err, mcpText(mcpRes))
+	}
+	if mcpCreated.Version.UpdatedBy != adminPubID {
+		t.Fatalf("MCP adminCredKey create updatedBy = %q, want %q (not key ID %q)", mcpCreated.Version.UpdatedBy, adminPubID, adminCredKey.Subject)
+	}
 	// MCP devCredKey can update enabled/paths, cannot rotate value; admin rotates then restores v1.
 	mcpRes = mcpCall(t, srv, devCredKey, "update_sandbox_group_credential", map[string]any{
 		"workspaceId":    ws.ID,
@@ -448,6 +466,13 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 	})
 	if mcpRes.IsError {
 		t.Fatalf("MCP devCredKey allowed update = %q", mcpText(mcpRes))
+	}
+	var mcpUpdated sandbox.GroupCredential
+	if err := json.Unmarshal([]byte(mcpText(mcpRes)), &mcpUpdated); err != nil {
+		t.Fatalf("unmarshal MCP update: %v (%s)", err, mcpText(mcpRes))
+	}
+	if mcpUpdated.Version.UpdatedBy != devPubID {
+		t.Fatalf("MCP devCredKey update updatedBy = %q, want %q (not key ID %q)", mcpUpdated.Version.UpdatedBy, devPubID, devCredKey.Subject)
 	}
 	mcpRes = mcpCall(t, srv, devCredKey, "update_sandbox_group_credential", map[string]any{
 		"workspaceId":    ws.ID,
@@ -467,6 +492,13 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 	if mcpRes.IsError || !strings.Contains(mcpText(mcpRes), `"restoredFromVersionId":1`) || strings.Contains(mcpText(mcpRes), mcpSecret) {
 		t.Fatalf("MCP restore = error=%v %q", mcpRes.IsError, mcpText(mcpRes))
 	}
+	var mcpRestored sandbox.GroupCredential
+	if err := json.Unmarshal([]byte(mcpText(mcpRes)), &mcpRestored); err != nil {
+		t.Fatalf("unmarshal MCP restore: %v (%s)", err, mcpText(mcpRes))
+	}
+	if mcpRestored.Version.UpdatedBy != adminPubID {
+		t.Fatalf("MCP adminCredKey restore updatedBy = %q, want %q (not key ID %q)", mcpRestored.Version.UpdatedBy, adminPubID, adminCredKey.Subject)
+	}
 	mcpVers := mcpCall(t, srv, historyKey, "list_sandbox_group_credential_versions", map[string]any{
 		"workspaceId":    ws.ID,
 		"sandboxGroupId": group.ID,
@@ -474,6 +506,44 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 	})
 	if mcpVers.IsError || strings.Contains(mcpText(mcpVers), mcpSecret) {
 		t.Fatalf("MCP versions = error=%v %q", mcpVers.IsError, mcpText(mcpVers))
+	}
+	if strings.Contains(mcpText(mcpVers), adminCredKey.Subject) || strings.Contains(mcpText(mcpVers), devCredKey.Subject) {
+		t.Fatalf("MCP versions leaked API key client ID: %s", mcpText(mcpVers))
+	}
+	// Cross-check REST and GraphQL read-back + Postgres stored updated_by for API-key-written versions (w34-routine/094).
+	rec = call(historyKey, http.MethodGet, basePath+"/mcp-cred/versions", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("REST mcp-cred versions = %d %s", rec.Code, rec.Body.String())
+	}
+	var restMCPVers []sandbox.GroupCredentialVersion
+	if err := json.Unmarshal(rec.Body.Bytes(), &restMCPVers); err != nil {
+		t.Fatal(err)
+	}
+	wantMCPVerActors := []string{adminPubID, devPubID, adminPubID} // v3 restore (admin), v2 update (dev), v1 create (admin)
+	if len(restMCPVers) != len(wantMCPVerActors) {
+		t.Fatalf("REST mcp-cred versions len = %d, want %d", len(restMCPVers), len(wantMCPVerActors))
+	}
+	for i, want := range wantMCPVerActors {
+		if restMCPVers[i].UpdatedBy != want {
+			t.Errorf("REST mcp-cred version[%d].updatedBy = %q, want %q", i, restMCPVers[i].UpdatedBy, want)
+		}
+	}
+	gqlMCPVers := graphqlDo(t, srv, historyKey, fmt.Sprintf(`{ sandboxGroupCredentialVersions(sandboxGroupId: %q, id: "mcp-cred", ownerId: %q) { id updatedBy } }`, group.ID, ws.ID))
+	if errs, _ := gqlMCPVers["errors"].([]any); len(errs) != 0 {
+		t.Fatalf("GraphQL mcp-cred versions failed: %v", gqlMCPVers)
+	}
+	if rawGQLVers, _ := json.Marshal(gqlMCPVers); strings.Contains(string(rawGQLVers), adminCredKey.Subject) || strings.Contains(string(rawGQLVers), devCredKey.Subject) {
+		t.Fatalf("GraphQL mcp-cred versions leaked API key client ID: %s", rawGQLVers)
+	}
+	storedMCPVers, err := st.ListSandboxGroupCredentialVersions(ctx, ws.ID, group.ID, "mcp-cred")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStoredActors := []string{admin, dev, admin}
+	for i, want := range wantStoredActors {
+		if storedMCPVers[i].UpdatedBy != want {
+			t.Errorf("Postgres mcp-cred version[%d].updated_by = %q, want creator subject %q", i, storedMCPVers[i].UpdatedBy, want)
+		}
 	}
 	// Clean up both credentials via GraphQL & MCP delete and confirm OpenBao is empty.
 	gqlDel := graphqlDo(t, srv, adminCredKey, fmt.Sprintf(`mutation { deleteSandboxGroupCredential(sandboxGroupId: %q, id: "gql-cred", ownerId: %q) }`, group.ID, ws.ID))

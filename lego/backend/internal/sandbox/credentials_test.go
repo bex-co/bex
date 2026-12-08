@@ -28,6 +28,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -856,5 +859,508 @@ func TestCredentialRESTStatusCodesAndContentionHeaders(t *testing.T) {
 	w = req(http.MethodDelete, "/v1/sandbox-groups/"+groupID+"/credentials/k1", "")
 	if w.Code != http.StatusAccepted || w.Body.Len() != 0 {
 		t.Fatalf("repeat delete = %d %q, want 202 empty", w.Code, w.Body.String())
+	}
+}
+
+type failingAfterKeyCreators struct {
+	creators     map[string]string
+	unattributed map[string]bool
+	failAfter    int // fail once calls > failAfter when failErr != nil
+	calls        int
+	failErr      error
+}
+
+func (f *failingAfterKeyCreators) APIKeyCreator(_ context.Context, clientID string) (string, bool, error) {
+	f.calls++
+	if f.failErr != nil && f.calls > f.failAfter {
+		return "", false, f.failErr
+	}
+	if creator, ok := f.creators[clientID]; ok {
+		return creator, true, nil
+	}
+	if f.unattributed[clientID] {
+		return "", true, nil
+	}
+	return "", false, nil
+}
+
+func TestGroupCredentialsAPIKeyActorAttributionAcrossSurfaces(t *testing.T) {
+	ws := ids.New(ids.Workspace)
+	groupID := ids.New(ids.SandboxGroup)
+
+	const (
+		adminSub   = "11111111-1111-4111-8111-111111111111"
+		devSub     = "22222222-2222-4222-8222-222222222222"
+		adminKeyID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		devKeyID   = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		adminOwnID = "own-cph1rs3idesc73a2b2mg"
+		devOwnID   = "own-cph1rs3idesc73a2b2mh"
+	)
+	adminPubID := ids.UserPublicID(adminOwnID)
+	devPubID := ids.UserPublicID(devOwnID)
+
+	st := newMemCredStore(ws, groupID)
+	kv := newMemCredentialKV()
+	audit := &credAuditSpy{}
+	creators := &failingAfterKeyCreators{
+		creators: map[string]string{
+			adminKeyID: adminSub,
+			devKeyID:   devSub,
+		},
+	}
+	base := &core.Base{
+		Authz: roleAuthzChecker{roles: map[string]string{
+			adminSub:   "admin",
+			devSub:     "developer",
+			adminKeyID: "admin",
+			devKeyID:   "developer",
+		}},
+		Workspace: credWorkspaceResolver{members: map[string][]string{
+			adminSub:   {ws},
+			devSub:     {ws},
+			adminKeyID: {ws},
+			devKeyID:   {ws},
+		}},
+		KeyCreators: creators,
+		Audit:       audit,
+	}
+	svc := &Service{
+		Base:            base,
+		Groups:          st,
+		Credentials:     st,
+		CredentialVault: NewCredentialVault(kv),
+		UserIDs: fakeUserIDs{
+			adminSub: adminOwnID,
+			devSub:   devOwnID,
+		},
+	}
+
+	humanCtx := func(sub string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: sub, Method: core.MethodSession, Human: true,
+		})
+	}
+	keyCtx := func(clientID string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{
+			Subject: clientID, ClientID: clientID, Method: core.MethodOAuth2,
+		})
+	}
+
+	// 1. Human session creates cred-human -> v1 updatedBy is admin's public usr- ID.
+	humanCred, err := svc.CreateGroupCredential(humanCtx(adminSub), groupID, CreateGroupCredentialRequest{
+		ID:        "cred-human",
+		Domain:    "api.example.com",
+		Value:     "secret-human-v1",
+		Injection: &GroupCredentialInjection{Type: "header", Name: "Authorization", Template: "Bearer ${SECRET}"},
+	})
+	if err != nil {
+		t.Fatalf("human create: %v", err)
+	}
+	if humanCred.Version.UpdatedBy != adminPubID {
+		t.Fatalf("human create updatedBy = %q, want %q", humanCred.Version.UpdatedBy, adminPubID)
+	}
+
+	// 2. Attributed API key creates cred-key -> stores human creator subject and emits same usr- ID.
+	keyCred, err := svc.CreateGroupCredential(keyCtx(adminKeyID), groupID, CreateGroupCredentialRequest{
+		ID:        "cred-key",
+		Domain:    "api.example.com",
+		Value:     "secret-key-v1",
+		Injection: &GroupCredentialInjection{Type: "header", Name: "Authorization", Template: "Bearer ${SECRET}"},
+	})
+	if err != nil {
+		t.Fatalf("key create: %v", err)
+	}
+	if keyCred.Version.UpdatedBy != adminPubID {
+		t.Fatalf("key create updatedBy = %q, want %q (same as human session)", keyCred.Version.UpdatedBy, adminPubID)
+	}
+	if keyCred.Version.UpdatedBy != humanCred.Version.UpdatedBy {
+		t.Fatalf("key updatedBy %q != human updatedBy %q", keyCred.Version.UpdatedBy, humanCred.Version.UpdatedBy)
+	}
+	rawStored, err := st.GetSandboxGroupCredential(context.Background(), ws, groupID, "cred-key")
+	if err != nil {
+		t.Fatalf("raw stored cred: %v", err)
+	}
+	if rawStored.CurrentVersion.UpdatedBy != adminSub {
+		t.Fatalf("stored updated_by = %q, want creator subject %q (not key UUID %q)", rawStored.CurrentVersion.UpdatedBy, adminSub, adminKeyID)
+	}
+
+	// 3. Developer's attributed API key updates cred-key -> v2 stores devSub and emits devPubID.
+	disabled := false
+	updated, err := svc.UpdateGroupCredential(keyCtx(devKeyID), groupID, "cred-key", UpdateGroupCredentialRequest{
+		Enabled: &disabled,
+	})
+	if err != nil {
+		t.Fatalf("dev key update: %v", err)
+	}
+	if updated.Version.ID != 2 || updated.Version.UpdatedBy != devPubID {
+		t.Fatalf("dev key update version = %+v, want v2 updatedBy=%q", updated.Version, devPubID)
+	}
+
+	// 4. Admin's attributed API key restores v1 -> v3 stores adminSub and emits adminPubID.
+	restored, err := svc.RestoreGroupCredential(keyCtx(adminKeyID), groupID, "cred-key", 1)
+	if err != nil {
+		t.Fatalf("admin key restore: %v", err)
+	}
+	if restored.Version.ID != 3 || restored.Version.UpdatedBy != adminPubID {
+		t.Fatalf("admin key restore version = %+v, want v3 updatedBy=%q", restored.Version, adminPubID)
+	}
+
+	// 5. Verify raw stored version rows all hold human creator subjects, never Hydra client UUIDs.
+	rawVers, err := st.ListSandboxGroupCredentialVersions(context.Background(), ws, groupID, "cred-key")
+	if err != nil {
+		t.Fatalf("raw versions: %v", err)
+	}
+	wantStored := []string{adminSub, devSub, adminSub} // newest first: v3, v2, v1
+	if len(rawVers) != len(wantStored) {
+		t.Fatalf("raw versions len = %d, want %d", len(rawVers), len(wantStored))
+	}
+	for i, want := range wantStored {
+		if rawVers[i].UpdatedBy != want {
+			t.Errorf("raw version[%d] (v%d) updated_by = %q, want %q", i, rawVers[i].ID, rawVers[i].UpdatedBy, want)
+		}
+	}
+
+	// 6. Verify REST, GraphQL, and MCP all return the exact usr-… IDs and never the raw Hydra UUID.
+	wantPub := []string{adminPubID, devPubID, adminPubID}
+
+	// REST GET credential & versions.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	restGet := func(path string) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r = r.WithContext(keyCtx(adminKeyID))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("REST GET %s = %d %s", path, w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), adminKeyID) || strings.Contains(w.Body.String(), devKeyID) {
+			t.Fatalf("REST GET %s leaked raw API key UUID: %s", path, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	var restCred GroupCredential
+	if err := json.Unmarshal([]byte(restGet("/v1/sandbox-groups/"+groupID+"/credentials/cred-key")), &restCred); err != nil {
+		t.Fatal(err)
+	}
+	if restCred.Version.UpdatedBy != adminPubID {
+		t.Fatalf("REST get updatedBy = %q, want %q", restCred.Version.UpdatedBy, adminPubID)
+	}
+	var restVers []GroupCredentialVersion
+	if err := json.Unmarshal([]byte(restGet("/v1/sandbox-groups/"+groupID+"/credentials/cred-key/versions")), &restVers); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range wantPub {
+		if restVers[i].UpdatedBy != want {
+			t.Errorf("REST versions[%d].updatedBy = %q, want %q", i, restVers[i].UpdatedBy, want)
+		}
+	}
+
+	// GraphQL sandboxGroupCredential & sandboxGroupCredentialVersions.
+	gqlSchema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqlRes := graphql.Do(graphql.Params{
+		Schema: gqlSchema,
+		RequestString: `query($g: String!, $id: String!) {
+			cred: sandboxGroupCredential(sandboxGroupId: $g, id: $id) { id version { id updatedBy } }
+			vers: sandboxGroupCredentialVersions(sandboxGroupId: $g, id: $id) { id updatedBy }
+		}`,
+		VariableValues: map[string]any{"g": groupID, "id": "cred-key"},
+		Context:        keyCtx(adminKeyID),
+	})
+	if len(gqlRes.Errors) > 0 {
+		t.Fatalf("GraphQL query errors: %v", gqlRes.Errors)
+	}
+	gqlBytes, _ := json.Marshal(gqlRes.Data)
+	if strings.Contains(string(gqlBytes), adminKeyID) || strings.Contains(string(gqlBytes), devKeyID) {
+		t.Fatalf("GraphQL response leaked raw API key UUID: %s", gqlBytes)
+	}
+	var gqlParsed struct {
+		Cred struct {
+			Version struct {
+				UpdatedBy string `json:"updatedBy"`
+			} `json:"version"`
+		} `json:"cred"`
+		Vers []struct {
+			UpdatedBy string `json:"updatedBy"`
+		} `json:"vers"`
+	}
+	if err := json.Unmarshal(gqlBytes, &gqlParsed); err != nil {
+		t.Fatal(err)
+	}
+	if gqlParsed.Cred.Version.UpdatedBy != adminPubID {
+		t.Fatalf("GraphQL cred updatedBy = %q, want %q", gqlParsed.Cred.Version.UpdatedBy, adminPubID)
+	}
+	for i, want := range wantPub {
+		if gqlParsed.Vers[i].UpdatedBy != want {
+			t.Errorf("GraphQL versions[%d].updatedBy = %q, want %q", i, gqlParsed.Vers[i].UpdatedBy, want)
+		}
+	}
+
+	// MCP get_sandbox_group_credential, list_sandbox_group_credentials, list_sandbox_group_credential_versions.
+	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "bex-test", Version: "0"}, nil)
+	mcpSrv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			return next(keyCtx(adminKeyID), method, req)
+		}
+	})
+	svc.RegisterMCP(mcpSrv)
+	stT, ctT := mcp.NewInMemoryTransports()
+	if _, err := mcpSrv.Connect(context.Background(), stT, nil); err != nil {
+		t.Fatal(err)
+	}
+	mcpClient, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(context.Background(), ctT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mcpClient.Close() })
+
+	mcpCallText := func(tool string, args map[string]any) string {
+		t.Helper()
+		res, err := mcpClient.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("MCP %s: %v", tool, err)
+		}
+		if res.IsError {
+			t.Fatalf("MCP %s error: %+v", tool, res.Content)
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+		if strings.Contains(text, adminKeyID) || strings.Contains(text, devKeyID) {
+			t.Fatalf("MCP %s leaked raw API key UUID: %s", tool, text)
+		}
+		return text
+	}
+	var mcpCred GroupCredential
+	if err := json.Unmarshal([]byte(mcpCallText("get_sandbox_group_credential", map[string]any{
+		"sandboxGroupId": groupID, "credentialId": "cred-key",
+	})), &mcpCred); err != nil {
+		t.Fatal(err)
+	}
+	if mcpCred.Version.UpdatedBy != adminPubID {
+		t.Fatalf("MCP get updatedBy = %q, want %q", mcpCred.Version.UpdatedBy, adminPubID)
+	}
+	var mcpVers listGroupCredentialVersionsResult
+	if err := json.Unmarshal([]byte(mcpCallText("list_sandbox_group_credential_versions", map[string]any{
+		"sandboxGroupId": groupID, "credentialId": "cred-key",
+	})), &mcpVers); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range wantPub {
+		if mcpVers.Versions[i].UpdatedBy != want {
+			t.Errorf("MCP versions[%d].updatedBy = %q, want %q", i, mcpVers.Versions[i].UpdatedBy, want)
+		}
+	}
+
+	// 7. Audit events still record the calling API key identity from ctx.
+	var keyAuditVerbs []string
+	for _, ev := range audit.events {
+		if ev.Outcome == core.AuditAllowed && (ev.Caller == adminKeyID || ev.Caller == devKeyID) {
+			keyAuditVerbs = append(keyAuditVerbs, ev.Verb+":"+ev.Caller)
+		}
+	}
+	for _, want := range []string{
+		"sandbox.CreateGroupCredential:" + adminKeyID,
+		"sandbox.UpdateGroupCredential:" + devKeyID,
+		"sandbox.RestoreGroupCredential:" + adminKeyID,
+	} {
+		if !slices.Contains(keyAuditVerbs, want) {
+			t.Errorf("audit missing key caller entry %q in %v", want, keyAuditVerbs)
+		}
+	}
+}
+
+func TestGroupCredentialsKeyCreatorLookupFailureFailsClosed(t *testing.T) {
+	ws := ids.New(ids.Workspace)
+	groupID := ids.New(ids.SandboxGroup)
+
+	const (
+		adminSub   = "11111111-1111-4111-8111-111111111111"
+		adminKeyID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	)
+
+	newSvc := func(creators core.KeyCreatorResolver) (*Service, *memCredStore, *memCredentialKV) {
+		st := newMemCredStore(ws, groupID)
+		kv := newMemCredentialKV()
+		base := &core.Base{
+			Authz: roleAuthzChecker{roles: map[string]string{
+				adminSub:   "admin",
+				adminKeyID: "admin",
+			}},
+			Workspace: credWorkspaceResolver{members: map[string][]string{
+				adminSub:   {ws},
+				adminKeyID: {ws},
+			}},
+			KeyCreators: creators,
+		}
+		return &Service{
+			Base:            base,
+			Groups:          st,
+			Credentials:     st,
+			CredentialVault: NewCredentialVault(kv),
+		}, st, kv
+	}
+
+	keyCtx := core.WithIdentity(context.Background(), core.Identity{
+		Subject: adminKeyID, ClientID: adminKeyID, Method: core.MethodOAuth2,
+	})
+	humanCtx := core.WithIdentity(context.Background(), core.Identity{
+		Subject: adminSub, Method: core.MethodSession, Human: true,
+	})
+
+	// Create: KeyCreators fails after Authorize's keyCeiling check (call 2 fails) ->
+	// credentialActorSubject must fail closed with ErrAuthzUnavailable without
+	// writing to OpenBao or Postgres.
+	t.Run("create fails closed on KeyCreators error", func(t *testing.T) {
+		// Authorize's keyCeiling calls APIKeyCreator twice (key->creator, then creator->!isKey),
+		// so failing on call > 2 hits credentialActorSubject specifically.
+		creators := &failingAfterKeyCreators{
+			creators:  map[string]string{adminKeyID: adminSub},
+			failAfter: 2,
+			failErr:   errors.New("hydra unavailable"),
+		}
+		svc, st, kv := newSvc(creators)
+		_, err := svc.CreateGroupCredential(keyCtx, groupID, CreateGroupCredentialRequest{
+			ID:        "fail-create",
+			Domain:    "api.example.com",
+			Value:     "secret-1",
+			Injection: &GroupCredentialInjection{Type: "header", Name: "X-Key"},
+		})
+		if !errors.Is(err, core.ErrAuthzUnavailable) {
+			t.Fatalf("create err = %v, want ErrAuthzUnavailable", err)
+		}
+		if kv.count() != 0 {
+			t.Fatalf("failed create wrote %d OpenBao entries, want 0", kv.count())
+		}
+		if creds, _ := st.ListSandboxGroupCredentials(context.Background(), ws, groupID); len(creds) != 0 {
+			t.Fatalf("failed create stored %d credentials, want 0", len(creds))
+		}
+	})
+
+	// Update & Restore: seed credential with human session, then fail on credentialActorSubject.
+	t.Run("update and restore fail closed on KeyCreators error", func(t *testing.T) {
+		creators := &failingAfterKeyCreators{
+			creators: map[string]string{adminKeyID: adminSub},
+		}
+		svc, st, _ := newSvc(creators)
+		if _, err := svc.CreateGroupCredential(humanCtx, groupID, CreateGroupCredentialRequest{
+			ID:        "seed-cred",
+			Domain:    "api.example.com",
+			Value:     "secret-1",
+			Injection: &GroupCredentialInjection{Type: "header", Name: "X-Key"},
+		}); err != nil {
+			t.Fatalf("seed create: %v", err)
+		}
+
+		// Fail on call 3 (after Authorize's 2 keyCeiling calls) during Update.
+		creators.calls = 0
+		creators.failAfter = 2
+		creators.failErr = errors.New("hydra unavailable")
+		disabled := false
+		if _, err := svc.UpdateGroupCredential(keyCtx, groupID, "seed-cred", UpdateGroupCredentialRequest{
+			Enabled: &disabled,
+		}); !errors.Is(err, core.ErrAuthzUnavailable) {
+			t.Fatalf("update err = %v, want ErrAuthzUnavailable", err)
+		}
+
+		// Fail on call 3 during Restore.
+		creators.calls = 0
+		if _, err := svc.RestoreGroupCredential(keyCtx, groupID, "seed-cred", 1); !errors.Is(err, core.ErrAuthzUnavailable) {
+			t.Fatalf("restore err = %v, want ErrAuthzUnavailable", err)
+		}
+
+		// Only the original v1 should exist; neither failed call wrote a version.
+		vers, err := st.ListSandboxGroupCredentialVersions(context.Background(), ws, groupID, "seed-cred")
+		if err != nil || len(vers) != 1 {
+			t.Fatalf("versions after failed update+restore = (%d, %v), want 1", len(vers), err)
+		}
+	})
+}
+
+func TestGroupCredentialsLegacyKeyUUIDResolutionOnRead(t *testing.T) {
+	ws := ids.New(ids.Workspace)
+	groupID := ids.New(ids.SandboxGroup)
+
+	const (
+		adminSub        = "11111111-1111-4111-8111-111111111111"
+		liveKeyUUID     = "33333333-3333-4333-8333-333333333333"
+		unattribKeyUUID = "44444444-4444-4444-8444-444444444444"
+		revokedKeyUUID  = "55555555-5555-4555-8555-555555555555"
+		adminOwnID      = "own-cph1rs3idesc73a2b2mg"
+	)
+	adminPubID := ids.UserPublicID(adminOwnID)
+
+	st := newMemCredStore(ws, groupID)
+	now := time.Now().UTC()
+	cfg := store.CanonicalSandboxCredentialConfig(store.SandboxCredentialConfig{
+		Domain:    "api.example.com",
+		Enabled:   true,
+		Injection: store.SandboxCredentialInjection{Type: "header", Name: "X-Key"},
+	})
+	v1 := store.SandboxCredentialVersion{ID: 1, UpdatedAt: now, UpdatedBy: liveKeyUUID, Fingerprint: strings.Repeat("a", 64), SecretRef: strings.Repeat("a", 64), Config: cfg}
+	v2 := store.SandboxCredentialVersion{ID: 2, UpdatedAt: now, UpdatedBy: unattribKeyUUID, Fingerprint: strings.Repeat("b", 64), SecretRef: strings.Repeat("b", 64), Config: cfg}
+	v3 := store.SandboxCredentialVersion{ID: 3, UpdatedAt: now, UpdatedBy: revokedKeyUUID, Fingerprint: strings.Repeat("c", 64), SecretRef: strings.Repeat("c", 64), Config: cfg}
+	v4 := store.SandboxCredentialVersion{ID: 4, UpdatedAt: now, UpdatedBy: adminSub, Fingerprint: strings.Repeat("d", 64), SecretRef: strings.Repeat("d", 64), Config: cfg}
+	st.creds[groupID]["legacy-cred"] = &memCredRecord{
+		cred: store.SandboxCredential{
+			WorkspaceID: ws, SandboxGroupID: groupID, ID: "legacy-cred",
+			Config: cfg, CurrentVersion: v1, CurrentSecretRef: v1.SecretRef,
+			CreatedAt: now, UpdatedAt: now,
+		},
+		nextVersion: 5,
+		versions:    []store.SandboxCredentialVersion{v1, v2, v3, v4},
+	}
+
+	svc := &Service{
+		Base: &core.Base{
+			Authz:     roleAuthzChecker{roles: map[string]string{adminSub: "admin"}},
+			Workspace: credWorkspaceResolver{members: map[string][]string{adminSub: {ws}}},
+			KeyCreators: &failingAfterKeyCreators{
+				creators:     map[string]string{liveKeyUUID: adminSub},
+				unattributed: map[string]bool{unattribKeyUUID: true},
+			},
+		},
+		Groups:          st,
+		Credentials:     st,
+		CredentialVault: NewCredentialVault(newMemCredentialKV()),
+		UserIDs:         fakeUserIDs{adminSub: adminOwnID},
+	}
+
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: adminSub, Method: core.MethodSession, Human: true})
+
+	// Current version (v1, live legacy key UUID) resolves to creator's usr-… ID.
+	got, err := svc.GetGroupCredential(ctx, groupID, "legacy-cred")
+	if err != nil {
+		t.Fatalf("GetGroupCredential: %v", err)
+	}
+	if got.Version.UpdatedBy != adminPubID {
+		t.Fatalf("current legacy version updatedBy = %q, want %q", got.Version.UpdatedBy, adminPubID)
+	}
+
+	// All 4 versions (newest first: v4 human, v3 revoked key, v2 unattributed key, v1 live legacy key).
+	vers, err := svc.ListGroupCredentialVersions(ctx, groupID, "legacy-cred")
+	if err != nil {
+		t.Fatalf("ListGroupCredentialVersions: %v", err)
+	}
+	wantByID := map[int64]string{
+		4: adminPubID,
+		3: "unknown",
+		2: "unknown",
+		1: adminPubID,
+	}
+	for _, v := range vers {
+		if want := wantByID[v.ID]; v.UpdatedBy != want {
+			t.Errorf("version %d updatedBy = %q, want %q", v.ID, v.UpdatedBy, want)
+		}
+		for _, leaked := range []string{liveKeyUUID, unattribKeyUUID, revokedKeyUUID, adminSub} {
+			if v.UpdatedBy == leaked {
+				t.Errorf("version %d leaked raw UUID %q", v.ID, leaked)
+			}
+		}
 	}
 }

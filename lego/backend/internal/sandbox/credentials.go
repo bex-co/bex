@@ -24,6 +24,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -161,11 +163,31 @@ func mapCredentialStoreErr(err error, credID string, versionID int64) error {
 	}
 }
 
-func credentialActorSubject(ctx context.Context) string {
-	if id, ok := core.IdentityFrom(ctx); ok && id.Subject != "" {
-		return id.Subject
+// credentialActorSubject resolves the subject recorded in
+// sandbox_group_credential_versions.updated_by. For an attributed bex API key,
+// it resolves the human creator via s.KeyCreator(ctx) so versions attribute
+// to that member (matching human-session writes, usr-… public projection, and
+// CleanupAccountSubject anonymization; w34-routine/094). Key-registry lookup
+// failures fail closed instead of silently storing a raw Hydra client UUID.
+func (s *Service) credentialActorSubject(ctx context.Context) (string, error) {
+	id, ok := core.IdentityFrom(ctx)
+	if !ok || id.Subject == "" {
+		return "unknown", nil
 	}
-	return "unknown"
+	if id.IsAPIKey() && s.Base != nil {
+		creator, isKey, err := s.KeyCreator(ctx)
+		if err != nil {
+			return "", err
+		}
+		if isKey && creator != "" {
+			return creator, nil
+		}
+	}
+	return id.Subject, nil
+}
+
+func isInternalUUID(s string) bool {
+	return len(s) == 36 && uuid.Validate(s) == nil
 }
 
 func (s *Service) credentialVersionViews(ctx context.Context, versions []store.SandboxCredentialVersion) ([]GroupCredentialVersion, error) {
@@ -176,15 +198,77 @@ func (s *Service) credentialVersionViews(ctx context.Context, versions []store.S
 		}
 	}
 	slices.Sort(subjects)
-	users, err := core.PublicUserIDs(ctx, s.UserIDs, slices.Compact(subjects))
+	subjects = slices.Compact(subjects)
+
+	users, err := core.PublicUserIDs(ctx, s.UserIDs, subjects)
 	if err != nil {
 		return nil, err
 	}
+
+	// Legacy rows written before API-key attribution may store a bex API key's
+	// Hydra client UUID in updated_by. Resolve subjects missing from owner_ids
+	// through KeyCreators so live legacy keys project to their human creator's
+	// usr-… ID and unattributed/revoked key UUIDs never leak on the wire.
+	var keyCreators map[string]string
+	var unattributedKeys map[string]bool
+	var creatorUsers map[string]string
+	if s.Base != nil && s.KeyCreators != nil {
+		var creatorSubjects []string
+		for _, subj := range subjects {
+			if users[subj] != "" {
+				continue
+			}
+			creator, isKey, keyErr := s.KeyCreators.APIKeyCreator(ctx, subj)
+			if keyErr != nil {
+				log.Printf("sandbox credentials: legacy key creator lookup unavailable: %v", keyErr)
+				continue
+			}
+			if !isKey {
+				continue
+			}
+			if creator != "" {
+				if keyCreators == nil {
+					keyCreators = make(map[string]string)
+				}
+				keyCreators[subj] = creator
+				creatorSubjects = append(creatorSubjects, creator)
+			} else {
+				if unattributedKeys == nil {
+					unattributedKeys = make(map[string]bool)
+				}
+				unattributedKeys[subj] = true
+			}
+		}
+		if len(creatorSubjects) > 0 {
+			slices.Sort(creatorSubjects)
+			creatorUsers, err = core.PublicUserIDs(ctx, s.UserIDs, slices.Compact(creatorSubjects))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	out := make([]GroupCredentialVersion, len(versions))
 	for i, v := range versions {
 		updatedBy := v.UpdatedBy
-		if pub, ok := users[v.UpdatedBy]; ok && pub != "" {
-			updatedBy = pub
+		switch {
+		case users[v.UpdatedBy] != "":
+			updatedBy = users[v.UpdatedBy]
+		case keyCreators[v.UpdatedBy] != "":
+			creator := keyCreators[v.UpdatedBy]
+			if pub := creatorUsers[creator]; pub != "" {
+				updatedBy = pub
+			} else if s.UserIDs == nil {
+				updatedBy = creator
+			} else if isInternalUUID(creator) {
+				updatedBy = "unknown"
+			} else {
+				updatedBy = creator
+			}
+		case unattributedKeys[v.UpdatedBy]:
+			updatedBy = "unknown"
+		case s.UserIDs != nil && isInternalUUID(v.UpdatedBy):
+			updatedBy = "unknown"
 		}
 		out[i] = GroupCredentialVersion{
 			ID:                    v.ID,
@@ -323,7 +407,10 @@ func (s *Service) CreateGroupCredential(ctx context.Context, groupID string, req
 		Paths:     paths,
 		Injection: inj,
 	}
-	actor := credentialActorSubject(ctx)
+	actor, err := s.credentialActorSubject(ctx)
+	if err != nil {
+		return GroupCredential{}, err
+	}
 
 	created, wroteRef, err := s.Credentials.CreateSandboxGroupCredential(ctx, group.WorkspaceID, group.ID, req.ID,
 		func(_ context.Context, salt []byte) (store.SandboxCredentialPreparedWrite, error) {
@@ -396,7 +483,10 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 			return GroupCredential{}, err
 		}
 	}
-	actor := credentialActorSubject(ctx)
+	actor, err := s.credentialActorSubject(ctx)
+	if err != nil {
+		return GroupCredential{}, err
+	}
 	var unchangedCurrent store.SandboxCredential
 
 	updated, evictedRefs, wroteNewRef, err := s.Credentials.UpdateSandboxGroupCredential(ctx, group.WorkspaceID, group.ID, credID,
@@ -551,7 +641,11 @@ func (s *Service) RestoreGroupCredential(ctx context.Context, groupID, credID st
 	if versionID < 1 {
 		return GroupCredential{}, credBadRequest("versionId", "versionId must be at least 1")
 	}
-	restored, evictedRefs, err := s.Credentials.RestoreSandboxGroupCredential(ctx, group.WorkspaceID, group.ID, credID, versionID, credentialActorSubject(ctx))
+	actor, err := s.credentialActorSubject(ctx)
+	if err != nil {
+		return GroupCredential{}, err
+	}
+	restored, evictedRefs, err := s.Credentials.RestoreSandboxGroupCredential(ctx, group.WorkspaceID, group.ID, credID, versionID, actor)
 	if err != nil {
 		return GroupCredential{}, mapCredentialStoreErr(err, credID, versionID)
 	}
