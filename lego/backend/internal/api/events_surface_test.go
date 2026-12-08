@@ -202,14 +202,17 @@ func TestEventSurfaceParity(t *testing.T) {
 	}
 
 	// --- GraphQL: the same events -------------------------------------------
-	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-07-01T00:00:00Z") { id type serviceId timestamp cursor details { deployId deployStatus actor fromCount toCount trigger { manual firstBuild } } } }`)
+	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-07-01T00:00:00Z") { id type serviceId timestamp cursor details { deployId deployStatus actor fromInstances toInstances fromCount toCount trigger { manual firstBuild } } } }`)
 	gqlList, ok := gqlData["serviceEvents"].([]any)
 	if !ok || len(gqlList) != 5 {
 		t.Fatalf("GraphQL serviceEvents = %v, want 5 events", gqlData["serviceEvents"])
 	}
 	gqlAutoscaling := gqlList[4].(map[string]any)["details"].(map[string]any)
+	if gqlAutoscaling["fromInstances"] != float64(1) || gqlAutoscaling["toInstances"] != float64(3) {
+		t.Errorf("GraphQL autoscaling details fromInstances/toInstances = %v", gqlAutoscaling)
+	}
 	if gqlAutoscaling["fromCount"] != float64(1) || gqlAutoscaling["toCount"] != float64(3) {
-		t.Errorf("GraphQL autoscaling details = %v", gqlAutoscaling)
+		t.Errorf("GraphQL autoscaling details legacy fromCount/toCount = %v", gqlAutoscaling)
 	}
 	for i, r := range rest {
 		g := gqlList[i].(map[string]any)

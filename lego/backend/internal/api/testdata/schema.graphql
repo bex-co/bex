@@ -3657,6 +3657,7 @@ type ServiceEventDetails {
   fromBuildSourceId: String
   fromCount: Int
   fromDiskSize: Int
+  fromInstances: Int
   fromReplicas: Int
   fromSizeGB: Int
   fromStatus: String
@@ -3695,6 +3696,7 @@ type ServiceEventDetails {
   toBuildSourceId: String
   toCount: Int
   toDiskSize: Int
+  toInstances: Int
   toReplicas: Int
   toStatus: String
   toURI: String
