@@ -94,7 +94,7 @@ func pageNames(names string) string {
 }
 
 // pageFixture is a project of a web service with a disk and two instances, a
-// cron job, a static site, a Postgres and a Key Value, in one environment,
+// cron job, a static site, a Postgres and a Starter Key Value, in one environment,
 // plus a private service (api) in another; each source answers a fixed value
 // per instance.
 func pageFixture(t *testing.T) *Service {
@@ -111,6 +111,7 @@ func pageFixture(t *testing.T) *Service {
 	pg.Labels = map[string]string{core.LabelTenant: "tea-a"}
 	kv := sampleKeyValue(pageIDs["kv"])
 	kv.Labels = map[string]string{core.LabelTenant: "tea-a"}
+	kv.Spec.Plan = "starter" // a Free Key Value is in memory, with no disk (w5/m855)
 	svc := newService(nil, nil, web, app("cron", appv1alpha1.TypeCronJob), app("site", appv1alpha1.TypeStaticSite),
 		app("api", appv1alpha1.TypePrivateService), pg, kv)
 

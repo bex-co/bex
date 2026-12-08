@@ -166,16 +166,23 @@ func TestInMemoryKeyValueMemoryLimitAndPercentageAcrossSurfaces(t *testing.T) {
 	}
 	gqlData := gqlDo(`{
 		dsLimit: datastoreMetrics(query: {kind: "KEYVALUE", resource: "` + freeID + `", name: "MEMORY_LIMIT"}) { unit values { value } }
-		appLimit: metrics(query: {name: "MEMORY_LIMIT", filters: [{field: "RESOURCE", values: ["` + freeID + `"]}]}) { unit values { value } }
-		pct: metrics(query: {name: "MEMORY", percentage: true, filters: [{field: "RESOURCE", values: ["` + freeID + `"]}]}) { unit values { value } }
+		appLimit: metrics(query: {name: "MEMORY_LIMIT", filters: [{field: "RESOURCE", values: ["` + freeID + `"]}]}) { series { unit values { value } } }
+		pct: metrics(query: {name: "MEMORY", percentage: true, filters: [{field: "RESOURCE", values: ["` + freeID + `"]}]}) { series { unit values { value } } }
 	}`)
+	// metrics answers Render's MetricsResult, its series under series (w2/m852).
+	series := func(field string) []any {
+		if result, ok := gqlData[field].(map[string]any); ok {
+			return result["series"].([]any)
+		}
+		return gqlData[field].([]any)
+	}
 	for _, field := range []string{"dsLimit", "appLimit"} {
-		list := gqlData[field].([]any)
+		list := series(field)
 		if len(list) != 1 || list[0].(map[string]any)["values"].([]any)[0].(map[string]any)["value"].(float64) != want25MiB {
 			t.Fatalf("GraphQL %s free = %+v, want 26214400", field, list)
 		}
 	}
-	gqlPctVals := gqlData["pct"].([]any)[0].(map[string]any)["values"].([]any)
+	gqlPctVals := series("pct")[0].(map[string]any)["values"].([]any)
 	if !closeTo(gqlPctVals[0].(map[string]any)["value"].(float64), 100) || !closeTo(gqlPctVals[1].(map[string]any)["value"].(float64), 50) {
 		t.Fatalf("GraphQL memory pct free = %+v, want [100, 50]", gqlPctVals)
 	}
