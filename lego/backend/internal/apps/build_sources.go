@@ -1178,7 +1178,7 @@ func (s *Service) DeleteBuildSource(ctx context.Context, id string) error {
 	if lister, ok := s.Store.(interface {
 		ListBuildSourceLinks(context.Context, string) ([]store.App, error)
 	}); ok {
-		links, err := lister.ListBuildSourceLinks(ctx, id)
+		links, err := lister.ListBuildSourceLinks(ctx, canonicalBuildSourceID(a, id))
 		if err != nil {
 			return err
 		}
@@ -1322,10 +1322,25 @@ func (s *Service) buildSourceLinkedServiceIDs(ctx context.Context, tenantID stri
 	return out, nil
 }
 
+// canonicalBuildSourceID is the id every build_source_id row and every link
+// count query uses: the resolved carrier's public id. Callers accept any
+// spelling GetApp resolves (the public id, the carrier's object name), so the
+// raw request string must never reach the store — a second spelling would
+// count a second, disjoint linked set.
+func canonicalBuildSourceID(carrier *appv1alpha1.App, fallback string) string {
+	if carrier != nil {
+		if id := core.AppPublicID(carrier); id != "" {
+			return id
+		}
+	}
+	return fallback
+}
+
 // checkBuildSourceLinkedServicesCap enforces Render's 150-linked-services
 // ceiling per Build Source. A service already linked to buildSourceID is
 // allowed through (idempotent re-link or start-command edit).
 func (s *Service) checkBuildSourceLinkedServicesCap(ctx context.Context, tenantID string, carrier *appv1alpha1.App, buildSourceID string, existingApp *appv1alpha1.App) error {
+	buildSourceID = canonicalBuildSourceID(carrier, buildSourceID)
 	if existingApp != nil && core.BuildSourceIDOfLink(existingApp.Labels[core.LabelTenant], existingApp.Spec.BuildSource) == buildSourceID {
 		return nil
 	}
@@ -1585,7 +1600,7 @@ func (s *Service) LinkBuildSource(ctx context.Context, name, buildSourceID strin
 		return AppView{}, err
 	}
 	if id != "" {
-		if _, err := linker.SetAppBuildSource(ctx, id, buildSourceID, link.Image); err != nil {
+		if _, err := linker.SetAppBuildSource(ctx, id, canonicalBuildSourceID(carrier, buildSourceID), link.Image); err != nil {
 			return AppView{}, fmt.Errorf("update source of truth: %w", err)
 		}
 		if portChanged && s.Store != nil {
