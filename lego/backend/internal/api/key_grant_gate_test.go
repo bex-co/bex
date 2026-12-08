@@ -442,7 +442,7 @@ func TestMintClassDeployHookAndInviteRefuseScopedKeysWithKeyNoGrant(t *testing.T
 			wantAction core.KeyAction
 		}{
 			{"change_workspace_member_role", map[string]any{"subject": "user-2", "role": "viewer"}, "workspaces:read_write", core.KeyWorkspaceMembersManage},
-			{"create_postgres_user", map[string]any{"postgresId": "dpg-1", "name": "alice"}, "postgres_credentials:write", core.KeyPostgresCredentialsManage},
+			{"create_postgres_user", map[string]any{"postgresId": "dpg-1", "name": "alice"}, "postgres_credentials:read_write", core.KeyPostgresCredentialsManage},
 			{"create_webhook_endpoint", map[string]any{"name": "h", "url": "https://example.com/hook", "eventTypes": []string{"deploy_ended"}}, "workspaces:read_write", core.KeyWorkspaceWebhooksManage},
 		}
 		for _, tc := range exportCases {
@@ -730,6 +730,143 @@ func TestScopedKeyBlueprintPlanOnlyVsApplyPermissions(t *testing.T) {
 			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), wantApply) {
 				t.Errorf("blueprints:read_write key on GQL %s = %v (required=%v), want %s %v",
 					tc.name, out, graphqlRequiredGrants(out), core.KeyPermissionDeniedCode, wantApply)
+			}
+		}
+	})
+}
+
+// w36/m839 (t001 & t003): verify cross-surface Postgres scoped API-key gates
+// and OpClassMint enforcement on databaseParameterSpec, ExecuteQuery
+// (allowWrites: true), create_postgres_user / /users / createDatabaseUser, and
+// CreateCredential / DeleteCredential / DeleteUser.
+func TestPostgresScopedKeyAndMintParityAcrossSurfaces(t *testing.T) {
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	base := &core.Base{
+		Client:      fakeClient(sampleApp("web")),
+		Namespace:   "default",
+		KeyGrants:   grants,
+		KeyCreators: coretest.KeyCreators{"key-pg": "admin-user"},
+	}
+	srv := NewServer(base, Deps{})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	key := core.Identity{Subject: "key-pg", ClientID: "key-pg", Method: core.MethodOAuth2}
+
+	t.Run("GQL Query.databaseParameterSpec requires KeyPostgresView", func(t *testing.T) {
+		grants.set(key.Subject, grantOf("services:read"))
+		out := graphqlDo(t, srv, key, `query { databaseParameterSpec(id: "dpg-missing0000000000000") { name } }`)
+		if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{string(core.KeyPostgresView)}) {
+			t.Fatalf("services:read on databaseParameterSpec = %v, want %s [%s]", out, core.KeyPermissionDeniedCode, core.KeyPostgresView)
+		}
+		grants.set(key.Subject, grantOf("postgres:read"))
+		out = graphqlDo(t, srv, key, `query { databaseParameterSpec(id: "dpg-missing0000000000000") { name } }`)
+		if graphqlCode(out) == core.KeyPermissionDeniedCode {
+			t.Fatalf("postgres:read refused on databaseParameterSpec: %v", out)
+		}
+	})
+
+	t.Run("create_postgres_user / /users / createDatabaseUser require KeyPostgresCredentials alongside KeyPostgresCredentialsManage", func(t *testing.T) {
+		grants.set(key.Subject, grantOf("postgres_credentials:write"))
+
+		wantUserGrants := []string{string(core.KeyPostgresCredentialsManage), string(core.KeyPostgresCredentials)}
+		status, body := restAs(t, srv, key, http.MethodPost, "/v1/postgres/dpg-1/users", `{"name":"u1"}`)
+		if !grantRefused(status, body) || !slices.Equal(restRequiredGrants(body), wantUserGrants) {
+			t.Errorf("postgres_credentials:write on REST POST /users = %d %v, want 403 %v", status, body, wantUserGrants)
+		}
+		out := graphqlDo(t, srv, key, `mutation { createDatabaseUser(id: "dpg-1", name: "u1") { name password } }`)
+		if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), wantUserGrants) {
+			t.Errorf("postgres_credentials:write on GQL createDatabaseUser = %v, want %s %v", out, core.KeyPermissionDeniedCode, wantUserGrants)
+		}
+		res := mcpCall(t, srv, key, "create_postgres_user", map[string]any{"postgresId": "dpg-1", "name": "u1"})
+		if txt := mcpText(res); !res.IsError || !strings.Contains(txt, core.KeyPermissionDeniedCode) || !strings.Contains(txt, core.KeyActionName(core.KeyPostgresCredentials)) {
+			t.Errorf("postgres_credentials:write on MCP create_postgres_user = %v %q, want %s naming %q", res.IsError, txt, core.KeyPermissionDeniedCode, core.KeyActionName(core.KeyPostgresCredentials))
+		}
+
+		// Control: passwordless CreateCredential and delete verbs still clear the grant gate on postgres_credentials:write.
+		status, body = restAs(t, srv, key, http.MethodPost, "/v1/postgres/dpg-1/credentials", `{"username":"u1"}`)
+		if grantRefused(status, body) {
+			t.Errorf("postgres_credentials:write refused on REST POST /credentials: %d %v", status, body)
+		}
+		res = mcpCall(t, srv, key, "delete_postgres_user", map[string]any{"postgresId": "dpg-1", "name": "u1"})
+		if strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("postgres_credentials:write refused on MCP delete_postgres_user: %s", mcpText(res))
+		}
+
+		// With postgres_credentials:read_write, all three plaintext-user surfaces clear the grant gate.
+		grants.set(key.Subject, grantOf("postgres_credentials:read_write"))
+		status, body = restAs(t, srv, key, http.MethodPost, "/v1/postgres/dpg-1/users", `{"name":"u1"}`)
+		if grantRefused(status, body) {
+			t.Errorf("postgres_credentials:read_write refused on REST POST /users: %d %v", status, body)
+		}
+		out = graphqlDo(t, srv, key, `mutation { createDatabaseUser(id: "dpg-1", name: "u1") { name } }`)
+		if graphqlCode(out) == core.KeyPermissionDeniedCode {
+			t.Errorf("postgres_credentials:read_write refused on GQL createDatabaseUser: %v", out)
+		}
+		res = mcpCall(t, srv, key, "create_postgres_user", map[string]any{"postgresId": "dpg-1", "name": "u1"})
+		if strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) {
+			t.Errorf("postgres_credentials:read_write refused on MCP create_postgres_user: %s", mcpText(res))
+		}
+	})
+
+	t.Run("REST /query and GQL executeDatabaseQuery with allowWrites:true refuse postgres_credentials:read", func(t *testing.T) {
+		grants.set(key.Subject, grantOf("postgres_credentials:read"))
+		status, body := restAs(t, srv, key, http.MethodPost, "/v1/postgres/dpg-1/query", `{"sql":"CREATE TABLE x(id int)","allowWrites":true}`)
+		if !grantRefused(status, body) || !slices.Equal(restRequiredGrants(body), []string{string(core.KeyPostgresManage)}) {
+			t.Errorf("postgres_credentials:read on REST /query allowWrites=true = %d %v, want 403 [%s]", status, body, core.KeyPostgresManage)
+		}
+		out := graphqlDo(t, srv, key, `mutation { executeDatabaseQuery(id: "dpg-1", sql: "CREATE TABLE x(id int)", allowWrites: true) { rowCount } }`)
+		if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{string(core.KeyPostgresManage)}) {
+			t.Errorf("postgres_credentials:read on GQL executeDatabaseQuery allowWrites=true = %v, want %s [%s]", out, core.KeyPermissionDeniedCode, core.KeyPostgresManage)
+		}
+		// Read-only query clears the key grant gate (downstream 404 for unknown DB).
+		status, body = restAs(t, srv, key, http.MethodPost, "/v1/postgres/dpg-1/query", `{"sql":"SELECT 1","allowWrites":false}`)
+		if grantRefused(status, body) {
+			t.Errorf("postgres_credentials:read refused on REST /query allowWrites=false: %d %v", status, body)
+		}
+	})
+
+	t.Run("delegated OAuth 2.1 bex.write tokens are refused on CreateCredential, DeleteCredential, and DeleteUser across REST, GraphQL, and MCP", func(t *testing.T) {
+		oauthWrite := core.Identity{
+			Subject:         "user-1",
+			ClientID:        "dcr-third-party",
+			Method:          core.MethodOAuth2,
+			Human:           true,
+			CanonicalScopes: core.ScopeWrite,
+		}
+		for _, tc := range []struct{ method, path, body string }{
+			{http.MethodPost, "/v1/postgres/dpg-1/credentials", `{"username":"hijack"}`},
+			{http.MethodDelete, "/v1/postgres/dpg-1/credentials/u1", ""},
+			{http.MethodDelete, "/v1/postgres/dpg-1/users/u1", ""},
+		} {
+			status, body := restAs(t, srv, oauthWrite, tc.method, tc.path, tc.body)
+			if status != http.StatusForbidden {
+				t.Errorf("OAuth bex.write on REST %s %s = %d %v, want 403", tc.method, tc.path, status, body)
+			}
+		}
+		for _, tc := range []struct{ name, doc string }{
+			{"createDatabaseCredential", `mutation { createDatabaseCredential(id: "dpg-1", username: "hijack") { username } }`},
+			{"deleteDatabaseCredential", `mutation { deleteDatabaseCredential(id: "dpg-1", username: "u1") { username } }`},
+			{"deleteDatabaseUser", `mutation { deleteDatabaseUser(id: "dpg-1", name: "u1") }`},
+		} {
+			out := graphqlDo(t, srv, oauthWrite, tc.doc)
+			if out["errors"] == nil {
+				t.Errorf("OAuth bex.write on GQL %s succeeded: %v", tc.name, out)
+			}
+		}
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"create_postgres_credential", map[string]any{"postgresId": "dpg-1", "username": "hijack"}},
+			{"delete_postgres_credential", map[string]any{"postgresId": "dpg-1", "username": "u1"}},
+			{"delete_postgres_user", map[string]any{"postgresId": "dpg-1", "name": "u1"}},
+		} {
+			res := mcpCall(t, srv, oauthWrite, tc.tool, tc.args)
+			if !res.IsError {
+				t.Errorf("OAuth bex.write on MCP %s succeeded: %s", tc.tool, mcpText(res))
 			}
 		}
 	})

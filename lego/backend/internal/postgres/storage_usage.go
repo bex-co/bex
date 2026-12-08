@@ -85,6 +85,9 @@ func (u *storageUsage) read(ctx context.Context) (float64, bool) {
 	if !u.s.CanDecisionOn(ctx, core.RelCanViewActivity, core.WorkspaceObject(workspace)).Allowed() {
 		return 0, false
 	}
+	if granted, err := u.s.KeyGrantAllows(ctx, core.KeyMonitoringMetrics); err != nil || !granted {
+		return 0, false
+	}
 	ctx, cancel := context.WithTimeout(ctx, storageReadTimeout)
 	defer cancel()
 	used, ok, err := u.s.StorageUsed(ctx, u.namespace, u.name)

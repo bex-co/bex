@@ -1057,6 +1057,13 @@ func rollbackSecondFreeDatabaseFor(ctx context.Context, b *core.Base, tenantID s
 func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest) (PostgresView, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
+	if strings.TrimSpace(req.EnvironmentID) != "" {
+		// Placing a new database into an environment composes projects.move on
+		// top of postgres.manage (w34-routine/061).
+		if err := s.RequireKeyGrant(ctx, core.KeyProjectsMove); err != nil {
+			return PostgresView{}, err
+		}
+	}
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return PostgresView{}, err
 	}

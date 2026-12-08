@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -206,4 +207,74 @@ func TestRESTAndMCPPostgresObjectsCarryNoStorageUsage(t *testing.T) {
 	if src.calls.Load() != 0 {
 		t.Errorf("REST and MCP made %d usage reads", src.calls.Load())
 	}
+}
+
+// w34-routine/246: storageUsed and storageUsedPercent read Prometheus disk
+// metrics, so a scoped API key without monitoring.metrics reads null and makes
+// no Prometheus call, while storageTotal (from spec.storageGB) stays intact.
+func TestDatabaseStorageUsageFollowsMonitoringMetricsKeyGrant(t *testing.T) {
+	keyCtx := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "key-pg-ro", ClientID: "key-pg-ro", Method: core.MethodOAuth2,
+	})
+	runQuery := func(t *testing.T, svc *Service) map[string]any {
+		t.Helper()
+		schema, err := graphql.NewSchema(graphql.SchemaConfig{
+			Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := graphql.Do(graphql.Params{Schema: schema, Context: keyCtx, RequestString: storageFields})
+		if len(res.Errors) > 0 {
+			t.Fatalf("storageFields errors: %v", res.Errors)
+		}
+		return res.Data.(map[string]any)["database"].(map[string]any)
+	}
+
+	t.Run("postgres:read only skips Prometheus", func(t *testing.T) {
+		svc, _ := newService(storageDatabase("dpg-a", 10))
+		svc.KeyGrants = coretest.KeyGrants{"key-pg-ro": core.KeyGrantFromEntries([]string{"postgres:read"})}
+		src := &countingStorage{used: 5 * gib, ok: true}
+		svc.StorageUsed = src.read
+
+		got := runQuery(t, svc)
+		if got["storageUsed"] != nil || got["storageUsedPercent"] != nil || got["storageTotal"] != "10737418240" {
+			t.Fatalf("storage fields = %v, want usage null and total preserved", got)
+		}
+		if src.calls.Load() != 0 {
+			t.Errorf("Prometheus reads = %d, want 0", src.calls.Load())
+		}
+	})
+
+	t.Run("postgres:read plus monitoring:read reads Prometheus", func(t *testing.T) {
+		svc, _ := newService(storageDatabase("dpg-a", 10))
+		svc.KeyGrants = coretest.KeyGrants{"key-pg-ro": core.KeyGrantFromEntries([]string{"postgres:read", "monitoring:read"})}
+		src := &countingStorage{used: 5 * gib, ok: true}
+		svc.StorageUsed = src.read
+
+		got := runQuery(t, svc)
+		if got["storageUsed"] != "5368709120" || got["storageUsedPercent"] != 50.0 {
+			t.Fatalf("storage fields = %v, want 5 GiB / 50%%", got)
+		}
+		if src.calls.Load() != 1 {
+			t.Errorf("Prometheus reads = %d, want 1", src.calls.Load())
+		}
+	})
+
+	t.Run("unreadable key grant fails closed", func(t *testing.T) {
+		svc, _ := newService(storageDatabase("dpg-a", 10))
+		svc.KeyGrants = coretest.KeyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+			return core.KeyGrant{}, errors.New("hydra unavailable")
+		})
+		src := &countingStorage{used: 5 * gib, ok: true}
+		svc.StorageUsed = src.read
+
+		got := runQuery(t, svc)
+		if got["storageUsed"] != nil || got["storageUsedPercent"] != nil {
+			t.Fatalf("storage fields = %v, want null on grant lookup error", got)
+		}
+		if src.calls.Load() != 0 {
+			t.Errorf("Prometheus reads = %d, want 0", src.calls.Load())
+		}
+	})
 }

@@ -312,3 +312,58 @@ func TestDatabaseLogsLimitBoundsAcrossSurfaces(t *testing.T) {
 		t.Errorf("REST postgres logs limit=100 = %d %s, want 200", rec.Code, rec.Body)
 	}
 }
+
+// w34-routine/127: Postgres log endpoints must only delegate canonical dpg- IDs
+// to the generic logs backend; passing srv- or red- IDs must return not-found
+// across REST, GraphQL, and MCP without ever invoking s.DatabaseLogs.
+func TestQueryDatabaseLogsRejectsNonPostgresIDsAcrossSurfaces(t *testing.T) {
+	svc, _ := newService()
+	delegated := 0
+	pgID := ids.New(ids.Postgres)
+	svc.DatabaseLogs = func(_ context.Context, name string, _ DatabaseLogQuery) ([]DatabaseLogEntry, error) {
+		delegated++
+		return []DatabaseLogEntry{{Message: "pg-log", Labels: map[string]string{"service": name}}}, nil
+	}
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "user-a", Method: "session"})
+
+	schema, err := pgGQLSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, cleanup := pgMCPSession(t, svc)
+	defer cleanup()
+
+	nonPG := []string{ids.New(ids.Service), ids.New(ids.KeyValue)}
+	for _, badID := range nonPG {
+		if _, err := svc.QueryDatabaseLogs(ctx, badID, DatabaseLogQuery{Limit: 2}); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("QueryDatabaseLogs(%s) = %v, want ErrNotFound", badID, err)
+		}
+		if rec := serveREST(svc, http.MethodGet, "/v1/postgres/"+badID+"/logs?limit=2", ""); rec.Code != http.StatusNotFound {
+			t.Errorf("REST GET /v1/postgres/%s/logs = %d %s, want 404", badID, rec.Code, rec.Body)
+		}
+		res := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: fmt.Sprintf(`{ databaseLogs(id:%q, limit:2) { message } }`, badID),
+		})
+		if len(res.Errors) == 0 {
+			t.Errorf("GraphQL databaseLogs(%s) succeeded, want not-found error", badID)
+		}
+		mcpRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "get_postgres_logs",
+			Arguments: map[string]any{"postgresId": badID, "limit": 2},
+		})
+		if err != nil || !mcpRes.IsError {
+			t.Errorf("MCP get_postgres_logs(%s) = %+v, %v; want error", badID, mcpRes, err)
+		}
+	}
+	if delegated != 0 {
+		t.Fatalf("DatabaseLogs delegate called %d times for non-Postgres IDs, want 0", delegated)
+	}
+
+	// Positive control: canonical dpg- ID still delegates cleanly.
+	entries, err := svc.QueryDatabaseLogs(ctx, pgID, DatabaseLogQuery{Limit: 2})
+	if err != nil || len(entries) != 1 || entries[0].Message != "pg-log" || delegated != 1 {
+		t.Fatalf("QueryDatabaseLogs(%s) = %+v, err=%v, delegated=%d; want 1 delegated entry", pgID, entries, err, delegated)
+	}
+}

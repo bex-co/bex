@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -67,6 +68,7 @@ func TestRecoverEnvironmentID(t *testing.T) {
 		srcEnvID    = "evm-source00000000000000"
 		targetEnvID = "evm-target00000000000000"
 		protEnvID   = "evm-prot0000000000000000"
+		isoEnvID    = "evm-isolated000000000000"
 		foreignEnv  = "evm-foreign0000000000000"
 	)
 
@@ -98,6 +100,12 @@ func TestRecoverEnvironmentID(t *testing.T) {
 					ProjectID:   "prj-target",
 					WorkspaceID: "tea-a",
 					Protected:   true,
+				},
+				isoEnvID: {
+					ID:                      isoEnvID,
+					ProjectID:               "prj-iso",
+					WorkspaceID:             "tea-a",
+					NetworkIsolationEnabled: true,
 				},
 				foreignEnv: {
 					ID:          foreignEnv,
@@ -270,6 +278,131 @@ func TestRecoverEnvironmentID(t *testing.T) {
 		}
 	})
 
+	t.Run("protected source environment requires Admin even when explicit unprotected environmentId is supplied", func(t *testing.T) {
+		for _, surface := range []string{"REST /recovery", "REST /recover", "GraphQL", "MCP"} {
+			t.Run(surface, func(t *testing.T) {
+				for _, admin := range []bool{false, true} {
+					svc, src := backedUpSource(t, "basic-256mb")
+					svc.Payment = &switchablePaymentGate{bound: true}
+					src.Labels[core.LabelEnvironment] = protEnvID
+					src.Labels[core.LabelProject] = "prj-target"
+					if err := svc.Client.Update(context.Background(), src); err != nil {
+						t.Fatal(err)
+					}
+					svc.Environments = makeResolver(admin)
+
+					var refused bool
+					var errMsg string
+					switch surface {
+					case "REST /recovery":
+						w := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-src/recovery",
+							`{"restoreName":"restored","environmentId":"`+targetEnvID+`"}`)
+						refused = w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), core.ProtectedPlacementCode)
+						if admin && w.Code != http.StatusOK {
+							t.Fatalf("admin POST /recovery = %d %s", w.Code, w.Body.String())
+						}
+						errMsg = w.Body.String()
+					case "REST /recover":
+						w := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-src/recover",
+							`{"name":"restored","environmentId":"`+targetEnvID+`"}`)
+						refused = w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), core.ProtectedPlacementCode)
+						if admin && w.Code != http.StatusCreated {
+							t.Fatalf("admin POST /recover = %d %s", w.Code, w.Body.String())
+						}
+						errMsg = w.Body.String()
+					case "GraphQL":
+						schema, err := pgGQLSchema(svc)
+						if err != nil {
+							t.Fatal(err)
+						}
+						res := graphql.Do(graphql.Params{
+							Schema:         schema,
+							Context:        ctxAs("user-a"),
+							VariableValues: map[string]any{"e": targetEnvID},
+							RequestString:  `mutation($e:String) { recoverDatabase(id:"dpg-src", name:"restored", environmentId:$e) { id environmentId } }`,
+						})
+						if admin && len(res.Errors) > 0 {
+							t.Fatalf("admin recoverDatabase errors = %v", res.Errors)
+						}
+						if !admin && len(res.Errors) > 0 {
+							if ext := res.Errors[0].Extensions; ext != nil && ext["code"] == core.ProtectedPlacementCode {
+								refused = true
+							}
+							errMsg = res.Errors[0].Message
+						}
+					case "MCP":
+						session, cleanup := pgMCPSession(t, svc)
+						res, err := session.CallTool(ctxAs("user-a"), &mcp.CallToolParams{
+							Name: "recover_postgres",
+							Arguments: map[string]any{
+								"postgresId":    "dpg-src",
+								"name":          "restored",
+								"environmentId": targetEnvID,
+							},
+						})
+						cleanup()
+						if err != nil {
+							t.Fatal(err)
+						}
+						if admin && res.IsError {
+							t.Fatalf("admin recover_postgres error: %+v", res.Content)
+						}
+						if !admin && res.IsError {
+							txt := res.Content[0].(*mcp.TextContent).Text
+							refused = strings.Contains(txt, core.ProtectedPlacementCode)
+							errMsg = txt
+						}
+					}
+
+					var list appv1alpha1.DatabaseList
+					if err := svc.Client.List(context.Background(), &list); err != nil {
+						t.Fatal(err)
+					}
+					if !admin {
+						if !refused {
+							t.Fatalf("%s non-admin leaving protected source = %q, want %s", surface, errMsg, core.ProtectedPlacementCode)
+						}
+						if len(list.Items) != 1 {
+							t.Fatalf("%s refused recovery wrote a database: count=%d", surface, len(list.Items))
+						}
+					} else if len(list.Items) != 2 {
+						t.Fatalf("%s admin recovery wrote %d databases, want 2", surface, len(list.Items))
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("isolated source environment requires Admin to leave via explicit environmentId", func(t *testing.T) {
+		for _, admin := range []bool{false, true} {
+			svc, src := backedUpSource(t, "basic-256mb")
+			svc.Payment = &switchablePaymentGate{bound: true}
+			src.Labels[core.LabelEnvironment] = isoEnvID
+			src.Labels[core.LabelProject] = "prj-iso"
+			if err := svc.Client.Update(context.Background(), src); err != nil {
+				t.Fatal(err)
+			}
+			svc.Environments = makeResolver(admin)
+
+			view, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", EnvironmentID: targetEnvID})
+			if !admin {
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != core.ProtectedPlacementCode || !errors.Is(err, core.ErrForbidden) {
+					t.Fatalf("non-admin leaving isolated source = %v, want %s", err, core.ProtectedPlacementCode)
+				}
+				// Recovering in place (omitting environmentId) keeps the isolated boundary and stays allowed.
+				inPlace, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "in-place"})
+				if err != nil || inPlace.EnvironmentID != isoEnvID {
+					t.Fatalf("non-admin in-place recovery of isolated source = %+v, %v", inPlace, err)
+				}
+				continue
+			}
+			if err != nil || view.EnvironmentID != targetEnvID {
+				t.Fatalf("admin leaving isolated source = %+v, %v", view, err)
+			}
+		}
+	})
+
 	t.Run("datadog recovery fields stay refused by name", func(t *testing.T) {
 		svc, _ := seedSourceInEnv(t, true)
 		for _, body := range []struct {
@@ -283,6 +416,92 @@ func TestRecoverEnvironmentID(t *testing.T) {
 			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "recovery field "+body.field+" is unsupported") {
 				t.Fatalf("POST /recovery %s = %d %s, want named 400 for %s", body.payload, w.Code, w.Body.String(), body.field)
 			}
+		}
+	})
+}
+
+// w34-routine/061 (Postgres slice): CreatePostgres and Recover with an explicit
+// environmentId require KeyProjectsMove (projects.move), while plain CreatePostgres
+// and omitted-environmentId Recover succeed on postgres:read_write alone.
+func TestCreatePostgresAndRecoverExplicitEnvironmentRequireProjectsMove(t *testing.T) {
+	const (
+		srcEnvID    = "evm-source00000000000000"
+		targetEnvID = "evm-target00000000000000"
+	)
+	resolver := &mapEnvironmentResolver{
+		admin: true,
+		envs: map[string]core.EnvironmentAssignment{
+			srcEnvID:    {ID: srcEnvID, ProjectID: "prj-src", WorkspaceID: "tea-a"},
+			targetEnvID: {ID: targetEnvID, ProjectID: "prj-target", WorkspaceID: "tea-a"},
+		},
+	}
+	grants := coretest.KeyGrants{
+		"key-pg-only": core.KeyGrantFromEntries([]string{"postgres:read_write"}),
+		"key-pg-proj": core.KeyGrantFromEntries([]string{"postgres:read_write", "projects:read_write"}),
+	}
+	keyCtx := func(clientID string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: clientID, ClientID: clientID, Method: core.MethodOAuth2})
+	}
+	assertProjectsMoveDenied := func(t *testing.T, label string, err error) {
+		t.Helper()
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode || !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("%s = %v, want %s", label, err, core.KeyPermissionDeniedCode)
+		}
+		if req, _ := coded.Params["required"].([]string); len(req) != 1 || req[0] != string(core.KeyProjectsMove) {
+			t.Errorf("%s required = %v, want [%s]", label, coded.Params["required"], core.KeyProjectsMove)
+		}
+	}
+
+	t.Run("CreatePostgres", func(t *testing.T) {
+		svc, _ := newService()
+		svc.Workspace = coretest.Members{"key-pg-only": {"tea-a"}, "key-pg-proj": {"tea-a"}}
+		svc.Environments = resolver
+		svc.KeyGrants = grants
+
+		_, err := svc.CreatePostgres(keyCtx("key-pg-only"), CreatePostgresRequest{
+			Name: "byp-pg", Plan: "free", EnvironmentID: targetEnvID, DryRun: true,
+		})
+		assertProjectsMoveDenied(t, "CreatePostgres with environmentId on postgres:read_write", err)
+
+		if _, err := svc.CreatePostgres(keyCtx("key-pg-only"), CreatePostgresRequest{
+			Name: "plain-pg", Plan: "free", DryRun: true,
+		}); err != nil {
+			t.Fatalf("CreatePostgres without environmentId on postgres:read_write: %v", err)
+		}
+		if _, err := svc.CreatePostgres(keyCtx("key-pg-proj"), CreatePostgresRequest{
+			Name: "moved-pg", Plan: "free", EnvironmentID: targetEnvID, DryRun: true,
+		}); err != nil {
+			t.Fatalf("CreatePostgres with environmentId on postgres+projects:read_write: %v", err)
+		}
+	})
+
+	t.Run("Recover", func(t *testing.T) {
+		svc, src := backedUpSource(t, "basic-256mb")
+		svc.Payment = &switchablePaymentGate{bound: true}
+		src.Labels[core.LabelEnvironment] = srcEnvID
+		src.Labels[core.LabelProject] = "prj-src"
+		if err := svc.Client.Update(context.Background(), src); err != nil {
+			t.Fatal(err)
+		}
+		svc.Environments = resolver
+		svc.KeyGrants = grants
+
+		_, err := svc.Recover(keyCtx("key-pg-only"), "dpg-src", RecoverRequest{
+			Name: "byp-rec", EnvironmentID: targetEnvID,
+		})
+		assertProjectsMoveDenied(t, "Recover with explicit environmentId on postgres:read_write", err)
+
+		// Omitted environmentId inherits the source environment and needs no projects.move.
+		if _, err := svc.Recover(keyCtx("key-pg-only"), "dpg-src", RecoverRequest{
+			Name: "inherit-rec",
+		}); err != nil {
+			t.Fatalf("Recover omitting environmentId on postgres:read_write: %v", err)
+		}
+		if _, err := svc.Recover(keyCtx("key-pg-proj"), "dpg-src", RecoverRequest{
+			Name: "moved-rec", EnvironmentID: targetEnvID,
+		}); err != nil {
+			t.Fatalf("Recover with explicit environmentId on postgres+projects:read_write: %v", err)
 		}
 	})
 }

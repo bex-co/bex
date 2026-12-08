@@ -23,7 +23,6 @@ import (
 	"strings"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -55,23 +54,7 @@ func databaseForProtection(id, name string, protected bool) *appv1alpha1.Databas
 	}
 }
 
-// queryableProtectedService is protectedPostgresService plus the connection
-// secret a query resolves, so a write by a non-admin can be observed completing.
-func queryableProtectedService(db *appv1alpha1.Database) (*Service, []string) {
-	db.Status.Phase = appv1alpha1.DBPhaseReady
-	db.Status.SecretName = db.Name + "-app"
-	svc, _, _ := protectedPostgresService(db, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: db.Name + "-app", Namespace: "default"},
-		Data:       map[string][]byte{"uri": []byte("postgres://u:p@localhost:5432/db?sslmode=disable")},
-	})
-	ran := []string{}
-	svc.queryExecutor = func(_ context.Context, _, sql string, _ queryLimits, _ bool) (QueryResult, error) {
-		ran = append(ran, sql)
-		return QueryResult{}, nil
-	}
-	return svc, ran
-}
-
+// protectedPostgresService returns a Service with a protected env-production store.
 func protectedPostgresService(objects ...client.Object) (*Service, client.Client, *fakeProtectionStore) {
 	svc, cl := newService(objects...)
 	store := &fakeProtectionStore{statuses: map[string]string{"env-production": core.ProtectedStatusProtected}}
@@ -211,27 +194,12 @@ func TestProtectedDatabaseOverREST(t *testing.T) {
 	}
 }
 
-// The console, failover, renames and version upgrades are not among the actions
-// Render restricts in a protected environment (w4/m127 had gated them behind
-// phrases): a Developer runs them with no phrase.
+// Failover, renames and version upgrades are not among the actions Render
+// restricts in a protected environment (w4/m127 had gated them behind
+// phrases): a Developer runs them with no phrase. The SQL console uses the
+// database's owner connection Secret and is restricted to Admins beside
+// connection info (protected_admin_test.go, w34-routine/217).
 func TestProtectedDatabaseSettingsAndDataPlaneAreOpenToDevelopers(t *testing.T) {
-	t.Run("writable console", func(t *testing.T) {
-		db := databaseForProtection("dpg-orders", "orders", true)
-		svc, _ := queryableProtectedService(db)
-		svc.Authz = denyWorkspaceManage{}
-		var ran []string
-		svc.queryExecutor = func(_ context.Context, _, sql string, _ queryLimits, _ bool) (QueryResult, error) {
-			ran = append(ran, sql)
-			return QueryResult{}, nil
-		}
-		if _, err := svc.ExecuteQuery(ctxAsCaller(), db.Name, "DROP TABLE qa_probe", true); err != nil {
-			t.Fatalf("writable query by a non-admin on a protected database: %v", err)
-		}
-		if len(ran) != 1 {
-			t.Fatalf("the write did not execute: %v", ran)
-		}
-	})
-
 	t.Run("failover", func(t *testing.T) {
 		db := databaseForProtection("dpg-orders", "orders", true)
 		db.Spec.Plan = "1c-2g"

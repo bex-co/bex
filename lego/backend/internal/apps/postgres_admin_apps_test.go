@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
@@ -327,4 +328,101 @@ func TestPgPassLineEscapesLibpqSeparators(t *testing.T) {
 	if want := `h:5432:*:u\:1:p\\\:w`; got != want {
 		t.Fatalf("pgPassLine = %q, want %q", got, want)
 	}
+}
+
+// w34-routine/263: DeployPostgresAdminApp must enforce RelCanCreate and the
+// protected-environment Admin gate before validating req.App, listing deployed
+// admin apps (409 oracle), or reading the database's live connection Secret.
+func TestDeployPostgresAdminAppEnforcesCreateAndProtectedAdminBeforeValidationAndSecrets(t *testing.T) {
+	runProbe := func(t *testing.T, checker core.Checker, protected bool, predeploy bool) (int, int, []error) {
+		t.Helper()
+		svc, baseCl, _, ctx := adminAppFixture(t, checker)
+		if predeploy {
+			// Seed an already-deployed PgHero service so an out-of-order check
+			// would return 409 POSTGRES_ADMIN_APP_EXISTS.
+			existing := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "srv-existingpghero", Namespace: "tea-a",
+					Labels: map[string]string{
+						core.LabelTenant:              "tea-a",
+						LabelPostgresAdminApp:         PostgresAdminAppPgHero,
+						LabelPostgresAdminAppDatabase: adminAppDB,
+					},
+				},
+				Spec: appv1alpha1.AppSpec{Image: pgHeroImage},
+			}
+			if err := baseCl.Create(context.Background(), existing); err != nil {
+				t.Fatal(err)
+			}
+		}
+		secretReads, appLists := 0, 0
+		svc.Client = interceptor.NewClient(baseCl.(client.WithWatch), interceptor.Funcs{
+			Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, isSecret := obj.(*corev1.Secret); isSecret {
+					secretReads++
+				}
+				return cl.Get(ctx, key, obj, opts...)
+			},
+			List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, isAppList := list.(*appv1alpha1.AppList); isAppList {
+					appLists++
+				}
+				return cl.List(ctx, list, opts...)
+			},
+		})
+		if protected {
+			svc.Environments = protectedEnvironments{svc.Environments.(fixedEnvironmentResolver)}
+		}
+		// Strip email from identity so pgadmin without username would return
+		// 400 POSTGRES_ADMIN_APP_USERNAME_REQUIRED if reached.
+		noEmailCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-a", Method: "session"})
+		_ = ctx
+		reqs := []DeployPostgresAdminAppRequest{
+			{DatabaseID: adminAppDB, App: "bogus"},
+			{DatabaseID: adminAppDB, App: PostgresAdminAppPgHero},
+			{DatabaseID: adminAppDB, App: PostgresAdminAppPgAdmin},
+		}
+		errs := make([]error, 0, len(reqs))
+		for _, r := range reqs {
+			_, err := svc.DeployPostgresAdminApp(noEmailCtx, r)
+			errs = append(errs, err)
+		}
+		return secretReads, appLists, errs
+	}
+
+	t.Run("operator lacking RelCanCreate gets 403 before validation, 409, or Secret read", func(t *testing.T) {
+		operator := &relationChecker{allow: map[string]bool{
+			core.RelCanView:          true,
+			core.RelCanViewSensitive: true,
+			core.RelCanOperate:       true,
+		}}
+		secretReads, appLists, errs := runProbe(t, operator, false, true)
+		for i, err := range errs {
+			if !errors.Is(err, core.ErrForbidden) {
+				t.Errorf("req[%d] = %v, want ErrForbidden", i, err)
+			}
+		}
+		if secretReads != 0 || appLists != 0 {
+			t.Fatalf("refused operator read secrets=%d listed apps=%d, want 0/0", secretReads, appLists)
+		}
+	})
+
+	t.Run("developer on protected DB gets PROTECTED_ENVIRONMENT_ADMIN_REQUIRED before validation, 409, or Secret read", func(t *testing.T) {
+		developer := &relationChecker{allow: map[string]bool{
+			core.RelCanView:          true,
+			core.RelCanViewSensitive: true,
+			core.RelCanCreate:        true,
+			core.RelCanOperate:       true,
+		}}
+		secretReads, appLists, errs := runProbe(t, developer, true, true)
+		for i, err := range errs {
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != core.ProtectedPlacementCode || !errors.Is(err, core.ErrForbidden) {
+				t.Errorf("req[%d] = %v, want %s", i, err, core.ProtectedPlacementCode)
+			}
+		}
+		if secretReads != 0 || appLists != 0 {
+			t.Fatalf("refused developer read secrets=%d listed apps=%d, want 0/0", secretReads, appLists)
+		}
+	})
 }

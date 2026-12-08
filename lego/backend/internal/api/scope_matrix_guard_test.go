@@ -174,7 +174,13 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 	case strings.Contains(op, "createSSHKey") || op == "MCP add_ssh_key" || op == "REST POST /v1/ssh-keys":
 		return core.OpClassMint, true
 	case strings.Contains(op, "createDatabaseUser") || strings.Contains(op, "create_postgres_user") ||
-		op == "REST POST /v1/postgres/{id}/users":
+		strings.Contains(op, "createDatabaseCredential") || strings.Contains(op, "create_postgres_credential") ||
+		strings.Contains(op, "deleteDatabaseUser") || strings.Contains(op, "delete_postgres_user") ||
+		strings.Contains(op, "deleteDatabaseCredential") || strings.Contains(op, "delete_postgres_credential") ||
+		op == "REST POST /v1/postgres/{id}/users" ||
+		op == "REST POST /v1/postgres/{id}/credentials" ||
+		op == "REST DELETE /v1/postgres/{id}/users/{user}" ||
+		op == "REST DELETE /v1/postgres/{id}/credentials/{user}":
 		return core.OpClassMint, true
 	case strings.Contains(op, "createWebhookEndpoint") || op == "MCP create_webhook_endpoint" || op == "REST POST /v1/webhooks":
 		return core.OpClassMint, true

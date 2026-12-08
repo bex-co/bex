@@ -165,3 +165,58 @@ func TestTopQueriesFailsClosedOnFreshRevocation(t *testing.T) {
 		t.Fatalf("TopQueries on a stale positive: %v, want ErrForbidden", err)
 	}
 }
+
+// w34-routine/163: revoking a database user or retiring the owner credential is
+// a destructive credential mutation — a member revoked inside PositiveTTL must
+// not delete password Secrets or write tombstones via DeleteUser or DeleteCredential.
+func TestDeleteUserAndDeleteCredentialFailClosedOnFreshRevocation(t *testing.T) {
+	svc, cl := newService()
+	db := seedDatabaseSpec(t, cl, "fresh-cred", appv1alpha1.DatabaseSpec{
+		Plan:        "free",
+		DefaultUser: "rotated",
+		Users: []appv1alpha1.DatabaseUser{
+			{Name: "rotated", SecretName: "fresh-cred-user-rot", OwnerPrivileges: true},
+			{Name: "appuser", SecretName: "fresh-cred-user-app"},
+		},
+	}, false)
+	db.Status.SecretName = "fresh-cred-user-rot"
+	if err := cl.Status().Update(context.Background(), db); err != nil {
+		_ = cl.Update(context.Background(), db)
+	}
+	userSec := &corev1.Secret{
+		ObjectMeta: db.ObjectMeta,
+	}
+	userSec.Name = "fresh-cred-user-app"
+	userSec.ResourceVersion = ""
+	userSec.Labels = nil
+	userSec.Data = map[string][]byte{"username": []byte("appuser"), "password": []byte("pw")}
+	if err := cl.Create(context.Background(), userSec); err != nil {
+		t.Fatal(err)
+	}
+
+	svc.Authz = staleAllowChecker{}
+	ctx := ctxAs("user-a")
+
+	if err := svc.DeleteUser(ctx, "fresh-cred", "appuser"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("DeleteUser on a stale positive = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.DeleteCredential(ctx, "fresh-cred", "appuser"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("DeleteCredential(user) on a stale positive = %v, want ErrForbidden", err)
+	}
+	owner := db.Spec.EffectiveDatabaseUser(db.Name)
+	if _, err := svc.DeleteCredential(ctx, "fresh-cred", owner); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("DeleteCredential(owner) on a stale positive = %v, want ErrForbidden", err)
+	}
+
+	var gotSec corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: "fresh-cred-user-app"}, &gotSec); err != nil {
+		t.Fatalf("denied delete removed user Secret: %v", err)
+	}
+	var gotDB appv1alpha1.Database
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: "fresh-cred"}, &gotDB); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotDB.Spec.Users) != 2 || len(gotDB.Spec.DeletedUsers) != 0 {
+		t.Fatalf("denied delete mutated credentials: users=%+v deleted=%v", gotDB.Spec.Users, gotDB.Spec.DeletedUsers)
+	}
+}

@@ -157,8 +157,8 @@ func TestAPIKeyCreatesPostgresUsersAsItsCreatorE2E(t *testing.T) {
 
 	// Each surface creates one login and answers "" (and checks the password
 	// came back) when allowed, else the refusal's code ("FORBIDDEN" for a bare
-	// 403). Render's own credentials route reveals no password and has no
-	// class gate (w5/m265); it is held to the creator and the grant all the same.
+	// 403). Both /users and Render's /credentials are export-class mint
+	// operations (w9/117, w34-routine/271).
 	type surface struct {
 		name       string
 		classGated bool
@@ -221,7 +221,7 @@ func TestAPIKeyCreatesPostgresUsersAsItsCreatorE2E(t *testing.T) {
 			t.Fatalf("MCP answered %s", text)
 			return ""
 		}},
-		{"REST /v1/postgres/{id}/credentials (Render)", false, func(id core.Identity, login string) string {
+		{"REST /v1/postgres/{id}/credentials (Render)", true, func(id core.Identity, login string) string {
 			return restCode(rest(id, http.MethodPost, "/v1/postgres/"+dbID+"/credentials", `{"username":"`+login+`"}`), http.StatusAccepted, false)
 		}},
 	}
@@ -256,6 +256,7 @@ func TestAPIKeyCreatesPostgresUsersAsItsCreatorE2E(t *testing.T) {
 	// Five mints, the workspace's creation burst.
 	keyD := mint(dev, "")
 	keyCredWrite := mint(dev, `{"grants":[{"permission":"postgres_credentials","level":"write"}]}`)
+	keyCredRW := mint(dev, `{"grants":[{"permission":"postgres_credentials","level":"read_write"}]}`)
 	keyPgOnly := mint(dev, `{"grants":[{"permission":"postgres","level":"read_write"},{"permission":"postgres_credentials","level":"read"}]}`)
 	keyC := mint(contrib, "")
 	keyLegacy := mint(dev, "")
@@ -268,9 +269,27 @@ func TestAPIKeyCreatesPostgresUsersAsItsCreatorE2E(t *testing.T) {
 	keys.mu.Unlock()
 
 	// A Developer's key creates logins on every surface, and a key granted
-	// only "Create and delete database credentials" does too.
+	// "postgres_credentials: read_write" does too. A write-only credentials key
+	// can rotate via passwordless /credentials but cannot echo plaintext passwords
+	// via /users, createDatabaseUser, or create_postgres_user (w34-routine/107).
 	allowed("a Developer's key", keyOf(keyD))
-	allowed("a Postgres credentials Write key", keyOf(keyCredWrite))
+	allowed("a Postgres credentials Read & write key", keyOf(keyCredRW))
+	for _, s := range surfaces {
+		login := nextLogin()
+		code := s.create(keyOf(keyCredWrite), login)
+		if s.name == "REST /v1/postgres/{id}/credentials (Render)" {
+			if code != "" {
+				t.Fatalf("%s: write-only credentials key = %s, want allowed", s.name, code)
+			}
+			continue
+		}
+		if code != core.KeyPermissionDeniedCode {
+			t.Errorf("%s: write-only credentials key = %q, want %q", s.name, code, core.KeyPermissionDeniedCode)
+		}
+		if slices.Contains(logins(), login) {
+			t.Errorf("%s: write-only credentials key created login %s", s.name, login)
+		}
+	}
 
 	// A key whose grant lacks that permission is refused under a Developer.
 	refused("a Postgres Read & write key", keyOf(keyPgOnly), core.KeyPermissionDeniedCode, false)

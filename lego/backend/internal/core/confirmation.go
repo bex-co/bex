@@ -80,7 +80,7 @@ func EnvironmentProtected(ctx context.Context, store EnvironmentProtectionStore,
 func ProtectedVerbRestricted(verb string) bool {
 	switch verb {
 	case "create", "move", "delete", "suspend", "resume", "shell",
-		VerbToggleMaintenanceMode, VerbViewCredentials, VerbChangeAccessControl, VerbEnvironmentVariables,
+		VerbToggleMaintenanceMode, VerbViewCredentials, VerbManageCredentials, VerbChangeAccessControl, VerbEnvironmentVariables,
 		VerbModifyEnvironment:
 		return true
 	}
@@ -99,9 +99,12 @@ const (
 	// Before w4/725 only turning it on ("take offline") was restricted.
 	VerbToggleMaintenanceMode = "toggle maintenance mode"
 	// VerbViewCredentials reveals a Postgres's or Key Value's password or
-	// connection URLs: its connection info, or a new Postgres user's one-time
-	// password.
+	// connection URLs: its connection info, a new Postgres user's one-time
+	// password, or owner-credential data access (SQL console, dumps, query text).
 	VerbViewCredentials = "view credentials"
+	// VerbManageCredentials creates, rotates, or deletes a Postgres instance's
+	// credentials or managed login roles (w34-routine/347).
+	VerbManageCredentials = "manage credentials"
 	// VerbChangeAccessControl changes the inbound IP rules in effect on a
 	// web service, static site, Postgres or Key Value instance (w4/m594,
 	// w6/m815).

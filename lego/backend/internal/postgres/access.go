@@ -149,11 +149,13 @@ func (s *Service) CreateUser(ctx context.Context, name, role string) (CreateUser
 // fromDatabase references (on their next sync), the pooler and exports move
 // to it while earlier credentials keep working until they are deleted. It is
 // a member of the owner role, so it can use everything the owner created.
-// Like Render, nothing is echoed: the password is read back through the
-// connection info, which is gated as sensitive, so creating a credential is an
-// ordinary write any Render API key can make. It returns the resulting
-// credentials.
+// Minting a durable owner-privileged credential is export-class issuance
+// (w34-routine/271): humans, platform clients, and attributed workspace API
+// keys pass, while delegated third-party OAuth tokens stay refused.
 func (s *Service) CreateCredential(ctx context.Context, name, username string) ([]PostgresCredentialView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return nil, err
+	}
 	_, d, err := s.createUser(ctx, name, "username", username, true)
 	if err != nil {
 		return nil, err
@@ -173,14 +175,22 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanCreate, d); err != nil {
 		return CreateUserResult{}, nil, err
 	}
-	// CreateUser answers the new role's password, a credential view a
-	// protected environment keeps to Admins (w4/m594). CreateCredential
-	// echoes nothing: its password is read back through the gated connection
-	// info.
 	if !asDefault {
-		if err := s.requireUnprotected(ctx, d, core.VerbViewCredentials); err != nil {
+		// CreateUser echoes the newly generated login password in plaintext, so
+		// it requires sensitive-read capability alongside create (w34-routine/107).
+		if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanViewSensitive, d); err != nil {
 			return CreateUserResult{}, nil, err
 		}
+	}
+	// Both CreateUser (returns a plaintext password) and CreateCredential
+	// (mints an owner-privileged login and replaces spec.defaultUser) require
+	// an Admin in a protected environment (w4/m594, w34-routine/347).
+	verb := core.VerbViewCredentials
+	if asDefault {
+		verb = core.VerbManageCredentials
+	}
+	if err := s.requireUnprotected(ctx, d, verb); err != nil {
+		return CreateUserResult{}, nil, err
 	}
 	if err := ValidateRoleIdentifier(field, role); err != nil {
 		return CreateUserResult{}, nil, err
@@ -259,9 +269,29 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 // deletes the password Secret. Success is accepted revocation intent: the operator applies it on the
 // next reconcile. Without the tombstone the operator would simply stop listing
 // the role, leaving it valid in Postgres after the API reports deletion.
-func (s *Service) DeleteUser(ctx context.Context, name, role string) error {
+// authorizeCredentialDelete runs the shared export-class, deferred-audit,
+// uncached create, and protected-environment Admin guards for DeleteUser and
+// DeleteCredential so the two revocation paths cannot drift (w36/m839).
+func (s *Service) authorizeCredentialDelete(ctx context.Context, name string) (context.Context, *appv1alpha1.Database, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return ctx, nil, err
+	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	d, err := s.fetchLiveDatabase(ctx, core.RelCanCreate, name)
+	if err != nil {
+		return ctx, nil, err
+	}
+	if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanCreate, d); err != nil {
+		return ctx, nil, err
+	}
+	if err := s.requireUnprotected(ctx, d, core.VerbManageCredentials); err != nil {
+		return ctx, nil, err
+	}
+	return ctx, d, nil
+}
+
+func (s *Service) DeleteUser(ctx context.Context, name, role string) error {
+	ctx, d, err := s.authorizeCredentialDelete(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -313,8 +343,7 @@ func (s *Service) patchCredentials(ctx context.Context, orig, d *appv1alpha1.Dat
 // the database's objects, which is what Render does to the original user.
 // Any other credential is retired exactly like DeleteUser.
 func (s *Service) DeleteCredential(ctx context.Context, name, username string) ([]PostgresCredentialView, error) {
-	ctx = core.WithDeferredAllowedWriteAudit(ctx)
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanCreate, name)
+	ctx, d, err := s.authorizeCredentialDelete(ctx, name)
 	if err != nil {
 		return nil, err
 	}

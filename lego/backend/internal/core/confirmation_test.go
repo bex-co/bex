@@ -97,7 +97,7 @@ func TestRestrictedDecision(t *testing.T) {
 // the reason the disabled control showed.
 func TestRestrictedDecisionAgreesWithRequireEnvironmentAdmin(t *testing.T) {
 	verbs := []string{"create", "move", "delete", "suspend", "resume", VerbToggleMaintenanceMode, "shell",
-		VerbViewCredentials, VerbChangeAccessControl, VerbEnvironmentVariables, VerbModifyEnvironment, "restart", "deploy"}
+		VerbViewCredentials, VerbManageCredentials, VerbChangeAccessControl, VerbEnvironmentVariables, VerbModifyEnvironment, "restart", "deploy"}
 	for _, verb := range verbs {
 		for _, protected := range []bool{true, false} {
 			for _, adminErr := range []error{nil, ErrForbidden} {
@@ -133,6 +133,7 @@ func TestRequireEnvironmentAdminCodesTheRoleRefusal(t *testing.T) {
 		VerbToggleMaintenanceMode: "only workspace Admins can toggle maintenance mode in a protected environment",
 		"shell":                   "only workspace Admins can open a shell in a protected environment",
 		VerbViewCredentials:       "only workspace Admins can view credentials in a protected environment",
+		VerbManageCredentials:     "only workspace Admins can manage credentials in a protected environment",
 		VerbChangeAccessControl:   "only workspace Admins can change access control in a protected environment",
 		VerbEnvironmentVariables:  "only workspace Admins can view or change environment variables in a protected environment",
 		VerbModifyEnvironment:     "only workspace Admins can modify a protected environment",

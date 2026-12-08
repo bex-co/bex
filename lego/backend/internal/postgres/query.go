@@ -161,6 +161,16 @@ func (s *Service) Query(ctx context.Context, dbID, sql string) (QueryResult, err
 // bex.sensitive; a token holding only one is refused. Both modes share the
 // same timeout, row cap, secret resolution, and error map.
 func (s *Service) ExecuteQuery(ctx context.Context, dbID, sql string, allowWrites bool) (QueryResult, error) {
+	if allowWrites {
+		// The route-level gate maps /query and executeDatabaseQuery to
+		// KeyPostgresCredentials so read-only queries work with
+		// postgres_credentials:read. Writable transactions additionally need
+		// postgres.manage, checked before database lookup so a read-only key
+		// cannot probe database existence (w34-routine/098).
+		if err := s.RequireKeyGrant(ctx, core.KeyPostgresManage); err != nil {
+			return QueryResult{}, err
+		}
+	}
 	relation := core.RelCanViewSensitive
 	if allowWrites {
 		relation = core.RelCanCreate
@@ -168,31 +178,6 @@ func (s *Service) ExecuteQuery(ctx context.Context, dbID, sql string, allowWrite
 	db, err := s.fetchLiveDatabase(ctx, relation, dbID)
 	if err != nil {
 		return QueryResult{}, err
-	}
-	if allowWrites {
-		// The sensitive half rides the Fresh seam: it must not emit an ALLOWED
-		// read-relation audit row for what is, to the caller, a write verb.
-		if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanViewSensitive, db); err != nil {
-			return QueryResult{}, err
-		}
-		// Protection reaches the DATA plane, not only the control plane
-		// (w4/m127). A protected environment that refuses to pause a database
-		// while accepting DROP TABLE inside it is not protecting the thing the
-		// tenant meant. The writable console is already gated on a strictly
-		// stronger authorization pair than anything else in the product — both
-		// can_create and can_view_sensitive, re-asserted uncached above — so
-		// this adds no authority check; it adds the deliberate pause.
-		//
-		// Honest about what it is: an ACCIDENT guard, not a security boundary.
-		// A caller holding those two relations can read the connection string
-		// and run the same statement over the wire, where no bex-api guard
-		// exists. That makes the confirmation worth having (the dominant
-		// failure is a mis-aimed console tab, not an attacker) and worth
-		// describing accurately, which ADR032 now does rather than implying a
-		// containment it cannot deliver.
-		if err := s.requireUnprotected(ctx, db, "write to"); err != nil {
-			return QueryResult{}, err
-		}
 	}
 	return s.executeAuthorizedQuery(ctx, db, sql, !allowWrites, consoleQueryLimits)
 }
@@ -217,6 +202,12 @@ func (s *Service) executeAuthorizedQuery(ctx context.Context, db *appv1alpha1.Da
 		if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanViewSensitive, db); err != nil {
 			return QueryResult{}, err
 		}
+	}
+	// Both read and write SQL execute via the database's owner connection
+	// Secret; a protected environment restricts that credential (and data-plane
+	// access through it) to workspace Admins (w4/m594, w34-routine/217).
+	if err := s.requireUnprotected(ctx, db, core.VerbViewCredentials); err != nil {
+		return QueryResult{}, err
 	}
 	if strings.TrimSpace(sql) == "" {
 		return QueryResult{}, fmt.Errorf("%w: sql is required", core.ErrBadRequest)

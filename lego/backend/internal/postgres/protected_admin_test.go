@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -279,4 +280,222 @@ type viewerOnly struct{}
 
 func (viewerOnly) Check(_ context.Context, _, relation, _ string) (bool, error) {
 	return relation == core.RelCanView, nil
+}
+
+type countingExportSigner struct{ calls int }
+
+func (s *countingExportSigner) Presign(_ context.Context, _ *appv1alpha1.Database, st appv1alpha1.DatabaseExportStatus, _ time.Duration) (string, error) {
+	s.calls++
+	return "https://exports.example/" + st.ID, nil
+}
+
+// w34-routine/347, 217, 261: on a protected-environment database, credential
+// mutations (CreateCredential, DeleteCredential, DeleteUser) and owner-secret
+// data/dump/query-text endpoints (ExecuteQuery read/write, Query, ListExports
+// with URLs, Processes, TopQueries) all refuse non-Admin Developers with 403
+// PROTECTED_ENVIRONMENT_ADMIN_REQUIRED, while Admins on protected databases,
+// Developers on unprotected databases, status-only ListExports
+// (withoutExportURLs), and non-sensitive telemetry (Sizes, TableScans) succeed.
+func TestProtectedDatabaseCredentialsSQLAndInsightsNeedAnAdmin(t *testing.T) {
+	type probe struct {
+		name  string
+		setup func(*testing.T, *Service, client.Client)
+		run   func(*Service, context.Context) error
+		check func(*testing.T, *Service, client.Client, *int, *countingExportSigner)
+	}
+	seedExport := func(t *testing.T, cl client.Client) {
+		t.Helper()
+		var db appv1alpha1.Database
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "dpg-orders"}, &db); err != nil {
+			t.Fatal(err)
+		}
+		exp := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+		db.Spec.Exports = []appv1alpha1.DatabaseExportRequest{{ID: "exp-1", RequestedAt: time.Now().UTC().Format(time.RFC3339)}}
+		db.Status.Exports = []appv1alpha1.DatabaseExportStatus{{ID: "exp-1", Phase: appv1alpha1.DatabaseExportAvailable, ExpiresAt: exp}}
+		if err := cl.Update(context.Background(), &db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedManagedUsers := func(t *testing.T, cl client.Client) {
+		t.Helper()
+		var db appv1alpha1.Database
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "dpg-orders"}, &db); err != nil {
+			t.Fatal(err)
+		}
+		db.Spec.DefaultUser = "rotated"
+		db.Spec.Users = []appv1alpha1.DatabaseUser{
+			{Name: "rotated", SecretName: "dpg-orders-user-rot", OwnerPrivileges: true},
+			{Name: "appuser", SecretName: "dpg-orders-user-app"},
+		}
+		db.Status.SecretName = appv1alpha1.DefaultConnectionSecretName("dpg-orders")
+		if err := cl.Update(context.Background(), &db); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	probes := []probe{
+		{
+			name: "CreateCredential",
+			run: func(s *Service, ctx context.Context) error {
+				_, err := s.CreateCredential(ctx, "dpg-orders", "rotated_cred")
+				return err
+			},
+			check: func(t *testing.T, _ *Service, cl client.Client, _ *int, _ *countingExportSigner) {
+				var db appv1alpha1.Database
+				if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "dpg-orders"}, &db); err != nil {
+					t.Fatal(err)
+				}
+				if db.Spec.DefaultUser != "" || len(db.Spec.Users) != 0 {
+					t.Errorf("refused CreateCredential mutated spec: default=%q users=%+v", db.Spec.DefaultUser, db.Spec.Users)
+				}
+			},
+		},
+		{
+			name:  "DeleteUser",
+			setup: func(t *testing.T, _ *Service, cl client.Client) { seedManagedUsers(t, cl) },
+			run:   func(s *Service, ctx context.Context) error { return s.DeleteUser(ctx, "dpg-orders", "appuser") },
+			check: func(t *testing.T, _ *Service, cl client.Client, _ *int, _ *countingExportSigner) {
+				var db appv1alpha1.Database
+				if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "dpg-orders"}, &db); err != nil {
+					t.Fatal(err)
+				}
+				if len(db.Spec.Users) != 2 || len(db.Spec.DeletedUsers) != 0 {
+					t.Errorf("refused DeleteUser mutated spec: users=%+v deleted=%v", db.Spec.Users, db.Spec.DeletedUsers)
+				}
+			},
+		},
+		{
+			name:  "DeleteCredential managed user",
+			setup: func(t *testing.T, _ *Service, cl client.Client) { seedManagedUsers(t, cl) },
+			run: func(s *Service, ctx context.Context) error {
+				_, err := s.DeleteCredential(ctx, "dpg-orders", "appuser")
+				return err
+			},
+		},
+		{
+			name:  "DeleteCredential original owner",
+			setup: func(t *testing.T, _ *Service, cl client.Client) { seedManagedUsers(t, cl) },
+			run: func(s *Service, ctx context.Context) error {
+				var db appv1alpha1.Database
+				_ = s.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "dpg-orders"}, &db)
+				_, err := s.DeleteCredential(ctx, "dpg-orders", db.Spec.EffectiveDatabaseUser(db.Name))
+				return err
+			},
+		},
+		{
+			name: "ExecuteQuery write",
+			run: func(s *Service, ctx context.Context) error {
+				_, err := s.ExecuteQuery(ctx, "dpg-orders", "DROP TABLE t", true)
+				return err
+			},
+		},
+		{
+			name: "ExecuteQuery read",
+			run: func(s *Service, ctx context.Context) error {
+				_, err := s.ExecuteQuery(ctx, "dpg-orders", "SELECT 1", false)
+				return err
+			},
+		},
+		{
+			name: "Query (MCP)",
+			run: func(s *Service, ctx context.Context) error {
+				_, err := s.Query(ctx, "dpg-orders", "SELECT 1")
+				return err
+			},
+		},
+		{
+			name:  "ListExports with URLs",
+			setup: func(t *testing.T, _ *Service, cl client.Client) { seedExport(t, cl) },
+			run: func(s *Service, ctx context.Context) error {
+				_, err := s.ListExports(ctx, "dpg-orders")
+				return err
+			},
+		},
+		{
+			name: "Processes",
+			run: func(s *Service, ctx context.Context) error {
+				_, err := s.Processes(ctx, "dpg-orders")
+				return err
+			},
+		},
+		{
+			name: "TopQueries",
+			run: func(s *Service, ctx context.Context) error {
+				_, err := s.TopQueries(ctx, "dpg-orders")
+				return err
+			},
+		},
+	}
+
+	roles := []struct {
+		name  string
+		authz core.Checker
+		admin bool
+	}{{"admin", allowAllRelations{}, true}, {"developer", denyWorkspaceManage{}, false}}
+
+	for _, p := range probes {
+		for _, role := range roles {
+			for _, protected := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/protected=%t", p.name, role.name, protected), func(t *testing.T) {
+					svc, cl, _ := protectedReadyDatabase(t, protected)
+					if p.setup != nil {
+						p.setup(t, svc, cl)
+					}
+					svc.Authz = role.authz
+					sqlCalls := 0
+					svc.queryExecutor = func(_ context.Context, _, _ string, _ queryLimits, _ bool) (QueryResult, error) {
+						sqlCalls++
+						return QueryResult{}, nil
+					}
+					signer := &countingExportSigner{}
+					svc.ExportSigner = signer
+
+					err := p.run(svc, ctxAsCaller())
+					if role.admin || !protected {
+						if err != nil {
+							t.Fatalf("%s by allowed caller: %v", p.name, err)
+						}
+						return
+					}
+					if !adminOnlyRefusal(err) {
+						t.Fatalf("%s by Developer on protected DB = %v, want %s", p.name, err, core.ProtectedPlacementCode)
+					}
+					if sqlCalls != 0 {
+						t.Errorf("%s executed SQL %d times after refusal, want 0", p.name, sqlCalls)
+					}
+					if signer.calls != 0 {
+						t.Errorf("%s presigned %d export URLs after refusal, want 0", p.name, signer.calls)
+					}
+					if p.check != nil {
+						p.check(t, svc, cl, &sqlCalls, signer)
+					}
+				})
+			}
+		}
+	}
+
+	// Controls: status-only ListExports (withoutExportURLs) and non-sensitive
+	// telemetry insights (Sizes, TableScans) remain open to Developers on
+	// protected databases.
+	t.Run("developer controls remain open on protected DB", func(t *testing.T) {
+		svc, cl, _ := protectedReadyDatabase(t, true)
+		seedExport(t, cl)
+		svc.Authz = denyWorkspaceManage{}
+		signer := &countingExportSigner{}
+		svc.ExportSigner = signer
+		svc.queryExecutor = func(_ context.Context, _, _ string, _ queryLimits, _ bool) (QueryResult, error) {
+			return QueryResult{Rows: [][]any{{int64(1024)}}}, nil
+		}
+
+		exports, err := svc.ListExports(withoutExportURLs(ctxAsCaller()), "dpg-orders")
+		if err != nil || len(exports) != 1 || exports[0].URL != "" || signer.calls != 0 {
+			t.Fatalf("withoutExportURLs ListExports = %+v, err=%v, signer=%d", exports, err, signer.calls)
+		}
+		if _, err := svc.Sizes(ctxAsCaller(), "dpg-orders"); err != nil {
+			t.Fatalf("Sizes by Developer on protected DB: %v", err)
+		}
+		if _, err := svc.TableScans(ctxAsCaller(), "dpg-orders"); err != nil {
+			t.Fatalf("TableScans by Developer on protected DB: %v", err)
+		}
+	})
 }

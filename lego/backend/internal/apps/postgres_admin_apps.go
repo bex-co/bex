@@ -279,6 +279,28 @@ func (s *Service) DeployPostgresAdminApp(ctx context.Context, req DeployPostgres
 	if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanViewSensitive, d); err != nil {
 		return AppView{}, err
 	}
+	// Enforce create permission and protected-environment Admin access before
+	// validating req.App, listing deployed admin apps (409 oracle), or reading
+	// the database's live connection Secret (w34-routine/263).
+	if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanCreate, d); err != nil {
+		return AppView{}, err
+	}
+	tenantID := d.Labels[core.LabelTenant]
+	if tenantID == "" {
+		tenantID, _ = s.Tenant(ctx)
+	}
+	if envID := d.Labels[core.LabelEnvironment]; envID != "" {
+		if err := core.RequireEnvironmentAdmin(ctx, s.environmentProtectionStore(), envID, core.VerbViewCredentials, func() error {
+			return s.AuthorizeDatabaseFresh(ctx, core.RelCanManage, d)
+		}); err != nil {
+			return AppView{}, err
+		}
+		if s.Environments != nil {
+			if _, err := core.ResolveEnvironmentForCreate(ctx, s.Environments, envID, tenantID); err != nil {
+				return AppView{}, err
+			}
+		}
+	}
 	app, ok := postgresAdminAppByID(req.App)
 	if !ok {
 		return AppView{}, core.NewBadRequestError("INVALID_POSTGRES_ADMIN_APP",

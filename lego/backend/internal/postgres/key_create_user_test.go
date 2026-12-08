@@ -47,7 +47,7 @@ func (r creatorRoleChecker) Check(_ context.Context, subject, relation, object s
 	switch relation {
 	case core.RelCanView:
 		return role != "", nil
-	case core.RelCanCreate:
+	case core.RelCanCreate, core.RelCanViewSensitive:
 		return role == "developer" || role == "admin", nil
 	}
 	return false, nil
@@ -193,5 +193,76 @@ func TestCreateUserFailsClosedWhenTheKeyRegistryCannotAnswer(t *testing.T) {
 	}
 	if got := loginsOf(t, cl); len(got) != 0 {
 		t.Fatalf("created logins %v", got)
+	}
+}
+
+// w34-routine/107: CreateUser echoes a plaintext password, so a caller holding
+// can_create without can_view_sensitive must be refused, while passwordless
+// CreateCredential stays allowed on can_create alone.
+func TestCreateUserRequiresSensitiveViewRelation(t *testing.T) {
+	svc, cl := newService()
+	seedDatabaseSpec(t, cl, "sens-db", appv1alpha1.DatabaseSpec{Plan: "free"}, false)
+	svc.Authz = denyRelationChecker(core.RelCanViewSensitive)
+	ctx := ctxAs("dev-1")
+
+	if _, err := svc.CreateUser(ctx, "sens-db", "reporting"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("CreateUser without RelCanViewSensitive = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.CreateCredential(ctx, "sens-db", "rotated"); err != nil {
+		t.Fatalf("CreateCredential with RelCanCreate = %v, want nil", err)
+	}
+}
+
+// w34-routine/271: CreateCredential, DeleteCredential, and DeleteUser enforce
+// AuthorizeExportClass just like CreateUser — delegated third-party OAuth 2.1
+// tokens and unattributed machine clients are refused while human sessions and
+// attributed API keys succeed.
+func TestCredentialMutationsEnforceExportClass(t *testing.T) {
+	svc, cl, _ := keyUserFixture(t)
+	var db appv1alpha1.Database
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "key-db"}, &db); err != nil {
+		t.Fatal(err)
+	}
+	db.Spec.Users = []appv1alpha1.DatabaseUser{
+		{Name: "existing_user", SecretName: "key-db-user-existing"},
+	}
+	if err := cl.Update(context.Background(), &db); err != nil {
+		t.Fatal(err)
+	}
+
+	refusedCallers := map[string]context.Context{
+		"a key with no recorded creator": keyCallerCtx("key-legacy"),
+		"an operator-provisioned client": keyCallerCtx("operator-client"),
+		"a delegated third-party token": core.WithIdentity(context.Background(), core.Identity{
+			Subject: "dev-1", Method: core.MethodOAuth2, ClientID: "dcr-agent-7", Human: true, CanonicalScopes: core.ScopeWrite,
+		}),
+	}
+	for name, ctx := range refusedCallers {
+		if _, err := svc.CreateCredential(ctx, "key-db", "hijack"); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s CreateCredential = %v, want ErrForbidden", name, err)
+		}
+		if err := svc.DeleteUser(ctx, "key-db", "existing_user"); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s DeleteUser = %v, want ErrForbidden", name, err)
+		}
+		if _, err := svc.DeleteCredential(ctx, "key-db", "existing_user"); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s DeleteCredential = %v, want ErrForbidden", name, err)
+		}
+	}
+	if got := loginsOf(t, cl); len(got) != 1 || got[0] != "existing_user" {
+		t.Fatalf("refused callers mutated credentials: %v", got)
+	}
+
+	// Positive controls: human session and attributed API key succeed.
+	if _, err := svc.CreateCredential(keyCallerCtx("key-dev"), "key-db", "rot_key"); err != nil {
+		t.Fatalf("attributed key CreateCredential: %v", err)
+	}
+	if err := svc.DeleteUser(ctxAs("dev-1"), "key-db", "existing_user"); err != nil {
+		t.Fatalf("human DeleteUser: %v", err)
+	}
+	if _, err := svc.CreateCredential(ctxAs("dev-1"), "key-db", "rot_human"); err != nil {
+		t.Fatalf("human CreateCredential: %v", err)
+	}
+	if _, err := svc.DeleteCredential(keyCallerCtx("key-dev"), "key-db", "rot_key"); err != nil {
+		t.Fatalf("attributed key DeleteCredential: %v", err)
 	}
 }

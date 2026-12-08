@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -54,7 +55,11 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 			return cl.Create(ctx, obj, opts...)
 		},
 	})
-	h, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
+	h, srv := serverWith(t, &core.Base{
+		Client:      cl,
+		Namespace:   "default",
+		KeyCreators: coretest.KeyCreators{"client-1": "identity-1"},
+	}, Deps{})
 	path := "/v1/postgres/" + db.Name
 	res := do(t, h, "GET", path+"/credentials", testToken, "")
 	if res.Code != 200 {

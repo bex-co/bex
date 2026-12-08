@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -236,12 +237,11 @@ func TestExecuteQueryAuthorization(t *testing.T) {
 	}
 	// round-9 #7: each mode re-asserts its relation uncached at the sink, so a
 	// plain Checker (no FreshChecker — already authoritative) records the read
-	// mode twice (admission + reassertion). Round 18: the write mode checks BOTH
-	// relations at both seams — can_create (admission, audited) + can_view_sensitive
-	// (admission, audit-silent Fresh seam), then can_create + can_view_sensitive
-	// again uncached at the sink.
+	// mode twice (admission + reassertion). Round 18: the write mode checks
+	// can_create at admission (audited), then re-asserts BOTH can_create and
+	// can_view_sensitive uncached at the sink (audit-silent Fresh seam).
 	want := core.RelCanViewSensitive + "," + core.RelCanViewSensitive + "," +
-		core.RelCanCreate + "," + core.RelCanViewSensitive + "," +
+		core.RelCanCreate + "," +
 		core.RelCanCreate + "," + core.RelCanViewSensitive
 	if got := strings.Join(allow.relations, ","); got != want {
 		t.Fatalf("relations = %q, want %q", got, want)
@@ -724,5 +724,60 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 				t.Fatalf("GraphQL query errors = %v, want %q", res.Errors, tc.reason)
 			}
 		})
+	}
+}
+
+// w34-routine/098: postgres_credentials:read allows read-only SQL console
+// queries (allowWrites:false) but must be refused api_key_permission_denied
+// (requiring postgres.manage) on allowWrites:true — even for an unknown DB ID.
+func TestExecuteQueryWriteRequiresPostgresManageKeyGrant(t *testing.T) {
+	svc, cl := newService()
+	seedDatabase(t, cl, "dpg-rw-gate")
+	executed := 0
+	svc.queryExecutor = func(_ context.Context, _, _ string, _ queryLimits, _ bool) (QueryResult, error) {
+		executed++
+		return QueryResult{Columns: []string{"ok"}, Rows: [][]any{{1}}, RowCount: 1}, nil
+	}
+	svc.KeyGrants = coretest.KeyGrants{
+		"key-cred-ro":   core.KeyGrantFromEntries([]string{"postgres_credentials:read"}),
+		"key-cred-pg":   core.KeyGrantFromEntries([]string{"postgres_credentials:read", "postgres:read_write"}),
+		"key-all-grant": core.AllKeyGrant(),
+	}
+	keyCtx := func(id string) context.Context {
+		return core.WithIdentity(context.Background(), core.Identity{Subject: id, ClientID: id, Method: core.MethodOAuth2})
+	}
+
+	// Read-only query succeeds on postgres_credentials:read.
+	if _, err := svc.ExecuteQuery(keyCtx("key-cred-ro"), "dpg-rw-gate", "SELECT 1", false); err != nil {
+		t.Fatalf("allowWrites=false on postgres_credentials:read: %v", err)
+	}
+	if executed != 1 {
+		t.Fatalf("executed = %d, want 1", executed)
+	}
+
+	// allowWrites=true fails with api_key_permission_denied (postgres.manage) on
+	// both existing and unknown DB IDs without invoking the query executor.
+	for _, dbID := range []string{"dpg-rw-gate", "dpg-does-not-exist"} {
+		_, err := svc.ExecuteQuery(keyCtx("key-cred-ro"), dbID, "CREATE TABLE x (id int)", true)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode || !errors.Is(err, core.ErrForbidden) {
+			t.Fatalf("allowWrites=true (%s) on postgres_credentials:read = %v, want %s", dbID, err, core.KeyPermissionDeniedCode)
+		}
+		if req, _ := coded.Params["required"].([]string); len(req) != 1 || req[0] != string(core.KeyPostgresManage) {
+			t.Errorf("allowWrites=true (%s) required = %v, want [%s]", dbID, coded.Params["required"], core.KeyPostgresManage)
+		}
+	}
+	if executed != 1 {
+		t.Fatalf("refused allowWrites=true executed SQL (%d calls)", executed)
+	}
+
+	// Key holding postgres_credentials:read + postgres:read_write (and All key) succeeds.
+	for _, id := range []string{"key-cred-pg", "key-all-grant"} {
+		if _, err := svc.ExecuteQuery(keyCtx(id), "dpg-rw-gate", "CREATE TABLE x (id int)", true); err != nil {
+			t.Fatalf("allowWrites=true on %s: %v", id, err)
+		}
+	}
+	if executed != 3 {
+		t.Fatalf("executed = %d, want 3", executed)
 	}
 }

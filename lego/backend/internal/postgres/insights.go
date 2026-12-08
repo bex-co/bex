@@ -588,6 +588,11 @@ func (s *Service) insightDatabase(ctx context.Context, relation, dbID string) (*
 	if err := s.AuthorizeDatabaseFresh(ctx, relation, db); err != nil {
 		return nil, err
 	}
+	if relation == core.RelCanViewSensitive {
+		if err := s.requireUnprotected(ctx, db, core.VerbViewCredentials); err != nil {
+			return nil, err
+		}
+	}
 	return db, nil
 }
 
