@@ -276,10 +276,7 @@ import {
   DEPLOY_BODY_CLASS,
   DEPLOY_PAGE_TOP_CLASS,
 } from "@/features/deploys/components/deploy-page-layout";
-import {
-  CHART_FRAME_STYLE,
-  PROJECT_LEGEND_ROW_CLASS,
-} from "@/features/metrics/components/chart-layout";
+import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import { showsRequestMetrics } from "@/features/metrics/lib/free-plan";
 import {
@@ -2217,12 +2214,13 @@ export function ProjectLogViewPageSkeleton() {
 }
 
 /**
- * A project's Service Metrics view (w3/m508) while its route or its saved
- * search loads: the view header with its buttons disabled, the range
- * picker, the legend row, and the Application and Network cards with their
- * real titles, each chart's title row (with the Group by and Percentile
- * selects where the ready charts have them) over a frame at the chart's own
- * ratio, as the ready sections draw while their reads are in flight.
+ * A project's Service Metrics view (w3/m508, w2/m853) while its route or its
+ * saved search loads: the view header with its buttons disabled, the range
+ * picker, and the Application and Network sections (the ones Render's page
+ * draws before it knows the project's resources) with their real titles, each
+ * chart's title row (with Total Requests' Group by) over a frame at the
+ * chart's own ratio, as the ready sections draw while their reads are in
+ * flight.
  */
 export function ProjectMetricsViewPageSkeleton() {
   const { t } = useTranslations();
@@ -2230,20 +2228,18 @@ export function ProjectMetricsViewPageSkeleton() {
     {
       region: "application-metrics",
       title: t("metrics.applicationTitle"),
-      description: t("metrics.projectApplicationDescription"),
       charts: [
-        { title: t("metrics.cpu") },
         { title: t("metrics.memory") },
-        { title: t("metrics.totalInstances") },
+        { title: t("metrics.cpu") },
+        { title: t("metrics.diskUsageTitle") },
       ],
     },
     {
       region: "network-metrics",
       title: t("metrics.networkTitle"),
-      description: t("metrics.projectNetworkDescription"),
       charts: [
         { title: t("metrics.totalRequests"), control: "w-44" },
-        { title: t("metrics.responseTimes"), control: "w-36" },
+        { title: t("metrics.responseTimes") },
         { title: t("metrics.outboundBandwidth") },
       ],
     },
@@ -2266,20 +2262,11 @@ export function ProjectMetricsViewPageSkeleton() {
         >
           <Skeleton className={cn("h-8 w-40", TOUCH_TARGET_HEIGHT)} />
         </Region>
-        <Region name="metrics-legend" className={PROJECT_LEGEND_ROW_CLASS}>
-          {["w-24", "w-20", "w-28"].map((width) => (
-            <Skeleton
-              key={width}
-              className={cn("h-7", width, TOUCH_TARGET_HEIGHT)}
-            />
-          ))}
-        </Region>
         {cards.map((card) => (
           <Region key={card.region} name={card.region}>
             <Card>
               <CardHeader>
                 <CardTitle>{card.title}</CardTitle>
-                <CardDescription>{card.description}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
                 {card.charts.map((chart) => (

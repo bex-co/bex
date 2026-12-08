@@ -875,7 +875,6 @@ export const ROUTE_SKELETON_MANIFEST = {
     regions: [
       "page-header",
       "metrics-toolbar",
-      "metrics-legend",
       "application-metrics",
       "network-metrics",
     ],

@@ -1,95 +1,81 @@
 import { useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
-import { skipPollWhenHidden } from "@/common/lib/polling";
 import { isThrottledError } from "@/common/lib/graphql-error";
-import { ProjectMetricsDocument } from "@/graphql/definitions";
-import {
-  RENDER_METRIC_NAMES,
-  type ChartSeries,
-  type MetricId,
-} from "@/features/metrics/types";
+import { MetricsDocument } from "@/graphql/definitions";
+import type { ChartSeries } from "@/features/metrics/types";
 import {
   isMetricsUnavailable,
   toChartSeries,
 } from "@/features/metrics/lib/graphql-series";
 import type {
-  ProjectMetricGroupBy,
-  ProjectMetricResource,
   ProjectMetricsScope,
+  ProjectResourceType,
 } from "@/features/metrics/lib/project-metrics";
 import type { UseMetricsResult } from "./use-metrics";
 
-export interface UseProjectMetricsOptions {
-  startTime?: string;
-  endTime?: string;
-  resolutionSeconds?: number;
-  /** The http_latency percentile. */
+/** One chart's read, as Render's page builds it (project-observability.md §
+ *  Queries, "The 13 charts"). */
+export interface ProjectChartInput {
+  /** Render's metric name: MEMORY, CPU, DISK_USAGE, HTTP_REQUESTS, … */
+  name: string;
+  /** NONE, MIN, AVG, MAX, SUM or QUANTILE. */
+  aggregationMethod: string;
+  aggregateBy?: string[];
   quantile?: number;
-  groupBy?: ProjectMetricGroupBy;
-  /** 0 (the page's live window refetches by moving) disables polling. */
-  pollIntervalMs?: number;
-  skip?: boolean;
+  /** Step in seconds. */
+  resolution: number;
 }
-
-export interface UseProjectMetricsResult extends UseMetricsResult {
-  /** Every resource of the view the caller may read, and what this chart
-   *  did with it. Empty until the first answer. */
-  resources: ProjectMetricResource[];
-}
-
-const NO_RESOURCES: ProjectMetricResource[] = [];
 
 /**
- * One chart of a project's Service Metrics view (w3/m508): bex-api reads every
- * resource the view's filter document keeps in one request. The result has
- * `useMetrics`' shape, so a chart section shows the same loading, unavailable,
- * throttled and plan states as a service page's.
+ * One chart of a project's Service Metrics page (w2/m853): GraphQL
+ * `metrics(query:)` as Render's page sends it, the project, the Region
+ * picker's region and the section's resource types in `filters`, the view's
+ * filter document beside them. A section with no resource type to read
+ * (`types` empty) reads nothing. The result has `useMetrics`' shape, so a
+ * chart shows the same loading, unavailable, throttled and plan states as a
+ * service page's.
  */
-export function useProjectMetrics(
+export function useProjectChart(
   scope: ProjectMetricsScope,
-  metric: MetricId,
-  opts: UseProjectMetricsOptions = {},
-): UseProjectMetricsResult {
-  const {
-    startTime,
-    endTime,
-    resolutionSeconds,
-    quantile,
-    groupBy,
-    pollIntervalMs = 0,
-    skip = false,
-  } = opts;
-  const { data, loading, error } = useQuery(ProjectMetricsDocument, {
+  types: readonly ProjectResourceType[],
+  input: ProjectChartInput,
+  window: { startTime?: string; endTime?: string },
+  { skip = false }: { skip?: boolean } = {},
+): UseMetricsResult {
+  const { data, loading, error } = useQuery(MetricsDocument, {
     variables: {
       query: {
-        project: scope.project,
+        filters: [
+          { field: "PROJECT", values: [scope.project] },
+          ...(scope.region
+            ? [{ field: "REGION", values: [scope.region] }]
+            : []),
+          { field: "RESOURCE_TYPE", values: [...types] },
+        ],
         filterDocument: scope.filterDocument,
-        region: scope.region,
-        name: RENDER_METRIC_NAMES[metric],
-        start: startTime,
-        end: endTime,
-        resolution: resolutionSeconds,
-        parameters: quantile != null ? [{ quantile }] : undefined,
-        groupBy,
+        name: input.name,
+        start: window.startTime,
+        end: window.endTime,
+        resolution: input.resolution,
+        aggregationMethod: input.aggregationMethod,
+        aggregateBy: input.aggregateBy,
+        parameters:
+          input.quantile != null ? [{ quantile: input.quantile }] : undefined,
       },
     },
-    skip,
-    pollInterval: pollIntervalMs,
-    skipPollAttempt: skipPollWhenHidden,
+    skip: skip || types.length === 0,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
   });
 
   const unavailable = isMetricsUnavailable(error);
   const throttled = !unavailable && isThrottledError(error);
-  const answer = data?.projectMetrics;
   const series: ChartSeries[] = useMemo(
-    () => toChartSeries(answer?.series),
-    [answer],
+    () => toChartSeries(data?.metrics?.series),
+    [data],
   );
   return {
     series,
-    resources: answer?.resources ?? NO_RESOURCES,
     loading,
     unavailable,
     storeUnavailable: false,

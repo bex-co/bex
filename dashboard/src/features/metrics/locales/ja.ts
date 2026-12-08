@@ -652,41 +652,25 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "A project's Service Metrics view type: New View's menu, a new view's name and its page title (w3/m508)",
   },
-  "metrics.projectApplicationDescription": {
-    message: "リソースごとに 1 本の線、インスタンスは合算",
-    description:
-      "Subtitle of a project Service Metrics view's Application Metrics card (w3/m508)",
-  },
-  "metrics.projectNetworkDescription": {
-    message: "各リソースのリクエスト、応答時間、送信トラフィック",
-    description:
-      "Subtitle of a project Service Metrics view's Network Metrics card (w3/m508)",
-  },
   "metrics.groupByResource": {
     message: "リソース",
     description:
       "Total Requests Group by option on a project Service Metrics view: one line per resource (Render's RESOURCE, w3/m508)",
   },
-  "metrics.projectLegendLabel": {
-    message: "このビューのリソース",
+  "metrics.diskUsageTitle": {
+    message: "ディスク使用量",
     description:
-      "Accessible name of the legend whose buttons show or hide each resource on every chart (w3/m508)",
+      "Project Service Metrics page: the Disk Usage chart's title in Application Metrics and Postgres Metrics, as Render titles it (w2/m853)",
   },
-  "metrics.projectChartFailed": {
-    message: "{names} を読み込めませんでした。このグラフには含まれません。",
+  "metrics.postgresMetricsTitle": {
+    message: "Postgres メトリクス",
     description:
-      "Under a project chart: resources whose read failed and which the chart leaves out; names is a comma list (w3/m508)",
+      "Project Service Metrics page: the Postgres section's title, as Render titles it (w2/m853)",
   },
-  "metrics.projectChartNotCharted": {
-    message:
-      "{names} は表示されません: このグラフにはその種類のデータがありません。",
+  "metrics.keyValueMetricsTitle": {
+    message: "Key Value メトリクス",
     description:
-      "Under a project chart: resources of a type the chart has no data for (a static site's CPU, a worker's requests); names is a comma list (w3/m508)",
-  },
-  "metrics.projectChartNoData": {
-    message: "{names} はこの期間にデータがありません。",
-    description:
-      "Under a project chart: resources read with nothing in the range; names is a comma list (w3/m508)",
+      "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
   },
   "metrics.projectViewTooLargeTitle": {
     message: "このビューはグラフにするにはリソースが多すぎます",

@@ -727,43 +727,25 @@ const ptMetrics: Record<string, TranslationEntry> = {
     description:
       "A project's Service Metrics view type: New View's menu, a new view's name and its page title (w3/m508)",
   },
-  "metrics.projectApplicationDescription": {
-    message: "Uma linha por recurso, com as instâncias somadas",
-    description:
-      "Subtitle of a project Service Metrics view's Application Metrics card (w3/m508)",
-  },
-  "metrics.projectNetworkDescription": {
-    message:
-      "Solicitações, tempos de resposta e tráfego de saída de cada recurso",
-    description:
-      "Subtitle of a project Service Metrics view's Network Metrics card (w3/m508)",
-  },
   "metrics.groupByResource": {
     message: "Recurso",
     description:
       "Total Requests Group by option on a project Service Metrics view: one line per resource (Render's RESOURCE, w3/m508)",
   },
-  "metrics.projectLegendLabel": {
-    message: "Recursos desta visualização",
+  "metrics.diskUsageTitle": {
+    message: "Uso de disco",
     description:
-      "Accessible name of the legend whose buttons show or hide each resource on every chart (w3/m508)",
+      "Project Service Metrics page: the Disk Usage chart's title in Application Metrics and Postgres Metrics, as Render titles it (w2/m853)",
   },
-  "metrics.projectChartFailed": {
-    message:
-      "Não foi possível carregar {names}; este gráfico os deixa de fora.",
+  "metrics.postgresMetricsTitle": {
+    message: "Métricas do Postgres",
     description:
-      "Under a project chart: resources whose read failed and which the chart leaves out; names is a comma list (w3/m508)",
+      "Project Service Metrics page: the Postgres section's title, as Render titles it (w2/m853)",
   },
-  "metrics.projectChartNotCharted": {
-    message:
-      "Sem gráfico para {names}: este gráfico não tem dados para o tipo deles.",
+  "metrics.keyValueMetricsTitle": {
+    message: "Métricas do Key Value",
     description:
-      "Under a project chart: resources of a type the chart has no data for (a static site's CPU, a worker's requests); names is a comma list (w3/m508)",
-  },
-  "metrics.projectChartNoData": {
-    message: "Sem dados neste intervalo para {names}.",
-    description:
-      "Under a project chart: resources read with nothing in the range; names is a comma list (w3/m508)",
+      "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
   },
   "metrics.projectViewTooLargeTitle": {
     message: "Esta visualização tem recursos demais para exibir em gráficos",

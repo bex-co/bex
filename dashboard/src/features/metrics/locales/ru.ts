@@ -759,41 +759,25 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "A project's Service Metrics view type: New View's menu, a new view's name and its page title (w3/m508)",
   },
-  "metrics.projectApplicationDescription": {
-    message: "Одна линия на ресурс, его инстансы суммируются",
-    description:
-      "Subtitle of a project Service Metrics view's Application Metrics card (w3/m508)",
-  },
-  "metrics.projectNetworkDescription": {
-    message: "Запросы, время ответа и исходящий трафик каждого ресурса",
-    description:
-      "Subtitle of a project Service Metrics view's Network Metrics card (w3/m508)",
-  },
   "metrics.groupByResource": {
     message: "Ресурс",
     description:
       "Total Requests Group by option on a project Service Metrics view: one line per resource (Render's RESOURCE, w3/m508)",
   },
-  "metrics.projectLegendLabel": {
-    message: "Ресурсы в этом представлении",
+  "metrics.diskUsageTitle": {
+    message: "Использование диска",
     description:
-      "Accessible name of the legend whose buttons show or hide each resource on every chart (w3/m508)",
+      "Project Service Metrics page: the Disk Usage chart's title in Application Metrics and Postgres Metrics, as Render titles it (w2/m853)",
   },
-  "metrics.projectChartFailed": {
-    message: "Не удалось загрузить {names}; этот график их не учитывает.",
+  "metrics.postgresMetricsTitle": {
+    message: "Метрики Postgres",
     description:
-      "Under a project chart: resources whose read failed and which the chart leaves out; names is a comma list (w3/m508)",
+      "Project Service Metrics page: the Postgres section's title, as Render titles it (w2/m853)",
   },
-  "metrics.projectChartNotCharted": {
-    message:
-      "Не отображается для {names}: у этого графика нет данных для их типа.",
+  "metrics.keyValueMetricsTitle": {
+    message: "Метрики Key Value",
     description:
-      "Under a project chart: resources of a type the chart has no data for (a static site's CPU, a worker's requests); names is a comma list (w3/m508)",
-  },
-  "metrics.projectChartNoData": {
-    message: "Нет данных за этот период для {names}.",
-    description:
-      "Under a project chart: resources read with nothing in the range; names is a comma list (w3/m508)",
+      "Project Service Metrics page: the Key Value section's title, as Render titles it (w2/m853); Key Value is the product name",
   },
   "metrics.projectViewTooLargeTitle": {
     message: "В этом представлении слишком много ресурсов для графиков",

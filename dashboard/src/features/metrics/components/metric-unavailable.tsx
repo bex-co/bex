@@ -21,7 +21,7 @@ export function MetricUnavailable({
 
   return (
     <div
-      className="flex w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed text-sm text-muted-foreground"
+      className="flex w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 text-center text-sm text-muted-foreground"
       style={chartFrameStyle(height)}
     >
       <AlertCircle className="h-4 w-4" />

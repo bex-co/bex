@@ -29,9 +29,9 @@ export const RESOURCE_DOT_CLASSES = [
 
 /**
  * The same hues as chart strokes, for the lines a project's Service Metrics
- * view draws (w3/m508): a resource in position i takes RESOURCE_DOT_CLASSES[i]'s
- * hue in both views. Each `bg-*` class above keeps its color variable in the
- * stylesheet.
+ * page draws (w3/m508, w2/m853): eight hues that stay apart where the chart
+ * ladder's first two are both greens. Each `bg-*` class above keeps its color
+ * variable in the stylesheet.
  */
 export const RESOURCE_STROKE_COLORS: readonly string[] =
   RESOURCE_DOT_CLASSES.map((dot) => `var(--color-${dot.slice("bg-".length)})`);

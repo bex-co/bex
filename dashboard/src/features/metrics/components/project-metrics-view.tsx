@@ -1,9 +1,7 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle } from "lucide-react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
@@ -14,51 +12,60 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select";
+import { Skeleton } from "@/common/components/ui/skeleton";
 import { EmptyState } from "@/common/components/empty-state";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { graphQLErrorExtensions } from "@/common/lib/graphql-error";
-import { cn } from "@/common/lib/utils/utils";
 import { useWorkspace } from "@/features/workspaces/context";
 import { proFeaturesPlan } from "@/features/workspaces/types";
-import { PROJECT_LEGEND_ROW_CLASS } from "@/features/metrics/components/chart-layout";
+import {
+  SERVICE_TYPE_LABEL,
+  deriveServiceType,
+} from "@/features/services/lib/service-type";
 import { MetricSection } from "@/features/metrics/components/metric-section";
+import { MetricUnavailable } from "@/features/metrics/components/metric-unavailable";
 import { RangeSelect } from "@/features/metrics/components/range-select";
+import { SvgBarChart } from "@/features/metrics/components/svg-bar-chart";
 import {
   ChartLegend,
   SvgLineChart,
 } from "@/features/metrics/components/svg-line-chart";
+import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
-import {
-  useProjectMetrics,
-  type UseProjectMetricsResult,
-} from "@/features/metrics/hooks/use-project-metrics";
+import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
+import { useProjectChart } from "@/features/metrics/hooks/use-project-metrics";
+import { useProjectMetricsResources } from "@/features/metrics/hooks/use-project-metrics-resources";
 import type { RangeSelection } from "@/features/metrics/lib/range";
 import {
+  KEY_VALUE_TYPE,
+  POSTGRES_TYPE,
+  PROJECT_METRICS_SECTIONS,
   projectChartLines,
-  projectChartNotes,
-  projectLegend,
-  type ProjectLegendEntry,
-  type ProjectMetricGroupBy,
+  projectMetricsResolutions,
+  projectMetricsSections,
+  projectResourceNames,
+  sectionResourceTypes,
+  viewResourceTypes,
   type ProjectMetricsScope,
+  type ProjectMetricsSection,
 } from "@/features/metrics/lib/project-metrics";
 
-/** bex-api's refusal of a view past the resources one read charts. */
-const PROJECT_VIEW_TOO_LARGE = "PROJECT_VIEW_TOO_LARGE";
+/** Render's refusal of a read past the resources one metrics query reads. */
+const TOO_MANY_RESOURCES = "too_many_resources";
 
-// Render's Percentile options on Response Times (w5/m42), p90 its default.
-// One line per resource each, so the "All" overlay a service page offers
-// would triple them; it is left out here.
-const PERCENTILES = [
-  { value: "0.5", label: "p50" },
-  { value: "0.75", label: "p75" },
-  { value: "0.9", label: "p90" },
-  { value: "0.99", label: "p99" },
+/** The sections Render's page draws when it cannot read the project's
+ *  resources (its `Ot` on a failed project query). */
+const UNKNOWN_PROJECT_SECTIONS: readonly ProjectMetricsSection[] = [
+  "application",
+  "network",
 ];
-const DEFAULT_PERCENTILE = "0.9";
 
-// bex-api refuses a bandwidth step below one minute (minBandwidthStep).
-const MIN_BANDWIDTH_RESOLUTION_SECONDS = 60;
+/** Total Requests' Group by: Render's metrics-view `requestGroupBy`. */
+type RequestGroupBy = "RESOURCE" | "STATUS_CODE";
+
+/** Response Times reads p90 only, as Render's page does. */
+const RESPONSE_TIME_QUANTILE = 0.9;
 
 export interface ProjectMetricsViewProps {
   scope: ProjectMetricsScope;
@@ -70,15 +77,15 @@ export interface ProjectMetricsViewProps {
 }
 
 /**
- * The charts of a project's Service Metrics view (w3/m508), as Render's docs
- * describe the page ("Projects and environments display metrics for all of
- * their services"): one line per resource on CPU, Memory and Total Instances,
- * Total Requests, Response Times and Outbound Bandwidth, with a legend that
- * hides and shows a resource on every chart. Total Requests groups by
- * resource, status code or none, Render's metrics-view group-by. Under a chart
- * it names the resources it could not draw: a failed read (never drawn as a
- * zero), a type the chart has no data for, and a resource with nothing in the
- * range.
+ * A project's Service Metrics page (w3/m508, w2/m853), drawn as Render's
+ * (project-observability.md § Service Metrics, once the gate left): Application
+ * Metrics (Memory, CPU, Disk Usage), Network Metrics (Total Requests, Response
+ * Times at p90, Outbound Bandwidth), Postgres Metrics (Active Connections,
+ * Memory, CPU, Disk Usage) and Key Value Metrics (Active Connections, Memory,
+ * CPU). A section shows when the project has a resource of its kind in the
+ * region and the view keeps one of its resource types. Every chart is one
+ * GraphQL `metrics(query:)` as Render's page sends it; its series are named
+ * as Render's page names them.
  */
 export function ProjectMetricsView({
   scope,
@@ -91,94 +98,225 @@ export function ProjectMetricsView({
   // the window, which refetches (no poll timer besides).
   const window = useLiveRange(range);
   const [requestGroupBy, setRequestGroupBy] =
-    useState<ProjectMetricGroupBy>("RESOURCE");
-  const [percentile, setPercentile] = useState(DEFAULT_PERCENTILE);
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+    useState<RequestGroupBy>("RESOURCE");
   const { currentWorkspace } = useWorkspace();
-  const cpu = useProjectMetrics(scope, "cpu", window);
-  const memory = useProjectMetrics(scope, "memory", window);
-  const instances = useProjectMetrics(scope, "instance_count", window);
-  const requests = useProjectMetrics(scope, "http_requests", {
-    ...window,
-    groupBy: requestGroupBy,
-  });
-  // Hobby has no response times (Render: Pro and higher): one read of a
-  // fixed window (bex-api's default hour) shows the plan notice, where the
-  // moving window would only repeat the refusal at every tick.
-  const latency = useProjectMetrics(scope, "http_latency", {
-    ...(proFeaturesPlan(currentWorkspace?.plan) ? window : {}),
-    quantile: Number(percentile),
-  });
-  const bandwidth = useProjectMetrics(scope, "bandwidth", {
-    ...window,
-    resolutionSeconds: Math.max(
-      MIN_BANDWIDTH_RESOLUTION_SECONDS,
-      window.resolutionSeconds,
-    ),
-  });
-  const charts = [cpu, memory, instances, requests, latency, bandwidth];
+  const project = useProjectMetricsResources(scope.project);
 
-  // Every chart lists the same readable resources in the same order; the
-  // first that answered names them.
-  const legend = useMemo(
+  const shown = project.failed
+    ? UNKNOWN_PROJECT_SECTIONS
+    : projectMetricsSections(project.resources, scope.region);
+  const kept = useMemo(
+    () => viewResourceTypes(scope.filterDocument),
+    [scope.filterDocument],
+  );
+  const sectionTypes = PROJECT_METRICS_SECTIONS.map((section) =>
+    sectionResourceTypes(section, shown, kept),
+  );
+  const [application, network, postgres, redis] = sectionTypes;
+
+  const names = useMemo(
     () =>
-      projectLegend(
-        [
-          cpu.resources,
-          memory.resources,
-          instances.resources,
-          requests.resources,
-          latency.resources,
-          bandwidth.resources,
-        ].find((resources) => resources.length > 0) ?? [],
+      projectResourceNames(
+        project.resources,
+        (id) => project.environmentNames.get(id) ?? "",
+        (type) =>
+          t(
+            type === POSTGRES_TYPE
+              ? "logs.viewResourceTypePostgres"
+              : type === KEY_VALUE_TYPE
+                ? "logs.viewResourceTypeKeyValue"
+                : SERVICE_TYPE_LABEL[deriveServiceType(type)],
+          ),
       ),
-    [
-      cpu.resources,
-      memory.resources,
-      instances.resources,
-      requests.resources,
-      latency.resources,
-      bandwidth.resources,
-    ],
-  );
-  const rangeBound = useMetricsRetentionBound(legend[0]?.id ?? "");
-  const tooLarge = charts
-    .map((chart) => graphQLErrorExtensions(chart.error, PROJECT_VIEW_TOO_LARGE))
-    .find((extensions) => extensions != null);
-  // A view with nothing in it: every chart answered, none failed, and none
-  // names a resource. Response times are left out: on Hobby they answer the
-  // plan's refusal whatever the view holds.
-  const empty = [cpu, memory, instances, requests, bandwidth].every(
-    (chart) =>
-      !chart.loading &&
-      !chart.error &&
-      !chart.unavailable &&
-      !chart.throttled &&
-      chart.resources.length === 0 &&
-      chart.series.length === 0,
+    [project.resources, project.environmentNames, t],
   );
 
-  const toggle = (id: string) =>
-    setHidden((previous) => {
-      const next = new Set(previous);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+  // Nothing is read until the sections are known.
+  const skip = project.loading;
+  const step = projectMetricsResolutions(
+    (Date.parse(window.endTime) - Date.parse(window.startTime)) / 1000,
+  );
+  // Every chart but Total Requests and Response Times reads at the app step,
+  // each instance its own series (Render's Aggregation None).
+  const app = (name: string) => ({
+    name,
+    aggregationMethod: "NONE",
+    resolution: step.app,
+  });
+  const memory = useProjectChart(scope, application, app("MEMORY"), window, {
+    skip,
+  });
+  const cpu = useProjectChart(scope, application, app("CPU"), window, {
+    skip,
+  });
+  const disk = useProjectChart(scope, application, app("DISK_USAGE"), window, {
+    skip,
+  });
+  const requests = useProjectChart(
+    scope,
+    network,
+    {
+      name: "HTTP_REQUESTS",
+      aggregationMethod: "SUM",
+      aggregateBy: [requestGroupBy],
+      resolution: step.request,
+    },
+    window,
+    { skip },
+  );
+  // Render's page reads no response times on a plan without them; it shows
+  // the upgrade prompt instead. An unknown plan reads, and bex-api's refusal
+  // shows the same prompt.
+  const latencyAllowed = proFeaturesPlan(currentWorkspace?.plan);
+  const latency = useProjectChart(
+    scope,
+    network,
+    {
+      name: "HTTP_LATENCY",
+      aggregationMethod: "QUANTILE",
+      aggregateBy: ["RESOURCE"],
+      quantile: RESPONSE_TIME_QUANTILE,
+      resolution: step.request,
+    },
+    window,
+    { skip: skip || !latencyAllowed },
+  );
+  const bandwidth = useProjectChart(scope, network, app("BANDWIDTH"), window, {
+    skip,
+  });
+  const pgConnections = useProjectChart(
+    scope,
+    postgres,
+    app("ACTIVE_CONNECTIONS"),
+    window,
+    { skip },
+  );
+  const pgMemory = useProjectChart(scope, postgres, app("MEMORY"), window, {
+    skip,
+  });
+  const pgCpu = useProjectChart(scope, postgres, app("CPU"), window, { skip });
+  const pgDisk = useProjectChart(scope, postgres, app("DISK_USAGE"), window, {
+    skip,
+  });
+  const kvConnections = useProjectChart(
+    scope,
+    redis,
+    app("ACTIVE_CONNECTIONS"),
+    window,
+    { skip },
+  );
+  const kvMemory = useProjectChart(scope, redis, app("MEMORY"), window, {
+    skip,
+  });
+  const kvCpu = useProjectChart(scope, redis, app("CPU"), window, { skip });
+
+  const rangeBound = useMetricsRetentionBound(project.resources[0]?.id ?? "");
+  const tooMany = [
+    memory,
+    cpu,
+    disk,
+    requests,
+    latency,
+    bandwidth,
+    pgConnections,
+    pgMemory,
+    pgCpu,
+    pgDisk,
+    kvConnections,
+    kvMemory,
+    kvCpu,
+  ]
+    .map((result) => graphQLErrorExtensions(result.error, TOO_MANY_RESOURCES))
+    .find((extensions) => extensions != null);
+  const visible = PROJECT_METRICS_SECTIONS.filter(
+    (_, i) => sectionTypes[i].length > 0,
+  );
+
+  const lineChart = (title: string, result: UseMetricsResult) => (
+    <ProjectChart title={title} result={result} names={names} />
+  );
+  const sections: Record<ProjectMetricsSection, ReactNode> = {
+    application: (
+      <ProjectSection title={t("metrics.applicationTitle")}>
+        {lineChart(t("metrics.memory"), memory)}
+        {lineChart(t("metrics.cpu"), cpu)}
+        {lineChart(t("metrics.diskUsageTitle"), disk)}
+      </ProjectSection>
+    ),
+    network: (
+      <ProjectSection title={t("metrics.networkTitle")}>
+        <ProjectChart
+          title={t("metrics.totalRequests")}
+          result={requests}
+          names={names}
+          bars
+          headerExtra={
+            <GroupBySelect
+              value={requestGroupBy}
+              onChange={setRequestGroupBy}
+            />
+          }
+        />
+        <ProjectChart
+          title={t("metrics.responseTimes")}
+          result={latency}
+          names={names}
+          headerExtra={
+            <span className="text-xs text-muted-foreground">p90</span>
+          }
+          planFeature={{
+            feature: "latencyMetrics",
+            message: t("metrics.latencyPlanRequired"),
+          }}
+          notice={
+            latencyAllowed ? undefined : (
+              <MetricUnavailable message={t("metrics.latencyPlanRequired")} />
+            )
+          }
+        />
+        {lineChart(t("metrics.outboundBandwidth"), bandwidth)}
+      </ProjectSection>
+    ),
+    postgres: (
+      <ProjectSection title={t("metrics.postgresMetricsTitle")}>
+        {lineChart(t("metrics.connectionsTitle"), pgConnections)}
+        {lineChart(t("metrics.memory"), pgMemory)}
+        {lineChart(t("metrics.cpu"), pgCpu)}
+        {lineChart(t("metrics.diskUsageTitle"), pgDisk)}
+      </ProjectSection>
+    ),
+    redis: (
+      <ProjectSection title={t("metrics.keyValueMetricsTitle")}>
+        {lineChart(t("metrics.connectionsTitle"), kvConnections)}
+        {lineChart(t("metrics.memory"), kvMemory)}
+        {lineChart(t("metrics.cpu"), kvCpu)}
+      </ProjectSection>
+    ),
+  };
 
   let body: ReactNode;
-  if (tooLarge) {
+  if (project.loading) {
+    body = (
+      <Skeleton
+        role="status"
+        aria-label={t("common.loading")}
+        className="w-full rounded-md"
+        style={CHART_FRAME_STYLE}
+      />
+    );
+  } else if (tooMany) {
     body = (
       <EmptyState
         role="alert"
         iconName="AlertCircle"
         title={t("metrics.projectViewTooLargeTitle")}
         description={t("metrics.projectViewTooLargeBody", {
-          resources: Number(tooLarge["resources"]),
-          limit: Number(tooLarge["limit"]),
+          resources: Number(tooMany["resources"]),
+          limit: Number(tooMany["maxResources"]),
         })}
       />
     );
-  } else if (empty) {
+  } else if (visible.length === 0) {
     body = (
       <EmptyState
         iconName="ChartNoAxesCombined"
@@ -187,90 +325,9 @@ export function ProjectMetricsView({
       />
     );
   } else {
-    const chart = (
-      title: string,
-      result: UseProjectMetricsResult,
-      groupBy: ProjectMetricGroupBy = "RESOURCE",
-      extra?: { headerExtra?: ReactNode; planFeature?: string },
-    ) => (
-      <ProjectChart
-        title={title}
-        result={result}
-        legend={legend}
-        hidden={hidden}
-        groupBy={groupBy}
-        headerExtra={extra?.headerExtra}
-        planFeature={
-          extra?.planFeature
-            ? {
-                feature: extra.planFeature,
-                message: t("metrics.latencyPlanRequired"),
-              }
-            : undefined
-        }
-      />
-    );
-    body = (
-      <>
-        <ProjectLegend legend={legend} hidden={hidden} onToggle={toggle} />
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("metrics.applicationTitle")}</CardTitle>
-            <CardDescription>
-              {t("metrics.projectApplicationDescription")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            {chart(t("metrics.cpu"), cpu)}
-            {chart(t("metrics.memory"), memory)}
-            {chart(t("metrics.totalInstances"), instances)}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("metrics.networkTitle")}</CardTitle>
-            <CardDescription>
-              {t("metrics.projectNetworkDescription")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            {chart(t("metrics.totalRequests"), requests, requestGroupBy, {
-              headerExtra: (
-                <GroupBySelect
-                  value={requestGroupBy}
-                  onChange={setRequestGroupBy}
-                />
-              ),
-            })}
-            {chart(t("metrics.responseTimes"), latency, "RESOURCE", {
-              planFeature: "latencyMetrics",
-              headerExtra: (
-                <Select value={percentile} onValueChange={setPercentile}>
-                  <SelectTrigger
-                    size="sm"
-                    className="h-7 min-w-36"
-                    aria-label={t("metrics.percentile")}
-                  >
-                    <span className="text-muted-foreground">
-                      {t("metrics.percentile")}
-                    </span>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PERCENTILES.map((q) => (
-                      <SelectItem key={q.value} value={q.value}>
-                        {q.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ),
-            })}
-            {chart(t("metrics.outboundBandwidth"), bandwidth)}
-          </CardContent>
-        </Card>
-      </>
-    );
+    body = visible.map((section) => (
+      <Fragment key={section}>{sections[section]}</Fragment>
+    ));
   }
 
   return (
@@ -288,70 +345,37 @@ export function ProjectMetricsView({
   );
 }
 
-/**
- * The view's resources, one toggle each in its line's hue: pressed shows the
- * resource on every chart. The row reserves its height before the first
- * answer names them.
- */
-function ProjectLegend({
-  legend,
-  hidden,
-  onToggle,
+/** One of the page's sections: its title over its charts. */
+function ProjectSection({
+  title,
+  children,
 }: {
-  legend: readonly ProjectLegendEntry[];
-  hidden: ReadonlySet<string>;
-  onToggle: (id: string) => void;
+  title: string;
+  children: ReactNode;
 }) {
-  const { t } = useTranslations();
   return (
-    <div
-      role="group"
-      aria-label={t("metrics.projectLegendLabel")}
-      className={PROJECT_LEGEND_ROW_CLASS}
-    >
-      {legend.map((entry) => {
-        const shown = !hidden.has(entry.id);
-        return (
-          <button
-            key={entry.id}
-            type="button"
-            aria-pressed={shown}
-            onClick={() => onToggle(entry.id)}
-            className={cn(
-              "inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
-              shown
-                ? "bg-background text-foreground"
-                : "border-dashed text-muted-foreground line-through",
-            )}
-          >
-            <span
-              aria-hidden="true"
-              className={cn(
-                "size-2 shrink-0 rounded-full",
-                shown ? entry.dotClass : "bg-muted-foreground/40",
-              )}
-            />
-            <span className="truncate">{entry.name}</span>
-          </button>
-        );
-      })}
-    </div>
+    <Card>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-6">{children}</CardContent>
+    </Card>
   );
 }
 
-/** Total Requests' Group by: Render's metrics-view group-by values. */
+/** Total Requests' Group by: Render's Resource and Status code. */
 function GroupBySelect({
   value,
   onChange,
 }: {
-  value: ProjectMetricGroupBy;
-  onChange: (value: ProjectMetricGroupBy) => void;
+  value: RequestGroupBy;
+  onChange: (value: RequestGroupBy) => void;
 }) {
   const { t } = useTranslations();
   return (
     <Select
       value={value}
-      onValueChange={(next) => onChange(next as ProjectMetricGroupBy)}
+      onValueChange={(next) => onChange(next as RequestGroupBy)}
     >
       <SelectTrigger
         size="sm"
@@ -366,39 +390,38 @@ function GroupBySelect({
         <SelectItem value="STATUS_CODE">
           {t("metrics.groupByStatus")}
         </SelectItem>
-        <SelectItem value="NONE">{t("metrics.groupByAllRequests")}</SelectItem>
       </SelectContent>
     </Select>
   );
 }
 
-/** One chart: its section states, its lines, and the notes under it. */
+/**
+ * One chart: its section states, one line (or, for Total Requests, one
+ * stacked bar) per series, named as Render names it, and their legend.
+ * `notice` stands in for the chart (Response Times' upgrade prompt).
+ */
 function ProjectChart({
   title,
   result,
-  legend,
-  hidden,
-  groupBy,
+  names,
+  bars = false,
   headerExtra,
   planFeature,
+  notice,
 }: {
   title: string;
-  result: UseProjectMetricsResult;
-  legend: readonly ProjectLegendEntry[];
-  hidden: ReadonlySet<string>;
-  groupBy: ProjectMetricGroupBy;
+  result: UseMetricsResult;
+  names: ReadonlyMap<string, string>;
+  bars?: boolean;
   headerExtra?: ReactNode;
   planFeature?: { feature: string; message: string };
+  notice?: ReactNode;
 }) {
-  const { t } = useTranslations();
   const lines = useMemo(
-    () => projectChartLines(result.series, legend, hidden, "var(--chart-1)"),
-    [result.series, legend, hidden],
+    () => projectChartLines(result.series, names),
+    [result.series, names],
   );
-  const notes = useMemo(
-    () => projectChartNotes(result.resources, result.series, groupBy, hidden),
-    [result.resources, result.series, groupBy, hidden],
-  );
+  const unit = result.series[0]?.unit ?? "";
   return (
     <MetricSection
       title={title}
@@ -406,29 +429,16 @@ function ProjectChart({
       headerExtra={headerExtra}
       planFeature={planFeature}
     >
-      <SvgLineChart unit={result.series[0]?.unit ?? ""} series={lines} />
-      {groupBy === "STATUS_CODE" ? <ChartLegend entries={lines} /> : null}
-      {notes.failed.length > 0 ? (
-        <p
-          role="status"
-          className="mt-2 flex items-center gap-1.5 text-xs text-destructive"
-        >
-          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-          {t("metrics.projectChartFailed", { names: notes.failed.join(", ") })}
-        </p>
-      ) : null}
-      {notes.notCharted.length > 0 ? (
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t("metrics.projectChartNotCharted", {
-            names: notes.notCharted.join(", "),
-          })}
-        </p>
-      ) : null}
-      {notes.noData.length > 0 ? (
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t("metrics.projectChartNoData", { names: notes.noData.join(", ") })}
-        </p>
-      ) : null}
+      {notice ?? (
+        <>
+          {bars ? (
+            <SvgBarChart unit={unit} series={lines} />
+          ) : (
+            <SvgLineChart unit={unit} series={lines} />
+          )}
+          <ChartLegend entries={lines} />
+        </>
+      )}
     </MetricSection>
   );
 }

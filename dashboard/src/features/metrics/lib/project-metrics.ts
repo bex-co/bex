@@ -1,14 +1,13 @@
-import {
-  RESOURCE_DOT_CLASSES,
-  RESOURCE_STROKE_COLORS,
-} from "@/features/logs/lib/resource-labels";
-import { seriesColor } from "@/features/metrics/components/chart-layout";
+import { RESOURCE_STROKE_COLORS } from "@/features/logs/lib/resource-labels";
 import type { ChartSeries } from "@/features/metrics/types";
 import type { LineSeriesInput } from "@/features/metrics/components/svg-line-chart";
 
 /**
- * A project's Service Metrics view (w3/m508): what one chart reads, and how
- * its answer becomes lines, a legend and the notes under a chart.
+ * A project's Service Metrics page (w3/m508, w2/m853), as Render's draws it:
+ * its ProjectMetrics and project-metrics-config chunks (read 2026-12-08,
+ * docs/render-artifacts/project-observability.md § Queries). Which sections a
+ * project shows, which resource types each section reads, and how a series is
+ * named.
  */
 
 /** The view a chart reads: the project, the view's filter document and the
@@ -19,118 +18,217 @@ export interface ProjectMetricsScope {
   region?: string;
 }
 
-/** Render's metrics-view group-by (its dashboard bundle's enum). */
-export type ProjectMetricGroupBy = "RESOURCE" | "STATUS_CODE" | "NONE";
+/** Render's Resource Type values, in its order: Services (every service, a
+ *  static site included), Cron jobs, Postgres and Key Value. */
+export const PROJECT_RESOURCE_TYPES = [
+  "server",
+  "cron_job",
+  "postgres",
+  "redis",
+] as const;
+export type ProjectResourceType = (typeof PROJECT_RESOURCE_TYPES)[number];
 
-/** What bex-api's read did with one resource of the view. */
-export type ProjectMetricResourceStatus = "CHARTED" | "NOT_CHARTED" | "FAILED";
+/** bex's spelling of the same four, which its Edit view writes (w2/088). */
+const BEX_RESOURCE_TYPES: Readonly<Record<string, ProjectResourceType>> = {
+  SERVICE: "server",
+  CRON_JOB: "cron_job",
+  POSTGRES: "postgres",
+  KEY_VALUE: "redis",
+};
 
-/** One readable resource of the view, as `projectMetrics` lists it. */
-export interface ProjectMetricResource {
+/** The page's sections, in Render's order. */
+export const PROJECT_METRICS_SECTIONS = [
+  "application",
+  "network",
+  "postgres",
+  "redis",
+] as const;
+export type ProjectMetricsSection = (typeof PROJECT_METRICS_SECTIONS)[number];
+
+/** The resource types each section reads. */
+const SECTION_RESOURCE_TYPES: Readonly<
+  Record<ProjectMetricsSection, readonly ProjectResourceType[]>
+> = {
+  application: ["server", "cron_job"],
+  network: ["server"],
+  postgres: ["postgres"],
+  redis: ["redis"],
+};
+
+/** One resource of the project, as the page reads it. */
+export interface ProjectResource {
   id: string;
   name: string;
-  /** A service type (web_service, cron_job, …), `postgres` or `key_value`. */
+  /** A service type (web_service, …, static_site), `postgres` or `key_value`. */
   type: string;
   environmentId: string | null;
-  /** A ProjectMetricResourceStatus; a string because the schema's is. */
-  status: string;
+  /** The region it reads back; null when the list did not say. */
+  region: string | null;
 }
 
-/** A resource as the legend shows it: its name and its hue. */
-export interface ProjectLegendEntry {
-  id: string;
-  name: string;
-  /** The line's stroke. */
-  color: string;
-  /** The legend dot's class, the log views' for the same position. */
-  dotClass: string;
+export const POSTGRES_TYPE = "postgres";
+export const KEY_VALUE_TYPE = "key_value";
+
+const isDatastore = (r: ProjectResource) =>
+  r.type === POSTGRES_TYPE || r.type === KEY_VALUE_TYPE;
+
+/**
+ * Whether a resource counts in the region the Region picker names: every
+ * resource when none is named, and a static site in every region, as bex-api
+ * reads a project's static sites (savedsearch.inRegion).
+ */
+function inRegion(r: ProjectResource, region: string | undefined): boolean {
+  return (
+    !region || !r.region || r.type === "static_site" || r.region === region
+  );
 }
 
 /**
- * The legend: every readable resource of the view, in the server's order
- * (services by name, then datastores), each with the hue a project log view
- * gives the resource in the same position.
+ * The sections a project shows in a region (Render's `Ot`): Application for a
+ * service other than a static site, or a cron job; Network for a service
+ * other than a cron job; Postgres and Key Value for one of their own.
  */
-export function projectLegend(
-  resources: readonly ProjectMetricResource[],
-): ProjectLegendEntry[] {
-  return resources.map((r, i) => ({
-    id: r.id,
-    name: r.name || r.id,
+export function projectMetricsSections(
+  resources: readonly ProjectResource[],
+  region: string | undefined,
+): ProjectMetricsSection[] {
+  const here = resources.filter((r) => inRegion(r, region));
+  const services = here.filter((r) => !isDatastore(r));
+  const has: Record<ProjectMetricsSection, boolean> = {
+    application: services.some((r) => r.type !== "static_site"),
+    network: services.some((r) => r.type !== "cron_job"),
+    postgres: here.some((r) => r.type === POSTGRES_TYPE),
+    redis: here.some((r) => r.type === KEY_VALUE_TYPE),
+  };
+  return PROJECT_METRICS_SECTIONS.filter((section) => has[section]);
+}
+
+/**
+ * The resource types a view keeps: every one unless its filter document has
+ * a Resource Type filter, in Render's spelling or bex's. Its first such
+ * filter is the one, as bex-api's savedsearch.Document.Values reads it.
+ */
+export function viewResourceTypes(
+  filterDocument: Record<string, unknown>,
+): ProjectResourceType[] {
+  const filters = Array.isArray(filterDocument["filters"])
+    ? (filterDocument["filters"] as unknown[])
+    : [];
+  const row = filters.find(
+    (f): f is { operator?: unknown; values?: unknown } =>
+      typeof f === "object" &&
+      f !== null &&
+      (f as { field?: unknown }).field === "RESOURCE_TYPE",
+  );
+  if (!row) return [...PROJECT_RESOURCE_TYPES];
+  const named = new Set(
+    (Array.isArray(row.values) ? row.values : []).map((v) =>
+      typeof v === "string" ? (BEX_RESOURCE_TYPES[v] ?? v) : v,
+    ),
+  );
+  const negated = row.operator === "IS_NOT";
+  return PROJECT_RESOURCE_TYPES.filter((t) => named.has(t) !== negated);
+}
+
+/**
+ * What a section reads (Render's `E`): its own types the view keeps. A
+ * section the project does not show, or whose types the view keeps none of,
+ * reads nothing and is not drawn.
+ */
+export function sectionResourceTypes(
+  section: ProjectMetricsSection,
+  shown: readonly ProjectMetricsSection[],
+  kept: readonly ProjectResourceType[],
+): ProjectResourceType[] {
+  if (!shown.includes(section)) return [];
+  return SECTION_RESOURCE_TYPES[section].filter((t) => kept.includes(t));
+}
+
+/**
+ * Each resource's name as the page draws it (Render's `We`): its own name,
+ * with its environment when another environment has a resource of the same
+ * name, and its kind when another resource in its environment has it.
+ */
+export function projectResourceNames(
+  resources: readonly ProjectResource[],
+  environmentName: (id: string) => string,
+  kindLabel: (type: string) => string,
+): ReadonlyMap<string, string> {
+  const environmentsByName = new Map<string, Set<string>>();
+  const countByEnvironmentName = new Map<string, number>();
+  const placed = (r: ProjectResource) => `${r.environmentId ?? ""}/${r.name}`;
+  for (const r of resources) {
+    const environments = environmentsByName.get(r.name) ?? new Set();
+    environmentsByName.set(r.name, environments.add(r.environmentId ?? ""));
+    countByEnvironmentName.set(
+      placed(r),
+      (countByEnvironmentName.get(placed(r)) ?? 0) + 1,
+    );
+  }
+  const names = new Map<string, string>();
+  for (const r of resources) {
+    const parts = [
+      (environmentsByName.get(r.name)?.size ?? 0) > 1 && r.environmentId
+        ? environmentName(r.environmentId)
+        : "",
+      (countByEnvironmentName.get(placed(r)) ?? 0) > 1 ? kindLabel(r.type) : "",
+    ].filter(Boolean);
+    names.set(
+      r.id,
+      parts.length > 0 ? `${r.name} (${parts.join(", ")})` : r.name,
+    );
+  }
+  return names;
+}
+
+/**
+ * A series' name (Render's `Ge` and `qe`): its resource's name, and for one
+ * instance of it `<name> · <the instance's last "-" segment>`. A resource the
+ * page has no name for keeps Render's key, its id (and `-<segment>`); a series
+ * with no resource is its instance or its place; a status code is itself.
+ */
+export function projectSeriesName(
+  series: ChartSeries,
+  index: number,
+  names: ReadonlyMap<string, string>,
+): string {
+  const code = series.labels["STATUS_CODE"];
+  if (code !== undefined) return code;
+  const resource = series.labels["RESOURCE"];
+  const instance = series.labels["INSTANCE"];
+  if (resource === undefined) return instance ?? `series-${index}`;
+  if (instance === undefined) return names.get(resource) ?? resource;
+  const segment = instance.slice(instance.lastIndexOf("-") + 1);
+  const name = names.get(resource);
+  return name === undefined ? `${resource}-${segment}` : `${name} · ${segment}`;
+}
+
+/** A chart's lines (or stacked bars): one per series, each named and in its
+ *  own hue while there are eight or fewer. */
+export function projectChartLines(
+  series: readonly ChartSeries[],
+  names: ReadonlyMap<string, string>,
+): LineSeriesInput[] {
+  return series.map((s, i) => ({
+    points: s.points,
     color: RESOURCE_STROKE_COLORS[i % RESOURCE_STROKE_COLORS.length],
-    dotClass: RESOURCE_DOT_CLASSES[i % RESOURCE_DOT_CLASSES.length],
+    label: projectSeriesName(s, i, names),
   }));
 }
 
 /**
- * A chart's lines. Grouped by resource, each line takes its resource's hue and
- * name, and a resource the legend hides draws none; by status code each code
- * takes a chart hue; ungrouped, the one line takes `soloColor`.
+ * The steps Render's page reads a window at (its metrics chunk's `Q` and
+ * `$`): the app step, 30 s up to 12 hours, 60 s up to 2 days, 600 s up to 7
+ * days and 3600 s beyond; the request step, 240 s up to 12 hours, 1800 s up
+ * to 2 days and 86400 s beyond.
  */
-export function projectChartLines(
-  series: readonly ChartSeries[],
-  legend: readonly ProjectLegendEntry[],
-  hidden: ReadonlySet<string>,
-  soloColor: string,
-): LineSeriesInput[] {
-  const byId = new Map(legend.map((entry) => [entry.id, entry]));
-  const lines: LineSeriesInput[] = [];
-  series.forEach((s, i) => {
-    const resource = s.labels["RESOURCE"];
-    if (resource !== undefined) {
-      if (hidden.has(resource)) return;
-      const entry = byId.get(resource);
-      lines.push({
-        points: s.points,
-        color: entry?.color ?? seriesColor(i),
-        label: entry?.name ?? resource,
-      });
-      return;
-    }
-    const code = s.labels["STATUS_CODE"];
-    lines.push(
-      code !== undefined
-        ? { points: s.points, color: seriesColor(i), label: code }
-        : { points: s.points, color: soloColor },
-    );
-  });
-  return lines;
-}
-
-/** The names a chart's notes list, by what happened to each resource. */
-export interface ProjectChartNotes {
-  /** Read and failed: they add nothing to the chart, never a zero. */
-  failed: string[];
-  /** The chart has no series for their type. */
-  notCharted: string[];
-  /** Read, with nothing in the range: only when lines are per resource and
-   *  others drew (an empty chart already says it has no data). */
-  noData: string[];
-}
-
-/**
- * Which of the view's resources a chart could not draw, and why. A hidden
- * resource is the reader's own choice and is not listed.
- */
-export function projectChartNotes(
-  resources: readonly ProjectMetricResource[],
-  series: readonly ChartSeries[],
-  groupBy: ProjectMetricGroupBy,
-  hidden: ReadonlySet<string>,
-): ProjectChartNotes {
-  const drawn = new Set(
-    series.flatMap((s) =>
-      s.labels["RESOURCE"] !== undefined ? [s.labels["RESOURCE"]] : [],
-    ),
-  );
-  const notes: ProjectChartNotes = { failed: [], notCharted: [], noData: [] };
-  for (const r of resources) {
-    if (hidden.has(r.id)) continue;
-    const name = r.name || r.id;
-    if (r.status === "FAILED") notes.failed.push(name);
-    else if (r.status === "NOT_CHARTED") notes.notCharted.push(name);
-    else if (groupBy === "RESOURCE" && drawn.size > 0 && !drawn.has(r.id))
-      notes.noData.push(name);
-  }
-  return notes;
+export function projectMetricsResolutions(spanSeconds: number): {
+  app: number;
+  request: number;
+} {
+  const hours = (n: number) => n * 60 * 60;
+  if (spanSeconds <= hours(12)) return { app: 30, request: 240 };
+  if (spanSeconds <= hours(48)) return { app: 60, request: 1800 };
+  if (spanSeconds <= hours(7 * 24)) return { app: 600, request: 86400 };
+  return { app: 3600, request: 86400 };
 }
