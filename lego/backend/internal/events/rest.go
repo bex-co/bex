@@ -487,6 +487,11 @@ func toRenderEvent(e Event) renderEvent {
 		if e.Details.EndReason != nil {
 			d.Reason = e.Details.EndReason
 		}
+		// A build that ran out of memory says so in Render's reason
+		// (w33/m590), not in bex's reasonCode.
+		if d.ReasonCode == store.EventReasonOOMKilled {
+			d.ReasonCode = ""
+		}
 	case TypePreDeployEnded:
 		d.PreDeployStatus = e.Details.Status
 		if e.Details.EndReason != nil {

@@ -65,6 +65,12 @@ func TestDeployAndBuildEndedCarryRendersReason(t *testing.T) {
 			DeployID: "dep-old", FactStatus: store.EventStatusCanceled, CancelReason: "Superseded by dep-new"}, `{"newBuild":{"id":"dep-new"}}`},
 		{"build succeeded", store.ServiceEventRow{Key: "fact:y", Source: store.EventSourceFact, FactType: TypeBuildEnded,
 			DeployID: "dep-old", FactStatus: store.EventStatusSucceeded}, `{}`},
+		// w33/m590: Render's failure.oomKilled with the build's limit.
+		{"build ran out of memory", store.ServiceEventRow{Key: "fact:z", Source: store.EventSourceFact, FactType: TypeBuildEnded,
+			DeployID: "dep-old", FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonOOMKilled, BuildMemoryLimit: "8G"},
+			`{"failure":{"evicted":false,"oomKilled":{"memoryLimit":"8G"}}}`},
+		{"build failed otherwise", store.ServiceEventRow{Key: "fact:w", Source: store.EventSourceFact, FactType: TypeBuildEnded,
+			DeployID: "dep-old", FactStatus: store.EventStatusFailed}, `{}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body, err := json.Marshal(toRenderEvent(view(tc.row, "srv-1")).Details)

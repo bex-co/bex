@@ -2046,6 +2046,19 @@ type BuildRunStatus struct {
 	// FinishedAt is when the Job reached its terminal condition (RFC3339).
 	// +optional
 	FinishedAt string `json:"finishedAt,omitempty"`
+
+	// OOMKilled is true when the build failed because its image phase ran
+	// out of its memory limit (w33/m590): the kernel killed the BuildKit
+	// container, or a build step BuildKit ran inside it. bex-api reports it
+	// as Render's build_ended reason.failure.oomKilled.
+	// +optional
+	OOMKilled bool `json:"oomKilled,omitempty"`
+
+	// MemoryLimit is the memory limit the build ran out of, a Kubernetes
+	// quantity ("8G"); set with OOMKilled.
+	// +optional
+	// +kubebuilder:validation:MaxLength=32
+	MemoryLimit string `json:"memoryLimit,omitempty"`
 }
 
 // RegistryWaitStatus records a release waiting on an image registry that does

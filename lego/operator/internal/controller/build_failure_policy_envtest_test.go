@@ -63,7 +63,7 @@ var _ = Describe("build Job failure policy", func() {
 		Expect(stored.Spec.BackoffLimit).NotTo(BeNil())
 		Expect(*stored.Spec.BackoffLimit).To(BeEquivalentTo(2))
 
-		var ignoresDisruption, failsTenantExit bool
+		var ignoresDisruption, failsTenantExit, failsBuildkitOOM bool
 		for _, r := range stored.Spec.PodFailurePolicy.Rules {
 			for _, c := range r.OnPodConditions {
 				if c.Type == corev1.DisruptionTarget && r.Action == batchv1.PodFailurePolicyActionIgnore {
@@ -75,11 +75,17 @@ var _ = Describe("build Job failure policy", func() {
 					if v == build.ExitTenantError {
 						failsTenantExit = true
 					}
+					// w33/m590: the rule names an init container, which the
+					// API server checks against the pod template.
+					if v == 137 && r.OnExitCodes.ContainerName != nil && *r.OnExitCodes.ContainerName == "buildkit" {
+						failsBuildkitOOM = true
+					}
 				}
 			}
 		}
 		Expect(ignoresDisruption).To(BeTrue(), "the stored policy lost its DisruptionTarget Ignore rule")
 		Expect(failsTenantExit).To(BeTrue(), "the stored policy lost its FailJob-on-tenant-error rule")
+		Expect(failsBuildkitOOM).To(BeTrue(), "the stored policy lost its FailJob rule for the buildkit phase's OOM kill")
 
 		// The pin that used to force this: eviction is now absorbed, not prevented.
 		Expect(stored.Spec.Template.Annotations).NotTo(HaveKey("cluster-autoscaler.kubernetes.io/safe-to-evict"))

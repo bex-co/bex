@@ -114,8 +114,9 @@ const (
 
 // BuildJobFault reads a failed build Job's fault off its Failed condition's
 // reason, which Kubernetes writes: the build's pod failure policy fails the
-// Job at once on the tenant-error exit, so PodFailurePolicy means the
-// tenant's input failed, while a failure that used up the retries
+// Job at once on the tenant-error exit and on its BuildKit phase running out
+// of memory (w33/m590), so PodFailurePolicy means the tenant's build failed,
+// while a failure that used up the retries
 // (BackoffLimitExceeded) is the platform's, and DeadlineExceeded is the
 // timeout. "" for any other reason. Only build Jobs carry that policy. Its
 // other immediate failure, a failed cache-save, leaves either a build that

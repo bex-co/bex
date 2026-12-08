@@ -1556,8 +1556,9 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 		// text leaked the bex-build namespace, the internal Job naming scheme,
 		// and PodFailurePolicy internals to the tenant).
 		logf.FromContext(ctx).Info("build failed",
-			"app", app.Name, "fault", string(obs.Fault), "step", obs.FailedStep, "jobMessage", obs.Message)
+			"app", app.Name, "fault", string(obs.Fault), "step", obs.FailedStep, "oomKilled", obs.OOMKilled, "jobMessage", obs.Message)
 		stampBuildRun(app, obs.StartedAt, obs.FinishedAt)
+		stampBuildOOM(app, obs)
 		return halt(r.fail(ctx, app, view.reason, errors.New(buildFailureMessage(view, obs))))
 	case build.PhaseWaiting:
 		// Dispatched, but no pod placed yet — capacity wait. Report BuildQueued so

@@ -47,8 +47,10 @@ const (
 	// Ignores DisruptionTarget, so this retry cost the tenant nothing — it is the
 	// mechanism working, and separating it is what keeps it out of the infra SLO.
 	RetryDisruption = "disruption"
-	// RetryOOM: a phase was OOM-killed. Deliberately not absorbed as a disruption
-	// (buildPodFailurePolicy's comment) — it is capped like any unclassified failure.
+	// RetryOOM: a phase was OOM-killed. Never absorbed as a disruption. The
+	// buildkit phase's OOM kill fails the Job at once (buildPodFailurePolicy,
+	// w33/m590), so a retry attributed here is another phase's, whose limit is
+	// bex's own: capped like any unclassified failure.
 	RetryOOM = "oom"
 	// RetryTransient: a phase exited ExitTransient — classifyPrelude matched
 	// transientLogPattern, so a retry could plausibly change the outcome.

@@ -1332,6 +1332,19 @@ spec:
                       release is distinguishable from the current one.
                     format: int64
                     type: integer
+                  memoryLimit:
+                    description: |-
+                      MemoryLimit is the memory limit the build ran out of, a Kubernetes
+                      quantity ("8G"); set with OOMKilled.
+                    maxLength: 32
+                    type: string
+                  oomKilled:
+                    description: |-
+                      OOMKilled is true when the build failed because its image phase ran
+                      out of its memory limit (w33/m590): the kernel killed the BuildKit
+                      container, or a build step BuildKit ran inside it. bex-api reports it
+                      as Render's build_ended reason.failure.oomKilled.
+                    type: boolean
                   startedAt:
                     description: StartedAt is when the build Job's first pod started
                       work (RFC3339).

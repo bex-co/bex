@@ -1190,6 +1190,10 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 		{"an older publish's root directory that does not exist", DeployProgress{Status: "build_failed",
 			FailureReason: `the publish directory "nope/dist" does not exist in the repository at "main"`},
 			[]string{`==> Build failed: the publish directory "nope/dist" does not exist in the repository at "main"`}},
+		// w33/m590: the build's output stops where the kernel killed it, so
+		// Render's sentence says why before Render's verdict.
+		{"a build that ran out of memory", DeployProgress{Status: "build_failed", FailureReason: appv1alpha1.BuildOutOfMemoryReason("8G")},
+			append([]string{"==> " + appv1alpha1.BuildOutOfMemoryReason("8G")}, rendersBuildFailed...)},
 		{"an infrastructure fault", DeployProgress{Status: "build_failed", FailureReason: infra}, []string{"==> Build failed: " + infra}},
 		{"the build's time limit", DeployProgress{Status: "build_failed", FailureReason: buildTime}, []string{"==> Build failed: " + buildTime}},
 		{"a build that never started", DeployProgress{Status: "build_failed", FailureReason: "the build never started: waiting"},

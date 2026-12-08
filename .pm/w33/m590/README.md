@@ -1,17 +1,17 @@
 # w33 · m590 — A build that runs out of memory fails fast as a tenant OOM, with Render's `build_ended` reason and accurate SLO and billing
 
-**Worker:** worker33 **Goal:** a build killed for exceeding its 8 GB memory limit fails on its first attempt (no 2× backoff retry), tells the user the build ran out of memory instead of blaming an infrastructure reason, emits Render's `build_ended.reason.failure.oomKilled` across REST, GraphQL and MCP, stops counting as an infrastructure failure in SLO metrics, and bills `build_seconds` as a failed tenant build. **Status:** todo
+**Worker:** worker33 **Goal:** a build killed for exceeding its 8 GB memory limit fails on its first attempt (no 2× backoff retry), tells the user the build ran out of memory instead of blaming an infrastructure reason, emits Render's `build_ended.reason.failure.oomKilled` across REST, GraphQL and MCP, stops counting as an infrastructure failure in SLO metrics, and bills `build_seconds` as a failed tenant build. **Status:** todo (t001–t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Fail build Jobs fast on OOM (exit 137 after `DisruptionTarget: Ignore`), classify as `FaultTenant`, and surface structured OOM status on `App.Status` | 1h | — |
-| [t002](t002.md) | Report a memory-limit failure message (both container `OOMKilled` and child exit 137 in BuildKit) and bill `build_seconds` as a tenant failure | 45m | t001 |
-| [t003](t003.md) | Populate `build_ended.reason.failure.oomKilled` (`memoryLimit`) across REST, GraphQL and MCP | 45m | t001 |
-| [t004](t004.md) | Render parity | 30m | t002, t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 45m | t004 |
+| [t001](done/t001.md) | Fail build Jobs fast on OOM (exit 137 after `DisruptionTarget: Ignore`), classify as `FaultTenant`, and surface structured OOM status on `App.Status` — **DONE** | 1h | — |
+| [t002](done/t002.md) | Report a memory-limit failure message (both container `OOMKilled` and child exit 137 in BuildKit) and bill `build_seconds` as a tenant failure — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | Populate `build_ended.reason.failure.oomKilled` (`memoryLimit`) across REST, GraphQL and MCP — **DONE** | 45m | t001 |
+| [t004](done/t004.md) | Render parity — **DONE** | 30m | t002, t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 45m | t004 |
 | [t007](t007.md) | Closeout (live check on production) | 30m | t005, t006 |
 
 Total: **7 tasks, about 4h30m**.

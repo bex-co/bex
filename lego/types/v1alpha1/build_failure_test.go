@@ -79,3 +79,31 @@ func TestPublishOutputReadsOnlyThePublishStep(t *testing.T) {
 		}
 	}
 }
+
+// w33/m590: a build that ran out of its memory reads Render's own sentence
+// with its limit in Render's words, and reads back as a build failure whose
+// own work failed, so bex-api closes its log with Render's verdict.
+func TestABuildOutOfMemoryReasonIsRendersSentence(t *testing.T) {
+	for limit, shown := range map[string]string{"8G": "8GB", "16Gi": "16GB", "512Mi": "512MB", "1.5G": "1.5GB", "100m": "100m"} {
+		reason := BuildOutOfMemoryReason(limit)
+		if want := "Ran out of memory (used over " + shown + ") while building your code. "; len(reason) <= len(want) || reason[:len(want)] != want {
+			t.Errorf("BuildOutOfMemoryReason(%q) = %q, want it to open %q", limit, reason, want)
+		}
+		if !IsBuildOutOfMemory(reason) || !IsBuildFailed(reason) {
+			t.Errorf("%q does not read back as a build that ran out of memory", reason)
+		}
+		code, params, ok := ParseDeployReason(reason)
+		if !ok || code != DeployReasonBuildOutOfMemory || len(params) != 1 || params[0] != (DeployReasonParam{Name: "memory", Value: shown}) {
+			t.Errorf("ParseDeployReason(%q) = %s %v %v, want %s with memory %s", reason, code, params, ok, DeployReasonBuildOutOfMemory, shown)
+		}
+	}
+	for _, other := range []string{
+		"Ran out of memory (used over 8GB) while running your code",
+		FormatBuildFailed("build command", "error: build command 'npm run build' exited with code 137"),
+		"the instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan",
+	} {
+		if IsBuildOutOfMemory(other) {
+			t.Errorf("IsBuildOutOfMemory(%q) = true", other)
+		}
+	}
+}

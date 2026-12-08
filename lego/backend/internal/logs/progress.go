@@ -1492,7 +1492,10 @@ func primaryURLLines(d DeployProgress) []string {
 // failing step said comes first, as Render's log carries `==> Publish
 // directory <dir> does not exist!` before its verdict (EthanM32122/cloaket#1;
 // w8/395), or `==> Root directory "<dir>" does not exist. …` and its
-// builder's line (w6/219). A build's own output is in the log already.
+// builder's line (w6/219). A build's own output is in the log already, but
+// the output of one that ran out of memory stops where the kernel killed it,
+// so its reason, Render's "Ran out of memory (used over 8GB) while building
+// your code", comes first too (w33/m590).
 func closingLines(d DeployProgress, serviceType string) []string {
 	if serviceType != appv1alpha1.TypeBuildSource && (hasFirstExitVerdict(d) || preDeployTimedOut(d)) {
 		return nil
@@ -1502,8 +1505,12 @@ func closingLines(d DeployProgress, serviceType string) []string {
 		return terminalLines(d.Status, serviceType, d.FailureReason)
 	}
 	var out []string
-	if output, ok := appv1alpha1.PublishOutput(strings.TrimSpace(d.FailureReason)); ok && verdict == buildFailedLine {
-		out = publishOutputLines(output)
+	if reason := strings.TrimSpace(d.FailureReason); verdict == buildFailedLine {
+		if output, ok := appv1alpha1.PublishOutput(reason); ok {
+			out = publishOutputLines(output)
+		} else if appv1alpha1.IsBuildOutOfMemory(reason) {
+			out = narrated([]string{reason})
+		}
 	}
 	return append(out, styled(form, verdict), styled(renderlog.PlatformStep, troubleshootLine))
 }

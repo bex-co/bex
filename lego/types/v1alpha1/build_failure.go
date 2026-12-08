@@ -16,7 +16,10 @@ limitations under the License.
 
 package v1alpha1
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // BuildFailedMessage opens the reason of a build whose own work failed: its
 // build command, a Dockerfile step, or another phase of the build Job, as
@@ -54,10 +57,15 @@ func PublishOutput(reason string) (output string, ok bool) {
 	return strings.CutPrefix(reason, BuildFailedMessage+" in the "+PublishStep+" step:\n")
 }
 
-// IsBuildFailed reports a reason FormatBuildFailed wrote. A build that ran out
-// of its time limit, failed for an infrastructure fault, or never ran reads
-// otherwise, and so does any reason the control plane wrote.
+// IsBuildFailed reports a reason FormatBuildFailed or BuildOutOfMemoryReason
+// wrote: a build whose own work failed, running out of its memory included,
+// which Render's log closes with `==> Build failed` (w33/m590). A build that
+// ran out of its time limit, failed for an infrastructure fault, or never ran
+// reads otherwise, and so does any reason the control plane wrote.
 func IsBuildFailed(reason string) bool {
+	if IsBuildOutOfMemory(reason) {
+		return true
+	}
 	rest, ok := strings.CutPrefix(reason, BuildFailedMessage)
 	if !ok {
 		return false
@@ -68,4 +76,39 @@ func IsBuildFailed(reason string) bool {
 		}
 	}
 	return strings.HasPrefix(rest, ":\n") || rest == buildFailedNoTail
+}
+
+// BuildOutOfMemoryReason is the reason of a build whose image phase ran out of
+// its memory limit (w33/m590), a Kubernetes quantity ("8G"): Render's own
+// sentence, "Ran out of memory (used over 8GB) while building your code", then
+// what to do about it. It replaces the failing step's output tail, which
+// stops wherever the kernel's kill cut it off.
+func BuildOutOfMemoryReason(limit string) string {
+	return FormatDeployReason(DeployReasonBuildOutOfMemory, DeployReasonParam{Name: "memory", Value: memoryInRenderWords(limit)})
+}
+
+// buildOutOfMemoryHead opens every BuildOutOfMemoryReason, so IsBuildOutOfMemory
+// parses only a reason that can be one.
+const buildOutOfMemoryHead = "Ran out of memory (used over "
+
+// IsBuildOutOfMemory reports a reason BuildOutOfMemoryReason wrote.
+func IsBuildOutOfMemory(reason string) bool {
+	if !strings.HasPrefix(reason, buildOutOfMemoryHead) {
+		return false
+	}
+	code, _, ok := ParseDeployReason(reason)
+	return ok && code == DeployReasonBuildOutOfMemory
+}
+
+var memoryQuantity = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)([KMGT])i?$`)
+
+// memoryInRenderWords is a memory quantity as Render words a limit, "8GB",
+// "1.5GB" or "512MB": decimal and binary units read alike, as the
+// dashboard reads a plan's "512Mi". Any other quantity is given as it is.
+func memoryInRenderWords(quantity string) string {
+	m := memoryQuantity.FindStringSubmatch(quantity)
+	if m == nil {
+		return quantity
+	}
+	return m[1] + m[2] + "B"
 }

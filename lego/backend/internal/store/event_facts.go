@@ -273,7 +273,9 @@ type ServiceEventFact struct {
 	// BuildID and Message belong to artifact_fetch_failed (w4/m510): the build
 	// source build (bld-...) that could not be fetched and the pull failure
 	// message Render requires. A readiness_failed server_failed's Message is
-	// what its failing health check last got back (w6/m634).
+	// what its failing health check last got back (w6/m634), and an
+	// oom_killed build_ended's the memory limit its build ran out of
+	// (w33/m590).
 	BuildID string
 	Message string
 }

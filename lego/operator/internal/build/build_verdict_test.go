@@ -250,7 +250,7 @@ func TestTheFailurePolicyFailsTheJobOnAFailedCacheSave(t *testing.T) {
 		t.Errorf("cache-save rule at %d of %d, want it last", found, len(rules))
 	}
 	for _, r := range BuildJob(opts(), "img:1").Spec.PodFailurePolicy.Rules {
-		if r.OnExitCodes != nil && r.OnExitCodes.ContainerName != nil {
+		if isCacheSaveRule(r) {
 			t.Errorf("a build without a cache names container %q in its failure policy", *r.OnExitCodes.ContainerName)
 		}
 	}

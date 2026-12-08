@@ -79,6 +79,11 @@ func viewForBuildFault(f build.Fault) buildFaultView {
 // PodFailurePolicy rule indices) stays in the operator log; it must not enter
 // the string this returns.
 func buildFailureMessage(v buildFaultView, obs build.Observation) string {
+	if obs.OOMKilled {
+		// Render's own sentence and its limit (w33/m590): the step's tail
+		// stops wherever the kernel's kill cut it off, and names nothing.
+		return appv1alpha1.BuildOutOfMemoryReason(obs.MemoryLimit)
+	}
 	switch obs.Fault {
 	case build.FaultInfra:
 		if obs.PlatformFetch != nil {
@@ -129,6 +134,8 @@ func platformFetchMessage(f build.PlatformFetch) string {
 // observed apart. A window the Job never reported writes nothing: bex-api
 // treats an absent window as "start unknown" and leaves the deploy row's
 // started_at honestly null rather than fabricating one at observation time.
+// Every stamp replaces the last, so a newer build clears what stampBuildOOM
+// recorded of an older one.
 func stampBuildRun(app *appv1alpha1.App, start, finish time.Time) {
 	if start.IsZero() || finish.IsZero() {
 		return
@@ -143,4 +150,19 @@ func stampBuildRun(app *appv1alpha1.App, start, finish time.Time) {
 		StartedAt:  start.UTC().Format(time.RFC3339),
 		FinishedAt: finish.UTC().Format(time.RFC3339),
 	}
+}
+
+// stampBuildOOM records on status.buildRun that the failed build ran out of
+// its memory limit (w33/m590), after stampBuildRun and in the same status
+// update, for bex-api's build_ended reason.failure.oomKilled. A build whose
+// window the Job never reported still records it, under its release
+// generation alone.
+func stampBuildOOM(app *appv1alpha1.App, obs build.Observation) {
+	if !obs.OOMKilled {
+		return
+	}
+	if run := app.Status.BuildRun; run == nil || run.Generation != releaseGeneration(app) {
+		app.Status.BuildRun = &appv1alpha1.BuildRunStatus{Generation: releaseGeneration(app)}
+	}
+	app.Status.BuildRun.OOMKilled, app.Status.BuildRun.MemoryLimit = true, obs.MemoryLimit
 }

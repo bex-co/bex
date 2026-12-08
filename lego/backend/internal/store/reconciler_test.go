@@ -207,6 +207,53 @@ func TestBuildLifecycleFacts(t *testing.T) {
 	}
 }
 
+// builtApp is an App whose release generation's build failed, out of its
+// memory when oom (status.buildRun, w33/m590).
+func builtApp(generation int64, oom bool) *appv1alpha1.App {
+	app := &appv1alpha1.App{}
+	app.Status.BuildRun = &appv1alpha1.BuildRunStatus{Generation: generation, StartedAt: "2026-11-23T09:00:00Z", FinishedAt: "2026-11-23T09:04:00Z"}
+	if oom {
+		app.Status.BuildRun.OOMKilled, app.Status.BuildRun.MemoryLimit = true, "8G"
+	}
+	return app
+}
+
+// w33/m590: the failed build_ended of a release whose build ran out of memory
+// carries oom_killed and the limit; another release's record, a build that
+// failed otherwise, a build that succeeded and the build_started beside them
+// carry neither.
+func TestBuildEndedCarriesTheReleasesOutOfMemory(t *testing.T) {
+	ctx := context.Background()
+	d := DesiredApp{App: App{Repo: "https://example.com/r.git", Type: appv1alpha1.TypeWebService}}
+	for _, tc := range []struct {
+		name   string
+		status string
+		app    *appv1alpha1.App
+		want   string
+	}{
+		{"ran out of memory", DeployBuildFailed, builtApp(4, true), EventReasonOOMKilled + " 8G"},
+		{"failed otherwise", DeployBuildFailed, builtApp(4, false), " "},
+		{"an older release ran out", DeployBuildFailed, builtApp(3, true), " "},
+		{"no record", DeployBuildFailed, &appv1alpha1.App{}, " "},
+		{"succeeded", DeployUpdateInProgress, builtApp(4, true), " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, st, _ := newTestReconciler(t)
+			open := Deploy{ID: "dep-1", AppID: "srv-1", Generation: 4, Status: DeployBuildInProgress, CreatedAt: time.Now()}
+			rec.recordLifecycleFacts(ctx, d, open, tc.app, tc.status)
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			started, ended := st.eventFacts["deploy:dep-1:build_started"], st.eventFacts["deploy:dep-1:build_ended"]
+			if started.ReasonCode != "" || started.Message != "" || ended.Type != EventFactBuildEnded {
+				t.Fatalf("facts = %+v, %+v, want build_started without a reason and build_ended", started, ended)
+			}
+			if got := ended.ReasonCode + " " + ended.Message; got != tc.want {
+				t.Errorf("build_ended reason and limit = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestBuildLifecycleFactsImageBornRowEmitsNothing is the w6/061 regression: a
 // deploy row born with a resolved image (a rollback — CreateRollbackDeploy
 // stamps the restored image at open) runs no BuildKit Job, so it must emit

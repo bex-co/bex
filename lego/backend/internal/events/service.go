@@ -805,11 +805,17 @@ func buildIDForEvent(service, deployID string) string {
 
 // buildEndReason is build_ended's reason: a build a newer deploy superseded
 // names that deploy's build, which in bex is the deploy itself (or its bld- id
-// for a build-source build).
+// for a build-source build), and a build that ran out of its memory reports
+// Render's failure.oomKilled with the limit it ran out of (w33/m590).
 func buildEndReason(r store.ServiceEventRow, service string) *EndReason {
-	if r.FactStatus == store.EventStatusCanceled {
+	switch r.FactStatus {
+	case store.EventStatusCanceled:
 		if id := store.SupersedingDeployID(r.CancelReason); id != "" {
 			return &EndReason{NewBuild: &EndReasonID{ID: buildIDForEvent(service, id)}}
+		}
+	case store.EventStatusFailed:
+		if r.ReasonCode == store.EventReasonOOMKilled {
+			return &EndReason{Failure: &FailureReason{OOMKilled: &OOMKilledInfo{MemoryLimit: r.BuildMemoryLimit}}}
 		}
 	}
 	return &EndReason{}
@@ -970,9 +976,10 @@ type Details struct {
 	JobID    string
 	ExitCode *int32
 	// MemoryLimit is the memory a container was killed at: its plan's limit on
-	// an OOM-killed server_failed (w8/m158), or the killed container's recorded
+	// an OOM-killed server_failed (w8/m158), the killed container's recorded
 	// limit from service_event_facts on an OOM-killed cron_job_run_ended
-	// (w22/m848; empty on pre-migration rows).
+	// (w22/m848; empty on pre-migration rows), or the build's recorded limit on
+	// an OOM-killed build_ended (w33/m590).
 	MemoryLimit string
 	// HealthCheckResult is what the failing health check of a server_failed
 	// whose ReasonCode is readiness_failed last got back, in Render's words
@@ -1568,6 +1575,9 @@ func view(r store.ServiceEventRow, service string) Event {
 		case TypeBuildEnded:
 			ev.Details.BuildID = buildIDForEvent(service, r.DeployID)
 			ev.Details.EndReason = buildEndReason(r, service)
+			// GraphQL reads the limit beside reasonCode oom_killed, as it
+			// does on server_failed.
+			ev.Details.MemoryLimit = r.BuildMemoryLimit
 		case TypePreDeployStarted:
 			ev.Details.DeployCommandExecutionID = r.DeployID
 		case TypePreDeployEnded:

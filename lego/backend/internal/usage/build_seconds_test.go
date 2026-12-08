@@ -100,6 +100,28 @@ func TestBuildSecondsCountsFailedBuildsButNotThePlatformsFailures(t *testing.T) 
 	}
 }
 
+// w33/m590: a build that ran out of its memory is the tenant's failed build,
+// billed as one (ADR030 §13): its Job fails at once by the pod failure policy,
+// and the operator stamps the tenant's fault even on a Job an older operator
+// made, which spent its retries on the OOM and reads BackoffLimitExceeded.
+func TestBuildSecondsBillsABuildThatRanOutOfMemory(t *testing.T) {
+	firstAttempt := meterJob("bld-oom", "bex-build", buildLabels("gen-1"), 0, 3, true)
+	firstAttempt.Status.Conditions[0].Reason = "PodFailurePolicy"
+	firstAttempt.Annotations = map[string]string{appv1alpha1.AnnotationBuildFault: appv1alpha1.BuildFaultTenant}
+	retried := meterJob("bld-oom-retried", "bex-build", buildLabels("gen-2"), 10, 35, true)
+	retried.Status.Conditions[0].Reason = "BackoffLimitExceeded"
+	retried.Annotations = map[string]string{appv1alpha1.AnnotationBuildFault: appv1alpha1.BuildFaultTenant}
+
+	svc := meterService(t, firstAttempt, retried)
+	secs, ok := svc.queryBuildSeconds(context.Background(), "web", "tea-a", meterWindow, meterWindow.Add(time.Hour), nil)
+	if !ok {
+		t.Fatal("listing failed")
+	}
+	if want := int64((3 + 25) * 60); secs != want {
+		t.Errorf("build_seconds = %d, want %d: a build that ran out of memory bills as the tenant's", secs, want)
+	}
+}
+
 func TestBuildSecondsStartsWhenTheBuildPodWasPlaced(t *testing.T) {
 	job := meterJob("bld-web", "bex-build", buildLabels("gen-1"), 0, 20, false)
 	// It waited 5 minutes for a build node: the platform's time.

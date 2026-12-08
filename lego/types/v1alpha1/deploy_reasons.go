@@ -72,8 +72,12 @@ const (
 	// pull fails.
 	DeployReasonImageUnavailableServing = "image_unavailable_serving"
 	DeployReasonBuildTimedOut           = "build_timed_out"
-	DeployReasonPreDeployTimedOut       = "pre_deploy_timed_out"
-	DeployReasonHealthTimedOut          = "health_timed_out"
+	// w33/m590: the build's image phase ran out of its memory limit; Render's
+	// sentence with {memory} the limit in Render's words, then bex's remedy
+	// (BuildOutOfMemoryReason).
+	DeployReasonBuildOutOfMemory  = "build_out_of_memory"
+	DeployReasonPreDeployTimedOut = "pre_deploy_timed_out"
+	DeployReasonHealthTimedOut    = "health_timed_out"
 	// w4/630: the service container was OOM-killed while starting; {memory}
 	// is its compute plan's limit, as Render's "Out of memory" names it.
 	DeployReasonStartupOutOfMemory = "startup_out_of_memory"
@@ -274,6 +278,7 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonImageUserUnknown:         "the image {image} configures user {user}, which could not be found in the image's /etc/passwd or /etc/group. Set USER to a numeric uid:gid or a user defined in the image, then deploy again",
 	DeployReasonImageUnavailableServing:  "{cause}. Running instances are unaffected, but any action that pulls the image again, such as a restart or a scale-up, will fail until the image is reachable again",
 	DeployReasonBuildTimedOut:            "the build did not finish within the build window; check the build logs",
+	DeployReasonBuildOutOfMemory:         "Ran out of memory (used over {memory}) while building your code. Reduce the memory your build uses: move work it does not need, such as type-checking, out of the build, or cap a Node.js build's heap with NODE_OPTIONS=--max-old-space-size",
 	DeployReasonPreDeployTimedOut:        "the pre-deploy command did not finish within its window; check the pre-deploy logs",
 	DeployReasonHealthTimedOut:           "the deploy did not become healthy within the health-gate window; check the service logs",
 	DeployReasonStartupOutOfMemory:       "the instance ran out of memory during startup ({memory} limit on its compute plan; exit code {code}) — reduce memory use or choose a larger compute plan",

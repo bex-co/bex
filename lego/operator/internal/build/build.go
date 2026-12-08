@@ -106,6 +106,11 @@ const (
 	ExitTransient = 91
 )
 
+// exitKilled is a phase's exit when the kernel killed it with SIGKILL
+// (128 + 9): the OOM kill of a container over its memory limit, or the
+// kubelet's kill at the end of a stop's grace period.
+const exitKilled = 137
+
 // transientLogPattern recognizes failures worth retrying, by matching the
 // error text the phase actually printed. Everything unmatched is treated as a
 // TENANT error, and that default is deliberate: ADR060 D2's rule is "never
@@ -892,6 +897,12 @@ type Observation struct {
 	// it fetched something bex supplies (platformFetchFailure); nil otherwise.
 	// Such a failure is FaultInfra.
 	PlatformFetch *PlatformFetch
+	// OOMKilled reports that the build failed because its buildkit phase ran
+	// out of its memory limit (buildkitOutOfMemory, w33/m590), with
+	// MemoryLimit that limit ("8G"). Such a failure is FaultTenant, and the
+	// tenant reads Render's out-of-memory sentence instead of the step's tail.
+	OOMKilled   bool
+	MemoryLimit string
 	// Fault attributes a PhaseFailed build (docs/ADR060 D2). Empty for
 	// non-terminal phases.
 	Fault Fault
@@ -929,12 +940,13 @@ const (
 )
 
 // faultFromJob reads the class off the Job's own failure reason, which needs no
-// pod listing: buildPodFailurePolicy's tenant rule matches ExitTenantError, so
-// Kubernetes writing "PodFailurePolicy" as the reason is the statement that a
-// tenant-classified phase failed. Its other FailJob rule, a failed cache-save,
-// fails a build only when the push beside it failed too, and EnsureBuild reads
-// that case off the pods (failedOnCacheSave). Anything that instead exhausted
-// the backoff budget was, by construction, not tenant-classified.
+// pod listing: buildPodFailurePolicy's tenant rules match ExitTenantError and
+// the buildkit phase's OOM kill, so Kubernetes writing "PodFailurePolicy" as
+// the reason is the statement that a tenant-classified phase failed. Its other
+// FailJob rule, a failed cache-save, fails a build only when the push beside
+// it failed too, and EnsureBuild reads that case off the pods
+// (failedOnCacheSave). Anything that instead exhausted the backoff budget was,
+// by construction, not tenant-classified.
 func faultFromJob(reason string) Fault {
 	return Fault(appv1alpha1.BuildJobFault(reason))
 }
@@ -1071,30 +1083,33 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 			StartedAt: start, FinishedAt: finish}
 	case execution.JobHasCondition(cur, batchv1.JobFailed):
 		start, finish := jobRunWindow(cur)
-		step, tail, platformFetch := failureDetail(o, pods)
-		fault := faultFromJob(execution.JobFailedReason(cur))
-		if fault == FaultTenant && failedOnCacheSave(pods) {
+		obs := failureDetail(o, pods)
+		obs.Phase, obs.Message = PhaseFailed, execution.JobFailureMessage(cur, "unknown build failure")
+		obs.StartedAt, obs.FinishedAt, obs.RunSeconds = start, finish, windowSeconds(start, finish)
+		obs.Fault = faultFromJob(execution.JobFailedReason(cur))
+		if obs.Fault == FaultTenant && failedOnCacheSave(pods) {
 			// The push beside the failed cache-save failed too, on its own:
 			// not a tenant-classified failure.
-			fault = FaultInfra
+			obs.Fault = FaultInfra
 		}
-		if platformFetch != nil {
+		if obs.PlatformFetch != nil {
 			// A toolchain bex supplies failed to arrive: the platform's
 			// failure whatever exit the build step chose (w8/m148), so the
 			// correlated-failure alert counts it.
-			fault = FaultInfra
+			obs.Fault = FaultInfra
 		}
-		return Observation{
-			Phase:         PhaseFailed,
-			Message:       execution.JobFailureMessage(cur, "unknown build failure"),
-			RunSeconds:    windowSeconds(start, finish),
-			StartedAt:     start,
-			FinishedAt:    finish,
-			FailedStep:    step,
-			Tail:          tail,
-			PlatformFetch: platformFetch,
-			Fault:         fault,
+		switch {
+		case obs.OOMKilled && obs.Fault == FaultTimeout:
+			// The deadline ended the build, after an earlier attempt that
+			// an older operator's Job retried (w33/m590).
+			obs.OOMKilled, obs.MemoryLimit = false, ""
+		case obs.OOMKilled:
+			// The tenant's build ran out of its memory, whatever the Job's
+			// own reason: a Job an older operator made spent its retries on
+			// it and reads BackoffLimitExceeded.
+			obs.Fault = FaultTenant
 		}
+		return obs
 	}
 	if queued, reason := buildQueued(pods, podsErr); queued {
 		return Observation{Phase: PhaseWaiting, Message: reason}
@@ -1206,16 +1221,21 @@ const (
 
 // failureDetail reads the failing phase and its captured output tail off the
 // failed build pod's container statuses — the FallbackToLogsOnError capture
-// captureFailureTail arranges, which nothing read before w6/m123 — and, for a
-// native build's buildkit phase, whether it failed fetching a toolchain bex
-// supplies (platformFetchFailure). Best-effort by design: a reaped pod (Job
-// TTL, a gone node) or a List error yields ("", "", nil), and the caller's
-// message must stand without it. When backoff spent a second attempt, the most
-// recently finished failed container wins. A failed cache-save never names
-// the failure: its image push beside it decides the build (w33/m569), and a
-// build that reaches here had a push that failed too.
-func failureDetail(o Options, pods []corev1.Pod) (step, tail string, platformFetch *PlatformFetch) {
-	var at time.Time
+// captureFailureTail arranges, which nothing read before w6/m123 — and, for
+// the buildkit phase, whether it ran out of its memory (buildkitOutOfMemory,
+// w33/m590) or, in a native build, failed fetching a toolchain bex supplies
+// (platformFetchFailure). It fills FailedStep, Tail, PlatformFetch, OOMKilled
+// and MemoryLimit. Best-effort by design: a reaped pod (Job TTL, a gone node)
+// or a List error leaves them empty, and the caller's message must stand
+// without them. When backoff spent a second attempt, the most recently
+// finished failed container wins. A failed cache-save never names the
+// failure: its image push beside it decides the build (w33/m569), and a build
+// that reaches here had a push that failed too.
+func failureDetail(o Options, pods []corev1.Pod) Observation {
+	var (
+		at     time.Time
+		detail Observation
+	)
 	for i := range pods {
 		for _, cs := range containerStatuses(&pods[i]) {
 			t := cs.State.Terminated
@@ -1223,23 +1243,59 @@ func failureDetail(o Options, pods []corev1.Pod) (step, tail string, platformFet
 				continue
 			}
 			at = t.FinishedAt.Time
-			step = cs.Name
-			if s, ok := buildStepNames[cs.Name]; ok {
-				step = s
-			}
+			detail = Observation{FailedStep: cmp.Or(buildStepNames[cs.Name], cs.Name)}
 			msg, failed := nativeCommandFailure(t.Message)
-			tail = failureTail(buildkitFailureSummary(msg))
-			platformFetch = nil
-			if o.Builder == BuilderNative && cs.Name == buildkitPhase {
+			detail.Tail = failureTail(buildkitFailureSummary(msg))
+			if cs.Name != buildkitPhase {
+				continue
+			}
+			if buildkitOutOfMemory(t) {
+				detail.OOMKilled, detail.MemoryLimit = true, memoryLimit(&pods[i], cs.Name)
+			}
+			if o.Builder == BuilderNative {
 				// A native build has no Dockerfile of the tenant's: its
 				// BuildKit step runs their build command, or prepares bex's
 				// toolchain around it (w4/m324).
-				step = cmp.Or(failed, nativeBuildEnvironmentStep)
-				platformFetch = platformFetchFailure(t.Message)
+				detail.FailedStep = cmp.Or(failed, nativeBuildEnvironmentStep)
+				if !detail.OOMKilled {
+					detail.PlatformFetch = platformFetchFailure(t.Message)
+				}
 			}
 		}
 	}
-	return step, tail, platformFetch
+	return detail
+}
+
+// buildkitOutOfMemory reports whether t, the buildkit phase's termination,
+// is the build running out of its memory limit (w33/m590): the kernel killed
+// the container (its reason OOMKilled, whatever its shell then exited with),
+// or BuildKit reports that a build step it ran was killed with exit 137, which
+// in a container whose steps have no limit of their own is the same kernel
+// kill. bex's own phases run under limits bex chose, so their OOM kills are
+// the platform's.
+func buildkitOutOfMemory(t *corev1.ContainerStateTerminated) bool {
+	if t.Reason == "OOMKilled" {
+		return true
+	}
+	for _, m := range buildkitProcessFailure.FindAllStringSubmatch(t.Message, -1) {
+		if m[2] == strconv.Itoa(exitKilled) {
+			return true
+		}
+	}
+	return false
+}
+
+// memoryLimit is the memory limit of pod's container name as its spec set it
+// ("8G"), or the build's own when the pod's spec does not say.
+func memoryLimit(pod *corev1.Pod, name string) string {
+	for _, list := range [2][]corev1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
+		for i := range list {
+			if limit := list[i].Resources.Limits.Memory(); list[i].Name == name && !limit.IsZero() {
+				return limit.String()
+			}
+		}
+	}
+	return buildMemoryLimit
 }
 
 // buildkitProcessFailure is BuildKit's verdict on a failed RUN, which quotes
@@ -2313,6 +2369,15 @@ if [ -d ` + outputMount + ` ]; then printf '%s' "$commit" > ` + revisionFile + `
 //     and what a future move to interruptible capacity depends on.
 //   - ExitTenantError => FailJob. Deterministic tenant input; a second attempt
 //     cannot succeed and would hold a 7 GiB node-exclusive slot to prove it.
+//   - an OOM kill of the buildkit phase (exit 137) => FailJob (w33/m590). The
+//     phase runs the tenant's Dockerfile or build command under the build's
+//     8 GB limit, Render's Starter pipeline, and a build that ran out of it
+//     runs out again: a retry only held the slot for two more doomed attempts
+//     and ended the Job BackoffLimitExceeded, the platform's failure. The
+//     kubelet never sets DisruptionTarget for an OOM kill, so the first rule
+//     still takes a node-pressure eviction, whose SIGKILL also exits 137.
+//     Every other phase's memory limit is bex's own, so its OOM kill stays
+//     the platform's and counts against the backoff budget below.
 //   - a failed cache-save => FailJob (w33/m569), when the build has one. Its
 //     script exits 0 on every failure it sees, so only the kernel fails it (an
 //     OOM kill; a stop's SIGTERM, phaseStopTrap, comes only to a pod whose Job
@@ -2324,13 +2389,8 @@ if [ -d ` + outputMount + ` ]; then printf '%s' "$commit" > ` + revisionFile + `
 //     which EnsureBuild attributes to the platform (failedOnCacheSave).
 //   - everything else counts against backoffLimit (2 attempts).
 //
-// OOM (137) of a build phase is deliberately absent: the kubelet never sets
-// DisruptionTarget for it, so it falls through to the backoff budget rather
-// than being absorbed as a disruption -- capped like any other unclassified
-// failure rather than retried freely.
-//
 // The API server refuses a rule naming a container the pod does not have, so
-// the cache-save rule rides only with the phase.
+// the cache-save rule rides only with the phase; every build pod has buildkit.
 func buildPodFailurePolicy(cacheSave bool) *batchv1.PodFailurePolicy {
 	policy := &batchv1.PodFailurePolicy{
 		Rules: []batchv1.PodFailurePolicyRule{
@@ -2345,6 +2405,14 @@ func buildPodFailurePolicy(cacheSave bool) *batchv1.PodFailurePolicy {
 				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
 					Operator: batchv1.PodFailurePolicyOnExitCodesOpIn,
 					Values:   []int32{ExitTenantError},
+				},
+			},
+			{
+				Action: batchv1.PodFailurePolicyActionFailJob,
+				OnExitCodes: &batchv1.PodFailurePolicyOnExitCodesRequirement{
+					ContainerName: new(buildkitPhase),
+					Operator:      batchv1.PodFailurePolicyOnExitCodesOpIn,
+					Values:        []int32{exitKilled},
 				},
 			},
 		},

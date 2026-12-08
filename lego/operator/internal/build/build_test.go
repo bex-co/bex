@@ -1514,8 +1514,8 @@ func TestBuildPodFailurePolicyAbsorbsDisruptionAndFailsTenantErrors(t *testing.T
 				if v == ExitTransient {
 					t.Error("a transient failure must NOT FailJob: a registry blip would be reported as the tenant's fault")
 				}
-				if v == 137 {
-					t.Error("OOM must not be in the FailJob set; it is bounded by the backoff budget, not fast-failed by exit code")
+				if v == exitKilled && r.OnExitCodes.ContainerName == nil {
+					t.Error("an OOM kill fails the Job at once only in the buildkit phase; every other phase's limit is bex's own")
 				}
 			}
 		}

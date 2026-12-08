@@ -224,6 +224,10 @@ type ServiceEventRow struct {
 	// four (w4/m669); empty on a fact recorded before it was kept. Attached
 	// like ArtifactMessage, from the same column.
 	ImagePullMessage string
+	// BuildMemoryLimit is the memory limit ("8G") of a build_ended fact whose
+	// build ran out of it (reason code oom_killed, w33/m590). Attached like
+	// ArtifactMessage, from the same column.
+	BuildMemoryLimit string
 }
 
 // ServiceEventLookup is one globally-addressed event plus the resource identity
@@ -1016,8 +1020,9 @@ func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow)
 // UNION, in one read: an artifact_fetch_failed fact's ArtifactBuildID and
 // ArtifactMessage (w4/m510), a server_failed fact's ServerFailedMessage
 // (w6/m634, w10/m780), an image_pull_failed fact's ImagePullMessage (w4/m669),
-// and an OOM-killed cron_job_run_ended fact's FactMemoryLimit (w22/m848),
-// matching attachDiskUsage so the UNION stays unchanged.
+// an OOM-killed cron_job_run_ended fact's FactMemoryLimit (w22/m848), and an
+// OOM-killed build_ended fact's BuildMemoryLimit (w33/m590), matching
+// attachDiskUsage so the UNION stays unchanged.
 func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
@@ -1049,6 +1054,8 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 				rows[i].ImagePullMessage = message
 			case EventFactCronRunEnded:
 				rows[i].FactMemoryLimit = memoryLimit
+			case EventFactBuildEnded:
+				rows[i].BuildMemoryLimit = message
 			default:
 				rows[i].ArtifactBuildID = buildID
 				rows[i].ArtifactMessage = message
@@ -1062,7 +1069,7 @@ func factNeedsDetails(r ServiceEventRow) bool {
 	switch ServiceEventFactType(r.FactType) {
 	case EventFactArtifactFetchFailed, EventFactServerFailed, EventFactImagePullFailed:
 		return true
-	case EventFactCronRunEnded:
+	case EventFactCronRunEnded, EventFactBuildEnded:
 		return r.ReasonCode == EventReasonOOMKilled
 	default:
 		return false
