@@ -79,6 +79,8 @@ export interface PaymentMethodCardViewProps {
   canManageBilling: boolean;
   /** Disable-with-reason copy (role denial or grant recovery). */
   billingReason?: string;
+  /** Heading element for the card title; defaults to "h2" for top-level /billing. */
+  titleAs?: "h2" | "h3" | "div";
 }
 
 export function PaymentMethodCardView({
@@ -91,6 +93,7 @@ export function PaymentMethodCardView({
   onPortal,
   canManageBilling,
   billingReason,
+  titleAs = "h2",
 }: PaymentMethodCardViewProps) {
   const { t } = useTranslations();
   const reason =
@@ -104,7 +107,7 @@ export function PaymentMethodCardView({
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center gap-2">
-          <CardTitle>{t("usage.paymentMethodTitle")}</CardTitle>
+          <CardTitle as={titleAs}>{t("usage.paymentMethodTitle")}</CardTitle>
           {testMode && (
             <Badge variant="secondary">{t("usage.billingTestMode")}</Badge>
           )}
@@ -191,8 +194,10 @@ export function PaymentMethodCard() {
  *  whose Stripe sessions come back to the plan page; w3/m708). */
 export function PaymentMethodCardFor({
   billing: state,
+  titleAs,
 }: {
   billing: UseBillingOnboardingResult;
+  titleAs?: "h2" | "h3" | "div";
 }) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
@@ -208,6 +213,7 @@ export function PaymentMethodCardFor({
       onPortal={() => void state.openPortal()}
       canManageBilling={capabilities.canManageBilling}
       billingReason={reasonKey ? t(reasonKey) : undefined}
+      titleAs={titleAs}
     />
   );
 }

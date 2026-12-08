@@ -46,8 +46,13 @@ async function renderBreadcrumb(pathname: string) {
   const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
   const text = nav.textContent?.trim() ?? "";
   const iconClass = nav.querySelector("svg")?.getAttribute("class") ?? "";
+  const links = Array.from(nav.querySelectorAll("a")).map((anchor) => ({
+    text: anchor.textContent?.trim() ?? "",
+    href: anchor.getAttribute("href"),
+    ariaCurrent: anchor.getAttribute("aria-current"),
+  }));
   view.unmount();
-  return { text, iconClass };
+  return { text, iconClass, links };
 }
 
 describe("workspace and organization alias breadcrumbs (w3/169)", () => {
@@ -57,16 +62,20 @@ describe("workspace and organization alias breadcrumbs (w3/169)", () => {
     ["/w/tea-canary", "/", "Projects"],
     ["/w/tea-canary/", "/", "Projects"],
     ["/w/tea-canary/billing", "/billing", "Billing"],
-    ["/w/tea-canary/billing/update-plan", "/billing/update-plan", "Billing"],
+    [
+      "/w/tea-canary/billing/update-plan",
+      "/billing/update-plan",
+      "BillingChange plan",
+    ],
     [
       "/w/tea-canary/billing/update-plan-confirm",
       "/billing/update-plan-confirm",
-      "Billing",
+      "BillingChange plan",
     ],
     [
       "/w/tea-canary/billing/update-plan-preview",
       "/billing/update-plan-preview",
-      "Billing",
+      "BillingChange plan",
     ],
     ["/w/tea-canary/billing/invoices", "/billing", "Billing"],
     ["/w/tea-canary/settings", "/workspace/settings", "Workspace Settings"],
@@ -104,5 +113,26 @@ describe("workspace and organization alias breadcrumbs (w3/169)", () => {
     const team = await renderBreadcrumb("/new/team");
     expect(team.text).toBe("New Workspace");
     expect(team).toEqual(await renderBreadcrumb("/new/workspace"));
+  });
+
+  // w3-routine/224: plan-change routes and their /w/<id>/billing/update-plan*
+  // aliases render a clickable Billing parent link before Change plan.
+  it.each([
+    "/w/tea-canary/billing/update-plan",
+    "/w/tea-canary/billing/update-plan-confirm",
+    "/w/tea-canary/billing/update-plan-preview",
+    "/billing/update-plan",
+    "/billing/update-plan-confirm",
+    "/billing/update-plan-preview",
+  ])("links Billing parent without aria-current on %s", async (path) => {
+    const result = await renderBreadcrumb(path);
+    expect(result.text).toBe("BillingChange plan");
+    expect(result.links).toEqual([
+      {
+        text: "Billing",
+        href: "/billing",
+        ariaCurrent: null,
+      },
+    ]);
   });
 });

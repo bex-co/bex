@@ -72,8 +72,8 @@ const readiness = vi.hoisted(() => ({
 }));
 const billingOptions = vi.hoisted(() => ({ returnPath: "" }));
 vi.mock("@/features/usage/hooks/use-billing-onboarding", () => ({
-  useBillingOnboarding: (options: { returnPath: string }) => {
-    billingOptions.returnPath = options.returnPath;
+  useBillingOnboarding: (options?: { returnPath?: string }) => {
+    billingOptions.returnPath = options?.returnPath ?? "";
     return {
       readiness: readiness.value && {
         workspaceId: "tea-1",
@@ -239,8 +239,30 @@ describe("/billing/update-plan", () => {
       "mailto:hello@bex.co",
     );
     expect(
-      screen.getByRole("heading", { name: "Payment Method" }),
+      screen.getByRole("heading", { level: 2, name: "Payment Method" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Workspace billing" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Payment method" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Payment method").tagName,
+    ).toBe("DIV");
+    expect(
+      screen
+        .getAllByRole("heading")
+        .map((heading) => [
+          heading.tagName,
+          heading.textContent?.replace(/\s+/g, " ").trim(),
+        ]),
+    ).toEqual([
+      ["H1", "Change plan for Acme"],
+      ["H2", "Select a plan"],
+      ["H2", "Payment Method"],
+      ["H3", "Workspace billing"],
+    ]);
     expect(
       screen.getByText(
         "This workspace plan requires a card for paid services and compute.",
@@ -460,8 +482,30 @@ describe("/billing/update-plan-confirm", () => {
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "New plan summary" }),
+      screen.getByRole("heading", { level: 2, name: "New plan summary" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "Workspace billing" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Payment method" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Payment method").tagName,
+    ).toBe("DIV");
+    expect(
+      screen
+        .getAllByRole("heading")
+        .map((heading) => [
+          heading.tagName,
+          heading.textContent?.replace(/\s+/g, " ").trim(),
+        ]),
+    ).toEqual([
+      ["H1", "Change Plan for Tian Pan's Workspace"],
+      ["H2", "New plan summary"],
+      ["H3", "Workspace billing"],
+      ["H2", "Confirm downgrade"],
+    ]);
     const downgrade = screen
       .getByRole("heading", { name: "Confirm downgrade" })
       .closest("section")!;
@@ -731,6 +775,9 @@ describe("the plan pages' pending frames", () => {
     expect(
       document.querySelector('[data-skeleton-region="confirm-downgrade"]'),
     ).not.toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "Payment method" }),
+    ).not.toBeInTheDocument();
   });
 
   it("draws the plan page's sections while the workspace loads", async () => {
@@ -746,7 +793,19 @@ describe("the plan pages' pending frames", () => {
       document.querySelector('[data-skeleton-region="payment-method"]'),
     ).not.toBeNull();
     expect(
+      screen.queryByRole("heading", { name: "Payment method" }),
+    ).not.toBeInTheDocument();
+    expect(
       screen.getByRole("button", { name: /^Select plan$/ }),
     ).toBeDisabled();
+  });
+
+  it("keeps PaymentMethodCard's default h2 heading on /billing (w3-routine/224)", async () => {
+    const { PaymentMethodCard } =
+      await import("@/features/usage/components/payment-method-card");
+    render(<PaymentMethodCard />);
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Payment method" }),
+    ).toBeInTheDocument();
   });
 });

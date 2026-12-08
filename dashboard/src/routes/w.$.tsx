@@ -19,6 +19,7 @@ import {
   redirectPreservingSuffix,
   splatParts,
   workspaceAliasLanding,
+  workspacePlanPagePath,
 } from "@/common/lib/render-alias";
 import { WorkspaceAliasSkeleton } from "@/common/components/route-skeletons";
 import {
@@ -107,7 +108,7 @@ export const Route = createFileRoute("/w/$")({
   },
   head: ({ loaderData, params, match }) => {
     const [, sub, page] = splatParts(params._splat);
-    const planPage = planPageFor(sub, page);
+    const planPage = workspacePlanPagePath(sub, page);
     const landing = workspaceAliasLanding(sub);
     const readyKey = planPage
       ? "workspaces.updatePlanPageTitle"
@@ -128,25 +129,6 @@ export const Route = createFileRoute("/w/$")({
   component: WorkspaceAliasPage,
 });
 
-/** Render's plan pages under a workspace's billing (w3/m708). */
-const PLAN_PAGES = {
-  "update-plan": "/billing/update-plan",
-  "update-plan-confirm": "/billing/update-plan-confirm",
-  "update-plan-preview": "/billing/update-plan-preview",
-} as const;
-
-/** The plan page `/w/<tea-id>/billing/<page>` names, if it names one. */
-function planPageFor(
-  sub: string | undefined,
-  page: string | undefined,
-): (typeof PLAN_PAGES)[keyof typeof PLAN_PAGES] | undefined {
-  return sub === "billing" &&
-    page !== undefined &&
-    Object.hasOwn(PLAN_PAGES, page)
-    ? PLAN_PAGES[page as keyof typeof PLAN_PAGES]
-    : undefined;
-}
-
 function WorkspaceAliasPage() {
   const { _splat } = Route.useParams();
   const loaderData = Route.useLoaderData();
@@ -157,7 +139,7 @@ function WorkspaceAliasPage() {
   const [teaId, sub, page] = splatParts(_splat);
   useLoaderErrorRetry(loaderData, teaId ?? "");
   const isMember = workspaces.some((w) => w.id === teaId);
-  const planPage = planPageFor(sub, page);
+  const planPage = workspacePlanPagePath(sub, page);
   const landing = workspaceAliasLanding(sub);
   const search = useRouterState({ select: (s) => s.location.search });
   const href = useRouterState({ select: (s) => s.location.href });

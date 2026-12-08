@@ -102,6 +102,9 @@ const EXTRA_BREADCRUMB_PATHS = [
   "/sandboxes/$sandboxId",
   "/sandbox-snapshots/$snapshotId",
   "/webhook/$webhookId",
+  "/billing/update-plan",
+  "/billing/update-plan-preview",
+  "/billing/update-plan-confirm",
   "/$",
 ];
 
@@ -366,4 +369,36 @@ describe("direct sandbox and snapshot link breadcrumbs (w3-routine/221)", () => 
       expect(result.iconClass).not.toContain("lucide-globe-2");
     },
   );
+});
+
+describe("billing plan-change breadcrumbs (w3-routine/224)", () => {
+  it.each([
+    "/billing/update-plan",
+    "/billing/update-plan-preview",
+    "/billing/update-plan-confirm",
+  ])(
+    "renders clickable Billing parent link and Change plan leaf on %s",
+    async (path) => {
+      const result = await renderBreadcrumb(path);
+      expect(result.links).toEqual([
+        {
+          text: en["common.navUsage"],
+          href: "/billing",
+          ariaLabel: en["common.navUsage"],
+          ariaCurrent: null,
+          dataStatus: null,
+        },
+      ]);
+      expect(result.text).toBe(
+        `${en["common.navUsage"]}${en["workspaces.updatePlanPageTitle"]}`,
+      );
+      expect(result.iconClass).toContain("lucide-credit-card");
+    },
+  );
+
+  it("keeps /billing single-crumb without parent links", async () => {
+    const result = await renderBreadcrumb("/billing");
+    expect(result.text).toBe(en["common.navUsage"]);
+    expect(result.links).toEqual([]);
+  });
 });

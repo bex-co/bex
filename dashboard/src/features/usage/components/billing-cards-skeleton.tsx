@@ -47,9 +47,15 @@ import {
  */
 
 /** A ready `CardTitle`'s line, with its own copy reserved. */
-function ReservedTitle({ children }: { children: React.ReactNode }) {
+function ReservedTitle({
+  as,
+  children,
+}: {
+  as?: "h2" | "h3" | "div";
+  children: React.ReactNode;
+}) {
   return (
-    <CardTitle className="relative w-fit">
+    <CardTitle as={as} className="relative w-fit">
       <ReservedText>{children}</ReservedText>
     </CardTitle>
   );
@@ -119,12 +125,16 @@ export function PlanCardSkeleton() {
  * card line, `Update payment method` beside `Open billing portal` (stacking on
  * a phone), and the Stripe-hosted note.
  */
-export function PaymentMethodCardSkeleton() {
+export function PaymentMethodCardSkeleton({
+  titleAs,
+}: {
+  titleAs?: "h2" | "h3" | "div";
+} = {}) {
   const { t } = useTranslations();
   return (
     <Card>
       <CardHeader>
-        <ReservedTitle>{t("usage.paymentMethodTitle")}</ReservedTitle>
+        <ReservedTitle as={titleAs}>{t("usage.paymentMethodTitle")}</ReservedTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex items-center gap-3 text-sm">

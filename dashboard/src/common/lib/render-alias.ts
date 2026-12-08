@@ -339,6 +339,30 @@ export function organizationAliasPath([id, page, sub]: string[]):
   return `${base}/workspaces`;
 }
 
+export type WorkspacePlanPagePath =
+  | "/billing/update-plan"
+  | "/billing/update-plan-confirm"
+  | "/billing/update-plan-preview";
+
+/** Render's plan pages under a workspace's billing (w3/m708). */
+const WORKSPACE_PLAN_PAGES: Readonly<Record<string, WorkspacePlanPagePath>> = {
+  "update-plan": "/billing/update-plan",
+  "update-plan-confirm": "/billing/update-plan-confirm",
+  "update-plan-preview": "/billing/update-plan-preview",
+};
+
+/** The plan page `/w/<tea-id>/billing/<page>` names, if it names one. */
+export function workspacePlanPagePath(
+  sub: string | undefined,
+  page: string | undefined,
+): WorkspacePlanPagePath | undefined {
+  return sub === "billing" &&
+    page !== undefined &&
+    Object.hasOwn(WORKSPACE_PLAN_PAGES, page)
+    ? WORKSPACE_PLAN_PAGES[page]
+    : undefined;
+}
+
 export type WorkspaceAliasLanding = "/" | "/billing" | "/workspace/settings";
 
 /**
@@ -363,7 +387,7 @@ export function workspaceAliasLanding(
  */
 export function workspaceAliasLandingPath(
   pathname: string,
-): WorkspaceAliasLanding | undefined {
+): WorkspaceAliasLanding | WorkspacePlanPagePath | undefined {
   if (pathname.startsWith("/organization/")) {
     const [orgId, page] = splatParts(pathname.slice("/organization/".length));
     return orgId && page === "billing" ? "/billing" : undefined;
@@ -373,7 +397,10 @@ export function workspaceAliasLandingPath(
     if (parts.length === 0 || parts[0] === "settings") {
       return "/workspace/settings";
     }
-    return workspaceAliasLanding(parts[1]);
+    return (
+      workspacePlanPagePath(parts[1], parts[2]) ??
+      workspaceAliasLanding(parts[1])
+    );
   }
   return undefined;
 }

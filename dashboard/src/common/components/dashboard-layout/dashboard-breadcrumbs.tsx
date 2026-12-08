@@ -1351,6 +1351,19 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
     },
   },
   {
+    match: (path) =>
+      path === "/billing/update-plan" ||
+      path === "/billing/update-plan-preview" ||
+      path === "/billing/update-plan-confirm",
+    labelKey: "workspaces.updatePlanPageTitle",
+    icon: CreditCard,
+    parent: {
+      to: "/billing",
+      labelKey: "common.navUsage",
+      icon: CreditCard,
+    },
+  },
+  {
     match: (path) => path.startsWith("/billing"),
     labelKey: "common.navUsage",
     icon: CreditCard,

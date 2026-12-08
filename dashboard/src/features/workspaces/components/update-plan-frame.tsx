@@ -153,7 +153,7 @@ export function WorkspaceBillingRow({
         </p>
       </div>
       <div className="@3xl:col-span-2">
-        <PaymentMethodCardFor billing={billing} />
+        <PaymentMethodCardFor billing={billing} titleAs="div" />
       </div>
     </div>
   );

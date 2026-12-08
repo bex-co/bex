@@ -109,7 +109,7 @@ function WorkspaceBillingRowSkeleton() {
         </p>
       </div>
       <div className="@3xl:col-span-2">
-        <PaymentMethodCardSkeleton />
+        <PaymentMethodCardSkeleton titleAs="div" />
       </div>
     </div>
   );
