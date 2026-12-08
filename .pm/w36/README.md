@@ -15,5 +15,5 @@
 
 - [x] **001** — [Auto-detect local Node toolchain (`~/.local/toolchains/node-*/bin`) in `scripts/ship-gates.sh`](done/001.md) (~30m) ← from `w36` Build Sources retrospective 2026-12-07
 - [x] **002** — [Pin `LC_ALL=C` in `lego/operator/internal/build` shell tests and `lego/operator/Makefile`](done/002.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07
-- [ ] **003** — [Eliminate ephemeral-port reuse flake in `sniproxytest.RequireNothingOpensWhileTheListFails`](003.md) (~45m) ← from `w36` Build Sources retrospective 2026-12-07
+- [x] **003** — [Eliminate ephemeral-port reuse flake in `sniproxytest.RequireNothingOpensWhileTheListFails`](done/003.md) (~45m) ← from `w36` Build Sources retrospective 2026-12-07
 - [ ] **004** — [Accept `--session` after subcommands in `scripts/loopx-guard.py` and document non-Claude harness usage in `/loopx`](004.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07

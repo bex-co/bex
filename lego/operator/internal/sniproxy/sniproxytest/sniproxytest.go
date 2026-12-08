@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -78,7 +79,12 @@ func (a API) Start(t *testing.T) *rest.Config {
 		t.Fatalf("no routing view serves %q", a.Resource)
 	}
 	if a.Mode == Refuses {
-		return &rest.Config{Host: "http://" + FreeAddr(t)}
+		return &rest.Config{
+			Host: "http://127.0.0.1:1",
+			Dial: func(_ context.Context, network, _ string) (net.Conn, error) {
+				return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+			},
+		}
 	}
 	gv := sniproxy.GroupVersion
 	mux := http.NewServeMux()
@@ -205,27 +211,33 @@ func writeJSON(w http.ResponseWriter, code int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// FreeAddr is a loopback address nothing listens on.
-func FreeAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
-}
+const loopbackAnyPort = "127.0.0.1:0"
 
 // Build sets up one proxy's process on mgr, listening on addr and metricsAddr.
 type Build func(mgr manager.Manager, addr, metricsAddr string) (*sniproxy.Process, error)
 
 // Started is a process running until the test ends.
 type Started struct {
-	Addr, MetricsAddr string
-	signal            context.CancelFunc
-	done              chan struct{}
-	err               error
+	mu          sync.Mutex
+	everOpened  []string
+	active      map[string]struct{}
+	metricsAddr string
+	signal      context.CancelFunc
+	done        chan struct{}
+	err         error
+}
+
+type trackedListener struct {
+	net.Listener
+	onClose func()
+	once    sync.Once
+}
+
+func (l *trackedListener) Close() error {
+	// Mark closed before releasing the OS port so no other test can bind the
+	// same ephemeral port while Started still considers this listener active.
+	l.once.Do(l.onClose)
+	return l.Listener.Close()
 }
 
 var discardLogs sync.Once
@@ -249,10 +261,40 @@ func Start(t *testing.T, cfg *rest.Config, syncTimeout time.Duration, build Buil
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Started{Addr: FreeAddr(t), MetricsAddr: FreeAddr(t), done: make(chan struct{})}
-	process, err := build(mgr, s.Addr, s.MetricsAddr)
+	s := &Started{active: map[string]struct{}{}, done: make(chan struct{})}
+	process, err := build(mgr, loopbackAnyPort, loopbackAnyPort)
 	if err != nil {
 		t.Fatal(err)
+	}
+	baseListen := process.Listen
+	if baseListen == nil {
+		baseListen = net.Listen
+	}
+	process.Listen = func(network, address string) (net.Listener, error) {
+		ln, err := baseListen(network, address)
+		if err != nil {
+			return nil, err
+		}
+		addr := ln.Addr().String()
+		s.mu.Lock()
+		s.everOpened = append(s.everOpened, addr)
+		s.active[addr] = struct{}{}
+		// Process.Run opens the client listener first and the Prometheus one second.
+		if len(s.everOpened) == 2 {
+			s.metricsAddr = addr
+		}
+		s.mu.Unlock()
+		return &trackedListener{
+			Listener: ln,
+			onClose: func() {
+				s.mu.Lock()
+				delete(s.active, addr)
+				if s.metricsAddr == addr {
+					s.metricsAddr = ""
+				}
+				s.mu.Unlock()
+			},
+		}, nil
 	}
 	stopping, signal := context.WithCancel(context.Background())
 	s.signal = signal
@@ -263,11 +305,6 @@ func Start(t *testing.T, cfg *rest.Config, syncTimeout time.Duration, build Buil
 	t.Cleanup(func() {
 		signal()
 		// A drained proxy waits for a Prometheus scrape before it exits.
-		scrape, err := http.NewRequest(http.MethodGet, "http://"+s.MetricsAddr+"/metrics", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		scrape.Header.Set("X-Prometheus-Scrape-Timeout-Seconds", "10")
 		deadline := time.After(10 * time.Second)
 		for {
 			select {
@@ -277,9 +314,22 @@ func Start(t *testing.T, cfg *rest.Config, syncTimeout time.Duration, build Buil
 				t.Error("the process did not stop within 10 s of its signal")
 				return
 			case <-time.After(50 * time.Millisecond):
+				addr := s.activeMetricsAddr()
+				if addr == "" {
+					continue
+				}
+				reqCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+				scrape, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://"+addr+"/metrics", nil)
+				if err != nil {
+					cancel()
+					t.Fatal(err)
+				}
+				scrape.Close = true
+				scrape.Header.Set("X-Prometheus-Scrape-Timeout-Seconds", "10")
 				if resp, err := http.DefaultClient.Do(scrape); err == nil {
 					_ = resp.Body.Close()
 				}
+				cancel()
 			}
 		}
 	})
@@ -302,19 +352,46 @@ func (s *Started) Wait(t *testing.T, limit time.Duration) error {
 	}
 }
 
-// open reports the first of the process's listeners that accepts a
-// connection, or "" when neither does.
-func (s *Started) open() string {
-	for _, addr := range []string{s.Addr, s.MetricsAddr} {
+// opened reports the first address this process ever opened via Listen, or ""
+// when it has not opened any listener.
+func (s *Started) opened() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.everOpened) == 0 {
+		return ""
+	}
+	return s.everOpened[0]
+}
+
+func (s *Started) isActive(addr string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.active[addr]
+	return ok
+}
+
+func (s *Started) activeMetricsAddr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.metricsAddr
+}
+
+// accepting reports the first of this process's active listeners that accepts
+// a TCP connection, or "" when none does.
+func (s *Started) accepting() string {
+	s.mu.Lock()
+	addrs := make([]string, 0, len(s.active))
+	for addr := range s.active {
+		addrs = append(addrs, addr)
+	}
+	s.mu.Unlock()
+	for _, addr := range addrs {
 		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
 		if err != nil {
 			continue
 		}
-		// A dial to a closed loopback port in the ephemeral range can pick
-		// that port as its own and connect to itself (TCP simultaneous open).
-		self := conn.LocalAddr().String() == conn.RemoteAddr().String()
 		_ = conn.Close()
-		if !self {
+		if s.isActive(addr) {
 			return addr
 		}
 	}
@@ -326,7 +403,7 @@ func (s *Started) open() string {
 func (s *Started) AwaitOpen(t *testing.T, limit time.Duration) {
 	t.Helper()
 	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		if s.open() != "" {
+		if s.accepting() != "" {
 			return
 		}
 		select {
@@ -338,13 +415,12 @@ func (s *Started) AwaitOpen(t *testing.T, limit time.Duration) {
 	t.Fatalf("neither listener opened within %v", limit)
 }
 
-// RequireClosed fails the test if either listener accepts a connection within
-// d.
+// RequireClosed fails the test if either listener opens within d.
 func (s *Started) RequireClosed(t *testing.T, d time.Duration) {
 	t.Helper()
 	for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if addr := s.open(); addr != "" {
-			t.Fatalf("%s accepted a connection before every route loaded", addr)
+		if addr := s.opened(); addr != "" {
+			t.Fatalf("%s opened before every route loaded", addr)
 		}
 	}
 }
@@ -363,11 +439,14 @@ func RequireNothingOpensWhileTheListFails(t *testing.T, resource string, build B
 			s := Start(t, API{Mode: mode, Resource: resource}.Start(t), syncTimeout, build)
 			deadline := time.After(syncTimeout + 30*time.Second)
 			for {
-				if addr := s.open(); addr != "" {
-					t.Fatalf("%s accepted a connection while the API server %s", addr, mode)
+				if addr := s.opened(); addr != "" {
+					t.Fatalf("%s opened while the API server %s", addr, mode)
 				}
 				select {
 				case <-s.done:
+					if addr := s.opened(); addr != "" {
+						t.Fatalf("%s opened while the API server %s", addr, mode)
+					}
 					if s.err == nil {
 						t.Fatal("Run returned nil when its manager failed, so the proxy would exit 0")
 					}

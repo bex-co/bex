@@ -124,8 +124,11 @@ type Process struct {
 	Loaded *Loaded
 	// Addr is the client listener's address, MetricsAddr the Prometheus one's.
 	Addr, MetricsAddr string
-	Limiter           *Limiter
-	Meter             *ByteMeter
+	// Listen opens Addr and MetricsAddr once every route has loaded. When nil,
+	// net.Listen is used.
+	Listen  func(network, address string) (net.Listener, error)
+	Limiter *Limiter
+	Meter   *ByteMeter
 	// Gatherer is the registry Meter was registered with.
 	Gatherer prometheus.Gatherer
 	// DrainTimeout bounds the drain the first signal starts (w6/m515).
@@ -155,11 +158,15 @@ func (p *Process) Run(stopping context.Context) error {
 	if err := p.awaitRoutes(stopping, exited); err != nil || stopping.Err() != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", p.Addr)
+	listen := p.Listen
+	if listen == nil {
+		listen = net.Listen
+	}
+	ln, err := listen("tcp", p.Addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", p.Addr, err)
 	}
-	metricsLn, err := net.Listen("tcp", p.MetricsAddr)
+	metricsLn, err := listen("tcp", p.MetricsAddr)
 	if err != nil {
 		_ = ln.Close()
 		return fmt.Errorf("listen on %s: %w", p.MetricsAddr, err)
