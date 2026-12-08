@@ -147,9 +147,12 @@ func TestPlatformRebuildApplyRebuildsTheLiveCommitOnce(t *testing.T) {
 	}
 }
 
-// A deploy after since that reused an artifact (restart, rollback, config
-// change) or failed did not ship the patch, so the service is still pending;
-// a source build after since that is live or still running did.
+// A deploy after since that reused an artifact (a restart that restored the
+// serving release, a rollback, a config change without rebuild, or a
+// blueprint sync that changed no build input) or failed did not ship the
+// patch, so the service is still pending; a source build after since that is
+// live or still running did — including a dashboard manual deploy or a resume,
+// which ride Trigger's rebuild funnel, not an artifact reuse path.
 func TestPlatformRebuildCountsOnlySourceBuildsSince(t *testing.T) {
 	cases := []struct {
 		trigger, status string
@@ -157,9 +160,14 @@ func TestPlatformRebuildCountsOnlySourceBuildsSince(t *testing.T) {
 	}{
 		{store.TriggerNewCommit, store.DeployLive, true},
 		{store.TriggerAPI, store.DeployBuildInProgress, true},
+		{store.TriggerManual, store.DeployLive, true},
+		{store.TriggerServiceResumed, store.DeployLive, true},
+		{store.TriggerDeployedByRender, store.DeployBuildInProgress, true},
 		{store.TriggerRestart, store.DeployLive, false},
 		{store.TriggerRollback, store.DeployLive, false},
 		{store.TriggerConfigChange, store.DeployLive, false},
+		{store.TriggerSettingsChange, store.DeployLive, false},
+		{store.TriggerBlueprintSync, store.DeployLive, false},
 		{store.TriggerAPI, store.DeployBuildFailed, false},
 	}
 	for _, tc := range cases {
