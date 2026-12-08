@@ -131,6 +131,15 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // and postgres.Service.CreatePostgres/Recover enforce core.KeyProjectsMove when
 // environmentId is explicitly supplied.
 //
+// Updating the workspace agent environment (REST PATCH /v1/agent-environment,
+// GQL Mutation.updateAgentEnvironment, and MCP update_agent_environment,
+// w34-routine/063) is an admin-only workspace setting covering network egress,
+// model/agent availability, and monthly spend caps, so it statically requires
+// core.KeyWorkspaceSettingsManage (matching every other workspace-admin setting
+// here); when the update sets or clears the workspace's BYOK modelApiKey in
+// OpenBao, agentsessions.Service.UpdateEnvironment additionally enforces
+// core.KeyAgentsSecretsSet ahead of authorization audits, validation, and writes.
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{
@@ -382,7 +391,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.unregisterNotificationDeviceSubscription":                 {core.KeyNoGrant},
 	"GQL Mutation.unregisterNotificationWebPushSubscription":                {core.KeyNoGrant},
 	"GQL Mutation.updateAgentAutomation":                                    {core.KeyAgentsManage},
-	"GQL Mutation.updateAgentEnvironment":                                   {core.KeyAgentsManage},
+	"GQL Mutation.updateAgentEnvironment":                                   {core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.updateAgentSkill":                                         {core.KeyAgentsManage},
 	"GQL Mutation.updateApiKeyPermissions":                                  {core.KeyNoGrant},
 	"GQL Mutation.updateBlueprint":                                          {core.KeyBlueprintsManage},
@@ -872,7 +881,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP unarchive_agent_session":                                           {core.KeyAgentsManage},
 	"MCP unlink_env_group":                                                  {core.KeyEnvGroupsManage, core.KeyServicesManage},
 	"MCP update_agent_automation":                                           {core.KeyAgentsManage},
-	"MCP update_agent_environment":                                          {core.KeyAgentsManage},
+	"MCP update_agent_environment":                                          {core.KeyWorkspaceSettingsManage},
 	"MCP update_agent_skill":                                                {core.KeyAgentsManage},
 	"MCP update_api_key_permissions":                                        {core.KeyNoGrant},
 	"MCP update_blueprint":                                                  {core.KeyBlueprintsManage},
@@ -1137,7 +1146,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST GET /v1/workspaces/{workspaceId}/members":                                    {core.KeyWorkspaceMembers},
 	"REST GET /v1/workspaces/{workspaceId}/seat-usage":                                 {core.KeyWorkspaceSettings},
 	"REST PATCH /v1/agent-automations/{id}":                                            {core.KeyAgentsManage},
-	"REST PATCH /v1/agent-environment":                                                 {core.KeyAgentsManage},
+	"REST PATCH /v1/agent-environment":                                                 {core.KeyWorkspaceSettingsManage},
 	"REST PATCH /v1/agent-sessions/{id}/queued-messages/{messageId}":                   {core.KeyAgentsManage},
 	"REST PATCH /v1/agent-skills/{ref}":                                                {core.KeyAgentsManage},
 	"REST PATCH /v1/api-keys/{id}":                                                     {core.KeyNoGrant},

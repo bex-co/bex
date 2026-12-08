@@ -441,13 +441,22 @@ func (s *Service) Environment(ctx context.Context, ownerID string) (Environment,
 // UpdateEnvironment applies a partial update. Admin-only (can_manage on the
 // exact workspace), like every other workspace setting; the authorize call
 // records the audit event, targeted at ModelKeyAuditTarget when the update
-// sets or clears the model key. Each field is validated before anything is
-// written, so a refused update changes nothing.
+// sets or clears the model key. Scoped API keys must hold
+// workspace.settings.manage (enforced statically at the API dispatch gate and
+// defense-in-depth here) and additionally agents.secrets.set whenever setting
+// or clearing modelApiKey, checked ahead of authorization audits, field
+// validation, and spend reads (w34-routine/063). Each field is validated before
+// anything is written, so a refused update changes nothing.
 func (s *Service) UpdateEnvironment(ctx context.Context, ownerID string, input EnvironmentInput) (Environment, error) {
 	keyChanged, key, keyErr := modelKeyChange(input)
+	needed := []core.KeyAction{core.KeyWorkspaceSettingsManage}
 	target := ""
 	if keyChanged || keyErr != nil {
 		target = ModelKeyAuditTarget
+		needed = append(needed, core.KeyAgentsSecretsSet)
+	}
+	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+		return Environment{}, err
 	}
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, ownerID, target)
 	if err != nil {
