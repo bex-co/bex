@@ -63,6 +63,7 @@ import {
   PROJECT_METRICS_SECTIONS,
   PROJECT_RESOURCE_TYPES,
   choicesDocument,
+  storedResourceFilter,
   projectChartLines,
   projectMetricsRefusal,
   projectMetricsResolutions,
@@ -184,14 +185,17 @@ export function ProjectMetricsView({
   )
     ? choices.environmentId
     : undefined;
+  // A stored Resource filter the toolbar cannot narrow still scopes the
+  // view bex-api reads: the charts carry it.
   const filterDocument = useMemo(
     () =>
       choicesDocument({
         range: choices.range,
         environmentId,
         resourceTypes: choices.resourceTypes,
+        resourceFilter: storedResourceFilter(scope.filterDocument),
       }),
-    [choices.range, environmentId, choices.resourceTypes],
+    [choices.range, environmentId, choices.resourceTypes, scope.filterDocument],
   );
 
   const shown = project.failed

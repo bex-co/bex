@@ -200,17 +200,44 @@ export function viewChoices(
 }
 
 /**
+ * A stored view's Resource filter, which the page's toolbar cannot narrow:
+ * a view bex stored before w2/m854 may name resources, and bex-api still
+ * applies that filter when the view reads. The charts carry it so they read
+ * the scope the view keeps rather than the whole project.
+ */
+export interface StoredResourceFilter {
+  operator: string;
+  values: string[];
+}
+
+export function storedResourceFilter(
+  filterDocument: Record<string, unknown> | undefined,
+): StoredResourceFilter | undefined {
+  const filters = (
+    Array.isArray(filterDocument?.["filters"]) ? filterDocument["filters"] : []
+  ).filter(isObject);
+  const row = filters.find((f) => f["field"] === "RESOURCE");
+  if (!row || typeof row["operator"] !== "string") return undefined;
+  const values = stringValues(row["values"]);
+  if (values.length === 0) return undefined;
+  return { operator: row["operator"], values };
+}
+
+/**
  * The document every chart sends as `filterDocument` (Render's `st`): the one
  * the page would save from its range, Environment and Resource type, with
  * the display defaults, since each chart's own aggregation governs its read.
- * A custom range sends none.
+ * A custom range sends none. A stored Resource filter the toolbar cannot
+ * narrow rides along, so the charts read the scope the view keeps.
  */
 export function choicesDocument({
   range,
   environmentId,
   resourceTypes,
-}: Pick<ProjectMetricsChoices, "range" | "environmentId" | "resourceTypes">):
-  Record<string, unknown> | undefined {
+  resourceFilter,
+}: Pick<ProjectMetricsChoices, "range" | "environmentId" | "resourceTypes"> & {
+  resourceFilter?: StoredResourceFilter;
+}): Record<string, unknown> | undefined {
   if (isCustomRange(range)) return undefined;
   return {
     version: VIEW_FILTER_VERSION,
@@ -218,6 +245,15 @@ export function choicesDocument({
     filters: [
       ...(environmentId
         ? [{ field: "ENVIRONMENT", operator: "IS", values: [environmentId] }]
+        : []),
+      ...(resourceFilter
+        ? [
+            {
+              field: "RESOURCE",
+              operator: resourceFilter.operator,
+              values: resourceFilter.values,
+            },
+          ]
         : []),
       ...(resourceTypes.length > 0
         ? [{ field: "RESOURCE_TYPE", operator: "IS", values: resourceTypes }]

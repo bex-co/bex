@@ -4,6 +4,7 @@ import type { ChartSeries } from "@/features/metrics/types";
 import {
   DEFAULT_PROJECT_METRICS_CHOICES,
   choicesDocument,
+  storedResourceFilter,
   projectChartLines,
   projectMetricsRefusal,
   projectMetricsResolutions,
@@ -184,6 +185,39 @@ describe("choicesDocument", () => {
       ],
       display: { aggregationMethod: "NONE", requestGroupBy: "RESOURCE" },
     });
+  });
+
+  it("carries a stored Resource filter the toolbar cannot narrow", () => {
+    // A metrics view bex stored before w2/m854 may name resources; the
+    // toolbar has no Resource control, but the charts must still read the
+    // scope the view keeps rather than the whole project.
+    const stored = {
+      version: 1,
+      filters: [{ field: "RESOURCE", operator: "IS", values: ["srv-1"] }],
+    };
+    expect(storedResourceFilter(stored)).toEqual({
+      operator: "IS",
+      values: ["srv-1"],
+    });
+    expect(storedResourceFilter({ version: 1, filters: [] })).toBeUndefined();
+    const range = parseRangePreset("24h")!;
+    expect(
+      choicesDocument({
+        range,
+        environmentId: undefined,
+        resourceTypes: [],
+        resourceFilter: storedResourceFilter(stored),
+      }),
+    ).toMatchObject({
+      filters: [{ field: "RESOURCE", operator: "IS", values: ["srv-1"] }],
+    });
+    expect(
+      choicesDocument({
+        range,
+        environmentId: undefined,
+        resourceTypes: [],
+      })?.filters,
+    ).toEqual([]);
   });
 
   it("names no filter it does not set, and no document on a custom range", () => {

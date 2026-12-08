@@ -144,10 +144,10 @@ describe("the view filter document", () => {
       filters: [
         { field: "ENVIRONMENT", operator: "IS", values: ["evm-1"] },
         { field: "RESOURCE_TYPE", operator: "IS", values: ["POSTGRES"] },
-        // bex's Edit view offered these until w2/m854; Render's offers
-        // neither, so the editor drops them.
+        // bex's Edit view offered Resource until w2/m854; Render's five
+        // have no row for it, but bex-api still applies it — so saving
+        // keeps it rather than silently widening the view.
         { field: "RESOURCE", operator: "IS", values: ["srv-1"] },
-        { field: "RESOURCE_TYPE", operator: "IS_NOT", values: ["SERVICE"] },
       ],
       timeRange: { relative: "7d" },
       display: {
@@ -167,12 +167,14 @@ describe("the view filter document", () => {
       ["AGGREGATION_METHOD", "IS", ["MAX"]],
       ["REQUEST_GROUP_BY", "IS", ["STATUS_CODE"]],
     ]);
-    // Saved back: each row in its place, other display options kept.
+    // Saved back: each row in its place, the stored Resource filter
+    // carried along, other display options kept.
     expect(documentFromRows(rows, type, doc)).toEqual({
       version: 1,
       filters: [
         { field: "RESOURCE_TYPE", operator: "IS", values: ["POSTGRES"] },
         { field: "ENVIRONMENT", operator: "IS", values: ["evm-1"] },
+        { field: "RESOURCE", operator: "IS", values: ["srv-1"] },
       ],
       timeRange: { relative: "7d" },
       display: {
@@ -198,6 +200,30 @@ describe("the view filter document", () => {
     expect(
       documentFromRows([], SavedSearchType.ApplicationLogs, doc).display,
     ).toEqual(doc.display);
+  });
+
+  it("keeps a metrics view's stored Resource filter across an edit", () => {
+    // bex's Edit view offered Resource (is one of / is not one of) and a
+    // negated Resource Type on metrics views until w2/m854; bex-api still
+    // applies both when the view reads. The editor shows Render's five, so
+    // neither has a row — but saving, even a bare rename, must keep them
+    // rather than silently widen the view.
+    const type = SavedSearchType.Metrics;
+    const doc = {
+      version: 1,
+      filters: [
+        { field: "ENVIRONMENT", operator: "IS", values: ["evm-1"] },
+        { field: "RESOURCE", operator: "IS", values: ["srv-1"] },
+        { field: "RESOURCE_TYPE", operator: "IS_NOT", values: ["POSTGRES"] },
+      ],
+      timeRange: { relative: "7d" },
+    };
+    const rows = rowsFromDocument(doc, type);
+    expect(rows.map((row) => row.field)).toEqual([
+      "ENVIRONMENT",
+      "TIME_RANGE",
+    ]);
+    expect(documentFromRows(rows, type, doc)).toEqual(doc);
   });
 
   it("shows a display option only for a value its row offers", () => {

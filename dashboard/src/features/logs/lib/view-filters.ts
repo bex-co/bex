@@ -401,6 +401,7 @@ export function documentFromRows(
   for (const field of VIEW_FIELDS_BY_TYPE[type].filter(isDisplayField)) {
     delete display[DISPLAY_KEYS[field]];
   }
+  const shown = new Set(rows.map((row) => row.field));
   for (const { field, operator, values } of rows) {
     if (field === "TIME_RANGE") {
       if (values[0]) doc.timeRange = { relative: values[0] };
@@ -409,6 +410,26 @@ export function documentFromRows(
     } else {
       doc.filters.push({ field, operator, values });
     }
+  }
+  // Stored filters the editor cannot show stay as written: bex-api still
+  // applies them when the view reads, so dropping them would silently widen
+  // the view on any save — even a rename. A metrics view bex stored before
+  // w2/m854 may name resources, or negate its resource types; the editor
+  // shows Render's five and offers no row for either.
+  const storedFilters = Array.isArray(stored?.filters) ? stored.filters : [];
+  for (const raw of storedFilters) {
+    if (!isObject(raw)) continue;
+    const legacyText = raw.field === "TEXT";
+    const field = legacyText ? "TEXT_SEARCH" : raw.field;
+    if (typeof field !== "string" || shown.has(field as ViewField)) continue;
+    const operator =
+      legacyText && raw.operator === "IS" ? "CONTAINS" : raw.operator;
+    if (typeof operator !== "string" || !Array.isArray(raw.values)) continue;
+    doc.filters.push({
+      field: field as FilterField,
+      operator: operator as ViewOperator,
+      values: stringValues(raw.values),
+    });
   }
   if (Object.keys(display).length > 0) doc.display = display;
   return doc;
