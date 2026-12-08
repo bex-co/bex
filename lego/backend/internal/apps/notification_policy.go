@@ -23,6 +23,11 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
+// errNotificationsBoth refuses a patch carrying both the legacy notifyOnFail
+// field and the authoritative notificationsToSend field, mirroring
+// errAutoDeployBoth so neither value is silently discarded (w34-routine/081).
+var errNotificationsBoth = fmt.Errorf("%w: you can't set both notifyOnFail and notificationsToSend in the same request; use notificationsToSend", core.ErrBadRequest)
+
 func normalizeNotificationsToSend(value string) (string, error) {
 	switch value {
 	case "", appv1alpha1.NotificationsToSendDefault:

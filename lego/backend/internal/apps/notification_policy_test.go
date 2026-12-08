@@ -396,3 +396,129 @@ func TestNotificationOverrideKeepsPreviewNotificationsDisabled(t *testing.T) {
 		t.Errorf("GET after MCP = %+v, want %+v", got, want)
 	}
 }
+
+// TestServicePatchRejectsBothNotifyOnFailAndNotificationsToSend guards
+// w34-routine/081: passing both legacy notifyOnFail and notificationsToSend in
+// one ServicePatch or MCP update_service call must fail with errNotificationsBoth
+// (400 bad request) on both dryRun=true and dryRun=false without modifying the
+// service, while passing either field alone continues to work.
+func TestServicePatchRejectsBothNotifyOnFailAndNotificationsToSend(t *testing.T) {
+	str := func(v string) *string { return &v }
+	ctx := context.Background()
+
+	svc, cl := newService(nil, sampleApp("web"))
+	sink := &captureAuditSink{}
+	svc.Base.Audit = sink
+
+	before := getApp(t, cl, "web")
+	beforeRV := before.ResourceVersion
+	beforeSpec := before.Spec
+
+	cases := []struct {
+		name  string
+		patch ServicePatch
+	}{
+		{
+			name:  "conflicting ignore + all",
+			patch: ServicePatch{NotifyOnFail: str("ignore"), NotificationsToSend: str("all")},
+		},
+		{
+			name:  "conflicting notify + none",
+			patch: ServicePatch{NotifyOnFail: str("notify"), NotificationsToSend: str("none")},
+		},
+		{
+			name:  "agreeing notify + all",
+			patch: ServicePatch{NotifyOnFail: str("notify"), NotificationsToSend: str("all")},
+		},
+		{
+			name:  "empty notifyOnFail + all",
+			patch: ServicePatch{NotifyOnFail: str(""), NotificationsToSend: str("all")},
+		},
+		{
+			name:  "ignore + empty notificationsToSend",
+			patch: ServicePatch{NotifyOnFail: str("ignore"), NotificationsToSend: str("")},
+		},
+		{
+			name: "multi-field patch with both notification fields",
+			patch: ServicePatch{
+				DisplayName:         str("ShouldNotWrite"),
+				NotifyOnFail:        str("ignore"),
+				NotificationsToSend: str("all"),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("ApplyServicePatch/"+tc.name, func(t *testing.T) {
+			if _, err := svc.ApplyServicePatch(ctx, "web", tc.patch); !errors.Is(err, errNotificationsBoth) || !errors.Is(err, core.ErrBadRequest) {
+				t.Fatalf("ApplyServicePatch = %v, want errNotificationsBoth (ErrBadRequest)", err)
+			}
+		})
+		t.Run("ApplyServicePatchDryRun/"+tc.name, func(t *testing.T) {
+			if _, err := svc.ApplyServicePatchDryRun(ctx, "web", tc.patch); !errors.Is(err, errNotificationsBoth) || !errors.Is(err, core.ErrBadRequest) {
+				t.Fatalf("ApplyServicePatchDryRun = %v, want errNotificationsBoth (ErrBadRequest)", err)
+			}
+		})
+	}
+
+	// Wire-level MCP update_service repros (both dryRun:true and dryRun:false).
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{
+			name: "MCP dryRun conflicting ignore + all",
+			args: map[string]any{"serviceId": "web", "notifyOnFail": "ignore", "notificationsToSend": "all", "dryRun": true},
+		},
+		{
+			name: "MCP dryRun conflicting notify + none",
+			args: map[string]any{"serviceId": "web", "notifyOnFail": "notify", "notificationsToSend": "none", "dryRun": true},
+		},
+		{
+			name: "MCP apply conflicting ignore + all",
+			args: map[string]any{"serviceId": "web", "notifyOnFail": "ignore", "notificationsToSend": "all"},
+		},
+		{
+			name: "MCP apply with displayName + both fields",
+			args: map[string]any{"serviceId": "web", "displayName": "ShouldNotWrite", "notifyOnFail": "notify", "notificationsToSend": "none"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := callMCPTool(t, svc, "update_service", tc.args)
+			if !res.IsError || !strings.Contains(mcpResultText(res), "you can't set both notifyOnFail and notificationsToSend") {
+				t.Fatalf("update_service(%v) = isError=%v text=%q, want errNotificationsBoth", tc.args, res.IsError, mcpResultText(res))
+			}
+		})
+	}
+
+	after := getApp(t, cl, "web")
+	if after.ResourceVersion != beforeRV || after.Spec.DisplayName != beforeSpec.DisplayName ||
+		after.Spec.NotifyOnFail != beforeSpec.NotifyOnFail || after.Spec.NotificationsToSend != beforeSpec.NotificationsToSend {
+		t.Fatalf("refused patches mutated App: rv %s->%s, spec=%+v", beforeRV, after.ResourceVersion, after.Spec)
+	}
+	if len(sink.events) != 0 {
+		t.Fatalf("refused patches recorded %d audit events, want 0: %+v", len(sink.events), sink.events)
+	}
+
+	// Positive controls: passing either field alone continues to work on both
+	// dryRun and real writes, through ApplyServicePatch and MCP update_service.
+	v, err := svc.ApplyServicePatchDryRun(ctx, "web", ServicePatch{NotifyOnFail: str("ignore")})
+	if err != nil || v.NotifyOnFail != "ignore" {
+		t.Fatalf("dryRun notifyOnFail alone = (%+v, %v), want notifyOnFail=ignore", v, err)
+	}
+	v, err = svc.ApplyServicePatch(ctx, "web", ServicePatch{NotifyOnFail: str("ignore")})
+	if err != nil || v.NotifyOnFail != "ignore" || v.NotificationsToSend != "none" {
+		t.Fatalf("apply notifyOnFail alone = (%+v, %v), want ignore/none", v, err)
+	}
+	v, err = svc.ApplyServicePatchDryRun(ctx, "web", ServicePatch{NotificationsToSend: str("all")})
+	if err != nil || v.NotificationsToSend != "all" || v.NotifyOnFail != "notify" {
+		t.Fatalf("dryRun notificationsToSend alone = (%+v, %v), want all/notify", v, err)
+	}
+	res := callMCPTool(t, svc, "update_service", map[string]any{"serviceId": "web", "notificationsToSend": "all"})
+	if res.IsError {
+		t.Fatalf("MCP notificationsToSend alone failed: %s", mcpResultText(res))
+	}
+	if spec := getApp(t, cl, "web").Spec; spec.NotificationsToSend != "all" || spec.NotifyOnFail != "notify" {
+		t.Fatalf("after MCP notificationsToSend alone, spec = (%q, %q), want (all, notify)", spec.NotificationsToSend, spec.NotifyOnFail)
+	}
+}

@@ -723,6 +723,9 @@ func (s *Service) preflightServicePatch(ctx context.Context, id string, p Servic
 	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), id, core.AppPublicID(a)); err != nil {
 		return ctx, nil, nil, err
 	}
+	if p.NotifyOnFail != nil && p.NotificationsToSend != nil {
+		return ctx, nil, nil, errNotificationsBoth
+	}
 	ctx = withPatchTargetRuntime(ctx, p.Runtime)
 	ctx = withPatchExplicitStart(ctx, p.StartCommand != nil || p.Command != nil)
 	probe := a.DeepCopy()
