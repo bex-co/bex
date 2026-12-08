@@ -357,8 +357,8 @@ func extensionsService(t *testing.T, db *appv1alpha1.Database, installed []strin
 		Data:       map[string][]byte{"uri": []byte("postgresql://u:p@" + db.Name + "-rw:5432/app")},
 	})
 	svc.queryExecutor = func(_ context.Context, _, sql string, _ queryLimits, readOnly bool) (QueryResult, error) {
-		if sql != installedExtensionsSQL || !readOnly {
-			t.Errorf("query %q readOnly=%v, want the read-only extension list", sql, readOnly)
+		if sql != tagInsight(installedExtensionsSQL) || !readOnly {
+			t.Errorf("query %q readOnly=%v, want tagged read-only extension list %q", sql, readOnly, tagInsight(installedExtensionsSQL))
 		}
 		if installed == nil {
 			return QueryResult{}, errQueryConnClose
@@ -404,6 +404,24 @@ func TestDatabaseExtensionsUnreadableIsUnavailable(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "ext-db-rw") {
 		t.Errorf("the answer names the internal host: %v", err)
+	}
+}
+
+// w36/m841 (t004): DatabaseExtensions dials the tenant database, so a revoked
+// member riding a warm cached positive must be refused before any SQL runs.
+func TestDatabaseExtensionsFailsClosedOnFreshRevocation(t *testing.T) {
+	svc, _ := extensionsService(t, versionDatabase("ext-fresh", "free", "16", false), []string{"plpgsql"})
+	svc.Authz = staleAllowChecker{}
+	dialed := false
+	svc.queryExecutor = func(context.Context, string, string, queryLimits, bool) (QueryResult, error) {
+		dialed = true
+		return QueryResult{}, nil
+	}
+	if _, err := svc.DatabaseExtensions(ctxAs("user-a"), "ext-fresh"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("DatabaseExtensions on a stale positive = %v, want ErrForbidden", err)
+	}
+	if dialed {
+		t.Fatal("fresh-denied DatabaseExtensions dialed the tenant database")
 	}
 }
 

@@ -234,17 +234,11 @@ func upgradeBlockingExtensions(target int) []string {
 const installedExtensionsSQL = "SELECT extname FROM pg_catalog.pg_extension ORDER BY extname"
 
 // installedExtensions reads the extensions installed in d's application
-// database over its connection credential, read-only. The caller has
-// authorized reading d.
+// database over its connection credential, read-only, tagged as an insight
+// query so pg_stat_statements / TopQueries never lists it as customer workload.
+// The caller has authorized reading d.
 func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Database) ([]string, error) {
-	if err := requireQueryable(d); err != nil {
-		return nil, err
-	}
-	uri, err := s.databaseURI(ctx, d)
-	if err != nil {
-		return nil, err
-	}
-	result, err := s.sqlExecutor()(ctx, uri, installedExtensionsSQL, consoleQueryLimits, true)
+	result, err := s.runAuthorizedInsight(ctx, d, installedExtensionsSQL, false)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +257,7 @@ func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Databa
 // in the database, and whether it blocks an in-place upgrade to the default
 // major, the one the dashboard offers.
 func (s *Service) DatabaseExtensions(ctx context.Context, name string) ([]DatabaseExtensionView, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
+	d, err := s.insightDatabase(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err
 	}

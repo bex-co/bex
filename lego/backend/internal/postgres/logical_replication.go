@@ -661,7 +661,7 @@ func connectForLogicalReplication(ctx context.Context, uri string) (*pgx.Conn, e
 func checkPublisherSQL(ctx context.Context, conn *pgx.Conn, lr *appv1alpha1.DatabaseLogicalReplication) error {
 	var missing []string
 	if err := conn.QueryRow(ctx,
-		`SELECT coalesce(array_agg(n ORDER BY n), '{}') FROM unnest($1::text[]) AS n WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = n)`,
+		tagInsight(`SELECT coalesce(array_agg(n ORDER BY n), '{}') FROM unnest($1::text[]) AS n WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = n)`),
 		lr.Schemas).Scan(&missing); err != nil {
 		return mapPGError(err)
 	}
@@ -673,7 +673,7 @@ func checkPublisherSQL(ctx context.Context, conn *pgx.Conn, lr *appv1alpha1.Data
 		return nil
 	}
 	var allTables bool
-	err := conn.QueryRow(ctx, `SELECT puballtables FROM pg_catalog.pg_publication WHERE pubname = $1`, appv1alpha1.LogicalReplicationAllTablesPublication).Scan(&allTables)
+	err := conn.QueryRow(ctx, tagInsight(`SELECT puballtables FROM pg_catalog.pg_publication WHERE pubname = $1`), appv1alpha1.LogicalReplicationAllTablesPublication).Scan(&allTables)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -701,7 +701,7 @@ func grantPublisherSchemas(ctx context.Context, uri string, lr *appv1alpha1.Data
 	defer func() { _ = conn.Close(ctx) }()
 	var creators []string
 	if err := conn.QueryRow(ctx,
-		`SELECT coalesce(array_agg(r ORDER BY r), '{}') FROM unnest($1::text[]) AS r WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = r) AND pg_catalog.pg_has_role(current_user, r, 'MEMBER')`,
+		tagInsight(`SELECT coalesce(array_agg(r ORDER BY r), '{}') FROM unnest($1::text[]) AS r WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = r) AND pg_catalog.pg_has_role(current_user, r, 'MEMBER')`),
 		owners).Scan(&creators); err != nil {
 		return mapPGError(err)
 	}
@@ -736,7 +736,7 @@ func grantPublisherSchemas(ctx context.Context, uri string, lr *appv1alpha1.Data
 // listLogicalSlots lists the current database's logical replication slots,
 // which pg_replication_slots shows every user.
 func listLogicalSlots(ctx context.Context, conn *pgx.Conn) ([]string, error) {
-	rows, err := conn.Query(ctx, `SELECT slot_name FROM pg_catalog.pg_replication_slots WHERE slot_type = 'logical' AND database = current_database() AND NOT temporary ORDER BY slot_name`)
+	rows, err := conn.Query(ctx, tagInsight(`SELECT slot_name FROM pg_catalog.pg_replication_slots WHERE slot_type = 'logical' AND database = current_database() AND NOT temporary ORDER BY slot_name`))
 	if err != nil {
 		return nil, mapPGError(err)
 	}
@@ -790,14 +790,14 @@ const (
 func dropLogicalSlot(ctx context.Context, conn *pgx.Conn, slot string) error {
 	var err error
 	for range slotDropAttempts {
-		if _, err = conn.Exec(ctx, `SELECT pg_catalog.pg_terminate_backend(active_pid) FROM pg_catalog.pg_replication_slots WHERE slot_name = $1 AND active_pid IS NOT NULL`, slot); err != nil {
+		if _, err = conn.Exec(ctx, tagInsight(`SELECT pg_catalog.pg_terminate_backend(active_pid) FROM pg_catalog.pg_replication_slots WHERE slot_name = $1 AND active_pid IS NOT NULL`), slot); err != nil {
 			return mapPGError(err)
 		}
 		gone, waitErr := awaitSlotRelease(ctx, conn, slot)
 		if waitErr != nil || gone {
 			return waitErr
 		}
-		_, err = conn.Exec(ctx, `SELECT pg_catalog.pg_drop_replication_slot($1)`, slot)
+		_, err = conn.Exec(ctx, tagInsight(`SELECT pg_catalog.pg_drop_replication_slot($1)`), slot)
 		var pgErr *pgconn.PgError
 		if err == nil || !errors.As(err, &pgErr) || pgErr.Code != pgerrcode.ObjectInUse {
 			break
@@ -815,7 +815,7 @@ func awaitSlotRelease(ctx context.Context, conn *pgx.Conn, slot string) (gone bo
 	deadline := time.Now().Add(slotReleaseWait)
 	for {
 		var active bool
-		err := conn.QueryRow(ctx, `SELECT active FROM pg_catalog.pg_replication_slots WHERE slot_name = $1`, slot).Scan(&active)
+		err := conn.QueryRow(ctx, tagInsight(`SELECT active FROM pg_catalog.pg_replication_slots WHERE slot_name = $1`), slot).Scan(&active)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return true, nil
@@ -846,8 +846,8 @@ func terminateWalsenders(ctx context.Context, publisherURI string) error {
 		return err
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	_, err = conn.Exec(ctx, `SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity
-		WHERE backend_type = 'walsender' AND usename = current_user AND pid <> pg_catalog.pg_backend_pid()`)
+	_, err = conn.Exec(ctx, tagInsight(`SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity
+		WHERE backend_type = 'walsender' AND usename = current_user AND pid <> pg_catalog.pg_backend_pid()`))
 	return mapPGError(err)
 }
 

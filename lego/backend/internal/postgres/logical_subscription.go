@@ -150,8 +150,8 @@ func checkLogicalReplicationSQL(ctx context.Context, uri string, change *logical
 func refuseRecoveredSubscriptions(ctx context.Context, conn *pgx.Conn) error {
 	var carried []string
 	if err := conn.QueryRow(ctx,
-		`SELECT coalesce(array_agg(d.datname || '.' || s.subname ORDER BY d.datname, s.subname), '{}')
-		   FROM pg_catalog.pg_subscription s JOIN pg_catalog.pg_database d ON d.oid = s.subdbid`).Scan(&carried); err != nil {
+		tagInsight(`SELECT coalesce(array_agg(d.datname || '.' || s.subname ORDER BY d.datname, s.subname), '{}')
+		   FROM pg_catalog.pg_subscription s JOIN pg_catalog.pg_database d ON d.oid = s.subdbid`)).Scan(&carried); err != nil {
 		return mapPGError(err)
 	}
 	if len(carried) == 0 {
@@ -164,7 +164,7 @@ func refuseRecoveredSubscriptions(ctx context.Context, conn *pgx.Conn) error {
 
 func serverMajor(ctx context.Context, conn *pgx.Conn) (int, error) {
 	var major int
-	err := conn.QueryRow(ctx, `SELECT current_setting('server_version_num')::int / 10000`).Scan(&major)
+	err := conn.QueryRow(ctx, tagInsight(`SELECT current_setting('server_version_num')::int / 10000`)).Scan(&major)
 	return major, mapPGError(err)
 }
 
@@ -185,11 +185,11 @@ func refuseOwnedSubscriptionsOn(ctx context.Context, conn *pgx.Conn, role string
 	// connection string are readable by every role.
 	var owned []string
 	if err := conn.QueryRow(ctx,
-		`SELECT coalesce(array_agg(d.datname || '.' || s.subname ORDER BY d.datname, s.subname), '{}')
+		tagInsight(`SELECT coalesce(array_agg(d.datname || '.' || s.subname ORDER BY d.datname, s.subname), '{}')
 		   FROM pg_catalog.pg_subscription s
 		   JOIN pg_catalog.pg_database d ON d.oid = s.subdbid
 		   JOIN pg_catalog.pg_roles r ON r.oid = s.subowner
-		  WHERE r.rolname = $1`, role).Scan(&owned); err != nil {
+		  WHERE r.rolname = $1`), role).Scan(&owned); err != nil {
 		return mapPGError(err)
 	}
 	if len(owned) == 0 {
@@ -212,7 +212,7 @@ func grantSubscriberCreate(ctx context.Context, uri, role string) error {
 	defer func() { _ = conn.Close(ctx) }()
 	var dbname string
 	var has bool
-	if err := conn.QueryRow(ctx, `SELECT current_database(), pg_catalog.has_database_privilege($1, current_database(), 'CREATE')`, role).Scan(&dbname, &has); err != nil {
+	if err := conn.QueryRow(ctx, tagInsight(`SELECT current_database(), pg_catalog.has_database_privilege($1, current_database(), 'CREATE')`), role).Scan(&dbname, &has); err != nil {
 		return mapPGError(err)
 	}
 	if has {
@@ -243,13 +243,13 @@ func readLogicalReplicationState(ctx context.Context, uri, publisher, subscriber
 	}
 	defer func() { _ = conn.Close(ctx) }()
 	err = conn.QueryRow(ctx,
-		`SELECT current_setting('server_version_num')::int / 10000,
+		tagInsight(`SELECT current_setting('server_version_num')::int / 10000,
 		        coalesce((SELECT rolreplication FROM pg_catalog.pg_roles WHERE rolname = $1), false),
 		        coalesce((SELECT puballtables FROM pg_catalog.pg_publication WHERE pubname = $2), false),
 		        coalesce((SELECT pg_catalog.pg_has_role(r.oid, c.oid, 'MEMBER') FROM pg_catalog.pg_roles r, pg_catalog.pg_roles c
 		                   WHERE r.rolname = $3 AND c.rolname = 'pg_create_subscription'), false),
 		        coalesce((SELECT array_agg(subname::text ORDER BY subname) FROM pg_catalog.pg_subscription
-		                   WHERE subdbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())), '{}')`,
+		                   WHERE subdbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())), '{}')`),
 		publisher, appv1alpha1.LogicalReplicationAllTablesPublication, subscriber).
 		Scan(&st.major, &st.replicates, &st.allTables, &st.createsSubscriptions, &st.subscriptions)
 	return st, mapPGError(err)

@@ -89,9 +89,9 @@ func readLogicalSlots(ctx context.Context, conn *pgx.Conn, major int, target str
 	if major >= appv1alpha1.PgUpgradeLogicalSlotsMajor {
 		invalid += ` OR invalidation_reason IS NOT NULL`
 	}
-	rows, err := conn.Query(ctx, `SELECT slot_name::text, active, coalesce(`+invalid+`, false),
+	rows, err := conn.Query(ctx, tagInsight(`SELECT slot_name::text, active, coalesce(`+invalid+`, false),
 		coalesce(confirmed_flush_lsn >= $1::pg_lsn, false)
-		FROM pg_catalog.pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary ORDER BY slot_name`, target)
+		FROM pg_catalog.pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary ORDER BY slot_name`), target)
 	if err != nil {
 		return nil, mapPGError(err)
 	}
@@ -112,7 +112,7 @@ func readLogicalSlots(ctx context.Context, conn *pgx.Conn, major int, target str
 // not this check: its subscriber has to connect once.
 func logicalSlotsBehind(ctx context.Context, conn *pgx.Conn, major int) ([]logicalSlot, error) {
 	var target string
-	if err := conn.QueryRow(ctx, `SELECT pg_catalog.pg_current_wal_lsn()::text`).Scan(&target); err != nil {
+	if err := conn.QueryRow(ctx, tagInsight(`SELECT pg_catalog.pg_current_wal_lsn()::text`)).Scan(&target); err != nil {
 		return nil, mapPGError(err)
 	}
 	deadline := time.Now().Add(slotCatchUpWait)

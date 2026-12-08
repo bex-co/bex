@@ -15,10 +15,11 @@ limitations under the License.
 */
 
 // query_values.go is the one conversion policy between pgx's decoded cells and
-// the JSON every query surface emits (w4/m157). collectQueryRows applies it to
-// each row before the encoded-size budget, so REST and MCP encode, and GraphQL
-// stringifies, the same values. pgx's default decoding is truthful for most
-// types but not for these, each traced in the pinned v5.10.0 codecs:
+// the JSON every query surface emits (w4/m157, w36/m841). collectQueryRows
+// applies it to each row before the encoded-size budget, so REST and MCP
+// encode, and GraphQL stringifies, the same values. pgx's default decoding is
+// truthful for most types but not for these, each traced in the pinned v5.11.0
+// codecs:
 //
 //   - float4/float8 NaN and ±Infinity decode to Go floats encoding/json refuses,
 //     failing the whole query → the tokens "NaN", "Infinity", "-Infinity".
@@ -32,10 +33,26 @@ limitations under the License.
 //     through pgtype.Array[any], which keeps them, and nested to match to_json.
 //   - json/jsonb unmarshal into any, rounding every number through float64 and
 //     turning a JSON null or string into a Go nil or bare string → the
-//     server's JSON text, kept by query-local codecs (registerQueryJSONCodecs).
+//     server's JSON text, kept by query-local codecs (registerQueryCodecs).
+//   - xml/_xml decode to []byte, indistinguishable from bytea → plain UTF-8
+//     strings kept by query-local codecs (registerQueryCodecs), leaving bytea
+//     untouched as base64 []byte.
+//   - macaddr/macaddr8 decode to net.HardwareAddr ([]byte) and would base64-
+//     encode → canonical colon-hex strings (with _macaddr8 registered so
+//     macaddr8[] decodes as an array too).
+//   - inet/cidr decode to netip.Prefix → canonical CIDR strings so GraphQL
+//     cells do not carry extra JSON quotes while REST/MCP stay identical.
 //   - a finite date/timestamp/timestamptz outside years 0–9999 decodes to a
 //     time.Time encoding/json refuses, failing the whole query → an ISO 8601
 //     expanded-year string (expandedYearTime).
+//   - ranges (pgtype.Range[any]) and multiranges
+//     (pgtype.Multirange[pgtype.Range[any]]) carry bounds that bypass scalar
+//     normalization → bounds are normalized recursively.
+//   - geometric types (point, box, circle, line, lseg, path, polygon) lack
+//     MarshalJSON (except point) and crash encoding/json on NaN/±Infinity
+//     coordinates → canonical PostgreSQL geometric text strings.
+//   - time, interval, bit/varbit, tsvector, and tid lack MarshalJSON and would
+//     leak raw Go pgtype structs → canonical PostgreSQL text strings.
 //
 // Everything else — finite numbers (including exact Numeric digits), integers,
 // text, bytea, year 0–9999 times, NULL — keeps pgx's value and its existing
@@ -44,14 +61,33 @@ package postgres
 
 import (
 	"bytes"
+	"database/sql/driver"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"math"
+	"net"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+// macaddr8ArrayOID is PostgreSQL's built-in _macaddr8 catalog OID (adjacent to
+// pgtype.Macaddr8OID = 774; omitted from pgx's defaultMap).
+const macaddr8ArrayOID uint32 = 775
+
+// registerQueryCodecs installs all query-local codecs on the one-statement
+// connection's type map.
+func registerQueryCodecs(m *pgtype.Map) {
+	registerQueryJSONCodecs(m)
+	registerQueryXMLCodecs(m)
+	if mac8, ok := m.TypeForOID(pgtype.Macaddr8OID); ok {
+		m.RegisterType(&pgtype.Type{Name: "_macaddr8", OID: macaddr8ArrayOID, Codec: &pgtype.ArrayCodec{ElementType: mac8}})
+	}
+}
 
 // registerQueryJSONCodecs swaps the query connection's json and jsonb codecs
 // for ones that decode a value bound for any as its own JSON text. The array
@@ -70,6 +106,16 @@ func registerQueryJSONCodecs(m *pgtype.Map) {
 	m.RegisterType(&pgtype.Type{Name: "_jsonb", OID: pgtype.JSONBArrayOID, Codec: &pgtype.ArrayCodec{ElementType: jsonbType}})
 }
 
+// registerQueryXMLCodecs swaps xml and _xml so values bound for any decode to
+// copied UTF-8 strings rather than []byte (which encoding/json and GraphQL
+// base64-encode like bytea). bytea is untouched.
+func registerQueryXMLCodecs(m *pgtype.Map) {
+	xmlType := &pgtype.Type{Name: "xml", OID: pgtype.XMLOID,
+		Codec: &pgtype.XMLCodec{Marshal: xml.Marshal, Unmarshal: unmarshalQueryXML}}
+	m.RegisterType(xmlType)
+	m.RegisterType(&pgtype.Type{Name: "_xml", OID: pgtype.XMLArrayOID, Codec: &pgtype.ArrayCodec{ElementType: xmlType}})
+}
+
 // unmarshalQueryJSON keeps JSON text bound for an any (a cell or an array
 // element) as a json.RawMessage, so its numbers keep every digit and a JSON
 // null or string stays JSON rather than becoming SQL NULL or bare text. The
@@ -80,6 +126,16 @@ func unmarshalQueryJSON(data []byte, v any) error {
 		return nil
 	}
 	return json.Unmarshal(data, v)
+}
+
+// unmarshalQueryXML copies XML bytes bound for an any into an immutable Go
+// string so it never aliases pgx's row buffer and never base64-encodes.
+func unmarshalQueryXML(data []byte, v any) error {
+	if p, ok := v.(*any); ok {
+		*p = string(data)
+		return nil
+	}
+	return xml.Unmarshal(data, v)
 }
 
 // queryArrayColumns marks the result columns whose registered codec is pgx's
@@ -154,8 +210,9 @@ func nestDims(elems []any, dims []pgtype.ArrayDimension) []any {
 }
 
 // normalizeQueryValue applies the policy above to one decoded value, recursing
-// through (possibly nested) arrays in place. A temporal or numeric infinity
-// marker outside the states the codecs define is refused rather than guessed.
+// through (possibly nested) arrays, ranges, and multiranges in place. A
+// temporal or numeric infinity marker outside the states the codecs define is
+// refused rather than guessed.
 func normalizeQueryValue(v any) (any, error) {
 	switch v := v.(type) {
 	case float64:
@@ -188,10 +245,48 @@ func normalizeQueryValue(v any) (any, error) {
 		return nil, errQueryFailed
 	case [16]byte:
 		return pgtype.UUID{Bytes: v, Valid: true}.String(), nil
+	case net.HardwareAddr:
+		if v == nil {
+			return nil, nil
+		}
+		return v.String(), nil
+	case netip.Prefix:
+		if !v.IsValid() {
+			return nil, nil
+		}
+		return v.String(), nil
 	case time.Time:
 		if y := v.Year(); y < 0 || y > 9999 {
 			return expandedYearTime(v), nil
 		}
+	case pgtype.Range[any]:
+		if !v.Valid {
+			return nil, nil
+		}
+		return normalizeRange(v)
+	case pgtype.Multirange[pgtype.Range[any]]:
+		if v == nil {
+			return nil, nil
+		}
+		for i, r := range v {
+			nr, err := normalizeRange(r)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = nr
+		}
+		return v, nil
+	case pgtype.Point, pgtype.Box, pgtype.Circle, pgtype.Line, pgtype.Lseg, pgtype.Path, pgtype.Polygon:
+		return driverTextValue(v.(driver.Valuer), pgFloatInfReplacer.Replace)
+	case pgtype.Time, pgtype.Interval:
+		return driverTextValue(v.(driver.Valuer), trimFractionalZeros)
+	case pgtype.Bits:
+		if v.Valid && (v.Len < 0 || int(v.Len) > len(v.Bytes)*8) {
+			return nil, errQueryFailed
+		}
+		return driverTextValue(v, nil)
+	case pgtype.TSVector, pgtype.TID:
+		return driverTextValue(v.(driver.Valuer), nil)
 	case []any:
 		for i, elem := range v {
 			n, err := normalizeQueryValue(elem)
@@ -203,6 +298,54 @@ func normalizeQueryValue(v any) (any, error) {
 		return v, nil
 	}
 	return v, nil
+}
+
+func normalizeRange(r pgtype.Range[any]) (pgtype.Range[any], error) {
+	if !r.Valid {
+		return r, nil
+	}
+	if r.LowerType == pgtype.Inclusive || r.LowerType == pgtype.Exclusive {
+		n, err := normalizeQueryValue(r.Lower)
+		if err != nil {
+			return pgtype.Range[any]{}, err
+		}
+		r.Lower = n
+	}
+	if r.UpperType == pgtype.Inclusive || r.UpperType == pgtype.Exclusive {
+		n, err := normalizeQueryValue(r.Upper)
+		if err != nil {
+			return pgtype.Range[any]{}, err
+		}
+		r.Upper = n
+	}
+	return r, nil
+}
+
+var pgFloatInfReplacer = strings.NewReplacer("+Inf", "Infinity", "-Inf", "-Infinity")
+
+func driverTextValue(v driver.Valuer, transform func(string) string) (any, error) {
+	val, err := v.Value()
+	if err != nil {
+		return nil, errQueryFailed
+	}
+	if transform != nil {
+		if s, ok := val.(string); ok {
+			return transform(s), nil
+		}
+	}
+	return val, nil
+}
+
+func trimFractionalZeros(s string) string {
+	head, frac, ok := strings.Cut(s, ".")
+	if !ok {
+		return s
+	}
+	frac = strings.TrimRight(frac, "0")
+	if frac == "" {
+		return head
+	}
+	return head + "." + frac
 }
 
 // expandedYearTime spells a finite time whose year RFC 3339 cannot carry

@@ -498,7 +498,7 @@ SELECT name,
        source,
        COALESCE(short_desc, '') AS descr
 FROM pg_settings
-WHERE source NOT IN ('default', 'override')
+WHERE source NOT IN ('default', 'override', 'session')
 ORDER BY name`
 )
 
@@ -506,7 +506,7 @@ ORDER BY name`
 // untagged, before w4/557, left its untagged text in pg_stat_statements under a
 // query id the tag does not change, so the tagged runs since add to that row and
 // Top queries leaves those query ids out too (w5/184).
-var insightStatements = []string{sqlProcesses, sqlTopQueries, sqlDatabaseSize, sqlTableSizes, sqlIndexSizes, sqlTableScans, sqlParameterOverrides}
+var insightStatements = []string{sqlProcesses, sqlTopQueries, sqlDatabaseSize, sqlTableSizes, sqlIndexSizes, sqlTableScans, sqlParameterOverrides, installedExtensionsSQL}
 
 // insightQueryIDTTL bounds how long a database's Insights query ids are reused:
 // they depend on its catalog, which a restore or a major upgrade replaces.

@@ -23,8 +23,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +74,100 @@ func TestNormalizeQueryValue(t *testing.T) {
 		{"year 9999 stays RFC 3339", time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC), `"9999-12-31T23:59:59.999999Z"`},
 		{"expanded inside arrays", []any{[]any{time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), nil}}, `[["+010000-01-01T00:00:00Z",null]]`},
 		{"json text passes through", json.RawMessage(`{"n":9007199254740993}`), `{"n":9007199254740993}`},
+		// Ranges and multiranges recursively normalize bounds (w36/m841 t001).
+		{
+			"range expanded years",
+			pgtype.Range[any]{
+				Lower:     time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+				Upper:     time.Date(10001, 1, 1, 0, 0, 0, 0, time.UTC),
+				LowerType: pgtype.Inclusive,
+				UpperType: pgtype.Exclusive,
+				Valid:     true,
+			},
+			`{"Lower":"+010000-01-01T00:00:00Z","Upper":"+010001-01-01T00:00:00Z","LowerType":105,"UpperType":101,"Valid":true}`,
+		},
+		{
+			"range BC expanded year",
+			pgtype.Range[any]{
+				Lower:     time.Date(-1, 1, 1, 0, 0, 0, 0, time.UTC),
+				Upper:     time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC),
+				LowerType: pgtype.Inclusive,
+				UpperType: pgtype.Exclusive,
+				Valid:     true,
+			},
+			`{"Lower":"-000001-01-01T00:00:00Z","Upper":"0000-01-01T00:00:00Z","LowerType":105,"UpperType":101,"Valid":true}`,
+		},
+		{
+			"range temporal infinities",
+			pgtype.Range[any]{
+				Lower:     pgtype.NegativeInfinity,
+				Upper:     pgtype.Infinity,
+				LowerType: pgtype.Inclusive,
+				UpperType: pgtype.Exclusive,
+				Valid:     true,
+			},
+			`{"Lower":"-infinity","Upper":"infinity","LowerType":105,"UpperType":101,"Valid":true}`,
+		},
+		{
+			"range unbounded and empty",
+			[]any{
+				pgtype.Range[any]{LowerType: pgtype.Unbounded, Upper: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), UpperType: pgtype.Exclusive, Valid: true},
+				pgtype.Range[any]{LowerType: pgtype.Empty, UpperType: pgtype.Empty, Valid: true},
+				pgtype.Range[any]{Valid: false},
+			},
+			`[{"Lower":null,"Upper":"+010000-01-01T00:00:00Z","LowerType":85,"UpperType":101,"Valid":true},{"Lower":null,"Upper":null,"LowerType":69,"UpperType":69,"Valid":true},null]`,
+		},
+		{
+			"multirange expanded and infinity",
+			pgtype.Multirange[pgtype.Range[any]]{
+				{Lower: pgtype.NegativeInfinity, Upper: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), LowerType: pgtype.Inclusive, UpperType: pgtype.Exclusive, Valid: true},
+			},
+			`[{"Lower":"-infinity","Upper":"+010000-01-01T00:00:00Z","LowerType":105,"UpperType":101,"Valid":true}]`,
+		},
+		{"multirange nil", pgtype.Multirange[pgtype.Range[any]](nil), `null`},
+		{"multirange empty", pgtype.Multirange[pgtype.Range[any]]{}, `[]`},
+		// Geometric types format canonically without failing json.Marshal on NaN/±Inf.
+		{"point finite", pgtype.Point{P: pgtype.Vec2{X: 1.5, Y: -2.25}, Valid: true}, `"(1.5,-2.25)"`},
+		{"point non-finite", pgtype.Point{P: pgtype.Vec2{X: math.NaN(), Y: math.Inf(1)}, Valid: true}, `"(NaN,Infinity)"`},
+		{"box finite", pgtype.Box{P: [2]pgtype.Vec2{{X: 2, Y: 3}, {X: 0, Y: 1}}, Valid: true}, `"(2,3),(0,1)"`},
+		{"box non-finite", pgtype.Box{P: [2]pgtype.Vec2{{X: math.NaN(), Y: 1}, {X: math.Inf(-1), Y: math.Inf(1)}}, Valid: true}, `"(NaN,1),(-Infinity,Infinity)"`},
+		{"circle non-finite", pgtype.Circle{P: pgtype.Vec2{X: 1, Y: 2}, R: math.NaN(), Valid: true}, `"\u003c(1,2),NaN\u003e"`},
+		{"line non-finite", pgtype.Line{A: math.Inf(1), B: 1, C: 2, Valid: true}, `"{Infinity,1,2}"`},
+		{"lseg non-finite", pgtype.Lseg{P: [2]pgtype.Vec2{{X: math.NaN(), Y: 1}, {X: 2, Y: math.Inf(-1)}}, Valid: true}, `"[(NaN,1),(2,-Infinity)]"`},
+		{"path closed non-finite", pgtype.Path{P: []pgtype.Vec2{{X: math.NaN(), Y: 1}, {X: 2, Y: 3}}, Closed: true, Valid: true}, `"((NaN,1),(2,3))"`},
+		{"path open non-finite", pgtype.Path{P: []pgtype.Vec2{{X: math.Inf(1), Y: 1}, {X: 2, Y: 3}}, Closed: false, Valid: true}, `"[(Infinity,1),(2,3)]"`},
+		{"polygon non-finite", pgtype.Polygon{P: []pgtype.Vec2{{X: math.NaN(), Y: 1}, {X: 2, Y: 3}, {X: 4, Y: math.Inf(-1)}}, Valid: true}, `"((NaN,1),(2,3),(4,-Infinity))"`},
+		{"invalid geom is null", []any{pgtype.Point{}, pgtype.Box{}, pgtype.Circle{}, pgtype.Line{}, pgtype.Lseg{}, pgtype.Path{}, pgtype.Polygon{}}, `[null,null,null,null,null,null,null]`},
+		// Network, time, interval, bit, tsvector, and tid (w36/m841 t002).
+		{"macaddr", net.HardwareAddr{0x08, 0x00, 0x2b, 0x01, 0x02, 0x03}, `"08:00:2b:01:02:03"`},
+		{"macaddr8", net.HardwareAddr{0x08, 0x00, 0x2b, 0x01, 0x02, 0x03, 0x04, 0x05}, `"08:00:2b:01:02:03:04:05"`},
+		{"macaddr nil", net.HardwareAddr(nil), `null`},
+		{"inet prefix", netip.MustParsePrefix("192.168.1.1/24"), `"192.168.1.1/24"`},
+		{"inet invalid", netip.Prefix{}, `null`},
+		{"time fractional", pgtype.Time{Microseconds: (12*3600+34*60+56)*1e6 + 789000, Valid: true}, `"12:34:56.789"`},
+		{"time whole second", pgtype.Time{Microseconds: (12*3600 + 34*60 + 56) * 1e6, Valid: true}, `"12:34:56"`},
+		{"time 24:00:00", pgtype.Time{Microseconds: 24 * 3600 * 1e6, Valid: true}, `"24:00:00"`},
+		{"time invalid", pgtype.Time{}, `null`},
+		{"interval days hours", pgtype.Interval{Days: 1, Microseconds: 2 * 3600 * 1e6, Valid: true}, `"1 day 02:00:00"`},
+		{"interval months fractional", pgtype.Interval{Months: 14, Days: 3, Microseconds: 500000, Valid: true}, `"14 mon 3 day 00:00:00.5"`},
+		{"interval invalid", pgtype.Interval{}, `null`},
+		{"bit(5)", pgtype.Bits{Bytes: []byte{0xa8}, Len: 5, Valid: true}, `"10101"`},
+		{"varbit empty", pgtype.Bits{Bytes: []byte{}, Len: 0, Valid: true}, `""`},
+		{"bits invalid", pgtype.Bits{}, `null`},
+		{
+			"tsvector",
+			pgtype.TSVector{
+				Lexemes: []pgtype.TSVectorLexeme{
+					{Word: "cat", Positions: []pgtype.TSVectorPosition{{Position: 2, Weight: pgtype.TSVectorWeightD}}},
+					{Word: "fat", Positions: []pgtype.TSVectorPosition{{Position: 1, Weight: pgtype.TSVectorWeightA}}},
+				},
+				Valid: true,
+			},
+			`"'cat':2 'fat':1A"`,
+		},
+		{"tsvector invalid", pgtype.TSVector{}, `null`},
+		{"tid", pgtype.TID{BlockNumber: 0, OffsetNumber: 1, Valid: true}, `"(0,1)"`},
+		{"tid invalid", pgtype.TID{}, `null`},
 	}
 	for _, c := range cases {
 		got, err := normalizeQueryValue(c.in)
@@ -99,6 +195,10 @@ func TestNormalizeQueryValue(t *testing.T) {
 		pgtype.InfinityModifier(7),
 		pgtype.Numeric{InfinityModifier: pgtype.InfinityModifier(7), Valid: true},
 		[]any{pgtype.InfinityModifier(-7)},
+		pgtype.Range[any]{Lower: pgtype.InfinityModifier(7), LowerType: pgtype.Inclusive, UpperType: pgtype.Unbounded, Valid: true},
+		pgtype.Multirange[pgtype.Range[any]]{{Upper: pgtype.InfinityModifier(7), LowerType: pgtype.Unbounded, UpperType: pgtype.Exclusive, Valid: true}},
+		pgtype.Bits{Bytes: []byte{0xff}, Len: 9, Valid: true},
+		pgtype.Bits{Bytes: []byte{0xff}, Len: -1, Valid: true},
 	} {
 		if _, err := normalizeQueryValue(bad); !errors.Is(err, errQueryFailed) {
 			t.Errorf("normalize(%#v) => %v, want errQueryFailed", bad, err)
@@ -176,6 +276,65 @@ func TestQueryJSONCodecs(t *testing.T) {
 	}
 }
 
+// TestQueryXMLCodecs decodes xml/_xml to copied UTF-8 strings in both wire
+// formats without affecting bytea, and registers _macaddr8 arrays.
+func TestQueryXMLCodecs(t *testing.T) {
+	m := pgtype.NewMap()
+	registerQueryCodecs(m)
+	decode := func(oid uint32, format int16, src []byte) any {
+		t.Helper()
+		typ, ok := m.TypeForOID(oid)
+		if !ok {
+			t.Fatalf("oid %d not registered", oid)
+		}
+		v, err := typ.Codec.DecodeValue(m, oid, format, src)
+		if err != nil {
+			t.Fatalf("decode oid %d format %d: %v", oid, format, err)
+		}
+		return v
+	}
+	for _, format := range []int16{pgtype.TextFormatCode, pgtype.BinaryFormatCode} {
+		src := []byte(`<root attr="1">hi 雪</root>`)
+		got, ok := decode(pgtype.XMLOID, format, src).(string)
+		if !ok || got != `<root attr="1">hi 雪</root>` {
+			t.Fatalf("xml format %d => %#v", format, got)
+		}
+		for i := range src {
+			src[i] = 'x'
+		}
+		if got != `<root attr="1">hi 雪</root>` {
+			t.Errorf("xml format %d aliases the row buffer: %q", format, got)
+		}
+	}
+	if v := decode(pgtype.XMLOID, pgtype.TextFormatCode, nil); v != nil {
+		t.Errorf("SQL NULL xml => %#v, want nil", v)
+	}
+	// bytea stays []byte so it continues to base64-encode.
+	if b, ok := decode(pgtype.ByteaOID, pgtype.BinaryFormatCode, []byte{0x00, 0x01, 0xff}).([]byte); !ok || len(b) != 3 {
+		t.Errorf("bytea decoded as %T, want []byte", b)
+	}
+
+	var xmlArr pgtype.Array[any]
+	if err := m.Scan(pgtype.XMLArrayOID, pgtype.TextFormatCode, []byte(`{"<a/>",NULL,"<b>hi</b>"}`), &xmlArr); err != nil {
+		t.Fatalf("scan _xml: %v", err)
+	}
+	if encoded, _ := json.Marshal(xmlArr.Elements); string(encoded) != `["\u003ca/\u003e",null,"\u003cb\u003ehi\u003c/b\u003e"]` {
+		t.Errorf("_xml elements => %s", encoded)
+	}
+
+	var mac8Arr pgtype.Array[any]
+	if err := m.Scan(macaddr8ArrayOID, pgtype.TextFormatCode, []byte(`{08:00:2b:01:02:03:04:05,NULL}`), &mac8Arr); err != nil {
+		t.Fatalf("scan _macaddr8: %v", err)
+	}
+	norm, err := normalizeQueryValue(mac8Arr.Elements)
+	if err != nil {
+		t.Fatalf("normalize _macaddr8: %v", err)
+	}
+	if encoded, _ := json.Marshal(norm); string(encoded) != `["08:00:2b:01:02:03:04:05",null]` {
+		t.Errorf("_macaddr8 elements => %s", encoded)
+	}
+}
+
 // TestQueryCellStringJSON pins GraphQL's string cells for JSON values: compact
 // JSON text without HTML escapes, scalar or in an array, never SQL NULL.
 func TestQueryCellStringJSON(t *testing.T) {
@@ -188,6 +347,9 @@ func TestQueryCellStringJSON(t *testing.T) {
 		{json.RawMessage(`"qa 雪"`), `"qa 雪"`},
 		{nil, nil},
 		{[]any{json.RawMessage(`"<&>"`), nil}, `["<&>",null]`},
+		{netip.MustParsePrefix("192.168.1.1/24"), "192.168.1.1/24"},
+		{netip.MustParsePrefix("192.168.1.0/24"), "192.168.1.0/24"},
+		{"<root>hi</root>", "<root>hi</root>"},
 	} {
 		if got := queryCellString(c.in); got != c.want {
 			t.Errorf("queryCellString(%#v) = %#v, want %#v", c.in, got, c.want)
@@ -330,6 +492,55 @@ var typedValuesCases = []typedValuesCase{
 		sql:  `SELECT to_json(ARRAY[[1,2],[3,4]]), to_json(ARRAY[[[1,2],[3,4]],[[5,6],[7,8]]]), to_json(ARRAY[['a',NULL],['NULL','b']])`,
 		want: `[[[[1,2],[3,4]],[[[1,2],[3,4]],[[5,6],[7,8]]],[["a",null],["NULL","b"]]]]`,
 	},
+	{
+		// Ranges & multiranges with expanded years, ±infinity, unbounded, empty, arrays, and records (w36/m841 t001).
+		name: "ranges and multiranges",
+		sql: `SELECT daterange('10000-01-01'::date, '10001-01-01'::date), daterange('0002-01-01 BC'::date, '0001-01-01 BC'::date),
+			tsrange('-infinity'::timestamp, 'infinity'::timestamp), tstzrange('-infinity'::timestamptz, 'infinity'::timestamptz),
+			daterange(NULL, '2024-01-02'::date), 'empty'::daterange,
+			datemultirange(daterange('-infinity'::date, 'infinity'::date)),
+			ARRAY[tsrange('-infinity'::timestamp, 'infinity'::timestamp), NULL],
+			ROW(tsrange('-infinity'::timestamp, 'infinity'::timestamp)),
+			NULL::daterange, NULL::datemultirange`,
+		want: `[[{"Lower":"+010000-01-01T00:00:00Z","Upper":"+010001-01-01T00:00:00Z","LowerType":105,"UpperType":101,"Valid":true},` +
+			`{"Lower":"-000001-01-01T00:00:00Z","Upper":"0000-01-01T00:00:00Z","LowerType":105,"UpperType":101,"Valid":true},` +
+			`{"Lower":"-infinity","Upper":"infinity","LowerType":105,"UpperType":101,"Valid":true},` +
+			`{"Lower":"-infinity","Upper":"infinity","LowerType":105,"UpperType":101,"Valid":true},` +
+			`{"Lower":null,"Upper":"2024-01-02T00:00:00Z","LowerType":85,"UpperType":101,"Valid":true},` +
+			`{"Lower":null,"Upper":null,"LowerType":69,"UpperType":69,"Valid":true},` +
+			`[{"Lower":"-infinity","Upper":"infinity","LowerType":105,"UpperType":101,"Valid":true}],` +
+			`[{"Lower":"-infinity","Upper":"infinity","LowerType":105,"UpperType":101,"Valid":true},null],` +
+			`[{"Lower":"-infinity","Upper":"infinity","LowerType":105,"UpperType":101,"Valid":true}],null,null]]`,
+	},
+	{
+		// Geometric types with NaN/±Infinity and finite values, scalar, array, and record (w36/m841 t001).
+		name: "geometric types",
+		sql: `SELECT point('NaN'::float8, 1), box(point('NaN'::float8, 1), point(2, 3)),
+			circle(point(1, 2), 'Infinity'::float8), '{NaN,1,2}'::line,
+			lseg(point('NaN'::float8, 1), point(2, '-Infinity'::float8)),
+			'((NaN,1),(2,3))'::path, '[(Infinity,1),(2,3)]'::path,
+			'((NaN,1),(2,3),(4,-Infinity))'::polygon,
+			ARRAY[box(point('NaN'::float8, 1), point(2, 3)), NULL],
+			ROW(box(point(0, 1), point(2, 3))), NULL::box`,
+		want: `[["(NaN,1)","(NaN,3),(2,1)","\u003c(1,2),Infinity\u003e","{NaN,1,2}","[(NaN,1),(2,-Infinity)]",` +
+			`"((NaN,1),(2,3))","[(Infinity,1),(2,3)]","((NaN,1),(2,3),(4,-Infinity))",` +
+			`["(NaN,3),(2,1)",null],["(2,3),(0,1)"],null]]`,
+	},
+	{
+		// macaddr/macaddr8, xml/_xml, time, interval, bit/varbit, tsvector, tid, inet/cidr, and bytea control (w36/m841 t002).
+		name: "network xml time interval bit tsvector tid",
+		sql: `SELECT '08:00:2b:01:02:03'::macaddr, '08:00:2b:01:02:03:04:05'::macaddr8, '<root>hi</root>'::xml,
+			'12:34:56.789'::time, '1 day 2 hours'::interval, B'10101'::bit(5), B'101'::varbit,
+			to_tsvector('english', 'fat cats'), '(0,1)'::tid, '192.168.1.1/24'::inet, '192.168.1.0/24'::cidr,
+			decode('0001ff','hex'),
+			ARRAY['08:00:2b:01:02:03'::macaddr, NULL], ARRAY['08:00:2b:01:02:03:04:05'::macaddr8, NULL],
+			ARRAY['<a/>'::xml, NULL], ARRAY['12:34:56.789'::time], ARRAY['1 day'::interval], ARRAY[B'101'::bit(3)],
+			ROW('08:00:2b:01:02:03'::macaddr, '<x/>'::xml, '12:34:56'::time)`,
+		want: `[["08:00:2b:01:02:03","08:00:2b:01:02:03:04:05","\u003croot\u003ehi\u003c/root\u003e",` +
+			`"12:34:56.789","1 day 02:00:00","10101","101","'cat':2 'fat':1","(0,1)","192.168.1.1/24","192.168.1.0/24","AAH/",` +
+			`["08:00:2b:01:02:03",null],["08:00:2b:01:02:03:04:05",null],["\u003ca/\u003e",null],["12:34:56.789"],["1 day 00:00:00"],["101"],` +
+			`["08:00:2b:01:02:03","\u003cx/\u003e","12:34:56"]]]`,
+	},
 }
 
 func TestQueryTypedValuesIntegration(t *testing.T) {
@@ -371,6 +582,20 @@ func TestQueryTypedValuesIntegration(t *testing.T) {
 	want := expandedYearTime(time.Date(10000, 1, 1, 12, 34, 56, 123456000, time.UTC).Local())
 	if res.Rows[0][0] != want {
 		t.Errorf("far timestamptz = %#v, want %q", res.Rows[0][0], want)
+	}
+
+	// tstzrange and tstzmultirange carry local-zone expanded-year bounds too
+	// (June dates stay in years 10000/10001 in every timezone on Earth).
+	res, err = runReadOnlyQuery(ctx, uri, `SELECT tstzrange('10000-06-01 00:00:00+00'::timestamptz, '10001-06-01 00:00:00+00'::timestamptz),
+		tstzmultirange(tstzrange('10000-06-01 00:00:00+00'::timestamptz, '10001-06-01 00:00:00+00'::timestamptz))`, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLo := expandedYearTime(time.Date(10000, 6, 1, 0, 0, 0, 0, time.UTC).Local())
+	wantHi := expandedYearTime(time.Date(10001, 6, 1, 0, 0, 0, 0, time.UTC).Local())
+	wantRange := fmt.Sprintf(`{"Lower":%q,"Upper":%q,"LowerType":105,"UpperType":101,"Valid":true}`, wantLo, wantHi)
+	if encoded, err := json.Marshal(res.Rows); err != nil || string(encoded) != fmt.Sprintf(`[[%s,[%s]]]`, wantRange, wantRange) {
+		t.Errorf("far tstzrange/tstzmultirange = %s (%v)", encoded, err)
 	}
 
 	// JSON cells are budgeted as encoded, not as received: twenty ~200 KB
@@ -438,6 +663,45 @@ func TestQueryTypedValuesAcrossSurfaces(t *testing.T) {
 			`[{"n":9007199254740993},null],"+010000-01-01T00:00:00Z",["-000001-01-01T00:00:00Z"]]]`,
 		`[{"values":["{\"n\":9007199254740993,\"amount\":12345678901234567890.123456789}","null","\"qa 雪\"",null,`+
 			`"[{\"n\":9007199254740993},null]","+010000-01-01T00:00:00Z","[\"-000001-01-01T00:00:00Z\"]"]}]`)
+
+	// Ranges, multiranges, and all 6 non-finite geometric types never 500 or leak
+	// -1/1 across REST, MCP, and GraphQL (w36/m841 t001).
+	assertQueryAcrossSurfaces(t, svc, "typed-db",
+		`SELECT daterange('10000-01-01'::date, '10001-01-01'::date) AS dr, `+
+			`tsrange('-infinity'::timestamp, 'infinity'::timestamp) AS tr, `+
+			`datemultirange(daterange('-infinity'::date, 'infinity'::date)) AS mr, `+
+			`box(point('NaN'::float8, 1), point(2, 3)) AS b, `+
+			`circle(point(1, 2), 'Infinity'::float8) AS c, `+
+			`'{NaN,1,2}'::line AS ln, `+
+			`lseg(point('NaN'::float8, 1), point(2, '-Infinity'::float8)) AS ls, `+
+			`'((NaN,1),(2,3))'::path AS pa, `+
+			`'((NaN,1),(2,3),(4,-Infinity))'::polygon AS pg`,
+		`[[{"Lower":"+010000-01-01T00:00:00Z","Upper":"+010001-01-01T00:00:00Z","LowerType":105,"UpperType":101,"Valid":true},`+
+			`{"Lower":"-infinity","Upper":"infinity","LowerType":105,"UpperType":101,"Valid":true},`+
+			`[{"Lower":"-infinity","Upper":"infinity","LowerType":105,"UpperType":101,"Valid":true}],`+
+			`"(NaN,3),(2,1)","\u003c(1,2),Infinity\u003e","{NaN,1,2}","[(NaN,1),(2,-Infinity)]","((NaN,1),(2,3))","((NaN,1),(2,3),(4,-Infinity))"]]`,
+		`[{"values":["{\"Lower\":\"+010000-01-01T00:00:00Z\",\"Upper\":\"+010001-01-01T00:00:00Z\",\"LowerType\":105,\"UpperType\":101,\"Valid\":true}",`+
+			`"{\"Lower\":\"-infinity\",\"Upper\":\"infinity\",\"LowerType\":105,\"UpperType\":101,\"Valid\":true}",`+
+			`"[{\"Lower\":\"-infinity\",\"Upper\":\"infinity\",\"LowerType\":105,\"UpperType\":101,\"Valid\":true}]",`+
+			`"(NaN,3),(2,1)","\u003c(1,2),Infinity\u003e","{NaN,1,2}","[(NaN,1),(2,-Infinity)]","((NaN,1),(2,3))","((NaN,1),(2,3),(4,-Infinity))"]}]`)
+
+	// macaddr/macaddr8/xml/time/interval/bit/tsvector/tid/inet/cidr render
+	// truthfully across REST, MCP, and GraphQL (scalar, ARRAY, ROW; unquoted
+	// in GraphQL), while bytea stays base64 (w36/m841 t002).
+	assertQueryAcrossSurfaces(t, svc, "typed-db",
+		`SELECT '08:00:2b:01:02:03'::macaddr AS mac, '08:00:2b:01:02:03:04:05'::macaddr8 AS mac8, `+
+			`'<root>hi</root>'::xml AS x, '12:34:56.789'::time AS t, '1 day 2 hours'::interval AS iv, `+
+			`B'10101'::bit(5) AS b, B'101'::varbit AS vb, to_tsvector('english', 'fat cats') AS tsv, `+
+			`'(0,1)'::tid AS tid, '192.168.1.1/24'::inet AS ip, '192.168.1.0/24'::cidr AS net, `+
+			`decode('0001ff','hex') AS raw, `+
+			`ARRAY['08:00:2b:01:02:03'::macaddr] AS macs, ARRAY['<a/>'::xml] AS xmls, `+
+			`ROW('08:00:2b:01:02:03'::macaddr, '<x/>'::xml) AS rec`,
+		`[["08:00:2b:01:02:03","08:00:2b:01:02:03:04:05","\u003croot\u003ehi\u003c/root\u003e",`+
+			`"12:34:56.789","1 day 02:00:00","10101","101","'cat':2 'fat':1","(0,1)","192.168.1.1/24","192.168.1.0/24","AAH/",`+
+			`["08:00:2b:01:02:03"],["\u003ca/\u003e"],["08:00:2b:01:02:03","\u003cx/\u003e"]]]`,
+		`[{"values":["08:00:2b:01:02:03","08:00:2b:01:02:03:04:05","\u003croot\u003ehi\u003c/root\u003e",`+
+			`"12:34:56.789","1 day 02:00:00","10101","101","'cat':2 'fat':1","(0,1)","192.168.1.1/24","192.168.1.0/24","AAH/",`+
+			`"[\"08:00:2b:01:02:03\"]","[\"\u003ca/\u003e\"]","[\"08:00:2b:01:02:03\",\"\u003cx/\u003e\"]"]}]`)
 }
 
 // assertQueryAcrossSurfaces runs sql against the seeded database id through

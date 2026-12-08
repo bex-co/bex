@@ -18,6 +18,7 @@ package postgres
 
 import (
 	"context"
+	"encoding"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -542,6 +543,10 @@ func queryCellString(value any) any {
 		return base64.StdEncoding.EncodeToString(v)
 	case time.Time:
 		return v.Format(time.RFC3339Nano)
+	case encoding.TextMarshaler:
+		if text, err := v.MarshalText(); err == nil {
+			return string(text)
+		}
 	}
 	// Arrays and json/jsonb text become compact JSON, unescaped because the
 	// cell is displayed rather than embedded in HTML. A JSON null is therefore

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -45,10 +46,14 @@ func TestInsightStatementsCarryTheirTag(t *testing.T) {
 	}
 	for name, sql := range map[string]string{
 		"processes": sqlProcesses, "top queries": sqlTopQueries, "database size": sqlDatabaseSize,
-		"table sizes": sqlTableSizes, "index sizes": sqlIndexSizes, "table scans": sqlTableScans, "parameter overrides": sqlParameterOverrides,
+		"table sizes": sqlTableSizes, "index sizes": sqlIndexSizes, "table scans": sqlTableScans,
+		"parameter overrides": sqlParameterOverrides, "installed extensions": installedExtensionsSQL,
 	} {
 		if !strings.HasPrefix(strings.TrimLeft(sql, " \t\n"), "SELECT ") {
 			t.Errorf("%s statement does not lead with SELECT, so tagInsight would mangle it", name)
+		}
+		if !slices.Contains(insightStatements, sql) {
+			t.Errorf("%s statement is missing from insightStatements (historical pg_stat_statements filter)", name)
 		}
 	}
 	for name, sql := range map[string]string{"processes": sqlProcesses, "top queries": sqlTopQueries} {
@@ -529,24 +534,139 @@ func TestTableScansIntegration(t *testing.T) {
 	t.Log("scan_test not in pg_stat_user_tables (ok if stats haven't flushed yet)")
 }
 
-// TestParameterOverridesIntegration exercises pg_settings on a real DB.
+// TestParameterOverridesIntegration exercises pg_settings on a real DB across
+// service, REST, GraphQL, and MCP.
 func TestParameterOverridesIntegration(t *testing.T) {
 	uri := testDBURI(t)
+	ctx := context.Background()
 	svc, _ := newService()
 	seedDatabaseAt(t, svc, "pov-live", uri)
 
-	out, err := svc.ParameterOverrides(context.Background(), "pov-live")
+	out, err := svc.ParameterOverrides(ctx, "pov-live")
 	if err != nil {
 		t.Fatalf("ParameterOverrides => %v", err)
 	}
 	t.Logf("ParameterOverrides returned %d rows", len(out))
-	// w4/185: the probe's own session rails must not read back as the
-	// database's settings — a declared statement_timeout looked unapplied
-	// because the probe reported its own 10000 ms from source "client".
+	// w4/185 + w36/m841 (t003): neither startup rails (source "client") nor the
+	// BEGIN READ ONLY probe transaction (transaction_read_only, source "session")
+	// may read back as the database's configuration.
+	sawServerOverride := false
 	for _, row := range out {
+		if row.Source == "session" || row.Name == "transaction_read_only" {
+			t.Errorf("ParameterOverrides leaked probe transaction setting %+v", row)
+		}
 		if row.Source == "client" && (row.Name == "statement_timeout" || row.Name == "default_transaction_read_only") {
 			t.Errorf("ParameterOverrides published the probe session's own %s=%s (source client)", row.Name, row.Setting)
 		}
+		if row.Source == "configuration file" || row.Source == "command line" {
+			sawServerOverride = true
+		}
+	}
+	if !sawServerOverride {
+		t.Errorf("ParameterOverrides returned no configuration file / command line overrides: %+v", out)
+	}
+
+	// Verify REST, GraphQL, and MCP all agree and omit transaction_read_only.
+	rec := serveREST(svc, "GET", "/v1/postgres/pov-live/parameter-overrides", "")
+	if rec.Code != 200 {
+		t.Fatalf("REST GET /parameter-overrides = %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"transaction_read_only"`) {
+		t.Errorf("REST /parameter-overrides leaked transaction_read_only: %s", rec.Body.String())
+	}
+
+	gql := graphql.Do(graphql.Params{
+		Schema:        graphQLSchema(t, svc),
+		Context:       ctx,
+		RequestString: `{ databaseParameterOverrides(id:"pov-live") { name setting source } }`,
+	})
+	if len(gql.Errors) > 0 {
+		t.Fatalf("GraphQL databaseParameterOverrides: %v", gql.Errors)
+	}
+	for _, item := range gql.Data.(map[string]any)["databaseParameterOverrides"].([]any) {
+		row := item.(map[string]any)
+		if row["source"] == "session" || row["name"] == "transaction_read_only" {
+			t.Errorf("GraphQL databaseParameterOverrides leaked %v", row)
+		}
+	}
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	mcpRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_postgres_parameter_overrides",
+		Arguments: map[string]any{"postgresId": "pov-live"},
+	})
+	if err != nil || mcpRes.IsError {
+		t.Fatalf("MCP list_postgres_parameter_overrides: err=%v res=%+v", err, mcpRes)
+	}
+	if text := mcpRes.Content[0].(*mcp.TextContent).Text; strings.Contains(text, `"transaction_read_only"`) {
+		t.Errorf("MCP list_postgres_parameter_overrides leaked transaction_read_only: %s", text)
+	}
+
+	// Verify ALTER DATABASE ... SET (source "database") is still reported while
+	// probe transaction_read_only (source "session") stays filtered out.
+	admin, err := pgx.Connect(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	const tmpDB = "pov_override_test"
+	if _, err := admin.Exec(ctx, `DROP DATABASE IF EXISTS `+tmpDB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, `CREATE DATABASE `+tmpDB); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c, err := pgx.Connect(context.Background(), uri)
+		if err != nil {
+			return
+		}
+		defer c.Close(context.Background())
+		_, _ = c.Exec(context.Background(), `DROP DATABASE IF EXISTS `+tmpDB+` WITH (FORCE)`)
+	})
+	if _, err := admin.Exec(ctx, `ALTER DATABASE `+tmpDB+` SET work_mem = '12MB'`); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.Path = "/" + tmpDB
+	seedDatabaseAt(t, svc, "pov-db-override", parsed.String())
+	dbOut, err := svc.ParameterOverrides(ctx, "pov-db-override")
+	if err != nil {
+		t.Fatalf("ParameterOverrides(ALTER DATABASE) => %v", err)
+	}
+	foundWorkMem := false
+	for _, row := range dbOut {
+		if row.Source == "session" || row.Name == "transaction_read_only" {
+			t.Errorf("ALTER DATABASE run leaked session setting %+v", row)
+		}
+		if row.Name == "work_mem" && row.Source == "database" && row.Setting == "12288" {
+			foundWorkMem = true
+		}
+	}
+	if !foundWorkMem {
+		t.Errorf("ALTER DATABASE work_mem=12MB (source database) missing from %+v", dbOut)
+	}
+
+	// Verify tagged DatabaseExtensions SQL runs cleanly on real Postgres.
+	exts, err := svc.DatabaseExtensions(ctx, "pov-live")
+	if err != nil {
+		t.Fatalf("DatabaseExtensions(real DB) => %v", err)
+	}
+	if !slices.ContainsFunc(exts, func(e DatabaseExtensionView) bool { return e.Name == "plpgsql" }) {
+		t.Errorf("DatabaseExtensions(real DB) missing plpgsql: %+v", exts)
 	}
 }
 
