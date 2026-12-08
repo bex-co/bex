@@ -10,44 +10,57 @@ export const UNTIL_DISMISSED = {
 } as const;
 
 /**
- * Render's toast after a change to a service or build source whose choice may
- * start a deploy or build: a link or unlink (`Epe`, `Ope`, w4/777) and an
- * Environment save (`Rce`, w4/793), in its `index` chunk. `title` says what
+ * What a change starts, as its toast names it: a deploy or a build of the
+ * service or build source changed (Render's `bt`), or a deploy of each
+ * service an environment group is linked to (`Lt`, w4/801).
+ */
+export type ChangeTriggers = DeployChoice["triggers"] | "linkedDeploys";
+
+const TRIGGERING = {
+  deploy: "envGroups.triggeringDeploy",
+  build: "envGroups.triggeringBuild",
+  linkedDeploys: "envGroups.triggeringLinkedDeploys",
+} as const;
+
+const NOT_TRIGGERED = {
+  deploy: "envGroups.deployNotTriggered",
+  build: "envGroups.buildNotTriggered",
+  linkedDeploys: "envGroups.linkedDeploysNotTriggered",
+} as const;
+
+/**
+ * Render's toast after a change whose choice may start a deploy or build: a
+ * link or unlink (`Epe`, `Ope`, w4/777) and a service's or build source's
+ * Environment save (`Rce`, w4/793), in its `index` chunk, and an environment
+ * group's save (`Lt` in `VariablesActionButtons`, w4/801). `title` says what
  * changed ("Linked shared to this web service.", "Updated environment
- * variables for this web service.").
+ * variables for this environment group.").
  *
  * - `refusal` set: the change stood but bex-api refused the deploy or build
  *   the choice asked for ("" when it gave no reason). Render warns, until
  *   dismissed, "We weren't able to trigger a <deploy|build>. <reason>",
- *   "deploy" when the choice's label names neither.
+ *   "deploy" when the choice's label names neither, or for a group "We
+ *   weren't able to trigger one or more deploys. <reason>".
  * - Otherwise Render's success toast, with "Triggering a <deploy|build>."
- *   when `triggers` names what the change started.
+ *   (a group's "Triggering a deploy for each linked resource.") when
+ *   `triggers` names what the change started.
  */
 export function toastChange(
   t: Translate,
   title: string,
-  triggers: DeployChoice["triggers"],
+  triggers: ChangeTriggers,
   refusal: string | null,
 ) {
   if (refusal != null) {
     toast.warning(title, {
-      description: t(
-        triggers === "build"
-          ? "envGroups.buildNotTriggered"
-          : "envGroups.deployNotTriggered",
-        { reason: refusalSentence(refusal) },
-      ).trim(),
+      description: t(NOT_TRIGGERED[triggers ?? "deploy"], {
+        reason: refusalSentence(refusal),
+      }).trim(),
       ...UNTIL_DISMISSED,
     });
     return;
   }
   toast.success(title, {
-    description: triggers
-      ? t(
-          triggers === "build"
-            ? "envGroups.triggeringBuild"
-            : "envGroups.triggeringDeploy",
-        )
-      : undefined,
+    description: triggers ? t(TRIGGERING[triggers]) : undefined,
   });
 }

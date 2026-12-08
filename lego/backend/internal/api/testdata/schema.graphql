@@ -1712,6 +1712,7 @@ type EnvGroupEnvironmentPatchResult {
   pendingServiceIds: [String]
   revision: String
   rolledOut: Boolean
+  rolloutError: String
   secretFileNames: [String]
 }
 

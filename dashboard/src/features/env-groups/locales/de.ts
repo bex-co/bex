@@ -593,6 +593,11 @@ const deEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.triggeringLinkedDeploys": {
+    message: "Für jede verknüpfte Ressource wird ein Deploy gestartet.",
+    description:
+      "Second line of an environment group's save toast when the choice deploys and a deploy started, Render's (w4/801)",
+  },
   "envGroups.linkRefused": {
     message:
       "{name} konnte nicht mit {service} verknüpft werden. Lade die Seite neu und versuch es noch einmal.",
@@ -614,6 +619,12 @@ const deEnvGroups: Record<string, TranslationEntry> = {
     message: "Ein Build konnte nicht gestartet werden. {reason}",
     description:
       "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.linkedDeploysNotTriggered": {
+    message:
+      "Ein oder mehrere Deploys konnten nicht gestartet werden. {reason}",
+    description:
+      "Second line of an environment group's save warning when the save stood but a linked service's deploy was refused, Render's; {reason} is bex-api's (w4/801)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} gespeichert",

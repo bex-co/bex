@@ -593,6 +593,11 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.triggeringLinkedDeploys": {
+    message: "Запускаем развертывание для каждого привязанного ресурса.",
+    description:
+      "Second line of an environment group's save toast when the choice deploys and a deploy started, Render's (w4/801)",
+  },
   "envGroups.linkRefused": {
     message:
       "Не удалось привязать {name} к {service}. Обновите страницу и попробуйте ещё раз.",
@@ -614,6 +619,11 @@ const ruEnvGroups: Record<string, TranslationEntry> = {
     message: "Не удалось запустить сборку. {reason}",
     description:
       "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.linkedDeploysNotTriggered": {
+    message: "Не удалось запустить одно или несколько развертываний. {reason}",
+    description:
+      "Second line of an environment group's save warning when the save stood but a linked service's deploy was refused, Render's; {reason} is bex-api's (w4/801)",
   },
   "envGroups.varSaveSuccess": {
     message: "Сохранено: {key}",

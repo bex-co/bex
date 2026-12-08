@@ -6678,16 +6678,6 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
   },
-  "services.environmentSaveOnlySuccess": {
-    message:
-      "Environment saved without a deploy. Use a standard deploy to apply any pending changes.",
-    description:
-      "Save-only success feedback while the operator checks saved/runtime differences; does not assert that a no-op or revert has pending changes",
-  },
-  "services.environmentSaveDeploySuccess": {
-    message: "Environment saved and deployment started",
-    description: "Toast after save-and-deploy succeeds",
-  },
   "services.envVarsUpdatedService": {
     message: "Updated environment variables for this service.",
     description:
@@ -6722,6 +6712,11 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Updated environment variables for this build source.",
     description:
       "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedEnvGroup": {
+    message: "Updated environment variables for this environment group.",
+    description:
+      "Toast after an environment group's save that changed its variables, Render's; a second line says what the save started or why it could not (w4/801)",
   },
   "services.secretFilesUpdatedService": {
     message: "Updated secret files for this service.",
@@ -6758,6 +6753,11 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
   },
+  "services.secretFilesUpdatedEnvGroup": {
+    message: "Updated secret files for this environment group.",
+    description:
+      "Toast after an environment group's save that changed only its secret files, Render's; a second line says what the save started or why it could not (w4/801)",
+  },
   "services.environmentSavedRefreshFailed": {
     message:
       "Environment saved, but this page couldn't refresh. Reload to check the latest values and deployment status.",
@@ -6773,19 +6773,6 @@ const enServices: Record<string, TranslationEntry> = {
       "This environment group may have changed since your draft began, so the draft wasn't saved. Copy anything you need, discard the draft, and edit again to start from the latest version.",
     description:
       "Refusal when a group draft's base revision is no longer current (ENV_GROUP_REVISION_CONFLICT) or predates revision tracking (w4/m161)",
-  },
-  "services.environmentSavedDeployFailedTitle": {
-    message: "Configuration saved; rollout incomplete",
-    description: "Partial rebuild failure heading",
-  },
-  "services.environmentSavedDeployFailedBody": {
-    message:
-      "Your environment changes are stored. Retry only the incomplete rollout when you're ready.",
-    description: "Partial rebuild failure recovery explanation",
-  },
-  "services.environmentRetryDeploy": {
-    message: "Retry rollout",
-    description: "Retry only the failed deploy phase",
   },
   "services.environmentDiscardTitle": {
     message: "Discard environment changes?",

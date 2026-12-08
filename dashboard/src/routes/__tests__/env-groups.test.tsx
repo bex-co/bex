@@ -56,7 +56,6 @@ const unlinkGroup = vi.fn();
 const moveGroup = vi.fn();
 const cloneGroup = vi.fn();
 const savePatch = vi.fn();
-const retryRollout = vi.fn();
 const setCurrentWorkspaceId = vi.fn();
 
 const scopeState = {
@@ -117,7 +116,6 @@ vi.mock(
       useRevealEnvGroupSecretFile: () => vi.fn(async () => "revealed"),
       useEnvGroupEnvironmentPatch: () => ({
         save: savePatch,
-        retryRollout,
         saving: false,
       }),
     };
@@ -245,7 +243,6 @@ beforeEach(() => {
     moveGroup,
     cloneGroup,
     savePatch,
-    retryRollout,
   ]) {
     mutation
       .mockReset()

@@ -80,7 +80,6 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
 import {
   hasGraphQLErrorCode,
-  mutationErrorMessage,
   type RefusalKind,
 } from "@/common/lib/graphql-error";
 import { useReauthDraft } from "@/common/hooks/use-reauth-draft";
@@ -177,7 +176,6 @@ import {
   startedLocation,
   targetKind,
   type DeployChoiceStarted,
-  type DeployChoiceTarget,
   type EnvironmentSaveChoice,
   type SaveChoiceTarget,
   type TargetKind,
@@ -193,12 +191,13 @@ import type { en } from "@/i18n";
 type SaveChoice = EnvironmentSaveChoice;
 
 // Render's save toast names what it updated and the kind it updated it for
-// (`Rce` in its `index` chunk, `j` in `evcommon`, w4/793). Render saves each
-// card on its own; bex saves both at once, so a save that changed any
-// variable says variables.
+// (`Rce` in its `index` chunk, `j` in `evcommon`, w4/793; an environment
+// group's `Lt` in `VariablesActionButtons`, w4/801). Render saves each card on
+// its own; bex saves both at once, so a save that changed any variable says
+// variables.
 const UPDATED_TITLE: Record<
   "envVars" | "secretFiles",
-  Record<TargetKind, keyof typeof en>
+  Record<TargetKind | "envGroup", keyof typeof en>
 > = {
   envVars: {
     web: "services.envVarsUpdatedWebService",
@@ -208,6 +207,7 @@ const UPDATED_TITLE: Record<
     static: "services.envVarsUpdatedStaticSite",
     unknown: "services.envVarsUpdatedService",
     buildSource: "services.envVarsUpdatedBuildSource",
+    envGroup: "services.envVarsUpdatedEnvGroup",
   },
   secretFiles: {
     web: "services.secretFilesUpdatedWebService",
@@ -217,18 +217,24 @@ const UPDATED_TITLE: Record<
     static: "services.secretFilesUpdatedStaticSite",
     unknown: "services.secretFilesUpdatedService",
     buildSource: "services.secretFilesUpdatedBuildSource",
+    envGroup: "services.secretFilesUpdatedEnvGroup",
   },
 };
 
 function updatedTitle(
   patch: EnvironmentPatchInput,
-  target: DeployChoiceTarget | undefined,
+  target: SaveChoiceTarget | undefined,
 ) {
   const what =
     patch.envVars.length === 0 && patch.secretFiles.length > 0
       ? "secretFiles"
       : "envVars";
-  return UPDATED_TITLE[what][target ? targetKind(target) : "unknown"];
+  const kind = !target
+    ? "unknown"
+    : target.kind === "envGroup"
+      ? "envGroup"
+      : targetKind(target);
+  return UPDATED_TITLE[what][kind];
 }
 
 // Spelled out rather than assembled from the kind, so every key is greppable
@@ -437,7 +443,7 @@ export interface EnvironmentEditorProps {
     /** A service's or build source's: the deploy or build it asked for started. */
     rolledOut?: boolean | null;
     rolloutFailed?: boolean;
-    /** Why bex-api did not start it, when it gave a reason (w4/793). */
+    /** Why bex-api did not start it, when it gave a reason (w4/793, w4/801). */
     rolloutError?: string | null;
     refreshFailed?: boolean;
     /**
@@ -446,12 +452,6 @@ export interface EnvironmentEditorProps {
      */
     started?: DeployChoiceStarted;
   }>;
-  /**
-   * An environment group's: a save whose deploys did not all start offers to
-   * start them again. Render offers none after a service's or build source's
-   * save, only its warning (w4/793).
-   */
-  retryRollout?: (choice: Exclude<SaveChoice, "only">) => Promise<boolean>;
   saving: boolean;
   /** Override section copy when the editor is hosted outside a service (w4/067). */
   copy?: EnvironmentEditorCopy;
@@ -513,7 +513,7 @@ export interface EnvironmentEditorProps {
 /**
  * The staged, masked environment editor shared by services and environment
  * groups. Resource-specific hooks stay in thin wrappers; draft validation,
- * sparse patches, import/export, navigation blocking, and rollout recovery are
+ * sparse patches, import/export, navigation blocking, and the save's toast are
  * intentionally one UI contract.
  */
 export function EnvironmentEditor({
@@ -528,7 +528,6 @@ export function EnvironmentEditor({
   revealFile,
   revision,
   save,
-  retryRollout,
   saving,
   copy,
   headingLevel = "h2",
@@ -625,10 +624,6 @@ export function EnvironmentEditor({
   const [importOpen, setImportOpen] = useState(false);
   const [contentRowID, setContentRowID] = useState<string | null>(null);
   const [saveError, setSaveError] = useState(false);
-  const [pendingChoice, setPendingChoice] = useState<Exclude<
-    SaveChoice,
-    "only"
-  > | null>(null);
   // Render's save choices for what is saved, and the one the main button
   // runs: the default until the owner picks another from the menu, which runs
   // it at once and stays on the button, as Render's does (w1/m700).
@@ -1147,58 +1142,30 @@ export function EnvironmentEditor({
         ? startedLocation(saveTarget, resourceId, mode, result.started)
         : null;
     if (to) openAfterSave.current = () => open(to);
-    // The save committed even if a follow-up read or deploy failed. Retrying
-    // that follow-up must not reapply the accepted secret patch.
+    // The save committed even if a follow-up read or deploy failed.
     setEditor(endEdit);
     reveals.clear();
     if (result.refreshFailed) {
       toast.warning(t("services.environmentSavedRefreshFailed"));
     }
-    const rolloutFailed =
+    // Render's toast (`Rce`, a group's `Lt`): what was updated for this
+    // kind, then what the choice started, or a warning kept until dismissed
+    // when bex-api refused it. Render offers no retry (w4/793, w4/801).
+    const title = t(updatedTitle(patch, saveTarget));
+    const group = saveTarget?.kind === "envGroup";
+    const triggers =
+      choices.find((option) => option.id === mode)?.triggers ?? null;
+    const named = group && triggers ? "linkedDeploys" : triggers;
+    const started = group
+      ? Boolean(result.affectedServiceIds?.length)
+      : result.rolledOut;
+    if (
       choice !== "only" &&
-      Boolean(result.rolloutFailed || result.failedServiceIds?.length);
-    if (saveTarget?.kind !== "envGroup") {
-      // Render's toast (`Rce`): what was updated for this kind, then what
-      // the choice started, or a warning kept until dismissed when bex-api
-      // refused it. Render offers no retry (w4/793).
-      const title = t(updatedTitle(patch, saveTarget));
-      const triggers =
-        choices.find((option) => option.id === mode)?.triggers ?? null;
-      if (rolloutFailed) {
-        toastChange(t, title, triggers, result.rolloutError ?? "");
-      } else if (!result.refreshFailed) {
-        toastChange(t, title, result.rolledOut ? triggers : null, null);
-      }
-      return;
-    }
-    if (rolloutFailed && retryRollout) {
-      setPendingChoice(choice);
-      return;
-    }
-    // An environment group's save keeps bex's own words and its retry until
-    // w4/801 gives it Render's.
-    if (choice !== "rebuild" && !result.refreshFailed) {
-      const deployed =
-        choice === "deploy" && Boolean(result.affectedServiceIds?.length);
-      toast.success(
-        deployed
-          ? t("services.environmentSaveDeploySuccess")
-          : t("services.environmentSaveOnlySuccess"),
-      );
-    }
-    setPendingChoice(null);
-  }
-
-  async function retryDeploy() {
-    if (!pendingChoice || createDenied || !retryRollout) return;
-    // retryRollout may reject (e.g. a dropped connection); say so and keep
-    // the retry button in place.
-    try {
-      if (await retryRollout(pendingChoice)) {
-        setPendingChoice(null);
-      }
-    } catch (err) {
-      toast.error(mutationErrorMessage(err, t("services.triggerDeployError")));
+      (result.rolloutFailed || result.failedServiceIds?.length)
+    ) {
+      toastChange(t, title, named, result.rolloutError ?? "");
+    } else if (!result.refreshFailed) {
+      toastChange(t, title, started ? named : null, null);
     }
   }
 
@@ -1219,27 +1186,6 @@ export function EnvironmentEditor({
 
   return (
     <div className="space-y-6">
-      {pendingChoice ? (
-        <Alert>
-          <RotateCw />
-          <AlertTitle>
-            {t("services.environmentSavedDeployFailedTitle")}
-          </AlertTitle>
-          <AlertDescription>
-            <p>{t("services.environmentSavedDeployFailedBody")}</p>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={saving || createDenied}
-              onClick={() => void retryDeploy()}
-            >
-              {saving ? <Loader2 className="animate-spin" /> : <RotateCw />}
-              {t("services.environmentRetryDeploy")}
-            </Button>
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
       {restoredDraft && draft ? (
         <Alert>
           <Undo2 />

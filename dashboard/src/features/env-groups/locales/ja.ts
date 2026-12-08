@@ -578,6 +578,11 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.triggeringLinkedDeploys": {
+    message: "リンクされた各リソースのデプロイを開始しています。",
+    description:
+      "Second line of an environment group's save toast when the choice deploys and a deploy started, Render's (w4/801)",
+  },
   "envGroups.linkRefused": {
     message:
       "{name} を {service} にリンクできませんでした。ページを更新してもう一度お試しください。",
@@ -599,6 +604,11 @@ const jaEnvGroups: Record<string, TranslationEntry> = {
     message: "ビルドを開始できませんでした。{reason}",
     description:
       "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.linkedDeploysNotTriggered": {
+    message: "一部のデプロイを開始できませんでした。{reason}",
+    description:
+      "Second line of an environment group's save warning when the save stood but a linked service's deploy was refused, Render's; {reason} is bex-api's (w4/801)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} を保存しました",

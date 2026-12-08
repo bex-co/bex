@@ -1,7 +1,7 @@
 import { trackOwnDelete } from "@/common/lib/own-delete";
 import { placementErrorMessage } from "@/features/environments/lib/placement";
 import { nonNull } from "@/common/lib/non-null";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
 import { toast } from "sonner";
 import {
@@ -557,17 +557,14 @@ export function useEnvGroupMutations(
 export type EnvGroupSaveMode = "save_only" | "deploy" | "rebuild";
 
 /**
- * The group's staged-contents write. Three revisions stay distinct (w4/m161):
+ * The group's staged-contents write. Two revisions stay distinct (w4/m161):
  * the latest *read* one lives on the polled EnvGroup and seeds future drafts;
- * the *base* one belongs to the open draft and is passed in here by the editor;
- * the *committed* one is what this hook's own last accepted write produced, and
- * only a rollout-only retry — an empty patch — reuses it. No poll or refetch
- * ever substitutes for the base: that substitution let an old draft overwrite
- * another editor's newer save.
+ * the *base* one belongs to the open draft and is passed in here by the
+ * editor. No poll or refetch ever substitutes for the base: that substitution
+ * let an old draft overwrite another editor's newer save.
  */
 export function useEnvGroupEnvironmentPatch(groupId: string, refetch: Refetch) {
   const [mutate, { loading }] = useMutation(PatchEnvGroupEnvironmentDocument);
-  const committedRevision = useRef<string | null>(null);
 
   const save = useCallback(
     async (
@@ -591,13 +588,14 @@ export function useEnvGroupEnvironmentPatch(groupId: string, refetch: Refetch) {
       if (!saved?.revision) {
         throw new Error("environment group patch returned no revision");
       }
-      committedRevision.current = saved.revision;
       await bestEffortRefetch(refetch);
       const failedServiceIds = (saved.failedServiceIds ?? []).filter(nonNull);
       let affectedServiceIds = (saved.affectedServiceIds ?? []).filter(nonNull);
       // The editor reads affected as "services a deploy started for", but the
-      // API's set also names Auto-Deploy-off services the fan-out skipped (w4/224).
-      if (saveMode === "deploy") {
+      // API's set also names the services a deploy or a rebuild leaves for
+      // their next deploy: Auto-Deploy off, suspended, a build source
+      // (w4/224, w4/m740).
+      if (saveMode !== "save_only") {
         const notStarted = new Set([
           ...(saved.pendingServiceIds ?? []).filter(nonNull),
           ...failedServiceIds,
@@ -612,19 +610,7 @@ export function useEnvGroupEnvironmentPatch(groupId: string, refetch: Refetch) {
     [groupId, mutate, refetch],
   );
 
-  const retryRollout = useCallback(
-    async (saveMode: Exclude<EnvGroupSaveMode, "save_only">) => {
-      const result = await save(
-        { envVars: [], secretFiles: [] },
-        saveMode,
-        committedRevision.current ?? undefined,
-      );
-      return result.failedServiceIds.length === 0;
-    },
-    [save],
-  );
-
-  return { save, retryRollout, saving: loading };
+  return { save, saving: loading };
 }
 
 export function useRevealEnvGroupVar(groupId: string) {

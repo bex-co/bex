@@ -572,6 +572,11 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.triggeringLinkedDeploys": {
+    message: "연결된 각 리소스의 배포를 시작합니다.",
+    description:
+      "Second line of an environment group's save toast when the choice deploys and a deploy started, Render's (w4/801)",
+  },
   "envGroups.linkRefused": {
     message:
       "{name}을(를) {service}에 연결하지 못했습니다. 새로고침 후 다시 시도해 보세요.",
@@ -593,6 +598,11 @@ const koEnvGroups: Record<string, TranslationEntry> = {
     message: "빌드를 시작하지 못했습니다. {reason}",
     description:
       "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.linkedDeploysNotTriggered": {
+    message: "하나 이상의 배포를 시작하지 못했습니다. {reason}",
+    description:
+      "Second line of an environment group's save warning when the save stood but a linked service's deploy was refused, Render's; {reason} is bex-api's (w4/801)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} 저장 완료",

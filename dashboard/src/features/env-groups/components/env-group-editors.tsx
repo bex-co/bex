@@ -80,7 +80,6 @@ export function EnvGroupEditors({
           baseRevision,
         )
       }
-      retryRollout={patch.retryRollout}
     />
   );
 }

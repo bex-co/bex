@@ -112,6 +112,8 @@ var envGroupPatchResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"failedServiceIds":   gqlutil.StrsField(func(r EnvironmentPatchResult) any { return r.FailedServiceIDs }),
 		"pendingServiceIds":  gqlutil.StrsField(func(r EnvironmentPatchResult) any { return r.PendingServiceIDs }),
 		"rolledOut":          gqlutil.BoolField(func(r EnvironmentPatchResult) any { return r.RolledOut }),
+		// Null when it has nothing to say, never "", as EnvGroupLinkResult's.
+		"rolloutError": gqlutil.OptionalStrField(func(r EnvironmentPatchResult) any { return r.RolloutError }),
 	},
 })
 

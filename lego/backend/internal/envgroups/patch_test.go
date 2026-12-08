@@ -18,12 +18,16 @@ package envgroups
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"reflect"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -415,6 +419,91 @@ func TestPatchEnvironmentReportsPartialRebuildForRolloutOnlyRetry(t *testing.T) 
 	})
 	if err != nil || !retry.RolledOut || !slices.Equal(calls, []string{"web", "worker"}) {
 		t.Fatalf("retry=%+v calls=%v err=%v", retry, calls, err)
+	}
+}
+
+// A group save whose deploy a linked service refused stands, and REST,
+// GraphQL and MCP answer why beside failedServiceIds, as Render's group save
+// warns "We weren't able to trigger one or more deploys. <reason>" (w4/801).
+// The reason is the first refusal with a public message: an internal failure
+// fails its service without one, as a service's own rebuild save does.
+func TestAGroupSaveAnswersWhyADeployDidNotStart(t *testing.T) {
+	const body = `{"envVars":[{"key":"MESSAGE","value":"v2"}],"saveMode":"rebuild"}`
+	surfaces := []struct {
+		name string
+		// save answers the save as a JSON object, so an omitted reason reads nil.
+		save func(t *testing.T, svc *Service, gid string) map[string]any
+	}{
+		{"REST", func(t *testing.T, svc *Service, gid string) map[string]any {
+			rec := serveREST(svc, http.MethodPatch, "/v1/env-groups/"+gid+"/contents", body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PATCH contents = %d %s", rec.Code, rec.Body)
+			}
+			var res map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+				t.Fatal(err)
+			}
+			return res
+		}},
+		{"GraphQL", func(t *testing.T, svc *Service, gid string) map[string]any {
+			res := graphql.Do(graphql.Params{
+				Schema: *envGroupSchema(t, svc), Context: testCtx(),
+				RequestString: `mutation { patchEnvGroupEnvironment(id: "` + gid + `",
+					envVars: [{key: "MESSAGE", value: "v2"}], saveMode: "rebuild") {
+					envVarKeys failedServiceIds rolledOut rolloutError } }`,
+			})
+			if len(res.Errors) > 0 {
+				t.Fatalf("mutation: %v", res.Errors)
+			}
+			return res.Data.(map[string]any)["patchEnvGroupEnvironment"].(map[string]any)
+		}},
+		{"MCP", func(t *testing.T, svc *Service, gid string) map[string]any {
+			var res map[string]any
+			callTool(t, mcpSession(t, svc), "patch_env_group_environment", map[string]any{
+				"id": gid, "envVars": []map[string]any{{"key": "MESSAGE", "value": "v2"}}, "saveMode": "rebuild",
+			}, &res)
+			return res
+		}},
+	}
+	refusal := core.NewBillingEnforcedError()
+	internal := errors.New("dial tcp: connection refused")
+	for _, tc := range []struct {
+		name         string
+		web, worker  error
+		failed       []string
+		rolledOut    bool
+		rolloutError any
+	}{
+		{"a public refusal is the reason", internal, refusal, []string{"web", "worker"}, false, refusal.Error()},
+		{"an internal failure alone gives none", internal, nil, []string{"web"}, false, nil},
+		{"every deploy started", nil, nil, nil, true, nil},
+	} {
+		for _, surface := range surfaces {
+			t.Run(tc.name+"/"+surface.name, func(t *testing.T) {
+				svc := newService(newFakeStore(), sampleApp("web"), sampleApp("worker"))
+				group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared", ServiceIDs: []string{"web", "worker"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				refusals := map[string]error{"web": tc.web, "worker": tc.worker}
+				svc.RebuildService = func(_ context.Context, id string) (string, error) { return "", refusals[id] }
+
+				got := surface.save(t, svc, group.ID)
+				var failed []string
+				ids, _ := got["failedServiceIds"].([]any)
+				for _, id := range ids {
+					failed = append(failed, id.(string))
+				}
+				slices.Sort(failed)
+				if !slices.Equal(failed, tc.failed) || got["rolledOut"] != tc.rolledOut || got["rolloutError"] != tc.rolloutError {
+					t.Fatalf("answered %v, want failedServiceIds %v, rolledOut %v and rolloutError %v",
+						got, tc.failed, tc.rolledOut, tc.rolloutError)
+				}
+				if keys, _ := got["envVarKeys"].([]any); !slices.Contains(keys, any("MESSAGE")) {
+					t.Fatalf("the save must stand: envVarKeys %v", got["envVarKeys"])
+				}
+			})
+		}
 	}
 }
 

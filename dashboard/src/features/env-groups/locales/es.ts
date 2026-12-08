@@ -589,6 +589,11 @@ const esEnvGroups: Record<string, TranslationEntry> = {
     description:
       "Second line of a link or unlink toast when the choice rebuilds, Render's (w4/m740)",
   },
+  "envGroups.triggeringLinkedDeploys": {
+    message: "Iniciando un despliegue para cada recurso vinculado.",
+    description:
+      "Second line of an environment group's save toast when the choice deploys and a deploy started, Render's (w4/801)",
+  },
   "envGroups.linkRefused": {
     message:
       "No pudimos vincular {name} a {service}. ¿Recargas e intentas de nuevo?",
@@ -610,6 +615,11 @@ const esEnvGroups: Record<string, TranslationEntry> = {
     message: "No pudimos iniciar una compilación. {reason}",
     description:
       "Second line of a link or unlink warning when the change stood but the build it asked for was refused, Render's; {reason} is bex-api's (w4/777)",
+  },
+  "envGroups.linkedDeploysNotTriggered": {
+    message: "No pudimos iniciar uno o más despliegues. {reason}",
+    description:
+      "Second line of an environment group's save warning when the save stood but a linked service's deploy was refused, Render's; {reason} is bex-api's (w4/801)",
   },
   "envGroups.varSaveSuccess": {
     message: "{key} guardada",

@@ -40,6 +40,7 @@ const revealFile = vi.fn();
 const mutate = vi.fn();
 const toastError = vi.fn();
 const toastSuccess = vi.fn();
+const toastWarning = vi.fn();
 
 vi.mock("@apollo/client/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@apollo/client/react")>()),
@@ -49,7 +50,7 @@ vi.mock("@apollo/client/react", async (importOriginal) => ({
 vi.mock("sonner", () => ({
   toast: {
     success: (...args: unknown[]) => toastSuccess(...args),
-    warning: vi.fn(),
+    warning: (...args: unknown[]) => toastWarning(...args),
     error: (...args: unknown[]) => toastError(...args),
   },
 }));
@@ -142,8 +143,14 @@ beforeEach(() => {
   mutate.mockReset();
   toastError.mockReset();
   toastSuccess.mockReset();
+  toastWarning.mockReset();
   refetch.mockReset().mockResolvedValue(null);
 });
+
+// Render's group save toast (`Lt` in `VariablesActionButtons`, w4/801).
+const UPDATED_VARS =
+  "Updated environment variables for this environment group.";
+const TRIGGERING = "Triggering a deploy for each linked resource.";
 
 // w4/771: Render's Download .env saves a group as `<group name>.env` and its
 // toast names the file.
@@ -399,15 +406,15 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
         },
       ],
     });
-  const accepted = (revision: string, failedServiceIds: string[] = []) => ({
+  const accepted = (revision: string) => ({
     data: {
       patchEnvGroupEnvironment: {
         envVarKeys: ["FOO"],
         secretFileNames: [],
         revision,
-        affectedServiceIds: failedServiceIds,
-        failedServiceIds,
-        rolledOut: failedServiceIds.length === 0,
+        affectedServiceIds: [],
+        failedServiceIds: [],
+        rolledOut: true,
       },
     },
   });
@@ -534,58 +541,6 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
     expect(toastError).toHaveBeenCalledWith(STALE_DRAFT);
   });
 
-  it("retries an incomplete rollout as an empty patch at the committed revision", async () => {
-    mutate
-      .mockResolvedValueOnce(accepted("egr1_saved", ["web"]))
-      .mockResolvedValueOnce(accepted("egr1_retried"));
-    const user = userEvent.setup();
-    renderEditors({ ...GROUP, revision: "egr1_A" });
-
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await replaceSavedValue(
-      user,
-      screen.getByRole("textbox", { name: "Value for FOO" }),
-      "rolled",
-    );
-    await chooseSave(user, "Save and deploy");
-    const retry = await screen.findByRole("button", { name: "Retry rollout" });
-
-    poll("egr1_polled"); // a later read must not become the retry's token
-    await user.click(retry);
-    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(2));
-    expect(mutate.mock.calls[1]![0].variables).toEqual({
-      id: "eg-1",
-      envVars: [],
-      secretFiles: [],
-      saveMode: "deploy",
-      expectedRevision: "egr1_saved",
-    });
-  });
-
-  it("shows an error when the rollout retry is lost on the network, and keeps the retry", async () => {
-    mutate
-      .mockResolvedValueOnce(accepted("egr1_saved", ["web"]))
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    const user = userEvent.setup();
-    renderEditors({ ...GROUP, revision: "egr1_A" });
-
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await replaceSavedValue(
-      user,
-      screen.getByRole("textbox", { name: "Value for FOO" }),
-      "rolled",
-    );
-    await chooseSave(user, "Save and deploy");
-    const retry = await screen.findByRole("button", { name: "Retry rollout" });
-    toastError.mockClear();
-
-    await user.click(retry);
-    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
-    expect(
-      screen.getByRole("button", { name: "Retry rollout" }),
-    ).toBeInTheDocument();
-  });
-
   it("closes an accepted draft even when the follow-up refresh fails", async () => {
     mutate.mockResolvedValueOnce(accepted("egr1_C"));
     refetch.mockRejectedValueOnce(new Error("network"));
@@ -683,10 +638,6 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
 // that service as affected (its copy of the group did change) and reports it in
 // pendingServiceIds; the toast must not claim a deployment started.
 describe("EnvGroupEditors deploy feedback with Auto-Deploy-off links (w4/224)", () => {
-  const DEPLOYED = "Environment saved and deployment started";
-  const NOT_DEPLOYED =
-    "Environment saved without a deploy. Use a standard deploy to apply any pending changes.";
-
   const result = (
     affected: string[] | null,
     pending: string[] | null,
@@ -725,20 +676,152 @@ describe("EnvGroupEditors deploy feedback with Auto-Deploy-off links (w4/224)", 
   it("does not announce a deployment when every linked service was skipped", async () => {
     mutate.mockResolvedValueOnce(result(["off"], ["off"]));
     await saveAndDeploy();
-    expect(toastSuccess).toHaveBeenCalledWith(NOT_DEPLOYED);
-    expect(screen.queryByRole("button", { name: "Retry rollout" })).toBeNull();
+    expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
+      description: undefined,
+    });
   });
 
   it("still announces the deployment when an Auto-Deploy-on service rolled", async () => {
     mutate.mockResolvedValueOnce(result(["on", "off"], ["off"]));
     await saveAndDeploy();
-    expect(toastSuccess).toHaveBeenCalledWith(DEPLOYED);
+    expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
+      description: TRIGGERING,
+    });
   });
 
   it("treats null result lists as no linked services", async () => {
     mutate.mockResolvedValueOnce(result(null, null, null));
     await saveAndDeploy();
-    expect(toastSuccess).toHaveBeenCalledWith(NOT_DEPLOYED);
+    expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
+      description: undefined,
+    });
+  });
+});
+
+// w4/801: Render's group save (`Lt`) toasts "Updated <environment
+// variables|secret files> for this environment group.", then "Triggering a
+// deploy for each linked resource." for either deploying choice. A save whose
+// deploy was refused leaves Edit and warns, until dismissed, "We weren't able
+// to trigger one or more deploys. <reason>". Render offers no retry.
+describe("EnvGroupEditors in Render's save toast (w4/801)", () => {
+  const NOT_TRIGGERED = "We weren't able to trigger one or more deploys.";
+  const answer = (over: Record<string, unknown> = {}) => ({
+    data: {
+      patchEnvGroupEnvironment: {
+        envVarKeys: ["FOO"],
+        secretFileNames: [],
+        revision: "egr1_next",
+        affectedServiceIds: ["web"],
+        failedServiceIds: [],
+        pendingServiceIds: [],
+        rolledOut: true,
+        rolloutError: null,
+        ...over,
+      },
+    },
+  });
+
+  async function saveChanged(choice: string) {
+    const user = userEvent.setup();
+    renderEditors({ ...GROUP, revision: "egr1_A" });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await replaceSavedValue(
+      user,
+      screen.getByRole("textbox", { name: "Value for FOO" }),
+      "changed",
+    );
+    await chooseSave(user, choice);
+    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
+  }
+
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it.each(["Save, rebuild, and deploy", "Save and deploy"])(
+    "%s says it is triggering a deploy for each linked resource",
+    async (choice) => {
+      mutate.mockResolvedValueOnce(answer());
+      await saveChanged(choice);
+      await waitFor(() =>
+        expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
+          description: TRIGGERING,
+        }),
+      );
+      expect(toastWarning).not.toHaveBeenCalled();
+    },
+  );
+
+  it("Save only names no deploy", async () => {
+    mutate.mockResolvedValueOnce(answer());
+    await saveChanged("Save only");
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
+        description: undefined,
+      }),
+    );
+  });
+
+  it("says secret files when the save changed no variable", async () => {
+    mutate.mockResolvedValueOnce(answer({ envVarKeys: [] }));
+    const user = userEvent.setup();
+    renderEditors({
+      ...GROUP,
+      revision: "egr1_A",
+      envVarKeys: [],
+      secretFileNames: ["cert.pem"],
+    });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(
+      screen.getByRole("button", { name: "Delete secret file cert.pem" }),
+    );
+    await chooseSave(user, "Save and deploy");
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Updated secret files for this environment group.",
+        { description: TRIGGERING },
+      ),
+    );
+  });
+
+  it.each(["Save, rebuild, and deploy", "Save and deploy"])(
+    "%s warns until dismissed with bex-api's reason when a deploy was refused, with no retry",
+    async (choice) => {
+      mutate.mockResolvedValueOnce(
+        answer({
+          failedServiceIds: ["web"],
+          rolledOut: false,
+          rolloutError: "a deploy is already in progress.",
+        }),
+      );
+      await saveChanged(choice);
+      await waitFor(() =>
+        expect(toastWarning).toHaveBeenCalledWith(UPDATED_VARS, {
+          description: `${NOT_TRIGGERED} A deploy is already in progress.`,
+          duration: Infinity,
+          closeButton: true,
+        }),
+      );
+      expect(toastSuccess).not.toHaveBeenCalled();
+      // The save stood: Edit is over, and nothing offers to start it again.
+      expect(await screen.findByRole("button", { name: "Edit" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+      expect(mutate).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("reads the sentence alone when bex-api gave no reason", async () => {
+    mutate.mockResolvedValueOnce(
+      answer({ failedServiceIds: ["web"], rolledOut: false }),
+    );
+    await saveChanged("Save and deploy");
+    await waitFor(() =>
+      expect(toastWarning).toHaveBeenCalledWith(UPDATED_VARS, {
+        description: NOT_TRIGGERED,
+        duration: Infinity,
+        closeButton: true,
+      }),
+    );
   });
 });
 

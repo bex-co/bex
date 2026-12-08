@@ -6501,15 +6501,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
   },
-  "services.environmentSaveOnlySuccess": {
-    message: "环境已保存，未部署。如有待生效的更改，请通过常规部署应用。",
-    description:
-      "Save-only success feedback while the operator checks saved/runtime differences; does not assert that a no-op or revert has pending changes",
-  },
-  "services.environmentSaveDeploySuccess": {
-    message: "环境已保存，部署已开始",
-    description: "Toast after save-and-deploy succeeds",
-  },
   "services.envVarsUpdatedService": {
     message: "已更新此服务的环境变量。",
     description:
@@ -6544,6 +6535,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "已更新此构建源的环境变量。",
     description:
       "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedEnvGroup": {
+    message: "已更新此环境组的环境变量。",
+    description:
+      "Toast after an environment group's save that changed its variables, Render's; a second line says what the save started or why it could not (w4/801)",
   },
   "services.secretFilesUpdatedService": {
     message: "已更新此服务的机密文件。",
@@ -6580,6 +6576,11 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
   },
+  "services.secretFilesUpdatedEnvGroup": {
+    message: "已更新此环境组的机密文件。",
+    description:
+      "Toast after an environment group's save that changed only its secret files, Render's; a second line says what the save started or why it could not (w4/801)",
+  },
   "services.environmentSavedRefreshFailed": {
     message: "环境已保存，但页面刷新失败。请重新加载以查看最新值和部署状态。",
     description:
@@ -6594,18 +6595,6 @@ const zhServices: Record<string, TranslationEntry> = {
       "此环境组在你开始编辑后可能已被更改，因此草稿未保存。请复制需要保留的内容，放弃草稿后重新编辑，以基于最新版本修改。",
     description:
       "Refusal when a group draft's base revision is no longer current (ENV_GROUP_REVISION_CONFLICT) or predates revision tracking (w4/m161)",
-  },
-  "services.environmentSavedDeployFailedTitle": {
-    message: "配置已保存，但发布未完成",
-    description: "Partial rebuild failure heading",
-  },
-  "services.environmentSavedDeployFailedBody": {
-    message: "环境更改已存储。准备好后只需重试未完成的发布。",
-    description: "Partial rebuild failure recovery explanation",
-  },
-  "services.environmentRetryDeploy": {
-    message: "重试发布",
-    description: "Retry only the failed deploy phase",
   },
   "services.environmentDiscardTitle": {
     message: "放弃环境更改？",

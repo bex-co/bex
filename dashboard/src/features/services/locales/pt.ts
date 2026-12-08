@@ -6777,16 +6777,6 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
   },
-  "services.environmentSaveOnlySuccess": {
-    message:
-      "Ambiente salvo sem deploy. Use um deploy padrão para aplicar as alterações pendentes.",
-    description:
-      "Save-only success feedback while the operator checks saved/runtime differences; does not assert that a no-op or revert has pending changes",
-  },
-  "services.environmentSaveDeploySuccess": {
-    message: "Ambiente salvo e deploy iniciado",
-    description: "Toast after save-and-deploy succeeds",
-  },
   "services.envVarsUpdatedService": {
     message: "As variáveis de ambiente deste serviço foram atualizadas.",
     description:
@@ -6824,6 +6814,12 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
   },
+  "services.envVarsUpdatedEnvGroup": {
+    message:
+      "As variáveis de ambiente deste grupo de ambiente foram atualizadas.",
+    description:
+      "Toast after an environment group's save that changed its variables, Render's; a second line says what the save started or why it could not (w4/801)",
+  },
   "services.secretFilesUpdatedService": {
     message: "Os arquivos secretos deste serviço foram atualizados.",
     description:
@@ -6859,6 +6855,11 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
   },
+  "services.secretFilesUpdatedEnvGroup": {
+    message: "Os arquivos secretos deste grupo de ambiente foram atualizados.",
+    description:
+      "Toast after an environment group's save that changed only its secret files, Render's; a second line says what the save started or why it could not (w4/801)",
+  },
   "services.environmentSavedRefreshFailed": {
     message:
       "Ambiente salvo, mas esta página não conseguiu atualizar. Recarregue para conferir os valores mais recentes e o status do deploy.",
@@ -6874,19 +6875,6 @@ const ptServices: Record<string, TranslationEntry> = {
       "Este grupo de ambiente pode ter mudado desde que seu rascunho começou, então o rascunho não foi salvo. Copie o que precisar, descarte o rascunho e edite novamente para partir da versão mais recente.",
     description:
       "Refusal when a group draft's base revision is no longer current (ENV_GROUP_REVISION_CONFLICT) or predates revision tracking (w4/m161)",
-  },
-  "services.environmentSavedDeployFailedTitle": {
-    message: "Configuração salva; implantação incompleta",
-    description: "Partial rebuild failure heading",
-  },
-  "services.environmentSavedDeployFailedBody": {
-    message:
-      "Suas alterações de ambiente foram armazenadas. Tente novamente somente a implantação incompleta quando estiver pronto.",
-    description: "Partial rebuild failure recovery explanation",
-  },
-  "services.environmentRetryDeploy": {
-    message: "Tentar implantação novamente",
-    description: "Retry only the failed deploy phase",
   },
   "services.environmentDiscardTitle": {
     message: "Descartar alterações de ambiente?",

@@ -2063,6 +2063,7 @@ export type EnvGroupEnvironmentPatchResult = {
   pendingServiceIds: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   revision: Maybe<Scalars['String']['output']>;
   rolledOut: Maybe<Scalars['Boolean']['output']>;
+  rolloutError: Maybe<Scalars['String']['output']>;
   secretFileNames: Maybe<Array<Maybe<Scalars['String']['output']>>>;
 };
 

@@ -6788,16 +6788,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
   },
-  "services.environmentSaveOnlySuccess": {
-    message:
-      "Окружение сохранено без деплоя. Чтобы применить ожидающие изменения, запустите стандартный деплой.",
-    description:
-      "Save-only success feedback while the operator checks saved/runtime differences; does not assert that a no-op or revert has pending changes",
-  },
-  "services.environmentSaveDeploySuccess": {
-    message: "Окружение сохранено, деплой запущен",
-    description: "Toast after save-and-deploy succeeds",
-  },
   "services.envVarsUpdatedService": {
     message: "Переменные окружения этого сервиса обновлены.",
     description:
@@ -6832,6 +6822,11 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Переменные окружения этого источника сборки обновлены.",
     description:
       "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedEnvGroup": {
+    message: "Переменные окружения этой группы окружения обновлены.",
+    description:
+      "Toast after an environment group's save that changed its variables, Render's; a second line says what the save started or why it could not (w4/801)",
   },
   "services.secretFilesUpdatedService": {
     message: "Секретные файлы этого сервиса обновлены.",
@@ -6868,6 +6863,11 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
   },
+  "services.secretFilesUpdatedEnvGroup": {
+    message: "Секретные файлы этой группы окружения обновлены.",
+    description:
+      "Toast after an environment group's save that changed only its secret files, Render's; a second line says what the save started or why it could not (w4/801)",
+  },
   "services.environmentSavedRefreshFailed": {
     message:
       "Окружение сохранено, но не удалось обновить страницу. Перезагрузите её, чтобы проверить актуальные значения и статус деплоя.",
@@ -6884,19 +6884,6 @@ const ruServices: Record<string, TranslationEntry> = {
       "Эта группа окружения могла измениться с момента начала вашего черновика, поэтому черновик не сохранён. Скопируйте нужное, отмените черновик и начните правку заново с актуальной версии.",
     description:
       "Refusal when a group draft's base revision is no longer current (ENV_GROUP_REVISION_CONFLICT) or predates revision tracking (w4/m161)",
-  },
-  "services.environmentSavedDeployFailedTitle": {
-    message: "Конфигурация сохранена; выкатка не завершена",
-    description: "Partial rebuild failure heading",
-  },
-  "services.environmentSavedDeployFailedBody": {
-    message:
-      "Изменения окружения сохранены. Повторите только незавершённую выкатку, когда будете готовы.",
-    description: "Partial rebuild failure recovery explanation",
-  },
-  "services.environmentRetryDeploy": {
-    message: "Повторить выкатку",
-    description: "Retry only the failed deploy phase",
   },
   "services.environmentDiscardTitle": {
     message: "Отменить изменения окружения?",

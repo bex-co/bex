@@ -147,6 +147,7 @@ mutation PatchEnvGroupEnvironment(
     failedServiceIds
     pendingServiceIds
     rolledOut
+    rolloutError
   }
 }
 

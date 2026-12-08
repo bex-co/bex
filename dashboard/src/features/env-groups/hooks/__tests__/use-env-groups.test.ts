@@ -1022,35 +1022,27 @@ describe("useEnvGroupVarMutations", () => {
 });
 
 describe("useEnvGroupEnvironmentPatch", () => {
-  it("sends the draft's base revision and retries rollout with an empty patch", async () => {
-    const mutate = vi
-      .fn()
-      .mockResolvedValueOnce({
-        data: {
-          patchEnvGroupEnvironment: {
-            revision: "egr1_next",
-            affectedServiceIds: ["web"],
-            failedServiceIds: ["web"],
-          },
+  it("sends the draft's base revision and answers bex-api's reason", async () => {
+    const mutate = vi.fn().mockResolvedValueOnce({
+      data: {
+        patchEnvGroupEnvironment: {
+          revision: "egr1_next",
+          affectedServiceIds: ["web"],
+          failedServiceIds: ["web"],
+          rolledOut: false,
+          rolloutError: "billing is enforced for this workspace",
         },
-      })
-      .mockResolvedValueOnce({
-        data: {
-          patchEnvGroupEnvironment: {
-            revision: "egr1_retry",
-            affectedServiceIds: ["web"],
-            failedServiceIds: [],
-          },
-        },
-      });
+      },
+    });
     mockUseMutation.mockImplementation(() => [mutate, { loading: false }]);
     const refetch = vi.fn().mockResolvedValue(undefined);
     const { result } = renderHook(() =>
       useEnvGroupEnvironmentPatch("eg1", refetch),
     );
 
+    let saved: Awaited<ReturnType<typeof result.current.save>> | undefined;
     await act(async () => {
-      await result.current.save(
+      saved = await result.current.save(
         {
           envVars: [{ key: "TOKEN", generateValue: true }],
           secretFiles: [{ name: "old.pem", delete: true }],
@@ -1059,7 +1051,7 @@ describe("useEnvGroupEnvironmentPatch", () => {
         "egr1_initial",
       );
     });
-    expect(mutate).toHaveBeenNthCalledWith(1, {
+    expect(mutate).toHaveBeenCalledWith({
       variables: {
         id: "eg1",
         envVars: [{ key: "TOKEN", generateValue: true }],
@@ -1068,18 +1060,10 @@ describe("useEnvGroupEnvironmentPatch", () => {
         expectedRevision: "egr1_initial",
       },
     });
-
-    await act(async () => {
-      await expect(result.current.retryRollout("rebuild")).resolves.toBe(true);
-    });
-    expect(mutate).toHaveBeenNthCalledWith(2, {
-      variables: {
-        id: "eg1",
-        envVars: [],
-        secretFiles: [],
-        saveMode: "rebuild",
-        expectedRevision: "egr1_next",
-      },
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(saved).toMatchObject({
+      failedServiceIds: ["web"],
+      rolloutError: "billing is enforced for this workspace",
     });
   });
 
@@ -1101,71 +1085,17 @@ describe("useEnvGroupEnvironmentPatch", () => {
           undefined,
         ),
       ).rejects.toThrow("no base revision");
-      // Nor can a retry fabricate one before any write was accepted.
-      await expect(result.current.retryRollout("deploy")).rejects.toThrow(
-        "no base revision",
-      );
     });
     expect(mutate).not.toHaveBeenCalled();
     expect(refetch).not.toHaveBeenCalled();
   });
-
-  it("keeps the committed revision for retry when a save is refused", async () => {
-    const conflict = new Error("the environment group changed");
-    const mutate = vi
-      .fn()
-      .mockResolvedValueOnce({
-        data: {
-          patchEnvGroupEnvironment: {
-            revision: "egr1_committed",
-            affectedServiceIds: ["web"],
-            failedServiceIds: ["web"],
-          },
-        },
-      })
-      .mockRejectedValueOnce(conflict)
-      .mockResolvedValueOnce({
-        data: {
-          patchEnvGroupEnvironment: {
-            revision: "egr1_retried",
-            affectedServiceIds: ["web"],
-            failedServiceIds: [],
-          },
-        },
-      });
-    mockUseMutation.mockImplementation(() => [mutate, { loading: false }]);
-    const { result } = renderHook(() =>
-      useEnvGroupEnvironmentPatch("eg1", vi.fn().mockResolvedValue(undefined)),
-    );
-
-    await act(async () => {
-      await result.current.save(
-        { envVars: [{ key: "A", value: "1" }], secretFiles: [] },
-        "deploy",
-        "egr1_base",
-      );
-      await expect(
-        result.current.save(
-          { envVars: [{ key: "A", value: "2" }], secretFiles: [] },
-          "deploy",
-          "egr1_stale",
-        ),
-      ).rejects.toBe(conflict);
-      await result.current.retryRollout("deploy");
-    });
-    expect(
-      mutate.mock.calls.map(([call]) => call.variables.expectedRevision),
-    ).toEqual(["egr1_base", "egr1_stale", "egr1_committed"]);
-    expect(mutate.mock.calls[2]![0].variables).toMatchObject({
-      envVars: [],
-      secretFiles: [],
-    });
-  });
 });
 
 // w4/224: the editor reads the returned affected list as "services a deploy
-// started for"; Auto-Deploy-off services the fan-out skipped (pending) and
-// failed ones must not count, while the raw failure list stays intact.
+// started for"; services the fan-out left for their next deploy (pending:
+// Auto-Deploy off, suspended, a build source) and failed ones must not count,
+// while the raw failure list stays intact. A rebuild leaves the same services
+// pending since w4/m740, so it counts the same way (w4/801).
 describe("useEnvGroupEnvironmentPatch deployed-service set (w4/224)", () => {
   async function saveWith(
     saveMode: "deploy" | "rebuild",
@@ -1189,33 +1119,25 @@ describe("useEnvGroupEnvironmentPatch deployed-service set (w4/224)", () => {
     return out!;
   }
 
-  it.each([
-    ["all skipped", ["off"], ["off"], [], true, []],
-    ["mixed", ["on", "off"], ["off"], [], true, ["on"]],
-    ["no links", [], null, null, true, []],
-    ["null lists", null, null, null, true, []],
-    ["genuine failure", ["on", "bad"], [], ["bad"], false, []],
-  ] as const)(
-    "%s",
-    async (_name, affected, pending, failed, rolledOut, deployed) => {
-      const out = await saveWith("deploy", {
-        affectedServiceIds: affected,
-        pendingServiceIds: pending,
-        failedServiceIds: failed,
-        rolledOut,
-      });
-      expect(out.affectedServiceIds).toEqual(deployed);
-      expect(out.failedServiceIds).toEqual(failed ?? []);
-    },
-  );
-
-  it("keeps the raw affected set for an explicit rebuild", async () => {
-    const out = await saveWith("rebuild", {
-      affectedServiceIds: ["off"],
-      pendingServiceIds: null,
-      failedServiceIds: [],
-      rolledOut: true,
-    });
-    expect(out.affectedServiceIds).toEqual(["off"]);
+  describe.each(["deploy", "rebuild"] as const)("%s", (saveMode) => {
+    it.each([
+      ["all skipped", ["off"], ["off"], [], true, []],
+      ["mixed", ["on", "off"], ["off"], [], true, ["on"]],
+      ["no links", [], null, null, true, []],
+      ["null lists", null, null, null, true, []],
+      ["genuine failure", ["on", "bad"], [], ["bad"], false, []],
+    ] as const)(
+      "%s",
+      async (_name, affected, pending, failed, rolledOut, deployed) => {
+        const out = await saveWith(saveMode, {
+          affectedServiceIds: affected,
+          pendingServiceIds: pending,
+          failedServiceIds: failed,
+          rolledOut,
+        });
+        expect(out.affectedServiceIds).toEqual(deployed);
+        expect(out.failedServiceIds).toEqual(failed ?? []);
+      },
+    );
   });
 });

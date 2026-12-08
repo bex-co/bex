@@ -6766,16 +6766,6 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
   },
-  "services.environmentSaveOnlySuccess": {
-    message:
-      "Umgebung ohne Deployment gespeichert. Verwende ein reguläres Deployment, um ausstehende Änderungen anzuwenden.",
-    description:
-      "Save-only success feedback while the operator checks saved/runtime differences; does not assert that a no-op or revert has pending changes",
-  },
-  "services.environmentSaveDeploySuccess": {
-    message: "Umgebung gespeichert und Deployment gestartet",
-    description: "Toast after save-and-deploy succeeds",
-  },
   "services.envVarsUpdatedService": {
     message: "Umgebungsvariablen für diesen Service aktualisiert.",
     description:
@@ -6810,6 +6800,11 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Umgebungsvariablen für diese Build-Quelle aktualisiert.",
     description:
       "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedEnvGroup": {
+    message: "Umgebungsvariablen für diese Umgebungsgruppe aktualisiert.",
+    description:
+      "Toast after an environment group's save that changed its variables, Render's; a second line says what the save started or why it could not (w4/801)",
   },
   "services.secretFilesUpdatedService": {
     message: "Secret-Dateien für diesen Service aktualisiert.",
@@ -6846,6 +6841,11 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
   },
+  "services.secretFilesUpdatedEnvGroup": {
+    message: "Secret-Dateien für diese Umgebungsgruppe aktualisiert.",
+    description:
+      "Toast after an environment group's save that changed only its secret files, Render's; a second line says what the save started or why it could not (w4/801)",
+  },
   "services.environmentSavedRefreshFailed": {
     message:
       "Umgebung gespeichert, aber diese Seite konnte nicht aktualisiert werden. Lade sie neu, um die neuesten Werte und den Deployment-Status zu prüfen.",
@@ -6862,19 +6862,6 @@ const deServices: Record<string, TranslationEntry> = {
       "Diese Umgebungsgruppe hat sich möglicherweise geändert, seit du den Entwurf begonnen hast, daher wurde der Entwurf nicht gespeichert. Kopiere, was du brauchst, verwirf den Entwurf und bearbeite erneut, um von der neuesten Version auszugehen.",
     description:
       "Refusal when a group draft's base revision is no longer current (ENV_GROUP_REVISION_CONFLICT) or predates revision tracking (w4/m161)",
-  },
-  "services.environmentSavedDeployFailedTitle": {
-    message: "Konfiguration gespeichert; Rollout unvollständig",
-    description: "Partial rebuild failure heading",
-  },
-  "services.environmentSavedDeployFailedBody": {
-    message:
-      "Deine Umgebungsänderungen sind gespeichert. Wiederhole nur den unvollständigen Rollout, wenn du bereit bist.",
-    description: "Partial rebuild failure recovery explanation",
-  },
-  "services.environmentRetryDeploy": {
-    message: "Rollout wiederholen",
-    description: "Retry only the failed deploy phase",
   },
   "services.environmentDiscardTitle": {
     message: "Umgebungsänderungen verwerfen?",

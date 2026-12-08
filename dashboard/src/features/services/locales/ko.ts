@@ -6641,16 +6641,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Cron job Environment save choice: persist and use the new values from the next run, without a source build (w1/m700)",
   },
-  "services.environmentSaveOnlySuccess": {
-    message:
-      "배포 없이 환경을 저장했습니다. 대기 중인 변경 사항을 적용하려면 표준 배포를 사용하세요.",
-    description:
-      "Save-only success feedback while the operator checks saved/runtime differences; does not assert that a no-op or revert has pending changes",
-  },
-  "services.environmentSaveDeploySuccess": {
-    message: "환경을 저장하고 배포를 시작했습니다",
-    description: "Toast after save-and-deploy succeeds",
-  },
   "services.envVarsUpdatedService": {
     message: "이 서비스의 환경 변수를 업데이트했습니다.",
     description:
@@ -6685,6 +6675,11 @@ const koServices: Record<string, TranslationEntry> = {
     message: "이 빌드 소스의 환경 변수를 업데이트했습니다.",
     description:
       "Toast after an Environment save that changed the variables of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
+  },
+  "services.envVarsUpdatedEnvGroup": {
+    message: "이 환경 그룹의 환경 변수를 업데이트했습니다.",
+    description:
+      "Toast after an environment group's save that changed its variables, Render's; a second line says what the save started or why it could not (w4/801)",
   },
   "services.secretFilesUpdatedService": {
     message: "이 서비스의 시크릿 파일을 업데이트했습니다.",
@@ -6721,6 +6716,11 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Toast after an Environment save that changed only the secret files of a build source, Render's; a second line says what the save started or why it could not (w4/793)",
   },
+  "services.secretFilesUpdatedEnvGroup": {
+    message: "이 환경 그룹의 시크릿 파일을 업데이트했습니다.",
+    description:
+      "Toast after an environment group's save that changed only its secret files, Render's; a second line says what the save started or why it could not (w4/801)",
+  },
   "services.environmentSavedRefreshFailed": {
     message:
       "환경을 저장했지만 이 페이지를 새로 고치지 못했습니다. 페이지를 다시 불러와 최신 값과 배포 상태를 확인하세요.",
@@ -6736,19 +6736,6 @@ const koServices: Record<string, TranslationEntry> = {
       "초안을 작성한 이후 이 환경 그룹이 변경되었을 수 있어 초안을 저장하지 않았습니다. 필요한 내용을 복사하고 초안을 취소한 뒤, 다시 편집하여 최신 버전에서 시작하세요.",
     description:
       "Refusal when a group draft's base revision is no longer current (ENV_GROUP_REVISION_CONFLICT) or predates revision tracking (w4/m161)",
-  },
-  "services.environmentSavedDeployFailedTitle": {
-    message: "구성을 저장했지만 롤아웃이 완료되지 않았습니다",
-    description: "Partial rebuild failure heading",
-  },
-  "services.environmentSavedDeployFailedBody": {
-    message:
-      "환경 변경 사항은 저장되었습니다. 준비가 되면 완료되지 않은 롤아웃만 다시 시도하세요.",
-    description: "Partial rebuild failure recovery explanation",
-  },
-  "services.environmentRetryDeploy": {
-    message: "롤아웃 다시 시도",
-    description: "Retry only the failed deploy phase",
   },
   "services.environmentDiscardTitle": {
     message: "환경 변경 사항을 취소할까요?",

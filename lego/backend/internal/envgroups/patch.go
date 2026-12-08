@@ -19,6 +19,7 @@ package envgroups
 import (
 	"context"
 	"errors"
+	"log"
 	"maps"
 	"slices"
 
@@ -68,6 +69,13 @@ type EnvironmentPatchResult struct {
 	// FailedServiceIDs it must not be retried, so RolledOut stays true.
 	PendingServiceIDs []string `json:"pendingServiceIds,omitempty"`
 	RolledOut         bool     `json:"rolledOut"`
+	// RolloutError says why a deploy or rebuild the save asked for did not
+	// start: the first refusal with a public message among FailedServiceIDs,
+	// in link order (billing, a deploy in flight, …). Render's group save
+	// warns "We weren't able to trigger one or more deploys. <reason>"
+	// (w4/801). Empty when every one started, or when no refusal had a
+	// public message; an internal failure is logged instead.
+	RolloutError string `json:"rolloutError,omitempty"`
 
 	// stored is whether the save wrote a map (never serialized). A save that
 	// stored nothing still rolls when it is PatchEnvironment's, the request that
@@ -307,6 +315,13 @@ func (s *Service) rollGroupPatch(ctx context.Context, gid string, mode SaveMode,
 		}
 		if actionErr != nil {
 			result.FailedServiceIDs = append(result.FailedServiceIDs, serviceID)
+			// Redacted like any API error (core.IsPublicError), as a service's
+			// own rebuild save is (w4/801).
+			if !core.IsPublicError(actionErr) {
+				log.Printf("envgroups: roll %s after a save of group %s: %v", serviceID, gid, actionErr)
+			} else if result.RolloutError == "" {
+				result.RolloutError = actionErr.Error()
+			}
 		}
 	}
 	result.AffectedServiceIDs = affected
