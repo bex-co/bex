@@ -6731,7 +6731,7 @@ func (r *AppReconciler) cronRuns(ctx context.Context, app *appv1alpha1.App, cron
 				run.Status, run.FinishedAt = old.Status, old.FinishedAt
 			}
 			if run.Status == appv1alpha1.CronRunFailed && old.Status == appv1alpha1.CronRunFailed {
-				run.FailureReason, run.ExitCode = old.FailureReason, old.ExitCode
+				run.FailureReason, run.ExitCode, run.MemoryLimit = old.FailureReason, old.ExitCode, old.MemoryLimit
 			}
 		}
 		if app.Spec.CancelRun != nil && app.Spec.CancelRun.Name == run.Name {
@@ -7575,7 +7575,7 @@ func crashLoopMessage(pod *corev1.Pod, cs corev1.ContainerStatus, port int) stri
 // when it has none.
 func containerMemoryLimit(pod *corev1.Pod, name string) string {
 	for _, c := range pod.Spec.Containers {
-		if q, ok := c.Resources.Limits[corev1.ResourceMemory]; ok && c.Name == name {
+		if q, ok := c.Resources.Limits[corev1.ResourceMemory]; ok && c.Name == name && q.Sign() > 0 {
 			return q.String()
 		}
 	}

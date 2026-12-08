@@ -1849,6 +1849,13 @@ type CronRun struct {
 	// +optional
 	ExitCode *int32 `json:"exitCode,omitempty"`
 
+	// MemoryLimit is the run container's memory limit (e.g. "512Mi", "2Gi")
+	// when FailureReason is OOMKilled, captured from the killed Pod's app
+	// container spec so later plan changes never rewrite historical OOM
+	// events (w22/m848).
+	// +optional
+	MemoryLimit string `json:"memoryLimit,omitempty"`
+
 	// OrderedAt is the operator-internal clock the bounded history is ordered
 	// by (RFC3339): the Job's start time, else its creation time. It survives
 	// the Job, so a run canceled before it started still sorts after its Job

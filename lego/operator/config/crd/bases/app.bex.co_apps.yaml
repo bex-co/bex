@@ -2475,6 +2475,13 @@ spec:
                       description: FinishedAt is when the run completed or failed
                         (RFC3339); empty while running.
                       type: string
+                    memoryLimit:
+                      description: |-
+                        MemoryLimit is the run container's memory limit (e.g. "512Mi", "2Gi")
+                        when FailureReason is OOMKilled, captured from the killed Pod's app
+                        container spec so later plan changes never rewrite historical OOM
+                        events (w22/m848).
+                      type: string
                     name:
                       description: Name is the Kubernetes Job name backing this run.
                       type: string

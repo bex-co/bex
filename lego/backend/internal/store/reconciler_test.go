@@ -375,22 +375,27 @@ func TestCronRunEndedFactCarriesWhyTheRunFailed(t *testing.T) {
 	}
 	exit := new(int32(3))
 	for _, tc := range []struct {
-		name     string
-		run      appv1alpha1.CronRun
-		wantCode string
-		wantExit *int32
+		name       string
+		run        appv1alpha1.CronRun
+		wantCode   string
+		wantExit   *int32
+		wantMemLim string
 	}{
-		{"non-zero exit", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonNonZeroExit, ExitCode: exit}, EventReasonNonZeroExit, exit},
-		{"out of memory", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonOOMKilled, ExitCode: new(int32(137))}, EventReasonOOMKilled, new(int32(137))},
-		{"evicted", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonEvicted}, EventReasonEvicted, nil},
-		{"deadline", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonDeadlineExceeded}, EventReasonTimedOut, nil},
-		{"cause not observed", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed}, "", nil},
-		{"succeeded", appv1alpha1.CronRun{Status: appv1alpha1.CronRunSucceeded, FailureReason: appv1alpha1.CronRunReasonNonZeroExit, ExitCode: exit}, "", nil},
+		{"non-zero exit", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonNonZeroExit, ExitCode: exit, MemoryLimit: "512Mi"}, EventReasonNonZeroExit, exit, ""},
+		{"out of memory", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonOOMKilled, ExitCode: new(int32(137)), MemoryLimit: "2Gi"}, EventReasonOOMKilled, new(int32(137)), "2Gi"},
+		{"out of memory without limit", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonOOMKilled, ExitCode: new(int32(137))}, EventReasonOOMKilled, new(int32(137)), ""},
+		{"evicted", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonEvicted}, EventReasonEvicted, nil, ""},
+		{"deadline", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed, FailureReason: appv1alpha1.CronRunReasonDeadlineExceeded}, EventReasonTimedOut, nil, ""},
+		{"cause not observed", appv1alpha1.CronRun{Status: appv1alpha1.CronRunFailed}, "", nil, ""},
+		{"succeeded", appv1alpha1.CronRun{Status: appv1alpha1.CronRunSucceeded, FailureReason: appv1alpha1.CronRunReasonOOMKilled, ExitCode: exit, MemoryLimit: "512Mi"}, "", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := ended(tc.run)
 			if f.ReasonCode != tc.wantCode || (f.ExitCode == nil) != (tc.wantExit == nil) || (f.ExitCode != nil && *f.ExitCode != *tc.wantExit) {
 				t.Fatalf("ended fact reason %q exit %v, want %q %v", f.ReasonCode, f.ExitCode, tc.wantCode, tc.wantExit)
+			}
+			if f.MemoryLimit != tc.wantMemLim {
+				t.Fatalf("ended fact memoryLimit = %q, want %q", f.MemoryLimit, tc.wantMemLim)
 			}
 			if f.RunID != ids.Derive(ids.CronRun, "nightly-100") {
 				t.Fatalf("run id = %q, want the run's public crr- id", f.RunID)

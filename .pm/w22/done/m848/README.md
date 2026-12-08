@@ -1,18 +1,18 @@
 # w22 · m848 — Record and emit `reason.oomKilled.memoryLimit` on OOM-killed `cron_job_run_ended` events, closing the unsigned ADR038 divergence
 
-**Worker:** worker22 **Goal:** an OOM-killed cron run captures its container's actual memory limit at kill time, persists it on `service_event_facts`, and emits a non-empty, accurate `reason.oomKilled.memoryLimit` across REST, GraphQL, MCP, and webhook hydration, retiring the unsigned divergence in `docs/ADR038-cron-jobs.md:145`. **Status:** todo
+**Worker:** worker22 **Goal:** an OOM-killed cron run captures its container's actual memory limit at kill time, persists it on `service_event_facts`, and emits a non-empty, accurate `reason.oomKilled.memoryLimit` across REST, GraphQL, MCP, and webhook hydration, retiring the unsigned divergence in `docs/ADR038-cron-jobs.md:145`. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Add optional `memoryLimit` to `appv1alpha1.CronRun` (plus CRD regen) and populate it in `cronPodFailure` from the failed `app` container's actual memory limit | 1h15m | — |
-| [t002](t002.md) | Persist recorded `memory_limit` on `service_event_facts` (additive migration + `reconciler.go` projection from `CronRun.MemoryLimit`) so later plan changes never rewrite historical OOM events | 1h30m | t001 |
-| [t003](t003.md) | Wire `memory_limit` into `events.Service` (`cron_job_run_ended` across REST, `GET /v1/events/{eventId}` webhook hydration, MCP, and GraphQL) and retire the divergence note in `ADR038` and `ADR018` | 2h | t002 |
-| [t004](t004.md) | Render parity | 30m | t003 |
-| [t005](t005.md) | Simplify | 20m | t004 |
-| [t006](t006.md) | Test coverage | 45m | t004, t005 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t001](done/t001.md) | Add optional `memoryLimit` to `appv1alpha1.CronRun` (plus CRD regen) and populate it in `cronPodFailure` from the failed `app` container's actual memory limit — **DONE** | 1h15m | — |
+| [t002](done/t002.md) | Persist recorded `memory_limit` on `service_event_facts` (additive migration + `reconciler.go` projection from `CronRun.MemoryLimit`) so later plan changes never rewrite historical OOM events — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | Wire `memory_limit` into `events.Service` (`cron_job_run_ended` across REST, `GET /v1/events/{eventId}` webhook hydration, MCP, and GraphQL) and retire the divergence note in `ADR038` and `ADR018` — **DONE** | 2h | t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 45m | t004, t005 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, ~6h30m**.
 

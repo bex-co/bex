@@ -728,9 +728,9 @@ type FailureReason struct {
 }
 
 // OOMKilledInfo is Render's oomKilled object. memoryLimit is the plan's
-// limit for a service's instance (Details.MemoryLimit). A cron run's fact
-// does not say which plan it ran on, so there it is present (Render requires
-// it) and empty.
+// limit for a service's instance (Details.MemoryLimit), or the killed
+// container's recorded memory limit on cron_job_run_ended (w22/m848; present
+// and empty only on pre-migration facts that recorded none).
 type OOMKilledInfo struct {
 	MemoryLimit string `json:"memoryLimit"`
 }
@@ -969,9 +969,10 @@ type Details struct {
 	// JobID is job_run_ended's job-… id, read back from its fact key.
 	JobID    string
 	ExitCode *int32
-	// MemoryLimit is the memory a service's instance was killed at: its plan's
-	// limit, on a server_failed whose ReasonCode is oom_killed (w8/m158). The
-	// fact does not record it; the read fills it from the service's plan.
+	// MemoryLimit is the memory a container was killed at: its plan's limit on
+	// an OOM-killed server_failed (w8/m158), or the killed container's recorded
+	// limit from service_event_facts on an OOM-killed cron_job_run_ended
+	// (w22/m848; empty on pre-migration rows).
 	MemoryLimit string
 	// HealthCheckResult is what the failing health check of a server_failed
 	// whose ReasonCode is readiness_failed last got back, in Render's words
@@ -1598,6 +1599,10 @@ func view(r store.ServiceEventRow, service string) Event {
 				ev.Details.EvictionReason = r.ServerFailedMessage
 			} else {
 				ev.Details.HealthCheckResult = r.ServerFailedMessage
+			}
+		case TypeCronJobRunEnded:
+			if r.ReasonCode == store.EventReasonOOMKilled {
+				ev.Details.MemoryLimit = r.FactMemoryLimit
 			}
 		case TypeImagePullFailed:
 			ev.Details.Message = r.ImagePullMessage

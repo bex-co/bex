@@ -195,9 +195,12 @@ type ServiceEventRow struct {
 	FactStatus string
 	// FactExitCode belongs to cron_job_run_ended (w4/m114): the failed run's
 	// container exit status. FactRunID is the run's public crr- id on cron
-	// starts (w4/259) and ends.
-	FactExitCode *int32
-	FactRunID    string
+	// starts (w4/259) and ends. FactMemoryLimit is the killed container's
+	// memory limit on an OOM-killed cron_job_run_ended (w22/m848), attached
+	// from service_event_facts.memory_limit.
+	FactExitCode    *int32
+	FactRunID       string
+	FactMemoryLimit string
 	// LeaderID is a datastore fact's new primary (postgres_cluster_leader_changed,
 	// w2/m171). Datastore facts have no service-list home, so only the by-id
 	// read (GetServiceEvent) fills it.
@@ -1012,12 +1015,13 @@ func (s *PGStore) AlertFactMessages(ctx context.Context, feed []WebhookEventRow)
 // attachFactMessages fills the details fact rows keep beyond the feed's
 // UNION, in one read: an artifact_fetch_failed fact's ArtifactBuildID and
 // ArtifactMessage (w4/m510), a server_failed fact's ServerFailedMessage
-// (w6/m634, w10/m780) and an image_pull_failed fact's ImagePullMessage (w4/m669),
+// (w6/m634, w10/m780), an image_pull_failed fact's ImagePullMessage (w4/m669),
+// and an OOM-killed cron_job_run_ended fact's FactMemoryLimit (w22/m848),
 // matching attachDiskUsage so the UNION stays unchanged.
 func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
-		if r.Source == EventSourceFact && slices.Contains(factMessageTypes, ServiceEventFactType(r.FactType)) {
+		if r.Source == EventSourceFact && factNeedsDetails(r) {
 			key := factSourceKey(r.Key)
 			at[key] = append(at[key], i)
 		}
@@ -1026,15 +1030,15 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 		return nil
 	}
 	found, err := s.Pool.Query(ctx,
-		`SELECT source_key, build_id, message FROM service_event_facts WHERE source_key = ANY($1)`,
+		`SELECT source_key, build_id, message, memory_limit FROM service_event_facts WHERE source_key = ANY($1)`,
 		slices.Collect(maps.Keys(at)))
 	if err != nil {
 		return fmt.Errorf("read fact details: %w", err)
 	}
 	defer found.Close()
 	for found.Next() {
-		var key, buildID, message string
-		if err := found.Scan(&key, &buildID, &message); err != nil {
+		var key, buildID, message, memoryLimit string
+		if err := found.Scan(&key, &buildID, &message, &memoryLimit); err != nil {
 			return fmt.Errorf("read fact details: %w", err)
 		}
 		for _, i := range at[key] {
@@ -1043,6 +1047,8 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 				rows[i].ServerFailedMessage = message
 			case EventFactImagePullFailed:
 				rows[i].ImagePullMessage = message
+			case EventFactCronRunEnded:
+				rows[i].FactMemoryLimit = memoryLimit
 			default:
 				rows[i].ArtifactBuildID = buildID
 				rows[i].ArtifactMessage = message
@@ -1052,8 +1058,16 @@ func (s *PGStore) attachFactMessages(ctx context.Context, rows []ServiceEventRow
 	return found.Err()
 }
 
-// factMessageTypes are the facts whose message attachFactMessages reads.
-var factMessageTypes = []ServiceEventFactType{EventFactArtifactFetchFailed, EventFactServerFailed, EventFactImagePullFailed}
+func factNeedsDetails(r ServiceEventRow) bool {
+	switch ServiceEventFactType(r.FactType) {
+	case EventFactArtifactFetchFailed, EventFactServerFailed, EventFactImagePullFailed:
+		return true
+	case EventFactCronRunEnded:
+		return r.ReasonCode == EventReasonOOMKilled
+	default:
+		return false
+	}
+}
 
 // ServiceEventWorkspaces returns every workspace that indexes an evt-… id,
 // ordered by workspace id; none for an unknown id. A routing read only (w4/m172): the

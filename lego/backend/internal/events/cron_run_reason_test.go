@@ -19,9 +19,15 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -34,26 +40,32 @@ import (
 func TestCronJobRunEndedCarriesRendersReasonObject(t *testing.T) {
 	exit := int32(3)
 	for _, tc := range []struct {
-		name       string
-		reasonCode string
-		exitCode   *int32
-		status     string
-		want       string
+		name        string
+		reasonCode  string
+		exitCode    *int32
+		memoryLimit string
+		status      string
+		want        string
 	}{
-		{"non-zero exit", store.EventReasonNonZeroExit, &exit, store.EventStatusFailed, `{"evicted":false,"nonZeroExit":3}`},
-		{"out of memory", store.EventReasonOOMKilled, nil, store.EventStatusFailed, `{"evicted":false,"oomKilled":{"memoryLimit":""}}`},
-		{"evicted", store.EventReasonEvicted, nil, store.EventStatusFailed, `{"evicted":true}`},
-		{"timed out", store.EventReasonTimedOut, nil, store.EventStatusFailed, `{"evicted":false,"timedOutSeconds":43200}`},
-		{"cause not observed", "", nil, store.EventStatusFailed, ``},
-		{"succeeded", "", nil, store.EventStatusSucceeded, ``},
+		{"non-zero exit", store.EventReasonNonZeroExit, &exit, "512Mi", store.EventStatusFailed, `{"evicted":false,"nonZeroExit":3}`},
+		{"out of memory with recorded limit", store.EventReasonOOMKilled, nil, "2Gi", store.EventStatusFailed, `{"evicted":false,"oomKilled":{"memoryLimit":"2Gi"}}`},
+		{"out of memory pre-migration empty limit", store.EventReasonOOMKilled, nil, "", store.EventStatusFailed, `{"evicted":false,"oomKilled":{"memoryLimit":""}}`},
+		{"evicted", store.EventReasonEvicted, nil, "", store.EventStatusFailed, `{"evicted":true}`},
+		{"timed out", store.EventReasonTimedOut, nil, "", store.EventStatusFailed, `{"evicted":false,"timedOutSeconds":43200}`},
+		{"cause not observed", "", nil, "", store.EventStatusFailed, ``},
+		{"succeeded", "", nil, "512Mi", store.EventStatusSucceeded, ``},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := store.ServiceEventRow{
 				Key: "cron:srv-cron:nightly-100:ended", At: time.Date(2026, 10, 5, 5, 51, 27, 0, time.UTC),
 				Source: store.EventSourceFact, FactType: TypeCronJobRunEnded, FactStatus: tc.status,
-				ReasonCode: tc.reasonCode, FactExitCode: tc.exitCode, FactRunID: "crr-abc",
+				ReasonCode: tc.reasonCode, FactExitCode: tc.exitCode, FactRunID: "crr-abc", FactMemoryLimit: tc.memoryLimit,
 			}
-			body, err := json.Marshal(toRenderEvent(view(row, "srv-cron")).Details)
+			ev := view(row, "srv-cron")
+			if tc.reasonCode != store.EventReasonOOMKilled && ev.Details.MemoryLimit != "" {
+				t.Fatalf("non-OOM event carried MemoryLimit %q", ev.Details.MemoryLimit)
+			}
+			body, err := json.Marshal(toRenderEvent(ev).Details)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -235,5 +247,210 @@ func TestEnvGroupLinkDetailsNameTheGroup(t *testing.T) {
 		if !strings.Contains(string(body), `"envGroupId":"evg-shared"`) || !strings.Contains(string(body), `"envGroupName":"shared"`) {
 			t.Fatalf("%s details = %s, want the group named", verb, body)
 		}
+	}
+}
+
+// TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces is w22/m848: an OOM-killed
+// cron_job_run_ended fact carries its recorded container memory limit across
+// REST list, GET /v1/events/{eventId} (webhook hydration), MCP (list_events,
+// list_service_events, get_service_event), and GraphQL (serviceEvents,
+// serviceEvent) — invariant after the cron job is later resized to a different
+// plan, while pre-migration facts without a recorded limit keep "".
+func TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces(t *testing.T) {
+	exit137 := int32(137)
+	for _, tc := range []struct {
+		name        string
+		recorded    string
+		wantReason  string
+		wantGraphQL string
+	}{
+		{
+			name:        "recorded 512Mi survives later resize to pro (4Gi)",
+			recorded:    "512Mi",
+			wantReason:  `{"evicted":false,"oomKilled":{"memoryLimit":"512Mi"}}`,
+			wantGraphQL: "512Mi",
+		},
+		{
+			name:        "pre-migration row without limit stays empty after resize",
+			recorded:    "",
+			wantReason:  `{"evicted":false,"oomKilled":{"memoryLimit":""}}`,
+			wantGraphQL: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := sampleApp("nightly", "srv-cron", "tea-a")
+			// Service has since been resized to pro (4Gi); historical OOM facts
+			// must never be rewritten to "4Gi".
+			app.Spec.Tier = "pro"
+			row := store.ServiceEventRow{
+				Key:             "fact:cron:srv-cron:nightly-oom:ended",
+				At:              now,
+				Source:          store.EventSourceFact,
+				FactType:        TypeCronJobRunEnded,
+				FactStatus:      store.EventStatusFailed,
+				ReasonCode:      store.EventReasonOOMKilled,
+				FactExitCode:    &exit137,
+				FactRunID:       "crr-oom1",
+				FactMemoryLimit: tc.recorded,
+			}
+			eventID := ids.Derive(ids.Event, row.Key)
+			newSvc := func() *Service {
+				st := &hydrationStore{fakeStore: &fakeStore{
+					rows:   []store.ServiceEventRow{row},
+					lookup: store.ServiceEventLookup{Event: row, ServiceID: "srv-cron"},
+				}}
+				svc := newService(st, app)
+				svc.Workspace = hydrationWorkspaces{}
+				return svc
+			}
+			ctx := core.WithIdentity(t.Context(), core.Identity{Subject: "user", Method: "session"})
+			type wireEvent struct {
+				Details struct {
+					CronJobRunID string          `json:"cronJobRunId"`
+					Status       string          `json:"status"`
+					Reason       json.RawMessage `json:"reason"`
+				} `json:"details"`
+			}
+
+			// 1. REST list: GET /v1/services/{id}/events
+			mux := http.NewServeMux()
+			newSvc().RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/srv-cron/events", nil).WithContext(ctx))
+			var restList []struct {
+				Event wireEvent `json:"event"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &restList); err != nil || rec.Code != http.StatusOK || len(restList) != 1 {
+				t.Fatalf("REST list status %d: %s (%v)", rec.Code, rec.Body, err)
+			}
+			if string(restList[0].Event.Details.Reason) != tc.wantReason {
+				t.Errorf("REST list reason = %s, want %s", restList[0].Event.Details.Reason, tc.wantReason)
+			}
+
+			// 2. REST single-event hydration: GET /v1/events/{eventId}
+			rec = httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/events/"+eventID, nil).WithContext(ctx))
+			var restOne wireEvent
+			if err := json.Unmarshal(rec.Body.Bytes(), &restOne); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("REST get status %d: %s (%v)", rec.Code, rec.Body, err)
+			}
+			if string(restOne.Details.Reason) != tc.wantReason {
+				t.Errorf("REST get reason = %s, want %s", restOne.Details.Reason, tc.wantReason)
+			}
+
+			// 3. GraphQL serviceEvents + serviceEvent
+			schema, err := graphql.NewSchema(graphql.SchemaConfig{
+				Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: newSvc().GraphQLQuery()}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listRes := graphql.Do(graphql.Params{
+				Schema:        schema,
+				Context:       ctx,
+				RequestString: `{serviceEvents(serviceId:"srv-cron"){details{cronJobRunId reasonCode exitCode memoryLimit}}}`,
+			})
+			if len(listRes.Errors) > 0 {
+				t.Fatal(listRes.Errors)
+			}
+			gqlList := listRes.Data.(map[string]any)["serviceEvents"].([]any)[0].(map[string]any)["details"].(map[string]any)
+			if gqlList["memoryLimit"] != tc.wantGraphQL || gqlList["reasonCode"] != store.EventReasonOOMKilled {
+				t.Errorf("GraphQL serviceEvents details = %v, want memoryLimit %q", gqlList, tc.wantGraphQL)
+			}
+			oneRes := graphql.Do(graphql.Params{
+				Schema:        schema,
+				Context:       ctx,
+				RequestString: fmt.Sprintf(`{serviceEvent(id:%q){details{cronJobRunId reasonCode exitCode memoryLimit}}}`, eventID),
+			})
+			if len(oneRes.Errors) > 0 {
+				t.Fatal(oneRes.Errors)
+			}
+			gqlOne := oneRes.Data.(map[string]any)["serviceEvent"].(map[string]any)["details"].(map[string]any)
+			if gqlOne["memoryLimit"] != tc.wantGraphQL || gqlOne["reasonCode"] != store.EventReasonOOMKilled {
+				t.Errorf("GraphQL serviceEvent details = %v, want memoryLimit %q", gqlOne, tc.wantGraphQL)
+			}
+
+			// 4. MCP list_service_events, list_events, and get_service_event
+			server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
+			newSvc().RegisterMCP(server)
+			a, b := mcp.NewInMemoryTransports()
+			if _, err := server.Connect(ctx, a, nil); err != nil {
+				t.Fatal(err)
+			}
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "events", Version: "0"}, nil).Connect(ctx, b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+
+			called, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "list_service_events",
+				Arguments: map[string]any{"serviceId": "srv-cron"},
+			})
+			if err != nil || called.IsError {
+				t.Fatalf("MCP list_service_events: %v %+v", err, called)
+			}
+			payload, _ := json.Marshal(called.StructuredContent)
+			var mcpList struct {
+				Events []struct {
+					Event wireEvent `json:"event"`
+				} `json:"events"`
+			}
+			if err := json.Unmarshal(payload, &mcpList); err != nil || len(mcpList.Events) != 1 || string(mcpList.Events[0].Event.Details.Reason) != tc.wantReason {
+				t.Errorf("MCP list_service_events = %s (%v), want reason %s", payload, err, tc.wantReason)
+			}
+
+			called, err = session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "list_events",
+				Arguments: map[string]any{"serviceId": "srv-cron"},
+			})
+			if err != nil || called.IsError {
+				t.Fatalf("MCP list_events: %v %+v", err, called)
+			}
+			if len(called.Content) == 0 {
+				t.Fatalf("MCP list_events returned empty content")
+			}
+			text, ok := called.Content[0].(*mcp.TextContent)
+			if !ok {
+				t.Fatalf("MCP list_events content[0] = %T, want TextContent", called.Content[0])
+			}
+			var mcpEvents []wireEvent
+			if err := json.NewDecoder(strings.NewReader(text.Text)).Decode(&mcpEvents); err != nil || len(mcpEvents) != 1 || string(mcpEvents[0].Details.Reason) != tc.wantReason {
+				t.Errorf("MCP list_events = %s (%v), want reason %s", text.Text, err, tc.wantReason)
+			}
+
+			called, err = session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "get_service_event",
+				Arguments: map[string]any{"id": eventID},
+			})
+			if err != nil || called.IsError {
+				t.Fatalf("MCP get_service_event: %v %+v", err, called)
+			}
+			payload, _ = json.Marshal(called.StructuredContent)
+			var mcpOne struct {
+				Event wireEvent `json:"event"`
+			}
+			if err := json.Unmarshal(payload, &mcpOne); err != nil || string(mcpOne.Event.Details.Reason) != tc.wantReason {
+				t.Errorf("MCP get_service_event = %s (%v), want reason %s", payload, err, tc.wantReason)
+			}
+
+			// 5. Webhook hydration (GET /v1/events/{eventId}) still returns the
+			// recorded limit even after the cron job App CR is gone.
+			deletedMux := http.NewServeMux()
+			deletedSvc := newService(&hydrationStore{fakeStore: &fakeStore{
+				lookup: store.ServiceEventLookup{Event: row, ServiceID: "srv-cron"},
+			}})
+			deletedSvc.Workspace = hydrationWorkspaces{}
+			deletedSvc.RegisterREST(deletedMux)
+			rec = httptest.NewRecorder()
+			deletedMux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/events/"+eventID, nil).WithContext(ctx))
+			var deletedOne wireEvent
+			if err := json.Unmarshal(rec.Body.Bytes(), &deletedOne); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("REST get (deleted service) status %d: %s (%v)", rec.Code, rec.Body, err)
+			}
+			if string(deletedOne.Details.Reason) != tc.wantReason {
+				t.Errorf("REST get (deleted service) reason = %s, want %s", deletedOne.Details.Reason, tc.wantReason)
+			}
+		})
 	}
 }

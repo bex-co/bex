@@ -47,18 +47,21 @@ func (r *AppReconciler) observeCronRunFailure(ctx context.Context, job *batchv1.
 		return
 	}
 	for i := range pods.Items {
-		if reason, exit := cronPodFailure(&pods.Items[i]); reason != "" {
-			run.FailureReason, run.ExitCode = reason, exit
+		if reason, exit, memoryLimit := cronPodFailure(&pods.Items[i]); reason != "" {
+			run.FailureReason, run.ExitCode, run.MemoryLimit = reason, exit, memoryLimit
 			return
 		}
 	}
 }
 
 // cronPodFailure maps one run Pod onto the failure vocabulary, or "" when the
-// Pod says nothing about a failure (still running, or exited 0).
-func cronPodFailure(pod *corev1.Pod) (string, *int32) {
+// Pod says nothing about a failure (still running, or exited 0). For an
+// OOM-killed app container it also captures that container's memory limit
+// ("512Mi", "2Gi") so later plan changes never rewrite historical OOM events
+// (w22/m848).
+func cronPodFailure(pod *corev1.Pod) (string, *int32, string) {
 	if pod.Status.Reason == podReasonEvicted {
-		return appv1alpha1.CronRunReasonEvicted, nil
+		return appv1alpha1.CronRunReasonEvicted, nil, ""
 	}
 	for _, cs := range pod.Status.ContainerStatuses {
 		t := cs.State.Terminated
@@ -67,11 +70,11 @@ func cronPodFailure(pod *corev1.Pod) (string, *int32) {
 		}
 		exit := t.ExitCode
 		if t.Reason == containerReasonOOMKilled {
-			return appv1alpha1.CronRunReasonOOMKilled, &exit
+			return appv1alpha1.CronRunReasonOOMKilled, &exit, containerMemoryLimit(pod, appContainerName)
 		}
 		if exit != 0 {
-			return appv1alpha1.CronRunReasonNonZeroExit, &exit
+			return appv1alpha1.CronRunReasonNonZeroExit, &exit, ""
 		}
 	}
-	return "", nil
+	return "", nil, ""
 }

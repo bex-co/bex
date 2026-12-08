@@ -186,8 +186,9 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// container exit status beside reasonCode non_zero_exit / oom_killed.
 		"cronJobRunId": gqlutil.StrField(func(d Details) any { return d.CronJobRunID }),
 		"exitCode":     gqlutil.IntField(func(d Details) any { return d.ExitCode }),
-		// server_failed with reasonCode oom_killed (w8/m158): the plan's memory
-		// limit the instance was killed at, as a Kubernetes quantity ("512Mi").
+		// server_failed (w8/m158) and cron_job_run_ended (w22/m848) with
+		// reasonCode oom_killed: the container's memory limit when killed, as a
+		// Kubernetes quantity ("512Mi", "2Gi").
 		"memoryLimit": gqlutil.StrField(func(d Details) any { return d.MemoryLimit }),
 		// server_failed with reasonCode readiness_failed (w6/m634): REST's and
 		// MCP's failureReason.unhealthy, what the failing health check last got

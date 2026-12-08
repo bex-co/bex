@@ -262,9 +262,11 @@ type ServiceEventFact struct {
 	// ExitCode is a cron_job_run_ended detail (w4/m114): a failed run's
 	// container exit status (with ReasonCode non_zero_exit or oom_killed).
 	// RunID is the run's public crr- id on both cron_job_run_started (w4/259)
-	// and cron_job_run_ended.
-	ExitCode *int32
-	RunID    string
+	// and cron_job_run_ended. MemoryLimit is the killed container's memory
+	// limit (e.g. "512Mi") on an OOM-killed cron_job_run_ended (w22/m848).
+	ExitCode    *int32
+	RunID       string
+	MemoryLimit string
 	// DiskUsage is a service_disk_usage_high/_recovered fact's details
 	// (w2/m255); written only through RecordDiskUsageCrossing.
 	DiskUsage *DiskUsageDetails
@@ -441,7 +443,7 @@ func (f ServiceEventFact) insertArgs() []any {
 		f.SourceKey, f.AppID, f.Type, f.At, f.DeployID, f.Image,
 		f.ReasonCode, f.InstanceID, f.FromCount, f.ToCount,
 		f.BranchFrom, f.BranchTo, f.CommitID, f.CommitURL, f.Status,
-		f.ExitCode, f.RunID, f.BuildID, f.Message,
+		f.ExitCode, f.RunID, f.BuildID, f.Message, f.MemoryLimit,
 	}
 }
 
@@ -449,8 +451,8 @@ const insertServiceEventFactSQL = `
 INSERT INTO service_event_facts (
     source_key, app_id, fact_type, at, deploy_id, image, reason_code,
     instance_id, from_count, to_count, branch_from, branch_to, commit_id, commit_url, status,
-    exit_code, run_id, build_id, message
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+    exit_code, run_id, build_id, message, memory_limit
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (source_key) DO NOTHING`
 
 // BuiltDeployIDs is the set of an App's deploys that actually ran a build —
@@ -923,19 +925,19 @@ const instanceExitExplainsOutageSQL = `SELECT EXISTS (
 	        AND a.at > LEAST(e.at, $4::timestamptz) AND a.at <= GREATEST(e.at, $4::timestamptz)))`
 
 // insertInstanceExitFactSQL is insertServiceEventFactSQL for an exit fact: it
-// inserts nothing when a sampled outage starting between $20 and $21, with no
+// inserts nothing when a sampled outage starting between $21 and $22, with no
 // server_available between it and the exit, already has its server_failed.
 const insertInstanceExitFactSQL = `
 INSERT INTO service_event_facts (
     source_key, app_id, fact_type, at, deploy_id, image, reason_code,
     instance_id, from_count, to_count, branch_from, branch_to, commit_id, commit_url, status,
-    exit_code, run_id, build_id, message
+    exit_code, run_id, build_id, message, memory_limit
 )
-SELECT $1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9::integer, $10::integer, $11, $12, $13, $14, $15, $16::integer, $17, $18, $19
+SELECT $1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9::integer, $10::integer, $11, $12, $13, $14, $15, $16::integer, $17, $18, $19, $20
 WHERE NOT EXISTS (
     SELECT 1 FROM service_event_facts o
     WHERE o.app_id = $2 AND o.fact_type = 'server_failed' AND o.reason_code = 'readiness_failed'
-      AND o.at >= $20 AND o.at <= $21
+      AND o.at >= $21 AND o.at <= $22
       AND NOT EXISTS (
           SELECT 1 FROM service_event_facts a
           WHERE a.app_id = $2 AND a.fact_type = 'server_available'

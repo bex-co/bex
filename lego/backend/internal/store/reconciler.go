@@ -805,6 +805,9 @@ func cronRunFacts(appID string, run appv1alpha1.CronRun) []ServiceEventFact {
 	}
 	if status == EventStatusFailed {
 		ended.ReasonCode, ended.ExitCode = cronRunReasonCodes[run.FailureReason], run.ExitCode
+		if run.FailureReason == appv1alpha1.CronRunReasonOOMKilled {
+			ended.MemoryLimit = run.MemoryLimit
+		}
 	}
 	return append(facts, ended)
 }

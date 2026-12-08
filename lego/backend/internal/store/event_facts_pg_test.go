@@ -28,6 +28,7 @@ import (
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 )
 
@@ -687,5 +688,90 @@ func TestPGAFailedResumeLogsTheUsersSuspenderBack(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].ReasonCode != "user" || !rows[0].At.Equal(at) {
 		t.Fatalf("feed = %+v, want one suspender_added with reason user at %v", rows, at)
+	}
+}
+
+// TestPGCronRunOOMMemoryLimitRoundTrip is w22/m848: recordCronRunFacts persists
+// CronRun.MemoryLimit into service_event_facts.memory_limit, ListServiceEvents
+// and GetServiceEvent both return it, and pre-migration OOM rows written
+// without the column decode cleanly with "".
+func TestPGCronRunOOMMemoryLimitRoundTrip(t *testing.T) {
+	st, _, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	app, err := st.CreateApp(ctx, App{
+		TenantID: tenant.ID,
+		Name:     fmt.Sprintf("cron-%d", time.Now().UnixNano()),
+		Image:    "busybox",
+		Branch:   "main",
+		Tier:     "standard",
+		Type:     appv1alpha1.TypeCronJob,
+	})
+	if err != nil {
+		t.Fatalf("create cron app: %v", err)
+	}
+	base := time.Now().UTC().Truncate(time.Second)
+
+	// Reconciler projects an OOM-killed CronRun with its captured memory limit
+	// and a non-OOM failed run without one.
+	rec := &Reconciler{Store: st}
+	rec.recordCronRunFacts(ctx, app.ID, []appv1alpha1.CronRun{
+		{
+			Name:          "nightly-oom",
+			StartedAt:     base.Add(-2 * time.Minute).Format(time.RFC3339),
+			FinishedAt:    base.Add(-1 * time.Minute).Format(time.RFC3339),
+			Status:        appv1alpha1.CronRunFailed,
+			FailureReason: appv1alpha1.CronRunReasonOOMKilled,
+			ExitCode:      new(int32(137)),
+			MemoryLimit:   "2Gi",
+		},
+		{
+			Name:          "nightly-exit",
+			StartedAt:     base.Add(-4 * time.Minute).Format(time.RFC3339),
+			FinishedAt:    base.Add(-3 * time.Minute).Format(time.RFC3339),
+			Status:        appv1alpha1.CronRunFailed,
+			FailureReason: appv1alpha1.CronRunReasonNonZeroExit,
+			ExitCode:      new(int32(1)),
+		},
+	})
+
+	// Simulate a pre-migration OOM row written without memory_limit (column default '').
+	legacySourceKey := cronRunSourceKey(app.ID, "nightly-legacy", cronRunEnded)
+	if _, err := st.Pool.Exec(ctx, `
+		INSERT INTO service_event_facts (source_key, app_id, fact_type, at, status, reason_code, exit_code, run_id)
+		VALUES ($1, $2, 'cron_job_run_ended', $3, 'failed', 'oom_killed', 137, $4)`,
+		legacySourceKey, app.ID, base.Add(-5*time.Minute), ids.Derive(ids.CronRun, "nightly-legacy")); err != nil {
+		t.Fatalf("insert pre-migration OOM fact: %v", err)
+	}
+
+	rows, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{
+		FactTypes: []string{string(EventFactCronRunEnded)},
+	})
+	if err != nil {
+		t.Fatalf("list cron_job_run_ended: %v", err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("got %d cron_job_run_ended rows, want 3: %+v", len(rows), rows)
+	}
+
+	// Newest first: nightly-oom (2Gi), nightly-exit (""), nightly-legacy ("").
+	if rows[0].ReasonCode != EventReasonOOMKilled || rows[0].FactMemoryLimit != "2Gi" {
+		t.Fatalf("oom row = %+v, want oom_killed with FactMemoryLimit 2Gi", rows[0])
+	}
+	if rows[1].ReasonCode != EventReasonNonZeroExit || rows[1].FactMemoryLimit != "" {
+		t.Fatalf("non-oom row = %+v, want non_zero_exit with empty FactMemoryLimit", rows[1])
+	}
+	if rows[2].ReasonCode != EventReasonOOMKilled || rows[2].FactMemoryLimit != "" {
+		t.Fatalf("legacy row = %+v, want oom_killed with empty FactMemoryLimit", rows[2])
+	}
+
+	// GetServiceEvent (webhook hydration) returns identical FactMemoryLimit.
+	for i, want := range []string{"2Gi", "", ""} {
+		got, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, rows[i].Key))
+		if err != nil {
+			t.Fatalf("GetServiceEvent[%d]: %v", i, err)
+		}
+		if got.Event.FactMemoryLimit != want {
+			t.Fatalf("GetServiceEvent[%d].FactMemoryLimit = %q, want %q", i, got.Event.FactMemoryLimit, want)
+		}
 	}
 }

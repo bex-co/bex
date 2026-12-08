@@ -127,24 +127,23 @@ That distinction is the whole design. `recordCronRunFacts` explicitly "does not 
 
 The "who asked" record is not lost: it stays in the workspace audit log, which is where the other deliberately-unmapped verbs put it. No Render divergence — Render's vocabulary has these two types and no separate "someone pressed trigger" event.
 
-### Why a run failed (w4/m114)
+### Why a run failed (w4/m114, w22/m848)
 
-A failed run says why. While the failed Job's Pod still exists, the operator records the cause on `status.runs[].failureReason`, with `exitCode` where the cause has one, and carries it forward after Kubernetes collects the Pod. The cause is one of:
+A failed run says why. While the failed Job's Pod still exists, the operator records the cause on `status.runs[].failureReason`, with `exitCode` where the cause has one and `memoryLimit` (the killed `app` container's actual memory limit, e.g. `"512Mi"` or `"2Gi"`, w22/m848) on `OOMKilled`, and carries them forward after Kubernetes collects the Pod. The cause is one of:
 
 - `NonZeroExit`: the run container's exit status.
-- `OOMKilled`: the container was killed for memory.
+- `OOMKilled`: the container was killed for memory (recording `memoryLimit` from the killed Pod's `app` container).
 - `Evicted`: the run's Pod was evicted.
 - `DeadlineExceeded`: the Job's `DeadlineExceeded` reap at the twelve-hour limit.
 
-The ended fact stores this as a closed reason code (`non_zero_exit`, `oom_killed`, `evicted`, `timed_out`; migration 0141) with the exit code and the run's `crr-` id. `cron_job_run_ended` details then carry Render's "Cron Job Run Ended" fields: `cronJobRunId` and a `reason` object (`evicted`, `nonZeroExit`, `oomKilled.memoryLimit`, `timedOutSeconds`) on REST and MCP. GraphQL carries `cronJobRunId`, `reasonCode` and `exitCode`. The dashboard Activity row reads "The run exited with status 3." A run whose cause was not observed keeps `status: failed` with no reason.
+The ended fact stores this as a closed reason code (`non_zero_exit`, `oom_killed`, `evicted`, `timed_out`; migration 0141) with the exit code, the run's `crr-` id, and — for `oom_killed` — the killed container's `memory_limit` (migration 0379, immutable across later plan changes; pre-migration OOM rows default to `""`). `cron_job_run_ended` details then carry Render's "Cron Job Run Ended" fields: `cronJobRunId` and a `reason` object (`evicted`, `nonZeroExit`, `oomKilled.memoryLimit`, `timedOutSeconds`) on REST, single-event webhook hydration (`GET /v1/events/{eventId}`), and MCP. GraphQL carries `cronJobRunId`, `reasonCode`, `exitCode`, and `memoryLimit`. The dashboard Activity row reads "The run exited with status 3." A run whose cause was not observed keeps `status: failed` with no reason.
 
 The started fact stores the same `crr-` id from the moment the run starts, so `cron_job_run_started` details carry Render's required `cronJobRunId` on REST, MCP and GraphQL, equal to the run object's id and its eventual ended event's (w4/259). Starts recorded before that change have a blank stored id and an insert-once source key; the feed derives their id from the canonical `cron:<appID>:<job name>:started` key, and any other key yields no id. Started events never carry a `reason`.
 
-Two known divergences remain:
+One known divergence remains:
 
-- bex does not record the memory limit a run was killed at, so `oomKilled.memoryLimit` is present but empty.
 - On REST and MCP the `cron_job_run_ended` `status` uses Render's run enum (`successful|unsuccessful|canceled`), the same words the run carries on `GET /v1/cron-jobs/{id}/runs` (w4/507). The other `*_ended` events and GraphQL keep the `succeeded|failed|canceled` lifecycle words, which the dashboard timeline reads.
 
 ## Evidence
 
-`cron_runs_test.go`, `cron_resume_test.go`, `cron_missed_slots_test.go`, `cron_missed_slots_envtest_test.go`, `service_types_test.go` (envtest), `cron-runs-section.test.tsx`, `events/service_test.go` (`TestScheduledCronRunReachesTheFeed`, `TestManualCronRunIsNotCountedTwice`) + `events/lifecycle_vocab_test.go` (`TestCronRunEventsComeFromObservedFactsNotIntentVerbs`); parity row [ADR018-render-parity.md](ADR018-render-parity.md) (Cron job); milestone `.pm/w1/done/m15` + `w2/m36` + `w22/done/m846`.
+`cron_runs_test.go`, `cron_run_failure_test.go`, `cron_resume_test.go`, `cron_missed_slots_test.go`, `cron_missed_slots_envtest_test.go`, `service_types_test.go` (envtest), `cron-runs-section.test.tsx`, `events/service_test.go` (`TestScheduledCronRunReachesTheFeed`, `TestManualCronRunIsNotCountedTwice`) + `events/lifecycle_vocab_test.go` (`TestCronRunEventsComeFromObservedFactsNotIntentVerbs`) + `events/cron_run_reason_test.go` (`TestCronJobRunEndedOOMMemoryLimitAcrossSurfaces`) + `store/event_facts_pg_test.go` (`TestPGCronRunOOMMemoryLimitRoundTrip`); parity row [ADR018-render-parity.md](ADR018-render-parity.md) (Cron job); milestone `.pm/w1/done/m15` + `w2/m36` + `w22/done/m846` + `w22/done/m848`.
