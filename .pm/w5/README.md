@@ -32,7 +32,7 @@ User selection 2026-12-06: both items of the fourteenth `/pm-brainstorm` proposa
 - **m816:** the alert follows the health-checks page's "In this case, Render notifies you according to your settings", though render.com/docs/notifications lists only "A running service becomes unhealthy".
 - **m817:** the 15-minute window covers the whole release, and how many instances start at once stays as ADR004 records it.
 
-- [ ] **m816** — [A health-check restart of one instance is recorded and reported, as on Render](m816/README.md) (9 tasks; 6h total) ← round 14 item 1; `instance_exits.go:300` drops 137/143 and `reconciler.go:1988` drops an already-unready instance's exit, so a liveness restart behind healthy instances records nothing
+- [ ] **m816** — **BLOCKED (pin must carry `ccd3537b00`; then run t005's production walk in `bex-canary` and close out with t009)** — [A health-check restart of one instance is recorded and reported, as on Render](blocked/m816/README.md) (9 tasks; 6h total; t001–t004 and t006–t008 done, shipped in `ccd3537b00`) ← round 14 item 1; `instance_exits.go:300` drops 137/143 and `reconciler.go:1988` drops an already-unready instance's exit, so a liveness restart behind healthy instances records nothing
 - [ ] **m817** — [A deploy that misses the 15-minute health window is canceled, and a failed deploy never goes live](m817/README.md) (9 tasks; 6h30m total) ← round 14 item 2; `RolloutBudget` is per pod and bex-api's 18-minute `DeployGateTimeout` closes the row without telling the operator
 
 ## Approved queue — 2026-12-04 (brainstorm round 13)
