@@ -140,6 +140,18 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // OpenBao, agentsessions.Service.UpdateEnvironment additionally enforces
 // core.KeyAgentsSecretsSet ahead of authorization audits, validation, and writes.
 //
+// Blueprint generation (REST POST /v1/blueprints/generate, GQL
+// Query.generateBlueprint, and MCP generate_blueprint, w34-routine/064) keeps
+// {core.KeyBlueprintsView, core.KeyServicesEnv} here so scoped keys exporting a
+// subset of resource families do not need grants for unselected kinds; inside
+// apps.Service.GenerateBlueprint, requireGenerateBlueprintKeyGrants enforces
+// core.KeyServicesView + core.KeyServicesEnv (serviceIds), core.KeyPostgresView
+// (postgresIds), core.KeyKeyValueView (keyValueIds), and core.KeyEnvGroupsView
+// (envGroupIds) ahead of resource lookups, and linked build sources,
+// project-scoped build sources, and unselected linked env groups additionally
+// enforce core.KeyBuildSourcesView + core.KeyBuildSourcesEnv,
+// core.KeyProjectsView, and core.KeyEnvGroupsView before reading them.
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{

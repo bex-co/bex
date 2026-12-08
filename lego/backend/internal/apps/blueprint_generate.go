@@ -144,6 +144,9 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 	if err := s.Authorize(ctx, core.RelCanViewSensitive); err != nil {
 		return GenerateBlueprintResult{}, err
 	}
+	if err := s.requireGenerateBlueprintKeyGrants(ctx, req); err != nil {
+		return GenerateBlueprintResult{}, err
+	}
 	if len(req.ServiceIDs)+len(req.PostgresIDs)+len(req.KeyValueIDs)+len(req.EnvGroupIDs) == 0 {
 		return GenerateBlueprintResult{}, fmt.Errorf("%w: select at least one resource to generate a Blueprint from", core.ErrBadRequest)
 	}
@@ -202,6 +205,9 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		}
 		var carrier *appv1alpha1.App
 		if id := core.BuildSourceIDOf(a); id != "" {
+			if err := s.RequireMissingKeyGrants(ctx, core.KeyBuildSourcesView, core.KeyBuildSourcesEnv); err != nil {
+				return GenerateBlueprintResult{}, err
+			}
 			carrier = carriersByID[id]
 			if carrier == nil {
 				if _, carrier, err = s.buildSourceApp(ctx, core.RelCanViewSensitive, id); err != nil {
@@ -342,9 +348,35 @@ type exportedEnvGroup struct {
 	keys []string
 }
 
+// requireGenerateBlueprintKeyGrants enforces scoped API-key grants for the
+// selected resource families ahead of resource lookups (w34-routine/064):
+// blueprints.view always; services.view + services.env.view for ServiceIDs;
+// postgres.view for PostgresIDs; keyvalue.view for KeyValueIDs; and
+// envgroups.view for EnvGroupIDs. Linked build sources, project-scoped build
+// sources, and unselected linked env groups are checked when encountered.
+func (s *Service) requireGenerateBlueprintKeyGrants(ctx context.Context, req GenerateBlueprintRequest) error {
+	needed := []core.KeyAction{core.KeyBlueprintsView}
+	if len(req.ServiceIDs) > 0 {
+		needed = append(needed, core.KeyServicesView, core.KeyServicesEnv)
+	}
+	if len(req.PostgresIDs) > 0 {
+		needed = append(needed, core.KeyPostgresView)
+	}
+	if len(req.KeyValueIDs) > 0 {
+		needed = append(needed, core.KeyKeyValueView)
+	}
+	if len(req.EnvGroupIDs) > 0 {
+		needed = append(needed, core.KeyEnvGroupsView)
+	}
+	return s.RequireMissingKeyGrants(ctx, needed...)
+}
+
 func (s *Service) resolveEnvGroupExport(ctx context.Context, gid string, cache map[string]exportedEnvGroup) (exportedEnvGroup, error) {
 	if eg, ok := cache[gid]; ok {
 		return eg, nil
+	}
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyEnvGroupsView); err != nil {
+		return exportedEnvGroup{}, err
 	}
 	name, keys, err := s.EnvGroupExport.ExportEnvGroup(ctx, gid)
 	if err != nil {
@@ -544,6 +576,9 @@ func (s *Service) generateBuildSourceEntry(ctx context.Context, carrier *appv1al
 func (s *Service) buildSourceProjectName(ctx context.Context, carrier *appv1alpha1.App, names map[string]string) (string, error) {
 	scope, err := s.buildSourceScope(ctx, carrier)
 	if err != nil || scope == "" {
+		return "", err
+	}
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyProjectsView); err != nil {
 		return "", err
 	}
 	if name, ok := names[scope]; ok {
