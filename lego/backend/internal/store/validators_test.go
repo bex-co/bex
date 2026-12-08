@@ -275,6 +275,7 @@ func TestRedactRepoURL(t *testing.T) {
 		{"ssh://git@github.com/x/y.git", "ssh://git@github.com/x/y.git"},
 		{"git@github.com:x/y.git", "git@github.com:x/y.git"},
 		{"https://user:ghp_token@github.com/x/y.git", "https://github.com/x/y.git"},
+		{" https://user:ghp_token@github.com/x/y.git ", "https://github.com/x/y.git"},
 		{"https://ghp_token@github.com/x/y.git", "https://github.com/x/y.git"},
 		{"ssh://git:secret@github.com/x/y.git", "ssh://github.com/x/y.git"},
 	}

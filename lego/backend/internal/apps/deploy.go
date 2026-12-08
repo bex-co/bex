@@ -948,6 +948,10 @@ func (s *Service) DeployStack(ctx context.Context, req DeployRequest) (StackResu
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return StackResult{}, err
 	}
+	req.Repo = strings.TrimSpace(req.Repo)
+	if req.Repo != "" && !store.ValidRepo(req.Repo) {
+		return StackResult{}, fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)
+	}
 	return s.deployStack(ctx, req)
 }
 

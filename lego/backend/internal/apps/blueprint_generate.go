@@ -639,7 +639,7 @@ func (s *Service) generateServiceSource(ctx context.Context, a *appv1alpha1.App,
 		entry["registryCredential"] = creds
 	}
 	if a.Spec.Repo != "" {
-		entry["repo"] = a.Spec.Repo
+		entry["repo"] = store.RedactRepoURL(a.Spec.Repo)
 		// Every selected branch is exported, main included: to Render (and to
 		// a direct create, w8/m76) an omitted branch means the repository's
 		// default, so dropping an explicit main would re-create a

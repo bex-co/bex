@@ -172,11 +172,14 @@ func (s *Service) CreatePlannedBlueprint(ctx context.Context, req RenderCreateBl
 		return BlueprintPlanResult{}, err
 	}
 	req.Name = strings.TrimSpace(req.Name)
+	req.Source.Repo = strings.TrimSpace(req.Source.Repo)
 	switch {
 	case req.Name == "":
 		return BlueprintPlanResult{}, fmt.Errorf("%w: name is required", core.ErrBadRequest)
-	case strings.TrimSpace(req.Source.Repo) == "":
+	case req.Source.Repo == "":
 		return BlueprintPlanResult{}, fmt.Errorf("%w: source.repo is required", core.ErrBadRequest)
+	case !store.ValidRepo(req.Source.Repo):
+		return BlueprintPlanResult{}, fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)
 	}
 	mode := store.BlueprintExistingAdopt
 	if sent := req.ExistingResources; sent != nil {
@@ -1024,6 +1027,12 @@ func parseBlueprintRepoURL(raw string) (string, string, error) {
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
 		return "", "", core.BadRequestSentence("repoUrl must be a repository URL without a query or fragment; specify the branch with branch")
+	}
+	if u.User != nil {
+		_, hasPassword := u.User.Password()
+		if u.Scheme == "https" || hasPassword || u.User.Username() != "git" {
+			return "", "", fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)
+		}
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	name := repoName(u.Path)

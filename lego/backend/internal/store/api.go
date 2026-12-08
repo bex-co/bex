@@ -796,10 +796,11 @@ func ValidRepo(v string) bool {
 // credential); anything unparseable is returned as-is (it cannot be cloned
 // from either).
 func RedactRepoURL(v string) string {
-	if !strings.Contains(v, "://") {
+	trimmed := strings.TrimSpace(v)
+	if !strings.Contains(trimmed, "://") {
 		return v // SCP form carries no password syntax
 	}
-	u, err := url.Parse(v)
+	u, err := url.Parse(trimmed)
 	if err != nil || u.User == nil {
 		return v
 	}

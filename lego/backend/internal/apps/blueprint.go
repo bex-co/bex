@@ -226,8 +226,8 @@ func matchReviewedBlueprintSource(b store.Blueprint, reviewed *ReviewedBlueprint
 		return errBlueprintSourceChanged(
 			"blueprint repository no longer matches the reviewed source; refresh the preview and confirm again",
 			map[string]any{
-				"expectedRepo":   b.Repo,
-				"reviewedRepo":   reviewed.Repo,
+				"expectedRepo":   store.RedactRepoURL(b.Repo),
+				"reviewedRepo":   store.RedactRepoURL(reviewed.Repo),
 				"expectedCommit": reviewed.CommitID,
 			})
 	}
@@ -1343,6 +1343,10 @@ func (s *Service) previewBlueprintWith(ctx context.Context, ownerID, repo, branc
 	if err != nil {
 		return BlueprintPreview{}, err
 	}
+	repo = strings.TrimSpace(repo)
+	if repo != "" && !store.ValidRepo(repo) {
+		return BlueprintPreview{}, fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)
+	}
 	tenantID := s.resolveTenantID(ctx)
 	if forBlueprintID != "" && s.Blueprints != nil {
 		if _, err := s.Blueprints.GetBlueprint(ctx, forBlueprintID, tenantID); err != nil {
@@ -1536,6 +1540,10 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	}
 	if req.ResourceSuffix != "" && (mode != store.BlueprintExistingCreateNew || !store.ValidBlueprintResourceSuffix(req.ResourceSuffix)) {
 		return BlueprintView{}, fmt.Errorf("%w: resourceSuffix is four lowercase letters or digits and applies only to existingResources create_new", core.ErrBadRequest)
+	}
+	req.Repo = strings.TrimSpace(req.Repo)
+	if req.Repo != "" && !store.ValidRepo(req.Repo) {
+		return BlueprintView{}, fmt.Errorf("%w: %s", core.ErrBadRequest, store.RepoRule)
 	}
 	if req.Branch, err = s.blueprintBranch(ctx, tenantID, req.Repo, req.Branch); err != nil {
 		return BlueprintView{}, blueprintBranchError(err, req.Repo)
@@ -2998,7 +3006,7 @@ func toBlueprintView(b store.Blueprint) BlueprintView {
 		ID:             ids.BlueprintPublicID(b.ID),
 		Name:           b.Name,
 		OwnerID:        b.TenantID,
-		Repo:           b.Repo,
+		Repo:           store.RedactRepoURL(b.Repo),
 		Branch:         b.Branch,
 		Path:           b.Path,
 		AutoSync:       b.AutoSync,
