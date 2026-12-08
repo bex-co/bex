@@ -125,9 +125,16 @@ func automationDecodeError(field string, data []byte, err error) error {
 	if coded := new(core.CodedError); errors.As(err, &coded) {
 		return err
 	}
+	// A bad runAt or endsAt is found in the body itself: time.Time's decode
+	// error is a *time.ParseError for a malformed string, but for a non-string
+	// it is a plain error on Go 1.26 (the release image's Go) and a
+	// *json.UnmarshalTypeError on 1.27, so the error alone cannot name it.
+	if tsErr := invalidAutomationTimestamp(data); tsErr != nil {
+		return tsErr
+	}
 	var parseErr *time.ParseError
 	if errors.As(err, &parseErr) {
-		return invalidAutomationTimestampError(data)
+		return automationInvalid("body", "timestamp must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)")
 	}
 	if errors.Is(err, io.EOF) {
 		return automationInvalid(field, "invalid JSON request body")
@@ -135,10 +142,11 @@ func automationDecodeError(field string, data []byte, err error) error {
 	return automationInvalid(field, core.SafeJSONDecodeError(err).Error())
 }
 
-// invalidAutomationTimestampError pinpoints runAt or endsAt inside an
-// automation input body when time.Time JSON decoding failed, returning the
-// same non-echoing RFC3339 message shape as core.ParseTime.
-func invalidAutomationTimestampError(data []byte) error {
+// invalidAutomationTimestamp names the first runAt or endsAt inside an
+// automation input body that is not an RFC3339 timestamp string, with the same
+// non-echoing message shape as core.ParseTime, or returns nil when there is
+// none.
+func invalidAutomationTimestamp(data []byte) error {
 	var raw struct {
 		Triggers []struct {
 			Schedule *struct {
@@ -172,7 +180,7 @@ func invalidAutomationTimestampError(data []byte) error {
 			}
 		}
 	}
-	return automationInvalid("body", "timestamp must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)")
+	return nil
 }
 
 // AutomationNotifications is how an automation tells its creator about runs

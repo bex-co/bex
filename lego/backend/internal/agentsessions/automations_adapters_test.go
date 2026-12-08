@@ -732,8 +732,8 @@ func TestAutomationDecodeErrorsNeverEchoCallerInput(t *testing.T) {
 				"triggers": restTrigger(map[string]any{"frequency": "once", "timezone": "UTC", "runAt": 12345}),
 				"template": map[string]any{"task": "hi", "agentConfig": map[string]any{"agent": "codex"}},
 			},
-			wantField: "body",
-			wantMsg:   `invalid value for field "triggers.0.schedule.runAt"`,
+			wantField: "runAt",
+			wantMsg:   "runAt must be an RFC3339 timestamp",
 		},
 		{
 			name:   "PATCH malformed runAt",
