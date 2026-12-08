@@ -57,6 +57,7 @@ import {
   useCachedSandboxGroup,
   useSandboxGroup,
 } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
+import { useWebhook } from "@/features/webhooks/hooks/use-webhook";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useRecentDeployIds } from "@/features/deploys/hooks/use-recent-deploy-ids";
 import type { ServiceBase } from "@/features/services/lib/service-base";
@@ -166,6 +167,9 @@ export function DashboardBreadcrumbs() {
   }
   if (params.sandboxGroupId) {
     return <SandboxGroupBreadcrumbs id={params.sandboxGroupId} />;
+  }
+  if (params.webhookId) {
+    return <WebhookBreadcrumbs id={params.webhookId} />;
   }
   return <PageBreadcrumb pathname={pathname} params={params} />;
 }
@@ -853,6 +857,48 @@ function SandboxGroupBreadcrumbs({ id }: { id: string }) {
   );
 }
 
+/**
+ * Webhooks › name on `/webhook/$webhookId` and its tabs (w3-routine/213).
+ * Reads the cached detail query without starting a second poll alongside
+ * `webhook.$webhookId.tsx`; shows a fixed-width skeleton while pending so the
+ * raw `whk-` id never flashes, and drops the skeleton once settled empty
+ * (not-found, forbidden, or error) while keeping the clickable Webhooks link.
+ */
+function WebhookBreadcrumbs({ id }: { id: string }) {
+  const { t } = useTranslations();
+  const { endpoint, loading } = useWebhook(id, { poll: false });
+  const pending = loading && endpoint === null;
+  const name = endpoint?.name.trim() || endpoint?.url.trim() || null;
+
+  return (
+    <nav
+      aria-label={t("common.topbarBreadcrumbs")}
+      className="flex min-w-0 items-center gap-0.5"
+    >
+      <BreadcrumbLink
+        to="/webhooks"
+        icon={Webhook}
+        label={t("common.navWebhooks")}
+      />
+      {name ? (
+        <>
+          <BreadcrumbSeparator />
+          <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
+            <span className="max-w-48 truncate">{name}</span>
+          </span>
+        </>
+      ) : pending ? (
+        <>
+          <BreadcrumbSeparator />
+          <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
+            <Skeleton className="h-4 w-24" />
+          </span>
+        </>
+      ) : null}
+    </nav>
+  );
+}
+
 function ProjectBreadcrumbs({
   projectId,
   environmentId,
@@ -1062,7 +1108,8 @@ function BreadcrumbLink({
     | "/env-groups"
     | "/build-sources"
     | "/blueprints"
-    | "/sandbox-groups";
+    | "/sandbox-groups"
+    | "/webhooks";
   icon: LucideIcon;
   label: string;
 }) {
@@ -1317,9 +1364,6 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
 /** Detail routes whose breadcrumb trails their resource id (the leaf, in order). */
 const DETAIL_ID_PARAMS = [
   "agentSessionId",
-  "databaseId",
-  "keyValueId",
-  "webhookId",
 ] as const satisfies ReadonlyArray<keyof DashboardParams>;
 
 function PageBreadcrumb({

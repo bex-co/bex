@@ -70,6 +70,20 @@ vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
   useCachedSandboxGroup: () => null,
 }));
 
+vi.mock("@/features/webhooks/hooks/use-webhook", () => ({
+  useWebhook: () => ({
+    endpoint: {
+      id: "whk-1",
+      name: "Deploy hook",
+      url: "https://hooks.example.com/deploy",
+      ownerId: "tea-one",
+    },
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(async () => undefined),
+  }),
+}));
+
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 const UNKNOWN_FALLBACK_PATH = "/__unknown-breadcrumb-sentinel";
 const EXTRA_BREADCRUMB_PATHS = [
@@ -84,6 +98,7 @@ const EXTRA_BREADCRUMB_PATHS = [
   "/env-groups/$groupId",
   "/blueprints/$blueprintId",
   "/sandbox-groups/$sandboxGroupId",
+  "/webhook/$webhookId",
 ];
 
 type RenderedBreadcrumbLink = {
@@ -241,6 +256,11 @@ describe("create-page and ancestor breadcrumbs (w3-routine/206)", () => {
       path: "/sandbox-groups/sbg-1",
       parentHref: "/sandbox-groups",
       parentLabel: en["common.navSandboxGroups"],
+    },
+    {
+      path: "/webhook/whk-1",
+      parentHref: "/webhooks",
+      parentLabel: en["common.navWebhooks"],
     },
   ])(
     "does not mark BreadcrumbLink ancestor current on $path",

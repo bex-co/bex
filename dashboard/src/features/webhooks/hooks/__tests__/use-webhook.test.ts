@@ -1,6 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQuery } from "@apollo/client/react";
+import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
 import { useWebhook } from "../use-webhook";
 
 vi.mock("@apollo/client/react", () => ({
@@ -47,5 +48,34 @@ describe("useWebhook", () => {
     const { result } = renderHook(() => useWebhook("whk-1"));
 
     expect(result.current.endpoint?.ownerId).toBe("tea-2");
+  });
+
+  // w3-routine/213: secondary consumers (e.g. WebhookBreadcrumbs) read the
+  // cached detail query with poll: false so they don't open a second polling
+  // timer alongside webhook.$webhookId.tsx.
+  it("defaults to polling and disables pollInterval when poll is false", () => {
+    vi.mocked(useQuery).mockReturnValue({
+      data: undefined,
+      loading: true,
+      error: undefined,
+      refetch: vi.fn(),
+    } as never);
+
+    renderHook(() => useWebhook("whk-1"));
+    expect(vi.mocked(useQuery).mock.calls[0][1]).toEqual(
+      expect.objectContaining({
+        fetchPolicy: "cache-first",
+        pollInterval: RESOURCE_POLL_INTERVAL_MS,
+      }),
+    );
+
+    vi.mocked(useQuery).mockClear();
+    renderHook(() => useWebhook("whk-1", { poll: false }));
+    expect(vi.mocked(useQuery).mock.calls[0][1]).toEqual(
+      expect.objectContaining({
+        fetchPolicy: "cache-first",
+        pollInterval: 0,
+      }),
+    );
   });
 });

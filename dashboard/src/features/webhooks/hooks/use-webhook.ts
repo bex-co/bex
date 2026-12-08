@@ -38,6 +38,15 @@ export interface UseWebhookResult {
   refetch: () => Promise<unknown>;
 }
 
+export interface UseWebhookOptions {
+  /**
+   * Pass `false` on a secondary consumer (such as `WebhookBreadcrumbs`) mounted
+   * beside the layout that owns polling: it reads the same cached query without
+   * opening a second polling timer (w3-routine/213).
+   */
+  poll?: boolean;
+}
+
 /**
  * One endpoint by id for the `/webhook/$webhookId` detail page (w1/m49).
  * Resolved by id in its own workspace, with the signing secret bex-api
@@ -45,7 +54,10 @@ export interface UseWebhookResult {
  * empty, and the page draws its state for the read (`resourceReadState`,
  * w3/m706) — never a crash.
  */
-export function useWebhook(id: string): UseWebhookResult {
+export function useWebhook(
+  id: string,
+  { poll = true }: UseWebhookOptions = {},
+): UseWebhookResult {
   const { data, loading, error, refetch } = useQuery(WebhookEndpointDocument, {
     // No ownerId: a webhook id resolves its own workspace server-side, so a
     // link to one in another of the caller's workspaces opens (w4/443, as
@@ -56,7 +68,7 @@ export function useWebhook(id: string): UseWebhookResult {
     // second request solely because both the head and page need the endpoint.
     fetchPolicy: "cache-first",
     errorPolicy: "all",
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
+    pollInterval: poll ? RESOURCE_POLL_INTERVAL_MS : 0,
     skipPollAttempt: skipPollWhenHidden,
   });
 
