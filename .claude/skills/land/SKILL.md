@@ -8,11 +8,11 @@ allowed-tools: Bash(git status:*), Bash(git pull:*), Bash(git fetch:*), Bash(git
 
 # Task: Land the current main branch
 
-Bring the local `main` up to date, commit any pending work, pass the pre-push gates (Step 5), and push to `origin/main`. A successful push is the end of the landing — do not watch CI, do not monitor the deploy, do not chase runs to green. Report the pushed HEAD and stop.
+Commit any pending work, pass the pre-push gates (Step 4), pull/rebase onto `origin/main` (Step 5), re-verify fast gates (reusing cached heavy-suite results when the rebase left a suite's inputs unchanged), and push to `origin/main`. A successful push is the end of the landing — do not watch CI, do not monitor the deploy, do not chase runs to green. Report the pushed HEAD and stop.
 
 ## Conflicts are yours to resolve — do not hand them back
 
-A rebase or merge conflict is a normal part of landing, **not** a reason to stop. When one appears, resolve it yourself using the procedure in Step 3, validate the result, continue the rebase, and push. Never pause at a conflict to ask "how should I resolve this?", never list the conflicted files and wait, and never leave the rebase half-finished for the user to pick up.
+A rebase or merge conflict is a normal part of landing, **not** a reason to stop. When one appears, resolve it yourself using the procedure in Step 5, validate the result, continue the rebase, and push. Never pause at a conflict to ask "how should I resolve this?", never list the conflicted files and wait, and never leave the rebase half-finished for the user to pick up.
 
 The **only** conditions under which /land stops before the push are:
 
@@ -28,7 +28,7 @@ Anything else — including many conflicted files, unfamiliar code, or a long re
 If you (the agent) made the pending changes yourself earlier in this conversation, you already know what changed and why — do **not** re-derive it from git:
 
 - Skip the `git diff --stat` / `git diff --cached --stat` calls in Step 2. Run only `git status` as a sanity check.
-- In Step 4, stage exactly the files you edited this session (by name) and write the commit message from your session knowledge.
+- In Step 3, stage exactly the files you edited this session (by name) and write the commit message from your session knowledge.
 - If `git status` shows modified/untracked files you did **not** touch this session, fall back to full inspection for those files (or ask the user) before staging anything beyond your own edits.
 
 Only when the working tree contains changes you didn't make (fresh session, external edits) do the full Step 2 inspection.
@@ -59,25 +59,9 @@ git diff --stat
 git diff --cached --stat
 ```
 
-If the working tree is clean and there's nothing to commit, skip Step 4: still do Step 3 (pull) and Step 5 (push).
+If the working tree is clean and there's nothing to commit, skip Step 3: still do Step 4 (if commits are unpushed) and Step 5 (pull, re-gate if rebased, push).
 
-## Step 3 — Pull latest with rebase
-
-```bash
-git pull --rebase origin main
-```
-
-If the pull/rebase has conflicts, resolve them yourself and continue landing:
-
-1. Inspect `git status`, the unmerged-file list (`git diff --name-only --diff-filter=U`), each combined diff, and relevant surrounding code/history. For difficult cases, inspect both index stages (`git show :2:<path>` and `git show :3:<path>`) and the commits being replayed.
-2. Infer the intent of both sides and produce the smallest coherent merge that preserves both whenever possible. Follow current repository conventions and update dependent code, tests, generated outputs, or documentation when the combined result requires it.
-3. Do not resolve wholesale with `--ours`, `--theirs`, `--strategy=ours`, or by blindly choosing the newer side. Use a side-specific version only when inspection shows that it is the complete intended result for that file.
-4. Remove all conflict markers, run the most relevant formatting, generation, and tests that are practical, and review the resolved diff for accidental loss.
-5. Stage only the resolved paths explicitly, run `git rebase --continue` (with a non-interactive editor if needed), and repeat until the rebase completes. If an autostash is restored with conflicts after the rebase, resolve and validate those conflicts with the same care, but do not run `git rebase --continue` when no rebase is active.
-
-Exhaust repository evidence and reasonable repairs before escalating. Escalate only under the stop conditions listed at the top of this skill: competing resolutions would materially change behavior and the intended choice cannot be inferred safely, or resolution requires unavailable credentials/external state. If you escalate, leave the worktree and rebase state intact, name the exact files and the competing semantics, and ask one narrow decision question — never a generic "what should I do?" Do not abort the rebase unless the user directs it.
-
-## Step 4 — Stage and commit (if changes pending)
+## Step 3 — Stage and commit (if changes pending)
 
 If there are unstaged changes, stage only the relevant files explicitly. Do **not** use `git add -A` or `git add .` (avoid sweeping in `.env`, secrets, or unrelated files).
 
@@ -95,9 +79,9 @@ EOF
 
 If a pre-commit hook fails, fix the underlying issue and create a NEW commit. Do not use `--no-verify` or `--amend`.
 
-## Step 5 — Gate, then push
+## Step 4 — Run pre-push gates first (before pulling)
 
-Run the pre-push gates against what is about to be pushed. The backend suite can take several minutes on a cold run, so give the command a long timeout (30 minutes):
+Run the pre-push gates against local `HEAD` before pulling/rebasing, so slow heavy suites (backend, dashboard, CLI, analytics, native) run and cache their input-tree verdicts without racing `origin/main`. The backend suite can take several minutes on a cold run, so give the command a long timeout (30 minutes):
 
 ```bash
 bash scripts/ship-gates.sh origin/main
@@ -119,11 +103,29 @@ They report main's CI status and gate this push's own code. The code gates run i
 - **A pushed backend migration numbers at or below `origin/main`'s highest: a stop.** `scripts/migration_order_guard.py` names each one. A rebase over a teammate's newer migration keeps yours at its old number, every fresh database still applies it, and a database already past that number (production) skips it for good (w4/701). Rename your unpushed migration's `.up.sql`/`.down.sql` pair above the highest on `origin/main`, update any test that reads it by name, and run the gates again. Never renumber a migration already on `origin/main`: repeat its DDL idempotently in a new, higher migration instead.
 - **A pushed line names a workspace that is not bex's own: a warning, never a stop.** `scripts/workspace_id_guard.py` lists each `tea-` id the push adds under `.pm/` or `docs/` that `scripts/lib/first_party_workspaces.txt` does not hold and its line does not mark `(disposable)`. The repository is public ([the rule](../../../AGENTS.md)), so before the push mark a disposable QA or drill workspace, add a new bex fixture to the list, or hash or drop another tenant's id in your unpushed commits. Then land.
 
+## Step 5 — Pull with rebase, re-verify fast gates, and push
+
+```bash
+git pull --rebase origin main
+```
+
+If the pull/rebase has conflicts, resolve them yourself and continue landing:
+
+1. Inspect `git status`, the unmerged-file list (`git diff --name-only --diff-filter=U`), each combined diff, and relevant surrounding code/history. For difficult cases, inspect both index stages (`git show :2:<path>` and `git show :3:<path>`) and the commits being replayed.
+2. Infer the intent of both sides and produce the smallest coherent merge that preserves both whenever possible. Follow current repository conventions and update dependent code, tests, generated outputs, or documentation when the combined result requires it.
+3. Do not resolve wholesale with `--ours`, `--theirs`, `--strategy=ours`, or by blindly choosing the newer side. Use a side-specific version only when inspection shows that it is the complete intended result for that file.
+4. Remove all conflict markers, run the most relevant formatting, generation, and tests that are practical, and review the resolved diff for accidental loss.
+5. Stage only the resolved paths explicitly, run `git rebase --continue` (with a non-interactive editor if needed), and repeat until the rebase completes. If an autostash is restored with conflicts after the rebase, resolve and validate those conflicts with the same care, but do not run `git rebase --continue` when no rebase is active.
+
+Exhaust repository evidence and reasonable repairs before escalating. Escalate only under the stop conditions listed at the top of this skill: competing resolutions would materially change behavior and the intended choice cannot be inferred safely, or resolution requires unavailable credentials/external state. If you escalate, leave the worktree and rebase state intact, name the exact files and the competing semantics, and ask one narrow decision question — never a generic "what should I do?" Do not abort the rebase unless the user directs it.
+
+If `git pull --rebase` changed `HEAD` (remote had new commits), re-run `bash scripts/ship-gates.sh origin/main` before pushing. Fast gates (migration numbering, `.pm` board collisions, gitleaks, prettier, gofmt, manifest flags) always re-run in seconds; any heavy suite whose tracked input tree at the rebased `HEAD` is bit-for-bit identical to Step 4's passing run reuses its cached verdict automatically, while any suite whose inputs changed (from conflict resolution or remote edits to the same suite's inputs) re-runs fresh. If `git pull --rebase` left `HEAD` unchanged, push immediately:
+
 ```bash
 git push origin main
 ```
 
-If the push is rejected (non-fast-forward), re-run Step 3, resolve any conflicts using its procedure, run the gates again, and retry push. Do not force-push to `main`.
+If the push is rejected (non-fast-forward), repeat Step 5 (pull with rebase, resolve any conflicts, re-run `bash scripts/ship-gates.sh origin/main` — fast when remote left your suite's inputs untouched — and retry push). Do not force-push to `main`.
 
 If the push is rejected by **push protection** (`GH013: Repository rule violations found` naming `GITHUB PUSH PROTECTION` and a secret type, w3-routine/m365), a commit carries a credential in a format GitHub recognizes. Never follow the "allow the secret" URL, and never bypass it any other way.
 

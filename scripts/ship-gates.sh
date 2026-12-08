@@ -98,6 +98,14 @@
 # never in the working tree: a gate run beside an edit in progress tested the
 # edit (a false failure), and an uncommitted file a test needed would pass a
 # push whose commit lacks it. One worktree per checkout, reused so Go's build
+# cache and dashboard/node_modules stay warm across pushes. Passing heavy-suite
+# verdicts (gates 2, 3, 5, 14, 15) are also cached by the SHA-256 of each
+# suite's complete tracked input set at HEAD (its own tree plus every path its
+# workflow's push.paths lists, and this script) for BEX_SHIP_GATES_CACHE_TTL
+# seconds (default 3600), and reused ONLY on a different commit SHA (i.e. after
+# a clean rebase onto a newer origin/main that left that suite's inputs
+# bit-for-bit identical); fast gates always re-run, and re-running on the same
+# HEAD or setting BEX_SHIP_GATES_NO_CACHE=1 forces fresh suite execution.
 # cache and the dashboard's node_modules stay warm (the first run checks out
 # the tree and installs from scratch); a gate already running from the same
 # checkout makes the next one use a throwaway worktree.
@@ -340,7 +348,9 @@ if [ -n "$go_changed$backend_changed$dashboard_changed$suite_inputs_changed$nati
   # checkouts) share one warm worktree instead of each leaving its own.
   common=$(common_dir .)
   tree=${BEX_SHIP_GATES_TREE:-"${XDG_CACHE_HOME:-$HOME/.cache}/bex-ship-gates/$(printf '%s' "$common" | shasum | cut -c1-8)"}
-  mkdir -p "$(dirname "$tree")"
+  suite_cache_dir=${BEX_SHIP_GATES_CACHE_DIR:-"${tree}.suites"}
+  suite_cache_ttl=${BEX_SHIP_GATES_CACHE_TTL:-3600}
+  mkdir -p "$(dirname "$tree")" "$suite_cache_dir"
   # One gate at a time per worktree: a lock whose holder has exited is stale,
   # and a live one sends this gate to a throwaway worktree.
   if mkdir "$tree.lock" 2>/dev/null \
@@ -364,6 +374,132 @@ if [ -n "$go_changed$backend_changed$dashboard_changed$suite_inputs_changed$nati
   echo "ship-gates: testing $(git rev-parse --short HEAD) in $tree" >&2
   cd "$tree"
 fi
+
+# Compute a deterministic SHA-256 fingerprint of a heavy suite's complete
+# tracked input set at HEAD (every blob inside the suite's roots, its workflow's
+# push.paths when present, and scripts/ship-gates.sh itself). Any change to any
+# input — including rebase conflict resolutions or remote commits touching the
+# suite's own or out-of-tree reads — changes the key and forces a fresh run.
+suite_cache_key() { # <suite> [extra]
+  python3 -B - "$1" "${2:-}" "$native_sources" <<'PY'
+import hashlib, os, pathlib, re, subprocess, sys
+
+suite, extra, native_sources_raw = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+try:
+    import ci_test_inputs
+except Exception:
+    ci_test_inputs = None
+
+out = subprocess.run(
+    ["git", "ls-tree", "-r", "-z", "HEAD"],
+    check=True, capture_output=True,
+).stdout.decode("utf-8", "surrogateescape")
+
+blobs = {}
+for entry in out.split("\0"):
+    if not entry:
+        continue
+    meta, path = entry.split("\t", 1)
+    _, kind, sha = meta.split()
+    if kind == "blob":
+        blobs[path] = sha
+
+def workflow_patterns(rel):
+    if ci_test_inputs is None or rel not in blobs:
+        return []
+    p = pathlib.Path(rel)
+    if not p.is_file():
+        return []
+    try:
+        filters = ci_test_inputs.path_filters(p.read_text())
+    except Exception:
+        return []
+    return filters.get("push") or []
+
+def matches_any(path, patterns):
+    return ci_test_inputs is not None and bool(patterns) and ci_test_inputs.covered(path, patterns)
+
+selected = set()
+always = {"scripts/ship-gates.sh"}
+if suite == "backend":
+    pats = workflow_patterns(".github/workflows/backend-test.yml")
+    always.add("scripts/backend-test-deps.sh")
+    for path in blobs:
+        if (path in always
+            or (path.startswith(("lego/backend/", "lego/types/", "deploy/gitops/authz/")) and not path.endswith(".md"))
+            or matches_any(path, pats)):
+            selected.add(path)
+elif suite == "dashboard":
+    pats = workflow_patterns(".github/workflows/dashboard-test.yml")
+    for path in blobs:
+        if (path in always
+            or (path.startswith("dashboard/") and not path.endswith(".md"))
+            or matches_any(path, pats)):
+            selected.add(path)
+elif suite == "cli":
+    pats = workflow_patterns(".github/workflows/cli-test.yml")
+    always.add("scripts/bex-cli-validate.sh")
+    for path in blobs:
+        if (path in always
+            or path.startswith("lego/cli/")
+            or (extra == "standalone" and path.startswith(("lego/backend/internal/cliauth/", "lego/backend/internal/api/")))
+            or matches_any(path, pats)):
+            selected.add(path)
+elif suite == "analytics":
+    exact = always | {
+        "scripts/cli-analytics.sql",
+        "scripts/product-analytics.sql",
+        "scripts/test_cli_analytics.py",
+        "scripts/test_product_analytics.py",
+        "deploy/gitops/base/values/grafana.values.yaml",
+        ".github/workflows/gitops.yml",
+    }
+    for path in blobs:
+        if path in exact or path.startswith("lego/backend/internal/store/migrations/"):
+            selected.add(path)
+elif suite == "native":
+    exact = always | {p for p in native_sources_raw.splitlines() if p}
+    native_re = re.compile(r"^\.github/(scripts/[^/]*native[^/]*|workflows/native-[^/]*)$")
+    for path in blobs:
+        if path in exact or native_re.match(path):
+            selected.add(path)
+else:
+    sys.exit(2)
+
+h = hashlib.sha256()
+h.update(f"{suite}\0{extra}\0".encode())
+for path in sorted(selected):
+    h.update(f"{blobs[path]}\t{path}\n".encode("utf-8", "surrogateescape"))
+print(h.hexdigest())
+PY
+}
+
+suite_cache_hit() { # <suite> <key>
+  [ "${BEX_SHIP_GATES_NO_CACHE:-0}" != "1" ] || return 1
+  local f="$suite_cache_dir/${1}-${2}"
+  [ -f "$f" ] || return 1
+  local cached_head cached_ts now age
+  { read -r cached_head && read -r cached_ts; } <"$f" 2>/dev/null || return 1
+  [ -n "$cached_head" ] && [ -n "$cached_ts" ] || return 1
+  # Reuse only across a different commit SHA (e.g. a clean rebase onto a newer
+  # origin/main whose new commits left this suite's inputs identical). An
+  # explicit re-run on the same HEAD always executes fresh.
+  [ "$cached_head" != "$head" ] || return 1
+  now=$(date +%s)
+  age=$((now - cached_ts))
+  [ "$age" -ge 0 ] && [ "$age" -le "$suite_cache_ttl" ] || return 1
+  echo "ship-gates: $1 inputs unchanged since passing run (${cached_head:0:10}, ${age}s ago) — reusing cached result (set BEX_SHIP_GATES_NO_CACHE=1 to force)" >&2
+  return 0
+}
+
+suite_cache_write() { # <suite> <key>
+  local f="$suite_cache_dir/${1}-${2}"
+  local tmp_f
+  tmp_f=$(mktemp "$suite_cache_dir/.tmp.XXXXXX")
+  printf '%s\n%s\n' "$head" "$(date +%s)" >"$tmp_f"
+  mv -f "$tmp_f" "$f"
+}
 
 # The Go files this push changes must be gofmt-clean: only the operator's
 # golangci-lint config runs the formatters, so backend, types and cli files
@@ -389,77 +525,99 @@ if [ -n "$suite_inputs_changed" ]; then
   python3 -B scripts/ci_test_inputs.py >&2
 fi
 if [ -n "$analytics_changed" ]; then
-  echo "ship-gates: CLI/product analytics inputs changed — running their SQL suites against the CI-pinned Postgres" >&2
-  # The digest gitops.yml's cli-analytics job runs, read from it so the two
-  # cannot drift.
-  analytics_image=$(grep -m1 -oE 'postgres:17@sha256:[0-9a-f]{64}' .github/workflows/gitops.yml) || {
-    echo "ship-gates: no postgres:17 digest pin in .github/workflows/gitops.yml" >&2
-    exit 1
-  }
-  analytics_db="bex-ship-gates-analytics-$$"
-  # Unpublished: the suites reach it through `docker exec`, as in CI.
-  bounded "$step_timeout" docker run -d --rm --name "$analytics_db" --label bex-ship-gates=analytics \
-    -e POSTGRES_PASSWORD=pw "$analytics_image" >/dev/null || {
-    echo "ship-gates: could not start $analytics_image (is Docker running?)" >&2
-    exit 1
-  }
-  analytics_ready=0
-  for _ in $(seq 1 90); do
-    if bounded 10 docker exec "$analytics_db" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; then
-      analytics_ready=1
-      break
-    fi
-    sleep 1
-  done
-  [ "$analytics_ready" = 1 ] || {
-    echo "ship-gates: the analytics Postgres did not become ready" >&2
-    exit 1
-  }
-  BEX_CLI_ANALYTICS_TEST_CONTAINER="$analytics_db" bounded "$step_timeout" \
-    python3 -B -m unittest scripts/test_cli_analytics.py scripts/test_product_analytics.py
-  bounded 60 docker rm -f -v "$analytics_db" >/dev/null 2>&1 || true
-  analytics_db=""
+  analytics_key=$(suite_cache_key analytics)
+  if ! suite_cache_hit analytics "$analytics_key"; then
+    echo "ship-gates: CLI/product analytics inputs changed — running their SQL suites against the CI-pinned Postgres" >&2
+    # The digest gitops.yml's cli-analytics job runs, read from it so the two
+    # cannot drift.
+    analytics_image=$(grep -m1 -oE 'postgres:17@sha256:[0-9a-f]{64}' .github/workflows/gitops.yml) || {
+      echo "ship-gates: no postgres:17 digest pin in .github/workflows/gitops.yml" >&2
+      exit 1
+    }
+    analytics_db="bex-ship-gates-analytics-$$"
+    # Unpublished: the suites reach it through `docker exec`, as in CI.
+    bounded "$step_timeout" docker run -d --rm --name "$analytics_db" --label bex-ship-gates=analytics \
+      -e POSTGRES_PASSWORD=pw "$analytics_image" >/dev/null || {
+      echo "ship-gates: could not start $analytics_image (is Docker running?)" >&2
+      exit 1
+    }
+    analytics_ready=0
+    for _ in $(seq 1 90); do
+      if bounded 10 docker exec "$analytics_db" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; then
+        analytics_ready=1
+        break
+      fi
+      sleep 1
+    done
+    [ "$analytics_ready" = 1 ] || {
+      echo "ship-gates: the analytics Postgres did not become ready" >&2
+      exit 1
+    }
+    BEX_CLI_ANALYTICS_TEST_CONTAINER="$analytics_db" bounded "$step_timeout" \
+      python3 -B -m unittest scripts/test_cli_analytics.py scripts/test_product_analytics.py
+    bounded 60 docker rm -f -v "$analytics_db" >/dev/null 2>&1 || true
+    analytics_db=""
+    suite_cache_write analytics "$analytics_key"
+  fi
 fi
 if [ -n "$cli_changed" ]; then
-  echo "ship-gates: bex CLI inputs changed — running cli-test.yml's steps with CI=true" >&2
-  (
-    # As a hosted runner runs them: CI=true, which ed70568c4's test failed
-    # only under, and no cluster of the caller's.
-    export CI=true
-    unset KUBECONFIG
-    bash scripts/bex-cli-validate.sh
-    (cd lego/cli && go test ./...)
-    # Gate 2 runs these two packages in full, against real dependencies.
-    if [ -z "$backend_changed" ]; then
-      (cd lego/backend && go test ./internal/cliauth ./internal/api)
-    fi
-  )
+  cli_mode="standalone"
+  [ -z "$backend_changed" ] || cli_mode="with-backend"
+  cli_key=$(suite_cache_key cli "$cli_mode")
+  if ! suite_cache_hit cli "$cli_key"; then
+    echo "ship-gates: bex CLI inputs changed — running cli-test.yml's steps with CI=true" >&2
+    (
+      # As a hosted runner runs them: CI=true, which ed70568c4's test failed
+      # only under, and no cluster of the caller's.
+      export CI=true
+      unset KUBECONFIG
+      bash scripts/bex-cli-validate.sh
+      (cd lego/cli && go test ./...)
+      # Gate 2 runs these two packages in full, against real dependencies.
+      if [ -z "$backend_changed" ]; then
+        (cd lego/backend && go test ./internal/cliauth ./internal/api)
+      fi
+    )
+    suite_cache_write cli "$cli_key"
+  fi
 fi
 if [ -n "$backend_changed" ]; then
-  echo "ship-gates: backend/types/authz changed — running the backend suite against real dependencies" >&2
-  bash scripts/backend-test-deps.sh up
-  eval "$(bash scripts/backend-test-deps.sh env)"
-  # No KUBECONFIG: with the test database set, it would point live-acceptance
-  # tests at whatever cluster the caller has open.
-  # The CRD contract's own tests, as backend-test.yml runs them (w4/589).
-  (cd lego/types && GOWORK=off go test ./...)
-  (cd lego/backend && env -u KUBECONFIG GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...)
-  # Only on success: a failed suite leaves its database up to inspect.
-  bash scripts/backend-test-deps.sh down
+  backend_key=$(suite_cache_key backend)
+  if ! suite_cache_hit backend "$backend_key"; then
+    echo "ship-gates: backend/types/authz changed — running the backend suite against real dependencies" >&2
+    bash scripts/backend-test-deps.sh up
+    eval "$(bash scripts/backend-test-deps.sh env)"
+    # No KUBECONFIG: with the test database set, it would point live-acceptance
+    # tests at whatever cluster the caller has open.
+    # The CRD contract's own tests, as backend-test.yml runs them (w4/589).
+    (cd lego/types && GOWORK=off go test ./...)
+    (cd lego/backend && env -u KUBECONFIG GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...)
+    # Only on success: a failed suite leaves its database up to inspect.
+    bash scripts/backend-test-deps.sh down
+    suite_cache_write backend "$backend_key"
+  fi
 fi
 if [ -n "$dashboard_changed" ]; then
-  echo "ship-gates: dashboard changed — running its lint (typecheck, eslint, knip) and tests" >&2
-  install_log=$(mktemp)
-  (cd dashboard && yarn install --immutable >"$install_log" 2>&1) || {
-    cat "$install_log" >&2
-    exit 1
-  }
-  rm -f "$install_log"
-  (cd dashboard && yarn lint && yarn test)
+  dashboard_key=$(suite_cache_key dashboard)
+  if ! suite_cache_hit dashboard "$dashboard_key"; then
+    echo "ship-gates: dashboard changed — running its lint (typecheck, eslint, knip) and tests" >&2
+    install_log=$(mktemp)
+    (cd dashboard && yarn install --immutable >"$install_log" 2>&1) || {
+      cat "$install_log" >&2
+      exit 1
+    }
+    rm -f "$install_log"
+    (cd dashboard && yarn lint && yarn test)
+    suite_cache_write dashboard "$dashboard_key"
+  fi
 fi
 if [ -n "$native_changed" ]; then
-  echo "ship-gates: native qualification sources changed — running the native suites" >&2
-  python3 -B -m unittest discover -s .github/scripts -p 'test_native_oci_*.py'
+  native_key=$(suite_cache_key native)
+  if ! suite_cache_hit native "$native_key"; then
+    echo "ship-gates: native qualification sources changed — running the native suites" >&2
+    python3 -B -m unittest discover -s .github/scripts -p 'test_native_oci_*.py'
+    suite_cache_write native "$native_key"
+  fi
 fi
 security_rc=0
 wait "$security_pid" || security_rc=$?

@@ -544,5 +544,55 @@ printf -- '---\nid: w4/m999/t001\ntitle: t\nstatus: todo\n---\n' >"$repo/.pm/w4/
 commit "w4 breaks task id"
 if gate HEAD~1; then fail "a mismatched task id passed the gate"; fi
 grep -q ".pm/w4/m510/t001.md has id: w4/m999/t001, want w4/m510/t001" "$tmp/err" || fail "the mismatched task id was not named: $(cat "$tmp/err")"
+git -C "$repo" rm -qr .pm/w4/m510
+commit "clean board fixture"
+
+# Heavy-suite input-tree cache: after a passing run, rebasing onto an unrelated
+# commit (new HEAD SHA, identical suite input tree) reuses the cached verdict
+# while still running fast gates; a remote edit touching the suite's inputs, an
+# explicit re-run on the same HEAD, or BEX_SHIP_GATES_NO_CACHE=1 forces a fresh
+# run.
+cache_base=$(git -C "$repo" rev-parse HEAD)
+mkdir -p "$repo/lego/backend/internal/cachetest"
+echo "v1" >"$repo/lego/backend/internal/cachetest/a.txt"
+commit "backend change"
+rm -f "$tmp/cli.log"
+cli_gate "$cache_base" || fail "initial backend run failed: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fail "initial backend run did not execute: $(cat "$tmp/cli.log")"
+
+# Re-running on the exact same HEAD must NOT reuse the cache.
+rm -f "$tmp/cli.log"
+cli_gate "$cache_base" || fail "same-HEAD re-run failed: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fail "same-HEAD re-run unexpectedly hit cache: $(cat "$tmp/err")"
+
+# Simulate a rebase onto a newer unrelated commit on origin/main (docs only):
+# HEAD changes, backend inputs are bit-for-bit identical -> cache hit.
+git -C "$repo" checkout -q -b remote-sim "$cache_base"
+echo "unrelated note" >>"$repo/docs/unrelated.md"
+commit "remote unrelated docs commit"
+new_base=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q main
+git -C "$repo" rebase -q "$new_base"
+rm -f "$tmp/cli.log"
+cli_gate "$new_base" || fail "rebased backend run failed: $(cat "$tmp/err")"
+if [ -s "$tmp/cli.log" ]; then fail "rebased unrelated commit did not reuse backend cache: $(cat "$tmp/cli.log")"; fi
+grep -q "backend inputs unchanged since passing run .* reusing cached result" "$tmp/err" || fail "cache reuse was not reported: $(cat "$tmp/err")"
+
+# BEX_SHIP_GATES_NO_CACHE=1 forces fresh execution even on the rebased commit.
+rm -f "$tmp/cli.log"
+BEX_SHIP_GATES_NO_CACHE=1 cli_gate "$new_base" || fail "NO_CACHE run failed: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fail "BEX_SHIP_GATES_NO_CACHE=1 did not force fresh run: $(cat "$tmp/err")"
+
+# A remote commit that touches backend inputs invalidates the cache on rebase.
+git -C "$repo" checkout -q remote-sim
+mkdir -p "$repo/lego/backend/internal/cachetest"
+echo "remote backend touch" >"$repo/lego/backend/internal/cachetest/b.txt"
+commit "remote backend commit"
+new_base2=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q main
+git -C "$repo" rebase -q "$new_base2"
+rm -f "$tmp/cli.log"
+cli_gate "$new_base2" || fail "rebased backend-touching run failed: $(cat "$tmp/err")"
+grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fail "remote backend change did not invalidate cache: $(cat "$tmp/err")"
 
 echo "ship-gates.test: ok"
