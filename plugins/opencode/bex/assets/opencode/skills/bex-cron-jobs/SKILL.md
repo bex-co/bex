@@ -18,12 +18,12 @@ metadata:
 
 # bex Cron Jobs
 
-This skill covers **Cron Job** services on bex: how schedules run, what the platform guarantees, and how they differ from workers and workflows. Pair it with Blueprint and deploy skills when authoring `render.yaml` or Dashboard settings.
+This skill covers **Cron Job** services on bex: how schedules run, what the platform guarantees, and how they differ from background workers. Pair it with Blueprint and deploy skills when authoring `render.yaml` or Dashboard settings.
 
 ## When to Use
 
 - **Scheduled** work that **starts on a cron**, runs a command, and **exits** when finished
-- Choosing between **cron**, **background worker**, or **workflow** for periodic or long-running jobs
+- Choosing between a **cron job** and a **background worker** for periodic or long-running jobs
 - **Blueprint** fields for `type: cron`, `schedule`, and commands
 - **Constraints**: no disk, single concurrent run, 12-hour max duration, private-network **outbound** only
 - **UTC** scheduling pitfalls (expressions are **not** local time)
@@ -31,7 +31,7 @@ This skill covers **Cron Job** services on bex: how schedules run, what the plat
 Expression cheat sheets, framework `startCommand` examples, and Heroku Scheduler migration mapping live under `references/`.
 
 Before configuring or troubleshooting a cron job's outbound private-network connection, read `references/private-networking.md`.
-When choosing between a cron job, worker, and Workflow, read `references/service-types.md`.
+When choosing between a cron job and a background worker, read `references/service-types.md`.
 
 ## Configuration
 
@@ -56,14 +56,14 @@ When choosing between a cron job, worker, and Workflow, read `references/service
 - **Docker-based crons**: the image is **pulled fresh for each run**; do not assume layer or image reuse across invocations like a continuously running container.
 - **UTC everywhere**: cron expressions and “midnight” in docs mean **UTC**. A common mistake is copying a local-time schedule into the expression without converting to UTC.
 
-## Cron vs Worker vs Workflow
+## Cron vs Worker
 
 | Need | Use | Why |
 |------|-----|-----|
 | Periodic task **under 12h** | **Cron Job** | Scheduled, simple, exits when done |
 | **Continuous** job processing | **Background Worker** | Always running, polls a queue |
 | Periodic but **over 12h** | **Background Worker** | No 12h cron run ceiling |
-| **Scheduled parallel** compute | **Cron Job + Workflow** | Cron triggers workflow runs on a schedule; workflows fan out or orchestrate parallel steps |
+| **Scheduled parallel** compute | **Cron Job + Background Worker** | Cron enqueues the work on a schedule; worker instances consume the queue in parallel (bex does not offer Render Workflows) |
 
 ## Blueprint Configuration
 
@@ -111,7 +111,6 @@ services:
 - **bex-deploy** — First-time deploy, service creation, Dashboard flow
 - **bex-blueprints** — Full `render.yaml` schema, previews, common mistakes
 - **bex-background-workers** — Long-lived processes, queues, no 12h cap
-- **bex-workflows** — Orchestrated and parallel jobs, often triggered on a schedule from cron
 
 <!-- shared:documentation-retrieval -->
 ## Current documentation retrieval

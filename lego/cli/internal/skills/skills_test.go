@@ -53,9 +53,64 @@ var sessionWorkspace = regexp.MustCompile(`\b(get_)?select(ed)?_workspace\b`)
 // BEX_API_KEY, as RENDER_API_KEY is for Render (w7/m426).
 var tokenExchange = regexp.MustCompile(`oauth2/token|client_credentials|grant_type|access_token|BEX_KEY_(ID|SECRET)|BEX_ACCESS_TOKEN`)
 
+// skillWord matches a bex-* word. It names a skill unless it is part of a
+// longer word, path or file name (install-bex-cli.sh, bex-co/bex,
+// references/bex-access.md, a "bex-sandbox-" prefix).
+var skillWord = regexp.MustCompile(`bex-[a-z]+(-[a-z]+)*`)
+
+// notSkills are the pack's bex-* compound words that name no skill.
+var notSkills = map[string]bool{"bex-hosted": true, "bex-injected": true, "bex-provided": true, "bex-specific": true}
+
+// namedSkills returns the bex-* skill names line refers to.
+func namedSkills(line string) []string {
+	partOfWord := func(c byte) bool {
+		return c == '-' || c == '_' || c == '/' || c == ':' || c == '.' ||
+			'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
+	}
+	var names []string
+	for _, m := range skillWord.FindAllStringIndex(line, -1) {
+		if m[0] > 0 && partOfWord(line[m[0]-1]) {
+			continue
+		}
+		// A sentence's full stop ends a name; a file extension does not.
+		if rest := line[m[1]:]; rest != "" && partOfWord(rest[0]) && (rest[0] != '.' || len(rest) > 1 && partOfWord(rest[1])) {
+			continue
+		}
+		if name := line[m[0]:m[1]]; !notSkills[name] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func TestNamedSkills(t *testing.T) {
+	for line, want := range map[string][]string{
+		"Action skills (bex-deploy, bex-debug, bex-monitor) use MCP": {"bex-deploy", "bex-debug", "bex-monitor"},
+		"- **bex-workflows** — Orchestrated and parallel jobs":       {"bex-workflows"},
+		"Use `bex-debug` for deeper analysis, or bex-monitor.":       {"bex-debug", "bex-monitor"},
+		"read [bex-access.md](references/bex-access.md)":             nil,
+		"<!-- shared:bex-access -->":                                 nil,
+		"brew install bex-co/tap/bex; sh /tmp/install-bex-cli.sh":    nil,
+		`mkdtemp(prefix="bex-sandbox-")`:                             nil,
+		"Use the bex-provided IP for bex-hosted apps (bex-specific)": nil,
+	} {
+		if got := namedSkills(line); !slices.Equal(got, want) {
+			t.Errorf("namedSkills(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
 func TestPackOperatesBexOnly(t *testing.T) {
+	entries, err := fs.ReadDir(pack, "pack/skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := map[string]bool{}
+	for _, e := range entries {
+		shipped[e.Name()] = true
+	}
 	skills := 0
-	err := fs.WalkDir(pack, "pack/skills", func(path string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(pack, "pack/skills", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -80,6 +135,13 @@ func TestPackOperatesBexOnly(t *testing.T) {
 			}
 			if m := tokenExchange.FindString(line); m != "" {
 				t.Errorf("%s:%d: token-exchange step %q; an API key is sent as the bearer", rel, n+1, m)
+			}
+			// packgen renames every render-* skill a skill names, including
+			// the skills it drops (w4/799).
+			for _, name := range namedSkills(line) {
+				if !shipped[name] {
+					t.Errorf("%s:%d: names skill %q, which the pack does not ship", rel, n+1, name)
+				}
 			}
 		}
 		if strings.HasSuffix(rel, "/SKILL.md") {
@@ -113,6 +175,26 @@ func TestPackOperatesBexOnly(t *testing.T) {
 	}
 	if license, err := pack.ReadFile("pack/LICENSE"); err != nil || !strings.Contains(string(license), "Copyright (c) 2026 Render") {
 		t.Errorf("pack LICENSE lacks Render's MIT attribution: %v", err)
+	}
+}
+
+// w4/799: Render Workflows are a bex non-goal. These skills, whose upstream
+// text sent an agent to them, name them only to say bex does not offer them;
+// the shared blocks' "workflow" is the documentation-retrieval steps.
+func TestSkillsOfferNoWorkflows(t *testing.T) {
+	shared := regexp.MustCompile(`(?s)<!-- shared:[a-z-]+ -->.*?<!-- /shared:[a-z-]+ -->`)
+	workflow := regexp.MustCompile(`(?i)\bworkflows?\b`)
+	for _, skill := range []string{"bex-cron-jobs", "bex-sandboxes"} {
+		data, err := pack.ReadFile("pack/skills/" + skill + "/SKILL.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := shared.ReplaceAllString(string(data), "")
+		for n, line := range strings.Split(strings.ReplaceAll(text, "bex does not offer Render Workflows", ""), "\n") {
+			if workflow.MatchString(line) {
+				t.Errorf("%s/SKILL.md: line %d of the text outside shared blocks offers a Workflow: %s", skill, n+1, line)
+			}
+		}
 	}
 }
 

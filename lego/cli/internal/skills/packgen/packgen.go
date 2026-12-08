@@ -96,6 +96,18 @@ var filePatches = map[string][]rule{
 		// runs in it, on Render and on bex alike (w6/m558).
 		r(`(?m)^Fetch the current disk documentation`, disksRootDirectory+"\n\nFetch the current disk documentation"),
 	},
+	// Render Workflows are a bex non-goal (.pm/DO_NOT_DO.md) whose skill the
+	// pack drops, so scheduled parallel work is a cron job feeding background
+	// workers (w4/799).
+	"render-cron-jobs/SKILL.md": {
+		r(`how they differ from workers and workflows\.`, "how they differ from background workers."),
+		r(`Choosing between \*\*cron\*\*, \*\*background worker\*\*, or \*\*workflow\*\* for`, "Choosing between a **cron job** and a **background worker** for"),
+		r(`When choosing between a cron job, worker, and Workflow,`, "When choosing between a cron job and a background worker,"),
+		r(`(?m)^## Cron vs Worker vs Workflow$`, "## Cron vs Worker"),
+		r(`\| \*\*Cron Job \+ Workflow\*\* \|[^\n]*`,
+			"| **Cron Job + Background Worker** | Cron enqueues the work on a schedule; worker instances consume the queue in parallel (bex does not offer Render Workflows) |"),
+		r(`- \*\*bex-workflows\*\* — [^\n]*\n`, ""),
+	},
 	"render-sandboxes/SKILL.md":                             sandboxesSkill,
 	"render-sandboxes/references/sdk-patterns.md":           sandboxesSDKPatterns,
 	"render-sandboxes/references/cli.md":                    sandboxesCLI,
