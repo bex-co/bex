@@ -239,6 +239,11 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 	var user registry.ImageUser
 	var err error
 	if reference, ok := r.ownImageReference(app, image); ok {
+		if r.HTTPClient == nil {
+			// Tests that construct AppReconciler without HTTPClient stay
+			// offline; cmd/manager/main.go always wires boundedhttp.Shared.
+			return nil
+		}
 		authorization, ready, authErr := r.registryAuthHeader(ctx, app)
 		if authErr != nil {
 			return authErr
@@ -250,6 +255,11 @@ func (r *AppReconciler) resolveDiskOwnerForNewDisk(ctx context.Context, app *app
 	} else if credentials, external, extErr := r.externalImageCredentials(ctx, app, image); extErr != nil {
 		return extErr
 	} else if external {
+		if r.externalRegistryHTTPClient() == nil {
+			// Tests that construct AppReconciler without HTTPClient stay
+			// offline; cmd/manager/main.go always wires boundedhttp.Shared.
+			return nil
+		}
 		host, repo, _, reference, ok := parseExternalImageReference(image)
 		if !ok {
 			return fmt.Errorf("image user resolution cannot parse image %q", image)

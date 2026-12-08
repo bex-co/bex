@@ -688,3 +688,44 @@ func TestReconcileDiskOwnershipEndToEnd(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveDiskOwnerNilHTTPClientStaysOffline(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = appv1alpha1.AddToScheme(scheme)
+	const helper = "ghcr.io/bex-co/bex@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	for _, tc := range []struct {
+		name     string
+		registry string
+		image    string
+	}{
+		{name: "external image", image: "127.0.0.1:1/acme/app:v1"},
+		{name: "platform image", registry: "127.0.0.1:1", image: "127.0.0.1:1/default/offline-app:gen-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "offline-app", Namespace: "default", Generation: 1},
+				Spec: appv1alpha1.AppSpec{
+					Type:  appv1alpha1.TypeWebService,
+					Tier:  "pro",
+					Image: tc.image,
+					Disk:  &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 10},
+				},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).Build()
+			r := &AppReconciler{
+				Client:            cl,
+				Scheme:            scheme,
+				Registry:          tc.registry,
+				BackupHelperImage: helper,
+			}
+			if err := r.resolveDiskOwner(context.Background(), app, tc.image, "", false); err != nil {
+				t.Fatalf("resolveDiskOwner with nil HTTPClient returned error: %v", err)
+			}
+			if app.Status.Disk != nil && app.Status.Disk.Owner != nil {
+				t.Fatalf("expected nil disk owner when HTTPClient is nil, got %+v", app.Status.Disk.Owner)
+			}
+		})
+	}
+}
