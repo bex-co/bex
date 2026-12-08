@@ -417,7 +417,11 @@ func TestValidateRoutesExternalRedirect(t *testing.T) {
 			t.Errorf("redirect to %q refused: %v", dest, err)
 		}
 	}
-	for _, dest := range []string{"https://*.example.com/x", "https://:splat/x", "https://user@host.example/x", "https:///x", "https://host.example/\x01", `https://host.example\@evil/x`, "ftp://host.example/x", "//host/x"} {
+	for _, dest := range []string{
+		"https://*.example.com/x", "https://:splat/x", "https://:443/x",
+		"https://example.com:0/new", "https://example.com:99999/new",
+		"https://user@host.example/x", "https:///x", "https://host.example/\x01", `https://host.example\@evil/x`, "ftp://host.example/x", "//host/x",
+	} {
 		if err := validateRoutes([]StaticRouteView{{Type: "redirect", Source: "/a", Destination: dest}}); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("redirect to %q accepted: %v", dest, err)
 		}
@@ -437,10 +441,27 @@ func TestValidateRoutesExternalRewrite(t *testing.T) {
 		"http://localhost/*", "http://app.localhost/*", "http://bex-api/*", "http://bex-api.bex-system.svc/*",
 		"http://kubernetes.default.svc.cluster.local/*", "https://printer.local/*", "https://db.internal/*",
 		"https://*.example.com/x", "https://user@host.example/x",
+		"https://:443/api/*", "https://example.com:0/api/*", "https://example.com:99999/api/*",
 	} {
 		err := validateRoutes([]StaticRouteView{{Type: "rewrite", Source: "/api/*", Destination: dest}})
 		if !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("rewrite to %q accepted: %v", dest, err)
+		}
+	}
+}
+
+func TestParseMaintenanceURIRejectsInvalidPorts(t *testing.T) {
+	if u, err := parseMaintenanceURI("https://example.com:8443/maint"); err != nil || u == nil {
+		t.Fatalf("parseMaintenanceURI valid port = %v, %v", u, err)
+	}
+	for _, raw := range []string{
+		"https://:443/maint",
+		"https://example.com:0/maint",
+		"https://example.com:65536/maint",
+		"https://example.com:99999/maint",
+	} {
+		if _, err := parseMaintenanceURI(raw); !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("parseMaintenanceURI(%q) = %v, want ErrBadRequest", raw, err)
 		}
 	}
 }

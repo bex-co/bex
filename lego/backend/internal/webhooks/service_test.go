@@ -269,7 +269,7 @@ func TestCreateReturnsTheSecretAndAuthzOffReadsDoNot(t *testing.T) {
 }
 
 func TestCreateValidatesURLAndEventTypes(t *testing.T) {
-	s, _ := newTestService()
+	s, st := newTestService()
 	ctx := context.Background()
 
 	for _, tc := range []CreateRequest{
@@ -277,6 +277,12 @@ func TestCreateValidatesURLAndEventTypes(t *testing.T) {
 		{Name: "x", URL: "ftp://example.com/x", EventTypes: []string{TypeDeployStarted}},
 		{Name: "x", URL: "http://example.com/x", EventTypes: []string{TypeDeployStarted}},
 		{Name: "x", URL: "", EventTypes: []string{TypeDeployStarted}},
+		// w34-routine/088: hostless port-only URLs and out-of-range TCP ports.
+		{Name: "x", URL: "https://:443/hook", EventTypes: []string{TypeDeployStarted}},
+		{Name: "x", URL: "https://[]:443/hook", EventTypes: []string{TypeDeployStarted}},
+		{Name: "x", URL: "https://example.com:0/hook", EventTypes: []string{TypeDeployStarted}},
+		{Name: "x", URL: "https://example.com:65536/hook", EventTypes: []string{TypeDeployStarted}},
+		{Name: "x", URL: "https://example.com:99999/hook", EventTypes: []string{TypeDeployStarted}},
 		{Name: "", URL: "https://example.com/hook", EventTypes: []string{TypeDeployStarted}},
 		{Name: "x", URL: "https://example.com/hook", EventTypes: []string{"no_such_event"}},
 		// Round-13 #7: embedded userinfo is refused outright — the repo-URL
@@ -288,6 +294,48 @@ func TestCreateValidatesURLAndEventTypes(t *testing.T) {
 		if _, err := s.Create(ctx, tc); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("Create(%+v) = %v, want ErrBadRequest", tc, err)
 		}
+	}
+
+	for _, badURL := range []string{
+		"https://:443/hook",
+		"https://[]:443/hook",
+		"https://example.com:0/hook",
+		"https://example.com:65536/hook",
+		"https://example.com:99999/hook",
+	} {
+		_, err := s.Create(ctx, CreateRequest{Name: "bad-url", URL: badURL, EventTypes: []string{TypeDeployStarted}})
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != WebhookURLInvalidCode {
+			t.Errorf("Create(url=%q) = %v, want %s", badURL, err, WebhookURLInvalidCode)
+		}
+	}
+
+	// Valid non-default TCP port is still accepted on Create and Update,
+	// while Update refuses the same hostless / out-of-range-port URLs with
+	// WEBHOOK_URL_INVALID.
+	created, err := s.Create(ctx, CreateRequest{
+		Name: "port-ok", URL: "https://example.com:8443/hook", EventTypes: []string{TypeDeployStarted}, Enabled: false,
+	})
+	if err != nil {
+		t.Fatalf("Create valid explicit port: %v", err)
+	}
+	for _, badURL := range []string{
+		"https://:443/hook",
+		"https://example.com:0/hook",
+		"https://example.com:99999/hook",
+	} {
+		_, err := s.Update(ctx, "", created.ID, UpdateRequest{URL: &badURL})
+		var coded *core.CodedError
+		if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != WebhookURLInvalidCode {
+			t.Errorf("Update(url=%q) = %v, want %s", badURL, err, WebhookURLInvalidCode)
+		}
+	}
+	validUpdate := "https://example.com:8443/hook-v2"
+	if _, err := s.Update(ctx, "", created.ID, UpdateRequest{URL: &validUpdate}); err != nil {
+		t.Fatalf("Update(url=%q): %v", validUpdate, err)
+	}
+	if stored := st.rows[created.ID]; stored.URL != validUpdate {
+		t.Fatalf("stored URL = %q, want %q", stored.URL, validUpdate)
 	}
 }
 

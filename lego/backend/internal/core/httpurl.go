@@ -19,14 +19,27 @@ package core
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
+// ValidOptionalPort reports whether port (as returned by url.URL.Port) is empty
+// or a valid TCP port in [1, 65535]. Go's net/url.Parse accepts any ASCII-digit
+// port (including ":0" and ":99999"), so URL validators check this explicitly.
+func ValidOptionalPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n >= 1
+}
+
 // ValidAbsoluteHTTPURL reports whether raw parses as an absolute http(s) URL
-// with a non-empty host and NO embedded userinfo — the shape every bex-api verb
-// that stores a tenant-supplied destination URL requires (the outbound-webhook
-// endpoint, the maintenance-mode custom page). Shared so the callers don't
-// drift on what counts as a valid destination.
+// with a non-empty hostname, a valid optional TCP port (1..65535), and NO
+// embedded userinfo — the shape every bex-api verb that stores a
+// tenant-supplied destination URL requires (the outbound-webhook endpoint, the
+// maintenance-mode custom page). Shared so the callers don't drift on what
+// counts as a valid destination.
 //
 // Userinfo (`https://user:pass@host/…`) is rejected outright (codex-security
 // target #7): a credential embedded in the URL would be persisted verbatim and
@@ -36,7 +49,7 @@ import (
 func ValidAbsoluteHTTPURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
-		u.Host != "" && u.User == nil
+		u.Hostname() != "" && ValidOptionalPort(u.Port()) && u.User == nil
 }
 
 // ErrNotAbsoluteHTTPURL is ValidAbsoluteHTTPURL's paired error, wrapping

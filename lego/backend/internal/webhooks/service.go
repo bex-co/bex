@@ -1027,7 +1027,7 @@ func (s *Service) Update(ctx context.Context, ownerID, id string, req UpdateRequ
 func parseDestination(raw string) (string, error) {
 	dest := strings.TrimSpace(raw)
 	u, err := url.Parse(dest)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || !core.ValidOptionalPort(u.Port()) {
 		return "", core.NewBadRequestError(WebhookURLInvalidCode,
 			"url must be an absolute HTTPS URL", map[string]any{"field": "url"})
 	}

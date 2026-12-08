@@ -444,3 +444,93 @@ func TestUnemittedRenderEventTypesAcceptedAcrossRESTGraphQLAndMCP(t *testing.T) 
 		t.Fatalf("REST patch eventFilter = %v, want %v", restPatched.EventFilter, wantPatched)
 	}
 }
+
+// w34-routine/088: hostless port-only HTTPS URLs and out-of-range TCP ports
+// must be refused with WEBHOOK_URL_INVALID across REST, GraphQL, and MCP on
+// both create and update, while valid explicit ports (1..65535) stay accepted.
+func TestWebhookURLHostAndPortValidationAcrossSurfaces(t *testing.T) {
+	svc, _ := newTestService()
+	ctx := context.Background()
+	schema := webhookGraphQLSchema(t, svc)
+	client := webhookMCPClient(t, ctx, svc)
+
+	existing, err := svc.Create(ctx, CreateRequest{
+		Name: "valid-port", URL: "https://example.com:8443/hook", EventTypes: []string{TypeDeployStarted}, Enabled: false,
+	})
+	if err != nil {
+		t.Fatalf("seed valid endpoint: %v", err)
+	}
+
+	badURLs := []string{
+		"https://:443/hook",
+		"https://example.com:0/hook",
+		"https://example.com:99999/hook",
+	}
+
+	for i, badURL := range badURLs {
+		// REST create + update
+		restCreate := webhookREST(t, svc, http.MethodPost, "/v1/webhooks",
+			fmt.Sprintf(`{"ownerId":"default","name":"rest-bad-%d","url":%q,"enabled":false,"eventFilter":["deploy_started"]}`, i, badURL))
+		if restCreate.Code != http.StatusBadRequest || !strings.Contains(restCreate.Body.String(), WebhookURLInvalidCode) {
+			t.Errorf("REST POST %q = %d %s, want 400 %s", badURL, restCreate.Code, restCreate.Body.String(), WebhookURLInvalidCode)
+		}
+		restPatch := webhookREST(t, svc, http.MethodPatch, "/v1/webhooks/"+existing.ID,
+			fmt.Sprintf(`{"url":%q}`, badURL))
+		if restPatch.Code != http.StatusBadRequest || !strings.Contains(restPatch.Body.String(), WebhookURLInvalidCode) {
+			t.Errorf("REST PATCH %q = %d %s, want 400 %s", badURL, restPatch.Code, restPatch.Body.String(), WebhookURLInvalidCode)
+		}
+
+		// GraphQL create + update
+		gqlCreate := graphql.Do(graphql.Params{
+			Schema: schema, Context: ctx,
+			RequestString: fmt.Sprintf(`mutation { createWebhookEndpoint(name:"gql-bad-%d", url:%q, eventTypes:["deploy_started"], enabled:false) { id } }`, i, badURL),
+		})
+		if len(gqlCreate.Errors) != 1 || gqlCreate.Errors[0].Extensions["code"] != WebhookURLInvalidCode {
+			t.Errorf("GraphQL create %q errors = %+v, want %s", badURL, gqlCreate.Errors, WebhookURLInvalidCode)
+		}
+		gqlUpdate := graphql.Do(graphql.Params{
+			Schema: schema, Context: ctx,
+			RequestString: fmt.Sprintf(`mutation { updateWebhookEndpoint(id:%q, url:%q) { id } }`, existing.ID, badURL),
+		})
+		if len(gqlUpdate.Errors) != 1 || gqlUpdate.Errors[0].Extensions["code"] != WebhookURLInvalidCode {
+			t.Errorf("GraphQL update %q errors = %+v, want %s", badURL, gqlUpdate.Errors, WebhookURLInvalidCode)
+		}
+
+		// MCP create + update
+		mcpCreate, err := client.CallTool(ctx, &mcp.CallToolParams{
+			Name: "create_webhook_endpoint",
+			Arguments: map[string]any{
+				"name": fmt.Sprintf("mcp-bad-%d", i), "url": badURL, "eventTypes": []string{TypeDeployStarted}, "enabled": false,
+			},
+		})
+		if err != nil {
+			t.Fatalf("MCP create %q: %v", badURL, err)
+		}
+		content, _ := json.Marshal(mcpCreate.Content)
+		if !mcpCreate.IsError || !strings.Contains(string(content), WebhookURLInvalidCode) {
+			t.Errorf("MCP create %q = %+v content=%s, want %s", badURL, mcpCreate, content, WebhookURLInvalidCode)
+		}
+		mcpUpdate, err := client.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "update_webhook_endpoint",
+			Arguments: map[string]any{"id": existing.ID, "url": badURL},
+		})
+		if err != nil {
+			t.Fatalf("MCP update %q: %v", badURL, err)
+		}
+		content, _ = json.Marshal(mcpUpdate.Content)
+		if !mcpUpdate.IsError || !strings.Contains(string(content), WebhookURLInvalidCode) {
+			t.Errorf("MCP update %q = %+v content=%s, want %s", badURL, mcpUpdate, content, WebhookURLInvalidCode)
+		}
+	}
+
+	// Positive control: valid explicit port succeeds on MCP create.
+	mcpOK, err := client.CallTool(ctx, &mcp.CallToolParams{
+		Name: "create_webhook_endpoint",
+		Arguments: map[string]any{
+			"name": "mcp-good-port", "url": "https://example.com:8443/mcp-ok", "eventTypes": []string{TypeDeployStarted}, "enabled": false,
+		},
+	})
+	if err != nil || mcpOK.IsError {
+		t.Fatalf("MCP create valid port = %+v, err=%v", mcpOK, err)
+	}
+}

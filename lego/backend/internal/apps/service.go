@@ -1136,7 +1136,7 @@ func parseMaintenanceURI(raw string) (*url.URL, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || u.Hostname() == "" || !core.ValidOptionalPort(u.Port()) || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, fmt.Errorf("%w: maintenanceMode.uri must be an absolute HTTP(S) URL", core.ErrBadRequest)
 	}
 	if u.User != nil {
@@ -7516,11 +7516,11 @@ func validateExternalRedirect(i int, dest string) error {
 	for _, c := range host {
 		hostOK = hostOK && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.')
 	}
-	for _, c := range parsed.Port() {
-		hostOK = hostOK && c >= '0' && c <= '9'
-	}
 	if !hostOK {
 		return bad("must name a literal host (no wildcard, placeholder or credentials) in an http(s) URL")
+	}
+	if !core.ValidOptionalPort(parsed.Port()) {
+		return bad("must use a valid port (1-65535)")
 	}
 	if parsed.Path != "" && (!strings.HasPrefix(parsed.Path, "/") || isNetworkPathReference(parsed.Path)) {
 		return bad("must be a valid URL")

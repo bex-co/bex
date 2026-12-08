@@ -388,6 +388,24 @@ func TestSpecFromCreateNormalizationErrors(t *testing.T) {
 			wantErr: "bad request: maintenanceMode.uri must be an absolute http(s) URL",
 		},
 		{
+			name:    "maintenanceMode uri hostless port-only",
+			svcType: appv1alpha1.TypeWebService,
+			req:     CreateRequest{Plan: "starter", MaintenanceMode: &MaintenanceModeView{Enabled: true, URI: "https://:443/maint"}},
+			wantErr: "bad request: maintenanceMode.uri must be an absolute http(s) URL",
+		},
+		{
+			name:    "maintenanceMode uri port zero",
+			svcType: appv1alpha1.TypeWebService,
+			req:     CreateRequest{Plan: "starter", MaintenanceMode: &MaintenanceModeView{Enabled: true, URI: "https://example.com:0/maint"}},
+			wantErr: "bad request: maintenanceMode.uri must be an absolute http(s) URL",
+		},
+		{
+			name:    "maintenanceMode uri port out of range",
+			svcType: appv1alpha1.TypeWebService,
+			req:     CreateRequest{Plan: "starter", MaintenanceMode: &MaintenanceModeView{Enabled: true, URI: "https://example.com:99999/maint"}},
+			wantErr: "bad request: maintenanceMode.uri must be an absolute http(s) URL",
+		},
+		{
 			name:    "unknown notifyOnFail",
 			svcType: appv1alpha1.TypeWebService,
 			req:     CreateRequest{NotifyOnFail: "sometimes"},
