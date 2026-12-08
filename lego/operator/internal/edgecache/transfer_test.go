@@ -117,6 +117,9 @@ func TestAJoiningReplicaTakesOverItsKeysFromAPeersCopy(t *testing.T) {
 	for _, path := range paths {
 		b.do(t, path, nil)
 	}
+	if ownerStored(b.h, len(paths)) != len(paths) {
+		t.Fatalf("stored %d of %d keys on the surviving replica", storedCount(b.h), len(paths))
+	}
 	filled := app.hits.Load()
 
 	a.h.SetPeers(a.addr, both)
@@ -190,6 +193,9 @@ func TestATransferFilledBeforeTheReceiversPurgeIsRefused(t *testing.T) {
 		for _, path := range paths {
 			a.do(t, path, nil)
 		}
+		if ownerStored(a.h, len(paths)) != len(paths) {
+			t.Fatalf("stored %d of %d pre-purge keys on the owner", storedCount(a.h), len(paths))
+		}
 		b.h.setControl("2026-12-07T11:00:00Z", "", true) // the purge reached b first
 		taken, missed := a.h.Handoff(t.Context())
 		if taken != 0 || missed != len(paths) || storedCount(b.h) != 0 {
@@ -218,6 +224,9 @@ func TestATransferFilledBeforeTheReceiversPurgeIsRefused(t *testing.T) {
 		}
 		b.h.SetPeers(b.addr, []string{b.addr})
 		b.do(t, path, nil) // b holds a page filled under the old stamps
+		if ownerStored(b.h, 1) != 1 {
+			t.Fatalf("stored %d keys on peer b, want 1", storedCount(b.h))
+		}
 		a.h.setControl("2026-12-07T11:00:00Z", "", true)
 		filled := app.hits.Load()
 		if resp, _ := a.do(t, path, nil); resp.Header.Get(StatusHeader) != statusMiss || app.hits.Load() != filled+1 {
@@ -234,6 +243,9 @@ func TestOnlyAPeerCanPeekOrPush(t *testing.T) {
 	a, b := newDiskTier(t, app)
 	path := ownedBy(t, a, b, ".css")
 	a.do(t, path, nil)
+	if ownerStored(a.h, 1) != 1 {
+		t.Fatalf("stored %d keys on owner a, want 1", storedCount(a.h))
+	}
 
 	peek := request("GET", path)
 	peek.RemoteAddr = "203.0.113.9:5555"
@@ -332,6 +344,9 @@ func TestAHandoffEndsWithItsBudget(t *testing.T) {
 	paths := keysOwnedBy(t, a, b, 4)
 	for _, path := range paths {
 		a.do(t, path, nil)
+	}
+	if ownerStored(a.h, len(paths)) != len(paths) {
+		t.Fatalf("stored %d of %d keys on owner a", storedCount(a.h), len(paths))
 	}
 	// A survivor that does not answer a push until the test ends.
 	release := make(chan struct{})

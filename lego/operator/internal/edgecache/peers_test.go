@@ -160,10 +160,11 @@ func storedCount(h *Handler) int {
 	return len(h.entries)
 }
 
-// ownerStored is storedCount for the owner of a request another replica
-// forwarded. The owner stores its fill only once its response has gone out
-// (ServeHTTP's store after the proxy returns), so the forwarder can finish
-// reading first; this waits up to five seconds for want entries to appear.
+// ownerStored is storedCount for the owner of a request served through an
+// httptest.Server (directly or forwarded by another replica). The owner stores
+// its fill only once ReverseProxy.ServeHTTP returns, after the response body
+// has already been flushed to the client, so the caller can finish reading
+// first; this waits up to five seconds for want entries to appear.
 func ownerStored(owner *Handler, want int) int {
 	deadline := time.Now().Add(5 * time.Second)
 	for storedCount(owner) < want && time.Now().Before(deadline) {
