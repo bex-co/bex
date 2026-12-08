@@ -421,8 +421,11 @@ describe("the Shell's header line (w1/198)", () => {
 // w1/201: before a service's first release goes live, bex-api refuses its
 // shell (no_running_instance, or the caller's own denial). The header's line
 // waited as a bar and then wrapped to the sentence, two lines at 390 px, so
-// the terminal's box moved down 20 px when the decision arrived.
+// the terminal's box moved down 20 px when the decision arrived. Since w1/251 a
+// caller who may use the shell reads Render's reason after the sentence.
 describe("the Shell before the first release goes live (w1/201)", () => {
+  const sentence =
+    /^Run commands inside your service without setting up SSH\.$/;
   const unreleased = () => {
     serverState.service = { ...serverState.service!, revision: "" };
     vi.mocked(useShellGate).mockReturnValue({
@@ -431,14 +434,53 @@ describe("the Shell before the first release goes live (w1/201)", () => {
       reason: undefined,
     });
   };
+  /** What is drawn, over the lines laid out unseen to hold its room. */
+  const shownLine = () =>
+    commandLine().querySelector('[data-shell-line="shown"]') as HTMLElement;
+  const heldLines = () =>
+    [...commandLine().querySelectorAll(".invisible[aria-hidden]")].map(
+      (line) => line.textContent,
+    );
+
+  // The page, then the decision's answer; any render reads it.
+  const answer = async (
+    gate: ReturnType<typeof useShellGate>["gate"],
+    reason: string,
+  ) => {
+    instances.ids = ["srv-example-one", "srv-example-two"];
+    renderPage("one");
+    await screen.findByRole("heading", { name: "Web Shell" });
+    vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
+      gate,
+      reason,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "pick two" }));
+    expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
+      "data-shell",
+      gate.kind,
+    );
+  };
+  const blocked = () =>
+    answer(
+      {
+        kind: "blocked",
+        precondition: "no_running_instance",
+        reasonKey: "capabilities.blockedNoRunningInstance",
+      },
+      "The service has no running instance yet.",
+    );
+  const denied = () =>
+    answer(
+      { kind: "denied", reasonKey: "capabilities.actionAdminOnly" },
+      "This action is limited to admins.",
+    );
 
   it("names no command while the decision is awaited, and tells the panel", async () => {
     unreleased();
     renderPage();
     await screen.findByRole("heading", { name: "Web Shell" });
-    expect(commandLine()).toHaveTextContent(
-      /^Run commands inside your service without setting up SSH\.$/,
-    );
+    expect(shownLine()).toHaveTextContent(sentence);
     expect(
       commandLine().querySelector('[data-shell-line="pending"]'),
     ).toBeNull();
@@ -448,34 +490,58 @@ describe("the Shell before the first release goes live (w1/201)", () => {
     );
   });
 
-  it("keeps that line when the decision refuses", async () => {
+  it("adds Render's reason for a caller who may use the shell", async () => {
     unreleased();
-    instances.ids = ["srv-example-one", "srv-example-two"];
-    renderPage("one");
-    await screen.findByRole("heading", { name: "Web Shell" });
-    const line = commandLine().innerHTML;
-    vi.mocked(useShellGate).mockReturnValue({
-      refresh: refreshShellGate,
-      gate: {
-        kind: "blocked",
-        precondition: "no_running_instance",
-        reasonKey: "capabilities.blockedNoRunningInstance",
-      },
-      reason: "The service has no running instance yet.",
-    });
-    // Any render reads the new decision.
-    await userEvent.click(screen.getByRole("button", { name: "pick two" }));
-    expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
-      "data-shell",
-      "blocked",
+    await blocked();
+    expect(shownLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\. Redeploy your service to enable SSH access\.$/,
     );
-    expect(commandLine().innerHTML).toBe(line);
+    const docs = within(shownLine()).getByRole("link", { name: "SSH" });
+    expect(docs).toHaveAttribute("href", "https://bex.co/docs/platform/ssh");
+    expect(docs).toHaveAttribute("target", "_blank");
+    expect(screen.queryByText(/^ssh /)).toBeNull();
   });
 
-  it("lays out the line its frames reserve", async () => {
+  // Render picks the missing key before DEPLOY_NEEDED.
+  it("names the missing key first for such a caller", async () => {
+    unreleased();
+    keys.hasKey = false;
+    await blocked();
+    expect(shownLine()).toHaveTextContent(
+      /^Run commands inside your service without setting up SSH\. To make SSH available, add an SSH public key\.$/,
+    );
+    expect(addKeyReturnTo()).toBe("/services/srv-example/shell/two");
+  });
+
+  it("keeps the sentence on screen while that caller's keys load", async () => {
+    unreleased();
+    Object.assign(keys, { hasKey: false, loading: true });
+    await blocked();
+    expect(shownLine()).toHaveTextContent(sentence);
+    expect(
+      commandLine().querySelector('[data-shell-line="pending"]'),
+    ).toBeNull();
+  });
+
+  it("keeps the sentence alone for a denied caller, with or without a key", async () => {
+    unreleased();
+    keys.hasKey = false;
+    await denied();
+    expect(shownLine()).toHaveTextContent(sentence);
+    expect(within(commandLine()).queryByRole("link")).toBeNull();
+  });
+
+  // Nothing tells the two callers apart before the answers, so the room for
+  // the longer lines is held for both.
+  it("holds the same lines for either caller and for its frames", async () => {
     unreleased();
     renderPage();
     await screen.findByRole("heading", { name: "Web Shell" });
+    const held = heldLines();
+    expect(held).toEqual([
+      "Run commands inside your service without setting up SSH. To make SSH available, add an SSH public key.",
+      "Run commands inside your service without setting up SSH. Redeploy your service to enable SSH access.",
+    ]);
     const { container } = render(
       <ServiceShellSkeleton access={{ eligible: true, unreleased: true }} />,
     );
@@ -483,9 +549,24 @@ describe("the Shell before the first release goes live (w1/201)", () => {
       '[data-skeleton-region="web-terminal"] > header > div',
     )!;
     expect(frame.querySelector('[data-shell-line="pending"]')).toBeNull();
-    expect(frame.querySelector("span.invisible")?.textContent).toBe(
-      commandLine().textContent,
-    );
+    expect(
+      [...frame.querySelectorAll(".invisible[aria-hidden]")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(held);
+    expect(
+      frame.querySelector('[data-shell-line="shown"] span.invisible')
+        ?.textContent,
+    ).toBe(shownLine().textContent);
+  });
+
+  it.each([
+    ["a blocked", blocked],
+    ["a denied", denied],
+  ])("holds them after %s caller's answer", async (_, decide) => {
+    unreleased();
+    await decide();
+    expect(heldLines()).toHaveLength(2);
   });
 
   it("waits for the decision as before once a release is live", async () => {
@@ -500,6 +581,7 @@ describe("the Shell before the first release goes live (w1/201)", () => {
     expect(
       commandLine().querySelector('[data-shell-line="pending"]'),
     ).not.toBeNull();
+    expect(shownLine()).toBeNull();
     expect(screen.getByTestId("web-shell-terminal")).toHaveAttribute(
       "data-unreleased",
       "false",

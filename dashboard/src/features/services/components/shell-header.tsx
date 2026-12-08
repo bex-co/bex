@@ -35,3 +35,32 @@ export function ShellLinePending() {
     </div>
   );
 }
+
+/**
+ * The line for a service no release of which has gone live (w1/251). A caller
+ * who may use the shell reads Render's reason after the sentence and a denied
+ * caller the sentence alone, and nothing tells them apart until the decision,
+ * then the keys, answer. So both longer lines are laid out unseen under what
+ * is drawn, and the frames, the wait and every answer take the same lines.
+ */
+export function ShellUnreleasedLine({ children }: { children: ReactNode }) {
+  const { t } = useTranslations();
+  const longer = [
+    t("services.shellHeaderNeedsKey", {
+      link: t("services.shellHeaderAddKeyLink"),
+    }),
+    t("services.shellHeaderRedeploy", { link: "SSH" }),
+  ];
+  return (
+    <div className="grid grid-cols-1 *:col-start-1 *:row-start-1">
+      {longer.map((line) => (
+        <div key={line} aria-hidden className="invisible">
+          {line}
+        </div>
+      ))}
+      <div data-shell-line="shown" className="self-start">
+        {children}
+      </div>
+    </div>
+  );
+}

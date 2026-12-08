@@ -40,6 +40,7 @@ import { ServiceCreateHeader } from "@/features/services/components/service-crea
 import {
   ShellHeader,
   ShellLinePending,
+  ShellUnreleasedLine,
 } from "@/features/services/components/shell-header";
 import { ShellRefusalPanel } from "@/features/services/components/shell-refusal";
 import {
@@ -4219,9 +4220,11 @@ export function ServiceShellCardsSkeleton({
     return (
       <Region name="web-terminal">
         <ShellHeader>
-          <div className="relative">
-            <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
-          </div>
+          <ShellUnreleasedLine>
+            <div className="relative">
+              <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
+            </div>
+          </ShellUnreleasedLine>
         </ShellHeader>
         <ShellRefusalPanel />
       </Region>

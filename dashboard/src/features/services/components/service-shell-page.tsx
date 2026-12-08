@@ -26,6 +26,7 @@ import { ShellRefusal } from "@/features/services/components/shell-refusal";
 import {
   ShellHeader,
   ShellLinePending,
+  ShellUnreleasedLine,
 } from "@/features/services/components/shell-header";
 import { ShellSampleTerminal } from "@/features/services/components/shell-sample-terminal";
 import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
@@ -33,6 +34,31 @@ import { opensUpgradeDialog } from "@/features/services/lib/free-upgrade";
 import { useShellGate } from "@/features/services/hooks/use-shell-gate";
 import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
 import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
+import type { ActionGate } from "@/features/capabilities/lib/resource-actions";
+
+/** bex's SSH docs, behind the "SSH" in Render's redeploy reason. */
+const SSH_DOCS_URL = "https://bex.co/docs/platform/ssh";
+
+/** What the shell decision lets the header's line say. */
+type SshLineAnswer =
+  /** The `ssh` command, or the add-key line. */
+  | "command"
+  /** The sentence alone: the verb would refuse the caller. */
+  | "refused"
+  /** No instance runs yet: Render's reason follows the sentence. */
+  | "undeployed";
+
+// Native SSH is refused by the same rule as the Web Shell, so the line names
+// no command when the decision refuses: denied or blocked (a state the verb
+// would refuse). Unavailable keeps it, as it is only text.
+function sshLineAnswer(gate: ActionGate): SshLineAnswer {
+  if (gate.kind === "blocked" && gate.precondition === "no_running_instance") {
+    return "undeployed";
+  }
+  return gate.kind === "denied" || gate.kind === "blocked"
+    ? "refused"
+    : "command";
+}
 
 /**
  * Render's Shell page: the "Web Shell" header, whose one line holds the
@@ -88,15 +114,12 @@ export function ServiceShellPage({
   // Render names the permission before the plan, so a Free service asks for
   // the decision too.
   const shell = useShellGate(eligible || upgrade ? serviceId : null);
-  // Native SSH is refused by the same rule, so the header's line names no
-  // command when the decision refuses: denied or blocked (a state the verb
-  // would refuse); unavailable keeps it, as it is only text. Null until the
-  // first answer, while the line waits; a routine re-check keeps the last.
-  const [sshRefused, setSshRefused] = useState<boolean | null>(null);
+  // Null until the decision's first answer, while the line waits; a routine
+  // re-check keeps the last.
+  const [sshAnswer, setSshAnswer] = useState<SshLineAnswer | null>(null);
   if (shell.gate.kind !== "checking") {
-    const refused =
-      shell.gate.kind === "denied" || shell.gate.kind === "blocked";
-    if (refused !== sshRefused) setSshRefused(refused);
+    const answer = sshLineAnswer(shell.gate);
+    if (answer !== sshAnswer) setSshAnswer(answer);
   }
   const instance = useShellInstance({
     serviceId,
@@ -111,6 +134,16 @@ export function ServiceShellPage({
     service?.sshAddress && instance.instances
       ? sshCommand(service.sshAddress, instance.named)
       : null;
+
+  // Before the first release the decision can only refuse, so the line starts
+  // as the sentence rather than the bar (w1/201).
+  const sshLine = (
+    <ShellSshLine
+      command={command}
+      answer={sshAnswer ?? (unreleased ? "refused" : null)}
+      returnTo={shellPath(serviceId, instance.named)}
+    />
+  );
 
   if (upgrade) {
     const denied = shell.gate.kind === "denied";
@@ -150,11 +183,11 @@ export function ServiceShellPage({
       {eligible ? (
         <section>
           <ShellHeader>
-            <ShellSshLine
-              command={command}
-              refused={sshRefused ?? (unreleased || null)}
-              returnTo={shellPath(serviceId, instance.named)}
-            />
+            {unreleased ? (
+              <ShellUnreleasedLine>{sshLine}</ShellUnreleasedLine>
+            ) : (
+              sshLine
+            )}
           </ShellHeader>
           <WebShellPanel
             serviceId={serviceId}
@@ -228,29 +261,35 @@ export function ServiceShellPage({
  * (w1/m691), with its copy button; or "Run commands inside your service
  * without setting up SSH.", followed, for a caller with no key, by
  * Render's link to add one, which comes back here (`returnTo`). A caller
- * the decision refuses reads that sentence alone (w4/726). The command is
- * Render's `CopyableText` (w1/250): the text and its copy button in one box,
- * which moves under the label where the two don't fit on a line, and wraps
- * inside itself where it alone doesn't.
+ * the decision refuses reads that sentence alone (w4/726), except one who may
+ * use the shell but has no running instance yet: Render's reason follows, the
+ * missing key first, else to redeploy (w1/251). The command is Render's
+ * `CopyableText` (w1/250): the text and its copy button in one box, which
+ * moves under the label where the two don't fit on a line, and wraps inside
+ * itself where it alone doesn't.
  */
 function ShellSshLine({
   command,
-  refused,
+  answer,
   returnTo,
 }: {
   /** Null until the instance list says which instance it names. */
   command: string | null;
-  /** The shell decision refuses the caller; null until it answers. */
-  refused: boolean | null;
+  /** Null until the shell decision first answers. */
+  answer: SshLineAnswer | null;
   returnTo: string;
 }) {
   const { t } = useTranslations();
-  if (refused === null) return <ShellLinePending />;
-  if (refused) return <>{t("services.shellHeaderWithoutSsh")}</>;
+  if (answer === null) return <ShellLinePending />;
+  const sentence = <>{t("services.shellHeaderWithoutSsh")}</>;
+  if (answer === "refused") return sentence;
+  const undeployed = answer === "undeployed";
   return (
     <RequiresSshKey
       surface="service-shell"
-      pending={<ShellLinePending />}
+      // With no running instance the sentence is already on screen (w1/201),
+      // so it stays while the keys load.
+      pending={undeployed ? sentence : <ShellLinePending />}
       fallback={withNodes(
         {
           link: (
@@ -266,7 +305,23 @@ function ShellSshLine({
         (values) => t("services.shellHeaderNeedsKey", values),
       )}
     >
-      {command === null ? (
+      {undeployed ? (
+        withNodes(
+          {
+            link: (
+              <a
+                href={SSH_DOCS_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="text-foreground underline underline-offset-2"
+              >
+                SSH
+              </a>
+            ),
+          },
+          (values) => t("services.shellHeaderRedeploy", values),
+        )
+      ) : command === null ? (
         <ShellLinePending />
       ) : (
         <>

@@ -247,6 +247,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
+  "services.shellHeaderRedeploy": {
+    message:
+      "SSH를 설정하지 않고 서비스 안에서 명령을 실행할 수 있습니다. {link} 액세스를 사용하려면 서비스를 다시 배포하세요.",
+    description:
+      "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
+  },
   "services.shellConnecting": {
     message: "연결하는 중…",
     description:

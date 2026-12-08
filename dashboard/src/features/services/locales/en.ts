@@ -247,6 +247,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
+  "services.shellHeaderRedeploy": {
+    message:
+      "Run commands inside your service without setting up SSH. Redeploy your service to enable {link} access.",
+    description:
+      "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
+  },
   "services.shellConnecting": {
     message: "Connecting…",
     description:
