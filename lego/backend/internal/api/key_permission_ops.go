@@ -106,6 +106,19 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // mutate no managed resources and require only core.KeyBlueprintsManage
 // (w34-routine/052).
 //
+// Environment-group create (REST POST /v1/env-groups, GQL Mutation.createEnvGroup,
+// and MCP create_env_group, w34-routine/056) keeps core.KeyEnvGroupsManage here so
+// creating an empty group works with env_groups: read_write alone; when the request
+// sets envVars or secretFiles, links serviceIds, or places the group in an
+// environmentId, envgroups.Service.CreateEnvGroup enforces
+// core.KeyEnvGroupsValuesSet, core.KeyServicesManage, and core.KeyProjectsMove
+// ahead of the first lookup or write. Environment-group clone (REST POST
+// /v1/env-groups/{id}/clone, GQL Mutation.cloneEnvGroup, and MCP clone_env_group)
+// always copies source secrets into the clone, so it statically requires
+// {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet},
+// and envgroups.Service.CloneEnvGroup additionally enforces core.KeyProjectsMove
+// when environmentId is set.
+//
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
 var keyPermissionOps = map[string][]core.KeyAction{
@@ -142,7 +155,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.changeWorkspaceMemberRole":                                {core.KeyWorkspaceMembersManage},
 	"GQL Mutation.changeWorkspacePlan":                                      {core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.claimGit":                                                 {core.KeyGitManage},
-	"GQL Mutation.cloneEnvGroup":                                            {core.KeyEnvGroupsManage},
+	"GQL Mutation.cloneEnvGroup":                                            {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet},
 	"GQL Mutation.connectGit":                                               {core.KeyGitManage},
 	"GQL Mutation.createAgentAutomation":                                    {core.KeyAgentsManage},
 	"GQL Mutation.createAgentSession":                                       {core.KeyAgentsManage},
@@ -592,7 +605,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP cancel_job":                                                        {core.KeyServicesJobs},
 	"MCP change_organization_member_role":                                   {core.KeyNoGrant},
 	"MCP change_workspace_member_role":                                      {core.KeyWorkspaceMembersManage},
-	"MCP clone_env_group":                                                   {core.KeyEnvGroupsManage},
+	"MCP clone_env_group":                                                   {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet},
 	"MCP create_agent_automation":                                           {core.KeyAgentsManage},
 	"MCP create_agent_session":                                              {core.KeyAgentsManage},
 	"MCP create_agent_skill":                                                {core.KeyAgentsManage},
@@ -1178,7 +1191,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/disks":                                                              {core.KeyServicesManage},
 	"REST POST /v1/disks/{diskId}/snapshots/restore":                                   {core.KeyServicesManage},
 	"REST POST /v1/env-groups":                                                         {core.KeyEnvGroupsManage},
-	"REST POST /v1/env-groups/{id}/clone":                                              {core.KeyEnvGroupsManage},
+	"REST POST /v1/env-groups/{id}/clone":                                              {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet},
 	"REST POST /v1/env-groups/{id}/services/{serviceId}":                               {core.KeyEnvGroupsManage, core.KeyServicesManage},
 	"REST POST /v1/environments":                                                       {core.KeyProjectsManage},
 	"REST POST /v1/environments/{id}/resources":                                        {core.KeyProjectsMove},

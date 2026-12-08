@@ -451,7 +451,29 @@ func (s *Service) CreateEnvGroup(ctx context.Context, req CreateEnvGroupRequest)
 	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return EnvGroupView{}, err
 	}
+	if err := s.requireCreateEnvGroupKeyGrants(ctx, req); err != nil {
+		return EnvGroupView{}, err
+	}
 	return s.createEnvGroupRecorded(ctx, "envgroups.CreateEnvGroup", req)
+}
+
+// requireCreateEnvGroupKeyGrants enforces scoped API-key grants for composite
+// create inputs ahead of any environment/service lookup or mutation
+// (w34-routine/056): creating an empty group needs only envgroups.manage, while
+// initial values need envgroups.values.set, service links need services.manage,
+// and environment placement needs projects.move.
+func (s *Service) requireCreateEnvGroupKeyGrants(ctx context.Context, req CreateEnvGroupRequest) error {
+	needed := []core.KeyAction{core.KeyEnvGroupsManage}
+	if len(req.EnvVars) > 0 || len(req.SecretFiles) > 0 {
+		needed = append(needed, core.KeyEnvGroupsValuesSet)
+	}
+	if len(req.ServiceIDs) > 0 {
+		needed = append(needed, core.KeyServicesManage)
+	}
+	if strings.TrimSpace(req.EnvironmentID) != "" {
+		needed = append(needed, core.KeyProjectsMove)
+	}
+	return s.RequireMissingKeyGrants(ctx, needed...)
 }
 
 // createEnvGroupRecorded runs createEnvGroupAuthorized for a verb that

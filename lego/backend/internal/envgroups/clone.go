@@ -18,6 +18,7 @@ package envgroups
 
 import (
 	"context"
+	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -34,6 +35,16 @@ type CloneEnvGroupRequest struct {
 // creation, takes the source revision lock across the copy, and intentionally
 // supplies no service ids to the target create transaction.
 func (s *Service) CloneEnvGroup(ctx context.Context, sourceID string, req CloneEnvGroupRequest) (EnvGroupView, error) {
+	// Cloning reads source secret values and writes them to the new group, and
+	// optionally places the clone into an environment (w34-routine/056). Check
+	// the scoped API-key grant before any group lookup or lock.
+	needed := []core.KeyAction{core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyEnvGroupsValuesSet}
+	if strings.TrimSpace(req.EnvironmentID) != "" {
+		needed = append(needed, core.KeyProjectsMove)
+	}
+	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
+		return EnvGroupView{}, err
+	}
 	source, err := s.authorizeGroup(ctx, core.RelCanViewSensitive, sourceID)
 	if err != nil {
 		return EnvGroupView{}, err
