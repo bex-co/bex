@@ -328,12 +328,12 @@ What remains is the hard-kill window between a workspace's replay claim and its 
 
 An acknowledgement is a signature check and one insert, tens of milliseconds in production. A verified delivery whose answer takes over a second logs `webhook: slow acknowledgement of <event> delivery <id> (<n> bytes) total=… ctxErr=… steps=[admission=… body=… verify=… store=…]`, so the step that held it is named:
 
-- `admission` is the time before the handler ran, which is the webhook rate limiter's call to the shared store (bounded at 2 s).
-- `body` is the request's bytes arriving.
+- `admission` is the time before the handler ran: the webhook rate limiter's call to the shared store (bounded at 2 s) plus `withBodyLimit`'s eager body read (`StampDeliveryArrival(webhookLimit(bodyLimit(wh)))`).
+- `body` is the handler reading `r.Body` (zero when `withBodyLimit` already buffered the body into memory).
 - `verify` is the signature check and the queue-or-answer decision. It uses CPU only, so a long one means the replica was starved.
 - `store` is the insert into `git_webhook_deliveries` and the answer. A delivery answered in the request has `inline` in its place.
 
-In the two days after the inbox shipped, production acknowledged one delivery of 4,791 in 25 s. The time was spent inside bex-api, and nothing recorded which step held it. An unverified request logs nothing.
+In the two days after the inbox shipped, production acknowledged one delivery of 4,791 in 25 s before step timing was added. Over 107 h after step timing (`d1382efb9c`) rolled out (2026-12-03 – 12-08, 12,538 deliveries across 16 rollouts), production returned `202`/`200` on every delivery with zero `4xx`/`5xx`, zero requests over 10 s, median 15.5 ms, p99 253.5 ms, and max 2.95 s (8 `slow acknowledgement` lines of 1.07–2.95 s, all dominated by `admission`, four during a 12-07 CPU-throttling window). An unverified request logs nothing.
 
 ### Deploy hooks (w2/m33)
 
