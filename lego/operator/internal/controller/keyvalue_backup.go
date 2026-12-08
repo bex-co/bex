@@ -157,7 +157,11 @@ func (r *KeyValueReconciler) reconcileTenantBackupCredential(ctx context.Context
 	if src == "" || src == kv.Namespace {
 		return nil
 	}
-	return projectBackupCredential(ctx, r.secretClient(), src, kv.Namespace, r.Backup.S3Secret)
+	scoped, err := projectBackupCredentialScope(ctx, r.secretClient(), src, kv.Namespace, r.Backup.S3Secret)
+	if err == nil {
+		meta.SetStatusCondition(&kv.Status.Conditions, backupCredentialCondition(scoped, kv.Generation))
+	}
+	return err
 }
 
 func (r *KeyValueReconciler) reconcileKeyValueBackup(

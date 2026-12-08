@@ -1,0 +1,24 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bex-operator-backup-minter
+  namespace: bex-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["bex-tenant-backup-minter"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bex-operator-backup-minter
+  namespace: bex-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bex-operator-backup-minter
+subjects:
+  - kind: ServiceAccount
+    name: bex-controller-manager
+    namespace: bex-system

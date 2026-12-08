@@ -1,0 +1,35 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListWorkspaceUsers",
+      "Effect": "Allow",
+      "Action": "iam:ListUsers",
+      "Resource": "*"
+    },
+    {
+      "Sid": "ManageWorkspaceKeys",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateUser",
+        "iam:GetUser",
+        "iam:DeleteUser",
+        "iam:CreateAccessKey",
+        "iam:ListAccessKeys",
+        "iam:DeleteAccessKey",
+        "iam:ListAttachedUserPolicies",
+        "iam:DetachUserPolicy"
+      ],
+      "Resource": "__USER_ARN__"
+    },
+    {
+      "Sid": "AttachWorkspaceBackupPolicy",
+      "Effect": "Allow",
+      "Action": "iam:AttachUserPolicy",
+      "Resource": "__USER_ARN__",
+      "Condition": {
+        "ArnEquals": { "iam:PolicyArn": "__POLICY_ARN__" }
+      }
+    }
+  ]
+}

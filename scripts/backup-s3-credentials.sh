@@ -39,6 +39,7 @@
 #
 # Usage:
 #   scripts/backup-s3-credentials.sh provision      [store...]   # default: all
+#   scripts/backup-s3-credentials.sh provision      tenant-minter
 #   scripts/backup-s3-credentials.sh verify         [store...]
 #   scripts/backup-s3-credentials.sh revoke-legacy               # all stores
 #
@@ -232,12 +233,15 @@ install_writer_secret() {
   doc="$(printf '%s\n%s\n' "$access" "$secret" | jq -cRn \
     --arg ns "$namespace" --arg name "$name" --arg shape "$shape" \
     --arg endpoint "$S3_ENDPOINT" --arg bucket "$BUCKET" --arg region "$S3_REGION" \
+    --arg iamEndpoint "$IAM_ENDPOINT" --arg policyArn "${6:-}" \
     '[inputs] as [$access, $secret] |
     {apiVersion:"v1",kind:"Secret",type:"Opaque",
       metadata:{namespace:$ns,name:$name,labels:{"app.kubernetes.io/managed-by":"backup-s3-credentials"}},
       stringData:({AWS_ACCESS_KEY_ID:$access,AWS_SECRET_ACCESS_KEY:$secret}
         + if $shape == "endpoint" then
             {S3_ENDPOINT:$endpoint,S3_BUCKET:$bucket,AWS_DEFAULT_REGION:$region}
+          elif $shape == "minter" then
+            {IAM_ENDPOINT:$iamEndpoint,POLICY_ARN:$policyArn}
           else {} end)}')"
   if [ -n "$existing" ]; then
     printf '%s' "$doc" | jq -c '{stringData, metadata: {labels: .metadata.labels,
@@ -268,6 +272,85 @@ record_reader() {
 tenant_store() {
   [ "$1" = tenant-postgres ] || [ "$1" = keyvalue ]
 }
+
+ensure_tenant_backup_policy() (
+  local name=bex-tenant-backup tmp policy arn version installed
+  tmp="$(mktemp "${TMPDIR:-/tmp}/bex-tenant-policy.XXXXXX.json")"
+  trap 'rm -f -- "$tmp"' EXIT
+  render_policy infra/wasabi/tenant-backup-policy.json "" >"$tmp"
+  policy="$(root_iam_nofile list-policies --scope Local |
+    jq -c --arg name "$name" '.Policies[] | select(.PolicyName == $name)')"
+  if [ -z "$policy" ]; then
+    root_iam "$tmp" create-policy --policy-name "$name" --policy-document file:///policy.json |
+      jq -er '.Policy.Arn'
+    return
+  fi
+  arn="$(jq -er '.Arn' <<<"$policy")"
+  version="$(jq -er '.DefaultVersionId' <<<"$policy")"
+  installed="$(root_iam_nofile get-policy-version --policy-arn "$arn" --version-id "$version" |
+    python3 -c '
+import json
+import sys
+from urllib.parse import unquote
+
+document = json.load(sys.stdin)["PolicyVersion"]["Document"]
+if isinstance(document, str):
+    document = json.loads(unquote(document))
+print(json.dumps(document, sort_keys=True, separators=(",", ":")))
+')"
+  if [ "$installed" != "$(jq -cS . "$tmp")" ]; then
+    echo "error: the managed tenant backup policy differs from the reviewed policy" >&2
+    return 1
+  fi
+  printf '%s\n' "$arn"
+)
+
+provision_tenant_minter() (
+  local user=bex-tenant-backup-minter ns=bex-system arn account tmp current prior credentials access secret
+  arn="$(ensure_tenant_backup_policy)"
+  if [[ ! "$arn" =~ ^arn:aws:iam::([0-9]{12}):policy/bex-tenant-backup$ ]]; then
+    echo "error: unexpected Wasabi tenant backup policy ARN" >&2
+    return 1
+  fi
+  account="${BASH_REMATCH[1]}"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/bex-backup-minter.XXXXXX.json")"
+  trap 'rm -f -- "$tmp"' EXIT
+  sed -e "s|__USER_ARN__|arn:aws:iam::$account:user/tea-*|g" \
+    -e "s|__POLICY_ARN__|$arn|g" infra/wasabi/tenant-backup-minter-policy.json >"$tmp"
+
+  if ! root_iam_nofile get-user --user-name "$user" >/dev/null 2>&1; then
+    root_iam_nofile create-user --user-name "$user" >/dev/null
+  fi
+  if ! root_iam_nofile list-user-policies --user-name "$user" |
+       jq -e 'all(.PolicyNames[]; . == "BexTenantBackupMinter")' >/dev/null ||
+     ! root_iam_nofile list-attached-user-policies --user-name "$user" |
+       jq -e '.AttachedPolicies | length == 0' >/dev/null ||
+     ! root_iam_nofile list-groups-for-user --user-name "$user" |
+       jq -e '.Groups | length == 0' >/dev/null; then
+    echo "error: the tenant backup minter has unexpected IAM authority" >&2
+    return 1
+  fi
+  root_iam "$tmp" put-user-policy --user-name "$user" \
+    --policy-name BexTenantBackupMinter --policy-document file:///policy.json >/dev/null
+
+  current="$(kubectl -n "$ns" get secret "$user" --ignore-not-found -o json)"
+  prior="$(jq -r '.data.AWS_ACCESS_KEY_ID // "" | @base64d' <<<"$current")"
+  credentials="$(mint_access_key "$user")"
+  access="${credentials%% *}"
+  secret="${credentials#* }"
+  if ! expect_allowed "minter can enumerate workspace users" \
+      credential_aws "$access" "$secret" "$IAM_ENDPOINT" us-east-1 iam list-users --max-items 1 ||
+     ! expect_denied "minter has no S3 access" \
+      credential_s3 "$access" "$secret" s3api head-bucket --bucket "$BUCKET"; then
+    root_iam_nofile delete-access-key --user-name "$user" --access-key-id "$access" >/dev/null
+    return 1
+  fi
+  install_writer_secret "$ns" "$user" minter "$access" "$secret" "$arn"
+  if [ -n "$prior" ] && [ "$prior" != "$access" ]; then
+    root_iam_nofile delete-access-key --user-name "$user" --access-key-id "$prior" >/dev/null
+  fi
+  echo "installed and verified the tenant backup minter"
+)
 
 read_writer_secret() {
   kubectl -n "${STORE_SECRET_NS[$1]}" get secret "${STORE_SECRET_NAME[$1]}" "${@:2}" -o json
@@ -429,6 +512,10 @@ case "$COMMAND" in
     require_nonempty TF_STATE_ENDPOINT "$S3_ENDPOINT"
     require_nonempty TF_STATE_REGION "$S3_REGION"
     umask 077
+    if [ "$#" = 1 ] && [ "$1" = tenant-minter ]; then
+      provision_tenant_minter
+      exit
+    fi
     stores="$(selected_stores "$@")"
     reader_file_created=false
     while IFS= read -r store; do

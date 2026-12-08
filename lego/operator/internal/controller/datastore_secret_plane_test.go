@@ -273,6 +273,20 @@ func TestTenantBackupStoreProjectsCredentialAndObjectStore(t *testing.T) {
 		t.Errorf("projected ObjectStore carries ownerReferences %+v; it is namespace-shared and must outlive any single Database",
 			projectedStore.GetOwnerReferences())
 	}
+	projectedSecret.Annotations = map[string]string{tenantBackupOwner: tenant}
+	projectedSecret.Data[backupAccessKey] = []byte("workspace-key")
+	if err := secretCl.Update(ctx, &projectedSecret); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileTenantBackupStore(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretCl.Get(ctx, client.ObjectKeyFromObject(&projectedSecret), &projectedSecret); err != nil {
+		t.Fatal(err)
+	}
+	if string(projectedSecret.Data[backupAccessKey]) != "workspace-key" {
+		t.Fatal("a normal datastore reconcile replaced a workspace backup key with the shared key")
+	}
 }
 
 // TestTenantBackupStoreIsNoOpInTheSourceNamespace pins the byte-identical

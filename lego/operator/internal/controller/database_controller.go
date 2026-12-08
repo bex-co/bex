@@ -1814,9 +1814,11 @@ func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db 
 	// Tenant App pods cannot mount this credential. CNPG instances do have
 	// Kubernetes API access to it through the Barman plugin's ServiceAccount
 	// grant, so the source credential must be scoped to the backup store.
-	if err := projectBackupCredential(ctx, r.secretClient(), src, db.Namespace, r.Backup.S3Secret); err != nil {
+	scoped, err := projectBackupCredentialScope(ctx, r.secretClient(), src, db.Namespace, r.Backup.S3Secret)
+	if err != nil {
 		return err
 	}
+	meta.SetStatusCondition(&db.Status.Conditions, backupCredentialCondition(scoped, db.Generation))
 
 	// The ObjectStore, spec copied verbatim from the GitOps original.
 	source := &unstructured.Unstructured{}
@@ -1849,25 +1851,36 @@ func (r *DatabaseReconciler) reconcileTenantBackupStore(ctx context.Context, db 
 // Database and KeyValue reconcilers, which need the identical copy for different
 // consumers (the Barman ObjectStore vs. the RDB CronJob).
 func projectBackupCredential(ctx context.Context, cl client.Client, srcNS, dstNS, name string) error {
+	_, err := projectBackupCredentialScope(ctx, cl, srcNS, dstNS, name)
+	return err
+}
+
+func projectBackupCredentialScope(ctx context.Context, cl client.Client, srcNS, dstNS, name string) (bool, error) {
 	var credential corev1.Secret
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: srcNS, Name: name}, &credential); err != nil {
-		return fmt.Errorf("reading backup credential %s/%s: %w", srcNS, name, err)
+		return false, fmt.Errorf("reading backup credential %s/%s: %w", srcNS, name, err)
 	}
 	projected := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: dstNS}}
+	scoped := false
 	if _, err := controllerutil.CreateOrUpdate(ctx, cl, projected, func() error {
-		projected.Type = credential.Type
-		projected.Data = credential.Data
 		// codex F1: mark the shared backup credential so the App reconcile refuses
 		// to wire it into any co-located tenant pod (EnvFrom/volume/env by name).
 		if projected.Labels == nil {
 			projected.Labels = map[string]string{}
 		}
 		projected.Labels[execution.LabelProtectedFromTenantMount] = execution.ProtectedFromTenantMount
+		// The credential manager promotes this projection asynchronously.
+		scoped = projected.Annotations[tenantBackupOwner] == dstNS &&
+			len(projected.Data[backupAccessKey]) != 0 && len(projected.Data[backupSecretKey]) != 0
+		if !scoped {
+			projected.Type = credential.Type
+			projected.Data = credential.Data
+		}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("projecting backup credential into %s: %w", dstNS, err)
+		return false, fmt.Errorf("projecting backup credential into %s: %w", dstNS, err)
 	}
-	return nil
+	return scoped, nil
 }
 
 func deleteProjectedBackupCredential(ctx context.Context, cl client.Client, namespace, name string) error {

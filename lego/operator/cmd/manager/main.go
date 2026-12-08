@@ -763,6 +763,16 @@ func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, a
 			"endpointConfigured", kvBackupEndpoint != "",
 			"secretNameConfigured", kvBackupSecret != "")
 	}
+	if databaseReconciler.Backup.S3Secret != "" && kvBackupSecret != "" &&
+		databaseReconciler.Backup.DestinationPath != "" && kvBackupDestination != "" &&
+		databaseReconciler.Backup.EndpointURL != "" && kvBackupEndpoint != "" {
+		if err := mgr.Add(&controller.TenantBackupCredentials{
+			Client: uncachedClient, PostgresSecret: databaseReconciler.Backup.S3Secret, KeyValueSecret: kvBackupSecret,
+		}); err != nil {
+			setupLog.Error(err, "Failed to register the tenant backup credential manager")
+			os.Exit(1)
+		}
+	}
 	internalProxyImage := backupHelperImage(uncachedClient)
 	if internalProxyImage == "" {
 		setupLog.Error(errors.New("operator image is unavailable"),
